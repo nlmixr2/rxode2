@@ -173,6 +173,7 @@ rxSolve(
   ssCmt = NULL,
   resetCancelsPending = TRUE,
   checkModeledRateDur = TRUE,
+  addlDropPastObs = TRUE,
   ssMethod = c("anderson", "iterate"),
   gpuBackend = c("auto", "opencl", "cpu"),
   gpuDevice = NULL,
@@ -1606,6 +1607,13 @@ warns when a bolus dose goes into a compartment with a modeled
 \code{rate()}/\code{dur()} (data \code{rate} is not \code{-1}/\code{-2}, so the model value is
 ignored), and when a dose requests a modeled rate (\code{-1}) or duration
 (\code{-2}) the model does not define.  \code{FALSE} turns the check off.}
+
+\item{addlDropPastObs}{When \code{TRUE} (default) and only observations are
+returned (\code{addDosing} is \code{FALSE} or \code{NULL}), an \code{addl} series stops
+after its first repeat past the subject's last observation, as later
+repeats cannot change the output.  Doses into an \code{alag()} compartment,
+subjects whose time moves back and models with model times keep every
+repeat, as does an event table already translated by \code{\link[=etTrans]{etTrans()}}.}
 
 \item{ssMethod}{How an iterated steady state is found: \code{"anderson"} (the
 default) finds the fixed point of the one-cycle map with Anderson
