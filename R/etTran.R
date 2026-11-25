@@ -295,7 +295,8 @@ etTrans <- function(
   iCov = NULL,
   tieOrder = c("evid", "data"),
   resetCancelsPending = TRUE,
-  checkModeledRateDur = TRUE
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
 ) {
   tieOrder <- match.arg(tieOrder)
   if (is.rxEt(inData)) {
@@ -328,6 +329,7 @@ etTrans <- function(
     iCov,
     tieOrder,
     resetCancelsPending,
-    checkModeledRateDur
+    checkModeledRateDur,
+    addlDropPastObs
   )
 }

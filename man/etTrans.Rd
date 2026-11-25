@@ -19,7 +19,8 @@ etTrans(
   iCov = NULL,
   tieOrder = c("evid", "data"),
   resetCancelsPending = TRUE,
-  checkModeledRateDur = TRUE
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
 )
 
 etTrans(
@@ -37,7 +38,8 @@ etTrans(
   iCov = NULL,
   tieOrder = c("evid", "data"),
   resetCancelsPending = TRUE,
-  checkModeledRateDur = TRUE
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
 )
 }
 \arguments{
@@ -93,6 +95,12 @@ reset.}
 goes into a compartment with a modeled \code{rate()}/\code{dur()} (data \code{rate} is
 not \code{-1}/\code{-2}), or a dose requests a modeled rate/duration the model
 does not define.}
+
+\item{addlDropPastObs}{When \code{TRUE}, an \code{addl} series of a subject with
+observations stops after its first repeat past the subject's last
+observation, as later repeats cannot change an observation.  Doses into
+an \code{alag()} compartment, subjects whose time moves back and models with
+model times (\code{mtime()}) keep every repeat.  Default \code{FALSE}.}
 }
 \value{
 Object for solving in rxode2
