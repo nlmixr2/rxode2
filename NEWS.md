@@ -270,6 +270,10 @@
 
 ## Bug fixes
 
+- Event sensitivities (`calcSens`, `calcSens2`) build when a parameter used in
+  `f()`, `alag()`, `dur()` or `rate()` has a dotted name such as `eta.f`; the
+  generated C used the raw name (`'eta' undeclared`) and the second order
+  failed with a SymEngine parse error.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
