@@ -56,4 +56,34 @@ rxTest({
     expect_equal(.a[[.sn("center", "eta.ka", "eta.v")]], .a[[.sn("center", "eta.v", "eta.ka")]], tolerance = 1e-8)
     expect_equal(.a[[.sn("depot", "eta.cl", "eta.v")]], .a[[.sn("depot", "eta.v", "eta.cl")]], tolerance = 1e-8)
   })
+  test_that("symmetric second order refuses replace/multiply records", {
+    .full <- rxode2(.mod, calcSens = .et, calcSens2 = .et)
+    .keep <- vapply(strsplit(.sens2(TRUE), "=", fixed = TRUE), `[`, "", 1L)
+    .txt <- strsplit(rxNorm(.full), "\n")[[1]]
+    .isS2 <- grepl("^d/dt\\(rx__sens_.*_BY_.*_BY_.*__\\)", .txt)
+    .txt <- .txt[!.isS2 | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
+    .sym <- rxode2(paste(.txt, collapse = "\n"))
+    .tm <- c(0, 6, 1:12)
+    .mk <- function(evid, cmt, amt) {
+      .d <- data.frame(
+        time = .tm,
+        evid = c(1, evid, rep(0, 12)),
+        cmt = c("depot", cmt, rep("center", 12)),
+        amt = c(100, amt, rep(0, 12))
+      )
+      .d[order(.d$time, -.d$evid), ]
+    }
+    for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5))) {
+      expect_error(rxSolve(.sym, .p, .d, returnType = "data.frame"), "symmetric")
+      expect_error(rxSolve(.full, .p, .d, returnType = "data.frame"), NA)
+    }
+    ## compartment turn-off and ordinary doses are exact on the symmetric layout
+    .off <- .mk(2, "-depot", 0)
+    .a <- rxSolve(.full, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    .b <- rxSolve(.sym, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    for (.c in grep("_BY_.*_BY_", names(.b), value = TRUE)) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
+    }
+    expect_error(rxSolve(.sym, .p, .ev, returnType = "data.frame"), NA)
+  })
 })

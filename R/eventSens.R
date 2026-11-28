@@ -1411,6 +1411,46 @@
   length(rxModelVars(object)$indLin) > 0L
 }
 
+#' Refuse symmetric second-order sensitivity models for replace/multiply events
+#'
+#' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
+#' sensitivities of the unordered pairs only, so its second-order states are
+#' not the full `(p, q)` grid the replace/multiply (`evid` 5/6) jump code
+#' addresses.  Those records would leave the second-order states
+#' unzeroed/unscaled (silently wrong Hessians), so refuse them.  A compartment
+#' turn-off (negative `cmt`) strides over every state and stays exact.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensSymmetricGuard <- function(object, events) {
+  if (is.null(events) || !inherits(events, "data.frame")) {
+    return(invisible(NULL))
+  }
+  .nm <- tolower(names(events))
+  .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+  if (!any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+    return(invisible(NULL))
+  }
+  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  .map2 <- .map$map2
+  if (is.null(.map2) || nrow(.map2) == 0L) {
+    return(invisible(NULL))
+  }
+  ## full grid: every state carries length(unique(p)) * length(unique(q)) rows
+  .full <- length(unique(.map2$p)) * length(unique(.map2$q))
+  if (all(table(.map2$state) == .full)) {
+    return(invisible(NULL))
+  }
+  stop(
+    "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
+    "which are not supported with replace/multiply (evid 5/6) records; ",
+    "rebuild the model with `symmetric = FALSE`",
+    call. = FALSE
+  )
+}
+
 #' Push the event-sensitivity runtime dims to the solver before a solve
 #'
 #' Reads the model's `eventSensInfo` (attached by `rxode2()` when
