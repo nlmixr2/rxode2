@@ -86,4 +86,45 @@ rxTest({
     }
     expect_error(rxSolve(.sym, .p, .ev, returnType = "data.frame"), NA)
   })
+  test_that("symmetric second order refuses modeled f()/alag()/dur()", {
+    .base <- "
+    ka <- exp(tka + etaKa); cl <- exp(tcl + etaCl); v <- exp(tv)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    cp <- center/v\n"
+    .pp <- c(
+      tka = 0.4,
+      tcl = -2,
+      tv = 2,
+      tf = 0.3,
+      talag = -1,
+      tdr = 0.2,
+      etaKa = 0.05,
+      etaCl = 0.05,
+      etaF = 0.05,
+      etaAl = 0.05,
+      etaD = 0.05
+    )
+    .cases <- list(
+      list("f(depot) <- 1/(1+exp(-(tf+etaF)))", "etaF", .ev),
+      list("alag(depot) <- exp(talag+etaAl)", "etaAl", .ev),
+      list("dur(depot) <- exp(tdr+etaD)", "etaD", et(amt = 100, cmt = "depot", rate = -2) |> et(seq(0.5, 24, 1.5)))
+    )
+    for (.c in .cases) {
+      .m <- paste0(.base, .c[[1]], "\n")
+      .e <- c("etaKa", "etaCl", .c[[2]])
+      .s <- .rxLoadPrune(rxModelVars(rxode2(.m)), FALSE, pkTime = TRUE)
+      .rxJacobian(.s, .e)
+      .rxSens(.s, .e)
+      .rxSens(.s, .e, .e, symmetric = TRUE)
+      .full <- rxode2(.m, calcSens = .e, calcSens2 = .e)
+      .keep <- vapply(strsplit(.s$..sens2, "=", fixed = TRUE), `[`, "", 1L)
+      .txt <- strsplit(rxNorm(.full), "\n")[[1]]
+      .isS2 <- grepl("^d/dt\\(rx__sens_.*_BY_.*_BY_.*__\\)", .txt)
+      .txt <- .txt[!.isS2 | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
+      .sym <- rxode2(paste(.txt, collapse = "\n"))
+      expect_error(rxSolve(.sym, .pp, .c[[3]], returnType = "data.frame"), "symmetric", info = .c[[1]])
+      expect_error(rxSolve(.full, .pp, .c[[3]], returnType = "data.frame"), NA, info = .c[[1]])
+    }
+  })
 })

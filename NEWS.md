@@ -8,10 +8,11 @@
   carries each state twice; with `q` parameters this is `q(q+1)/2` instead
   of `q^2` states per base state.  The kept states keep their names and
   equations.  Off by default; delay models keep the full grid.  The
-  replace/multiply (`evid` 5/6) event jumps address the full second-order
-  grid, so a model with symmetric second-order states solved with such
-  records stops with an error instead of returning wrong second-order
-  sensitivities (compartment turn-off and ordinary doses are exact).
+  replace/multiply (`evid` 5/6) and modeled `f()`/`alag()`/`rate()`/`dur()`
+  event jumps address the full second-order grid, so a model with symmetric
+  second-order states solved with such records or modifiers stops with an
+  error instead of returning wrong second-order sensitivities (compartment
+  turn-off and ordinary doses are exact).
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with

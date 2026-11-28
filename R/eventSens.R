@@ -1411,26 +1411,24 @@
   length(rxModelVars(object)$indLin) > 0L
 }
 
-#' Refuse symmetric second-order sensitivity models for replace/multiply events
+#' Refuse symmetric second-order sensitivity models where event jumps need them
 #'
 #' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
 #' sensitivities of the unordered pairs only, so its second-order states are
-#' not the full `(p, q)` grid the replace/multiply (`evid` 5/6) jump code
-#' addresses.  Those records would leave the second-order states
-#' unzeroed/unscaled (silently wrong Hessians), so refuse them.  A compartment
-#' turn-off (negative `cmt`) strides over every state and stays exact.
+#' not the full `(p, q)` grid the event jump code addresses.  That code would
+#' leave the second-order states wrong (silently) for
+#' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
+#' * a modeled `f()`/`alag()`/`rate()`/`dur()` (second-order dose jump skipped).
+#' So refuse both.  A compartment turn-off (negative `cmt`) strides over every
+#' state and stays exact.
 #'
 #' @param object solve target.
 #' @param events event data (data frame or event table) or `NULL`.
 #' @return invisibly `NULL`; an error for the unsupported combination.
 #' @noRd
 .rxSensSymmetricGuard <- function(object, events) {
-  if (is.null(events) || !inherits(events, "data.frame")) {
-    return(invisible(NULL))
-  }
-  .nm <- tolower(names(events))
-  .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
-  if (!any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
+  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
     return(invisible(NULL))
   }
   .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
@@ -1443,10 +1441,24 @@
   if (all(table(.map2$state) == .full)) {
     return(invisible(NULL))
   }
+  .what <- NULL
+  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
+    .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (inherits(events, "data.frame")) {
+    .nm <- tolower(names(events))
+    .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+    if (any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+      .what <- "replace/multiply (evid 5/6) records"
+    }
+  }
+  if (is.null(.what)) {
+    return(invisible(NULL))
+  }
   stop(
     "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
-    "which are not supported with replace/multiply (evid 5/6) records; ",
-    "rebuild the model with `symmetric = FALSE`",
+    "which are not supported with ",
+    .what,
+    "; rebuild the model with `symmetric = FALSE`",
     call. = FALSE
   )
 }
