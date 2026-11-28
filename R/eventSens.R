@@ -1211,9 +1211,13 @@
     }
     for (.kIdx in seq_along(.states)) {
       .fSymName <- paste0("rx__d_dt_", .states[.kIdx], "__")
-      if (!exists(.fSymName, envir = .model)) next
+      if (!exists(.fSymName, envir = .model)) {
+        next
+      }
       .fSym <- get(.fSymName, envir = .model)
-      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) next
+      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) {
+        next
+      }
       .dT <- symengine::D(.fSym, symengine::S("t"))
       .x <- rxFromSE(.dT) # NSE: a plain variable
       if (.x != "0" && .x != "0.0") {
@@ -1385,9 +1389,14 @@
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .qIdx, ifelse(is.na(.qp), -1L, .qp)),
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .np2, as.integer(isTRUE(info$derivs$lagRhsQOk))),
           if (!is.null(info$derivs$lagRhsT) && nrow(info$derivs$lagRhsT) > 0L) {
-            c(sprintf("  _dLagJacSave[%d] = 1;", .ns * .ns * .np2 + .np2 + 1L),
-              sprintf("  _dLagJacSave[%d] = %s;", .ns * .ns * .np2 + .np2 + 2L + info$derivs$lagRhsT$k,
-                      .rxEventSensCExpr(info$derivs$lagRhsT$expr, .pp)))
+            c(
+              sprintf("  _dLagJacSave[%d] = 1;", .ns * .ns * .np2 + .np2 + 1L),
+              sprintf(
+                "  _dLagJacSave[%d] = %s;",
+                .ns * .ns * .np2 + .np2 + 2L + info$derivs$lagRhsT$k,
+                .rxEventSensCExpr(info$derivs$lagRhsT$expr, .pp)
+              )
+            )
           }
         )
       }
