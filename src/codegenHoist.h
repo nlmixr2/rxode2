@@ -379,20 +379,31 @@ static inline void chForFunction(int show_ode) {
   _ch.on = _ch.n > 0;
 }
 
+// Length of a line item's text without its trailing whitespace
+static inline int chItemLen(const chItem *it) {
+  int b = (int)strlen(it->text);
+  while (b > 0 && (it->text[b-1] == '\n' || it->text[b-1] == ' ' || it->text[b-1] == '\t')) b--;
+  return b;
+}
+
 // The hoisted block, written before the model lines
 static inline void chWriteBlock(void) {
   if (!_ch.on) return;
   int nSlot = _ch.slotId.n + 1;
   sAppend(&sbOut, "  // parameter-only items, cached per thread (options(rxode2.hoistPar))\n");
-  // one thread-local struct, its address looked up once per call (pinned:
-  // at -O3 gcc otherwise redoes __tls_get_addr at every use)
-  sAppend(&sbOut, "  static _rxHoistTLS struct _rxHtS { unsigned long long k[%d]; double v[%d]; int ok; } _rxHt;\n",
+  // one cache per rxode2 thread slot (_ind->solveThread), not thread-local
+  // storage: in a dlopen()ed library every TLS access calls __tls_get_addr,
+  // which glibc can send down its slow path for the rest of the session once a
+  // later library with TLS is loaded.  The pad keeps two threads' caches off
+  // one cache line.  A subject without a slot evaluates the items uncached.
+  sAppend(&sbOut, "  static struct _rxHtS { unsigned long long k[%d]; double v[%d]; int ok; char pad[64]; } _rxHt[_rxHoistNTh];\n",
           nSlot, _ch.n);
-  sAppend(&sbOut, "  struct _rxHtS *_rxHp = &_rxHt;\n  _rxHoistPin(_rxHp);\n");
-  sAppend(&sbOut, "  unsigned long long *_rxHk = _rxHp->k;\n  double *_rxHv = _rxHp->v;\n  int *_rxHok = &_rxHp->ok;\n");
   for (int k = 0; k < _ch.n; ++k) {
     if (_ch.it[k].def < 0) sAppend(&sbOut, "  double _rxHc%d;\n", k);
   }
+  sAppend(&sbOut, "  int _rxHs = _ind->solveThread;\n  if (_rxHs > 0 && _rxHs <= _rxHoistNTh) {\n");
+  sAppend(&sbOut, "  struct _rxHtS *_rxHp = &_rxHt[_rxHs - 1];\n");
+  sAppend(&sbOut, "  unsigned long long *_rxHk = _rxHp->k;\n  double *_rxHv = _rxHp->v;\n  int *_rxHok = &_rxHp->ok;\n");
   sAppend(&sbOut, "  unsigned long long _rxHm = *_rxHok ? 0ULL : ~0ULL;\n");
   sAppend(&sbOut, "  _rxHoistKey(0, _rxHoistOpt);\n");
   for (int k = 1; k < nSlot; ++k) {
@@ -402,18 +413,22 @@ static inline void chWriteBlock(void) {
   for (int k = 0; k < _ch.n; ++k) {
     chItem *it = &_ch.it[k];
     if (it->def >= 0) {
-      const char *s = it->text;
-      int b = (int)strlen(s);
-      while (b > 0 && (s[b-1] == '\n' || s[b-1] == ' ' || s[b-1] == '\t')) b--;
       const char *v = _chName[it->def];
       sAppend(&sbOut, "  if (_rxHm & 0x%llxULL) { %.*s _rxHv[%d] = %s; } else %s = _rxHv[%d];\n",
-              it->mask, b, s, k, v, v, k);
+              it->mask, chItemLen(it), it->text, k, v, v, k);
     } else {
       sAppend(&sbOut, "  if (_rxHm & 0x%llxULL) { _rxHc%d = %s; _rxHv[%d] = _rxHc%d; } else _rxHc%d = _rxHv[%d];\n",
               it->mask, k, it->text, k, k, k, k);
     }
   }
-  sAppend(&sbOut, "  *_rxHok = 1;\n\n");
+  sAppend(&sbOut, "  *_rxHok = 1;\n  } else {");
+  // the same items in the same order, on one line
+  for (int k = 0; k < _ch.n; ++k) {
+    chItem *it = &_ch.it[k];
+    if (it->def >= 0) sAppend(&sbOut, " %.*s", chItemLen(it), it->text);
+    else sAppend(&sbOut, " _rxHc%d = %s;", k, it->text);
+  }
+  sAppend(&sbOut, " }\n\n");
 }
 
 // Line i as written into the function: NULL for a hoisted line, the text
@@ -441,8 +456,7 @@ static inline const char *chLine(int i, const char *s) {
 // Helpers the blocks use, in the file header
 static inline void chWriteHeader(void) {
   if (!_chOn) return;
-  sAppend(&sbOut, "#include <string.h>\n#ifndef _rxHoistTLS\n#if defined(_MSC_VER)\n#define _rxHoistTLS __declspec(thread)\n#else\n#define _rxHoistTLS __thread\n#endif\n#endif\n");
-  sAppend(&sbOut, "#if defined(__GNUC__) || defined(__clang__)\n#define _rxHoistPin(p) __asm__(\"\" : \"+r\"(p))\n#else\n#define _rxHoistPin(p) (void)(p)\n#endif\n");
+  sAppend(&sbOut, "#include <string.h>\n// thread slots with a hoist cache; a subject on a higher slot is not cached\n#ifndef _rxHoistNTh\n#define _rxHoistNTh 128\n#endif\n");
   sAppend(&sbOut, "// the solve options Rx_pow(), _safe_log() and _div0() read\n#define _rxHoistOpt ((double)(_solveData->safeZero + 4*_solveData->safeLog + 16*_solveData->safePow + 64*_solveData->useStdPow))\n");
   sAppend(&sbOut, "// key slot k: x bitwise as on this thread's last call, else mark it changed\n#define _rxHoistKey(k, x) { double _rxHx = (x); unsigned long long _rxHu; memcpy(&_rxHu, &_rxHx, sizeof(double)); if (_rxHu != _rxHk[k]) { _rxHk[k] = _rxHu; _rxHm |= 1ULL << ((k) < 63 ? (k) : 63); } }\n");
 }

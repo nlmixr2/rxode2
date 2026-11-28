@@ -95,6 +95,35 @@ rxTest({
     .hoistSame(.m, .th, .dv, iCov = .ip, covsInterpolation = "linear", cores = 2)
   })
 
+  test_that("caches are per thread slot, not thread-local storage", {
+    .m <- .hoistBoth(.warf)
+    .c <- readLines(rxC(.m$on))
+    expect_false(any(grepl("__thread|thread_local|declspec\\(thread", .c)))
+    expect_true(any(grepl("_ind->solveThread", .hoistBody(.m$on, "dydt"))))
+    # many subjects over 4 threads: each thread keeps its own cache slot
+    .n <- 40
+    .ip4 <- data.frame(
+      id = seq_len(.n),
+      eta.ka = seq(-0.3, 0.3, length.out = .n),
+      eta.cl = seq(0.2, -0.2, length.out = .n)
+    )
+    .k <- rep(seq_len(.ns), length.out = .n)
+    .dv4 <- .dv[unlist(lapply(.k, function(i) which(.dv$id == i))), ]
+    .dv4$id <- rep(seq_len(.n), each = sum(.dv$id == 1))
+    .dv4$WT <- .dv4$WT + .dv4$id / 10
+    for (.meth in c("liblsoda", "dop853")) {
+      .hoistSame(
+        .m,
+        .th,
+        .dv4,
+        iCov = .ip4,
+        method = .meth,
+        covsInterpolation = "linear",
+        cores = 4
+      )
+    }
+  })
+
   test_that("events, steady state, linCmt() and sensitivities", {
     .m <- .hoistBoth(function() {
       ka <- exp(tka)

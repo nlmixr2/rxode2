@@ -590,6 +590,11 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // 1 + the rx_get_thread() slot of the thread this subject was last set up
+  // on (_setIndPointersByThread()), 0 = none.  The generated functions index
+  // their per-thread hoist caches with it (codegenHoist.h), so the model
+  // library needs no thread-local storage.
+  int    solveThread;
 };
 
 typedef struct rx_solve_s {

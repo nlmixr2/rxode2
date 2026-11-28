@@ -4,8 +4,13 @@
 
 - Generated C code caches the parameter- and covariate-only statements and the
   costly pure calls (`exp()`, `log()`, `pow()`, ...) of `dydt`, `calc_jac` and
-  `calc_lhs` in a per-function thread-local cache keyed bitwise on the inputs,
-  so a solve recomputes them only when a parameter or covariate value changes.
+  `calc_lhs` in a per-function cache for each rxode2 thread slot, keyed bitwise
+  on the inputs, so a solve recomputes them only when a parameter or covariate
+  value changes.  The caches are static arrays indexed by the subject's thread
+  slot (`solveThread`, a new last field of the individual's solving options),
+  not thread-local storage: in a `dlopen()`ed model library every TLS access
+  calls `__tls_get_addr()`, which glibc can send down a slow path for
+  the rest of the session once a later library with TLS is loaded.
   Results are identical where the compiler does not fuse multiply-adds across
   statements.  `options(rxode2.hoistPar = FALSE)` turns it off.
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
