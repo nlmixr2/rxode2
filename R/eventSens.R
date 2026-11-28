@@ -1201,6 +1201,28 @@
     }
     do.call(rbind, .rows)
   }
+  ## explicit time partial d(f_k)/dt (t, time, tad, tafd): the moving-lag
+  ## 2nd-order row's d(saltation)/dtau reads it on both sides of the event
+  .buildRhsT <- function(cmts) {
+    .e <- character(0)
+    .k <- integer(0)
+    if (length(cmts) == 0L || is.null(map$map2)) {
+      return(data.frame(k = .k, expr = .e, stringsAsFactors = FALSE))
+    }
+    for (.kIdx in seq_along(.states)) {
+      .fSymName <- paste0("rx__d_dt_", .states[.kIdx], "__")
+      if (!exists(.fSymName, envir = .model)) next
+      .fSym <- get(.fSymName, envir = .model)
+      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) next
+      .dT <- symengine::D(.fSym, symengine::S("t"))
+      .x <- rxFromSE(.dT) # NSE: a plain variable
+      if (.x != "0" && .x != "0.0") {
+        .k <- c(.k, .kIdx - 1L)
+        .e <- c(.e, .x)
+      }
+    }
+    data.frame(k = .k, expr = .e, stringsAsFactors = FALSE)
+  }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
   list(
     lag = .build(map$lagCmt, "lag"),
@@ -1214,6 +1236,7 @@
     f3 = .build3(map$fCmt, "f"),
     fq = .buildQ(map$fCmt, "f", .q2All),
     lagRhsQ = .buildRhsQ(map$lagCmt),
+    lagRhsT = .buildRhsT(map$lagCmt),
     ## FALSE when some state has no symbolic right-hand side (matExp()), so the
     ## runtime falls back to the calc_jac linearization
     lagRhsQOk = length(map$lagCmt) == 0L ||
@@ -1325,7 +1348,9 @@
   ## nState*nState*np2 (every possible cmt slot, like the other buffers),
   ## followed by np2 slots mapping each calcSens2 index to its calcSens index
   ## (-1 when absent) so the runtime can read S^q from the 1st-order block, and
-  ## one flag that is 1 when the d(f_k)/dq table is complete.
+  ## one flag that is 1 when the d(f_k)/dq table is complete, then a flag that
+  ## is 1 when the right-hand side reads time and its explicit time partials
+  ## d(f_k)/dt (nState slots).
   .ns <- info$map$nState
   .linesJacQ <- function(tab, buf) {
     if (is.null(tab) || nrow(tab) == 0L) {
@@ -1358,7 +1383,12 @@
         .qp <- .pIdx[.q2]
         c(
           sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .qIdx, ifelse(is.na(.qp), -1L, .qp)),
-          sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .np2, as.integer(isTRUE(info$derivs$lagRhsQOk)))
+          sprintf("  _dLagJacSave[%d] = %d;", .ns * .ns * .np2 + .np2, as.integer(isTRUE(info$derivs$lagRhsQOk))),
+          if (!is.null(info$derivs$lagRhsT) && nrow(info$derivs$lagRhsT) > 0L) {
+            c(sprintf("  _dLagJacSave[%d] = 1;", .ns * .ns * .np2 + .np2 + 1L),
+              sprintf("  _dLagJacSave[%d] = %s;", .ns * .ns * .np2 + .np2 + 2L + info$derivs$lagRhsT$k,
+                      .rxEventSensCExpr(info$derivs$lagRhsT$expr, .pp)))
+          }
         )
       }
     ),
@@ -1400,7 +1430,7 @@
 #' Does this model need the `calc_jac`-based dtau/lag Jacobian column?
 #'
 #' matExp()/indLin() models have no functional `dydt()`, so `handle_evid`'s
-#' central-difference Jacobian column is always zero for them;
+#' dydt-based Jacobian column is always zero for them;
 #' `rxSensMatExp()` emits explicit `df()/dy()` lines and the runtime should
 #' read `calc_jac` instead.
 #'

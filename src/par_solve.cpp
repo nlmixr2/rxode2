@@ -850,7 +850,7 @@ int _esSSRateOffCmt = -1;
 // existing 4-arg call sites).
 int _rxEsNParam3 = 0;
 // When 1, handle_evid's dtau/lag jump row sources its Jacobian column from
-// `calc_jac` instead of a central difference of `dydt` -- needed for
+// `calc_jac` instead of the sensitivity rows of `dydt` -- needed for
 // matExp()/indLin() models, whose compiled `dydt()` is a no-op stub (the
 // primal system is solved by matrix-exponential propagation, not RHS
 // evaluation), which otherwise makes that row silently always zero. Set

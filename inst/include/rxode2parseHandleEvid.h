@@ -893,10 +893,10 @@ static inline void _esMoveDeferredToPending(rx_solving_options_ind *ind, double 
 // optionally f_cmt), the linearized fallback of _esDtauRow() and the
 // matExp() source of the 2nd-order rows.  matExp()/indLin() models
 // (_rxEsUseCalcJac) read it from calc_jac, with the Jacobian row dotted with
-// the state as f_cmt; ordinary ODE models take a central difference of dydt,
-// with f_cmt the average of the two evaluations.  `_esJcol` (size >= ns) and
-// `*_esFc` are left untouched if neither source is available; pass
-// `_esFc = NULL` when no f_cmt is needed.
+// the state as f_cmt; ordinary ODE models take it exactly from the
+// sensitivity rows of dydt (_esJv()).  `_esJcol` (size >= ns) and `*_esFc`
+// are left untouched if neither source is available; pass `_esFc = NULL` when
+// no f_cmt is needed.
 static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt,
                                     int ns, double *_esJcol, double *_esFc) {
   double *_esPD = (double*) calloc((size_t)ns * ns, sizeof(double));
@@ -911,27 +911,44 @@ static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt
   free(_esPD);
 }
 
-// Ordinary ODE: central difference of dydt about yp[cmt], which yields f_cmt as
-// the average of the two evaluations already made (O(eps^2), no third call).
-static inline void _esJacColFd(int *_esNj, double xout, double *yp, int cmt,
-                               int ns, int neq, double *_esJcol, double *_esFc) {
-  double *_esF0 = (double*) calloc((size_t)neq, sizeof(double));
-  double *_esF1 = (double*) calloc((size_t)neq, sizeof(double));
-  if (_esF0 != NULL && _esF1 != NULL) {
-    double _esXc = yp[cmt];
-    double _esAx = _esXc < 0 ? -_esXc : _esXc;
-    double _esEps = 6e-6 * (_esAx > 1.0 ? _esAx : 1.0);
-    yp[cmt] = _esXc + _esEps; dydtEs(_esNj, xout, yp, _esF1);
-    yp[cmt] = _esXc - _esEps; dydtEs(_esNj, xout, yp, _esF0);
-    yp[cmt] = _esXc; // restore pre-event state
-    double _esInv = 1.0 / (2.0 * _esEps);
-    for (int _k = 0; _k < ns; _k++) {
-      _esJcol[_k] = (_esF1[_k] - _esF0[_k]) * _esInv;
-    }
-    if (_esFc != NULL) *_esFc = 0.5 * (_esF0[cmt] + _esF1[cmt]);
+static inline int _esRhsFull(int id, double xout, double *y, int neq,
+                             double *fOut, rx_solving_options_ind *ind);
+
+// J(y) v (physical rows) into `out`, exactly: a first-order sensitivity row
+// is affine in its own direction's states, so with direction 0 set to v and
+// to 0, R_0(v) - R_0(0) = J v.  `fOut` (ns, or NULL) gets f(y).  Needs the
+// dense layout; returns 0 (out untouched) otherwise.
+static inline int _esJv(int id, double xout, const double *y, int ns, int neq,
+                        const double *v, double *out, double *fOut,
+                        rx_solving_options_ind *ind) {
+  if (_rxEsNParam <= 0 || _rxEsNState * (1 + _rxEsNParam) > neq) return 0;
+  double *_esW = (double*) malloc(3 * (size_t)neq * sizeof(double));
+  if (_esW == NULL) return 0;
+  double *_esE1 = _esW + neq, *_esE0 = _esE1 + neq;
+  memcpy(_esW, y, (size_t)neq * sizeof(double));
+  for (int _k = 0; _k < ns; _k++) _esW[ns + _k] = v[_k];
+  int _ok = _esRhsFull(id, xout, _esW, neq, _esE1, ind);
+  for (int _k = 0; _k < ns; _k++) _esW[ns + _k] = 0.0;
+  _ok = _ok && _esRhsFull(id, xout, _esW, neq, _esE0, ind);
+  if (_ok) {
+    for (int _k = 0; _k < ns; _k++) out[_k] = _esE1[ns + _k] - _esE0[ns + _k];
+    if (fOut != NULL) memcpy(fOut, _esE0, (size_t)ns * sizeof(double));
   }
-  if (_esF0 != NULL) free(_esF0);
-  if (_esF1 != NULL) free(_esF1);
+  free(_esW);
+  return _ok;
+}
+
+// Ordinary ODE: J e_cmt and f_cmt from _esJv().
+static inline void _esJacColRhs(int id, double xout, double *yp, int cmt, int ns,
+                                int neq, double *_esJcol, double *_esFc,
+                                rx_solving_options_ind *ind) {
+  double *_esV = (double*) calloc(2 * (size_t)ns, sizeof(double));
+  if (_esV == NULL) return;
+  _esV[cmt] = 1.0;
+  if (_esJv(id, xout, yp, ns, neq, _esV, _esJcol, _esV + ns, ind) && _esFc != NULL) {
+    *_esFc = _esV[ns + cmt];
+  }
+  free(_esV);
 }
 
 static inline void _esJacColF(int id, double xout, double *yp, int cmt, int ns,
@@ -941,14 +958,14 @@ static inline void _esJacColF(int id, double xout, double *yp, int cmt, int ns,
   if (_rxEsUseCalcJac) {
     _esJacColCalcJac(_esNj, xout, yp, cmt, ns, _esJcol, _esFc);
   } else if (dydtEs != NULL) {
-    _esJacColFd(_esNj, xout, yp, cmt, ns, neq, _esJcol, _esFc);
+    _esJacColRhs(id, xout, yp, cmt, ns, neq, _esJcol, _esFc, ind);
   }
 }
 
 // Is a physical Jacobian column source available for this model (see
 // _esJacColF())?  Mirrors the guard the additive-bolus dtau row already used.
 static inline int _esHaveJacCol(void) {
-  return _rxEsUseCalcJac ? (calc_jac != NULL) : (dydtEs != NULL);
+  return _rxEsUseCalcJac ? (calc_jac != NULL) : (dydtEs != NULL && _rxEsNParam > 0);
 }
 
 // State count ME()/IndF() write: the compiled one when known.
@@ -1054,45 +1071,48 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
   return 1;
 }
 
-// One side (step h) of _esDtauRowDt()'s central difference, accumulated into
-// `out` with weight sgn/(2*eps).  `fm` is f(x-); `fa`/`fb`/`ys` are scratch.
-static inline int _esDtauRowDtSide(int id, double xout, double *yp, int cmt, int ns,
-                                   int neq, double xcPost, double gx, double h,
-                                   double w, double *fm, double *fa, double *fb,
-                                   double *ys, double *out,
-                                   rx_solving_options_ind *ind) {
-  memcpy(ys, yp, (size_t)neq * sizeof(double));
-  for (int _k = 0; _k < ns; _k++) ys[_k] += h * fm[_k];
-  if (!_esRhs(id, xout + h, ys, ns, neq, fa, ind)) return 0;
-  ys[cmt] = xcPost + h * gx * fm[cmt];
-  if (!_esRhs(id, xout + h, ys, ns, neq, fb, ind)) return 0;
-  for (int _k = 0; _k < ns; _k++) {
-    double _esD = fa[_k] - fb[_k];
-    if (_k == cmt) _esD -= (1.0 - gx) * fa[cmt];
-    out[_k] += w * _esD;
-  }
-  return 1;
-}
-
-// d/dtau of the _esDtauRow() saltation along the trajectory (x- moves with
-// f(x-) and explicit time; x+_c = g(x-_c) moves with gx*f_c(x-), gx = dg/dx_c),
-// by a central difference.  The 2nd-order dtau rows need it when q also drives
-// the event time; it vanishes only for a linear, autonomous right-hand side.
+// d/dtau of the _esDtauRow() saltation along the trajectory: x- moves with
+// f(x-), x+ = x- except x+_c = g(x-_c) moving with gx*f_c(x-) (gx = dg/dx_c),
+// so with v+ = f(x-) (v+_c = gx*f_c(x-)) and f_t the explicit time partial,
+//   out_k = [J(x-) f(x-) + f_t(x-)]_k - [J(x+) v+ + f_t(x+)]_k
+//           - [k==c] (1-gx) [J(x-) f(x-) + f_t(x-)]_c.
+// J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none).
+// The 2nd-order dtau rows need it when q also drives the event time.
+static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
-                               int neq, double xcPost, double gx, double *out,
-                               rx_solving_options_ind *ind) {
-  double *_esBuf = (double*) calloc((size_t)ns * 3 + (size_t)neq, sizeof(double));
+                               int neq, double xcPost, double gx, const double *gPre,
+                               double *out, rx_solving_options_ind *ind) {
+  double *_esBuf = (double*) calloc((size_t)ns * 4 + (size_t)neq, sizeof(double));
   if (_esBuf == NULL) return 0;
-  double *_esFm = _esBuf, *_esFa = _esBuf + ns, *_esFb = _esBuf + 2 * ns;
-  double *_esYs = _esBuf + 3 * ns;
-  double _esAt = xout < 0 ? -xout : xout;
-  double _esEps = 6e-6 * (_esAt > 1.0 ? _esAt : 1.0);
-  for (int _k = 0; _k < ns; _k++) out[_k] = 0.0;
+  double *_esFm = _esBuf, *_esJm = _esBuf + ns, *_esV = _esBuf + 2 * ns;
+  double *_esJp = _esBuf + 3 * ns, *_esYp = _esBuf + 4 * ns;
   int _ok = _esRhs(id, xout, yp, ns, neq, _esFm, ind) &&
-    _esDtauRowDtSide(id, xout, yp, cmt, ns, neq, xcPost, gx, _esEps, 0.5 / _esEps,
-                     _esFm, _esFa, _esFb, _esYs, out, ind) &&
-    _esDtauRowDtSide(id, xout, yp, cmt, ns, neq, xcPost, gx, -_esEps, -0.5 / _esEps,
-                     _esFm, _esFa, _esFb, _esYs, out, ind);
+    _esJv(id, xout, yp, ns, neq, _esFm, _esJm, NULL, ind);
+  if (_ok) {
+    memcpy(_esYp, yp, (size_t)neq * sizeof(double));
+    _esYp[cmt] = xcPost;
+    memcpy(_esV, _esFm, (size_t)ns * sizeof(double));
+    _esV[cmt] = gx * _esFm[cmt];
+    _ok = _esJv(id, xout, _esYp, ns, neq, _esV, _esJp, NULL, ind);
+  }
+  int np2 = _rxEsNParam2;
+  size_t _esTo = (size_t)ns * ns * np2 + np2 + 1;
+  if (_ok && gPre != NULL && gPre[_esTo] == 1.0) {
+    double *_esGp = _esRhsQ(id, xout, _esYp, ns, np2);
+    if (_esGp == NULL) {
+      _ok = 0;
+    } else {
+      for (int _k = 0; _k < ns; _k++) {
+        _esJm[_k] += gPre[_esTo + 1 + _k];
+        _esJp[_k] += _esGp[_esTo + 1 + _k];
+      }
+      free(_esGp);
+    }
+  }
+  if (_ok) {
+    for (int _k = 0; _k < ns; _k++) out[_k] = _esJm[_k] - _esJp[_k];
+    out[cmt] -= (1.0 - gx) * _esJm[cmt];
+  }
   free(_esBuf);
   return _ok;
 }
@@ -1104,7 +1124,7 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
 // frees.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2) {
   size_t _n = (size_t)ns * ns * np2;
-  double *_esG = (double*) calloc(_n + (size_t)np2 + 1, sizeof(double));
+  double *_esG = (double*) calloc(_n + (size_t)np2 + 2 + (size_t)ns, sizeof(double));
   if (_esG == NULL) return NULL;
   for (int _q = 0; _q < np2; _q++) _esG[_n + _q] = -1.0;
   dLagJacEs(id, xout, y, _esG);
@@ -1264,7 +1284,8 @@ static inline int _esRm2AnyLagQ(const _esRm2 *s) {
 static inline int _esRm2HaveDt(_esRm2 *s, int id, double xout, double xcPost,
                                int neq, int hasRow, rx_solving_options_ind *ind) {
   if (!hasRow || !s->haveR || !_esRm2AnyLagQ(s)) return 0;
-  return _esDtauRowDt(id, xout, s->yPre, s->cmt, s->ns, neq, xcPost, s->gx, s->dDt, ind);
+  return _esDtauRowDt(id, xout, s->yPre, s->cmt, s->ns, neq, xcPost, s->gx, s->map,
+                      s->dDt, ind);
 }
 
 // Add the S^{pq} increments into yp (layout: matExp p-outer, ODE q-outer).
@@ -2519,9 +2540,7 @@ static inline int handle_evid(int evid, int neq,
         //   ddelta row: d(sens_xc_BY_p) += amt * dF[c][p]   (bioavailability)
         //   dtau   row: d(sens_xk_BY_p) += -J[k][c]*delta*dLag[c][p]  (lag time)
         // Sens compartment for (state k, param p) = nState + p*nState + k.  The
-        // physical Jacobian column J[.][c] is taken by a central difference of
-        // dydt (calc_jac is empty by default; this is a local df/dx, not the
-        // event-parameter FD this method replaces).
+        // saltation is exact (f(x-) - f(x+), _esDtauRow()).
         if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq) {
           int _np = _rxEsNParam, _ns = _rxEsNState;
           // Phase H1-dtau Leibniz term prerequisite: dS^p_k/dt BEFORE any of
@@ -2650,13 +2669,13 @@ static inline int handle_evid(int evid, int neq,
           // dtau row (lag time), only if the lag is modeled.  Jacobian column
           // J[.,cmt] source depends on _rxEsUseCalcJac: matExp()/indLin()
           // models have no functional dydt() (the primal system is solved by
-          // matrix-exponential propagation, not RHS evaluation, so a central
-          // difference of dydt is always zero for them) -- for those, read
+          // matrix-exponential propagation, not RHS evaluation, so dydt
+          // rows are always zero for them) -- for those, read
           // the column from calc_jac instead (populated by rxSensMatExp()'s
           // explicit df/dy lines, sized/strided to the physical state count
-          // to match how those lines are emitted). Ordinary ODE models keep
-          // the central-difference-of-dydt approach (calc_jac is normally an
-          // empty stub for them -- only populated by user-written df/dy).
+          // to match how those lines are emitted). Ordinary ODE models take
+          // it exactly from the sensitivity rows of dydt (_esJv(); calc_jac
+          // is normally an empty stub for them).
           // The saltation is exact: f(x-) - f(x+) with x+ = x- + delta*e_c
           // (the paper's -J[k][c]*delta is its linearization, wrong once f is
           // nonlinear in the states).
@@ -2799,7 +2818,7 @@ static inline int handle_evid(int evid, int neq,
                 _esDSaltDt = (double*) calloc((size_t)_ns, sizeof(double));
                 if (_esDSaltDt != NULL &&
                     !_esDtauRowDt(id, xout, yp, cmt, _ns, neq, yp[cmt] + _esDelta,
-                                  1.0, _esDSaltDt, ind)) {
+                                  1.0, _esGPre, _esDSaltDt, ind)) {
                   free(_esDSaltDt);
                   _esDSaltDt = NULL;
                 }

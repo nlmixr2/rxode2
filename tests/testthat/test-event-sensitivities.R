@@ -1678,6 +1678,34 @@ rxTest({
     expect_gt(max(abs(fdp)), 1)
   })
 
+  test_that("second-order moving-lag row is exact for a time-dependent nonlinear RHS at a late event", {
+    # d(saltation)/dtau needs J*f along the trajectory plus the explicit time
+    # partial; a time step proportional to |t| would be inexact here (t = 500)
+    ode <- "
+      alag(central) <- exp(tlag)
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl / v * central * (1 + 0.5 * sin(3 * t)) - vm * central^2
+    "
+    pars <- c(ka = 0.5, cl = 0.2, v = 10, vm = 0.003, tlag = log(0.5))
+    e <- et(amt = 100, time = 500, cmt = "central") |> et(seq(500.55, 505, by = 0.25))
+    m1 <- rxode2(ode, calcSens = "tlag", eventSens = "jump")
+    m2 <- rxode2(ode, calcSens = "tlag", calcSens2 = "tlag", eventSens = "jump")
+    .s <- function(m, p, v) {
+      rxSolve(m, e, p, atol = 1e-13, rtol = 1e-13, method = "dop853")[[v]]
+    }
+    s2 <- .s(m2, pars, "rx__sens_central_BY_tlag_BY_tlag__")
+    .fd <- function(h) {
+      p1 <- pars
+      p1["tlag"] <- pars["tlag"] + h
+      p2 <- pars
+      p2["tlag"] <- pars["tlag"] - h
+      (.s(m1, p1, "rx__sens_central_BY_tlag__") - .s(m1, p2, "rx__sens_central_BY_tlag__")) / (2 * h)
+    }
+    fd <- (4 * .fd(5e-4) - .fd(1e-3)) / 3
+    expect_gt(max(abs(fd)), 1)
+    expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-8)
+  })
+
   test_that("second-order dtau/lag row: mirror compartment symmetry (Phase H1-dtau)", {
     # S^{p,q} and S^{q,p} must be identical (Schwarz).  Before the Leibniz
     # term was added, S^{tlag,tf} validated correctly (tlag drives alag, so
