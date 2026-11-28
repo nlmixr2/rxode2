@@ -228,6 +228,43 @@
   )
 }
 
+#' Refuse third-order sensitivities with a parameter-dependent alag/rate/dur
+#'
+#' The third-order event jump is implemented for the dense, fixed-time
+#' bioavailability (F) jump only.  A modeled alag(), rate() or dur() that
+#' depends on a sensitivity parameter moves the event, and the third-order
+#' sensitivity states would silently miss that jump.
+#'
+#' @param obj Parsed model vars (or anything `rxModelVars()` accepts).
+#' @return invisibly `NULL`; called for the `stop()` side effect.
+#' @noRd
+.rxEventSens3MovingCheck <- function(obj) {
+  .map <- .rxEventSensMap(obj)
+  if (is.null(.map) || is.null(.map$map3)) {
+    return(invisible(NULL))
+  }
+  .mv <- rxModelVars(obj)
+  .prop <- .rxEventSensProp(.mv)
+  if (length(c(.prop$lagCmt, .prop$rateCmt, .prop$durCmt)) == 0L) {
+    return(invisible(NULL))
+  }
+  .d <- .rxEventSensDerivs(obj, map = .map)
+  .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")
+  .bad <- .kinds[vapply(names(.kinds), function(.k) nrow(.d[[.k]]) > 0L, logical(1))]
+  if (length(.bad) > 0L) {
+    stop(
+      "third-order sensitivities (calcSens3) are not supported with a modeled ",
+      paste(.bad, collapse = "/"),
+      " that depends on a sensitivity parameter: the third-order event jump ",
+      "is implemented for F (bioavailability) only, so the third-order ",
+      "sensitivities would be wrong; use calcSens/calcSens2 only, or fix the ",
+      "alag()/rate()/dur() to constants",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
 #' Detect an ODE compartment name colliding with a linCmt() reserved name
 #'
 #' An explicit `d/dt()` on a linCmt()-reserved compartment name

@@ -1564,6 +1564,26 @@ rxTest({
     }
   })
 
+  test_that("third-order sensitivities refuse a parameter-dependent alag/rate/dur", {
+    .body <- "
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl/v * central
+    "
+    .build3 <- function(.hdr) {
+      rxode2(paste0(.hdr, .body), calcSens = "tp", calcSens2 = "tp",
+             calcSens3 = "tp", eventSens = "jump")
+    }
+    expect_error(.build3("alag(depot) <- exp(tp)\n"), "calcSens3.*alag\\(\\)")
+    expect_error(.build3("rate(depot) <- exp(tp)*10\n"), "calcSens3.*rate\\(\\)")
+    expect_error(.build3("dur(depot) <- exp(tp)*3\n"), "calcSens3.*dur\\(\\)")
+    # a constant alag, F-only and no-modifier models still build
+    expect_no_error(.build3("alag(depot) <- 0.5\nf(depot) <- expit(tp)\n"))
+    expect_no_error(.build3("f(depot) <- expit(tp)\n"))
+    # the same models without calcSens3 are unaffected
+    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
+                           calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+  })
+
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {
     # tlag drives alag; tf drives F only (independent of tlag).  Differentiating
     # the 1st-order dtau jump (-J[k][c]*delta*dLag_p[c]) by the product rule

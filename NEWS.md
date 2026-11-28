@@ -270,6 +270,12 @@
 
 ## Bug fixes
 
+- Third-order sensitivities (`calcSens3`) now stop with an error when a
+  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter.
+  Only the fixed-time bioavailability (`f()`) event jump is implemented at
+  third order, so the third-order sensitivity states were silently wrong for a
+  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
+  are unchanged.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
