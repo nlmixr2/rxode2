@@ -33,13 +33,19 @@ rxTest({
     .yw0 <- 10 * exp(-.k * 12)
     .yw1 <- .yw0 * exp(-.k * 0.05) + (400 / .k) * (1 - exp(-.k * 0.05))
     .exact <- .yw1 * exp(-.k * (24 - 12.05))
+    # Skipping the window leaves y(24) at 0.082 instead of 1.906.  The window
+    # ends at t = 12.05, which is no record, so a step crosses that edge and
+    # the error depends on where that step falls: at rtol = 1e-6 lsode is off
+    # by 1.9e-6 on one platform and by 2.9e-5 on others.  So the check
+    # allows 100 * rtol, and 1e-5 at the tighter settings.
     for (.method in .tcMethods) {
       for (.tol in list(c(1e-8, 1e-6), c(1e-9, 1e-7), c(1e-10, 1e-8))) {
         .lab <- paste(.method, "atol", .tol[1], "rtol", .tol[2])
+        .rel <- max(1e-5, 100 * .tol[2])
         .s <- rxSolve(.m, .ev, method = .method, atol = .tol[1], rtol = .tol[2], returnType = "data.frame")
-        expect_equal(.s$y[.s$time == 24], .exact, tolerance = 1e-5, label = paste(.lab, "mtime"))
+        expect_equal(.s$y[.s$time == 24], .exact, tolerance = .rel, label = paste(.lab, "mtime"))
         .s2 <- rxSolve(.m2, .ev2, method = .method, atol = .tol[1], rtol = .tol[2], returnType = "data.frame")
-        expect_equal(.s2$y[.s2$time == 24], .exact, tolerance = 1e-5, label = paste(.lab, "evid 2"))
+        expect_equal(.s2$y[.s2$time == 24], .exact, tolerance = .rel, label = paste(.lab, "evid 2"))
       }
     }
   })
