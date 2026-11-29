@@ -1373,17 +1373,15 @@ mu = 1+bad ## nonstiff; 10 moderately stiff; 1000 stiff
   test_that("pow problems", {
     expect_error(rxode2parse("pow=3+4"), NA)
 
-    rxode2parse("pow=4\nif (CMT==5){pow = 3+1+pow(4, 3)}\npow2 = pow*2", code = "rxode2parse_test_code.c")
-    expect_true(file.exists("rxode2parse_test_code.c"))
-    if (file.exists("rxode2parse_test_code.c")) {
-      lines <- readLines("rxode2parse_test_code.c")
-      unlink("rxode2parse_test_code.c")
-      expect_false(file.exists("rxode2parse_test_code.c"))
-      expect_true(any(regexpr("+pow(4,3)", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("_rxNotFun_pow=", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("=_rxNotFun_pow*2", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("(_CMT==5)", lines, fixed = TRUE)) != -1)
-    }
+    lines <- withr::with_tempdir({
+      rxode2parse("pow=4\nif (CMT==5){pow = 3+1+pow(4, 3)}\npow2 = pow*2", code = "rxode2parse_test_code.c")
+      expect_true(file.exists("rxode2parse_test_code.c"))
+      readLines("rxode2parse_test_code.c")
+    })
+    expect_true(any(regexpr("+pow(4,3)", lines, fixed = TRUE) != -1))
+    expect_true(any(regexpr("_rxNotFun_pow=", lines, fixed = TRUE) != -1))
+    expect_true(any(regexpr("=_rxNotFun_pow*2", lines, fixed = TRUE) != -1))
+    expect_true(any(regexpr("(_CMT==5)", lines, fixed = TRUE)) != -1)
   })
 
   test_that("cmt/locf interaction", {
