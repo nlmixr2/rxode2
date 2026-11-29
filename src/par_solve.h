@@ -194,6 +194,34 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     }
     pushIgnoredDose(l, ind);
   }
+  // Final dose-tracking reset and sort of iniSubject()
+  static inline void iniSubjectFinish(int inLhs, int ncmt,
+                                      rx_solving_options_ind *ind,
+                                      rx_solving_options *op) {
+		ind->_newind = 1;
+		ind->dosenum = 0;
+		ind->tlast = NA_REAL;
+		ind->tfirst = NA_REAL;
+		ind->curDose = NA_REAL;
+		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
+			ind->solved = -1;
+		}
+    if (inLhs == 0 || op->neq == 0) {
+      // Sort for solving (inLhs==0), or for LHS-only models (neq==0) where no
+      // ODE solver ran.  When inLhs==1 and neq>0 the ODE solve loop already ran
+      // sortInd and may have re-sorted for state-dep lag; preserve that order so
+      // getSolve(i) positions in rxode2_df agree with the solve loop.
+      sortInd(ind);
+      if (inLhs == 0) ind->_newind = rxNewindFirst(ind);
+      // Note: op->badSolve is NOT checked here -- it is a shared global flag.
+      // In parallel mode another thread's failed solve would prevent THIS
+      // individual from initializing.  Bad-solve state is handled per-individual
+      // via localBadSolve / *rc in the caller.
+    }
+    ind->mainSorted = 1;
+		ind->ixds=ind->idx=0;
+    if (ncmt) ind->pendingDosesN[0] = 0;
+  }
 
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
 															 t_update_inis u_inis) {
@@ -394,29 +422,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
       // ind->mtime[evid-10] so using the correct final time is essential for the
       // output dataframe to show the actual event time, not the trigger time.
     }
-		ind->_newind = 1;
-		ind->dosenum = 0;
-		ind->tlast = NA_REAL;
-		ind->tfirst = NA_REAL;
-		ind->curDose = NA_REAL;
-		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
-			ind->solved = -1;
-		}
-    if (inLhs == 0 || op->neq == 0) {
-      // Sort for solving (inLhs==0), or for LHS-only models (neq==0) where no
-      // ODE solver ran.  When inLhs==1 and neq>0 the ODE solve loop already ran
-      // sortInd and may have re-sorted for state-dep lag; preserve that order so
-      // getSolve(i) positions in rxode2_df agree with the solve loop.
-      sortInd(ind);
-      if (inLhs == 0) ind->_newind = rxNewindFirst(ind);
-      // Note: op->badSolve is NOT checked here -- it is a shared global flag.
-      // In parallel mode another thread's failed solve would prevent THIS
-      // individual from initializing.  Bad-solve state is handled per-individual
-      // via localBadSolve / *rc in the caller.
-    }
-    ind->mainSorted = 1;
-		ind->ixds=ind->idx=0;
-    if (ncmt) ind->pendingDosesN[0] = 0;
+    iniSubjectFinish(inLhs, ncmt, ind, op);
 		return 1;
 	}
   // rxSolve(resetCancelsPending=TRUE): NONMEM cancels prior doses at a reset
