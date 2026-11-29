@@ -274,6 +274,14 @@
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
   rest of the generated code.
+- Forward sensitivities with respect to a parameter of a modeled `alag()` now
+  include that the lag moves the dose time `tad()`/`tlast()`/`tafd()`/
+  `tfirst()` read: the sensitivity equations (first and second order) carry
+  d(f)/d(tlast) times the dose-time sensitivity the solver records at each
+  dose, and the jump of the right-hand side at the moved dose is added.  They
+  disagreed with finite differences before.  Third-order and matrix-exponential
+  sensitivities of such a model are refused.  `tafd0()`/`tfirst0()` in a
+  sensitivity model also translate back from symengine.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

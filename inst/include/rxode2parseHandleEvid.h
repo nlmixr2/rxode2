@@ -7,6 +7,7 @@
 #include "rxode2EventTranslate.h"
 //#include "rxThreadData.h"
 #include "rxode2dataErr.h"
+#include "rxMemAlloc.h"
 #include "needSortDefines.h"
 
 #if defined(__cplusplus)
@@ -1532,6 +1533,234 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
 static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int cmt,
                                        double amt, double xout, double *yp);
 
+// Dose-time sensitivities tlast()/tfirst() (tad()/tafd()) read in the
+// sensitivity right-hand side as _rxTlS(i): the sensitivity of the
+// (lag-shifted) time of the last dose into each state and into any state,
+// then of the first dose likewise.  Slot k = cmt0, ns for any state, plus
+// ns + 1 for tfirst; i = k*np + p (first order), then
+// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
+static inline int _esTlNp2(int ns, int np, int neq) {
+  int np2 = _rxEsNParam2;
+  return (np2 > 0 && ns * (1 + np) + ns * np * np2 <= neq) ? np2 : 0;
+}
+
+// EVID 3 clears tlast (not tfirst): zero its slots.
+static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
+  if (ind->esTlS == NULL || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
+  memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
+}
+
+// The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
+static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
+                            const double *dLag, const double *d2Lag) {
+  memcpy(b + k * np, dLag + c * np, (size_t)np * sizeof(double));
+  if (np2 > 0) {
+    memcpy(b + 2 * (ns + 1) * np + k * (np * np2), d2Lag + c * (np * np2),
+           (size_t)np * np2 * sizeof(double));
+  }
+}
+
+// Dose-history values a dose updates (handleTlastInline()), swapped to
+// evaluate the right-hand side before or after it.
+typedef struct {
+  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
+  int dosenum;
+} _esTlHist;
+
+static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
+  _esTlHist o = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  ind->tlast = h->tlast; ind->tlastS[c] = h->tlastS;
+  ind->tfirst = h->tfirst; ind->tfirstS[c] = h->tfirstS;
+  ind->curDose = h->curDose; ind->curDoseS[c] = h->curDoseS;
+  ind->dosenum = h->dosenum;
+  *h = o;
+}
+
+// One dose's dose-time sensitivity work: dims, the alag() derivatives of
+// the event (tau_p = L, tau_q = LQ, tau_pq = L2), the full right-hand side
+// before it and the dose history before it.
+typedef struct {
+  int id, neq, c, ns, np, np2;
+  double xout;
+  double *yp, *L, *LQ, *L2, *rPre;
+  _esTlHist h;
+  rx_solving_options_ind *ind;
+} _esTl;
+
+// d(dF)/dt along x' (= rPre) at a fixed dose history, central difference;
+// dF = f(x; -) - f(x; +).
+static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
+  double at = s->xout < 0 ? -s->xout : s->xout;
+  double eps = 6e-6 * (at > 1.0 ? at : 1.0);
+  for (int sg = -1; sg <= 1; sg += 2) {
+    memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+    for (int k = 0; k < s->ns; k++) ys[k] += sg * eps * s->rPre[k];
+    for (int side = 0; side < 2; side++) {
+      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+      _esRhsFull(s->id, s->xout + sg * eps, ys, s->neq, rS, s->ind);
+      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+      double w = (side == 1 ? 0.5 : -0.5) * sg / eps;
+      for (int k = 0; k < s->ns; k++) dFt[k] += w * rS[k];
+    }
+  }
+}
+
+// Second-order part of _esTlJump() (ODE layout); rPost = full right-hand side
+// after the dose at S-, rS scratch.
+static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
+                              double *ys, double *rS, const double *map,
+                              const double *dFt) {
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+  for (int p = 0; p < np; p++) {
+    for (int k = 0; k < ns; k++) ys[ns + p * ns + k] += dF[k] * s->L[c * np + p];
+  }
+  _esRhsFull(s->id, s->xout, ys, s->neq, rS, s->ind); // R(S+; +)
+  for (int q = 0; q < np2; q++) {
+    int pq = _esQToP((double*)map, ns, np, np2, q);
+    double tq = s->LQ[c * np2 + q];
+    for (int p = 0; p < np; p++) {
+      double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
+      for (int k = 0; k < ns; k++) {
+        int i = ns + p * ns + k;
+        double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
+        if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
+        s->yp[ns * (1 + np) + k + ns * (p + q * np)] += v;
+      }
+    }
+  }
+}
+
+// Jump of switching f(x; history-) to f(x; history+) at the moving dose time
+// tau (x continuous).  With dF = f(x; -) - f(x; +), S^p+ = S^p- + dF*tau_p and
+//   S^{pq} += tau_q*(R_p(S-; -) - R_p(S+; +)) + tau_p*(R_q(S-; -) - R_q(S-; +))
+//           + tau_p*tau_q*d(dF)/dt + dF*tau_pq,
+// R_p the first-order sensitivity rows of the full right-hand side.  The
+// non-dosed first-order jump is also recorded in `defer`.
+static inline void _esTlJump(_esTl *s, double *defer) {
+  int ns = s->ns, np = s->np, neq = s->neq;
+  double *buf = (double*) rxMemCalloc(fixed, 3 * (size_t)neq + 2 * (size_t)ns, sizeof(double));
+  if (buf == NULL) return;
+  double *rPost = buf, *rS = rPost + neq, *ys = rS + neq, *dF = ys + neq, *dFt = dF + ns;
+  int any = 0;
+  if (_esRhsFull(s->id, s->xout, s->yp, neq, rPost, s->ind)) {
+    for (int k = 0; k < ns; k++) {
+      dF[k] = s->rPre[k] - rPost[k];
+      any |= dF[k] != 0.0;
+    }
+  }
+  double *map = (any && s->np2 > 0 && dLagJacEs != NULL) ?
+    _esRhsQ(s->id, s->xout, s->yp, ns, s->np2) : NULL;
+  if (map != NULL) {
+    _esTlDFdt(s, ys, rS, dFt);
+    _esTlJump2(s, dF, rPost, ys, rS, map, dFt);
+    free(map);
+  }
+  for (int p = 0; any && p < np; p++) {
+    for (int k = 0; k < ns; k++) {
+      double v = dF[k] * s->L[s->c * np + p];
+      s->yp[ns + p * ns + k] += v;
+      if (k != s->c && defer != NULL) defer[p * ns + k] += v;
+    }
+  }
+  free(buf);
+}
+
+// Grow ind->esTlS to n doubles (new slots 0); 0 on failure.
+static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
+  if (ind->esTlSCap >= n) return 1;
+  double *b = (double*) rxMemRealloc(indOwnAlloc, ind->esTlS, (size_t)n * sizeof(double));
+  if (b == NULL) return 0;
+  memset(b + ind->esTlSCap, 0, (size_t)(n - ind->esTlSCap) * sizeof(double));
+  ind->esTlS = b;
+  ind->esTlSCap = n;
+  return 1;
+}
+
+// alag() derivatives of this dose and, when they move it, the full
+// right-hand side before it; 1 when the dose time moves.
+static inline int _esTlLag(_esTl *s) {
+  int c = s->c, np = s->np, np2 = s->np2, moves = 0;
+  rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
+  for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
+  if (np2 > 0) {
+    rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
+    rxEsLag(d2LagEs, s->id, s->xout, s->yp, s->L2);
+    for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
+  }
+  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+    _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
+}
+
+// Does this dose of a forward-sensitivity solve need the dose-time work?
+static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
+  int ns = _rxEsNState, np = _rxEsNParam, c = ind->cmt;
+  return _rxEsActive && np > 0 && c >= 0 && c < ns && ns * (1 + np) <= neq &&
+    dLagEs != NULL && !ind->inLhs;
+}
+
+// Record the dose-time sensitivities of the dose just handled (slots of its
+// compartment and of any compartment; tfirst too when it was the first).
+static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
+  double *b = s->ind->esTlS;
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
+  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
+}
+
+// handleTlastInline() for a forward-sensitivity model: a dose moved by a
+// modeled alag() moves tlast()/tfirst() with it.  Records the dose-time
+// sensitivities and adds the jump of the right-hand side reading them; the
+// non-dosed first-order part is returned in *defer (caller frees).
+static inline void _esTlEvent(int id, double xout, double *yp, int neq,
+                              rx_solving_options_ind *ind, double **defer) {
+  _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
+             NULL, NULL, NULL, NULL, {0}, ind};
+  int ns = s.ns, np = s.np, c = s.c;
+  if (_esTlOn(ind, neq)) {
+    s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+    if (_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) {
+      s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
+    }
+  }
+  if (s.L == NULL) {
+    handleTlastInline(&xout, ind);
+    return;
+  }
+  s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
+  int moves = _esTlLag(&s);
+  int firstC = ISNA(ind->tfirstS[c]), firstAny = ISNA(ind->tfirst);
+  _esTlHist h = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  s.h = h;
+  handleTlastInline(&xout, ind);
+  if (ind->dosenum != h.dosenum) {
+    _esTlRecord(&s, firstC, firstAny);
+    if (moves && ind->esPendingJump != NULL) {
+      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+    }
+    if (moves) _esTlJump(&s, *defer);
+  }
+  free(s.L);
+}
+
+// The dose-time part of handle_evid() for a forward-sensitivity solve, run
+// just before it (its own handleTlastInline() is then a no-op).  Returns the
+// non-dosed first-order jump to defer, or NULL.
+static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int id,
+                               rx_solving_options_ind *ind) {
+  if (!_rxEsActive || isObs(evid) || isIgnoredDose(ind, ind->ixds)) return NULL;
+  getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  double *defer = NULL;
+  _esTlEvent(id, xout, yp, neq, ind, &defer);
+  return defer;
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -2921,9 +3150,15 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
+  double *esTlDefer = _esTlPre(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+                               yp, effectiveXout, neq[1], ind);
   int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                        ind->BadDose, ind->InfusionRate, ind->dose, yp,
                        effectiveXout, neq[1], ind);
+  if (esTlDefer != NULL) {
+    _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
+    free(esTlDefer);
+  }
   if (!ind->doSS &&
       updateModeledRates(rx, ind, *i, yp, ind->InfusionRate)) {
     ind->mainSorted = 0;

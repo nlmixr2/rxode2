@@ -321,6 +321,8 @@ static inline double _clamp(double x, double lo, double hi) {
 #define _tlast1(x) _ind->tlastS[x]
 #define _tlast00() (ISNA(_ind->tlast) ? 0 : _ind->tlast)
 #define _tlast01(x) (ISNA(_ind->tlastS[x]) ? 0 : _ind->tlastS[x])
+// dose-time sensitivity slot i of tlast()/tfirst() (rxode2parseHandleEvid.h)
+#define _rxTlS(i) ((_ind->esTlS != NULL && (i) < _ind->esTlSCap) ? _ind->esTlS[i] : 0.0)
 #define _tfirst0()  _ind->tfirst
 #define _tfirst00()  (ISNA(_ind->tfirst) ? 0 : _ind->tfirst)
 #define _tfirst1(x) _ind->tfirstS[x]

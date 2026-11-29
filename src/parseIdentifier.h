@@ -40,8 +40,9 @@ static inline void recordIndLinRef(int symbolIx) {
 }
 
 static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
-  // Handles identifiers, add it as a symbol if needed.
-  if (isIdentifier(ni, name)) {
+  // Handles identifiers, add it as a symbol if needed (a dose-time
+  // sensitivity slot is not a symbol).
+  if (isIdentifier(ni, name) && !rxIsTlSlot(value)) {
     int symbolIx;
     if (new_or_ith(value)){
       // If it is new, add it

@@ -4463,7 +4463,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           ")"
         )
         return(.ret)
-      } else if (any(paste(.ret0[[1]]) == c("tlast", "tfirst", "dose", "podo", "tlast0", "first0", "dose0", "podo0"))) {
+      } else if (
+        any(paste(.ret0[[1]]) == c("tlast", "tfirst", "dose", "podo", "tlast0", "tfirst0", "first0", "dose0", "podo0"))
+      ) {
         if (length(.ret0) == 1L) {
           return(paste0(.ret0[[1]], "()"))
         } else if (length(.ret0) == 2L) {

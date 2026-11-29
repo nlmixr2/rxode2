@@ -242,6 +242,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     if (ind->esPendingJump != NULL) {
       memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
     }
+    if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
 		for (int j = ncmt; j--;) {
@@ -468,6 +469,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     }
     ind->tlast   = NA_REAL;
     ind->curDose = NA_REAL;
+    _esTlReset(ind, neq[0]);
   }
 
 #if defined(__cplusplus)

@@ -1169,6 +1169,7 @@
     }
     .q2 <- unique(map$map2$q)
     .rows <- list()
+    .tl <- if (length(cmts) > 0L) .rxTlSensInfo(.model, .states, .params)
     for (.c in cmts) {
       for (.kIdx in seq_along(.states)) {
         .kName <- .states[.kIdx]
@@ -1179,6 +1180,12 @@
         .fSym <- get(.fSymName, envir = .model)
         for (.q in .q2) {
           .dF <- .rxEventSensDSym(.fSym, .q, .states)
+          # the dose time tlast()/tfirst() read moves with q
+          .qp <- match(.q, .params) - 1L
+          for (.tc in if (is.na(.qp)) NULL else .tl$calls) {
+            .t <- .rxTlD(.fSym, .tc$call) * .rxTlSym(.tl, .tc, .qp)
+            if (paste(.t) != "0") .dF <- if (is.null(.dF)) .t else .dF + .t
+          }
           if (is.null(.dF)) {
             next
           }
@@ -1268,6 +1275,7 @@
       perl = TRUE
     )
   }
+  expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
 }
 

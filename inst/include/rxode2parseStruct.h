@@ -590,6 +590,12 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // Event ("jump") sensitivities: the dose-time sensitivities tlast()/tfirst()
+  // (tad()/tafd()) read in the sensitivity right-hand side as _rxTlS(i), set
+  // at each dose (handle_evid) and reset in iniSubject().  Owned by the
+  // subject, freed in rxFreeInd().
+  double *esTlS;
+  int     esTlSCap;    /* allocated doubles in esTlS */
 };
 
 typedef struct rx_solve_s {

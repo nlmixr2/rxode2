@@ -12,6 +12,7 @@ static inline int wprintSpecialValue(char *value) {
     nodeAmt(value) ||
     nodeTlast(value) ||
     nodePtr(value) ||
+    nodeTlS(value) ||
     nodeIsObs(value) ||
     nodeNaN(value) ||
     nodeNA(value) ||
@@ -77,7 +78,7 @@ static inline int rxgIsStateIdentifier(char *value) {
   for (int k = 0; _rxgStateIdsI[k] != NULL; k++) {
     if (!rxstrcmpi(_rxgStateIdsI[k], value)) return 1;
   }
-  return mixSelNum(value, NULL) != 0;
+  return mixSelNum(value, NULL) != 0 || rxIsTlSlot(value) != 0;
 }
 
 // Identifiers whose C reads solver state make the model not GPU safe

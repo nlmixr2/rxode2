@@ -2143,42 +2143,48 @@ rxTest({
       et(amt = 100, cmt = "depot") |>
       et(amt = 100, time = 6, cmt = "depot") |>
       et(seq(0.9, 12, by = 0.7))
-    # the *0 forms read 0 (not NA) before the lagged first dose lands
-    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "tad()")) {
+    # the *0 forms read 0 (not NA) before the lagged first dose lands; the lag
+    # moves the dose time tlast()/tfirst() read, so eta_lag is checked too.
+    # References are finite differences of the sensitivity model's own states
+    # (its right-hand side reads tad0(x) as t - tlast0(x), which differs from
+    # tad0(x) before the first dose into x).
+    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "(t-tlast0(depot))^2", "tad()", "tafd0(depot)")) {
       .ode <- sprintf(
         "
         ka <- exp(tka + eta_ka)
         cl <- exp(tcl)
         v  <- exp(tv)
         alag(depot) <- exp(tlag + eta_lag)
-        d/dt(depot)   <- -ka * depot
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
         d/dt(central) <-  ka * depot - cl / v * central - 0.02 * %s * central",
+        .h,
         .h
       )
       .p <- c("eta_ka", "eta_lag")
       m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
       m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
-      mf <- rxode2(.ode, eventSens = "fd")
       .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-12, rtol = 1e-12)
       s2 <- .sol(m2, pars)
       s1 <- .sol(m1, pars)
       expect_equal(s1$central, s2$central)
-      .fd <- function(m, nm, a, h = 1e-5) {
-        pp <- pm <- pars
-        pp[a] <- pp[a] + h
-        pm[a] <- pm[a] - h
-        (.sol(m, pp)[[nm]] - .sol(m, pm)[[nm]]) / (2 * h)
+      # Richardson central difference
+      .fd <- function(m, nm, a, h = 1e-3) {
+        .d <- function(h) {
+          pp <- pm <- pars
+          pp[a] <- pp[a] + h
+          pm[a] <- pm[a] - h
+          (.sol(m, pp)[[nm]] - .sol(m, pm)[[nm]]) / (2 * h)
+        }
+        (4 * .d(h / 2) - .d(h)) / 3
       }
-      # compared for eta_ka only: d(tad)/d(lag) (tlast moves with the lag) is not
-      # tracked by the sensitivities; eta_lag is carried so the dLagJac code is built
-      for (.a in "eta_ka") {
+      for (.a in .p) {
         .nm <- paste0("rx__sens_central_BY_", .a, "__")
-        expect_equal(s1[[.nm]], .fd(mf, "central", .a), tolerance = 1e-5, label = paste(.h, .a))
-        for (.b in "eta_ka") {
+        expect_equal(s1[[.nm]], .fd(m1, "central", .a), tolerance = 1e-6, label = paste(.h, .a))
+        for (.b in .p) {
           expect_equal(
             s2[[paste0("rx__sens_central_BY_", .a, "_BY_", .b, "__")]],
             .fd(m1, .nm, .b),
-            tolerance = 1e-4,
+            tolerance = 1e-5,
             label = paste(.h, .a, .b)
           )
         }

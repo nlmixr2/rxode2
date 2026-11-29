@@ -2,6 +2,7 @@
 #define __TRAN_H__
 #include <stdio.h>
 #include <ctype.h>
+#include <string.h>
 #include <errno.h>
 extern int needSort;
 void updateSyntaxCol(void);
@@ -9,6 +10,15 @@ void trans_syntax_error_report_fn(char *err);
 void parseFree(int last);
 #include "rxPrintfFormat.h"
 void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
+
+// rx__tls_<n>__: internal dose-time sensitivity slot n (C: _rxTlS(n)); returns
+// the number of digits, 0 when `s` is not such a name
+static inline int rxIsTlSlot(const char *s) {
+  if (strncmp(s, "rx__tls_", 8) != 0) return 0;
+  int n = 0;
+  while (s[8 + n] >= '0' && s[8 + n] <= '9') n++;
+  return (n > 0 && !strcmp(s + 8 + n, "__")) ? n : 0;
+}
 
 SEXP _rxode2parse_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
                         SEXP isEscIn, SEXP inME, SEXP goodFuns, SEXP fullPrintIn);

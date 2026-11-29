@@ -530,6 +530,12 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
   # still moves within the step and still has to take the iterating driver.
   .cmtSe <- c(.statesSe, vapply(.rxLinCmt(.mv), .toSe, character(1), USE.NAMES = FALSE))
   .parSe <- vapply(unique(c(calcSens, calcSens2, calcSens3)), .toSe, character(1))
+  if (!is.null(.rxTlSensInfo(.env, .states, .parSe[calcSens]))) {
+    stop(
+      "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
+      call. = FALSE
+    )
+  }
 
   # 2. Split the system the way indLin() does: dX/dt = A.X + F(X), with A
   #    CONSTANT IN THE STATES.  That is the premise of the matrix exponential
