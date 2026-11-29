@@ -268,6 +268,18 @@
   parsed model instead of the recursive R walker, with identical output; the
   R walker stays as a fallback (`bench/rxPrune.R`, #1772).
 
+- The model variable `rxSsAdvance` is `1` while the solver advances a
+  steady-state dose and `0` otherwise, so `d/dt(auc) <- (1 - rxSsAdvance)*cp`
+  keeps the steady-state history out of an accumulating compartment; an
+  `ss = 2` dose keeps such a compartment's value rather than adding it to
+  itself (#1797).
+
+- `rxSolve(ssCmt =)` names the compartments the steady-state advance solves,
+  or with `-` the ones it leaves out (`ssCmt = "-auc"`).  A compartment left
+  out, with its sensitivities, is not tested for convergence and keeps its
+  value from just before the steady-state dose, so an AUC compartment no
+  longer runs the advance to `maxSS` (#1797).
+
 ## Bug fixes
 
 - Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
@@ -1281,6 +1293,52 @@
   a sensitivity parameter, which it does not support, instead of silently
   leaving those terms out.  Constant modifiers still solve.
 
+- An observation at the time of a replace or multiply (`evid = 5`/`6`),
+  including one at the first time, right after a reset or at the last
+  record time, now reads the post-event adjoint sensitivity with
+  `method = "cvodesadj"` and `method = "abs"`; before, it read the
+  pre-event one.  `method = "liblsodaadj"` now applies the events at the
+  last record time (a replace, multiply, reset, dose with a modeled `f()`
+  or `ss = 1` dose) to an observation there; an `ss = 1` dose there was up
+  to about 360 off.
+
+- A subject whose `method = "cvodesadj"` adjoint solve fails now returns
+  `NA` states and sensitivities, as a failed forward solve does; before, it
+  kept finite states with zero sensitivities.  Its forward pass also stops
+  at `maxsteps` steps per output interval, like the other solvers.
+
+- The adjoint bioavailability (`f()`) sensitivity of a steady-state
+  (`ss = 1`) fixed-rate or fixed-duration infusion longer than its dosing
+  interval is now included, in the steady-state term and for the infusions
+  of the earlier periods that are still running; before, it was wrong in
+  every adjoint method that supports ss.  `method = "liblsodaadj"` also keeps the `f()` term
+  of a fixed-duration infusion that is still running at the last record.
+  With such an infusion lasting an exact multiple of `ii`, the state sits at
+  an equilibrium that the error control cannot see past, so `liblsodaadj`
+  needs a small `hmax` (its error falls as `hmax^2`) and `dop853s` a finite
+  one; `?rxSolveAdjointRk4` says so.
+
+- A replace, multiply or reset at the time of a steady-state (`ss = 1`) dose
+  no longer changes the adjoint sensitivities in the `rk4s` family of
+  methods: the ss dose replaces the whole state, but the jumps recorded
+  before it were transposed into its steady-state term (off by up to about
+  150).  The same holds for a continuous steady-state infusion (`ss = 1`,
+  `amt = 0`), in `liblsodaadj` too (off by up to about 400).
+
+- Other same-time events around a steady-state dose now give the right
+  adjoint sensitivities: a replace, multiply or reset at the time of an
+  `ss = 2` dose (`rk4s` family, off by up to 120); several `ss = 1` doses at
+  the first time, where the last sets the steady state (`rk4s` family, and
+  `liblsodaadj` with `f()`, off by up to 66; in the `rk4s` family an `ss = 1` or
+  `ss = 2` bolus after a continuous ss infusion at the same time read its
+  interval as 0, off by up to 355); and, in `liblsodaadj`, a plain
+  dose at the time of an `ss = 1` dose, which was included in the
+  steady-state period (off by up to 43).
+
+- `method = "abs"` now includes the bioavailability (`f()`) and lag-time
+  (`alag()`) adjoint sensitivities of a bolus dose.  It still refuses them,
+  and modeled `rate()` and `dur()`, for infusion doses.
+
 - With `method = "cvodesadj"`, and with `method = "liblsodaadj"` when
   nothing was integrated between resets, an observation recorded at the
   time of a reset (`evid = 3`) returned the pre-reset sensitivity; it now
@@ -1289,12 +1347,17 @@
 - A dose that follows a reset at the same time (`evid = 4`, or `evid = 3`
   and a dose at one time) lost its bioavailability (`f()`) adjoint
   sensitivity in the `rk4s` family of methods and in
-  `method = "liblsodaadj"`; it is now kept (in liblsodaadj, when it is the
-  only dose at that time).  Events at the same step are
+  `method = "liblsodaadj"`; it is now kept.  Events at the same step are
   now transposed in reverse order in the `rk4s` family, which also fixes a
   dose together with a replace or multiply at one time.  The bioavailability
   that `f()` applies to a replace or multiply value is still missing from
   the adjoint sensitivities.
+
+- Several events at one time (doses, replaces, multiplies and resets) now
+  give the right adjoint sensitivities with `method = "liblsodaadj"` and
+  `method = "abs"`, which kept only the first of them.  The liblsodaadj
+  self-check replay (`RX_LSADJ_SELFCHECK`) also starts from a
+  parameter-dependent initial condition and restores it at a reset.
 
 - A steady-state (`ss = 1`) dose after the first record no longer gives
   wrong adjoint sensitivities: in the `rk4s` family the observations
