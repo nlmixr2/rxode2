@@ -68,6 +68,28 @@ rxTest({
     }
   }
 
+  test_that("a time switch is exact with dense output", {
+    .code <- .tswModel("kx <- 0.3 * (t >= exp(ltsw + 0.2 * lka))")
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = .ps)
+    for (.meth in c("dop853", "dop5")) {
+      .slv <- function(m, p) {
+        .d <- as.data.frame(rxSolve(m, p, .ev, method = .meth, dense = TRUE, atol = 1e-12, rtol = 1e-12))
+        .d <- .d[.d$time %in% .obs, ]
+        .d[!duplicated(.d$time), ]
+      }
+      .s1 <- .slv(.m1, .th)
+      for (.p in .ps) {
+        .f <- .rich(function(x) .slv(.m0, x)$center, .p, h = 1e-2)
+        expect_lt(
+          max(abs(.s1[[paste0("rx__sens_center_BY_", .p, "__")]] - .f)) / max(abs(.f)),
+          1e-6,
+          label = paste(.meth, .p)
+        )
+      }
+    }
+  })
+
   test_that("the plain model is not rewritten; a fixed switch stays a plain value", {
     .code <- .tswModel("kx <- 0.3 * (t >= exp(ltsw))")
     expect_false(grepl("rx_tsw_", rxNorm(rxode2(.code))))

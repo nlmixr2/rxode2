@@ -66,6 +66,53 @@ rxTest({
     }
   }
 
+  test_that("moving mtime() sensitivities are exact with dense output and with delay()", {
+    # a dense driver interpolated over the mtime() record and lost the jump; a
+    # delay() model always solves densely
+    .code0 <- .mtModel("kx <- 0.3 * (t >= tsw)")
+    .codeD <- sub(
+      "* center\n",
+      "* center + 0.05 * delay(center, 0.5)\n",
+      .code0,
+      fixed = TRUE
+    )
+    .obsD <- c(.obs, 2.3, 2.6, 3)
+    .evD <- et(amt = 320, cmt = "depot") |> et(.obsD)
+    for (.cs in list(
+      list(.code0, "dop853", TRUE, .ev, .obs),
+      list(.code0, "dop5", TRUE, .ev, .obs),
+      list(.codeD, "dop853", TRUE, .evD, .obsD),
+      list(.codeD, "liblsoda", FALSE, .evD, .obsD)
+    )) {
+      .m0 <- rxode2(.cs[[1]])
+      .m1 <- rxode2(.cs[[1]], calcSens = .ps)
+      .slv <- function(m, p) {
+        .d <- suppressWarnings(as.data.frame(rxSolve(
+          m,
+          p,
+          .cs[[4]],
+          method = .cs[[2]],
+          dense = .cs[[3]],
+          atol = 1e-12,
+          rtol = 1e-12
+        )))
+        .d <- .d[.d$time %in% .cs[[5]], ]
+        .d[!duplicated(.d$time), ]
+      }
+      .s1 <- .slv(.m1, .th)
+      for (.p in .ps) {
+        # relative to the largest value: the sensitivities cross zero, and
+        # the finite difference of an adaptive dense solve is noisy at h < 1e-2
+        .f <- .rich(function(x) .slv(.m0, x)$center, .p, h = 1e-2)
+        expect_lt(
+          max(abs(.s1[[paste0("rx__sens_center_BY_", .p, "__")]] - .f)) / max(abs(.f)),
+          1e-6,
+          label = paste(.cs[[2]], .cs[[3]], grepl("delay", .cs[[1]]), .p)
+        )
+      }
+    }
+  })
+
   test_that("a switch at an expression of a moving mtime() is its own switch time", {
     # exactness: test-time-switch-sens.R
     .m <- rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps)

@@ -3026,6 +3026,16 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   free(b);
 }
 
+// An observation record a dense driver may interpolate over.  An mtime()
+// record (EVID 10-99) of an event-sensitivity solve is not one: _esMtJump()
+// must run there (handleEvid1()) and the integration must restart from the
+// jumped sensitivities, so the record is a stopping point like a dose.  The
+// dense drivers and the delay() tcrit use this instead of isPassObs().
+static inline int isPassObsEs(int evid) {
+  return isPassObs(evid) &&
+    !(evid >= 10 && evid <= 99 && _rxEsActive && dMtEs != NULL);
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;

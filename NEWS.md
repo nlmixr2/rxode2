@@ -279,6 +279,9 @@
   as a parameter).  A comparison of time with an expression of such a variable
   (`t >= tsw + 1`), third-order sensitivities and `matExp()`/`indLin()` models
   are refused.
+  With dense output (`dense = TRUE`, and every `delay()` model) the `mtime()`
+  record is a stopping point of the integration, so the jump is applied there
+  too.
 
 - The same exact jump applies to a switch written without `mtime()`: in a
   sensitivity model a comparison of time with an expression of the
