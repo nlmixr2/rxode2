@@ -15,6 +15,7 @@
 #ifndef __RX_CSE_B_H__
 #define __RX_CSE_B_H__
 
+#include <vector>
 #include "rxCseCtx.h"
 #include "rxCseNode.h"
 #include "rxCseNum.h"
@@ -61,13 +62,15 @@ static inline const char *csBFold(csCtx *c, double a, const char *op, double b) 
 }
 
 static inline const char *csBCall(csCtx *c, D_ParseNode *pn) {
-  D_ParseNode *args[SE_ARGS_MAX_DEPTH];
   const char *out;
   int n = 0, i, nch = d_get_number_of_children(pn);
+  /* sized by the call: a param() statement can list any number */
+  int na = nch == 4 ? seArgsCountT(csPt, d_get_child(pn, 2)) : 1;
+  std::vector<D_ParseNode *> args((size_t) na);
   out = seCat(csArena(c), csNodeText(csArena(c), d_get_child(pn, 0)), "(",
               NULL, NULL, NULL, NULL);
   if (nch == 4) {
-    n = seArgsFlattenT(csPt, d_get_child(pn, 2), args, SE_ARGS_MAX_DEPTH);
+    n = seArgsFlattenT(csPt, d_get_child(pn, 2), args.data(), na);
     if (n < 0) return seFail(csArena(c));
     for (i = 0; i < n; i++) {
       const char *a = csB(c, args[i]);

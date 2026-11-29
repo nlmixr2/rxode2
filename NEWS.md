@@ -2,6 +2,11 @@
 
 ## New features
 
+- The C common-subexpression pass of `rxOptExpr()` takes calls and
+  `param()` statements with more than 32 arguments.  It declined them, so a
+  large model (a `param()` list of many parameters) fell back to the much
+  slower R walker for every chunk.  The optimized text is the same.
+
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
