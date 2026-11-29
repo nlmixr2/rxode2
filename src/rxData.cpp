@@ -4088,11 +4088,14 @@ static inline void rxEv1SetKeep(List &tmpL) {
   keepFcovType = keep0[1];
 }
 
-// No class is "rxEtTrans" (a translated table is "rxEtTran"), so every data
-// frame, translated or not, goes through etTransR(): it re-translates a
-// table made for another model and returns one made for this model as it
-// is.  Skipping translated tables here would solve one made for another
-// model with that model's layout.
+// Translates a data frame for model obj with etTransR() and reads the
+// translation's ids, keep covariates and columns.  etTransR() hands back a
+// table already translated for obj as it is and translates any other one,
+// including a table translated for another model, whose columns and covariate
+// positions follow that model.  It is called for obj's own table too: the
+// Rcpp export it reaches syncs R's random number state, so the call is part
+// of a seeded rxSolve()'s random numbers, and skipping it would change what
+// a seeded solve draws from an already translated table.
 static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                                  RObject &ev1, rxSolve_t* rxSolveDat,
                                  rx_solve *rx, Function &etTransR) {
@@ -4199,7 +4202,7 @@ static inline void rxSolve_ev1Update(const RObject &obj,
   if (rxIs(ev1, "rxEt")) {
     rxEv1UpdateRxEt(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
-  if (rxIs(ev1, "data.frame") && !rxIs(ev1, "rxEtTrans")) {
+  if (rxIs(ev1, "data.frame")) {
     rxEv1UpdateDf(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
   rx->hasFactors=0;

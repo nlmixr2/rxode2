@@ -1378,6 +1378,30 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
 }
 
 List rxModelVars_(const RObject &obj); // model variables section
+
+// The ".rxode2.lst" of inData when it is a table etTrans() translated for the
+// model whose lib.name is libName, R_NilValue otherwise: an untranslated
+// table, or one translated for another model, whose columns and covariate
+// positions follow that model
+static SEXP rxEtTranLstFor(SEXP inData, const std::string &libName) {
+  if (!Rf_inherits(inData, "rxEtTran")) return R_NilValue;
+  List e0 = Rf_getAttrib(Rf_getAttrib(inData, R_ClassSymbol), Rf_install(".rxode2.lst"));
+  if (libName != as<std::string>(e0[RxTrans_lib_name])) return R_NilValue;
+  return e0;
+}
+
+// Whether etTrans(inData, obj, allTimeVar = FALSE) hands back inData as it
+// is: inData was translated for model obj, and not with allTimeVar (a table
+// etTrans() collapses)
+bool rxEtTranForModel(SEXP inData, const RObject &obj) {
+  if (!Rf_inherits(inData, "rxEtTran")) return false;
+  List mv = rxModelVars_(obj);
+  CharacterVector trans = mv[RxMv_trans];
+  SEXP e0 = rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name]));
+  if (Rf_isNull(e0)) return false;
+  return !asBool(VECTOR_ELT(e0, RxTrans_allTimeVar), "allTimeVar");
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate
@@ -1499,8 +1523,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     // table returned below gets its own, and inData keeps the caller's
     CharacterVector cls = Rf_shallow_duplicate(Rf_getAttrib(inData, R_ClassSymbol));
     List e0 = cls.attr(".rxode2.lst");
-    if (as<std::string>(trans[RxMvTrans_lib_name]) ==
-        as<std::string>(e0[RxTrans_lib_name])){
+    if (!Rf_isNull(rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name])))) {
       if (asBool(e0[RxTrans_allTimeVar], "allTimeVar") && !allTimeVar){
         LogicalVector sub0 = as<LogicalVector>(e0[RxTrans_sub0]);
         int baseSize = as<int>(e0[RxTrans_baseSize]);
