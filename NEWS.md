@@ -23,6 +23,12 @@
   depending only on their arguments; register one with `rxImpureFun()` to
   keep its lines per call.
 
+- `rxOptExpr()` gives an expensive call (`exp()`, `log()`, `pow()`, ...) its own
+  temporary by default, even when it appears only once
+  (`options(rxode2.optExprExpensive = FALSE)` restores the old behavior), so a
+  parameter-only call inside `d/dt()` or another per-call line becomes a
+  statement the subject-level values compute once per subject (#1726).
+
 - Downstream packages that run several models on one solve enable each for
   the solve with `rxSubjConstEnable()`, give each its own block of
   subject-level values with `rxSetIndCache()`, and clear an individual's
