@@ -163,13 +163,20 @@ static inline int handleCmtPropertyCmtOrder(nodeInfo ni, char *name, char *v) {
   return 0;
 }
 
+// A compartment property statement (f(), alag(), dur(), rate(), past(),
+// indLin()) or a cmt() statement; *isCmt is set for the latter.
+static inline int isCmtPropertyNode(nodeInfo ni, char *name, int *isCmt) {
+  *isCmt = 0;
+  if (nodeHas(fbio) || nodeHas(alag) || nodeHas(dur) || nodeHas(rate) ||
+      nodeHas(past) || nodeHas(indLin_prop)) {
+    return 1;
+  }
+  return (*isCmt = nodeHas(cmt_statement));
+}
+
 static inline int handleCmtProperty(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn) {
   int isCmt = 0;
-  if ((nodeHas(fbio) || nodeHas(alag) ||
-       nodeHas(dur) || nodeHas(rate) || nodeHas(past) ||
-       nodeHas(indLin_prop) ||
-       (isCmt = nodeHas(cmt_statement))) &&
-      i==2) {
+  if (i == 2 && isCmtPropertyNode(ni, name, &isCmt)) {
     char *v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
     int hasLhs=isCmtLhsStatement(ni, name, v);
     int from = (isCmt || nodeHas(indLin_prop)) ? fromCMT : fromCMTprop;
