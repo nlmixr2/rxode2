@@ -38,7 +38,7 @@ enum {
   SE_K_DERIVATIVE,
   SE_K_SUBS,
   SE_K_MAXMIN,
-  SE_K_DOSE          /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0 */
+  SE_K_DOSE          /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
 };
 
 /* properties that cut across the branches */
@@ -107,11 +107,11 @@ static const seFnInfo seFnTab[] = {
   {"first0",    SE_K_DOSE, 0, NULL, NULL, NULL, NULL},
   {"dose0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"podo0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  {"tad0",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  {"tafd0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   /* the rest of .rxToSEDualVarFunction */
   {"tad",       SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
-  {"tad0",      SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tafd",      SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
-  {"tafd0",     SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst0",   SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dosenum",   SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dosenum0",  SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},

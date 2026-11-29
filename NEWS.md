@@ -270,6 +270,12 @@
 
 ## Bug fixes
 
+- A sensitivity model (`calcSens`) no longer changes the solution of a model
+  using `tad0()` or `tafd0()` before the first dose: symengine read them as
+  `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
+  stay `tad0()` / `tafd0()` calls (`tafd0()` in a sensitivity model also no
+  longer fails with "'tfirst0' not supported").
+
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

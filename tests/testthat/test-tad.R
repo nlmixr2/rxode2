@@ -2021,4 +2021,41 @@ rxTest({
 
     mod2 <- mod2()
   })
+
+  test_that("calcSens keeps tad0()/tafd0() at 0 before the first dose (sensitivity model primal)", {
+    ev <- et(amt = 100, cmt = "depot", time = 1) |>
+      et(amt = 50, cmt = "central", time = 3) |>
+      et(seq(0, 6, by = 0.5))
+    p <- c(tka = log(1.2), tcl = log(2), tv = log(10), eta_ka = 0)
+    .cmp <- function(m) {
+      s0 <- as.data.frame(rxSolve(rxode2(m), ev, p, inits = c(eff = 1), atol = 1e-10, rtol = 1e-10))
+      s1 <- as.data.frame(rxSolve(
+        rxode2(m, calcSens = "eta_ka"),
+        ev,
+        p,
+        inits = c(eff = 1),
+        atol = 1e-10,
+        rtol = 1e-10
+      ))
+      for (.s in c("depot", "central", "eff", "eff0")) {
+        expect_equal(s1[[.s]], s0[[.s]], tolerance = 1e-7, info = .s)
+      }
+      # 0 before the first dose (t = 1)
+      expect_equal(s1$eff0[s1$time <= 1], rep(0, sum(s1$time <= 1)))
+    }
+    .cmp(
+      "ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central - 0.05 * tad0(central) * central
+      d/dt(eff) <- -0.1 * eff + 0.3 * tad0(central)
+      d/dt(eff0) <- 0.02 * tad0()"
+    )
+    .cmp(
+      "ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      d/dt(eff) <- -0.1 * eff + 0.1 * tafd0(central)
+      d/dt(eff0) <- 0.02 * tafd0()"
+    )
+  })
 })

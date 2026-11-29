@@ -83,9 +83,10 @@ static const char *rtCallPath(seCtx *ctx) {
 }
 
 /* .rxToSEDualVarFunction: names that are both a variable and a function.  Used
-   bare they mean the call, and the tad/tafd family expands to a difference
-   from the dosing time.  Without this the emitter passed them through as
-   plain symbols, which test-dsl.R caught and the fixture did not. */
+   bare they mean the call, and tad/tafd expand to a difference from the
+   dosing time (tad0/tafd0 stay calls: they are 0 before the first dose).
+   Without this the emitter passed them through as plain symbols, which
+   test-dsl.R caught and the fixture did not. */
 typedef struct { const char *name, *expr; } rtDual;
 
 static const rtDual rtDuals[] = {
@@ -99,9 +100,9 @@ static const rtDual rtDuals[] = {
   {"podo0",   "podo0()"},
   {"dosenum", "dosenum()"},
   {"tad",     "(t-tlast())"},
-  {"tad0",    "(t-tlast0())"},
+  {"tad0",    "tad0()"},
   {"tafd",    "(t-tfirst())"},
-  {"tafd0",   "(t-tfirst0())"}
+  {"tafd0",   "tafd0()"}
   /* dosenum0 is deliberately absent: rxToSE() raises "function 'dosenum0' or
      its derivatives are not supported", so it goes to the R walker to get the
      message right */
