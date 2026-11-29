@@ -1415,7 +1415,9 @@
     .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = model)
     if (any(.rxEventSensFreeSyms(.e) %in% .p)) {
       stop(
-        "'", .cmp[1L], "' compares time with an expression of an mtime() variable that moves with a ",
+        "'",
+        .cmp[1L],
+        "' compares time with an expression of an mtime() variable that moves with a ",
         "sensitivity parameter; compare time with the variable itself (as `t >= tsw`)",
         call. = FALSE
       )
