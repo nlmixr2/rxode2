@@ -23,11 +23,13 @@ rxTest({
     expect_false(file.exists("udf.c"))
   }
 
-  .w <- which(grepl("b =_udf(\"udf\",", lines, fixed = TRUE))
-  expect_true(length(.w) > 0)
-
-  .w <- which(grepl("double __udf[2]", lines, fixed = TRUE))
-  expect_true(length(.w) > 0)
+  # the one call passes udf()'s two arguments through a two-element buffer,
+  # which every generated function declares the same way
+  expect_identical(
+    grep("_udf(\"udf\"", lines, fixed = TRUE, value = TRUE),
+    "  b =_udf(\"udf\", __udf, 2, (double) x,(double)y);"
+  )
+  expect_identical(unique(grep("__udf[", lines, fixed = TRUE, value = TRUE)), "  double __udf[2];")
 
   e <- et(1:10) |> as.data.frame()
 

@@ -1379,10 +1379,12 @@ mu = 1+bad ## nonstiff; 10 moderately stiff; 1000 stiff
       lines <- readLines("rxode2parse_test_code.c")
       unlink("rxode2parse_test_code.c")
       expect_false(file.exists("rxode2parse_test_code.c"))
-      expect_true(any(regexpr("+pow(4,3)", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("_rxNotFun_pow=", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("=_rxNotFun_pow*2", lines, fixed = TRUE) != -1))
-      expect_true(any(regexpr("(_CMT==5)", lines, fixed = TRUE)) != -1)
+      # the pow() call stays a call; the variable pow, assigned twice, is
+      # renamed so it cannot shadow the function
+      expect_equal(sum(grepl("+pow(4,3)", lines, fixed = TRUE)), 1L)
+      expect_equal(sum(grepl("_rxNotFun_pow=", lines, fixed = TRUE)), 2L)
+      expect_equal(sum(grepl("=_rxNotFun_pow*2", lines, fixed = TRUE)), 1L)
+      expect_equal(sum(grepl("(_CMT==5)", lines, fixed = TRUE)), 1L)
     }
   })
 
