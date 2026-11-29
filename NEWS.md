@@ -640,7 +640,7 @@
   state failed the subject, `liblsoda` returned `NaN` here with no warning.
   The finite-difference Jacobian of `liblsoda` and `lsoda` divided by an
   increment that had underflowed, and the `dop853` error norm overflowed.
-  `lsode`, `bdf` and `cvode` now guard the same Jacobian increment (#1681).
+  `bdf` and `cvode` now guard the same Jacobian increment (#1681).
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
