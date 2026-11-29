@@ -484,7 +484,7 @@ rx_solving_options op_global;
 extern int nPastEvid_global;
 extern int ssNotConv_global;
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
-extern t_dydt dydt;
+void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
                             rx_solving_options_ind *ind,
                             std::vector<double> &out) {
