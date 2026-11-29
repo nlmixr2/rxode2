@@ -72,23 +72,31 @@ rxTest({
     # the right-hand side draws nothing: depot is the exact decay from 10 ui + 100
     .d <- .s1[.s1$time > 0, ]
     expect_equal(.d$depot, (10 * .d$ui + 100) * exp(-.d$ka * .d$time), tolerance = 1e-5)
-    .cols <- c("depot", "center", "zi", "bi", "gi", "ui", "e", "y")
+    # the draws are pinned to 1e-10 (y1 is drawn at t = 0, where center is 0);
+    # the solved states move with the platform at about 1e-10, so the values
+    # built on them are pinned to 1e-8
     expect_equal(
-      c(colSums(.s1[, .cols]), y1 = .s1$y[1], yLast = .s1$y[nrow(.s1)], j = sum(.s1$j)),
+      c(colSums(.s1[, c("zi", "bi", "gi", "ui")]), y1 = .s1$y[1], j = sum(.s1$j)),
       c(
-        depot = 1407.28206298879,
-        center = 2611.37011819875,
         zi = 16.9627054533026,
         bi = 22.329059161767,
         gi = 108.976733503254,
         ui = 32.9049242048453,
-        e = 2626.2620972838,
-        y = 2841.70146549072,
         y1 = 3.20708403676612,
-        yLast = 15.5320660464507,
         j = 11
       ),
       tolerance = 1e-10
+    )
+    expect_equal(
+      c(colSums(.s1[, c("depot", "center", "e", "y")]), yLast = .s1$y[nrow(.s1)]),
+      c(
+        depot = 1407.28206298879,
+        center = 2611.37011819875,
+        e = 2626.2620972838,
+        y = 2841.70146549072,
+        yLast = 15.5320660464507
+      ),
+      tolerance = 1e-8
     )
     # each subject keeps its own per-subject draws through its records
     for (.v in c("zi", "bi", "gi", "ui")) {
