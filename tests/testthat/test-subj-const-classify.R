@@ -84,6 +84,29 @@ d/dt(x) <- -cl*x"
     expect_false(.cand("i <- 0\nwhile (i < 3) {\n  i <- i + 1\n}\nd/dt(x) <- -i*x", "i"))
   })
 
+  test_that("names and functions that read the record are time-varying (#1726)", {
+    # any spelling of CMT reads the record's compartment
+    expect_false(.cand("a <- cmt + 1\nd/dt(x) <- -a*x", "a"))
+    expect_false(.cand("a <- CMT + 1\nd/dt(x) <- -a*x", "a"))
+    # a dotted lhs reassigned by linCmt() is time-varying afterwards
+    expect_false(.cand(
+      "cl <- exp(lcl)\nv <- exp(lv)\ncp.1 <- ka\ncp.1 <- linCmt()\nb <- cp.1 * 2",
+      "b"
+    ))
+    # pure registered functions are not time
+    expect_true(.cand("a <- phi(ka)\nd/dt(x) <- -a*x", "a"))
+    expect_true(.cand("a <- logit(ka)\nd/dt(x) <- -a*x", "a"))
+  })
+
+  test_that("THETA[]/ETA[] and string comparisons are leaf parameters (#1726)", {
+    .m <- "cl <- THETA[1] * exp(ETA[1])\nd/dt(x) <- -cl*x"
+    expect_true(.cand(.m, "cl"))
+    expect_equal(.leaf(.m, "cl"), sort(c("_THETA_1_", "_ETA_1_")))
+    .m2 <- "if (sex == \"F\") {\n  cl <- exp(lcl) * 0.8\n} else {\n  cl <- exp(lcl)\n}\nd/dt(x) <- -cl*x"
+    expect_true(.cand(.m2, "cl"))
+    expect_true("sex" %in% .leaf(.m2, "cl"))
+  })
+
   test_that("simeta()/simeps() models keep every line per call (#1726)", {
     .i <- .units("cl <- exp(lcl + eta.cl)\nsimeta()\nd/dt(x) <- -cl*x")
     expect_false(any(.i$cand))

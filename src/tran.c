@@ -388,6 +388,7 @@ void parseFree(int last) {
   R_Free(tb.lnTime);
   R_Free(tb.lnR0);
   R_Free(tb.lnRn);
+  R_Free(tb.lnLhs);
   R_Free(tb.lnRef);
   R_Free(tb.spC);
   R_Free(tb.spElse);
@@ -485,6 +486,8 @@ void reset(void) {
   tb.lnTime  = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.lnR0    = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.lnRn    = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnLhs   = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  for (int _i = 0; _i < MXSYM; ++_i) tb.lnLhs[_i] = -1;
   tb.lnRef   = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.spC     = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.spElse  = rxMemTag(fixed, R_Calloc(MXSYM, int));

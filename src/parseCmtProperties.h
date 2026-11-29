@@ -260,6 +260,7 @@ static inline int handleRemainingAssignmentsCalcPropComplexAssign(nodeInfo ni, c
     // Cleared by ENDLINE.
     tb.curLhs = tb.ix;
     tb.curStmt = (tb.ix >= 0) ? pushIndLinStmt(tb.ix, 0) : -1;
+    if (tb.ix >= 0) scMarkLhs(tb.ix);
     if (tb.ix+1 == NV && tb.NEnd != NV){
       // New assignment
       tb.ixL = tb.ix;

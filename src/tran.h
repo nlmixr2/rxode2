@@ -166,6 +166,7 @@ lhs symbols?
   int *lnTime;
   int *lnR0; // first lnRef index
   int *lnRn; // number of lnRef entries
+  int *lnLhs; // the symbol the line assigns, -1 when none
   int lnAlloc;
   int *lnRef;
   int lnRefN;

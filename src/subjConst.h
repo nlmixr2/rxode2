@@ -55,8 +55,6 @@ static inline int scIsLhsKind(int lh) {
     lh == isLHSstr || lh == isSuppressedLHSstr;
 }
 
-// The symbol a line assigns: lProp for an assignment, otherwise read from the
-// text before " =" (eg a linCmt() line), -1 when there is none.
 // A constant assignment to an lhs is a TINI line, emitted like an assignment.
 static inline int scIsAssignLine(int i) {
   int ty = sbPm.lType[i];
@@ -64,19 +62,58 @@ static inline int scIsAssignLine(int i) {
   return ty == TINI && sbPm.lProp[i] >= 0 && scIsLhsKind(tb.lh[sbPm.lProp[i]]);
 }
 
+// The symbol a line assigns, recorded at parse time (also for a linCmt() or
+// d/dt() right-hand side); lProp for a constant (TINI) assignment.
 static inline int scLineLhs(int i) {
+  if (i < tb.lnAlloc && tb.lnLhs[i] >= 0) return tb.lnLhs[i];
   if (scIsAssignLine(i) && sbPm.lProp[i] >= 0) return sbPm.lProp[i];
-  const char *s = sbPm.line[i];
-  while (*s == ' ') s++;
-  const char *e = s;
-  while (isalnum((unsigned char)*e) || *e == '_' || *e == '.') e++;
-  if (e == s || strncmp(e, " =", 2) || e[2] == '=') return -1;
-  int len = (int)(e - s);
-  for (int k = 0; k < NV; ++k) {
-    const char *v = tb.ss.line[k];
-    if ((int)strlen(v) == len && !strncmp(v, s, len)) return k;
-  }
   return -1;
+}
+
+// A name in generated C that reads the record time, the subject or the solver
+// state: a guard for any handler that emits such code without tagging the line.
+static inline int scIsStateName(const char *s, int len) {
+  static const char *names[] = {
+    "t", "__t", "_t", "_tPK", "_cSub", "_ind", "_solveData", "_PL", "_PP",
+    "_IR", "_ON", "CMT", "_CMT", "__zzStateVar__", "__DDtStateVar__", NULL
+  };
+  static const char *prefixes[] = {
+    "__DDtStateVar_", "__PDStateVar_", "_rxDelay", "_rxTte", "_tad", "_tafd",
+    "_tlast", "_tfirst", "_dose", "_podo", "_transit", "_obs", "_mix", "_udf",
+    "_getParCov", "linCmt", NULL
+  };
+  for (int k = 0; names[k] != NULL; ++k) {
+    if ((int)strlen(names[k]) == len && !strncmp(names[k], s, len)) return 1;
+  }
+  for (int k = 0; prefixes[k] != NULL; ++k) {
+    int pl = (int)strlen(prefixes[k]);
+    if (len >= pl && !strncmp(prefixes[k], s, pl)) return 1;
+  }
+  return 0;
+}
+
+static inline int scTextReadsState(const char *s) {
+  while (*s) {
+    if (*s == '"') { // skip string literals
+      s++;
+      while (*s && *s != '"') s++;
+      if (*s) s++;
+      continue;
+    }
+    if (isalpha((unsigned char)*s) || *s == '_') {
+      const char *e = s;
+      while (isalnum((unsigned char)*e) || *e == '_') e++;
+      if (scIsStateName(s, (int)(e - s))) return 1;
+      s = e;
+      continue;
+    }
+    if (isdigit((unsigned char)*s)) { // a number, eg 1e-5
+      while (isalnum((unsigned char)*s) || *s == '.') s++;
+      continue;
+    }
+    s++;
+  }
+  return 0;
 }
 
 static inline int scSpanAt(int line) {
@@ -207,7 +244,8 @@ static inline int scLineReads(scWorkT *w, int l) {
 
 // Whether line l itself can be part of a candidate unit; records what it assigns.
 static inline int scLineOk(scWorkT *w, int l) {
-  int ok = !tb.lnTime[l];
+  int ok = !tb.lnTime[l] && !scTextReadsState(sbPm.line[l]) &&
+    !scTextReadsState(sbPmDt.line[l]);
   if (sbPm.lType[l] == TLOGIC) {
     if (!scIsBlockLine(l)) ok = 0; // break, simeta(), ...
   } else if (!scIsAssignLine(l)) {
