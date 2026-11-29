@@ -880,6 +880,15 @@
   .oldImpure <- .rxImpureEnv$names
   .rxImpureEnv$names <- impure
   on.exit(.rxImpureEnv$names <- .oldImpure, add = TRUE)
+  # A chunk is one pass inside the outer call, which repeats the passes over
+  # the reassembled model.  A mirai daemon starts at depth 0, where
+  # rxOptExpr() would repeat the passes over the chunk alone and return a
+  # different chunk than the serial route; nest the call there too.
+  .oldDepth <- .rxOptEnv$.depth
+  if (!is.integer(.oldDepth) || .oldDepth < 1L) {
+    .rxOptEnv$.depth <- 1L
+    on.exit(.rxOptEnv$.depth <- .oldDepth, add = TRUE)
+  }
   .txt <- paste(chunks[[i]], collapse = "\n")
   .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive))
   # whole identifiers only; `.` is part of a name, as in .rxOptPrefixUsed()
