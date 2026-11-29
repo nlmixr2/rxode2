@@ -153,6 +153,7 @@ int lastSyntaxErrorLine=0;
 void updateSyntaxCol(void);
 
 #include "parseVars.h"
+#include "parseSubjConst.h"
 
 char *gBuf;
 int gBufFree=0;
@@ -384,6 +385,15 @@ void parseFree(int last) {
   R_Free(tb.stmtR0);
   R_Free(tb.stmtRn);
   R_Free(tb.stmtRef);
+  R_Free(tb.lnTime);
+  R_Free(tb.lnR0);
+  R_Free(tb.lnRn);
+  R_Free(tb.lnRef);
+  R_Free(tb.spC);
+  R_Free(tb.spElse);
+  R_Free(tb.spE);
+  R_Free(tb.spW);
+  R_Free(tb.spStack);
   R_Free(tb.si);
   R_Free(tb.sin);
   R_Free(tb.strValI);
@@ -472,6 +482,15 @@ void reset(void) {
   tb.stmtR0  = R_Calloc(MXSYM, int);
   tb.stmtRn  = R_Calloc(MXSYM, int);
   tb.stmtRef = R_Calloc(MXSYM, int);
+  tb.lnTime  = R_Calloc(MXSYM, int);
+  tb.lnR0    = R_Calloc(MXSYM, int);
+  tb.lnRn    = R_Calloc(MXSYM, int);
+  tb.lnRef   = R_Calloc(MXSYM, int);
+  tb.spC     = R_Calloc(MXSYM, int);
+  tb.spElse  = R_Calloc(MXSYM, int);
+  tb.spE     = R_Calloc(MXSYM, int);
+  tb.spW     = R_Calloc(MXSYM, int);
+  tb.spStack = R_Calloc(MXSYM, int);
   tb.didxn  = 1;
   tb.si     = R_Calloc(MXDER, int);
   tb.sin    = R_Calloc(MXDER, int);
@@ -568,6 +587,13 @@ void reset(void) {
   tb.curIndLin  = 0;
   tb.curLhs     = -1;
   tb.nCond      = 0;
+  tb.lnAlloc    = MXSYM;
+  tb.lnRefN     = 0;
+  tb.lnRefAlloc = MXSYM;
+  tb.inCond     = 0;
+  tb.spN        = 0;
+  tb.spAlloc    = MXSYM;
+  tb.spStackN   = 0;
   tb.hasDelay   = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
@@ -864,6 +890,64 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   rxUP(1);
   _rxode2parse_unprotect();
   return lst;
+}
+
+#include "subjConst.h"
+
+// The subject-level classification (#1726) of the model parsed last, for tests.
+SEXP _rxode2_rxSubjConstInfo(void) {
+  rxProtectGuard;
+  if (!sbPm.o) {
+    _rxode2parse_unprotect();
+    err_trans("model no longer loaded in memory");
+  }
+  scClassify(1);
+  int nu = scInfo.nUnit;
+  SEXP lines = rxP(Rf_allocVector(STRSXP, sbPm.n));
+  SEXP unit = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    SET_STRING_ELT(lines, i, Rf_mkChar(sbPm.line[i]));
+    INTEGER(unit)[i] = scInfo.unit[i] + 1;
+  }
+  SEXP cand = rxP(Rf_allocVector(LGLSXP, nu));
+  SEXP out = rxP(Rf_allocVector(VECSXP, nu));
+  SEXP leaf = rxP(Rf_allocVector(VECSXP, nu));
+  for (int u = 0; u < nu; ++u) {
+    LOGICAL(cand)[u] = scInfo.uCand[u];
+    SEXP o = rxP(Rf_allocVector(STRSXP, scInfo.uOutN[u]));
+    for (int k = 0; k < scInfo.uOutN[u]; ++k) {
+      SET_STRING_ELT(o, k, Rf_mkChar(tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + k]]));
+    }
+    SET_VECTOR_ELT(out, u, o);
+    SEXP l = rxP(Rf_allocVector(STRSXP, scInfo.uLeafN[u]));
+    for (int k = 0; k < scInfo.uLeafN[u]; ++k) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + k];
+      for (int v = 0; v < NV; ++v) {
+        if (scInfo.parIdx[v] == p) {
+          SET_STRING_ELT(l, k, Rf_mkChar(tb.ss.line[v]));
+          break;
+        }
+      }
+    }
+    SET_VECTOR_ELT(leaf, u, l);
+    rxUP(2);
+  }
+  SEXP ret = rxP(Rf_allocVector(VECSXP, 5));
+  SEXP nm = rxP(Rf_allocVector(STRSXP, 5));
+  SET_VECTOR_ELT(ret, 0, lines);
+  SET_STRING_ELT(nm, 0, Rf_mkChar("line"));
+  SET_VECTOR_ELT(ret, 1, unit);
+  SET_STRING_ELT(nm, 1, Rf_mkChar("unit"));
+  SET_VECTOR_ELT(ret, 2, cand);
+  SET_STRING_ELT(nm, 2, Rf_mkChar("cand"));
+  SET_VECTOR_ELT(ret, 3, out);
+  SET_STRING_ELT(nm, 3, Rf_mkChar("out"));
+  SET_VECTOR_ELT(ret, 4, leaf);
+  SET_STRING_ELT(nm, 4, Rf_mkChar("leaf"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  scInfoFree();
+  rxUPAll();
+  return ret;
 }
 
 SEXP _rxode2_parseModel(SEXP type){

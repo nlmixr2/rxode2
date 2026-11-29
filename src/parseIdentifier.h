@@ -76,6 +76,19 @@ static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
     // A no-op outside an indLin() forcing / an assignment right-hand side; it
     // only feeds modelVars$indLin$wIndLin.
     recordIndLinRef(symbolIx);
+    // Line tags for the subject-level lines (#1726): a reserved name other
+    // than an M_ constant (t, time, amt, tlast, newind, rxFlag, mix*, ...) or
+    // one the printer maps to solver state makes the line time-varying.
+    if (symbolIx < 0) {
+      if (strncmp(value, "M_", 2)) scMarkTime();
+    } else {
+      if (!strcmp("CMT", value) || !strcmp("rx_lambda_", value) ||
+          !strcmp("rx_yj_", value) || !strcmp("rx_low_", value) ||
+          !strcmp("rx_hi_", value)) {
+        scMarkTime();
+      }
+      scRecordRead(symbolIx);
+    }
   } else if (nodeHas(relational_op)) {
     // Relational operators include assignments
     // These secondary assignments are not supported
