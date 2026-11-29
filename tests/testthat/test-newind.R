@@ -125,9 +125,14 @@ rxTest({
       )
       expect_equal(.s$central, rep(c(40.9365, 89.4985), 2), tolerance = 1e-3)
 
-      # a modeled duration at the first record
+      # a modeled duration at the first record, read at the dose only: by
+      # default it is read again at each data record, where newind is 2
       .obs <- c(0.5, 1, 3, 5, 6, 8)
-      .s <- .solve(.newindDur, et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs))
+      .s <- .solve(
+        .newindDur,
+        et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs),
+        durAtDoseTime = TRUE
+      )
       .ref <- .solve(.newindPlain, et(amt = 100, dur = 1) |> et(amt = 100, dur = 2, time = 4) |> et(.obs))
       expect_equal(.s$central, .ref$central, tolerance = 1e-3)
 
