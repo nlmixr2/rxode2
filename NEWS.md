@@ -633,12 +633,14 @@
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
 - `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
-  decay to zero, such as a long gap between a nonzero initial condition and
-  the first dose.  Once the states were subnormal, the finite-difference
-  Jacobian of `liblsoda` and `lsoda` divided by an increment that had
-  underflowed and the `dop853` error norm overflowed: `liblsoda` returned
-  `NaN` with no warning, and `lsoda` and `dop853` failed the subject with
-  "excess accuracy requested" and "step size becomes too small".
+  decay through the subnormal range (below about `2e-308`) to zero, such as
+  a long washout observed to its end or a long gap between a nonzero initial
+  condition and the first dose.  The subject failed with "could not solve
+  the system" (`dop853`: "step size is not finite"); before a non-finite
+  state failed the subject, `liblsoda` returned `NaN` here with no warning.
+  The finite-difference Jacobian of `liblsoda` and `lsoda` divided by an
+  increment that had underflowed, and the `dop853` error norm overflowed.
+  `lsode`, `bdf` and `cvode` now guard the same Jacobian increment (#1681).
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
