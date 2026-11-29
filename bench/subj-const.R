@@ -110,12 +110,53 @@ cases <- list(
   "wt-rec" = list(model = "ode2wt", data = .wt("rec"))
 )
 
+## The case of #1879: two-compartment oral warfarin with a weight covariate,
+## 200 subjects (the 32 of nlmixr2data::warfarin repeated), liblsoda and dop853
+if (requireNamespace("nlmixr2data", quietly = TRUE)) {
+  w <- nlmixr2data::warfarin
+  w <- w[w$evid != 0 | w$dvid == "cp", c("id", "time", "amt", "evid", "wt")]
+  wd <- do.call(rbind, lapply(0:6, function(k) transform(w, id = id + 32L * k)))
+  wd <- wd[wd$id <= 200L, ]
+  set.seed(42)
+  wp <- data.frame(
+    id = 1:200,
+    tka = log(1.2),
+    tcl = log(0.13),
+    tv = log(8),
+    tq = log(0.4),
+    tvp = log(20),
+    wtcl = 0.75,
+    wtv = 1,
+    eta.ka = rnorm(200, 0, 0.3),
+    eta.cl = rnorm(200, 0, 0.3),
+    eta.v = rnorm(200, 0, 0.2)
+  )
+  models$warf <- "ka <- exp(tka + eta.ka)
+    cl <- exp(tcl + eta.cl) * (wt / 70)^wtcl
+    v <- exp(tv + eta.v) * (wt / 70)^wtv
+    q <- exp(tq) * (wt / 70)^0.75
+    vp <- exp(tvp) * (wt / 70)
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central - q / v * central + q / vp * peri
+    d/dt(peri) <- q / v * central - q / vp * peri
+    cp <- central / v"
+  cases[["warf-lsoda"]] <- list(model = "warf", data = wd, params = wp, method = "liblsoda")
+  cases[["warf-dop853"]] <- list(model = "warf", data = wd, params = wp, method = "dop853")
+}
+
 mods <- lapply(variants, function(o) .withOpts(o, lapply(models, rxode2)))
-.solve <- function(m, d) {
-  rxSolve(m, d, params = p, covsInterpolation = "locf", returnType = "data.frame")
+.solve <- function(m, cs) {
+  rxSolve(
+    m,
+    cs$data,
+    params = if (is.null(cs$params)) p else cs$params,
+    method = if (is.null(cs$method)) "liblsoda" else cs$method,
+    covsInterpolation = "locf",
+    returnType = "data.frame"
+  )
 }
 out <- lapply(names(cases), function(k) {
-  lapply(names(variants), function(b) .solve(mods[[b]][[cases[[k]]$model]], cases[[k]]$data)$cp)
+  lapply(names(variants), function(b) .solve(mods[[b]][[cases[[k]]$model]], cases[[k]])$cp)
 })
 names(out) <- names(cases)
 
@@ -130,10 +171,10 @@ for (r in seq_len(rounds)) {
   for (k in names(cases)) {
     for (b in names(variants)) {
       m <- mods[[b]][[cases[[k]]$model]]
-      d <- cases[[k]]$data
+      cs <- cases[[k]]
       tm[b, k, r] <- system.time(
         for (i in seq_len(reps)) {
-          .solve(m, d)
+          .solve(m, cs)
         }
       )[["elapsed"]] /
         reps
