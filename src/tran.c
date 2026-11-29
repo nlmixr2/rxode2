@@ -932,8 +932,18 @@ SEXP _rxode2_rxSubjConstInfo(void) {
     SET_VECTOR_ELT(leaf, u, l);
     rxUP(2);
   }
-  SEXP ret = rxP(Rf_allocVector(VECSXP, 5));
-  SEXP nm = rxP(Rf_allocVector(STRSXP, 5));
+  SEXP ret = rxP(Rf_allocVector(VECSXP, 7));
+  SEXP nm = rxP(Rf_allocVector(STRSXP, 7));
+  SEXP ltime = rxP(Rf_allocVector(LGLSXP, sbPm.n));
+  SEXP ltype = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    LOGICAL(ltime)[i] = tb.lnTime[i];
+    INTEGER(ltype)[i] = sbPm.lType[i];
+  }
+  SET_VECTOR_ELT(ret, 5, ltime);
+  SET_STRING_ELT(nm, 5, Rf_mkChar("time"));
+  SET_VECTOR_ELT(ret, 6, ltype);
+  SET_STRING_ELT(nm, 6, Rf_mkChar("type"));
   SET_VECTOR_ELT(ret, 0, lines);
   SET_STRING_ELT(nm, 0, Rf_mkChar("line"));
   SET_VECTOR_ELT(ret, 1, unit);

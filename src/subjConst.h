@@ -22,7 +22,7 @@ typedef struct {
   int *uCand;    // candidate for a subject-level value
   int *uOut0;    // first outSym entry
   int *uOutN;
-  int *outSym;   // symbols the unit assigns
+  int *outSym;   // symbols the unit assigns (cached when it is a candidate)
   int *uLeaf0;   // first leafPar entry
   int *uLeafN;
   int *leafPar;  // parameter (_PP) indexes the unit's values depend on
@@ -55,8 +55,15 @@ static inline int scIsLhsKind(int lh) {
 
 // The symbol a line assigns: lProp for an assignment, otherwise read from the
 // text before " =" (eg a linCmt() line), -1 when there is none.
+// A constant assignment to an lhs is a TINI line, emitted like an assignment.
+static inline int scIsAssignLine(int i) {
+  int ty = sbPm.lType[i];
+  if (ty == TASSIGN) return 1;
+  return ty == TINI && sbPm.lProp[i] >= 0 && scIsLhsKind(tb.lh[sbPm.lProp[i]]);
+}
+
 static inline int scLineLhs(int i) {
-  if (sbPm.lType[i] == TASSIGN && sbPm.lProp[i] >= 0) return sbPm.lProp[i];
+  if (scIsAssignLine(i) && sbPm.lProp[i] >= 0) return sbPm.lProp[i];
   const char *s = sbPm.line[i];
   while (*s == ' ') s++;
   const char *e = s;
@@ -101,7 +108,7 @@ static void scDefBranch(int a, int b, char *def, char *tmp) {
       i = tb.spE[s];
       continue;
     }
-    if (sbPm.lType[i] == TASSIGN && sbPm.lProp[i] >= 0) def[sbPm.lProp[i]] = 1;
+    if (scIsAssignLine(i) && sbPm.lProp[i] >= 0) def[sbPm.lProp[i]] = 1;
   }
 }
 
@@ -164,7 +171,7 @@ static inline void scClassify(int enable) {
       if (tb.lnTime[l]) cand = 0;
       if (ty == TLOGIC) {
         if (!scIsBlockLine(l)) cand = 0; // break, simeta(), ...
-      } else if (ty != TASSIGN) {
+      } else if (!scIsAssignLine(l)) {
         cand = 0;
       }
       for (int r = tb.lnR0[l]; r < tb.lnR0[l] + tb.lnRn[l]; ++r) {
@@ -192,7 +199,7 @@ static inline void scClassify(int enable) {
             !scIsLhsKind(lh)) {
           cand = 0;
         }
-      } else if (ty == TASSIGN) {
+      } else if (scIsAssignLine(l)) {
         cand = 0;
       }
     }
@@ -212,14 +219,12 @@ static inline void scClassify(int enable) {
     for (int k = 0; k < NV; ++k) {
       if (!asg[k]) continue;
       st[k] = cand ? 1 : 2;
-      if (cand) {
-        memcpy(leaf + (size_t)k * nb, cur, nb);
-        if (outN + 1 > outAlloc) {
-          outAlloc += n + 1;
-          scInfo.outSym = R_Realloc(scInfo.outSym, outAlloc, int);
-        }
-        scInfo.outSym[outN++] = k;
+      if (cand) memcpy(leaf + (size_t)k * nb, cur, nb);
+      if (outN + 1 > outAlloc) {
+        outAlloc += n + 1;
+        scInfo.outSym = R_Realloc(scInfo.outSym, outAlloc, int);
       }
+      scInfo.outSym[outN++] = k;
     }
     scInfo.uOutN[u] = outN - scInfo.uOut0[u];
     if (cand) {
