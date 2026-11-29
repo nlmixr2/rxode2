@@ -10,8 +10,9 @@
 // step is p_{m+1} = p_m + dt*sum c_i f(p_{m-i}).  The reverse mode keeps a costate
 // per y-point; an AB step distributes lam[j+1] via dt*c_i*J(p_{j-i})^T and
 // accumulates mu += dt*c_i*F_p(p_{j-i})^T lam[j+1], a startup step uses the RK4
-// transpose.  Interior dose jumps are the additive-bolus identity (multi-dose
-// works); reset/replace/multiply/infusion duals are a follow-up.
+// transpose.  The events at a call start (a bolus with its modeled f() and alag()
+// duals, reset, replace, multiply) transpose last first; infusion duals are not
+// carried, and rxSolve() refuses them for abs.
 //
 // Observations land on call ends (no interpolation).  y0 is p-independent, so
 // there is no t0 quadrature term.
@@ -39,29 +40,45 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     return;
   }
 
-  // ---- reconstruct the interior state-jump event at each call's start (call c>=1
-  // opens after an event at t0_c) from the event table: 0/none additive bolus
-  // (dPhi/dy=I) | 3 reset (->0) | 5 replace[c] (->0) | 6 multiply[c] (*=factor).
-  size_t nCalls = abAdjCalls.size();
-  std::vector<int> callEvType(nCalls, 0), callEvCmt(nCalls, -1);
-  std::vector<double> callEvFac(nCalls, 1.0);
-  for (size_t c = 1; c < nCalls; ++c) {
-    double t0c = abAdjCalls[c].t0;
-    for (int i = 0; i < ind->n_all_times; ++i) {
-      int ev = getEvid(ind, ind->ix[i]);
-      if (isObs(ev)) continue;
-      if (fabs(ind->timeThread[ind->ix[i]] - t0c) > 1e-9) continue;
-      if (ev == 3) { callEvType[c] = 3; break; }
-      if (isDose(ev)) {
-        int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-        if (_cmt >= 0 && _cmt < nBase) {
-          if (_whI == EVIDF_REPLACE) { callEvType[c] = 5; callEvCmt[c] = _cmt; break; }
-          else if (_whI == EVIDF_MULT) { callEvType[c] = 6; callEvCmt[c] = _cmt; callEvFac[c] = getDose(ind, ind->ix[i]); break; }
-          // whI==0 additive bolus -> identity (dose amt constant here); modeled
-          // F/alag/rate/dur duals are a follow-up.
-        }
+  // ---- reconstruct the events at each call's start from the event table, in the
+  // order the forward solve applied them: 0 bolus (dPhi/dy=I; its modeled F and
+  // alag duals, raw amt in factor and F*amt in amtF) | 3 reset (->0) | 5
+  // replace[c] (->0) | 6 multiply[c] (*=factor).
+  struct abJump { int type, cmt; double factor, amtF = 0.0; };
+  // the events at time t among the first `upTo` records (a reset only when it
+  // follows a solved interval, `reset`); yPost is the base state after them
+  auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
+    std::vector<abJump> ev;
+    for (int i = 0; i < upTo; ++i) {
+      int e = getEvid(ind, ind->ix[i]);
+      if (isObs(e)) continue;
+      if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-9) continue;
+      if (e == 3) { if (reset) ev.push_back({3, -1, 1.0}); continue; }
+      if (!isDose(e)) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_cmt < 0 || _cmt >= nBase) continue;
+      if (_whI == EVIDF_REPLACE) ev.push_back({5, _cmt, 0.0});
+      else if (_whI == EVIDF_MULT) ev.push_back({6, _cmt, getDose(ind, ind->ix[i])});
+      else if (_whI == 0 && _wh0 == EVID0_REGULAR && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
+        double _amt = getDose(ind, ind->ix[i]);
+        std::vector<double> _y(eff, 0.0);
+        for (int b = 0; b < nBase; ++b) _y[b] = yPost[b];
+        abJump _j = {0, _cmt, _amt};
+        _j.amtF = getAmt(ind, ind->id, _cmt, _amt, t, _y.data());
+        ev.push_back(_j);
       }
     }
+    return ev;
+  };
+  size_t nCalls = abAdjCalls.size();
+  std::vector<std::vector<abJump> > callEv(nCalls);
+  // base state after the call-start events: the call's first recorded point (0 if none)
+  std::vector<double> zeroY(nBase, 0.0);
+  std::vector<const double *> callY(nCalls);
+  for (size_t c = 0; c < nCalls; ++c) {
+    const abRecCall &C = abAdjCalls[c];
+    callY[c] = C.stepEnd > C.stepBegin ? abAdjSteps[C.stepBegin].y.data() : zeroY.data();
+    callEv[c] = abEventsAt(C.t0, ind->n_all_times, c >= 1, callY[c]);
   }
 
   double *lhs = ind->lhs;
@@ -117,6 +134,38 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, abAdjCalls[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  // the events `ev` at time t, last first: a bolus adds its modeled-F dual
+  // mu += amt*dF/dp*lam and alag transversality mu += -F*amt*dlag/dp*(lam^T
+  // F_X[:,c]) with F_X at the post-event state yPost; reset adds the
+  // initial-condition term, then 0; replace[c] -> 0; multiply[c] *= factor
+  auto abJumpT = [&](const std::vector<abJump> &ev, double t, const double *yPost,
+                     double *cost, double *muP) {
+    for (size_t e = ev.size(); e-- > 0;) {
+      const abJump &E = ev[e];
+      if (E.type == 0) {
+        std::vector<double> _y(yPost, yPost + nBase);
+        const double *fx, *fp; abEval(t, _y.data(), &fx, &fp);
+        if (op->adjDfOff >= 0) {
+          const double *dF = &lhs[op->adjDfOff];
+          for (int p = 0; p < np; ++p) muP[p] += E.factor * dF[E.cmt * np + p] * cost[E.cmt];
+        }
+        if (op->adjDlagOff >= 0) {
+          const double *dlag = &lhs[op->adjDlagOff];
+          double sc = 0.0;
+          for (int b = 0; b < nBase; ++b) sc += cost[b] * fx[b * nBase + E.cmt];
+          for (int p = 0; p < np; ++p) muP[p] += -E.amtF * dlag[E.cmt * np + p] * sc;
+        }
+      }
+      else if (E.type == 3) {
+        rk4sAddIni(dx0P, cost, muP, nBase, np);
+        for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
+      } else if (E.type == 5) {
+        cost[E.cmt] = 0.0;
+      } else if (E.type == 6) {
+        cost[E.cmt] *= E.factor;
+      }
+    }
+  };
   std::vector<double> endCostate(nBase), lam;
   for (int i = 0; i < ind->n_all_times; ++i) {
     if (!isObs(getEvid(ind, ind->ix[i]))) continue;
@@ -128,6 +177,13 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       std::fill(mu.begin(), mu.end(), 0.0);
       if (cObs >= 0) {
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
+        // an observation at an event time reads the state after the jumps recorded
+        // before it: those that open the next call, or, after the last call, the
+        // ones at the last record time
+        if (cObs + 1 < (int)nCalls && fabs(abAdjCalls[cObs + 1].t0 - ti) < 1e-9)
+          abJumpT(callEv[cObs + 1], ti, callY[cObs + 1], endCostate.data(), mu.data());
+        else
+          abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
         for (int c = cObs; c >= 0; --c) {
           const abRecCall &call = abAdjCalls[c];
           int M = (int)(call.stepEnd - call.stepBegin), ord = call.order;
@@ -153,21 +209,24 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
             }
           }
           for (int b = 0; b < nBase; ++b) endCostate[b] = lam[b];  // costate of call c's start
-          // event jump dPhi/dy^T at t0_c -> costate of the pre-event state (call c-1 end).
-          if (c >= 1) {
-            if (callEvType[c] == 3) {          // reset restores the initial conditions
-              rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
-              for (int b = 0; b < nBase; ++b) endCostate[b] = 0.0;
-            } else if (callEvType[c] == 5 && callEvCmt[c] >= 0) {
-              endCostate[callEvCmt[c]] = 0.0;
-            } else if (callEvType[c] == 6 && callEvCmt[c] >= 0) {
-              endCostate[callEvCmt[c]] *= callEvFac[c];
-            }
-          }
+          // the jumps at t0_c -> costate of the pre-event state (call c-1's end, or
+          // the initial conditions for call 0)
+          abJumpT(callEv[c], call.t0, callY[c], endCostate.data(), mu.data());
         }
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);   // window start t0
-      } else if (dx0P) {                    // no step taken yet: the state is its initial condition
-        for (int p = 0; p < np; ++p) mu[p] = dx0P[k * np + p];
+      } else {
+        // no call ends at ti: the observation is at t0, or at a reset (abs does not
+        // integrate up to a reset).  It reads the initial conditions after the
+        // jumps of the call that starts there.
+        std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
+        bool opens = false;
+        for (size_t c = 0; c < nCalls && !opens; ++c)
+          if (fabs(abAdjCalls[c].t0 - ti) < 1e-9) {
+            abJumpT(callEv[c], ti, callY[c], endCostate.data(), mu.data()); opens = true;
+          }
+        // a reset at the last record time opens no call
+        if (!opens) abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
       }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }
