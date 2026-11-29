@@ -280,6 +280,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  durAtDoseTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  doseAtRecord <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  addlCovAtTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  ssCmt <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  ssMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"anderson"</span>, <span class="st">"iterate"</span><span class="op">)</span>,</span>
 <span>  gpuBackend <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"opencl"</span>, <span class="st">"cpu"</span><span class="op">)</span>,</span>
@@ -1804,8 +1805,8 @@ read the time of the first data record at or after it (NONMEM's <code>F1</code>,
 each interval from the record that ends it, like NONMEM's <code>R1</code> (see
 <code>rateAtDoseTime</code>).  Covariate interpolation is still set by
 <code>covsInterpolation</code>.  It also sets the default <code>tieOrder</code> to <code>"data"</code>
-and turns on <code>addlKeepsCov</code>, <code>durAtDoseTime</code> and <code>doseAtRecord</code> and
-turns off <code>addlCovAtTime</code> unless
+and turns on <code>addlKeepsCov</code>, <code>durAtDoseTime</code> and <code>doseAtRecord</code>, and
+turns off <code>addlCovAtTime</code>, unless
 they are given.
 By default <code>FALSE</code>, when <code>f()</code>, <code>rate()</code> and <code>dur()</code> of an <code>addl</code> repeat
 read the actual time of the <code>addl</code> dose.</p></dd>
@@ -1869,6 +1870,17 @@ repeat reads the covariate value in effect at its time, as
 <code>addlKeepsCov = FALSE</code> imputes it.  When <code>FALSE</code> only the records before
 the repeat count, as NONMEM does.  By default (<code>NULL</code>) this is <code>TRUE</code>,
 or <code>FALSE</code> with <code>nonmem = TRUE</code>.</p></dd>
+
+
+<dt id="arg-sscmt">ssCmt<a class="anchor" aria-label="anchor" href="#arg-sscmt"></a></dt>
+<dd><p>Character vector naming the compartments the steady-state
+advance solves; names starting with <code>-</code> instead name the compartments
+it leaves out (eg <code>ssCmt = "-auc"</code> for an accumulating AUC).  A
+compartment left out (with its sensitivities) is not tested for
+convergence and keeps the value it had just before the steady-state
+dose.  The other compartments still see it change during the advance;
+to hold it there too, use the model variable <code>rxSsAdvance</code>.  By
+default (<code>NULL</code>) every compartment is advanced.</p></dd>
 
 
 <dt id="arg-resetcancelspending">resetCancelsPending<a class="anchor" aria-label="anchor" href="#arg-resetcancelspending"></a></dt>
