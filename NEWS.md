@@ -276,7 +276,14 @@
   the right-hand side's explicit time partial) instead of a central
   difference in time, whose step grew with the event time.  The Jacobian
   column fallback also uses the sensitivity rows instead of a central
-  difference of `dydt`.
+  difference of `dydt`.  The time derivative includes a covariate's
+  interpolation slope (`covsInterpolation = "linear"`) when the right-hand
+  side reads the covariate, an `if`/`else` condition counts as locally
+  constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
+  `podo()` and `transit()` terms map to their C helpers, and every power is
+  written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
+  A right-hand side with `delay()` is refused there (the instantaneous
+  Jacobian has no delayed-state term).
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

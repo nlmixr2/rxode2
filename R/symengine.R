@@ -365,6 +365,12 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 ## (delay/lag/lead and their derivative helpers) plus the locally constant ones.
 .rxSEzeroD <- c("lead", "lag", "delay", "rxDelayD", "rxDelayD2", "rxDelayD3", .rxSElocallyConstant)
 
+## The comparison / logical functions (if/else conditions).  rxFromSE() gives
+## their Derivative() rxode2's tanh-smoothed step; with .rxSEstate$stepZeroD
+## set (the event-sensitivity right-hand-side tables, .rxEventSensFromSE())
+## it gives their a.e.-exact derivative 0 instead.
+.rxSEstepFun <- c("rxEq", "rxNeq", "rxGeq", "rxLeq", "rxLt", "rxGt", "rxAnd", "rxOr", "rxNot")
+
 ## symengine differentiates these itself, so rxS() must NOT shadow them with an
 ## opaque FunctionSymbol -- that would throw the symbolic derivative away.  Every
 ## OTHER .rxSEeq function with a known arity does get one (see .rxSEopaque):
@@ -756,6 +762,7 @@ rxD <- function(name, derivatives) {
 ##  isLhs            currently translating the left-hand side of an assignment
 ##  lastAssignedDdt  state of the most recent d/dt(), for podo()/tlast0()
 ##  fromNumDer       unknown-derivative mode: 0 error, 1 forward, 2 central
+##  stepZeroD        Derivative() of a comparison / logical function is 0
 ##  sumProdSum       rewrite + as a pairwise sum() (rxSumProdModel)
 ##  sumProdProd      rewrite * as a pairwise prod() (rxSumProdModel)
 .rxSEstate <- new.env(parent = emptyenv())
@@ -763,6 +770,7 @@ rxD <- function(name, derivatives) {
 .rxSEstate$isLhs <- FALSE
 .rxSEstate$lastAssignedDdt <- ""
 .rxSEstate$fromNumDer <- 0L
+.rxSEstate$stepZeroD <- FALSE
 ## rxSumProdModel() (R/dsl.R) rewrites +/* as pairwise sum()/prod() while a
 ## model is translated; same state, same environment
 .rxSEstate$sumProdSum <- FALSE
@@ -3237,7 +3245,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## options(rxode2.symengineC = FALSE) to force the R walker (the differential
 ## fixture test runs both).
 .rxFromSEuseC <- function() {
-  isTRUE(getOption("rxode2.symengineC", TRUE))
+  # the C translator (and its cache) has no stepZeroD mode
+  isTRUE(getOption("rxode2.symengineC", TRUE)) && !isTRUE(.rxSEstate$stepZeroD)
 }
 
 #' Translate many symengine expressions at once
@@ -4163,7 +4172,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         ## symengine keeps Derivative(delay(...), v1, v2) unevaluated.
         if (length(x) >= 3 && is.call(x[[2]])) {
           .fun0 <- as.character(x[[2]][[1L]])
-          if (any(.fun0 == .rxSEzeroD)) {
+          if (
+            any(.fun0 == .rxSEzeroD) ||
+              (isTRUE(.rxSEstate$stepZeroD) && any(.fun0 == .rxSEstepFun))
+          ) {
             return("0")
           }
           ## fsign(x, y) = abs(x)*sign(y); its first derivative (registered in

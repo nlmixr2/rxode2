@@ -29,6 +29,10 @@ extern "C" {
   extern rx_solve rx_global;
 #endif
 
+#ifndef _isrxode2parse_
+  double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k);
+#endif
+
 #if defined(__cplusplus)
 }
 #endif
@@ -1073,12 +1077,48 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
 
 // d/dtau of the _esDtauRow() saltation along the trajectory: x- moves with
 // f(x-), x+ = x- except x+_c = g(x-_c) moving with gx*f_c(x-) (gx = dg/dx_c),
-// so with v+ = f(x-) (v+_c = gx*f_c(x-)) and f_t the explicit time partial,
+// so with v+ = f(x-) (v+_c = gx*f_c(x-)) and f_t the time partial,
 //   out_k = [J(x-) f(x-) + f_t(x-)]_k - [J(x+) v+ + f_t(x+)]_k
 //           - [k==c] (1-gx) [J(x-) f(x-) + f_t(x-)]_c.
-// J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none).
+// J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none):
+// the explicit partial plus, for each covariate the right-hand side reads,
+// df/dc times the covariate's interpolation slope dc/dt (_rxCovSlope(); 0
+// except under linear interpolation).
 // The 2nd-order dtau rows need it when q also drives the event time.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
+
+// Number of model parameters (the d(f_k)/dp_j block of the dLagJac table).
+static inline int _esNPar(void) {
+  return rx_global.npars > 0 ? rx_global.npars : 0;
+}
+
+// Covariate part of f_t: the dLagJac table holds, after the explicit time
+// partials, a slot with the parameter count (0: no block) and then
+// d(f_k)/dp_j (ns x npar, k major) for every parameter the right-hand side
+// reads; for each covariate k' (parameter par_cov[k']-1) add
+// d(f_k)/dc * dc/dt at x- (gPre) and x+ (gPost) into fm / fp.
+static inline void _esFtCov(int id, double xout, int ns, const double *gPre,
+                            const double *gPost, double *fm, double *fp,
+                            rx_solving_options_ind *ind) {
+  int np2 = _rxEsNParam2, npar = _esNPar();
+  size_t _esTc = (size_t)ns * ns * np2 + np2 + 2 + ns;
+  if (npar <= 0 || gPre[_esTc] != (double)npar) return;
+  rx_solve *_esRx = (ind != NULL && ind->rx) ? ind->rx : &rx_global;
+  rx_solving_options *op = _esRx->op;
+  if (op == NULL || !op->do_par_cov) return;
+  rx_solving_options_ind *_esInd = ind != NULL ? ind : &(_esRx->subjects[id]);
+  for (int _c = 0; _c < op->ncov; _c++) {
+    int _p = op->par_cov[_c] - 1;
+    if (_p < 0 || _p >= npar) continue;
+    double _sl = _rxCovSlope(xout, (unsigned int)id, _esRx, _esInd->idx, _c);
+    if (_sl == 0.0) continue;
+    for (int _k = 0; _k < ns; _k++) {
+      fm[_k] += gPre[_esTc + 1 + (size_t)_k * npar + _p] * _sl;
+      fp[_k] += gPost[_esTc + 1 + (size_t)_k * npar + _p] * _sl;
+    }
+  }
+}
+
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
                                int neq, double xcPost, double gx, const double *gPre,
                                double *out, rx_solving_options_ind *ind) {
@@ -1106,6 +1146,7 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
         _esJm[_k] += gPre[_esTo + 1 + _k];
         _esJp[_k] += _esGp[_esTo + 1 + _k];
       }
+      _esFtCov(id, xout, ns, gPre, _esGp, _esJm, _esJp, ind);
       free(_esGp);
     }
   }
@@ -1120,11 +1161,13 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
 // dLagJac output: G[k][q] = d(f_k)/dq (total) for each lag compartment
 // (cmt*(ns*np2) + k*np2 + q), then np2 slots mapping each calcSens2 index to
 // its calcSens index (-1 when absent), then a flag that is 1 when G is
-// complete (0 for matExp(), which has no symbolic right-hand side).  Caller
-// frees.
+// complete (0 for matExp(), which has no symbolic right-hand side), then the
+// time-partial flag and ns slots, then the d(f_k)/dp block (_esFtCov()).
+// Caller frees.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2) {
   size_t _n = (size_t)ns * ns * np2;
-  double *_esG = (double*) calloc(_n + (size_t)np2 + 2 + (size_t)ns, sizeof(double));
+  double *_esG = (double*) calloc(_n + (size_t)np2 + 3 + (size_t)ns * (1 + _esNPar()),
+                                  sizeof(double));
   if (_esG == NULL) return NULL;
   for (int _q = 0; _q < np2; _q++) _esG[_n + _q] = -1.0;
   dLagJacEs(id, xout, y, _esG);
