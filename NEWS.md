@@ -270,6 +270,10 @@
 
 ## Bug fixes
 
+- Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
+  together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
+  now load; the event-sensitivity C code maps them to the same helpers as the
+  rest of the generated code.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

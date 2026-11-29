@@ -1239,8 +1239,10 @@
 #' @param plainParams Parameter names the model declares plainly (no leading
 #'   underscore).
 #' @return `expr` with every indexed parameter rewritten.
+#' @param stateCmt Named 1-based compartment numbers of the model states, used
+#'   to map `tlast(state)` etc. to the C helper `_tlast1(cmt0)`.
 #' @noRd
-.rxEventSensCExpr <- function(expr, plainParams = character(0)) {
+.rxEventSensCExpr <- function(expr, plainParams = character(0), stateCmt = integer(0)) {
   # THETA[n]/ETA[n] map to the codegen locals _THETA_n_/_ETA_n_ unless the
   # model declares the plain name THETA_n_ itself (then use it, no leading _).
   .rw <- function(expr, kind) {
@@ -1254,6 +1256,17 @@
       expr <- gsub(.tok, .repl, expr, fixed = TRUE)
     }
     expr
+  }
+  # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0)
+  .fns <- "(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
+  expr <- gsub(paste0("\\b", .fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
+  for (.st in names(stateCmt)) {
+    expr <- gsub(
+      paste0("\\b", .fns, "\\(\\s*", .st, "\\s*\\)"),
+      paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
+      expr,
+      perl = TRUE
+    )
   }
   .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
 }
@@ -1279,13 +1292,14 @@
   .params <- info$map$sensParams
   .np <- length(.params)
   .pIdx <- stats::setNames(seq_along(.params) - 1L, .params)
+  .sc <- info$map$stateCmt
   .lines <- function(tab, buf) {
     if (is.null(tab) || nrow(tab) == 0L) {
       return(character(0))
     }
     .cmt0 <- tab$cmt - 1L # 0-based, matches _alag[_cmt]
     .idx <- .cmt0 * .np + .pIdx[tab$param]
-    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp))
+    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
   ## 2nd-order buffer: (cmt0*(np*np2) + pIdx*np2 + qIdx)
   .q2 <- if (is.null(info$map$map2)) character(0) else unique(info$map$map2$q)
@@ -1297,7 +1311,7 @@
     }
     .cmt0 <- tab$cmt - 1L
     .idx <- .cmt0 * (.np * .np2) + .pIdx[tab$p] * .np2 + .qIdx[tab$q]
-    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp))
+    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
   ## 3rd-order buffer: (cmt0*(np*np2*np3) + pIdx*(np2*np3) + qIdx*np3 + rIdx);
   ## F row only
@@ -1310,7 +1324,7 @@
     }
     .cmt0 <- tab$cmt - 1L
     .idx <- .cmt0 * (.np * .np2 * .np3) + .pIdx[tab$p] * (.np2 * .np3) + .qIdx[tab$q] * .np3 + .rIdx[tab$r]
-    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp))
+    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
   ## d(F)/dq buffer: (cmt0*np2 + qIdx), q in calcSens2's own index space
   .linesQ <- function(tab, buf) {
@@ -1319,7 +1333,7 @@
     }
     .cmt0 <- tab$cmt - 1L
     .idx <- .cmt0 * .np2 + .qIdx[tab$param]
-    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp))
+    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
   ## d(f_k)/dq buffer: (cmt0*(nState*np2) + k*np2 + qIdx), sized
   ## nState*nState*np2 (every possible cmt slot, like the other buffers),
@@ -1333,7 +1347,7 @@
     }
     .cmt0 <- tab$cmt - 1L
     .idx <- .cmt0 * (.ns * .np2) + tab$k * .np2 + .qIdx[tab$q]
-    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp))
+    sprintf("  %s[%d] = %s;", buf, .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
   list(
     nSensParam = .np,
