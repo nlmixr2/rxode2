@@ -51,16 +51,20 @@ reps <- 40
 rounds <- 5
 
 benchOne <- function(subjConst) {
-  if (!is.na(subjConst)) options(rxode2.subjConst = subjConst)
+  if (!is.na(subjConst)) {
+    options(rxode2.subjConst = subjConst)
+  }
   mods <- lapply(modTxt, rxode2)
   out <- lapply(mods, function(m) {
     rxSolve(m, ev, params = p, returnType = "data.frame")$cp
   })
   tm <- sapply(seq_len(rounds), function(r) {
     sapply(names(mods), function(k) {
-      system.time(for (i in seq_len(reps)) {
-        rxSolve(mods[[k]], ev, params = p, returnType = "data.frame")
-      })[["elapsed"]] /
+      system.time(
+        for (i in seq_len(reps)) {
+          rxSolve(mods[[k]], ev, params = p, returnType = "data.frame")
+        }
+      )[["elapsed"]] /
         reps
     })
   })
@@ -76,14 +80,17 @@ if (hasOpt) {
 }
 
 for (k in names(res)) {
-  cat(sprintf(
-    "%-8s %-7s %.5f s per solve (fastest of %d rounds of %d)\n",
-    label,
-    names(res[[k]]$best),
-    res[[k]]$best,
-    rounds,
-    reps
-  ), sep = "")
+  cat(
+    sprintf(
+      "%-8s %-7s %.5f s per solve (fastest of %d rounds of %d)\n",
+      label,
+      names(res[[k]]$best),
+      res[[k]]$best,
+      rounds,
+      reps
+    ),
+    sep = ""
+  )
 }
 if (hasOpt) {
   cat(
@@ -91,11 +98,14 @@ if (hasOpt) {
     identical(res$before$out, res$after$out),
     "\n"
   )
-  cat(sprintf(
-    "%-7s %+.1f%%\n",
-    names(res$after$best),
-    100 * (res$after$best / res$before$best - 1)
-  ), sep = "")
+  cat(
+    sprintf(
+      "%-7s %+.1f%%\n",
+      names(res$after$best),
+      100 * (res$after$best / res$before$best - 1)
+    ),
+    sep = ""
+  )
 }
 saveRDS(
   lapply(res, `[[`, "out"),
@@ -154,7 +164,9 @@ if (doSaem && requireNamespace("nlmixr2est", quietly = TRUE)) {
     logLik = FALSE
   )
   saemOne <- function(subjConst) {
-    if (!is.na(subjConst)) options(rxode2.subjConst = subjConst)
+    if (!is.na(subjConst)) {
+      options(rxode2.subjConst = subjConst)
+    }
     invisible(suppressMessages(suppressWarnings(nlmixr2(
       ode,
       dat,

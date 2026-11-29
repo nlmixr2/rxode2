@@ -77,10 +77,14 @@ static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
     // only feeds modelVars$indLin$wIndLin.
     recordIndLinRef(symbolIx);
     // Line tags for the subject-level lines (#1726): a reserved name other
-    // than an M_ constant (t, time, amt, tlast, newind, rxFlag, mix*, ...) or
-    // one the printer maps to solver state makes the line time-varying.
+    // than an M_ constant (t, time, amt, tlast, newind, rxFlag, mix*, ...),
+    // THETA[]/ETA[], or a name the printer maps to solver state makes the line
+    // time-varying.
     if (symbolIx < 0) {
-      if (strncmp(value, "M_", 2)) scMarkTime();
+      if (!tb.fn && strncmp(value, "M_", 2) &&
+          (isReservedVariable(value) || strchr(value, '[') != NULL)) {
+        scMarkTime();
+      }
     } else {
       if (!strcmp("CMT", value) || !strcmp("rx_lambda_", value) ||
           !strcmp("rx_yj_", value) || !strcmp("rx_low_", value) ||

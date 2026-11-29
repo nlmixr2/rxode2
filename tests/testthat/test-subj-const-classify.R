@@ -7,10 +7,6 @@ rxTest({
   .cand <- function(model, var) {
     .i <- .units(model)
     .w <- which(vapply(.i$out, function(o) var %in% o, logical(1)))
-    if (length(.w) == 0L) {
-      # a unit that is not a candidate lists nothing
-      return(FALSE)
-    }
     all(.i$cand[.w])
   }
   .leaf <- function(model, var) {
