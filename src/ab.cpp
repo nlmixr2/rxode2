@@ -33,7 +33,8 @@ static const double ab_coef[8][8] = {
 // these and runs the exact reverse-mode transpose.  Recompute J/F_p in the backward
 // from the recorded y via calc_lhs (RK4 stages are recomputed, not recorded).
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
-struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; };
+struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd;
+                   std::vector<double> infRate; };   // InfusionRate[0..nBase) during the call
 static thread_local bool                  abAdjActive = false;
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
@@ -88,7 +89,11 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
 
   // discrete-adjoint: open a call record (this whole ab_do_steps call = one segment).
   size_t _abCallBegin = 0;
-  if (abAdjActive) _abCallBegin = abAdjSteps.size();
+  std::vector<double> _abInfRate;
+  if (abAdjActive) {
+    _abCallBegin = abAdjSteps.size();
+    _abInfRate.assign(ind->InfusionRate, ind->InfusionRate + abAdjNbase);
+  }
 
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     double current_dt = dt;
@@ -151,10 +156,14 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
   }
 
   // discrete-adjoint: close the call record (start/end time, order, step range, end y).
-  if (abAdjActive && abAdjSteps.size() > _abCallBegin) {
+  // It ends at the record time xout, which the accumulated t reaches within fp_tol.
+  // An interval within fp_tol takes no step but is still a call, so the backward
+  // groups the events at its two ends as the forward applied them.
+  if (abAdjActive) {
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
-    _c.order = order; _c.t0 = xp; _c.t1 = t;
+    _c.order = order; _c.t0 = xp; _c.t1 = xout;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
+    _c.infRate = std::move(_abInfRate);
     abAdjCalls.push_back(std::move(_c));
   }
 
@@ -268,7 +277,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       ind->idx = i;
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
-      } else if (handleEvid1(&i, rx, neq, yp, &xout)){
+      } else if (rxAdjHandleEvid1(&i, rx, neq, yp, &xout)){
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         if (ind->wh0 == EVID0_OFF){

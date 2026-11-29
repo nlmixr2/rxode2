@@ -89,66 +89,8 @@ rxTest({
     expect_lt(.e2, 0.01)
   })
 
-  test_that("abs refuses sensitivities through parameter-dependent infusions and still solves everything else", {
+  test_that("abs solves constant modifiers and non-sensitivity modifier parameters", {
     .base <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
-    .msg <- "method='abs' cannot calculate sensitivities through %s that depend on sensitivity parameters; use %s"
-    .both <- "method='rk4s' or method='liblsodaadj'"
-    .rateEv <- et(amt = 100, cmt = "depot", rate = -1) |> et(c(1, 2, 4, 8, 12))
-    .durEv <- et(amt = 100, cmt = "depot", rate = -2) |> et(c(1, 2, 4, 8, 12))
-    # abs carries the f() and alag() duals of a bolus, not of an infusion
-    .fixEv <- et(amt = 100, cmt = "depot", rate = 40) |> et(c(1, 2, 4, 8, 12))
-    .kinds <- list(
-      list(txt = "f(depot) <- fd", p = c(fd = 0.7), ev = .fixEv, what = "f()", use = .both),
-      list(txt = "alag(depot) <- lg", p = c(lg = 0.7), ev = .fixEv, what = "alag()", use = .both),
-      list(txt = "rate(depot) <- r", p = c(r = 40), ev = .rateEv, what = "rate()", use = .both),
-      list(txt = "dur(depot) <- dd", p = c(dd = 2.5), ev = .durEv, what = "dur()", use = .both),
-      list(
-        txt = "f(depot) <- fd\nalag(depot) <- lg",
-        p = c(fd = 0.7, lg = 0.7),
-        ev = .fixEv,
-        what = "f(), alag()",
-        use = .both
-      ),
-      list(
-        txt = "f(depot) <- fd\nrate(depot) <- r",
-        p = c(fd = 0.7, r = 40),
-        ev = .rateEv,
-        what = "f(), rate()",
-        use = .both
-      )
-    )
-    for (.k in .kinds) {
-      .p <- c(ka = 1.2, k = 0.14, .k$p)
-      expect_error(
-        rxSolveAdjointRk4(paste(.base, .k$txt, sep = "\n"), .k$ev, params = .p, calcSens = names(.p), method = "abs"),
-        sprintf(.msg, .k$what, .k$use),
-        fixed = TRUE
-      )
-    }
-    # NONMEM-style upper-case RATE and DUR columns are infusions too
-    .up <- data.frame(
-      ID = 1,
-      TIME = c(0, 1, 2, 4, 8, 12),
-      AMT = c(100, 0, 0, 0, 0, 0),
-      EVID = c(1, 0, 0, 0, 0, 0),
-      CMT = "depot"
-    )
-    .p <- c(ka = 1.2, k = 0.14, fd = 0.7)
-    for (.col in c("RATE", "DUR")) {
-      .ev <- .up
-      .ev[[.col]] <- c(if (.col == "RATE") 40 else 2.5, 0, 0, 0, 0, 0)
-      expect_error(
-        rxSolveAdjointRk4(
-          paste(.base, "f(depot) <- fd", sep = "\n"),
-          .ev,
-          params = .p,
-          calcSens = names(.p),
-          method = "abs"
-        ),
-        sprintf(.msg, "f()", .both),
-        fixed = TRUE
-      )
-    }
     # constant modifiers, or ones whose parameter is not a sensitivity target,
     # carry no dual: abs solves them
     .tt <- c(1, 2, 4, 8, 12)
@@ -272,7 +214,7 @@ rxTest({
 
   .infBase <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .infTt <- c(0.5, 1, 1.5, 2, 4, 5.5, 8)
-  .infMeths <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj")
+  .infMeths <- c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj", "abs")
   .infCheck <- function(scen) {
     for (.nm in names(scen)) {
       .k <- scen[[.nm]]
@@ -288,7 +230,7 @@ rxTest({
           method = .meth,
           atol = 1e-11,
           rtol = 1e-11,
-          hmin = if (.meth == "rk4s") 0.001 else 0
+          hmin = if (.meth %in% c("rk4s", "abs")) 0.001 else 0
         )
         for (.cn in names(.fd)) {
           expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])), 1e-6, label = paste(.nm, .meth, .cn))
@@ -362,6 +304,150 @@ rxTest({
         ev = et(amt = 100, cmt = "depot", rate = 40)
       )
     ))
+  })
+
+  test_that("abs reads NONMEM-style upper-case RATE and DUR columns as infusions", {
+    # the same infusion as an et() table and with upper-case columns gives the
+    # same sensitivities, which .infCheck() compares with the FD
+    .txt <- paste(.infBase, "f(depot) <- fd", sep = "\n")
+    .p <- c(ka = 1.2, k = 0.14, fd = 0.7)
+    .tt <- c(1, 2, 4, 8, 12)
+    for (.col in c("RATE", "DUR")) {
+      .lower <- if (.col == "RATE") et(amt = 100, cmt = "depot", rate = 40) else et(amt = 100, cmt = "depot", dur = 2.5)
+      .up <- data.frame(ID = 1, TIME = c(0, .tt), AMT = c(100, rep(0, 5)), EVID = c(1, rep(0, 5)), CMT = "depot")
+      .up[[.col]] <- c(if (.col == "RATE") 40 else 2.5, rep(0, 5))
+      .a <- rxSolveAdjointRk4(.txt, .lower |> et(.tt), params = .p, calcSens = names(.p), method = "abs", hmin = 0.001)
+      .b <- rxSolveAdjointRk4(.txt, .up, params = .p, calcSens = names(.p), method = "abs", hmin = 0.001)
+      .cn <- grep("^rx__sens_", names(.a), value = TRUE)
+      expect_equal(as.data.frame(.b)[, .cn], as.data.frame(.a)[, .cn], tolerance = 1e-10, label = .col)
+    }
+  })
+
+  test_that("overlapping, still-open and second-compartment infusion windows carry their duals in every driver", {
+    .infCheck(list(
+      overlap = list(txt = "f(depot) <- fd", p = c(ka = 1.2, k = 0.14, fd = 0.7),
+        ev = et(amt = 100, cmt = "depot", rate = 20) |> et(time = 2, amt = 60, rate = 30, cmt = "depot")),
+      # the stop lies past the last record
+      openAtEnd = list(txt = "f(depot) <- fd", p = c(ka = 1.2, k = 0.14, fd = 0.7),
+        ev = et(amt = 100, cmt = "depot", dur = 20)),
+      center = list(txt = "f(center) <- fc\nalag(center) <- lc", p = c(ka = 1.2, k = 0.14, fc = 0.8, lc = 0.3),
+        ev = et(amt = 100, cmt = "center", rate = 25) |> et(amt = 50, cmt = "depot", time = 1))
+    ))
+  })
+
+  test_that("alag() moves a replace or multiply on its compartment in every driver", {
+    # the jump moves with the lag, adding mu += dlag/dp * lambda+^T (G f(x-) - f(x+))
+    .lTxt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center\nalag(depot) <- lag"
+    .nlTxt <- "d/dt(depot) <- -ka*depot/(1 + depot/40)\nd/dt(center) <- ka*depot/(1 + depot/40) - k*center\nalag(depot) <- lag"
+    .lP <- c(ka = 1.2, k = 0.2, lag = 0.4)
+    .scen <- list(
+      multiply = list(.lTxt, et(amt = 100, cmt = "depot") |> et(time = 3, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      replace = list(.lTxt, et(amt = 100, cmt = "depot") |> et(time = 3, evid = 5, amt = 10, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      multiplyBeforeDose = list(.lTxt, et(time = 0.1, evid = 6, amt = 0.5, cmt = "depot") |> et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      multiplyInLag = list(.lTxt, et(amt = 100, cmt = "depot") |> et(time = 3, amt = 50, cmt = "depot") |>
+        et(time = 3.2, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      # nonlinear f: the term uses f at both states, not a linearization
+      nonlinear = list(.nlTxt, et(time = 0, evid = 5, amt = 60, cmt = "depot") |> et(time = 1, evid = 6, amt = 0.5, cmt = "depot") |>
+        et(time = 2, evid = 5, amt = 30, cmt = "depot") |> et(c(0.2, 1.6, 3, 5)))
+    )
+    for (.nm in names(.scen)) {
+      .k <- .scen[[.nm]]
+      .ref <- .adjFd(.k[[1]], .k[[2]], .lP)
+      for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj", "abs")) {
+        .a <- rxSolveAdjointRk4(.k[[1]], .k[[2]], params = .lP, calcSens = names(.lP), method = .m,
+          atol = 1e-10, rtol = 1e-10, hmin = if (.m %in% c("rk4s", "abs")) 0.001 else 0)
+        expect_equal(nrow(.a), length(.ref[[1]]), label = paste(.nm, .m, "rows"))
+        for (.cn in names(.ref)) {
+          expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-6, label = paste(.nm, .m, .cn))
+        }
+      }
+    }
+    # the liblsodaadj discrete forward replay carries the same term
+    withr::local_envvar(RX_LSADJ_SELFCHECK = "1")
+    .out <- utils::capture.output(
+      rxSolveAdjointRk4(.lTxt, .scen$multiplyInLag[[2]], params = .lP, calcSens = names(.lP), method = "liblsodaadj", cores = 1),
+      type = "message"
+    )
+    .line <- grep("max\\|adjoint - discrete_forward_sens\\|", .out, value = TRUE)
+    expect_length(.line, 1L)
+    expect_lt(as.numeric(sub("^.*discrete_forward_sens\\| = ([^ ]+) .*$", "\\1", .line)), 1e-8)
+  })
+
+  test_that("f() on a replaced or multiplied compartment carries its dual in every driver", {
+    # the forward replaces with F*amt and multiplies by F*amt, so a replace adds
+    # lambda_c*amt*dF and a multiply lambda_c*x-_c*amt*dF
+    .b <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
+    .tF <- paste0(.b, "\nf(depot) <- fd")
+    .tFL <- paste0(.tF, "\nalag(depot) <- lag")
+    .nlF <- "d/dt(depot) <- -ka*depot/(1 + depot/40)\nd/dt(center) <- ka*depot/(1 + depot/40) - k*center\nf(depot) <- fd"
+    .pF <- c(ka = 1.2, k = 0.2, fd = 0.7)
+    .pFL <- c(.pF, lag = 0.4)
+    .scen <- list(
+      multiply = list(.tF, .pF, et(amt = 100, cmt = "depot") |> et(time = 3, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 4, 6))),
+      replace = list(.tF, .pF, et(amt = 100, cmt = "depot") |> et(time = 3, evid = 5, amt = 10, cmt = "depot") |> et(c(1, 4, 6))),
+      replaceAtLastRecord = list(.tF, .pF, et(amt = 100, cmt = "depot") |> et(c(1, 3)) |>
+        et(time = 3, evid = 5, amt = 10, cmt = "depot")),
+      lagDoseMultiply = list(.tFL, .pFL, et(amt = 100, cmt = "depot") |> et(time = 3, amt = 80, cmt = "depot") |>
+        et(time = 3, evid = 6, amt = 0.5, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      lagMultiplyDose = list(.tFL, .pFL, et(amt = 100, cmt = "depot") |> et(time = 3, evid = 6, amt = 0.5, cmt = "depot") |>
+        et(time = 3, amt = 80, cmt = "depot") |> et(c(1, 2, 4, 6))),
+      nonlinear = list(.nlF, .pF, et(amt = 100, cmt = "depot") |> et(time = 1, evid = 6, amt = 0.5, cmt = "depot") |>
+        et(time = 2, evid = 5, amt = 30, cmt = "depot") |> et(c(0.5, 1.6, 3, 5)))
+    )
+    for (.nm in names(.scen)) {
+      .k <- .scen[[.nm]]
+      .ref <- .adjFd(.k[[1]], .k[[3]], .k[[2]])
+      for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj", "abs")) {
+        .a <- rxSolveAdjointRk4(.k[[1]], .k[[3]], params = .k[[2]], calcSens = names(.k[[2]]), method = .m,
+          atol = 1e-10, rtol = 1e-10, hmin = if (.m %in% c("rk4s", "abs")) 0.001 else 0)
+        for (.cn in names(.ref)) {
+          expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-6, label = paste(.nm, .m, .cn))
+        }
+      }
+    }
+    # the liblsodaadj discrete forward replay carries the same terms
+    withr::local_envvar(RX_LSADJ_SELFCHECK = "1")
+    .out <- utils::capture.output(
+      rxSolveAdjointRk4(.tFL, .scen$lagMultiplyDose[[3]], params = .pFL, calcSens = names(.pFL), method = "liblsodaadj", cores = 1),
+      type = "message"
+    )
+    .line <- grep("max\\|adjoint - discrete_forward_sens\\|", .out, value = TRUE)
+    expect_length(.line, 1L)
+    expect_lt(as.numeric(sub("^.*discrete_forward_sens\\| = ([^ ]+) .*$", "\\1", .line)), 1e-8)
+  })
+
+  test_that("alag() on a nonlinear dosed compartment uses f at both states in every driver", {
+    # the dose-time transversality is lambda^T (f(x-) - f(x+)), not its F_X
+    # linearization, which is off when the dosed compartment is nonlinear
+    .nl <- "d/dt(depot) <- -ka*depot/(1 + depot/40)\nd/dt(center) <- ka*depot/(1 + depot/40) - k*center\nalag(depot) <- lag"
+    .mm <- "d/dt(center) <- -vm*center/(km + center)\nf(center) <- fc\nalag(center) <- lc"
+    .scen <- list(
+      saturable = list(.nl, c(ka = 1.2, k = 0.2, lag = 0.4), et(amt = 100, cmt = "depot") |> et(c(0.5, 1.6, 3, 5))),
+      saturableTwice = list(.nl, c(ka = 1.2, k = 0.2, lag = 0.4),
+        et(amt = 100, cmt = "depot") |> et(time = 2, amt = 30, cmt = "depot") |> et(c(0.5, 1.6, 3, 5))),
+      michaelisMenten = list(.mm, c(vm = 20, km = 10, fc = 0.8, lc = 0.5), et(amt = 100, cmt = "center") |> et(c(1, 2, 4, 6)))
+    )
+    for (.nm in names(.scen)) {
+      .k <- .scen[[.nm]]
+      .ref <- .adjFd(.k[[1]], .k[[3]], .k[[2]])
+      for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj", "abs")) {
+        .a <- rxSolveAdjointRk4(.k[[1]], .k[[3]], params = .k[[2]], calcSens = names(.k[[2]]), method = .m,
+          atol = 1e-10, rtol = 1e-10, hmin = if (.m %in% c("rk4s", "abs")) 0.001 else 0)
+        for (.cn in names(.ref)) {
+          expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 2e-6, label = paste(.nm, .m, .cn))
+        }
+      }
+    }
+    # the liblsodaadj discrete forward replay carries the same term
+    withr::local_envvar(RX_LSADJ_SELFCHECK = "1")
+    .out <- utils::capture.output(
+      rxSolveAdjointRk4(.mm, .scen$michaelisMenten[[3]], params = .scen$michaelisMenten[[2]],
+        calcSens = names(.scen$michaelisMenten[[2]]), method = "liblsodaadj", cores = 1),
+      type = "message"
+    )
+    .line <- grep("max\\|adjoint - discrete_forward_sens\\|", .out, value = TRUE)
+    expect_length(.line, 1L)
+    expect_lt(as.numeric(sub("^.*discrete_forward_sens\\| = ([^ ]+) .*$", "\\1", .line)), 1e-8)
   })
 
   test_that("the liblsodaadj self-check replay agrees with the adjoint for f() and alag()", {

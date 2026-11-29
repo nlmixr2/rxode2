@@ -3428,6 +3428,20 @@ static thread_local double _adjSSinfAmtRaw = 0.0;   // raw (non-F) amt, for the 
 static thread_local int    _adjSSinfFixed = 0;
 static thread_local double _adjSSinfFixW = 0.0;
 static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in the second phase
+// Hands a fixed-rate or fixed-dur (wI) ss infusion into cmt c to the adjoint: raw
+// rate rawR (F-scaled for a dur, F = f), n0 infusions on for dur0 then n1 for
+// dur1 (1 and 0 when dur <= ii).  The dF weights: F scales each fixed-dur rate,
+// and moves the oldest fixed-rate infusion's end, the phase switch, by dur/F.
+static inline void rxAdjSSinfFixedHandoff(int wI, int c, double rawR, double f, double dur,
+                                          double dur0, double dur1, double n0, double n1) {
+  double R = (wI == EVIDF_INF_DUR) ? f * rawR : rawR;
+  _adjSSinfKind = 1; _adjSSinfCmt = c;
+  _adjSSinfDur = dur0; _adjSSinfRate = n0 * R;
+  _adjSSinfDur2 = dur1; _adjSSinfRate2 = n1 * R;
+  _adjSSinfFixed = (wI == EVIDF_INF_DUR) ? 2 : 1;
+  _adjSSinfFixW = (wI == EVIDF_INF_DUR) ? n0 * rawR : ((f != 0.0) ? rawR * dur / f : 0.0);
+  _adjSSinfFixW2 = (wI == EVIDF_INF_DUR) ? n1 * rawR : 0.0;
+}
 // STICKY snapshot of the ss handoff for the liblsodaadj backward fill: the
 // forward loop calls handleSS again for every addl-expanded dose (even under
 // addlDropSs), and each entry RESETS the live handoff -- so the driver snapshots
@@ -3465,6 +3479,85 @@ static thread_local int    _adjSS2 = 0;
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
 static thread_local std::vector<double> _adjSS2peak;
+
+// A bolus (not ss), replace or multiply into base cmt c, captured per record
+// index while an adjoint with a modeled alag() or f() records: kind (0 bolus, 5
+// replace, 6 multiply), xPre = x-[c], raw = the raw amount, and, with alag(),
+// r = G f(t, x-) - f(t, x+) (G = dPhi/dx of the jump: I for a bolus), the state
+// derivative of moving the jump later.  The backward adds mu += dlag[c] *
+// lambda+^T r, exact for a nonlinear model, and a replace/multiply's f() dual.
+struct rxAdjJumpCap { int rec, kind; double xPre, raw; std::vector<double> r; };
+static thread_local std::vector<rxAdjJumpCap> _adjJumpCap;
+static thread_local std::vector<int> _adjJumpPos;   // record index -> 1 + its _adjJumpCap slot, 0 none
+static inline void rxAdjJumpClear(void) { _adjJumpCap.clear(); _adjJumpPos.clear(); }
+static inline const rxAdjJumpCap *rxAdjJumpFind(int rec) {
+  if (rec < 0 || (size_t)rec >= _adjJumpPos.size() || _adjJumpPos[rec] == 0) return NULL;
+  return &_adjJumpCap[_adjJumpPos[rec] - 1];
+}
+// cmt of a bolus/replace/multiply record into a base state to capture, or -1
+static inline int rxAdjJumpCmt(rx_solving_options *op, rx_solving_options_ind *ind, int rec) {
+  if (!op->adjoint || (op->adjDlagOff < 0 && op->adjDfOff < 0)) return -1;
+  int ev = getEvid(ind, ind->ix[rec]);
+  if (!isDose(ev)) return -1;
+  int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  bool bolus = (_whI == 0 && _wh0 == EVID0_REGULAR && op->adjDlagOff >= 0);
+  if (_whI != EVIDF_REPLACE && _whI != EVIDF_MULT && !bolus) return -1;
+  return (_cmt >= 0 && _cmt < op->adjNbase) ? _cmt : -1;
+}
+static inline void rxAdjJumpRecord(rx_solving_options *op, rx_solving_options_ind *ind, int *neq,
+                                   int rec, int cmt, double t, const std::vector<double> &pre,
+                                   double *post) {
+  int nBase = op->adjNbase;
+  int _wh, _c, _wh100, _whI, _wh0; getWh(getEvid(ind, ind->ix[rec]), &_wh, &_c, &_wh100, &_whI, &_wh0);
+  rxAdjJumpCap cap; cap.rec = rec; cap.xPre = pre[cmt]; cap.raw = getDose(ind, ind->ix[rec]);
+  cap.kind = (_whI == EVIDF_REPLACE) ? 5 : (_whI == EVIDF_MULT) ? 6 : 0;
+  if (op->adjDlagOff >= 0) {
+    std::vector<double> yA(pre), fA(pre.size(), 0.0), fB(pre.size(), 0.0), yB(post, post + pre.size());
+    double g = 1.0;                     // G[c][c]: 1 for a bolus, 0 for a replace, alpha for a multiply
+    if (cap.kind == 5) g = 0.0;
+    else if (cap.kind == 6) g = getAmt(ind, ind->id, cmt, cap.raw, t, yA.data());
+    dydt(neq, t, yA.data(), fA.data());
+    dydt(neq, t, yB.data(), fB.data());
+    cap.r.resize(nBase);
+    for (int j = 0; j < nBase; ++j) cap.r[j] = (j == cmt ? g * fA[j] : fA[j]) - fB[j];
+  }
+  if ((size_t)rec >= _adjJumpPos.size()) _adjJumpPos.resize(rec + 1, 0);
+  if (_adjJumpPos[rec] != 0) { _adjJumpCap[_adjJumpPos[rec] - 1] = std::move(cap); return; }
+  _adjJumpCap.push_back(std::move(cap));
+  _adjJumpPos[rec] = (int)_adjJumpCap.size();
+}
+// handleEvid1() for the adjoint drivers' forward loops: also captures a
+// bolus/replace/multiply (rxAdjJumpRecord) while an adjoint records.
+static inline int rxAdjHandleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  int c = rxAdjJumpCmt(rx->op, ind, *i);
+  if (c < 0) return handleEvid1(i, rx, neq, yp, xout);
+  std::vector<double> pre(yp, yp + neq[0] + rx->op->extraCmt);
+  int he = handleEvid1(i, rx, neq, yp, xout);
+  rxAdjJumpRecord(rx->op, ind, neq, *i, c, ind->timeThread[ind->ix[*i]], pre, yp);
+  return he;
+}
+// Duals of the jump at record rec into cmt c, with lam the costate after the
+// jump (before its transpose): alag(), mu += dlag[c][p] * lam^T r; and, given
+// dF, a replace's f() (x+ = F*amt: mu += lam[c]*amt*dF[c][p]) or a multiply's
+// (alpha = F*amt: mu += lam[c]*x-[c]*amt*dF[c][p]).  Returns whether the alag()
+// term was added: false when the record has no capture (a dose pushed at run
+// time).
+static inline bool rxAdjJumpTerm(int rec, int c, const double *lam, double *mu, int nBase, int np,
+                                 const double *dlag, const double *dF = NULL) {
+  if (rec < 0) return false;
+  const rxAdjJumpCap *cap = rxAdjJumpFind(rec);
+  if (cap == NULL) return false;
+  if (dF != NULL && cap->kind != 0) {
+    double w = lam[c] * cap->raw * (cap->kind == 6 ? cap->xPre : 1.0);
+    for (int p = 0; p < np; ++p) mu[p] += w * dF[c * np + p];
+  }
+  if (dlag == NULL || cap->r.empty()) return false;
+  double sc = 0.0;
+  for (int j = 0; j < nBase; ++j) sc += lam[j] * cap->r[j];
+  for (int p = 0; p < np; ++p) mu[p] += dlag[c * np + p] * sc;
+  return true;
+}
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -4672,6 +4765,18 @@ void handleSS(int *neq,
         // solve (not yet done); flag it so the driver errors instead of returning
         // silently-wrong sensitivities.
         if (isModeled) _adjSSinfModeled = -1;
+        // A fixed infusion lasting exactly ii has the same constant steady state,
+        // but F scales a fixed duration's rate and moves a fixed rate's end, which
+        // -J^{-1} df/dp leaves out: hand it over as one on phase over the whole
+        // period, whose monodromy carries those terms as in the dur < ii branch.
+        if (!doSSinf && !isModeled && isSameTimeOp(curIi, dur)) {
+          int _w, _c, _w100, _wI, _w0;
+          getWh(getEvid(ind, ind->idose[infBixds]), &_w, &_c, &_w100, &_wI, &_w0);
+          if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
+            rxAdjSSinfFixedHandoff(_wI, _c, getDose(ind, ind->idose[infBixds]),
+                                   getAmt(ind, ind->id, _c, 1.0, xout, yp), dur, dur, 0.0, 1.0, 0.0);
+          }
+        }
       }
       ind->doSS=0;
       updateExtraDoseGlobals(ind);
@@ -4781,19 +4886,10 @@ void handleSS(int *neq,
           int _w, _c, _w100, _wI, _w0;
           getWh(getEvid(ind, ind->idose[infBixds]), &_w, &_c, &_w100, &_wI, &_w0);
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
-            // a fixed duration's rate is F-scaled
-            double _rawR = getDose(ind, ind->idose[infBixds]), _R = _rawR;
-            double _f = getAmt(ind, ind->id, _c, 1.0, xout, yp);
-            if (_wI == EVIDF_INF_DUR) _R *= _f;
-            _adjSSinfKind = 1; _adjSSinfCmt = _c;
-            _adjSSinfDur  = offTime; _adjSSinfRate  = (numDoseInf + 1) * _R;
-            _adjSSinfDur2 = addTime; _adjSSinfRate2 = numDoseInf * _R;
-            // dF weights: F scales each overlapping fixed-dur rate (numDoseInf + 1,
-            // then numDoseInf of them), and moves the oldest fixed-rate infusion's
-            // end, the phase switch, by dur/F
-            _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
-            _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
-            _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
+            // numDoseInf + 1 overlapping infusions, then numDoseInf of them
+            rxAdjSSinfFixedHandoff(_wI, _c, getDose(ind, ind->idose[infBixds]),
+                                   getAmt(ind, ind->id, _c, 1.0, xout, yp), dur, offTime, addTime,
+                                   numDoseInf + 1.0, (double)numDoseInf);
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled large-duration ss (overlapping infusions + moving boundary):
             // not yet supported -- flag so the driver errors, not silently wrong.
@@ -4926,16 +5022,9 @@ void handleSS(int *neq,
           int _w, _c, _w100, _wI, _w0;
           getWh(getEvid(ind, ind->idose[infBixds]), &_w, &_c, &_w100, &_wI, &_w0);
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
-            // a fixed duration's rate is F-scaled; a fixed rate's duration is
-            double _rawR = getDose(ind, ind->idose[infBixds]);
-            double _f = getAmt(ind, ind->id, _c, 1.0, xout, yp);
-            _adjSSinfKind = 1; _adjSSinfCmt = _c;
-            _adjSSinfDur = dur; _adjSSinfDur2 = dur2;
-            _adjSSinfRate = (_wI == EVIDF_INF_DUR) ? _f * _rawR : _rawR;
-            _adjSSinfRate2 = 0.0;                 // OFF phase (dur<ii)
-            _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
-            _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
-            _adjSSinfFixW2 = 0.0;
+            // one ON phase, then OFF (dur < ii)
+            rxAdjSSinfFixedHandoff(_wI, _c, getDose(ind, ind->idose[infBixds]),
+                                   getAmt(ind, ind->id, _c, 1.0, xout, yp), dur, dur, dur2, 1.0, 0.0);
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur(): the effective ON rate is R = F*amt/D (the
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
@@ -6015,7 +6104,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ind->idx = i;
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
-      } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
+      } else if (rxAdjHandleEvid1(&i, rx, neq, yp, &xout)) {
         // Pause discrete-adjoint recording across the steady-state pre-solve so
         // the recorded window starts cleanly at Y_ss (its repeated per-period
         // doses must not pollute the segment-event reconstruction); the IC

@@ -1252,11 +1252,6 @@
 - `method = "cvodesadj"` no longer fails its backward solve, returning
   wrong sensitivities, when two events fall at the same time.
 
-- `method = "abs"` now stops with an error when sensitivities are
-  requested through an `f()`, `alag()`, `rate()` or `dur()` that depends on
-  a sensitivity parameter, which it does not support, instead of silently
-  leaving those terms out.  Constant modifiers still solve.
-
 - An observation at the time of a replace or multiply (`evid = 5`/`6`),
   including one at the first time, right after a reset or at the last
   record time, now reads the post-event adjoint sensitivity with
@@ -1299,9 +1294,47 @@
   dose at the time of an `ss = 1` dose, which was included in the
   steady-state period (off by up to 43).
 
-- `method = "abs"` now includes the bioavailability (`f()`) and lag-time
-  (`alag()`) adjoint sensitivities of a bolus dose.  It still refuses them,
-  and modeled `rate()` and `dur()`, for infusion doses.
+- Distinct event times closer together than 1e-8 (`liblsodaadj`), 1e-9
+  (`abs`) or 1e-12 (`cvodesadj`) are no longer merged by the adjoint backward
+  sweep, which applied their jumps out of order (off by up to 80); the sweep
+  now groups events at one time as the forward solve does (2 ulp).  `abs`
+  takes no step across an interval within its own step tolerance (about
+  `1.5e-11 * |t|` at the default `maxsteps`), and now records that interval
+  anyway, so the events at its two ends stay apart there too (off by up to
+  207).
+
+- The adjoint lag-time (`alag()`) sensitivity now includes the move of a
+  replace (`evid = 5`) or multiply (`evid = 6`) on the lagged compartment,
+  which the lag shifts like a dose; before, every adjoint method left it out.
+
+- The adjoint lag-time (`alag()`) sensitivity of a bolus dose from the event
+  table into a compartment with nonlinear dynamics (for example
+  Michaelis-Menten elimination) is now exact in every adjoint method; it
+  linearized the change in the derivative across the dose, which was off by
+  up to 24 in the tests.  A steady-state (`ss = 1`) bolus and a dose pushed
+  at run time still use the linearization.
+
+- The bioavailability (`f()`) that the forward solve applies to a replace
+  (`evid = 5`, the state becomes `F*amt`) or multiply (`evid = 6`, by
+  `F*amt`) value is now in the adjoint sensitivities of every adjoint method;
+  before, it was missing (off by up to 6.3), and `liblsodaadj` and `abs`
+  also scaled the costate of a multiply by `amt` instead of `F*amt`.
+
+- The adjoint bioavailability (`f()`) sensitivity of a steady-state
+  (`ss = 1`) fixed-rate or fixed-duration infusion lasting exactly its dosing
+  interval is now included in the `rk4s` family and `liblsodaadj` (off by up
+  to 72), because that steady state was taken as a constant infusion.
+  `liblsodaadj` keeps a small residual there (about 0.4 for a fixed rate at
+  `hmax = 0.1`, see `?rxSolveAdjointRk4`); `abs` and `cvodesadj` refuse
+  steady-state doses.
+
+- `method = "abs"` now includes the bioavailability (`f()`), lag-time
+  (`alag()`), `rate()` and `dur()` adjoint sensitivities of bolus and
+  infusion doses.
+
+- `method = "abs"` adjoint sensitivities while an infusion ran were off by
+  up to 5e-5 at `hmin = 0.001`: the backward sweep re-evaluated each call's
+  startup steps with the infusion rates of the end of the solve.
 
 - With `method = "cvodesadj"`, and with `method = "liblsodaadj"` when
   nothing was integrated between resets, an observation recorded at the
@@ -1313,9 +1346,7 @@
   sensitivity in the `rk4s` family of methods and in
   `method = "liblsodaadj"`; it is now kept.  Events at the same step are
   now transposed in reverse order in the `rk4s` family, which also fixes a
-  dose together with a replace or multiply at one time.  The bioavailability
-  that `f()` applies to a replace or multiply value is still missing from
-  the adjoint sensitivities.
+  dose together with a replace or multiply at one time.
 
 - Several events at one time (doses, replaces, multiplies and resets) now
   give the right adjoint sensitivities with `method = "liblsodaadj"` and
