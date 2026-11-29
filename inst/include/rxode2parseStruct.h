@@ -74,6 +74,8 @@ typedef struct {
 } rx_fn_pointers;
 
 typedef struct {
+  // Packages linking to rxode2 read some fields of this struct directly;
+  // src/rxAbiOffsets.c pins their offsets, so new fields go at the end.
   // These options should not change based on an individual solve
   int badSolve;
   int naTime;
@@ -593,6 +595,8 @@ struct rx_solving_options_ind_s {
 };
 
 typedef struct rx_solve_s {
+  // Packages linking to rxode2 read some fields of this struct directly;
+  // src/rxAbiOffsets.c pins their offsets, so new fields go at the end.
   rx_solving_options_ind *subjects;
   rx_solving_options *op;
   uint32_t nsub;
