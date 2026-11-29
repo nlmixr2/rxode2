@@ -348,16 +348,22 @@ that package loads. To add a new function `foo` (copy any existing entry, e.g.
    `R_MakeExternalPtrFn((DL_FUNC)&foo, ...)`; `SET_VECTOR_ELT(ret, N, ...)` and
    the parallel `SET_STRING_ELT(retN, N, Rf_mkChar("foo"))` at the new index `N`.
 3. **`inst/include/rxode2ptr.h`**: add `typedef <ret> (*foo_t)(...)` +
-   `extern foo_t foo;`; the `foo = (foo_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, N));`
-   line in `iniRxodePtrs0` (index `N` must match `init.c`); and
+   `extern foo_t foo;`; the `foo = (foo_t) rxode2PtrSlot(p, n, N);` line in
+   `iniRxodePtrs0` (the slot number `N` must match the index in `init.c`; the
+   slot-layout test reads these lines, so keep that form); and
    `foo_t foo = NULL;` in the NULL-init macro at the bottom.
 4. **`inst/include/rxode2.h`**: a plain declaration guarded
    `#ifndef __RXODE2PTR_H__` (so it does not collide with the downstream pointer
    variable -- same as `par_solve`/`getRxSolve_`).
 
-Appending at a new index is backward compatible (older consumers read the lower
-indices and ignore the new one). Changing any `inst/include/*.h` header requires
-a full clean rebuild (`rm -f src/*.o && R CMD INSTALL .`).
+Appending at a new index is backward compatible: older consumers read the lower
+indices and ignore the new one, and `rxode2PtrSlot()` leaves a slot past the end
+of an older rxode2's table `NULL`. A downstream package that may load with an
+older rxode2 than the one it was built against tests the pointer against `NULL`
+(or `rxode2PtrCount`, the table's length, against the slot number) before
+calling an entry point newer than the oldest rxode2 it supports. Changing any
+`inst/include/*.h` header requires a full clean rebuild
+(`rm -f src/*.o && R CMD INSTALL .`).
 
 > [!IMPORTANT]
 > **The pointer table is APPEND-ONLY, and `_rxode2_rxode2Ptr()` never validates
