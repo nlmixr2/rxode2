@@ -48,9 +48,10 @@ struct lsAdjStep {
 // A state-jump event at a segment start, reconstructed from the event table:
 //   0 additive bolus (dPhi/dy=I) | 3 reset (y:=inits, dPhi/dy=0) | 8 ss=1 (y:=Y_ss(p),
 //   dPhi/dy=0, adds lambda^T dY_ss/dp) | 5 replace (y[cmt]:=val, row cmt 0) |
-//   6 multiply (y[cmt]*=factor).  amt is the raw dose (modeled-F mu), amtF = F*amt,
-//   the amount that lands (modeled-alag mu).
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; };
+//   6 multiply (y[cmt]*=factor).  amt is the raw dose or value (modeled-F mu), amtF =
+//   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
+//   y[cmt] (rxAdjJumpPre).
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; double pre = 0.0; };
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -206,14 +207,29 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data())});
       } else if (_whI == EVIDF_REPLACE) {
-        evs.push_back({5, _cmt, 0.0, 0.0, 0.0});
+        evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0});
       } else if (_whI == EVIDF_MULT) {
-        evs.push_back({6, _cmt, getDose(ind, ind->ix[i]), 0.0, 0.0});
+        double raw = getDose(ind, ind->ix[i]);
+        evs.push_back({6, _cmt, getAmt(ind, ind->id, _cmt, raw, t, _y.data()), raw, 0.0});
       }
       // (modeled rate/dur infusion on/off open a segment but are not a state jump;
       //  their dR/dp dual is reconstructed as windows below, not here.)
     }
+    rxAdjJumpPre(evs, y, nBase);
     return evs;
+  };
+  // A replace (5) or multiply (6) transpose: its value v = F*amt adds
+  // mu += lam[c] * dv/dp (amt*dF/dp, times the pre-event y[c] for a multiply),
+  // then lam[c] := 0 or *= F*amt.  lhs holds calc_lhs at the event's time.
+  auto lsAdjJumpDf = [&](const lsAdjEv &E, const double *lh, double *w, double *m) {
+    int c = E.cmt;
+    if (op->adjDfOff >= 0) {
+      const double *dF = &lh[op->adjDfOff];
+      double sc = (E.type == 6 ? E.pre : 1.0) * E.amt * w[c];
+      for (int p = 0; p < np; ++p) m[p] += sc * dF[c * np + p];
+    }
+    if (E.type == 5) w[c] = 0.0;
+    else w[c] *= E.factor;
   };
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
@@ -479,10 +495,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             for (int b = 0; b < nBase; ++b) wSeed[b] = 0.0;
           }
           break;
-        } else if (E.type == 5) {
-          wSeed[E.cmt] = 0.0;
-        } else if (E.type == 6) {
-          wSeed[E.cmt] *= E.factor;
+        } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
+          lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         }
       }
       if (seg == 0) break;
@@ -662,8 +676,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
             applySsIc(wSeed, mu);
             atIni = true;
-          } else if (E.type == 5) { wSeed[E.cmt] = 0.0; }
-          else if (E.type == 6) { wSeed[E.cmt] *= E.factor; }
+          } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
         }
       }
       if (atIni) {
@@ -728,10 +741,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjEv &E = Sg.ev[k];
         if (E.type == 3 && sg > 0) {
           for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = dx0P ? dx0P[c * np + p] : 0.0;
-        } else if (E.type == 5) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = 0.0;
-        } else if (E.type == 6) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] *= E.factor;
+        } else if (E.type == 5 || E.type == 6) {
+          const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
+          for (int p = 0; p < np; ++p) {
+            double v = (E.type == 6) ? E.factor * YHS[IDX(1, E.cmt, p)] : 0.0;
+            if (dF) v += (E.type == 6 ? E.pre : 1.0) * E.amt * dF[E.cmt * np + p];
+            YHS[IDX(1, E.cmt, p)] = v;
+          }
         }
         else if (E.type == 0) {
           int c = E.cmt;
