@@ -533,5 +533,108 @@ rxTest({
         expect_true(rxLoadState(lcsFile))
       }
     })
+
+    # rx->linCmtScale has one finite-difference scale per linCmt() parameter
+    # (p1, v1, p2, p3, p4, p5, ka).  A C state holds it as a blob: its entry
+    # count (uint64) and then the entries, in the machine's byte order; format
+    # 13 and earlier kept only the first linCmtNcmt entries.
+    lcsBytes <- function(x) {
+      writeBin(as.numeric(x), raw(), size = 8, endian = .Platform$endian)
+    }
+    lcsCount <- function(n) {
+      .w <- as.integer(c(n, 0L))
+      if (.Platform$endian == "big") {
+        .w <- rev(.w)
+      }
+      writeBin(.w, raw(), size = 4, endian = .Platform$endian)
+    }
+    lcsBlob <- function(x) c(lcsCount(length(x)), lcsBytes(x))
+    # Where `needle` starts in `hay`
+    lcsFind <- function(hay, needle) {
+      .n <- length(needle)
+      .w <- which(hay == needle[1])
+      .w <- .w[.w + .n - 1L <= length(hay)]
+      .w[vapply(.w, function(.i) identical(hay[.i:(.i + .n - 1L)], needle), logical(1))]
+    }
+    # A C state as format 14 wrote it: that format number, and only the first
+    # `keep` linCmtScale entries
+    lcsFormat13 <- function(cState, scale, keep) {
+      .at <- lcsFind(cState, lcsBlob(scale))
+      stopifnot(length(.at) == 1L)
+      .end <- .at + length(lcsBlob(scale))
+      .old <- c(cState[seq_len(.at - 1L)], lcsBlob(scale[seq_len(keep)]), cState[.end:length(cState)])
+      .old[9:12] <- writeBin(14L, raw(), size = 4, endian = .Platform$endian)
+      .old
+    }
+    lcs7 <- c(0.111, 0.222, 0.333, 0.444, 0.555, 0.666, 0.777)
+    lcsOral1 <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      ka <- exp(tka)
+      cp <- linCmt()
+    })
+    lcsIv2 <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      q <- 1
+      v2 <- 30
+      cp <- linCmt()
+    })
+    lcsPar <- c(tcl = log(4), tv = log(20), tka = log(1.1))
+    lcsState <- function(mod, scale, ...) {
+      .f <- tempfile(fileext = ".rxbin")
+      .p <- lcsPar[names(lcsPar) %in% rxModelVars(mod)$params]
+      rxSolve(mod, .p, lcsEv, linCmtScale = scale, serializeFile = .f, ...)
+      .rxReadStateBundle(.f)$cState
+    }
+
+    test_that("a saved state keeps all seven linCmtScale entries", {
+      .st <- lcsState(lcsOral1, lcs7)
+      expect_length(lcsFind(.st, lcsBlob(lcs7)), 1L)
+      expect_true(is.null(rxRestoreState_(.st)))
+      expect_length(lcsFind(rxSaveState_(), lcsBlob(lcs7)), 1L)
+    })
+
+    test_that("a format 13 state's kept linCmtScale entry fills the others", {
+      # one kept entry: rxControl() gives all seven the same value unless it is
+      # handed seven, so the kept value is the best guess for the rest
+      expect_true(is.null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, rep(2, 7)), rep(2, 7), 1L))))
+      expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(2, 7))), 1L)
+      expect_true(is.null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, lcs7), lcs7, 1L))))
+      expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(0.111, 7))), 1L)
+    })
+
+    test_that("a format 13 state's differing linCmtScale entries leave the rest at the default", {
+      # entries that differ came from a seven-entry linCmtScale, so the missing
+      # ones are unknown and take rxControl()'s default, 0 (no scaling), which
+      # a solve without finite-difference linCmt() sensitivities never reads
+      .old <- lcsFormat13(lcsState(lcsIv2, lcs7), lcs7, 2L)
+      expect_true(is.null(rxRestoreState_(.old)))
+      expect_length(lcsFind(rxSaveState_(), lcsBlob(c(0.111, 0.222, 0, 0, 0, 0, 0))), 1L)
+    })
+
+    test_that("a format 13 state whose finite-difference sensitivities need a lost entry is refused", {
+      .mod <- rxode2({
+        cl <- exp(tcl)
+        v <- exp(tv)
+        q <- 1
+        v2 <- 30
+        cp <- linCmtB(rx__PTR__, t, 2, 2, 0, -1, -1, 1, cl, v, q, v2, 0, 0, 0)
+        dq <- linCmtB(rx__PTR__, t, 2, 2, 0, -2, 2, 1, cl, v, q, v2, 0, 0, 0)
+      })
+      .old <- lcsFormat13(lcsState(.mod, lcs7, linCmtSensType = "forward"), lcs7, 2L)
+      expect_identical(
+        tryCatch(rxRestoreState_(.old), error = conditionMessage),
+        paste0(
+          "rxRestoreState: this state was saved by an older rxode2 (format 14), ",
+          "which kept 2 of the 7 'linCmtScale' entries; its finite-difference ",
+          "linCmt() sensitivities need entry 3, which cannot be rebuilt: ",
+          "re-save the state with this version of rxode2"
+        )
+      )
+      # with AD sensitivities nothing reads the scale, so the same state loads
+      .oldAd <- lcsFormat13(lcsState(.mod, lcs7), lcs7, 2L)
+      expect_true(is.null(rxRestoreState_(.oldAd)))
+    })
   })
 })

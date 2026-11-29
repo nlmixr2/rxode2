@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "rxSbufFormat.h"
+#include "linCmtSensType.h"
 extern "C" void rxAdjWorkSet(double *base, int64_t per, int slots);
 
 using namespace Rcpp;
@@ -24,7 +25,9 @@ extern "C" void rxOptionsIniEnsure(int mx, int cores);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 14u;
+static const uint32_t rxSerializeFormatVer = 15u;
+// Format 15 writes all RX_LINCMT_SCALE_N entries of rx->linCmtScale; earlier
+// formats wrote only the first linCmtNcmt of them (see rxLinCmtScaleUpgrade()).
 // Format 14 appended each subject's ind->errExt (the extended solve-error
 // reasons) after addlParent.
 // Format 13 appended op->adjNbase and op->adjNp (the adjoint expansion, which
@@ -261,9 +264,9 @@ SEXP rxSaveState_() {
     uint64_t psn = (rx->par_sample != NULL) ? (uint64_t)rx->npars : 0u;
     sWriteIntBlob(f, rx->par_sample, psn, "par_sample");
   }
-  // linCmtScale: linCmtNcmt doubles
+  // linCmtScale: RX_LINCMT_SCALE_N doubles
   {
-    uint64_t lcsn = (rx->linCmtScale != NULL) ? (uint64_t)rx->linCmtNcmt : 0u;
+    uint64_t lcsn = (rx->linCmtScale != NULL) ? (uint64_t)RX_LINCMT_SCALE_N : 0u;
     sWriteDoubleBlob(f, rx->linCmtScale, lcsn, "linCmtScale");
   }
 
@@ -699,6 +702,53 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
 
 extern "C" void rxSolveFreeC(void);
 
+// rx->linCmtScale from a format 14 or earlier stream, which kept only its
+// first n = linCmtNcmt entries, expanded to all RX_LINCMT_SCALE_N.  rxControl()
+// gives every entry the same value unless it is handed seven, so when the kept
+// entries agree the others take that value; otherwise they take rxControl()'s
+// default, 0 (no scaling).  Only finite-difference linCmtB() sensitivities read
+// the scale, at the entries of the parameters they differentiate (rx->ndiff,
+// or every parameter of the model when it is 0), so a stream that needs an
+// entry it did not keep and that cannot be rebuilt is refused.  Frees `kept`.
+static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint32_t fmt) {
+  double *scale = (double *)calloc(RX_LINCMT_SCALE_N, sizeof(double));
+  if (scale == NULL) {
+    if (kept != NULL) free(kept);
+    (Rf_error)("rxRestoreState: out of memory for linCmtScale");
+  }
+  uint64_t nk = n < RX_LINCMT_SCALE_N ? n : RX_LINCMT_SCALE_N;
+  bool agree = nk > 0;
+  for (uint64_t i = 0; i < nk; ++i) {
+    scale[i] = kept[i];
+    if (kept[i] != kept[0]) agree = false;
+  }
+  if (kept != NULL) free(kept);
+  if (agree) {
+    for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) scale[i] = scale[0];
+    return scale;
+  }
+  if (!rx->linB || linCmtSensIsAD(rx->sensType)) return scale;
+  // scale index -> the parameter's bit in the ndiff mask (linCmtDiffConstant.h)
+  static const int scaleBit[RX_LINCMT_SCALE_N] = {diffP1, diffV1, diffP2, diffP3,
+                                                  diffP4, diffP5, diffKa};
+  int model = diffP1 | diffV1;
+  if (rx->linCmtNcmt >= 2) model |= diffP2 | diffP3;
+  if (rx->linCmtNcmt >= 3) model |= diffP4 | diffP5;
+  if (rx->linCmtOral0) model |= diffKa;
+  int used = rx->ndiff == 0 ? model : (rx->ndiff & model);
+  for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) {
+    if ((used & scaleBit[i]) != 0) {
+      free(scale);
+      (Rf_error)("rxRestoreState: this state was saved by an older rxode2 (format %u), "
+                 "which kept %d of the %d 'linCmtScale' entries; its finite-difference "
+                 "linCmt() sensitivities need entry %d, which cannot be rebuilt: "
+                 "re-save the state with this version of rxode2",
+                 fmt, (int)nk, RX_LINCMT_SCALE_N, (int)i + 1);
+    }
+  }
+  return scale;
+}
+
 //' Restore a pre-integration rxode2 solver state from binary file
 //'
 //' @param path File path written by rxSaveState_().
@@ -907,6 +957,13 @@ SEXP rxRestoreState_(SEXP rawSexp) {
 
     // rx->linCmtScale is always rxode2's own copy (see rxLinCmtScaleSet())
     double *dtmp = sReadDoubleBlob(f, &n, "linCmtScale");
+    if (fmt < 15u) {
+      dtmp = rxLinCmtScaleUpgrade(dtmp, n, rx, fmt);
+    } else if (n != 0 && n != RX_LINCMT_SCALE_N) {
+      free(dtmp);
+      (Rf_error)("rxRestoreState: corrupt state (%llu linCmtScale entries, not %d)",
+                 (unsigned long long)n, RX_LINCMT_SCALE_N);
+    }
     if (rx->linCmtScale) free(rx->linCmtScale);
     rx->linCmtScale = dtmp;
   }

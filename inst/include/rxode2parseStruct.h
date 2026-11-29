@@ -709,6 +709,9 @@ typedef struct rx_solve_s {
 
   double linCmtShiErr;
   int linCmtShiMax;
+  // rxControl(linCmtScale=): RX_LINCMT_SCALE_N finite-difference scales, one
+  // per linCmt() parameter (p1, v1, p2, p3, p4, p5, ka); 0 is no scaling
+#define RX_LINCMT_SCALE_N 7
   double *linCmtScale;
 
   int linCmtHcmt; // linear compartments used for H optimization
