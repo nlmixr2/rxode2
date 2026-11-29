@@ -36,19 +36,23 @@ rxTest({
       evid = c(1L, 0L, 1L, 0L, 0L),
       cmt = "depot"
     )
-    .w <- capture_warnings(.o <- capture.output(.s <- tryCatch(
-      rxSolve(
-        .lsModel,
-        .ev,
-        params = .lsPar,
-        method = method,
-        atol = 1e-10,
-        rtol = 1e-10,
-        maxsteps = maxsteps,
-        returnType = "data.frame"
-      ),
-      error = conditionMessage
-    )))
+    .w <- capture_warnings(
+      .o <- capture.output(
+        .s <- tryCatch(
+          rxSolve(
+            .lsModel,
+            .ev,
+            params = .lsPar,
+            method = method,
+            atol = 1e-10,
+            rtol = 1e-10,
+            maxsteps = maxsteps,
+            returnType = "data.frame"
+          ),
+          error = conditionMessage
+        )
+      )
+    )
     list(s = .s, w = .w, reason = grep("^\\[", .o, value = TRUE))
   }
 
