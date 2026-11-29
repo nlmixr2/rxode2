@@ -107,8 +107,12 @@ static inline void scCgHeader(const char *prefix) {
           "  // the int header: the subject filled for + 1 (0: not filled), the step\n"
           "  // covariates compared per call, and whether every unit is usable\n"
           "  // filled for another subject, or before the individual's latest\n"
-          "  // initialization or clear (its epoch)\n"
+          "  // initialization or clear (its epoch): the subject's first call since\n"
+          "  // evaluates the lines itself and marks the header (- subject - 1); the\n"
+          "  // second fills, so a subject the model is called once for pays no fill\n"
           "  if (_si[0] != _cSub + 1 || _si[3] != _ind->subjConstEpoch) {\n"
+          "    if (_si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
+          "      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
           "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  }",
           prefix, _scSize);
   if (_scNKey > 0) {
@@ -137,10 +141,22 @@ static inline int scCgUses(int show_ode) {
      show_ode == ode_ini);
 }
 
+// Whether the function emits a line of a cached unit; one that does not
+// (eg F/Lag/Rate/Dur in most models) skips the fetch.
+static inline int scCgNeeded(int show_ode) {
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] < 0) continue;
+    for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+      if (cslEmitted(show_ode, l)) return 1;
+    }
+  }
+  return 0;
+}
+
 // In a function's preamble, after the parameters are loaded.
 static inline void scCgFetch(int show_ode) {
   _scFetched = 0;
-  if (!scCgUses(show_ode)) return;
+  if (!scCgUses(show_ode) || !scCgNeeded(show_ode)) return;
   sAppend(&sbOut, "  double *_sc = _rxScGet(_cSub, _ind);\n  (void)_sc;\n"
           "  int _scAll = (_sc != NULL) ? _ind->subjConstI[2] : 0;\n  (void)_scAll;\n");
   _scFetched = 1;
