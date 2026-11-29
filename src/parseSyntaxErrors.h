@@ -93,24 +93,25 @@ static inline void printErrorLineHighlightPoint(Parser *p) {
   char *buf = getLine(gBuf, p->user.loc.line, &gBufLast);
   sAppend(&sbErr1, "      ");
   int i, len = strlen(buf);
-  for (i = 0; i < p->user.loc.col; i++){
+  for (i = 0; i < p->user.loc.col && i < len - 1; i++){
     sAppend(&sbErr1, "%c", buf[i]);
-    if (i == len-2) { i++; break;}
   }
-  if (isEsc) {
-    sAppend(&sbErr1, "\033[35m\033[1m%c\033[0m", buf[i++]);
-  }
-  else {
-    sAppend(&sbErr1, "%c", buf[i++]);
+  /* never emit the line's terminating NUL: it would cut sbErr1 short */
+  if (i < len) {
+    if (isEsc) {
+      sAppend(&sbErr1, "\033[35m\033[1m%c\033[0m", buf[i++]);
+    }
+    else {
+      sAppend(&sbErr1, "%c", buf[i++]);
+    }
   }
   for (; i < len; i++){
     sAppend(&sbErr1, "%c", buf[i]);
   }
   sAppend(&sbErr1, "\n      ");
   R_Free(buf);
-  for (int i = 0; i < p->user.loc.col; i++){
+  for (int i = 0; i < p->user.loc.col && i < len - 1; i++){
     sAppendN(&sbErr1, " ", 1);
-    if (i == len-2) { i++; break;}
   }
   if (isEsc) {
     sAppend(&sbErr1, "\033[35m\033[1m^\033[0m");
@@ -155,21 +156,23 @@ static inline void printLineNumberAlone(Parser *p) {
 
 static inline void printErrorLineHighlight1(Parser *p, char *buf, int len) {
   int i;
-  for (i = 0; i < p->user.loc.col; i++){
+  for (i = 0; i < p->user.loc.col && i < len - 1; i++){
     sAppend(&sbErr1, "%c", buf[i]);
     if (firstErrD == 0) {
       sAppend(&sbErr2, "%c", buf[i]);
     }
-    if (i == len-2) { i++; break;}
   }
-  if (isEsc) {
-    sAppend(&sbErr1, "\033[35m\033[1m%c\033[0m", buf[i++]);
-  }
-  else {
-    sAppend(&sbErr1, "%c", buf[i++]);
-  }
-  if (firstErrD == 0) {
-    sAppend(&sbErr2, "%c", buf[i-1]);
+  /* never emit the line's terminating NUL: it would cut sbErr1/sbErr2 short */
+  if (i < len) {
+    if (isEsc) {
+      sAppend(&sbErr1, "\033[35m\033[1m%c\033[0m", buf[i++]);
+    }
+    else {
+      sAppend(&sbErr1, "%c", buf[i++]);
+    }
+    if (firstErrD == 0) {
+      sAppend(&sbErr2, "%c", buf[i-1]);
+    }
   }
   for (; i < len; i++){
     sAppend(&sbErr1, "%c", buf[i]);
@@ -184,12 +187,11 @@ static inline void printErrorLineHighlight2(Parser *p, int len) {
   if (firstErrD == 0) {
     sAppendN(&sbErr2, "\n      ", 7);
   }
-  for (int i = 0; i < p->user.loc.col; i++){
+  for (int i = 0; i < p->user.loc.col && i < len - 1; i++){
     sAppendN(&sbErr1, " ", 1);
     if (firstErrD == 0) {
       sAppendN(&sbErr2, " ", 1);
     }
-    if (i == len-2) { i++; break;}
   }
   if (isEsc) {
     sAppendN(&sbErr1, "\033[35m\033[1m^\033[0m", 14);
@@ -204,12 +206,16 @@ static inline void printErrorLineHighlight2(Parser *p, int len) {
 
 static inline void printErrorLineHiglightRegion(Parser *p) {
   char *buf = getLine(gBuf, p->user.loc.line, &gBufLast);
-  if (lastSyntaxErrorLine < p->user.loc.line) lastSyntaxErrorLine++;
   printLineNumberAlone(p);
   int len= strlen(buf);
   printErrorLineHighlight1(p, buf, len);
   printErrorLineHighlight2(p, len);
   R_Free(buf);
+  /* the error's line is shown, so the lines printed next, before a later
+     error or after the last one, start below it */
+  if (lastSyntaxErrorLine <= p->user.loc.line) {
+    lastSyntaxErrorLine = p->user.loc.line + 1;
+  }
 }
 
 

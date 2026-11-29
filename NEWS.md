@@ -428,6 +428,15 @@
   text from dparser's internal parse nodes, whose layout rxode2 compiled
   differently from dparser; it now reads only the parser's location.
 
+- A syntax-error report with more than one error no longer prints an error's
+  line a second time before the next error, and the model lines after the
+  last error carry their own line numbers; each was labeled with the number
+  of the line before it.
+
+- A syntax error on a model line of one character (such as a lone `+`) now
+  shows its caret.  The report wrote the line's terminating NUL instead, which
+  cut the caret from the report and from the error message.
+
 - mu-referencing only records a `covariate*theta` term that is exactly
   `theta*covariate`.  The allometric `0.75*log(V1/exp(tV1))`, whose
   derivative `-0.75` drops `V1`, was recorded with covariate `-0.75` and
