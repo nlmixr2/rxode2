@@ -80,6 +80,7 @@ static inline int isReservedVariable(const char *s) {
     !rxstrcmpi("mixnum", s) ||
     !rxstrcmpi("mixest", s) ||
     !rxstrcmpi("mixunif", s) ||
+    mixSelNum(s, NULL) != 0 ||
     isReservedVariableName(s);
 }
 
