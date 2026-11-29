@@ -55,6 +55,37 @@ static inline int assertForbiddenVariables(const char *s) {
   }
   return 1;
 }
+static inline int isMathConstantName(const char *s) {
+  static const char *const names[] = {
+    "M_E",
+    "M_LOG2E",
+    "M_LOG10E",
+    "M_LN2",
+    "M_LN10",
+    "M_PI",
+    "M_PI_2",
+    "M_PI_4",
+    "M_1_PI",
+    "M_2_PI",
+    "M_2_SQRTPI",
+    "M_SQRT2",
+    "M_SQRT1_2",
+    "M_SQRT_3",
+    "M_SQRT_32",
+    "M_LOG10_2",
+    "M_2PI",
+    "M_SQRT_PI",
+    "M_1_SQRT_2PI",
+    "M_SQRT_2dPI",
+    "M_LN_SQRT_PI",
+    "M_LN_SQRT_2PI",
+    "M_LN_SQRT_PId2",
+  };
+  for (size_t i = 0; i < sizeof(names)/sizeof(names[0]); ++i) {
+    if (!strcmp(names[i], s)) return 1;
+  }
+  return 0;
+}
 static inline int isReservedVariable(const char *s) {
   return !rxstrcmpi("amt", s) ||
     !rxstrcmpi("time", s) ||
@@ -66,29 +97,7 @@ static inline int isReservedVariable(const char *s) {
     !strcmp("rx__isObs__", s) ||
     !strcmp("tlast", s) ||
     // Ignore M_ constants
-    !strcmp("M_E", s) ||
-    !strcmp("M_LOG2E", s) ||
-    !strcmp("M_LOG10E", s) ||
-    !strcmp("M_LN2", s) ||
-    !strcmp("M_LN10", s) ||
-    !strcmp("M_PI", s) ||
-    !strcmp("M_PI_2", s) ||
-    !strcmp("M_PI_4", s) ||
-    !strcmp("M_1_PI", s) ||
-    !strcmp("M_2_PI", s) ||
-    !strcmp("M_2_SQRTPI", s) ||
-    !strcmp("M_SQRT2", s) ||
-    !strcmp("M_SQRT1_2", s) ||
-    !strcmp("M_SQRT_3", s) ||
-    !strcmp("M_SQRT_32", s) ||
-    !strcmp("M_LOG10_2", s) ||
-    !strcmp("M_2PI", s) ||
-    !strcmp("M_SQRT_PI", s) ||
-    !strcmp("M_1_SQRT_2PI", s) ||
-    !strcmp("M_SQRT_2dPI", s) ||
-    !strcmp("M_LN_SQRT_PI", s) ||
-    !strcmp("M_LN_SQRT_2PI", s) ||
-    !strcmp("M_LN_SQRT_PId2", s) ||
+    isMathConstantName(s) ||
     !strcmp("rxFlag", s) ||
     // newind/t
     !strcmp("newind", s) ||
