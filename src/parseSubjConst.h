@@ -6,14 +6,19 @@
 #ifndef __PARSESUBJCONST_H__
 #define __PARSESUBJCONST_H__
 
+#include "../inst/include/rxMemAlloc.h"
+
+// growth step of the tag arrays (MXSYM in tran.c)
+#define SC_GROW 50000
+
 // Make room for the tags of sbPm line `n`.
 static inline void scLineEnsure(int n) {
   if (n < tb.lnAlloc) return;
   int old = tb.lnAlloc;
-  while (n >= tb.lnAlloc) tb.lnAlloc += MXSYM;
-  tb.lnTime = R_Realloc(tb.lnTime, tb.lnAlloc, int);
-  tb.lnR0   = R_Realloc(tb.lnR0,   tb.lnAlloc, int);
-  tb.lnRn   = R_Realloc(tb.lnRn,   tb.lnAlloc, int);
+  while (n >= tb.lnAlloc) tb.lnAlloc += SC_GROW;
+  tb.lnTime = rxMemTag(fixed, R_Realloc(tb.lnTime, tb.lnAlloc, int));
+  tb.lnR0   = rxMemTag(fixed, R_Realloc(tb.lnR0,   tb.lnAlloc, int));
+  tb.lnRn   = rxMemTag(fixed, R_Realloc(tb.lnRn,   tb.lnAlloc, int));
   for (int i = old; i < tb.lnAlloc; ++i) {
     tb.lnTime[i] = 0;
     tb.lnR0[i] = 0;
@@ -43,8 +48,8 @@ static inline void scRecordRead(int ix) {
     }
   }
   if (tb.lnRefN + 1 > tb.lnRefAlloc) {
-    tb.lnRefAlloc += MXSYM;
-    tb.lnRef = R_Realloc(tb.lnRef, tb.lnRefAlloc, int);
+    tb.lnRefAlloc += SC_GROW;
+    tb.lnRef = rxMemTag(fixed, R_Realloc(tb.lnRef, tb.lnRefAlloc, int));
   }
   tb.lnRef[tb.lnRefN++] = ix;
   tb.lnRn[n]++;
@@ -53,12 +58,12 @@ static inline void scRecordRead(int ix) {
 // A block opens: its condition is the line being parsed.
 static inline void scBlockOpen(int isWhile) {
   if (tb.spN + 1 > tb.spAlloc) {
-    tb.spAlloc += MXSYM;
-    tb.spC     = R_Realloc(tb.spC,     tb.spAlloc, int);
-    tb.spElse  = R_Realloc(tb.spElse,  tb.spAlloc, int);
-    tb.spE     = R_Realloc(tb.spE,     tb.spAlloc, int);
-    tb.spW     = R_Realloc(tb.spW,     tb.spAlloc, int);
-    tb.spStack = R_Realloc(tb.spStack, tb.spAlloc, int);
+    tb.spAlloc += SC_GROW;
+    tb.spC     = rxMemTag(fixed, R_Realloc(tb.spC,     tb.spAlloc, int));
+    tb.spElse  = rxMemTag(fixed, R_Realloc(tb.spElse,  tb.spAlloc, int));
+    tb.spE     = rxMemTag(fixed, R_Realloc(tb.spE,     tb.spAlloc, int));
+    tb.spW     = rxMemTag(fixed, R_Realloc(tb.spW,     tb.spAlloc, int));
+    tb.spStack = rxMemTag(fixed, R_Realloc(tb.spStack, tb.spAlloc, int));
   }
   tb.spC[tb.spN] = sbPm.n;
   tb.spElse[tb.spN] = -1;

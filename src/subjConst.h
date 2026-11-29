@@ -13,6 +13,8 @@
 #ifndef __SUBJCONST_H__
 #define __SUBJCONST_H__
 
+#include "../inst/include/rxMemAlloc.h"
+
 typedef struct {
   int nLine;
   int *unit;     // per sbPm line: its unit
@@ -89,8 +91,8 @@ static void scDefBranch(int a, int b, char *def, char *tmp);
 
 static inline void scDefSpan(int s, char *def, char *tmp) {
   if (tb.spElse[s] < 0) return; // without an else nothing is certain
-  char *d1 = R_Calloc(NV, char);
-  char *d2 = R_Calloc(NV, char);
+  char *d1 = rxMemTag(fixed, R_Calloc(NV, char));
+  char *d2 = rxMemTag(fixed, R_Calloc(NV, char));
   scDefBranch(tb.spC[s] + 1, tb.spElse[s] - 1, d1, tmp);
   scDefBranch(tb.spElse[s] + 1, tb.spE[s] - 1, d2, tmp);
   for (int k = 0; k < NV; ++k) {
@@ -125,15 +127,15 @@ static inline void scClassify(int enable) {
   int n = sbPm.n;
   scLineEnsure(n);
   scInfo.nLine = n;
-  scInfo.unit   = R_Calloc(n + 1, int);
-  scInfo.uStart = R_Calloc(n + 1, int);
-  scInfo.uEnd   = R_Calloc(n + 1, int);
-  scInfo.uCand  = R_Calloc(n + 1, int);
-  scInfo.uOut0  = R_Calloc(n + 1, int);
-  scInfo.uOutN  = R_Calloc(n + 1, int);
-  scInfo.uLeaf0 = R_Calloc(n + 1, int);
-  scInfo.uLeafN = R_Calloc(n + 1, int);
-  scInfo.parIdx = R_Calloc(NV + 1, int);
+  scInfo.unit   = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uStart = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uEnd   = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uCand  = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uOut0  = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uOutN  = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uLeaf0 = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.uLeafN = rxMemTag(fixed, R_Calloc(n + 1, int));
+  scInfo.parIdx = rxMemTag(fixed, R_Calloc(NV + 1, int));
   int npar = 0;
   for (int k = 0; k < NV; ++k) {
     // the order printPopulateParameters() loads _PP in
@@ -144,16 +146,16 @@ static inline void scClassify(int enable) {
     }
   }
   int outAlloc = n + 1, outN = 0, leafAlloc = n + 1, leafN = 0;
-  scInfo.outSym  = R_Calloc(outAlloc, int);
-  scInfo.leafPar = R_Calloc(leafAlloc, int);
+  scInfo.outSym  = rxMemTag(fixed, R_Calloc(outAlloc, int));
+  scInfo.leafPar = rxMemTag(fixed, R_Calloc(leafAlloc, int));
   // per symbol: 0 not assigned yet, 1 holds a candidate value, 2 time-varying
-  char *st = R_Calloc(NV + 1, char);
+  char *st = rxMemTag(fixed, R_Calloc(NV + 1, char));
   // per symbol: its leaf parameters, as a bitset over the npar parameters
   int nb = npar / 8 + 1;
-  unsigned char *leaf = R_Calloc((size_t)(NV + 1) * nb, unsigned char);
-  unsigned char *cur = R_Calloc(nb, unsigned char);
-  char *asg = R_Calloc(NV + 1, char);
-  char *def = R_Calloc(NV + 1, char);
+  unsigned char *leaf = rxMemTag(fixed, R_Calloc((size_t)(NV + 1) * nb, unsigned char));
+  unsigned char *cur = rxMemTag(fixed, R_Calloc(nb, unsigned char));
+  char *asg = rxMemTag(fixed, R_Calloc(NV + 1, char));
+  char *def = rxMemTag(fixed, R_Calloc(NV + 1, char));
   // simeta()/simeps() rewrite the parameters in the middle of the model
   if (tb.simflg != 0) enable = 0;
   int u = 0;
@@ -222,7 +224,7 @@ static inline void scClassify(int enable) {
       if (cand) memcpy(leaf + (size_t)k * nb, cur, nb);
       if (outN + 1 > outAlloc) {
         outAlloc += n + 1;
-        scInfo.outSym = R_Realloc(scInfo.outSym, outAlloc, int);
+        scInfo.outSym = rxMemTag(fixed, R_Realloc(scInfo.outSym, outAlloc, int));
       }
       scInfo.outSym[outN++] = k;
     }
@@ -232,7 +234,7 @@ static inline void scClassify(int enable) {
         if (!(cur[p / 8] & (1u << (p % 8)))) continue;
         if (leafN + 1 > leafAlloc) {
           leafAlloc += n + 1;
-          scInfo.leafPar = R_Realloc(scInfo.leafPar, leafAlloc, int);
+          scInfo.leafPar = rxMemTag(fixed, R_Realloc(scInfo.leafPar, leafAlloc, int));
         }
         scInfo.leafPar[leafN++] = p;
       }
