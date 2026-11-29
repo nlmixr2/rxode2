@@ -76,6 +76,7 @@ SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
 SEXP _rxode2_eventSensShapeSave(void);
 SEXP _rxode2_eventSensShapeRestore(SEXP buf);
 SEXP _rxode2_parseModel(SEXP type);
+SEXP _rxode2_rxSubjConstInfo(void);
 /* symengine text -> rxode2/C, src/seFromSE.c */
 SEXP _rxode2_rxFromSEChar(SEXP strVec, SEXP numDerS, SEXP tabs, SEXP stamp);
 SEXP _rxode2_seFormatDouble(SEXP x, SEXP scipen);
@@ -1091,6 +1092,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_eventSensShapeRestore", (DL_FUNC) &_rxode2_eventSensShapeRestore, 1},
     {"_rxode2_codeLoaded", (DL_FUNC) &_rxode2_codeLoaded, 0},
     {"_rxode2_parseModel", (DL_FUNC) &_rxode2_parseModel, 1},
+    {"_rxode2_rxSubjConstInfo", (DL_FUNC) &_rxode2_rxSubjConstInfo, 0},
     {"_rxode2_rxFromSEChar", (DL_FUNC) &_rxode2_rxFromSEChar, 4},
     {"_rxode2_rxToSEChar", (DL_FUNC) &_rxode2_rxToSEChar, 2},
     {"_rxode2_rxToSEenv", (DL_FUNC) &_rxode2_rxToSEenv, 2},
