@@ -403,9 +403,10 @@ rxTest({
       replace = .reset |> et(time = 4, evid = 5, amt = 30, cmt = "center") |> et(c(1, 4, 5))
     )
     .c0 <- list(multiply = c(exp(-0.2), 0.5, 0.5 * exp(-0.2)), replace = c(exp(-0.2), 0, 0))
+    # after the reset depot is 0 and center decays from what the jump left
+    .from <- c(multiply = "0.5 * c0", replace = "30")
     for (.nm in names(.evs)) {
       .ev <- .evs[[.nm]]
-      .fd <- .adjFd(.txt, .ev, .p, "liblsoda", tol = 1e-13)
       .a <- rxSolveAdjointRk4(
         .txt,
         .ev,
@@ -416,10 +417,29 @@ rxTest({
         rtol = 1e-10
       )
       expect_equal(.a$rx__sens_center_BY_c0__, .c0[[.nm]], tolerance = 1e-8, label = .nm)
-      # the finite difference across the reset holds about 1e-5
-      for (.cn in setdiff(names(.fd), "rx__sens_center_BY_c0__")) {
-        expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])), 1e-5, label = paste(.nm, .cn))
+      # the rest against the closed form: the dose alone at t = 1, the jump's
+      # decay at t = 4 and 5.  A finite difference of the solves across the
+      # reset is only good to about 1e-5, which the adjoint already meets to
+      # 2e-8.
+      .pre <- .pkClosed(.p, 1, c0 = "c0")
+      .post <- attr(
+        do.call(
+          deriv(
+            stats::as.formula(paste("~", .from[[.nm]], "* exp(-k * (t - 4))")),
+            names(.p),
+            function.arg = c(names(.p), "t")
+          ),
+          c(as.list(.p), list(t = c(4, 5)))
+        ),
+        "gradient"
+      )
+      for (.pn in c("ka", "k")) {
+        .d <- paste0("rx__sens_depot_BY_", .pn, "__")
+        .c <- paste0("rx__sens_center_BY_", .pn, "__")
+        expect_lt(max(abs(.a[[.d]] - c(.pre[[.d]], 0, 0))), 1e-6, label = paste(.nm, .d))
+        expect_lt(max(abs(.a[[.c]] - c(.pre[[.c]], unname(.post[, .pn])))), 1e-6, label = paste(.nm, .c))
       }
+      expect_identical(.a$rx__sens_depot_BY_c0__, c(0, 0, 0), label = .nm)
     }
   })
 
