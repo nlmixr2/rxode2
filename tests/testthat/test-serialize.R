@@ -495,5 +495,44 @@ rxTest({
         as.data.frame(covRef)
       )
     })
+
+    # The solve's linCmtScale is rxode2's own copy, which a restore frees and
+    # replaces.  stiff2 = 1 is refused after the solve has copied it but before
+    # anything else is allocated, the state a pointer into the (by then
+    # collected) rxControl() vector used to be left in for the next restore to
+    # free.
+    lcsMod <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      cp <- linCmt()
+    })
+    lcsTheta <- c(tcl = log(4), tv = log(20))
+    lcsEv <- et(amt = 100) |> et(seq(0, 24, 2))
+    lcsRef <- rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE)
+    lcsFile <- tempfile(fileext = ".rxbin")
+    rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE, serializeFile = lcsFile)
+
+    test_that("a solve refused after copying linCmtScale leaves the next restore safe", {
+      expect_identical(
+        tryCatch(
+          rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE, stiff2 = 1L),
+          error = conditionMessage
+        ),
+        "stiff2=1 is not allowed for AutoSwitch; use a single-step stiff method (e.g. ros4=13, grk4a=31)"
+      )
+      gc()
+      expect_true(rxLoadState(lcsFile))
+    })
+
+    test_that("linCmt() C-state replay with linCmtScale survives repeated restores", {
+      lcsBundle <- .rxReadStateBundle(lcsFile)
+      for (.i in 1:3) {
+        expect_equal(
+          as.data.frame(cStateSolve(lcsMod, lcsBundle, rxControl(linCmtScale = TRUE), params = lcsTheta)),
+          as.data.frame(lcsRef)
+        )
+        expect_true(rxLoadState(lcsFile))
+      }
+    })
   })
 })

@@ -3622,6 +3622,11 @@ LogicalVector rxSolveFree(){
   // fails during setup does not leave the model locked or leak buffers
   rxSolveUnlockObj();
   rx_solve* rx = getRxSolve_();
+  // rxode2's own copy (rxLinCmtScaleSet(), or the one rxRestoreState_()
+  // read), freed even when the solve set up nothing else: a setup that
+  // stops after copying it has not set _globals.alloc
+  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
+  rx->linCmtScale = NULL;
   // Free per-individual owned arrays over the whole subject array, since
   // nsub/nsim may not describe it after a partial setup
   int _nInd = 0;
@@ -3646,8 +3651,6 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
   // Free the solve id order
   if (rx->par_sample != NULL) free(rx->par_sample);
   rx->par_sample=NULL;
-  // linCmtScale points into an R vector (via REAL()), never malloc'd -- just null it
-  rx->linCmtScale = NULL;
   if (_globals.ordId != NULL) free(_globals.ordId);
   _globals.ordId = rx->ordId = NULL;
   // Free the omega info
@@ -3681,6 +3684,22 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
   rxOptionsIni();// realloc f77 lsoda cache
   rxClearFuns(); // Assign all the global ODE solving functions to NULL pointers
   gFree();// Frees all the global pointers
+}
+
+// Gives rx->linCmtScale a copy of rxControl(linCmtScale=) that rxode2 owns,
+// so rxSolveFree() and rxRestoreState_() can free it: a pointer into the R
+// vector would outlive it once the control list is garbage collected.
+static void rxLinCmtScaleSet(rx_solve *rx, SEXP scale) {
+  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
+  rx->linCmtScale = NULL;
+  R_xlen_t n = Rf_xlength(scale);
+  if (n == 0) return;
+  rx->linCmtScale = (double*)malloc((size_t)n * sizeof(double));
+  if (rx->linCmtScale == NULL) {
+    rxSolveFree();
+    stop(_("memory for 'linCmtScale' could not be allocated"));
+  }
+  memcpy(rx->linCmtScale, REAL(scale), (size_t)n * sizeof(double));
 }
 
 
@@ -7728,8 +7747,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx->linCmtSuspect = asDouble(rxControl[Rxc_linCmtSuspect], "linCmtSuspect");
     rx->linCmtForwardMax = asInt(rxControl[Rxc_linCmtForwardMax], "linCmtForwardMax");
 
-    // linCmtScale is read-only during parallel solving; shared pointer is safe
-    rx->linCmtScale = REAL(rxControl[Rxc_linCmtScale]);
+    // read-only while solving, so the threads share one copy
+    rxLinCmtScaleSet(rx, rxControl[Rxc_linCmtScale]);
 
     rx->needSort = as<int>(rxSolveDat->mv[RxMv_needSort]);
     rx->nMtime = as<int>(rxSolveDat->mv[RxMv_nMtime]);

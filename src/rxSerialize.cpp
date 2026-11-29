@@ -905,6 +905,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     if (rx->par_sample) free(rx->par_sample);
     rx->par_sample = tmp;
 
+    // rx->linCmtScale is always rxode2's own copy (see rxLinCmtScaleSet())
     double *dtmp = sReadDoubleBlob(f, &n, "linCmtScale");
     if (rx->linCmtScale) free(rx->linCmtScale);
     rx->linCmtScale = dtmp;
