@@ -52,9 +52,17 @@ runs:
 
     # OpenCL (Suggests) has no Windows binary on CRAN and its source build
     # needs an OpenCL SDK, so it is skipped there; its tests skip without it.
+    #
+    # install-pandoc is 'false' because the setup-pandoc step above installs
+    # pandoc when it is wanted.  Left at its default, setup-r-dependencies
+    # resolves the package's dependencies with pak::pkg_deps(".") whenever
+    # pandoc is not on the PATH (the test shards on Windows and macOS), and
+    # that resolution cannot find rxode2lincmt (>= 0.1.1.9000), which only the
+    # GitHub extra-packages below provide, so the step fails.
     - uses: r-lib/actions/setup-r-dependencies@v2
       with:
         cache-version: ${{ inputs.cache-version }}
+        install-pandoc: 'false'
         extra-packages: |
           nlmixr2/dparser-R
           nlmixr2/lotri
