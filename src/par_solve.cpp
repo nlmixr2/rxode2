@@ -956,7 +956,9 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
 // compartment-count bound (<= neq), so leaving this active while solving a
 // smaller model (no sensitivity compartments, e.g. the FOCEi pred model) is
 // safe: those solves skip the injection automatically.
+extern "C" void rxCompileJoinPendingC(SEXP trans);
 extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nParam, int nParam2) {
+  rxCompileJoinPendingC(trans); // its library must be in place (R/compileAsync.R)
   const char *lib = CHAR(STRING_ELT(trans, 0));
   const char *prefix = CHAR(STRING_ELT(trans, 2));
   const char *s_dydt = CHAR(STRING_ELT(trans, 3));

@@ -2,6 +2,13 @@
 
 ## New features
 
+- Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
+  a model compiled between the internal `.rxCompileAsyncBegin()` and
+  `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
+  `options(rxode2.compile.jobs=)` at once) while R continues.  The library is
+  joined at its first load or bind, when the model is compiled again, and at the end
+  of the scope; a failed build errors there as a synchronous build does.  Off by
+  default; nothing changes unless a caller opens a scope.
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with

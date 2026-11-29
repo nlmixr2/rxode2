@@ -8860,6 +8860,52 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+// background model compiles still pending (R/compileAsync.R): loading or binding a
+// model first joins its build, so its library is in place
+static int _rxCompilePendingN = 0;
+extern "C" SEXP _rxode2_rxCompilePendingSet(SEXP n) {
+  _rxCompilePendingN = Rf_asInteger(n);
+  return R_NilValue;
+}
+// join the build of the library `trans` describes
+static inline void rxCompileJoinPending(SEXP trans) {
+  if (_rxCompilePendingN > 0 && TYPEOF(trans) == STRSXP && Rf_length(trans) > 2) {
+    Function join = getRxFn(".rxCompileJoinPrefix");
+    join(Rf_ScalarString(STRING_ELT(trans, 2)));
+  }
+}
+// The same for C entries that bind a model's functions by name from its trans and
+// have no BEGIN_RCPP/END_RCPP: the C++ exception Rcpp::Function throws for an R error
+// (a failed build) would abort R there, so the join runs through R_tryCatchError and
+// a failure is re-raised as a plain R error once nothing is protected.
+static SEXP rxCompileJoinBody(void *d) { return Rf_eval((SEXP) d, R_GlobalEnv); }
+static SEXP rxCompileJoinErr(SEXP cond, void *d) {
+  *((SEXP*) d) = cond;
+  return R_NilValue;
+}
+extern "C" void rxCompileJoinPendingC(SEXP trans) {
+  if (_rxCompilePendingN <= 0 || TYPEOF(trans) != STRSXP || Rf_length(trans) <= 2) return;
+  static char msg[1024];
+  bool bad = false;
+  {
+    rxProtect rx_protect;
+    SEXP fn = rx_protect.protect(getRxFn(".rxCompileJoinPrefix"));
+    SEXP pre = rx_protect.protect(Rf_ScalarString(STRING_ELT(trans, 2)));
+    SEXP call = rx_protect.protect(Rf_lang2(fn, pre));
+    SEXP cond = R_NilValue;
+    R_tryCatchError(rxCompileJoinBody, (void*) call, rxCompileJoinErr, (void*) &cond);
+    bad = cond != R_NilValue;
+    if (bad) {
+      snprintf(msg, sizeof(msg), "error building model");
+      if (TYPEOF(cond) == VECSXP && Rf_length(cond) > 0 &&
+          TYPEOF(VECTOR_ELT(cond, 0)) == STRSXP && Rf_length(VECTOR_ELT(cond, 0)) > 0) {
+        snprintf(msg, sizeof(msg), "%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
+      }
+    }
+  }
+  if (bad) Rf_error("%s", msg);
+}
+
 //' Assign pointer based on model variables
 //' @param object rxode2 family of objects
 //' @return nothing, called for side effects
@@ -8869,6 +8915,7 @@ bool rxIsCurrent(RObject obj){
 void rxAssignPtr(SEXP object = R_NilValue){
   List mv=rxModelVars(as<RObject>(object));
   CharacterVector trans = mv[RxMv_trans];
+  rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
   getRxSolve_();
@@ -9042,6 +9089,10 @@ bool rxIsLoaded(RObject obj) {
 //' @export
 //[[Rcpp::export]]
 bool rxDynLoad(RObject obj){
+  if (_rxCompilePendingN > 0 && !obj.isNULL()) {
+    List mv = rxModelVars(obj);
+    rxCompileJoinPending(as<SEXP>(mv[RxMv_trans]));
+  }
   if (!rxIsLoaded(obj)){
     std::string file = rxDll(obj);
     if (fileExists(file)){
