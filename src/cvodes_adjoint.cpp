@@ -67,19 +67,118 @@ struct cvHist {
   }
 };
 
+// ---- backward costate history for the delay() anticipating term ----
+// One degree-7 record per backward step: 8 equispaced CVodeGetDky nodes of
+// lambda on [lo, hi].  Records are appended in decreasing time.
+struct cvLamHist {
+  int n = 0;
+  std::vector<double> lo, hi, v;    // v: (record*8 + node)*n + k
+  void clear() { lo.clear(); hi.clear(); v.clear(); }
+  // lambda at s into out[n]; false when no record covers s.
+  bool eval(double s, double *out) const {
+    int nr = (int)lo.size();
+    if (nr == 0 || s > hi[0] || s < lo[nr - 1]) return false;
+    int a = 0, b = nr - 1;            // lo[] is decreasing
+    while (a < b) { int m = (a + b) / 2; if (lo[m] <= s) b = m; else a = m + 1; }
+    double h = hi[a] - lo[a];
+    const double *r = &v[(size_t)a * 8 * n];
+    if (h <= 0.0) { for (int k = 0; k < n; ++k) out[k] = r[k]; return true; }
+    double x = 7.0 * (s - lo[a]) / h, w[8];
+    for (int m = 0; m < 8; ++m) {
+      double l = 1.0;
+      for (int q = 0; q < 8; ++q) if (q != m) l *= (x - q) / (double)(m - q);
+      w[m] = l;
+    }
+    for (int k = 0; k < n; ++k) {
+      double acc = 0.0;
+      for (int m = 0; m < 8; ++m) acc += w[m] * r[m * n + k];
+      out[k] = acc;
+    }
+    return true;
+  }
+};
+
 struct cvFwdUser {   // forward RHS user data
   int *neq; t_dydt dydt; int nBase, eff;
   std::vector<double> A, DADT;
+  rx_solving_options_ind *ind = NULL; rx_solving_options *op = NULL;
+  N_Vector dky = NULL;              // delay() history samples (NULL: none)
+  std::vector<double> nodes;        // 8 x eff
 };
-// A modeled-rate infusion window (time-based) for the cvodesadj rate dual.
-struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult; int offSeq, offY; };  // durMult: 1 (rate) or amt (dur)
+// An infusion window (time-based) for the cvodesadj rate and F duals.  amt is
+// F*amt; durMult is 1 (rate) or F*amt (dur); amtRaw is the dose before F.  A
+// fixed-rate/duration window (fixed) carries only the dF dual, weighted by dfW: the
+// raw rate over a fixed-dur window, the raw amount at a fixed-rate off boundary.
+// offSeq/offY: the off record's seq and evY slot.
+struct cvInfus { double tOn, tOff; int cmt; double R, amt, durMult, amtRaw; bool isDur;
+                 int offSeq = 0, offY = -1; bool fixed = false; double dfW = 0.0; int key = -1; };
+
+// Index of the open window into cmt that a stop with start key `key` closes (see
+// rk4sInfusionStartKey()): the window with that key, else the most recent open
+// one of the same kind, or -1.
+static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bool fixed, bool isDur, int key) {
+  int last = -1;
+  for (size_t w = infus.size(); w-- > 0;) {
+    const cvInfus &F = infus[w];
+    if (F.fixed != fixed || F.cmt != cmt || F.tOff != R_PosInf || (fixed && F.isDur != isDur)) continue;
+    if (key >= 0 && F.key == key) return (int)w;
+    if (last < 0) last = (int)w;
+  }
+  return last;
+}
 
 struct cvBwdUser {   // backward RHS user data
-  const cvHist *hist; int cSub, nBase, np, eff, fxOff, fpOff, drateOff;
+  const cvHist *hist; int cSub, nBase, np, eff, fxOff, fpOff, drateOff, dfOff;
   const std::vector<cvInfus> *infus;   // for the in-window forcing quadrature
   std::vector<double> A, yq;
   double *lhs;
+  // delay() anticipating term: -F_Xd(t+tau)^T lambda(t+tau) for each delay tau
+  bool dde = false;
+  int fxdOff = -1, tauOff = -1;
+  std::vector<double> taus;         // distinct delays
+  double ti = 0.0;                  // observation time of this sweep
+  long int mxstep = 0;              // steps allowed per backward interval
+  cvLamHist lam;
+  std::vector<double> lamTop, lamS, ant;
 };
+
+// Rounding-level tolerance for comparing times near t.
+static inline double cvB_teps(double t) { return 16.0 * DBL_EPSILON * (1.0 + fabs(t)); }
+
+// lambda at s for the anticipating term: 0 past the observation, the sweep's
+// starting costate at it, otherwise the recorded costate (nearest end if s
+// falls just outside the records).
+static void cvB_lamAt(cvBwdUser *u, double s, double *out) {
+  int n = u->nBase;
+  double eps = cvB_teps(u->ti);
+  if (s > u->ti + eps) { for (int k = 0; k < n; ++k) out[k] = 0.0; return; }
+  if (u->lam.eval(s, out)) return;
+  int nr = (int)u->lam.lo.size();
+  if (nr == 0 || s >= u->lam.hi[0]) { for (int k = 0; k < n; ++k) out[k] = u->lamTop[k]; return; }
+  const double *r = &u->lam.v[((size_t)(nr - 1) * 8) * n];   // node 0 of the lowest record
+  for (int k = 0; k < n; ++k) out[k] = r[k];
+}
+
+// Sum over the delays of F_Xd(t+tau)^T lambda(t+tau) into u->ant.
+static void cvB_anticipate(cvBwdUser *u, double t) {
+  int n = u->nBase;
+  double *A = u->A.data(), *yq = u->yq.data(), *ls = u->lamS.data();
+  for (int j = 0; j < n; ++j) u->ant[j] = 0.0;
+  for (size_t d = 0; d < u->taus.size(); ++d) {
+    double tau = u->taus[d], s = t + tau;
+    if (s > u->ti + cvB_teps(u->ti)) continue;
+    cvB_lamAt(u, s, ls);
+    u->hist->interp(s, yq);
+    for (int i = 0; i < u->eff; ++i) A[i] = 0.0;
+    for (int i = 0; i < n; ++i) A[i] = yq[i];
+    calc_lhs(u->cSub, s, A, u->lhs);
+    const double *fxd = &u->lhs[u->fxdOff], *tl = &u->lhs[u->tauOff];
+    for (int i = 0; i < n; ++i)
+      for (int j = 0; j < n; ++j)
+        if (fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
+          u->ant[j] += fxd[i * n + j] * ls[i];
+  }
+}
 
 // Forward RHS: advance the nBase base states (the rx__sens_* compartments have
 // d/dt=0); dydt reads/writes the full eff-wide state.
@@ -93,12 +192,34 @@ static int cvB_fwd(sunrealtype t, N_Vector y, N_Vector yd, void *ud) {
   return 0;
 }
 
+// Infusion forcing: inside a window the RHS gains +R, so F_p[c] += dR/dtheta ->
+// d(mu_p)/dt += -dR/dtheta * lambda_c.
+static void cvB_infusForcing(cvBwdUser *u, double t, N_Vector B, N_Vector Bd) {
+  int n = u->nBase, np = u->np;
+  for (size_t w = 0; w < u->infus->size(); ++w) {
+    const cvInfus &F = (*u->infus)[w];
+    if (t < F.tOn - 1e-12 || t > F.tOff + 1e-12) continue;
+    double lc = NV_Ith_S(B, F.cmt);
+    if (u->drateOff >= 0 && !F.fixed) {   // dR/dtheta = durMult * drate
+      const double *drate = &u->lhs[u->drateOff];
+      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -F.durMult * drate[F.cmt * np + p] * lc;
+    }
+    // a dur() or fixed-dur rate also moves with a modeled F
+    if (u->dfOff >= 0 && F.isDur && F.tOff < R_PosInf && F.tOff > F.tOn) {
+      const double *dF = &u->lhs[u->dfOff];
+      double dfm = F.fixed ? F.dfW : F.amtRaw / (F.tOff - F.tOn);
+      for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -dfm * dF[F.cmt * np + p] * lc;
+    }
+  }
+}
+
 // Backward augmented RHS: B = [lambda(nBase), mu(np)];
 //   d(lambda)/dt = -F_X^T lambda,   d(mu)/dt = -F_p^T lambda.
 static int cvB_bwd(sunrealtype t, N_Vector B, N_Vector Bd, void *ud) {
   cvBwdUser *u = (cvBwdUser *)ud;
   int n = u->nBase, np = u->np;
   double *A = u->A.data(), *yq = u->yq.data();
+  if (u->dde) cvB_anticipate(u, (double)t);
   u->hist->interp((double)t, yq);
   for (int i = 0; i < u->eff; ++i) A[i] = 0.0;
   for (int i = 0; i < n; ++i) A[i] = yq[i];
@@ -108,25 +229,14 @@ static int cvB_bwd(sunrealtype t, N_Vector B, N_Vector Bd, void *ud) {
   for (int j = 0; j < n; ++j) {
     double s = 0.0;
     for (int i = 0; i < n; ++i) s += fx[i * n + j] * NV_Ith_S(B, i);
-    NV_Ith_S(Bd, j) = -s;
+    NV_Ith_S(Bd, j) = u->dde ? -s - u->ant[j] : -s;
   }
   for (int p = 0; p < np; ++p) {
     double s = 0.0;
     for (int i = 0; i < n; ++i) s += fp[i * np + p] * NV_Ith_S(B, i);
     NV_Ith_S(Bd, n + p) = -s;
   }
-  // modeled-rate infusion forcing: inside a window the RHS gains +R, so F_p[c] +=
-  // dR/dtheta -> d(mu_p)/dt += -dR/dtheta * lambda_c.
-  if (u->drateOff >= 0 && u->infus) {
-    const double *drate = &u->lhs[u->drateOff];
-    for (size_t w = 0; w < u->infus->size(); ++w) {
-      const cvInfus &F = (*u->infus)[w];
-      if ((double)t >= F.tOn - 1e-12 && (double)t <= F.tOff + 1e-12) {
-        double lc = NV_Ith_S(B, F.cmt);   // dR/dtheta = durMult * drate
-        for (int p = 0; p < np; ++p) NV_Ith_S(Bd, n + p) += -F.durMult * drate[F.cmt * np + p] * lc;
-      }
-    }
-  }
+  if (u->infus) cvB_infusForcing(u, (double)t, B, Bd);
   return 0;
 }
 
@@ -145,23 +255,100 @@ static void cvB_record(cvHist *hist, cvFwdUser *u, double t, const double *yp) {
   hist->push(t, yp, D);
 }
 
+// Record the last forward step into the delay() history as a degree-7 record
+// sampled with CVodeGetDky.
+static void cvB_delayRecord(void *mem, cvFwdUser *u) {
+  rx_solving_options_ind *ind = u->ind;
+  if (!ind->delayHistOn) return;
+  sunrealtype tn, hu;
+  if (CVodeGetCurrentTime(mem, &tn) < 0 || CVodeGetLastStep(mem, &hu) < 0) return;
+  const double *qp[8];
+  for (int m = 0; m < 8; ++m) {
+    double *q = &u->nodes[(size_t)m * u->eff];
+    double tm = (m == 7) ? (double)tn : (double)tn - (double)hu + (double)hu * m / 7.0;
+    CVodeGetDky(mem, (sunrealtype)tm, 0, u->dky);
+    for (int k = 0; k < u->nBase; ++k) q[k] = NV_Ith_S(u->dky, k);
+    qp[m] = q;
+  }
+  rxDelayHistPushNodes(ind, u->op, (double)tn - (double)hu, (double)hu, qp);
+}
+
 // Step the forward primal from the integrator's current time to xout using
 // CV_ONE_STEP, recording each accepted step into the current history segment.
 // A CVode failure or the step guard fails the subject, which postSolve() then
 // replaces with NA.
 static void cvB_step(void *mem, cvFwdUser *u, N_Vector y, double *yp,
-                     double xout, rx_solving_options_ind *ind, cvHist *hist) {
+                     double xout, rx_solving_options_ind *ind, cvHist *hist, int mxstep) {
   for (int k = 0; k < u->nBase; ++k) NV_Ith_S(y, k) = yp[k];
   CVodeSetStopTime(mem, (sunrealtype)xout);
   sunrealtype tcur = 0.0;
-  int guard = 0, maxit = 10000000;
+  // one step per call (to record the history), so CVODE's own step limit never
+  // applies: cap the steps per output interval at maxsteps like the other solvers
+  int guard = 0, maxit = mxstep > 0 ? mxstep : 10000000;
+  bool retried = false;
   while (true) {
     int flag = CVode(mem, (sunrealtype)xout, y, &tcur, CV_ONE_STEP);
+    if (flag < 0 && !retried && u->dky != NULL) {
+      // a step from a delay breakpoint (a kink in the solution) fails on the
+      // history from before it: restart there once
+      sunrealtype tn;
+      if (CVodeGetCurrentTime(mem, &tn) >= 0 && CVodeGetDky(mem, tn, 0, u->dky) >= 0) {
+        for (int k = 0; k < u->nBase; ++k) NV_Ith_S(y, k) = NV_Ith_S(u->dky, k);
+        if (CVodeReInit(mem, tn, y) >= 0 && CVodeSetStopTime(mem, (sunrealtype)xout) >= 0) {
+          retried = true;
+          continue;
+        }
+      }
+    }
     if (flag < 0) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); return; }
+    retried = false;
     for (int k = 0; k < u->nBase; ++k) yp[k] = NV_Ith_S(y, k);
+    if (u->dky != NULL) cvB_delayRecord(mem, u);
     cvB_record(hist, u, (double)tcur, yp);
     if (flag == CV_TSTOP_RETURN || tcur >= xout) break;
     if (++guard > maxit) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); return; }
+  }
+}
+
+// Integrate the backward system from tFrom down to tEnd.  For a delay() model
+// step one at a time (the step is capped at the smallest delay), recording the
+// costate for the anticipating term, and restart at each breakpoint in
+// (tEnd, tFrom) (descending `bps`) where the anticipated costate jumps.
+static int cvB_bwdTo(void *bmem, N_Vector B, N_Vector dkyB, cvBwdUser *u,
+                     double tFrom, double tEnd, const std::vector<double> &bps) {
+  sunrealtype tret;
+  if (!u->dde) {
+    CVodeSetStopTime(bmem, (sunrealtype)tEnd);
+    return (CVode(bmem, (sunrealtype)tEnd, B, &tret, CV_NORMAL) < 0) ? -1 : 1;
+  }
+  int n = u->nBase;
+  double tCur = tFrom;
+  size_t b = 0;
+  while (true) {
+    while (b < bps.size() && bps[b] >= tCur - cvB_teps(tCur)) ++b;
+    bool isBp = (b < bps.size() && bps[b] > tEnd + cvB_teps(tEnd));
+    double tgt = isBp ? bps[b] : tEnd;
+    CVodeSetStopTime(bmem, (sunrealtype)tgt);
+    long int nstep = 0;
+    while (true) {
+      if (u->mxstep > 0 && ++nstep > u->mxstep) return -1;
+      int flag = CVode(bmem, (sunrealtype)tgt, B, &tret, CV_ONE_STEP);
+      if (flag < 0) return -1;
+      sunrealtype tn, hu;
+      if (CVodeGetCurrentTime(bmem, &tn) < 0 || CVodeGetLastStep(bmem, &hu) < 0) return -1;
+      double lo = (double)tn, hi = (double)tn - (double)hu;
+      if (hi < lo) std::swap(lo, hi);
+      u->lam.lo.push_back(lo); u->lam.hi.push_back(hi);
+      for (int m = 0; m < 8; ++m) {
+        CVodeGetDky(bmem, (sunrealtype)(lo + (hi - lo) * m / 7.0), 0, dkyB);
+        for (int k = 0; k < n; ++k) u->lam.v.push_back(NV_Ith_S(dkyB, k));
+      }
+      if (flag == CV_TSTOP_RETURN || (double)tret <= tgt) break;
+    }
+    tCur = tgt;
+    if (!isBp) return 1;
+    if (CVodeReInit(bmem, (sunrealtype)tgt, B) < 0) return -1;
+    ++b;
   }
 }
 
@@ -175,13 +362,22 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   int localBadSolve = 0;
   int cSub = neq[1];
   int nBase = op->adjNbase, np = op->adjNp, sensOff = op->adjSensOff;
-  int neqOde = op->neq - op->numLin - op->numLinSens;
+  int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
   int eff = rxEffNeq(ind, op);
   double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
 
   cvFwdUser fu;
   fu.neq = neq; fu.dydt = c_dydt; fu.nBase = nBase; fu.eff = eff;
   fu.A.assign(eff, 0.0); fu.DADT.assign(eff, 0.0);
+  fu.ind = ind; fu.op = op;
+
+  // delay() history, as in ind_dop0_dense()
+  ind->delayHistOn = op->hasDelay;
+  ind->delayHistN  = 0;
+  ind->delayT0     = getAllTimes(ind, 0);
+  ind->delayMinT   = R_PosInf;
+  ind->delayMaxT   = 0.0;
+  ind->delayWarmed = 0;
 
   cvHist hist; hist.nBase = nBase;
 
@@ -201,10 +397,21 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   SUNLinearSolver LS = ok ? SUNLinSol_Dense(y, Amat, sunctx) : NULL;
   if (ok && (!Amat || !LS || CVodeSetLinearSolver(mem, LS, Amat) < 0)) ok = 0;
   if (ok) CVodeSetMaxNumSteps(mem, (long int)(op->mxstep > 0 ? op->mxstep : 50000));
+  if (ok && ind->delayHistOn) {
+    // one RHS evaluation so delay() learns the smallest delay, which caps the
+    // step so every lookup lands in recorded history
+    cvB_rhs(&fu, xp, getSolve(0), fu.DADT.data());
+    ind->delayWarmed = 1;
+    if (R_FINITE(ind->delayMinT)) CVodeSetMaxStep(mem, (sunrealtype)rxDelayStepCap(ind));
+    fu.dky = N_VNew_Serial(nBase, sunctx);
+    fu.nodes.assign((size_t)8 * eff, 0.0);
+    if (fu.dky == NULL) ok = 0;
+  }
   if (!ok) {
     if (LS) SUNLinSolFree(LS);
     if (Amat) SUNMatDestroy(Amat);
     if (mem) CVodeFree(&mem);
+    if (fu.dky) N_VDestroy(fu.dky);
     N_VDestroy(y);
     return 0;
   }
@@ -218,14 +425,35 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // the backward sweep stops at each and applies the transpose costate jump.
   // seq: forward processing order; y: offset in evY of the primal just after
   // this event's own jump (-1: none), so same-time events see their own state;
-  // an alag bolus (type 0) follows it with its vector-field jump F(y+)-F(y-).
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; };
-  std::vector<double> evY;
+  // an additive bolus (type 0, factor = raw amt) follows it with its
+  // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F.
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; };
+  rxAdjVec evY;   // at most 2 nBase per record, all from the arena
+  rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
   std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
-  int _infusOnCmt = -1;
+  // state jumps (bolus, replace, multiply) for the dose jump of a
+  // parameter-dependent delay
+  // lag: a bolus whose modeled alag() also moves its arrival
+  struct cvJump { double t; int cmt; double dy; int seq; bool lag; };
+  std::vector<cvJump> jumpRec;
+  bool recJumps = op->hasDelay && op->adjDtauOff >= 0;
+  std::vector<double> yPre(nBase);
+  int _infusOnCmt = -1; double _infusOnPre = 0.0;
+  int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateKey = -1; double _lagRatePre = 0.0;   // infusion start/stop
   double *yp;
   hist.newSeg();   // segment 0 begins at t0
+  // Record boluses only when F or the lag time depends on a sensitivity
+  // parameter (a non-zero dF or dlag block); otherwise they add no dual.
+  bool bolusDuals = false;
+  if (op->adjDfOff >= 0 || op->adjDlagOff >= 0) {
+    std::vector<double> _a(eff, 0.0);
+    calc_lhs(cSub, t0, _a.data(), ind->lhs);
+    for (int q = 0; q < nBase * np && !bolusDuals; ++q) {
+      if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + q] != 0.0) bolusDuals = true;
+      if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + q] != 0.0) bolusDuals = true;
+    }
+  }
 
   // ================= forward primal loop (cloned from dop5.cpp) =================
   for (i = 0; i < ind->n_all_times; i++) {
@@ -260,11 +488,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         badSolveExit(i);
         localBadSolve = 1;
       } else {
-        if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+        while (!localBadSolve &&
+               handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                               xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
-            if (neqOde > 0) cvB_step(mem, &fu, y, yp, ind->extraDoseNewXout, ind, &hist);
+            if (neqOde > 0) cvB_step(mem, &fu, y, yp, ind->extraDoseNewXout, ind, &hist, op->mxstep);
             copyLinCmt(neq, ind, op, yp);
             const char *err_msg = "cvodesadj failed";
             postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 10, true, ind, op, rx);
@@ -276,8 +505,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             int ixds = ind->ixds;
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1 - trueIdx;
+            if (recJumps) std::copy(yp, yp + nBase, yPre.begin());
             handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                         ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            if (recJumps) {
+              ++seq;
+              for (int c = 0; c < nBase; ++c)
+                if (yp[c] != yPre[c]) jumpRec.push_back({ind->extraDoseNewXout, c, yp[c] - yPre[c], seq, false});
+            }
             istate = 1;
             ind->ixds = ixds;
             ind->idx = idx;
@@ -288,21 +523,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             CVodeReInit(mem, (sunrealtype)ind->extraDoseNewXout, y);
             hist.newSeg(); cvB_record(&hist, &fu, ind->extraDoseNewXout, yp);
             didEvent = 0;
-            if (!isSameTime(xout, ind->extraDoseNewXout)) {
-              preSolve(op, ind, ind->extraDoseNewXout, xout, yp);
-              if (neqOde > 0) cvB_step(mem, &fu, y, yp, xout, ind, &hist);
-              copyLinCmt(neq, ind, op, yp);
-              const char *err_msg = "cvodesadj failed";
-              postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 10, false, ind, op, rx);
-              if (*(ind->rc) < 0) localBadSolve = 1;
-              ind->extraDoseNewXout = xout;
-            }
             xp = ind->extraDoseNewXout;
           }
         }
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
-          if (neqOde > 0) cvB_step(mem, &fu, y, yp, xout, ind, &hist);
+          if (neqOde > 0) cvB_step(mem, &fu, y, yp, xout, ind, &hist, op->mxstep);
           copyLinCmt(neq, ind, op, yp);
           const char *err_msg = "cvodesadj failed";
           postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 10, true, ind, op, rx);
@@ -311,14 +537,24 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         xp = xout;
       }
     }
-    ind->_newind = 2;
     if (!localBadSolve) {
       ind->idx = i;
       ++seq;
       int _yOff = -1;   // evY slot to fill with this record's post-jump primal
       int _dfOff = -1;  // evY slot for an alag bolus's F(y+)-F(y-)
+      double _tEv = xout;
+      int _evNow = getEvid(ind, ind->ix[i]);
+      if (recJumps) std::copy(yp, yp + nBase, yPre.begin());
       // Record replace/multiply state jumps for the backward transpose jump.
-      { int _ev = getEvid(ind, ind->ix[i]);
+      { int _ev = _evNow;
+        if (op->adjDlagOff >= 0 || op->adjDfOff >= 0) {
+          _lagRateCmt = rk4sInfusionEventCmt(_ev, nBase);
+          if (_lagRateCmt >= 0) {
+            int _wh, _c, _wh100, _wh0; getWh(_ev, &_wh, &_c, &_wh100, &_lagRateWhI, &_wh0);
+            _lagRatePre = ind->InfusionRate[_lagRateCmt];
+            _lagRateKey = rk4sInfusionStartKey(ind, ind->ix[i]);
+          }
+        }
         if (isDose(_ev)) {
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
@@ -328,50 +564,53 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             } else if (_whI == EVIDF_MULT) {
               evJumps.push_back({xout, _cmt, 6,
                 getAmt(ind, ind->id, _cmt, getDoseIndex(ind, ind->idx), xout, yp), seq, -1});
-            } else if (_whI == 0 && op->adjDlagOff >= 0) {
-              // additive bolus in a model with a modeled alag(): record the
-              // (lagged) dose time so the backward can add the transversality
-              // mu += -dlag_c/dtheta*(lambda^T (F(y+)-F(y-))).
+            } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
+              // additive bolus: record the (lagged) dose time and raw amount so the
+              // backward can add the modeled-F dual mu += amt*dF/dtheta*lambda_c and
+              // the alag transversality mu += -dlag_c/dtheta*(lambda^T (F(y+)-F(y-))).
               _yOff = (int)evY.size(); _dfOff = _yOff + nBase;
-              evY.resize(evY.size() + 2 * nBase);
+              rxAdjResize(evY, evY.size() + 2 * nBase);
               cvB_rhs(&fu, xout, yp, fu.DADT.data());   // F(y-), differenced below
               std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
               evJumps.push_back({xout, _cmt, 0, getDose(ind, ind->ix[i]), seq, _yOff});
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
-              double _amt = getDose(ind, ind->ix[i]);
+              double _raw = getDose(ind, ind->ix[i]);
+              double _amt = getAmt(ind, ind->id, _cmt, _raw, xout, yp);
               infusRec.push_back({xout, R_PosInf, _cmt, 0.0, _amt,
-                                  (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, 0, -1});
+                                  (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0, _raw,
+                                  _whI == EVIDF_MODEL_DUR_ON, 0, -1});
+              infusRec.back().key = rk4sInfusionStartKey(ind, ind->ix[i]);
               _infusOnCmt = _cmt;   // R captured after handleEvid1
+              _infusOnPre = ind->InfusionRate[_cmt];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
-              for (size_t w = infusRec.size(); w-- > 0;)
-                if (infusRec[w].cmt == _cmt && infusRec[w].tOff == R_PosInf) {
-                  infusRec[w].tOff = xout; infusRec[w].offSeq = seq;
-                  infusRec[w].offY = _yOff = (int)evY.size(); evY.resize(evY.size() + nBase);
-                  break;
-                }
+              int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, ind->ix[i]));
+              if (_w >= 0) {
+                infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
+                infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
+              }
             }
           }
         } else if (!isObs(_ev) && op->adjDrateOff >= 0) {
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase)
-            for (size_t w = infusRec.size(); w-- > 0;)
-              if (infusRec[w].cmt == _cmt && infusRec[w].tOff == R_PosInf) {
-                  infusRec[w].tOff = xout; infusRec[w].offSeq = seq;
-                  infusRec[w].offY = _yOff = (int)evY.size(); evY.resize(evY.size() + nBase);
-                  break;
-                }
+          if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase) {
+            int _w = cvInfusCloseIdx(infusRec, _cmt, false, false, rk4sInfusionStartKey(ind, ind->ix[i]));
+            if (_w >= 0) {
+              infusRec[_w].tOff = xout; infusRec[_w].offSeq = seq;
+              infusRec[_w].offY = _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase);
+            }
+          }
         } }
       if (getEvid(ind, ind->ix[i]) == 3) {
-        // A reset wipes the state to (parameter-independent) inits, so dPhi/dy = 0
+        // A reset wipes the state to its initial conditions, so dPhi/dy = 0
         // and the backward costate zeroes here.  Record before handleEvid3 mutates
         // xout.
         resetT.push_back(xout); resetSeq.push_back(seq);
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
         didEvent = 1;
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
-        handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                 xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+        handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                      xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         if (ind->wh0 == EVID0_OFF) {
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
@@ -379,10 +618,48 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         xp = xout;
         didEvent = 1;
       }
+      // state jumps of a dose (not a steady state, which rebuilds the history)
+      if (recJumps && didEvent && _evNow != 3 && isDose(_evNow) && !rxDelayIsSSDose(ind)) {
+        int _wh, _cmt, _wh100, _whI, _wh0;
+        getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+        for (int c = 0; c < nBase; ++c)
+          if (yp[c] != yPre[c])
+            jumpRec.push_back({_tEv, c, yp[c] - yPre[c], seq,
+                               _whI == 0 && c == _cmt && op->adjDlagOff >= 0});
+      }
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
-        infusRec.back().R = ind->InfusionRate[_infusOnCmt];
+        // this window's own rate: the increment, since an overlapping window
+        // into the same cmt already contributes to InfusionRate
+        infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
         _infusOnCmt = -1;
+      }
+      if (_lagRateCmt >= 0) {   // type 9: the rate into cmt changes by factor at a lagged time
+        double _dR = ind->InfusionRate[_lagRateCmt] - _lagRatePre;
+        if (_dR != 0.0 && op->adjDlagOff >= 0) {
+          if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
+          evJumps.push_back({xout, _lagRateCmt, 9, _dR, seq, _yOff});
+        }
+        if (_dR != 0.0 && op->adjDfOff >= 0 && (_lagRateWhI == EVIDF_INF_RATE || _lagRateWhI == EVIDF_INF_DUR)) {
+          // fixed rate/dur: F scales a fixed-dur rate and stretches a fixed-rate window
+          bool _isDur = (_lagRateWhI == EVIDF_INF_DUR);
+          double _f = getAmt(ind, ind->id, _lagRateCmt, 1.0, xout, yp);
+          if (_f != 0.0 && _dR > 0.0) {
+            cvInfus _w = {xout, R_PosInf, _lagRateCmt, _dR, 0.0, 0.0, 0.0, _isDur};
+            _w.fixed = true; _w.dfW = _isDur ? _dR / _f : 0.0; _w.key = _lagRateKey;
+            infusRec.push_back(_w);
+          } else if (_f != 0.0) {
+            int _wi = cvInfusCloseIdx(infusRec, _lagRateCmt, true, _isDur, _lagRateKey);
+            if (_wi >= 0) {
+              cvInfus &F = infusRec[_wi];
+              F.tOff = xout; F.offSeq = seq;
+              if (_yOff < 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
+              F.offY = _yOff;
+              if (!_isDur) F.dfW = -_dR * (xout - F.tOn) / _f;
+            }
+          }
+        }
+        _lagRateCmt = -1;
       }
       // Resume the forward from the (possibly jumped) state and open a new segment.
       if (_yOff >= 0) std::copy(yp, yp + nBase, evY.begin() + _yOff);
@@ -411,12 +688,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       if (isObs(getEvid(ind, ind->ix[i]))) { obsT.push_back(xout); obsIx.push_back(i); obsSeq.push_back(seq); }
       if (_mtime_requeued) i--;
     }
+    rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
 
   if (LS) SUNLinSolFree(LS);
   if (Amat) SUNMatDestroy(Amat);
   if (mem) CVodeFree(&mem);
+  if (fu.dky) N_VDestroy(fu.dky);
   N_VDestroy(y);
 
   // ================= backward sweep -> rx__sens_* output slots =================
@@ -425,14 +704,15 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   cvBwdUser bu;
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;
   bu.fxOff = op->adjFxOff; bu.fpOff = op->adjFpOff; bu.lhs = ind->lhs;
-  bu.drateOff = op->adjDrateOff; bu.infus = &infusRec;
+  bu.drateOff = op->adjDrateOff; bu.dfOff = op->adjDfOff; bu.infus = &infusRec;
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
-  for (size_t w = 0; w < infusRec.size(); ++w)
-    if (infusRec[w].tOff < R_PosInf && infusRec[w].R != 0.0)
-      evJumps.push_back({infusRec[w].tOff, infusRec[w].cmt, 7,
-                         -(infusRec[w].amt / infusRec[w].R) * infusRec[w].durMult,
-                         infusRec[w].offSeq, infusRec[w].offY});
+  for (size_t w = 0; w < infusRec.size(); ++w) {
+    const cvInfus &F = infusRec[w];
+    if (F.tOff == R_PosInf || F.R == 0.0 || (F.fixed && F.isDur)) continue;
+    evJumps.push_back({F.tOff, F.cmt, 7, F.fixed ? 0.0 : -(F.amt / F.R) * F.durMult,
+                       F.offSeq, F.offY, F.fixed ? F.dfW : (F.isDur ? 0.0 : F.amtRaw)});
+  }
 
   N_Vector B = N_VNew_Serial(nAug, sunctx);
   void *bmem = CVodeCreate(CV_BDF, sunctx);
@@ -444,22 +724,52 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   SUNLinearSolver BLS = bok ? SUNLinSol_Dense(B, BM, sunctx) : NULL;
   if (bok && (!BM || !BLS || CVodeSetLinearSolver(bmem, BLS, BM) < 0)) bok = 0;
   if (bok) CVodeSetMaxNumSteps(bmem, (long int)(op->mxstep > 0 ? op->mxstep : 50000));
+  // delay(): the distinct delays (constant per subject) for the anticipating
+  // term; the backward step is capped at the smallest so lambda(t+tau) is
+  // already recorded.
+  N_Vector dkyB = NULL;
+  std::vector<double> tau0;         // delay matrix (i*nBase+j), 0: none
+  if (bok && op->hasDelay && op->adjFxdOff >= 0 && op->adjTauOff >= 0) {
+    // delays depend on parameters only; any state will do
+    double *A = bu.A.data(), *y0 = getSolve(0);
+    for (int q = 0; q < eff; ++q) A[q] = 0.0;
+    for (int q = 0; q < nBase; ++q) A[q] = y0[q];
+    calc_lhs(cSub, t0, A, ind->lhs);
+    tau0.assign(ind->lhs + op->adjTauOff, ind->lhs + op->adjTauOff + nBase * nBase);
+    for (size_t q = 0; q < tau0.size(); ++q) {
+      double tq = tau0[q];
+      if (!(tq > 0.0)) continue;
+      bool seen = false;
+      for (size_t d = 0; d < bu.taus.size(); ++d)
+        if (fabs(bu.taus[d] - tq) <= 1e-12 * (1.0 + tq)) seen = true;
+      if (!seen) bu.taus.push_back(tq);
+    }
+    if (!bu.taus.empty()) {
+      bu.dde = true;
+      bu.fxdOff = op->adjFxdOff; bu.tauOff = op->adjTauOff;
+      bu.mxstep = (long int)(op->mxstep > 0 ? op->mxstep : 50000);
+      bu.lam.n = nBase;
+      bu.lamTop.assign(nBase, 0.0); bu.lamS.assign(nBase, 0.0); bu.ant.assign(nBase, 0.0);
+      CVodeSetMaxStep(bmem, (sunrealtype)*std::min_element(bu.taus.begin(), bu.taus.end()));
+      dkyB = N_VNew_Serial(nAug, sunctx);
+      if (dkyB == NULL) bok = 0;
+    }
+  }
 
+  rxAdjVec dx0V;                                    // parameter-dependent initial conditions
+  rk4sIniDx0(op, ind, cSub, t0, eff, nBase, np, dx0V);
+  const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   for (int oi = (int)obsT.size() - 1; bok && oi >= 0; --oi) {
     double ti = obsT[oi]; int solveIdx = obsIx[oi], si = obsSeq[oi];
     double *out = getSolve(solveIdx);
     // A reset processed before the observation zeroes the costate (dy_k(ti)/dp
     // depends only on the post-reset window), so the sweep only needs to reach
     // the most recent such reset; below tReset the costate is 0 and mu is frozen.
-    double tStop = t0; int stopSeq = 0, hasReset = 0;
+    double tStop = t0; int stopSeq = 0;
     for (size_t r = 0; r < resetT.size(); ++r)
       if (resetSeq[r] < si && resetSeq[r] > stopSeq) {
-        tStop = resetT[r]; stopSeq = resetSeq[r]; hasReset = 1;
+        tStop = resetT[r]; stopSeq = resetSeq[r];
       }
-    if (hasReset && isSameTime(ti, tStop)) {
-      for (int q = 0; q < nBase * np; ++q) out[sensOff + q] = 0.0;
-      continue;
-    }
     // events processed between the reset and the observation (at either end's
     // time too), in reverse processing order: the backward stops at each and
     // applies the transpose costate jump.
@@ -469,26 +779,71 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         segEv.push_back((int)e);
     gfx::timsort(segEv.begin(), segEv.end(),
                  [&](int a, int b) { return evJumps[a].seq > evJumps[b].seq; });
+    // delay() breakpoints: the anticipated costate jumps where t + tau reaches
+    // the observation or a replace/multiply costate jump.
+    std::vector<double> bps;
+    if (bu.dde) {
+      for (size_t d = 0; d < bu.taus.size(); ++d) {
+        bps.push_back(ti - bu.taus[d]);
+        for (size_t s = 0; s < segEv.size(); ++s) {
+          int ty = evJumps[segEv[s]].type;
+          if (ty == 5 || ty == 6) bps.push_back(evJumps[segEv[s]].t - bu.taus[d]);
+        }
+      }
+      std::vector<double> keep;
+      for (size_t q = 0; q < bps.size(); ++q)
+        if (bps[q] > tStop && bps[q] < ti) keep.push_back(bps[q]);
+      std::sort(keep.begin(), keep.end(), std::greater<double>());
+      keep.erase(std::unique(keep.begin(), keep.end(),
+                             [](double a, double b) { return fabs(a - b) <= cvB_teps(a); }),
+                 keep.end());
+      bps.swap(keep);
+      bu.ti = ti;
+    }
     for (int k = 0; bok && k < nBase; ++k) {
       for (int j = 0; j < nBase; ++j) NV_Ith_S(B, j) = (j == k) ? 1.0 : 0.0;
       for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) = 0.0;
+      if (bu.dde) {
+        bu.lam.clear();
+        for (int j = 0; j < nBase; ++j) bu.lamTop[j] = (j == k) ? 1.0 : 0.0;
+      }
       if (CVodeReInit(bmem, (sunrealtype)ti, B) < 0) { bok = 0; break; }
-      sunrealtype tret;
       // integrate ti -> each event (applying its costate jump) -> tStop; mu (the
       // quadrature) is a component of B, so it carries across the reinits.
       double tCur = ti;
       for (size_t s = 0; s < segEv.size() && bok; ++s) {
         double te = evJumps[segEv[s]].t;
         if (!isSameTime(te, tCur)) {   // events sharing a time jump in turn, without integrating
-          CVodeSetStopTime(bmem, (sunrealtype)te);
-          if (CVode(bmem, (sunrealtype)te, B, &tret, CV_NORMAL) < 0) { bok = 0; break; }
+          if (cvB_bwdTo(bmem, B, dkyB, &bu, tCur, te, bps) < 0) { bok = 0; break; }
           tCur = te;
         }
         int c = evJumps[segEv[s]].cmt; int ty = evJumps[segEv[s]].type;
         if (ty == 5) NV_Ith_S(B, c) = 0.0;                             // replace
         else if (ty == 6) NV_Ith_S(B, c) *= evJumps[segEv[s]].factor;  // multiply
-        else if (ty == 0) {                                            // additive-alag transversality
-          // dlag at the primal just after this dose; lambda unchanged (dPhi/dy=I).
+        else if (ty == 0) {                                            // additive bolus duals
+          // dF/dtheta and dlag at the primal just after this dose; lambda
+          // unchanged (dPhi/dy=I).  factor = raw amt.
+          double *yq = bu.yq.data(), *A = bu.A.data();
+          const cvEvent &ev = evJumps[segEv[s]];
+          if (ev.y >= 0) std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
+          else hist.interp((double)te, yq);
+          for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
+          for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
+          calc_lhs(cSub, (double)te, A, ind->lhs);
+          if (op->adjDfOff >= 0) {                                     // mu += amt*dF/dtheta*lambda_c
+            const double *dFp = &ind->lhs[op->adjDfOff];
+            double lc = NV_Ith_S(B, c);
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += ev.factor * dFp[c * np + p] * lc;
+          }
+          if (op->adjDlagOff >= 0) {
+            const double *dlag = &ind->lhs[op->adjDlagOff];
+            const double *dF = &evY[ev.y + nBase];
+            double sc = 0.0;
+            for (int ii = 0; ii < nBase; ++ii) sc += NV_Ith_S(B, ii) * dF[ii];
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -dlag[c * np + p] * sc;
+          }
+        } else if (ty == 9) {                                          // lagged rate change
+          // mu += -dR * dlag_c/dtheta * lambda_c (factor = dR)
           double *yq = bu.yq.data(), *A = bu.A.data();
           const cvEvent &ev = evJumps[segEv[s]];
           if (ev.y >= 0) std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
@@ -497,12 +852,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
           calc_lhs(cSub, (double)te, A, ind->lhs);
           const double *dlag = &ind->lhs[op->adjDlagOff];
-          const double *dF = &evY[ev.y + nBase];
-          double sc = 0.0;
-          for (int ii = 0; ii < nBase; ++ii) sc += NV_Ith_S(B, ii) * dF[ii];
-          for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -dlag[c * np + p] * sc;
+          double fac = evJumps[segEv[s]].factor, lc = NV_Ith_S(B, c);
+          for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -fac * dlag[c * np + p] * lc;
         } else {                                                       // ty==7: infusion off-boundary
-          // mu += -(amt/R) * dR/dtheta * lambda_c(t_off).  factor = -(amt/R).
+          // mu += -(F*amt/R)*durMult * dR/dtheta * lambda_c(t_off) (factor), plus
+          // amtRaw*dF/dtheta*lambda_c for rate(), whose t_off = t_on + F*amt/R (raw).
           double *yq = bu.yq.data(), *A = bu.A.data();
           const cvEvent &ev = evJumps[segEv[s]];
           if (ev.y >= 0) std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
@@ -510,22 +864,137 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
           for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
           calc_lhs(cSub, (double)te, A, ind->lhs);
-          const double *drate = &ind->lhs[op->adjDrateOff];
           double fac = evJumps[segEv[s]].factor, lc = NV_Ith_S(B, c);
-          for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += fac * drate[c * np + p] * lc;
+          if (op->adjDrateOff >= 0 && fac != 0.0) {
+            const double *drate = &ind->lhs[op->adjDrateOff];
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += fac * drate[c * np + p] * lc;
+          }
+          if (op->adjDfOff >= 0 && evJumps[segEv[s]].raw != 0.0) {
+            const double *dF = &ind->lhs[op->adjDfOff]; double raw = evJumps[segEv[s]].raw;
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += raw * dF[c * np + p] * lc;
+          }
         }
         if (CVodeReInit(bmem, (sunrealtype)te, B) < 0) { bok = 0; break; }
       }
       if (!bok) break;
       if (!isSameTime(tStop, tCur)) {
-        CVodeSetStopTime(bmem, (sunrealtype)tStop);
-        if (CVode(bmem, (sunrealtype)tStop, B, &tret, CV_NORMAL) < 0) { bok = 0; break; }
+        if (cvB_bwdTo(bmem, B, dkyB, &bu, tCur, tStop, bps) < 0) { bok = 0; break; }
       }
-      for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = NV_Ith_S(B, nBase + p);
+      // tStop is t0 or a reset; either way the state there is the initial condition
+      for (int p = 0; p < np; ++p) {
+        double ini = 0.0;
+        if (dx0P) for (int q = 0; q < nBase; ++q) ini += NV_Ith_S(B, q) * dx0P[q * np + p];
+        out[sensOff + k * np + p] = NV_Ith_S(B, nBase + p) + ini;
+      }
+      // Parameter-dependent delay: a jump [y_j] at t_e (bolus, replace,
+      // multiply) jumps delay(y_j, tau_ij), and so f_i, at xi = t_e + tau_ij:
+      //   mu += -lambda_i(xi) [f_i(xi+) - f_i(xi-)] dtau_ij/dp.
+      // The jump of f_i is measured at t = xi by moving only the delay lookups
+      // (delayTOff), with a stencil that cancels their smooth part, so it is
+      // exact for a nonlinear f.  When several delayed states arrive at xi
+      // together each keeps its linearized share F_Xd_ij [y_j] and the rest of
+      // the jump is split by size (exact for a linear f).
+      if (bu.dde && op->adjDtauOff >= 0) {
+        double *A = bu.A.data(), *yq = bu.yq.data(), *ls = bu.lamS.data();
+        struct cvArrival { int i, j; double xi, amt, tEv; bool lag; };
+        std::vector<cvArrival> arr;
+        for (size_t d = 0; d < jumpRec.size(); ++d) {
+          const cvJump &bd = jumpRec[d];
+          if (bd.seq >= si || bd.seq <= stopSeq) continue;
+          for (int ii = 0; ii < nBase; ++ii) {
+            double tau = tau0[ii * nBase + bd.cmt], xi = bd.t + tau;
+            if (!(tau > 0.0) || xi > ti + cvB_teps(ti)) continue;
+            bool merged = false;
+            for (size_t q = 0; q < arr.size(); ++q)
+              if (arr[q].i == ii && arr[q].j == bd.cmt && arr[q].lag == bd.lag &&
+                  isSameTime(arr[q].xi, xi)) {
+                arr[q].amt += bd.dy;
+                merged = true;
+              }
+            if (!merged) arr.push_back({ii, bd.cmt, xi, bd.dy, bd.t, bd.lag});
+          }
+        }
+        std::vector<char> used(arr.size(), 0);
+        std::vector<double> fs(4 * (size_t)eff);
+        for (size_t a = 0; a < arr.size(); ++a) {
+          if (used[a]) continue;
+          int ii = arr[a].i;
+          // one-sided extrapolations err by O(dlt^2 f''): keep dlt only clear
+          // of the roundoff in t
+          double dlt = fmax(1e-8, 1e4 * DBL_EPSILON * fabs(arr[a].xi));
+          // arrivals into f_i closer than the stencil are measured together
+          std::vector<size_t> grp(1, a);
+          used[a] = 1;
+          for (size_t g = 0; g < grp.size(); ++g)
+            for (size_t q = a + 1; q < arr.size(); ++q)
+              if (!used[q] && arr[q].i == ii && fabs(arr[q].xi - arr[grp[g]].xi) <= 4.0 * dlt) {
+                grp.push_back(q);
+                used[q] = 1;
+              }
+          double xi = arr[a].xi, xhi = arr[a].xi;
+          for (size_t g = 0; g < grp.size(); ++g) {
+            xi = fmin(xi, arr[grp[g]].xi);
+            xhi = fmax(xhi, arr[grp[g]].xi);
+          }
+          hist.interp(xi, yq);
+          // f_i extrapolated from the left to the first arrival and from the
+          // right to the last one, at t = xi with only the lookups moved
+          const double off[4] = {-2.0 * dlt, -dlt, xhi - xi + dlt, xhi - xi + 2.0 * dlt};
+          for (int m = 0; m < 4; ++m) {
+            ind->delayTOff = off[m];
+            cvB_rhs(&fu, xi, yq, &fs[(size_t)m * eff]);
+          }
+          ind->delayTOff = 0.0;
+          double jump = 2.0 * fs[2 * (size_t)eff + ii] - fs[3 * (size_t)eff + ii] -
+            2.0 * fs[(size_t)eff + ii] + fs[ii];
+          for (int q = 0; q < eff; ++q) A[q] = 0.0;
+          for (int q = 0; q < nBase; ++q) A[q] = yq[q];
+          // linearized arrival F_Xd_ij [y_j], F_Xd averaged over both sides
+          std::vector<double> lin(grp.size(), 0.0);
+          for (int side = 0; side < 2; ++side) {
+            ind->delayTOff = (side == 0) ? -dlt : xhi - xi + dlt;
+            calc_lhs(cSub, xi, A, ind->lhs);
+            for (size_t g = 0; g < grp.size(); ++g)
+              lin[g] += 0.5 * ind->lhs[op->adjFxdOff + ii * nBase + arr[grp[g]].j] * arr[grp[g]].amt;
+          }
+          ind->delayTOff = 0.0;
+          // a modeled dose lag moves the arrival too: d(xi)/dp = dtau/dp + dlag_j/dp
+          std::vector<double> dlagv(grp.size() * (size_t)np, 0.0);
+          for (size_t g = 0; g < grp.size(); ++g) {
+            const cvArrival &ar = arr[grp[g]];
+            if (!ar.lag) continue;
+            hist.interp(ar.tEv, yq);
+            for (int q = 0; q < nBase; ++q) A[q] = yq[q];
+            calc_lhs(cSub, ar.tEv, A, ind->lhs);
+            for (int p = 0; p < np; ++p) dlagv[g * np + p] = ind->lhs[op->adjDlagOff + ar.j * np + p];
+          }
+          hist.interp(xi, yq);
+          for (int q = 0; q < nBase; ++q) A[q] = yq[q];
+          calc_lhs(cSub, xi, A, ind->lhs);
+          // each arrival keeps its linearized share; the nonlinear rest of the
+          // measured jump is split by size (all of it for a single arrival)
+          double lsum = 0.0, labs = 0.0;
+          for (size_t g = 0; g < grp.size(); ++g) {
+            lsum += lin[g];
+            labs += fabs(lin[g]);
+          }
+          for (size_t g = 0; g < grp.size(); ++g) {
+            const cvArrival &ar = arr[grp[g]];
+            double w = (labs > 0.0) ? fabs(lin[g]) / labs : 1.0 / (double)grp.size();
+            double share = lin[g] + (jump - lsum) * w;
+            cvB_lamAt(&bu, ar.xi, ls);
+            double li = ls[ii];
+            const double *dt = &ind->lhs[op->adjDtauOff + (ii * nBase + ar.j) * np];
+            for (int p = 0; p < np; ++p)
+              out[sensOff + k * np + p] += -li * share * (dt[p] + dlagv[g * np + p]);
+          }
+        }
+      }
     }
   }
 
   if (B) N_VDestroy(B);
+  if (dkyB) N_VDestroy(dkyB);
   if (BLS) SUNLinSolFree(BLS);
   if (BM) SUNMatDestroy(BM);
   if (bmem) CVodeFree(&bmem);
@@ -534,6 +1003,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
 
 extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solveid,
                                 int *neq, t_dydt c_dydt, t_update_inis u_inis) {
+  rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
   clock_t tclk = clock();
   neq[1] = solveid; // subject id, not an rx->ordId position
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
@@ -549,6 +1019,9 @@ extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solvei
   if (!cvodesAdjSolveSubject(rx, op, ind, neq, 1, c_dydt, u_inis, sunctx)) {
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
     rxSolverFail(ind);
+    // a failed backward sweep leaves the subject's states and sensitivities
+    // unusable: return NA, as a failed forward solve does
+    int _i = 0; badSolveExit(_i); (void)_i;
   }
   SUNContext_Free(&sunctx);
   ind->solveTime += ((double)(clock() - tclk)) / CLOCKS_PER_SEC;

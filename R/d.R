@@ -930,6 +930,242 @@
   }
 )
 
+## Eta shape transforms (src/etaShape.cpp).  exprelD(z, n) is the n-th
+## derivative of (exp(z)-1)/z, so every derivative stays finite through a
+## shape of 0.  John-Draper's eta derivative is written without sign() so it
+## is 1, not 0, at eta = 0.
+.rxD$exprelD <- list(
+  function(z, n) {
+    paste0("exprelD(", z, ",(", n, ")+1)")
+  },
+  function(z, n) {
+    "0"
+  }
+)
+
+.rxD$etaBoxCox <- list(
+  function(eta, lambda) {
+    paste0("exp((", lambda, ")*(", eta, "))")
+  },
+  function(eta, lambda) {
+    paste0("(", eta, ")^2*exprelD((", lambda, ")*(", eta, "),1)")
+  }
+)
+
+.rxD$etaJohnDraper <- list(
+  function(eta, lambda) {
+    paste0("exp(((", lambda, ")-1)*log1p(abs(", eta, ")))")
+  },
+  function(eta, lambda) {
+    paste0(
+      "sign(",
+      eta,
+      ")*log1p(abs(",
+      eta,
+      "))^2*exprelD((",
+      lambda,
+      ")*log1p(abs(",
+      eta,
+      ")),1)"
+    )
+  }
+)
+
+## Yeo-Johnson: fsign(1, eta) is +1 at eta = 0, and both branches have slope
+## 1 there
+.rxD$etaYeoJohnson <- list(
+  function(eta, lambda) {
+    paste0("exp(fsign(1,", eta, ")*((", lambda, ")-1)*log1p(abs(", eta, ")))")
+  },
+  function(eta, lambda) {
+    paste0(
+      "log1p(abs(",
+      eta,
+      "))^2*exprelD((1+fsign(1,",
+      eta,
+      ")*((",
+      lambda,
+      ")-1))*log1p(abs(",
+      eta,
+      ")),1)"
+    )
+  }
+)
+
+.rxD$absPowLog <- list(
+  function(x, p, k) {
+    paste0(
+      "sign(",
+      x,
+      ")*((",
+      p,
+      ")*absPowLog(",
+      x,
+      ",(",
+      p,
+      ")-1,",
+      k,
+      ")+(",
+      k,
+      ")*absPowLog(",
+      x,
+      ",(",
+      p,
+      ")-1,(",
+      k,
+      ")-1))"
+    )
+  },
+  function(x, p, k) {
+    paste0("absPowLog(", x, ",", p, ",(", k, ")+1)")
+  },
+  function(x, p, k) {
+    "0"
+  }
+)
+
+.rxD$etaHeavyTail <- list(
+  function(eta, theta) {
+    paste0("(1+(", theta, "))*absPowLog(", eta, ",", theta, ",0)")
+  },
+  function(eta, theta) {
+    paste0("(", eta, ")*absPowLog(", eta, ",", theta, ",1)")
+  }
+)
+
+## Logit: E = etaBoxCox(eta, 1) is expm1(eta) without cancellation
+.rxD$etaLogit <- list(
+  function(eta, t1, t2) {
+    paste0(
+      "(",
+      t2,
+      ")*(",
+      t1,
+      ")*(1-(",
+      t1,
+      "))*exp(",
+      eta,
+      ")/(1+(",
+      t1,
+      ")*etaBoxCox(",
+      eta,
+      ",1))^2"
+    )
+  },
+  function(eta, t1, t2) {
+    paste0(
+      "(",
+      t2,
+      ")*etaBoxCox(",
+      eta,
+      ",1)*((1-2*(",
+      t1,
+      "))-(",
+      t1,
+      ")^2*etaBoxCox(",
+      eta,
+      ",1))/(1+(",
+      t1,
+      ")*etaBoxCox(",
+      eta,
+      ",1))^2"
+    )
+  },
+  function(eta, t1, t2) {
+    paste0(
+      "(",
+      t1,
+      ")*(1-(",
+      t1,
+      "))*etaBoxCox(",
+      eta,
+      ",1)/(1+(",
+      t1,
+      ")*etaBoxCox(",
+      eta,
+      ",1))"
+    )
+  }
+)
+
+.rxD$etaSinhAsinh <- list(
+  function(eta, eps, delta) {
+    paste0(
+      "cosh((",
+      delta,
+      ")*asinh(",
+      eta,
+      ")-(",
+      eps,
+      "))*(",
+      delta,
+      ")/sqrt(1+(",
+      eta,
+      ")^2)"
+    )
+  },
+  function(eta, eps, delta) {
+    paste0("cosh(", eps, ")-cosh((", delta, ")*asinh(", eta, ")-(", eps, "))")
+  },
+  function(eta, eps, delta) {
+    paste0("cosh((", delta, ")*asinh(", eta, ")-(", eps, "))*asinh(", eta, ")")
+  }
+)
+
+.rxD$etaTukeyGH <- list(
+  function(eta, g, h) {
+    paste0(
+      "(exp((",
+      g,
+      ")*(",
+      eta,
+      "))+etaBoxCox(",
+      eta,
+      ",",
+      g,
+      ")*(",
+      h,
+      ")*(",
+      eta,
+      "))*exp((",
+      h,
+      ")*(",
+      eta,
+      ")^2/2)"
+    )
+  },
+  function(eta, g, h) {
+    paste0(
+      "(",
+      eta,
+      ")^2*exprelD((",
+      g,
+      ")*(",
+      eta,
+      "),1)*exp((",
+      h,
+      ")*(",
+      eta,
+      ")^2/2)"
+    )
+  },
+  function(eta, g, h) {
+    paste0(
+      "etaBoxCox(",
+      eta,
+      ",",
+      g,
+      ")*(",
+      eta,
+      ")^2/2*exp((",
+      h,
+      ")*(",
+      eta,
+      ")^2/2)"
+    )
+  }
+)
+
 .rxD$ReLU <- list(
   function(x) {
     paste0("dReLU(", x, ")")
@@ -1109,6 +1345,41 @@
     paste0("dSwish(", x, ")")
   }
 )
+# Second derivative of a linCmtB() first-order read with respect to the
+# full-theta slot t (p1 0, v1 1, p2 2, p3 3, p4 4, p5 5, ka 2*ncmt): a raw
+# amount-Jacobian entry (which1 >= m, which2 = -2) becomes the amount Hessian
+# read which1 = -20, which2 = row*49 + slot*7 + t; a concentration-gradient
+# read (which1 = -2) becomes the concentration Hessian read which1 = -21,
+# which2 = slot*7 + t (rxode2lincmt#17).  Third order is not available.
+.rxLinCmtBd2 <- function(args, t) {
+  .nc <- as.numeric(args[4])
+  .oral0 <- as.numeric(args[5])
+  .w1 <- as.numeric(args[6])
+  .w2 <- as.numeric(args[7])
+  .m <- .nc + .oral0
+  .n <- 2 * .nc + .oral0
+  if (.w1 == -2 && .w2 >= 0) {
+    args[6] <- "-21"
+    args[7] <- paste(.w2 * 7 + t)
+  } else if (.w2 == -2 && .w1 >= .m) {
+    .j <- .w1 - .m
+    if (.j < .nc * .n) {
+      .r <- .oral0 + .j %/% .n
+      .s <- .j %% .n
+    } else if (.oral0 == 1 && .j == .nc * .n) {
+      .r <- 0 # depot row: only its ka entry is carried
+      .s <- 2 * .nc
+    } else {
+      return("0") # past the carried layout: not a state of this model
+    }
+    args[6] <- "-20"
+    args[7] <- paste(.r * 49 + .s * 7 + t)
+  } else {
+    stop("bad 'linCmtB' derivative (third order is not supported)", call. = FALSE)
+  }
+  paste0("linCmtB(", paste(args, collapse = ","), ")")
+}
+
 .linCmtBgen <- function(i) {
   # Ka isn't handled
   if (i == 9) {
@@ -1155,7 +1426,7 @@
       ## Derivative of an amount read: the raw Jacobian entry IS the
       ## sensitivity state (trans-independent) -- read it directly.
       if (as.numeric(.args6) >= .oral0 + .nc) {
-        return("0")
+        return(.rxLinCmtBd2(.args, .wn))
       }
       .row <- .rxLinCmtBrowName(as.numeric(.args6), .oral0)
       if (.row == "depot") {
@@ -1163,7 +1434,7 @@
       }
       return(paste0("rx__sens_", .row, "_BY_", .slot))
     } else {
-      stop("bad 'linCmtB' derivative", call. = FALSE)
+      return(.rxLinCmtBd2(.args, .wn))
     }
     return(paste0("linCmtB(", paste(.args, collapse = ","), ")"))
   })
@@ -1317,12 +1588,12 @@
       ## Derivative of an amount read with respect to ka: the raw Jacobian
       ## entry IS the sensitivity state (trans-independent).
       if (as.numeric(.args6) >= .oral0 + .nc) {
-        return("0")
+        return(.rxLinCmtBd2(.args, 2 * .nc))
       }
       .row <- .rxLinCmtBrowName(as.numeric(.args6), .oral0)
       return(paste0("rx__sens_", .row, "_BY_ka"))
     } else {
-      stop("bad 'linCmtB' derivative", call. = FALSE)
+      return(.rxLinCmtBd2(.args, 2 * .nc))
     }
     return(paste0("linCmtB(", paste(.args, collapse = ","), ")"))
   }
@@ -1367,10 +1638,23 @@
   .name <- character(0)
   .which <- integer(0)
   .tmpl <- character(0)
-  for (.nm in ls(.rxD)) {
+  .kind <- integer(0)
+  .dNames <- ls(.rxD)
+  .dLen <- integer(length(.dNames))
+  for (.i in seq_along(.dNames)) {
+    .nm <- .dNames[.i]
     .lst <- get(.nm, envir = .rxD)
+    .dLen[.i] <- length(.lst)
     for (.k in seq_along(.lst)) {
       .f <- .lst[[.k]]
+      if (is.null(.f)) {
+        ## a NULL entry: .rxFromSE() takes the finite difference (.errD)
+        .name <- c(.name, .nm)
+        .which <- c(.which, .k)
+        .tmpl <- c(.tmpl, "")
+        .kind <- c(.kind, 2L)
+        next
+      }
       if (!is.function(.f)) {
         next
       }
@@ -1383,8 +1667,8 @@
         next
       }
       .conv <- .t1
-      for (.i in seq_len(.na)) {
-        .conv <- gsub(.a[.i], .b[.i], .conv, fixed = TRUE)
+      for (.j in seq_len(.na)) {
+        .conv <- gsub(.a[.j], .b[.j], .conv, fixed = TRUE)
       }
       if (!identical(.conv, .t2)) {
         next
@@ -1392,9 +1676,37 @@
       .name <- c(.name, .nm)
       .which <- c(.which, .k)
       .tmpl <- c(.tmpl, .t1)
+      .kind <- c(.kind, 1L)
     }
   }
-  .cached <- list(name = .name, which = as.integer(.which), template = .tmpl)
+  ## .SEeq, the functions .rxFromSE() emits through its generic call branch
+  .eq <- c(.rxSEeq, .rxSEeqUsr())
+  ## the functions eval(parse(text = .), envir = baseenv()) can call, which is
+  ## what decides whether .rxFromSE() constant-folds name(<numbers>)
+  .base <- ls(baseenv(), all.names = TRUE)
+  .base <- .base[grepl("^[A-Za-z._][A-Za-z0-9._]*$", .base)]
+  .base <- .base[vapply(
+    .base,
+    function(.n) {
+      is.function(get(.n, envir = baseenv()))
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )]
+  .cached <- list(
+    name = .name,
+    which = as.integer(.which),
+    template = .tmpl,
+    kind = .kind,
+    rxdName = .dNames,
+    rxdLen = .dLen,
+    eqName = names(.eq),
+    eqN = suppressWarnings(as.integer(.eq)),
+    baseFns = .base,
+    ## functions whose translation cannot depend on the caller's environment
+    ## (.rxSEcallerFree): R user functions are looked up there instead
+    known = unique(c(names(.eq), .dNames, .Call(`_rxode2_seFromSEfnTable`)$name))
+  )
   .rxSEstate$dTemplates <- .cached
   .cached
 }

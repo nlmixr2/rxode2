@@ -42,6 +42,8 @@ struct rx_globals {
   int *gidose;
   int *ginfPair = NULL; /* per-record infusion pairing offsets, see ind->infPair */
   int *gpkSkip = NULL; /* per-record non-data-record flags, see ind->pkSkip */
+  int *gdoseRow = NULL; /* per-record offset to an expanded record's dose row, see ind->doseRow */
+  int *gaddlParent = NULL; /* per-record offset to an addl repeat's dose, see ind->addlParent */
   int *gpar_cov;
   int *gpar_covInterp;
   int *glhs_str;
@@ -57,6 +59,11 @@ struct rx_globals {
   int *gSampleCov;
   double *gmtime;
   double *gmtime0;
+  /* adjoint backward-work arena at the end of gsolve: gAdjWorkSlots slices of
+     gAdjWorkPer doubles (rxAdjWorkPerThread(), src/rxAdjArena.h) */
+  double *gAdjWork = NULL;
+  int64_t gAdjWorkPer = 0;
+  int gAdjWorkSlots = 0;
   double *gsigma = NULL;
   int nSigma = 0;
   double *gomega = NULL;
@@ -99,4 +106,5 @@ struct rx_globals {
   int geta_pre_n = 0;            // capacity of geta_pre_alloc
   bool alloc=false;
   int64_t gall_times_n = 0; // actual allocation count of gall_times (representative, not expanded)
+  int64_t gevid_dfN = 0; // gpar_cov/gpar_covInterp length in the gevid slab (event-table columns)
 };

@@ -10,6 +10,30 @@ static inline void addLinCmtBdiff(int var) {
   }
 }
 
+// The derivative flag of parameter slot `slot` in the full order (p1, v1, p2,
+// p3, p4, p5, then ka at 2*ncmt).
+static inline void addLinCmtBdiffSlot(int slot) {
+  static const int flags[6] = {diffP1, diffV1, diffP2, diffP3, diffP4, diffP5};
+  if (tb.hasKa && slot == 2*tb.ncmt) {
+    addLinCmtBdiff(diffKa);
+  } else if (slot >= 0 && slot < 6) {
+    addLinCmtBdiff(flags[slot]);
+  }
+}
+
+// A second-order read (which1 = -20 amount / -21 concentration Hessian): ask
+// the solve to keep the per-record Hessians (rxode2lincmt#17) and to
+// differentiate both parameter slots it names (which2 = [row*49 +] k*7 + l).
+// Returns whether it was one.
+static inline int addLinCmtBhessDiff(int which1, int which2) {
+  if (which1 != -20 && which1 != -21) return 0;
+  addLinCmtBdiff(diffHess);
+  int kl = which1 == -20 ? which2 % 49 : which2;
+  addLinCmtBdiffSlot(kl / 7);
+  addLinCmtBdiffSlot(kl % 7);
+  return 1;
+}
+
 static inline int handleFunctionLinCmt(transFunctions *tf) {
   if (!strcmp("linCmtA", tf->v) ||
       (tf->isLinB=!strcmp("linCmtB", tf->v))) {
@@ -43,8 +67,11 @@ static inline int handleFunctionLinCmt(transFunctions *tf) {
     // already routes the statement elsewhere: a df()/dy() entry (TJAC) belongs
     // to calc_jac/calc_lhs, and retyping it emitted `__PDStateVar__[...]` into
     // dydt, where that argument does not exist -- the model did not compile
-    // (rxode2#1215).
-    if (sbPm.lType[sbPm.n] != TJAC) {
+    // (rxode2#1215).  Likewise a d/dt() whose right-hand side calls linCmt()
+    // stays TDDT: TDDT is already kept out of those functions, while TLIN put
+    // the derivative into the initial-condition function, which declares no
+    // __DDtStateVar_<n>__ (`x(0)=...` plus `d/dt(y)=...linCmt()...`).
+    if (sbPm.lType[sbPm.n] != TJAC && sbPm.lType[sbPm.n] != TDDT) {
       aType(TLIN);
     }
     if (tf->isLinB) {
@@ -60,6 +87,16 @@ static inline int handleFunctionLinCmt(transFunctions *tf) {
       xpn2 = d_get_child(xpn1, 5);
       v2 = (char*)rc_dup_str(xpn2->start_loc.s, xpn2->end);
       int which2 = toInt(v2+1);
+
+      // The carry sentinels (-5 advance, -6 read, -7 add) address carry
+      // state which2 = row + m*pair; the model gets m * (pairs used) carry
+      // states (calcLinCmt()).
+      if ((which1 == -5 || which1 == -6 || which1 == -7) && which2 >= 0 &&
+          tb.ncmt >= 1 && tb.ncmt <= 3 && tb.hasKa >= 0 && tb.hasKa <= 1) {
+        int m = tb.ncmt + tb.hasKa;
+        int n = (which2/m + 1)*m;
+        if (n > tb.linCmtCarryN) tb.linCmtCarryN = n;
+      }
 
       if (which2 == -2 && which1 >= 0 && which1 < tb.ncmt + tb.hasKa) {
         // Amount read for compartment which1 (linCmtBread's fx case): no
@@ -208,6 +245,8 @@ static inline int handleFunctionLinCmt(transFunctions *tf) {
           REprintf("Unknown linCmtB which1=-2: %d\n", sw);
           return 0;
         }
+      } else if (addLinCmtBhessDiff(which1, which2)) {
+        // a second-order read: flags set in addLinCmtBhessDiff()
       } else if (which1 >= 0 && which2 >= 0) {
         // Direct amount-Jacobian read J(which1=row, which2=theta column)
         // (the linCmt() sensitivity-carry codegen, nlmixr2est phase 3b.3):

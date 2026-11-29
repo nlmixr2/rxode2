@@ -1,13 +1,418 @@
 # rxode2 (development version)
 
+## New features
+
+- `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
+  model, keeping the others; a correlated element is drawn conditional on
+  the others.  The index counts the omega/sigma as given, before items with
+  zero variance or supplied in `params` are dropped; an index past the given
+  omega/sigma is an error (#1793).
+- `rxOptExpr()` repeats its common-subexpression search until nothing more is
+  shared.  One pass only shares the innermost repeats, so an expression that
+  repeats once its own repeated parts are temporaries (`f(exp(a + b))`
+  written several times) was left as written.  It also shares the
+  `linCmtB()` calls that only read the record's state, when a model writes
+  them more than once (the value, the stored Jacobian, amounts and gradient,
+  the second-order and eta-space carry reads); a `linCmtB()` call that
+  changes the kernel's state is never shared, and no read is shared across one, so a FOCEi gradient model of a `linCmt()`
+  fit makes far fewer `linCmtB()` calls per record.
+- The model-building piping functions moved here from 'nlmixr2lib':
+  absorption (`addDepot()`, `addTransit()`, `addWeibullAbs()`,
+  `addZeroOrderAbs()`, `addSecondAbsorption()`, `convertTransitMtt()` and
+  their `remove*()`/`convert*()` partners), distribution and elimination
+  (`addPeriph()`, `removePeriph()`, `convertMM()`, `addCmtProp()` and
+  friends), pharmacodynamics (`addDirectLin()`, `addEffectCmtLin()`,
+  `addIndirect()`, `addBaseline*()`, `convertEmax()`, `convertKinR0()`,
+  `fakeCc()`, ...) and parameter helpers (`addEta()`, `addResErr()`,
+  `pkTrans()`, `defaultCombine()`, ...).  This includes the second transit
+  chain in `addSecondAbsorption(delay = "transit")` and the new
+  `convertTransitMtt()`.  `addEta()` reads the `rxode2.etaCombineType` and
+  `rxode2.priorEta` options, falling back to the `nlmixr2lib.*` ones.
+- `addSecondAbsorption(type = "zero")` now builds Monolix's zero-order
+  double-absorption route (`Tk02`): a modeled `dur(central)` input,
+  apportioned by the same logit `F1`, instead of an extra `depot2` with
+  a `ka2` rate.  The `splitInfusionBolus()` targets put the
+  modeled-duration compartment first so the split promotes it.  A
+  zero-order second path combined with `delay = "transit"`, or with a
+  zero-order first path, now errors: neither can be expressed with one
+  modeled duration per compartment.
+- A failed ODE solve now names the states involved: it reports the states
+  that are non-finite in the last accepted state or after the failed step,
+  and suggests rescaling or a per-state `atol` when the states span 8 or
+  more orders of magnitude.  The methods that check each right-hand-side
+  evaluation (eg `f45`, `dop54`, `euler`) and `dop853` also name the states
+  whose derivative was non-finite, with their values.  A successful solve
+  records nothing (#1805).
+- `convertAbsSequential()` now covers the transit-delay forms of the
+  Monolix sequential double-absorption library, not only lag times.  A
+  second path with no delay gains the sequential lag (`Tlag2 = Tk01`),
+  a lag path is tied to `Tlag1 + Tk01` when the first path has a lag,
+  and a transit chain is reparameterized to `Mtt2 = Tk01 + diffMtt2`
+  (or `Mtt2 = Tlag1 + Tk01 + diffMtt2`), estimating `diffMtt2`.
+- `convertAbsForceLongerDelay()` now ties a transit-chain delay as well
+  as a lag time: `Mtt2 = Mtt1 + diffMtt2` for two transit chains,
+  `Mtt2 = Tlag1 + diffMtt2` or `Tlag2 = Mtt1 + diffTlag2` for the mixed
+  cases.  Each chain is converted to its mean transit time first.
+- `rxImpureFun()`/`rxRmImpureFun()` register user R functions, `rxFun()` C
+  functions or package C functions that draw random numbers, keep state or
+  have side effects.  `rxOptExpr()` never shares their calls and
+  `rxode2.fullOpt` keeps them in every generated function; unregistered
+  functions are treated as pure (#1783).
+- The `linCmt()` sensitivity carry that nlmixr2est uses for a
+  time-varying covariate is now kept in each model's solve buffer
+  (`ind->solve`), like the sensitivities: the model has one carry state per
+  (compartment, carried pair) it uses, added after the `linCmt()`
+  sensitivities, left out of the ODE integration and not shown as output
+  columns.  The carry is no longer
+  capped at 8 pairs, so an IOV model whose occasion etas each need one can
+  be carried, and a model without the carry stores nothing for it
+  (`linCmtCarryMaxPairs()` reports no cap).  rxode2 now needs rxode2lincmt
+  0.1.1.9000.  A state saved by `rxSaveState()` from an older build is
+  refused by `rxLoadState()`, as for any change of the solver structs.
+- Each generated C function now evaluates only the model statements its
+  outputs depend on: the ODE right-hand side skips calculated variables
+  nothing integrates, the calculated-variable function skips the
+  sensitivity right-hand sides it never reads, and `f()`/`alag()`/`rate()`/
+  `dur()` evaluate only their own inputs.  Results are unchanged;
+  `options(rxode2.fullOpt = "none")` restores the previous code generation.
+- Second derivatives of a `linCmt()` model are now exact: differentiating a
+  first-order `linCmt()` sensitivity again gives the second-order
+  `linCmtB()` reads of 'rxode2lincmt' (`which1 = -20` amounts, `-21`
+  concentration), and the model asks the solve to keep them
+  (rxode2lincmt#17).  Before, the curvature of the linear system was
+  dropped: such a derivative was `0`, which made the exact inner Hessian of
+  an `ll()` + `linCmt()` model in 'nlmixr2est' refuse a diagonal term and
+  silently lose the linear system's part of an off-diagonal one.
+- A first derivative of a `linCmt()` model translated back into its
+  symengine environment (`rxToSE(x, envir = )`), or carried through a
+  chained `rxFromSE()` derivative, keeps the linear system: the solved
+  states (`central`, `rx__sens_central_BY_p1`, ...) are read from it rather
+  than treated as constants, and a raw sensitivity-column read is written
+  back as its state name.
+- The model language has `clamp(x, lo, hi)`, the same as
+  `min(max(x, lo), hi)` (and differentiated the same way); a call with
+  other than three arguments, or with literal bounds `lo > hi`, is a parse
+  error (#1750).
+- A reset (`evid` 3 or 4) now cancels the doses of the records before it that
+  have not yet entered -- the remaining `addl` repeats and lagged (`alag()`)
+  doses -- as NONMEM does, in both tie orders.  `rxSolve(resetCancelsPending =
+  FALSE)` (and `etTrans(resetCancelsPending = FALSE)`) gives them after the
+  reset as before (#1720).
+- An iterated steady-state bolus or infusion is now found as the fixed point
+  of the one-cycle map with Anderson acceleration (`rxControl(ssMethod =
+  "anderson")`, the new default), so a slowly accumulating state (long
+  half-life, slow peripheral compartment, Michaelis-Menten elimination near
+  capacity) converges in tens of cycles instead of hundreds or thousands and
+  closer to the true steady state.  It falls back to plain iteration when no
+  steady state exists; `ssMethod = "iterate"` restores the previous
+  behavior (#1762).
+- Random effect shape transforms `etaBoxCox(eta, lambda)`,
+  `etaJohnDraper(eta, lambda)`, `etaYeoJohnson(eta, lambda)`,
+  `etaHeavyTail(eta, theta)`, `etaLogit(eta, theta1, theta2)`,
+  `etaSinhAsinh(eta, eps, delta)` and `etaTukeyGH(eta, g, h)` (Petersson et
+  al. 2009) for skewed, heavy-tailed and bounded random effects, with exact derivatives in both arguments that
+  stay finite through the identity shape (via the new `exprelD()` and
+  `absPowLog()`).  In a
+  model, named arguments expand into the native call; the R functions run the
+  same C code.  See the new article "Skewed and heavy-tailed random effects"
+  (#1751).
+- Groundwork for solving on GPUs (OpenCL): each function in the
+  translation tables now registers whether it is `gpuSafe` (like
+  `threadSafe`), the parser records whether a whole model is GPU safe in
+  `rxModelVars()$flags["gpuSafe"]`, and a GPU-safe model is also written as
+  OpenCL C derivative/Jacobian code.  The device code covers the math
+  builtins, the neural network activations, `probit()`, the
+  transform-both-sides functions, the incomplete gamma/beta families and the
+  Student t functions, including the transform-both-sides values
+  (`rx_lambda_` etc.); random draws, `linCmt()`, Bessel functions and
+  `llik*()` are not GPU safe.  `rxode2parseGetTranslation()` keeps its
+  columns.
+
+- Per-trajectory device integrators for GPU solving, in OpenCL C that also
+  builds as host C: `rkt54` (Tsitouras 5(4)), `vern76` (Verner 7(6)),
+  `ros54p` (Steinebach's Rosenbrock 5(4), Rodas5P) and the AutoSwitch
+  composites `"rkt54+ros54p"`/`"vern76+ros54p"` following the
+  `autoSwitch*` rules.  GPU-safe models may now use `delay()`: each subject
+  keeps a dense-output history and steps land on the breakpoints of the
+  constant pre-history.
+- OpenCL runtime for the device integrators: each round integrates every
+  waiting subject over its own interval, one subject per work-item, and keeps
+  each subject's AutoSwitch state and `delay()` history on the device between
+  rounds.  rxode2 calls OpenCL through the context and kernel of the
+  suggested `OpenCL` package and neither links OpenCL nor needs its headers;
+  the same round also runs as host C on OpenMP threads.  `rxGpuInfo()` lists
+  the OpenCL devices and whether each supports double precision.  `ros54p`
+  uses the model's analytic Jacobian (generated symbolically when the model
+  has no `df()/dy()` lines, as for the other Rosenbrock methods) and skips
+  the time derivative for models that do not read time.
+- `rxSolve()` methods `"gpuT54"`, `"gpuVern76"`, `"gpuRos54p"`,
+  `"gpuT54+gpuRos54p"` and `"gpuVern76+gpuRos54p"` solve with the device
+  integrators in batched rounds: events (doses, steady state, lag times,
+  covariates) stay on the host and each round integrates every waiting
+  subject on an OpenCL device or with the same code on CPU threads.
+  `rxControl()` gains `gpuBackend`, `gpuDevice`, `gpuPrecision` and
+  `gpuBatch`.  A model that cannot run as device code solves with the host
+  counterpart of the method.  Each subject integrates with its own
+  tolerances, so `tolFactor` and `atolRtolFactor_()` apply per subject.
+  A solve set up from C (as nlmixr2est's estimation methods do) installs
+  its GPU setup there, once; when the model cannot run as device code it
+  integrates with the host counterpart.  Repeated solves on that setup
+  (nlmixr2est's SAEM iterations) round every subject at once, and each
+  double-precision OpenCL round waits on the device once.
+- With `options(rxode2.gpuTimeline = TRUE)` the GPU methods integrate each
+  subject's whole timeline in one launch per solve instead of a round per
+  event interval, when the subjects' events do not depend on their states
+  (observations, boluses and infusions with a fixed rate or duration; no
+  steady state, resets, modeled bioavailability, lag, rate or duration,
+  `mtime()`, `evid_()` or `delay()`) and the model never reads an lhs
+  before assigning it.  The results are the same as the rounds' (to
+  rounding when several doses into one compartment share a time).
+- The GPU methods' device code computes the statements that depend only on
+  parameters (such as `ka <- exp(tka + eta.ka)`) once per integration
+  interval instead of at every derivative evaluation, when the parameters
+  are constant over the interval.
+- OpenCL launches size their work groups from the device so every compute
+  unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
+  driver.
+- `rxOptExpr(expensive = TRUE)` (or `options(rxode2.optExprExpensive =
+  TRUE)`, which estimation methods calling `rxOptExpr()` follow) also gives a
+  single call to an expensive function such as `exp()` inside a larger
+  expression its own temporary, so the GPU methods compute the ones that
+  depend only on parameters once per interval.
+- `rxMemoryEstimate()` (and so `rxSolve()`'s out-of-memory check) now counts
+  the GPU methods' per-slot host workspaces and the per-thread `evid_()`
+  push pools, and reports the GPU device buffers separately.  An OpenCL
+  solve whose buffers do not fit on the device, or whose largest buffer
+  exceeds the device's single-allocation limit, stops with a message to
+  lower `rxControl(gpuBatch=)`.  Out-of-memory chunking counts the per-slot
+  and per-thread buffers as fixed, and a GPU solve replays from its
+  `serializeFile=` state on that state's own thread slots.
+- An adjoint method's backward pass now takes its per-subject and per-ss-dose
+  work from a per-thread arena at the end of the solve buffer, sized at solve
+  setup, and `rxMemoryEstimate()` counts it (`adjointWork`).
+- New host method `"ros54p"` (Rodas5P, Steinebach's L-stable Rosenbrock 5(4)
+  with the analytical Jacobian) and its AutoSwitch composites `"t54+ros54p"`
+  and `"vern76+ros54p"`.  It evaluates the time derivative only for a model
+  that reads time (`rxModelVars()$flags["timeDep"]`) or a covariate that
+  changes over the interval.
+
+- `rxSymInvCholCreate()` builds block-diagonal omegas with
+  `lotri::lotriMat()` instead of `Matrix::bdiag()`, removing the
+  first-use `Matrix` namespace load (#1675); `Matrix` is no longer
+  suggested.
+
+- A modeled infusion rate (`rate(cmt)`, `RATE = -1`) or duration (`dur(cmt)`,
+  `RATE = -2`) is now re-read at each data record until the dose is
+  delivered, so a covariate or `time` change during the infusion changes it.
+  A new rate moves the end of the infusion; a new duration ends it at its
+  start plus that duration, or stops it when that time has passed.  By
+  default the value read at a record holds until the next record; with
+  `nonmem = TRUE` a rate follows NONMEM's `R1`, read with the record that ends
+  each interval, and a duration stays fixed like `D1`.  It used to stay at the
+  value read at the dose; `rxSolve(rateAtDoseTime = TRUE, durAtDoseTime =
+  TRUE)` restores that.  For a model with `rate()` or `dur()`, `etTrans()`
+  now also marks the records that are not data records (`addl` repeats and
+  the records a dose expands to), so they do not end an interval (#1586).
+
+- `rxSolve(addlCovAtTime =)` sets which records an `addl` repeat that does
+  not keep its covariates reads when a data record falls at exactly its time
+  and the covariate is filled from earlier records (`locf`, or `midpoint` and
+  `linear` with `naInterpolation = "locf"`).  By default (`TRUE`) that record
+  counts, so the repeat reads the value in effect at its time, as
+  `addlKeepsCov = FALSE` imputes it.  With `FALSE`, the default with
+  `nonmem = TRUE`, only the records before the repeat count, as NONMEM reads
+  them.
+
+- `rxSolve(doseAtRecord = TRUE)`, on by default with `nonmem = TRUE`, reads a
+  dose's `f()`, `alag()`, `rate()` and `dur()` at the dose's own data record,
+  as NONMEM reads `F`, `ALAG`, `R` and `D` from the one record a dose has.
+  An infusion's stop then removes the rate its start added and ends at the
+  start's lagged time plus the duration, and the records a dose expands to
+  (an infusion's stop, a steady-state dose's companions) read the dose
+  record's covariates, also when `alag()` moves the records.  By default
+  rxode2 keeps reading each of these records at its own time and with its
+  own covariates, so a covariate or `t` that changes during an infusion can
+  change when its stop falls and what rate it removes.  `etTrans()` records
+  the records a dose expands to in a new `rxDoseRow` attribute.
+
+- The record walk `rxSolve()` lays out its output rows with (which records
+  are rows, the reset time shift, the `addDosing` dose columns) is exported
+  to downstream packages through the function-pointer table as
+  `rxDfWalkInit()`, `rxDfWalkStep()` and `rxDfWalkDull()` (slots 105-107),
+  so a package solving through rxode2 lays out `rxSolve()`'s own rows
+  (nlmixr2/nlmixr2est#1356).
+
+- `rxSolve()`'s keep columns and factor-column templates are exported the same
+  way: `rxDfKeepSetup()`, `rxDfKeepFirst()`, `rxDfKeepRow()`, `rxDfKeepCols()`
+  and `getDfLevels()` (slots 108-112) read and type a row's keep columns as
+  `rxSolve()` does (nlmixr2/nlmixr2est#1356).
+
+- Generated model functions set the thread's subject for the random-number
+  helpers on each call only when the model can draw random numbers (an
+  `rx*()`/`ri*()` draw, `simeta()`/`simeps()`, a user function or another
+  package's C function), saving that per-call cost elsewhere (#1726).
+
+- `_update_par_ptr()`, called by every generated model function, returns
+  before its steady-state time check when the model has no covariates (#1726).
+
+- `rxDfSolveRefused()` (slot 113) tells a downstream package whether
+  `rxSolve()` would refuse the current solve (a `NA` event time, a model
+  `method = "vv"` cannot integrate, a single subject that failed, ...) rather
+  than return it with `NA` rows; `rxSolve()` decides with the same code
+  (nlmixr2/nlmixr2est#1356).
+
+- The explicit Runge-Kutta `"s"` methods (`dop853s`, `rk4s`, ...) record every
+  stage of every step only for the discrete adjoint.  A solve with no adjoint
+  skips the recording, which gives the same results and a shorter solve time.
+- `rxPrune()` rewrites `if`/`else` and string levels with a C walker of the
+  parsed model instead of the recursive R walker, with identical output; the
+  R walker stays as a fallback (`bench/rxPrune.R`, #1772).
+
+- The model variable `rxSsAdvance` is `1` while the solver advances a
+  steady-state dose and `0` otherwise, so `d/dt(auc) <- (1 - rxSsAdvance)*cp`
+  keeps the steady-state history out of an accumulating compartment; an
+  `ss = 2` dose keeps such a compartment's value rather than adding it to
+  itself (#1797).
+
+- `rxSolve(ssCmt =)` names the compartments the steady-state advance solves,
+  or with `-` the ones it leaves out (`ssCmt = "-auc"`).  A compartment left
+  out, with its sensitivities, is not tested for convergence and keeps its
+  value from just before the steady-state dose, so an AUC compartment no
+  longer runs the advance to `maxSS` (#1797).
+
 ## Bug fixes
 
+- The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
+  explicit `*s` methods) gives the exact gradient for a parameter-dependent
+  `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
+  only for a linear right-hand side; it is now
+  `dlag/dp * lambda' (f(x-) - f(x+))` from the model's own `f`.  The Rosenbrock,
+  Radau, composite, CVODES and LSODA adjoints keep the old approximation.
+
+- The `rk4s` family of solvers now steps only the states of a narrowed solve
+  (a per-individual `neqOverride`, as nlmixr2est sets when it pools models),
+  like `liblsoda`, `lsoda` and `dop853`.  Before, the stage vectors and the
+  error norm ran over every pooled state, which cost time and averaged the
+  error over the frozen extra states, so the requested tolerance was applied
+  too loosely.  A solve with `linCmt()` states is unchanged.
+
+- The parser no longer reads a function name it had already freed.  Every
+  function call copies its name into a buffer that is reallocated as it grows,
+  and a copy held while more were made pointed into the old buffer; parsing
+  a large generated model (an nlmixr2est outer-gradient model) could crash
+  R.  Each copy is now its own allocation.
+
+- mu-referencing only records a `covariate*theta` term that is exactly
+  `theta*covariate`.  The allometric `0.75*log(V1/exp(tV1))`, whose
+  derivative `-0.75` drops `V1`, was recorded with covariate `-0.75` and
+  rewritten by nlmixr2's SAEM / mu-referenced methods to `covariate*theta`,
+  silently dropping the `V1` dependence (nlmixr2/nlmixr2est#1437); it and
+  `(cl.wt + 1)*log(WT/70)` are no longer recorded, while `cl.wt*log(WT/70)`,
+  `cl.wt*lwt` (with `lwt <- log(WT/70)`) and a constant coefficient such as
+  `cl.wt*log(70)` still are, so the downstream guard that drops constant
+  covariates (nlmixr2/nlmixr2est#1433) is not needed.  Whether a mu3/mu4
+  covariate (a model variable, including one set in an `if`/`else`) resolves
+  to the data is left to nlmixr2's evaluation in the data, so an `if`/`else`
+  in the model no longer drops these terms (#1770).
+
+- The R functions `gammapInva()` and `gammaqInva()` returned the results of
+  `gammapInv()` and `gammaqInv()` (their `.Call` entries were registered to
+  the wrong C functions).  They now return the shape `a`, as the same
+  functions in a model always did.
+
+- `gamma(x)` in a model now computes the Gamma function; it was translated to
+  `lgammafn()` and returned log-gamma.  This also affected `factorial()` and
+  `gammafn()` after a symengine round trip, which rewrites them as `gamma()`.
+
+- `rxSolve(..., addDosing = TRUE)` no longer crashes with a string
+  assignment (`x <- "a"`) or a factor covariate in the output: the
+  `rate`/`dur`/`ii` columns were allocated after the covariates but filled
+  before `time`, so every later column was written three positions off.
+
+- `ini(eta ~ value | COND)` on an existing eta now moves it to the level
+  `COND` names (with a message), so an eta added by `model()` can become an
+  inter-occasion eta and back with `| id`.  The condition was dropped and the
+  eta kept its old level; an eta still correlated with another, or in a
+  `same()` block, is now an error (#1773).  A line kept as written between
+  other piped eta lines (`| id`, `unfix()`, an error model) is no longer
+  overwritten when those lines are combined into a block.
+
+- Piping part of a correlated block (`ini(eta.a + eta.b ~ c(...))` when
+  `eta.c` was correlated with them) no longer leaves broken covariance rows
+  that made `$omega` fail; the covariances with the rest are dropped with a
+  message.
+
+### Delay differential equations
+- `delay()` models now solve with `method = "dop5"` and `method = "bs"`.
+  Both are dense solvers, but they recorded no `delay()` history, so
+  `rxSolve()` refused them (#1599).
+- `delay()` models with `method = "ros4"` now solve on the dense segment
+  driver, so `delay()` history is recorded on every step and `hmax` is
+  honored (#1599).
+- `delay()` models now solve with `method = "cvode"`, which records the
+  `delay()` history from CVODE's interpolant on every step, steady state
+  included (#1599).
+- `method = "cvodesadj"` now solves `delay()` models: the forward solve
+  records the `delay()` history and the backward solve carries the delayed
+  Jacobian term (and the dose jump of a parameter-dependent delay), so the
+  sensitivities are correct; before, the solution and its sensitivities
+  ignored the delay (#1599).
+- `delay()` models now solve with `method = "liblsoda", dense = TRUE`, which
+  records the `delay()` history from LSODA's interpolant on every step;
+  `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
+
 ### Event tables
+- A negative `addl` or `ss` in event data or in `et()` is now an error (naming
+  the id and row for data); before it was silently treated as no additional
+  doses or as a non-steady-state dose (#1792).
+- With `addlKeepsCov = TRUE`, a dose's `f()` now reads the covariates of its
+  own record, as its `alag()` does, also when `alag()` moves the dose past a
+  covariate change.  With an `alag()` on a covariate or a state, `f()` read
+  them at the time the dose landed, and the amount moved with the solver's
+  steps.  An `addl` repeat that keeps its covariates reads them the same way
+  under every interpolation.
+- A covariate in `d/dt()` (or any other statement read while solving) no
+  longer depends on the ODE method when a lagged dose is in the solve.  The
+  dose record's time was found by evaluating `alag()` again with whatever
+  covariates the previous update left, and under `nocb` the solve could stop
+  with "excess work".
+- A reset (`evid = 3`), a reset and dose (`evid = 4`) or a steady-state dose
+  (`ss = 1` or `ss = 2`) during an infusion now cancels the infusion's stop
+  record too.  The stop used to still apply, leaving the compartment at a net
+  rate of `-rate` and the state negative (#1562).
+- Turning a compartment off (`evid = 2`, negative `cmt`) during an infusion
+  into it now cancels the infusion's stop record too, so the state no longer
+  goes negative and the stop no longer turns the compartment back on.  Its
+  event sensitivities are reset with it (#1562).
+- A record's missing covariate, read for `alag()`, `f()`, `rate()` or
+  `dur()`, is filled from the records next to it in the data, wherever a lag
+  moves the records in the solve: under `locf` from the nearest earlier
+  record with a value (or the nearest later one when none is earlier), under
+  `nocb` from the nearest later one (or earlier), and under `midpoint` and
+  `linear` in the direction `naInterpolation` gives.  With covariates on the
+  observation rows only, an `alag()` on a covariate used to stop the solve
+  with "'alag(depot)' and maybe more items produce NA".
+- An `addl` repeat that does not keep its covariates (`addlKeepsCov = FALSE`)
+  reads the same record for its `alag()` and its `f()` under `locf`, and with
+  a data record at its own time reads that record's value (see
+  `addlCovAtTime`); its `alag()` read the record its lag happened to sort it
+  after, while its `f()` read the record before it.  Under `nocb` its
+  `alag()` reads the dose record it repeats, also when another record shares
+  the repeat's time, where it used to read the next record (#1582), and the
+  event sensitivities of that `alag()` read the same record.
 - A simulation that stops with an error no longer leaves its draws for the
   next solve.  The residuals, simulated thetas and per-study draws it had
   made stayed behind, and the next solve without residuals of its own used
   them: after a failed `rxSolve(m, params, ev, sigma = ...)`, a plain solve
   of a model with that residual gave values up to 2.6 off.
+- A string comparison on a covariate with a mixed-case name (`Lvl == "c"`)
+  now matches the data's levels by name.  The column was not re-leveled to
+  the model's strings, so the comparison used the data's factor codes by
+  position (#1656).
+- A string comparison now warns when its literal is not among the data's
+  values (the comparison is then always false), and when the compared
+  variable has no character or factor data column to re-level, so the
+  comparison would use its value as a level code (#1656).
 
 ### Prior simulation
 - A `thetaMat` given at the call site, carried in the model's `meta` block
@@ -19,34 +424,387 @@
   `thetaMat` does not draw is named in a warning, and `usePrior = TRUE`
   still uses the priors (#1502).
 
+### Simulation
+- A `simeta()` called again while a subject is initialized (a rejection
+  loop) now draws new ETAs in a model with ODEs; it used to read the same
+  pre-generated row every time, so the loop could not leave it.  The first
+  `simeta()` of each initialization still reads that row (#1793).
+
 ### Documentation
 - The pipeline article no longer saves its simulation into the installed
   package directory (#1506).
 
+- `?rxSolve` now describes `covsInterpolation = "midpoint"` as it works: the
+  mean of the two neighboring records over the interval, as
+  `approxfun(method = "constant", f = 0.5)` gives, not a step at the
+  midpoint (#1654).
+
 ### Sensitivities
+- Forward sensitivities now include the `f()` of a fixed-duration infusion,
+  read at its start and removed at its stop, steady-state (`ss = 1`/`ss = 2`)
+  infusions shorter than `ii` included.  They were missing, so a parameter
+  reaching `f()` directly or through a state got a wrong sensitivity during
+  and after the infusion (#1568).
+- Forward sensitivities of a fixed-rate infusion (`rate=` without `dur=`) now
+  include its parameter-dependent `f()`, which moves the infusion's stop.  The
+  sensitivity with respect to a parameter reaching only `f()` used to stay 0
+  (#1676).
 - `rxSolveAdjoint()` now accepts a model function, as `rxSolve()` does; it
   used to fail with an rxode2 syntax error on the `ini({})` block (#1504).
 - `rxSolveAdjoint()` and the adjoint builds now send a dose without a `cmt`
   to the first state, and a numeric `cmt` to that state, as `rxSolve()`
   does; a dose without a `cmt` used to fail in the build (#1504).
+- Event-sensitivity setup skips symbolic expansion when no dosing derivative
+  needs it, reducing setup time for large sensitivity models (#1632).
+- The analytic Jacobian an implicit method uses now has rows for
+  `rx__sens_*` states, such as the eta sensitivities of nlmixr2's FOCEi
+  inner model; they were left zero, which made `ros54p`/`gpuRos54p` FOCEi
+  fits take tiny steps (about 40 times slower than `liblsoda`).
+  `rxode2(calcJac = TRUE)` also no longer drops the states that follow an
+  `rx__sens_*` state.
+
+### Expression optimization
+- `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated
+  optimization; each model should be optimized only once (#1632).
+- `rxOptExpr()` no longer reuses a common subexpression temporary after one
+  of its variables is reassigned, which gave the later use the stale value
+  (#1782).
+- Parsing a function call whose argument is a long signed sum, such as
+  `exp(1 + a - b + ...)`, is no longer exponential in the sum's length; it
+  dominated `rxNorm()`/`rxOptExpr()` and FOCEi setup on models with long
+  lines.  Function arguments must now be separated by commas: `max(a b)` is
+  a syntax error instead of silently becoming `max(ab)` (#1674).
+- A function call with an empty argument, such as `max(, b)`, `max()` or
+  `exp()`, is now a syntax error, as is a wrong number of arguments to a
+  one- or two-argument math function such as `log10()` or `pow()`, or more
+  than one argument to `tlast()`, `tad()` and the like; these used to
+  translate to malformed C that failed to compile (#1674).
+- The sign at the start of a `d/dt()` right-hand side is now parsed only as
+  part of the expression, removing the last ambiguity in the model grammar.
+  A doubled sign or a signed negation there, `d/dt(x) = - -k` or
+  `d/dt(x) = -!a`, is now a syntax error, as it already was in any other
+  assignment; write `-(-k)` or `-(!a)` instead (#1674).
+- `rxOptExpr()` no longer merges repeated random draws (`rxnorm()`,
+  `rnorm()`, `runif()`, ...), `simeta()`/`simeps()` or functions registered
+  with `rxImpureFun()` into one evaluation, so `rxnorm() + rxnorm()` stays
+  the sum of two draws (#1783).
+
+### Compilation
+- A cached model library that exists but will not load (still being linked by
+  another process sharing `rxTempDir()`, or left empty) is now rebuilt, or
+  waited for under the build lock, instead of failing with "something went
+  wrong in compilation".  Libraries are linked to a private name and renamed
+  into place, so another process never loads a partly written one (#1558).
+- R's `CFLAGS` is now read once per session instead of running
+  `R CMD config CFLAGS` before every model compile; it is re-read when a
+  Makevars file changes (#1675, #1711).
+- `rxModelVars()` no longer has a `timeId` element, the session time of a
+  model's first translation that nothing read; the same model now serializes
+  identically across sessions.  `md5` and the `splitInfusion*` elements move
+  down one index, and `rxModelVars` saved by earlier versions are still read
+  correctly (#1729).
+- A model with an initial condition (`x(0) <- ...`) and a `linCmt()` written
+  inline in another state's `d/dt()` now compiles; it failed with
+  `'__DDtStateVar_0__' undeclared`.  This is the shape of the SAEM model
+  nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
 
 ### Solving
+
+- `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
+  the event-id buffer when a model has more parameters than the translated
+  event table has columns, and a restored state now places the covariate and
+  string-`lhs` tables where the solve that saved them did (#1760).
+
+- An implicit method (`ros4`, `iem`, `ros43`, ...) in a solve set up from C,
+  as `nlmixr2` estimation does, now uses the model's analytic Jacobian, as
+  `rxSolve()` does; before, it read an empty Jacobian, so stiff fits ran
+  slowly or failed to solve.
+- An implicit method solving one of `nlmixr2`'s narrower peer models in the
+  pool of a wider one now uses a finite-difference Jacobian of the peer
+  instead of the pool model's Jacobian, which belonged to a different model
+  and was written past the end of the peer's Jacobian buffer; `iem`, `ros4`
+  and `ros43` also size the peer's state by its own state count.  A model
+  without `df()/dy()` lines gets the finite difference instead of a zero
+  Jacobian (#1757).
+- The explicit methods (`rk4`, `dop5`, `t54`, `vern76`, ...) solving one of
+  `nlmixr2`'s narrower peer models in the pool of a wider one now step only
+  the peer's states; before, they stepped the pool model's state count and
+  overwrote the next output rows (#1757).
+- Growing the per-thread dose pools for a solve with more cores than they
+  were sized for (`rxSolve(cores=)` above `OMP_NUM_THREADS`, for example) no
+  longer leaks three of their arrays: `freeExtraDosing()` never freed
+  `nAllocIgnoredDoses` or the outer `extraDoseTime`/`extraDoseDose` arrays.
+- AutoSwitch composites with a `t54` or `vern76` primary (`"t54+ros54p"`,
+  `"vern76+ros43"`, ...) now run the same stiffness estimate as a `dop853`
+  primary and the GPU composites on every accepted step, and hand the rest of
+  the interval to the stiff secondary from where it reports stiffness.  Before,
+  they switched only when the primary failed, so on a stiff model such as TMDD
+  they kept stepping with the explicit primary.
+- The analytic Jacobian of a model that names a state before its `d/dt()`
+  (for example an initial condition such as `target(0) <- r0` above the
+  equations) is now stored at the state's index.  It was stored by the order
+  the states were first parsed, so the entries landed in the wrong cells and
+  the implicit methods (`ros4`, `ros43`, `sdirk43`, the `"primary+stiff"`
+  composites, ...) stalled or failed with `could not solve the system`.
+- While a solver integrates toward a record, a time-varying covariate
+  interpolated with `locf` or `nocb` now keeps, at the ends of the interval,
+  the value it has inside it.  At the record a `locf` covariate took the
+  record's own value, which belongs to the next interval, and at the start of
+  the interval a `nocb` covariate took the previous record's, so a solver that
+  lands on the record, such as `dop853`, integrated the step with the wrong
+  value in its last (first) stage.  `dop853` now integrates a
+  piecewise-constant covariate exactly; results move at the level of the
+  solver tolerance wherever a step covariate changes at a record a solver
+  stops on, including next to a lagged dose or a record pushed by `evid_()`.
+  Resampled covariates (`resample = TRUE`) follow the same rule; outputs at a
+  record still report the record's value, and `linear` and `midpoint`
+  interpolation and the adjoint methods (`rk4s`, `dop853s`, ...) are
+  unchanged.
+- The libode-based methods (`"t54"`, `"vern76"`, `"dop54"`, the implicit
+  methods and the rest of that family) now integrate with the subject's
+  tolerances, so a per-subject `tolFactor` loosens them as it does for the
+  other methods; before, they used the shared `atol`/`rtol`.
 - `rxSolve()` now stops with an error when an `rxControl()` object is passed
   as `params` or `events`, as it already did for `inits`, and a parameter list
   that is empty or whose first column is empty gives the parameter-size
   error.  With a `sigma` to simulate, these used to crash R with a floating
   point exception or fail with an unrelated internal error (#1551).
+- `ros4` and `iem` no longer crash R (`free(): invalid next size`) on a
+  model that combines `linCmt()` with an ODE state.  Their Jacobian was
+  sized for every state, including the `linCmt()` ones, while the stepper
+  holds only the ODE states.
+- A dose moved by `alag()` now takes the time-varying covariates imputed at
+  its actual dosing time, as `addl` repeats do with `addlKeepsCov = FALSE`
+  (the default); the covariates stay on the data records' own times.  It used
+  to carry its record's covariates to its arrival, which now happens only with
+  `addlKeepsCov = TRUE`.  `nonmem = TRUE` turns on `addlKeepsCov` unless it is
+  given, since NONMEM keeps a dose record's covariates with the dose (#1584).
+- With `addlKeepsCov = FALSE`, `etTrans()` now adds a hidden record (internal
+  `evid` 8, never output) at the data time of each dose that `alag()` moves.
+  ODE solves (dense output, `delay()` and `lsoda` included) and `linCmt()`
+  solves now stop where the dose record's covariates start, so a lagged dose
+  solves the same as an explicit record at that time.
+  `linCmt()` used to advance across that time with a single covariate value.
+  Re-translating a translated table keeps its knots, and the knots do not count
+  as observations. Hand-encoded classic `evid` doses get the knot too
+  (#1584).
+
+- With `addlKeepsCov = FALSE`, a record with a missing covariate inside a
+  lagged dose's lag window now reads the covariate along the data times. It
+  used to read the lagged dose's covariates at its arrival (#1584).
+- Re-solving a solved object with new events (`rxSolve(<rxSolve>, params,
+  events)`) solves the model that produced it instead of re-parsing the model
+  text on every call, which also keeps the event (jump) sensitivities of a
+  `calcSens` model, and a data frame solve or `$params<-` update translates its
+  events once instead of twice.  Both were slowdowns introduced in 5.1.1; MAP
+  estimation in posologyr was about 10 times slower
+  (levenc/posologyr#70).  Event tables under 100,000 rows are now sorted with
+  base R's radix sort, which gives the same order as the `data.table` sort
+  without its setup cost on every solve.
+- `method = "cvode"` now honors `dense = TRUE`, as `rxIsDense()` and the
+  documentation describe; the CVODE dense driver existed but `dense = TRUE`
+  was silently dropped (#1599).
+- `method = "liblsoda"` now accepts `dense = TRUE`, which lifts the `hmax`
+  default like the other dense methods (LSODA already interpolates between
+  its own steps), and `rxIsDense("liblsoda")` is `TRUE` (#1599).
+- `liblsoda`, `lsoda`, `lsode` and `bdf` now stop exactly at every record
+  that is not a plain observation (a dose, an infusion edge, an `mtime()` or
+  evid 2 record) and at an extra dose between records, instead of stepping
+  past it and interpolating back, and restart at an `mtime()` record as they
+  do at a dose.  A time window in the model that started at an `mtime()`
+  record was stepped over: an input switched on for 0.05 time units there
+  was missed entirely.  It is now caught at the default tolerances and at
+  tight ones.  With `istateReset = FALSE` the solver restarts neither at a
+  dose nor at an `mtime()` record, and such a window can still be missed.
+  Plain observation records are still stepped past and interpolated;
+  results at doses move within the tolerances.
+- With `rxSolve(..., nonmem = TRUE)`, `f()`, `rate()` and `dur()` of an
+  `addl` repeat now read `time` as the first data record at or after the
+  repeat, as NONMEM evaluates `F1`, `R1` and `D1`; by default they still
+  read the actual time of the `addl` dose (#1583).
+- With `rxSolve(..., nonmem = TRUE)`, `alag()` of an `addl` repeat now reads
+  `time` as the time of the dose record it repeats, as NONMEM evaluates
+  `ALAG1`; by default it still reads the actual time of the `addl` dose
+  (#1583).
+- `method = "cvode"` now re-initialises from the last accepted step and
+  carries on when a step fails its error or convergence test, instead of
+  failing the solve.  A stiff model carried across a dose-free stretch, such
+  as a 5-days-on / 2-days-off schedule, failed with "could not solve the
+  system" once observations no longer re-initialised CVODE.  The same holds
+  with `dense = TRUE` (#1790).
+- `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
+  decay to zero, such as a long gap between a nonzero initial condition and
+  the first dose.  Once the states were subnormal, the finite-difference
+  Jacobian of `liblsoda` and `lsoda` divided by an increment that had
+  underflowed and the `dop853` error norm overflowed: `liblsoda` returned
+  `NaN` with no warning, and `lsoda` and `dop853` failed the subject with
+  "excess accuracy requested" and "step size becomes too small".
 
 ### Steady state
+- A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
+  model) never met `ssAtol`/`ssRtol`, because the `output` sink the conversion
+  adds keeps accumulating, so it always ran all `maxSS` doses.  The sink is now left
+  out of the convergence test, so the steady state stops once the model states
+  converge (#1749).
+- An iterated steady state (bolus, infusion or constant infusion) that used
+  `maxSS` doses without meeting `ssAtol`/`ssRtol` silently returned the last
+  iterate; `rxSolve()` now warns once per solve when this happens (#1749).
+- A steady-state fixed-duration infusion shorter than `ii` into a compartment
+  whose `f()` depends on a state now stops by removing the rate its start
+  added.  The stop used the rate before the steady state was solved, leaving
+  a residual rate after the infusion (#1568).
+- A steady-state bolus now runs each dosing cycle on a clock from 0 to `ii`,
+  as NONMEM does, so a model whose ODE reads `t` reaches a steady state.  The
+  cycles used to keep advancing `t`, so the solve failed or returned values
+  that depended on `maxSS` (#1585).
+- Steady-state infusions, including those longer than `ii` and lagged ones,
+  run each dosing cycle on the same 0 to `ii` clock, so a model reading `t`
+  reaches a steady state there too (#1585).
+- `tad()` and `tad0()` inside a steady-state cycle now count from that cycle's dose, so a
+  model whose ODE reads `tad()` (such as a transit compartment) reaches a
+  steady state; it used to count from the dose record and the solve failed
+  (#1585).
+- A `linCmt()` steady-state constant infusion (`ss = 1` with a rate and no
+  `ii`, or an infusion lasting `ii`) no longer reads an unset solve end time,
+  which could skip the solve and give a wrong steady state depending on the
+  build.
 - A steady-state bolus into a compartment whose `alag()` is longer than `ii`
   now includes the doses of the earlier intervals that arrive inside the
   observed one; they were dropped, so the profile decayed from the trough
   instead of matching explicit dosing (#1499).
-- `linCmt()` models now follow `minSS = maxSS = n`, giving the profile after
-  exactly `n` prior doses as the equivalent ODE model does; they used to
-  return the exact steady state for every `n` (#1500).
+- A steady-state infusion lasting its whole dosing interval with a modeled
+  `dur()` or `rate()` into a compartment with an `alag()` now stops at its
+  lagged end even when the modeled duration rounds just above `ii`; it
+  stopped one interval after the unlagged dose time (#1592).
+- A `linCmt()` steady-state bolus with `alag()` longer than `ii` now matches
+  the ODE model and NONMEM.  After a dose that a steady-state record
+  schedules between two records, the `linCmt()` solver advanced to the next
+  record twice (#1591).
+- `linCmt()` models now follow `minSS`/`maxSS` as the equivalent ODE model
+  does: `minSS = maxSS = n` gives the profile after exactly `n` prior doses,
+  and a steady state converged by `minSS` doses (for example with
+  `ssAtol`/`ssRtol` disabled) stops there.  They used to return the exact
+  steady state for every `minSS` (#1500).
+- Every dose a steady-state record schedules between two records (the
+  starts and ends of a steady-state infusion with `dur > ii` or with
+  `alag() > ii`) is now applied at its own time with every solver.  Only
+  the first one between two records was applied, so a short infusion could
+  never end; `dop853` also integrated past that dose twice (#1499).
+- A steady-state infusion into a compartment whose `alag()` is an exact
+  multiple of `ii` now gives the record's own lagged infusion (and those of
+  the intervals in between); they were dropped, so the profile decayed from
+  the dose arrival time on (#1590).
+- An `ss = 2` infusion (fixed or modeled rate or duration) into a compartment
+  with `f()` now solves without an `alag()`; it stopped with `SS=2 & Modeled
+  F does not work` although the same regimen with `alag() <- 0` solved and
+  matched explicit dosing (#1602).
+- A steady-state infusion lasting exactly `ii` (fixed `rate` or `dur`) into a
+  compartment with an `alag()` now stays on until its own lagged dose ends;
+  with `ssAtDoseTime = TRUE` it turned off `alag()` too early (#1590).
+- A steady-state dose with a modeled `dur()` that follows a zero-amount record
+  (for example a zero `evid = 5` replace) is now solved as an infusion; the
+  duration check read the wrong record and solved it as a bolus (#1602).
+- The off phase of a steady-state infusion, and every phase of one longer
+  than `ii`, now uses the covariates of the steady-state dose record, as
+  NONMEM does; it used the covariates of a later record (#1589).
+- A steady-state dose into a compartment with an `alag()` (even
+  `alag() <- 0`) now places the lag with the covariates of its own record; the
+  segment after steady state used the covariates of the subject's last record
+  (#1589).
 
 ## New features
+
+- `dop853` forms its stage vectors two elements at a time from four states
+  on, which the compiler vectorizes at R's default `-O2`.  Results are
+  unchanged, bit for bit; a 20-state transit chain solves about 8% faster and
+  a FOCEi fit with sensitivities (12 states) about 3% faster, while a model
+  with three states is unchanged.
+- `liblsoda` takes the weighted max-norm of its error and correction
+  vectors without a call to libm's `fmax()` for every state.  Results are
+  unchanged, bit for bit; a FOCEi fit of a 2-compartment oral model runs
+  about 12% faster, and a 5000-subject simulation about 7%.
+
+- Every right-hand-side, Jacobian and `lhs` evaluation of a model no longer
+  copies the subject's whole solving state (about 1.7 kB) for the
+  random-number functions the model may call (`rxnorm()`, `rinorm()`,
+  `simeta()`, `simeps()`, ...); they read the subject in place.  Simulated
+  values are unchanged, bit for bit, at any number of cores; a 5000-subject
+  simulation runs about 10% faster and a FOCEi fit about 2%.
+
+- `liblsoda` updates its history array and corrector vectors two elements
+  at a time, which the compiler vectorizes at R's default `-O2`.  Results are
+  unchanged, bit for bit; a FOCEi fit with sensitivities (12 states) spends
+  about 8% fewer instructions in the solver and runs about 4-6% faster, while
+  a 3-state simulation is unchanged.
+
+- `rxFromSE()` and `rxToSE()` now translate in C what they used to send to
+  the R tree walker -- `log()` of a sum (#1673), `lgamma()`, `sin()`/`cos()`/
+  `tan()` of a multiple of `pi`, `Subs()`, higher-order `Derivative()`, the
+  finite-difference fallback and every `.rxSEeq` function -- and
+  `rxS()` loads assignments through the C translator.  The output is
+  unchanged.  On the three-period model of #1682, translating the
+  `foceiControl(fast = TRUE)` outer model fell from about 1470 s to 15 s,
+  and `rxFromSE()` from 75-84% of the model setup to a few percent (#1682).
+
+- `rxFromSE()` and `rxToSE()` cache their translations for the session; text
+  translated again is not re-parsed.  `rxSymEngineCacheReset()` clears the
+  cache, `options(rxode2.symengineCacheMB = )` bounds it and
+  `options(rxode2.symengineCache = FALSE)` turns it off.
+
+- `etTrans()` gains `tieOrder = "data"`, which keeps records of a subject
+  that share a time in the order of the rows in the data, the way NONMEM
+  processes them, instead of resets, then doses, then observations (#1593).
+
+- `rxSolve()` gains `tieOrder`.  `tieOrder = "data"` processes records of a
+  subject that share a time in the order of the rows in the data, so a dose
+  listed before a reset at the same time is wiped by it and an observation
+  listed before a co-timed dose is predicted before the dose, as in NONMEM.
+  It is the default with `nonmem = TRUE`; otherwise the default stays
+  `"evid"` (resets, then doses, then observations) (#1593).
+
+- `rxSolve(omegaSeparation = "invchol")` (and `sigmaSeparation = "invchol"`)
+  draws the omega (sigma) entries a `thetaMat` carries jointly with the
+  thetas, like `"tnpri"`, but on the inverse Cholesky scale (the `thetaMat`
+  is moved there by the delta method), so every drawn matrix is positive
+  definite and none is redrawn (#1486).
+
+- `cvode` now re-initialises only where the state or the right-hand side may
+  change (a dose, a reset, an infusion edge, an `mtime()` or evid 2 record, a
+  covariate change), instead of at every record.  Across a plain observation
+  record it carries on with its step, order and history, stopping exactly at
+  the next record it may not cross and interpolating the observations in
+  between, so a solve with many observation records takes far fewer
+  right-hand-side evaluations.  A time window in the model, such as
+  `if (t >= a && t < b)`, that starts at or just after a plain observation
+  record can now be stepped over, as `liblsoda` and `lsoda` can step over
+  one; give its start an `mtime()` or an event record.
+
+- Time-to-event endpoints can be simulated with `ev ~ tte(haz, ...)`, using
+  the options of Monolix's `{type=event}` definitions (`eventType`,
+  `maxEventNumber`, `rightCensoringTime`, `intervalLength`) plus `dropout`.
+  The cumulative hazard is a hidden model state, event times are found with
+  a root finder, and the simulation returns Monolix/NONMEM-style rows.
+  `tteTime(ev)` and `tteCount(ev)` give the last event time and the event
+  count inside the model.  Every ODE solving `method` except the adjoint
+  sensitivity methods can simulate them, the hazard may use `delay()`,
+  and steady-state doses hold the cumulative hazard fixed (a `delay()` of
+  the cumulative hazard is refused with them).
+
+- `tte()` endpoints can be estimated: each record of the endpoint scores
+  the events and survival since its previous record from the hidden
+  cumulative hazard, the first record being the start of observation
+  unless `tte(origin = TRUE)`.  `tteTime()`/`tteCount()` of an estimation
+  solve come from the endpoint's `DV = 1` records.
+
+- `dop853`, `dop5` and `ros4` now start the segment after a plain
+  observation record with the step size they proposed at the end of the
+  previous one, instead of choosing a first step again.  `dop5` also keeps
+  it across a dose, an infusion start or stop and the other records that
+  change the state or the dosing, capped by 1/100 of the time scale of the
+  state just after the event; `dop853` and `ros4` restart there.  An
+  `mtime()` or evid 2 record restarts all three.  A solve with many
+  observation records, or `dop5` with many infusion edges, takes fewer
+  right-hand-side evaluations, with the same error control.
 
 - `minSS` and `maxSS` now accept any count from 1, and `maxSS` may equal
   `minSS`, so `minSS = maxSS = n` gives exactly the state after `n` doses
@@ -65,6 +823,12 @@
   `setRxThreadId()` back through `getRxThreadId()`, a new entry of the C
   pointer table (`rxode2ptr.h`).
 
+- Packages linking to rxode2 can set a subject's `newind` with
+  `setIndNewind()`, a new entry of the C pointer table (`rxode2ptr.h`), so a
+  walk of their own over a subject's records with `calc_lhs` gives a model
+  that reads `newind` 1 at the first record and 2 after it, as rxode2's
+  output does.
+
 - A package that includes rxode2's `rxode2parseSbuf.h` can define
   `RXODE2_SBUF_FORMAT` (`PKG_CPPFLAGS = -DRXODE2_SBUF_FORMAT`) to have its
   `sAppend()`, `sPrint()` and `addLine()` calls checked by `-Wformat`.  Under
@@ -74,6 +838,19 @@
 ## Bug fixes
 
 ### Event tables
+
+- `etTrans()` now reads two records differently, each with one warning that
+  names the rows (1-based rows of the data as given, the first ten; under a
+  chunked `rxSolve(file =, chunkSize =)`, rows of each chunk):
+  - a record with `evid` 0 (or `mdv` 0 standing in for it), a missing `dv`
+    and a nonzero `amt` is a dose of that amount, an infusion with a `rate`
+    or `dur` ("'evid' 0 with a missing 'dv' and a nonzero 'amt' is read as a
+    dose"); it was kept as an observation with no `dv`, its dose dropped;
+  - with no `evid` column, a record whose `mdv` is missing and whose `amt` is
+    0 is `evid` 2, a record with no observation ("a missing 'mdv' with a zero
+    'amt' is read as 'evid' 2, not a dose"); it was a dose of 0.  A missing
+    `mdv` that is a dose now keeps its `rate` or `dur`, as `mdv` 1 does; it
+    was a bolus.
 
 - `etTrans()` now stops on a record whose `evid` is missing but that carries
   dose information: a nonzero `amt`, or a `rate` or `dur` that is positive or
@@ -97,7 +874,44 @@
   absence) when it returns, so it no longer replaces the session's random
   stream.  The simulated values for a given `seed` are unchanged (#1503).
 
+- `rxControl(seed = )` no longer reseeds the session's random stream when the
+  control is built; the seed is stored and applied by the solve that uses it.
+  A seed that reaches the solve only through the control (for example from a
+  model's `meta` block) now suspends `rxSetSeed()` and restores the caller's
+  `.Random.seed` as `rxSolve(seed = )` does.  The simulated values for a
+  given `seed` are unchanged (#1550).
+
+- Re-solving an `rxSolve()` result by assignment (`$<-`, `[[<-`, `[<-`, eg
+  `s$params <- p`) now reapplies the seed stored in its control, so the draws
+  are reproducible; they used to be fresh values.  `update()` still uses only
+  a `seed` passed to it (#1550).
+
 ### Solving
+
+- `liblsoda` (and `liblsodaadj`, whose forward solve it is) now fails a
+  subject whose interpolation to an output time fails ("intdy -- t = ...
+  illegal"), with "IDID=-3, illegal input detected (see printed message)".
+  It used to report success and return the last step's state at that time
+  (0 throughout for `d/dt(y) <- 1e308`), with no "could not solve" warning.
+  `intdy()`'s test of whether an output time lies in the last step now
+  takes its tolerance as `dlsoda.f` does, from the magnitudes of the step's
+  time and size with the step's sign; at negative times it rejected output
+  times a few ulps past a step's start.
+
+- A fixed-duration infusion into a compartment whose `f()` depends on a
+  state now stops by removing the rate its start added, `f()` being read
+  once, at the start.  The stop used to evaluate `f()` again, leaving a
+  constant residual rate in the compartment after the infusion (#1568).
+
+- With `dop853` (dense output and AutoSwitch composites included), `newind`
+  now becomes 2 after a subject's first record during the solve; it stayed
+  1 for the whole solve, so a right-hand side, `f()` or `evid_()` reading it
+  treated every record as the first (#1526).
+
+- During the solve, every other method now advances `newind` after a
+  subject's first record instead of before it, so that record's `f()`,
+  `alag()`, `rate()`, `dur()` and `evid_()`/`bolus()` calls see
+  `newind == 1`, as the output table already did (#1526).
 
 - Forward sensitivities through `alag()`, `f()`, `rate()`, `dur()` and a
   parameter-dependent `delay()` are now right for a parameter that also
@@ -161,6 +975,15 @@
   `$params`, `$counts`, `.DollarNames()` or event-table method builds only
   what it uses rather than all of them and the event table.
 
+- A `params` data frame with a character column now solves, one row (used
+  for every subject, or for the subjects `nSub` asks for) or many, and when
+  simulating with `omega`; it failed with "Not compatible with requested
+  type".  A column no parameter reads (a label, a character id) is skipped;
+  a character or factor column a parameter reads is converted as a data or
+  `iCov` column is, so `sex == "male"` compares by level name.  A factor was
+  compared by its level code, so the comparison could silently pick the
+  wrong level.
+
 - A one-row `params` data frame or matrix is now used for every subject, as
   a named vector is; with more than one subject, the subjects after the first
   were solved with `NA` parameters.  A one-row `params` with an id column
@@ -187,6 +1010,10 @@
 - `ind_solve()` (as nlmixr2est uses it) no longer reads a failure left by the
   previous solve of the same subject as a failure of the new one.
 
+- A `cvode` subject that fails on its steady-state path now gives the
+  solver-failure reason line; it was `NA` with the "could not solve" warning
+  but no reason.
+
 - A subject whose solve failed is now named with its reason once the solve is
   over ("[solve error: <reason>]: N warning(s) for subject(s): <ids>", and the
   `lsoda` and `liblsoda` "IDID=" texts likewise), whichever thread solved it.
@@ -204,6 +1031,15 @@
     given the model's state names;
   - a translated event table (`etTrans()`'s result) given to `rxSolve()` or
     `etTrans()` had its hidden translation changed.
+
+- A subject whose `dop853` solve fails is now reported on one line,
+  dop853's own ("exit of dop853 at x = ..., more than nmax = N are needed",
+  or "..., step size too small h = ..."); an "IDID=-2, larger nmax is
+  needed" or "IDID=-3, step size becomes too small" line used to follow it.
+  A step size that became non-finite (from a `NaN` derivative), which only
+  that "IDID=-3" line reported, now reads "exit of dop853 at x = ..., step
+  size is not finite".  Inside a `"dop853+<stiff>"` composite, where such a
+  step hands the interval to the stiff solver, dop853 prints none of these.
 
 - The aggregated `dop853` step-limit and step-size warnings and the `intdy`
   warning used to print values read from no argument (indeterminate numbers).
@@ -224,22 +1060,19 @@
   methods give it.
 
 - A state that is not finite after a step now fails the subject in every
-  method.  `liblsoda`, `liblsodaadj` and `indLin` returned `NaN` with no
-  warning (`liblsoda` with its "intdy" texts).  This includes a state that
-  starts as `NA` or infinite, even one no equation uses: most methods used
-  to solve around one or the other (`liblsoda` an `NA` one, `dop853` and
-  `cvode` an infinite one).  A failed `cvodesadj` step now fails the
-  subject, which kept its last values with no warning.
-
-- `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
-  decay to zero, such as a long gap between a nonzero initial condition and
-  the first dose.  Once the states were subnormal, the finite-difference
-  Jacobian of `liblsoda` and `lsoda` divided by an increment that had
-  underflowed and the `dop853` error norm overflowed: `liblsoda` returned
-  `NaN` with no warning, and `lsoda` and `dop853` failed the subject with
-  "excess accuracy requested" and "step size becomes too small".
+  method.  This includes a state that starts as `NA` or infinite, even one
+  no equation uses (`spare(0) <- NA`): most methods used to solve around one
+  or the other (`liblsoda` an `NA` one, `dop853` and `cvode` an infinite
+  one).  `indLin` returned `NaN` with no warning, and a failed `cvodesadj`
+  step kept the subject's last values with no warning.
 
 ### linCmt() models
+
+- `linCmt()` models now refuse `"linear"` covariate interpolation (from
+  `covsInterpolation` or a declared `linear()`) for a covariate that varies
+  within a subject and feeds the `linCmt()` parameters, pointing to
+  `"locf"`, `"nocb"`, `"midpoint"` or an ODE model.  The closed form cannot
+  follow the ramp and silently gave the `"midpoint"` solution (#1669).
 
 - `linCmt()` models now solve a time-varying covariate as the equivalent ODE
   model does.  Each interval between records used the covariates of the record
@@ -280,6 +1113,20 @@
   inter-occasion variability goes through it.
 ### Symbolic derivatives
 
+- The C translator behind `rxFromSE()`/`rxToSE()` now writes numbers as R
+  does (`1e+05`, `1e-04`) and no longer answers for text the R translator
+  constant-folds differently, so both give the same output.
+
+- A model variable, parameter or covariate named `T` or `F` (or any other
+  name `baseenv()` binds) is now kept as a variable when a model is loaded
+  into symengine.  `rxFromSE()` constant-folded it as `TRUE`/`FALSE`, so
+  `b*(F+1)` became `b` (#1692).
+
+- `rxFromSE()`'s R walker, used for expressions the C translator declines,
+  is faster: the symbol rewrites run only on names they can match, and
+  their anchored pattern and the reserved-name table are built once instead
+  of on every leaf (#1673).
+
 - An error inside a symbolic calculation that shows a progress bar (the
   Jacobian and sensitivity builds of `rxode2(calcSens = )`, the adjoint
   expansion, inductive linearization, expression optimization) is now
@@ -291,6 +1138,16 @@
   sensitivity model or an nlm-family gradient of such a model failed with
   an rxode2 syntax error.  `rxFromSE()` likewise writes a sum inside `!()`
   or `lgamma()` whole.
+
+- Forward sensitivities of a model written with `THETA[n]`/`ETA[n]` now
+  build: `rxode2(model, calcSens = )` accepts `"THETA[1]"` or `"THETA_1_"`,
+  and `calcSens = TRUE`, where before each stopped with "Aborted
+  calculation".  The adjoint solves and the adjoint objective gradient
+  (including its `errModel` parameters) accept both spellings too.  A `calcSens`
+  name that is not a model parameter (a state, a calculated variable or an
+  unknown name) is now an error that names it, in the forward and the
+  adjoint builds; before, the adjoint builds returned a meaningless column.
+
 ### Solving
 
 - The aggregated `dop853` step-limit and step-size warnings and the `intdy`
@@ -316,6 +1173,25 @@
 
 ### Adjoint sensitivities
 
+- `rxSolveAdjointRk4()` now carries the whole model into the adjoint
+  expansion, each statement read at its own position: initial conditions,
+  numeric defaults, reassigned constants, algebraic and string outputs (with
+  `levels()`), `mtime()`, `past()`, `param()`, `dvid()`, extra `cmt()`
+  compartments, covariate interpolation, dose splitting and adaptive dosing.
+  Before, most were dropped (the solve started from 0 and a supplied default
+  was ignored).  A dosing modifier that reads a state, or an `mtime()` or
+  `past()` that depends on a sensitivity parameter, is refused.
+
+- The adjoint solve methods now include the initial-condition term, so a
+  parameter that enters through an initial condition (directly or after a
+  reset) gets its sensitivity instead of 0, including an initial condition
+  that reads another state's (`y(0) <- b * x`), also in a subject with a
+  steady-state (`ss = 1`) dose; an `ss` dose in a subject whose records are
+  all at its first time is refused.
+
+- A phantom dose (`evid = 7`) with a modeled `f()` no longer adds a
+  bioavailability sensitivity in the `rk4s` family and liblsodaadj.
+
 - Adjoint solves of a model that pushes doses at run time (`bolus()`,
   `evid_()` and friends inside `if()`) no longer corrupt memory and crash
   R in the `rk4s` family of methods.
@@ -325,10 +1201,36 @@
   every method: an adaptive method such as `dop853s` needs `hmax` for
   accurate sensitivities.
 
+- The continuous adjoint (`rxSolveAdjoint()` and the adjoint objective
+  gradient) now includes the initial-condition term, so a parameter that
+  enters through an initial condition such as `y(0) <- y0` gets its
+  sensitivity instead of 0.
+
+- The continuous adjoint's objective gradient now takes an observation at
+  the time of a replace or multiply event (`evid = 5`/`6`) after the
+  event, as the solve does; before, the gradient was off.
+
+- The continuous adjoint's objective gradient no longer drops duplicate
+  observation rows (several observations at one time).
+
+- The continuous adjoint now stops with an error for a reset
+  (`evid = 3`/`4`), which it does not support, instead of returning wrong
+  sensitivities; use `rxSolveAdjointRk4()`.
+
+- The adjoint builders no longer constant-fold a numeric default such as
+  `k <- 0.5` in the model.  Before, a supplied `k` was ignored in the
+  derivatives and its sensitivity was 0.
+
 - `rxPrune()` (and so the symengine loads used for sensitivities) no
   longer produces invalid model code for a model with more than one
   string-valued output, such as an unconditional string and one assigned
   in `if`/`else`.
+
+- An adjoint method that `rxSolve()` cannot run on a model is now named in
+  the error, with the reason, as in "method='ros4s' cannot solve a model
+  without the adjoint expansion; build it with calcSens or
+  rxode2::.rxAdjointExpand()".  The error said "method='rk4s'" whatever the
+  method, and blamed missing Jacobian lhs.
 
 - `method = "cvodesadj"` no longer fails its backward solve, returning
   wrong sensitivities, when two events fall at the same time.
@@ -341,6 +1243,133 @@
   exact change in the derivatives across the dose, so it is also correct
   when the derivatives are nonlinear in the dosed compartment, and is no
   longer dropped for a bolus lagged onto the first time.
+
+- With both `f()` and `alag()` modeled on a compartment, the adjoint
+  lag-time sensitivity was `1/F` times too large; it now uses the dose
+  that lands.  The same applied to the delay-equation dose jump.
+
+- `method = "cvodesadj"` now includes the bioavailability (`f()`)
+  sensitivity, also for an observation at a dose time; before, it was
+  missing entirely.
+
+- The adjoint bioavailability (`f()`) sensitivity of an infusion is now
+  right for fixed-rate, fixed-duration and modeled `rate()`/`dur()`
+  infusions in the `rk4s` family, `liblsodaadj` and `cvodesadj`.  Before,
+  fixed infusions missed it in every method, and modeled ones in
+  `liblsodaadj` and `cvodesadj`.
+
+- The adjoint lag-time (`alag()`) sensitivity of an infusion now accounts
+  for the shift of the whole infusion window; before, it was missing in
+  every method.
+
+- Overlapping infusions into one compartment, and modeled infusions into
+  several compartments that end at the same time, now give the right
+  adjoint sensitivities.  Before, each infusion stop closed the most recent
+  infusion instead of its own, and overlapping infusions overwrote each
+  other's terms instead of adding them.
+
+- `method = "cvodesadj"` no longer fails its backward solve, returning
+  wrong sensitivities, when two events fall at the same time.
+
+- `method = "abs"` now stops with an error when sensitivities are
+  requested through an `f()`, `alag()`, `rate()` or `dur()` that depends on
+  a sensitivity parameter, which it does not support, instead of silently
+  leaving those terms out.  Constant modifiers still solve.
+
+- An observation at the time of a replace or multiply (`evid = 5`/`6`),
+  including one at the first time, right after a reset or at the last
+  record time, now reads the post-event adjoint sensitivity with
+  `method = "cvodesadj"` and `method = "abs"`; before, it read the
+  pre-event one.  `method = "liblsodaadj"` now applies the events at the
+  last record time (a replace, multiply, reset, dose with a modeled `f()`
+  or `ss = 1` dose) to an observation there; an `ss = 1` dose there was up
+  to about 360 off.
+
+- A subject whose `method = "cvodesadj"` adjoint solve fails now returns
+  `NA` states and sensitivities, as a failed forward solve does; before, it
+  kept finite states with zero sensitivities.  Its forward pass also stops
+  at `maxsteps` steps per output interval, like the other solvers.
+
+- The adjoint bioavailability (`f()`) sensitivity of a steady-state
+  (`ss = 1`) fixed-rate or fixed-duration infusion longer than its dosing
+  interval is now included, in the steady-state term and for the infusions
+  of the earlier periods that are still running; before, it was wrong in
+  every adjoint method that supports ss.  `method = "liblsodaadj"` also keeps the `f()` term
+  of a fixed-duration infusion that is still running at the last record.
+  With such an infusion lasting an exact multiple of `ii`, the state sits at
+  an equilibrium that the error control cannot see past, so `liblsodaadj`
+  needs a small `hmax` (its error falls as `hmax^2`) and `dop853s` a finite
+  one; `?rxSolveAdjointRk4` says so.
+
+- A replace, multiply or reset at the time of a steady-state (`ss = 1`) dose
+  no longer changes the adjoint sensitivities in the `rk4s` family of
+  methods: the ss dose replaces the whole state, but the jumps recorded
+  before it were transposed into its steady-state term (off by up to about
+  150).  The same holds for a continuous steady-state infusion (`ss = 1`,
+  `amt = 0`), in `liblsodaadj` too (off by up to about 400).
+
+- Other same-time events around a steady-state dose now give the right
+  adjoint sensitivities: a replace, multiply or reset at the time of an
+  `ss = 2` dose (`rk4s` family, off by up to 120); several `ss = 1` doses at
+  the first time, where the last sets the steady state (`rk4s` family, and
+  `liblsodaadj` with `f()`, off by up to 66; in the `rk4s` family an `ss = 1` or
+  `ss = 2` bolus after a continuous ss infusion at the same time read its
+  interval as 0, off by up to 355); and, in `liblsodaadj`, a plain
+  dose at the time of an `ss = 1` dose, which was included in the
+  steady-state period (off by up to 43).
+
+- `method = "abs"` now includes the bioavailability (`f()`) and lag-time
+  (`alag()`) adjoint sensitivities of a bolus dose.  It still refuses them,
+  and modeled `rate()` and `dur()`, for infusion doses.
+
+- With `method = "cvodesadj"`, and with `method = "liblsodaadj"` when
+  nothing was integrated between resets, an observation recorded at the
+  time of a reset (`evid = 3`) returned the pre-reset sensitivity; it now
+  reads the post-reset state, as the other adjoint methods do.
+
+- A dose that follows a reset at the same time (`evid = 4`, or `evid = 3`
+  and a dose at one time) lost its bioavailability (`f()`) adjoint
+  sensitivity in the `rk4s` family of methods and in
+  `method = "liblsodaadj"`; it is now kept.  Events at the same step are
+  now transposed in reverse order in the `rk4s` family, which also fixes a
+  dose together with a replace or multiply at one time.  The bioavailability
+  that `f()` applies to a replace or multiply value is still missing from
+  the adjoint sensitivities.
+
+- Several events at one time (doses, replaces, multiplies and resets) now
+  give the right adjoint sensitivities with `method = "liblsodaadj"` and
+  `method = "abs"`, which kept only the first of them.  The liblsodaadj
+  self-check replay (`RX_LSADJ_SELFCHECK`) also starts from a
+  parameter-dependent initial condition and restores it at a reset.
+
+- A steady-state (`ss = 1`) dose after the first record no longer gives
+  wrong adjoint sensitivities: in the `rk4s` family the observations
+  before it picked up the steady-state term, and in
+  `method = "liblsodaadj"` the observations after it lacked it.  This
+  covers bolus, periodic and continuous infusion steady states.
+
+- Several `ss = 1` doses in one subject now each use their own regimen in
+  the `rk4s` family of adjoint methods; before, they all used one recorded
+  steady-state period, so a later dose with a different amount or interval
+  gave wrong sensitivities.  `method = "liblsodaadj"` carries one `ss = 1`
+  dose per subject and no longer refuses several subjects that have one
+  each at different times.
+
+- A fixed-duration (`dur =`) steady-state infusion got no steady-state
+  term at all in any adjoint method, so its sensitivities were wrong; it
+  now gets one.
+
+- The adjoint bioavailability (`f()`) sensitivity of an `ss = 1` bolus is
+  now carried through every steady-state period, at the window start and
+  later; before, only the dose at the event time counted, not the doses of
+  the earlier periods that make up the steady state.
+
+- The adjoint methods now refuse a steady-state dose solved with
+  `minSS = maxSS`.  They differentiate the converged steady state, not the
+  state after that fixed number of doses, so their sensitivities did not
+  match the solved state.  The adjoint steady-state refusals now point to
+  `rxode2(model, calcSens = ...)` for forward sensitivities instead of a
+  `sensMethod` argument that does not exist.
 
 # rxode2 5.1.8
 

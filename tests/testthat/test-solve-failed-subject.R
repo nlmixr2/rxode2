@@ -36,6 +36,10 @@ rxTest({
       error = conditionMessage
     )
   }
+  # the printed lines without the failed-solve diagnostics (test-solve-diag.R)
+  .noDiag <- function(o) {
+    o[!grepl("^\\[solve error: (last derivative|non-finite|states span)", o)]
+  }
   .fsReason <- function(ids) {
     paste0(
       "[solve error: Modeled rate requested in event table, but not in model; use 'rate(cmt) =']: ",
@@ -92,7 +96,7 @@ rxTest({
       .n[[.kind]] <- .n[[.kind]] + 1L
     }
     # a method added to rxSolve() needs these counts raised
-    expect_identical(.n, c(plain = 163L, adjoint = 10L))
+    expect_identical(.n, c(plain = 169L, adjoint = 10L))
   })
 
   test_that("each failed subject's reason names it, whichever thread solved it", {
@@ -165,6 +169,37 @@ rxTest({
   .cap <- function(expr) capture.output(invisible(expr))
   .solverFail <- "the ODE solver failed (an exception, or a step it could not take)"
   .rateReason <- "[solve error: Modeled rate requested in event table, but not in model; use 'rate(cmt) =']: "
+
+  test_that("an adjoint method rxSolve() cannot run is named, with the reason", {
+    .d <- data.frame(ID = 1, TIME = c(0, 0, 1), EVID = c(1, 0, 0), AMT = c(1, 0, 0), CMT = "y")
+    .build <- "; build it with calcSens or rxode2::.rxAdjointExpand()"
+    # the stiff adjoint methods (and cvodesadj) size their factorization from
+    # the expanded system, so they cannot solve a plain model forward-only
+    .m <- rxode2("d/dt(y) <- -k * y")
+    for (.meth in c(.rxAdjointStiffMethods, "cvodesadj")) {
+      expect_identical(
+        .nfSolve(.m, .d, c(k = 1), .meth),
+        paste0("method='", .meth, "' cannot solve a model without the adjoint expansion", .build),
+        label = .meth
+      )
+    }
+    # the other adjoint methods solve it forward-only
+    expect_true(is.list(.nfSolve(.m, .d, c(k = 1), "rk4s")))
+    # sensitivity states without the expansion's Jacobian lhs
+    .ms <- rxode2("d/dt(y) <- -k * y\nd/dt(rx__sens_y_BY_k__) <- -k * rx__sens_y_BY_k__ - y")
+    expect_identical(
+      .nfSolve(.ms, .d, c(k = 1), "rk4s"),
+      paste0(
+        "method='rk4s' needs the adjoint expansion's Jacobian lhs (rx__adjFX_*, rx__adjFP_*) for the model's sensitivities",
+        .build
+      )
+    )
+    # a model with no ODE state
+    expect_identical(
+      .nfSolve(rxode2("y <- k * t"), data.frame(ID = 1, TIME = 0:2, EVID = 0), c(k = 1), "rk4s"),
+      "method='rk4s' needs a model with ODE states"
+    )
+  })
 
   test_that("every error bit has its own reason text", {
     # bit k is 2^k, as in inst/include/rxode2dataErr.h
@@ -257,7 +292,11 @@ rxTest({
     .p <- data.frame(ID = 101:104, k = c(1, 1, Inf, 1))
     for (.meth in c("f45", "dop54", "cvode")) {
       .o <- .cap(suppressWarnings(rxSolve(.m, .d, params = .p, method = .meth)))
-      expect_identical(.o, paste0("[solve error: ", .solverFail, "]: 1 warning(s) for subject(s): 103"), label = .meth)
+      expect_identical(
+        .noDiag(.o),
+        paste0("[solve error: ", .solverFail, "]: 1 warning(s) for subject(s): 103"),
+        label = .meth
+      )
     }
     # a step limit every subject reaches: odeinter.h's checker (rk4, ab), and
     # cvode's negative return, which has no IDID text
@@ -276,12 +315,13 @@ rxTest({
       .o,
       "[IDID=-1, excess work done on this call (perhaps wrong jt).]: 1 warning(s) for subject(s): 101"
     )
-    # dop853's step limit gives its IDID text; its other line ("exit of dop853
-    # at x = ...") formats values it is not passed, so it is not compared
+    # dop853 reports its step limit itself, with the x it stopped at: one line,
+    # and no IDID line besides
     .o <- .cap(suppressWarnings(rxSolve(.m, .d, params = c(k = 1), method = "dop853", maxsteps = 1L)))
-    expect_identical(
-      grep("^\\[IDID", .o, value = TRUE),
-      "[IDID=-2, larger nmax is needed]: 4 warning(s) for subject(s): 101, 102, 103, 104"
+    expect_length(.o, 1L)
+    expect_match(
+      .o,
+      "^\\[exit of dop853 at x = [-0-9.e+]+ \\+/- [-0-9.e+]+ \\([-0-9.e+]+/[-0-9.e+]+\\), more than nmax = 1 are needed\\]: 4 warning\\(s\\) for subject\\(s\\): 101, 102, 103, 104$"
     )
   })
 
@@ -303,18 +343,27 @@ rxTest({
     .line <- paste0("[solve error: ", .solverFail, "]: 1 warning(s) for subject(s): 103")
     # the solvers that print their own text first; those in .ownReason end
     # with the solver's failure as well, since they carried the state on.
-    # The t liblsoda's intdy reports is 0 in some runs and the smallest
-    # subnormal (4.94066e-324) in others, so only its form is pinned.
-    .intdy <- "^\\[intdy -- t = [0-9.e+-]+ illegal\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+    # liblsoda fails the subject itself when intdy() cannot interpolate.
+    .liblsoda <- "^\\[IDID=-3, illegal input detected \\(see printed message\\)\\.\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+    .gpu <- "^\\[IDID=-2, the device integrator step size fell below its minimum\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
     .own <- c(
+      gpuT54 = .gpu,
+      gpuVern76 = .gpu,
+      gpuRos54p = .gpu,
+      "gpuT54+gpuRos54p" = .gpu,
+      "gpuVern76+gpuRos54p" = .gpu,
       lsoda = "^DLSODA-",
       lsode = "^DLSODE-",
       bdf = "^DLSODE-",
-      liblsoda = .intdy,
-      liblsodaadj = .intdy,
-      dop853 = "^\\[IDID=-3, step size becomes too small\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+      liblsoda = .liblsoda,
+      liblsodaadj = .liblsoda,
+      dop853 = "^\\[exit of dop853 at x = [-0-9.e+]+, step size too small h = [-0-9.e+]+\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
     )
-    .ownReason <- c("lsoda", "liblsoda", "liblsodaadj")
+    # the device integrators report their own step failure
+    .gpuOwn <- "^\\[IDID=-2, the device integrator step size fell below its minimum\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+    .gpuMeths <- c("gpuT54", "gpuVern76", "gpuRos54p", "gpuT54+gpuRos54p", "gpuVern76+gpuRos54p")
+    .own <- c(.own, stats::setNames(rep(.gpuOwn, length(.gpuMeths)), .gpuMeths))
+    .ownReason <- "lsoda"
     # vv refuses a model whose states are not coordinate-momentum pairs
     .skip <- "vv"
     .meths <- eval(formals(rxode2::rxSolve)$method)
@@ -351,7 +400,7 @@ rxTest({
         expect_true(grepl(.own[[.meth]], .s$o[1]), label = .meth)
         expect_identical(.s$o[length(.s$o)] == .line, .meth %in% .ownReason, label = .meth)
       } else {
-        expect_identical(.s$o, .line, label = .meth)
+        expect_identical(.noDiag(.s$o), .line, label = .meth)
       }
     }
     expect_identical(.n, length(.meths) - length(.skip))
@@ -409,7 +458,7 @@ rxTest({
         expect_identical(.ok, .ref$d[, c("time", "y")], label = .lab)
         expect_true(all(is.na(.s$d$y[.s$d$id == "103"])), label = .lab)
         expect_identical(unique(.s$w), .msg, label = .lab)
-        expect_identical(.s$o, .line, label = .lab)
+        expect_identical(.noDiag(.s$o), .line, label = .lab)
       }
     }
   })
@@ -431,6 +480,28 @@ rxTest({
     expect_identical(.o, paste0(.rateReason, "4 warning(s) for subject(s): 102, 104, 102 (sim 2), 104 (sim 2)"))
     .o <- .cap(suppressWarnings(rxSolve(.m, .fsData, params = c(.par, eta.cl = 0))))
     expect_identical(.o, character(0))
+  })
+
+  test_that("cvode names a subject's failure on the steady-state path", {
+    .m <- rxode2("d/dt(y) <- -k * y")
+    .d <- data.frame(
+      ID = rep(101:104, each = 4),
+      TIME = rep(c(0, 0, 1, 2), 4),
+      EVID = rep(c(1, 0, 0, 0), 4),
+      AMT = rep(c(1, 0, 0, 0), 4),
+      SS = rep(c(1, 0, 0, 0), 4),
+      II = rep(c(12, 0, 0, 0), 4),
+      CMT = "y"
+    )
+    .p <- data.frame(ID = 101:104, k = c(1, 1, Inf, 1))
+    .w <- capture_warnings(.o <- .cap(.s <- as.data.frame(rxSolve(.m, .d, params = .p, method = "cvode"))))
+    expect_identical(unique(.w), "some ID(s) could not solve the ODEs correctly; These values are replaced with 'NA'")
+    expect_true(all(is.na(.s$y[.s$id == "103"])))
+    expect_identical(.noDiag(.o), paste0("[solve error: ", .solverFail, "]: 1 warning(s) for subject(s): 103"))
+    .ref <- as.data.frame(rxSolve(.m, .d[.d$ID != 103, ], params = .p[.p$ID != 103, ], method = "cvode"))
+    .ok <- .s[.s$id != "103", c("time", "y")]
+    rownames(.ok) <- NULL
+    expect_identical(.ok, .ref[, c("time", "y")])
   })
 
   test_that("ind_solve() pushes a failed subject's reasons for its caller to flush", {
@@ -459,5 +530,37 @@ rxTest({
       .cap(.Call("_rxTestParSolveAfterPush", PACKAGE = "rxode2")),
       "[rxTest -- pushed before par_solve()]: 1 warning(s)"
     )
+  })
+
+  test_that("liblsoda fails a subject whose interpolation to an output time fails", {
+    # dy/dt = 1e308 overflows y after its first step, so intdy() cannot reach
+    # the outputs; the subject's state there was never computed
+    .m <- rxode2("d/dt(y) <- r")
+    .d <- data.frame(ID = rep(1:3, each = 4), TIME = rep(c(0.5, 1, 1.5, 2), 3), EVID = 0)
+    .p <- data.frame(ID = 1:3, r = c(1, 1e308, 2))
+    .w <- capture_warnings(.o <- .cap(.s <- as.data.frame(rxSolve(.m, .d, params = .p, method = "liblsoda"))))
+    expect_identical(unique(.w), "some ID(s) could not solve the ODEs correctly; These values are replaced with 'NA'")
+    expect_true(all(is.na(.s$y[.s$id == "2"])))
+    # the other subjects solve as they do alone
+    .ref <- as.data.frame(rxSolve(.m, .d[.d$ID != 2, ], params = .p[.p$ID != 2, ], method = "liblsoda"))
+    .ok <- .s[.s$id != "2", c("time", "y")]
+    rownames(.ok) <- NULL
+    expect_identical(.ok, .ref[, c("time", "y")])
+    expect_identical(.o[1], "[IDID=-3, illegal input detected (see printed message).]: 1 warning(s) for subject(s): 2")
+    expect_match(.o[2], "^\\[intdy -- t = [-0-9.e+]+ illegal\\]: 1 warning\\(s\\) for subject\\(s\\): 2$")
+  })
+
+  test_that("liblsoda interpolates to output times a few ulps apart at negative times", {
+    # intdy()'s window takes the magnitudes of tn and hu, as dlsoda.f does;
+    # with their signed sum the window shrank at negative times and these
+    # outputs fell outside it
+    rxSetIni0(FALSE)
+    withr::defer(rxSetIni0(TRUE))
+    .m <- rxode2("d/dt(y) <- -0.3*y")
+    .t <- c(-99.900000000000006, -99.899999999998997, -99.899999999998897)
+    .w <- capture_warnings(.o <- .cap(.s <- as.data.frame(rxSolve(.m, et(.t), inits = c(y = 1), method = "liblsoda"))))
+    expect_false(any(grepl("could not solve", .w)))
+    expect_identical(.o, character(0))
+    expect_equal(.s$y, exp(-0.3 * (.s$time - .s$time[1])), tolerance = 1e-10)
   })
 })

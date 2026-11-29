@@ -7,12 +7,14 @@
 #include <RcppArmadillo.h>
 #include "../inst/include/rxode2.h"
 #include "../inst/include/rxMemoryCalc.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "../inst/include/rxode2parse_control.h"
 #include "rxGlobals.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include "rxSbufFormat.h"
+extern "C" void rxAdjWorkSet(double *base, int64_t per, int slots);
 
 using namespace Rcpp;
 
@@ -21,7 +23,15 @@ extern "C" void rxOptionsIniEnsure(int mx, int cores);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 9u;
+static const uint32_t rxSerializeFormatVer = 13u;
+// Format 13 appended op->adjNbase and op->adjNp (the adjoint expansion, which
+// sizes the backward-work arena at the end of gsolve) after numLinCarry.
+// Format 12 appended op->numLinCarry (the linCmt() carry states) after
+// indOwnAlloc.
+// Format 11 appended each subject's ind->addlParent (an addl repeat's offset
+// to the dose record it repeats) after doseRow; empty when NULL.
+// Format 10 appended each subject's ind->doseRow (a record's offset to the
+// dose row it expands from) after pkSkip; empty when NULL.
 // Format 9 appended each subject's ind->pkSkip (the records that are not data
 // records, nlmixr2/rxode2#1429) after infPair; empty when NULL.
 // Format 8 appended each subject's ind->infPair (the fixed infusion pairing
@@ -84,6 +94,14 @@ static void sWriteDoubleBlob(std::vector<uint8_t> *f, const double *data, uint64
 static void sWriteIntBlob(std::vector<uint8_t> *f, const int *data, uint64_t n,
                           const char *what) {
   sWriteBlob(f, data, n, sizeof(int), what);
+}
+
+// Writes a subject's per-record int array: n_all_times_orig ints, or none
+// when NULL
+static void sWriteRecordIntBlob(std::vector<uint8_t> *f, const int *data,
+                                const rx_solving_options_ind *ind, const char *what) {
+  sWriteIntBlob(f, data, (uint64_t)(data != NULL && ind->n_all_times_orig > 0 ?
+                                    ind->n_all_times_orig : 0), what);
 }
 
 // ---------------------------------------------------------------------------
@@ -176,6 +194,8 @@ SEXP rxSaveState_() {
   W_I32(depotLin); W_I32(linOffset); W_I32(linCmtLagMask);
   W_I32(linCmtOriginMask); W_I32(ssSolved);
   W_I32(indOwnAlloc);
+  W_I32(numLinCarry);
+  W_I32(adjNbase); W_I32(adjNp);
 
 #undef W_I32
 #undef W_U32
@@ -315,9 +335,10 @@ SEXP rxSaveState_() {
   // Allocated for the representative events only, not the expanded subject count.
   sWriteDoubleBlob(f, _globals.gall_times, 5u * nall_rep, "gall_times_slab");
 
-  // gevid slab: allocated as 3*nall_rep + dfN*2 + strLhs.size() ints.
-  uint64_t dfN = (rx->npars <= 0) ? 0 : rx->npars;
-  uint64_t gevid_n = 3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
+  // gevid slab: 3*nall_rep + dfN*2 + nlhs ints, dfN = event-table columns
+  uint64_t dfN = (_globals.gevid_dfN <= 0) ? 0 : (uint64_t)_globals.gevid_dfN;
+  uint64_t gevid_n = (_globals.gevid == NULL) ? 0 :
+    3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
   sWriteIntBlob(f, _globals.gevid, gevid_n, "gevid_slab");
 
   // gcov: ncov * nall_rep doubles (representative events only)
@@ -472,15 +493,12 @@ SEXP rxSaveState_() {
     // linH: 7 doubles per subject (if linB)
     sWriteDoubleBlob(f, ind->linH, (uint64_t)(rx->linB ? 7 : 0), "linH");
 
-    // infPair: n_all_times_orig ints, or none when NULL
-    sWriteIntBlob(f, ind->infPair,
-                  (uint64_t)(ind->infPair != NULL && ind->n_all_times_orig > 0 ?
-                             ind->n_all_times_orig : 0), "infPair");
-
-    // pkSkip: n_all_times_orig ints, or none when NULL
-    sWriteIntBlob(f, ind->pkSkip,
-                  (uint64_t)(ind->pkSkip != NULL && ind->n_all_times_orig > 0 ?
-                             ind->n_all_times_orig : 0), "pkSkip");
+    // infPair, pkSkip, doseRow, addlParent: n_all_times_orig ints each, or
+    // none when NULL
+    sWriteRecordIntBlob(f, ind->infPair, ind, "infPair");
+    sWriteRecordIntBlob(f, ind->pkSkip, ind, "pkSkip");
+    sWriteRecordIntBlob(f, ind->doseRow, ind, "doseRow");
+    sWriteRecordIntBlob(f, ind->addlParent, ind, "addlParent");
   }
 
   // -- Section 9: op->indLin convergence set (format 3+) --------------------
@@ -585,6 +603,41 @@ static int *sReadIntBlobExpected(MemReader *f, uint64_t expected_n, const char *
     (Rf_error)("rxRestoreState: %s size mismatch (file: %llu, expected: %llu)", what, (unsigned long long)n_out, (unsigned long long)expected_n);
   }
   return buf;
+}
+
+// Reads a subject's per-record int blob (n_all_times_orig ints, or none) and
+// appends it to `all`, noting its offset in off[si]
+static void sReadRecordIntBlob(MemReader *f, rx_solving_options_ind *ind, uint32_t si,
+                               std::vector<int> &all, std::vector<int64_t> &off,
+                               const char *what) {
+  uint64_t n;
+  int *buf = sReadIntBlob(f, &n, what);
+  if (n > 0) {
+    if (n != (uint64_t)(ind->n_all_times_orig > 0 ? ind->n_all_times_orig : 0)) {
+      free(buf);
+      (Rf_error)("rxRestoreState: %s size mismatch (file: %llu, expected: %d)",
+                 what, (unsigned long long)n, ind->n_all_times_orig);
+    }
+    off[si] = (int64_t)all.size();
+    all.insert(all.end(), buf, buf + n);
+  }
+  free(buf);
+}
+
+// Replaces the global per-record array *glob with `all` and points each
+// subject's `member` into it; nothing when `all` is empty
+static void sInstallRecordInts(int **glob, const std::vector<int> &all,
+                               const std::vector<int64_t> &off,
+                               rx_solving_options_ind *inds, uint32_t nsub,
+                               int *rx_solving_options_ind::*member, const char *what) {
+  if (all.empty()) return;
+  if (*glob != NULL) free(*glob);
+  *glob = (int *)rxMemMalloc(gRecordLinks, all.size() * sizeof(int));
+  if (!*glob) (Rf_error)("rxRestoreState: out of memory for %s", what);
+  std::copy(all.begin(), all.end(), *glob);
+  for (uint32_t si = 0; si < nsub; si++) {
+    if (off[si] >= 0) inds[si].*member = *glob + off[si];
+  }
 }
 
 // Helper to read directly into a pre-allocated double buffer
@@ -759,6 +812,16 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   }
   R_I32(ssSolved);
   R_I32(indOwnAlloc);
+  if (fmt >= 12u) {
+    R_I32(numLinCarry);
+  } else {
+    op->numLinCarry = 0;
+  }
+  if (fmt >= 13u) {
+    R_I32(adjNbase); R_I32(adjNp);
+  } else {
+    op->adjNbase = 0; op->adjNp = 0;
+  }
 
 #undef R_I32
 #undef R_DBL
@@ -865,12 +928,15 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     (int64_t)n4_saved, (int64_t)n6_saved,
     &_mem);
 
+  // the adjoint backward-work arena after the rest (mirrors rxData.cpp)
+  const int64_t _adjPer = rxAdjWorkPerThread(op->neq, op->adjNbase, op->adjNp, rx->maxAllTimes);
   if (_globals.gsolve != NULL) free(_globals.gsolve);
-  _globals.gsolve = (double *)calloc(_mem.gsolve_total, sizeof(double));
+  _globals.gsolve = (double *)calloc(_mem.gsolve_total + _adjPer * op->cores, sizeof(double));
   if (!_globals.gsolve) {
-    
+    rxAdjWorkSet(NULL, 0, 0);
     (Rf_error)("rxRestoreState: out of memory for gsolve");
   }
+  rxAdjWorkSet(_globals.gsolve + _mem.gsolve_total, _adjPer, op->cores);
 
   // Re-establish gsolve pointer layout (mirrors rxData.cpp exactly)
   _globals.gLin        = _globals.gsolve     + _mem.n0;
@@ -1017,18 +1083,38 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     _globals.glimit = _globals.gii        + nall_rep;
   }
 
-  // gevid slab (3*nall_rep + dfN*2 + nlhs ints)
+  // gevid slab (3*nall_rep + dfN*2 + nlhs ints); dfN is recovered from its size
   {
-    uint64_t dfN = (rx->npars <= 0) ? 0 : rx->npars;
-    uint64_t expected = 3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
-    int *buf = sReadIntBlobExpected(f, expected, "gevid_slab");
+    uint64_t n_out = 0;
+    int *buf = sReadIntBlob(f, &n_out, "gevid_slab");
+    uint64_t fixed = 3u * nall_rep + (uint64_t)(op->nlhs > 0 ? op->nlhs : 0);
+    if (n_out < fixed || ((n_out - fixed) & 1u) != 0) {
+      if (buf) free(buf);
+      (Rf_error)("rxRestoreState: gevid_slab size mismatch (file: %llu, expected: %llu + 2*ncol)",
+                 (unsigned long long)n_out, (unsigned long long)fixed);
+    }
+    uint64_t dfN = (n_out - fixed) / 2u;
+    if ((uint64_t)op->ncov > dfN) {
+      if (buf) free(buf);
+      (Rf_error)("rxRestoreState: gevid_slab holds %llu covariate slots, need %d",
+                 (unsigned long long)dfN, op->ncov);
+    }
     if (_globals.gevid != NULL) free(_globals.gevid);
     _globals.gevid  = buf;
-    _globals.gidose = _globals.gevid + nall_rep;
-    _globals.gcens  = _globals.gidose + nall_rep;
-    _globals.gpar_cov = _globals.gcens;
-    _globals.gpar_covInterp = _globals.gpar_cov + dfN;
-    _globals.glhs_str = _globals.gpar_covInterp + dfN;
+    _globals.gevid_dfN = (int64_t)dfN;
+    if (buf == NULL) {
+      _globals.gidose = _globals.gcens = _globals.gpar_cov = NULL;
+      _globals.gpar_covInterp = _globals.glhs_str = NULL;
+    } else {
+      _globals.gidose = _globals.gevid + nall_rep;
+      _globals.gcens  = _globals.gidose + nall_rep;
+      _globals.gpar_cov = _globals.gcens + nall_rep;
+      _globals.gpar_covInterp = _globals.gpar_cov + dfN;
+      _globals.glhs_str = _globals.gpar_covInterp + dfN;
+    }
+    op->par_cov = _globals.gpar_cov;
+    op->par_cov_interp = _globals.gpar_covInterp;
+    op->lhs_str = _globals.glhs_str;
   }
 
   // gcov (ncov * nall_rep doubles)
@@ -1115,6 +1201,12 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   // pkSkip blobs, gathered the same way into _globals.gpkSkip
   std::vector<int> pkSkipAll;
   std::vector<int64_t> pkSkipOff(nsub, -1);
+  // doseRow blobs, gathered the same way into _globals.gdoseRow
+  std::vector<int> doseRowAll;
+  std::vector<int64_t> doseRowOff(nsub, -1);
+  // addlParent blobs, gathered the same way into _globals.gaddlParent
+  std::vector<int> addlParentAll;
+  std::vector<int64_t> addlParentOff(nsub, -1);
 
   for (uint32_t si = 0; si < nsub; si++) {
     rx_solving_options_ind *ind = &inds[si];
@@ -1225,36 +1317,11 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       ind->idoseOwnAllocN = nd;
     }
 
-    if (fmt >= 8u) {
-      uint64_t n;
-      int *buf = sReadIntBlob(f, &n, "infPair");
-      if (n > 0) {
-        // the array covers exactly the records getInfusionMateRecord() reads
-        if (n != (uint64_t)(ind->n_all_times_orig > 0 ? ind->n_all_times_orig : 0)) {
-          free(buf);
-          (Rf_error)("rxRestoreState: infPair size mismatch (file: %llu, expected: %d)",
-                     (unsigned long long)n, ind->n_all_times_orig);
-        }
-        infPairOff[si] = (int64_t)infPairAll.size();
-        infPairAll.insert(infPairAll.end(), buf, buf + n);
-      }
-      free(buf);
-    }
-
-    if (fmt >= 9u) {
-      uint64_t n;
-      int *buf = sReadIntBlob(f, &n, "pkSkip");
-      if (n > 0) {
-        if (n != (uint64_t)(ind->n_all_times_orig > 0 ? ind->n_all_times_orig : 0)) {
-          free(buf);
-          (Rf_error)("rxRestoreState: pkSkip size mismatch (file: %llu, expected: %d)",
-                     (unsigned long long)n, ind->n_all_times_orig);
-        }
-        pkSkipOff[si] = (int64_t)pkSkipAll.size();
-        pkSkipAll.insert(pkSkipAll.end(), buf, buf + n);
-      }
-      free(buf);
-    }
+    // infPair covers exactly the records getInfusionMateRecord() reads
+    if (fmt >= 8u) sReadRecordIntBlob(f, ind, si, infPairAll, infPairOff, "infPair");
+    if (fmt >= 9u) sReadRecordIntBlob(f, ind, si, pkSkipAll, pkSkipOff, "pkSkip");
+    if (fmt >= 10u) sReadRecordIntBlob(f, ind, si, doseRowAll, doseRowOff, "doseRow");
+    if (fmt >= 11u) sReadRecordIntBlob(f, ind, si, addlParentAll, addlParentOff, "addlParent");
 
     // timeThread: not restored (recomputed from ix by solver)
     // Allocate a private timeThread buffer for this subject
@@ -1283,25 +1350,14 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     ind->rc           = _globals.grc + si;
   }
 
-  if (!infPairAll.empty()) {
-    if (_globals.ginfPair != NULL) free(_globals.ginfPair);
-    _globals.ginfPair = (int *)malloc(infPairAll.size() * sizeof(int));
-    if (!_globals.ginfPair) (Rf_error)("rxRestoreState: out of memory for infPair");
-    std::copy(infPairAll.begin(), infPairAll.end(), _globals.ginfPair);
-    for (uint32_t si = 0; si < nsub; si++) {
-      if (infPairOff[si] >= 0) inds[si].infPair = _globals.ginfPair + infPairOff[si];
-    }
-  }
-
-  if (!pkSkipAll.empty()) {
-    if (_globals.gpkSkip != NULL) free(_globals.gpkSkip);
-    _globals.gpkSkip = (int *)malloc(pkSkipAll.size() * sizeof(int));
-    if (!_globals.gpkSkip) (Rf_error)("rxRestoreState: out of memory for pkSkip");
-    std::copy(pkSkipAll.begin(), pkSkipAll.end(), _globals.gpkSkip);
-    for (uint32_t si = 0; si < nsub; si++) {
-      if (pkSkipOff[si] >= 0) inds[si].pkSkip = _globals.gpkSkip + pkSkipOff[si];
-    }
-  }
+  sInstallRecordInts(&_globals.ginfPair, infPairAll, infPairOff, inds, nsub,
+                     &rx_solving_options_ind::infPair, "infPair");
+  sInstallRecordInts(&_globals.gpkSkip, pkSkipAll, pkSkipOff, inds, nsub,
+                     &rx_solving_options_ind::pkSkip, "pkSkip");
+  sInstallRecordInts(&_globals.gdoseRow, doseRowAll, doseRowOff, inds, nsub,
+                     &rx_solving_options_ind::doseRow, "doseRow");
+  sInstallRecordInts(&_globals.gaddlParent, addlParentAll, addlParentOff, inds, nsub,
+                     &rx_solving_options_ind::addlParent, "addlParent");
 
   // -- Section 10: op->indLin convergence set --------------------------------
   {

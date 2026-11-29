@@ -64,15 +64,12 @@ static inline int csIsThetaEta(const char *s) {
   return p[0] == ']' && p[1] == '\0';
 }
 
-/* does the text call lag()/lead()/diff()/first()/last() (or a 0 variant)?
-   Such a call reads a stored value, so hoisting it could move a self-recursive
-   `x = f(lag(x, 1))` reference above the assignment of x, which the parser
-   rejects; it is never a candidate (R/rxOptExpr.R `.rxOptHistRe`). */
-static inline int csHasHistCall(const char *s) {
-  static const char *fns[] = {"lag0(", "lead0(", "diff0(", "lag(", "lead(",
-                              "diff(", "first(", "last(", NULL};
+/* does the text call one of the NULL-terminated names `fns` (each spelled
+   with its trailing `(`) at an identifier boundary? */
+static inline int csHasCallIn(const char *s, const char *const *fns) {
   const char *p;
   int i;
+  if (fns == NULL) return 0;
   for (p = s; *p != '\0'; p++) {
     if (p > s) {
       char b = p[-1];
@@ -86,6 +83,16 @@ static inline int csHasHistCall(const char *s) {
   return 0;
 }
 
+/* does the text call lag()/lead()/diff()/first()/last() (or a 0 variant)?
+   Such a call reads a stored value, so hoisting it could move a self-recursive
+   `x = f(lag(x, 1))` reference above the assignment of x, which the parser
+   rejects; it is never a candidate (R/rxOptExpr.R `.rxOptHistRe`). */
+static inline int csHasHistCall(const char *s) {
+  static const char *const fns[] = {"lag0(", "lead0(", "diff0(", "lag(", "lead(",
+                                    "diff(", "first(", "last(", NULL};
+  return csHasCallIn(s, fns);
+}
+
 typedef struct csCand {
   const char *key;      /* the text machine A builds */
   char *reduced;        /* the same, with shorter candidates substituted in */
@@ -93,6 +100,36 @@ typedef struct csCand {
   uint64_t firstSeen;
   size_t len;
 } csCand;
+
+/* is s one call `f(...)` of a function worth computing on its own line
+   (rxOptExpr(expensive = TRUE))?  Mirrors .rxOptIsExpensiveCall() and
+   .rxOptExpensiveFuns in R/rxOptExpr.R */
+static inline int csIsExpensiveCall(const char *s) {
+  static const char *fns[] = {
+    "exp", "log", "log10", "log2", "log1p", "expm1", "sqrt", "gamma",
+    "lgamma", "lgamma1p", "digamma", "trigamma", "beta", "lbeta", "sin", "cos",
+    "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "pnorm",
+    "qnorm", "dnorm", "erf", "erfc", "expit", "logit", "probit", "probitInv",
+    "pow", "R_pow", NULL};
+  const char *p = strchr(s, '(');
+  size_t nl, i;
+  int depth = 0, found = 0;
+  if (p == NULL || p == s) return 0;
+  nl = (size_t)(p - s);
+  for (i = 0; fns[i] != NULL; i++) {
+    if (strlen(fns[i]) == nl && strncmp(fns[i], s, nl) == 0) { found = 1; break; }
+  }
+  if (!found || strstr(s, "delay(") != NULL) return 0;
+  /* the opening parenthesis closes at the last character */
+  for (; *p != '\0'; p++) {
+    if (*p == '(') depth++;
+    else if (*p == ')') {
+      depth--;
+      if (depth == 0) return p[1] == '\0';
+    }
+  }
+  return 0;
+}
 
 static inline int csCandCmp(const void *a, const void *b) {
   const csCand *x = (const csCand*) a, *y = (const csCand*) b;

@@ -18,10 +18,12 @@
 #define NPARS 60
 #include <RcppArmadillo.h>
 #include "nearPD.h"
+#include "invChol.h"
 #include <Rmath.h>
 #include <thread>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
 #include <sys/stat.h>
@@ -37,9 +39,11 @@
 #include "rxode2lincmtLink.h"
 #include "rxMemAvail.h"
 #include "solveWarn.h"
+#include "solveDiag.h"
 #include "strncmp.h"
 #include "rxode2_altrep.h"
 #include "rxode2_df.h"
+#include "rxProtect.h"
 #include "../inst/include/rxMemoryCalc.h"
 #include "rxSbufFormat.h"
 #define _(String) (String)
@@ -53,6 +57,16 @@ using namespace arma;
 extern "C" void seedEng(int ncores);
 extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
+extern "C" int rxTteN(void);
+extern "C" void rxTteSsAtol(double *ssAtol, int neq);
+
+// rxSolve(ssCmt=): 1 for each state the steady-state advance leaves out; empty
+// when it advances them all.  handleSS() keeps these states at their value
+// before the dose and their ssAtol is Inf, so they never fail the
+// convergence test.
+static std::vector<int> _rxSsHold;
+
+extern "C" void rxTteDataNewSolve(void);
 extern "C" void ensureRworkPool(int nCores, int lrw, int liw);
 
 #include "cbindThetaOmega.h"
@@ -75,6 +89,8 @@ extern "C" void rxOptionsFree();
 extern "C" void rxOptionsIni();
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
 extern "C" void rxClearFuns();
+extern "C" void rxJacSrcSet(SEXP trans);
+bool rxIsLoaded(RObject obj);
 extern "C" void rxFreeLast();
 extern "C" void rxode2_assign_fn_pointers(SEXP);
 extern "C" int getThrottle();
@@ -100,6 +116,8 @@ SEXP qassertS(SEXP in, const char *test, const char *what);
 // nPastEvid is kept out of rx_solving_options to avoid breaking the
 // assignFuns2 ABI (which passes rx_solving_options by value).
 int nPastEvid_global = 0;
+// set when an iterated steady state stops at maxSS without converging (#1749)
+int ssNotConv_global = 0;
 
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
@@ -110,7 +128,29 @@ List etTrans(List inData, const RObject &obj, bool addCmt,
              bool addlKeepsCov,
              bool addlDropSs,
              bool ssAtDoseTime,
-             Nullable<List> iCovIn = R_NilValue);
+             Nullable<List> iCovIn = R_NilValue,
+             std::string tieOrder = "evid",
+             bool resetCancelsPending = true);
+// rxControl(tieOrder=); a control list built before that slot existed gets
+// the historical evid order
+std::string rxControlTieOrder(const List &control) {
+  if (Rf_length(control) <= Rxc_tieOrder) return "evid";
+  return as<std::string>(control[Rxc_tieOrder]);
+}
+// rxControl(resetCancelsPending=); an older control list gets NONMEM's
+// behavior, the default
+bool rxControlResetCancelsPending(const List &control) {
+  if (Rf_length(control) <= Rxc_resetCancelsPending) return true;
+  return asBool(control[Rxc_resetCancelsPending], "resetCancelsPending");
+}
+// 1 when tied records keep their translated order while solving
+int tieOrderData_global = 0;
+// 1 when a reset cancels the lagged doses of the records before it (the
+// model has an alag())
+extern "C" int resetCancelsPending_global = 1;
+// rxControl(ssMethod=): 0 plain iteration, 1 Anderson acceleration; a
+// control list built before that slot existed iterates (#1762)
+int ssMethod_global = 0;
 
 RObject et_(List input, List et__);
 
@@ -509,7 +549,6 @@ RObject rxSimSigma(const RObject &sigma,
                    NumericVector upperIn = NumericVector::create(R_PosInf),
                    double a=0.4, double tol = 2.05, double nlTol=1e-10,
                    int nlMaxiter=100){
-
   if (nObs < 1){
     rxSolveFree();
     stop(_("refusing to simulate %d items"),nObs);
@@ -777,8 +816,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(36);
-  CharacterVector retN(36);
+  List ret(35);
+  CharacterVector retN(35);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -888,20 +927,17 @@ List rxModelVars_blank() {
   ret[30] = strCmpParams; // strCmpParams
   retN[30] = "strCmpParams";
 
-  ret[31] = IntegerVector::create(0); // timeId
-  retN[31] = "timeId";
+  ret[31] = CharacterVector::create(_["file_md5"] = "", _["parsed_md5"] = ""); // md5
+  retN[31] = "md5";
 
-  ret[32] = CharacterVector::create(_["file_md5"] = "", _["parsed_md5"] = ""); // md5
-  retN[32] = "md5";
+  ret[32] = IntegerVector::create(0); // splitInfusion
+  retN[32] = "splitInfusion";
 
-  ret[33] = IntegerVector::create(0); // splitInfusion
-  retN[33] = "splitInfusion";
+  ret[33] = IntegerVector::create(0); // splitInfusionBolus
+  retN[33] = "splitInfusionBolus";
 
-  ret[34] = IntegerVector::create(0); // splitInfusionBolus
-  retN[34] = "splitInfusionBolus";
-
-  ret[35] = IntegerVector::create(0); // splitBolusInfusion
-  retN[35] = "splitBolusInfusion";
+  ret[34] = IntegerVector::create(0); // splitBolusInfusion
+  retN[34] = "splitBolusInfusion";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -1558,7 +1594,94 @@ NumericVector rxSetupScale(const RObject &obj,
 
 #include "rxGlobals.h"
 
+extern bool rxEtTransStrCmpQuiet;
+// Quiets etTrans string-comparison warnings while in scope; keep the scope to
+// one etTransR() call, whose R errors return as C++ exceptions (an Rf_warningcall
+// longjmp would skip the destructor)
+struct rxEtTransStrCmpQuietGuard {
+  bool old;
+  rxEtTransStrCmpQuietGuard(bool quiet) : old(rxEtTransStrCmpQuiet) {
+    if (quiet) rxEtTransStrCmpQuiet = true;
+  }
+  ~rxEtTransStrCmpQuietGuard() { rxEtTransStrCmpQuiet = old; }
+};
+
+extern std::vector<std::string> rxEtTransStrCmpParams;
+SEXP rxStrCmpParamCol(SEXP cur, List mv, std::string par);
+// Names the character and factor columns of a 'params' data frame for etTrans
+// (rxEtTransStrCmpParams) while in scope
+struct rxEtTransStrCmpParamsGuard {
+  rxEtTransStrCmpParamsGuard(RObject par) {
+    rxEtTransStrCmpParams.clear();
+    if (!Rf_inherits(par, "data.frame")) return;
+    SEXP nms = Rf_getAttrib(par, R_NamesSymbol);
+    for (int i = 0; i < Rf_length(par); ++i) {
+      SEXP col = VECTOR_ELT(par, i);
+      if (TYPEOF(col) == STRSXP || Rf_isFactor(col)) {
+        rxEtTransStrCmpParams.push_back(CHAR(STRING_ELT(nms, i)));
+      }
+    }
+  }
+  ~rxEtTransStrCmpParamsGuard() { rxEtTransStrCmpParams.clear(); }
+};
+
 rx_globals _globals;
+
+// The adjoint backward-work arena (src/rxAdjArena.h)
+#include "rxAdjArena.h"
+thread_local rxAdjArenaState rxAdjTls;
+static unsigned _rxAdjWorkGen = 0;
+static uint64_t _rxAdjWorkSpills = 0;   // heap requests since the arena was last set
+static uint64_t _rxAdjWorkTapes = 0;    // of those, the per-period tapes (always heap)
+static int64_t _rxAdjLastPer = 0;       // the last arena set, for rxAdjWorkStats_()
+static int _rxAdjLastSlots = 0;
+extern "C" void rxAdjWorkSpill(int tape) {
+  __atomic_add_fetch(tape ? &_rxAdjWorkTapes : &_rxAdjWorkSpills, (uint64_t)1, __ATOMIC_RELAXED);
+}
+extern "C" unsigned rxAdjWorkGen(void) { return __atomic_load_n(&_rxAdjWorkGen, __ATOMIC_ACQUIRE); }
+extern "C" double *rxAdjWorkSlab(int slot, int64_t *n) {
+  *n = 0;
+  if (_globals.gAdjWork == NULL || slot < 0 || slot >= _globals.gAdjWorkSlots) return NULL;
+  *n = _globals.gAdjWorkPer;
+  return _globals.gAdjWork + (int64_t)slot * _globals.gAdjWorkPer;
+}
+extern "C" int rxAdjWorkOwns(const void *p) {
+  const double *d = (const double *)p;
+  return _globals.gAdjWork != NULL && d >= _globals.gAdjWork &&
+    d < _globals.gAdjWork + (int64_t)_globals.gAdjWorkSlots * _globals.gAdjWorkPer;
+}
+// Point the arena at `base` (the end of a fresh gsolve), or drop it
+extern "C" void rxAdjWorkSet(double *base, int64_t per, int slots) {
+  _globals.gAdjWork = (per > 0 && slots > 0) ? base : NULL;
+  _globals.gAdjWorkPer = (_globals.gAdjWork != NULL) ? per : 0;
+  _globals.gAdjWorkSlots = (_globals.gAdjWork != NULL) ? slots : 0;
+  if (base != NULL) {   // a new solve: its own counts
+    __atomic_store_n(&_rxAdjWorkSpills, (uint64_t)0, __ATOMIC_RELAXED);
+    __atomic_store_n(&_rxAdjWorkTapes, (uint64_t)0, __ATOMIC_RELAXED);
+    _rxAdjLastPer = _globals.gAdjWorkPer;
+    _rxAdjLastSlots = _globals.gAdjWorkSlots;
+  }
+  __atomic_add_fetch(&_rxAdjWorkGen, 1u, __ATOMIC_ACQ_REL);
+}
+
+//' The adjoint backward-work arena of the last solve
+//'
+//' Test hook: for the last solve that set up the arena, the doubles per thread
+//' slice, the slices, how many requests sized at setup went to the heap because
+//' the arena could not serve them (should be 0), and how many period-tape
+//' allocations (always heap) there were.
+//'
+//' @return Named numeric vector \code{perThread}, \code{slots}, \code{spills},
+//'   \code{tapes}.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxAdjWorkStats_() {
+  return NumericVector::create(
+    Named("perThread") = (double)_rxAdjLastPer,
+    Named("slots") = (double)_rxAdjLastSlots,
+    Named("spills") = (double)__atomic_load_n(&_rxAdjWorkSpills, __ATOMIC_RELAXED),
+    Named("tapes") = (double)__atomic_load_n(&_rxAdjWorkTapes, __ATOMIC_RELAXED));
+}
 
 #include "extraDosing.h"
 
@@ -1628,10 +1751,10 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   set(-1);
   int b = get();
   set(old);
-  SEXP ret = PROTECT(Rf_allocVector(INTSXP, 2));
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 2));
   INTEGER(ret)[0] = a;
   INTEGER(ret)[1] = b;
-  UNPROTECT(1);
   return ret;
 }
 static inline int _rxTid(void) {
@@ -1690,6 +1813,8 @@ static inline double *getCurDoseSThread() {
 
 extern rx_solving_options_ind **inds_threadCur;
 extern int inds_threadCurN;
+extern rx_solving_options_ind **inds_threadSubj;
+extern int inds_threadSubjN;
 
 // The individual this thread is currently solving, or NULL between solves.
 static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
@@ -1713,6 +1838,9 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
   inds_thread[rx_get_thread(op->cores)] = *ind;
+  // the random-number helpers read the subject itself through this slot
+  int _tSubj = rx_get_thread(op->cores);
+  if (_tSubj < inds_threadSubjN) inds_threadSubj[_tSubj] = ind;
   // ... and the individual itself, for writes that have to reach the subject
   // rather than the copy (atolRtolFactorC_'s sticky tolerance factor).
   rx_solving_options_ind **_cur = curIndSlot(op);
@@ -1798,6 +1926,14 @@ extern "C" void setZeroMatrix(int which) {
 }
 
 double maxAtolRtolFactor = 0.1;
+// the model's d/dt() reads time (flags["timeDep"]; 1 for models built
+// before the flag): ros54p evaluates df/dt only then or with a covariate
+// changing over the interval
+extern "C" int rxModelTimeDep = 1;
+extern "C" int rxGpuSolveClaim(const char *key);
+extern "C" int rxGpuSolveSlots(void);
+extern "C" void rxGpuSolveOneThread(void);
+extern "C" void rxGpuSolveWorkers(int n);
 
 // Upper bound for a subject's accumulated tolerance MULTIPLIER.
 // `maxAtolRtolFactor` bounds the resulting tolerance, not the multiplier, and
@@ -1835,7 +1971,9 @@ extern "C" void atolRtolFactorC_(double factor) {
   for (int _i = op->neq; _i--;) {
     _atol2[_i]  = min2(_atol2[_i]  * factor, maxAtolRtolFactor);
     _rtol2[_i]  = min2(_rtol2[_i]  * factor, maxAtolRtolFactor);
-    _ssAtol[_i] = min2(_ssAtol[_i] * factor, maxAtolRtolFactor);
+    if (_rxSsHold.empty() || !_rxSsHold[_i]) {
+      _ssAtol[_i] = min2(_ssAtol[_i] * factor, maxAtolRtolFactor);
+    }
     _ssRtol[_i] = min2(_ssRtol[_i] * factor, maxAtolRtolFactor);
   }
 
@@ -1860,6 +1998,113 @@ extern "C" double * getAol(int n, double atol){
 
 extern "C" double * getRol(int n, double rtol) {
   return _globals.grtol2;
+}
+
+extern "C" const int *rxSsHoldMask(void) {
+  return _rxSsHold.empty() ? NULL : _rxSsHold.data();
+}
+
+static inline void rxSsHoldAtol(double *ssAtol, int neq) {
+  int n = min2(neq, (int)_rxSsHold.size());
+  for (int k = 0; k < n; ++k) {
+    if (_rxSsHold[k]) ssAtol[k] = R_PosInf;
+  }
+}
+
+// The compartment a state belongs to: its own name, or for a sensitivity
+// rx__sens_<cmt>_BY_<par>__ the state cmt (either may contain _BY_) whose
+// <par> has a sensitivity for the most states, as a sensitivity parameter has
+// one for every state; the longest such cmt on a tie
+static inline std::string rxSsHoldCmt(const std::string &cur,
+                                      const std::vector<std::string> &base,
+                                      const std::unordered_set<std::string> &all) {
+  if (cur.compare(0, 9, "rx__sens_") != 0 || cur.size() < 11 ||
+      cur.compare(cur.size() - 2, 2, "__") != 0) {
+    return cur;
+  }
+  std::string best = cur;
+  size_t bestN = 0, bestScore = 0;
+  for (const std::string &s : base) {
+    std::string pre = "rx__sens_" + s + "_BY_";
+    if (cur.size() <= pre.size() + 2 || cur.compare(0, pre.size(), pre) != 0) {
+      continue;
+    }
+    std::string par = cur.substr(pre.size(), cur.size() - pre.size() - 2);
+    size_t score = 0;
+    for (const std::string &s2 : base) {
+      score += all.count("rx__sens_" + s2 + "_BY_" + par + "__");
+    }
+    if (score > bestScore || (score == bestScore && s.size() > bestN)) {
+      best = s;
+      bestN = s.size();
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
+// error message, or "" when ssCmt is fine
+static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
+                                 rx_solving_options *op) {
+  _rxSsHold.clear();
+  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
+      mv.size() <= RxMv_state) {
+    return "";
+  }
+  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
+  CharacterVector state = mv[RxMv_state];
+  int nState = min2((int)state.size(), op->neq);
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all;
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    all.insert(cur);
+    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
+  }
+  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
+  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
+  std::vector<std::string> named;
+  for (int j = 0; j < ssCmt.size(); ++j) {
+    std::string cur = (std::string)ssCmt[j];
+    if (neg) cur = cur.substr(1);
+    if (cur.compare(0, 9, "rx__sens_") == 0) {
+      return "'ssCmt' names compartments, not sensitivities like '" + cur + "'";
+    }
+    int k = 0;
+    while (k < nState && (std::string)state[k] != cur) k++;
+    if (k == nState) {
+      return "'ssCmt' names '" + cur + "', which is not a compartment of the model";
+    }
+    if (neg && k >= linB && k < linE) {
+      return "'ssCmt' cannot leave out the linCmt() compartment '" + cur + "'";
+    }
+    named.push_back(cur);
+  }
+  std::vector<int> hold(op->neq, 0);
+  bool any = false;
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    std::string cmt = rxSsHoldCmt(cur, base, all);
+    bool isNamed = std::find(named.begin(), named.end(), cmt) != named.end();
+    if (k >= linB && k < linE) {
+      // the linCmt() block is always advanced, so it has to be named
+      if (!neg && !isNamed && cur.compare(0, 4, "rx__") != 0) {
+        return "'ssCmt' has to name the linCmt() compartment '" + cur + "'";
+      }
+      continue;
+    }
+    // the positive form leaves out only the model's own compartments and
+    // their sensitivities
+    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
+        cur.compare(0, 9, "rx__sens_") != 0) {
+      continue;
+    }
+    hold[k] = neg ? isNamed : !isNamed;
+    any = any || hold[k];
+  }
+  if (any) _rxSsHold.swap(hold);
+  return "";
 }
 
 // Set the current solve's ODE absolute/relative tolerances to exact values (all
@@ -1887,7 +2132,9 @@ extern "C" void rxSetSolveAtolRtol(double atol, double rtol) {
     double *sa = _globals.gssAtolThread + neq*t;
     double *sr = _globals.gssRtolThread + neq*t;
     for (int i = neq; i--;) { a[i]=atol; r[i]=rtol; sa[i]=atol; sr[i]=rtol; }
+    rxSsHoldAtol(sa, neq);
   }
+  rxSsHoldAtol(_globals.gssAtol, neq);
   uint32_t nall = rx->nsub*rx->nsim;
   for (uint32_t s = 0; s < nall; s++) rx->subjects[s].tolFactor = 1.0;
 }
@@ -2034,6 +2281,10 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->delayIni = NULL;
   ind->delayIniCap = 0;
   ind->delayIniN = 0;
+  free(ind->infDurOn);
+  ind->infDurOn = NULL;
+  ind->infDurOnCap = 0;
+  ind->infDurOnN = 0;
   // linCmtB()'s rate / per-origin histories (kept after the solve like
   // delayHist above) and its per-individual carried state are allocated in
   // rxode2lincmt, so they are freed there too.
@@ -2062,6 +2313,7 @@ extern "C" void gFree(){
   _globals.gSampleCov=NULL;
   if (_globals.gsolve != NULL) free(_globals.gsolve);
   _globals.gsolve=NULL;
+  rxAdjWorkSet(NULL, 0, 0);
   if (_globals.gon != NULL) free(_globals.gon);
   _globals.gon=NULL;
   if (_globals.gpars != NULL) free(_globals.gpars);
@@ -2074,10 +2326,15 @@ extern "C" void gFree(){
   _globals.govar=NULL;
   if (_globals.gevid != NULL) free(_globals.gevid);
   _globals.gevid=NULL;
+  _globals.gevid_dfN = 0;
   if (_globals.ginfPair != NULL) free(_globals.ginfPair);
   _globals.ginfPair=NULL;
   if (_globals.gpkSkip != NULL) free(_globals.gpkSkip);
   _globals.gpkSkip=NULL;
+  if (_globals.gdoseRow != NULL) free(_globals.gdoseRow);
+  _globals.gdoseRow=NULL;
+  if (_globals.gaddlParent != NULL) free(_globals.gaddlParent);
+  _globals.gaddlParent=NULL;
   if (_globals.gall_times != NULL) free(_globals.gall_times);
   _globals.gall_times=NULL;
   _globals.gall_times_n = 0;
@@ -2235,11 +2492,14 @@ static std::vector<int> rxPriorElCols(const CharacterVector &elN,
 
 // One candidate matrix: the point estimate with the drawn deviation added
 // into each entry the prior names.  The matrix is symmetric, so an off
-// diagonal is written both ways.
-static arma::mat rxPriorCand(const arma::mat &cur, const arma::mat &base,
+// diagonal is written both ways.  `"invchol"` moves the entries on the
+// inverse Cholesky scale instead.
+static arma::mat rxPriorCand(const rxInvCholJoint &ic,
+                             const arma::mat &cur, const arma::mat &base,
                              const IntegerMatrix &el,
                              const std::vector<int> &col,
                              const NumericVector &dev, int dim) {
+  if (ic.on) return rxInvCholJointCand(ic, cur, dev, col);
   arma::mat cand = cur;
   for (int r = 0; r < el.nrow(); ++r) {
     if (col[r] < 0) continue;
@@ -2265,14 +2525,15 @@ static bool rxPriorUsable(const arma::mat &m) {
 // `rxNearPD()` copies its input into `ret` when it fails, which would give
 // a distance of zero and win the comparison -- so the flag decides, not the
 // distance.
-static bool rxPriorNearest(const std::vector<NumericVector> &keep,
+static bool rxPriorNearest(const rxInvCholJoint &ic,
+                           const std::vector<NumericVector> &keep,
                            const arma::mat &cur, const arma::mat &base,
                            const IntegerMatrix &el,
                            const std::vector<int> &col, int dim,
                            arma::mat &bestMat, NumericVector &bestDev) {
   double best = -1.0;
   for (size_t k = 0; k < keep.size(); ++k) {
-    arma::mat bad = rxPriorCand(cur, base, el, col, keep[k], dim);
+    arma::mat bad = rxPriorCand(ic, cur, base, el, col, keep[k], dim);
     arma::mat np;
     if (!rxNearPD(np, 0.5 * (bad + bad.t()))) continue;
     if (!rxPriorUsable(np)) continue;
@@ -2310,7 +2571,8 @@ static void rxPriorJointMat(NumericMatrix &thetaM,
                             int nCoresRV,
                             int nStud,
                             int priorPdRetry,
-                            const char *what) {
+                            const char *what,
+                            const rxInvCholJoint &ic) {
   if (Rf_isNull(priorOmegaEl)) return;
   IntegerMatrix el = as<IntegerMatrix>(priorOmegaEl);
   if (el.nrow() == 0) return;
@@ -2333,7 +2595,7 @@ static void rxPriorJointMat(NumericMatrix &thetaM,
     // attempt 0 is the row the joint draw already made -- do not waste it
     NumericVector dev = thetaM(i, _);
     std::vector<NumericVector> keep;
-    arma::mat cand = rxPriorCand(cur, base, el, col, dev, dim);
+    arma::mat cand = rxPriorCand(ic, cur, base, el, col, dev, dim);
     for (int k = 1; !rxPriorUsable(cand) && k <= priorPdRetry; ++k) {
       keep.push_back(dev);
       if (k == priorPdRetry) break;
@@ -2343,10 +2605,10 @@ static void rxPriorJointMat(NumericMatrix &thetaM,
                                      thetaIsChol, 1, true, thetaLower,
                                      thetaUpper));
       dev = one(0, _);
-      cand = rxPriorCand(cur, base, el, col, dev, dim);
+      cand = rxPriorCand(ic, cur, base, el, col, dev, dim);
     }
     if (!keep.empty() && !rxPriorUsable(cand)) {
-      if (!rxPriorNearest(keep, cur, base, el, col, dim, cand, dev)) {
+      if (!rxPriorNearest(ic, keep, cur, base, el, col, dim, cand, dev)) {
         rxSolveFree();
         stop(_("could not draw a positive definite '%s' from the prior for study %d after %d tries"),
              what, i + 1, priorPdRetry);
@@ -2361,6 +2623,39 @@ static void rxPriorJointMat(NumericMatrix &thetaM,
   if (nFallback > 0) {
     warning(_("%d of %d studies needed the nearest positive definite '%s' after %d prior draws; those studies are not draws from the stated prior"),
             nFallback, nStud, what, priorPdRetry);
+  }
+}
+
+// `"invchol"` draws the entries on the inverse Cholesky scale, so the
+// thetaMat covariance `cov` is moved there before anything is drawn from it
+static void rxInvCholThetaMat(rxInvCholJoint &ic, arma::mat &cov,
+                              bool &haveCov,
+                              const Nullable<NumericMatrix> &thetaMat,
+                              const bool &thetaIsChol, const RObject &mat,
+                              const bool &matIsChol,
+                              const RObject &priorEl, const char *what) {
+  if (Rf_isNull(priorEl) || thetaMat.isNull() || !rxIs(mat, "matrix")) return;
+  if (matIsChol) {
+    rxSolveFree();
+    stop(_("'%sSeparation=\"invchol\"' needs '%s' as a covariance, not its Cholesky decomposition"),
+         what, what);
+  }
+  IntegerMatrix el = as<IntegerMatrix>(priorEl);
+  RObject elDn = el.attr("dimnames");
+  NumericMatrix tm(thetaMat);
+  if (el.nrow() == 0 || Rf_isNull(elDn) || !tm.hasAttribute("dimnames")) return;
+  if (!haveCov) {
+    arma::mat t = as<arma::mat>(tm);
+    cov = thetaIsChol ? arma::mat(t.t() * t) : t;
+    haveCov = true;
+  }
+  CharacterVector tn = as<CharacterVector>((as<List>(tm.attr("dimnames")))[1]);
+  std::vector<int> col =
+    rxPriorElCols(as<CharacterVector>((as<List>(elDn))[0]), tn);
+  if (!rxInvCholJointSetup(ic, cov, as<arma::mat>(mat), el, col)) {
+    rxSolveFree();
+    stop(_("'%sSeparation=\"invchol\"' needs a positive definite '%s'"),
+         what, what);
   }
 }
 
@@ -2631,9 +2926,32 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
   bool simTheta = false;
   IntegerVector thetaPar(parN.size());
   int i, j, k;
+  rxInvCholJoint omegaIc, sigmaIc;
+  Nullable<NumericMatrix> thetaMatUse = thetaMat;
+  // `Nullable` does not protect what it holds, so this does
+  NumericMatrix thetaMatHold;
+  bool thetaIsCholUse = thetaIsChol;
+  if (simVar) {
+    arma::mat cov;
+    bool haveCov = false;
+    if (omegaSeparation == "invchol") {
+      rxInvCholThetaMat(omegaIc, cov, haveCov, thetaMat, thetaIsChol, omega,
+                        omegaIsChol, priorOmegaEl, "omega");
+    }
+    if (sigmaSeparation == "invchol") {
+      rxInvCholThetaMat(sigmaIc, cov, haveCov, thetaMat, thetaIsChol, sigma,
+                        sigmaIsChol, priorSigmaEl, "sigma");
+    }
+    if (omegaIc.on || sigmaIc.on) {
+      thetaMatHold = wrap(cov);
+      thetaMatHold.attr("dimnames") = NumericMatrix(thetaMat).attr("dimnames");
+      thetaMatUse = Nullable<NumericMatrix>(thetaMatHold);
+      thetaIsCholUse = false;
+    }
+  }
   rxSimTheta(thetaN, parN, thetaPar, thetaM, simTheta,
-             thetaMat, thetaLower, thetaUpper, thetaDf,
-             thetaIsChol, nStud, nCoresRV, simVariability);
+             thetaMatUse, thetaLower, thetaUpper, thetaDf,
+             thetaIsCholUse, nStud, nCoresRV, simVariability);
   bool simOmega = false;
   bool omegaSep=false;
   NumericMatrix omegaM;
@@ -2643,14 +2961,15 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
 
   if (nSub > 1 && rxIsNull(omega)){
     // rxSolveFree();
-    warning(_("multi-subject simulation without without 'omega'"));
+    warning(_("multi-subject simulation without 'omega'"));
   }
   // "tnpri" draws every entry from the `thetaMat`, so an entry it carries
   // no variance for stays at its estimate rather than coming from the
   // `dfSub` inverse Wishart (#1388).  Only when the joint draw will run:
   // without `priorOmegaEl` (a direct `rxSimThetaOmega()` call) it would
   // leave nothing to seed the per-study list.
-  double dfSubSim = (omegaSeparation == "tnpri" && !Rf_isNull(priorOmegaEl)) ? 0.0 : dfSub;
+  double dfSubSim = ((omegaSeparation == "tnpri" || omegaSeparation == "invchol") &&
+                     !Rf_isNull(priorOmegaEl)) ? 0.0 : dfSub;
   rxSimOmega(simOmega, omegaSep, omegaM, omegaN, omegaMC,
              omegaList, thetaN, thetaM, "omega", omega, omegaDf,
              omegaLower, omegaUpper, omegaIsChol,
@@ -2668,8 +2987,8 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
   // both it and the drawn `thetaM`.
   if (simOmega && simVar) {
     rxPriorJointMat(thetaM, thetaN, omegaList, omegaM, omegaN, priorOmegaEl,
-                    thetaMat, thetaDf, thetaIsChol, thetaLower, thetaUpper,
-                    nCoresRV, nStud, priorPdRetry, "omega");
+                    thetaMatUse, thetaDf, thetaIsCholUse, thetaLower, thetaUpper,
+                    nCoresRV, nStud, priorPdRetry, "omega", omegaIc);
   }
   arma::mat tmp = as<arma::mat>(omegaM);
   if (tmp.is_zero()) {
@@ -2681,7 +3000,8 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
   CharacterVector sigmaN;
   NumericMatrix sigmaMC;
   List sigmaList;
-  double dfObsSim = (sigmaSeparation == "tnpri" && !Rf_isNull(priorSigmaEl)) ? 0.0 : dfObs;
+  double dfObsSim = ((sigmaSeparation == "tnpri" || sigmaSeparation == "invchol") &&
+                     !Rf_isNull(priorSigmaEl)) ? 0.0 : dfObs;
   rxSimOmega(simSigma, sigmaSep, sigmaM, sigmaN, sigmaMC,
              sigmaList, thetaN, thetaM, "sigma", sigma, sigmaDf,
              sigmaLower, sigmaUpper, sigmaIsChol,
@@ -2692,8 +3012,8 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
   bool sigmaByStudy = (dfObs > 0 || !Rf_isNull(priorSigmaEl));
   if (simSigma && simVar) {
     rxPriorJointMat(thetaM, thetaN, sigmaList, sigmaM, sigmaN, priorSigmaEl,
-                    thetaMat, thetaDf, thetaIsChol, thetaLower, thetaUpper,
-                    nCoresRV, nStud, priorPdRetry, "sigma");
+                    thetaMatUse, thetaDf, thetaIsCholUse, thetaLower, thetaUpper,
+                    nCoresRV, nStud, priorPdRetry, "sigma", sigmaIc);
   }
 
   tmp = as<arma::mat>(sigmaM);
@@ -3143,6 +3463,7 @@ LogicalVector rxSolveFree(){
     // Only the main thread should be freeing the solver.
     return LogicalVector::create(false);
   }
+  _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();
   if (!_globals.alloc) return true;
@@ -3560,6 +3881,311 @@ static inline SEXP rxSolve_update(const RObject &object,
 // This is useful when there is an event table without any
 // observations in it.  This is the way that deSolve/mrgsolve handles
 // events.
+// The sampling times rxSolve() adds to an event table without observations,
+// from rxControl's from/to/by/length.out (to defaults to the last TIME + 24)
+static inline NumericVector rxEv1SampleTimes(const List &rxControl,
+                                             List evTrans,
+                                             rx_solve *rx) {
+  int lenOut = 200;
+  double by = NA_REAL;
+  double to;
+  double from = 0.0;
+  NumericVector tmp;
+  IntegerVector tmpI;
+  if (rxIsNumInt(rxControl[Rxc_from])){
+    tmp = asNv(rxControl[Rxc_from], "from");
+    if (tmp.size() != 1){
+      rxSolveFree();
+      stop(_("'from' must be of length 1"));
+    }
+    from = tmp[0];
+  }
+  if (rxIsNumInt(rxControl[Rxc_to])){
+    tmp = asNv(rxControl[Rxc_to], "to");
+    if (tmp.size() != 1){
+      rxSolveFree();
+      stop(_("'to' must be of length 1"));
+    }
+    to = tmp[0];
+  } else {
+    to = (max(as<NumericVector>(evTrans["TIME"]))+24);
+  }
+  if (rxIsNumInt(rxControl[Rxc_by])){
+    tmp = asNv(rxControl[Rxc_by], "by");
+    if (tmp.size() != 1){
+      rxSolveFree();
+      stop(_("'by' must be of length 1"));
+    }
+    by = tmp[0];
+  }
+  if (rxIsNumInt(rxControl[Rxc_length_out])){
+    tmpI = asIv(rxControl[Rxc_length_out], "length.out");
+    if (tmpI.size() != 1){
+      rxSolveFree();
+      stop(_("'length.out' must be of length 1"));
+    }
+    lenOut = tmpI[0];
+    if (!ISNA(by)){
+      // Matches seq(0,1,by=0.1,length.out=3)
+      rxSolveFree();
+      stop(_("cannot use both 'by' and 'length.out' for rxode2 simulations"));
+    }
+    by = (to-from)/(lenOut-1);
+  } else if (ISNA(by)) {
+    lenOut=200;
+    by = (to-from)/(lenOut-1);
+  } else {
+    lenOut= (int)((to-from)/by+1.0);
+  }
+  NumericVector newObs(lenOut);
+  // ((to - from)/(length.out - 1))
+  for (int i = lenOut; i--;){
+    newObs[i]=by*i+from;
+  }
+  rx->nobs2 = lenOut;
+  return newObs;
+}
+
+// An rxEt event table without observations gets rxSolve()'s sampling times
+static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
+                                   RObject &ev1, rxSolve_t* rxSolveDat,
+                                   rx_solve *rx, Function &etTransR) {
+  CharacterVector cls = ev1.attr("class");
+  List etE = cls.attr(".rxode2.lst");
+  int nobs = asInt(etE["nobs"], "nobs");
+  if (nobs != 0) return;
+  // KEEP/DROP?
+  if (rxSolveDat->hasICov) {
+    Rf_warningcall(R_NilValue, "'iCov' ignored when there are no samples/observations in the input dataset");
+  }
+  List ev1a;
+  {
+    // no 'iCov' here: quiet its string-comparison warnings
+    rxEtTransStrCmpQuietGuard strCmpQuiet(rxSolveDat->hasICov);
+    ev1a = etTransR(ev1, obj, rxSolveDat->hasCmt,
+                    false, false, true, R_NilValue,
+                    rxControl[Rxc_keepF],
+                    rxControl[Rxc_addlKeepsCov],
+                    rxControl[Rxc_addlDropSs],
+                    rxControl[Rxc_ssAtDoseTime],
+                    R_NilValue,
+                    rxControlTieOrder(rxControl),
+                    rxControlResetCancelsPending(rxControl));
+  }
+  rxSolveDat->labelID=true;
+  CharacterVector tmpC = ev1a.attr("class");
+  List tmpL = tmpC.attr(".rxode2.lst");
+  rxSolveDat->idLevels = asCv(tmpL[RxTrans_idLvl], "idLvl");
+  List keep = tmpL[0];
+  keepFcov=keep;
+  keepFcovType = tmpL[1];
+  rx->nKeepF = keepFcov.size();
+  NumericVector newObs = rxEv1SampleTimes(rxControl, ev1a, rx);
+  Function etFun = getRxFn("et");
+  ev1 = etFun(ev1, wrap(newObs));
+  {
+    rxEtTransStrCmpQuietGuard strCmpQuiet(rxSolveDat->hasICov);
+    ev1 = etTransR(ev1, obj, rxSolveDat->hasCmt,
+                   false, false, false, R_NilValue,
+                   rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
+                   rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
+                   R_NilValue,
+                   rxControlTieOrder(rxControl),
+                   rxControlResetCancelsPending(rxControl));
+  }
+}
+
+// Each hom group's first translated row and row count (-1/0 when it has none)
+static inline void rxEv1HomGroupRows(const IntegerVector &idKeep, int nHomGroups,
+                                     std::vector<int> &rowStart,
+                                     std::vector<int> &rowLen) {
+  for (int _i = 0; _i < idKeep.size(); ++_i) {
+    int rid = idKeep[_i];
+    if (rid < 1 || rid > nHomGroups) continue;
+    int gi = rid - 1;
+    if (rowStart[gi] == -1) rowStart[gi] = _i;
+    rowLen[gi]++;
+  }
+}
+
+// One keep vector with each group's rows repeated once per real id
+static inline NumericVector rxEv1ExpandKeepOne(const NumericVector &cur, int expandedRows,
+                                               const List &homGroups0,
+                                               const std::vector<int> &rowStart,
+                                               const std::vector<int> &rowLen) {
+  NumericVector out(expandedRows, NA_REAL);
+  int at = 0;
+  for (int gi = 0; gi < homGroups0.size(); ++gi) {
+    if (rowStart[gi] == -1 || rowLen[gi] == 0) continue;
+    int reps = Rf_length(homGroups0[gi]);
+    for (int rep = 0; rep < reps; ++rep) {
+      std::copy(cur.begin() + rowStart[gi],
+                cur.begin() + rowStart[gi] + rowLen[gi],
+                out.begin() + at);
+      at += rowLen[gi];
+    }
+  }
+  return out;
+}
+
+// Homogeneous/grouped event tables share representative translated rows across
+// multiple real IDs; keep vectors must be expanded to match per-subject output order.
+static inline void rxEv1ExpandKeepHomGroups(const RObject &ev1) {
+  SEXP homGroupsS0 = Rf_getAttrib(ev1, Rf_install("rxHomGroups"));
+  if (Rf_isNull(homGroupsS0) || keepFcov.size() == 0) return;
+  DataFrame evDf = as<DataFrame>(ev1);
+  IntegerVector idKeep = as<IntegerVector>(evDf[0]);
+  int nRowsKeep = idKeep.size();
+  List homGroups0 = as<List>(homGroupsS0);
+  int nHomGroups = homGroups0.size();
+  std::vector<int> rowStart(nHomGroups, -1);
+  std::vector<int> rowLen(nHomGroups, 0);
+  rxEv1HomGroupRows(idKeep, nHomGroups, rowStart, rowLen);
+  int expandedRows = 0;
+  for (int gi = 0; gi < nHomGroups; ++gi) {
+    if (rowStart[gi] == -1 || rowLen[gi] == 0) continue;
+    expandedRows += rowLen[gi] * Rf_length(homGroups0[gi]);
+  }
+  if (expandedRows <= 0 || expandedRows == nRowsKeep) return;
+  for (int _k = 0; _k < keepFcov.size(); ++_k) {
+    NumericVector cur = as<NumericVector>(keepFcov[_k]);
+    if (cur.size() != nRowsKeep) continue;
+    keepFcov[_k] = rxEv1ExpandKeepOne(cur, expandedRows, homGroups0, rowStart, rowLen);
+  }
+}
+
+// Column positions of the translated table, cens/limit when it has them
+static inline void rxEv1SetColumns(List &tmpL) {
+  rxcEvid = 2;
+  rxcTime = 1;
+  rxcAmt = 3;
+  rxcId = 0;
+  rxcDv = 5;
+  rxcIi = 4;
+  int censAdd = as<int>(tmpL["censAdd"]);
+  int limitAdd = as<int>(tmpL["limitAdd"]);
+  if (censAdd == 1 && limitAdd == 1) {
+    rxcCens = 6;
+    rxcLimit = 7;
+  } else if (censAdd == 1){
+    rxcCens = 6;
+    rxcLimit = -1;
+  } else if (limitAdd == 1){
+    rxcCens = -1;
+    rxcLimit = 6;
+  } else {
+    rxcCens = -1;
+    rxcLimit = -1;
+  }
+}
+
+// The keep covariates of a translated table
+static inline void rxEv1SetKeep(List &tmpL) {
+  List keep0 = tmpL[RxTrans_keepL];
+  List keep = keep0[0];
+  _rxModels[".fkeep"] = keep0;
+  keepFcov=keep;
+  keepFcovType = keep0[1];
+}
+
+// No class is "rxEtTrans" (a translated table is "rxEtTran"), so every data
+// frame, translated or not, goes through etTransR(): it re-translates a
+// table made for another model and returns one made for this model as it
+// is.  Skipping translated tables here would solve one made for another
+// model with that model's layout.
+static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
+                                 RObject &ev1, rxSolve_t* rxSolveDat,
+                                 rx_solve *rx, Function &etTransR) {
+  List ev1k;
+  {
+    rxEtTransStrCmpQuietGuard strCmpQuiet(rxSolveDat->hasICov);
+    ev1k = etTransR(ev1, obj, rxSolveDat->hasCmt,
+                    false, false, true, R_NilValue,
+                    rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
+                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
+                    R_NilValue,
+                    rxControlTieOrder(rxControl),
+                    rxControlResetCancelsPending(rxControl));
+  }
+  CharacterVector tmpCk = ev1k.attr("class");
+  List tmpLk = tmpCk.attr(".rxode2.lst");
+  if (asInt(tmpLk[RxTrans_nobs], "nobs") == 0) {
+    rxSolveDat->labelID=true;
+    rxSolveDat->idLevels = asCv(tmpLk[RxTrans_idLvl], "idLvl");
+    rxEv1SetKeep(tmpLk);
+    rx->nKeepF = keepFcov.size();
+    NumericVector newObs = rxEv1SampleTimes(rxControl, ev1k, rx);
+    Function asEtFun = getRxFn("as.et");
+    Function etFun = getRxFn("et");
+    RObject evEt = asEtFun(ev1);
+    evEt = etFun(evEt, wrap(newObs));
+    ev1 = etTransR(evEt, obj, rxSolveDat->hasCmt,
+                   false, false, false, R_NilValue,
+                   rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
+                   rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
+                   rxControl[Rxc_iCov],
+                   rxControlTieOrder(rxControl),
+                   rxControlResetCancelsPending(rxControl));
+  } else if (Rf_isNull(rxControl[Rxc_iCov])) {
+    // Same arguments as ev1k; reuse it rather than translating twice
+    ev1 = ev1k;
+  } else {
+    ev1 = etTransR(ev1, obj, rxSolveDat->hasCmt,
+                   false, false, true, R_NilValue,
+                   rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
+                   rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
+                   rxControl[Rxc_iCov],
+                   rxControlTieOrder(rxControl),
+                   rxControlResetCancelsPending(rxControl));
+  }
+  rxSolveDat->labelID=true;
+  CharacterVector tmpC = ev1.attr("class");
+  List tmpL = tmpC.attr(".rxode2.lst");
+  rxSolveDat->idLevels = asCv(tmpL[RxTrans_idLvl], "idLvl");
+  rxEv1SetKeep(tmpL);
+  rxEv1ExpandKeepHomGroups(ev1);
+  rx->nKeepF = keepFcov.size();
+  rxEv1SetColumns(tmpL);
+}
+
+// One factor's levels: its name, then each level
+static inline void rxEv1AddFactor(rx_solve *rx, const char *name, SEXP lvl) {
+  int len = Rf_length(lvl);
+  addLine(&(rx->factorNames), "%s", name);
+  for (int i = 0; i < len; i++) {
+    addLine(&(rx->factors), "%s", CHAR(STRING_ELT(lvl, i)));
+  }
+  rx->factorNs[rx->hasFactors++] = len;
+}
+
+// SETUP factors for ID=="" and CMT="" etc
+static inline void rxEv1SetFactors(rx_solve *rx, const RObject &ev1,
+                                   rxSolve_t* rxSolveDat) {
+  CharacterVector cls = ev1.attr("class");
+  List tmpL = cls.attr(".rxode2.lst");
+  rx->nobs2 = asInt(tmpL[RxTrans_nobs], "nobs");
+  rxSolveDat->convertInt = (asInt(tmpL[RxTrans_idInfo], "idInfo")==1);
+  CharacterVector clsEt = Rf_getAttrib(ev1, R_ClassSymbol);
+  List e = clsEt.attr(".rxode2.lst");
+  lineIni(&(rx->factors));
+  lineIni(&(rx->factorNames));
+  // ID factors are always present in etTrans; explicit in errors/call ID==""
+  rxEv1AddFactor(rx, "ID", e[RxTrans_idLvl]);
+  // CMT may or may not be present, but the compartment info is present
+  rxEv1AddFactor(rx, "CMT", e[RxTrans_cmtInfo]);
+  List lvlInfo = e[RxTrans_levelInfo];
+  SEXP lvlInfoN = lvlInfo.attr("names");
+  for (int i = Rf_length(lvlInfoN);i--;){
+    SEXP cur = lvlInfo[i];
+    if (Rf_isNull(cur)) continue;
+    rxEv1AddFactor(rx, CHAR(STRING_ELT(lvlInfoN, i)), cur);
+    if (rx->hasFactors >= 500){
+      rxSolveFree();
+      stop(_("rxode2 only supports 500 factors"));
+    }
+  }
+}
+
 static inline void rxSolve_ev1Update(const RObject &obj,
                                      const List &rxControl,
                                      const Nullable<CharacterVector> &specParams,
@@ -3567,319 +4193,19 @@ static inline void rxSolve_ev1Update(const RObject &obj,
                                      const RObject &params,
                                      RObject &ev1,
                                      const RObject &inits,
-                                                                        rxSolve_t* rxSolveDat){
-                                     rx_solve* rx = getRxSolve_();
-                                     Function etTransR = getRxFn("etTrans");
-                                     if (rxIs(ev1, "rxEt")) {
-                                       CharacterVector cls = ev1.attr("class");
-                                       List etE = cls.attr(".rxode2.lst");
-                                       int nobs = asInt(etE["nobs"], "nobs");
-                                       if (nobs == 0){
-                                         // KEEP/DROP?
-                                         if (rxSolveDat->hasICov) {
-                                           Rf_warningcall(R_NilValue, "'iCov' ignored when there are no samples/observations in the input dataset");
-                                         }
-                                         List ev1a = etTransR(ev1, obj, rxSolveDat->hasCmt,
-                                                              false, false, true, R_NilValue,
-                                                              rxControl[Rxc_keepF],
-                                                              rxControl[Rxc_addlKeepsCov],
-                                                              rxControl[Rxc_addlDropSs],
-                                                              rxControl[Rxc_ssAtDoseTime],
-                                                              R_NilValue);
-      rxSolveDat->labelID=true;
-      CharacterVector tmpC = ev1a.attr("class");
-      List tmpL = tmpC.attr(".rxode2.lst");
-      rxSolveDat->idLevels = asCv(tmpL[RxTrans_idLvl], "idLvl");
-      List keep0 = tmpL[RxTrans_keepL];
-      List keep = tmpL[0];
-      keepFcov=keep;
-      keepFcovType = tmpL[1];
-      rx->nKeepF = keepFcov.size();
-      int lenOut = 200;
-      double by = NA_REAL;
-      double to;
-      double from = 0.0;
-      NumericVector tmp;
-      IntegerVector tmpI;
-      if (rxIsNumInt(rxControl[Rxc_from])){
-        tmp = asNv(rxControl[Rxc_from], "from");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'from' must be of length 1"));
-        }
-        from = tmp[0];
-      }
-      if (rxIsNumInt(rxControl[Rxc_to])){
-        tmp = asNv(rxControl[Rxc_to], "to");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'to' must be of length 1"));
-        }
-        to = tmp[0];
-      } else {
-        to = (max(as<NumericVector>(ev1a["TIME"]))+24);
-      }
-      if (rxIsNumInt(rxControl[Rxc_by])){
-        tmp = asNv(rxControl[Rxc_by], "by");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'by' must be of length 1"));
-        }
-        by = tmp[0];
-      }
-      if (rxIsNumInt(rxControl[Rxc_length_out])){
-        tmpI = asIv(rxControl[Rxc_length_out], "length.out");
-        if (tmpI.size() != 1){
-          rxSolveFree();
-          stop(_("'length.out' must be of length 1"));
-        }
-        lenOut = tmpI[0];
-        if (!ISNA(by)){
-          // Matches seq(0,1,by=0.1,length.out=3)
-          rxSolveFree();
-          stop(_("cannot use both 'by' and 'length.out' for rxode2 simulations"));
-        }
-        by = (to-from)/(lenOut-1);
-      } else if (ISNA(by)) {
-        lenOut=200;
-        by = (to-from)/(lenOut-1);
-      } else {
-        lenOut= (int)((to-from)/by+1.0);
-      }
-      NumericVector newObs(lenOut);
-      // ((to - from)/(length.out - 1))
-      for (int i = lenOut; i--;){
-        newObs[i]=by*i+from;
-      }
-      rx->nobs2 = lenOut;
-      Function etFun = getRxFn("et");
-      ev1 = etFun(ev1, wrap(newObs));
-      ev1 = etTransR(ev1, obj, rxSolveDat->hasCmt,
-                     false, false, false, R_NilValue,
-                     rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
-                     rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
-                     R_NilValue);
-    }
+                                     rxSolve_t* rxSolveDat){
+  rx_solve* rx = getRxSolve_();
+  Function etTransR = getRxFn("etTrans");
+  if (rxIs(ev1, "rxEt")) {
+    rxEv1UpdateRxEt(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
-  // No class is "rxEtTrans" (a translated table is "rxEtTran"), so every data
-  // frame, translated or not, goes through etTransR(): it re-translates a
-  // table made for another model and returns one made for this model as it
-  // is.  Skipping translated tables here would solve one made for another
-  // model with that model's layout.
   if (rxIs(ev1, "data.frame") && !rxIs(ev1, "rxEtTrans")) {
-    List ev1k = etTransR(ev1, obj, rxSolveDat->hasCmt,
-                         false, false, true, R_NilValue,
-                         rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
-                         rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
-                         R_NilValue);
-    CharacterVector tmpCk = ev1k.attr("class");
-    List tmpLk = tmpCk.attr(".rxode2.lst");
-    if (asInt(tmpLk[RxTrans_nobs], "nobs") == 0) {
-      int lenOut = 200;
-      double by = NA_REAL;
-      double to;
-      double from = 0.0;
-      NumericVector tmp;
-      IntegerVector tmpI;
-      rxSolveDat->labelID=true;
-      rxSolveDat->idLevels = asCv(tmpLk[RxTrans_idLvl], "idLvl");
-      List keep0 = tmpLk[RxTrans_keepL];
-      List keep = keep0[0];
-      _rxModels[".fkeep"] = keep0;
-      keepFcov=keep;
-      keepFcovType = keep0[1];
-      rx->nKeepF = keepFcov.size();
-      if (rxIsNumInt(rxControl[Rxc_from])){
-        tmp = asNv(rxControl[Rxc_from], "from");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'from' must be of length 1"));
-        }
-        from = tmp[0];
-      }
-      if (rxIsNumInt(rxControl[Rxc_to])){
-        tmp = asNv(rxControl[Rxc_to], "to");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'to' must be of length 1"));
-        }
-        to = tmp[0];
-      } else {
-        to = (max(as<NumericVector>(ev1k["TIME"]))+24);
-      }
-      if (rxIsNumInt(rxControl[Rxc_by])){
-        tmp = asNv(rxControl[Rxc_by], "by");
-        if (tmp.size() != 1){
-          rxSolveFree();
-          stop(_("'by' must be of length 1"));
-        }
-        by = tmp[0];
-      }
-      if (rxIsNumInt(rxControl[Rxc_length_out])){
-        tmpI = asIv(rxControl[Rxc_length_out], "length.out");
-        if (tmpI.size() != 1){
-          rxSolveFree();
-          stop(_("'length.out' must be of length 1"));
-        }
-        lenOut = tmpI[0];
-        if (!ISNA(by)){
-          rxSolveFree();
-          stop(_("cannot use both 'by' and 'length.out' for rxode2 simulations"));
-        }
-        by = (to-from)/(lenOut-1);
-      } else if (ISNA(by)) {
-        lenOut=200;
-        by = (to-from)/(lenOut-1);
-      } else {
-        lenOut= (int)((to-from)/by+1.0);
-      }
-      NumericVector newObs(lenOut);
-      for (int i = lenOut; i--;){
-        newObs[i]=by*i+from;
-      }
-      rx->nobs2 = lenOut;
-      Function asEtFun = getRxFn("as.et");
-      Function etFun = getRxFn("et");
-      RObject evEt = asEtFun(ev1);
-      evEt = etFun(evEt, wrap(newObs));
-      ev1 = etTransR(evEt, obj, rxSolveDat->hasCmt,
-                     false, false, false, R_NilValue,
-                     rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
-                     rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
-                     rxControl[Rxc_iCov]);
-    } else {
-      ev1 = etTransR(ev1, obj, rxSolveDat->hasCmt,
-                     false, false, true, R_NilValue,
-                     rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
-                     rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
-                     rxControl[Rxc_iCov]);
-    }
-    rxSolveDat->labelID=true;
-    CharacterVector tmpC = ev1.attr("class");
-    List tmpL = tmpC.attr(".rxode2.lst");
-    rxSolveDat->idLevels = asCv(tmpL[RxTrans_idLvl], "idLvl");
-    List keep0 = tmpL[RxTrans_keepL];
-    List keep = keep0[0];
-    _rxModels[".fkeep"] = keep0;
-    keepFcov=keep;
-    keepFcovType = keep0[1];
-    // Homogeneous/grouped event tables share representative translated rows across
-    // multiple real IDs; keep vectors must be expanded to match per-subject output order.
-    SEXP homGroupsS0 = Rf_getAttrib(ev1, Rf_install("rxHomGroups"));
-    if (!Rf_isNull(homGroupsS0) && keepFcov.size() > 0) {
-      DataFrame evDf = as<DataFrame>(ev1);
-      IntegerVector idKeep = as<IntegerVector>(evDf[0]);
-      int nRowsKeep = idKeep.size();
-      List homGroups0 = as<List>(homGroupsS0);
-      int nHomGroups = homGroups0.size();
-      std::vector<int> rowStart(nHomGroups, -1);
-      std::vector<int> rowLen(nHomGroups, 0);
-      for (int _i = 0; _i < nRowsKeep; ++_i) {
-        int rid = idKeep[_i];
-        if (rid >= 1 && rid <= nHomGroups) {
-          int gi = rid - 1;
-          if (rowStart[gi] == -1) rowStart[gi] = _i;
-          rowLen[gi]++;
-        }
-      }
-      int expandedRows = 0;
-      for (int gi = 0; gi < nHomGroups; ++gi) {
-        if (rowStart[gi] == -1 || rowLen[gi] == 0) continue;
-        expandedRows += rowLen[gi] * Rf_length(homGroups0[gi]);
-      }
-      if (expandedRows > 0 && expandedRows != nRowsKeep) {
-        for (int _k = 0; _k < keepFcov.size(); ++_k) {
-          NumericVector cur = as<NumericVector>(keepFcov[_k]);
-          if (cur.size() != nRowsKeep) continue;
-          NumericVector out(expandedRows, NA_REAL);
-          int at = 0;
-          for (int gi = 0; gi < nHomGroups; ++gi) {
-            if (rowStart[gi] == -1 || rowLen[gi] == 0) continue;
-            int reps = Rf_length(homGroups0[gi]);
-            for (int rep = 0; rep < reps; ++rep) {
-              std::copy(cur.begin() + rowStart[gi],
-                        cur.begin() + rowStart[gi] + rowLen[gi],
-                        out.begin() + at);
-              at += rowLen[gi];
-            }
-          }
-          keepFcov[_k] = out;
-        }
-      }
-    }
-    rx->nKeepF = keepFcov.size();
-    rxcEvid = 2;
-    rxcTime = 1;
-    rxcAmt  = 3;
-    rxcId   = 0;
-    rxcDv   = 5;
-    rxcIi   = 4;
-    int censAdd = as<int>(tmpL["censAdd"]);
-    int limitAdd = as<int>(tmpL["limitAdd"]);
-    if (censAdd == 1 && limitAdd == 1) {
-      rxcCens = 6;
-      rxcLimit = 7;
-    } else if (censAdd == 1){
-      rxcCens = 6;
-      rxcLimit = -1;
-    } else if (limitAdd == 1){
-      rxcCens  = -1;
-      rxcLimit = 6;
-    } else {
-      rxcCens  = -1;
-      rxcLimit = -1;
-    }
+    rxEv1UpdateDf(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
   rx->hasFactors=0;
   if (rxIs(ev1, "rxEtTran")) {
-    CharacterVector cls = ev1.attr("class");
-    List tmpL = cls.attr(".rxode2.lst");
-    rx->nobs2 = asInt(tmpL[RxTrans_nobs], "nobs");
-    rxSolveDat->convertInt = (asInt(tmpL[RxTrans_idInfo], "idInfo")==1);
-    CharacterVector clsEt = Rf_getAttrib(ev1, R_ClassSymbol);
-    List e   = clsEt.attr(".rxode2.lst");
-    // SETUP factors for ID=="" and CMT="" etc
-    lineIni(&(rx->factors));
-    lineIni(&(rx->factorNames));
-    SEXP idLvl = e[RxTrans_idLvl];
-    // Extract ID levels so you can be more explicit in errors/call ID==""
-    int len = Rf_length(idLvl);
-    // ID factors are always present in etTrans
-    addLine(&(rx->factorNames), "%s", "ID");
-    for (int i = 0; i < len; i++) {
-      addLine(&(rx->factors), "%s", CHAR(STRING_ELT(idLvl, i)));
-    }
-    rx->factorNs[rx->hasFactors++] = len;
-    // CMT may or may not be present, but the compartment info is present
-    SEXP cmtLvl = e[RxTrans_cmtInfo];
-    len = Rf_length(cmtLvl);
-    addLine(&(rx->factorNames), "%s", "CMT");
-    for (int i = 0; i < len; i++) {
-      addLine(&(rx->factors), "%s",
-              CHAR(STRING_ELT(cmtLvl, i)));
-    }
-    rx->factorNs[rx->hasFactors++] = len;
-    List lvlInfo = e[RxTrans_levelInfo];
-    SEXP lvlInfoN = lvlInfo.attr("names");
-    for (int i = Rf_length(lvlInfoN);i--;){
-      SEXP cur = lvlInfo[i];
-      if (!Rf_isNull(cur)){
-        len = Rf_length(cur);
-        addLine(&(rx->factorNames), "%s",
-                CHAR(STRING_ELT(lvlInfoN, i)));
-        for (int j = 0; j < len; ++j) {
-          addLine(&(rx->factors), "%s",
-                  CHAR(STRING_ELT(cur, j)));
-        }
-        rx->factorNs[rx->hasFactors++] = len;
-        if (rx->hasFactors >= 500){
-          rxSolveFree();
-          stop(_("rxode2 only supports 500 factors"));
-        }
-      }
-    }
+    rxEv1SetFactors(rx, ev1, rxSolveDat);
   }
-  // Rcpp::print(ev1);
   _rxModels[".lastEv1"] = ev1;
 }
 
@@ -3901,19 +4227,21 @@ static inline unsigned int rxExpandHomGroupCounts(rx_solve *rx,
   for (int _hg = 0; _hg < nHg; ++_hg) {
     nSub0 += Rf_length(hgl[_hg]);
   }
-  int nall = 0, nobs = 0, nobs2 = 0, evid9 = 0;
+  int nall = 0, nobs = 0, nobs2 = 0, evid9 = 0, nknot = 0;
   for (int _j = 0; _j < evid.size(); ++_j) {
     int _gi = id[_j] - 1;
     int _mult = (_gi >= 0 && _gi < nHg) ? Rf_length(hgl[_gi]) : 1;
     nall += _mult;
     if (isObs(evid[_j])) nobs += _mult;
     if (evid[_j] == 0) nobs2 += _mult;
-    if (evid[_j] == 9) evid9 += _mult;
+    if (isHiddenEvid(evid[_j])) evid9 += _mult;
+    if (evid[_j] == 8) nknot += _mult;
   }
   rx->nall = nall;
   rx->nobs = nobs;
   rx->nobs2 = nobs2;
   rx->nevid9 = evid9;
+  rx->nknot = nknot;
   return nSub0;
 }
 
@@ -4000,6 +4328,7 @@ static inline void rxSolve_simulate(const RObject &obj,
 
   op->ncoresRV = nCoresRV;
   rx->nevid9 = 0;
+  rx->nknot = 0;
 
   if (!thetaMat.isNull() || !rxIsNull(omega) || !rxIsNull(sigma)){
     // Simulated Variable3
@@ -4033,7 +4362,8 @@ static inline void rxSolve_simulate(const RObject &obj,
           }
           if (isObs(evid[j])) rx->nobs++;
           if (evid[j] == 0) rx->nobs2++;
-          if (evid[j] == 9) evid9++;
+          if (isHiddenEvid(evid[j])) evid9++;
+          if (evid[j] == 8) rx->nknot++;
         }
         rx->nevid9 = evid9;
         // Get true number of subjects if this is a homogenous event table.
@@ -4048,7 +4378,8 @@ static inline void rxSolve_simulate(const RObject &obj,
         for (unsigned int j =rx->nall; j--;){
           if (isObs(evid[j])) rx->nobs++;
           if (evid[j] == 0) rx->nobs2++;
-          if (evid[j] == 9) evid9++;
+          if (isHiddenEvid(evid[j])) evid9++;
+          if (evid[j] == 8) rx->nknot++;
         }
         rx->nevid9= evid9;
       }
@@ -4272,6 +4603,26 @@ static inline double rxHmaxMean(double mean, double ss, double n, double hmaxSd)
   return mean + hmaxSd*sqrt(ss/(n-1));
 }
 
+// Loads *dst from the event table's `attr` attribute, 1-based (record,
+// linked) row pairs, stored as the offset from the record to its linked row
+static inline void rxSolve_loadRowLink(SEXP ev1, int nr, const char *attr,
+                                       int **dst) {
+  if (*dst != NULL) free(*dst);
+  *dst = NULL;
+  SEXP linkS = Rf_getAttrib(ev1, Rf_install(attr));
+  if (TYPEOF(linkS) != INTSXP || Rf_length(linkS) < 2) return;
+  *dst = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
+  if (*dst == NULL){
+    rxSolveFree();
+    stop(_("can not allocate enough memory to load record types"));
+  }
+  int *ip = INTEGER(linkS);
+  for (int k = 0; k + 1 < Rf_length(linkS); k += 2) {
+    int r0 = ip[k] - 1, p0 = ip[k+1] - 1;
+    if (r0 >= 0 && r0 < nr && p0 >= 0 && p0 < r0) (*dst)[r0] = p0 - r0;
+  }
+}
+
 // This loops through the data to put each individual into the
 // approiate data structure.
 // At the same time calculate hmax per individual as well
@@ -4339,6 +4690,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       rxSolveFree();
       stop(_("can not allocate enough memory to load 'evid'"));
     }
+    _globals.gevid_dfN = (int64_t)dfN;
     std::copy(evid.begin(),evid.end(), &_globals.gevid[0]);
     _globals.gidose = _globals.gevid + evid.size();
     _globals.gcens = _globals.gidose + evid.size();
@@ -4353,7 +4705,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     SEXP infPairS = Rf_getAttrib(ev1, Rf_install("rxInfPair"));
     if (TYPEOF(infPairS) == INTSXP && Rf_length(infPairS) > 1) {
       int nr = evid.size();
-      _globals.ginfPair = (int*)calloc(nr, sizeof(int));
+      _globals.ginfPair = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
       if (_globals.ginfPair == NULL){
         rxSolveFree();
         stop(_("can not allocate enough memory to load infusion pairing"));
@@ -4379,7 +4731,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     SEXP pkSkipS = Rf_getAttrib(ev1, Rf_install("rxPkSkip"));
     if (TYPEOF(pkSkipS) == INTSXP && Rf_length(pkSkipS) > 0) {
       int nr = evid.size();
-      _globals.gpkSkip = (int*)calloc(nr, sizeof(int));
+      _globals.gpkSkip = (int*)rxMemCalloc(gRecordLinks, nr, sizeof(int));
       if (_globals.gpkSkip == NULL){
         rxSolveFree();
         stop(_("can not allocate enough memory to load record types"));
@@ -4388,7 +4740,25 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       for (int k = 0; k < Rf_length(pkSkipS); ++k) {
         if (ip[k] >= 1 && ip[k] <= nr) _globals.gpkSkip[ip[k] - 1] = 1;
       }
+      // 2 marks the dose of an addl repeat, 2 + n when the dose it repeats is
+      // n rows back (rxode2#1583)
+      SEXP addlRepS = Rf_getAttrib(ev1, Rf_install("rxAddlRep"));
+      SEXP addlParS = Rf_getAttrib(ev1, Rf_install("rxAddlParent"));
+      if (TYPEOF(addlRepS) == INTSXP) {
+        ip = INTEGER(addlRepS);
+        int *pp = (TYPEOF(addlParS) == INTSXP &&
+                   Rf_length(addlParS) == Rf_length(addlRepS)) ? INTEGER(addlParS) : NULL;
+        for (int k = 0; k < Rf_length(addlRepS); ++k) {
+          if (ip[k] < 1 || ip[k] > nr) continue;
+          int off = (pp != NULL && pp[k] > 0 && pp[k] < ip[k]) ? pp[k] : 0;
+          _globals.gpkSkip[ip[k] - 1] = 2 + off;
+        }
+      }
     }
+    // the records a dose row expands to and that row's own record
+    rxSolve_loadRowLink(ev1, evid.size(), "rxDoseRow", &_globals.gdoseRow);
+    // addl repeats without their covariates and the dose record each repeats
+    rxSolve_loadRowLink(ev1, evid.size(), "rxAddlCovDose", &_globals.gaddlParent);
     int ntot = 1;
 
     IntegerVector id(evid.size(), 1);
@@ -4516,10 +4886,61 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
                 break;
               }
             }
-
           }
           covPos[ncov] = i;
           ncov++;
+        }
+      }
+    }
+    // linCmt() advances each interval with the covariates at its middle, so it
+    // cannot follow a linear ramp; refuse "linear" for a covariate that varies
+    // within a subject and feeds the linCmt() parameters, rather than silently
+    // giving the midpoint solution.  The dependencies (.rxLinCmtDepends) are
+    // looked up only once a varying covariate is found.
+    if (op->numLin > 0) {
+      bool haveDeps = false;
+      RObject linDeps = R_NilValue;
+      for (int ic = 0; ic < ncov; ic++) {
+        if (ic == op->cmtCov) continue;
+        int curInterp = _globals.gpar_covInterp[ic];
+        if (!(curInterp == 0 || (curInterp == -1 && op->is_locf == 0))) continue;
+        NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
+        int lastId = NA_INTEGER;
+        double firstVal = NA_REAL;
+        for (int ir = 0; ir < curCov.size(); ir++) {
+          if (id[ir] != lastId) {
+            lastId = id[ir];
+            firstVal = NA_REAL;
+          }
+          double curVal = curCov[ir];
+          if (ISNAN(curVal)) continue;
+          if (ISNAN(firstVal)) {
+            firstVal = curVal;
+          } else if (curVal != firstVal) {
+            std::string covName = as<std::string>(dfNames[covPos[ic]]);
+            if (!haveDeps) {
+              Environment rxode2ns = Environment::namespace_env("rxode2");
+              Function linCmtDepends = rxode2ns[".rxLinCmtDepends"];
+              linDeps = linCmtDepends(rxSolveDat->mv);
+              haveDeps = true;
+            }
+            if (!Rf_isNull(linDeps)) {
+              CharacterVector deps = as<CharacterVector>(linDeps);
+              // the parameter name, which may differ in case from the column
+              std::string parName = as<std::string>(pars[_globals.gpar_cov[ic] - 1]);
+              bool feedsLin = false;
+              for (int id0 = 0; id0 < deps.size(); id0++) {
+                if (as<std::string>(deps[id0]) == parName) {
+                  feedsLin = true;
+                  break;
+                }
+              }
+              if (!feedsLin) break;
+            }
+            rxSolveFree();
+            stop(_("'linear' interpolation of time-varying covariate '%s' on a linCmt() parameter is not supported; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\" (or declare that interpolation for '%s' in the model), or write the model as ODEs"),
+                 covName.c_str(), covName.c_str());
+          }
         }
       }
     }
@@ -4554,8 +4975,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     // Get the number of observations
     // Get the number of doses
     if (hasHomGroups) {
-      int nall = 0, nobst=0, lasti =0, ii=0, nobs2t=0, nevid9=0;
-      int groupNobs2 = 0, groupNevid9 = 0, groupNevid2 = 0;
+      int nall = 0, nobst=0, lasti =0, ii=0, nobs2t=0, nevid9=0, nknot=0;
+      int groupNobs2 = 0, groupNevid9 = 0, groupNevid2 = 0, groupNknot = 0, groupHasEvid2 = 0;
       nsub = 0;
       j=0;
       rx->maxAllTimes=0;
@@ -4597,6 +5018,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           ind->ii               = &_globals.gii[startRow];
           ind->infPair          = _globals.ginfPair ? &_globals.ginfPair[startRow] : NULL;
           ind->pkSkip           = _globals.gpkSkip ? &_globals.gpkSkip[startRow] : NULL;
+          ind->doseRow          = _globals.gdoseRow ? &_globals.gdoseRow[startRow] : NULL;
+          ind->addlParent       = _globals.gaddlParent ? &_globals.gaddlParent[startRow] : NULL;
           ind->cov_ptr          = groupCov;
           ind->n_all_times      = groupNAll;
           ind->n_all_times_orig = groupNAll;
@@ -4609,11 +5032,12 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (rx->mixnum) rxSetIndMix(ind, (unsigned int)groupIndex, mixUnif);
           nsub++;
         }
-        if (groupNevid2 > 0) rx->hasEvid2 = 1;
+        if (groupHasEvid2) rx->hasEvid2 = 1;
         nall += groupNAll * curIds.size();
         nobst += nobs * curIds.size();
         nobs2t += groupNobs2 * curIds.size();
         nevid9 += groupNevid9 * curIds.size();
+        nknot += groupNknot * curIds.size();
       };
       ndoses=0;
       nobs=0;
@@ -4630,7 +5054,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           nobs = 0;
           groupNobs2 = 0;
           groupNevid9 = 0;
+          groupNknot = 0;
           groupNevid2 = 0;
+          groupHasEvid2 = 0;
           groupHmax1m = 0.0;
           groupHmax1s = 0.0;
           groupHmax1n = 0.0;
@@ -4650,9 +5076,14 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           nobs++;
           if (_globals.gevid[i] == 2) {
             groupNevid2++;
+            groupHasEvid2 = 1;
+          } else if (_globals.gevid[i] == 8) {
+            // a hidden knot is no observation either
+            groupNevid2++;
           }
           if (_globals.gevid[i] == 0) groupNobs2++;
-          if (_globals.gevid[i] == 9) groupNevid9++;
+          if (isHiddenEvid(_globals.gevid[i])) groupNevid9++;
+          if (_globals.gevid[i] == 8) groupNknot++;
           if (!ISNA(tlast)) {
             tmp = time0[i]-tlast;
             if (tmp < 0){
@@ -4685,6 +5116,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       rx->nobs2 = nobs2t;
       rx->nall = nall;
       rx->nevid9 = nevid9;
+      rx->nknot = nknot;
       if (doMean || hmax0 == 0.0){
         op->hmax2 = hmax2;
       } else {
@@ -4692,7 +5124,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       }
       rx->nsub= nsub;
     } else {
-      int nall = 0, nobst=0, lasti =0, ii=0, nobs2t=0, nevid9=0;
+      int nall = 0, nobst=0, lasti =0, ii=0, nobs2t=0, nevid9=0, nknot=0;
       nsub = 0;
       ind = &(rx->subjects[0]);
       setupRxInd(ind, 1);
@@ -4739,6 +5171,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           ind->ii             = &_globals.gii[i];
           ind->infPair        = _globals.ginfPair ? &_globals.ginfPair[i] : NULL;
           ind->pkSkip         = _globals.gpkSkip ? &_globals.gpkSkip[i] : NULL;
+          ind->doseRow        = _globals.gdoseRow ? &_globals.gdoseRow[i] : NULL;
+          ind->addlParent     = _globals.gaddlParent ? &_globals.gaddlParent[i] : NULL;
           lasti = i;
 
           hmax1m=0.0;
@@ -4769,9 +5203,13 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
           if (_globals.gevid[i] == 2) {
             ind->nevid2++;
             rx->hasEvid2 = 1;
+          } else if (_globals.gevid[i] == 8) {
+            // a hidden knot is no observation either
+            ind->nevid2++;
           }
           if (_globals.gevid[i] == 0) nobs2t++;
-          if (_globals.gevid[i] == 9) nevid9++;
+          if (isHiddenEvid(_globals.gevid[i])) nevid9++;
+          if (_globals.gevid[i] == 8) nknot++;
           if (!ISNA(tlast)) {
             tmp = time0[i]-tlast;
             if (tmp < 0){
@@ -4803,6 +5241,7 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       rx->nobs2 = nobs2t;
       rx->nall = nall;
       rx->nevid9 = nevid9;
+      rx->nknot = nknot;
       // Finalize the prior individual
       ind->n_all_times    = ndoses+nobs;
       ind->n_all_times_orig = ind->n_all_times;
@@ -5051,6 +5490,16 @@ extern "C" void rxRegisterDydtForce(t_rxDydtForce cb) {
   if (_rxNDydtForce < RX_MAX_DYDT_FORCE) _rxDydtForce[_rxNDydtForce++] = cb;
 }
 
+// registered forcing hooks (they make d/dt() time dependent, and the GPU
+// methods' device code does not call them)
+extern "C" int rxDydtForceN(void) {
+  return _rxNDydtForce;
+}
+
+extern "C" SEXP _rxode2_rxDydtForceN(void) {
+  return Rf_ScalarInteger(_rxNDydtForce);
+}
+
 extern "C" void rxRemoveDydtForce(t_rxDydtForce cb) {
   for (int i = 0; i < _rxNDydtForce; ++i) {
     if (_rxDydtForce[i] == cb) {
@@ -5088,11 +5537,11 @@ static std::vector<double> _rxForcedVal;
 extern "C" SEXP _rxode2_rxSetForcedPars(SEXP idx, SEXP val) {
   int n = Rf_length(idx);
   if (Rf_length(val) != n) Rf_error("forcedPars idx/val length mismatch");
-  SEXP idxI = PROTECT(Rf_coerceVector(idx, INTSXP));
-  SEXP valR = PROTECT(Rf_coerceVector(val, REALSXP));
+  rxProtect rx_protect;
+  SEXP idxI = rx_protect.protect(Rf_coerceVector(idx, INTSXP));
+  SEXP valR = rx_protect.protect(Rf_coerceVector(val, REALSXP));
   _rxForcedIdx.assign(INTEGER(idxI), INTEGER(idxI) + n);
   _rxForcedVal.assign(REAL(valR), REAL(valR) + n);
-  UNPROTECT(2);
   return R_NilValue;
 }
 
@@ -5135,16 +5584,16 @@ static inline void rxCallParLoaders(rx_solve* rx, int npars, int ncols) {
 // value = <injected values>); the R layer maps indices to parameter names.
 extern "C" SEXP _rxode2_rxGetInjectedPars(void) {
   int n = (int) _rxInjIdx.size();
-  SEXP idx = PROTECT(Rf_allocVector(INTSXP, n));
-  SEXP val = PROTECT(Rf_allocVector(REALSXP, n));
+  rxProtect rx_protect;
+  SEXP idx = rx_protect.protect(Rf_allocVector(INTSXP, n));
+  SEXP val = rx_protect.protect(Rf_allocVector(REALSXP, n));
   for (int i = 0; i < n; ++i) {
     INTEGER(idx)[i] = _rxInjIdx[i];
     REAL(val)[i] = _rxInjVal[i];
   }
-  SEXP ret = PROTECT(Rf_allocVector(VECSXP, 2));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 2));
   SET_VECTOR_ELT(ret, 0, idx);
   SET_VECTOR_ELT(ret, 1, val);
-  UNPROTECT(3);
   return ret;
 }
 
@@ -5346,16 +5795,48 @@ static inline void rxSolve_resample(const RObject &obj,
   }
 }
 
+// Which columns of the params data frame a model parameter reads (gParPos)
+static inline std::vector<bool> rxSolve_parDfUsed(rxSolve_t* rxSolveDat) {
+  rx_solve* rx = getRxSolve_();
+  unsigned int n = rxSolveDat->parDf.size();
+  std::vector<bool> used(n, false);
+  for (int k = 0; k < rx->npars; ++k) {
+    int pos = _globals.gParPos[k];
+    if (pos > 0 && pos <= (int)n) used[pos - 1] = true;
+  }
+  return used;
+}
+
+// Column j of the params data frame as numbers, in `out`.  A column no model
+// parameter reads (an id, a label) is converted only when it is numeric, and
+// is otherwise left NA, unread (returns false); a character or factor column
+// a parameter reads is converted as etTrans() converts a data column
+// (rxStrCmpParamCol()).
+static inline bool rxSolve_parDfCol(rxSolve_t* rxSolveDat, const std::vector<bool>& used,
+                                    int j, NumericVector& out) {
+  RObject col = rxSolveDat->parDf[j];
+  if (!used[j] && !Rf_isNumeric(col) && !Rf_isLogical(col)) return false;
+  if (TYPEOF(col) == STRSXP || Rf_isFactor(col)) {
+    CharacterVector parNames = rxSolveDat->parDf.names();
+    col = rxStrCmpParamCol(col, rxSolveDat->mv, as<std::string>(parNames[j]));
+  }
+  out = NumericVector(col);
+  return true;
+}
+
 // A one-row parameter data frame or matrix is one set for every subject, as a
 // named vector is, and is expanded here to a row per subject.
 static inline void rxSolve_parOneRow(rxSolve_t* rxSolveDat, uint32_t nsub) {
   if (rxSolveDat->parType == 1 || rxSolveDat->nPopPar != 1 || nsub <= 1) return;
   int ncol = rxSolveDat->nmP.size();
   NumericMatrix mat(nsub, ncol);
+  std::vector<bool> used;
+  if (rxSolveDat->parType == 2) used = rxSolve_parDfUsed(rxSolveDat);
   for (int j = 0; j < ncol; ++j) {
     double v;
     if (rxSolveDat->parType == 2) {
-      v = NumericVector(rxSolveDat->parDf[j])[0];
+      NumericVector col;
+      v = rxSolve_parDfCol(rxSolveDat, used, j, col) ? col[0] : NA_REAL;
     } else {
       v = rxSolveDat->parMat(0, j);
     }
@@ -5426,12 +5907,19 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
       rx->nsim=1;
     }
   case 2: // DataFrame
-    // Convert to NumericMatrix
+    // Convert to NumericMatrix, column by column (rxSolve_parDfCol())
     {
       unsigned int parDfi = rxSolveDat->parDf.size();
       rxSolveDat->parMat = NumericMatrix(rxSolveDat->nPopPar,parDfi);
+      std::vector<bool> used = rxSolve_parDfUsed(rxSolveDat);
       while (parDfi--){
-        rxSolveDat->parMat(_,parDfi)=NumericVector(rxSolveDat->parDf[parDfi]);
+        NumericVector col;
+        if (rxSolve_parDfCol(rxSolveDat, used, parDfi, col)) {
+          rxSolveDat->parMat(_,parDfi) = col;
+        } else {
+          NumericMatrix::Column unread = rxSolveDat->parMat(_, parDfi);
+          std::fill(unread.begin(), unread.end(), NA_REAL);
+        }
       }
       rxSolveDat->parMat.attr("dimnames") = List::create(R_NilValue, rxSolveDat->parDf.names());
     }
@@ -5526,6 +6014,8 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
             ind->ii   = &(indS.ii[0]);
             ind->infPair = indS.infPair;
             ind->pkSkip = indS.pkSkip;
+            ind->doseRow = indS.doseRow;
+            ind->addlParent = indS.addlParent;
             ind->evid =&(indS.evid[0]);
             ind->dv    = &(indS.dv[0]);
             ind->limit = &(indS.limit[0]);
@@ -5648,6 +6138,9 @@ List rxSolve_df(const RObject &obj,
   }
   if (nPastEvid_global > 0) {
     warning(_("evid_() was called %d time(s) with time <= current solve time; those calls were ignored"), nPastEvid_global);
+  }
+  if (ssNotConv_global) {
+    warning(_("steady state did not converge within 'maxSS' doses (increase with `rxSolve(..., maxSS=#)`)"));
   }
   if (!rxIsNull(rxControl[Rxc_drop])) {
     dat = rxDrop(asCv(rxControl[Rxc_drop], "drop"), dat, asBool(rxControl[Rxc_warnDrop], "warnDrop"));
@@ -5941,6 +6434,101 @@ static inline void rxSolveSaveRxSolve(rxSolve_t* rxSolveDat){
 }
 
 RObject _curPar;
+// Whether `p` (inside `mod`) starts a `fun(<digit>` call, not the tail of a
+// longer name.
+static inline bool rxSimIsCall(const char *mod, const char *p, const char *fun,
+                               size_t len) {
+  if (strncmp(p, fun, len) || p[len] != '(') return false;
+  if (!isdigit((unsigned char)p[len + 1])) return false;
+  if (p == mod) return true;
+  unsigned char prev = (unsigned char)p[-1];
+  return !(isalnum(prev) || prev == '_' || prev == '.');
+}
+
+// Past the quoted string that starts at `p`: the closing quote, or the end.
+static inline const char *rxSimSkipQuote(const char *p) {
+  char quote = *p;
+  for (p++; *p && *p != quote; p++) {
+    if (*p == '\\' && p[1]) p++;
+  }
+  return *p ? p : p - 1;
+}
+
+// Largest n in the model's `fun(n)` statements (0 when there are none),
+// skipping quoted strings.
+static inline int rxSimMaxIndex(const char *mod, const char *fun) {
+  int ret = 0;
+  size_t len = strlen(fun);
+  for (const char *p = mod; *p; p++) {
+    if (*p == '"' || *p == '\'') {
+      p = rxSimSkipQuote(p);
+    } else if (rxSimIsCall(mod, p, fun, len)) {
+      ret = std::max(ret, atoi(p + len + 1));
+    }
+  }
+  return ret;
+}
+
+extern "C" void rxSetSimIdx(int type, const int *idx, int n);
+
+// The recorded omega (type 1) or sigma (type 0) names, or R_NilValue.
+static inline SEXP rxSimNamesFor(const List &rxControl, int type) {
+  if (Rf_length(rxControl) <= Rxc__simNames) return R_NilValue;
+  SEXP sn = rxControl[Rxc__simNames];
+  if (TYPEOF(sn) != VECSXP || Rf_length(sn) < 2) return R_NilValue;
+  SEXP nms = VECTOR_ELT(sn, 1 - type);
+  return TYPEOF(nms) == STRSXP ? nms : R_NilValue;
+}
+
+// 1-based position of each of `nms` in `sim`, 0 when absent.
+static inline std::vector<int> rxSimMatch(SEXP nms, const CharacterVector &sim) {
+  int n = Rf_length(nms);
+  std::vector<int> idx(n, 0);
+  for (int i = 0; i < n; i++) {
+    const char *cur = CHAR(STRING_ELT(nms, i));
+    for (int j = 0; j < sim.size(); j++) {
+      if (!strcmp(cur, CHAR(sim[j]))) {
+        idx[i] = j + 1;
+        break;
+      }
+    }
+  }
+  return idx;
+}
+
+// Error when the model's largest `fun(n)` is past `size` items.
+static inline void rxSimCheckRange(const char *m, const char *fun, int size,
+                                   const char *what, const char *unit) {
+  int n = rxSimMaxIndex(m, fun);
+  if (n > 0 && size > 0 && n > size) {
+    rxSolveFree();
+    stop(_("'%s(%d)' is out of range: '%s' has %d %s(s)"), fun, n, what, size, unit);
+  }
+}
+
+// Hand the solver where each simeta(n)/simeps(n) index lands: index n names
+// the n-th item of the omega/sigma as given, which may have lost items (zero
+// variance, supplied in `params`, not in the model) before simulation.  Then
+// reject an index past it (#1793).
+static inline void rxSolveCheckSimIndex(rxSolve_t* rxSolveDat, rx_solve* rx,
+                                        const List &rxControl) {
+  int size[2] = {rx->neps, rx->neta};
+  for (int type = 0; type < 2; type++) {
+    rxSetSimIdx(type, NULL, 0);
+    SEXP nms = rxSimNamesFor(rxControl, type);
+    if (Rf_isNull(nms)) continue;
+    CharacterVector sim = (type == 0) ? rxSolveDat->sigmaN : rxSolveDat->omegaN;
+    std::vector<int> idx = rxSimMatch(nms, sim);
+    rxSetSimIdx(type, idx.data(), (int)idx.size());
+    size[type] = (int)idx.size();
+  }
+  if (rx->simflg == 0) return;
+  CharacterVector mod = rxSolveDat->mv[RxMv_model];
+  const char *m = CHAR(STRING_ELT(mod, 0));
+  rxSimCheckRange(m, "simeta", size[1], "omega", "eta");
+  rxSimCheckRange(m, "simeps", size[0], "sigma", "eps");
+}
+
 static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat){
   unsigned int i;
   rx_solve* rx = getRxSolve_();
@@ -6019,6 +6607,7 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   // to this solve's subjects.  SAEM calls par_solve() directly, so the reasons its
   // subjects pushed in between survive until its flush.
   rxSolveWarnReset();
+  ssNotConv_global = 0;
   par_solve(rx);
 #ifdef rxSolveT
   RSprintf("  Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -6106,6 +6695,7 @@ static inline void iniRx(rx_solve* rx) {
   rx->simflg = 0;
   rx->nall = 0;
   rx->nevid9 = 0;
+  rx->nknot = 0;
   rx->nobs = 0;
   rx->nobs2 = 0;
   rx->nr = 0;
@@ -6126,6 +6716,8 @@ static inline void iniRx(rx_solve* rx) {
   rx->safeLog = 1;
   rx->useStdPow = 0;
   rx->ss2cancelAllPending = false;
+  rx->addlKeepsCov = 0;
+  rx->addlCovAtTime = 1;
   rx->sumType = 1; // pairwise
   rx->prodType = 1; // long double
   rx->hasFactors = 0;
@@ -6171,6 +6763,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDtauOff = -1;
   op->adjDlagOff = -1;
   op->adjDrateOff = -1;
+  op->adjDx0Off = -1;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -6224,6 +6817,7 @@ static inline void iniRx(rx_solve* rx) {
   op->hmxi = 0.0;
   op->numLinSens = 0;
   op->numLin = 0;
+  op->numLinCarry = 0;
   op->depotLin = 0;
   op->linOffset = 0;
   op->linCmtLagMask = 0;
@@ -6345,6 +6939,9 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   rxSolveDat.isEnvironment = false;
   rxSolveDat.hasCmt        = false;
   rxSolveDat.addDosing = as<Nullable<LogicalVector>>(rxControl[Rxc_addDosing]);
+  // rxControl(ssMethod=) is a solve-time global, not part of the saved state
+  ssMethod_global = (Rf_length(rxControl) > Rxc_ssMethod) ?
+    asInt(rxControl[Rxc_ssMethod], "ssMethod") : 0;
   rxSolveDatLoadState(&rxSolveDat, solveState);
   if (Rf_isNull(solveState)) {
     getRxSolve_()->matrix = 2;
@@ -6374,6 +6971,18 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       // rxRestoreState_() frees the globals, so this has to be rebuilt here
       // exactly as linCmtLagMask above is
       rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
+      // rxSolve(ssCmt=) is set by the solve, not the saved state
+      std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
+      if (!_ssCmtErr.empty()) {
+        rxSolveFree();
+        stop(_ssCmtErr.c_str());
+      }
+      if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
+      if (_globals.gssAtolThread != NULL) {
+        for (int _core = 0; _core < op->cores; _core++) {
+          rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
+        }
+      }
     }
     seedEng((int)(op->cores));
     _p_ensureLinCmtA((int)op->cores);
@@ -6397,6 +7006,18 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       _liw = 20 + _bneq;
     }
     ensureRworkPool((int)op->cores, _lrw, _liw);
+    if (op->stiff >= 110 && op->stiff <= 114) {
+      // a restored GPU solve runs on the setup R installed for this model just
+      // before, with the restored per-thread pools as its slots
+      CharacterVector _trans = mvRaw[RxMv_trans];
+      std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" +
+        std::to_string(op->stiff);
+      if (!rxGpuSolveClaim(_key.c_str())) {
+        (Rf_errorcall)(R_NilValue, _("the GPU solve of the restored state is not set up"));
+      }
+      if (op->cores <= 1) rxGpuSolveOneThread();
+      rxGpuSolveWorkers(op->cores);
+    }
   }
 
   return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
@@ -6422,6 +7043,28 @@ List rxLinCmtSensDebug_() {
   return List::create(_["sensType"]=rx->sensType, _["sensH"]=rx->sensH);
 }
 
+// The methods that read calc_jac() (rxIsImplicit() in R): ros4, iem,
+// ros43/ros6/backwardEuler/gauss6/iiic6/radauiia5/geng5/sdirk43 and ros54p
+static inline bool rxImplicitMethod(int m) {
+  return m == 13 || m == 14 || (m >= 31 && m <= 38) || m == 108;
+}
+
+// Swap in the model with its analytic Jacobian (see rxSolve_()); true when
+// swapped
+static bool rxJacSwapModel(RObject &object, rxSolve_t *rxSolveDat) {
+  CharacterVector _tr = rxSolveDat->mv[RxMv_trans];
+  if (as<std::string>(_tr[RxMvTrans_jac]) == "fulluser") return false;
+  Function _jm = getRxFn(".rxJacSolveModelC");
+  RObject _jo = _jm(object);
+  if (Rf_isNull(_jo)) return false;
+  // the original dydt keeps this Jacobian (rxJacFor() in par_solve.cpp)
+  if (rxIsLoaded(object)) rxJacSrcSet(_tr);
+  object = _jo;
+  rxSolveDat->mv = rxModelVars(object);
+  rxSolveFreeObj = object;
+  return true;
+}
+
 // [[Rcpp::export]]
 SEXP rxSolve_(const RObject &obj, const List &rxControl,
               const Nullable<CharacterVector> &specParams,
@@ -6432,6 +7075,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
   if (setupOnly == 0){
     rxSolveFree();
   }
+  rxJacSrcSet(R_NilValue);
   rxDropB = false;
 
   // Solve-from-file dispatch has been moved to R (rxSolve.default).
@@ -6552,6 +7196,17 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxSolveDat->mv = rxModelVars(object);
     rxSolveFreeObj = object;
   }
+  if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
+      (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
+       rxImplicitMethod(asInt(rxControl[Rxc_stiff2], "stiff2")))) {
+    // An implicit method needs the model's analytic Jacobian; without df()/dy()
+    // lines calc_jac() is an empty stub.  rxSolve() swaps in the model with its
+    // Jacobian before calling here; a solve set up from C (nlmixr2est) gets the
+    // same model now, once, when it keeps the parameter, state and lhs order.
+    // (A GPU method's setup is keyed by the model as given; its host fallback
+    // swaps below.)
+    rxJacSwapModel(object, rxSolveDat);
+  }
   if (rxSolveDat->isRxSolve || rxSolveDat->isEnvironment){
     rx_solve* rx = getRxSolve_();
     iniRx(rx);
@@ -6601,6 +7256,22 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       asInt(rxControl[Rxc_linCmtSensPhi], "linCmtSensPhi") : 2;
     rx->nonmem = (Rf_length(rxControl) > Rxc_nonmem) ?
       (int)asBool(rxControl[Rxc_nonmem], "nonmem") : 0;
+    rx->rateAtDoseTime = (Rf_length(rxControl) > Rxc_rateAtDoseTime) ?
+      (int)asBool(rxControl[Rxc_rateAtDoseTime], "rateAtDoseTime") : 0;
+    rx->durAtDoseTime = (Rf_length(rxControl) > Rxc_durAtDoseTime) ?
+      (int)asBool(rxControl[Rxc_durAtDoseTime], "durAtDoseTime") : rx->nonmem;
+    rx->doseAtRecord = (Rf_length(rxControl) > Rxc_doseAtRecord) ?
+      (int)asBool(rxControl[Rxc_doseAtRecord], "doseAtRecord") : rx->nonmem;
+    rx->addlCovAtTime = (Rf_length(rxControl) > Rxc_addlCovAtTime) ?
+      (int)asBool(rxControl[Rxc_addlCovAtTime], "addlCovAtTime") : !rx->nonmem;
+    tieOrderData_global = (rxControlTieOrder(rxControl) == "data");
+    // only a lagged dose can still be ahead of a reset, so a model with no
+    // alag() skips the scan
+    resetCancelsPending_global = (int)rxControlResetCancelsPending(rxControl) &&
+      rxSolveDat->mv.size() > RxMv_alag &&
+      Rf_length(rxSolveDat->mv[RxMv_alag]) > 0;
+    ssMethod_global = (Rf_length(rxControl) > Rxc_ssMethod) ?
+      asInt(rxControl[Rxc_ssMethod], "ssMethod") : 0;
     rx->sumType = asInt(rxControl[Rxc_sumType], "sumType");
     rx->prodType = asInt(rxControl[Rxc_prodType], "prodType");
     rx->maxwhile = asInt(rxControl[Rxc_maxwhile], "maxwhile");
@@ -6664,6 +7335,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx->safeLog = asInt(rxControl[Rxc_safeLog], "safeLog");
     rx->useStdPow = asInt(rxControl[Rxc_useStdPow], "useStdPow");
     rx->ss2cancelAllPending = asInt(rxControl[Rxc_ss2cancelAllPending], "ss2cancelAllPending");
+    rx->addlKeepsCov = (int)asBool(rxControl[Rxc_addlKeepsCov], "addlKeepsCov");
     op->ssSolved = asInt(rxControl[Rxc_ssSolved], "ssSolved");
     op->indOwnAlloc = asInt(rxControl[Rxc_indOwnAlloc], "indOwnAlloc");
     if (op->indOwnAlloc == -1) {
@@ -6671,6 +7343,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
+    rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
+      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
     // Build the delay-history column map: record dense history only for the ODE
     // states that delay() actually looks back on (propDelay bit in stateProp).
     // delayState[col] = ODE state index for history column `col`; delayCol[state]
@@ -6713,6 +7387,44 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->cvodeLinSolver        = asInt(rxControl[Rxc_cvodeLinSolver], "cvodeLinSolver");
     op->stiff2                = asInt(rxControl[Rxc_stiff2], "stiff2");
+    if (method >= 110 && method <= 114) {
+      // a GPU method without a GPU setup for this model (installed by R just
+      // before) integrates with its host counterpart: t54 (68), vern76 (28),
+      // ros54p (108) and their AutoSwitch composites
+      CharacterVector _trans = rxSolveDat->mv[RxMv_trans];
+      // the key names the model and the method the setup was built for
+      std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" + std::to_string(method);
+      int _gpuOk = rxGpuSolveClaim(_key.c_str());
+      if (!_gpuOk) {
+        // set up from C (nlmixr2est): install it now, once (R at setup only)
+        Function _inst = getRxFn(".rxGpuSolveInstallC");
+        if (as<bool>(_inst(obj, rxControl, params, events))) {
+          _gpuOk = rxGpuSolveClaim(_key.c_str());
+        }
+      }
+      if (!_gpuOk) {
+        switch (method) {
+        case 110: method = 68; break;
+        case 111: method = 28; break;
+        case 112: method = 108; break;
+        case 113: method = 68; op->stiff2 = 108; break;
+        default: method = 28; op->stiff2 = 108; break;
+        }
+        // the host ros54p reads calc_jac(): the model with its Jacobian, as
+        // for any implicit solve set up from C
+        RObject _locked = object;
+        if ((method == 108 || op->stiff2 == 108) && rxJacSwapModel(object, rxSolveDat)) {
+          rxUnlock(_locked);
+          rxLock(object);
+          if (!rxDynLoad(object)) {
+            rxSolveFree();
+            stop(_("cannot load rxode2 dlls for this model"));
+          }
+          _rxModels[".lastMv"] = rxSolveDat->mv;
+          rxAssignPtr(rxSolveDat->mv);
+        }
+      }
+    }
     if (op->stiff2 > 0) {
       /* LSODA (1,2), CVODE (21), DLSODE (106,107) have internal switching and
          cannot be cleanly retried within an interval. */
@@ -6736,8 +7448,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->autoSwitchDtfac       = asDouble(rxControl[Rxc_autoSwitchDtfac], "autoSwitchDtfac");
     op->autoSwitchSwitchMax   = asInt(rxControl[Rxc_autoSwitchSwitchMax], "autoSwitchSwitchMax");
     if (op->useDense) {
-      /* Dense output is only supported for dop853(0), dop5(10), bs(11), ros4(13). */
-      int _primDense = (method == 0 || method == 10 || method == 11 || method == 13);
+      /* Dense output is only supported for dop853(0), liblsoda(2), dop5(10),
+         bs(11), ros4(13), cvode(21). */
+      int _primDense = (method == 0 || method == 2 || method == 10 || method == 11 ||
+                        method == 13 || method == 21);
       /* For AutoSwitch composites (stiff2>0) the stiff secondary must be dense
          too -- only ros4(13) is -- and the dense segment driver that hands a
          segment from the primary to the secondary exists only for a dop853
@@ -6766,13 +7480,20 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // asking for two incompatible things.  Refuse instead of dropping one of
     // them.  rxSolve() refuses this earlier with a fuller message; this is the
     // backstop for a caller that reaches solver setup another way.
-    if (op->hasDelay && INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_]) {
+    // tte() models set the evid_() flag but solve delay() in the per-record
+    // loop, whose dense steps record the history
+    if (op->hasDelay && INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] &&
+        rxTteN() == 0) {
       (Rf_error)("a model cannot combine delay() with evid_() event pushing: "
                  "delay() requires dense output, which cannot apply an event "
                  "pushed at an observation");
     }
     if (op->useDense && INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_]) {
-      Rf_warning("dense output not yet supported for models that push events with evid_(); using standard output");
+      // tte() sets the evid_() flag without pushing events; its record loop
+      // gives the same solution, so no warning
+      if (rxTteN() == 0) {
+        Rf_warning("dense output not yet supported for models that push events with evid_(); using standard output");
+      }
       op->useDense = 0;
     }
     op->stiff = method;
@@ -6787,11 +7508,16 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       // bare-primal solve).
       CharacterVector _adjSt = rxSolveDat->mv[RxMv_state];
       CharacterVector _adjLhs = rxSolveDat->mv[RxMv_lhs];
-      int _nBase = 0;
+      // the linCmt() carry states are neither base nor sensitivity states
+      int _nBase = 0, _nCarry = 0;
       for (int _i = 0; _i < _adjSt.size(); ++_i) {
-        if (strncmp(CHAR(_adjSt[_i]), "rx__sens_", 9) != 0) _nBase++;
+        if (strncmp(CHAR(_adjSt[_i]), "rx__carry_", 10) == 0) {
+          _nCarry++;
+        } else if (strncmp(CHAR(_adjSt[_i]), "rx__sens_", 9) != 0) {
+          _nBase++;
+        }
       }
-      int _fxOff = -1, _fpOff = -1, _dfOff = -1, _jpOff = -1, _jyOff = -1, _fxdOff = -1, _tauOff = -1, _dtauOff = -1, _dlagOff = -1, _drateOff = -1;
+      int _fxOff = -1, _fpOff = -1, _dfOff = -1, _jpOff = -1, _jyOff = -1, _fxdOff = -1, _tauOff = -1, _dtauOff = -1, _dlagOff = -1, _drateOff = -1, _dx0Off = -1;
       for (int _i = 0; _i < _adjLhs.size(); ++_i) {
         const char *_s = CHAR(_adjLhs[_i]);
         if (_fxOff < 0 && strcmp(_s, "rx__adjFX_0_0__") == 0) _fxOff = _i;
@@ -6804,8 +7530,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         if (_dtauOff < 0 && strcmp(_s, "rx__adjDtau_0_0_0__") == 0) _dtauOff = _i; // DDE dtau/dp (dose-jump)
         if (_dlagOff < 0 && strcmp(_s, "rx__adjDlag_0_0__") == 0) _dlagOff = _i; // modeled-alag transversality
         if (_drateOff < 0 && strcmp(_s, "rx__adjDrate_0_0__") == 0) _drateOff = _i; // modeled-rate infusion dual
+        if (_dx0Off < 0 && strcmp(_s, "rx__adjDx0_0_0__") == 0) _dx0Off = _i; // parameter-dependent initial conditions
       }
-      int _nSens = (int)_adjSt.size() - _nBase;
+      int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
       if (_fxOff < 0 || _fpOff < 0 || _nBase <= 0) {
         // A malformed expansion (has rx__sens_* output slots but is missing
         // the F_X/F_p Jacobian lhs) is a hard error: solving would silently
@@ -6823,9 +7550,12 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
                          method == 235 || method == 236 || method == 237 ||
                          method == 238);
         if (_nSens > 0 || _nBase <= 0 || _stiffAdj) {
-          (Rf_error)("method='rk4s' requires the adjoint expansion in the "
-                     "expanded ODE (build with calcSens / rxode2::.rxAdjointExpand); "
-                     "the rx__adjFX_*/rx__adjFP_* Jacobian lhs were not found");
+          // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
+          // 3: a stiff adjoint method on a plain model
+          int _why = _nBase <= 0 ? 1 : (_nSens > 0 ? 2 : 3);
+          Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
+          std::string _msg = as<std::string>(_msgFn(method, _why));
+          Rcpp::stop(_msg);
         }
         // plain explicit/multistep model: forward-only, leave op->adjoint == 0
       } else {
@@ -6842,6 +7572,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         op->adjDtauOff = _dtauOff;
         op->adjDlagOff = _dlagOff;
         op->adjDrateOff = _drateOff;
+        op->adjDx0Off = _dx0Off;
         op->adjSensOff = _nBase;
       }
     }
@@ -6927,6 +7658,14 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       warning(_("since throwing warning with NA time, change to single threaded"));
       op->cores = 1;
     }
+    if (op->stiff >= 110 && op->stiff <= 114) {
+      // single threaded (NA times, ...) stays so for the subjects' host work
+      if (op->cores <= 1) rxGpuSolveOneThread();
+      // each subject in flight owns a per-thread slot (src/gpu_solve.cpp)
+      if (rxGpuSolveSlots() > op->cores) op->cores = rxGpuSolveSlots();
+      // a reusable workspace per thread slot for ind_solve() and steady state
+      rxGpuSolveWorkers(op->cores);
+    }
     seedEng((int)(op->cores));
     _p_ensureLinCmtA((int)op->cores);
     _p_ensureLinCmtB((int)op->cores);
@@ -6970,8 +7709,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     _lastT0 = clock();
 #endif// rxSolveT
     // Update event table with observations if they are missing
-    rxSolve_ev1Update(object, rxControl, specParams, extraArgs, params,
-                      ev1, inits, rxSolveDat);
+    {
+      rxEtTransStrCmpParamsGuard strCmpParams(rxSolveDat->par1);
+      rxSolve_ev1Update(object, rxControl, specParams, extraArgs, params,
+                        ev1, inits, rxSolveDat);
+    }
 
 #ifdef rxSolveT
     RSprintf("Time6: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -6988,12 +7730,17 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     CharacterVector state = rxSolveDat->mv[RxMv_state];
     CharacterVector lhs = rxSolveDat->mv[RxMv_lhs];
     op->neq = state.size();
+    rxSolveDiagSetup(state);
     int numLinSens, numLin, depotLin;
     getLinInfo(rxSolveDat->mv, numLinSens, numLin, depotLin);
     op->numLinSens = numLinSens;
     op->numLin = numLin;
     op->depotLin = depotLin;
-    op->linOffset = op->neq - numLin - numLinSens;
+    // the carry states, last in the model; a flag absent from model
+    // variables parsed by an older version means none
+    op->numLinCarry = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_linCmtCarry) ?
+      INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_linCmtCarry] : 0;
+    op->linOffset = op->neq - numLin - numLinSens - op->numLinCarry;
     op->linCmtLagMask = rxLinCmtLagMask(rxSolveDat->mv, op->linOffset, numLin);
     op->linCmtOriginMask = rxLinCmtOriginMask(rxSolveDat->mv, op->linOffset, numLin);
     rxLoadAlagCmt(rxSolveDat->mv, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
@@ -7277,8 +8024,12 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     // Guard 2: platform-specific available-memory check (advisory; see rxMemAvail.h).
     // Returns UINT64_MAX on unsupported platforms, skipping the check.
+    // the adjoint backward-work arena, one slice per thread, after the rest
+    // (empty unless op->adjoint set adjNbase/adjNp above)
+    const int64_t _adjPer = rxAdjWorkPerThread(op->neq, op->adjNbase, op->adjNp, rx->maxAllTimes);
+    const int64_t _adjN = _adjPer * op->cores;
     {
-      uint64_t _needed = (uint64_t)_mem.gsolve_total * sizeof(double);
+      uint64_t _needed = (uint64_t)(_mem.gsolve_total + _adjN) * sizeof(double);
       uint64_t _avail  = rxAvailableMemoryBytes();
       if (_avail != UINT64_MAX && _needed > _avail) {
         rxSolveFree();
@@ -7289,7 +8040,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       }
     }
     if (_globals.gsolve != NULL) free(_globals.gsolve);
-    _globals.gsolve = (double*)calloc(_mem.gsolve_total, sizeof(double));
+    _globals.gsolve = (double*)calloc(_mem.gsolve_total + _adjN, sizeof(double));
 #ifdef rxSolveT
     RSprintf("Time12c (double alloc): %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
@@ -7297,8 +8048,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     if (_globals.gsolve == NULL) {
       rxSolveFree();
       stop(_("could not allocate enough memory for solving (%.1f GB requested)"),
-           (double)_mem.gsolve_total * sizeof(double) / 1e9);
+           (double)(_mem.gsolve_total + _adjN) * sizeof(double) / 1e9);
     }
+    rxAdjWorkSet(_globals.gsolve + _mem.gsolve_total, _adjPer, op->cores);
     // Pointer layout within gsolve -- field names match rx_mem_layout members.
     _globals.gLin        = _globals.gsolve     + _mem.n0;
     _globals.gLlikSave   = _globals.gLin        + _mem.nlin;
@@ -7379,6 +8131,16 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->rtol2 = &_globals.grtol2[0];
     op->ssAtol = _globals.gssAtol;
     op->ssRtol = _globals.gssRtol;
+    rxTteSsAtol(_globals.gssAtol, op->neq);
+    {
+      std::string _ssCmtErr = rxSsHoldSetup(rxControl, rxSolveDat->mv, op);
+      if (!_ssCmtErr.empty()) {
+        rxSolveFree();
+        stop(_ssCmtErr.c_str());
+      }
+    }
+    rxSsHoldAtol(_globals.gssAtol, op->neq);
+    rxTteDataNewSolve();
 
     // Initialize per-thread tolerance arrays from the global baseline values.
     for (int _core = 0; _core < op->cores; _core++) {
@@ -7434,6 +8196,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       }
     }
 
+    // also for a setup-only solve, whose par_solve() a caller runs later
+    rxSolveCheckSimIndex(rxSolveDat, getRxSolve_(), rxControl);
     if (setupOnly){
       setupOnlyObj = obj;
       return as<SEXP>(LogicalVector::create(true));
@@ -7443,8 +8207,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     _lastT0 = clock();
 #endif// rxSolveT
 
-    SEXP ret = rxSolve_finalize(object, rxControl, specParams, extraArgs, params, events,
-                                inits, rxSolveDat);
+    // rxSolve_finalize() returns a bare SEXP; keep it protected until return.
+    rxProtect rx_protect;
+    SEXP ret = rx_protect.protect(rxSolve_finalize(object, rxControl, specParams, extraArgs,
+                                                   params, events, inits, rxSolveDat));
     if (!rxIsNull(setupOnlyObj)) {
       rxUnlock(setupOnlyObj);
       setupOnlyObj = R_NilValue;
