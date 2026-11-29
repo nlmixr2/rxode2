@@ -4150,8 +4150,8 @@ rxSolve.default <- function(
       # interior ss==1 resets / multiple ss==2 superposition events.
       # Still guarded (fall back to forward sensitivities): modeled-rate/dur
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; ss==2 and several ss==1 events in one subject on
-      # liblsodaadj; and the abs / cvodesadj drivers (no ss IC term at all).
+      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
+      # and the abs / cvodesadj drivers (no ss IC term at all).
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
       .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
@@ -4188,8 +4188,11 @@ rxSolve.default <- function(
         # a periodic/constant steady state; the multistep driver re-records ONE ss
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # and several ss==1 events in one subject stay guarded (below).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
+        # bolus and fixed-rate infusion doses add one regimen's S2 (the driver
+        # refuses a second, different ss==2 regimen); several ss==1 events in one
+        # subject stay guarded (below).
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the

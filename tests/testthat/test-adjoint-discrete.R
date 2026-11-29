@@ -370,17 +370,7 @@ rxTest({
       method = "rk4s",
       cores = 1
     )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 (below) but NOT ss==2 or interior/multiple ss==1
-    expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(c(1, 2, 4)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
-      "steady-state"
-    )
+    # liblsodaadj covers single ss==1 and ss==2 (below) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
@@ -418,6 +408,40 @@ rxTest({
     chkL(et(amt = 100, rate = 10, cmt = "center", ss = 1, ii = 8) %>% et(smp), 1e-4) # large-dur infusion
     chkL(et(amt = 120, rate = 10, cmt = "center", ss = 1, ii = 12) %>% et(smp), 1e-4) # full-interval infusion
     chkL(et(amt = 0, rate = 8, cmt = "center", ss = 1) %>% et(smp), 1e-4) # continuous infusion
+    # ss==2 superposition: lambda^T S2 at the dose, the state passing through
+    smp2 <- c(1, 4, 8, 12, 16, 20, 24, 30)
+    chkL(et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(smp2), 1e-4) # ss2 bolus at t0
+    chkL(et(amt = 100, cmt = "depot") %>% et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkL(
+      et(amt = 100, cmt = "depot") %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24) %>%
+        et(smp2),
+      1e-4
+    ) # the same regimen twice
+    chkL(
+      et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 24, time = 12) %>%
+        et(smp2),
+      1e-4
+    ) # ss1 then ss2
+    chkL(et(amt = 100, cmt = "center") %>% et(amt = 50, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkL(et(amt = 80, cmt = "center") %>% et(amt = 100, rate = 10, cmt = "center", ss = 2, ii = 8, time = 8) %>% et(smp2), 1e-4)
+    chkL(et(amt = 80, cmt = "center") %>% et(amt = 120, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    # one S2 serves every ss==2 event, so a second, different regimen is refused
+    expect_warning(
+      rxode2::rxSolve(
+        madj,
+        et(amt = 100, cmt = "depot") %>%
+          et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>%
+          et(amt = 80, cmt = "depot", ss = 2, ii = 12, time = 24) %>%
+          et(smp2),
+        params = p,
+        method = "liblsodaadj",
+        cores = 1
+      ),
+      "one ss = 2 regimen per subject"
+    )
   })
 
   test_that("modeled rate()/dur() steady-state: adjoint sensitivities match FINITE DIFFERENCES", {

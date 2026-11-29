@@ -455,6 +455,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
   {rxErrIndLinExcept, "Inductive linearization failed with an unhandled exception (most likely out of memory)"},
   {rxErrSolverFail, rxSolverFailText},
   {rxErrVvNotPairs, "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"},
+  {rxErrAdjSsUnsupported, "method='liblsodaadj' carries one ss = 2 regimen per subject, without a modeled rate() or dur()"},
 };
 
 // Push the reasons a subject's solve failed to the solve-warning aggregator,
@@ -3488,6 +3489,14 @@ static thread_local double _lsSsFixW2 = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+// ss = 2 regimen snapshot for liblsodaadj (the first ss = 2 dose's regimen
+// serves every ss = 2 event, as in rk4s): 0 none, 1 bolus, 2 fixed infusion,
+// 3 continuous infusion.  _lsSs2Y holds the added regimen's Y_ss_new.
+static thread_local int    _lsSs2Kind = 0;
+static thread_local int    _lsSs2Cmt = -1;
+static thread_local double _lsSs2Ii = 0.0, _lsSs2Amt = 0.0;
+static thread_local double _lsSs2Dur = 0.0, _lsSs2Dur2 = 0.0, _lsSs2Rate = 0.0, _lsSs2Rate2 = 0.0;
+static thread_local std::vector<double> _lsSs2Y;
 static inline void lsAdjSnapshotSs(double t, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
@@ -3509,6 +3518,42 @@ static thread_local int    _adjSS2 = 0;
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
 static thread_local std::vector<double> _adjSS2peak;
+// liblsodaadj: snapshot an ss = 2 dose's regimen right after its handleSS
+// (record ix, read before the handleSS).  Returns true when the dose was an
+// ss = 2 one, so it does not set the ss = 1 snapshot.  One S2 serves every
+// ss = 2 event, so a second, different regimen, or a modeled rate()/dur() one
+// (no moving-boundary term), fails the subject with a named reason.
+static inline bool lsAdjSnapshotSs2(rx_solving_options_ind *ind, int ix, int n) {
+  if (!_adjSS2) return false;
+  _adjSS2 = 0;
+  int _wh, _cmt, _wh100, _whI, _wh0;
+  getWh(getEvid(ind, ix), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  int kind = 0, cmt = -1;
+  double ii = 0.0, amt = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
+  if (_adjSSinfKind == 2) {
+    kind = 3; cmt = _adjSSinfCmt; amt = getDose(ind, ix); ii = getIi(ind, ix);
+  } else if (_adjSSinfKind == 1) {
+    kind = 2; cmt = _adjSSinfCmt;
+    dur = _adjSSinfDur; dur2 = _adjSSinfDur2; rate = _adjSSinfRate; rate2 = _adjSSinfRate2;
+  } else if (_whI == 0) {
+    kind = 1; cmt = _cmt; amt = getDose(ind, ix); ii = getIi(ind, ix);
+  }
+  _adjSSinfKind = 0;
+  bool bad = _adjSSinfModeled != 0 || kind == 0 || (int)_adjSS2peak.size() < n;
+  if (!bad && _lsSs2Kind != 0) {
+    bad = kind != _lsSs2Kind || cmt != _lsSs2Cmt || ii != _lsSs2Ii || amt != _lsSs2Amt ||
+      dur != _lsSs2Dur || dur2 != _lsSs2Dur2 || rate != _lsSs2Rate || rate2 != _lsSs2Rate2;
+    if (!bad) return true;
+  }
+  if (bad) {
+    ind->err |= rxErrAdjSsUnsupported; if (ind->rc[0] == 0) ind->rc[0] = -2020;
+    return true;
+  }
+  _lsSs2Kind = kind; _lsSs2Cmt = cmt; _lsSs2Ii = ii; _lsSs2Amt = amt;
+  _lsSs2Dur = dur; _lsSs2Dur2 = dur2; _lsSs2Rate = rate; _lsSs2Rate2 = rate2;
+  _lsSs2Y.swap(_adjSS2peak);   // the regimen's Y_ss_new, without a new allocation
+  return true;
+}
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -6096,10 +6141,15 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // doses must not pollute the segment-event reconstruction); the IC
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
+        int _lsIx = ind->ix[i];   // this dose record, before handleSS moves on
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          if (!lsAdjSnapshotSs2(ind, _lsIx, neq[0])) lsAdjSnapshotSs(xout, yp, neq[0]);
+          else if (ind->rc[0] == -2020) localBadSolve = 1;
+        }
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
         }

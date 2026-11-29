@@ -280,6 +280,13 @@
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
 
+- The `liblsodaadj` adjoint now supports `ss = 2` (steady-state
+  superposition) doses: bolus and fixed-rate infusion doses, alone or with a
+  same-time multiply or reset.  It adds the regimen's steady-state sensitivity
+  at the dose, as the `rk4s` family does, and these solves used to stop with
+  an unsupported steady-state error.  A subject with two different `ss = 2`
+  regimens fails with a named solve error (#1869).
+
 ## Bug fixes
 
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other

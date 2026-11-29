@@ -48,8 +48,9 @@ struct lsAdjStep {
 // A state-jump event at a segment start, reconstructed from the event table:
 //   0 additive bolus (dPhi/dy=I) | 3 reset (y:=inits, dPhi/dy=0) | 8 ss=1 (y:=Y_ss(p),
 //   dPhi/dy=0, adds lambda^T dY_ss/dp) | 5 replace (y[cmt]:=val, row cmt 0) |
-//   6 multiply (y[cmt]*=factor).  amt is the raw dose (modeled-F mu), amtF = F*amt,
-//   the amount that lands (modeled-alag mu).
+//   6 multiply (y[cmt]*=factor) | 10 ss=2 (y += Y_ss_new(p), dPhi/dy=I, adds
+//   lambda^T S2).  amt is the raw dose (modeled-F mu), amtF = F*amt, the amount
+//   that lands (modeled-alag mu).
 struct lsAdjEv { int type, cmt; double factor, amt, amtF; };
 
 struct lsAdjSeg {
@@ -163,6 +164,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   _lsSsY.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
+  _lsSs2Kind = 0; _lsSs2Cmt = -1; _lsSs2Ii = _lsSs2Amt = 0.0;
+  _lsSs2Dur = _lsSs2Dur2 = _lsSs2Rate = _lsSs2Rate2 = 0.0;
+  _lsSs2Y.clear();
   lsAdjNbase = nBase;
   lsAdjActive = true;                 // ind_liblsoda0 installs the ctx hooks
   lsAdjInd = ind;
@@ -202,6 +206,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         continue;
       }
       if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) continue;
+      // an ss = 2 dose (a bolus, or an infusion's start) adds its regimen's
+      // steady state at its own position
+      if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) {
+        if (_whI == 0 || getDose(ind, ind->ix[i]) > 0) evs.push_back({10, _cmt, 1.0, 0.0, 0.0});
+        continue;
+      }
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
         evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data())});
@@ -424,6 +434,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (lsMono) lsIc.applyWindowIC(lam, muA);   // bolus / periodic-infusion monodromy
   };
+  // ss=2 superposition dY_ss_new/dp (nBase x np, empty when none), built below
+  rk4sSsIc lsIc2; rk4s_rec lsSs2Rec;
+  const std::vector<double> &lsS2 = lsIc2.S2;
+  auto applySs2 = [&](const std::vector<double> &lam, std::vector<double> &muA) {
+    if (lsS2.empty()) return;
+    for (int p = 0; p < np; ++p) { double v = 0; for (int q = 0; q < nBase; ++q) v += lam[q] * lsS2[(size_t)q * np + p]; muA[p] += v; }
+  };
   auto sweepToStart = [&](int segIdx, double time) {
     for (int seg = segIdx; ; --seg) {
       const lsAdjSeg &Sg = lsAdjSegs[seg];
@@ -483,6 +500,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           wSeed[E.cmt] = 0.0;
         } else if (E.type == 6) {
           wSeed[E.cmt] *= E.factor;
+        } else if (E.type == 10) {
+          applySs2(wSeed, mu);
         }
       }
       if (seg == 0) break;
@@ -615,6 +634,38 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
   }
 
+  // ss = 2: S2 = dY_ss_new/dp of the added regimen (the first ss = 2 dose's,
+  // as in rk4s): a -J^{-1} df/dp linear solve for a continuous infusion, else
+  // the monodromy fixed point of one period re-recorded from Y_ss_new.
+  if (_lsSs2Kind != 0 && (int)_lsSs2Y.size() >= nBase && op->adjoint && fxOff >= 0 && nBase > 0) {
+    int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+    int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
+    rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
+    std::vector<double> y0(eff, 0.0), ssScr;
+    for (int c = 0; c < nBase; ++c) y0[c] = _lsSs2Y[c];
+    if (_lsSs2Kind == 1) {                           // bolus: flow from trough + dose over ii
+      if (_lsSs2Cmt >= 0 && _lsSs2Cmt < nBase) y0[_lsSs2Cmt] += _lsSs2Amt;
+      if (_lsSs2Ii > 0.0)
+        rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, _lsSs2Ii, &lsSs2Rec, ssScr);
+    } else if (_lsSs2Kind == 2 && _lsSs2Cmt >= 0 && _lsSs2Cmt < nBase) {   // fixed infusion: two phases
+      double savedR = ind->InfusionRate[_lsSs2Cmt], t = 0.0;
+      if (_lsSs2Dur > 0.0) { ind->InfusionRate[_lsSs2Cmt] = _lsSs2Rate;
+        rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSs2Dur, &lsSs2Rec, ssScr); t += _lsSs2Dur; }
+      if (_lsSs2Dur2 > 0.0) { ind->InfusionRate[_lsSs2Cmt] = _lsSs2Rate2;
+        rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSs2Dur2, &lsSs2Rec, ssScr); }
+      ind->InfusionRate[_lsSs2Cmt] = savedR;
+    }
+    std::vector<size_t> ss2Mark(1, 1);               // any non-empty list: S2 is wanted
+    std::vector<double> Asc(eff, 0.0);
+    if (_lsSs2Kind == 3) {
+      lsIc2.build(cSub, ind, op, lsSs2Rec, fxOff, fpOff, eff, Asc, NULL, NULL, NULL, _lsSs2Y.data(),
+                  &ss2Mark, NULL, NULL, NULL, Tss, nBase, np, 0);
+    } else if (lsSs2Rec.nStep() > 0) {
+      lsIc2.build(cSub, ind, op, lsSs2Rec, fxOff, fpOff, eff, Asc, NULL, NULL, &lsSs2Rec, NULL,
+                  &ss2Mark, NULL, NULL, NULL, Tss, nBase, np, 0);
+    }
+  }
+
   double tReset = R_NegInf;   // the latest reset recorded before the current record
   for (int i = 0; i < ind->n_all_times; ++i) {
     int evI = getEvid(ind, ind->ix[i]);
@@ -664,6 +715,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             atIni = true;
           } else if (E.type == 5) { wSeed[E.cmt] = 0.0; }
           else if (E.type == 6) { wSeed[E.cmt] *= E.factor; }
+          else if (E.type == 10) { applySs2(wSeed, mu); }
         }
       }
       if (atIni) {
@@ -732,6 +784,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = 0.0;
         } else if (E.type == 6) {
           for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] *= E.factor;
+        }
+        else if (E.type == 10 && !lsS2.empty()) {
+          for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += lsS2[(size_t)c * np + p];
         }
         else if (E.type == 0) {
           int c = E.cmt;
