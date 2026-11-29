@@ -37,7 +37,6 @@
 #define rxErrVvNotPairs       268435456
 // moving mtime() sensitivities (_esMtJump())
 #define rxErrMtimeSens        536870912
-#define rxErrMtimeSens2Cov    1073741824
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

@@ -453,8 +453,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
   {rxErrIndLinExcept, "Inductive linearization failed with an unhandled exception (most likely out of memory)"},
   {rxErrSolverFail, rxSolverFailText},
   {rxErrVvNotPairs, "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"},
-  {rxErrMtimeSens, "the sensitivity jump at a moving mtime() could not be applied (its modeled time does not match, or a calcSens2 parameter is not in calcSens)"},
-  {rxErrMtimeSens2Cov, "second-order sensitivities at a moving mtime() do not support a linearly interpolated covariate in the right-hand side; use locf, nocb or midpoint"},
+  {rxErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
 };
 
 // Push the reasons a subject's solve failed to the solve-warning aggregator,

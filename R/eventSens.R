@@ -1227,6 +1227,11 @@
     ## in calcSens2's own index space (like fq/lagQ)
     durQ = .buildQ(map$durCmt, "dur", .q2All)
   )
+  # only a model with mtime() needs the symbolic model here
+  .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
+  if (is.null(.mv) || !isTRUE(as.integer(.mv$nMtime) > 0L)) {
+    return(.ret)
+  }
   .ret$mt <- .rxEventSensMtime(obj, map, .model)
   .rxEventSensMtimeInline(.ret, .model)
 }
