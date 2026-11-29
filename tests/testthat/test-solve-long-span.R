@@ -10,13 +10,13 @@ rxTest({
   })
   .lsPar <- c(ka = 1.2, k = 0.2)
 
-  # closed form: 5 in depot at time 0, then 100 at t0 and 50 at t0 + 3
-  .lsExact <- function(time, t0) {
+  # closed form: 5 in depot at time 0, then 100 at t0 and amt2 at t0 + 3
+  .lsExact <- function(time, t0, amt2 = 50) {
     .ka <- .lsPar[["ka"]]
     .k <- .lsPar[["k"]]
     .depot <- 0 * time
     .center <- 0 * time
-    for (.dose in list(c(0, 5), c(t0, 100), c(t0 + 3, 50))) {
+    for (.dose in list(c(0, 5), c(t0, 100), c(t0 + 3, amt2))) {
       .on <- time >= .dose[1]
       .dt <- pmax(time - .dose[1], 0)
       .depot <- .depot + .on * .dose[2] * exp(-.ka * .dt)
@@ -137,5 +137,71 @@ rxTest({
       )
     }
     .lsMatch("abs", 3000, maxsteps = 200000L)
+  })
+
+  test_that("the span solves at the default tolerances with hmin = 0.001", {
+    # 100 at t0 and again at t0 + 3; center is 62.104 and 115.04 at t0 + 1
+    # and t0 + 4 for every t0
+    for (.method in c("liblsoda", "lsoda", "dop853", "lsode")) {
+      for (.t0 in c(1000, 3000, 1e4)) {
+        .lab <- paste(.method, "t0 =", .t0)
+        .ev <- et(amt = 100, time = .t0) |> et(amt = 100, time = .t0 + 3) |> et(.t0 + c(1, 4))
+        .w <- capture_warnings(
+          .o <- capture.output(
+            .s <- as.data.frame(rxSolve(.lsModel, .lsPar, .ev, method = .method, hmin = 0.001))
+          )
+        )
+        expect_identical(.w, character(0), label = .lab)
+        expect_identical(.o, character(0), label = .lab)
+        expect_identical(.s$time, .t0 + c(1, 4), label = .lab)
+        expect_equal(.s$center, .lsExact(.s$time, .t0, amt2 = 100)$center, tolerance = 1e-5, label = .lab)
+      }
+    }
+  })
+
+  # the solve, which must give no warning and print no reason line
+  .lsGrid <- function(model, events, method, ...) {
+    .w <- capture_warnings(
+      .o <- capture.output(
+        .s <- rxSolve(model, events, method = method, returnType = "data.frame", ...)
+      )
+    )
+    expect_identical(.w, character(0), label = method)
+    expect_identical(.o, character(0), label = method)
+    .s
+  }
+
+  test_that("an observed washout solves while its states decay through the subnormal range", {
+    # depot = exp(-2 t) is subnormal from t = 355 and zero from t = 373, and
+    # central = 2 (exp(-t) - exp(-2 t)) from t = 710 and t = 746
+    .m <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - k * central
+    })
+    .t <- seq(0, 1500, by = 1)
+    .ev <- et(amt = 1, cmt = "depot") |> et(.t)
+    .central <- 2 * (exp(-.t) - exp(-2 * .t))
+    for (.method in c("liblsoda", "lsoda", "dop853", "lsode", "bdf", "cvode")) {
+      .s <- .lsGrid(.m, .ev, .method, params = c(ka = 2, k = 1))
+      expect_identical(.s$time, .t, label = .method)
+      # within a few times the default rtol = 1e-6 near the peak and atol = 1e-8
+      # in the tail
+      expect_lt(max(abs(.s$depot - exp(-2 * .t))), 3e-6, label = .method)
+      expect_lt(max(abs(.s$central - .central)), 3e-6, label = .method)
+      expect_lt(max(abs(.s$central - .central)[.t >= 30]), 3e-8, label = .method)
+    }
+  })
+
+  test_that("a one-state decay observed hourly to t = 800 solves", {
+    .m <- rxode2({
+      d/dt(x) <- -x
+    })
+    .t <- seq(0, 800, by = 1)
+    for (.method in c("liblsoda", "lsoda", "dop853", "lsode", "bdf", "cvode")) {
+      .s <- .lsGrid(.m, et(.t), .method, inits = c(x = 1))
+      expect_identical(.s$time, .t, label = .method)
+      expect_lt(max(abs(.s$x - exp(-.t))), 3e-6, label = .method)
+      expect_lt(max(abs(.s$x - exp(-.t))[.t >= 30]), 3e-8, label = .method)
+    }
   })
 })
