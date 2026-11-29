@@ -62,9 +62,9 @@ rxTest({
     # other test would catch.
     h <- system.file("include", "rxode2ptr.h", package = "rxode2")
     skip_if(!nzchar(h) || !file.exists(h))
-    lines <- grep("R_ExternalPtrAddrFn\\(VECTOR_ELT\\(p, [0-9]+\\)\\)", readLines(h), value = TRUE)
-    idx <- as.integer(sub(".*VECTOR_ELT\\(p, ([0-9]+)\\).*", "\\1", lines))
-    var <- trimws(sub("^\\s*([A-Za-z0-9_]+)\\s*=.*", "\\1", lines))
+    slots <- .rxPtrHeaderSlots()
+    idx <- slots$slot
+    var <- slots$var
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range
     expect_equal(sort(idx), seq_along(p) - 1L)

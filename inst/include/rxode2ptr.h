@@ -419,122 +419,139 @@ extern "C" {
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
 
+  // Number of slots in the table iniRxodePtrs() last read (0 before then).
+  // The table only grows, by appending, so a package built against this header
+  // and loaded with an older rxode2 finds the entry points that rxode2 lacks
+  // left NULL: test `rxode2PtrCount > slot` (or the pointer against NULL)
+  // before calling through a slot newer than the oldest rxode2 it supports.
+  extern int rxode2PtrCount;
+
+  // Slot k of the table p of length n, or NULL when the table is shorter
+  static inline DL_FUNC rxode2PtrSlot(SEXP p, R_xlen_t n, R_xlen_t k) {
+    return k < n ? R_ExternalPtrAddrFn(VECTOR_ELT(p, k)) : NULL;
+  }
+
   static inline SEXP iniRxodePtrs0(SEXP p) {
+    if (TYPEOF(p) != VECSXP) {
+      Rf_error("rxode2's function-pointer table must be a list (rxode2::.rxode2ptrs())");
+    }
     if (_rxode2_rxRmvnSEXP_ == NULL) {
-      _rxode2_rxRmvnSEXP_ = (_rxode2_rxRmvnSEXP_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 0));
-      par_progress = (par_progress_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 1));
-      getRxSolve_ = (getRxSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 2));
-      ind_solve = (ind_solve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 3));
-      getTime = (getTime_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 4));
-      isRstudio = (isRstudio_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 5));
-      iniSubjectE = (iniSubjectE_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 6));
-      sortIds = (sortIds_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 7));
-      getSolvingOptions = (getSolvingOptions_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 8));
-      getSolvingOptionsInd = (getSolvingOptionsInd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 9));
-      _rxode2_rxModelVars_ = (_rxode2_rxModelVars_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 10));
-      par_solve = (par_solve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 11));
-      rxGetId = (rxGetId_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 12));
-      getIndLambda = (getIndLambda_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 13));
-      getIndLambdaYj = (getIndLambdaYj_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 14));
-      getIndLogitLow = (getIndLogitLow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 15));
-      getIndLogitHi = (getIndLogitHi_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 16));
-      setIndParPtr =  (setIndParPtr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 17));
-      getIndParPtr = (getIndParPtr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 18));
-      getIndNallTimes = (getIndNallTimes_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 19));
-      setIndIdx = (setIndIdx_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 20));
-      getIndIx = (getIndIx_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 21));
-      getIndEvid= (getIndEvid_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 22));
-      getIndLhs = (getIndLhs_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 23));
-      getIndNdoses = (getIndNdoses_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 24));
-      getIndNevid2 = (getIndNevid2_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 25));
-      setIndSolve = (setIndSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 26));
-      getIndSolve = (getIndSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 27));
-      getIndDv = (getIndDv_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 28));
-      getIndYj = (getIndYj_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 29));
-      getIndLimit = (getIndLimit_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 30));
-      getIndCens = (getIndCens_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 31));
-      getIndIdx = (getIndIdx_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 32));
-      getOpNeq = (getOpNeq_t)  R_ExternalPtrAddrFn(VECTOR_ELT(p, 33));
-      setOpNeq= (setOpNeq_t)  R_ExternalPtrAddrFn(VECTOR_ELT(p, 34));
-      hasOpBadSolve = (hasOpBadSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 35));
-      getOpNlin = (getOpNlin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 36));
-      getOpCores = (getOpCores_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 37));
-      getOpNlhs = (getOpNlhs_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 38));
-      getOpStiff = (getOpStiff_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 39));
-      resetOpBadSolve = (resetOpBadSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 40));
-      getRxNsub = (getRxNsub_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 41));
-      hasRxLimit = (hasRxLimit_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 42));
-      hasRxCens = (hasRxCens_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 43));
-      getRxNall = (getRxNall_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 44));
-      getRxNobs = (getRxNobs_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 45));
-      getRxNobs2 = (getRxNobs2_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 46));
-      getOpIndSolve = (getOpIndSolve_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 47));
-      getRxNpars = (getRxNpars_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 48));
-      getIndMixest = (getIndMixest_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 49));
-      setIndMixest = (setIndMixest_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 50));
-      mexpit = (mexpit_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 51));
-      getRxMixnum = (getRxMixnum_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 52));
-      setRxMixnum = (setRxMixnum_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 53));
-      getIndTolFactor = (getIndTolFactor_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 54));
-      setIndTolFactor = (setIndTolFactor_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 55));
-      getIndNeqOverride = (getIndNeqOverride_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 56));
-      setIndNeqOverride = (setIndNeqOverride_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 57));
-      rxSetSilentErr = (rxSetSilentErr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 58));
-      getOrdId       = (getOrdId_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 59));
-      solveMethodThreadSafe = (solveMethodThreadSafe_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 60));
-      atolRtolFactor_ = (atolRtolFactor_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 61));
-      rxInt = (rxInt_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 62));
-      rxReal = (rxReal_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 63));
-      getRxNsim = (getRxNsim_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 64));
-      setRxThreadId = (setRxThreadId_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 65));
-      rxode2AdjointSweep = (rxode2AdjointSweep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 66));
-      rxode2AdjointTrajSweep = (rxode2AdjointTrajSweep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 67));
-      rxSetSolveAtolRtol = (rxSetSolveAtolRtol_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 68));
-      rxGetSolveAtolRtol = (rxGetSolveAtolRtol_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 69));
-      getRxSeed1 = (getRxSeed1_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 70));
-      setSeedEng1 = (setSeedEng1_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 71));
-      seedEng = (seedEng_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 72));
-      rxNormEng = (rxNormEng_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 73));
-      setIndSolvePtr = (setIndSolvePtr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 74));
-      getIndSolveSave = (getIndSolveSave_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 75));
-      setIndSolveSave = (setIndSolveSave_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 76));
-      getIndSolveLast = (getIndSolveLast_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 77));
-      setIndSolveLast = (setIndSolveLast_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 78));
-      getIndSolveLast2 = (getIndSolveLast2_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 79));
-      setIndSolveLast2 = (setIndSolveLast2_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 80));
-      rxUnifEng = (rxUnifEng_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 81));
-      getIndCmt = (getIndCmt_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 82));
-      setIndCmt = (setIndCmt_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 83));
-      rxode2EventSensShapeSize = (rxode2EventSensShapeSize_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 84));
-      rxode2EventSensShapeSave = (rxode2EventSensShapeSave_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 85));
-      rxode2EventSensShapeRestore = (rxode2EventSensShapeRestore_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 86));
-      rxode2EventSensLoadFull = (rxode2EventSensLoadFull_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 87));
-      rxode2EventSensGetDims = (rxode2EventSensGetDims_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 88));
-      rxode2EventSensSetDims = (rxode2EventSensSetDims_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 89));
-      rxode2EventSensSetActive = (rxode2EventSensSetActive_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 90));
-      rxode2EventSensDeactivate = (rxode2EventSensDeactivate_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 91));
-      rxRegisterParLoader = (rxRegisterParLoader_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 92));
-      rxRemoveParLoader = (rxRemoveParLoader_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 93));
-      rxRegisterDydtForce = (rxRegisterDydtForce_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 94));
-      rxRemoveDydtForce = (rxRemoveDydtForce_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 95));
-      rxRegisterParLoaderNamed = (rxRegisterParLoaderNamed_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 96));
-      rxPriorLogDensityEval = (rxPriorLogDensityEval_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 97));
-      rxPriorOmegaToCholOmegaInvGrad = (rxPriorOmegaToCholOmegaInvGrad_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 98));
-      getRxThreadId = (getRxThreadId_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 99));
-      _rxode2_rxRmvtSEXP_ = (_rxode2_rxRmvtSEXP_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 100));
-      rxRmvtSetup = (rxRmvtSetup_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 101));
-      rxRmvtDraw = (rxRmvtDraw_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 102));
-      rxRmvtFree = (rxRmvtFree_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 103));
-      setIndNewind = (setIndNewind_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 104));
-      rxDfWalkInit = (rxDfWalkInit_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 105));
-      rxDfWalkStep = (rxDfWalkStep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 106));
-      rxDfWalkDull = (rxDfWalkDull_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 107));
-      rxDfKeepSetup = (rxDfKeepSetup_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 108));
-      rxDfKeepFirst = (rxDfKeepFirst_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 109));
-      rxDfKeepRow = (rxDfKeepRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 110));
-      rxDfKeepCols = (rxDfKeepCols_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 111));
-      getDfLevels = (getDfLevels_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 112));
-      rxDfSolveRefused = (rxDfSolveRefused_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 113));
+      R_xlen_t n = Rf_xlength(p);
+      rxode2PtrCount = (int) n;
+      _rxode2_rxRmvnSEXP_ = (_rxode2_rxRmvnSEXP_t) rxode2PtrSlot(p, n, 0);
+      par_progress = (par_progress_t) rxode2PtrSlot(p, n, 1);
+      getRxSolve_ = (getRxSolve_t) rxode2PtrSlot(p, n, 2);
+      ind_solve = (ind_solve_t) rxode2PtrSlot(p, n, 3);
+      getTime = (getTime_t) rxode2PtrSlot(p, n, 4);
+      isRstudio = (isRstudio_t) rxode2PtrSlot(p, n, 5);
+      iniSubjectE = (iniSubjectE_t) rxode2PtrSlot(p, n, 6);
+      sortIds = (sortIds_t) rxode2PtrSlot(p, n, 7);
+      getSolvingOptions = (getSolvingOptions_t) rxode2PtrSlot(p, n, 8);
+      getSolvingOptionsInd = (getSolvingOptionsInd_t) rxode2PtrSlot(p, n, 9);
+      _rxode2_rxModelVars_ = (_rxode2_rxModelVars_t) rxode2PtrSlot(p, n, 10);
+      par_solve = (par_solve_t) rxode2PtrSlot(p, n, 11);
+      rxGetId = (rxGetId_t) rxode2PtrSlot(p, n, 12);
+      getIndLambda = (getIndLambda_t) rxode2PtrSlot(p, n, 13);
+      getIndLambdaYj = (getIndLambdaYj_t) rxode2PtrSlot(p, n, 14);
+      getIndLogitLow = (getIndLogitLow_t) rxode2PtrSlot(p, n, 15);
+      getIndLogitHi = (getIndLogitHi_t) rxode2PtrSlot(p, n, 16);
+      setIndParPtr =  (setIndParPtr_t) rxode2PtrSlot(p, n, 17);
+      getIndParPtr = (getIndParPtr_t) rxode2PtrSlot(p, n, 18);
+      getIndNallTimes = (getIndNallTimes_t) rxode2PtrSlot(p, n, 19);
+      setIndIdx = (setIndIdx_t) rxode2PtrSlot(p, n, 20);
+      getIndIx = (getIndIx_t) rxode2PtrSlot(p, n, 21);
+      getIndEvid= (getIndEvid_t) rxode2PtrSlot(p, n, 22);
+      getIndLhs = (getIndLhs_t) rxode2PtrSlot(p, n, 23);
+      getIndNdoses = (getIndNdoses_t) rxode2PtrSlot(p, n, 24);
+      getIndNevid2 = (getIndNevid2_t) rxode2PtrSlot(p, n, 25);
+      setIndSolve = (setIndSolve_t) rxode2PtrSlot(p, n, 26);
+      getIndSolve = (getIndSolve_t) rxode2PtrSlot(p, n, 27);
+      getIndDv = (getIndDv_t) rxode2PtrSlot(p, n, 28);
+      getIndYj = (getIndYj_t) rxode2PtrSlot(p, n, 29);
+      getIndLimit = (getIndLimit_t) rxode2PtrSlot(p, n, 30);
+      getIndCens = (getIndCens_t) rxode2PtrSlot(p, n, 31);
+      getIndIdx = (getIndIdx_t) rxode2PtrSlot(p, n, 32);
+      getOpNeq = (getOpNeq_t)  rxode2PtrSlot(p, n, 33);
+      setOpNeq= (setOpNeq_t)  rxode2PtrSlot(p, n, 34);
+      hasOpBadSolve = (hasOpBadSolve_t) rxode2PtrSlot(p, n, 35);
+      getOpNlin = (getOpNlin_t) rxode2PtrSlot(p, n, 36);
+      getOpCores = (getOpCores_t) rxode2PtrSlot(p, n, 37);
+      getOpNlhs = (getOpNlhs_t) rxode2PtrSlot(p, n, 38);
+      getOpStiff = (getOpStiff_t) rxode2PtrSlot(p, n, 39);
+      resetOpBadSolve = (resetOpBadSolve_t) rxode2PtrSlot(p, n, 40);
+      getRxNsub = (getRxNsub_t) rxode2PtrSlot(p, n, 41);
+      hasRxLimit = (hasRxLimit_t) rxode2PtrSlot(p, n, 42);
+      hasRxCens = (hasRxCens_t) rxode2PtrSlot(p, n, 43);
+      getRxNall = (getRxNall_t) rxode2PtrSlot(p, n, 44);
+      getRxNobs = (getRxNobs_t) rxode2PtrSlot(p, n, 45);
+      getRxNobs2 = (getRxNobs2_t) rxode2PtrSlot(p, n, 46);
+      getOpIndSolve = (getOpIndSolve_t) rxode2PtrSlot(p, n, 47);
+      getRxNpars = (getRxNpars_t) rxode2PtrSlot(p, n, 48);
+      getIndMixest = (getIndMixest_t) rxode2PtrSlot(p, n, 49);
+      setIndMixest = (setIndMixest_t) rxode2PtrSlot(p, n, 50);
+      mexpit = (mexpit_t) rxode2PtrSlot(p, n, 51);
+      getRxMixnum = (getRxMixnum_t) rxode2PtrSlot(p, n, 52);
+      setRxMixnum = (setRxMixnum_t) rxode2PtrSlot(p, n, 53);
+      getIndTolFactor = (getIndTolFactor_t) rxode2PtrSlot(p, n, 54);
+      setIndTolFactor = (setIndTolFactor_t) rxode2PtrSlot(p, n, 55);
+      getIndNeqOverride = (getIndNeqOverride_t) rxode2PtrSlot(p, n, 56);
+      setIndNeqOverride = (setIndNeqOverride_t) rxode2PtrSlot(p, n, 57);
+      rxSetSilentErr = (rxSetSilentErr_t) rxode2PtrSlot(p, n, 58);
+      getOrdId       = (getOrdId_t) rxode2PtrSlot(p, n, 59);
+      solveMethodThreadSafe = (solveMethodThreadSafe_t) rxode2PtrSlot(p, n, 60);
+      atolRtolFactor_ = (atolRtolFactor_t) rxode2PtrSlot(p, n, 61);
+      rxInt = (rxInt_t) rxode2PtrSlot(p, n, 62);
+      rxReal = (rxReal_t) rxode2PtrSlot(p, n, 63);
+      getRxNsim = (getRxNsim_t) rxode2PtrSlot(p, n, 64);
+      setRxThreadId = (setRxThreadId_t) rxode2PtrSlot(p, n, 65);
+      rxode2AdjointSweep = (rxode2AdjointSweep_t) rxode2PtrSlot(p, n, 66);
+      rxode2AdjointTrajSweep = (rxode2AdjointTrajSweep_t) rxode2PtrSlot(p, n, 67);
+      rxSetSolveAtolRtol = (rxSetSolveAtolRtol_t) rxode2PtrSlot(p, n, 68);
+      rxGetSolveAtolRtol = (rxGetSolveAtolRtol_t) rxode2PtrSlot(p, n, 69);
+      getRxSeed1 = (getRxSeed1_t) rxode2PtrSlot(p, n, 70);
+      setSeedEng1 = (setSeedEng1_t) rxode2PtrSlot(p, n, 71);
+      seedEng = (seedEng_t) rxode2PtrSlot(p, n, 72);
+      rxNormEng = (rxNormEng_t) rxode2PtrSlot(p, n, 73);
+      setIndSolvePtr = (setIndSolvePtr_t) rxode2PtrSlot(p, n, 74);
+      getIndSolveSave = (getIndSolveSave_t) rxode2PtrSlot(p, n, 75);
+      setIndSolveSave = (setIndSolveSave_t) rxode2PtrSlot(p, n, 76);
+      getIndSolveLast = (getIndSolveLast_t) rxode2PtrSlot(p, n, 77);
+      setIndSolveLast = (setIndSolveLast_t) rxode2PtrSlot(p, n, 78);
+      getIndSolveLast2 = (getIndSolveLast2_t) rxode2PtrSlot(p, n, 79);
+      setIndSolveLast2 = (setIndSolveLast2_t) rxode2PtrSlot(p, n, 80);
+      rxUnifEng = (rxUnifEng_t) rxode2PtrSlot(p, n, 81);
+      getIndCmt = (getIndCmt_t) rxode2PtrSlot(p, n, 82);
+      setIndCmt = (setIndCmt_t) rxode2PtrSlot(p, n, 83);
+      rxode2EventSensShapeSize = (rxode2EventSensShapeSize_t) rxode2PtrSlot(p, n, 84);
+      rxode2EventSensShapeSave = (rxode2EventSensShapeSave_t) rxode2PtrSlot(p, n, 85);
+      rxode2EventSensShapeRestore = (rxode2EventSensShapeRestore_t) rxode2PtrSlot(p, n, 86);
+      rxode2EventSensLoadFull = (rxode2EventSensLoadFull_t) rxode2PtrSlot(p, n, 87);
+      rxode2EventSensGetDims = (rxode2EventSensGetDims_t) rxode2PtrSlot(p, n, 88);
+      rxode2EventSensSetDims = (rxode2EventSensSetDims_t) rxode2PtrSlot(p, n, 89);
+      rxode2EventSensSetActive = (rxode2EventSensSetActive_t) rxode2PtrSlot(p, n, 90);
+      rxode2EventSensDeactivate = (rxode2EventSensDeactivate_t) rxode2PtrSlot(p, n, 91);
+      rxRegisterParLoader = (rxRegisterParLoader_t) rxode2PtrSlot(p, n, 92);
+      rxRemoveParLoader = (rxRemoveParLoader_t) rxode2PtrSlot(p, n, 93);
+      rxRegisterDydtForce = (rxRegisterDydtForce_t) rxode2PtrSlot(p, n, 94);
+      rxRemoveDydtForce = (rxRemoveDydtForce_t) rxode2PtrSlot(p, n, 95);
+      rxRegisterParLoaderNamed = (rxRegisterParLoaderNamed_t) rxode2PtrSlot(p, n, 96);
+      rxPriorLogDensityEval = (rxPriorLogDensityEval_t) rxode2PtrSlot(p, n, 97);
+      rxPriorOmegaToCholOmegaInvGrad = (rxPriorOmegaToCholOmegaInvGrad_t) rxode2PtrSlot(p, n, 98);
+      getRxThreadId = (getRxThreadId_t) rxode2PtrSlot(p, n, 99);
+      _rxode2_rxRmvtSEXP_ = (_rxode2_rxRmvtSEXP_t) rxode2PtrSlot(p, n, 100);
+      rxRmvtSetup = (rxRmvtSetup_t) rxode2PtrSlot(p, n, 101);
+      rxRmvtDraw = (rxRmvtDraw_t) rxode2PtrSlot(p, n, 102);
+      rxRmvtFree = (rxRmvtFree_t) rxode2PtrSlot(p, n, 103);
+      setIndNewind = (setIndNewind_t) rxode2PtrSlot(p, n, 104);
+      rxDfWalkInit = (rxDfWalkInit_t) rxode2PtrSlot(p, n, 105);
+      rxDfWalkStep = (rxDfWalkStep_t) rxode2PtrSlot(p, n, 106);
+      rxDfWalkDull = (rxDfWalkDull_t) rxode2PtrSlot(p, n, 107);
+      rxDfKeepSetup = (rxDfKeepSetup_t) rxode2PtrSlot(p, n, 108);
+      rxDfKeepFirst = (rxDfKeepFirst_t) rxode2PtrSlot(p, n, 109);
+      rxDfKeepRow = (rxDfKeepRow_t) rxode2PtrSlot(p, n, 110);
+      rxDfKeepCols = (rxDfKeepCols_t) rxode2PtrSlot(p, n, 111);
+      getDfLevels = (getDfLevels_t) rxode2PtrSlot(p, n, 112);
+      rxDfSolveRefused = (rxDfSolveRefused_t) rxode2PtrSlot(p, n, 113);
     }
     return R_NilValue;
   }
@@ -654,6 +671,7 @@ extern "C" {
   rxDfKeepCols_t rxDfKeepCols = NULL;                   \
   getDfLevels_t getDfLevels = NULL;                     \
   rxDfSolveRefused_t rxDfSolveRefused = NULL;           \
+  int rxode2PtrCount = 0;                               \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

@@ -280,6 +280,14 @@
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
 
+- `iniRxodePtrs()` from `rxode2ptr.h` reads only the slots the C
+  function-pointer table has and leaves the pointers past its end `NULL`;
+  the new `rxode2PtrCount` holds the table's length.  A package built
+  against a newer `rxode2ptr.h` and loaded with an older rxode2 no longer
+  stops at load with R's `VECTOR_ELT()` bounds error, and can test
+  `rxode2PtrCount` (or the pointer) before calling an entry point that the
+  older rxode2 lacks.  A table that is not a list is an error.
+
 ## Bug fixes
 
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
