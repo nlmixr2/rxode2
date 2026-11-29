@@ -270,12 +270,6 @@
 
 ## Bug fixes
 
-- A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
-  the record is a stopping point, as it is without `dense`.  With the
-  Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
-  mtime` ignored the switch (the other dense methods only found it by step
-  rejection).
-
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
@@ -503,6 +497,12 @@
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
 
 ### Solving
+
+- A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
+  the record is a stopping point, as it is without `dense`.  With the
+  Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
+  mtime` ignored the switch (the other dense methods only found it by step
+  rejection).
 
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
