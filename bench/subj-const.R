@@ -115,7 +115,10 @@ cases <- list(
 if (requireNamespace("nlmixr2data", quietly = TRUE)) {
   w <- nlmixr2data::warfarin
   w <- w[w$evid != 0 | w$dvid == "cp", c("id", "time", "amt", "evid", "wt")]
-  wd <- do.call(rbind, lapply(0:6, function(k) transform(w, id = id + 32L * k)))
+  # renumber the subjects 1, 2, ... (warfarin's ids have gaps), repeat to 200
+  w$id <- match(w$id, unique(w$id))
+  nw <- max(w$id)
+  wd <- do.call(rbind, lapply(0:ceiling(200 / nw), function(k) transform(w, id = id + nw * k)))
   wd <- wd[wd$id <= 200L, ]
   set.seed(42)
   wp <- data.frame(
