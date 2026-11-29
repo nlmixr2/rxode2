@@ -53,6 +53,30 @@
   .ret
 }
 
+# ssCmt names the compartments the steady-state advance solves, or with a
+# leading "-" the ones it leaves out; the model's states are matched in
+# rxSolve_() (src/rxData.cpp)
+.rxAssertSsCmt <- function(ssCmt) {
+  if (is.null(ssCmt)) {
+    return(invisible())
+  }
+  checkmate::assertCharacter(
+    ssCmt,
+    any.missing = FALSE,
+    min.len = 1,
+    min.chars = 1,
+    .var.name = "ssCmt"
+  )
+  .neg <- startsWith(ssCmt, "-")
+  if (any(.neg) && !all(.neg)) {
+    stop(
+      "'ssCmt' names either the compartments to advance or, all starting with '-', the ones to leave out; not both", # nolint: line_length_linter.
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 .rxAssertPositiveTol <- function(x, ..., .var.name = checkmate::vname(x)) {
   checkmate::assertNumeric(x, lower = 0, finite = TRUE, any.missing = FALSE, ..., .var.name = .var.name)
   if (any(x <= 0)) {
@@ -388,6 +412,15 @@
 #'
 #' @param ssRtol Steady state rtol convergence factor.  Can be a
 #'     vector based on each state.
+#'
+#' @param ssCmt Character vector naming the compartments the steady-state
+#'     advance solves; names starting with `-` instead name the compartments
+#'     it leaves out (eg `ssCmt = "-auc"` for an accumulating AUC).  A
+#'     compartment left out (with its sensitivities) is not tested for
+#'     convergence and keeps the value it had just before the steady-state
+#'     dose.  The other compartments still see it change during the advance;
+#'     to hold it there too, use the model variable `rxSsAdvance`.  By
+#'     default (`NULL`) every compartment is advanced.
 #'
 #' @param ssAtolSens Sensitivity absolute tolerance (atol) for
 #'     calculating if steady state has been achieved for sensitivity
@@ -1803,6 +1836,7 @@ rxSolve <- function(
   durAtDoseTime = NULL,
   doseAtRecord = NULL,
   addlCovAtTime = NULL,
+  ssCmt = NULL,
   resetCancelsPending = TRUE,
   checkModeledRateDur = TRUE,
   ssMethod = c("anderson", "iterate"),
@@ -2139,6 +2173,7 @@ rxSolve <- function(
       addlCovAtTime <- !nonmem
     }
     checkmate::assertLogical(addlCovAtTime, any.missing = FALSE, len = 1)
+    .rxAssertSsCmt(ssCmt)
     checkmate::assertLogical(resetCancelsPending, any.missing = FALSE, len = 1)
     checkmate::assertLogical(checkModeledRateDur, any.missing = FALSE, len = 1)
     if (checkmate::testIntegerish(ssMethod, len = 1, lower = 0, upper = 1, any.missing = FALSE)) {
@@ -2661,6 +2696,7 @@ rxSolve <- function(
       gpuPrecision = gpuPrecision,
       gpuBatch = as.integer(gpuBatch),
       .simNames = .simNames,
+      ssCmt = ssCmt,
       checkModeledRateDur = checkModeledRateDur
     )
     class(.ret) <- "rxControl"
@@ -2984,6 +3020,23 @@ rxSolve.function <- function(
     }
   }
   .bad
+}
+
+#' An event-table column by name, matched without case
+#'
+#' Event data may spell its columns in upper case (NONMEM `RATE`, `DUR`), which
+#' `$` does not match.
+#'
+#' @param df event table as a `data.frame`, or `NULL`
+#' @param name lower-case column name
+#' @return the first matching column, or `NULL` when there is none
+#' @noRd
+.rxEvCol <- function(df, name) {
+  if (is.null(df)) {
+    return(NULL)
+  }
+  .w <- which(tolower(names(df)) == name)
+  if (length(.w) == 0L) NULL else df[[.w[1]]]
 }
 
 #' The parameter names a `params` carries, whatever shape it is
@@ -4043,11 +4096,20 @@ rxSolve.default <- function(
     .ctl$method <- .up
     .ctl <- do.call(rxControl, c(.ctl, list(events = events, params = params)))
   }
-  # abs (Adams-Bashforth) has no adjoint duals for modeled dosing, so its
-  # sensitivities would leave out the f()/alag()/rate()/dur() terms of a
-  # modifier that depends on a sensitivity parameter.
+  # abs (Adams-Bashforth) carries the f() and alag() duals of a bolus only, so
+  # its sensitivities would leave out the rate()/dur() terms, and the f()/alag()
+  # terms of an infusion, of a modifier that depends on a sensitivity parameter.
   if (.ctl$method == 208L && any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")) {
     .bad <- .rxAdjointDoseDuals(object)
+    .evAbs <- tryCatch(as.data.frame(events), error = function(e) NULL)
+    .absRate <- .rxEvCol(.evAbs, "rate")
+    .absDur <- .rxEvCol(.evAbs, "dur")
+    .absInf <- is.null(.evAbs) ||
+      (!is.null(.absRate) && any(.absRate != 0, na.rm = TRUE)) ||
+      (!is.null(.absDur) && any(.absDur > 0, na.rm = TRUE))
+    if (!.absInf) {
+      .bad <- setdiff(.bad, c("f()", "alag()"))
+    }
     if (length(.bad) > 0L) {
       stop(
         sprintf(
