@@ -590,6 +590,9 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
+  // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
+  int    errExt;
 };
 
 typedef struct rx_solve_s {

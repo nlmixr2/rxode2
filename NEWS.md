@@ -270,6 +270,11 @@
 
 ## Bug fixes
 
+- A subject's failed-solve reason now has a second word (`errExt`, a new last
+  field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
+  of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
+  more reason bits now that bits 0-29 are nearly all used.
+
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

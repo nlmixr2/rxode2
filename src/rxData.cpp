@@ -4407,6 +4407,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->doSS   = 0;
   ind->dosenum    = 0;
   ind->err    = 0;
+  ind->errExt = 0;
   ind->idx    = 0;
   ind->ixds   = 0;
   ind->lambda   = 1.0;
