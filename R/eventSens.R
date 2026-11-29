@@ -1431,6 +1431,95 @@
   invisible(TRUE)
 }
 
+#' Declarations of the time switches of a sensitivity model
+#'
+#' `rxS(timeSwitch = TRUE)` loads `t >= g` (g an expression of the parameters)
+#' as `t >= rx_tsw_<k>_`.  A switch that moves with a sensitivity parameter is
+#' declared `mtime(rx_tsw_<k>_)~g`, so the solver stops there and the
+#' moving-time jump applies; any other is a plain `rx_tsw_<k>_~g`, the same
+#' value the comparison read before.
+#'
+#' @param model symengine environment
+#' @param params sensitivity parameters
+#' @return character vector of model lines
+#' @keywords internal
+#' @export
+.rxTimeSwitchLines <- function(model, params) {
+  .v <- model$..tswOrd
+  if (length(.v) == 0L) {
+    return(character(0))
+  }
+  .p <- .rxSEres(params)
+  vapply(
+    seq_along(.v),
+    function(.i) {
+      .e <- model$..tswVal[[.i]]
+      .txt <- rxFromSE(.e)
+      if (any(.rxEventSensFreeSyms(.e) %in% .p)) {
+        paste0("mtime(", .v[.i], ")~", .txt)
+      } else {
+        paste0(.v[.i], "~", .txt)
+      }
+    },
+    character(1)
+  )
+}
+
+#' Refuse a switch at a moving time that has no exact sensitivity
+#'
+#' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against
+#' the sensitivity parameters: a comparison reading time in another shape than
+#' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
+#' or, with `timeSwitch = "check"` (matExp), any moving switch.
+#'
+#' @param model symengine environment
+#' @param params sensitivity parameters
+#' @param what what refuses, for the message
+#' @return `TRUE` invisibly; an error naming the first refused comparison
+#' @keywords internal
+#' @export
+.rxTimeSwitchCheck <- function(model, params, what = "sensitivities") {
+  .r <- model$..tswRefuse
+  if (is.null(.r) || nrow(.r) == 0L) {
+    return(invisible(TRUE))
+  }
+  .p <- .rxSEres(params)
+  .st <- .rxSEres(rxState(model$..mv))
+  for (.i in seq_len(nrow(.r))) {
+    .d <- strsplit(.r$deps[.i], ",", fixed = TRUE)[[1]]
+    .hit <- intersect(.d, .p)
+    .hitS <- intersect(.d, .st)
+    if (length(.hit) == 0L && length(.hitS) == 0L) {
+      next
+    }
+    .why <- switch(
+      .r$why[.i],
+      state = paste0("switches at a time that depends on the state '", .hitS[1L], "'"),
+      switch = paste0("switches at a time that moves with '", .hit[1L], "'"),
+      paste0(
+        "reads time and depends on ",
+        if (length(.hit) > 0L) {
+          paste0("the sensitivity parameter '", .hit[1L], "'")
+        } else {
+          paste0("the state '", .hitS[1L], "'")
+        },
+        "; only a comparison of time with an expression of the parameters (as `t >= exp(ltsw)`) gets ",
+        "the exact jump at the switch"
+      )
+    )
+    stop(
+      what,
+      ": '",
+      .r$expr[.i],
+      "' ",
+      .why,
+      "; its sensitivity jump is not supported",
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
+}
+
 #' Inline the mtime() variables in event-sensitivity expressions
 #'
 #' The event-sensitivity functions run none of the model's statements, so a

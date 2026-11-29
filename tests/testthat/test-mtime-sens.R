@@ -66,10 +66,9 @@ rxTest({
     }
   }
 
-  test_that("a switch at an expression of a moving mtime() is refused", {
-    expect_error(
-      rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps),
-      "compares time with an expression of an mtime"
-    )
+  test_that("a switch at an expression of a moving mtime() is its own switch time", {
+    # exactness: test-time-switch-sens.R
+    .m <- rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps)
+    expect_equal(rxModelVars(.m)$nMtime, 2L)
   })
 })

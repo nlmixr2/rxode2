@@ -982,7 +982,7 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      .s <- .rxLoadPrune(.ret, FALSE, pkTime = TRUE)
+      .s <- .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = TRUE)
       .s$..stateInfo <- .stateInfo
       if (rxIs(calcSens, "logical") && calcSens) {
         calcSens <- .rxParams(model, TRUE)
@@ -996,6 +996,8 @@ rxGetModel <- function(
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## base ODE states, captured BEFORE .rxSens splices in the rx__sens_*
@@ -1059,6 +1061,7 @@ rxGetModel <- function(
           c(
             .s$..stateInfo["state"],
             .s$..mtimeLines,
+            .tswLines,
             .s$..lhs0,
             .s$..ddt,
             .s$..sens,

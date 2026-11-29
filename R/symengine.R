@@ -1540,7 +1540,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (
     any(.syms %in% .rxToSEDualVarFunction) ||
       any(.syms %in% names(envir$..laggedAssignN)) ||
-      any(.syms %in% envir$..mtimeOrd)
+      any(.syms %in% envir$..mtimeOrd) ||
+      (!isFALSE(envir$..timeSwitch) && any(all.names(x) %in% c(">=", "<=", ">", "<", "==", "!=")))
   ) {
     return(.rxToSE(x, envir = envir))
   }
@@ -1611,7 +1612,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## for one translated as usual.
 .rxToSEMtimeCmp <- function(x, envir) {
   .mt <- envir$..mtimeOrd
-  if (length(.mt) == 0L) {
+  .tsw <- envir$..timeSwitch
+  if (length(.mt) == 0L && isFALSE(.tsw)) {
     return(list(NULL, NULL))
   }
   .isT <- function(a) is.name(a) && as.character(a) %in% c("t", "time", "rx_time_pk")
@@ -1631,11 +1633,119 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (.isV(.a) && .isT(.b)) {
     return(list(.frz(.a), NULL))
   }
+  if (!isFALSE(.tsw)) {
+    return(.rxToSETimeSwitch(x, envir, record = identical(.tsw, "check")))
+  }
   .v <- all.vars(x)
   if (any(.v %in% .mt) && any(.v %in% c("t", "time", "rx_time_pk"))) {
     envir$..mtimeCmpExpr <- unique(c(envir$..mtimeCmpExpr, deparse1(x)))
   }
   list(NULL, NULL)
+}
+
+## rxS(timeSwitch = TRUE): a comparison of time with an expression g of the
+## parameters (t >= g) is a switch at the moving time g.  It is written as a
+## comparison with an internal variable rx_tsw_<k>_ = g (..tswOrd, ..tswVal),
+## declared mtime() by the sensitivity models (.rxTimeSwitchLines()), so the
+## moving-time jump applies; an mtime() with the same value is reused.  Any
+## other comparison reading time is recorded in ..tswRefuse with the symbols
+## it depends on (.rxTimeSwitchCheck()).  With record = TRUE nothing is
+## rewritten.  Returns the two translated arguments.
+.rxToSETimeSwitch <- function(x, envir, record = FALSE) {
+  .tm <- c("t", "time", "rx_time_pk")
+  .isT <- function(a) is.name(a) && as.character(a) %in% .tm
+  .ta <- .rxToSE(x[[2]], envir = envir)
+  .tb <- .rxToSE(x[[3]], envir = envir)
+  .states <- .rxSEres(rxState(envir$..mv))
+  .deps <- function(txt) {
+    .v <- tryCatch(all.vars(str2lang(txt)), error = function(e) NA_character_)
+    if (anyNA(.v)) {
+      return(NA_character_)
+    }
+    unique(unlist(lapply(.v, function(.n) {
+      .e <- get0(.n, envir = envir, inherits = FALSE)
+      if (inherits(.e, "Basic")) {
+        .rxEventSensFreeSyms(.e)
+      } else if (is.numeric(.e)) {
+        character(0)
+      } else {
+        .n
+      }
+    })))
+  }
+  .timeFun <- "(^|[^A-Za-z0-9_.])(tad|tafd|tlast|tfirst|dose|podo)0?[(]"
+  .hasTime <- function(txt, deps) {
+    anyNA(deps) || any(deps %in% .tm) || grepl(.timeFun, txt)
+  }
+  .refuse <- function(why, deps) {
+    envir$..tswRefuse <- rbind(
+      envir$..tswRefuse,
+      data.frame(
+        expr = gsub("rx_time_pk", "t", deparse1(x), fixed = TRUE),
+        why = why,
+        deps = paste(deps, collapse = ","),
+        stringsAsFactors = FALSE
+      )
+    )
+    list(.ta, .tb)
+  }
+  .side <- if (.isT(x[[2]])) {
+    3L
+  } else if (.isT(x[[3]])) {
+    2L
+  } else {
+    0L
+  }
+  .da <- .deps(.ta)
+  .db <- .deps(.tb)
+  if (.side == 0L) {
+    if (.hasTime(.ta, .da) || .hasTime(.tb, .db)) {
+      return(.refuse("shape", setdiff(c(.da, .db), .tm)))
+    }
+    return(list(.ta, .tb))
+  }
+  .txt <- if (.side == 3L) .tb else .ta
+  .d <- if (.side == 3L) .db else .da
+  if (.hasTime(.txt, .d)) {
+    return(.refuse("shape", setdiff(.d, .tm)))
+  }
+  if (length(.d) == 0L) {
+    return(list(.ta, .tb))
+  }
+  if (any(.d %in% .states)) {
+    return(.refuse("state", .d))
+  }
+  if (record) {
+    return(.refuse("switch", .d))
+  }
+  .val <- try(eval(parse(text = paste0("with(envir,", .txt, ")"))), silent = TRUE)
+  if (inherits(.val, "try-error") || !inherits(.val, "Basic")) {
+    return(.refuse("shape", .d))
+  }
+  .key <- as.character(.val)
+  .nm <- NULL
+  for (.v in envir$..mtimeOrd) {
+    .e <- get0(paste0("rx__mtimeRhs_", .v, "__"), envir = envir, inherits = FALSE)
+    if (!is.null(.e) && identical(as.character(.e), .key)) {
+      .nm <- .v
+      break
+    }
+  }
+  if (is.null(.nm)) {
+    .w <- which(vapply(envir$..tswVal, as.character, character(1)) == .key)
+    if (length(.w) > 0L) {
+      .nm <- envir$..tswOrd[.w[1L]]
+    } else {
+      .nm <- paste0("rx_tsw_", length(envir$..tswOrd) + 1L, "_")
+      envir$..tswOrd <- c(envir$..tswOrd, .nm)
+      envir$..tswVal <- c(envir$..tswVal, list(.val))
+    }
+  }
+  .f <- paste0("rx__mtimeFrz_", .nm, "__")
+  if (!exists(.f, envir = envir, inherits = FALSE)) {
+    assign(.f, symengine::Symbol(.nm), envir = envir)
+  }
+  if (.side == 3L) list(.ta, .f) else list(.f, .tb)
 }
 
 .rxToSEAssignOperators <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -4758,6 +4868,12 @@ local({
 #'   so it stays separate from the `time` in `d/dt()` after those statements
 #'   are inlined; `rxSolve(..., nonmem = TRUE)` then reads it as the record
 #'   time.  Only for callers that write `..lhs0` into the model they build.
+#' @param timeSwitch When `TRUE`, a comparison of time with an expression of
+#'   the parameters (`t >= exp(ltsw)`) is loaded as a comparison with an
+#'   internal variable `rx_tsw_<k>_` holding that expression, so a sensitivity
+#'   model can declare it `mtime()` and add the exact jump at the switch (see
+#'   `.rxTimeSwitchLines()`).  `"check"` only records such comparisons.  Only
+#'   for callers that write those declarations into the model they build.
 #' @inheritParams rxToSE
 #' @return rxode2/symengine environment
 #' @author Matthew Fidler
@@ -4777,7 +4893,7 @@ local({
 #' # each derivative is a symengine expression; differentiate it in the env
 #' with(s, D(rx__d_dt_central__, ka))
 #' }
-rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(), pkTime = FALSE) {
+rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(), pkTime = FALSE, timeSwitch = FALSE) {
   ## a new model, a new translation session (see rxSymEngineCacheReset())
   rxSymEngineCacheReset()
   .udfEnvLocal(envir)
@@ -4827,6 +4943,10 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$..mtimeOrd <- character(0)
   .env$..mtimeLines <- character(0)
   .env$..mtimeCmpExpr <- character(0)
+  .env$..timeSwitch <- if (identical(timeSwitch, "check")) "check" else isTRUE(timeSwitch)
+  .env$..tswOrd <- character(0)
+  .env$..tswVal <- list()
+  .env$..tswRefuse <- NULL
   .env$polygamma <- function(a, b) {
     ## symengine::subs(symengine::subs(..polygamma, ..a, a), ..b,  b)
     symengine::psigamma(b, a)

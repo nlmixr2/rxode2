@@ -9,7 +9,8 @@ rxS(
   doConst = TRUE,
   promoteLinSens = FALSE,
   envir = parent.frame(),
-  pkTime = FALSE
+  pkTime = FALSE,
+  timeSwitch = FALSE
 )
 }
 \arguments{
@@ -29,6 +30,13 @@ state is loaded as \code{rx_time_pk}, defined by \code{rx_time_pk~t} in \code{..
 so it stays separate from the \code{time} in \code{d/dt()} after those statements
 are inlined; \code{rxSolve(..., nonmem = TRUE)} then reads it as the record
 time.  Only for callers that write \code{..lhs0} into the model they build.}
+
+\item{timeSwitch}{When \code{TRUE}, a comparison of time with an expression of
+the parameters (\code{t >= exp(ltsw)}) is loaded as a comparison with an
+internal variable \verb{rx_tsw_<k>_} holding that expression, so a sensitivity
+model can declare it \code{mtime()} and add the exact jump at the switch (see
+\code{.rxTimeSwitchLines()}).  \code{"check"} only records such comparisons.  Only
+for callers that write those declarations into the model they build.}
 }
 \value{
 rxode2/symengine environment
