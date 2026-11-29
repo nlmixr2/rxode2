@@ -2,6 +2,12 @@
 
 ## New features
 
+- The adaptive explicit `s` methods (`dop853s`, `dop5s`, `ck54s`, ...) carry their step
+  size across output times instead of restarting from a hundredth of the interval at every
+  observation, and `dop853s` uses DOP853's error estimate and step control, so it takes about as
+  many model calls as `dop853` (it took 2-3.5 times as many) and matches its solution to the
+  tolerance.  The stage sums of `rk4s`' adaptive step are accumulated in registers
+  (same operations, same results) and its tableau is no longer copied per interval.
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
