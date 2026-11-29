@@ -156,6 +156,19 @@ static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, 
   }
 }
 
+// A replace of compartment c by raw (rk4sIniOnlyDose): row := raw * dF/dp.
+static inline void rk4sIniOnlyReplace(double *row, const rxAdjVec &dF, int c, int np, double raw) {
+  for (int p = 0; p < np; ++p) row[p] = dF.empty() ? 0.0 : raw * dF[c * np + p];
+}
+
+// A multiply of compartment c by a = F*raw (rk4sIniOnlyDose) with post-event
+// value post: row := a * row + x_c- * raw * dF/dp, x_c- = post / a.
+static inline void rk4sIniOnlyMult(double *row, const rxAdjVec &dF, int c, int np, double raw,
+                                   double a, double post) {
+  double pre = (a != 0.0) ? post / a : 0.0;
+  for (int p = 0; p < np; ++p) row[p] = a * row[p] + (dF.empty() ? 0.0 : pre * raw * dF[c * np + p]);
+}
+
 // Apply dose record i (evid ev, at t0) to the running sensitivity s of
 // rk4sIniOnlyFill: a bolus adds amt * dF/dp to its compartment's row, a replace
 // sets the row to raw * dF/dp and a multiply scales it by a = F*raw and adds
@@ -173,13 +186,11 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
     double amt = getDose(ind, ind->ix[i]);
     for (int p = 0; p < np; ++p) row[p] += amt * dF[c * np + p];
   } else if (whI == EVIDF_REPLACE) {
-    double raw = getDoseIndex(ind, i);
-    for (int p = 0; p < np; ++p) row[p] = dF.empty() ? 0.0 : raw * dF[c * np + p];
+    rk4sIniOnlyReplace(row, dF, c, np, getDoseIndex(ind, i));
   } else if (whI == EVIDF_MULT) {
     double raw = getDoseIndex(ind, i);
     double a = getAmt(ind, ind->id, c, raw, t0, getSolve(i));
-    double pre = (a != 0.0) ? (getSolve(i))[c] / a : 0.0;
-    for (int p = 0; p < np; ++p) row[p] = a * row[p] + (dF.empty() ? 0.0 : pre * raw * dF[c * np + p]);
+    rk4sIniOnlyMult(row, dF, c, np, raw, a, (getSolve(i))[c]);
   }
 }
 
@@ -256,6 +267,21 @@ static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<
   }
 }
 
+// mu += a * v[p] * b, p < np (one event's term in rk4sApplyEventJumps).
+static inline void rk4sMuAdd(std::vector<double> &muR, const double *v, int np, double a, double b) {
+  for (int p = 0; p < np; ++p) muR[p] += a * v[p] * b;
+}
+
+// mu += lambda^T S2 for an ss = 2 dose (rk4sApplyEventJumps).
+static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<double> &lamR,
+                                const double *S2, int nBase, int np) {
+  for (int p = 0; p < np; ++p) {
+    double v = 0.0;
+    for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p];
+    muR[p] += v;
+  }
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -294,7 +320,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_dose &d = doses[di];
     switch (d.type) {
     case 0:
-      if (haveDf) for (int p = 0; p < np; ++p) muR[p] += d.amt * dFdp[d.cmt * np + p] * lamR[d.cmt];
+      if (haveDf) rk4sMuAdd(muR, dFdp.data() + d.cmt * np, np, d.amt, lamR[d.cmt]);
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
       break;
     case 3:
@@ -302,20 +328,20 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
-      if (haveDf) for (int p = 0; p < np; ++p) muR[p] += d.raw * dFdp[d.cmt * np + p] * lamR[d.cmt];
+      if (haveDf) rk4sMuAdd(muR, dFdp.data() + d.cmt * np, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
     case 6:
-      if (haveDf) for (int p = 0; p < np; ++p) muR[p] += d.pre * d.raw * dFdp[d.cmt * np + p] * lamR[d.cmt];
+      if (haveDf) rk4sMuAdd(muR, dFdp.data() + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
     case 9:
-      if (dlag) for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamR[d.cmt];
+      if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
       return;
     case 10:
-      if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
+      if (S2) rk4sMuAddSs2(muR, lamR, S2, nBase, np);
       break;
     }
   }
