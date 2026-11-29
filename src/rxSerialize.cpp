@@ -23,7 +23,9 @@ extern "C" void rxOptionsIniEnsure(int mx, int cores);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 13u;
+static const uint32_t rxSerializeFormatVer = 14u;
+// Format 14 appended each subject's ind->errExt (the extended solve-error
+// reasons) after addlParent.
 // Format 13 appended op->adjNbase and op->adjNp (the adjoint expansion, which
 // sizes the backward-work arena at the end of gsolve) after numLinCarry.
 // Format 12 appended op->numLinCarry (the linCmt() carry states) after
@@ -499,6 +501,7 @@ SEXP rxSaveState_() {
     sWriteRecordIntBlob(f, ind->pkSkip, ind, "pkSkip");
     sWriteRecordIntBlob(f, ind->doseRow, ind, "doseRow");
     sWriteRecordIntBlob(f, ind->addlParent, ind, "addlParent");
+    sWriteI32(f, (int32_t)ind->errExt, "errExt");
   }
 
   // -- Section 9: op->indLin convergence set (format 3+) --------------------
@@ -1322,6 +1325,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     if (fmt >= 9u) sReadRecordIntBlob(f, ind, si, pkSkipAll, pkSkipOff, "pkSkip");
     if (fmt >= 10u) sReadRecordIntBlob(f, ind, si, doseRowAll, doseRowOff, "doseRow");
     if (fmt >= 11u) sReadRecordIntBlob(f, ind, si, addlParentAll, addlParentOff, "addlParent");
+    if (fmt >= 14u) ind->errExt = sReadI32(f, "errExt");
 
     // timeThread: not restored (recomputed from ix by solver)
     // Allocate a private timeThread buffer for this subject

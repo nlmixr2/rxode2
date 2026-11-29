@@ -74,10 +74,12 @@ static inline int rk4sInfusionStartKey(rx_solving_options_ind *ind, int idx) {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
     // the pairing branches on ind->wh0 (EVID0_INFRM, a same-time removal), so it
     // reads this record's own wh0
-    int startIdx = -1, endIdx = -1, err = ind->err, wh0Cur = ind->wh0, i = idx;
+    int startIdx = -1, endIdx = -1, err = ind->err, errExt = ind->errExt, wh0Cur = ind->wh0,
+        i = idx;
     ind->wh0 = wh0;
     handleInfusionGetStartOfInfusionIndex(&startIdx, &endIdx, &amt, &i, rx, op, ind);
     ind->wh0 = wh0Cur;
+    ind->errExt = errExt;
     ind->err = err;   // an unmatched stop falls back to the most recent window
     return startIdx;
   }

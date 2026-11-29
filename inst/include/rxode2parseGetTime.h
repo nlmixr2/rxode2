@@ -638,9 +638,10 @@ static inline int getInfusionStartDose(int idx, rx_solve *rx, rx_solving_options
   if (!(amt < 0) || ind->wh0 == EVID0_RATEADJ) return -1;
   int infEidx = getDoseNumberFromIndex(ind, idx), infBidx = -1, stop = idx;
   if (infEidx == -1) return -1;
-  int err = ind->err;
+  int err = ind->err, errExt = ind->errExt;
   handleInfusionGetStartOfInfusionIndex(&infBidx, &infEidx, &amt, &stop, rx, op, ind);
   ind->err = err;
+  ind->errExt = errExt;
   return (infBidx < 0 || infBidx >= ind->ndoses) ? -1 : infBidx;
 }
 
