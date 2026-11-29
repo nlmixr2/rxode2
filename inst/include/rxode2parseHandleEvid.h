@@ -7,6 +7,8 @@
 #include "rxode2EventTranslate.h"
 //#include "rxThreadData.h"
 #include "rxode2dataErr.h"
+#include "rxMemAlloc.h"
+#include <float.h>
 #include "needSortDefines.h"
 
 #if defined(__cplusplus)
@@ -2909,6 +2911,121 @@ static inline int handle_evid(int evid, int neq,
   return 0;
 }
 
+// Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
+// the sensitivities there.  With D = f(tau-) - f(tau+) and R_p(S; -/+) the
+// first-order rows of the full right-hand side on either side,
+//   S^p  += D tau_p
+//   S^pq += tau_q (R_p(S-; -) - R_p(S+; +)) + tau_p (R_q(S-; -) - R_q(S-; +))
+//           + tau_p tau_q dD/dt + D tau_pq,
+// dD/dt = (f_t + J f-)(-) - (f_t + J f-)(+), f_t the time derivative between
+// switches (dMtEs) and J f- a difference of two first-order rows (linear in
+// S).  -/+ evaluate at tau -/+ a few ulps.  Buffer layout: .rxEventSensCLines().
+static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
+                             int neq, double *yp, double xout, int k) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = rx->nMtime;
+  if (!_rxEsActive || dMtEs == NULL || dydtEs == NULL || _rxEsUseCalcJac ||
+      ns <= 0 || np <= 0 || k < 0 || k >= nMt || ns * (1 + np) > neq) return;
+  int npar = rx->npars;
+  size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
+    o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
+    nb = o8 + npar;
+  double *b = (double*) rxMemCalloc(fixed, 3 * nb + 6 * (size_t)neq, sizeof(double));
+  if (b == NULL) return;
+  double *bM = b + nb, *bP = bM + nb, *rM = bP + nb, *rP = rM + neq,
+    *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq;
+  for (int q = 0; q < np2; q++) b[o4 + q] = -1.0;
+  for (size_t r = o7; r < o8; r++) b[r] = -1.0;
+  dMtEs(id, xout, yp, b);
+  double tau = b[o5 + k];
+  int any = 0;
+  for (int p = 0; p < np; p++) any |= (b[(size_t)k * np + p] != 0.0);
+  if (b[o6] != 1.0 || !any) { free(b); return; }
+  double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
+  if (!(fabs(tau - xout) <= 1e-10 * atau)) {
+    ind->err |= rxErrMtimeSens;
+    free(b);
+    return;
+  }
+  double dlt = 4.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  int nj[2]; nj[0] = neq; nj[1] = id;
+  dydtEs(nj, tm, yp, rM);
+  dydtEs(nj, tp, yp, rP);
+  int anyD = 0;
+  for (int j = 0; j < ns; j++) anyD |= (rM[j] != rP[j]);
+  if (!anyD) { free(b); return; }
+  memcpy(yPre, yp, (size_t)neq * sizeof(double));
+  for (int p = 0; p < np; p++) {
+    double tp_ = b[(size_t)k * np + p];
+    if (tp_ == 0.0) continue;
+    for (int j = 0; j < ns; j++) yp[ns + p * ns + j] += (rM[j] - rP[j]) * tp_;
+  }
+  if (np2 <= 0) { free(b); return; }
+  dydtEs(nj, tp, yp, rPp);
+  // dD/dt, needed when some calcSens2 parameter also moves tau
+  int needDt = 0;
+  for (int q = 0; q < np2; q++) {
+    int qp = (int) b[o4 + q];
+    if (qp < 0 || qp >= np) {
+      ind->err |= rxErrMtimeSens;
+      free(b);
+      return;
+    }
+    needDt |= (b[(size_t)k * np + qp] != 0.0);
+  }
+  double *dDdt = a1; // reused below once J f- is known
+  if (needDt) {
+    rx_solving_options *op = rx->op;
+    for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
+      int pj = op->par_cov[c] - 1;
+      int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
+      if (pj >= 0 && pj < npar && lin == 0 && b[o8 + pj] != 0.0) {
+        ind->err |= rxErrMtimeSens2Cov;
+        free(b);
+        return;
+      }
+    }
+    for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
+    dMtEs(id, tm, yPre, bM);
+    dMtEs(id, tp, yPre, bP);
+    double *jmv = (double*) rxMemCalloc(fixed, 2 * (size_t)ns, sizeof(double));
+    if (jmv == NULL) { free(b); return; }
+    // J f- on either side from the first sensitivity rows: R_0(f-) - R_0(0)
+    for (int side = 0; side < 2; side++) {
+      double ts = side == 0 ? tm : tp;
+      memcpy(a0, yPre, (size_t)neq * sizeof(double));
+      for (int l = 0; l < ns; l++) a0[ns + l] = rM[l];
+      dydtEs(nj, ts, a0, a1);
+      for (int l = 0; l < ns; l++) jmv[side * ns + l] = a1[ns + l];
+      for (int l = 0; l < ns; l++) a0[ns + l] = 0.0;
+      dydtEs(nj, ts, a0, a1);
+      for (int l = 0; l < ns; l++) jmv[side * ns + l] -= a1[ns + l];
+    }
+    for (int j = 0; j < ns; j++) {
+      dDdt[j] = (bM[o3 + j] + jmv[j]) - (bP[o3 + j] + jmv[ns + j]);
+    }
+    free(jmv);
+  }
+  for (int q = 0; q < np2; q++) {
+    int qp = (int) b[o4 + q];
+    double tq_ = b[(size_t)k * np + qp];
+    for (int p = 0; p < np; p++) {
+      double tp_ = b[(size_t)k * np + p];
+      double tpq = b[o2 + (size_t)k * np * np2 + (size_t)p * np2 + q];
+      if (tp_ == 0.0 && tq_ == 0.0 && tpq == 0.0) continue;
+      for (int j = 0; j < ns; j++) {
+        int c2 = (int) b[o7 + ((size_t)p * np2 + q) * ns + j];
+        if (c2 < 0 || c2 >= neq) continue;
+        double v = (rM[j] - rP[j]) * tpq;
+        if (tq_ != 0.0) v += tq_ * (rM[ns + p * ns + j] - rPp[ns + p * ns + j]);
+        if (tp_ != 0.0) v += tp_ * (rM[ns + qp * ns + j] - rP[ns + qp * ns + j]);
+        if (tp_ != 0.0 && tq_ != 0.0) v += tp_ * tq_ * dDdt[j];
+        yp[c2] += v;
+      }
+    }
+  }
+  free(b);
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;
@@ -2924,6 +3041,10 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                        ind->BadDose, ind->InfusionRate, ind->dose, yp,
                        effectiveXout, neq[1], ind);
+  int ev = getEvid(ind, ind->ix[ind->idx]);
+  if (ev >= 10 && ev <= 99 && _rxEsActive && dMtEs != NULL && !ind->doSS) {
+    _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);
+  }
   if (!ind->doSS &&
       updateModeledRates(rx, ind, *i, yp, ind->InfusionRate)) {
     ind->mainSorted = 0;

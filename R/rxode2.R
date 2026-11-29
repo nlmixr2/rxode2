@@ -995,6 +995,7 @@ rxGetModel <- function(
       if (!is.null(calcSens3)) {
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
       }
+      .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## base ODE states, captured BEFORE .rxSens splices in the rx__sens_*
@@ -1057,6 +1058,7 @@ rxGetModel <- function(
         paste(
           c(
             .s$..stateInfo["state"],
+            .s$..mtimeLines,
             .s$..lhs0,
             .s$..ddt,
             .s$..sens,
@@ -1145,6 +1147,7 @@ rxGetModel <- function(
       .new <- paste(
         c(
           .s$..stateInfo["state"],
+          .s$..mtimeLines,
           .s$..lhs0,
           .s$..ddt,
           .tmp1,
@@ -1197,6 +1200,7 @@ rxGetModel <- function(
       .new <- paste(
         c(
           .s$..stateInfo["state"],
+          .s$..mtimeLines,
           .s$..lhs0,
           .s$..ddt,
           .rxPastBaseLinesFromEnv(.s),
@@ -1222,6 +1226,7 @@ rxGetModel <- function(
       .new <- paste(
         c(
           .s$..stateInfo["state"],
+          .s$..mtimeLines,
           .s$..lhs0,
           .s$..ddt,
           .rxPastBaseLinesFromEnv(.s),
@@ -1895,13 +1900,13 @@ rxDllLoaded <- rxIsLoaded
 #'     forced if rxode2 detects that the models are the same as already
 #'     generated.
 #'
-#' @param eventSensCode character vector of length 13 giving the C body
+#' @param eventSensCode character vector of length 14 giving the C body
 #'     lines for the event ("jump") sensitivity helper functions
 #'     `dLag`/`dF`/`dRate`/`dDur`/`d2F`/`d2Lag`/`d2Rate`/`d2Dur`/`d3F`/`dFQ`/
-#'     `dLagJac`/`dLagQ`/`dDurQ` (in that order).  These are the per-model
+#'     `dLagJac`/`dLagQ`/`dDurQ`/`dMt` (in that order).  These are the per-model
 #'     dosing-parameter total-derivative assignments produced by the
 #'     event-sensitivity code generator and are emitted verbatim into the
-#'     corresponding generated functions.  The default of thirteen empty
+#'     corresponding generated functions.  The default of fourteen empty
 #'     strings produces trivial (no-op) helpers, which is what
 #'     non-sensitivity models and `eventSens = "fd"` models use.
 #'
@@ -2343,7 +2348,7 @@ rxCompile.rxModelVars <- function(
   force = FALSE, # Force compile
   modName = NULL, # Model Name
   package = NULL,
-  eventSensCode = rep("", 13L), # dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ body lines
+  eventSensCode = rep("", 14L), # dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ/dMt body lines
   ...
 ) {
   .rxState$pkg <- package
@@ -2595,7 +2600,8 @@ rxCompile.rxModelVars <- function(
             eventSensCode[10],
             eventSensCode[11],
             eventSensCode[12],
-            eventSensCode[13]
+            eventSensCode[13],
+            eventSensCode[14]
           )
         } else {
           .libname <- gsub(.Platform$dynlib.ext, "", basename(.cDllFile))
@@ -2620,7 +2626,8 @@ rxCompile.rxModelVars <- function(
             eventSensCode[10],
             eventSensCode[11],
             eventSensCode[12],
-            eventSensCode[13]
+            eventSensCode[13],
+            eventSensCode[14]
           )
         }
         .defs <- ""

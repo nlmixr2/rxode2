@@ -90,12 +90,16 @@
 // emitted as the dedicated _rxPast() history function (its own _past[] array,
 // independent of the modeled-lag _alag[] function)
 #define ode_past 35
+// show_ode == 36 event-sensitivity moving mtime() tables: d(tau)/dp,
+// d2(tau)/dp/dq, tau and the right-hand side's time derivative (see
+// `.rxEventSensCLines()$mt` and _esMtJump())
+#define ode_dMt 36
 // True for any of the event-sensitivity dosing-derivative functions
 // (dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ);
 // they share the same codegen preamble (which also populates the second-
 // and third-order sensitivity locals) and emit only their R-generated
 // body lines.  Kept contiguous so this is a range test.
-#define ode_is_es_dcode(x) ((x) >= ode_dLag && (x) <= ode_dDurQ)
+#define ode_is_es_dcode(x) (((x) >= ode_dLag && (x) <= ode_dDurQ) || (x) == ode_dMt)
 
 // Scenarios
 #define print_double 0
@@ -472,6 +476,7 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagJac\", (DL_FUNC) %sdLagJac);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagQ\", (DL_FUNC) %sdLagQ);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdDurQ\", (DL_FUNC) %sdDurQ);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdMt\", (DL_FUNC) %sdMt);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sRate\", (DL_FUNC) %sRate);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sDur\", (DL_FUNC) %sDur);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%smtime\", (DL_FUNC) %smtime);\n", libname, prefix, prefix);
@@ -509,7 +514,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode);
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode);
 
 extern int fullPrint;
 #endif // __CODEGEN_H__

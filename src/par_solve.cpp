@@ -453,6 +453,8 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
   {rxErrIndLinExcept, "Inductive linearization failed with an unhandled exception (most likely out of memory)"},
   {rxErrSolverFail, rxSolverFailText},
   {rxErrVvNotPairs, "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"},
+  {rxErrMtimeSens, "the sensitivity jump at a moving mtime() could not be applied (its modeled time does not match, or a calcSens2 parameter is not in calcSens)"},
+  {rxErrMtimeSens2Cov, "second-order sensitivities at a moving mtime() do not support a linearly interpolated covariate in the right-hand side; use locf, nocb or midpoint"},
 };
 
 // Push the reasons a subject's solve failed to the solve-warning aggregator,
@@ -881,6 +883,8 @@ t_dLag dLagQEs = NULL;
 // index space), avoiding a calcSens2-position -> calcSens-position
 // cross-index map (see `.rxEventSensDerivs()`'s "durQ" table).
 t_dDur dDurQEs = NULL;
+// Moving mtime() tables (`.rxEventSensDerivs()`'s "mt"; see _esMtJump()).
+t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
 
@@ -932,6 +936,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   snprintf(nm, 300, "%sdLagJac", prefix); dLagJacEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdLagQ", prefix); dLagQEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdDurQ", prefix); dDurQEs = (t_dDur) R_GetCCallable(lib, nm);
+  snprintf(nm, 300, "%sdMt", prefix); dMtEs = (t_dLag) R_GetCCallable(lib, nm);
   _rxEsActive = active;
   _rxEsNState = nState;
   _rxEsNParam = nParam;
@@ -977,7 +982,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455331  /* "rES1" */
+#define RX_ES_SHAPE_MAGIC 0x72455332  /* "rES2" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1003,6 +1008,7 @@ typedef struct rxEsShape {
   t_dDur dDurEs;
   t_dDur d2DurEs;
   t_dDur dDurQEs;
+  t_dLag dMtEs;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1040,6 +1046,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.dDurEs = dDurEs;
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
+  s.dMtEs = dMtEs;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1078,6 +1085,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   dDurEs = s.dDurEs;
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
+  dMtEs = s.dMtEs;
   return 1;
 }
 
@@ -1463,7 +1471,7 @@ void rxUpdateFuns(SEXP trans){
     const char *s_prefix = CHAR(STRING_ELT(trans, 2));
     char s_dLag[300], s_dF[300], s_dRate[300], s_dDur[300], s_d2F[300];
     char s_d2Lag[300], s_d2Rate[300], s_d2Dur[300], s_d3F[300];
-    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300];
+    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300], s_dMt[300];
     snprintf(s_dLag, 300, "%sdLag", s_prefix);
     snprintf(s_dF, 300, "%sdF", s_prefix);
     snprintf(s_dRate, 300, "%sdRate", s_prefix);
@@ -1477,6 +1485,7 @@ void rxUpdateFuns(SEXP trans){
     snprintf(s_dLagJac, 300, "%sdLagJac", s_prefix);
     snprintf(s_dLagQ, 300, "%sdLagQ", s_prefix);
     snprintf(s_dDurQ, 300, "%sdDurQ", s_prefix);
+    snprintf(s_dMt, 300, "%sdMt", s_prefix);
     dLag = (t_dLag) R_GetCCallable(lib, s_dLag);
     dF = (t_dF) R_GetCCallable(lib, s_dF);
     dLagEs = dLag;   // expose to handle_evid (jump sensitivities)
@@ -1491,6 +1500,7 @@ void rxUpdateFuns(SEXP trans){
     dLagJacEs = (t_dLag) R_GetCCallable(lib, s_dLagJac);
     dLagQEs = (t_dLag) R_GetCCallable(lib, s_dLagQ);
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
+    dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt;
   }
   update_inis =(t_update_inis) R_GetCCallable(lib, s_inis);

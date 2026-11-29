@@ -35,6 +35,9 @@
 #define rxErrSolverFail       134217728
 #define rxSolverFail(ind) do { if ((ind)->err == 0) (ind)->err = rxErrSolverFail; } while (0)
 #define rxErrVvNotPairs       268435456
+// moving mtime() sensitivities (_esMtJump())
+#define rxErrMtimeSens        536870912
+#define rxErrMtimeSens2Cov    1073741824
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

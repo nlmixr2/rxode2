@@ -2,7 +2,7 @@
   .Call(`_rxode2_codeLoaded`)
 }
 
-.codegen <- function(c_file, prefix, libname, pMd5, lastMv, goodFun, eventSensCode = rep("", 13L)) {
+.codegen <- function(c_file, prefix, libname, pMd5, lastMv, goodFun, eventSensCode = rep("", 14L)) {
   .Call(
     `_rxode2_codegen`,
     c_file,
@@ -23,7 +23,8 @@
     eventSensCode[10],
     eventSensCode[11],
     eventSensCode[12],
-    eventSensCode[13]
+    eventSensCode[13],
+    eventSensCode[14]
   )
 }
 
