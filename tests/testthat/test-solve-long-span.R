@@ -104,14 +104,10 @@ rxTest({
     .r <- .lsSolve("dop853", 1e5, 70000L)
     expect_identical(.r$s, "could not solve the system")
     expect_identical(.r$w, character(0))
-    expect_identical(length(.r$reason), 2L)
-    expect_identical(
-      .r$reason[1],
-      "[IDID=-2, larger nmax is needed]: 1 warning(s) for subject(s): 1"
-    )
+    expect_identical(length(.r$reason), 1L)
     # the x it stopped at depends on the steps taken before hmax caps them
     expect_match(
-      .r$reason[2],
+      .r$reason,
       "^\\[exit of dop853 at x = [0-9.e+]+, more than nmax = 70000 are needed\\]: 1 warning\\(s\\) for subject\\(s\\): 1$"
     )
     .lsMatch("dop853", 1e5, maxsteps = 200000L)
@@ -128,11 +124,16 @@ rxTest({
 
   test_that("abs fails the subject when its fixed step is outside AB8's stability interval", {
     # the step is the span over maxsteps; ka * step must stay under about 0.024
-    for (.t0 in c(3000, 1e4, 1e5)) {
+    .t0 <- c(3000, 1e4, 1e5)
+    .nonFinite <- c("center", "depot, center", "depot, center")
+    for (.i in seq_along(.t0)) {
       .lsFail(
         "abs",
-        .t0,
-        "solve error: the ODE solver failed (an exception, or a step it could not take)"
+        .t0[.i],
+        c(
+          paste0("solve error: non-finite state values after the failed step: ", .nonFinite[.i]),
+          "solve error: the ODE solver failed (an exception, or a step it could not take)"
+        )
       )
     }
     .lsMatch("abs", 3000, maxsteps = 200000L)
