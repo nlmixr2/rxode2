@@ -262,7 +262,53 @@ static inline int parseNodeAfterRecursion(nodeInfo ni, char *name, D_ParseNode *
   return 0;
 }
 
+// Precedence-chain nonterminals (logical_or_expression ... primary_expression and
+// their subrules) that no handler reacts to: walking one only resets tb.fn before
+// each child (setFunctionFlag) and visits its children, so do just that.
+static D_Symbol *_chainSym = NULL;
+static signed char *_chainIs = NULL;
+static unsigned int _chainN = 0;
+
+static inline int isChainName(const char *name) {
+  static const char *base[] = {"logical_or_expression", "logical_and_expression",
+    "equality_expression", "relational_expression", "additive_expression",
+    "multiplicative_expression", "unary_expression", "exponent_expression",
+    "primary_expression"};
+  if (!strcmp(name, "equality_expression0")) return 1;
+  for (int k = 0; k < (int)(sizeof(base)/sizeof(base[0])); k++) {
+    size_t n = strlen(base[k]);
+    if (!strncmp(name, base[k], n) && (name[n] == 0 || (name[n] == '_' && name[n + 1] == '_'))) return 1;
+  }
+  return 0;
+}
+
+static inline int isChainSym(D_ParserTables pt, int sym) {
+  if (_chainSym != pt.symbols || _chainN != pt.nsymbols) {
+    if (_chainIs != NULL) R_Free(_chainIs);
+    _chainIs = rxMemTag(fixed, R_Calloc(pt.nsymbols, signed char));
+    for (unsigned int k = 0; k < pt.nsymbols; k++) _chainIs[k] = -1;
+    _chainSym = pt.symbols;
+    _chainN = pt.nsymbols;
+  }
+  if (sym < 0 || (unsigned int)sym >= _chainN) return 0;
+  if (_chainIs[sym] < 0) {
+    _chainIs[sym] = (pt.symbols[sym].kind != D_SYMBOL_STRING &&
+                     pt.symbols[sym].kind != D_SYMBOL_REGEX &&
+                     pt.symbols[sym].kind != D_SYMBOL_TOKEN &&
+                     isChainName(pt.symbols[sym].name)) ? 1 : 0;
+  }
+  return _chainIs[sym];
+}
+
 void wprint_parsetree(D_ParserTables pt, D_ParseNode *pn, int depth, print_node_fn_t fn, void *client_data) {
+  if (isChainSym(pt, pn->symbol)) {
+    int nch0 = d_get_number_of_children(pn);
+    for (int k = 0; k < nch0; k++) {
+      tb.fn = 0;
+      wprint_parsetree(pt, d_get_child(pn, k), depth, fn, client_data);
+    }
+    return;
+  }
   char *name = (char*)pt.symbols[pn->symbol].name;
   nodeInfo ni;
   niReset(&ni);
