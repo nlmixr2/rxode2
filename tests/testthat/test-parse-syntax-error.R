@@ -19,7 +19,8 @@ test_that("a syntax error is reported the same way after an underlined error", {
   expect_match(conditionMessage(.before$err), "rxode2 syntax error:", fixed = TRUE)
   .underlined <- .syntaxErrorReport("d/dt(depot) <- -depot; x <- simeta(-1)")
   expect_s3_class(.underlined$err, "error")
-  ## the "~" underline is the state the next report used to act on
+  ## the "~" underline is the state the next report used to act on; "^~" is
+  ## the literal caret and tilde printErrorLineHighlightPoint() prints
   expect_match(.underlined$out, "^~", fixed = TRUE)
   .after <- .syntaxErrorReport(.bad)
   expect_identical(conditionMessage(.after$err), conditionMessage(.before$err))
