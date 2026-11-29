@@ -662,7 +662,10 @@ static inline int handleBadFunctions(transFunctions *tf) {
           curThread = INTEGER(_rxode2parse_functionThreadSafe)[kk];
           if (curThread == 0) tb.thread = notThreadSafe;
           // another package's C function may draw random numbers
-          if (rxIsExtPkgFun(kk)) tb.rng = 1; scMarkTime();
+          if (rxIsExtPkgFun(kk)) {
+            tb.rng = 1;
+            scMarkTime();
+          }
           if (argMin == NA_INTEGER || argMax == NA_INTEGER) {
             argMin = argMax = -1;
             break;

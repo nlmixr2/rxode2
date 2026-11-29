@@ -19,11 +19,19 @@ static inline void scLineEnsure(int n) {
   tb.lnTime = rxMemTag(fixed, R_Realloc(tb.lnTime, tb.lnAlloc, int));
   tb.lnR0   = rxMemTag(fixed, R_Realloc(tb.lnR0,   tb.lnAlloc, int));
   tb.lnRn   = rxMemTag(fixed, R_Realloc(tb.lnRn,   tb.lnAlloc, int));
+  tb.lnLhs  = rxMemTag(fixed, R_Realloc(tb.lnLhs,  tb.lnAlloc, int));
   for (int i = old; i < tb.lnAlloc; ++i) {
     tb.lnTime[i] = 0;
     tb.lnR0[i] = 0;
     tb.lnRn[i] = 0;
+    tb.lnLhs[i] = -1;
   }
+}
+
+// The line being parsed assigns symbol `ix`.
+static inline void scMarkLhs(int ix) {
+  scLineEnsure(sbPm.n);
+  tb.lnLhs[sbPm.n] = ix;
 }
 
 // The line being parsed (the next one added to sbPm) depends on time, the
@@ -53,6 +61,17 @@ static inline void scRecordRead(int ix) {
   }
   tb.lnRef[tb.lnRefN++] = ix;
   tb.lnRn[n]++;
+}
+
+// The line being parsed reads the symbol named `s` (registered by a handler
+// that skips the identifier, eg THETA[n] or a string comparison).
+static inline void scRecordName(const char *s) {
+  for (int k = 0; k < NV; ++k) {
+    if (!strcmp(tb.ss.line[k], s)) {
+      scRecordRead(k);
+      return;
+    }
+  }
 }
 
 // A block opens: its condition is the line being parsed.
@@ -91,7 +110,8 @@ static inline int scIsTimeFun(const char *v) {
     "tad", "tad0", "tafd", "tafd0", "tlast", "tlast0", "tfirst", "tfirst0",
     "dose", "dose0", "podo", "podo0", "dosenum", "lag", "lead", "diff",
     "first", "last", "lag0", "lead0", "diff0", "delay", "past", "transit",
-    "linCmt", "linCmtA", "linCmtB", "rxord", "mix", "obs", NULL
+    "linCmt", "linCmtA", "linCmtB", "rxord", "mix", "obs", "rxDelayD",
+    "rxDelayD2", "rxDelayD3", "rxTteSim", "rxTteH0", "tteTime", "tteCount", NULL
   };
   for (int i = 0; f[i] != NULL; ++i) {
     if (!strcmp(f[i], v)) return 1;

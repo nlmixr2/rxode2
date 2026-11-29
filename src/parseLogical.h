@@ -284,6 +284,7 @@ static inline int handleStringEqualRhs(nodeInfo ni, char *name, int i, D_ParseNo
         clearStringCmpCurrent();
       } else {
         if (new_or_ith(v)) addSymbolStr(v);
+        scRecordName(v);
         int cmpInt = 0;
         if (tb.strCmpCurStr != NULL) {
           cmpInt = addStringCmpValue(tb.strCmpCurCov, (char*)tb.strCmpCurStr);
@@ -311,6 +312,7 @@ static inline int handleStringEqualLhs(nodeInfo ni, char *name, int i, D_ParseNo
         sAppendN(&sbt, "ID", 2);
       } else {
         if (new_or_ith(v)) addSymbolStr(v);
+        scRecordName(v);
         sAppend(&sbt, "%s", v);
       }
       return 1;

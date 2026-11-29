@@ -50,7 +50,7 @@ static inline void scTagIdentifier(int symbolIx, const char *value) {
     }
     return;
   }
-  if (!strcmp("CMT", value) || isTbsVar(value)) scMarkTime();
+  if (!rxstrcmpi("CMT", value) || isTbsVar(value)) scMarkTime();
   scRecordRead(symbolIx);
 }
 
@@ -158,6 +158,7 @@ static inline int handleTheta(nodeInfo ni, char *name, D_ParseNode *xpn) {
     if (new_or_ith(_gbuf.s)){
       addSymbolStr(_gbuf.s);
     }
+    scRecordName(_gbuf.s);
     sAppend(&sb,"_THETA_%s_",v);
     sAppend(&sbDt,"_THETA_%s_",v);
     sAppend(&sbt,"THETA[%s]",v);
@@ -178,6 +179,7 @@ static inline int handleEta(nodeInfo ni, char *name, D_ParseNode *xpn) {
     if (new_or_ith(_gbuf.s)){
       addSymbolStr(_gbuf.s);
     }
+    scRecordName(_gbuf.s);
     sAppend(&sb, "_ETA_%s_",v);
     sAppend(&sbDt, "_ETA_%s_",v);
     sAppend(&sbt,"ETA[%s]",v);
