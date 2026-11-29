@@ -21,6 +21,7 @@
 #include "../inst/include/rxode2parseHandleEvid.h"
 #include "../inst/include/rxode2parseGetTime.h"
 #include "../inst/include/rxode2EventTranslate.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "linCmtDiffConstant.h"
 #include "linCmtSensType.h"
 
@@ -30,6 +31,7 @@
 
 // dop853 is same time
 #include "rxProtect.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "rxSbufFormat.h"
 
 extern "C" uint32_t getRxSeed1(int ncores);
@@ -481,6 +483,49 @@ static void rxSolveErrPush(int id, int err) {
 rx_solving_options op_global;
 extern int nPastEvid_global;
 extern int ssNotConv_global;
+// The rate of change at y with rxSsAdvance (ind->doSS) set to adv
+extern t_dydt dydt;
+static inline void ssRateAt(int *neq, double t, const double *y, int adv,
+                            rx_solving_options_ind *ind,
+                            std::vector<double> &out) {
+  std::vector<double> yc(y, y + neq[0]);
+  rxMemAssign(fixed, out, neq[0], 0.0);
+  int doSS = ind->doSS;
+  ind->doSS = adv;
+  dydt(neq, t, yc.data(), out.data());
+  ind->doSS = doSS;
+}
+
+// ss=2 superposition: add the state before the dose to the added regimen's
+// steady state.  The advance starts from that state, so a state the model
+// holds with rxSsAdvance has nothing to add: one the advance left unchanged,
+// that the dose does not enter, that does not move with rxSsAdvance = 1 before
+// or after the advance and does move with rxSsAdvance = 0 at one of them.
+// Returns the amount to add to each state.
+static inline std::vector<double> ssSavedToAdd(const double *yp, const double *solveSave,
+                                               int *neq, double t,
+                                               rx_solving_options_ind *ind) {
+  std::vector<double> add(solveSave, solveSave + neq[0]);
+  bool any = false;
+  for (int j = neq[0]; j--;) {
+    if (yp[j] == solveSave[j] && j != ind->cmt) any = true;
+  }
+  if (!any) return add;
+  std::vector<double> on0, off0, on1, off1;
+  ssRateAt(neq, t, solveSave, 1, ind, on0);
+  ssRateAt(neq, t, solveSave, 0, ind, off0);
+  ssRateAt(neq, t, yp, 1, ind, on1);
+  ssRateAt(neq, t, yp, 0, ind, off1);
+  for (int j = neq[0]; j--;) {
+    if (yp[j] == solveSave[j] && j != ind->cmt &&
+        on0[j] == 0.0 && on1[j] == 0.0 &&
+        (off0[j] != 0.0 || off1[j] != 0.0)) {
+      add[j] = 0.0;
+    }
+  }
+  return add;
+}
+
 // flag an iterated steady state that used maxSS doses without converging;
 // minSS = maxSS asks for that many doses, and a failed solve (rc +/-2019) is
 // reported on its own, so neither is flagged
@@ -3457,6 +3502,7 @@ static thread_local double _adjSSinfAmtRaw = 0.0;   // raw (non-F) amt, for the 
 // scales a fixed-duration rate (dF weight: the raw rate over the ON phase).
 static thread_local int    _adjSSinfFixed = 0;
 static thread_local double _adjSSinfFixW = 0.0;
+static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in the second phase
 // STICKY snapshot of the ss handoff for the liblsodaadj backward fill: the
 // forward loop calls handleSS again for every addl-expanded dose (even under
 // addlDropSs), and each entry RESETS the live handoff -- so the driver snapshots
@@ -3469,13 +3515,19 @@ static thread_local double _lsSsDur = 0.0, _lsSsDur2 = 0.0, _lsSsRate = 0.0, _ls
 static thread_local double _lsSsT = 0.0;       // time the snapshot's steady state was established
 static thread_local int    _lsSsFixed = 0;     // _adjSSinfFixed / _adjSSinfFixW of the snapshot
 static thread_local double _lsSsFixW = 0.0;
-static inline void lsAdjSnapshotSs(double t) {
+static thread_local double _lsSsFixW2 = 0.0;
+// the state right after the steady-state dose (before later same-time events):
+// the period's starting state; the last ss = 1 dose at _lsSsT wins
+static thread_local std::vector<double> _lsSsY;
+static inline void lsAdjSnapshotSs(double t, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
-  if (_lsSsKind == 0 && (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0)) _lsSsT = t;
+  bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
+  if (_lsSsKind == 0 && est) _lsSsT = t;
+  if (est && t == _lsSsT) rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
   if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
     _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
-    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; }
+    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
   else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
 }
 // ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
@@ -4248,6 +4300,34 @@ static inline double ssInfRates(rx_solving_options_ind *ind, int infB, int infE,
   return 1.0;
 }
 
+extern "C" const int *rxSsHoldMask(void);
+
+// The states rxSolve(ssCmt=) leaves out keep their value from before the
+// steady-state dose
+struct ssAdvanceScope {
+  rx_solving_options_ind *ind;
+  double *yp;
+  int neq;
+  int *istate;
+  const int *hold;
+  std::vector<double> held;
+  ssAdvanceScope(rx_solving_options_ind *i, double *y, int n, int *ist) :
+    ind(i), yp(y), neq(n), istate(ist), hold(rxSsHoldMask()) {
+    if (hold != NULL) rxMemAssign(fixed, held, yp, yp + neq);
+  }
+  ~ssAdvanceScope() {
+    if (hold == NULL) return;
+    bool changed = false;
+    for (int k = 0; k < neq; ++k) {
+      if (hold[k] && yp[k] != held[k]) {
+        yp[k] = held[k];
+        changed = true;
+      }
+    }
+    if (changed) *istate = 1;
+  }
+};
+
 void handleSS(int *neq,
               int *BadDose,
               double *InfusionRate,
@@ -4260,10 +4340,11 @@ void handleSS(int *neq,
               rx_solving_options_ind *ind,
               t_update_inis u_inis,
               void *ctx) {
+  ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
-  _adjSSinfFixed = 0; _adjSSinfFixW = 0.0;
+  _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1;   // forward eventSens: disarm the modeled ss off markers
   int j;
   int doSS2=0;
@@ -4684,7 +4765,8 @@ void handleSS(int *neq,
           if (isModeled) _adjSSinfModeled = -1;   // modeled full-interval ss2: not yet supported
         }
         // Add at the end
-        for (j = neq[0];j--;) yp[j]+=ind->solveSave[j];
+        std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+        for (j = neq[0];j--;) yp[j]+=ssAdd[j];
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
@@ -4805,11 +4887,18 @@ void handleSS(int *neq,
           getWh(getEvid(ind, ind->idose[infBixds]), &_w, &_c, &_w100, &_wI, &_w0);
           if (_wI == EVIDF_INF_RATE || _wI == EVIDF_INF_DUR) {
             // a fixed duration's rate is F-scaled
-            double _R = getDose(ind, ind->idose[infBixds]);
-            if (_wI == EVIDF_INF_DUR) _R *= getAmt(ind, ind->id, _c, 1.0, xout, yp);
+            double _rawR = getDose(ind, ind->idose[infBixds]), _R = _rawR;
+            double _f = getAmt(ind, ind->id, _c, 1.0, xout, yp);
+            if (_wI == EVIDF_INF_DUR) _R *= _f;
             _adjSSinfKind = 1; _adjSSinfCmt = _c;
             _adjSSinfDur  = offTime; _adjSSinfRate  = (numDoseInf + 1) * _R;
             _adjSSinfDur2 = addTime; _adjSSinfRate2 = numDoseInf * _R;
+            // dF weights: F scales each overlapping fixed-dur rate (numDoseInf + 1,
+            // then numDoseInf of them), and moves the oldest fixed-rate infusion's
+            // end, the phase switch, by dur/F
+            _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
+            _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? (numDoseInf + 1) * _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
+            _adjSSinfFixW2 = (_wI == EVIDF_INF_DUR) ? numDoseInf * _rawR : 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled large-duration ss (overlapping infusions + moving boundary):
             // not yet supported -- flag so the driver errors, not silently wrong.
@@ -4951,6 +5040,7 @@ void handleSS(int *neq,
             _adjSSinfRate2 = 0.0;                 // OFF phase (dur<ii)
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
+            _adjSSinfFixW2 = 0.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur(): the effective ON rate is R = F*amt/D (the
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
@@ -5125,7 +5215,8 @@ void handleSS(int *neq,
       // saved pre-ss2 state) for the adjoint superposition term.
       if (op->adjoint) { _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]); }
       // Add at the end
-      for (j = neq[0];j--;) yp[j]+=ind->solveSave[j];
+      std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+      for (j = neq[0];j--;) yp[j]+=ssAdd[j];
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
       // REprintf("handleEvid %d %d %d\n", doSSinf, isSsLag, skipDosingEvent);
@@ -6039,7 +6130,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout); }
+        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
         }
