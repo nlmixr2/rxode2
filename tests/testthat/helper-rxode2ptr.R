@@ -41,22 +41,31 @@
   )
 }
 
-# Compile .rxPtrProbeCode() in `dir` with R CMD SHLIB against rxode2's include
-# directory and load it; returns the loaded DLL's path.
-.rxPtrProbeBuild <- function(dir) {
-  writeLines(.rxPtrProbeCode(.rxPtrHeaderSlots()), file.path(dir, "rxPtrProbe.c"))
+# Compile .rxPtrProbeCode() as library `name` in a temporary directory with
+# R CMD SHLIB against rxode2's include directory, and load it.  The library
+# is unloaded and the directory removed when `envir` ends; a build that fails
+# is an error.  Returns the library's name, the PACKAGE of its .Call().
+.rxPtrProbeBuild <- function(name, envir = parent.frame()) {
+  .dir <- withr::local_tempdir(.local_envir = envir)
+  .src <- paste0(name, ".c")
+  writeLines(.rxPtrProbeCode(.rxPtrHeaderSlots()), file.path(.dir, .src))
   .inc <- system.file("include", package = "rxode2")
   .out <- withr::with_dir(
-    dir,
+    .dir,
     withr::with_envvar(
-      c(PKG_CPPFLAGS = paste0("-I", shQuote(.inc)), PKG_LIBS = "", USE_CXX17 = ""),
-      suppressWarnings(tools::Rcmd(c("SHLIB", "rxPtrProbe.c"), stdout = TRUE, stderr = TRUE))
+      c(PKG_CPPFLAGS = paste0("-I", shQuote(.inc))),
+      suppressWarnings(tools::Rcmd(
+        c("SHLIB", "-o", paste0(name, .Platform$dynlib.ext), .src),
+        stdout = TRUE,
+        stderr = TRUE
+      ))
     )
   )
-  .dll <- file.path(dir, paste0("rxPtrProbe", .Platform$dynlib.ext))
+  .dll <- file.path(.dir, paste0(name, .Platform$dynlib.ext))
   if (!is.null(attr(.out, "status")) || !file.exists(.dll)) {
-    stop("building the rxode2ptr.h probe failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
+    stop("building the rxode2ptr.h probe ", name, " failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
   dyn.load(.dll)
-  .dll
+  withr::defer(dyn.unload(.dll), envir = envir)
+  name
 }
