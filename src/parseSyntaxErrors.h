@@ -127,6 +127,14 @@ static inline void printErrorLineHighlightPoint(Parser *p) {
   syntaxErrorExtra=0;
 }
 
+/* The report has shown the error's line, so the lines it prints next, before
+   a later error or after the last one, start below it */
+static inline void passErrorLine(Parser *p) {
+  if (lastSyntaxErrorLine <= p->user.loc.line) {
+    lastSyntaxErrorLine = p->user.loc.line + 1;
+  }
+}
+
 void trans_syntax_error_report_fn(char *err) {
   if (!rx_suppress_syntax_info){
     printSyntaxErrorHeader();
@@ -137,7 +145,7 @@ void trans_syntax_error_report_fn(char *err) {
     printErrorLineHighlightPoint(p);
     printErrorInfo(p, err, 1);
     RSprintf("%s", sbErr1.s);
-    lastSyntaxErrorLine++;
+    passErrorLine(p);
   }
   rx_syntax_error = 1;
 }
@@ -211,11 +219,7 @@ static inline void printErrorLineHiglightRegion(Parser *p) {
   printErrorLineHighlight1(p, buf, len);
   printErrorLineHighlight2(p, len);
   R_Free(buf);
-  /* the error's line is shown, so the lines printed next, before a later
-     error or after the last one, start below it */
-  if (lastSyntaxErrorLine <= p->user.loc.line) {
-    lastSyntaxErrorLine = p->user.loc.line + 1;
-  }
+  passErrorLine(p);
 }
 
 

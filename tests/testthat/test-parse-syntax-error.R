@@ -55,6 +55,34 @@ test_that("a report shows each model line once, with its own number", {
   ), collapse = "\n"))
 })
 
+test_that("two semantic errors on one line leave the next lines' numbers", {
+  ## each error shows its line, and the lines after them keep their own
+  ## numbers; a semantic error's column comes from rxode2's own offset into
+  ## the model, not from dparser
+  .rep <- .syntaxErrorReport(
+    "d/dt(depot) = -depot\ndepot = 3; depot = 4\nc = 3\nd = 4"
+  )
+  expect_s3_class(.rep$err, "error")
+  .assign <- paste(
+    ":002: Cannot assign state variable depot;",
+    "For initial condition assigment use 'depot(0) =':"
+  )
+  expect_identical(.rep$out, paste(c(
+    "rxode2 model syntax error:",
+    strrep("=", 80),
+    ":001: d/dt(depot) = -depot",
+    .assign,
+    "      depot = 3; depot = 4",
+    "      ^~~~~",
+    .assign,
+    "      depot = 3; depot = 4",
+    "                 ^~~~~",
+    ":003: c = 3",
+    ":004: d = 4",
+    strrep("=", 80)
+  ), collapse = "\n"))
+})
+
 test_that("an error on a one-character line keeps its caret", {
   ## the highlighted character is clamped to the line's last one, so the
   ## line's terminating NUL never enters the report or the message
