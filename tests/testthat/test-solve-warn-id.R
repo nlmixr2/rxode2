@@ -228,7 +228,7 @@ rxTest({
     )
   })
 
-  test_that("a dop853 step size that is not finite gives one line, with its x", {
+  test_that("a dop853 step size that is not finite gives one dop853 line, with its x", {
     .m <- rxode2("d/dt(y) <- -k * y")
     .d <- data.frame(
       ID = rep(101:104, each = 4),
@@ -237,17 +237,24 @@ rxTest({
       AMT = rep(c(1, 0, 0, 0), 4),
       CMT = "y"
     )
-    # a NaN derivative makes the step size NaN; an infinite one makes it 0
-    .want <- c(
-      "NaN" = "^\\[exit of dop853 at x = [-0-9.e+]+, step size is not finite\\]: 1 warning\\(s\\) for subject\\(s\\): 103$",
+    # a NaN derivative makes the step size NaN; an infinite one makes it 0.
+    # A step size that is not finite also names the state whose derivative
+    # was non-finite at the accepted point.
+    .want <- list(
+      "NaN" = c(
+        "^\\[exit of dop853 at x = [-0-9.e+]+, step size is not finite\\]: 1 warning\\(s\\) for subject\\(s\\): 103$",
+        "^\\[solve error: last derivative evaluation \\(t = 0\\) was non-finite for: y \\(state values: y = 1\\)\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+      ),
       "Inf" = "^\\[exit of dop853 at x = [-0-9.e+]+, step size too small h = [-0-9.e+]+\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
     )
     for (.k in names(.want)) {
       .p <- data.frame(ID = 101:104, k = c(1, 1, as.numeric(.k), 1))
       .out <- capture.output(suppressWarnings(rxSolve(.m, .d, params = .p, method = "dop853")))
       .line <- grep("^\\[", .out, value = TRUE)
-      expect_length(.line, 1L)
-      expect_match(.line, .want[[.k]], label = .k)
+      expect_length(.line, length(.want[[.k]]))
+      for (.i in seq_along(.want[[.k]])) {
+        expect_match(.line[.i], .want[[.k]][.i], label = paste(.k, .i))
+      }
     }
   })
 
