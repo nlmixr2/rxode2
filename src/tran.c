@@ -71,6 +71,47 @@ const char *lastStr;
 int lastStrLoc=0;
 
 SEXP _goodFuns;
+static int _gfCap = 0;
+static char **_gfKey = NULL;
+
+static inline unsigned int gfHash(const char *s) {
+  unsigned int h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)(*s)) * 16777619u;
+  return h;
+}
+
+// hash set of _goodFuns, rebuilt (own copies) right after each assignment
+void rxGoodFunsBuild(void) {
+  int n = Rf_length(_goodFuns), cap = 64;
+  while (cap <= 2 * n) cap *= 2;
+  if (_gfKey != NULL) {
+    for (int j = 0; j < _gfCap; j++) if (_gfKey[j] != NULL) R_Free(_gfKey[j]);
+    R_Free(_gfKey);
+  }
+  _gfKey = rxMemTag(fixed, R_Calloc(cap, char *));
+  _gfCap = cap;
+  for (int j = 0; j < n; j++) {
+    const char *k = CHAR(STRING_ELT(_goodFuns, j));
+    unsigned int m = (unsigned int)cap - 1u, i = gfHash(k) & m;
+    while (_gfKey[i] != NULL && strcmp(_gfKey[i], k)) i = (i + 1u) & m;
+    if (_gfKey[i] == NULL) {
+      size_t l = strlen(k);
+      _gfKey[i] = rxMemTag(fixed, R_Calloc(l + 1, char));
+      memcpy(_gfKey[i], k, l + 1);
+    }
+  }
+}
+
+// is s one of _goodFuns?  (instead of a scan per printed node)
+int rxGoodFun(const char *s) {
+  if (_gfKey == NULL) return 0;
+  unsigned int m = (unsigned int)_gfCap - 1u, i = gfHash(s) & m;
+  while (_gfKey[i] != NULL) {
+    if (!strcmp(_gfKey[i], s)) return 1;
+    i = (i + 1u) & m;
+  }
+  return 0;
+}
 // rc_dup_str() copies: each its own allocation, so a copy held while more are
 // made stays valid (a vLines buffer moves when it grows, which left an
 // earlier copy dangling)
@@ -351,6 +392,7 @@ void parseFree(int last) {
   lineFree(&sbDoseArgVar);
   lineFree(&sbDoseArgCtx);
   lineFree(&(tb.ss));
+  symHashReset();
   lineFree(&(tb.de));
   lineFree(&(tb.str));
   lineFree(&(tb.strVal));
@@ -451,6 +493,7 @@ void reset(void) {
   dupStrFree();
 
   lineIni(&(tb.ss));
+  symHashReset();
   lineIni(&(tb.de));
   lineIni(&(tb.str));
 
@@ -771,6 +814,7 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
      see the comment on _rxode2parse_preserve() in codegen.c for why this
      cannot be a PROTECT */
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
   // Make sure buffers are initialized.
   isEsc=INTEGER(isEscIn)[0];
   fullPrint=INTEGER(fullPrintIn)[0];
@@ -969,6 +1013,7 @@ char * rc_dup_str(const char *s, const char *e) {
 void transIniNull(void) {
   sNull(&(s_inits));
   lineNull(&(tb.ss));
+  symHashReset();
   lineNull(&(tb.de));
   lineNull(&(tb.str));
   lineNull(&(tb.strVal));

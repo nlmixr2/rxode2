@@ -4,6 +4,7 @@
 #include "tran.h"
 
 extern SEXP _goodFuns;
+int rxGoodFun(const char *s);
 
 // Terminals translated to a different C spelling
 static inline int wprintSpecialValue(char *value) {
@@ -35,11 +36,8 @@ static inline int wprintSpecialFun(char *value) {
 
 // A variable sharing a function's name gets a prefix so C sees a variable
 static inline void wprintNotFunPrefix(char *value) {
-  for (int j = Rf_length(_goodFuns); j--;){
-    if (!strcmp(CHAR(STRING_ELT(_goodFuns, j)),value)) {
-      aAppendN("_rxNotFun_", 10);
-      return;
-    }
+  if (rxGoodFun(value)) {
+    aAppendN("_rxNotFun_", 10);
   }
 }
 

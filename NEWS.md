@@ -2,6 +2,11 @@
 
 ## New features
 
+- The model parser looks up symbols and supported function names in hash
+  tables instead of scanning every known symbol for each identifier, so large
+  models (thousands of variables, as optimized sensitivity models have) parse
+  faster; the parsed model is unchanged.
+
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with

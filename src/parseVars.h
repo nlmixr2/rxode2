@@ -133,6 +133,60 @@ static inline int skipReservedVariables(const char *s) {
   return 1;
 }
 
+// String -> index of tb.ss (first occurrence), so a lookup does not scan every
+// symbol.  Filled lazily from tb.ss; symHashReset() when tb.ss is reset.
+static int *_symHash = NULL;
+static int _symHashCap = 0, _symHashN = 0;
+
+static inline void symHashReset(void) {
+  if (_symHash != NULL) R_Free(_symHash);
+  _symHash = NULL;
+  _symHashCap = 0;
+  _symHashN = 0;
+}
+
+static inline unsigned int symHashStr(const char *s) {
+  unsigned int h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)(*s)) * 16777619u;
+  return h;
+}
+
+static inline void symHashPut(int i) {
+  unsigned int m = (unsigned int)_symHashCap - 1u;
+  unsigned int k = symHashStr(tb.ss.line[i]) & m;
+  while (_symHash[k] >= 0) {
+    if (!strcmp(tb.ss.line[_symHash[k]], tb.ss.line[i])) return;
+    k = (k + 1u) & m;
+  }
+  _symHash[k] = i;
+}
+
+static inline void symHashSync(void) {
+  if (NV < _symHashN) symHashReset();
+  if (2 * NV >= _symHashCap) {
+    int cap = 1024;
+    while (cap <= 2 * NV) cap *= 2;
+    if (_symHash != NULL) R_Free(_symHash);
+    _symHash = rxMemTag(fixed, R_Calloc(cap, int));
+    for (int k = 0; k < cap; k++) _symHash[k] = -1;
+    _symHashCap = cap;
+    _symHashN = 0;
+  }
+  for (; _symHashN < NV; _symHashN++) symHashPut(_symHashN);
+}
+
+// index of s in tb.ss, or -1
+static inline int symHashFind(const char *s) {
+  symHashSync();
+  unsigned int m = (unsigned int)_symHashCap - 1u;
+  unsigned int k = symHashStr(s) & m;
+  while (_symHash[k] >= 0) {
+    if (!strcmp(tb.ss.line[_symHash[k]], s)) return _symHash[k];
+    k = (k + 1u) & m;
+  }
+  return -1;
+}
+
 /* new symbol? if no, find it's ith */
 static inline int new_or_ith(const char *s) {
   int i;
@@ -148,25 +202,24 @@ static inline int new_or_ith(const char *s) {
   if (strstr("[", s) != NULL) {tb.ix=-2;return 0;}
   if (!strcmp("rxlin___", s)) return 0;
 
-  for (i=0; i<NV; i++) {
-    if (!strcmp(tb.ss.line[i], s)) {
-      tb.ix = i;
-      // if currently defining an interpolation and
-      // this variable has not been assigned an interpolation
-      // then assign it.
-      if (tb.interpC != 0) {
-        if (tb.interp[tb.ix] == 0) {
-          tb.interp[tb.ix] = tb.interpC;
-        } else {
-          // It this variable has already been assigned an
-          // interpolation error
-          sPrint(&_gbuf,"'%s' cannot have more than one interpolation method", s);
-          updateSyntaxCol();
-          trans_syntax_error_report_fn(_gbuf.s);
-        }
+  i = symHashFind(s);
+  if (i >= 0) {
+    tb.ix = i;
+    // if currently defining an interpolation and
+    // this variable has not been assigned an interpolation
+    // then assign it.
+    if (tb.interpC != 0) {
+      if (tb.interp[tb.ix] == 0) {
+        tb.interp[tb.ix] = tb.interpC;
+      } else {
+        // It this variable has already been assigned an
+        // interpolation error
+        sPrint(&_gbuf,"'%s' cannot have more than one interpolation method", s);
+        updateSyntaxCol();
+        trans_syntax_error_report_fn(_gbuf.s);
       }
-      return 0;
     }
+    return 0;
   }
   if (NV+1 > tb.allocNV){
     int oldNV = tb.allocNV;
