@@ -1183,7 +1183,7 @@
           # the dose time tlast()/tfirst() read moves with q
           .qp <- match(.q, .params) - 1L
           for (.tc in if (is.na(.qp)) NULL else .tl$calls) {
-            .t <- .rxTlD(.fSym, .tc$call) * .rxTlSym(.tl, .tc, .qp)
+            .t <- .rxTlD(.fSym, .tc$call) * .tc$sgn * .rxTlSym(.tl, .tc, .qp)
             if (paste(.t) != "0") .dF <- if (is.null(.dF)) .t else .dF + .t
           }
           if (is.null(.dF)) {

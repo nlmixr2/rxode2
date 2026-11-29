@@ -596,6 +596,7 @@ struct rx_solving_options_ind_s {
   // subject, freed in rxFreeInd().
   double *esTlS;
   int     esTlSCap;    /* allocated doubles in esTlS */
+  int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
 };
 
 typedef struct rx_solve_s {

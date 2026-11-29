@@ -274,11 +274,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -
-# tfirst()) in a symengine expression, named by their printed form.
+# tfirst()), and tad0()/tafd0() calls if symengine keeps them, in a symengine
+# expression, named by their printed form.
 .rxTlCalls <- function(e, acc = list()) {
   if (symengine::get_type(e) == "FunctionSymbol") {
     .nm <- as.character(e)
-    if (sub("\\(.*$", "", .nm) %in% c("tlast", "tlast0", "tfirst", "tfirst0")) {
+    if (sub("\\(.*$", "", .nm) %in% c("tlast", "tlast0", "tfirst", "tfirst0", "tad0", "tafd0")) {
       acc[[.nm]] <- e
       return(acc)
     }
@@ -318,7 +319,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .calls <- list()
   for (.s in state) {
     .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
-    if (!is.null(.f) && grepl("tlast|tfirst", as.character(.f))) {
+    if (!is.null(.f) && grepl("tlast|tfirst|tad0|tafd0", as.character(.f))) {
       .calls <- .rxTlCalls(.f, .calls)
     }
   }
@@ -330,9 +331,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (is.na(.i) || (.i <= .ns && !.lagDep[.i]) || (.i > .ns && !any(.lagDep))) {
       next
     }
+    # d(tad0)/d(tlast) = -1 once dosed; before, the slot is 0
     .ret[[length(.ret) + 1L]] <- list(
       call = .calls[[.nm]],
-      k = .i - 1L + if (startsWith(.nm, "tfirst")) .ns + 1L else 0L
+      k = .i - 1L + if (startsWith(.nm, "tfirst") || startsWith(.nm, "tafd0")) .ns + 1L else 0L,
+      sgn = if (startsWith(.nm, "tad0") || startsWith(.nm, "tafd0")) -1 else 1
     )
   }
   if (length(.ret) == 0L) {
@@ -379,7 +382,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     .add <- NULL
     for (.c in tl$calls) {
-      .t <- .rxTlD(.e, .c$call) * .rxTlSym(tl, .c, .p)
+      .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
       if (!is.null(vars2)) {
         .t <- .t +
           symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *

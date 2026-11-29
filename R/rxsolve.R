@@ -3746,6 +3746,22 @@ rxSolveCacheEnv$.order <- character()
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
 }
 
+# Does an event table have a steady-state dose (an ss column, or a classic
+# rxode2 EVID whose last two digits code one)?
+.rxEventsHaveSs <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) .d[[match("ss", .n)]]
+  if (!is.null(.ss) && any(suppressWarnings(as.numeric(.ss)) != 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
+}
+
 #' @rdname rxSolve
 #' @export
 rxSolve.default <- function(
@@ -4223,6 +4239,21 @@ rxSolve.default <- function(
     # serves this solve's setup (and its ind_solve() re-solves); a solve set up
     # without it, from C or for another model, uses the host counterpart
     .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+  }
+  # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
+  # carried through a steady-state dose (the solver also fails such a subject,
+  # for callers that do not come through here)
+  if (
+    !is.null(events) &&
+      any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
+      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      .rxEventsHaveSs(events)
+  ) {
+    stop(
+      "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "do not support steady-state doses",
+      call. = FALSE
+    )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   if (.hasDelay) {

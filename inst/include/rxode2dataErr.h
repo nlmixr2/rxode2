@@ -35,6 +35,9 @@
 #define rxErrSolverFail       134217728
 #define rxSolverFail(ind) do { if ((ind)->err == 0) (ind)->err = rxErrSolverFail; } while (0)
 #define rxErrVvNotPairs       268435456
+// a steady-state dose in a forward-sensitivity model reading the dose-time
+// sensitivities of a modeled alag() (tad()/tlast() terms, _rxTlS())
+#define rxErrEsTlSs           536870912
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

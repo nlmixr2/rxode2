@@ -1652,7 +1652,9 @@ static inline void _esTlJump(_esTl *s, double *defer) {
       any |= dF[k] != 0.0;
     }
   }
-  double *map = (any && s->np2 > 0 && dLagJacEs != NULL) ?
+  // with dF = 0 the second-order jump still has the kink terms (the right-hand
+  // side reads the moved dose time: _rxTlS() set esTlUsed in rPre)
+  double *map = ((any || s->ind->esTlUsed) && s->np2 > 0 && dLagJacEs != NULL) ?
     _esRhsQ(s->id, s->xout, s->yp, ns, s->np2) : NULL;
   if (map != NULL) {
     _esTlDFdt(s, ys, rS, dFt);
@@ -1691,6 +1693,7 @@ static inline int _esTlLag(_esTl *s) {
     rxEsLag(d2LagEs, s->id, s->xout, s->yp, s->L2);
     for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
   }
+  s->ind->esTlUsed = 0;
   return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
     _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
 }
@@ -1749,6 +1752,26 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
   free(s.L);
 }
 
+// Steady-state doses (their cycles and the doses handleSS() pushes) do not
+// carry the dose-time sensitivities: fail the subject when the right-hand side
+// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).
+static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
+                                rx_solving_options_ind *ind) {
+  int w = ind->wh0;
+  if (ind->inLhs || dydtEs == NULL || dLagEs == NULL || _rxEsUseCalcJac ||
+      !(w == EVID0_SS0 || w == EVID0_SS || w == EVID0_SS20 || w == EVID0_SS2 ||
+        w == EVID0_SSINF)) {
+    return;
+  }
+  double *f = (double*) rxMemCalloc(fixed, (size_t)neq, sizeof(double));
+  if (f == NULL) return;
+  int nj[2] = {neq, id};
+  ind->esTlUsed = 0;
+  dydtEs(nj, xout, yp, f);
+  free(f);
+  if (ind->esTlUsed && !(ind->err & rxErrEsTlSs)) ind->err += rxErrEsTlSs;
+}
+
 // The dose-time part of handle_evid() for a forward-sensitivity solve, run
 // just before it (its own handleTlastInline() is then a no-op).  Returns the
 // non-dosed first-order jump to defer, or NULL.
@@ -1756,6 +1779,7 @@ static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int i
                                rx_solving_options_ind *ind) {
   if (!_rxEsActive || isObs(evid) || isIgnoredDose(ind, ind->ixds)) return NULL;
   getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  _esTlSsCheck(xout, yp, neq, id, ind);
   double *defer = NULL;
   _esTlEvent(id, xout, yp, neq, ind, &defer);
   return defer;

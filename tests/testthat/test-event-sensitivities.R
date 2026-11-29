@@ -2191,4 +2191,24 @@ rxTest({
       }
     }
   })
+
+  test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
+    e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    expect_error(rxSolve(m1, e, pars), "do not support steady-state doses")
+    # without the dose-time terms a steady-state dose still solves
+    m0 <- rxode2(sub(" - 0.02 * (t - tlast0(depot)) * central", "", .ode, fixed = TRUE),
+      calcSens = c("eta_ka", "eta_lag"), eventSens = "jump"
+    )
+    expect_false(any(is.na(rxSolve(m0, e, pars)$rx__sens_central_BY_eta_lag__)))
+    # the solver's own check, for callers that do not come through rxSolve()
+    local_mocked_bindings(.rxEventsHaveSs = function(events) FALSE, .package = "rxode2")
+    expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
+  })
 })

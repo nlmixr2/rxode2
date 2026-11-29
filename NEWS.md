@@ -280,8 +280,9 @@
   d(f)/d(tlast) times the dose-time sensitivity the solver records at each
   dose, and the jump of the right-hand side at the moved dose is added.  They
   disagreed with finite differences before.  Third-order and matrix-exponential
-  sensitivities of such a model are refused.  `tafd0()`/`tfirst0()` in a
-  sensitivity model also translate back from symengine.
+  sensitivities of such a model are refused, and so is a steady-state dose in
+  such a solve (the subject fails with a solve error).  `tafd0()`/`tfirst0()`
+  in a sensitivity model also translate back from symengine.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
