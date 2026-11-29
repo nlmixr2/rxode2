@@ -171,6 +171,29 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     if (i < 0) ind->_newind = rxNewindFirstResort(ind);
     else ind->_newind = (i == 0 && getEvid(ind, ind->ix[0]) == 9) ? 1 : 2;
   }
+  // Is record `r` a dose whose record comes before the reset record `reset`?
+  // (rxSolve(resetCancelsPending=TRUE), see cancelPendingPriorDoses())
+  static inline int isPriorDoseRecord(rx_solving_options_ind *ind, int r,
+                                      int reset, double tReset) {
+    if (r < 0 || !isDose(getEvid(ind, r))) return 0;
+    double tRec = getAllTimes(ind, r);
+    return tRec < tReset || (tRec == tReset && r < reset);
+  }
+  // Ignore dose record `r` at the reset at ix position `pos`, with its
+  // infusion's stop.
+  static inline void ignoreDoseAtReset(rx_solving_options_ind *ind, rx_solve *rx,
+                                       rx_solving_options *op, int r, int pos,
+                                       int neq) {
+    int l = getDoseNumberFromIndexAny(ind, r);
+    if (l < 0) return;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
+    if (isInfusionStartRecord(wh0, whI) && cmt >= 0 && cmt < neq) {
+      int e = getInfusionStopDoseNumber(ind, rx, op, r, cmt, whI);
+      if (e >= 0) ignoreStopAfter(ind, pos, e);
+    }
+    pushIgnoredDose(l, ind);
+  }
 
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
 															 t_update_inis u_inis) {
@@ -402,28 +425,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
   // that is processed after it -- a lagged dose -- is ignored, with its
   // infusion's stop; etTrans() already dropped the addl repeats.  A reset
   // pushed while solving is translated last, hence the record-time test.
-  // Is record `r` a dose whose record comes before the reset record `reset`?
-  static inline int isPriorDoseRecord(rx_solving_options_ind *ind, int r,
-                                      int reset, double tReset) {
-    if (r < 0 || !isDose(getEvid(ind, r))) return 0;
-    double tRec = getAllTimes(ind, r);
-    return tRec < tReset || (tRec == tReset && r < reset);
-  }
-  // Ignore dose record `r` at the reset at ix position `pos`, with its
-  // infusion's stop.
-  static inline void ignoreDoseAtReset(rx_solving_options_ind *ind, rx_solve *rx,
-                                       rx_solving_options *op, int r, int pos,
-                                       int neq) {
-    int l = getDoseNumberFromIndexAny(ind, r);
-    if (l < 0) return;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
-    if (isInfusionStartRecord(wh0, whI) && cmt >= 0 && cmt < neq) {
-      int e = getInfusionStopDoseNumber(ind, rx, op, r, cmt, whI);
-      if (e >= 0) ignoreStopAfter(ind, pos, e);
-    }
-    pushIgnoredDose(l, ind);
-  }
+  // The helpers isPriorDoseRecord()/ignoreDoseAtReset() are above iniSubject().
   static inline void cancelPendingPriorDoses(rx_solving_options_ind *ind,
                                              rx_solve *rx, rx_solving_options *op,
                                              int pos, int neq) {
