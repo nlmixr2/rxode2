@@ -1,3 +1,5 @@
+rxOptExprC <- utils::getFromNamespace(".rxOptExprC", "rxode2")
+
 # The C common-subexpression pass takes calls and statements with more than 32
 # arguments (a param() list of a large model); it used to decline them, and the
 # whole model then went through the much slower R walker.
@@ -13,7 +15,7 @@ test_that("the C pass covers a param() statement with many names", {
     collapse = "\n"
   )
   n <- rxNorm(txt)
-  cse <- rxode2:::.rxOptExprC(n, character(0))
+  cse <- rxOptExprC(n, character(0))
   expect_false(is.na(cse))
   withr::with_options(list(rxode2.optExprC = FALSE), r <- suppressMessages(rxOptExpr(txt)))
   expect_identical(suppressMessages(rxOptExpr(txt)), r)
@@ -28,7 +30,7 @@ test_that("a call with many arguments is shared by the C pass as by R", {
     ),
     collapse = "\n"
   )
-  cse <- rxode2:::.rxOptExprC(rxNorm(txt), character(0))
+  cse <- rxOptExprC(rxNorm(txt), character(0))
   expect_false(is.na(cse))
   withr::with_options(list(rxode2.optExprC = FALSE), r <- suppressMessages(rxOptExpr(txt)))
   expect_identical(suppressMessages(rxOptExpr(txt)), r)
