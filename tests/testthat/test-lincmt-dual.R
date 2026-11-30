@@ -24,9 +24,8 @@ rxTest({
         TRUE
       ))
   }
-  # largest relative distance; a non-finite, empty or misshapen input fails
-  # (Inf), and the scale is floored at 1e-4 of the largest entry so a few-ulp
-  # residual on a near-zero entry is not read as a large relative error
+  # largest elementwise relative distance; a non-finite, empty or misshapen
+  # input fails (Inf)
   .relMax <- function(x, y) {
     if (!identical(dim(x), dim(y))) {
       return(Inf)
@@ -41,7 +40,7 @@ rxTest({
     ) {
       return(Inf)
     }
-    sc <- pmax(abs(x), abs(y), 1e-4 * max(abs(c(x, y))))
+    sc <- pmax(abs(x), abs(y))
     d <- abs(x - y)
     max(ifelse(sc > 0, d / sc, d))
   }
