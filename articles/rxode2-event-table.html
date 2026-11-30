@@ -350,11 +350,15 @@ table units.</p>
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">#&gt; <span style="color: #00BBBB;">i</span> parameter labels from comments are typically ignored in non-interactive mode</span></span></code></pre>
 <pre><code><span><span class="co">#&gt; <span style="color: #00BBBB;">i</span> Need to run with the source intact to parse comments</span></span></code></pre>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-9-1.png" class="r-plt" alt="" width="700"></p>
 <p>If you are more familiar with the NONMEM/rxode2 event records, you
 can also specify dosing using <code>et</code> with the dose elements
 directly:</p>
-<div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>amt<span class="op">=</span><span class="fl">10000</span>, until <span class="op">=</span> <span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">3</span>, <span class="va">days</span><span class="op">)</span>,</span>
 <span>     ii<span class="op">=</span><span class="fl">12</span><span class="op">)</span> <span class="co"># loading doses</span></span>
@@ -370,8 +374,12 @@ directly:</p>
 <span><span class="co">#&gt;    <span style="color: #949494;">[h]</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494;">[h]</span> <span style="color: #949494; font-style: italic;">&lt;int&gt;</span> <span style="color: #949494; font-style: italic;">&lt;evid&gt;</span>      </span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>    0 <span style="text-decoration: underline;">10</span>000  12     6 <span style="color: #0000BB; font-weight: bold;">1</span>:<span style="color: #BBBB00;">Dose (Add)</span></span></span></code></pre>
 <p>Which gives:</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-11-1.png" class="r-plt" alt="" width="700"></p>
 <p>This shows how easy creating event tables can be.</p>
 </div>
@@ -382,7 +390,7 @@ directly:</p>
 sampling times since there was not any sampling times. If you wish more
 control over the sampling time, you should add the samples to the rxode2
 event table by <code>add.sampling</code> or <code>et</code></p>
-<div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/eventTable.html">eventTable</a></span><span class="op">(</span>amount.units<span class="op">=</span><span class="st">"mg"</span>, time.units<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co">## The methods are attached to the event table, so you can use them</span></span>
@@ -409,12 +417,16 @@ event table by <code>add.sampling</code> or <code>et</code></p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span>   20    <span style="color: #BB0000;">NA</span>  <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span> <span style="color: #0000BB; font-weight: bold;">0</span>:<span style="color: #BBBBBB;">Observation</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span>   24    <span style="color: #BB0000;">NA</span>  <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span> <span style="color: #0000BB; font-weight: bold;">0</span>:<span style="color: #BBBBBB;">Observation</span></span></span></code></pre>
 <p>Which gives:</p>
-<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/symengine/man/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-13-1.png" class="r-plt" alt="" width="700"></p>
 <p>Or if you use <code>et</code> you can simply add them in a similar
 way to <code>add.sampling</code>:</p>
-<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb24"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>amt<span class="op">=</span><span class="fl">10000</span>, until <span class="op">=</span> <span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">3</span>, <span class="va">days</span><span class="op">)</span>,</span>
 <span>     ii<span class="op">=</span><span class="fl">12</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="co"># loading doses</span></span>
@@ -438,8 +450,12 @@ way to <code>add.sampling</code>:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span>   20    <span style="color: #BB0000;">NA</span>  <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span> <span style="color: #0000BB; font-weight: bold;">0</span>:<span style="color: #BBBBBB;">Observation</span></span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">8</span>   24    <span style="color: #BB0000;">NA</span>  <span style="color: #BB0000;">NA</span>    <span style="color: #BB0000;">NA</span> <span style="color: #0000BB; font-weight: bold;">0</span>:<span style="color: #BBBBBB;">Observation</span></span></span></code></pre>
 <p>which gives the following rxode2 solve:</p>
-<div class="sourceCode" id="cb23"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb26"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/pkg/symengine/man/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-15-1.png" class="r-plt" alt="" width="700"></p>
 <p>Note the jagged nature of these plots since there was only a few
 sample times.</p>
@@ -449,7 +465,7 @@ sample times.</p>
 </h2>
 <p>The only thing that is needed to expand an event table is a list of
 IDs that you want to expand;</p>
-<div class="sourceCode" id="cb24"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb28"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>amt<span class="op">=</span><span class="fl">10000</span>, until <span class="op">=</span> <span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">3</span>, <span class="va">days</span><span class="op">)</span>,</span>
 <span>     ii<span class="op">=</span><span class="fl">12</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="co"># loading doses</span></span>
@@ -479,13 +495,17 @@ IDs that you want to expand;</p>
 <span><span class="co">#&gt; <span style="color: #949494;"># i 191 more rows</span></span></span></code></pre>
 <p>You can see in the following simulation there are 4 individuals that
 are solved for:</p>
-<div class="sourceCode" id="cb26"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/rxSetSeed.html">rxSetSeed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/symengine/man/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span>,</span>
 <span>      params<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>KA<span class="op">=</span><span class="fl">0.294</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>                        CL<span class="op">=</span><span class="fl">18.6</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-17-1.png" class="r-plt" alt="" width="700"></p>
 </div>
 <div class="section level2">
@@ -497,7 +517,7 @@ you specify the time as an ordered numerical vector with the lowest
 dosing time and the highest dosing time inside a list.</p>
 <p>In this example, you start with a dosing time with a 6 hour dosing
 window:</p>
-<div class="sourceCode" id="cb27"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/rxSetSeed.html">rxSetSeed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
@@ -518,16 +538,20 @@ window:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span> 1:4   5.49 <span style="text-decoration: underline;">10</span>000 <span style="color: #0000BB; font-weight: bold;">1</span>:<span style="color: #BBBB00;">Dose (Add)</span>  12     3   0    6</span></span></code></pre>
 <p>You can clearly see different dosing times in the following
 simulation:</p>
-<div class="sourceCode" id="cb29"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="va">ev</span> <span class="op">|&gt;</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">48</span>,length.out<span class="op">=</span><span class="fl">200</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/symengine/man/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span>,</span>
 <span>      params<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>KA<span class="op">=</span><span class="fl">0.294</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>                        CL<span class="op">=</span><span class="fl">18.6</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-19-1.png" class="r-plt" alt="" width="700"></p>
 <p>Of course in reality the dosing interval may only be 2 hours:</p>
-<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb36"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/rxSetSeed.html">rxSetSeed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
@@ -540,12 +564,16 @@ simulation:</p>
 <span>      params<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>KA<span class="op">=</span><span class="fl">0.294</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>                        CL<span class="op">=</span><span class="fl">18.6</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-20-1.png" class="r-plt" alt="" width="700"></p>
 <p>The same sort of thing can be specified with sampling times. To
 specify the sampling times in terms of a sampling window, you can create
 a list of the sampling times. Each sampling time will be a two element
 ordered numeric vector.</p>
-<div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb38"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/rxSetSeed.html">rxSetSeed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>timeUnits<span class="op">=</span><span class="st">"hr"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
@@ -565,6 +593,10 @@ ordered numeric vector.</p>
 <span><span class="fu"><a href="https://rdrr.io/pkg/symengine/man/solve.html" class="external-link">solve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">ev</span>, params<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>KA<span class="op">=</span><span class="fl">0.294</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>                                CL<span class="op">=</span><span class="fl">18.6</span><span class="op">*</span><span class="fu"><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/geom_point.html" class="external-link">geom_point</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<pre><code><span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 1 dose); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre>
 <p><img src="rxode2-event-table_files/figure-html/unnamed-chunk-21-1.png" class="r-plt" alt="" width="700"></p>
 <p>This shows the flexibility in dosing and sampling that the rxode2
 event tables allow.</p>
@@ -587,7 +619,7 @@ it will have the notes about the event table:</p>
 events</p>
 <p>Event tables can be expanded so they contain an <code>addl</code>
 data item, like the following example:</p>
-<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb40"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>  <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span>dose<span class="op">=</span><span class="fl">50</span>, ii<span class="op">=</span><span class="fl">8</span>, until<span class="op">=</span><span class="fl">48</span><span class="op">)</span></span>
 <span></span>
@@ -605,7 +637,7 @@ data item, like the following example:</p>
 items by <code>$expand()</code> or <code>etExpand(ev)</code>:</p>
 <p>The first, <code>etExpand(ev)</code> expands the event table without
 modifying the original data frame:</p>
-<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb42"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/etExpand.html">etExpand</a></span><span class="op">(</span><span class="va">ev</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">#&gt; <span style="font-weight: bold;">-- EventTable with 7 records --</span></span></span>
 <span><span class="co">#&gt; 7 dosing records (see <span style="color: #BBBB00;">x</span>$<span style="color: #0000BB;">get.dosing</span>(); add with <span style="color: #0000BB;">add.dosing</span> or <span style="color: #0000BB;">et</span>)</span></span>
@@ -623,7 +655,7 @@ modifying the original data frame:</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">7</span>    48    50     0 <span style="color: #0000BB; font-weight: bold;">1</span>:<span style="color: #BBBB00;">Dose (Add)</span></span></span></code></pre>
 <p>You can see the <code>addl</code> events were expanded, however the
 original data frame remained intact:</p>
-<div class="sourceCode" id="cb36"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb44"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">ev</span><span class="op">)</span></span></code></pre></div>
 <pre><code><span><span class="co">#&gt; <span style="font-weight: bold;">-- EventTable with 1 records --</span></span></span>
 <span><span class="co">#&gt; 1 dosing records (see $<span style="color: #0000BB;">get.dosing</span>(); add with <span style="color: #0000BB;">add.dosing</span> or <span style="color: #0000BB;">et</span>)</span></span>
@@ -637,7 +669,7 @@ original data frame remained intact:</p>
 <p>If you use <code>ev$expand()</code> it will modify the
 <code>ev</code> object. This is similar to an object-oriented
 method:</p>
-<div class="sourceCode" id="cb38"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb46"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ev</span><span class="op">$</span><span class="fu">expand</span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="va">ev</span></span></code></pre></div>
 <pre><code><span><span class="co">#&gt; <span style="font-weight: bold;">-- EventTable with 7 records --</span></span></span>

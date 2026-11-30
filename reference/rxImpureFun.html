@@ -3,14 +3,16 @@
 functions, rxFun() C functions and C functions from other packages as
 pure: the same arguments give the same value with no side effects, so
 repeated calls are evaluated once and a call whose result is unused may
-be left out.  Random draws, simeta() and simeps() are always impure;
+be left out, and a line whose arguments hold for the subject is computed
+once per subject (options(rxode2.subjConst)).  Random draws, simeta() and simeps() are always impure;
 register any other function that draws random numbers, keeps state or
 has side effects so every call is kept.  Registration changes the
 generated code, so models compiled afterwards are recompiled."><meta property="og:description" content="rxOptExpr() and the rxode2.fullOpt code generation treat user R
 functions, rxFun() C functions and C functions from other packages as
 pure: the same arguments give the same value with no side effects, so
 repeated calls are evaluated once and a call whose result is unused may
-be left out.  Random draws, simeta() and simeps() are always impure;
+be left out, and a line whose arguments hold for the subject is computed
+once per subject (options(rxode2.subjConst)).  Random draws, simeta() and simeps() are always impure;
 register any other function that draws random numbers, keeps state or
 has side effects so every call is kept.  Registration changes the
 generated code, so models compiled afterwards are recompiled."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
@@ -142,7 +144,8 @@ generated code, so models compiled afterwards are recompiled."><meta property="o
 functions, <code><a href="rxFun.html">rxFun()</a></code> C functions and C functions from other packages as
 pure: the same arguments give the same value with no side effects, so
 repeated calls are evaluated once and a call whose result is unused may
-be left out.  Random draws, <code>simeta()</code> and <code>simeps()</code> are always impure;
+be left out, and a line whose arguments hold for the subject is computed
+once per subject (<code>options(rxode2.subjConst)</code>).  Random draws, <code>simeta()</code> and <code>simeps()</code> are always impure;
 register any other function that draws random numbers, keeps state or
 has side effects so every call is kept.  Registration changes the
 generated code, so models compiled afterwards are recompiled.</p>

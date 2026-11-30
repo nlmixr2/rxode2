@@ -230,7 +230,11 @@ and adds at least one inter-dose interval between them:</p>
 <span></span>
 <span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> parameter labels from comments are typically ignored in non-interactive mode</span></span>
-<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Need to run with the source intact to parse comments</span></span></code></pre></div>
+<span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Need to run with the source intact to parse comments</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-3-1.png" class="r-plt" alt="" width="700"></p>
 <p>When sequencing events, you can also separate this sequence by a
 period of time; For example if you wanted to separate this by a week,
@@ -241,7 +245,11 @@ tables:</p>
 <span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="va">bid</span>,<span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">1</span>, <span class="st">"week"</span><span class="op">)</span>, <span class="va">qd</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">18</span><span class="op">*</span><span class="fl">24</span>,length.out<span class="op">=</span><span class="fl">100</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-4-1.png" class="r-plt" alt="" width="700"></p>
 <p>Note that in this example the time between the bid and the qd event
 tables is exactly one week, not 1 week plus 24 hours because of the
@@ -252,7 +260,11 @@ using the <code>wait="+ii"</code>.</p>
 <span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="va">bid</span>,<span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">1</span>, <span class="st">"week"</span><span class="op">)</span>, <span class="va">qd</span>,wait<span class="op">=</span><span class="st">"+ii"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">18</span><span class="op">*</span><span class="fl">24</span>,length.out<span class="op">=</span><span class="fl">100</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-5-1.png" class="r-plt" alt="" width="700"></p>
 <p>Also note, that rxode2 assumes that the dosing is what you want to
 space the event tables by, and clears out any sampling records when you
@@ -272,7 +284,11 @@ on QD therapy and 1 week off of therapy can be simply specified:</p>
 <span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="va">qd</span>, times<span class="op">=</span><span class="fl">4</span>, wait<span class="op">=</span><span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">1</span>,<span class="st">"weeks"</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>      <span class="fu"><a href="../reference/add.sampling.html">add.sampling</a></span><span class="op">(</span><span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>, <span class="fl">12.5</span>,by<span class="op">=</span><span class="fl">0.005</span><span class="op">)</span>,<span class="va">weeks</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span>  <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span>  <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 4 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-6-1.png" class="r-plt" alt="" width="700"></p>
 <p>This is a simplified way to use a sequence of event tables.
 Therefore, many of the same options still apply; That is
@@ -302,7 +318,11 @@ difference. Here was the sequence:</p>
 <span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="va">bid</span>,<span class="va">qd</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">18</span><span class="op">*</span><span class="fl">24</span>,length.out<span class="op">=</span><span class="fl">500</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-7-1.png" class="r-plt" alt="" width="700"></p>
 <p>But if you bind them together with <code>rbind</code></p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
@@ -310,7 +330,11 @@ difference. Here was the sequence:</p>
 <span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span><span class="va">bid</span>,<span class="va">qd</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">18</span><span class="op">*</span><span class="fl">24</span>,length.out<span class="op">=</span><span class="fl">500</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-8-1.png" class="r-plt" alt="" width="700"></p>
 <p>Still the waiting period applies (but does not consider the
 inter-dose interval)</p>
@@ -318,7 +342,11 @@ inter-dose interval)</p>
 <code class="sourceCode R"><span><span class="va">et</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span><span class="va">bid</span>,wait<span class="op">=</span><span class="fu"><a href="https://r-quantities.github.io/units/reference/units.html" class="external-link">set_units</a></span><span class="op">(</span><span class="fl">10</span>,<span class="va">days</span><span class="op">)</span>,<span class="va">qd</span><span class="op">)</span> <span class="op">|&gt;</span></span>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">18</span><span class="op">*</span><span class="fl">24</span>,length.out<span class="op">=</span><span class="fl">500</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-9-1.png" class="r-plt" alt="" width="700"></p>
 <p>You can also bind the tables together and make each ID in the event
 table unique; This can be good to combine cohorts with different
@@ -331,7 +359,11 @@ is different in this case:</p>
 <span>    <span class="fu"><a href="../reference/et.html">et</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq</a></span><span class="op">(</span><span class="fl">0</span>,<span class="fl">150</span>,length.out<span class="op">=</span><span class="fl">500</span><span class="op">)</span><span class="op">)</span>;</span>
 <span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://ggplot2.tidyverse.org" class="external-link">ggplot2</a></span><span class="op">)</span></span>
-<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/facet_wrap.html" class="external-link">facet_wrap</a></span><span class="op">(</span> <span class="op">~</span> <span class="va">id</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">m1</span>, <span class="va">et</span><span class="op">)</span> <span class="op">|&gt;</span> <span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">C2</span><span class="op">)</span> <span class="op">+</span> <span class="fu"><a href="https://ggplot2.tidyverse.org/reference/facet_wrap.html" class="external-link">facet_wrap</a></span><span class="op">(</span> <span class="op">~</span> <span class="va">id</span><span class="op">)</span></span>
+<span><span class="co">#&gt; Warning: bolus doses into compartments with a modeled 'rate()'/'dur()' ignore</span></span>
+<span><span class="co">#&gt; the model value: 'depot' (rate()/dur(), 2 doses); give them 'rate=-1' for the</span></span>
+<span><span class="co">#&gt; modeled rate or 'rate=-2' for the modeled duration, or use</span></span>
+<span><span class="co">#&gt; 'checkModeledRateDur=FALSE' to silence this</span></span></code></pre></div>
 <p><img src="rxode2-event-table-combine_files/figure-html/unnamed-chunk-10-1.png" class="r-plt" alt="" width="700"></p>
 </div>
 <div class="section level2">

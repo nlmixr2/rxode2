@@ -181,7 +181,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  order <span class="op">=</span> <span class="fl">5L</span>,</span>
 <span>  <span class="va">...</span>,</span>
 <span>  <span class="va">cores</span>,</span>
-<span>  covsInterpolation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"locf"</span>, <span class="st">"linear"</span>, <span class="st">"nocb"</span>, <span class="st">"midpoint"</span><span class="op">)</span>,</span>
+<span>  covsInterpolation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"locf"</span>, <span class="st">"linear"</span>, <span class="st">"nocb"</span>, <span class="st">"midpoint"</span>, <span class="st">"spline"</span>, <span class="st">"pchip"</span><span class="op">)</span>,</span>
 <span>  naInterpolation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"locf"</span>, <span class="st">"nocb"</span><span class="op">)</span>,</span>
 <span>  keepInterpolation <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"na"</span>, <span class="st">"locf"</span>, <span class="st">"nocb"</span><span class="op">)</span>,</span>
 <span>  addCov <span class="op">=</span> <span class="cn">TRUE</span>,</span>
@@ -282,6 +282,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  addlCovAtTime <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  ssCmt <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  ssMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"anderson"</span>, <span class="st">"iterate"</span><span class="op">)</span>,</span>
 <span>  gpuBackend <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"opencl"</span>, <span class="st">"cpu"</span><span class="op">)</span>,</span>
 <span>  gpuDevice <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -1041,7 +1042,15 @@ write the model as ODEs.</p></li>
 that NONMEM uses.</p></li>
 <li><p><code>"midpoint"</code> – the mean of the two neighboring records over the whole
 interval between them, as <code>stats::approxfun(method = "constant", f = 0.5)</code>
-gives.</p>
+gives.</p></li>
+<li><p><code>"spline"</code> – a natural cubic spline through the subject's covariate
+values, so the covariate and its first two derivatives are continuous
+in time.  <code>"pchip"</code> – a monotone piecewise cubic Hermite interpolant
+(as Matlab's <code>pchip()</code>), which does not overshoot the data.  Both use
+the records with a value at their data times (the last record's value
+at a tied time), hold the first/last value outside them, and are linear
+with two values.  Like <code>"linear"</code>, a <code>linCmt()</code> model refuses them for a
+covariate that varies within a subject and feeds its parameters.</p>
 <p>For time-varying covariates where a missing value is present, the
 interpolation method will use either "locf" or "nocb" throughout
 if they are the type of covariate interpolation that is selected.</p>
@@ -1892,6 +1901,14 @@ added while solving is cancelled only when it is lagged past the reset,
 a reset added while solving cancels lagged doses but not <code>addl</code>
 repeats, and an event table already translated by <code><a href="etTrans.html">etTrans()</a></code> keeps the
 <code>addl</code> repeats it was translated with.</p></dd>
+
+
+<dt id="arg-checkmodeledratedur">checkModeledRateDur<a class="anchor" aria-label="anchor" href="#arg-checkmodeledratedur"></a></dt>
+<dd><p>When <code>TRUE</code> (default), translating the data
+warns when a bolus dose goes into a compartment with a modeled
+<code>rate()</code>/<code>dur()</code> (data <code>rate</code> is not <code>-1</code>/<code>-2</code>, so the model value is
+ignored), and when a dose requests a modeled rate (<code>-1</code>) or duration
+(<code>-2</code>) the model does not define.  <code>FALSE</code> turns the check off.</p></dd>
 
 
 <dt id="arg-ssmethod">ssMethod<a class="anchor" aria-label="anchor" href="#arg-ssmethod"></a></dt>

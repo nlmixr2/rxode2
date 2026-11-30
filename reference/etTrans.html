@@ -143,7 +143,8 @@
 <span>  ssAtDoseTime <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  iCov <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  tieOrder <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"evid"</span>, <span class="st">"data"</span><span class="op">)</span>,</span>
-<span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">etTrans</span><span class="op">(</span></span>
@@ -160,7 +161,8 @@
 <span>  ssAtDoseTime <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  iCov <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  tieOrder <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"evid"</span>, <span class="st">"data"</span><span class="op">)</span>,</span>
-<span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -242,6 +244,13 @@ of an <code>evid=4</code> dose, <code>addl</code> repeats, infusion ends) follow
 record that a later reset (<code>evid</code> 3 or 4) is processed after are
 dropped from that reset's time on, as NONMEM cancels prior doses at a
 reset.</p></dd>
+
+
+<dt id="arg-checkmodeledratedur">checkModeledRateDur<a class="anchor" aria-label="anchor" href="#arg-checkmodeledratedur"></a></dt>
+<dd><p>When <code>TRUE</code> (default), warn when a bolus dose
+goes into a compartment with a modeled <code>rate()</code>/<code>dur()</code> (data <code>rate</code> is
+not <code>-1</code>/<code>-2</code>), or a dose requests a modeled rate/duration the model
+does not define.</p></dd>
 
 </dl></div>
     <div class="section level2">
