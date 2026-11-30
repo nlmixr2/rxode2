@@ -515,8 +515,11 @@ void print_aux_info(const char *prefix, const char *libname,
 
 extern SEXP getRxode2ParseDf(void);
 
+#include "codegenSubjConst.h"
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
+  _scFetched = 0;
   _rxode2parse_assignTranslation(getRxode2ParseDf());
   _rxode2parse_packages = getRxode2ParseGetPointerAssignment();
   if (show_ode == ode_printaux) {
@@ -579,6 +582,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       // Only the random-number helpers read the slot _setThreadInd() names;
       // user C code (extraC.h defines _rxNeedThreadInd) may call them too.
       sAppend(&sbOut, "#if %d || defined(_rxNeedThreadInd)\n#define _rxSetThreadInd(x) _setThreadInd(x)\n#else\n#define _rxSetThreadInd(x) (void)(x)\n#endif\n", tb.rng);
+      scCgHeader(prefix);
       writeBody1();
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
         sAppend(&sbOut,"  %s = (%s) R_GetCCallable(\"%s\", \"%s\");\n",
@@ -848,6 +852,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
         sAppendN(&sbOut, "\n", 1);
       }
+      scCgFetch(show_ode);
     }
     if ((foundDur && show_ode == ode_dur) ||
         (foundRate && show_ode == ode_rate) ||
@@ -867,6 +872,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
       for (i = 0; i < sbPm.n; i++){
+        // values computed once per subject (codegenSubjConst.h)
+        scCgLine(i, show_ode);
         // Event-sensitivity dLag/dF emit no model statements here (preamble
         // only); their body comes from the end switch below.
         if (ode_is_es_dcode(show_ode)) break;
@@ -1004,6 +1011,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           RSprintf("Prop: %d\n", sbPm.lProp[i]);
         }
       }
+      scCgLine(sbPm.n, show_ode);
       _cslKeep = NULL;
       // End statements
       switch (show_ode){
@@ -1570,6 +1578,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   // show_ode = 0 LHS
   // show_ode = 5 functional bioavailibility
   // show_ode = 6 functional rate
+  scCgSetup(); // the subject-level units, before the header uses them
   gCode(1); // d/dt()
   gCode(2); // jac
   gCode(3); // ini()
@@ -1582,6 +1591,11 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(10); //mat
   gCode(11); //matF
   gCode(ode_past); // non-constant delay() pre-history _rxPast()
+  // _rxSubjConst(), the subject-level values (codegenSubjConst.h)
+  (&sbOut)->s[0] = '\0';
+  (&sbOut)->o = 0;
+  scCgWriteFn();
+  writeSb(&sbOut, fpIO);
   gCode(ode_dLag); // event-sensitivity d(alag)/dp
   gCode(ode_dF);   // event-sensitivity d(F)/dp
   gCode(ode_dRate);// event-sensitivity d(rate)/dp
@@ -1596,6 +1610,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(ode_dLagQ);  // event-sensitivity d(alag)/dq (Phase H1 dtau/lag row guard)
   gCode(ode_dDurQ);  // event-sensitivity d(dur)/dq (modeled-DUR continuous-forcing 2nd order)
   gCode(4); // Registration
+  scCgFree();
   writeFooter(); // undef
   fclose(fpIO);
   writeRxgDevice(CHAR(STRING_ELT(c_file,0)), CHAR(STRING_ELT(prefix,0)),
