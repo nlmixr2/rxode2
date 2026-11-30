@@ -132,7 +132,7 @@ cases <- list(
   "wt-rec4" = list(model = "ode2wt", data = .wt("rec4")),
   "wt-rec" = list(model = "ode2wt", data = .wt("rec")),
   "udf-c" = list(model = "udfC", data = ev),
-  "udf-r" = list(model = "udfR", data = ev)
+  "udf-r" = list(model = "udfR", data = ev, reps = 2L)
 )
 
 ## The case of #1879: two-compartment oral warfarin with a weight covariate,
@@ -200,12 +200,14 @@ for (r in seq_len(rounds)) {
     for (b in names(variants)) {
       m <- mods[[b]][[cases[[k]]$model]]
       cs <- cases[[k]]
+      # a case can set fewer solves per round (an R user function per call)
+      .reps <- if (is.null(cs$reps)) reps else cs$reps
       tm[b, k, r] <- system.time(
-        for (i in seq_len(reps)) {
+        for (i in seq_len(.reps)) {
           .solve(m, cs)
         }
       )[["elapsed"]] /
-        reps
+        .reps
     }
   }
 }
