@@ -393,6 +393,59 @@ rxTest({
       expect_equal(as.data.frame(rxSolve(mtimeMod, mtimeFile)), as.data.frame(mtimeRef))
     })
 
+    # the stream's bytes for a u64 count, and for a double blob (count, values)
+    mtimeU64 <- function(n) writeBin(as.integer(c(n, 0L)), raw(), size = 4)
+    mtimeBlob <- function(x) c(mtimeU64(length(x)), writeBin(as.double(x), raw()))
+    # where the subject's par_ptr blob (the two thetas) starts when it is
+    # followed by its one-entry mtime blob and its empty mtime0 blob
+    mtimeM0At <- function(st) {
+      .pp <- mtimeBlob(unname(mtimeTheta))
+      .n <- length(.pp)
+      Filter(
+        function(i) {
+          identical(st[i:(i + .n - 1L)], .pp) &&
+            identical(st[(i + .n):(i + .n + 7L)], mtimeU64(1L)) &&
+            identical(st[(i + .n + 16L):(i + .n + 23L)], mtimeU64(0L))
+        },
+        seq_len(length(st) - .n - 23L)
+      )
+    }
+    # the state with that empty mtime0 blob replaced by one holding m0
+    mtimeWithM0 <- function(st, at, m0) {
+      .n <- length(mtimeBlob(unname(mtimeTheta)))
+      c(st[seq_len(at + .n + 15L)], mtimeBlob(m0), st[(at + .n + 24L):length(st)])
+    }
+
+    test_that("a saved mtime0 of nMtime entries is read past, and another count is refused", {
+      .b <- .rxReadStateBundle(mtimeFile)
+      .at <- mtimeM0At(.b$cState)
+      expect_length(.at, 1L)
+      # the solve fills mtime0 from mtime before reading it, so the saved
+      # value is never used
+      .b1 <- .b
+      .b1$cState <- mtimeWithM0(.b$cState, .at, 999)
+      expect_identical(
+        as.data.frame(cStateSolve(mtimeMod, .b1, params = mtimeTheta)),
+        as.data.frame(mtimeRef)
+      )
+      expect_identical(
+        tryCatch(rxRestoreState_(mtimeWithM0(.b$cState, .at, c(1, 2))), error = conditionMessage),
+        "rxRestoreState: mtime0 size mismatch (file: 2, expected: 0 or 1)"
+      )
+    })
+
+    test_that("a restored mtime() state saves again unchanged and replays", {
+      .b <- .rxReadStateBundle(mtimeFile)
+      expect_true(rxLoadState(mtimeFile))
+      .again <- rxSaveState_()
+      expect_identical(.again, .b$cState)
+      .b$cState <- .again
+      expect_identical(
+        as.data.frame(cStateSolve(mtimeMod, .b, params = mtimeTheta)),
+        as.data.frame(mtimeRef)
+      )
+    })
+
     # op->linCmtLagMask (which linCmt() compartments carry a modeled alag()) is
     # only computed on a full setup, so the C-state replay has to carry it in
     # the stream: without it linCmtB(which1 = -3) reads a zero mask and falls
