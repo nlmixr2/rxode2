@@ -441,6 +441,11 @@
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first
   `simeta()` of each initialization still reads that row (#1793).
+- Without `rxSetSeed()`, `rxSolve()` handed out the seeds it drew before
+  translating the events a second time after it, so the simulated ETAs
+  shared the thread engines' key and changed when the translation was
+  skipped.  Every seed drawn from R's stream now advances `.Random.seed`
+  at once, so simulations for a given `set.seed()`/`seed=` change (#1928).
 
 ### Documentation
 - The pipeline article no longer saves its simulation into the installed

@@ -148,4 +148,27 @@ rxTest({
     set.seed(5)
     expect_equal(.solve(), .a)
   })
+  test_that("seeds drawn before the etTrans() callback are not handed out again (#1928)", {
+    .m <- rxode2({
+      cl <- exp(eta.cl)
+      d / dt(central) <- -cl * central
+    })
+    .ev <- et(amt = 100) |> et(c(1, 2)) |> et(id = 1:3)
+    .tr <- etTrans(.ev, .m)
+    .sim <- function(e) {
+      rxWithSeed(42, rxSolve(.m, c(), e, omega = lotri::lotri(eta.cl ~ 1), nSub = 3))$params$eta.cl
+    }
+    .ref <- .sim(.ev)
+    expect_equal(.sim(.tr), .ref)
+    # the same seed gives the same etas when no Rcpp export is reached
+    .orig <- etTrans
+    local_mocked_bindings(etTrans = function(inData, obj, ...) {
+      if (inherits(inData, "rxEtTran")) inData else .orig(inData, obj, ...)
+    })
+    expect_equal(.sim(.tr), .ref)
+    # the etas do not share the thread engines' key (the first seed)
+    .s <- withr::with_seed(42, floor(runif(1, 1, 4294967295)))
+    .first <- rxWithSeed(1, rxRmvn(3, 0, matrix(1)), rxseed = .s)[, 1]
+    expect_false(isTRUE(all.equal(.ref, .first)))
+  })
 })

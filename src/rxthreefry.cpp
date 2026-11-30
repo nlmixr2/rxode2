@@ -809,11 +809,9 @@ std::vector<sitmo::threefry> _eng;
 // simEngKey() for why they cannot share _eng.
 std::vector<sitmo::threefry> _engSim;
 
-// rxSolve() restores R's RNG state between seedEng() and the parameter
-// simulation, so the runif()-derived seeds handed out by getRxSeed1() repeat
-// there: _eng's keys are the same ones cvPost()/rxRmvn_() go on to use for the
-// simulated etas.  Keying the resample engines off a threefry draw instead of
-// off `seed` itself keeps simeta()/simeps() from replaying those parameters.
+// _eng and _engSim come from the same seed; keying the resample engines off a
+// threefry draw instead of off `seed` itself keeps simeta()/simeps() from
+// replaying the thread engines' stream.
 static inline uint32_t simEngKey(uint32_t seed) {
   sitmo::threefry k;
   k.seed(seed);
