@@ -2035,6 +2035,36 @@ static inline double refreshedLagTime(rx_solve *rx, rx_solving_options *op,
   return ind->timeThread[start] + rawTime - getAllTimes(ind, start);
 }
 
+// Whether refreshLagTimesIfNeeded() re-evaluates the lag of record `raw` at
+// xout: a dose (not a reset, an mtime, a modeled stop or a fixed-rate
+// infusion) whose data time is xout.  Only at the dose's data time does yp hold
+// the state the lag is a function of; updating before or after it would use a
+// different state (e.g. pushing a pending dose forward on every observation).
+static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xout) {
+  int evid = getEvid(ind, raw);
+  if (isObs(evid) || evid == 9) return 0;
+  if (evid == 3) return 0;  // reset event: cmt=-1 would cause _alag[-1] UB in RxLag
+  if (evid >= 10 && evid <= 99) return 0;  // mtime handled by recomputeMtimeIfNeeded
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  // Stop events store absolute times; lag must not be re-applied
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 0;
+  // Fixed-rate infusions (EVIDF_INF_RATE): stop event sort key is lagged_start + f*dur,
+  // not raw_stop + lag. Skip all EVIDF_INF_RATE events to avoid corrupting stop times.
+  if (whI == EVIDF_INF_RATE) return 0;
+  return isSameTime(getAllTimes(ind, raw), xout);
+}
+
+// Whether refreshLagTimesIfNeeded() would re-evaluate any lag at xout
+static inline int lagRefreshPending(rx_solve *rx, rx_solving_options_ind *ind,
+                                    int nextI, double xout) {
+  if (!(rx->needSort & needSortAlag)) return 0;
+  for (int j = nextI; j < ind->n_all_times; j++) {
+    if (lagRefreshDue(ind, ind->ix[j], xout)) return 1;
+  }
+  return 0;
+}
+
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
                                           rx_solving_options_ind *ind,
                                           double *yp, int nextI,
@@ -2051,27 +2081,14 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   ind->curShift = 0.0;
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    int evid = getEvid(ind, raw);
-    if (isObs(evid) || evid == 9) continue;
-    if (evid == 3) continue;  // reset event: cmt=-1 would cause _alag[-1] UB in RxLag
-    if (evid >= 10 && evid <= 99) continue;  // mtime handled by recomputeMtimeIfNeeded
+    if (!lagRefreshDue(ind, raw, xout)) continue;
     int wh, cmt, wh100, whI, wh0;
-    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-    // Stop events store absolute times; lag must not be re-applied
-    if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) continue;
-    // Fixed-rate infusions (EVIDF_INF_RATE): stop event sort key is lagged_start + f*dur,
-    // not raw_stop + lag. Skip all EVIDF_INF_RATE events to avoid corrupting stop times.
-    if (whI == EVIDF_INF_RATE) continue;
+    getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
     // Set ind->idx to j (ix[] position) so _update_par_ptr reads covariates at the
     // correct event position (getValue uses y[ind->ix[ind->idx]] = y[raw]).
     ind->idx = j;
     ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
     double rawTime = getAllTimes(ind, raw);
-    // Only recompute a dose's lag when the solver is exactly at the dose's original
-    // (raw) time. At that moment yp holds the state at rawTime, giving the correct
-    // lag = f(state at dosing time). Updating before or after the raw time would use
-    // a different state (e.g. pushing a pending dose forward on every observation).
-    if (!isSameTime(rawTime, xout)) continue;
     double newTime = refreshedLagTime(rx, op, ind, raw, cmt, rawTime, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
@@ -8612,10 +8629,13 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // integration after it sees newind == 2
     bool is_first = is_obs && ind->_newind == 1;
     // a lagged dose's knot (evid 8) closes one too, where its covariates start
-    // an observation where modeled rates or durations are read again closes
-    // one too, so handleEvid1() re-reads them there, as in ind_dop0
-    bool rereads = is_obs && modeledRereadOp(rx, ind, i) != NULL;
-    bool need_seg = is_obs && (is_last || is_first || rereads || !isPassObs(this_evid));
+    // so does an observation where handleEvid1() reads modeled rates or
+    // durations again or a state-dependent mtime() or alag() is re-evaluated,
+    // so they run there as they do in ind_dop0
+    bool refresh = is_obs && (modeledRereadOp(rx, ind, i) != NULL ||
+                              _rxMtimeTriggerPending(rx, ind, xout) ||
+                              lagRefreshPending(rx, ind, i + 1, xout));
+    bool need_seg = is_obs && (is_last || is_first || refresh || !isPassObs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.

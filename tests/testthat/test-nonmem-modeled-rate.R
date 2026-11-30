@@ -138,6 +138,33 @@ rxTest({
     expect_equal(.s$cp, .locf, tolerance = 1e-8, info = "dop853 dense")
   })
 
+  test_that("a delay() model reads a modeled rate again at each data record", {
+    # dop853, dop5, bs, ros4 and liblsoda solve a delay() model with dense output
+    .md <- rxode2({
+      cl <- 0.5
+      v <- 10
+      rate(central) <- 50 / X
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+      cd <- delay(central, 0.5)
+    })
+    .a1 <- .step(0, 1, 12.5)
+    .a2 <- .step(.a1, 1, 25)
+    .locf <- c(.a1, .a2, .step(.step(.a2, 1.25, 50), 2.75, 0)) / 10
+    for (.meth in c("dop853", "dop5", "bs", "ros4", "liblsoda")) {
+      .s <- rxSolve(
+        .md,
+        .d,
+        method = .meth,
+        addDosing = FALSE,
+        atol = 1e-12,
+        rtol = 1e-12,
+        returnType = "data.frame"
+      )
+      expect_equal(.s$cp, .locf, tolerance = 1e-8, info = .meth)
+    }
+  })
+
   test_that("rateAtDoseTime = TRUE keeps the rate read at the dose", {
     .b <- c(.step(0, 1, 12.5), .step(0, 2, 12.5), .step(0, 6, 12.5)) / 10
     for (.nm in c(TRUE, FALSE)) {

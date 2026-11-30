@@ -644,6 +644,13 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
+  every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
+  `delay()` default, now re-evaluate a state-dependent `alag()` or `mtime()`
+  at an observation, and read modeled rates and durations again at each data
+  record, as the other methods do.  They integrated through observations
+  without handling them, so a lag that reads the state at its dose's data
+  time could read the state of an earlier record.
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
