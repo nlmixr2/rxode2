@@ -1319,6 +1319,19 @@ SEXP rxRestoreState_(SEXP rawSexp) {
         ind->linH = NULL;
       }
 
+      // subject-level values (#1726) are not saved, and their gsolve region is
+      // not rebuilt: a restored solve computes every line per call
+      ind->subjConst  = NULL;
+      ind->subjConstN = 0;
+      ind->subjConstUser  = NULL;
+      ind->subjConstUserN = 0;
+      ind->subjConstI = NULL;
+      ind->subjConstUserI = NULL;
+      ind->subjConstEpoch = 0;
+      ind->solveThread = 0;
+      _globals.gSubjConst = NULL;
+      _globals.gSubjConstI = NULL;
+
       // Mark as own-alloc so rxFreeInd frees the arrays we just allocated
       ind->indOwnAlloc    = 1;
       ind->indOwnAllocN   = nat;

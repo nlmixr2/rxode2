@@ -86,13 +86,13 @@ if (covB == \"same\" ||
     expect_equal(
       tail(names(full), 7),
       c(
-        "lhsOrd",
         "splitBolus",
         "strCmpParams",
         "md5",
         "splitInfusion",
         "splitInfusionBolus",
-        "splitBolusInfusion"
+        "splitBolusInfusion",
+        "transitDose"
       )
     )
   })
