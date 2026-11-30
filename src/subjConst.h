@@ -343,4 +343,56 @@ static inline void scClassify(int enable) {
   scWorkFree(&w);
 }
 
+// options(rxode2.subjConst = FALSE) keeps every line per call.
+static inline int scEnabled(void) {
+  SEXP o = Rf_GetOption1(Rf_install("rxode2.subjConst"));
+  if (o == R_NilValue) return 1;
+  return Rf_asLogical(o) == TRUE;
+}
+
+// options(rxode2.subjConstCovKey = FALSE): a unit reading a step-interpolated
+// time-varying covariate runs per call instead of being refilled when the
+// covariate's value changes.
+static inline int scCovKeyEnabled(void) {
+  SEXP o = Rf_GetOption1(Rf_install("rxode2.subjConstCovKey"));
+  if (o == R_NilValue) return 1;
+  return Rf_asLogical(o) == TRUE;
+}
+
+// The per-thread layout of the classified model's doubles: nKey leaf parameter
+// values, nKey flags (1 = a step-interpolated time-varying covariate compared
+// per call, -1 = one that changes every call, 0 = holds for the subject), one
+// ok flag per candidate unit, and the cached values.  The subject id and the
+// count of compared covariates are its int header, in gon.
+static inline void scLayout(int *nKey, int *nCand, int *nVal) {
+  nKey[0] = nCand[0] = nVal[0] = 0;
+  int npar = 0;
+  for (int k = 0; k < NV; ++k) {
+    if (scInfo.parIdx != NULL && scInfo.parIdx[k] >= 0) npar++;
+  }
+  char *seen = rxMemTag(fixed, R_Calloc(npar + 1, char));
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (!scInfo.uCand[u]) continue;
+    nCand[0]++;
+    nVal[0] += scInfo.uOutN[u];
+    for (int k = 0; k < scInfo.uLeafN[u]; ++k) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + k];
+      if (!seen[p]) {
+        seen[p] = 1;
+        nKey[0]++;
+      }
+    }
+  }
+  R_Free(seen);
+}
+
+// Doubles per subject, 0 when no line is subject-level.
+static inline int scSubjSize(void) {
+  int nKey, nCand, nVal;
+  scLayout(&nKey, &nCand, &nVal);
+  if (nCand == 0) return 0;
+  // the subject and key count are the int header (RX_SC_IHEAD, in gon)
+  return 2 * nKey + nCand + nVal;
+}
+
 #endif // __SUBJCONST_H__
