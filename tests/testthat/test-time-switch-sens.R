@@ -126,9 +126,18 @@ rxTest({
     )
     expect_length(.w, 1L)
     expect_match(.w, "'t >= exp(ltsw) * 0.01 * center', 'sin(t - exp(ltsw)) > 0'", fixed = TRUE)
-    expect_error(
-      rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw))"), calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
-      "third order"
+    # third order has no exact jump: the smoothed step, one warning naming the switch
+    expect_warning(
+      .m3 <- rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw))"), calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
+      "'t >= exp(ltsw)'; its sensitivity uses the smoothed step and is approximate",
+      fixed = TRUE
+    )
+    expect_equal(rxModelVars(.m3)$nMtime, 0L)
+    expect_true(all(is.finite(rxSolve(.m3, .th, .ev, returnType = "data.frame")[["rx__sens_center_BY_ltsw__"]])))
+    # first and second order stay exact (no warning)
+    expect_warning(
+      rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw))"), calcSens = .ps, calcSens2 = .ps),
+      NA
     )
     # time in another shape that does not move with a sensitivity parameter is
     # left as it was, silently

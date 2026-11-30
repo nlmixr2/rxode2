@@ -982,7 +982,15 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      .s <- .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = TRUE)
+      # third order has no exact jump at a moving switch: keep the smoothed step
+      # and let .rxTimeSwitchCheck() warn
+      .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
+      .s <- tryCatch(
+        .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = if (is.null(calcSens3)) TRUE else "check"),
+        finally = {
+          .rxSEstate$mtimeSmooth <- FALSE
+        }
+      )
       .s$..stateInfo <- .stateInfo
       if (rxIs(calcSens, "logical") && calcSens) {
         calcSens <- .rxParams(model, TRUE)

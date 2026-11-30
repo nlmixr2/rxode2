@@ -1349,7 +1349,8 @@
     )
   }
   if (!is.null(map$map3)) {
-    stop("event sensitivities: third order (calcSens3) at a moving mtime() is not supported", call. = FALSE)
+    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
+    return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
     stop(

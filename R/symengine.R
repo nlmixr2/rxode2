@@ -1627,10 +1627,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   .a <- x[[2]]
   .b <- x[[3]]
-  if (.isT(.a) && .isV(.b)) {
+  # third order: no exact jump, the comparison keeps the smoothed step (the
+  # "check" time-switch pass below records it for the warning)
+  .smooth <- isTRUE(.rxSEstate$mtimeSmooth)
+  if (!.smooth && .isT(.a) && .isV(.b)) {
     return(list(NULL, .frz(.b)))
   }
-  if (.isV(.a) && .isT(.b)) {
+  if (!.smooth && .isV(.a) && .isT(.b)) {
     return(list(.frz(.a), NULL))
   }
   if (!isFALSE(.tsw)) {

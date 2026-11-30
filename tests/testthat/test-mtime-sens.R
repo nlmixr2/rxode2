@@ -113,6 +113,18 @@ rxTest({
     }
   })
 
+  test_that("third order at a moving mtime() warns and keeps the smoothed step", {
+    .code <- .mtModel("kx <- 0.3 * (t >= tsw)")
+    expect_warning(
+      .m3 <- rxode2(.code, calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
+      "no exact switch time for 't >= tsw'; its sensitivity uses the smoothed step",
+      fixed = TRUE
+    )
+    .s3 <- as.data.frame(rxSolve(.m3, .th, .ev, atol = 1e-12, rtol = 1e-12))
+    expect_true(all(is.finite(.s3[["rx__sens_center_BY_ltsw__"]])))
+    expect_warning(rxode2(.code, calcSens = .ps, calcSens2 = .ps), NA)
+  })
+
   test_that("a switch at an expression of a moving mtime() is its own switch time", {
     # exactness: test-time-switch-sens.R
     .m <- rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps)
