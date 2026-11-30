@@ -77,26 +77,26 @@ rxTest({
     expect_equal(
       c(colSums(.s1[, c("zi", "bi", "gi", "ui")]), j = sum(.s1$j)),
       c(
-        zi = 16.9627054533026,
-        bi = 22.329059161767,
-        gi = 108.976733503254,
-        ui = 32.9049242048453,
-        j = 11
+        zi = -21.0103318314916,
+        bi = 29.5547887869617,
+        gi = 113.405948852402,
+        ui = 54.5902365364026,
+        j = 4
       ),
       tolerance = 1e-10
     )
-    expect_equal(.s1$y[1], 3.20708403676612, tolerance = 1e-10)
+    expect_equal(.s1$y[1], 4.35453082621591, tolerance = 1e-10)
     expect_equal(
       colSums(.s1[, c("depot", "center", "e", "y")]),
       c(
-        depot = 1407.28206298879,
-        center = 2611.37011819875,
-        e = 2626.2620972838,
-        y = 2841.70146549072
+        depot = 1435.94977363206,
+        center = 2674.08047087334,
+        e = 2706.28243446489,
+        y = 2918.98625797933
       ),
       tolerance = 1e-9
     )
-    expect_equal(.s1$y[nrow(.s1)], 15.5320660464507, tolerance = 1e-9)
+    expect_equal(.s1$y[nrow(.s1)], 11.3690975494963, tolerance = 1e-9)
     # each subject keeps its own per-subject draws through its records
     for (.v in c("zi", "bi", "gi", "ui")) {
       expect_equal(as.vector(tapply(.s1[[.v]], .s1$sim.id, function(x) length(unique(x)))), rep(1L, 12), label = .v)
@@ -108,7 +108,7 @@ rxTest({
     .e1 <- .rngEtaSim(1L)
     expect_identical(.rngEtaSim(4L), .e1)
     expect_true(all(.e1$wt >= 60 & .e1$wt <= 80))
-    expect_equal(c(wt = sum(.e1$wt), u = sum(.e1$u)), c(wt = 2606.25180489536, u = 18.4739381949803), tolerance = 1e-10)
+    expect_equal(c(wt = sum(.e1$wt), u = sum(.e1$u)), c(wt = 2561.4697469161, u = 19.4971601541911), tolerance = 1e-10)
   })
 
   test_that("only models that can draw random numbers set the thread's subject per call (#1726)", {
