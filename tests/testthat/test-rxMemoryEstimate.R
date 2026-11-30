@@ -902,6 +902,14 @@ rxTest({
     expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 1e9), 1L)
     ## no daemons: unchanged
     expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 0L), .serial)
+    ## the default per-daemon overhead leaves room on a larger machine
+    local_mocked_bindings(.getFreeRamBytes = function() 8e9)
+    .def <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L)
+    expect_gt(.def, 1L)
+    expect_lt(.def, .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 0))
+    ## a chunk size past the integer range is capped, not NA
+    local_mocked_bindings(.getFreeRamBytes = function() 1e30)
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl), .Machine$integer.max)
   })
 
   test_that("an adjoint expansion's ss backward work is in the estimate (rxMemoryAdjointComponents_)", {

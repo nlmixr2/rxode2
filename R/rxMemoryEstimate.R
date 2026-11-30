@@ -898,7 +898,7 @@ rxMemoryEstimate <- function(
   if (.memPerSub <= 0 || .avail <= 0) {
     return(1L)
   }
-  max(1L, as.integer(floor(.avail / .memPerSub)))
+  as.integer(max(1, min(floor(.avail / .memPerSub), .Machine$integer.max)))
 }
 
 #' @export
