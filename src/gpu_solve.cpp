@@ -549,7 +549,7 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
              s->xout, s->xp, ind->id, &(s->i), ind->n_all_times,
              &(s->istate), op, ind, update_inis, NULL);
     if (ind->wh0 == EVID0_OFF) {
-      ind->solve[ind->cmt] = op->inits[ind->cmt];
+      s->yp[ind->cmt] = op->inits[ind->cmt];
     }
     if (rx->istateReset) s->istate = 1;
     s->xp = s->xout;
