@@ -370,6 +370,13 @@
 
 ## Bug fixes
 
+- Recompiling a deleted model (`rxDelete()` then a solve) under a different
+  `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
+  solve once the model cache was warm.
+- Event sensitivities (`calcSens`, `calcSens2`) build when a parameter used in
+  `f()`, `alag()`, `dur()` or `rate()` has a dotted name such as `eta.f`; the
+  generated C used the raw name (`'eta' undeclared`) and the second order
+  failed with a SymEngine parse error.
 - While a compartment is switched off (`evid = 2`, negative `cmt`), its
   sensitivity states (`rx__sens_<state>_BY_...`, first and second order) are
   now frozen too.  They only followed their own on/off flag, so a sensitivity
@@ -527,6 +534,11 @@
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first
   `simeta()` of each initialization still reads that row (#1793).
+- Without `rxSetSeed()`, `rxSolve()` handed out the seeds it drew before
+  translating the events a second time after it, so the simulated ETAs
+  shared the thread engines' key and changed when the translation was
+  skipped.  Every seed drawn from R's stream now advances `.Random.seed`
+  at once, so simulations for a given `set.seed()`/`seed=` change (#1928).
 
 ### Documentation
 - The pipeline article no longer saves its simulation into the installed
