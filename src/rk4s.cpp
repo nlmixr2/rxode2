@@ -35,9 +35,10 @@
 // reset (state -> inits), 5 = replace (cmt -> value), 6 = multiply (cmt *= amt).
 // amtF = F*amt, the amount that actually lands (type 0), which a moving dose
 // time carries; the dF dual uses the raw amt.
+// raw: raw amount of a replace (x_c := F raw) / multiply (x_c *= F raw = amt); xm: x_c before a multiply.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
 // first record, else 2).
-struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0; int ni = 2; };
+struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0, raw = 0.0, xm = 0.0; int ni = 2; };
 
 // dF/dtheta and dlag/dtheta blocks (c*np + p) for the dose-parameter jumps.  dF
 // is read with newind = 2 and, when a dose came from the subject's first record,
@@ -268,6 +269,14 @@ static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<
   }
 }
 
+// mu += scale * dF/dp[c][.] * lambda+[c] (the modeled-F term of an event on cmt c)
+static inline void rk4sAddDfJump(std::vector<double> &muR, double scale, const rk4s_doseBlocks &db,
+                                 const rk4s_dose &d, int np, double lamC) {
+  if (!db.haveDf) return;
+  const double *dFdp = db.F(d);
+  for (int p = 0; p < np; ++p) muR[p] += scale * dFdp[d.cmt * np + p] * lamC;
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -307,8 +316,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_dose &d = doses[di];
     switch (d.type) {
     case 0: {
-      if (db.haveDf) { const double *dFdp = db.F(d);
-        for (int p = 0; p < np; ++p) muR[p] += d.amt * dFdp[d.cmt * np + p] * lamR[d.cmt]; }
+      rk4sAddDfJump(muR, d.amt, db, d, np, lamR[d.cmt]);
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
       break;
     }
@@ -316,10 +324,12 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
-    case 5:
+    case 5:                                   // x_c := F raw: mu += raw dF/dp lambda+[c]
+      rk4sAddDfJump(muR, d.raw, db, d, np, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
-    case 6:
+    case 6:                                   // x_c *= F raw: mu += x_c- raw dF/dp lambda+[c]
+      rk4sAddDfJump(muR, d.xm * d.raw, db, d, np, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
     case 9:
@@ -9267,10 +9277,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               }
             } else if (_whI == EVIDF_REPLACE) {             // replace -> lambda[c] := 0
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 5;
+              _d.raw = getDoseIndex(ind, ind->idx); _d.ni = ind->_newind;
               doseRec.push_back(_d);
             } else if (_whI == EVIDF_MULT) {                // multiply -> lambda[c] *= alpha
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
-              _d.amt = getAmt(ind, ind->id, _cmtD, getDoseIndex(ind, ind->idx), xout, yp);
+              _d.raw = getDoseIndex(ind, ind->idx); _d.xm = yp[_cmtD]; _d.ni = ind->_newind;
+              _d.amt = getAmt(ind, ind->id, _cmtD, _d.raw, xout, yp);
               _d.type = 6;
               doseRec.push_back(_d);
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
