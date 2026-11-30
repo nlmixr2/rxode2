@@ -35,10 +35,17 @@ if (
     identical(unname(read.dcf("DESCRIPTION", fields = "Package")[1, 1]), "rxode2")
 ) {
   pkgload::load_all(".", quiet = TRUE)
+  message("testing the rxode2 source tree at ", normalizePath("."))
 } else {
   library(rxode2)
   linCmtModelDouble <- utils::getFromNamespace("linCmtModelDouble", "rxode2")
   linCmtCarryLiveTest <- utils::getFromNamespace("linCmtCarryLiveTest", "rxode2")
+  message(
+    "testing the installed rxode2 ",
+    format(utils::packageVersion("rxode2")),
+    " at ",
+    dirname(find.package("rxode2"))
+  )
 }
 
 counts <- new.env(parent = emptyenv())
