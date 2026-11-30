@@ -240,6 +240,11 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #'   dropped from that reset's time on, as NONMEM cancels prior doses at a
 #'   reset.
 #'
+#' @param checkModeledRateDur When `TRUE` (default), warn when a bolus dose
+#'   goes into a compartment with a modeled `rate()`/`dur()` (data `rate` is
+#'   not `-1`/`-2`), or a dose requests a modeled rate/duration the model
+#'   does not define.
+#'
 #' @inheritParams rxSolve
 #'
 #' @return Object for solving in rxode2
@@ -247,8 +252,8 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #' @keywords internal
 #'
 #' @export
-etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE) {
-    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending)
+etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE, checkModeledRateDur = TRUE) {
+    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending, checkModeledRateDur)
 }
 
 rxEtTransAsDataFrame_ <- function(inData1) {
@@ -1197,17 +1202,34 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' adjoint expansion: one slice per thread of \code{rxAdjWorkPerThread()}
 #' doubles (\code{inst/include/rxMemoryCalc.h}), the layout
 #' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
-#' sized by the recorded period's steps, which take the heap.
+#' sized by the recorded period's steps, which take the heap.  Also reports
+#' \code{adjointSsState}, the per-thread heap copy of the state right after a
+#' steady-state dose (\code{neq} doubles per thread).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 #' @param np Number of sensitivity parameters (\code{op->adjNp}).
 #' @param cores Number of parallel OMP threads.
 #' @param maxAllTimes Maximum events for any single subject.
-#' @return Named numeric vector with \code{adjointWork} bytes.
+#' @return Named numeric vector with \code{adjointWork} and
+#'   \code{adjointSsState} bytes.
 #' @noRd
 rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
+}
+
+#' Report the byte sizes of the spline/pchip covariate knot buffers
+#'
+#' The knot times, values and derivatives (doubles) and knot counts (ints)
+#' that \code{rxSplineCovSetup()} (\code{src/approx.cpp}) lays out like
+#' \code{gcov}, one block per distinct covariate pointer.
+#'
+#' @param ncov Number of time-varying covariates.
+#' @param nallTotal Total events of one simulation across subjects.
+#' @return Named numeric vector with \code{splineCov} bytes.
+#' @noRd
+rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
+    .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
 }
 
 #' Report the byte sizes of a GPU method's solve allocations

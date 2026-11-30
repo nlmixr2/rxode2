@@ -1247,9 +1247,10 @@
 #' @return `vars` in C order
 #' @noRd
 .rxEventSensMtimeOrder <- function(obj, vars) {
-  .txt <- paste(rxNorm(obj), collapse = "\n")
+  # string literals (printf()) hold no symbols
+  .txt <- gsub("\"([^\"\\\\]|\\\\.)*\"", "", paste(rxNorm(obj), collapse = "\n"))
   .tok <- regmatches(.txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .txt))[[1]]
-  vars[order(match(vars, .tok))]
+  vars[order(match(sub("^rx_SymPy_Res_", "", vars), .tok))]
 }
 
 #' Drop the derivatives of comparisons from symengine text
@@ -1488,10 +1489,12 @@
     },
     character(1)
   )
+  # the expressions name a reserved symbol by its model name (e, not rx_SymPy_Res_e)
+  .raw <- sub("^rx_SymPy_Res_", "", .vars)
   .sub <- function(e) {
     for (.i in seq_along(.vars)) {
       e <- gsub(
-        paste0("(?<![A-Za-z0-9_.])", gsub(".", "\\.", .vars[.i], fixed = TRUE), "(?![A-Za-z0-9_.(])"),
+        paste0("(?<![A-Za-z0-9_.])", gsub(".", "\\.", .raw[.i], fixed = TRUE), "(?![A-Za-z0-9_.(])"),
         paste0("(", .val[.i], ")"),
         e,
         perl = TRUE

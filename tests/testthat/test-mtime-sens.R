@@ -135,5 +135,31 @@ rxTest({
       rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps),
       "compares time with an expression of an mtime"
     )
+    # a reserved symengine name (e) as the mtime() variable
+    expect_error(
+      rxode2(gsub("\\btsw\\b", "e", .mtModel("kx <- 0.3 * (t >= tsw + 1)"), perl = TRUE), calcSens = .ps),
+      "compares time with an expression of an mtime"
+    )
+  })
+
+  test_that("a re-declared or reserved-name moving mtime() keeps exact sensitivities", {
+    .base <- .mtModel("kx <- 0.3 * (t >= tsw)")
+    for (.code in c(
+      sub("mtime(tsw)", "mtime(tsw) <- 1\nmtime(tsw)", .base, fixed = TRUE),
+      gsub("\\btsw\\b", "e", .base, perl = TRUE)
+    )) {
+      .m0 <- rxode2(.code)
+      .m1 <- rxode2(.code, calcSens = .ps)
+      .slv <- function(m, p) {
+        .d <- as.data.frame(rxSolve(m, p, .ev, atol = 1e-12, rtol = 1e-12))
+        .d <- .d[.d$time %in% .obs, ]
+        .d[!duplicated(.d$time), ]
+      }
+      .s1 <- .slv(.m1, .th)
+      for (.p in .ps) {
+        .f <- .rich(function(x) .slv(.m0, x)$center, .p)
+        expect_lt(.rel(.s1[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6)
+      }
+    }
   })
 })

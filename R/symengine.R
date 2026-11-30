@@ -1540,7 +1540,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (
     any(.syms %in% .rxToSEDualVarFunction) ||
       any(.syms %in% names(envir$..laggedAssignN)) ||
-      any(.syms %in% envir$..mtimeOrd)
+      any(.syms %in% sub("^rx_SymPy_Res_", "", envir$..mtimeOrd))
   ) {
     return(.rxToSE(x, envir = envir))
   }
@@ -1595,10 +1595,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .rxSEassign(var, .val, envir)
   assign(paste0("rx__mtimeRhs_", var, "__"), .val, envir = envir)
   .op <- if (identical(x[[1]], quote(`~`))) "~" else "="
-  envir$..mtimeOrd <- c(envir$..mtimeOrd, var)
-  .nm <- rxFromSE(var)
-  .txt <- rxFromSE(.val)
-  envir$..mtimeLines <- c(envir$..mtimeLines, paste0("mtime(", .nm, ")", .op, .txt))
+  .line <- paste0("mtime(", rxFromSE(var), ")", .op, rxFromSE(.val))
+  # a re-declared variable keeps one declaration, the last
+  .w <- match(var, envir$..mtimeOrd)
+  if (is.na(.w)) {
+    envir$..mtimeOrd <- c(envir$..mtimeOrd, var)
+    envir$..mtimeLines <- c(envir$..mtimeLines, .line)
+  } else {
+    envir$..mtimeLines[.w] <- .line
+  }
   invisible(NULL)
 }
 
@@ -1614,12 +1619,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (length(.mt) == 0L || isTRUE(.rxSEstate$mtimeSmooth)) {
     return(list(NULL, NULL))
   }
+  # ..mtimeOrd holds symengine names (e -> rx_SymPy_Res_e)
+  .se <- function(n) ifelse(n %in% names(.rxSEreserved), paste0("rx_SymPy_Res_", n), n)
   .isT <- function(a) is.name(a) && as.character(a) %in% c("t", "time", "rx_time_pk")
-  .isV <- function(a) is.name(a) && as.character(a) %in% .mt
+  .isV <- function(a) is.name(a) && .se(as.character(a)) %in% .mt
   .frz <- function(a) {
-    .f <- paste0("rx__mtimeFrz_", as.character(a), "__")
+    .n <- .se(as.character(a))
+    .f <- paste0("rx__mtimeFrz_", .n, "__")
     if (!exists(.f, envir = envir, inherits = FALSE)) {
-      assign(.f, symengine::Symbol(as.character(a)), envir = envir)
+      assign(.f, symengine::Symbol(.n), envir = envir)
     }
     .f
   }
@@ -1632,7 +1640,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     return(list(.frz(.a), NULL))
   }
   .v <- all.vars(x)
-  if (any(.v %in% .mt) && any(.v %in% c("t", "time", "rx_time_pk"))) {
+  if (any(.se(.v) %in% .mt) && any(.v %in% c("t", "time", "rx_time_pk"))) {
     envir$..mtimeCmpExpr <- unique(c(envir$..mtimeCmpExpr, deparse1(x)))
   }
   list(NULL, NULL)
@@ -3211,6 +3219,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               "locf",
               "nocb",
               "midpoint",
+              "spline",
+              "pchip",
               "linear",
               "splitBolus",
               "splitInfusion",

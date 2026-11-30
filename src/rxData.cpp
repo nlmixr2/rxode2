@@ -23,6 +23,7 @@
 #include <thread>
 #include <string>
 #include <vector>
+#include <unordered_set>
 #include <algorithm>  // std::stable_sort in sortIds()
 #include <numeric>    // std::iota in sortIds()
 #include <sys/stat.h>
@@ -58,6 +59,13 @@ extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
 extern "C" void rxTteSsAtol(double *ssAtol, int neq);
+
+// rxSolve(ssCmt=): 1 for each state the steady-state advance leaves out; empty
+// when it advances them all.  handleSS() keeps these states at their value
+// before the dose and their ssAtol is Inf, so they never fail the
+// convergence test.
+static std::vector<int> _rxSsHold;
+
 extern "C" void rxTteDataNewSolve(void);
 extern "C" void ensureRworkPool(int nCores, int lrw, int liw);
 
@@ -113,6 +121,8 @@ int ssNotConv_global = 0;
 
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
+extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
+extern "C" void rxSplineCovFree(void);
 List etTrans(List inData, const RObject &obj, bool addCmt,
              bool dropUnits, bool allTimeVar,
              bool keepDosingOnly, Nullable<LogicalVector> combineDvid,
@@ -122,7 +132,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt,
              bool ssAtDoseTime,
              Nullable<List> iCovIn = R_NilValue,
              std::string tieOrder = "evid",
-             bool resetCancelsPending = true);
+             bool resetCancelsPending = true,
+             bool checkModeledRateDur = true);
 // rxControl(tieOrder=); a control list built before that slot existed gets
 // the historical evid order
 std::string rxControlTieOrder(const List &control) {
@@ -134,6 +145,11 @@ std::string rxControlTieOrder(const List &control) {
 bool rxControlResetCancelsPending(const List &control) {
   if (Rf_length(control) <= Rxc_resetCancelsPending) return true;
   return asBool(control[Rxc_resetCancelsPending], "resetCancelsPending");
+}
+// rxControl(checkModeledRateDur=); on unless an rxControl() says otherwise
+bool rxControlCheckModeledRateDur(const List &control) {
+  if (Rf_length(control) <= Rxc_checkModeledRateDur) return true;
+  return asBool(control[Rxc_checkModeledRateDur], "checkModeledRateDur");
 }
 // 1 when tied records keep their translated order while solving
 int tieOrderData_global = 0;
@@ -871,7 +887,8 @@ List rxModelVars_blank() {
 
   IntegerVector interp = IntegerVector::create();
   interp.attr("names") = CharacterVector::create();
-  interp.attr("levels") = CharacterVector::create("default", "linear", "locf", "nocb", "midpoint");
+  interp.attr("levels") = CharacterVector::create("default", "linear", "locf", "nocb", "midpoint",
+                                                  "spline", "pchip");
   interp.attr("class") = "factor";
   ret[21] = interp;
   retN[21] = "interp";
@@ -1963,7 +1980,9 @@ extern "C" void atolRtolFactorC_(double factor) {
   for (int _i = op->neq; _i--;) {
     _atol2[_i]  = min2(_atol2[_i]  * factor, maxAtolRtolFactor);
     _rtol2[_i]  = min2(_rtol2[_i]  * factor, maxAtolRtolFactor);
-    _ssAtol[_i] = min2(_ssAtol[_i] * factor, maxAtolRtolFactor);
+    if (_rxSsHold.empty() || !_rxSsHold[_i]) {
+      _ssAtol[_i] = min2(_ssAtol[_i] * factor, maxAtolRtolFactor);
+    }
     _ssRtol[_i] = min2(_ssRtol[_i] * factor, maxAtolRtolFactor);
   }
 
@@ -1988,6 +2007,113 @@ extern "C" double * getAol(int n, double atol){
 
 extern "C" double * getRol(int n, double rtol) {
   return _globals.grtol2;
+}
+
+extern "C" const int *rxSsHoldMask(void) {
+  return _rxSsHold.empty() ? NULL : _rxSsHold.data();
+}
+
+static inline void rxSsHoldAtol(double *ssAtol, int neq) {
+  int n = min2(neq, (int)_rxSsHold.size());
+  for (int k = 0; k < n; ++k) {
+    if (_rxSsHold[k]) ssAtol[k] = R_PosInf;
+  }
+}
+
+// The compartment a state belongs to: its own name, or for a sensitivity
+// rx__sens_<cmt>_BY_<par>__ the state cmt (either may contain _BY_) whose
+// <par> has a sensitivity for the most states, as a sensitivity parameter has
+// one for every state; the longest such cmt on a tie
+static inline std::string rxSsHoldCmt(const std::string &cur,
+                                      const std::vector<std::string> &base,
+                                      const std::unordered_set<std::string> &all) {
+  if (cur.compare(0, 9, "rx__sens_") != 0 || cur.size() < 11 ||
+      cur.compare(cur.size() - 2, 2, "__") != 0) {
+    return cur;
+  }
+  std::string best = cur;
+  size_t bestN = 0, bestScore = 0;
+  for (const std::string &s : base) {
+    std::string pre = "rx__sens_" + s + "_BY_";
+    if (cur.size() <= pre.size() + 2 || cur.compare(0, pre.size(), pre) != 0) {
+      continue;
+    }
+    std::string par = cur.substr(pre.size(), cur.size() - pre.size() - 2);
+    size_t score = 0;
+    for (const std::string &s2 : base) {
+      score += all.count("rx__sens_" + s2 + "_BY_" + par + "__");
+    }
+    if (score > bestScore || (score == bestScore && s.size() > bestN)) {
+      best = s;
+      bestN = s.size();
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
+// error message, or "" when ssCmt is fine
+static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
+                                 rx_solving_options *op) {
+  _rxSsHold.clear();
+  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
+      mv.size() <= RxMv_state) {
+    return "";
+  }
+  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
+  CharacterVector state = mv[RxMv_state];
+  int nState = min2((int)state.size(), op->neq);
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all;
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    all.insert(cur);
+    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
+  }
+  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
+  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
+  std::vector<std::string> named;
+  for (int j = 0; j < ssCmt.size(); ++j) {
+    std::string cur = (std::string)ssCmt[j];
+    if (neg) cur = cur.substr(1);
+    if (cur.compare(0, 9, "rx__sens_") == 0) {
+      return "'ssCmt' names compartments, not sensitivities like '" + cur + "'";
+    }
+    int k = 0;
+    while (k < nState && (std::string)state[k] != cur) k++;
+    if (k == nState) {
+      return "'ssCmt' names '" + cur + "', which is not a compartment of the model";
+    }
+    if (neg && k >= linB && k < linE) {
+      return "'ssCmt' cannot leave out the linCmt() compartment '" + cur + "'";
+    }
+    named.push_back(cur);
+  }
+  std::vector<int> hold(op->neq, 0);
+  bool any = false;
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    std::string cmt = rxSsHoldCmt(cur, base, all);
+    bool isNamed = std::find(named.begin(), named.end(), cmt) != named.end();
+    if (k >= linB && k < linE) {
+      // the linCmt() block is always advanced, so it has to be named
+      if (!neg && !isNamed && cur.compare(0, 4, "rx__") != 0) {
+        return "'ssCmt' has to name the linCmt() compartment '" + cur + "'";
+      }
+      continue;
+    }
+    // the positive form leaves out only the model's own compartments and
+    // their sensitivities
+    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
+        cur.compare(0, 9, "rx__sens_") != 0) {
+      continue;
+    }
+    hold[k] = neg ? isNamed : !isNamed;
+    any = any || hold[k];
+  }
+  if (any) _rxSsHold.swap(hold);
+  return "";
 }
 
 // Set the current solve's ODE absolute/relative tolerances to exact values (all
@@ -2015,7 +2141,9 @@ extern "C" void rxSetSolveAtolRtol(double atol, double rtol) {
     double *sa = _globals.gssAtolThread + neq*t;
     double *sr = _globals.gssRtolThread + neq*t;
     for (int i = neq; i--;) { a[i]=atol; r[i]=rtol; sa[i]=atol; sr[i]=rtol; }
+    rxSsHoldAtol(sa, neq);
   }
+  rxSsHoldAtol(_globals.gssAtol, neq);
   uint32_t nall = rx->nsub*rx->nsim;
   for (uint32_t s = 0; s < nall; s++) rx->subjects[s].tolFactor = 1.0;
 }
@@ -2219,6 +2347,7 @@ extern "C" void gFree(){
   if (_globals.gall_times != NULL) free(_globals.gall_times);
   _globals.gall_times=NULL;
   _globals.gall_times_n = 0;
+  rxSplineCovFree();
   if (_globals.gcov != NULL) free(_globals.gcov);
   _globals.gcov=NULL;
   if (_rxGetErrs != NULL) free(_rxGetErrs);
@@ -3344,6 +3473,7 @@ LogicalVector rxSolveFree(){
     // Only the main thread should be freeing the solver.
     return LogicalVector::create(false);
   }
+  _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();
   if (!_globals.alloc) return true;
@@ -3850,7 +3980,8 @@ static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
                     rxControl[Rxc_ssAtDoseTime],
                     R_NilValue,
                     rxControlTieOrder(rxControl),
-                    rxControlResetCancelsPending(rxControl));
+                    rxControlResetCancelsPending(rxControl),
+                    rxControlCheckModeledRateDur(rxControl));
   }
   rxSolveDat->labelID=true;
   CharacterVector tmpC = ev1a.attr("class");
@@ -3871,7 +4002,8 @@ static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    R_NilValue,
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   }
 }
 
@@ -3985,7 +4117,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                     rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                     R_NilValue,
                     rxControlTieOrder(rxControl),
-                    rxControlResetCancelsPending(rxControl));
+                    rxControlResetCancelsPending(rxControl),
+                    rxControlCheckModeledRateDur(rxControl));
   }
   CharacterVector tmpCk = ev1k.attr("class");
   List tmpLk = tmpCk.attr(".rxode2.lst");
@@ -4005,7 +4138,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   } else if (Rf_isNull(rxControl[Rxc_iCov])) {
     // Same arguments as ev1k; reuse it rather than translating twice
     ev1 = ev1k;
@@ -4016,7 +4150,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   }
   rxSolveDat->labelID=true;
   CharacterVector tmpC = ev1.attr("class");
@@ -4728,7 +4863,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     curcovi=0;
     IntegerVector interp0 = as<IntegerVector>(rxSolveDat->mv[RxMv_interp]);
     //
-    bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf == 3;
+    // linear, midpoint, spline and pchip interpolate between values
+    bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf >= 3;
     op->cmtCov = -1;   // covariate index of the CMT covariate; -1 = none (single endpoint)
     for (i = dfN; i--;){
       for (j = rx->npars; j--;){
@@ -4745,10 +4881,16 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             op->cmtCov = ncov;
           }
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
+          // CMT selects the endpoint of each record, so it is never smoothed
+          if (op->cmtCov == ncov &&
+              (_globals.gpar_covInterp[ncov] >= 4 ||
+               (_globals.gpar_covInterp[ncov] == -1 && op->is_locf >= 4))) {
+            _globals.gpar_covInterp[ncov] = 1;
+          }
           if ((isLinearOrMidpointInterp &&
                _globals.gpar_covInterp[ncov] == -1) ||
               _globals.gpar_covInterp[ncov] == 0 ||
-              _globals.gpar_covInterp[ncov] == 3) {
+              _globals.gpar_covInterp[ncov] >= 3) {
             // linear or midpoint extrapolation, make sure it isn't a
             // character/integer
             // factorName.line[0] == "ID"
@@ -4783,7 +4925,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       for (int ic = 0; ic < ncov; ic++) {
         if (ic == op->cmtCov) continue;
         int curInterp = _globals.gpar_covInterp[ic];
-        if (!(curInterp == 0 || (curInterp == -1 && op->is_locf == 0))) continue;
+        if (curInterp == -1) curInterp = op->is_locf;
+        // linear, spline and pchip vary within an interval
+        if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
         NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
         int lastId = NA_INTEGER;
         double firstVal = NA_REAL;
@@ -4818,7 +4962,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
               if (!feedsLin) break;
             }
             rxSolveFree();
-            stop(_("'linear' interpolation of time-varying covariate '%s' on a linCmt() parameter is not supported; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\" (or declare that interpolation for '%s' in the model), or write the model as ODEs"),
+            stop(_("'%s' interpolation of time-varying covariate '%s' on a linCmt() parameter is not supported; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\" (or declare that interpolation for '%s' in the model), or write the model as ODEs"),
+                 curInterp == 0 ? "linear" : (curInterp == 4 ? "spline" : "pchip"),
                  covName.c_str(), covName.c_str());
           }
         }
@@ -5150,6 +5295,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         ind->HMAX = hmax0;
       }
     }
+  }
+  if (!rxSplineCovSetup(rx, rx->nsub)) {
+    rxSolveFree();
+    stop(_("cannot allocate memory for the covariate splines"));
   }
 }
 
@@ -6851,6 +7000,18 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
       // rxRestoreState_() frees the globals, so this has to be rebuilt here
       // exactly as linCmtLagMask above is
       rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
+      // rxSolve(ssCmt=) is set by the solve, not the saved state
+      std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
+      if (!_ssCmtErr.empty()) {
+        rxSolveFree();
+        stop(_ssCmtErr.c_str());
+      }
+      if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
+      if (_globals.gssAtolThread != NULL) {
+        for (int _core = 0; _core < op->cores; _core++) {
+          rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
+        }
+      }
     }
     seedEng((int)(op->cores));
     _p_ensureLinCmtA((int)op->cores);
@@ -7718,6 +7879,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     } else if (op->is_locf == 1){ // locf
     } else if (op->is_locf == 2){ //nocb
     } else if (op->is_locf == 3){ // midpoint
+    } else if (op->is_locf == 4){ // spline
+    } else if (op->is_locf == 5){ // pchip
     } else {
       rxSolveFree();
       stop(_("unknown covariate interpolation specified"));
@@ -8000,6 +8163,14 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->ssAtol = _globals.gssAtol;
     op->ssRtol = _globals.gssRtol;
     rxTteSsAtol(_globals.gssAtol, op->neq);
+    {
+      std::string _ssCmtErr = rxSsHoldSetup(rxControl, rxSolveDat->mv, op);
+      if (!_ssCmtErr.empty()) {
+        rxSolveFree();
+        stop(_ssCmtErr.c_str());
+      }
+    }
+    rxSsHoldAtol(_globals.gssAtol, op->neq);
     rxTteDataNewSolve();
 
     // Initialize per-thread tolerance arrays from the global baseline values.
