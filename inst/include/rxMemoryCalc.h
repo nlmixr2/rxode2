@@ -40,6 +40,9 @@ typedef struct {
   int64_t nmtime0_c;   /* nMtime * cores            -- per-thread mtime copy   */
   int64_t nllik_c;     /* rxLlikSaveSize * nLlik * cores -- llik save buffer   */
   int64_t gsolve_total;/* sum of all above -- passed directly to calloc        */
+  int64_t n12;         /* nSubjConst * cores        -- subject-level values (rxMemLayoutSubjConst) */
+  int64_t n12i;        /* RX_SC_IHEAD * cores + npars (gon) -- their int headers and the
+                          per-solve kind of each parameter (rxMemLayoutSubjConst)      */
 
   /* --- gon components (all int) --- */
   int64_t nSize;       /* nsim * nsub                                          */
@@ -114,8 +117,30 @@ static inline void rxFillMemLayout(
     out->nllik_c;
 
   /* gon_total mirrors the calloc expression for _globals.gon in rxData.cpp */
+  out->n12       = 0;
+  out->n12i      = 0;
   out->n3        = (int64_t)neq * out->nSize;
   out->gon_total = out->n3a_c + out->n3 + (int64_t)4 * out->nSize + nall * nsim;
+}
+
+/* ---------------------------------------------------------------------------
+ * rxMemLayoutSubjConst
+ *
+ * Adds the values of the model lines computed once per subject (#1726) to
+ * gsolve, after every other gsolve region: nSubjConst doubles per thread (a
+ * subject's solve runs on one thread).  Call it right after rxFillMemLayout().
+ * --------------------------------------------------------------------------- */
+/* ints per thread: the subject filled for + 1, the keys compared per call,
+   whether every unit is usable, and the individual's epoch it was filled in */
+#define RX_SC_IHEAD 4
+static inline void rxMemLayoutSubjConst(rx_mem_layout *out, int nSubjConst,
+                                        int cores, int npars) {
+  int c = cores > 0 ? cores : 1;
+  out->n12 = (int64_t)nSubjConst * c;
+  /* the kinds also serve the models a caller gives their own blocks */
+  out->n12i = ((nSubjConst > 0) ? (int64_t)RX_SC_IHEAD * c : 0) + (npars > 0 ? npars : 0);
+  out->gsolve_total += out->n12;
+  out->gon_total += out->n12i;
 }
 
 /* ---------------------------------------------------------------------------
