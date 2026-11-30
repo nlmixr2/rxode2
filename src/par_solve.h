@@ -579,6 +579,24 @@ struct rxStepKeeper {
   }
 };
 
+// Sort the pending extra doses by time, then evid, then push order.
+static inline void sortExtraDoses(rx_solving_options_ind *ind) {
+  SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
+       [ind](int a, int b){
+         double timea = ind->extraDoseTime[a],
+           timeb = ind->extraDoseTime[b];
+         if (timea == timeb) {
+           int evida = ind->extraDoseEvid[a],
+             evidb = ind->extraDoseEvid[b];
+           if (evida == evidb){
+             return a < b;
+           }
+           return evida < evidb;
+         }
+         return timea < timeb;
+       });
+}
+
 // Returns 1 when the next extra dose lies in [xp, xout]; callers loop until it
 // returns 0, since an extra dose left for the next interval falls before xp and
 // is skipped.
@@ -596,21 +614,7 @@ static inline int handleExtraDose(int *neq,
                                   void *ctx) {
   if (ind->extraDoseN[0] > ind->idxExtra) {
     if (ind->extraSorted == 0) {
-      // do sort
-      SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
-           [ind](int a, int b){
-             double timea = ind->extraDoseTime[a],
-               timeb = ind->extraDoseTime[b];
-             if (timea == timeb) {
-               int evida = ind->extraDoseEvid[a],
-                 evidb = ind->extraDoseEvid[b];
-               if (evida == evidb){
-                 return a < b;
-               }
-               return evida < evidb;
-             }
-             return timea < timeb;
-           });
+      sortExtraDoses(ind);
       ind->extraSorted=1;
       ind->idxExtra=0;
     }
@@ -633,14 +637,7 @@ static inline int handleExtraDose(int *neq,
         (isSameTimeOp(time, xout) || time <= xout)) {
       bool ignore = true;
       while (ignore && time <= xout) {
-        ignore=false;
-        for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
-          int curIdx = ind->ignoredDoses[i];
-          if (curIdx < 0 && -1-curIdx == trueIdx) {
-            ignore = true;
-            break;
-          }
-        }
+        ignore = isIgnoredExtraDose(ind, trueIdx) != 0;
         if (ignore) {
           ind->idxExtra++;
           if (ind->idxExtra < ind->extraDoseN[0]) {
