@@ -144,7 +144,8 @@
 <span>  iCov <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  tieOrder <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"evid"</span>, <span class="st">"data"</span><span class="op">)</span>,</span>
 <span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  addlDropPastObs <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">etTrans</span><span class="op">(</span></span>
@@ -162,7 +163,8 @@
 <span>  iCov <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  tieOrder <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"evid"</span>, <span class="st">"data"</span><span class="op">)</span>,</span>
 <span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
-<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  addlDropPastObs <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -251,6 +253,15 @@ reset.</p></dd>
 goes into a compartment with a modeled <code>rate()</code>/<code>dur()</code> (data <code>rate</code> is
 not <code>-1</code>/<code>-2</code>), or a dose requests a modeled rate/duration the model
 does not define.</p></dd>
+
+
+<dt id="arg-addldroppastobs">addlDropPastObs<a class="anchor" aria-label="anchor" href="#arg-addldroppastobs"></a></dt>
+<dd><p>When <code>TRUE</code>, the <code>addl</code> repeats of a subject with
+observations stop after the first one past the subject's last record,
+as later ones cannot change any record before it.  Doses into
+an <code>alag()</code> compartment, subjects whose time moves back and models with
+model times (<code>mtime()</code>), <code><a href="evid_.html">evid_()</a></code> pushes, <code>lead()</code>, <code>last()</code> or a
+negative <code><a href="https://rdrr.io/r/stats/lag.html" class="external-link">lag()</a></code> keep every repeat.  Default <code>FALSE</code>.</p></dd>
 
 </dl></div>
     <div class="section level2">

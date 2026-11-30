@@ -283,6 +283,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  ssCmt <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  resetCancelsPending <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  checkModeledRateDur <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  addlDropPastObs <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  ssMethod <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"anderson"</span>, <span class="st">"iterate"</span><span class="op">)</span>,</span>
 <span>  gpuBackend <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"opencl"</span>, <span class="st">"cpu"</span><span class="op">)</span>,</span>
 <span>  gpuDevice <span class="op">=</span> <span class="cn">NULL</span>,</span>
@@ -1909,6 +1910,17 @@ warns when a bolus dose goes into a compartment with a modeled
 <code>rate()</code>/<code>dur()</code> (data <code>rate</code> is not <code>-1</code>/<code>-2</code>, so the model value is
 ignored), and when a dose requests a modeled rate (<code>-1</code>) or duration
 (<code>-2</code>) the model does not define.  <code>FALSE</code> turns the check off.</p></dd>
+
+
+<dt id="arg-addldroppastobs">addlDropPastObs<a class="anchor" aria-label="anchor" href="#arg-addldroppastobs"></a></dt>
+<dd><p>When <code>TRUE</code> (default) and only observations are
+returned (<code>addDosing</code> is <code>FALSE</code> or <code>NULL</code>), an <code>addl</code> series of a
+subject with observations stops after its first repeat past the
+subject's last record, as later repeats cannot change the output.  It is off with <code>resample</code>, and doses
+into an <code>alag()</code> compartment, subjects whose time moves back, models
+with model times, <code><a href="evid_.html">evid_()</a></code> pushes, <code>lead()</code>, <code>last()</code> or a negative
+<code><a href="https://rdrr.io/r/stats/lag.html" class="external-link">lag()</a></code>, and an event table already translated by <code><a href="etTrans.html">etTrans()</a></code> keep every
+repeat.</p></dd>
 
 
 <dt id="arg-ssmethod">ssMethod<a class="anchor" aria-label="anchor" href="#arg-ssmethod"></a></dt>
