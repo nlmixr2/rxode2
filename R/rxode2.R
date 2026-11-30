@@ -137,7 +137,11 @@ NA_LOGICAL <- NA # nolint
 #' Each generated C function (the ODE right-hand side, the calculated
 #' variables, `f()`/`alag()`/`rate()`/`dur()`, ...) evaluates only the model
 #' statements its own outputs depend on; `options(rxode2.fullOpt = "none")`
-#' evaluates every statement in every function instead.
+#' evaluates every statement in every function instead.  Statements whose
+#' value cannot change within a subject (no time, state, random draw or
+#' smoothly interpolated covariate) are computed once per subject, and again
+#' when a locf/nocb/midpoint covariate they read changes;
+#' `options(rxode2.subjConst = FALSE)` computes them on every call instead.
 #'
 #' @includeRmd man/rmdhunks/rxode2-create-models.Rmd
 #'
@@ -1842,6 +1846,23 @@ rxTrans.default <- function(
   }
   ## the code generated per function depends on rxode2.fullOpt; "" at "none"
   .parsedMd5 <- .rxFullOptMd5(.parsedMd5, fullOptKey)
+  ## options(rxode2.subjConst = FALSE) keeps every line per call (#1726)
+  if (!isTRUE(getOption("rxode2.subjConst", TRUE))) {
+    .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConst=0"), serialize = TRUE, algo = "md5")
+  } else {
+    if (!isTRUE(getOption("rxode2.subjConstCovKey", TRUE))) {
+      .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConstCovKey=0"), serialize = TRUE, algo = "md5")
+    }
+    ## a function registered with rxImpureFun() keeps its lines per call; the
+    ## rxode2.fullOpt key already carries the registration unless it is "none"
+    if (length(.rxImpureEnv$names) > 0L && identical(fullOptKey, "")) {
+      .parsedMd5 <- digest::digest(
+        c(.parsedMd5, paste0("subjConstImpure=", paste(sort(.rxImpureEnv$names), collapse = ","))),
+        serialize = TRUE,
+        algo = "md5"
+      )
+    }
+  }
   md5 <- c(file_md5 = md5, parsed_md5 = .parsedMd5)
   .rxTimeId(md5["parsed_md5"])
   .ret$md5 <- md5

@@ -350,9 +350,20 @@ static inline int scEnabled(void) {
   return Rf_asLogical(o) == TRUE;
 }
 
-// The per-subject layout of the classified model: [0] the model tag, then
-// nKey key parameter values, nKey flags (1 = a time-varying covariate, so not
-// part of the key), one ok flag per candidate unit, and the cached values.
+// options(rxode2.subjConstCovKey = FALSE): a unit reading a step-interpolated
+// time-varying covariate runs per call instead of being refilled when the
+// covariate's value changes.
+static inline int scCovKeyEnabled(void) {
+  SEXP o = Rf_GetOption1(Rf_install("rxode2.subjConstCovKey"));
+  if (o == R_NilValue) return 1;
+  return Rf_asLogical(o) == TRUE;
+}
+
+// The per-thread layout of the classified model's doubles: nKey leaf parameter
+// values, nKey flags (1 = a step-interpolated time-varying covariate compared
+// per call, -1 = one that changes every call, 0 = holds for the subject), one
+// ok flag per candidate unit, and the cached values.  The subject id and the
+// count of compared covariates are its int header, in gon.
 static inline void scLayout(int *nKey, int *nCand, int *nVal) {
   nKey[0] = nCand[0] = nVal[0] = 0;
   int npar = 0;

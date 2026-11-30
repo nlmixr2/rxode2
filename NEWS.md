@@ -8,6 +8,28 @@
   (`-1`) or duration (`-2`) the model does not define.
   `rxSolve(checkModeledRateDur = FALSE)` (and
   `etTrans(checkModeledRateDur = FALSE)`) turns the check off (#1794).
+- Model statements whose value cannot change within a subject -- they read
+  no time, state, random draw or smoothly interpolated (linear, spline,
+  pchip) covariate, directly or through earlier statements, including if/else
+  blocks with such a condition -- are computed once per subject instead of in
+  every right-hand-side and output call, and again only when a
+  locf/nocb/midpoint covariate they read changes.  This covers the log-normal
+  individual parameters (`exp(theta + eta)`) and the parameter-only
+  expressions of FOCEi sensitivity models.  The values are recomputed after
+  each subject initialization; `options(rxode2.subjConstCovKey = FALSE)` runs
+  statements reading a time-varying covariate per call instead, and
+  `options(rxode2.subjConst = FALSE)` turns this off (#1726).  User R
+  functions, `rxFun()` C functions and other packages' C functions count as
+  depending only on their arguments; register one with `rxImpureFun()` to
+  keep its lines per call.
+
+- Downstream packages that run several models on one solve enable each for
+  the solve with `rxSubjConstEnable()`, give each its own block of
+  subject-level values with `rxSetIndCache()`, and clear an individual's
+  values after changing its parameters with `rxSubjConstClear()`
+  (function-pointer slots 114-116, #1726).  A model not enabled computes every
+  statement per call, as before.
+
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
