@@ -71,6 +71,8 @@ const char *lastStr;
 int lastStrLoc=0;
 
 SEXP _goodFuns;
+// rxImpureFun() names (and their C spellings) for the subject-level tags
+SEXP _rxScImpure = NULL;
 // rc_dup_str() copies: each its own allocation, so a copy held while more are
 // made stays valid (a vLines buffer moves when it grows, which left an
 // earlier copy dangling)
@@ -800,6 +802,14 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
      see the comment on _rxode2parse_preserve() in codegen.c for why this
      cannot be a PROTECT */
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  {
+    rxProtectGuard;
+    SEXP ns = rxP(R_FindNamespace(rxP(Rf_mkString("rxode2"))));
+    SEXP call = rxP(Rf_lang1(Rf_install(".rxImpureFunNames")));
+    SEXP res = rxP(Rf_eval(call, ns));
+    _rxScImpure = (TYPEOF(res) == STRSXP) ? _rxode2parse_preserve(res) : NULL;
+    rxUPAll();
+  }
   // Make sure buffers are initialized.
   isEsc=INTEGER(isEscIn)[0];
   fullPrint=INTEGER(fullPrintIn)[0];

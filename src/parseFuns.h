@@ -661,10 +661,11 @@ static inline int handleBadFunctions(transFunctions *tf) {
           argMax = INTEGER(_rxode2parse_functionArgMax)[kk];
           curThread = INTEGER(_rxode2parse_functionThreadSafe)[kk];
           if (curThread == 0) tb.thread = notThreadSafe;
-          // another package's C function may draw random numbers
+          // another package's C function may draw random numbers; it is
+          // pure for the subject-level values unless registered impure
           if (rxIsExtPkgFun(kk)) {
             tb.rng = 1;
-            scMarkTime();
+            if (scIsImpureFun(tf->v)) scMarkTime();
           }
           if (argMin == NA_INTEGER || argMax == NA_INTEGER) {
             argMin = argMax = -1;
@@ -711,6 +712,8 @@ static inline int handleBadFunctions(transFunctions *tf) {
       handleLlFunctions(tf);
       // Size the inverse-CDF memo from what this model actually calls
       handleInvCdfFunctions(tf);
+      // an rxFun() C function registered with rxImpureFun()
+      if (scIsImpureFun(tf->v)) scMarkTime();
       foundFun = 1;
       j=0;
       break;
@@ -750,7 +753,9 @@ static inline int handleBadFunctions(transFunctions *tf) {
         sAppend(&sbDt, "_udf(\"%s\", __udf, %d, (double) ", tf->v, ii);
         sAppend(&sbt, "%s(", tf->v);
         tb.thread = notThreadSafe;
-        tb.rng = 1; scMarkTime();
+        // an R user function is pure unless registered with rxImpureFun()
+        tb.rng = 1;
+        if (scIsImpureFun(tf->v)) scMarkTime();
         tf->i[0] = 1;// Parse next arguments
         tf->depth[0]=1;
         return 1;
