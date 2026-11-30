@@ -44,11 +44,45 @@ rxTest({
           )
         )
       }
+    ),
+    # reset every state to its initial value, then dose
+    resetDose = list(
+      ev = et(amt = 100, cmt = "central") |> et(time = 2.5, evid = 4, amt = 50, cmt = "central") |> et(isrTimes),
+      f = function(t) ifelse(t < 2.5, 100 * exp(-isrK * t), 50 * exp(-isrK * (t - 2.5)))
+    ),
+    # the state jumps to the steady state of 100 every 4 time units
+    steadyState = list(
+      ev = et(amt = 100, cmt = "central") |>
+        et(time = 2.5, amt = 100, ii = 4, ss = 1, cmt = "central") |>
+        et(isrTimes),
+      f = function(t) ifelse(t < 2.5, 100 * exp(-isrK * t), 100 / (1 - exp(-4 * isrK)) * exp(-isrK * (t - 2.5)))
+    ),
+    # 20 per hour from 1 to 3 again, with the rate from the model
+    modeledRate = list(
+      mod = rxode2({
+        rate(central) <- 20
+        d / dt(central) <- -0.3 * central
+      }),
+      ev = et(amt = 40, rate = -1, time = 1, cmt = "central") |> et(isrTimes),
+      f = function(t) {
+        ifelse(
+          t < 1,
+          0,
+          ifelse(
+            t < 3,
+            20 / isrK * (1 - exp(-isrK * (t - 1))),
+            20 / isrK * (1 - exp(-isrK * 2)) * exp(-isrK * (t - 3))
+          )
+        )
+      }
     )
   )
-  isrSolve <- function(ev, method, reset, ...) {
+  isrSolve <- function(ev, method, reset, mod = NULL, ...) {
+    if (is.null(mod)) {
+      mod <- isrMod
+    }
     .s <- rxSolve(
-      isrMod,
+      mod,
       ev,
       method = method,
       istateReset = reset,
@@ -63,12 +97,12 @@ rxTest({
   for (.m in c("liblsoda", "lsoda", "lsode", "bdf")) {
     test_that(paste(.m, "restarts after a state change with istateReset = FALSE"), {
       for (.c in names(isrCases)) {
-        .s <- isrSolve(isrCases[[.c]]$ev, .m, FALSE)
+        .s <- isrSolve(isrCases[[.c]]$ev, .m, FALSE, isrCases[[.c]]$mod)
         .exact <- isrCases[[.c]]$f(.s$time)
         expect_identical(.s$time, as.numeric(isrTimes))
         expect_lt(max(abs(.s$central - .exact) / pmax(abs(.exact), 1)), 1e-8)
         # with no mtime() record the two settings now take the same steps
-        expect_identical(.s$central, isrSolve(isrCases[[.c]]$ev, .m, TRUE)$central)
+        expect_identical(.s$central, isrSolve(isrCases[[.c]]$ev, .m, TRUE, isrCases[[.c]]$mod)$central)
       }
     })
   }
@@ -99,5 +133,26 @@ rxTest({
     )
     expect_identical(as.numeric(table(.s$id)), c(7, 7))
     expect_lt(max(abs(.s$central - .exact) / pmax(abs(.exact), 1)), 1e-8)
+  })
+
+  test_that("istateReset = FALSE still continues the lsoda history across an mtime() record", {
+    # a pulse of fast elimination from one mtime() record to the next; at the
+    # default tolerances lsode with the history kept steps over it, and with
+    # the restart it catches it
+    .mod <- rxode2({
+      mtime(t1) <- 2
+      mtime(t2) <- 2.05
+      k <- 0.3 + ifelse(t >= t1 & t < t2, 20, 0)
+      d / dt(central) <- -k * central
+    })
+    .ev <- et(amt = 100, cmt = "central") |> et(c(0, 1, 3, 4, 6))
+    .at6 <- function(reset) {
+      .s <- rxSolve(.mod, .ev, method = "lsode", istateReset = reset, returnType = "data.frame")
+      .s$central[.s$time == 6]
+    }
+    .pulse <- 100 * exp(-0.3 * 6 - 20 * 0.05)
+    .noPulse <- 100 * exp(-0.3 * 6)
+    expect_lt(abs(.at6(TRUE) - .pulse) / .pulse, 1e-4)
+    expect_lt(abs(.at6(FALSE) - .noPulse) / .noPulse, 1e-4)
   })
 })
