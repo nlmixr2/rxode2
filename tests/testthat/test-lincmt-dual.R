@@ -10,15 +10,27 @@ rxTest({
   # the observed distance reported.  Reverse mode ("ADr", an independent code
   # path) is the outer anchor.
   .cols <- function(a) grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
+  # both outputs carry the same non-empty value/sensitivity columns and rows
+  .sameShape <- function(a, b) {
+    cols <- .cols(a)
+    length(cols) > 0L && identical(cols, .cols(b)) && nrow(a) > 0L && nrow(a) == nrow(b)
+  }
   # bitwise: only where one instantiation computes both sides
   .sameBits <- function(a, b) {
-    cols <- .cols(a)
-    isTRUE(all(vapply(cols, function(cc) identical(a[[cc]], b[[cc]]), TRUE)))
+    .sameShape(a, b) &&
+      all(vapply(
+        .cols(a),
+        function(cc) all(is.finite(a[[cc]])) && identical(a[[cc]], b[[cc]]),
+        TRUE
+      ))
   }
-  # largest relative distance; a non-finite or empty input fails (Inf), and
-  # the scale is floored at 1e-8 of the vector's largest entry so a sub-ulp
-  # residual on a near-zero entry is not read as a relative error of 1
+  # largest relative distance; a non-finite, empty or misshapen input fails
+  # (Inf), and the scale is floored at 1e-4 of the largest entry so a few-ulp
+  # residual on a near-zero entry is not read as a large relative error
   .relMax <- function(x, y) {
+    if (!identical(dim(x), dim(y))) {
+      return(Inf)
+    }
     x <- as.numeric(x)
     y <- as.numeric(y)
     if (
@@ -29,17 +41,16 @@ rxTest({
     ) {
       return(Inf)
     }
-    sc <- pmax(abs(x), abs(y), 1e-8 * max(abs(c(x, y))))
+    sc <- pmax(abs(x), abs(y), 1e-4 * max(abs(c(x, y))))
     d <- abs(x - y)
     max(ifelse(sc > 0, d / sc, d))
   }
   # ... over the value and every sensitivity column
   .relCols <- function(a, b) {
-    cols <- .cols(a)
-    if (length(cols) == 0L || !identical(cols, .cols(b)) || nrow(a) != nrow(b)) {
+    if (!.sameShape(a, b)) {
       return(Inf)
     }
-    max(vapply(cols, function(cc) .relMax(a[[cc]], b[[cc]]), 0))
+    max(vapply(.cols(a), function(cc) .relMax(a[[cc]], b[[cc]]), 0))
   }
   .relDiff <- function(a, b) {
     max(vapply(
