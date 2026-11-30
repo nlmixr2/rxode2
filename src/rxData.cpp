@@ -6971,6 +6971,8 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   rxSolveDat.isEnvironment = false;
   rxSolveDat.hasCmt        = false;
   rxSolveDat.addDosing = as<Nullable<LogicalVector>>(rxControl[Rxc_addDosing]);
+  // .rxSetErrNeq() is read at each solve's setup, not part of the saved state
+  getRxSolve_()->op->errNeq = _rxErrNeqNext;
   // rxControl(ssMethod=) is a solve-time global, not part of the saved state
   ssMethod_global = (Rf_length(rxControl) > Rxc_ssMethod) ?
     asInt(rxControl[Rxc_ssMethod], "ssMethod") : 0;

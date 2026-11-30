@@ -7,7 +7,8 @@
 .rxSetErrNeq(n)
 }
 \arguments{
-\item{n}{number of leading states; \code{0} restores the default (all states).}
+\item{n}{number of leading states (a single value); \code{0}, a negative value
+or \code{NA} restores the default (all states).}
 }
 \value{
 the previous value, invisibly
@@ -15,11 +16,11 @@ the previous value, invisibly
 \description{
 With \code{n > 0}, the adaptive discrete-adjoint explicit Runge-Kutta methods
 (\code{dop853s}, \code{dop5s}, ...) control the step size on the first \code{n} states
-only.  Models that differ only in appended sensitivity states then take
-the same steps: an adjoint expansion (whose \verb{rx__sens_*} output slots
-would otherwise shrink the error norm) steps like the plain model, so its
-sensitivities are the derivatives of the plain model's computed solution.  The value is read at each solve's
-setup and stays in force for later solves until it is reset.
+only, so models that differ only in appended sensitivity states (e.g. an
+adjoint expansion and its plain model) take the same steps.  The value is
+read at each solve's setup (including a solve restored from a serialized
+state) and stays in force until it is reset.  A steady-state pre-solve
+uses the base method's error norm over every state.
 }
 \examples{
 \donttest{

@@ -30,6 +30,11 @@ rxTest({
     expect_equal(.rxSetErrNeq(0L), 3L)
     expect_equal(.rxSetErrNeq(-1L), 0L)
     expect_equal(.rxSetErrNeq(0L), 0L)
+    expect_equal(.rxSetErrNeq(NA), 0L)
+    expect_error(.rxSetErrNeq(NULL))
+    expect_error(.rxSetErrNeq(1:2))
+    expect_error(.rxSetErrNeq(1.5))
+    expect_equal(.rxSetErrNeq(0L), 0L)
   })
 
   test_that("adjoint expansions with one and three parameters take the same steps", {
@@ -58,10 +63,12 @@ rxTest({
     .m0 <- rxode2(.txt)
     .old <- .rxSetErrNeq(.x$ns)
     on.exit(.rxSetErrNeq(.old))
-    .a <- .solve(.m0)
-    .b <- .solve(.mx)
-    for (.n in .x$st) {
-      expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-12, label = .n)
+    for (.meth in c("dop5s", "dop853s")) {
+      .a <- .solve(.m0, .meth)
+      .b <- .solve(.mx, .meth)
+      for (.n in .x$st) {
+        expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-12, label = paste(.meth, .n))
+      }
     }
     # the zero-derivative rx__sens_* slots enlarge the default norm's divisor
     .rxSetErrNeq(0L)
