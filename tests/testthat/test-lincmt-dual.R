@@ -10,31 +10,33 @@ rxTest({
   # the observed distance reported.  Reverse mode ("ADr", an independent code
   # path) is the outer anchor.
   .cols <- function(a) grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
-  # bitwise: only for one instantiation run twice (the thread-count test)
+  # bitwise: only where one instantiation computes both sides
   .sameBits <- function(a, b) {
     cols <- .cols(a)
     isTRUE(all(vapply(cols, function(cc) identical(a[[cc]], b[[cc]]), TRUE)))
   }
+  # largest relative distance; a non-finite or empty input fails (Inf), and
+  # the scale is floored at 1e-8 of the vector's largest entry so a sub-ulp
+  # residual on a near-zero entry is not read as a relative error of 1
   .relMax <- function(x, y) {
     x <- as.numeric(x)
     y <- as.numeric(y)
-    if (!identical(length(x), length(y)) || !identical(is.na(x), is.na(y))) {
+    if (
+      length(x) == 0L ||
+        !identical(length(x), length(y)) ||
+        !all(is.finite(x)) ||
+        !all(is.finite(y))
+    ) {
       return(Inf)
     }
-    ok <- !is.na(x)
-    x <- x[ok]
-    y <- y[ok]
-    if (length(x) == 0L) {
-      return(0)
-    }
+    sc <- pmax(abs(x), abs(y), 1e-8 * max(abs(c(x, y))))
     d <- abs(x - y)
-    sc <- pmax(abs(x), abs(y))
     max(ifelse(sc > 0, d / sc, d))
   }
-  # largest relative distance over the value and every sensitivity column
+  # ... over the value and every sensitivity column
   .relCols <- function(a, b) {
     cols <- .cols(a)
-    if (!identical(cols, .cols(b)) || nrow(a) != nrow(b)) {
+    if (length(cols) == 0L || !identical(cols, .cols(b)) || nrow(a) != nrow(b)) {
       return(Inf)
     }
     max(vapply(cols, function(cc) .relMax(a[[cc]], b[[cc]]), 0))
@@ -111,9 +113,14 @@ rxTest({
     expect_lt(.relCols(off, ad), 1e-10)
     for (phi in c(1L, 2L)) {
       on <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", phi = phi)
-      # a route that assembles the row in doubles gives the same answer
-      # whatever scalar the fallback tail would have used
-      expect_lt(.relMax(on$cp, .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = phi)$cp), 1e-10)
+      adPhi <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = phi)
+      if (phi == 2L) {
+        # every row assembles in doubles, so the scalar type never runs
+        expect_true(.sameBits(on, adPhi))
+      } else {
+        # rows without a reusable matrix fall back to the dual/fvar tail
+        expect_lt(.relCols(on, adPhi), 1e-10)
+      }
       expect_true(.relDiff(on, off) < 1e-9)
     }
   })
