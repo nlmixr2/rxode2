@@ -178,4 +178,32 @@ rxTest({
     expect_true(grepl("v = _sc[", .c, fixed = TRUE))
     expect_identical(rxSolve(.on, .ev, params = .p, returnType = "data.frame"), .s)
   })
+
+  test_that("a function loads only the cached values its slice keeps (#1726)", {
+    .m <- rxode2("cl <- exp(lcl + eta.cl)
+       x <- exp(lv + eta.v) * 2
+       d/dt(central) <- -cl * central
+       out <- x + central")
+    .c <- paste(readLines(rxC(.m)), collapse = "\n")
+    .fn <- function(name) {
+      .i <- regexpr(paste0(name, "\\(int"), .c)
+      .rest <- substring(.c, .i)
+      substring(.rest, 1, regexpr("\n}\n", .rest))
+    }
+    .dydt <- .fn("dydt")
+    .lhs <- .fn("calc_lhs")
+    # dydt needs cl only; calc_lhs needs x
+    expect_match(.dydt, "cl = _sc[", fixed = TRUE)
+    expect_false(grepl("x = _sc[", .dydt, fixed = TRUE))
+    expect_match(.lhs, "x = _sc[", fixed = TRUE)
+    .s1 <- rxSolve(.m, .ev, params = .p, returnType = "data.frame")
+    .off <- withr::with_options(
+      list(rxode2.subjConst = FALSE),
+      rxode2("cl <- exp(lcl + eta.cl)
+       x <- exp(lv + eta.v) * 2
+       d/dt(central) <- -cl * central
+       out <- x + central")
+    )
+    expect_identical(.s1, rxSolve(.off, .ev, params = .p, returnType = "data.frame"))
+  })
 })

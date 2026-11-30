@@ -146,8 +146,19 @@ static inline void scCgFetch(int show_ode) {
   _scFetched = 1;
 }
 
+// Whether the function's slice (codegenSlice.h, options(rxode2.fullOpt))
+// keeps a line of cached unit u; every line when it is not sliced.
+static inline int scCgUnitKept(int u, int show_ode) {
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    if (!cslEmitted(show_ode, l)) continue;
+    if (_cslKeep == NULL || _cslKeep[l]) return 1;
+  }
+  return 0;
+}
+
 static inline int scCgWrapUnit(int u, int show_ode) {
-  if (!_scFetched || _scK[u] < 0) return 0;
+  // a unit the function's slice drops gets no branch or loads
+  if (!_scFetched || _scK[u] < 0 || !scCgUnitKept(u, show_ode)) return 0;
   int pm = (show_ode == ode_dydt || show_ode == ode_mexp ||
             show_ode == ode_indLinVec);
   return pm || _scSame[u];
