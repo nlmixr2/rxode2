@@ -39,6 +39,10 @@ reference:
   desc: Add, remove or change absorption (depot, transit, zero-order, Weibull, two-path).
   contents:
   - has_concept("Absorption building blocks")
+- title: Metabolite building blocks
+  desc: Add or remove a terminal metabolite.
+  contents:
+  - has_concept("Metabolite building blocks")
 - title: Distribution and elimination building blocks
   desc: Add or remove peripheral compartments, Michaelis-Menten elimination and compartment properties.
   contents:

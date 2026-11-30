@@ -76,6 +76,10 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addMetabolite()` adds a terminal metabolite compartment: a logit
+  fraction `fm` of the parent elimination flux forms the metabolite
+  (`clv` or `kel` parent parameterization), which has its own `clm` and
+  volume and a `Cm` concentration; `removeMetabolite()` undoes it.
 - The model directive `transitDose(cmt)` makes `etTrans()` translate
   bolus records on `cmt` to phantom doses: the record's amount drives
   `transit()` but is not added to the compartment, so ordinary dosing
