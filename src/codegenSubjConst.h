@@ -143,12 +143,21 @@ static inline int scCgUses(int show_ode) {
 
 // Whether the function emits a line of a cached unit; one that does not
 // (eg F/Lag/Rate/Dur in most models) skips the fetch.
+// Whether the function's slice (codegenSlice.h, options(rxode2.fullOpt))
+// keeps a line of cached unit u; every line when it is not sliced.
+static inline int scCgUnitKept(int u, int show_ode) {
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    if (!cslEmitted(show_ode, l)) continue;
+    if (_cslKeep == NULL || _cslKeep[l]) return 1;
+  }
+  return 0;
+}
+
 static inline int scCgNeeded(int show_ode) {
+  // the slice this function keeps; the model loop computes the same one
+  cslForFunction(show_ode);
   for (int u = 0; u < scInfo.nUnit; ++u) {
-    if (_scK[u] < 0) continue;
-    for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
-      if (cslEmitted(show_ode, l)) return 1;
-    }
+    if (_scK[u] >= 0 && scCgUnitKept(u, show_ode)) return 1;
   }
   return 0;
 }
@@ -160,16 +169,6 @@ static inline void scCgFetch(int show_ode) {
   sAppend(&sbOut, "  double *_sc = _rxScGet(_cSub, _ind);\n  (void)_sc;\n"
           "  int _scAll = (_sc != NULL) ? _ind->subjConstI[2] : 0;\n  (void)_scAll;\n");
   _scFetched = 1;
-}
-
-// Whether the function's slice (codegenSlice.h, options(rxode2.fullOpt))
-// keeps a line of cached unit u; every line when it is not sliced.
-static inline int scCgUnitKept(int u, int show_ode) {
-  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
-    if (!cslEmitted(show_ode, l)) continue;
-    if (_cslKeep == NULL || _cslKeep[l]) return 1;
-  }
-  return 0;
 }
 
 static inline int scCgWrapUnit(int u, int show_ode) {
