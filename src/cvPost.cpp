@@ -27,7 +27,8 @@ List etTrans(List inData, const RObject &mv, bool addCmt,
              Nullable<List> iCovIn,
              std::string tieOrder = "evid",
              bool resetCancelsPending = true,
-             bool checkModeledRateDur = true);
+             bool checkModeledRateDur = true,
+             bool addlDropPastObs = false);
 std::string rxControlTieOrder(const List &control);
 bool rxControlResetCancelsPending(const List &control);
 bool rxControlCheckModeledRateDur(const List &control);
