@@ -9,7 +9,7 @@ rxOptExpr(
   msg = "model",
   chunkLines = 40L,
   parallel = 0L,
-  expensive = getOption("rxode2.optExprExpensive", FALSE)
+  expensive = getOption("rxode2.optExprExpensive", TRUE)
 )
 }
 \arguments{
@@ -50,10 +50,12 @@ covers the startup.}
 \item{expensive}{Logical; when \code{TRUE}, a call to an expensive function
 (such as \code{exp()}, \code{log()}, \code{sqrt()} or \code{pnorm()}) inside a larger
 expression gets its own temporary even when it appears only once; a
-call that is a whole right-hand side stays where it is.  The GPU
-methods compute the temporaries that depend only on parameters once
-per interval.  Defaults to
-\code{getOption("rxode2.optExprExpensive", FALSE)}, so estimation methods
+call that is a whole right-hand side stays where it is.  A temporary
+that depends only on parameters is then a statement of its own, which
+the subject-level values (\code{options(rxode2.subjConst)}) compute once per
+subject even when the call sat inside \code{d/dt()}; the GPU methods compute
+such temporaries once per interval.  Defaults to
+\code{getOption("rxode2.optExprExpensive", TRUE)}, so estimation methods
 that call \code{rxOptExpr()} follow the option.}
 }
 \value{
