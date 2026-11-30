@@ -6,12 +6,15 @@
 //
 // Pinned: the fields that the CRAN releases of the packages linking to rxode2
 // read.  nlmixr2est 7.2.1 reads rx_solve's subjects and ndiff and
-// rx_solving_options' cores (and writes ndiff and cores); babelmixr2 0.1.12
-// reads none.  The values are their offsets in rxode2 5.1.8, the release those
-// packages were built against, which are unchanged since.  Every field before
-// them is an int, double, bool, char array, fixed-width integer, struct of
-// those or pointer, so the layout is the same on every 64-bit platform R
-// supports; a 32-bit build is not checked.
+// rx_solving_options' cores (and writes ndiff and cores), as does its
+// development version; babelmixr2 0.1.12, monolix2rx 0.0.7 and nonmem2rx
+// 0.1.12 read none (the last two include only rxode2parseSbuf.h).  A field
+// that one of them, or a new package linking to rxode2, starts reading gets
+// its assertion here.  The values are the offsets in rxode2 5.1.8, the
+// release those packages were built against, which are unchanged since.
+// Every field before them is an int, double, bool, char array, fixed-width
+// integer, struct of those or pointer, so the layout is the same on every
+// 64-bit platform R supports; a 32-bit build is not checked.
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
