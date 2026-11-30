@@ -295,7 +295,7 @@
 ## Bug fixes
 
 - A saved solver state from a model with `mtime()` can be restored again.
-  `rxLoadState()` and a replay from a serialization file refused it with
+  `rxLoadState()` and the C-state replay (`rxSolveFromRaw_()`) refused it with
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
   state leaves the per-thread `mtime0` empty, as the solve refills it before
   use, and the reader now accepts that.

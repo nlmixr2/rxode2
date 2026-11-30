@@ -390,7 +390,15 @@ rxTest({
         as.data.frame(cStateSolve(mtimeMod, .rxReadStateBundle(mtimeFile), params = mtimeTheta)),
         as.data.frame(mtimeRef)
       )
-      expect_equal(as.data.frame(rxSolve(mtimeMod, mtimeFile)), as.data.frame(mtimeRef))
+      # a serializeFile= file holds the R inputs, and rxSolve(model, file)
+      # solves again from them; without them it replays the C state
+      .b <- .rxReadStateBundle(mtimeFile)
+      .b$params <- NULL
+      .b$events <- NULL
+      .b$inits <- NULL
+      .f <- tempfile(fileext = ".rxbin")
+      writeBin(memCompress(serialize(.b, NULL), type = "xz"), .f)
+      expect_identical(as.data.frame(rxSolve(mtimeMod, .f)), as.data.frame(mtimeRef))
     })
 
     # the stream's bytes for a u64 count, and for a double blob (count, values)
