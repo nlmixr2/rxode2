@@ -5,6 +5,10 @@
 ##' as the \code{params} argument of \code{rxSolve()} together with the matching
 ##' model object.
 ##'
+##' It saves the solve that is currently set up, and stops with an error when
+##' there is none: before any solve, or once \code{\link{rxSolveFree}()} has
+##' released it.
+##'
 ##' @param file Character(1).  Path of the file to write.
 ##' @return Invisibly \code{TRUE}.
 ##' @seealso \code{\link{rxLoadState}}

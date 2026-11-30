@@ -477,6 +477,28 @@ rxTest({
       )
     })
 
+    test_that("rxSaveState() refuses when no solve is set up", {
+      .msg <- paste0(
+        "rxSaveState: no solve is set up (none has run, or rxSolveFree() ",
+        "released it), so there is no state to save"
+      )
+      expect_true(rxSolveFree())
+      expect_identical(tryCatch(rxSaveState_(), error = conditionMessage), .msg)
+      .f <- tempfile(fileext = ".rxbin")
+      expect_identical(tryCatch(rxSaveState(.f), error = conditionMessage), .msg)
+      expect_false(file.exists(.f))
+      # with a solve set up again, a save round-trips: the restored state
+      # saves to the same bytes, and they replay to the direct solve
+      expect_true(rxLoadState(m7File))
+      expect_true(rxSaveState(.f))
+      .b <- .rxReadStateBundle(m7File)
+      expect_identical(.rxReadStateBundle(.f)$cState, .b$cState)
+      expect_equal(
+        as.data.frame(cStateSolve(m7, .b, params = m7Par)),
+        as.data.frame(m7Ref)
+      )
+    })
+
     covMod <- rxode2({
       d/dt(depot) <- -ka * depot
       d/dt(central) <- ka * depot - (cl * wt / 70 / v) * central

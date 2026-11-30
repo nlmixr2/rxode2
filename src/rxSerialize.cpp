@@ -126,6 +126,8 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
   }
 }
 
+extern "C" int rxSolveIsSetup(void); // rxData.cpp
+
 // ---------------------------------------------------------------------------
 // rxSaveState_: write live pre-integration rx_solve state to file
 // ---------------------------------------------------------------------------
@@ -140,6 +142,13 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
 //' @noRd
 // [[Rcpp::export]]
 SEXP rxSaveState_() {
+  // rxSolveFree() releases the subjects' arrays and the global slabs but
+  // leaves rx->nsub and the counts, so a save then would write a stream the
+  // restore refuses.  Checked before anything with a destructor is live.
+  if (!rxSolveIsSetup()) {
+    (Rf_error)("rxSaveState: no solve is set up (none has run, or rxSolveFree() "
+               "released it), so there is no state to save");
+  }
   std::vector<uint8_t> vec;
   std::vector<uint8_t> *f = &vec;
 
