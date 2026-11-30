@@ -103,6 +103,18 @@ static inline void scBlockClose(void) {
   if (tb.spStackN > 0) tb.spE[tb.spStack[--tb.spStackN]] = sbPm.n;
 }
 
+// A user function (R or rxFun() C), or another package's C function, is pure
+// -- its value depends on its arguments only, whose own tags carry any time or
+// state dependence -- unless registered with rxImpureFun().
+extern SEXP _rxScImpure;
+static inline int scIsImpureFun(const char *v) {
+  if (_rxScImpure == NULL) return 0;
+  for (int i = Rf_length(_rxScImpure); i--;) {
+    if (!strcmp(CHAR(STRING_ELT(_rxScImpure, i)), v)) return 1;
+  }
+  return 0;
+}
+
 // Functions whose value depends on the record, the dosing history or the
 // solver state rather than on their arguments alone.
 static inline int scIsTimeFun(const char *v) {

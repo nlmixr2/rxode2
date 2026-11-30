@@ -111,4 +111,24 @@ d/dt(x) <- -cl*x"
     .i <- .units("cl <- exp(lcl + eta.cl)\nsimeta()\nd/dt(x) <- -cl*x")
     expect_false(any(.i$cand))
   })
+  test_that("user functions are pure unless registered with rxImpureFun() (#1726)", {
+    suppressMessages(rxFun("scUsr1726", "a", "double scUsr1726(double a) {\n  return a * 2;\n}\n"))
+    withr::defer(suppressWarnings(rxRmFun("scUsr1726")))
+    .m <- "cl <- scUsr1726(exp(lcl + eta.cl))\nd/dt(x) <- -cl*x"
+    expect_true(.cand(.m, "cl"))
+    # time or a state as an argument still make the line time-varying
+    expect_false(.cand("cl <- scUsr1726(t)\nd/dt(x) <- -cl*x", "cl"))
+    expect_false(.cand("cl <- scUsr1726(x)\nd/dt(x) <- -cl*x", "cl"))
+    rxImpureFun("scUsr1726")
+    withr::defer(rxRmImpureFun("scUsr1726"))
+    expect_false(.cand(.m, "cl"))
+    # an R user function
+    assign("scUdfR1726", function(a) a * 2, envir = globalenv())
+    withr::defer(rm("scUdfR1726", envir = globalenv()))
+    .r <- "v <- scUdfR1726(exp(lv + eta.v))\nd/dt(x) <- -v*x"
+    expect_true(.cand(.r, "v"))
+    rxImpureFun("scUdfR1726")
+    withr::defer(rxRmImpureFun("scUdfR1726"))
+    expect_false(.cand(.r, "v"))
+  })
 })
