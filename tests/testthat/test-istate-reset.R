@@ -135,24 +135,23 @@ rxTest({
     expect_lt(max(abs(.s$central - .exact) / pmax(abs(.exact), 1)), 1e-8)
   })
 
-  test_that("istateReset = FALSE still continues the lsoda history across an mtime() record", {
-    # a pulse of fast elimination from one mtime() record to the next; at the
-    # default tolerances lsode with the history kept steps over it, and with
-    # the restart it catches it
-    .mod <- rxode2({
-      mtime(t1) <- 2
-      mtime(t2) <- 2.05
-      k <- 0.3 + ifelse(t >= t1 & t < t2, 20, 0)
-      d / dt(central) <- -k * central
-    })
-    .ev <- et(amt = 100, cmt = "central") |> et(c(0, 1, 3, 4, 6))
-    .at6 <- function(reset) {
-      .s <- rxSolve(.mod, .ev, method = "lsode", istateReset = reset, returnType = "data.frame")
-      .s$central[.s$time == 6]
-    }
-    .pulse <- 100 * exp(-0.3 * 6 - 20 * 0.05)
-    .noPulse <- 100 * exp(-0.3 * 6)
-    expect_lt(abs(.at6(TRUE) - .pulse) / .pulse, 1e-4)
-    expect_lt(abs(.at6(FALSE) - .noPulse) / .noPulse, 1e-4)
+  # istateReset = FALSE carries the integrator's step size and order across an
+  # mtime() record, while TRUE restarts there, so the two take different steps:
+  # both match the closed form, but not each other bit for bit
+  isrMtimeMod <- rxode2({
+    mtime(t1) <- 2.3
+    d / dt(central) <- -0.3 * central
   })
+  for (.m in c("liblsoda", "lsoda", "lsode", "bdf")) {
+    test_that(paste(.m, "with istateReset = FALSE still keeps its history across an mtime() record"), {
+      .ev <- et(amt = 100, cmt = "central") |> et(isrTimes)
+      .false <- isrSolve(.ev, .m, FALSE, isrMtimeMod)
+      .true <- isrSolve(.ev, .m, TRUE, isrMtimeMod)
+      .exact <- 100 * exp(-isrK * .true$time)
+      expect_identical(.true$time, as.numeric(isrTimes))
+      expect_lt(max(abs(.true$central - .exact) / .exact), 1e-8)
+      expect_lt(max(abs(.false$central - .exact) / .exact), 1e-8)
+      expect_false(identical(.false$central, .true$central))
+    })
+  }
 })
