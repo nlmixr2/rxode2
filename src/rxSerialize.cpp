@@ -264,10 +264,12 @@ SEXP rxSaveState_() {
     uint64_t psn = (rx->par_sample != NULL) ? (uint64_t)rx->npars : 0u;
     sWriteIntBlob(f, rx->par_sample, psn, "par_sample");
   }
-  // linCmtScale: RX_LINCMT_SCALE_N doubles
+  // linCmtScale: RX_LINCMT_SCALE_N doubles, rxControl()'s default (no
+  // scaling) when no solve has set it up
   {
-    uint64_t lcsn = (rx->linCmtScale != NULL) ? (uint64_t)RX_LINCMT_SCALE_N : 0u;
-    sWriteDoubleBlob(f, rx->linCmtScale, lcsn, "linCmtScale");
+    static const double noScale[RX_LINCMT_SCALE_N] = {0};
+    sWriteDoubleBlob(f, rx->linCmtScale != NULL ? rx->linCmtScale : noScale,
+                     (uint64_t)RX_LINCMT_SCALE_N, "linCmtScale");
   }
 
   // -- Section 6: gsolve meaningful subsections -----------------------------
@@ -703,13 +705,19 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
 extern "C" void rxSolveFreeC(void);
 
 // rx->linCmtScale from a format 14 or earlier stream, which kept only its
-// first n = linCmtNcmt entries, expanded to all RX_LINCMT_SCALE_N.  rxControl()
-// gives every entry the same value unless it is handed seven, so when the kept
-// entries agree the others take that value; otherwise they take rxControl()'s
-// default, 0 (no scaling).  Only finite-difference linCmtB() sensitivities read
-// the scale, at the entries of the parameters they differentiate (rx->ndiff,
-// or every parameter of the model when it is 0), so a stream that needs an
-// entry it did not keep and that cannot be rebuilt is refused.  Frees `kept`.
+// first n = linCmtNcmt entries, expanded to all RX_LINCMT_SCALE_N.
+//
+// Only finite-difference linCmtB() sensitivities read the scale, at the
+// entries of the parameters they differentiate (rx->ndiff, or every parameter
+// of the model when it is 0); those are the `used` entries.  rxControl()
+// gives every entry the same value unless it is handed seven, so when the
+// kept entries agree the others take that value, and a used one that was
+// filled so gets a warning naming it (with one kept entry the guess cannot be
+// checked).  Otherwise the others take rxControl()'s default, 0 (no scaling),
+// and a stream that needs a used one is refused.  Frees `kept`.
+static const char *rxLinCmtScaleName[RX_LINCMT_SCALE_N] = {"p1", "v1", "p2", "p3",
+                                                          "p4", "p5", "ka"};
+
 static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint32_t fmt) {
   double *scale = (double *)calloc(RX_LINCMT_SCALE_N, sizeof(double));
   if (scale == NULL) {
@@ -723,30 +731,64 @@ static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint
     if (kept[i] != kept[0]) agree = false;
   }
   if (kept != NULL) free(kept);
-  if (agree) {
-    for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) scale[i] = scale[0];
-    return scale;
-  }
-  if (!rx->linB || linCmtSensIsAD(rx->sensType)) return scale;
   // scale index -> the parameter's bit in the ndiff mask (linCmtDiffConstant.h)
   static const int scaleBit[RX_LINCMT_SCALE_N] = {diffP1, diffV1, diffP2, diffP3,
                                                   diffP4, diffP5, diffKa};
-  int model = diffP1 | diffV1;
-  if (rx->linCmtNcmt >= 2) model |= diffP2 | diffP3;
-  if (rx->linCmtNcmt >= 3) model |= diffP4 | diffP5;
-  if (rx->linCmtOral0) model |= diffKa;
-  int used = rx->ndiff == 0 ? model : (rx->ndiff & model);
+  int used = 0;
+  if (rx->linB && !linCmtSensIsAD(rx->sensType)) {
+    int model = diffP1 | diffV1;
+    if (rx->linCmtNcmt >= 2) model |= diffP2 | diffP3;
+    if (rx->linCmtNcmt >= 3) model |= diffP4 | diffP5;
+    if (rx->linCmtOral0) model |= diffKa;
+    used = rx->ndiff == 0 ? model : (rx->ndiff & model);
+  }
+  std::string missing;
   for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) {
+    if (agree) scale[i] = scale[0];
     if ((used & scaleBit[i]) != 0) {
-      free(scale);
-      (Rf_error)("rxRestoreState: this state was saved by an older rxode2 (format %u), "
-                 "which kept %d of the %d 'linCmtScale' entries; its finite-difference "
-                 "linCmt() sensitivities need entry %d, which cannot be rebuilt: "
-                 "re-save the state with this version of rxode2",
-                 fmt, (int)nk, RX_LINCMT_SCALE_N, (int)i + 1);
+      if (!missing.empty()) missing += ", ";
+      missing += rxLinCmtScaleName[i];
     }
   }
-  return scale;
+  if (missing.empty()) return scale;
+  if (agree) {
+    Rf_warningcall(R_NilValue,
+                   "linCmtScale entries %s were not saved in this older state (format %u); "
+                   "using p1's value %g, which is right when linCmtScale was a single "
+                   "value or logical. Re-save the state to keep all seven.",
+                   missing.c_str(), fmt, scale[0]);
+    return scale;
+  }
+  free(scale);
+  (Rf_error)("rxRestoreState: this state was saved by an older rxode2 (format %u), "
+             "which kept %d of the %d 'linCmtScale' entries; its finite-difference "
+             "linCmt() sensitivities need the ones for %s, which cannot be rebuilt: "
+             "re-save the state with this version of rxode2",
+             fmt, (int)nk, RX_LINCMT_SCALE_N, missing.c_str());
+  return NULL;
+}
+
+// Test hook: rxLinCmtScaleUpgrade() of the kept entries `keptS` for a solve
+// with the given linB, sensType, linCmtNcmt, linCmtOral0 and ndiff, read from
+// a format `fmtS` stream; returns the expanded scale
+extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS, SEXP ncmtS,
+                                          SEXP oralS, SEXP ndiffS, SEXP fmtS) {
+  rx_solve rx;
+  memset(&rx, 0, sizeof(rx));
+  rx.linB = Rf_asInteger(linBS);
+  rx.sensType = Rf_asInteger(sensTypeS);
+  rx.linCmtNcmt = Rf_asInteger(ncmtS);
+  rx.linCmtOral0 = Rf_asInteger(oralS);
+  rx.ndiff = Rf_asInteger(ndiffS);
+  R_xlen_t n = Rf_xlength(keptS);
+  double *kept = n > 0 ? (double *)malloc((size_t)n * sizeof(double)) : NULL;
+  if (n > 0) memcpy(kept, REAL(keptS), (size_t)n * sizeof(double));
+  double *scale = rxLinCmtScaleUpgrade(kept, (uint64_t)n, &rx, (uint32_t)Rf_asInteger(fmtS));
+  SEXP ret = PROTECT(Rf_allocVector(REALSXP, RX_LINCMT_SCALE_N));
+  memcpy(REAL(ret), scale, RX_LINCMT_SCALE_N * sizeof(double));
+  free(scale);
+  UNPROTECT(1);
+  return ret;
 }
 
 //' Restore a pre-integration rxode2 solver state from binary file
@@ -959,8 +1001,8 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     double *dtmp = sReadDoubleBlob(f, &n, "linCmtScale");
     if (fmt < 15u) {
       dtmp = rxLinCmtScaleUpgrade(dtmp, n, rx, fmt);
-    } else if (n != 0 && n != RX_LINCMT_SCALE_N) {
-      free(dtmp);
+    } else if (n != RX_LINCMT_SCALE_N) {
+      if (dtmp != NULL) free(dtmp);
       (Rf_error)("rxRestoreState: corrupt state (%llu linCmtScale entries, not %d)",
                  (unsigned long long)n, RX_LINCMT_SCALE_N);
     }

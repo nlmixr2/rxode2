@@ -2166,6 +2166,8 @@ rxSolve <- function(
     if (checkmate::testNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)) {
       linCmtScale <- rep(linCmtScale, 7L)
     }
+    # 7 is RX_LINCMT_SCALE_N in rxode2parseStruct.h, the entries the solve
+    # copies and saves: one per linCmt() parameter
     checkmate::assertNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 7)
     checkmate::assertNumeric(linCmtSensH, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
     # a control list built by an earlier rxControl() hands this back as the

@@ -633,6 +633,11 @@ struct rx_solving_options_ind_s {
   int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
 };
 
+// rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
+// checks in R/rxsolve.R): one finite-difference scale per linCmt() parameter,
+// p1, v1, p2, p3, p4, p5, ka; 0 is no scaling
+#define RX_LINCMT_SCALE_N 7
+
 typedef struct rx_solve_s {
   rx_solving_options_ind *subjects;
   rx_solving_options *op;
@@ -709,10 +714,7 @@ typedef struct rx_solve_s {
 
   double linCmtShiErr;
   int linCmtShiMax;
-  // rxControl(linCmtScale=): RX_LINCMT_SCALE_N finite-difference scales, one
-  // per linCmt() parameter (p1, v1, p2, p3, p4, p5, ka); 0 is no scaling
-#define RX_LINCMT_SCALE_N 7
-  double *linCmtScale;
+  double *linCmtScale; // RX_LINCMT_SCALE_N entries
 
   int linCmtHcmt; // linear compartments used for H optimization
   int linCmtHmeanI; // Type of sum for each individual time point

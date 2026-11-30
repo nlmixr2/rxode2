@@ -3695,8 +3695,8 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
 // Gives rx->linCmtScale a copy of rxControl(linCmtScale=) that rxode2 owns,
 // so rxSolveFree() and rxRestoreState_() can free it: a pointer into the R
 // vector would outlive it once the control list is garbage collected.  The
-// copy always has RX_LINCMT_SCALE_N entries, the length rxControl() gives
-// it, which is what the serializer writes.
+// copy always has RX_LINCMT_SCALE_N (7) entries, the length rxControl()
+// gives it, which is what the serializer writes.
 static void rxLinCmtScaleSet(rx_solve *rx, SEXP scale) {
   rxLinCmtScaleFree(rx);
   rx->linCmtScale = (double*)rxMemCalloc(fixed, RX_LINCMT_SCALE_N, sizeof(double));

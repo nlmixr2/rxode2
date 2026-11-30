@@ -613,6 +613,166 @@ rxTest({
       expect_length(lcsFind(rxSaveState_(), lcsBlob(c(0.111, 0.222, 0, 0, 0, 0, 0))), 1L)
     })
 
+    test_that("rxControl() gives linCmtScale the RX_LINCMT_SCALE_N (7) entries the solve saves", {
+      expect_identical(length(rxControl()$linCmtScale), 7L)
+      expect_identical(length(rxControl(linCmtScale = 2)$linCmtScale), 7L)
+    })
+
+    # rxLinCmtScaleUpgrade() over every model shape, sensitivity type, ndiff
+    # mask and kind of kept entries.  A format 13 state kept the first ncmt
+    # entries; a finite-difference linCmtB() solve reads the entries of the
+    # parameters in its ndiff mask (all the model's when it is 0).
+    lcsNames <- c("p1", "v1", "p2", "p3", "p4", "p5", "ka")
+    lcsBit <- c(p1 = 2L, v1 = 4L, p2 = 8L, p3 = 16L, p4 = 32L, p5 = 64L, ka = 1L)
+    lcsModelPars <- function(ncmt, oral) {
+      c(lcsNames[seq_len(2L * ncmt)], if (oral == 1L) "ka")
+    }
+    # a bit of the model's last parameter, or one no parameter of the model has
+    # (ka for an intravenous model, p2 or p4 for an oral one, diffHess 128 for
+    # the three-compartment oral model, which has all seven)
+    lcsNdiff <- function(nd, ncmt, oral) {
+      .pars <- lcsModelPars(ncmt, oral)
+      switch(
+        nd,
+        whole = 0L,
+        inModel = lcsBit[[.pars[length(.pars)]]],
+        outside = if (oral == 0L) lcsBit[["ka"]] else c(8L, 32L, 128L)[ncmt]
+      )
+    }
+    lcsUpgrade <- function(kept, sensType, ncmt, oral, ndiff) {
+      .Call("_rxTestLinCmtScaleUpgrade", kept, 1L, sensType, ncmt, oral, ndiff, 13L, PACKAGE = "rxode2")
+    }
+    # The value of `expr` and the messages of the warnings it gives
+    lcsWarnings <- function(expr) {
+      .acc <- new.env(parent = emptyenv())
+      .acc$msg <- character(0)
+      .val <- withCallingHandlers(expr, warning = function(w) {
+        .acc$msg <- c(.acc$msg, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+      list(value = .val, warnings = .acc$msg)
+    }
+    lcsCases <- expand.grid(
+      ncmt = 1:3,
+      oral = 0:1,
+      sens = c("AD", "forward"),
+      nd = c("whole", "inModel", "outside"),
+      kept = c("equal", "differing"),
+      stringsAsFactors = FALSE
+    )
+
+    test_that("a format 13 linCmtScale loads, warns or is refused as its solve needs", {
+      .outcome <- character(nrow(lcsCases))
+      for (.r in seq_len(nrow(lcsCases))) {
+        .c <- lcsCases[.r, ]
+        .full <- if (.c$kept == "equal") rep(0.5, 7) else lcs7
+        .kept <- .full[seq_len(.c$ncmt)]
+        .ndiff <- lcsNdiff(.c$nd, .c$ncmt, .c$oral)
+        .sensType <- if (.c$sens == "AD") 3L else 1L
+        .used <- if (.c$sens == "AD") {
+          character(0)
+        } else if (.ndiff == 0L) {
+          lcsModelPars(.c$ncmt, .c$oral)
+        } else {
+          names(lcsBit)[bitwAnd(.ndiff, lcsBit) != 0L & names(lcsBit) %in% lcsModelPars(.c$ncmt, .c$oral)]
+        }
+        .missing <- lcsNames[-seq_len(.c$ncmt)]
+        .needed <- .missing[.missing %in% .used]
+        .agree <- length(unique(.kept)) == 1L
+        .outcome[.r] <- if (length(.needed) == 0L) {
+          "silent"
+        } else if (.agree) {
+          "warn"
+        } else {
+          "refuse"
+        }
+        .label <- paste(names(.c), unlist(.c), sep = "=", collapse = " ")
+        if (.agree) {
+          .r1 <- lcsWarnings(lcsUpgrade(.kept, .sensType, .c$ncmt, .c$oral, .ndiff))
+          expect_identical(.r1$value, rep(.kept[1], 7), label = .label)
+          expect_identical(
+            .r1$warnings,
+            if (length(.needed) == 0L) {
+              character(0)
+            } else {
+              sprintf(
+                paste0(
+                  "linCmtScale entries %s were not saved in this older state (format 13); ",
+                  "using p1's value %g, which is right when linCmtScale was a single ",
+                  "value or logical. Re-save the state to keep all seven."
+                ),
+                paste(.needed, collapse = ", "),
+                .kept[1]
+              )
+            },
+            label = .label
+          )
+        } else if (length(.needed) == 0L) {
+          .r1 <- lcsWarnings(lcsUpgrade(.kept, .sensType, .c$ncmt, .c$oral, .ndiff))
+          expect_identical(.r1, list(value = c(.kept, rep(0, 7 - .c$ncmt)), warnings = character(0)), label = .label)
+        } else {
+          expect_identical(
+            tryCatch(lcsUpgrade(.kept, .sensType, .c$ncmt, .c$oral, .ndiff), error = conditionMessage),
+            paste0(
+              "rxRestoreState: this state was saved by an older rxode2 (format 13), ",
+              "which kept ",
+              .c$ncmt,
+              " of the 7 'linCmtScale' entries; its finite-difference ",
+              "linCmt() sensitivities need the ones for ",
+              paste(.needed, collapse = ", "),
+              ", which cannot be rebuilt: re-save the state with this version of rxode2"
+            ),
+            label = .label
+          )
+        }
+      }
+      # the table reaches all three outcomes
+      expect_identical(c(table(.outcome)), c(refuse = 8L, silent = 48L, warn = 16L))
+    })
+
+    test_that("a one-compartment oral finite-difference state saved with seven values warns for v1 and ka", {
+      .r1 <- lcsWarnings(lcsUpgrade(0.111, 1L, 1L, 1L, 0L))
+      expect_identical(.r1$value, rep(0.111, 7))
+      expect_identical(
+        .r1$warnings,
+        paste0(
+          "linCmtScale entries v1, ka were not saved in this older state (format 13); ",
+          "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
+          "Re-save the state to keep all seven."
+        )
+      )
+    })
+
+    test_that("a format 13 state from a model without linCmt() loads with the default scale", {
+      .ode <- rxode2({
+        d / dt(central) <- -exp(tcl) / exp(tv) * central
+        cp <- central / exp(tv)
+      })
+      expect_identical(
+        .Call("_rxTestLinCmtScaleUpgrade", numeric(0), 0L, 100L, 0L, 0L, 0L, 13L, PACKAGE = "rxode2"),
+        rep(0, 7)
+      )
+      .old <- lcsFormat13(lcsState(.ode, lcs7), lcs7, 0L)
+      expect_true(is.null(rxRestoreState_(.old)))
+    })
+
+    test_that("a format 15 state with another linCmtScale count is refused as corrupt", {
+      .st <- lcsState(lcsOral1, lcs7)
+      for (.n in c(3L, 8L)) {
+        .at <- lcsFind(.st, lcsBlob(lcs7))
+        .end <- .at + length(lcsBlob(lcs7))
+        .bad <- c(
+          .st[seq_len(.at - 1L)],
+          lcsBlob(rep(lcs7, 2)[seq_len(.n)]),
+          .st[.end:length(.st)]
+        )
+        expect_identical(
+          tryCatch(rxRestoreState_(.bad), error = conditionMessage),
+          sprintf("rxRestoreState: corrupt state (%d linCmtScale entries, not 7)", .n)
+        )
+      }
+    })
+
     test_that("a format 13 state whose finite-difference sensitivities need a lost entry is refused", {
       .mod <- rxode2({
         cl <- exp(tcl)
@@ -628,7 +788,7 @@ rxTest({
         paste0(
           "rxRestoreState: this state was saved by an older rxode2 (format 14), ",
           "which kept 2 of the 7 'linCmtScale' entries; its finite-difference ",
-          "linCmt() sensitivities need entry 3, which cannot be rebuilt: ",
+          "linCmt() sensitivities need the ones for p2, which cannot be rebuilt: ",
           "re-save the state with this version of rxode2"
         )
       )
