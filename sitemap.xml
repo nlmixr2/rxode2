@@ -89,6 +89,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addResErr.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addSecondAbsorption.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addTransit.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/addTransitAnalytic.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addWeibullAbs.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addZeroOrderAbs.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/as.arrow.html</loc></url>
@@ -310,6 +311,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeLinesAndInis.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removePeriph.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeTransit.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/removeTransitAnalytic.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeZeroOrderAbs.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/replace.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/reset.html</loc></url>

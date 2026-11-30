@@ -6,20 +6,24 @@ time into two parallel inputs with a logit-parameterized F1
 apportionment.  The second path can itself be zero-order
 (type = &quot;zero&quot;, Monolix's Tk02 modeled duration directly on the
 central compartment), first-order (type = &quot;first&quot;, ka2, which
-adds depot2), or a first-order path behind a transit chain
-(delay = &quot;transit&quot;), with an optional lag.  When the first path is
-zero-order (addZeroOrderAbs()), only a first-order second path is
-available."><meta property="og:description" content="Adds a parallel absorption path to a model that already has
+adds depot2), or a first-order path behind a transit delay
+(delay = &quot;transit&quot;), with an optional lag.  The transit delay is
+either an explicit compartment chain (transitType = &quot;ode&quot;) or the
+analytic transit() input (transitType = &quot;analytic&quot;).  When the
+first path is zero-order (addZeroOrderAbs()), only a first-order
+second path is available."><meta property="og:description" content="Adds a parallel absorption path to a model that already has
 first-order absorption through depot, for Monolix-style
 double-absorption models: one dose record is split at translation
 time into two parallel inputs with a logit-parameterized F1
 apportionment.  The second path can itself be zero-order
 (type = &quot;zero&quot;, Monolix's Tk02 modeled duration directly on the
 central compartment), first-order (type = &quot;first&quot;, ka2, which
-adds depot2), or a first-order path behind a transit chain
-(delay = &quot;transit&quot;), with an optional lag.  When the first path is
-zero-order (addZeroOrderAbs()), only a first-order second path is
-available."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+adds depot2), or a first-order path behind a transit delay
+(delay = &quot;transit&quot;), with an optional lag.  The transit delay is
+either an explicit compartment chain (transitType = &quot;ode&quot;) or the
+analytic transit() input (transitType = &quot;analytic&quot;).  When the
+first path is zero-order (addZeroOrderAbs()), only a first-order
+second path is available."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -151,10 +155,12 @@ time into two parallel inputs with a logit-parameterized <code>F1</code>
 apportionment.  The second path can itself be zero-order
 (<code>type = "zero"</code>, Monolix's <code>Tk02</code> modeled duration directly on the
 central compartment), first-order (<code>type = "first"</code>, <code>ka2</code>, which
-adds <code>depot2</code>), or a first-order path behind a transit chain
-(<code>delay = "transit"</code>), with an optional lag.  When the first path is
-zero-order (<code><a href="addZeroOrderAbs.html">addZeroOrderAbs()</a></code>), only a first-order second path is
-available.</p>
+adds <code>depot2</code>), or a first-order path behind a transit delay
+(<code>delay = "transit"</code>), with an optional lag.  The transit delay is
+either an explicit compartment chain (<code>transitType = "ode"</code>) or the
+analytic <code>transit()</code> input (<code>transitType = "analytic"</code>).  When the
+first path is zero-order (<code><a href="addZeroOrderAbs.html">addZeroOrderAbs()</a></code>), only a first-order
+second path is available.</p>
     </div>
 
     <div class="section level2">
@@ -170,6 +176,9 @@ available.</p>
 <span>  ka <span class="op">=</span> <span class="st">"ka"</span>,</span>
 <span>  ka2 <span class="op">=</span> <span class="st">"ka2"</span>,</span>
 <span>  tk0 <span class="op">=</span> <span class="st">"tk0"</span>,</span>
+<span>  mtt2 <span class="op">=</span> <span class="st">"Mtt2"</span>,</span>
+<span>  ktr2 <span class="op">=</span> <span class="st">"Ktr2"</span>,</span>
+<span>  transitType <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"ode"</span>, <span class="st">"analytic"</span><span class="op">)</span>,</span>
 <span>  f1 <span class="op">=</span> <span class="fl">0.7</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -194,7 +203,7 @@ central compartment).</p></dd>
 
 <dt id="arg-delay">delay<a class="anchor" aria-label="anchor" href="#arg-delay"></a></dt>
 <dd><p>second-path delay: <code>"none"</code>, <code>"lag"</code> (an <code>alag</code> on the
-second path), or <code>"transit"</code> (a transit chain feeding the second
+second path), or <code>"transit"</code> (a transit delay before the second
 path).  <code>"transit"</code> needs a first-order second path.</p></dd>
 
 
@@ -226,6 +235,24 @@ path).  <code>"transit"</code> needs a first-order second path.</p></dd>
 <dd><p>name of the zero-order duration on the second path</p></dd>
 
 
+<dt id="arg-mtt-">mtt2<a class="anchor" aria-label="anchor" href="#arg-mtt-"></a></dt>
+<dd><p>mean transit time variable of the analytic second-path
+transit delay</p></dd>
+
+
+<dt id="arg-ktr-">ktr2<a class="anchor" aria-label="anchor" href="#arg-ktr-"></a></dt>
+<dd><p>transit rate variable of the analytic second-path transit
+delay</p></dd>
+
+
+<dt id="arg-transittype">transitType<a class="anchor" aria-label="anchor" href="#arg-transittype"></a></dt>
+<dd><p>how a transit delay is built: <code>"ode"</code> (the default)
+adds one ODE state per transit compartment (see <code><a href="addTransit.html">addTransit()</a></code>);
+<code>"analytic"</code> evaluates the delay with the <code>transit()</code> pseudo-function
+from <code>mtt2</code>/<code>ktr2</code> and marks <code>depot2</code> with <code>transitDose()</code> (see
+<code><a href="addTransitAnalytic.html">addTransitAnalytic()</a></code>).  The two forms solve the same profile.</p></dd>
+
+
 <dt id="arg-f-">f1<a class="anchor" aria-label="anchor" href="#arg-f-"></a></dt>
 <dd><p>initial fraction of the dose entering the first path, in
 (0,1)</p></dd>
@@ -245,6 +272,7 @@ this twice raises an error.</p>
     <div class="dont-index"><p>Other Absorption building blocks:
 <code><a href="addDepot.html">addDepot()</a></code>,
 <code><a href="addTransit.html">addTransit()</a></code>,
+<code><a href="addTransitAnalytic.html">addTransitAnalytic()</a></code>,
 <code><a href="addWeibullAbs.html">addWeibullAbs()</a></code>,
 <code><a href="addZeroOrderAbs.html">addZeroOrderAbs()</a></code>,
 <code><a href="convertAbsForceLongerDelay.html">convertAbsForceLongerDelay()</a></code>,
@@ -252,6 +280,7 @@ this twice raises an error.</p>
 <code><a href="convertTransitMtt.html">convertTransitMtt()</a></code>,
 <code><a href="removeDepot.html">removeDepot()</a></code>,
 <code><a href="removeTransit.html">removeTransit()</a></code>,
+<code><a href="removeTransitAnalytic.html">removeTransitAnalytic()</a></code>,
 <code><a href="removeZeroOrderAbs.html">removeZeroOrderAbs()</a></code></p></div>
     </div>
     <div class="section level2">

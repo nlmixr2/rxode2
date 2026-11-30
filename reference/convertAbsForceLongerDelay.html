@@ -3,25 +3,11 @@
 is estimated as an increment over the first path's delay, keeping the
 second absorption later than the first.  Each path's delay may be a
 lag time or a transit chain; a transit chain is reparameterized to
-its mean transit time (see convertTransitMtt()) first.
-The resulting parameterization depends on the two delay types:
-lag and lag: Tlag2 = Tlag1 + diffTlag2
-lag and transit: Mtt2 = Tlag1 + diffMtt2
-transit and lag: Tlag2 = Mtt1 + diffTlag2
-transit and transit: Mtt2 = Mtt1 + diffMtt2
-
-"><meta property="og:description" content="Reparameterizes a double-absorption model so the second path's delay
+its mean transit time (see convertTransitMtt()) first."><meta property="og:description" content="Reparameterizes a double-absorption model so the second path's delay
 is estimated as an increment over the first path's delay, keeping the
 second absorption later than the first.  Each path's delay may be a
 lag time or a transit chain; a transit chain is reparameterized to
-its mean transit time (see convertTransitMtt()) first.
-The resulting parameterization depends on the two delay types:
-lag and lag: Tlag2 = Tlag1 + diffTlag2
-lag and transit: Mtt2 = Tlag1 + diffMtt2
-transit and lag: Tlag2 = Mtt1 + diffTlag2
-transit and transit: Mtt2 = Mtt1 + diffMtt2
-
-"><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+its mean transit time (see convertTransitMtt()) first."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -151,11 +137,7 @@ is estimated as an increment over the first path's delay, keeping the
 second absorption later than the first.  Each path's delay may be a
 lag time or a transit chain; a transit chain is reparameterized to
 its mean transit time (see <code><a href="convertTransitMtt.html">convertTransitMtt()</a></code>) first.</p>
-<p>The resulting parameterization depends on the two delay types:</p><ul><li><p>lag and lag: <code>Tlag2 = Tlag1 + diffTlag2</code></p></li>
-<li><p>lag and transit: <code>Mtt2 = Tlag1 + diffMtt2</code></p></li>
-<li><p>transit and lag: <code>Tlag2 = Mtt1 + diffTlag2</code></p></li>
-<li><p>transit and transit: <code>Mtt2 = Mtt1 + diffMtt2</code></p></li>
-</ul></div>
+    </div>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
@@ -223,17 +205,26 @@ object)</p></dd>
     <p>a model with the second delay tied above the first</p>
     </div>
     <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>The resulting parameterization depends on the two delay types:</p><ul><li><p>lag and lag: <code>Tlag2 = Tlag1 + diffTlag2</code></p></li>
+<li><p>lag and transit: <code>Mtt2 = Tlag1 + diffMtt2</code></p></li>
+<li><p>transit and lag: <code>Tlag2 = Mtt1 + diffTlag2</code></p></li>
+<li><p>transit and transit: <code>Mtt2 = Mtt1 + diffMtt2</code></p></li>
+</ul></div>
+    <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p>Other Absorption building blocks:
 <code><a href="addDepot.html">addDepot()</a></code>,
 <code><a href="addSecondAbsorption.html">addSecondAbsorption()</a></code>,
 <code><a href="addTransit.html">addTransit()</a></code>,
+<code><a href="addTransitAnalytic.html">addTransitAnalytic()</a></code>,
 <code><a href="addWeibullAbs.html">addWeibullAbs()</a></code>,
 <code><a href="addZeroOrderAbs.html">addZeroOrderAbs()</a></code>,
 <code><a href="convertAbsSequential.html">convertAbsSequential()</a></code>,
 <code><a href="convertTransitMtt.html">convertTransitMtt()</a></code>,
 <code><a href="removeDepot.html">removeDepot()</a></code>,
 <code><a href="removeTransit.html">removeTransit()</a></code>,
+<code><a href="removeTransitAnalytic.html">removeTransitAnalytic()</a></code>,
 <code><a href="removeZeroOrderAbs.html">removeZeroOrderAbs()</a></code></p></div>
     </div>
     <div class="section level2">
