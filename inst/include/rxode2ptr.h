@@ -341,7 +341,26 @@ extern "C" {
   // problem to rxSolve() for its error.
   typedef int (*rxDfSolveRefused_t)(rx_solve *rx);
   extern rxDfSolveRefused_t rxDfSolveRefused;
-  // Seeded scalar discrete adjoint (src/rk4s.cpp): after each subject's forward
+  // subject-level values (#1726): enable a model (rxModelVars()$trans) for the
+  // current solve, and point an individual at that model's own block of
+  // flags["subjConst"] doubles and its 2-int header before running it
+  // defined from the rxode2 that has these (slots 114-116)
+#define RXODE2_SUBJCONST_API 1
+  // returns the model's enable function, to call as f(rx->subjConstGen) for a
+  // later solve (NULL when the model keeps no subject-level values)
+  typedef void (*rxSubjConstEnableFn_t)(int gen);
+  typedef rxSubjConstEnableFn_t (*rxSubjConstEnable_t)(SEXP trans);
+  extern rxSubjConstEnable_t rxSubjConstEnable;
+  typedef void (*rxSetIndCache_t)(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+  extern rxSetIndCache_t rxSetIndCache;
+  // clear an individual's subject-level values (all models of the solve) after
+  // changing its parameters without re-initializing it
+  typedef void (*rxSubjConstClear_t)(rx_solving_options_ind *ind);
+  extern rxSubjConstClear_t rxSubjConstClear;
+  // 1 + the thread slot the individual was last set up on, 0 = none
+  typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
+  extern rxode2IndSolveThread_t rxode2IndSolveThread;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 118-120): after each subject's forward
   // solve the callback returns one covector per observation over the base
   // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
   // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
@@ -550,10 +569,14 @@ extern "C" {
       rxDfKeepCols = (rxDfKeepCols_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 111));
       getDfLevels = (getDfLevels_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 112));
       rxDfSolveRefused = (rxDfSolveRefused_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 113));
-      if (Rf_length(p) > 116) {
-        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 114));
-        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
-        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
+      rxSubjConstEnable = (rxSubjConstEnable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 114));
+      rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
+      rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
+      rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
+      if (Rf_length(p) > 120) {
+        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
+        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
+        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
       }
     }
     return R_NilValue;
@@ -674,6 +697,10 @@ extern "C" {
   rxDfKeepCols_t rxDfKeepCols = NULL;                   \
   getDfLevels_t getDfLevels = NULL;                     \
   rxDfSolveRefused_t rxDfSolveRefused = NULL;           \
+  rxSubjConstEnable_t rxSubjConstEnable = NULL;         \
+  rxSetIndCache_t rxSetIndCache = NULL;                 \
+  rxSubjConstClear_t rxSubjConstClear = NULL;           \
+  rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
