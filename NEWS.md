@@ -522,6 +522,11 @@
 
 ### Solving
 
+- A lagged dose with a modeled duration or rate now reads its own record's
+  covariates when the solve recomputes its input; when its record fell inside
+  the previous dose's zero-order input it could take that dose's duration
+  (#1916).
+
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and

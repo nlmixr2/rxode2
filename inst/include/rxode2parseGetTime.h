@@ -127,10 +127,15 @@ static inline int doseAtRecord(rx_solving_options_ind *ind) {
   return rx->doseAtRecord;
 }
 
-// The ind->idx a read at dose record `raw` uses: its sorted position with
-// doseAtRecord, otherwise `raw` itself
+// The ind->idx a read at dose record `raw` uses: its sorted position, since a
+// covariate update reads ind->idx as one.  `raw` itself is that position only
+// while the records are in data order (at sort time); during the solve a lag
+// can move them (#1916).
 static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
-  return doseAtRecord(ind) ? getSortedPosition(ind, raw) : raw;
+  // handle_evid() recomputes the dose at its own sorted position
+  int i = ind->idx;
+  if (raw >= 0 && i >= 0 && i < ind->n_all_times && ind->ix[i] == raw) return i;
+  return getSortedPosition(ind, raw);
 }
 
 // f() of the dose at record `raw` times `dose`, at the record's data time.
