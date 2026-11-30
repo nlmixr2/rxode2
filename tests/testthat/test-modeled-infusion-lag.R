@@ -1,9 +1,8 @@
 rxTest({
-  # A modeled rate()/dur() infusion of 10 into a, which loses nothing, lasts
-  # 2 h from where its lag placed its start.  With alag(a) <- s, s decaying
-  # from 4, the lag is read at the dose's data time where the solve stops
-  # there (the data record's hidden record with addlKeepsCov = FALSE) and
-  # from the initial state otherwise; the stop comes 2 h after the start.
+  # A modeled rate()/dur() infusion into a, which loses nothing, stops one
+  # duration after its lagged start.  alag(a) <- s reads a decaying state: at
+  # the dose's data time where the solve stops there (addlKeepsCov = FALSE),
+  # otherwise from the initial state.
   .mil <- function(.lag) {
     rxode2(paste0(
       "s(0) <- 4\nd/dt(s) <- -0.5 * s\nd/dt(a) <- 0\n",
@@ -23,7 +22,7 @@ rxTest({
     list(method = "ros4"),
     list(method = "dop5")
   )
-  # no record at a dose's data time (2, 5) or at the start or stop times
+  # no record at a dose's data time or at a start or stop
   .milObs <- c(1, 3, 4.5, 6.5, 7.5, 9.5, 10.5, 14)
   .milData <- function(.rate, .addl) {
     rbind(
@@ -45,7 +44,7 @@ rxTest({
     }
   }
 
-  test_that("a modeled infusion with a state-dependent lag stops 2 h after its start", {
+  test_that("a modeled infusion with a state-dependent lag stops one duration after its start", {
     .m <- .mil("s")
     .s2 <- 2 + 4 * exp(-1)
     for (.rate in c(-1, -2)) {
@@ -72,8 +71,7 @@ rxTest({
       "alag(a) <- s\ndur(a) <- 2\nrate(a) <- 5"
     ))
     .obs <- c(1, 3, 4.5, 6.5, 7.5, 9.5, 11, 12.5, 14.5, 16.5, 20)
-    # a reset at 10 empties a and starts s again from s0; the second dose's
-    # lag is read 2 h after the reset
+    # the reset empties a and restarts s from s0
     .d <- rbind(
       data.frame(id = 1, time = c(2, 12), evid = 1, cmt = "a", amt = 10, rate = -2),
       data.frame(id = 1, time = 10, evid = 3, cmt = "a", amt = 0, rate = 0),
@@ -83,26 +81,32 @@ rxTest({
     .s <- rxSolve(.m, .d, c(s0 = 4), atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
     .exact <- ifelse(.obs < 10, .milInf(.obs, 2 + 4 * exp(-1)), .milInf(.obs, 12 + 4 * exp(-1)))
     expect_equal(.s$a, .exact, tolerance = 1e-7)
-    # two subjects with their own s0, solved on two threads
+    # each dose infused whole, before the reset and at the end
+    expect_equal(.s$a[.obs %in% c(9.5, 20)], c(10, 10), tolerance = 1e-10)
+    # two subjects with their own s0, on two threads
     .d2 <- rbind(
       data.frame(id = 1:2, time = 2, evid = 1, cmt = "a", amt = 10, rate = -2),
       data.frame(id = rep(1:2, each = length(.obs)), time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0)
     )
-    .s2 <- rxSolve(
-      .m,
-      .d2,
-      data.frame(id = 1:2, s0 = c(4, 2)),
-      cores = 2,
-      atol = 1e-10,
-      rtol = 1e-10,
-      returnType = "data.frame"
-    )
-    expect_equal(.s2$a, c(.milInf(.obs, 2 + 4 * exp(-1)), .milInf(.obs, 2 + 2 * exp(-1))), tolerance = 1e-7)
+    for (.keep in c(FALSE, TRUE)) {
+      .s2 <- rxSolve(
+        .m,
+        .d2,
+        data.frame(id = 1:2, s0 = c(4, 2)),
+        addlKeepsCov = .keep,
+        cores = 2,
+        atol = 1e-10,
+        rtol = 1e-10,
+        returnType = "data.frame"
+      )
+      .on <- if (.keep) 2 + c(4, 2) else 2 + c(4, 2) * exp(-1)
+      expect_equal(.s2$a, c(.milInf(.obs, .on[1]), .milInf(.obs, .on[2])), tolerance = 1e-7, label = .keep)
+      expect_equal(.s2$a[.s2$time == 20], c(10, 10), tolerance = 1e-10, label = paste(.keep, "infused"))
+    }
   })
 
   test_that("a modeled infusion with a covariate-dependent lag is unchanged", {
-    # L is 1 at the dose (t = 2) and 0.2 from t = 3.5, before the stop; the
-    # start reads L at the dose record and the stop follows 2 h later
+    # L changes after the start, before the stop
     .m <- rxode2({
       d/dt(a) <- 0
       alag(a) <- L
@@ -123,6 +127,49 @@ rxTest({
       .dn$L[.dn$time == 1] <- 0.7
       .s <- do.call(rxSolve, c(list(.m, .dn, returnType = "data.frame"), .m1))
       expect_equal(.s$a, .milInf(.obs, 2.7), tolerance = 1e-7, label = paste(.l, "NA covariate"))
+    }
+  })
+
+  test_that("a modeled infusion whose covariate lag changes before its start is unchanged", {
+    # the lag, start and stop all read L at the dose's data time.  L changes
+    # inside the lag (a record there, locf) or only toward a later record
+    # (linear interpolation)
+    .m <- rxode2({
+      d/dt(a) <- 0
+      alag(a) <- L
+      dur(a) <- 2
+      rate(a) <- 5
+    })
+    .cases <- list(
+      list(obs = c(1, 2.5, 3.5, 4.5, 5.5, 6.5, 9.5), interp = "locf"),
+      list(obs = c(1, 4, 6.5, 9.5), interp = "linear")
+    )
+    for (.c in .cases) {
+      for (.rate in c(-1, -2)) {
+        .d <- rbind(
+          data.frame(id = 1, time = 2, evid = 1, cmt = "a", amt = 10, rate = .rate, L = 1),
+          data.frame(id = 1, time = .c$obs, evid = 0, cmt = "a", amt = 0, rate = 0, L = ifelse(.c$obs <= 2, 1, 0.2))
+        )
+        for (.m1 in .milMethods) {
+          .l <- paste(.c$interp, if (.rate == -1) "rate()" else "dur()", .m1$method, if (isTRUE(.m1$dense)) "dense")
+          .s <- do.call(
+            rxSolve,
+            c(
+              list(
+                .m,
+                .d,
+                covsInterpolation = .c$interp,
+                atol = 1e-10,
+                rtol = 1e-10,
+                returnType = "data.frame"
+              ),
+              .m1
+            )
+          )
+          expect_equal(.s$a, .milInf(.c$obs, 3), tolerance = 1e-7, label = .l)
+          expect_equal(.s$a[length(.c$obs)], 10, tolerance = 1e-10, label = paste(.l, "infused"))
+        }
+      }
     }
   })
 })

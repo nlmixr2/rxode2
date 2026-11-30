@@ -159,12 +159,9 @@ static inline double getLaggedStartAtRecord(rx_solving_options_ind *ind, int old
   return ISNA(laggedStart) ? t : laggedStart;
 }
 
-// The lagged start of the modeled infusion started by record idx.  Once the
-// start runs (started), a main-timeline start is where the timeline placed
-// it, which is where its lag was read, the dose's data time for an alag()
-// that reads a state; reading alag() again then would use the state at the
-// start instead.  Before the solve, and for a dose pushed at run time, alag()
-// is read as getLaggedStartAtRecord() reads it.  Restores ind->idx to oldIdx.
+// Lagged start of the modeled infusion at record idx.  Once it runs, a main
+// timeline start is taken from the timeline, since reading alag() again would
+// see the state at the start; otherwise alag() is read.  Restores ind->idx.
 static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, int oldIdx,
                                         double t, double *yp, int started) {
   if (started && idx >= 0) {
