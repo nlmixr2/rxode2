@@ -498,9 +498,8 @@ rxTest({
 
     # The solve's linCmtScale is rxode2's own copy, which a restore frees and
     # replaces.  stiff2 = 1 is refused after the solve has copied it but before
-    # anything else is allocated, the state a pointer into the (by then
-    # collected) rxControl() vector used to be left in for the next restore to
-    # free.
+    # anything else is allocated; the next restore, after the control list is
+    # garbage collected, must free only that copy.
     lcsMod <- rxode2({
       cl <- exp(tcl)
       v <- exp(tv)
