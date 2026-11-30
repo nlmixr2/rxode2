@@ -72,8 +72,10 @@ jobs:
             filter = .filter,
             package = "rxode2",
             load_package = "installed",
+            # No failure limit: the progress reporter otherwise stops the
+            # shard after 10 failures, and the files after that never run.
             reporter = testthat::MultiReporter$new(list(
-              testthat::ProgressReporter$new(show_praise = FALSE),
+              testthat::ProgressReporter$new(show_praise = FALSE, max_failures = Inf),
               testthat::JunitReporter$new(file = file.path(getwd(), "junit.xml"))
             )),
             stop_on_failure = TRUE
