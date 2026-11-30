@@ -641,10 +641,9 @@ static inline void cslSetup(void) {
 }
 
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
-// state, on a line that calls something impure, or on a variable computed
-// outside that function (linCmt()), any of which may read one?  States reach
-// the generated functions through their preludes, so a model line reads a
-// state by name and no model line assigns it.
+// state, or on a line that calls linCmt() or something impure, which may read
+// one?  States reach the generated functions through their preludes, so a
+// model line reads a state by name and no model line assigns it.
 static inline int cslTypeReadsState(int t) {
   int own = cslOwner(t);
   if (own < 0) return 1;
@@ -657,13 +656,6 @@ static inline int cslTypeReadsState(int t) {
   for (int i = 0; i < _csl.n; ++i) {
     // linCmt() reads the states of the linear compartments
     if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
-  }
-  // a variable the lag function does not compute itself, such as linCmt()'s
-  for (int v = 0; v < _csl.h.n; ++v) {
-    if (!w.needed[v]) continue;
-    for (int k = _csl.dlStart[v]; k < _csl.dlStart[v + 1]; ++k) {
-      if (!w.emit[_csl.dl[k]]) return 1;
-    }
   }
   sbuf buf;
   sNull(&buf);

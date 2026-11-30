@@ -154,6 +154,10 @@ rxTest({
     .lin <- "ka <- exp(tka)\ncl <- exp(tcl)\nv <- exp(tv)\ncp <- linCmt()\n"
     expect_identical(.bit("alag(depot) <- 0.1 + 0.001 * cp", .lin), 32L)
     expect_identical(.bit("alag(depot) <- 0.1", .lin), 0L)
+    expect_identical(.bit("alag(depot) <- exp(tlag)", .lin), 0L)
+    expect_identical(.bit("alag(depot) <- 0.1 * WT / 70", .lin), 0L)
+    # a parameter given a value in the model
+    expect_identical(.bit("li <- 0\nalag(depot) <- li"), 0L)
     # with an mtime() after it, the lag keeps both its marks
     .ns <- rxModelVars(paste0(.base, "alag(depot) <- 0.2 + 0.01 * central\nmtime(mt) <- 2"))$needSort
     expect_identical(bitwAnd(.ns, 34L), 34L)
