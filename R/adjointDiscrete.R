@@ -1088,3 +1088,28 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .drop <- grep("^(rx__adj|rxCaptureId[0-9]+$)", names(.df), value = TRUE)
   .df[, setdiff(names(.df), .drop), drop = FALSE]
 }
+
+#' States the adaptive explicit-RK error norm covers in the next solves
+#'
+#' With `n > 0`, the adaptive discrete-adjoint explicit Runge-Kutta methods
+#' (`dop853s`, `dop5s`, ...) control the step size on the first `n` states
+#' only.  Models that differ only in appended sensitivity states then take
+#' the same steps: an adjoint expansion (whose `rx__sens_*` output slots
+#' would otherwise shrink the error norm) steps like the plain model, so its
+#' sensitivities are the derivatives of the plain model's computed solution.  The value is read at each solve's
+#' setup and stays in force for later solves until it is reset.
+#'
+#' @param n number of leading states; `0` restores the default (all states).
+#' @return the previous value, invisibly
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+#' @examples
+#' \donttest{
+#' old <- .rxSetErrNeq(2L)
+#' # ... solves whose first two states set the step size ...
+#' .rxSetErrNeq(old)
+#' }
+.rxSetErrNeq <- function(n) {
+  invisible(.Call(`_rxode2_rxSetErrNeq`, as.integer(n)))
+}

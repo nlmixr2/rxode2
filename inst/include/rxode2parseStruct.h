@@ -196,6 +196,11 @@ typedef struct {
      starts (k*np+p); -1 if no initial condition depends on a calcSens
      parameter.  Appended last so every earlier field keeps its offset. */
   int    adjDx0Off;
+  /* states the adaptive explicit-RK (rk4s family) error norm covers: the first
+     errNeq (the model states), so models that differ only in appended
+     sensitivity states take identical steps; 0 = all.  Appended for
+     downstream binaries. */
+  int    errNeq;
 } rx_solving_options;
 
 

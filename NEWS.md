@@ -2,6 +2,11 @@
 
 ## New features
 
+- `.rxSetErrNeq(n)` limits the error norm of the adaptive discrete-adjoint
+  explicit Runge-Kutta methods (`dop853s`, `dop5s`, ...) to the first `n`
+  states, so a model with appended sensitivity states (an adjoint expansion
+  or a forward-sensitivity model) takes the same steps as the plain model.
+  The default (`0`, all states) is unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

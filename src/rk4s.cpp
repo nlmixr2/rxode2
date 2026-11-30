@@ -7469,7 +7469,7 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, int nAll,
                                   double t, double dt, const double *y, double *stages,
                                   double *kbuf, double *yhigh, double *ylow,
-                                  double atol, double rtol) {
+                                  double atol, double rtol, int nErr) {
   int s = T.s;
   for (int i = 0; i < s; ++i) {
     double *ai = stages + i * nAll;
@@ -7485,12 +7485,14 @@ static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, in
     double bi = T.b[i], bh = T.bhat[i]; const double *ki = kbuf + i * nAll;
     for (int m = 0; m < nAll; ++m) { yhigh[m] += dt * bi * ki[m]; ylow[m] += dt * bh * ki[m]; }
   }
+  // the norm covers the first nErr states (op->errNeq), else all
+  if (nErr <= 0 || nErr > nAll) nErr = nAll;
   double err = 0.0;
-  for (int m = 0; m < nAll; ++m) {
+  for (int m = 0; m < nErr; ++m) {
     double sc = atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]));
     double e = (yhigh[m] - ylow[m]) / sc; err += e * e;
   }
-  return sqrt(err / (nAll > 0 ? nAll : 1));
+  return sqrt(err / (nErr > 0 ? nErr : 1));
 }
 
 // Adaptive embedded-RK driver: standard error-controlled step selection.  The
@@ -7520,7 +7522,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) dt = xout - t;
     dt = rk4s_hist_cap(ind, dt, sign);
     double err;
-    try { err = rks_try_step(dydt, neq, T, nAll, t, dt, yp, stages, kbuf, yhigh, ylow, atol, rtol); }
+    try { err = rks_try_step(dydt, neq, T, nAll, t, dt, yp, stages, kbuf, yhigh, ylow, atol, rtol, op->errNeq); }
     catch (const std::exception &e) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
     double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : FACMAX;
     if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;

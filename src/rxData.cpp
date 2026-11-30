@@ -1693,6 +1693,8 @@ NumericVector rxAdjWorkStats_() {
 }
 
 #include "extraDosing.h"
+// adaptive explicit-RK error-norm states for the next solve setup (.rxSetErrNeq)
+static int _rxErrNeqNext = 0;
 
 // ---------------------------------------------------------------------------
 // Pre-generated eta buffer accessors (C linkage for rxthreefry.cpp)
@@ -6793,6 +6795,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDlagOff = -1;
   op->adjDrateOff = -1;
   op->adjDx0Off = -1;
+  op->errNeq = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -7526,6 +7529,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       op->useDense = 0;
     }
     op->stiff = method;
+    // error-norm states (.rxSetErrNeq), read by the adaptive rk4s steppers
+    op->errNeq = _rxErrNeqNext;
 
     if (method == 206 || method == 239 || method == 240 || method == 241 || method == 210 || method == 200 || method == 207 || method == 265 || method == 227 || method == 228 || method == 229 || method == 205 || method == 213 || method == 236 || method == 233 || method == 234 || method == 238 || method == 235 || method == 231 || method == 232 || method == 237 || method == 243 || method == 225 || method == 221 || method == 202 || method == 226 || method == 230 || method == 208 || method == 282 || method == 300 || method == 301 || method == 302 || method == 304 || method == 267 || method == 268 || method == 270 || method == 271 || method == 272 || method == 273 || method == 274 || method == 275 || method == 276 || method == 277 || method == 279 || method == 280 || method == 281 || method == 283 || method == 284 || method == 285 || method == 286 || method == 287 || method == 288 || method == 289 || method == 290 || method == 291 || method == 292 || method == 293 || method == 295 || method == 296 || method == 297 || method == 298) {
       // discrete-adjoint explicit-RK methods: rk4s (206), eulers (239),
@@ -9506,3 +9511,11 @@ bool rxSetSilentErr(int silent){
 }
 
 #undef MV
+
+// .rxSetErrNeq(): error-norm states of the next solves; returns the previous value
+extern "C" SEXP _rxode2_rxSetErrNeq(SEXP nS) {
+  int old = _rxErrNeqNext;
+  int n = Rf_asInteger(nS);
+  _rxErrNeqNext = (n == NA_INTEGER || n < 0) ? 0 : n;
+  return Rf_ScalarInteger(old);
+}
