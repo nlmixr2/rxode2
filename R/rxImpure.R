@@ -8,7 +8,8 @@
 #' functions, `rxFun()` C functions and C functions from other packages as
 #' pure: the same arguments give the same value with no side effects, so
 #' repeated calls are evaluated once and a call whose result is unused may
-#' be left out.  Random draws, `simeta()` and `simeps()` are always impure;
+#' be left out, and a line whose arguments hold for the subject is computed
+#' once per subject (`options(rxode2.subjConst)`).  Random draws, `simeta()` and `simeps()` are always impure;
 #' register any other function that draws random numbers, keeps state or
 #' has side effects so every call is kept.  Registration changes the
 #' generated code, so models compiled afterwards are recompiled.
@@ -40,6 +41,13 @@ rxRmImpureFun <- function(name) {
   checkmate::assertCharacter(name, any.missing = FALSE, min.chars = 1)
   .rxImpureEnv$names <- setdiff(.rxImpureEnv$names, name)
   invisible(.rxImpureEnv$names)
+}
+
+## The impure names the parser tags lines with (#1726): a recompile's recorded
+## registration (.rxFullOptState$impure, set from the model's md5), otherwise
+## the current one
+.rxScImpureNames <- function() {
+  .rxImpureFunNames(.rxFullOptState$impure)
 }
 
 ## The registered names (or `names`) together with the C spelling of any registered

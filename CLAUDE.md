@@ -406,9 +406,16 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 > - Never put linCmt entries in `_rxode2_rxode2Ptr`.
 > - Both tables and the X-macro field list are APPEND-ONLY and never validated
 >   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter).
-> - A field linCmt newly reads is a new `RXLC_HOST_FIELDS` row plus a bump of
->   `rxode2lincmt (>=)`; never rename or retype a field the list names
->   (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
+> - Never add a row to `RXLC_HOST_FIELDS` or `RXLC_HOST_FNS` after an
+>   rxode2lincmt release: rxode2 compiles an `offsetof()` and a `static_assert`
+>   of every row from rxode2lincmt's header, so a released rxode2 rebuilt
+>   against the newer header (as CRAN does) fails to compile on a field its
+>   struct lacks.  Something new linCmt needs from rxode2 is an accessor
+>   appended to rxode2's own pointer table (`_rxode2_rxode2Ptr()`), which
+>   rxode2lincmt reads in `.rxode2lincmtIniHost()` through `.rxode2ptrs()` when
+>   the table is long enough, falling back otherwise (as slot 117,
+>   `rxode2IndSolveThread`, does).  Never rename or retype a field the list
+>   names (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
 > - Memory rxode2lincmt allocates is freed only through `_p_linCmtFreeInd` /
 >   `_p_linCmtBindFree`; thread slots come only from `rxode2LinCmtThread`
 >   (C++, so `rx_get_thread()` sees OpenMP -- rxode2's `.c` files are compiled
@@ -645,6 +652,27 @@ not fit, so the estimate must count everything rxode2 allocates.
   start it from the arena and move it to the heap on first growth, never
   `realloc` an arena slice), outlives the solve (per-thread pools), or is
   R-managed or device memory.
+- **Per-thread regions go at the END of the arena and start zeroed.** A region
+  sized `perThread * cores` (the subject-level values, the adjoint work arena)
+  is carved after every per-subject region, so the out-of-memory check and the
+  estimate count each per-thread item times the threads, in doubles (`gsolve`)
+  and ints (`gon`) separately; an integer belongs in `gon` (the subject-level
+  values keep their subject id and key count in a per-thread int header at the
+  end of `gon`). The `calloc` zero is its initial state (a zero subject id
+  means "not computed"); write no separate init pass.  Unlike the other
+  per-thread regions, the subject-level values differ per model, so each model
+  has its own individual cache: the slice belongs to the solved model, and a
+  caller that runs other models on the same solve (nlmixr2est's ODE pool of
+  inner, outer and pred models) gives each its own per-thread block --
+  `rxSubjConstEnable(trans)` (slot 114) enables the model for the solve, and
+  `rxSetIndCache(ind, ptr, n, iptr)` (115) points the individual at the active
+  model's block whenever it swaps models.  Every subject initialization and
+  `rxSubjConstClear(ind)` (116, for a parameter change without one) bump the
+  individual's epoch, which invalidates every model's block for it at once;
+  never a full `iniSubject()` per model.  The functions rxode2 always takes
+  from the solved model (`F`, `Lag`, `Rate`, `Dur`, `mtime`, `ME`, `IndF`) do
+  not read the cache.  A model not enabled for the solve computes every line
+  per call.  Asserted in `tests/testthat/test-subj-const-storage.R`.
 - Never allocate inside a per-interval or per-subject hot loop (for example
   `R_Calloc` on every integrator call): size it once at setup, per thread.
 
