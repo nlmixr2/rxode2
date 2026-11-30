@@ -2540,6 +2540,18 @@ rxCompile.rxModelVars <- function(
         ## SYNTAX (`normModel`) is parsed: the sibling `indLin` slot holds
         ## generated matrix-exponential C, and it is restored from `.rxState$indLinInfo`
         ## / `.rxState$meCode` a few lines below anyway.
+        ## parse and generate at the level and rxImpureFun() registration the stored
+        ## md5 was made with, not the current options
+        .fullOptOf <- .rxFullOptOf(as.character(.trans["parsed_md5"]))
+        .rxFullOptState$level <- .fullOptOf$level
+        .rxFullOptState$impure <- .fullOptOf$impure
+        on.exit(
+          {
+            .rxFullOptState$level <- NULL
+            .rxFullOptState$impure <- NULL
+          },
+          add = TRUE
+        )
         .lastMd5 <- .rxState$modelVarsLast$md5["parsed_md5"]
         if (
           .Call(`_rxode2_codeLoaded`) == 0L ||
@@ -2562,17 +2574,6 @@ rxCompile.rxModelVars <- function(
         .model <- .rxModelVarsLast$model
         .model["indLin"] <- .rxState$meCode
         .rxModelVarsLast$model <- .model
-        ## generate at the level the stored md5 was made at, not the option's
-        .fullOptOf <- .rxFullOptOf(as.character(.trans["parsed_md5"]))
-        .rxFullOptState$level <- .fullOptOf$level
-        .rxFullOptState$impure <- .fullOptOf$impure
-        on.exit(
-          {
-            .rxFullOptState$level <- NULL
-            .rxFullOptState$impure <- NULL
-          },
-          add = TRUE
-        )
         if (!is.null(package) && !.newMod) {
           .libname <- c(package, gsub(.Platform$dynlib.ext, "", basename(.cDllFile)))
           .Call(
