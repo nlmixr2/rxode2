@@ -1,4 +1,6 @@
 rxTest({
+  # internal (non-exported) helpers of the package under test
+  .rxi <- function(.n) utils::getFromNamespace(.n, "rxode2")
   # a model text no cache (a persistent rxode2 cache included) can hold yet, so each
   # build below really compiles
   .nonce <- function() sprintf("%.0f%04d", as.numeric(Sys.time()) * 1000, sample.int(9999L, 1L))
@@ -14,12 +16,12 @@ rxTest({
     }
     .ev <- et(amt = 10) |> et(seq(0, 12, by = 2))
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 2L), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
-      on.exit(rxode2:::.rxCompileAsyncEnd(.tok), add = TRUE)
+      .tok <- .rxi(".rxCompileAsyncBegin")()
+      on.exit(.rxi(".rxCompileAsyncEnd")(.tok), add = TRUE)
       .m1 <- rxode2(.txt("0.731"))
       .m2 <- rxode2(.txt("0.732"))
       .m3 <- rxode2(.txt("0.733")) # a third queues (2 jobs): R does not wait
-      .pd <- rxode2:::.rxCompileAsyncEnv$pend
+      .pd <- .rxi(".rxCompileAsyncEnv")$pend
       # all three are background builds (nothing was in a cache)
       for (.m in list(.m1, .m2, .m3)) {
         expect_false(is.null(.pd[[rxDll(.m)]]))
@@ -28,16 +30,16 @@ rxTest({
       expect_lte(.running, 2L)
       # a solve joins its own library only
       .s2 <- rxSolve(.m2, .ev)
-      expect_true(is.null(rxode2:::.rxCompileAsyncEnv$pend[[rxDll(.m2)]]))
-      expect_false(is.null(rxode2:::.rxCompileAsyncEnv$pend[[rxDll(.m1)]]))
+      expect_true(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m2)]]))
+      expect_false(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m1)]]))
       # the same model again joins its pending build
       .m3b <- rxode2(.txt("0.733"))
-      expect_true(is.null(rxode2:::.rxCompileAsyncEnv$pend[[rxDll(.m3)]]))
+      expect_true(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m3)]]))
       # one model joined on its own
-      expect_true(rxode2:::.rxCompileAsyncJoinModel(.m1))
-      expect_false(rxode2:::.rxCompileAsyncJoinModel(.m1))
-      rxode2:::.rxCompileAsyncEnd(.tok)
-      expect_length(rxode2:::.rxCompileAsyncEnv$pend, 0L)
+      expect_true(.rxi(".rxCompileAsyncJoinModel")(.m1))
+      expect_false(.rxi(".rxCompileAsyncJoinModel")(.m1))
+      .rxi(".rxCompileAsyncEnd")(.tok)
+      expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
       .s1 <- as.data.frame(rxSolve(.m1, .ev))
     })
     # the same model compiled in the foreground, from scratch: its library is removed
@@ -56,11 +58,11 @@ rxTest({
   test_that("a background build that fails is reported when it is joined", {
     .txt <- sprintf("a = 0.4127; d/dt(x) = -a*x + 0*%s", .nonce())
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L, rxode2.compile.O = "zz"), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
+      .tok <- .rxi(".rxCompileAsyncBegin")()
       .m <- suppressMessages(rxode2(.txt))
-      expect_false(is.null(rxode2:::.rxCompileAsyncEnv$pend[[rxDll(.m)]]))
-      expect_error(suppressMessages(rxode2:::.rxCompileAsyncEnd(.tok)), "error building model")
-      expect_length(rxode2:::.rxCompileAsyncEnv$pend, 0L)
+      expect_false(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m)]]))
+      expect_error(suppressMessages(.rxi(".rxCompileAsyncEnd")(.tok)), "error building model")
+      expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
     })
   })
 
@@ -68,7 +70,7 @@ rxTest({
     # this .Call entry joins the pending build before binding the model's
     # functions; a failed build must not abort R there
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L, rxode2.compile.O = "zz"), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
+      .tok <- .rxi(".rxCompileAsyncBegin")()
       .m <- suppressMessages(rxode2(paste0("a = 0.53811; d/dt(x) = -a*x + 0*", .nonce())))
       .tr <- rxModelVars(.m)$trans
       expect_error(
@@ -77,8 +79,8 @@ rxTest({
         ),
         "error building model"
       )
-      expect_length(rxode2:::.rxCompileAsyncEnv$pend, 0L)
-      suppressMessages(rxode2:::.rxCompileAsyncEnd(.tok))
+      expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
+      suppressMessages(.rxi(".rxCompileAsyncEnd")(.tok))
     })
   })
 
@@ -97,20 +99,20 @@ rxTest({
     })
     .msgAsync <- NULL
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L, rxode2.compile.O = "zz"), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
-      on.exit(suppressMessages(try(rxode2:::.rxCompileAsyncEnd(.tok), silent = TRUE)), add = TRUE)
+      .tok <- .rxi(".rxCompileAsyncBegin")()
+      on.exit(suppressMessages(try(.rxi(".rxCompileAsyncEnd")(.tok), silent = TRUE)), add = TRUE)
       .m <- rxode2(.txt)
-      expect_false(is.null(rxode2:::.rxCompileAsyncEnv$pend[[rxDll(.m)]]))
+      expect_false(is.null(.rxi(".rxCompileAsyncEnv")$pend[[rxDll(.m)]]))
       .e <- tryCatch(
-        withCallingHandlers(rxode2:::.rxCompileAsyncJoinModel(.m), message = function(m) {
+        withCallingHandlers(.rxi(".rxCompileAsyncJoinModel")(.m), message = function(m) {
           .msgAsync <<- c(.msgAsync, conditionMessage(m))
           invokeRestart("muffleMessage")
         }),
         error = function(e) conditionMessage(e)
       )
       expect_match(.e, "error building model")
-      expect_length(rxode2:::.rxCompileAsyncEnv$pend, 0L)
-      rxode2:::.rxCompileAsyncEnd(.tok)
+      expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
+      .rxi(".rxCompileAsyncEnd")(.tok)
     })
     # the same report: its headline and the pointers to rxLastCompile()
     .head <- function(.m) sum(trimws(.m) == "Error building the model: error building model")
@@ -137,11 +139,11 @@ rxTest({
     unlink(.dll)
     expect_false(file.exists(.dll))
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
+      .tok <- .rxi(".rxCompileAsyncBegin")()
       .m2 <- suppressMessages(rxode2(rxNorm(.m1)))
       expect_identical(rxDll(.m2), .dll)
-      expect_false(is.null(rxode2:::.rxCompileAsyncEnv$pend[[.dll]]))
-      expect_no_error(rxode2:::.rxCompileAsyncEnd(.tok))
+      expect_false(is.null(.rxi(".rxCompileAsyncEnv")$pend[[.dll]]))
+      expect_no_error(.rxi(".rxCompileAsyncEnd")(.tok))
     })
     expect_true(file.exists(.dll))
     expect_equal(rxSolve(.m2, .ev)$y, .s1$y)
@@ -149,31 +151,31 @@ rxTest({
     .mv <- rxModelVars(.m1)
     .mvF <- .mv
     .mvF$md5[["file_md5"]] <- "0"
-    expect_true(rxode2:::.rxCompileSameModelVars(.mv, .mvF))
+    expect_true(.rxi(".rxCompileSameModelVars")(.mv, .mvF))
     .mvF$md5[["parsed_md5"]] <- "0"
-    expect_true(rxode2:::.rxCompileSameModelVars(.mv, .mvF))
+    expect_true(.rxi(".rxCompileSameModelVars")(.mv, .mvF))
     .mvP <- .mv
     .mvP$trans[["prefix"]] <- "rx_0_"
-    expect_false(rxode2:::.rxCompileSameModelVars(.mv, .mvP))
+    expect_false(.rxi(".rxCompileSameModelVars")(.mv, .mvP))
     .mvS <- .mv
     .mvS$state <- c(.mvS$state, "zz")
-    expect_false(rxode2:::.rxCompileSameModelVars(.mv, .mvS))
+    expect_false(.rxi(".rxCompileSameModelVars")(.mv, .mvS))
   })
 
   test_that("compiles are synchronous outside a scope or when off", {
-    expect_false(rxode2:::.rxCompileAsyncOn())
+    expect_false(.rxi(".rxCompileAsyncOn")())
     # off by default: a scope alone does not start background builds
-    expect_identical(rxode2:::.rxCompileAsyncJobs(), 0L)
-    .tok0 <- rxode2:::.rxCompileAsyncBegin()
-    expect_false(rxode2:::.rxCompileAsyncOn())
+    expect_identical(.rxi(".rxCompileAsyncJobs")(), 0L)
+    .tok0 <- .rxi(".rxCompileAsyncBegin")()
+    expect_false(.rxi(".rxCompileAsyncOn")())
     .m0 <- suppressMessages(rxode2(sprintf("a = 0.4130; d/dt(x) = -a*x + 0*%s", .nonce())))
-    expect_length(rxode2:::.rxCompileAsyncEnv$pend, 0L)
+    expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
     expect_true(file.exists(rxDll(.m0)))
-    rxode2:::.rxCompileAsyncEnd(.tok0)
+    .rxi(".rxCompileAsyncEnd")(.tok0)
     withr::with_options(list(rxode2.compile.async = FALSE), {
-      .tok <- rxode2:::.rxCompileAsyncBegin()
-      expect_false(rxode2:::.rxCompileAsyncOn())
-      rxode2:::.rxCompileAsyncEnd(.tok)
+      .tok <- .rxi(".rxCompileAsyncBegin")()
+      expect_false(.rxi(".rxCompileAsyncOn")())
+      .rxi(".rxCompileAsyncEnd")(.tok)
     })
   })
 })
