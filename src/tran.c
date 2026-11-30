@@ -71,6 +71,8 @@ const char *lastStr;
 int lastStrLoc=0;
 
 SEXP _goodFuns;
+// rxImpureFun() names (and their C spellings) for the subject-level tags
+SEXP _rxScImpure = NULL;
 // rc_dup_str() copies: each its own allocation, so a copy held while more are
 // made stays valid (a vLines buffer moves when it grows, which left an
 // earlier copy dangling)
@@ -153,6 +155,7 @@ int lastSyntaxErrorLine=0;
 void updateSyntaxCol(void);
 
 #include "parseVars.h"
+#include "parseSubjConst.h"
 
 char *gBuf;
 int gBufFree=0;
@@ -430,6 +433,16 @@ void parseFree(int last) {
   R_Free(tb.stmtR0);
   R_Free(tb.stmtRn);
   R_Free(tb.stmtRef);
+  R_Free(tb.lnTime);
+  R_Free(tb.lnR0);
+  R_Free(tb.lnRn);
+  R_Free(tb.lnLhs);
+  R_Free(tb.lnRef);
+  R_Free(tb.spC);
+  R_Free(tb.spElse);
+  R_Free(tb.spE);
+  R_Free(tb.spW);
+  R_Free(tb.spStack);
   R_Free(tb.si);
   R_Free(tb.sin);
   R_Free(tb.strValI);
@@ -518,6 +531,17 @@ void reset(void) {
   tb.stmtR0  = R_Calloc(MXSYM, int);
   tb.stmtRn  = R_Calloc(MXSYM, int);
   tb.stmtRef = R_Calloc(MXSYM, int);
+  tb.lnTime  = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnR0    = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnRn    = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnLhs   = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  for (int _i = 0; _i < MXSYM; ++_i) tb.lnLhs[_i] = -1;
+  tb.lnRef   = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spC     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spElse  = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spE     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spW     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spStack = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.didxn  = 1;
   tb.si     = R_Calloc(MXDER, int);
   tb.sin    = R_Calloc(MXDER, int);
@@ -614,6 +638,13 @@ void reset(void) {
   tb.curIndLin  = 0;
   tb.curLhs     = -1;
   tb.nCond      = 0;
+  tb.lnAlloc    = MXSYM;
+  tb.lnRefN     = 0;
+  tb.lnRefAlloc = MXSYM;
+  tb.inCond     = 0;
+  tb.spN        = 0;
+  tb.spAlloc    = MXSYM;
+  tb.spStackN   = 0;
   tb.hasDelay   = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
@@ -817,6 +848,14 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
      see the comment on _rxode2parse_preserve() in codegen.c for why this
      cannot be a PROTECT */
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  {
+    rxProtectGuard;
+    SEXP ns = rxP(R_FindNamespace(rxP(Rf_mkString("rxode2"))));
+    SEXP call = rxP(Rf_lang1(Rf_install(".rxImpureFunNames")));
+    SEXP res = rxP(Rf_eval(call, ns));
+    _rxScImpure = (TYPEOF(res) == STRSXP) ? _rxode2parse_preserve(res) : NULL;
+    rxUPAll();
+  }
   // Make sure buffers are initialized.
   isEsc=INTEGER(isEscIn)[0];
   fullPrint=INTEGER(fullPrintIn)[0];
@@ -910,6 +949,74 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   rxUP(1);
   _rxode2parse_unprotect();
   return lst;
+}
+
+#include "subjConst.h"
+
+// The subject-level classification (#1726) of the model parsed last, for tests.
+SEXP _rxode2_rxSubjConstInfo(void) {
+  rxProtectGuard;
+  if (!sbPm.o) {
+    _rxode2parse_unprotect();
+    err_trans("model no longer loaded in memory");
+  }
+  scClassify(1);
+  int nu = scInfo.nUnit;
+  SEXP lines = rxP(Rf_allocVector(STRSXP, sbPm.n));
+  SEXP unit = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    SET_STRING_ELT(lines, i, Rf_mkChar(sbPm.line[i]));
+    INTEGER(unit)[i] = scInfo.unit[i] + 1;
+  }
+  SEXP cand = rxP(Rf_allocVector(LGLSXP, nu));
+  SEXP out = rxP(Rf_allocVector(VECSXP, nu));
+  SEXP leaf = rxP(Rf_allocVector(VECSXP, nu));
+  for (int u = 0; u < nu; ++u) {
+    LOGICAL(cand)[u] = scInfo.uCand[u];
+    SEXP o = rxP(Rf_allocVector(STRSXP, scInfo.uOutN[u]));
+    for (int k = 0; k < scInfo.uOutN[u]; ++k) {
+      SET_STRING_ELT(o, k, Rf_mkChar(tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + k]]));
+    }
+    SET_VECTOR_ELT(out, u, o);
+    SEXP l = rxP(Rf_allocVector(STRSXP, scInfo.uLeafN[u]));
+    for (int k = 0; k < scInfo.uLeafN[u]; ++k) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + k];
+      for (int v = 0; v < NV; ++v) {
+        if (scInfo.parIdx[v] == p) {
+          SET_STRING_ELT(l, k, Rf_mkChar(tb.ss.line[v]));
+          break;
+        }
+      }
+    }
+    SET_VECTOR_ELT(leaf, u, l);
+    rxUP(2);
+  }
+  SEXP ret = rxP(Rf_allocVector(VECSXP, 7));
+  SEXP nm = rxP(Rf_allocVector(STRSXP, 7));
+  SEXP ltime = rxP(Rf_allocVector(LGLSXP, sbPm.n));
+  SEXP ltype = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    LOGICAL(ltime)[i] = tb.lnTime[i];
+    INTEGER(ltype)[i] = sbPm.lType[i];
+  }
+  SET_VECTOR_ELT(ret, 5, ltime);
+  SET_STRING_ELT(nm, 5, Rf_mkChar("time"));
+  SET_VECTOR_ELT(ret, 6, ltype);
+  SET_STRING_ELT(nm, 6, Rf_mkChar("type"));
+  SET_VECTOR_ELT(ret, 0, lines);
+  SET_STRING_ELT(nm, 0, Rf_mkChar("line"));
+  SET_VECTOR_ELT(ret, 1, unit);
+  SET_STRING_ELT(nm, 1, Rf_mkChar("unit"));
+  SET_VECTOR_ELT(ret, 2, cand);
+  SET_STRING_ELT(nm, 2, Rf_mkChar("cand"));
+  SET_VECTOR_ELT(ret, 3, out);
+  SET_STRING_ELT(nm, 3, Rf_mkChar("out"));
+  SET_VECTOR_ELT(ret, 4, leaf);
+  SET_STRING_ELT(nm, 4, Rf_mkChar("leaf"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  scInfoFree();
+  rxUPAll();
+  return ret;
 }
 
 SEXP _rxode2_parseModel(SEXP type){
