@@ -17,6 +17,12 @@ rxTest({
     .cen <- function(t) 100 / 0.9 * (exp(-0.1 * t) - exp(-t))
     # rows at t = 1 and t = 3: depot, central, central
     .exact <- c(100 * exp(-1), .cen(1), .cen(2) * exp(-0.1))
+    .check <- function(.s, .tol, .lab) {
+      expect_identical(.s$time, c(0, 1, 3), label = .lab)
+      expect_identical(.s$depot[c(1, 3)], c(100, 0), label = .lab)
+      expect_identical(.s$central[1], 0, label = .lab)
+      expect_lt(max(abs(c(.s$depot[2], .s$central[2:3]) / .exact - 1)), .tol, label = .lab)
+    }
     # vv needs coordinate-momentum state pairs and these adjoint methods need
     # the adjoint expansion, so they refuse this model
     .refused <- c(
@@ -35,16 +41,18 @@ rxTest({
     .firstOrder <- c("euler", "eulers", "backwardEuler")
     .secondOrder <- c("heun", "heuns", "midpoint", "midpoints", "ssp22", "trapz", "sb3a", "sb3am4", "em", "iem", "sem")
     .methods <- setdiff(names(odeMethodToInt(NULL)), .refused)
-    expect_gt(length(.methods), 150L)
+    expect_length(.methods, 169L)
     for (.meth in .methods) {
-      .s <- suppressWarnings(rxSolve(
-        .m,
-        c(ka = 1, k = 0.1),
-        .d,
-        method = .meth,
-        addDosing = TRUE,
-        returnType = "data.frame"
-      ))
+      expect_no_warning(
+        .s <- rxSolve(
+          .m,
+          c(ka = 1, k = 0.1),
+          .d,
+          method = !!.meth,
+          addDosing = TRUE,
+          returnType = "data.frame"
+        )
+      )
       .tol <- if (.meth %in% .firstOrder) {
         1e-2
       } else if (.meth %in% .secondOrder) {
@@ -52,10 +60,22 @@ rxTest({
       } else {
         1e-5
       }
-      expect_identical(.s$time, c(0, 1, 3), label = .meth)
-      expect_identical(.s$depot[c(1, 3)], c(100, 0), label = .meth)
-      expect_identical(.s$central[1], 0, label = .meth)
-      expect_lt(max(abs(c(.s$depot[2], .s$central[2:3]) / .exact - 1)), .tol, label = .meth)
+      .check(.s, .tol, .meth)
+    }
+    # cvode and dop853 solve with dense output in drivers of their own
+    for (.meth in c("cvode", "dop853")) {
+      expect_no_warning(
+        .s <- rxSolve(
+          .m,
+          c(ka = 1, k = 0.1),
+          .d,
+          method = !!.meth,
+          dense = TRUE,
+          addDosing = TRUE,
+          returnType = "data.frame"
+        )
+      )
+      .check(.s, 1e-5, paste(.meth, "dense"))
     }
     for (.meth in .refused) {
       expect_error(
