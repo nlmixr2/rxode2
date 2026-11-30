@@ -19,7 +19,9 @@ rxTest({
     tryCatch(
       {
         .w <- capture_warnings(
-          .o <- capture.output(.s <- rxSolve(m, d, params = .fsPar, method = method, cores = cores))
+          .o <- capture.output(
+            .s <- rxSolve(m, d, params = .fsPar, method = method, cores = cores, checkModeledRateDur = FALSE)
+          )
         )
         list(d = as.data.frame(.s), w = .w, o = .o)
       },
@@ -30,7 +32,9 @@ rxTest({
   .nfSolve <- function(m, d, params, method) {
     tryCatch(
       {
-        .w <- capture_warnings(.o <- capture.output(.s <- rxSolve(m, d, params = params, method = method)))
+        .w <- capture_warnings(
+          .o <- capture.output(.s <- rxSolve(m, d, params = params, method = method, checkModeledRateDur = FALSE))
+        )
         list(d = as.data.frame(.s), w = .w, o = .o)
       },
       error = conditionMessage
@@ -345,6 +349,7 @@ rxTest({
     # with the solver's failure as well, since they carried the state on.
     # liblsoda fails the subject itself when intdy() cannot interpolate.
     .liblsoda <- "^\\[IDID=-3, illegal input detected \\(see printed message\\)\\.\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
+    # the GPU methods report their device integrator's step-size failure
     .gpu <- "^\\[IDID=-2, the device integrator step size fell below its minimum\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
     .own <- c(
       gpuT54 = .gpu,

@@ -58,25 +58,27 @@ static inline int handleFunctionTransit(transFunctions *tf) {
 }
 
 
+// Whether tf->v is r<dist>, rx<dist> or ri<dist>; sets tf->isInd for ri<dist>.
+static inline int isRandomFamily(transFunctions *tf, const char *r, const char *rx,
+                                 const char *ri) {
+  if (!strcmp(r, tf->v) || !strcmp(rx, tf->v)) return 1;
+  if (!strcmp(ri, tf->v)) {
+    tf->isInd = 1;
+    return 1;
+  }
+  return 0;
+}
+
 static inline int isRxnormOrRelatedNode(transFunctions *tf) {
-  return (tf->isNorm = !strcmp("rnorm", tf->v) ||
-          !strcmp("rxnorm", tf->v) || (tf->isInd = !strcmp("rinorm", tf->v))) ||
-    (tf->isNormV = !strcmp("rnormV", tf->v) ||
-     !strcmp("rxnormV", tf->v) || (tf->isInd = !strcmp("rinormV", tf->v))) ||
-    (tf->isCauchy = !strcmp("rxcauchy", tf->v) || (tf->isInd = !strcmp("ricauchy", tf->v)) ||
-     !strcmp("rcauchy", tf->v)) ||
-    (tf->isF = !strcmp("rxf", tf->v) ||
-     !strcmp("rf", tf->v) || (tf->isInd = !strcmp("rif", tf->v))) ||
-    (tf->isGamma = !strcmp("rxgamma", tf->v) ||
-     !strcmp("rgamma", tf->v) || (tf->isInd = !strcmp("rigamma", tf->v))) ||
-    (tf->isBeta = !strcmp("rxbeta", tf->v) ||
-     !strcmp("rbeta", tf->v) || (tf->isInd = !strcmp("ribeta", tf->v))) ||
-    (tf->isUnif = !strcmp("rxunif", tf->v) ||
-     !strcmp("runif", tf->v) || (tf->isInd = !strcmp("riunif", tf->v))) ||
-    (tf->isWeibull = !strcmp("rxweibull", tf->v) ||
-     !strcmp("rweibull", tf->v) || (tf->isInd = !strcmp("riweibull", tf->v))) ||
-    (tf->isLnorm = !strcmp("rxlnorm", tf->v) ||
-     !strcmp("rlnorm", tf->v) || (tf->isInd = !strcmp("rilnorm", tf->v)));
+  return (tf->isNorm = isRandomFamily(tf, "rnorm", "rxnorm", "rinorm")) ||
+    (tf->isNormV = isRandomFamily(tf, "rnormV", "rxnormV", "rinormV")) ||
+    (tf->isCauchy = isRandomFamily(tf, "rcauchy", "rxcauchy", "ricauchy")) ||
+    (tf->isF = isRandomFamily(tf, "rf", "rxf", "rif")) ||
+    (tf->isGamma = isRandomFamily(tf, "rgamma", "rxgamma", "rigamma")) ||
+    (tf->isBeta = isRandomFamily(tf, "rbeta", "rxbeta", "ribeta")) ||
+    (tf->isUnif = isRandomFamily(tf, "runif", "rxunif", "riunif")) ||
+    (tf->isWeibull = isRandomFamily(tf, "rweibull", "rxweibull", "riweibull")) ||
+    (tf->isLnorm = isRandomFamily(tf, "rlnorm", "rxlnorm", "rilnorm"));
 }
 
 static inline int assertCorrectRxnormArgs2(transFunctions *tf, int nargs) {
@@ -148,7 +150,7 @@ static inline int assertCorrectRxnormArgs(transFunctions *tf, int nargs) {
 static inline int handleFunctionRxnorm(transFunctions *tf) {
   if (isRxnormOrRelatedNode(tf)) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int nargs = getFunctionNargs(tf, 3);
     if (assertCorrectRxnormArgs(tf, nargs)) return 1;
     switch (nargs) {
@@ -227,7 +229,7 @@ static inline int assertCorrectRxchisqArgs(transFunctions *tf, int nargs) {
 static inline int handleFunctionRchisq(transFunctions *tf) {
   if (isRchisqOrRelatedNode(tf)) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int nargs = getFunctionNargs(tf, 3);
     if (assertCorrectRxchisqArgs(tf, nargs)) return 1;
     switch(nargs){
@@ -301,7 +303,7 @@ static inline int assertCorrectGeomArgs(transFunctions *tf, int nargs) {
 static inline int handleFunctionRgeom(transFunctions *tf) {
   if (isRgeomOrRelated(tf)) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int nargs = getFunctionNargs(tf, 3);
     if (assertCorrectGeomArgs(tf, nargs)) return 1;
     if (tf->isInd) {
@@ -325,7 +327,7 @@ static inline int handleFunctionRbinom(transFunctions *tf) {
       !strcmp("rxbinom", tf->v) ||
       (tf->isInd = !strcmp("ribinom", tf->v))) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
     if (ii != 2){
       updateSyntaxCol();
@@ -352,7 +354,7 @@ static inline int handleFunctionRnbinomMu(transFunctions *tf) {
       !strcmp("rxnbinomMu", tf->v) ||
       (tf->isInd = !strcmp("rinbinomMu", tf->v))) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
     if (ii != 2){
       updateSyntaxCol();
@@ -379,7 +381,7 @@ static inline int handleFunctionRnbinom(transFunctions *tf) {
       !strcmp("rxnbinom", tf->v) ||
       (tf->isInd = !strcmp("rinbinom", tf->v))) {
     if (tb.thread != 0) tb.thread = 2;
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
     if (ii != 2){
       updateSyntaxCol();

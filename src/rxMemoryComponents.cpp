@@ -301,6 +301,44 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
                                Named("adjointSsState") = nc * (double)neq * sizeof(double));
 }
 
+//' Report the byte sizes of the spline/pchip covariate knot buffers
+//'
+//' The knot times, values and derivatives (doubles) and knot counts (ints)
+//' that \code{rxSplineCovSetup()} (\code{src/approx.cpp}) lays out like
+//' \code{gcov}, one block per distinct covariate pointer.
+//'
+//' @param ncov Number of time-varying covariates.
+//' @param nallTotal Total events of one simulation across subjects.
+//' @return Named numeric vector with \code{splineCov} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
+  return NumericVector::create(Named("splineCov") = static_cast<double>(ncov) * nallTotal *
+                               (3.0 * sizeof(double) + sizeof(int)));
+}
+
+//' Report the bytes of the subject-level values region of gsolve
+//'
+//' The values of the model lines computed once per subject (#1726) take
+//' \code{nSubjConst} doubles per thread at the end of gsolve
+//' (\code{rxMemLayoutSubjConst()}), on top of what \code{rxMemoryComponents_()}
+//' reports.
+//'
+//' @param nSubjConst Doubles per thread (the model's \code{subjConst} flag).
+//' @param cores Number of parallel OMP threads.
+//' @param npars Number of model parameters.
+//' @return Named numeric vector with \code{subjConst} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySubjConstComponents_(int nSubjConst, int cores, int npars) {
+  rx_mem_layout _mem;
+  _mem.gsolve_total = 0;
+  _mem.gon_total = 0;
+  rxMemLayoutSubjConst(&_mem, nSubjConst, cores, npars);
+  return NumericVector::create(Named("subjConst") = (double)_mem.n12 * sizeof(double) +
+                               (double)_mem.n12i * sizeof(int));
+}
+
 //' Report the byte sizes of a GPU method's solve allocations
 //'
 //' The GPU methods (codes 110-114) allocate per slot (\code{gpuBatch}
