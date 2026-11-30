@@ -3847,7 +3847,7 @@ rxSolve.default <- function(
   events = NULL,
   inits = NULL,
   ...,
-  indOwnAlloc = TRUE,
+  indOwnAlloc = NA,
   theta = NULL,
   eta = NULL,
   envir = parent.frame()

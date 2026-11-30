@@ -209,6 +209,12 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     nMtime = as.integer(.mv[["nMtime"]]),
     nLlik = as.integer(.flags["nLlik"]),
     nIndSim = as.integer(.flags["nIndSim"]),
+    # models compiled before #1726 have no subjConst flag
+    nSubjConst = if (is.na(.flags["subjConst"])) {
+      0L
+    } else {
+      as.integer(.flags["subjConst"])
+    },
     doIndLin = .rxMemDoIndLin(.mv),
     nDelayState = .rxMemNDelayState(.mv),
     # op->indOwnAlloc defaults to this parser flag (src/rxData.cpp), so the
@@ -781,6 +787,14 @@ rxMemoryEstimate <- function(
       rxMemorySplineCovComponents_(as.integer(ncov), as.double(.solveNallTotal))
     )
   }
+  # the subject-level values at the end of gsolve and their int headers and
+  # parameter kinds at the end of gon (#1726)
+  if (!is.null(model)) {
+    .sizes <- c(
+      .sizes,
+      rxMemorySubjConstComponents_(.mi$nSubjConst, as.integer(cores), as.integer(.mi$npars))
+    )
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -843,7 +857,9 @@ rxMemoryEstimate <- function(
     "gpuHostWork",
     "gpuHostState",
     "gpuSlotWork",
-    "gpuStage"
+    "gpuStage",
+    # per thread, not per subject
+    "subjConst"
   )
   .fixed <- sum(vapply(.est[intersect(names(.est), .fixedNames)], as.numeric, numeric(1)))
   .memPerSub <- (as.numeric(.est$total) - .fixed) / max(1L, .est$effectiveSubs)
@@ -923,6 +939,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     adjointWork = "adjointWork (per-thread adjoint backward-work arena)",
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
     splineCov = "splineCov (spline/pchip covariate knots)",
+    subjConst = "subjConst (subject-level model values, per thread)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",
