@@ -609,6 +609,10 @@ struct rx_solving_options_ind_s {
   // filled before the latest one is stale for every model, so each pool
   // model's own block is invalidated without the caller tracking them.
   int     subjConstEpoch;
+  // 1 + the rx_get_thread() slot of the thread this subject was last set up
+  // on (_setIndPointersByThread()), 0 = none: code called per record (eg
+  // linCmt()) can index its per-thread pools without a thread-local read.
+  int     solveThread;
 };
 
 typedef struct rx_solve_s {

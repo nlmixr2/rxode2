@@ -1785,9 +1785,25 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   INTEGER(ret)[1] = b;
   return ret;
 }
-static inline int _rxTid(void) {
+// This thread's id: the external driver's override, else OpenMP's.  The
+// override is thread_local in a dlopen()ed library, so each read calls
+// __tls_get_addr, which glibc can send down its slow path for the rest of the
+// session once a later library with thread-local storage is loaded; per-subject
+// setup reads it once (_setIndPointersByThread).
+static inline int _rxTidRaw(void) {
   int t = _rxThreadIdOverride;
   if (t < 0) t = omp_get_thread_num();
+  return t;
+}
+
+// rx_get_thread(mx) (rxomp.h) of an id already read
+static inline int _rxTidMx(int t, int mx) {
+  if (t < 0) return 0;
+  if (t < mx) return t;
+  return (mx > 0) ? mx - 1 : 0;
+}
+
+static inline int _rxTidOf(int t) {
   if (t < 0) return 0;
   // Every `_globals` per-thread slice is sized by op->cores, recorded in
   // nInfusionRateThreads when they are allocated, and op->cores is the
@@ -1805,9 +1821,13 @@ static inline int _rxTid(void) {
   return (t < mx) ? t : mx - 1;
 }
 
+static inline int _rxTid(void) {
+  return _rxTidOf(_rxTidRaw());
+}
+
 // The thread's slice of the subject-level model values (#1726); the values are
 // keyed on the parameters they read, so a thread's subjects can share it.
-static inline void rxSubjConstPoint(rx_solving_options_ind *ind, int nSubjConst) {
+static inline void rxSubjConstPoint(rx_solving_options_ind *ind, int nSubjConst, int t) {
   if (ind->subjConstUser != NULL) {
     // the caller's block for the model it runs (rxSetIndCache)
     ind->subjConst = ind->subjConstUser;
@@ -1821,43 +1841,43 @@ static inline void rxSubjConstPoint(rx_solving_options_ind *ind, int nSubjConst)
     ind->subjConstI = NULL;
     return;
   }
-  ind->subjConst = _globals.gSubjConst + (int64_t)nSubjConst * _rxTid();
+  ind->subjConst = _globals.gSubjConst + (int64_t)nSubjConst * t;
   ind->subjConstN = nSubjConst;
-  ind->subjConstI = _globals.gSubjConstI + (int64_t)RX_SC_IHEAD * _rxTid();
+  ind->subjConstI = _globals.gSubjConstI + (int64_t)RX_SC_IHEAD * t;
 }
 
-static inline double *getLinCmtSaveThread() {
+static inline double *getLinCmtSaveThread(int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return _globals.gLinSave + (op->numLinSens+op->numLin)*_rxTid();
+  return _globals.gLinSave + (op->numLinSens+op->numLin)*t;
 }
 
-static inline double *getLinCmtDummyThread() {
+static inline double *getLinCmtDummyThread(int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return _globals.gLinDummy + (op->neq)*_rxTid();
+  return _globals.gLinDummy + (op->neq)*t;
 }
 
-static inline double *getAlagFamilyPointerFromThreadId(double *ptr) {
+static inline double *getAlagFamilyPointerFromThreadId(double *ptr, int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return ptr + (op->neq + op->extraCmt)*_rxTid();
+  return ptr + (op->neq + op->extraCmt)*t;
 }
 
-static inline double *getInfusionRateThread() {
-  return _globals.gInfusionRate[_rxTid()];
+static inline double *getInfusionRateThread(int t) {
+  return _globals.gInfusionRate[t];
 }
 
-static inline double *getTlastSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gTlastS);
+static inline double *getTlastSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gTlastS, t);
 }
 
-static inline double *getTfirstSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gTfirstS);
+static inline double *getTfirstSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gTfirstS, t);
 }
 
-static inline double *getCurDoseSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gCurDoseS);
+static inline double *getCurDoseSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gCurDoseS, t);
 }
 
 extern rx_solving_options_ind **inds_threadCur;
@@ -1866,11 +1886,14 @@ extern rx_solving_options_ind **inds_threadSubj;
 extern int inds_threadSubjN;
 
 // The individual this thread is currently solving, or NULL between solves.
-static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
+static inline rx_solving_options_ind **curIndSlotT(int _t) {
   if (inds_threadCur == NULL) return NULL;
-  int _t = rx_get_thread(op->cores);
   if (_t < 0 || _t >= inds_threadCurN) return NULL;
   return inds_threadCur + _t;
+}
+
+static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
+  return curIndSlotT(rx_get_thread(op->cores));
 }
 
 // Point this individual at the scratch belonging to the thread solving it.
@@ -1886,48 +1909,54 @@ static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  inds_thread[rx_get_thread(op->cores)] = *ind;
+  // the thread id, read once (see _rxTidRaw()): _tg is rx_get_thread(op->cores)
+  // and t is _rxTid()
+  int _raw = _rxTidRaw();
+  int _tg = _rxTidMx(_raw, op->cores);
+  int t = _rxTidOf(_raw);
+  ind->solveThread = _tg + 1;
+  inds_thread[_tg] = *ind;
   // the random-number helpers read the subject itself through this slot
-  int _tSubj = rx_get_thread(op->cores);
+  int _tSubj = _tg;
   if (_tSubj < inds_threadSubjN) inds_threadSubj[_tSubj] = ind;
   // ... and the individual itself, for writes that have to reach the subject
   // rather than the copy (atolRtolFactorC_'s sticky tolerance factor).
-  rx_solving_options_ind **_cur = curIndSlot(op);
+  rx_solving_options_ind **_cur = curIndSlotT(_tg);
   if (_cur != NULL) *_cur = ind;
   int ncmt = (op->neq + op->extraCmt);
   if (ncmt) {
-    ind->InfusionRate = getInfusionRateThread();
-    ind->tlastS = getTlastSThread();
-    ind->tfirstS = getTfirstSThread();
-    ind->curDoseS = getCurDoseSThread();
-    ind->linCmtSave = getLinCmtSaveThread();
-    ind->linCmtDummy = getLinCmtDummyThread();
+    ind->InfusionRate = getInfusionRateThread(t);
+    ind->tlastS = getTlastSThread(t);
+    ind->tfirstS = getTfirstSThread(t);
+    ind->curDoseS = getCurDoseSThread(t);
+    ind->linCmtSave = getLinCmtSaveThread(t);
+    ind->linCmtDummy = getLinCmtDummyThread(t);
 
-    ind->ignoredDoses = _globals.ignoredDoses[_rxTid()];
-    ind->ignoredDosesN = &(_globals.nIgnoredDoses[_rxTid()]);
+    ind->ignoredDoses = _globals.ignoredDoses[t];
+    ind->ignoredDosesN = &(_globals.nIgnoredDoses[t]);
     ind->ignoredDosesN[0] = 0; // reset
-    ind->ignoredDosesAllocN = &(_globals.nAllocIgnoredDoses[_rxTid()]);
+    ind->ignoredDosesAllocN = &(_globals.nAllocIgnoredDoses[t]);
 
-    ind->pendingDoses = _globals.pendingDoses[_rxTid()];
-    ind->pendingDosesN = &(_globals.nPendingDoses[_rxTid()]);
+    ind->pendingDoses = _globals.pendingDoses[t];
+    ind->pendingDosesN = &(_globals.nPendingDoses[t]);
     ind->pendingDosesN[0] = 0; // reset
-    ind->pendingDosesAllocN = &(_globals.nAllocPendingDoses[_rxTid()]);
+    ind->pendingDosesAllocN = &(_globals.nAllocPendingDoses[t]);
 
-    ind->extraDoseN = &(_globals.extraDoseN[_rxTid()]);
+    ind->extraDoseN = &(_globals.extraDoseN[t]);
     ind->extraDoseN[0] = 0; //reset
-    ind->extraDoseAllocN = &(_globals.extraDoseAllocN[_rxTid()]);
-    ind->extraDoseTimeIdx = _globals.extraDoseTimeIdx[_rxTid()];
-    ind->extraDoseTime = _globals.extraDoseTime[_rxTid()];
-    ind->extraDoseEvid = _globals.extraDoseEvid[_rxTid()];
-    ind->extraDoseDose = _globals.extraDoseDose[_rxTid()];
+    ind->extraDoseAllocN = &(_globals.extraDoseAllocN[t]);
+    ind->extraDoseTimeIdx = _globals.extraDoseTimeIdx[t];
+    ind->extraDoseTime = _globals.extraDoseTime[t];
+    ind->extraDoseEvid = _globals.extraDoseEvid[t];
+    ind->extraDoseDose = _globals.extraDoseDose[t];
     ind->idxExtra = 0;
     ind->extraSorted = 0;
 
-    ind->on = _globals.gon + ncmt*_rxTid();
-    ind->solveSave = _globals.gSolveSave + op->neq*_rxTid();
-    ind->solveLast = _globals.gSolveLast + op->neq*_rxTid();
-    ind->solveLast2 = _globals.gSolveLast2 + op->neq*_rxTid();
-    ind->esPendingJump = _globals.gEsPendingJump + op->neq*_rxTid();
+    ind->on = _globals.gon + ncmt*t;
+    ind->solveSave = _globals.gSolveSave + op->neq*t;
+    ind->solveLast = _globals.gSolveLast + op->neq*t;
+    ind->solveLast2 = _globals.gSolveLast2 + op->neq*t;
+    ind->esPendingJump = _globals.gEsPendingJump + op->neq*t;
   } else {
     ind->InfusionRate = NULL;
     ind->tlastS = NULL;
@@ -1941,24 +1970,24 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
     ind->linCmtSave = NULL;
   }
   if (rx->nMtime > 0) {
-    ind->mtime0 = _globals.gmtime0 + rx->nMtime * _rxTid();
+    ind->mtime0 = _globals.gmtime0 + rx->nMtime * t;
   } else {
     ind->mtime0 = NULL;
   }
   if (!ind->indOwnAlloc) {
-    ind->timeThread = _globals.timeThread + rx->maxAllTimes*_rxTid();
+    ind->timeThread = _globals.timeThread + rx->maxAllTimes*t;
   }
-  ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*_rxTid();
-  ind->lhs = _globals.glhs+op->nlhs*_rxTid();
-  rxSubjConstPoint(ind, rx->nSubjConst);
+  ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*t;
+  ind->lhs = _globals.glhs+op->nlhs*t;
+  rxSubjConstPoint(ind, rx->nSubjConst, t);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
   // apply any sticky loosening.  No conditional needed here: tolFactor
   // is always valid (set to 1.0 by setupRxInd() on first allocation).
-  ind->atol2  = _globals.gatol2Thread  + op->neq * _rxTid();
-  ind->rtol2  = _globals.grtol2Thread  + op->neq * _rxTid();
-  ind->ssAtol = _globals.gssAtolThread + op->neq * _rxTid();
-  ind->ssRtol = _globals.gssRtolThread + op->neq * _rxTid();
+  ind->atol2  = _globals.gatol2Thread  + op->neq * t;
+  ind->rtol2  = _globals.grtol2Thread  + op->neq * t;
+  ind->ssAtol = _globals.gssAtolThread + op->neq * t;
+  ind->ssRtol = _globals.gssRtolThread + op->neq * t;
 }
 
 extern "C" void setZeroMatrix(int which) {
@@ -1980,6 +2009,9 @@ double maxAtolRtolFactor = 0.1;
 // before the flag): ros54p evaluates df/dt only then or with a covariate
 // changing over the interval
 extern "C" int rxModelTimeDep = 1;
+// the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
+// 1 until a solve sets it, so updateSolve() keeps its push state then
+extern "C" int rxModelEvidPush = 1;
 extern "C" int rxGpuSolveClaim(const char *key);
 extern "C" int rxGpuSolveSlots(void);
 extern "C" void rxGpuSolveOneThread(void);
@@ -4626,6 +4658,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->autoStiffNonsti = 0;
   ind->autoStiffNaccpt = 0;
   ind->autoBackoff     = 0;
+  ind->solveThread     = 0;
   if (first){
     ind->solveTime  = 0.0;
     ind->nBadDose = 0;
@@ -6300,6 +6333,7 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           ind->subjConstI = NULL;
           ind->subjConstUserI = NULL;
           ind->subjConstEpoch = 0;
+          ind->solveThread = 0;
           curSolve += (int64_t)(op->neq)*ind->n_all_times;
           if (!op->indOwnAlloc) ind->ix = &_globals.gix[curIdx];
           curEvent += eLen;
@@ -7605,6 +7639,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
+    rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
     // Build the delay-history column map: record dense history only for the ODE
@@ -9167,12 +9202,13 @@ void rxAssignPtr(SEXP object = R_NilValue){
 }
 
 extern "C" void updateExtraDoseGlobals(rx_solving_options_ind* ind) {
-  _globals.ignoredDoses[_rxTid()] = ind->ignoredDoses;
-  _globals.pendingDoses[_rxTid()] = ind->pendingDoses;
-  _globals.extraDoseTimeIdx[_rxTid()] = ind->extraDoseTimeIdx;
-  _globals.extraDoseTime[_rxTid()] = ind->extraDoseTime;
-  _globals.extraDoseEvid[_rxTid()] = ind->extraDoseEvid;
-  _globals.extraDoseDose[_rxTid()] = ind->extraDoseDose;
+  int t = _rxTid();
+  _globals.ignoredDoses[t] = ind->ignoredDoses;
+  _globals.pendingDoses[t] = ind->pendingDoses;
+  _globals.extraDoseTimeIdx[t] = ind->extraDoseTimeIdx;
+  _globals.extraDoseTime[t] = ind->extraDoseTime;
+  _globals.extraDoseEvid[t] = ind->extraDoseEvid;
+  _globals.extraDoseDose[t] = ind->extraDoseDose;
 }
 
 extern "C" void rxAssignPtrC(SEXP obj){

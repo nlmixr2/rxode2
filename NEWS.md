@@ -317,6 +317,14 @@
 - `_update_par_ptr()`, called by every generated model function, returns
   before its steady-state time check when the model has no covariates (#1726).
 
+- Setting up a subject reads the thread id once instead of once per
+  per-thread buffer.  The id is thread-local storage in a `dlopen()`ed
+  library, which older glibc (2.35, for one) serves on a slow path for the
+  rest of the session once a later library with thread-local storage loads.
+  The subject also records its thread slot (`ind->solveThread`), so code
+  called per record, such as `linCmt()` in rxode2lincmt, can index its
+  per-thread pools without that read (#1726, #1896).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather

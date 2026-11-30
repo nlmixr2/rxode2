@@ -1320,6 +1320,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       ind->subjConstI = NULL;
       ind->subjConstUserI = NULL;
       ind->subjConstEpoch = 0;
+      ind->solveThread = 0;
       _globals.gSubjConst = NULL;
       _globals.gSubjConstI = NULL;
 
