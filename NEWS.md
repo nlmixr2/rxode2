@@ -990,6 +990,13 @@
   Such a dose took its lag from the initial state unless a record sat at its
   data time.  `rxModelVars()$needSort` marks these models with bit 32; a
   model saved before that mark keeps the earlier stops.
+- An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
+  longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
+  after an `mtime()` no longer reads as an `alag()`; the marks now do not
+  depend on the order of the statements.  With the marks cleared, as in
+  5.1.8, a state-dependent `alag()` was not evaluated again at its dose's
+  data time and a state-dependent `dur()` or `rate()` was not computed again
+  at its dose: both kept the value from the initial state.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such
