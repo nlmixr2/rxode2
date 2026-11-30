@@ -2,6 +2,12 @@
 
 ## New features
 
+- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
+  FOCEi inner model) with one LU of the state Jacobian per step instead of
+  the dense LU of the whole state + sensitivity system: the sensitivity
+  Jacobian is block lower triangular with the state Jacobian on its
+  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
+  faster; solves without sensitivities are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

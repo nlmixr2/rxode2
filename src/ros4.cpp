@@ -3,6 +3,7 @@
 #undef max
 #include "odeinter.h"
 #include "odeintDense.h"
+#include "ros4block.h"
 
 #include <boost/numeric/odeint/stepper/rosenbrock4.hpp>
 #include <boost/numeric/odeint/stepper/rosenbrock4_controller.hpp>
@@ -10,6 +11,19 @@
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
 
+
+// ros4's system; with the model's analytic Jacobian, its sensitivity layout
+// for the block solve
+static inline std::pair<rxode2_system, rxode2_system_ros4_second>
+rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, int *neq, int neqOde) {
+  t_calc_jac jac = rxJacFor(c_dydt);
+  auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
+  if (jac != NULL) {
+    sys.second.blkN = rxRos4BlkN;
+    sys.second.blkMax = rxRos4BlkMax;
+  }
+  return sys;
+}
 
 extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
@@ -41,7 +55,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   typedef boost::numeric::ublas::vector<double> state_type;
   typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
 
@@ -55,7 +69,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // a kept step far longer than the relaxation it skips (Robertson)
   keep.acrossDoses = false;
 
-  auto sys = make_rxode2_system_ros4(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde);
   
   double *yp;
   
@@ -287,11 +301,11 @@ extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
 
   typedef boost::numeric::ublas::vector<double> state_type;
   typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], stepper_base_type());
   
-  auto sys = make_rxode2_system_ros4(ind, dydt, rxJacFor(dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, dydt, neq, neqOde);
   
   
   if (neqOde > 0) {
@@ -335,12 +349,12 @@ int rxRos4DenseSegment(rx_solve *rx, rx_solving_options *op, rx_solving_options_
   if (maxdt < 0.0) maxdt = 0.0;
 
   typedef boost::numeric::ublas::vector<double> state_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   typedef boost::numeric::odeint::rosenbrock4_dense_output<error_stepper_type> dense_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], maxdt, stepper_base_type());
   dense_stepper_type dense_stepper(stepper);
-  auto sys = make_rxode2_system_ros4(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde);
 
   double dt = (ind->autoHcur > 0.0) ? ind->autoHcur : (op->HMIN > 0.0 ? op->HMIN : 1e-4);
   sys.first.xout_ = xout;

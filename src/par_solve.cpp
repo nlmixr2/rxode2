@@ -860,6 +860,12 @@ t_dydt dydt = NULL;
 
 t_calc_jac calc_jac = NULL;
 
+// forward-sensitivity layout of the model's states (rxAssignPtr()): blkN
+// states, then blkMax - 1 blocks rx__sens_<state>_BY_..., each in state order;
+// read by ros4's block solve (ros4block.h)
+int rxRos4BlkN = 0;
+int rxRos4BlkMax = 0;
+
 t_calc_lhs calc_lhs = NULL;
 
 // Event ("jump") sensitivities: model-generated total-derivative functions for

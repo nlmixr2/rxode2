@@ -188,11 +188,16 @@ struct rxode2_system_ros4_second {
   t_dydt dydt;
   int *neq;
   int neqOde;
+  // forward-sensitivity layout for rxRosenbrock4's block solve: blkN states,
+  // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
+  int blkN;
+  int blkMax;
   
   // neqOde_in and dydt_in as for rxode2_system_jac_second
   rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
                             int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in),
+    blkN(0), blkMax(0) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>

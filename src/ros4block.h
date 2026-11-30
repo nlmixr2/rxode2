@@ -1,0 +1,272 @@
+// rosenbrock4 stepper with a block solve for forward-sensitivity systems.
+//
+// Adapted from boost/numeric/odeint/stepper/rosenbrock4.hpp
+// (Copyright 2011-2013 Karsten Ahnert, 2011-2012 Mario Mulansky, 2012
+// Christoph Koke; Boost Software License, Version 1.0).  Same coefficients,
+// stages, error estimate and dense output; it plugs into Boost's
+// rosenbrock4_controller and rosenbrock4_dense_output.
+//
+// The Jacobian of a forward-sensitivity system [y, s_1, ..., s_K] (each s_k
+// with the n states of y, in y's order) is block lower triangular with df/dy
+// on every diagonal block.  W = I/(gamma h) - J then needs one n x n LU per
+// step (block forward substitution) instead of the N x N one, N = n (1 + K).
+// The system's Jacobian functor gives the layout (blkN, blkMax; see
+// rxode2_system_ros4_second); each step checks the computed Jacobian has that
+// structure and otherwise, and for every other model, runs Boost's dense
+// ublas LU unchanged.
+#ifndef RX_ROS4BLOCK_H
+#define RX_ROS4BLOCK_H
+
+#include <boost/numeric/odeint/stepper/rosenbrock4.hpp>
+#include <boost/numeric/ublas/vector.hpp>
+#include <boost/numeric/ublas/matrix.hpp>
+#include <boost/numeric/ublas/lu.hpp>
+#include <vector>
+#include <cmath>
+#include "../inst/include/rxMemAlloc.h"
+
+class rxRosenbrock4 {
+public:
+  typedef double value_type;
+  typedef boost::numeric::ublas::vector<double> state_type;
+  typedef state_type deriv_type;
+  typedef double time_type;
+  typedef boost::numeric::ublas::matrix<double> matrix_type;
+  typedef boost::numeric::ublas::permutation_matrix<size_t> pmatrix_type;
+  typedef boost::numeric::odeint::initially_resizer resizer_type;
+  typedef boost::numeric::odeint::default_rosenbrock_coefficients<double> rosenbrock_coefficients;
+  typedef boost::numeric::odeint::stepper_tag stepper_category;
+  typedef unsigned short order_type;
+  typedef boost::numeric::odeint::state_wrapper<state_type> wrapped_state_type;
+  typedef boost::numeric::odeint::state_wrapper<deriv_type> wrapped_deriv_type;
+  typedef rxRosenbrock4 stepper_type;
+  const static order_type stepper_order = rosenbrock_coefficients::stepper_order;
+  const static order_type error_order = rosenbrock_coefficients::error_order;
+
+  rxRosenbrock4() : m_pm(0), m_n(0), m_blk(false), m_bn(0) {}
+
+  order_type order() const { return stepper_order; }
+
+  template <class System>
+  void do_step(System system, const state_type &x, time_type t, state_type &xout,
+               time_type dt, state_type &xerr) {
+    typedef typename boost::numeric::odeint::unwrap_reference<System>::type system_type;
+    system_type &sys = system;
+    auto &deriv_func = sys.first;
+    auto &jacobi_func = sys.second;
+    const size_t n = x.size();
+    resize(n);
+    for (size_t i = 0; i < n; ++i) m_pm(i) = i;
+    deriv_func(x, m_dxdt, t);
+    jacobi_func(x, m_jac, t, m_dfdt);
+    m_blk = blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt);
+    if (!m_blk) {
+      // Boost's rosenbrock4 (dense)
+      m_jac *= -1.0;
+      m_jac += 1.0 / m_coef.gamma / dt * boost::numeric::ublas::identity_matrix<value_type>(n);
+      boost::numeric::ublas::lu_factorize(m_jac, m_pm);
+    }
+    for (size_t i = 0; i < n; ++i)
+      m_g1[i] = m_dxdt[i] + dt * m_coef.d1 * m_dfdt[i];
+    solve(m_g1);
+    for (size_t i = 0; i < n; ++i)
+      m_xtmp[i] = x[i] + m_coef.a21 * m_g1[i];
+    deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c2 * dt);
+    for (size_t i = 0; i < n; ++i)
+      m_g2[i] = m_dxdtnew[i] + dt * m_coef.d2 * m_dfdt[i] + m_coef.c21 * m_g1[i] / dt;
+    solve(m_g2);
+    for (size_t i = 0; i < n; ++i)
+      m_xtmp[i] = x[i] + m_coef.a31 * m_g1[i] + m_coef.a32 * m_g2[i];
+    deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c3 * dt);
+    for (size_t i = 0; i < n; ++i)
+      m_g3[i] = m_dxdtnew[i] + dt * m_coef.d3 * m_dfdt[i] + (m_coef.c31 * m_g1[i] + m_coef.c32 * m_g2[i]) / dt;
+    solve(m_g3);
+    for (size_t i = 0; i < n; ++i)
+      m_xtmp[i] = x[i] + m_coef.a41 * m_g1[i] + m_coef.a42 * m_g2[i] + m_coef.a43 * m_g3[i];
+    deriv_func(m_xtmp, m_dxdtnew, t + m_coef.c4 * dt);
+    for (size_t i = 0; i < n; ++i)
+      m_g4[i] = m_dxdtnew[i] + dt * m_coef.d4 * m_dfdt[i] + (m_coef.c41 * m_g1[i] + m_coef.c42 * m_g2[i] + m_coef.c43 * m_g3[i]) / dt;
+    solve(m_g4);
+    for (size_t i = 0; i < n; ++i)
+      m_xtmp[i] = x[i] + m_coef.a51 * m_g1[i] + m_coef.a52 * m_g2[i] + m_coef.a53 * m_g3[i] + m_coef.a54 * m_g4[i];
+    deriv_func(m_xtmp, m_dxdtnew, t + dt);
+    for (size_t i = 0; i < n; ++i)
+      m_g5[i] = m_dxdtnew[i] + (m_coef.c51 * m_g1[i] + m_coef.c52 * m_g2[i] + m_coef.c53 * m_g3[i] + m_coef.c54 * m_g4[i]) / dt;
+    solve(m_g5);
+    for (size_t i = 0; i < n; ++i)
+      m_xtmp[i] += m_g5[i];
+    deriv_func(m_xtmp, m_dxdtnew, t + dt);
+    for (size_t i = 0; i < n; ++i)
+      xerr[i] = m_dxdtnew[i] + (m_coef.c61 * m_g1[i] + m_coef.c62 * m_g2[i] + m_coef.c63 * m_g3[i] + m_coef.c64 * m_g4[i] + m_coef.c65 * m_g5[i]) / dt;
+    solve(xerr);
+    for (size_t i = 0; i < n; ++i)
+      xout[i] = m_xtmp[i] + xerr[i];
+  }
+
+  template <class System>
+  void do_step(System system, state_type &x, time_type t, time_type dt, state_type &xerr) {
+    do_step(system, x, t, x, dt, xerr);
+  }
+
+  template <class System>
+  void do_step(System system, const state_type &x, time_type t, state_type &xout, time_type dt) {
+    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+    do_step(system, x, t, xout, dt, m_x_err);
+  }
+
+  template <class System>
+  void do_step(System system, state_type &x, time_type t, time_type dt) {
+    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+    do_step(system, x, t, dt, m_x_err);
+  }
+
+  void prepare_dense_output() {
+    const size_t n = m_g1.size();
+    for (size_t i = 0; i < n; ++i) {
+      m_cont3[i] = m_coef.d21 * m_g1[i] + m_coef.d22 * m_g2[i] + m_coef.d23 * m_g3[i] + m_coef.d24 * m_g4[i] + m_coef.d25 * m_g5[i];
+      m_cont4[i] = m_coef.d31 * m_g1[i] + m_coef.d32 * m_g2[i] + m_coef.d33 * m_g3[i] + m_coef.d34 * m_g4[i] + m_coef.d35 * m_g5[i];
+    }
+  }
+
+  void calc_state(time_type t, state_type &x, const state_type &x_old, time_type t_old,
+                  const state_type &x_new, time_type t_new) {
+    const size_t n = m_g1.size();
+    time_type dt = t_new - t_old;
+    time_type s = (t - t_old) / dt;
+    time_type s1 = 1.0 - s;
+    for (size_t i = 0; i < n; ++i)
+      x[i] = x_old[i] * s1 + s * (x_new[i] + s1 * (m_cont3[i] + s * m_cont4[i]));
+  }
+
+  template <class StateType>
+  void adjust_size(const StateType &x) {
+    resize(x.size());
+    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+  }
+
+private:
+  void resize(size_t n) {
+    if (m_n == n) return;
+    m_n = n;
+    rxMemResize(fixed, m_dxdt, n, false); rxMemResize(fixed, m_dfdt, n, false); rxMemResize(fixed, m_dxdtnew, n, false);
+    rxMemResize(fixed, m_xtmp, n, false);
+    rxMemResize(fixed, m_g1, n, false); rxMemResize(fixed, m_g2, n, false); rxMemResize(fixed, m_g3, n, false);
+    rxMemResize(fixed, m_g4, n, false); rxMemResize(fixed, m_g5, n, false);
+    rxMemResize(fixed, m_cont3, n, false); rxMemResize(fixed, m_cont4, n, false);
+    rxMemResize(fixed, m_jac, n, n, false);
+    rxMemResize(fixed, m_pm, n, false);
+  }
+
+  // Block layout: N = bn (1 + K), 1 <= K < blkMax, J zero above the diagonal
+  // blocks and every diagonal block equal to the leading one.  Then factor
+  // M = I/(gamma dt) - J[0:bn, 0:bn] (partial pivoting) and keep the nonzero
+  // entries left of each row's diagonal block.
+  bool blockSetup(int blkN, int blkMax, size_t N, double dt) {
+    if (blkN <= 0) return false;
+    size_t bn = (size_t)blkN;
+    if (N % bn != 0 || N / bn < 2 || N / bn > (size_t)blkMax) return false;
+    const double *J = &m_jac.data()[0];
+    for (size_t r = bn; r < N; ++r) {
+      size_t b0 = (r / bn) * bn;
+      const double *Jr = J + r * N;
+      const double *J0 = J + (r - b0) * N;
+      for (size_t c = 0; c < bn; ++c) if (!(Jr[b0 + c] == J0[c])) return false;
+      for (size_t c = b0 + bn; c < N; ++c) if (Jr[c] != 0.0) return false;
+    }
+    for (size_t r = 0; r < bn; ++r) {
+      const double *Jr = J + r * N;
+      for (size_t c = bn; c < N; ++c) if (Jr[c] != 0.0) return false;
+    }
+    m_bn = bn;
+    rxMemResize(fixed, m_M, bn * bn);
+    rxMemResize(fixed, m_piv, bn);
+    double cg = 1.0 / m_coef.gamma / dt;
+    for (size_t r = 0; r < bn; ++r)
+      for (size_t c = 0; c < bn; ++c)
+        m_M[r * bn + c] = (r == c ? cg : 0.0) - J[r * N + c];
+    for (size_t k = 0; k < bn; ++k) {
+      size_t p = k;
+      double mx = std::fabs(m_M[k * bn + k]);
+      for (size_t r = k + 1; r < bn; ++r) {
+        double v = std::fabs(m_M[r * bn + k]);
+        if (v > mx) { mx = v; p = r; }
+      }
+      m_piv[k] = p;
+      if (p != k)
+        for (size_t c = 0; c < bn; ++c) std::swap(m_M[k * bn + c], m_M[p * bn + c]);
+      // a zero pivot gives a non-finite stage, which the controller rejects
+      double d = m_M[k * bn + k];
+      for (size_t r = k + 1; r < bn; ++r) {
+        double l = m_M[r * bn + k] / d;
+        m_M[r * bn + k] = l;
+        if (l != 0.0)
+          for (size_t c = k + 1; c < bn; ++c) m_M[r * bn + c] -= l * m_M[k * bn + c];
+      }
+    }
+    rxMemAssign(fixed, m_lowStart, N - bn + 1, 0);
+    m_lowCol.clear();
+    m_lowVal.clear();
+    for (size_t r = bn; r < N; ++r) {
+      size_t b0 = (r / bn) * bn;
+      const double *Jr = J + r * N;
+      for (size_t c = 0; c < b0; ++c) {
+        if (Jr[c] != 0.0) { m_lowCol.push_back(c); m_lowVal.push_back(Jr[c]); }
+      }
+      m_lowStart[r - bn + 1] = m_lowCol.size();
+    }
+    return true;
+  }
+
+  // v <- M^{-1} v on bn entries starting at v
+  void blockLu(double *v) const {
+    const size_t bn = m_bn;
+    for (size_t k = 0; k < bn; ++k) {
+      if (m_piv[k] != k) std::swap(v[k], v[m_piv[k]]);
+      double s = v[k];
+      for (size_t r = k + 1; r < bn; ++r) v[r] -= m_M[r * bn + k] * s;
+    }
+    for (size_t k = bn; k-- > 0;) {
+      double s = v[k];
+      for (size_t c = k + 1; c < bn; ++c) s -= m_M[k * bn + c] * v[c];
+      v[k] = s / m_M[k * bn + k];
+    }
+  }
+
+  // v <- W^{-1} v
+  void solve(state_type &v) {
+    if (!m_blk) {
+      boost::numeric::ublas::lu_substitute(m_jac, m_pm, v);
+      return;
+    }
+    double *z = &v[0];
+    const size_t N = v.size(), bn = m_bn;
+    blockLu(z);
+    for (size_t b0 = bn; b0 < N; b0 += bn) {
+      for (size_t r = b0; r < b0 + bn; ++r) {
+        double s = z[r];
+        for (size_t k = m_lowStart[r - bn]; k < m_lowStart[r - bn + 1]; ++k)
+          s += m_lowVal[k] * z[m_lowCol[k]];
+        z[r] = s;
+      }
+      blockLu(z + b0);
+    }
+  }
+
+  matrix_type m_jac;
+  pmatrix_type m_pm;
+  deriv_type m_dfdt, m_dxdt, m_dxdtnew;
+  state_type m_g1, m_g2, m_g3, m_g4, m_g5;
+  state_type m_cont3, m_cont4;
+  state_type m_xtmp;
+  state_type m_x_err;
+  const rosenbrock_coefficients m_coef;
+  size_t m_n;
+  bool m_blk;
+  size_t m_bn;
+  std::vector<double> m_M;
+  std::vector<size_t> m_piv;
+  std::vector<size_t> m_lowStart, m_lowCol;
+  std::vector<double> m_lowVal;
+};
+
+#endif // RX_ROS4BLOCK_H
