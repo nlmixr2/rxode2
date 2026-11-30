@@ -879,6 +879,10 @@
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
   (#1761).
+- A chunked `rxSolve(file =, parallel = n)` with no `chunkSize` now shares the
+  free RAM among the `n` mirai daemons (less a per-daemon session overhead)
+  when it sizes the chunks; before, each daemon got a chunk sized for 80% of
+  the free RAM, so a parallel solve could ask for `n` times that (#1970).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and

@@ -1469,11 +1469,13 @@
 #'
 #' @param chunkSize Integer; number of subjects per chunk when `file` is
 #'   set. If `NULL` (default), the chunk size is auto-computed from available
-#'   free RAM using `rxMemoryEstimate()`.
+#'   free RAM using `rxMemoryEstimate()`; with `parallel = n` that RAM is
+#'   shared among the `n` daemons, less a per-daemon session overhead.
 #'
 #' @param parallel Integer; number of `mirai` daemons to use for parallel
 #'   chunk solving when `file` is set. `0L` (default) uses serial solving.
-#'   Requires the `mirai` package.
+#'   Requires the `mirai` package.  Each daemon holds a chunk at once, so an
+#'   automatic `chunkSize` is sized for `1/n` of the free RAM.
 #'
 #' @return An \dQuote{rxSolve} solve object that stores the solved
 #'   value in a special data.frame or other type as determined by
