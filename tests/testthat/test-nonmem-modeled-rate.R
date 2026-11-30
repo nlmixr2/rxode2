@@ -86,6 +86,18 @@ rxTest({
         expect_equal(.s$cp, .nm, tolerance = 1e-8, info = paste(.meth, .cov))
       }
     }
+    .s <- rxSolve(
+      .m,
+      .d,
+      nonmem = TRUE,
+      method = "dop853",
+      dense = TRUE,
+      addDosing = FALSE,
+      atol = 1e-12,
+      rtol = 1e-12,
+      returnType = "data.frame"
+    )
+    expect_equal(.s$cp, .nm, tolerance = 1e-8, info = "dop853 dense")
   })
 
   test_that("by default the rate read at a record holds until the next one", {
@@ -113,6 +125,17 @@ rxTest({
         expect_equal(.s$cp, .locf, tolerance = 1e-8, info = paste(.meth, .cov))
       }
     }
+    .s <- rxSolve(
+      .m,
+      .d,
+      method = "dop853",
+      dense = TRUE,
+      addDosing = FALSE,
+      atol = 1e-12,
+      rtol = 1e-12,
+      returnType = "data.frame"
+    )
+    expect_equal(.s$cp, .locf, tolerance = 1e-8, info = "dop853 dense")
   })
 
   test_that("rateAtDoseTime = TRUE keeps the rate read at the dose", {
@@ -278,6 +301,7 @@ rxTest({
     for (.meth in c("liblsoda", "lsoda", "dop853")) {
       expect_equal(.durSolve(.dd, method = .meth), .ref, tolerance = 1e-8, info = .meth)
     }
+    expect_equal(.durSolve(.dd, method = "dop853", dense = TRUE), .ref, tolerance = 1e-8, info = "dop853 dense")
   })
 
   test_that("a modeled duration re-read into the past delivers no more", {

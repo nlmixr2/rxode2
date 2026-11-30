@@ -8612,7 +8612,10 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // integration after it sees newind == 2
     bool is_first = is_obs && ind->_newind == 1;
     // a lagged dose's knot (evid 8) closes one too, where its covariates start
-    bool need_seg = is_obs && (is_last || is_first || !isPassObs(this_evid));
+    // an observation where modeled rates or durations are read again closes
+    // one too, so handleEvid1() re-reads them there, as in ind_dop0
+    bool rereads = is_obs && modeledRereadOp(rx, ind, i) != NULL;
+    bool need_seg = is_obs && (is_last || is_first || rereads || !isPassObs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.

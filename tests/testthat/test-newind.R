@@ -148,12 +148,8 @@ rxTest({
       )
       .ref <- .solve(.newindPlain, et(amt = 100, dur = 1) |> et(amt = 100, dur = 2, time = 4) |> et(.obs))
       expect_equal(.s$central, .ref$central, tolerance = 1e-3)
-      # dense dop853 does not read a modeled duration again at data records,
-      # so it is checked only with durAtDoseTime = TRUE
-      if (!(dense && method %in% c("dop853", "dop853+ros4"))) {
-        .s <- .solve(.newindDur, et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs))
-        expect_equal(.s$central, .newindDurReread, tolerance = 1e-3)
-      }
+      .s <- .solve(.newindDur, et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs))
+      expect_equal(.s$central, .newindDurReread, tolerance = 1e-3)
 
       # data starting after time 0: the hidden start record is not the first
       .s <- .solve(.newindF, et(amt = 100, time = 1) |> et(c(2, 4)))
