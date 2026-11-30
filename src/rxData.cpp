@@ -137,6 +137,8 @@ static void rxSolveLockObj(RObject obj) {
   rxLock(obj);
   rxSolveFreeObj = obj;
 }
+extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
+extern "C" void rxSplineCovFree(void);
 List etTrans(List inData, const RObject &obj, bool addCmt,
              bool dropUnits, bool allTimeVar,
              bool keepDosingOnly, Nullable<LogicalVector> combineDvid,
@@ -146,7 +148,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt,
              bool ssAtDoseTime,
              Nullable<List> iCovIn = R_NilValue,
              std::string tieOrder = "evid",
-             bool resetCancelsPending = true);
+             bool resetCancelsPending = true,
+             bool checkModeledRateDur = true);
 // rxControl(tieOrder=); a control list built before that slot existed gets
 // the historical evid order
 std::string rxControlTieOrder(const List &control) {
@@ -158,6 +161,11 @@ std::string rxControlTieOrder(const List &control) {
 bool rxControlResetCancelsPending(const List &control) {
   if (Rf_length(control) <= Rxc_resetCancelsPending) return true;
   return asBool(control[Rxc_resetCancelsPending], "resetCancelsPending");
+}
+// rxControl(checkModeledRateDur=); on unless an rxControl() says otherwise
+bool rxControlCheckModeledRateDur(const List &control) {
+  if (Rf_length(control) <= Rxc_checkModeledRateDur) return true;
+  return asBool(control[Rxc_checkModeledRateDur], "checkModeledRateDur");
 }
 // 1 when tied records keep their translated order while solving
 int tieOrderData_global = 0;
@@ -894,7 +902,8 @@ List rxModelVars_blank() {
 
   IntegerVector interp = IntegerVector::create();
   interp.attr("names") = CharacterVector::create();
-  interp.attr("levels") = CharacterVector::create("default", "linear", "locf", "nocb", "midpoint");
+  interp.attr("levels") = CharacterVector::create("default", "linear", "locf", "nocb", "midpoint",
+                                                  "spline", "pchip");
   interp.attr("class") = "factor";
   ret[21] = interp;
   retN[21] = "interp";
@@ -2353,6 +2362,7 @@ extern "C" void gFree(){
   if (_globals.gall_times != NULL) free(_globals.gall_times);
   _globals.gall_times=NULL;
   _globals.gall_times_n = 0;
+  rxSplineCovFree();
   if (_globals.gcov != NULL) free(_globals.gcov);
   _globals.gcov=NULL;
   if (_rxGetErrs != NULL) free(_rxGetErrs);
@@ -3985,7 +3995,8 @@ static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
                     rxControl[Rxc_ssAtDoseTime],
                     R_NilValue,
                     rxControlTieOrder(rxControl),
-                    rxControlResetCancelsPending(rxControl));
+                    rxControlResetCancelsPending(rxControl),
+                    rxControlCheckModeledRateDur(rxControl));
   }
   rxSolveDat->labelID=true;
   CharacterVector tmpC = ev1a.attr("class");
@@ -4006,7 +4017,8 @@ static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    R_NilValue,
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   }
 }
 
@@ -4120,7 +4132,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                     rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                     R_NilValue,
                     rxControlTieOrder(rxControl),
-                    rxControlResetCancelsPending(rxControl));
+                    rxControlResetCancelsPending(rxControl),
+                    rxControlCheckModeledRateDur(rxControl));
   }
   CharacterVector tmpCk = ev1k.attr("class");
   List tmpLk = tmpCk.attr(".rxode2.lst");
@@ -4140,7 +4153,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   } else if (Rf_isNull(rxControl[Rxc_iCov])) {
     // Same arguments as ev1k; reuse it rather than translating twice
     ev1 = ev1k;
@@ -4151,7 +4165,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
-                   rxControlResetCancelsPending(rxControl));
+                   rxControlResetCancelsPending(rxControl),
+                   false); // the doses were checked above
   }
   rxSolveDat->labelID=true;
   CharacterVector tmpC = ev1.attr("class");
@@ -4863,7 +4878,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
     curcovi=0;
     IntegerVector interp0 = as<IntegerVector>(rxSolveDat->mv[RxMv_interp]);
     //
-    bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf == 3;
+    // linear, midpoint, spline and pchip interpolate between values
+    bool isLinearOrMidpointInterp = op->is_locf == 0 || op->is_locf >= 3;
     op->cmtCov = -1;   // covariate index of the CMT covariate; -1 = none (single endpoint)
     for (i = dfN; i--;){
       for (j = rx->npars; j--;){
@@ -4880,10 +4896,16 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
             op->cmtCov = ncov;
           }
           _globals.gpar_covInterp[ncov] = interp0[j] - 2;
+          // CMT selects the endpoint of each record, so it is never smoothed
+          if (op->cmtCov == ncov &&
+              (_globals.gpar_covInterp[ncov] >= 4 ||
+               (_globals.gpar_covInterp[ncov] == -1 && op->is_locf >= 4))) {
+            _globals.gpar_covInterp[ncov] = 1;
+          }
           if ((isLinearOrMidpointInterp &&
                _globals.gpar_covInterp[ncov] == -1) ||
               _globals.gpar_covInterp[ncov] == 0 ||
-              _globals.gpar_covInterp[ncov] == 3) {
+              _globals.gpar_covInterp[ncov] >= 3) {
             // linear or midpoint extrapolation, make sure it isn't a
             // character/integer
             // factorName.line[0] == "ID"
@@ -4918,7 +4940,9 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       for (int ic = 0; ic < ncov; ic++) {
         if (ic == op->cmtCov) continue;
         int curInterp = _globals.gpar_covInterp[ic];
-        if (!(curInterp == 0 || (curInterp == -1 && op->is_locf == 0))) continue;
+        if (curInterp == -1) curInterp = op->is_locf;
+        // linear, spline and pchip vary within an interval
+        if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
         NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
         int lastId = NA_INTEGER;
         double firstVal = NA_REAL;
@@ -4953,7 +4977,8 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
               if (!feedsLin) break;
             }
             rxSolveFree();
-            stop(_("'linear' interpolation of time-varying covariate '%s' on a linCmt() parameter is not supported; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\" (or declare that interpolation for '%s' in the model), or write the model as ODEs"),
+            stop(_("'%s' interpolation of time-varying covariate '%s' on a linCmt() parameter is not supported; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\" (or declare that interpolation for '%s' in the model), or write the model as ODEs"),
+                 curInterp == 0 ? "linear" : (curInterp == 4 ? "spline" : "pchip"),
                  covName.c_str(), covName.c_str());
           }
         }
@@ -5285,6 +5310,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         ind->HMAX = hmax0;
       }
     }
+  }
+  if (!rxSplineCovSetup(rx, rx->nsub)) {
+    rxSolveFree();
+    stop(_("cannot allocate memory for the covariate splines"));
   }
 }
 
@@ -7865,6 +7894,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     } else if (op->is_locf == 1){ // locf
     } else if (op->is_locf == 2){ //nocb
     } else if (op->is_locf == 3){ // midpoint
+    } else if (op->is_locf == 4){ // spline
+    } else if (op->is_locf == 5){ // pchip
     } else {
       rxSolveFree();
       stop(_("unknown covariate interpolation specified"));
