@@ -53,10 +53,8 @@ rxTest({
       .k <- .scen[[.nm]]
       .ref <- .adjFd(.k$txt, .k$ev, .k$p)
       for (.m in .meths) {
-        # cvodesadj's backward sweep reads the forward solution from a
-        # cubic-Hermite interpolant of the forward CVODE steps, so its error
-        # follows the forward step size: up to 7e-7 here at 1e-10, 2e-8 at
-        # 1e-12, where the other drivers are under 3e-7 at 1e-10
+        # cvodesadj reads the forward solution from a cubic-Hermite
+        # interpolant of the forward steps, so its error follows their size
         .tol <- if (.m == "cvodesadj") 1e-12 else 1e-10
         .a <- rxSolveAdjointRk4(
           .k$txt,
