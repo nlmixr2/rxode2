@@ -1402,6 +1402,11 @@ bool rxEtTranForModel(SEXP inData, const RObject &obj) {
   return !asBool(VECTOR_ELT(e0, RxTrans_allTimeVar), "allTimeVar");
 }
 
+// Test hook: rxEtTranForModel(inData, obj) for R
+extern "C" SEXP _rxTestEtTranForModel(SEXP inData, SEXP obj) {
+  return Rf_ScalarLogical(rxEtTranForModel(inData, RObject(obj)));
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate

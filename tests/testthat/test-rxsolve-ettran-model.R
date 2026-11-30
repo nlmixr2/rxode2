@@ -67,6 +67,17 @@ rxTest({
     }))
   }
 
+  # rxEtTranForModel(): whether etTrans() hands a table back as it is
+  .forModel <- function(tbl, mod) .Call("_rxTestEtTranForModel", tbl, mod, PACKAGE = "rxode2")
+
+  test_that("a table counts as translated for a model only when etTrans() keeps it", {
+    expect_false(.forModel(.d, .modB))
+    expect_true(.forModel(etTrans(.d, .modB), .modB))
+    expect_false(.forModel(etTrans(.d, .modA), .modB))
+    # etTrans() collapses a table translated with allTimeVar = TRUE
+    expect_false(.forModel(etTrans(.d, .modB, allTimeVar = TRUE), .modB))
+  })
+
   test_that("the models read WT at different parameter positions", {
     expect_equal(match("WT", rxModelVars(.modA)$params), 13L)
     expect_equal(match("WT", rxModelVars(.modB)$params), 1L)
