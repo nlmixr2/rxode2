@@ -65,4 +65,64 @@ rxTest({
       }
     }
   })
+
+  test_that("a modeled infusion with a state-dependent lag after a reset and with two subjects", {
+    .m <- rxode2(paste0(
+      "s(0) <- s0\nd/dt(s) <- -0.5 * s\nd/dt(a) <- 0\n",
+      "alag(a) <- s\ndur(a) <- 2\nrate(a) <- 5"
+    ))
+    .obs <- c(1, 3, 4.5, 6.5, 7.5, 9.5, 11, 12.5, 14.5, 16.5, 20)
+    # a reset at 10 empties a and starts s again from s0; the second dose's
+    # lag is read 2 h after the reset
+    .d <- rbind(
+      data.frame(id = 1, time = c(2, 12), evid = 1, cmt = "a", amt = 10, rate = -2),
+      data.frame(id = 1, time = 10, evid = 3, cmt = "a", amt = 0, rate = 0),
+      data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0)
+    )
+    .d <- .d[order(.d$time), ]
+    .s <- rxSolve(.m, .d, c(s0 = 4), atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
+    .exact <- ifelse(.obs < 10, .milInf(.obs, 2 + 4 * exp(-1)), .milInf(.obs, 12 + 4 * exp(-1)))
+    expect_equal(.s$a, .exact, tolerance = 1e-7)
+    # two subjects with their own s0, solved on two threads
+    .d2 <- rbind(
+      data.frame(id = 1:2, time = 2, evid = 1, cmt = "a", amt = 10, rate = -2),
+      data.frame(id = rep(1:2, each = length(.obs)), time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0)
+    )
+    .s2 <- rxSolve(
+      .m,
+      .d2,
+      data.frame(id = 1:2, s0 = c(4, 2)),
+      cores = 2,
+      atol = 1e-10,
+      rtol = 1e-10,
+      returnType = "data.frame"
+    )
+    expect_equal(.s2$a, c(.milInf(.obs, 2 + 4 * exp(-1)), .milInf(.obs, 2 + 2 * exp(-1))), tolerance = 1e-7)
+  })
+
+  test_that("a modeled infusion with a covariate-dependent lag is unchanged", {
+    # L is 1 at the dose (t = 2) and 0.2 from t = 3.5, before the stop; the
+    # start reads L at the dose record and the stop follows 2 h later
+    .m <- rxode2({
+      d/dt(a) <- 0
+      alag(a) <- L
+      dur(a) <- 2
+    })
+    .obs <- c(1, 3, 4.5, 6.5, 7.5, 9.5)
+    .d <- rbind(
+      data.frame(id = 1, time = 2, evid = 1, cmt = "a", amt = 10, rate = -2, L = 1),
+      data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0, L = ifelse(.obs < 3.5, 1, 0.2))
+    )
+    for (.m1 in .milMethods) {
+      .l <- paste(.m1$method, if (isTRUE(.m1$dense)) "dense")
+      .s <- do.call(rxSolve, c(list(.m, .d, returnType = "data.frame"), .m1))
+      expect_equal(.s$a, .milInf(.obs, 3), tolerance = 1e-7, label = .l)
+      # L missing on the dose record is filled from the record before it
+      .dn <- .d
+      .dn$L[1] <- NA
+      .dn$L[.dn$time == 1] <- 0.7
+      .s <- do.call(rxSolve, c(list(.m, .dn, returnType = "data.frame"), .m1))
+      expect_equal(.s$a, .milInf(.obs, 2.7), tolerance = 1e-7, label = paste(.l, "NA covariate"))
+    }
+  })
 })

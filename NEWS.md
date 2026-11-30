@@ -634,11 +634,13 @@
   `addl` repeat now read `time` as the first data record at or after the
   repeat, as NONMEM evaluates `F1`, `R1` and `D1`; by default they still
   read the actual time of the `addl` dose (#1583).
-- A modeled `rate()` or `dur()` infusion whose `alag()` reads a state now
-  stops its duration after where its start ran.  The stop was timed by
-  reading `alag()` again with the state at the start, not the state its lag
-  was read with, so it came early or before the start, and a single dose
-  could deliver part of its amount or a negative one.
+- A modeled `rate()` or `dur()` infusion on a data record (an `addl` repeat
+  included) whose `alag()` reads a state now ends one duration after where
+  its start ran.  The stop was timed by reading `alag()` again with the
+  state at the start, not the state its lag was read with, so it came early
+  or before the start, and a single dose could deliver part of its amount or
+  a negative one.  A dose pushed while solving, such as a steady state's
+  extra dose, still reads `alag()` with the state at its start.
 - With `rxSolve(..., nonmem = TRUE)`, `alag()` of an `addl` repeat now reads
   `time` as the time of the dose record it repeats, as NONMEM evaluates
   `ALAG1`; by default it still reads the actual time of the `addl` dose
