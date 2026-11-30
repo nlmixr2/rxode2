@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <climits>
+#include <regex>
 #include <set>
 #include <map>
 #include <string>
@@ -68,6 +69,20 @@ static inline IntegerVector mvIntByName(List &mv, const char *name) {
     }
   }
   return IntegerVector::create(0);
+}
+
+static inline bool etTransitDoseCmt(const IntegerVector &v, int cmt) {
+  for (R_xlen_t i = 0; i < v.size(); ++i) {
+    if (v[i] == cmt) return true;
+  }
+  return false;
+}
+
+// a plain bolus into a transitDose() compartment is a phantom dose: the
+// record's amount drives transit(), but is not added to the state
+static inline int etTransitDoseFlg(const IntegerVector &v, int flg, int rateI, int cmt) {
+  if (flg == 1 && rateI == 0 && cmt > 0 && etTransitDoseCmt(v, cmt)) return EVID0_PHANTOM;
+  return flg;
 }
 
 static inline bool etRateDurIsDose(double x) {
@@ -1339,6 +1354,97 @@ static inline int etTransCompanionDoseRow(int k, int i) {
   return k == 0 ? -1 : i;
 }
 
+// A row that is a dose whatever its other columns hold; evidMode 0 reads
+// 'amt' alone, 1 an 'evid' column and 2 an 'mdv' column standing in for it
+static inline bool etTransRowSurelyDose(int i, const IntegerVector &inEvid,
+                                        int evidMode, const NumericVector &inAmt,
+                                        bool hasAmt) {
+  bool hasDoseAmt = hasAmt && !ISNAN(inAmt[i]) && inAmt[i] != 0.0;
+  if (evidMode == 0) return hasDoseAmt;
+  int e = inEvid[i];
+  if (IntegerVector::is_na(e)) return false;
+  if (evidMode == 2) return e == 1 && hasDoseAmt;
+  return e == 1 || (e >= 4 && e <= 7) || e >= 100;
+}
+
+// addlDropPastObs needs a model that reads no later record: no evid_()
+// pushes (a pushed observation can fall past the data) and no lead(),
+// last() or negative lag()
+static inline bool etTransAddlDropModelOk(const List &mv) {
+  IntegerVector flags = as<IntegerVector>(mv[RxMv_flags]);
+  if (flags[RxMvFlag_evid_] != 0) return false;
+  CharacterVector model = as<CharacterVector>(mv[RxMv_model]);
+  if (model.size() == 0) return false;
+  std::string norm = as<std::string>(model[0]);
+  static const std::regex laterRecord("(^|[^A-Za-z0-9_.])((lead0?|last)\\(|lag0?\\([^,()]*,\\s*-)");
+  return !std::regex_search(norm, laterRecord);
+}
+
+// addlDropPastObs: each subject's latest input row, after which addl repeats
+// cannot change any other record.  Only subjects with a row that is neither
+// surely a dose nor a reset (an observation, evid 2 or anything unsure) get one,
+// and not a subject whose time moves back (a time reset).
+static inline std::unordered_map<int, double>
+etTransLastOutTime(const NumericVector &inTime, const IntegerVector &inId,
+                   bool hasId, const IntegerVector &inEvid, int evidMode,
+                   const NumericVector &inAmt, bool hasAmt) {
+  std::unordered_map<int, double> ret;
+  std::unordered_set<int> movesBack, hasOut;
+  int lid = NA_INTEGER;
+  double lt = NA_REAL;
+  for (int i = 0; i < inTime.size(); ++i) {
+    double t = inTime[i];
+    if (ISNAN(t)) continue;
+    int cid0 = hasId ? inId[i] : 1;
+    if (lid == cid0 && t < lt) movesBack.insert(cid0);
+    lid = cid0;
+    lt = t;
+    // a reset is not an observation
+    bool isReset = evidMode == 1 && inEvid[i] == 3;
+    if (!isReset && !etTransRowSurelyDose(i, inEvid, evidMode, inAmt, hasAmt)) {
+      hasOut.insert(cid0);
+    }
+    auto it = ret.find(cid0);
+    if (it == ret.end()) ret[cid0] = t;
+    else if (t > it->second) it->second = t;
+  }
+  for (auto it = ret.begin(); it != ret.end(); ) {
+    if (movesBack.count(it->first) || !hasOut.count(it->first)) {
+      it = ret.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return ret;
+}
+
+// The time after which an addl series stops (Inf: it does not).  A dose into
+// an alag() compartment never stops, as its lag could move a repeat earlier,
+// nor a classic infusion record, whose start and stop rows repeat apart.
+static inline double etTransAddlStop(const std::unordered_map<int, double> &lastOut,
+                                     int nOcc, int cid, bool classicEvid,
+                                     int cevid, int cmt,
+                                     const IntegerVector &curAlag,
+                                     const IntegerVector &knotSplit) {
+  if (nOcc <= 1 || lastOut.empty()) return R_PosInf;
+  auto it = lastOut.find(cid);
+  if (it == lastOut.end()) return R_PosInf;
+  int dcmt = cmt;
+  if (classicEvid) {
+    int wh, wCmt, wh100, whI, wh0;
+    getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+    if (whI != 0) return R_PosInf;
+    dcmt = wCmt + 1;
+  }
+  for (int jj = 0; jj < curAlag.size(); ++jj) {
+    if (dcmt == curAlag[jj]) return R_PosInf;
+    for (int kk = 1; kk < knotSplit.size(); ++kk) {
+      if (dcmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]) return R_PosInf;
+    }
+  }
+  return it->second;
+}
+
 // The dose row of a promoted infusion stop: its input row when it has one
 static inline int etTransPromotedDoseRow(int idxIn, int cur) {
   return idxIn >= 0 ? idxIn : cur;
@@ -1502,6 +1608,13 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
 //'   not `-1`/`-2`), or a dose requests a modeled rate/duration the model
 //'   does not define.
 //'
+//' @param addlDropPastObs When `TRUE`, the `addl` repeats of a subject with
+//'   observations stop after the first one past the subject's last record,
+//'   as later ones cannot change any record before it.  Doses into
+//'   an `alag()` compartment, subjects whose time moves back and models with
+//'   model times (`mtime()`), `evid_()` pushes, `lead()`, `last()` or a
+//'   negative `lag()` keep every repeat.  Default `FALSE`.
+//'
 //' @inheritParams rxSolve
 //'
 //' @return Object for solving in rxode2
@@ -1520,7 +1633,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
              Nullable<List> iCov = R_NilValue,
              std::string tieOrder = "evid",
              bool resetCancelsPending = true,
-             bool checkModeledRateDur = true) {
+             bool checkModeledRateDur = true,
+             bool addlDropPastObs = false) {
 #ifdef rxSolveT
   clock_t _lastT0 = clock();
 #endif
@@ -1564,6 +1678,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   IntegerVector splitInfusion = mvIntByName(mv, "splitInfusion");
   IntegerVector splitInfBol = mvIntByName(mv, "splitInfusionBolus");
   IntegerVector splitBolInf = mvIntByName(mv, "splitBolusInfusion");
+  // transitDose(cmt): bolus doses into cmt drive transit() only (phantom)
+  IntegerVector transitDoseCmt = mvIntByName(mv, "transitDose");
   // the split directive's source then targets, for the lagged-dose knots
   IntegerVector knotSplit = splitBolusN >= 2 ? splitBolus :
     splitInfusion.size() >= 2 ? splitInfusion :
@@ -2024,7 +2140,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     newInData =  convDate(newInData, tieOrder);
     return etTrans(newInData, mv, addCmt, dropUnits, allTimeVar, keepDosingOnly,
                    combineDvid, CharacterVector(0), false, true, true, iCov,
-                   tieOrder, resetCancelsPending, checkModeledRateDur);
+                   tieOrder, resetCancelsPending, checkModeledRateDur,
+                   addlDropPastObs);
   }
   size_t resSize = inTime.size()+256;
   std::vector<int> id;
@@ -2445,6 +2562,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
   }
+  // addlDropPastObs: an addl series stops after its first repeat past the
+  // subject's last input row, so the records up to it are solved as with the
+  // full series (the solver also looks one record ahead).  Model times may
+  // fall anywhere, so they turn it off.
+  std::unordered_map<int, double> addlLastOut;
+  if (addlDropPastObs && addlCol != -1 && nMtime == 0 &&
+      etTransAddlDropModelOk(mv)) {
+    int evidMode = !hasEvid ? 0 : (evidIsMDV ? 2 : 1);
+    addlLastOut = etTransLastOutTime(inTime, inId, idCol != -1, inEvid,
+                                     evidMode, inAmt, amtCol != -1);
+  }
   // This section of the code:
   // - Loops over the input dataset
   // - Changes nonmem-style evid to classic rxode events
@@ -2737,6 +2865,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           stop(_("'amt' or 'dur'/'rate' are non-zero therefore MDV cannot = 0 (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
         // For Rates and non-zero amts, assume dosing event
+        flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
         cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
         allBolus=false;
       }
@@ -2928,6 +3057,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         flg = 50;
         cevid=1;
       }
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -3072,6 +3202,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       doseRow.push_back(-1);
       ndose++;
       // Now use the transformed compartment
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -3185,6 +3316,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
       int nOcc = _rxAddlCount(cii, caddl);
       int addlParent = (int)evid.size();
+      double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
+                                        cevid, cmt, curAlag, knotSplit);
       for (int rep = 0; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
         if (rep > 0 && !addlCap.empty() &&
@@ -3271,6 +3404,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             zeroIdSet.insert(cid);
           }
         }
+        if (ctime > addlStop) break;
       }
     }
   }
@@ -3354,6 +3488,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     bool ssPromoteWarned = false;
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
+      if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
+          etTransitDoseCmt(transitDoseCmt, splitSrc)) {
+        // a phantom (transitDose) source splits too: its own copy stays
+        // phantom and the other targets become ordinary boluses
+        int _w, _c, _w100, _wI, _w0;
+        getWh(evid[j], &_w, &_c, &_w100, &_wI, &_w0);
+        splitBolusRec = _wI == 0 && _w0 == EVID0_PHANTOM;
+      }
       bool splitInfRec = splitBolusRec ? false :
         _rxShouldSplitTranslatedInfusion(evid[j], cmtF[j], amt[j], splitSrc);
       bool splitThis = (splitKind == 0 && splitBolusRec) ||
@@ -3362,7 +3504,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
       // does this record get promoted to modeled infusion pairs, and to how many targets
-      bool canPromote = splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && wh0J == EVID0_REGULAR;
+      // a phantom (transitDose) source bolus promotes like a plain one
+      bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
+      bool canPromote = splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && plainBolusJ;
       if (isDose(evid[j])) {
         if (!splitThis) {
           ndose += 1;
@@ -3391,7 +3535,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         newCount[j] = 1;
         continue;
       }
-      if (splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && wh0J != EVID0_REGULAR) {
+      if (splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && !plainBolusJ) {
         // steady-state boluses are copied as-is; warn once if the
         // designated infusion target declares a modeled infusion it
         // will not receive
@@ -3427,12 +3571,23 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // modeled infusion start immediately followed by its stop,
           // mirroring the translator's own RATE=-1/-2 record pairs
           int stopFlag = promotion == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
-          pushRow(_rxEncodeEventCmtInf(evid[j], curCmt, promotion));
-          pushRow(_rxEncodeEventCmtInf(evid[j], curCmt, stopFlag));
+          // the promoted infusion is never phantom, even from a phantom source
+          int evJ = wh0J == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(evid[j], curCmt) : evid[j];
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, promotion));
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, stopFlag));
           recImplied2.back() = 1;
           // the promoted stop is a record its dose row expands to
           doseRow2.back() = etTransPromotedDoseRow(idxInput[j], doseRow2.back());
           hasModeledRateDur = true;
+        } else if (plainBolusJ && etTransitDoseCmt(transitDoseCmt, curCmt)) {
+          // a split plain bolus into a target that feeds transit() gets a
+          // phantom dose; steady-state and infusion records keep their
+          // flags, as they do when dosed there directly
+          pushRow(_rxEncodeEventCmtPhantom(evid[j], curCmt));
+        } else if (wh0J == EVID0_PHANTOM) {
+          // a phantom source keeps the phantom copy on itself; the other
+          // targets are ordinary boluses
+          pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
         } else {
           pushRow(_rxEncodeEventCmt(evid[j], curCmt));
         }
