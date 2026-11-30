@@ -317,6 +317,11 @@
 - `_update_par_ptr()`, called by every generated model function, returns
   before its steady-state time check when the model has no covariates (#1726).
 
+- `rxSolve()` defaults `indOwnAlloc` to `NA`, as `rxControl()` documents: each
+  individual gets its own arrays only when the model can push events
+  (`evid_()`, `bolus()`, ...); other models use the shared buffer.  The
+  default had been `TRUE`, which `rxMemoryEstimate()` did not count.
+
 - Setting up a subject reads the thread id once instead of once per
   per-thread buffer.  The id is thread-local storage in a `dlopen()`ed
   library, which older glibc (2.35, for one) serves on a slow path for the
