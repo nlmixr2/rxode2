@@ -1670,6 +1670,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   IntegerVector curDvid = clone(as<IntegerVector>(mv[RxMv_dvid]));
   IntegerVector curAlag = clone(as<IntegerVector>(mv[RxMv_alag]));
+  // the model's alag() reads a state: stop at the data time of every lagged
+  // dose, where the solve reads that lag again (a model saved without the bit
+  // stops only where a covariate knot does)
+  bool stateLag = Rf_length(mv[RxMv_needSort]) > 0 &&
+    (as<int>(mv[RxMv_needSort]) & needSortAlagState) != 0;
   IntegerVector splitBolus = clone(as<IntegerVector>(mv[RxMv_splitBolus]));
   int splitBolusN = splitBolus.size();
   /* splitInfusion()/splitInfusionBolus()/splitBolusInfusion() are read by
@@ -2893,8 +2898,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
     if (cevid == 8) {
-      // a knot from an earlier translation; addlKeepsCov needs none
-      if (!addlKeepsCov && knotSet.insert(std::make_pair(cid, ctime)).second) {
+      // a knot from an earlier translation; addlKeepsCov needs none unless
+      // the lag reads a state
+      if ((!addlKeepsCov || stateLag) && knotSet.insert(std::make_pair(cid, ctime)).second) {
         id.push_back(cid);
         evid.push_back(8);
         cmtF.push_back(0);
@@ -3294,17 +3300,22 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // inst/include/rxode2EventTranslate.h, which the runtime evid_() push
       // path uses as well, so the two cannot disagree.
       // a data dose alag() moves off its record's time (not a compartment
-      // turn-off).  A classic evid row needs one only when it carries
-      // covariate data: a translated table's implied records carry none.
-      bool lagCmt = false;
+      // turn-off).  For its covariates a classic evid row needs a knot only
+      // when it carries covariate data: a translated table's implied records
+      // carry none.  A lag that reads a state needs a stop at every lagged
+      // dose's data time (not at a stop's).
+      bool lagCmt = false, lagState = false;
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
-        if (wh0 != EVID0_OFF && rowHasCovData((int)i)) {
-          for (int jj = 0; jj < curAlag.size() && !lagCmt; ++jj) {
-            lagCmt = (wCmt + 1 == curAlag[jj]);
+        bool lagged = false;
+        if (wh0 != EVID0_OFF) {
+          for (int jj = 0; jj < curAlag.size() && !lagged; ++jj) {
+            lagged = (wCmt + 1 == curAlag[jj]);
           }
         }
+        lagCmt = lagged && rowHasCovData((int)i);
+        lagState = lagged && stateLag && camt > 0;
       } else if (flg != 30) {
         for (int jj = 0; jj < curAlag.size() && !lagCmt; ++jj) {
           lagCmt = (cmt == curAlag[jj]);
@@ -3313,6 +3324,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             lagCmt = (cmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]);
           }
         }
+        lagState = lagCmt && stateLag;
       }
       int nOcc = _rxAddlCount(cii, caddl);
       int addlParent = (int)evid.size();
@@ -3380,10 +3392,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         if (_rxAddlZeroLastIi(rep, flg, cii, caddl) && !ii.empty()) {
           ii[ii.size() - 1] = 0.0;
         }
-        if (rep == 0 && !addlKeepsCov && lagCmt &&
+        bool covKnot = rep == 0 && !addlKeepsCov && lagCmt;
+        if ((covKnot || lagState) &&
             knotSet.insert(std::make_pair(cid, ctime)).second) {
           // alag() moves the dose, but its record's time stays a covariate
-          // knot (#1584); a hidden record there makes every solve stop at it
+          // knot (#1584); a hidden record there makes every solve stop at it.
+          // A stop only for a state-dependent lag carries no covariates.
           id.push_back(cid);
           evid.push_back(8);
           cmtF.push_back(0);
@@ -3393,7 +3407,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           dv.push_back(NA_REAL);
           limit.push_back(NA_REAL);
           cens.push_back(0);
-          idxInput.push_back((int)i);
+          idxInput.push_back(covKnot ? (int)i : -1);
           addlCovDose.push_back(-1);
           recImplied.push_back(0);
           doseRow.push_back(-1);

@@ -92,43 +92,95 @@ rxTest({
   })
 
   test_that("a state-dependent alag() of an addl repeat of a fixed-rate infusion", {
-    # The lag is read again only where the solve stops at a dose's data time: a
-    # record there, or the hidden record addlKeepsCov = FALSE adds at a data
-    # record's dose time.  It reads the state there with either addlKeepsCov.
-    # Elsewhere a dose keeps the lag of the sort phase, from the initial state,
-    # as a bolus does.  Either way each infusion runs for its whole 2 h.
+    # A model whose alag() reads a state stops at the data time of every dose
+    # it lags, addl repeats and addlKeepsCov = TRUE included, and reads the
+    # lag there from the state at that time
     .s <- function(t) 4 * exp(-0.5 * t)
     .d <- .sdlDose(2, "a", ii = 3, addl = 1)
-    .obs <- c(1, 2, 3, 4, 5, 6, 7, 8, 10, 14)
-    # dense dop853 does not stop at an observation, so it is checked below only
-    .stops <- .sdlMethods[!vapply(.sdlMethods, function(.x) isTRUE(.x$dense) && .x$method == "dop853", logical(1))]
-    for (.keep in c(FALSE, TRUE)) {
-      .sdlCheck(
-        rbind(.d, .sdlObs(.obs)),
-        .obs,
-        .sdlInf(.obs, 2 + .s(2)) + .sdlInf(.obs, 5 + .s(5)),
-        0 * .obs,
-        paste("records at the dose times, addlKeepsCov", .keep),
-        .methods = .stops,
-        addlKeepsCov = .keep
-      )
+    # with and without observations at the dose times; dense dop853 does not
+    # stop at an observation, so it is checked without them only
+    .noDense <- .sdlMethods[!vapply(.sdlMethods, function(.x) isTRUE(.x$dense) && .x$method == "dop853", logical(1))]
+    .grids <- list(
+      list(obs = c(1, 2, 3, 4, 5, 6, 7, 8, 10, 14), methods = .noDense, lab = "records at the dose times"),
+      list(obs = c(1, 3, 4, 6, 7, 8, 10, 14), methods = .sdlMethods, lab = "no records at the dose times")
+    )
+    for (.g in .grids) {
+      for (.keep in c(FALSE, TRUE)) {
+        .sdlCheck(
+          rbind(.d, .sdlObs(.g$obs)),
+          .g$obs,
+          .sdlInf(.g$obs, 2 + .s(2)) + .sdlInf(.g$obs, 5 + .s(5)),
+          0 * .g$obs,
+          paste(.g$lab, "addlKeepsCov", .keep),
+          .methods = .g$methods,
+          addlKeepsCov = .keep
+        )
+      }
     }
+  })
+
+  test_that("a state-dependent alag() of a dose with an rxode2 evid stops at its data time", {
+    # evid 201: a bolus into a, the second state; no covariates on the record
+    .s <- function(t) 4 * exp(-0.5 * t)
     .obs <- c(1, 3, 4, 6, 7, 8, 10, 14)
-    .sdlCheck(
-      rbind(.d, .sdlObs(.obs)),
-      .obs,
-      .sdlInf(.obs, 2 + .s(2)) + .sdlInf(.obs, 5 + 4),
-      0 * .obs,
-      "no records at the dose times, addlKeepsCov FALSE",
-      addlKeepsCov = FALSE
+    .d <- rbind(
+      data.frame(id = 1, time = 2, evid = 201L, amt = 10, ii = 3, addl = 1),
+      data.frame(id = 1, time = .obs, evid = 0L, amt = 0, ii = 0, addl = 0)
     )
-    .sdlCheck(
-      rbind(.d, .sdlObs(.obs)),
-      .obs,
-      .sdlInf(.obs, 2 + 4) + .sdlInf(.obs, 5 + 4),
-      0 * .obs,
-      "no records at the dose times, addlKeepsCov TRUE",
-      addlKeepsCov = TRUE
-    )
+    .on <- c(2 + .s(2), 5 + .s(5))
+    .exact <- 10 * ((.obs >= .on[1]) + (.obs >= .on[2]))
+    for (.m1 in .sdlMethods) {
+      for (.keep in c(FALSE, TRUE)) {
+        .s1 <- do.call(
+          rxSolve,
+          c(list(.sdlModel, .d, addlKeepsCov = .keep, atol = 1e-10, rtol = 1e-10, returnType = "data.frame"), .m1)
+        )
+        expect_equal(.s1$a, .exact, label = paste(.m1$method, if (isTRUE(.m1$dense)) "dense", "addlKeepsCov", .keep))
+      }
+    }
+  })
+
+  test_that("rxModelVars() marks an alag() that reads a state", {
+    .base <- "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * central\n"
+    .bit <- function(.txt) bitwAnd(rxModelVars(rxode2(paste0(.base, .txt)))$needSort, 32L)
+    # a state read directly, through another variable, in a condition, or
+    # possibly by an impure call
+    expect_identical(.bit("alag(depot) <- 0.2 + 0.01 * central"), 32L)
+    expect_identical(.bit("x <- 0.01 * central\nalag(depot) <- 0.2 + x"), 32L)
+    expect_identical(.bit("if (central > 1) {\n lg <- 1\n} else {\n lg <- 0.5\n}\nalag(depot) <- lg"), 32L)
+    expect_identical(.bit("alag(depot) <- exp(tlag + 0.1 * rxnorm())"), 32L)
+    # no state: a covariate, a constant, a parameter, time, or a state read by
+    # a line the lag does not use
+    expect_identical(.bit("alag(depot) <- 0.6 * WT / 70"), 0L)
+    expect_identical(.bit("alag(depot) <- 0.6"), 0L)
+    expect_identical(.bit("alag(depot) <- exp(tlag)"), 0L)
+    expect_identical(.bit("alag(depot) <- 0.1 + 0.01 * t"), 0L)
+    expect_identical(.bit("x <- central\nalag(depot) <- exp(tlag)"), 0L)
+    expect_identical(.bit("k2 <- k"), 0L)
+  })
+
+  test_that("the hidden stops of a state-dependent alag(), and of a model saved without the mark", {
+    .obs <- c(1, 3, 4, 6, 7, 8, 10, 14)
+    .d <- rbind(.sdlDose(2, "a", rate = 0, ii = 3, addl = 1), .sdlObs(.obs))
+    .stops <- function(.mv, .keep) {
+      .t <- etTrans(.d, .mv, addlKeepsCov = .keep)
+      .t$TIME[.t$EVID == 8L]
+    }
+    .mv <- rxModelVars(.sdlModel)
+    expect_identical(bitwAnd(.mv$needSort, 32L), 32L)
+    # one stop at the data time of every lagged dose, under either setting,
+    # and once only when a translated table is translated again
+    for (.keep in c(FALSE, TRUE)) {
+      expect_identical(.stops(.mv, .keep), c(2, 5), label = paste("addlKeepsCov", .keep))
+      .t <- etTrans(.d, .mv, addlKeepsCov = .keep)
+      .t2 <- etTrans(as.data.frame(.t), .mv, addlKeepsCov = .keep)
+      expect_identical(.t2$TIME[.t2$EVID == 8L], c(2, 5), label = paste("again, addlKeepsCov", .keep))
+    }
+    # model variables saved before the mark keep the stops a covariate knot
+    # makes: the dose record's own time, with addlKeepsCov = FALSE only
+    .old <- .mv
+    .old$needSort <- bitwAnd(.mv$needSort, bitwNot(32L))
+    expect_identical(.stops(.old, FALSE), 2)
+    expect_identical(.stops(.old, TRUE), numeric(0))
   })
 })

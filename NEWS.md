@@ -982,6 +982,14 @@
   the data) is now evaluated at the dose's data time with the state there, as
   for a bolus, and the infusion's stop moves with its start.  It read the
   initial state, so the infusion ran where the initial state put it.
+- An `alag()` that reads a state (directly, through another variable, or
+  possibly through a random draw or other impure call) is now read at the
+  data time of every dose it lags: the solve stops there for `addl` repeats,
+  with `addlKeepsCov = TRUE`, and for doses written with rxode2 `evid` codes,
+  as it already did for a data record's dose with `addlKeepsCov = FALSE`.
+  Such a dose took its lag from the initial state unless a record sat at its
+  data time.  `rxModelVars()$needSort` marks these models with bit 32; a
+  model saved before that mark keeps the earlier stops.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such
