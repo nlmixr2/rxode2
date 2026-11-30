@@ -434,6 +434,7 @@ SEXP _rxTestSolveErrPush(SEXP err);
 SEXP _rxTestSolveWarnFlush(void);
 SEXP _rxTestParSolveAfterPush(void);
 SEXP _rxTestGetIdLabels(SEXP ids);
+SEXP _rxTestRestoreOwnedN(void);
 
 int iniSubjectE(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
                 t_update_inis u_inis);
@@ -1015,6 +1016,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxTestSolveWarnFlush", (DL_FUNC) &_rxTestSolveWarnFlush, 0},
     {"_rxTestParSolveAfterPush", (DL_FUNC) &_rxTestParSolveAfterPush, 0},
     {"_rxTestGetIdLabels", (DL_FUNC) &_rxTestGetIdLabels, 1},
+    {"_rxTestRestoreOwnedN", (DL_FUNC) &_rxTestRestoreOwnedN, 0},
     {"_rxode2_qsDes", (DL_FUNC) &_rxode2_qsDes, 1},
     {"_rxode2_rxGetSerialType_", (DL_FUNC) &_rxode2_rxGetSerialType_, 1},
     {"_rxode2_mlogit_f", (DL_FUNC) &_rxode2_mlogit_f, 2},

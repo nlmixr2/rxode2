@@ -695,8 +695,8 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
 // The per-subject arrays rxRestoreState_() allocates that a solve's own setup
 // points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr, mtime,
 // mtime0), so no per-subject free path owns them.  The restore keeps them
-// here, and rxSolveFree() releases them with the rest of the solve's state
-// (rxRestoreFreeOwned()), whatever the subjects point to by then.
+// here, and rxSolveFree() releases them (rxRestoreFreeOwned()), whether or
+// not the restore finished and whatever the subjects point to by then.
 static std::vector<void *> _rxRestoreOwned;
 
 template <typename T> static inline T *rxRestoreKeep(T *buf) {
@@ -707,6 +707,12 @@ template <typename T> static inline T *rxRestoreKeep(T *buf) {
 extern "C" void rxRestoreFreeOwned(void) {
   for (size_t i = 0; i < _rxRestoreOwned.size(); ++i) free(_rxRestoreOwned[i]);
   _rxRestoreOwned.clear();
+}
+
+// Test hook: the number of arrays restores kept that rxSolveFree() has not
+// released yet
+extern "C" SEXP _rxTestRestoreOwnedN(void) {
+  return Rf_ScalarInteger((int)_rxRestoreOwned.size());
 }
 
 // ---------------------------------------------------------------------------
@@ -783,9 +789,9 @@ SEXP rxRestoreState_(SEXP rawSexp) {
                sz_solve, (uint32_t)sizeof(rx_solve));
   }
 
-  // Start fresh, including the arrays a restore that stopped part way kept
+  // Start fresh; rxSolveFree() also releases the arrays a restore that
+  // stopped part way kept
   rxSolveFreeC();
-  rxRestoreFreeOwned();
 
   rx_solve *rx = getRxSolve_();
   rx_solving_options *op = rx->op;
