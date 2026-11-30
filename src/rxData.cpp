@@ -1787,9 +1787,25 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   INTEGER(ret)[1] = b;
   return ret;
 }
-static inline int _rxTid(void) {
+// This thread's id: the external driver's override, else OpenMP's.  The
+// override is thread_local in a dlopen()ed library, so each read calls
+// __tls_get_addr, which glibc can send down its slow path for the rest of the
+// session once a later library with thread-local storage is loaded; per-subject
+// setup reads it once (_setIndPointersByThread).
+static inline int _rxTidRaw(void) {
   int t = _rxThreadIdOverride;
   if (t < 0) t = omp_get_thread_num();
+  return t;
+}
+
+// rx_get_thread(mx) (rxomp.h) of an id already read
+static inline int _rxTidMx(int t, int mx) {
+  if (t < 0) return 0;
+  if (t < mx) return t;
+  return (mx > 0) ? mx - 1 : 0;
+}
+
+static inline int _rxTidOf(int t) {
   if (t < 0) return 0;
   // Every `_globals` per-thread slice is sized by op->cores, recorded in
   // nInfusionRateThreads when they are allocated, and op->cores is the
@@ -1807,38 +1823,63 @@ static inline int _rxTid(void) {
   return (t < mx) ? t : mx - 1;
 }
 
-static inline double *getLinCmtSaveThread() {
+static inline int _rxTid(void) {
+  return _rxTidOf(_rxTidRaw());
+}
+
+// The thread's slice of the subject-level model values (#1726); the values are
+// keyed on the parameters they read, so a thread's subjects can share it.
+static inline void rxSubjConstPoint(rx_solving_options_ind *ind, int nSubjConst, int t) {
+  if (ind->subjConstUser != NULL) {
+    // the caller's block for the model it runs (rxSetIndCache)
+    ind->subjConst = ind->subjConstUser;
+    ind->subjConstN = ind->subjConstUserN;
+    ind->subjConstI = ind->subjConstUserI;
+    return;
+  }
+  if (_globals.gSubjConst == NULL || _globals.gSubjConstI == NULL || nSubjConst <= 0) {
+    ind->subjConst = NULL;
+    ind->subjConstN = 0;
+    ind->subjConstI = NULL;
+    return;
+  }
+  ind->subjConst = _globals.gSubjConst + (int64_t)nSubjConst * t;
+  ind->subjConstN = nSubjConst;
+  ind->subjConstI = _globals.gSubjConstI + (int64_t)RX_SC_IHEAD * t;
+}
+
+static inline double *getLinCmtSaveThread(int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return _globals.gLinSave + (op->numLinSens+op->numLin)*_rxTid();
+  return _globals.gLinSave + (op->numLinSens+op->numLin)*t;
 }
 
-static inline double *getLinCmtDummyThread() {
+static inline double *getLinCmtDummyThread(int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return _globals.gLinDummy + (op->neq)*_rxTid();
+  return _globals.gLinDummy + (op->neq)*t;
 }
 
-static inline double *getAlagFamilyPointerFromThreadId(double *ptr) {
+static inline double *getAlagFamilyPointerFromThreadId(double *ptr, int t) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  return ptr + (op->neq + op->extraCmt)*_rxTid();
+  return ptr + (op->neq + op->extraCmt)*t;
 }
 
-static inline double *getInfusionRateThread() {
-  return _globals.gInfusionRate[_rxTid()];
+static inline double *getInfusionRateThread(int t) {
+  return _globals.gInfusionRate[t];
 }
 
-static inline double *getTlastSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gTlastS);
+static inline double *getTlastSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gTlastS, t);
 }
 
-static inline double *getTfirstSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gTfirstS);
+static inline double *getTfirstSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gTfirstS, t);
 }
 
-static inline double *getCurDoseSThread() {
-  return getAlagFamilyPointerFromThreadId(_globals.gCurDoseS);
+static inline double *getCurDoseSThread(int t) {
+  return getAlagFamilyPointerFromThreadId(_globals.gCurDoseS, t);
 }
 
 extern rx_solving_options_ind **inds_threadCur;
@@ -1847,11 +1888,14 @@ extern rx_solving_options_ind **inds_threadSubj;
 extern int inds_threadSubjN;
 
 // The individual this thread is currently solving, or NULL between solves.
-static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
+static inline rx_solving_options_ind **curIndSlotT(int _t) {
   if (inds_threadCur == NULL) return NULL;
-  int _t = rx_get_thread(op->cores);
   if (_t < 0 || _t >= inds_threadCurN) return NULL;
   return inds_threadCur + _t;
+}
+
+static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
+  return curIndSlotT(rx_get_thread(op->cores));
 }
 
 // Point this individual at the scratch belonging to the thread solving it.
@@ -1864,51 +1908,65 @@ static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
 // which is the integration's own state and not something a lock here could
 // paper over.  If you are tempted to widen a team past op->cores, this is what
 // breaks; raise op->cores instead.
+// The subject's thread slot (pointer-table slot 117): 1 + the slot it was last
+// set up on, 0 = none.  For code called per record in another package (eg
+// linCmt() in rxode2lincmt) to index its per-thread pools without reading the
+// thread id, which is thread-local storage.
+extern "C" int rxode2IndSolveThread(rx_solving_options_ind *ind) {
+  return ind->solveThread;
+}
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
-  inds_thread[rx_get_thread(op->cores)] = *ind;
+  // the thread id, read once (see _rxTidRaw()): _tg is rx_get_thread(op->cores)
+  // and t is _rxTid()
+  int _raw = _rxTidRaw();
+  int _tg = _rxTidMx(_raw, op->cores);
+  int t = _rxTidOf(_raw);
+  ind->solveThread = _tg + 1;
+  inds_thread[_tg] = *ind;
   // the random-number helpers read the subject itself through this slot
-  int _tSubj = rx_get_thread(op->cores);
+  int _tSubj = _tg;
   if (_tSubj < inds_threadSubjN) inds_threadSubj[_tSubj] = ind;
   // ... and the individual itself, for writes that have to reach the subject
   // rather than the copy (atolRtolFactorC_'s sticky tolerance factor).
-  rx_solving_options_ind **_cur = curIndSlot(op);
+  rx_solving_options_ind **_cur = curIndSlotT(_tg);
   if (_cur != NULL) *_cur = ind;
   int ncmt = (op->neq + op->extraCmt);
   if (ncmt) {
-    ind->InfusionRate = getInfusionRateThread();
-    ind->tlastS = getTlastSThread();
-    ind->tfirstS = getTfirstSThread();
-    ind->curDoseS = getCurDoseSThread();
-    ind->linCmtSave = getLinCmtSaveThread();
-    ind->linCmtDummy = getLinCmtDummyThread();
+    ind->InfusionRate = getInfusionRateThread(t);
+    ind->tlastS = getTlastSThread(t);
+    ind->tfirstS = getTfirstSThread(t);
+    ind->curDoseS = getCurDoseSThread(t);
+    ind->linCmtSave = getLinCmtSaveThread(t);
+    ind->linCmtDummy = getLinCmtDummyThread(t);
 
-    ind->ignoredDoses = _globals.ignoredDoses[_rxTid()];
-    ind->ignoredDosesN = &(_globals.nIgnoredDoses[_rxTid()]);
+    ind->ignoredDoses = _globals.ignoredDoses[t];
+    ind->ignoredDosesN = &(_globals.nIgnoredDoses[t]);
     ind->ignoredDosesN[0] = 0; // reset
-    ind->ignoredDosesAllocN = &(_globals.nAllocIgnoredDoses[_rxTid()]);
+    ind->ignoredDosesAllocN = &(_globals.nAllocIgnoredDoses[t]);
 
-    ind->pendingDoses = _globals.pendingDoses[_rxTid()];
-    ind->pendingDosesN = &(_globals.nPendingDoses[_rxTid()]);
+    ind->pendingDoses = _globals.pendingDoses[t];
+    ind->pendingDosesN = &(_globals.nPendingDoses[t]);
     ind->pendingDosesN[0] = 0; // reset
-    ind->pendingDosesAllocN = &(_globals.nAllocPendingDoses[_rxTid()]);
+    ind->pendingDosesAllocN = &(_globals.nAllocPendingDoses[t]);
 
-    ind->extraDoseN = &(_globals.extraDoseN[_rxTid()]);
+    ind->extraDoseN = &(_globals.extraDoseN[t]);
     ind->extraDoseN[0] = 0; //reset
-    ind->extraDoseAllocN = &(_globals.extraDoseAllocN[_rxTid()]);
-    ind->extraDoseTimeIdx = _globals.extraDoseTimeIdx[_rxTid()];
-    ind->extraDoseTime = _globals.extraDoseTime[_rxTid()];
-    ind->extraDoseEvid = _globals.extraDoseEvid[_rxTid()];
-    ind->extraDoseDose = _globals.extraDoseDose[_rxTid()];
+    ind->extraDoseAllocN = &(_globals.extraDoseAllocN[t]);
+    ind->extraDoseTimeIdx = _globals.extraDoseTimeIdx[t];
+    ind->extraDoseTime = _globals.extraDoseTime[t];
+    ind->extraDoseEvid = _globals.extraDoseEvid[t];
+    ind->extraDoseDose = _globals.extraDoseDose[t];
     ind->idxExtra = 0;
     ind->extraSorted = 0;
 
-    ind->on = _globals.gon + ncmt*_rxTid();
-    ind->solveSave = _globals.gSolveSave + op->neq*_rxTid();
-    ind->solveLast = _globals.gSolveLast + op->neq*_rxTid();
-    ind->solveLast2 = _globals.gSolveLast2 + op->neq*_rxTid();
-    ind->esPendingJump = _globals.gEsPendingJump + op->neq*_rxTid();
+    ind->on = _globals.gon + ncmt*t;
+    ind->solveSave = _globals.gSolveSave + op->neq*t;
+    ind->solveLast = _globals.gSolveLast + op->neq*t;
+    ind->solveLast2 = _globals.gSolveLast2 + op->neq*t;
+    ind->esPendingJump = _globals.gEsPendingJump + op->neq*t;
   } else {
     ind->InfusionRate = NULL;
     ind->tlastS = NULL;
@@ -1922,23 +1980,24 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
     ind->linCmtSave = NULL;
   }
   if (rx->nMtime > 0) {
-    ind->mtime0 = _globals.gmtime0 + rx->nMtime * _rxTid();
+    ind->mtime0 = _globals.gmtime0 + rx->nMtime * t;
   } else {
     ind->mtime0 = NULL;
   }
   if (!ind->indOwnAlloc) {
-    ind->timeThread = _globals.timeThread + rx->maxAllTimes*_rxTid();
+    ind->timeThread = _globals.timeThread + rx->maxAllTimes*t;
   }
-  ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*_rxTid();
-  ind->lhs = _globals.glhs+op->nlhs*_rxTid();
+  ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*t;
+  ind->lhs = _globals.glhs+op->nlhs*t;
+  rxSubjConstPoint(ind, rx->nSubjConst, t);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
   // apply any sticky loosening.  No conditional needed here: tolFactor
   // is always valid (set to 1.0 by setupRxInd() on first allocation).
-  ind->atol2  = _globals.gatol2Thread  + op->neq * _rxTid();
-  ind->rtol2  = _globals.grtol2Thread  + op->neq * _rxTid();
-  ind->ssAtol = _globals.gssAtolThread + op->neq * _rxTid();
-  ind->ssRtol = _globals.gssRtolThread + op->neq * _rxTid();
+  ind->atol2  = _globals.gatol2Thread  + op->neq * t;
+  ind->rtol2  = _globals.grtol2Thread  + op->neq * t;
+  ind->ssAtol = _globals.gssAtolThread + op->neq * t;
+  ind->ssRtol = _globals.gssRtolThread + op->neq * t;
 }
 
 extern "C" void setZeroMatrix(int which) {
@@ -1960,6 +2019,9 @@ double maxAtolRtolFactor = 0.1;
 // before the flag): ros54p evaluates df/dt only then or with a covariate
 // changing over the interval
 extern "C" int rxModelTimeDep = 1;
+// the model can push events (flags["evid_"]: evid_(), bolus(), infuse(), ...);
+// 1 until a solve sets it, so updateSolve() keeps its push state then
+extern "C" int rxModelEvidPush = 1;
 extern "C" int rxGpuSolveClaim(const char *key);
 extern "C" int rxGpuSolveSlots(void);
 extern "C" void rxGpuSolveOneThread(void);
@@ -2343,6 +2405,8 @@ extern "C" void gFree(){
   _globals.gSampleCov=NULL;
   if (_globals.gsolve != NULL) free(_globals.gsolve);
   _globals.gsolve=NULL;
+  _globals.gSubjConst=NULL;
+  _globals.gSubjConstI=NULL;
   rxAdjWorkSet(NULL, 0, 0);
   if (_globals.gon != NULL) free(_globals.gon);
   _globals.gon=NULL;
@@ -4604,6 +4668,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->autoStiffNonsti = 0;
   ind->autoStiffNaccpt = 0;
   ind->autoBackoff     = 0;
+  ind->solveThread     = 0;
   if (first){
     ind->solveTime  = 0.0;
     ind->nBadDose = 0;
@@ -5942,6 +6007,167 @@ static inline void rxSolve_parOneRowIdCheck(rxSolve_t* rxSolveDat) {
 
 // Normalizes parameter input
 // It will also load the parameters into the solving data structure.
+// Doubles per subject for the subject-level model values (#1726); models
+// compiled before #1726 carry no subjConst flag.
+// Subject-level values (#1726).  A model uses the block an individual points
+// to (ind->subjConst) only when it was enabled for the current solve: its
+// <prefix>subjConstEnable() holds the solve's generation.  The solve setup
+// enables the solved model, whose blocks are per-thread slices at the end of
+// gsolve; a caller that runs other models on the same solve (nlmixr2est's ODE
+// pool) enables each with rxSubjConstEnable() and points the individual at
+// that model's own block with rxSetIndCache() before using it.
+typedef void (*rxScEnable_t)(int gen);
+static int _rxScGen = 0;
+
+typedef struct {
+  const char *lib;
+  const char *nm;
+  DL_FUNC f;
+} rxScLookup_t;
+
+static SEXP rxScLookupFn(void *data) {
+  rxScLookup_t *l = (rxScLookup_t *)data;
+  l->f = R_GetCCallable(l->lib, l->nm);
+  return R_NilValue;
+}
+
+static SEXP rxScLookupMissing(SEXP cond, void *data) {
+  (void)cond;
+  ((rxScLookup_t *)data)->f = NULL;
+  return R_NilValue;
+}
+
+// The model's enable function (registered by the model's R_init), NULL for a
+// model compiled without one.
+static inline rxScEnable_t rxScEnableFor(SEXP trans) {
+  if (TYPEOF(trans) != STRSXP || Rf_length(trans) < 3) return NULL;
+  char nm[600];
+  snprintf(nm, sizeof(nm), "%ssubjConstEnable", CHAR(STRING_ELT(trans, 2)));
+  rxScLookup_t l = {CHAR(STRING_ELT(trans, 0)), nm, NULL};
+  R_tryCatchError(rxScLookupFn, &l, rxScLookupMissing, &l);
+  return (rxScEnable_t) l.f;
+}
+
+// Enable the model with this `trans` (its rxModelVars()$trans) for the current
+// solve, and return its enable function (NULL for a model without one), so a
+// caller can enable it for a later solve, f(rx->subjConstGen), from plain C --
+// eg inside a parallel region, where this lookup through R cannot run.
+extern "C" rxScEnable_t rxSubjConstEnable(SEXP trans) {
+  rxScEnable_t f = rxScEnableFor(trans);
+  if (f != NULL) f(getRxSolve_()->subjConstGen);
+  return f;
+}
+
+// Point an individual at a block of `n` doubles and its int header (RX_SC_IHEAD
+// ints, zero or cleared with rxSubjConstClear()) for the subject-level values
+// of the model run next on it; kept through subject initializations (which
+// clear it) until changed or the next solve setup.  NULL goes back to the
+// thread's slice at the next initialization.
+extern "C" void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr) {
+  if (ind == NULL) return;
+  if (ptr == NULL || iptr == NULL || n <= 0) {
+    // stop using the caller's block now
+    if (ind->subjConst == ind->subjConstUser) {
+      ind->subjConst = NULL;
+      ind->subjConstN = 0;
+      ind->subjConstI = NULL;
+    }
+    ind->subjConstUser = NULL;
+    ind->subjConstUserN = 0;
+    ind->subjConstUserI = NULL;
+    return;
+  }
+  ind->subjConstUser = ptr;
+  ind->subjConstUserN = n;
+  ind->subjConstUserI = iptr;
+  ind->subjConst = ptr;
+  ind->subjConstN = n;
+  ind->subjConstI = iptr;
+}
+
+// Clear the individual's current block so the model refills it on its next
+// call: at subject initialization, or after its parameters change.
+extern "C" void rxSubjConstClear(rx_solving_options_ind *ind) {
+  if (ind == NULL) return;
+  ind->subjConstEpoch++; // every model's block for the individual is stale
+  if (ind->subjConstI != NULL) ind->subjConstI[0] = 0;
+}
+
+extern "C" SEXP _rxode2_rxSubjConstEnable_(SEXP trans) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 1));
+  INTEGER(ret)[0] = (rxSubjConstEnable(trans) != NULL);
+  return ret;
+}
+
+// Each parameter's kind for this solve (rx->subjConstParKind), after the
+// thread headers: read by the models when they fill their values.
+static inline void rxSubjConstParKinds(rx_solve *rx, rx_solving_options *op, int *head) {
+  if (head == NULL) {
+    rx->subjConstParKind = NULL;
+    return;
+  }
+  int *k = head + ((rx->nSubjConst > 0) ? (int64_t)RX_SC_IHEAD * op->cores : 0);
+  for (int p = 0; p < rx->npars; ++p) k[p] = 0;
+  for (int j = 0; j < op->ncov; ++j) {
+    int p = op->par_cov[j] - 1;
+    if (p < 0 || p >= rx->npars) continue;
+    int ci = (op->par_cov_interp == NULL) ? -1 : op->par_cov_interp[j];
+    if (ci == -1) ci = op->is_locf;
+    k[p] = (ci == 1 || ci == 2 || ci == 3) ? 1 : 2;
+  }
+  for (int j = 0; j < rx->neps; ++j) {
+    int p = rx->svar[j];
+    if (p >= 0 && p < rx->npars) k[p] = 2;
+  }
+  rx->subjConstParKind = k;
+}
+
+// At solve setup: a new generation, the solved model enabled for it, and the
+// per-thread width.
+static inline int rxSubjConstSetup(rx_solve *rx, SEXP trans, int nOwn) {
+  rx->subjConstGen = ++_rxScGen;
+  if (nOwn <= 0) return 0;
+  rxSubjConstEnable(trans);
+  return nOwn;
+}
+
+// The last carve, for tests: doubles per thread, threads, slice offset in
+// gsolve, gsolve_total and whether the slice was zero when carved.
+static double _rxScLast[5] = {0, 0, -1, 0, 0};
+
+extern "C" SEXP _rxode2_rxSubjConstLayout_(void) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, 5));
+  for (int i = 0; i < 5; ++i) REAL(ret)[i] = _rxScLast[i];
+  return ret;
+}
+
+static inline int rxSubjConstFlag(SEXP flags) {
+  if (Rf_length(flags) <= RxMvFlag_subjConst) return 0;
+  return INTEGER(flags)[RxMvFlag_subjConst];
+}
+
+// The last gsolve region, before the adjoint arena; zeroed by the calloc, so no
+// subject starts with a cached value.
+static inline double *rxSubjConstCarve(rx_mem_layout *mem, int nSubjConst, int cores) {
+  _rxScLast[0] = nSubjConst;
+  _rxScLast[1] = cores;
+  _rxScLast[2] = -1;
+  _rxScLast[3] = (double)mem->gsolve_total;
+  _rxScLast[4] = 0;
+  if (_globals.gsolve == NULL || mem->n12 == 0) return NULL;
+  double *sc = _globals.gsolve + (mem->gsolve_total - mem->n12);
+  int zero = 1;
+  for (int64_t i = 0; i < mem->n12; ++i) {
+    if (sc[i] != 0.0) { zero = 0; break; }
+  }
+  _rxScLast[2] = (double)(mem->gsolve_total - mem->n12);
+  _rxScLast[4] = zero;
+  return sc;
+}
+
+
 static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxControl,
                                           const Nullable<CharacterVector> &specParams,
                                           const Nullable<List> &extraArgs,
@@ -6110,6 +6336,14 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           curLin += 7;
           ind->simIni = &_globals.gIndSim[curSimIni];
           curSimIni += nIndSim;
+          ind->subjConst = NULL; // per thread, set by _setIndPointersByThread()
+          ind->subjConstN = 0;
+          ind->subjConstUser = NULL;
+          ind->subjConstUserN = 0;
+          ind->subjConstI = NULL;
+          ind->subjConstUserI = NULL;
+          ind->subjConstEpoch = 0;
+          ind->solveThread = 0;
           curSolve += (int64_t)(op->neq)*ind->n_all_times;
           if (!op->indOwnAlloc) ind->ix = &_globals.gix[curIdx];
           curEvent += eLen;
@@ -6761,6 +6995,7 @@ static inline void iniRx(rx_solve* rx) {
   rx->neta=0;
   rx->neps=0;
   rx->nIndSim=0;
+  rx->nSubjConst = 0;
   rx->simflg = 0;
   rx->nall = 0;
   rx->nevid9 = 0;
@@ -7308,6 +7543,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx_solve* rx = getRxSolve_();
     iniRx(rx);
     rx->nIndSim = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nIndSim];
+    rx->nSubjConst = rxSubjConstSetup(rx, rxSolveDat->mv[RxMv_trans],
+                                      rxSubjConstFlag(rxSolveDat->mv[RxMv_flags]));
     rx->mixnum  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_mix];
     rx->simflg  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_simflg];
     rx->ndiff   =  INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_ndiff];
@@ -7415,6 +7652,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->useDense = (int)asBool(rxControl[Rxc_dense], "dense");
     op->hasDelay = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_hasDelay];
+    rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
     // Build the delay-history column map: record dense history only for the ODE
@@ -7494,6 +7732,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
           }
           _rxModels[".lastMv"] = rxSolveDat->mv;
           rxAssignPtr(rxSolveDat->mv);
+          // the swapped model keeps its own subject-level values
+          rx_solve *_rxSw = getRxSolve_();
+          _rxSw->nSubjConst = rxSubjConstSetup(_rxSw, rxSolveDat->mv[RxMv_trans],
+                                               rxSubjConstFlag(rxSolveDat->mv[RxMv_flags]));
         }
       }
     }
@@ -8088,6 +8330,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       (int64_t)rxSolveDat->initsC.size(),     /* n4_actual */
       (int64_t)scaleC.size(),                 /* n6_actual */
       &_mem);
+    rxMemLayoutSubjConst(&_mem, rx->nSubjConst, op->cores, rx->npars);
 
     // Guard 1: fast hard limit -- n0 > INT_MAX means gsolve alone exceeds ~16 GB.
     // Portable, zero-cost backstop that catches the dominant overflow path.
@@ -8117,6 +8360,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     if (_globals.gsolve != NULL) free(_globals.gsolve);
     _globals.gsolve = (double*)calloc(_mem.gsolve_total + _adjN, sizeof(double));
+    _globals.gSubjConst = rxSubjConstCarve(&_mem, rx->nSubjConst, op->cores);
 #ifdef rxSolveT
     RSprintf("Time12c (double alloc): %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
@@ -8245,6 +8489,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       rxSolveFree();
       stop(_("could not allocate enough memory for solving (gon)"));
     }
+    // the subject-level int headers and parameter kinds: the end of gon, the
+    // headers zero from the calloc
+    int *_scHead = (_mem.n12i > 0) ? _globals.gon + (_mem.gon_total - _mem.n12i) : NULL;
+    rxSubjConstParKinds(rx, op, _scHead);
+    _globals.gSubjConstI = (rx->nSubjConst > 0) ? _scHead : NULL;
     _globals.gBadDose    = _globals.gon          + _mem.n3a_c;
     _globals.grc         = _globals.gBadDose     + _mem.n3;
     _globals.slvr_counter = _globals.grc         + rxSolveDat->nSize;
@@ -8968,12 +9217,13 @@ void rxAssignPtr(SEXP object = R_NilValue){
 }
 
 extern "C" void updateExtraDoseGlobals(rx_solving_options_ind* ind) {
-  _globals.ignoredDoses[_rxTid()] = ind->ignoredDoses;
-  _globals.pendingDoses[_rxTid()] = ind->pendingDoses;
-  _globals.extraDoseTimeIdx[_rxTid()] = ind->extraDoseTimeIdx;
-  _globals.extraDoseTime[_rxTid()] = ind->extraDoseTime;
-  _globals.extraDoseEvid[_rxTid()] = ind->extraDoseEvid;
-  _globals.extraDoseDose[_rxTid()] = ind->extraDoseDose;
+  int t = _rxTid();
+  _globals.ignoredDoses[t] = ind->ignoredDoses;
+  _globals.pendingDoses[t] = ind->pendingDoses;
+  _globals.extraDoseTimeIdx[t] = ind->extraDoseTimeIdx;
+  _globals.extraDoseTime[t] = ind->extraDoseTime;
+  _globals.extraDoseEvid[t] = ind->extraDoseEvid;
+  _globals.extraDoseDose[t] = ind->extraDoseDose;
 }
 
 extern "C" void rxAssignPtrC(SEXP obj){
