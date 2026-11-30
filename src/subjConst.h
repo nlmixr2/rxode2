@@ -343,4 +343,45 @@ static inline void scClassify(int enable) {
   scWorkFree(&w);
 }
 
+// options(rxode2.subjConst = FALSE) keeps every line per call.
+static inline int scEnabled(void) {
+  SEXP o = Rf_GetOption1(Rf_install("rxode2.subjConst"));
+  if (o == R_NilValue) return 1;
+  return Rf_asLogical(o) == TRUE;
+}
+
+// The per-subject layout of the classified model: [0] the model tag, then
+// nKey key parameter values, nKey flags (1 = a time-varying covariate, so not
+// part of the key), one ok flag per candidate unit, and the cached values.
+static inline void scLayout(int *nKey, int *nCand, int *nVal) {
+  nKey[0] = nCand[0] = nVal[0] = 0;
+  int npar = 0;
+  for (int k = 0; k < NV; ++k) {
+    if (scInfo.parIdx != NULL && scInfo.parIdx[k] >= 0) npar++;
+  }
+  char *seen = rxMemTag(fixed, R_Calloc(npar + 1, char));
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (!scInfo.uCand[u]) continue;
+    nCand[0]++;
+    nVal[0] += scInfo.uOutN[u];
+    for (int k = 0; k < scInfo.uLeafN[u]; ++k) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + k];
+      if (!seen[p]) {
+        seen[p] = 1;
+        nKey[0]++;
+      }
+    }
+  }
+  R_Free(seen);
+}
+
+// Doubles per subject, 0 when no line is subject-level.
+static inline int scSubjSize(void) {
+  int nKey, nCand, nVal;
+  scLayout(&nKey, &nCand, &nVal);
+  if (nCand == 0) return 0;
+  // the subject and key count are the int header (RX_SC_IHEAD, in gon)
+  return 2 * nKey + nCand + nVal;
+}
+
 #endif // __SUBJCONST_H__

@@ -69,6 +69,8 @@ SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState, SEXP nParam
 SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2, SEXP nParam3, SEXP useCalcJac);
 SEXP _rxode2_eventSensGetDims(void);
 SEXP _rxode2_rxIndLinSteps(void);
+SEXP _rxode2_rxSubjConstEnable_(SEXP trans);
+SEXP _rxode2_rxSubjConstLayout_(void);
 SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
 SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
@@ -700,8 +702,11 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2rxDfKeepCols = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxDfKeepCols, R_NilValue, R_NilValue));
   SEXP rxode2getDfLevels = rxP(R_MakeExternalPtrFn((DL_FUNC)&getDfLevels, R_NilValue, R_NilValue));
   SEXP rxode2rxDfSolveRefused = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxDfSolveRefused, R_NilValue, R_NilValue));
+  SEXP rxode2rxSubjConstEnable = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstEnable, R_NilValue, R_NilValue));
+  SEXP rxode2rxSetIndCache = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSetIndCache, R_NilValue, R_NilValue));
+  SEXP rxode2rxSubjConstClear = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstClear, R_NilValue, R_NilValue));
 
-#define nVec 114
+#define nVec 117
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -817,6 +822,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 111, rxode2rxDfKeepCols);
   SET_VECTOR_ELT(ret, 112, rxode2getDfLevels);
   SET_VECTOR_ELT(ret, 113, rxode2rxDfSolveRefused);
+  SET_VECTOR_ELT(ret, 114, rxode2rxSubjConstEnable);
+  SET_VECTOR_ELT(ret, 115, rxode2rxSetIndCache);
+  SET_VECTOR_ELT(ret, 116, rxode2rxSubjConstClear);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -941,6 +949,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 111, Rf_mkChar("rxode2rxDfKeepCols"));
   SET_STRING_ELT(retN, 112, Rf_mkChar("rxode2getDfLevels"));
   SET_STRING_ELT(retN, 113, Rf_mkChar("rxode2rxDfSolveRefused"));
+  SET_STRING_ELT(retN, 114, Rf_mkChar("rxode2rxSubjConstEnable"));
+  SET_STRING_ELT(retN, 115, Rf_mkChar("rxode2rxSetIndCache"));
+  SET_STRING_ELT(retN, 116, Rf_mkChar("rxode2rxSubjConstClear"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -980,6 +991,7 @@ SEXP _rxode2_rxMemoryComponents_(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SE
 SEXP _rxode2_rxMemoryGpuComponents_(SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryAdjointComponents_(SEXP,SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
+SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
@@ -1084,6 +1096,8 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_eventSensLoadFull", (DL_FUNC) &_rxode2_eventSensLoadFull, 7},
     {"_rxode2_eventSensSetDims", (DL_FUNC) &_rxode2_eventSensSetDims, 6},
     {"_rxode2_eventSensGetDims", (DL_FUNC) &_rxode2_eventSensGetDims, 0},
+    {"_rxode2_rxSubjConstEnable_", (DL_FUNC) &_rxode2_rxSubjConstEnable_, 1},
+    {"_rxode2_rxSubjConstLayout_", (DL_FUNC) &_rxode2_rxSubjConstLayout_, 0},
     {"_rxode2_rxIndLinSteps", (DL_FUNC) &_rxode2_rxIndLinSteps, 0},
     {"_rxode2_rxIndLinExpStats", (DL_FUNC) &_rxode2_rxIndLinExpStats, 1},
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
@@ -1257,6 +1271,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryGpuComponents_", (DL_FUNC) &_rxode2_rxMemoryGpuComponents_, 4},
     {"_rxode2_rxMemoryAdjointComponents_", (DL_FUNC) &_rxode2_rxMemoryAdjointComponents_, 5},
     {"_rxode2_rxMemorySplineCovComponents_", (DL_FUNC) &_rxode2_rxMemorySplineCovComponents_, 2},
+    {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},

@@ -341,6 +341,22 @@ extern "C" {
   // problem to rxSolve() for its error.
   typedef int (*rxDfSolveRefused_t)(rx_solve *rx);
   extern rxDfSolveRefused_t rxDfSolveRefused;
+  // subject-level values (#1726): enable a model (rxModelVars()$trans) for the
+  // current solve, and point an individual at that model's own block of
+  // flags["subjConst"] doubles and its 2-int header before running it
+  // defined from the rxode2 that has these (slots 114-116)
+#define RXODE2_SUBJCONST_API 1
+  // returns the model's enable function, to call as f(rx->subjConstGen) for a
+  // later solve (NULL when the model keeps no subject-level values)
+  typedef void (*rxSubjConstEnableFn_t)(int gen);
+  typedef rxSubjConstEnableFn_t (*rxSubjConstEnable_t)(SEXP trans);
+  extern rxSubjConstEnable_t rxSubjConstEnable;
+  typedef void (*rxSetIndCache_t)(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+  extern rxSetIndCache_t rxSetIndCache;
+  // clear an individual's subject-level values (all models of the solve) after
+  // changing its parameters without re-initializing it
+  typedef void (*rxSubjConstClear_t)(rx_solving_options_ind *ind);
+  extern rxSubjConstClear_t rxSubjConstClear;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -535,6 +551,9 @@ extern "C" {
       rxDfKeepCols = (rxDfKeepCols_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 111));
       getDfLevels = (getDfLevels_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 112));
       rxDfSolveRefused = (rxDfSolveRefused_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 113));
+      rxSubjConstEnable = (rxSubjConstEnable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 114));
+      rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
+      rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
     }
     return R_NilValue;
   }
@@ -654,6 +673,9 @@ extern "C" {
   rxDfKeepCols_t rxDfKeepCols = NULL;                   \
   getDfLevels_t getDfLevels = NULL;                     \
   rxDfSolveRefused_t rxDfSolveRefused = NULL;           \
+  rxSubjConstEnable_t rxSubjConstEnable = NULL;         \
+  rxSetIndCache_t rxSetIndCache = NULL;                 \
+  rxSubjConstClear_t rxSubjConstClear = NULL;           \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

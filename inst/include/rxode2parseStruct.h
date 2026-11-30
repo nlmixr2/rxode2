@@ -590,6 +590,25 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // Values of the model lines computed once per subject (#1726): the solving
+  // thread's slice of gsolve, set with the other per-thread pointers; NULL when
+  // the model has none.  subjConstN doubles.
+  double *subjConst;
+  int     subjConstN;
+  // A block the caller gave this individual for the model it runs next
+  // (rxSetIndCache: nlmixr2est's ODE pool models each have their own); used
+  // in place of the thread's slice from the next subject initialization on.
+  double *subjConstUser;
+  int     subjConstUserN;
+  // The int header of the block (RX_SC_IHEAD ints: the subject it was filled
+  // for + 1, 0 = not filled; the step covariates compared per call), from the
+  // end of the gon arena, or the caller's.
+  int    *subjConstI;
+  int    *subjConstUserI;
+  // Bumped by every subject initialization and rxSubjConstClear(): a block
+  // filled before the latest one is stale for every model, so each pool
+  // model's own block is invalidated without the caller tracking them.
+  int     subjConstEpoch;
 };
 
 typedef struct rx_solve_s {
@@ -721,6 +740,16 @@ typedef struct rx_solve_s {
   // covariates reads a record at its own time (the value in effect then);
   // otherwise only the records before it, as NONMEM does
   int addlCovAtTime;
+  // doubles per thread kept for the subject-level values (#1726): the solved
+  // model's, or the sum of every model registered in the pool
+  int nSubjConst;
+  // this solve's generation: a model reads its slice only when it was given
+  // its offset for this generation (rxSubjConstSetup)
+  int subjConstGen;
+  // per parameter, for this solve: 0 holds for the subject, 1 a step-
+  // interpolated (locf, nocb, midpoint) time-varying covariate, 2 changes at
+  // every call (a smooth covariate or a residual variable drawn per record)
+  int *subjConstParKind;
 } rx_solve;
 
 typedef void (*rxode2_assignFuns2_t)(rx_solve, rx_solving_options, t_F, t_LAG, t_RATE, t_DUR,t_calc_mtime, t_ME, t_IndF, t_getTime, t_locateTimeIndex, t_handle_evidL,t_getDur);

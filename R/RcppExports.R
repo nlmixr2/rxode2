@@ -1239,6 +1239,22 @@ rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
     .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
 }
 
+#' Report the bytes of the subject-level values region of gsolve
+#'
+#' The values of the model lines computed once per subject (#1726) take
+#' \code{nSubjConst} doubles per thread at the end of gsolve
+#' (\code{rxMemLayoutSubjConst()}), on top of what \code{rxMemoryComponents_()}
+#' reports.
+#'
+#' @param nSubjConst Doubles per thread (the model's \code{subjConst} flag).
+#' @param cores Number of parallel OMP threads.
+#' @param npars Number of model parameters.
+#' @return Named numeric vector with \code{subjConst} bytes.
+#' @noRd
+rxMemorySubjConstComponents_ <- function(nSubjConst, cores, npars) {
+    .Call(`_rxode2_rxMemorySubjConstComponents_`, nSubjConst, cores, npars)
+}
+
 #' Report the byte sizes of a GPU method's solve allocations
 #'
 #' The GPU methods (codes 110-114) allocate per slot (\code{gpuBatch}
@@ -1458,3 +1474,7 @@ meanProbs_ <- function(x, probs, naRm, useT, pred, nIn) {
     .Call(`_rxode2_meanProbs_`, x, probs, naRm, useT, pred, nIn)
 }
 
+# Register entry points for exported C++ functions
+methods::setLoadAction(function(ns) {
+    .Call(`_rxode2_RcppExport_registerCCallable`)
+})

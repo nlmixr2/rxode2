@@ -20,6 +20,8 @@
 #include "rxProtect.h"
 #include "parseParamMerge.h"
 #include "pkTime.h"
+#include "parseSubjConst.h"
+#include "subjConst.h"
 
 extern int foundPast;
 int rxgUsesTime(const char *s);
@@ -35,7 +37,7 @@ static inline int calcGpuSafe(void) {
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,22));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,23));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -67,8 +69,12 @@ static inline SEXP calcSLinCmt(void) {
   INTEGER(sLinCmt)[20] = calcGpuSafe();
   // 1 when d/dt() can change with time at fixed states and parameters
   INTEGER(sLinCmt)[21] = (tb.hasDelay || tb.linCmt || rxgUsesTime(sbNrm.s)) ? 1 : 0;
+  // doubles per subject for the values computed once per subject (#1726)
+  scClassify(scEnabled());
+  INTEGER(sLinCmt)[22] = scSubjSize();
+  scInfoFree();
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 22));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 23));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -91,6 +97,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 19, Rf_mkChar("linCmtCarry"));
   SET_STRING_ELT(sLinCmtN, 20, Rf_mkChar("gpuSafe"));
   SET_STRING_ELT(sLinCmtN, 21, Rf_mkChar("timeDep"));
+  SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);

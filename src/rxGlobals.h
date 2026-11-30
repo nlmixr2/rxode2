@@ -9,6 +9,8 @@ struct rx_globals {
   double *gEsPendingJump;  // per-thread neq scratch: deferred non-dosed dtau jump
   int *gon;
   double *gIndSim;
+  double *gSubjConst; // subject-level model values (#1726), the end of gsolve
+  int *gSubjConstI;   // their int headers (RX_SC_IHEAD per thread), the end of gon
   double *gsolve;
   double **gInfusionRate;
   int    *gInfusionRateN;

@@ -1805,6 +1805,27 @@ static inline int _rxTid(void) {
   return (t < mx) ? t : mx - 1;
 }
 
+// The thread's slice of the subject-level model values (#1726); the values are
+// keyed on the parameters they read, so a thread's subjects can share it.
+static inline void rxSubjConstPoint(rx_solving_options_ind *ind, int nSubjConst) {
+  if (ind->subjConstUser != NULL) {
+    // the caller's block for the model it runs (rxSetIndCache)
+    ind->subjConst = ind->subjConstUser;
+    ind->subjConstN = ind->subjConstUserN;
+    ind->subjConstI = ind->subjConstUserI;
+    return;
+  }
+  if (_globals.gSubjConst == NULL || _globals.gSubjConstI == NULL || nSubjConst <= 0) {
+    ind->subjConst = NULL;
+    ind->subjConstN = 0;
+    ind->subjConstI = NULL;
+    return;
+  }
+  ind->subjConst = _globals.gSubjConst + (int64_t)nSubjConst * _rxTid();
+  ind->subjConstN = nSubjConst;
+  ind->subjConstI = _globals.gSubjConstI + (int64_t)RX_SC_IHEAD * _rxTid();
+}
+
 static inline double *getLinCmtSaveThread() {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
@@ -1929,6 +1950,7 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   }
   ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*_rxTid();
   ind->lhs = _globals.glhs+op->nlhs*_rxTid();
+  rxSubjConstPoint(ind, rx->nSubjConst);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
   // apply any sticky loosening.  No conditional needed here: tolFactor
@@ -2341,6 +2363,8 @@ extern "C" void gFree(){
   _globals.gSampleCov=NULL;
   if (_globals.gsolve != NULL) free(_globals.gsolve);
   _globals.gsolve=NULL;
+  _globals.gSubjConst=NULL;
+  _globals.gSubjConstI=NULL;
   rxAdjWorkSet(NULL, 0, 0);
   if (_globals.gon != NULL) free(_globals.gon);
   _globals.gon=NULL;
@@ -5940,6 +5964,167 @@ static inline void rxSolve_parOneRowIdCheck(rxSolve_t* rxSolveDat) {
 
 // Normalizes parameter input
 // It will also load the parameters into the solving data structure.
+// Doubles per subject for the subject-level model values (#1726); models
+// compiled before #1726 carry no subjConst flag.
+// Subject-level values (#1726).  A model uses the block an individual points
+// to (ind->subjConst) only when it was enabled for the current solve: its
+// <prefix>subjConstEnable() holds the solve's generation.  The solve setup
+// enables the solved model, whose blocks are per-thread slices at the end of
+// gsolve; a caller that runs other models on the same solve (nlmixr2est's ODE
+// pool) enables each with rxSubjConstEnable() and points the individual at
+// that model's own block with rxSetIndCache() before using it.
+typedef void (*rxScEnable_t)(int gen);
+static int _rxScGen = 0;
+
+typedef struct {
+  const char *lib;
+  const char *nm;
+  DL_FUNC f;
+} rxScLookup_t;
+
+static SEXP rxScLookupFn(void *data) {
+  rxScLookup_t *l = (rxScLookup_t *)data;
+  l->f = R_GetCCallable(l->lib, l->nm);
+  return R_NilValue;
+}
+
+static SEXP rxScLookupMissing(SEXP cond, void *data) {
+  (void)cond;
+  ((rxScLookup_t *)data)->f = NULL;
+  return R_NilValue;
+}
+
+// The model's enable function (registered by the model's R_init), NULL for a
+// model compiled without one.
+static inline rxScEnable_t rxScEnableFor(SEXP trans) {
+  if (TYPEOF(trans) != STRSXP || Rf_length(trans) < 3) return NULL;
+  char nm[600];
+  snprintf(nm, sizeof(nm), "%ssubjConstEnable", CHAR(STRING_ELT(trans, 2)));
+  rxScLookup_t l = {CHAR(STRING_ELT(trans, 0)), nm, NULL};
+  R_tryCatchError(rxScLookupFn, &l, rxScLookupMissing, &l);
+  return (rxScEnable_t) l.f;
+}
+
+// Enable the model with this `trans` (its rxModelVars()$trans) for the current
+// solve, and return its enable function (NULL for a model without one), so a
+// caller can enable it for a later solve, f(rx->subjConstGen), from plain C --
+// eg inside a parallel region, where this lookup through R cannot run.
+extern "C" rxScEnable_t rxSubjConstEnable(SEXP trans) {
+  rxScEnable_t f = rxScEnableFor(trans);
+  if (f != NULL) f(getRxSolve_()->subjConstGen);
+  return f;
+}
+
+// Point an individual at a block of `n` doubles and its int header (RX_SC_IHEAD
+// ints, zero or cleared with rxSubjConstClear()) for the subject-level values
+// of the model run next on it; kept through subject initializations (which
+// clear it) until changed or the next solve setup.  NULL goes back to the
+// thread's slice at the next initialization.
+extern "C" void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr) {
+  if (ind == NULL) return;
+  if (ptr == NULL || iptr == NULL || n <= 0) {
+    // stop using the caller's block now
+    if (ind->subjConst == ind->subjConstUser) {
+      ind->subjConst = NULL;
+      ind->subjConstN = 0;
+      ind->subjConstI = NULL;
+    }
+    ind->subjConstUser = NULL;
+    ind->subjConstUserN = 0;
+    ind->subjConstUserI = NULL;
+    return;
+  }
+  ind->subjConstUser = ptr;
+  ind->subjConstUserN = n;
+  ind->subjConstUserI = iptr;
+  ind->subjConst = ptr;
+  ind->subjConstN = n;
+  ind->subjConstI = iptr;
+}
+
+// Clear the individual's current block so the model refills it on its next
+// call: at subject initialization, or after its parameters change.
+extern "C" void rxSubjConstClear(rx_solving_options_ind *ind) {
+  if (ind == NULL) return;
+  ind->subjConstEpoch++; // every model's block for the individual is stale
+  if (ind->subjConstI != NULL) ind->subjConstI[0] = 0;
+}
+
+extern "C" SEXP _rxode2_rxSubjConstEnable_(SEXP trans) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 1));
+  INTEGER(ret)[0] = (rxSubjConstEnable(trans) != NULL);
+  return ret;
+}
+
+// Each parameter's kind for this solve (rx->subjConstParKind), after the
+// thread headers: read by the models when they fill their values.
+static inline void rxSubjConstParKinds(rx_solve *rx, rx_solving_options *op, int *head) {
+  if (head == NULL) {
+    rx->subjConstParKind = NULL;
+    return;
+  }
+  int *k = head + ((rx->nSubjConst > 0) ? (int64_t)RX_SC_IHEAD * op->cores : 0);
+  for (int p = 0; p < rx->npars; ++p) k[p] = 0;
+  for (int j = 0; j < op->ncov; ++j) {
+    int p = op->par_cov[j] - 1;
+    if (p < 0 || p >= rx->npars) continue;
+    int ci = (op->par_cov_interp == NULL) ? -1 : op->par_cov_interp[j];
+    if (ci == -1) ci = op->is_locf;
+    k[p] = (ci == 1 || ci == 2 || ci == 3) ? 1 : 2;
+  }
+  for (int j = 0; j < rx->neps; ++j) {
+    int p = rx->svar[j];
+    if (p >= 0 && p < rx->npars) k[p] = 2;
+  }
+  rx->subjConstParKind = k;
+}
+
+// At solve setup: a new generation, the solved model enabled for it, and the
+// per-thread width.
+static inline int rxSubjConstSetup(rx_solve *rx, SEXP trans, int nOwn) {
+  rx->subjConstGen = ++_rxScGen;
+  if (nOwn <= 0) return 0;
+  rxSubjConstEnable(trans);
+  return nOwn;
+}
+
+// The last carve, for tests: doubles per thread, threads, slice offset in
+// gsolve, gsolve_total and whether the slice was zero when carved.
+static double _rxScLast[5] = {0, 0, -1, 0, 0};
+
+extern "C" SEXP _rxode2_rxSubjConstLayout_(void) {
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, 5));
+  for (int i = 0; i < 5; ++i) REAL(ret)[i] = _rxScLast[i];
+  return ret;
+}
+
+static inline int rxSubjConstFlag(SEXP flags) {
+  if (Rf_length(flags) <= RxMvFlag_subjConst) return 0;
+  return INTEGER(flags)[RxMvFlag_subjConst];
+}
+
+// The last gsolve region, before the adjoint arena; zeroed by the calloc, so no
+// subject starts with a cached value.
+static inline double *rxSubjConstCarve(rx_mem_layout *mem, int nSubjConst, int cores) {
+  _rxScLast[0] = nSubjConst;
+  _rxScLast[1] = cores;
+  _rxScLast[2] = -1;
+  _rxScLast[3] = (double)mem->gsolve_total;
+  _rxScLast[4] = 0;
+  if (_globals.gsolve == NULL || mem->n12 == 0) return NULL;
+  double *sc = _globals.gsolve + (mem->gsolve_total - mem->n12);
+  int zero = 1;
+  for (int64_t i = 0; i < mem->n12; ++i) {
+    if (sc[i] != 0.0) { zero = 0; break; }
+  }
+  _rxScLast[2] = (double)(mem->gsolve_total - mem->n12);
+  _rxScLast[4] = zero;
+  return sc;
+}
+
+
 static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxControl,
                                           const Nullable<CharacterVector> &specParams,
                                           const Nullable<List> &extraArgs,
@@ -6108,6 +6293,13 @@ static inline void rxSolve_normalizeParms(const RObject &obj, const List &rxCont
           curLin += 7;
           ind->simIni = &_globals.gIndSim[curSimIni];
           curSimIni += nIndSim;
+          ind->subjConst = NULL; // per thread, set by _setIndPointersByThread()
+          ind->subjConstN = 0;
+          ind->subjConstUser = NULL;
+          ind->subjConstUserN = 0;
+          ind->subjConstI = NULL;
+          ind->subjConstUserI = NULL;
+          ind->subjConstEpoch = 0;
           curSolve += (int64_t)(op->neq)*ind->n_all_times;
           if (!op->indOwnAlloc) ind->ix = &_globals.gix[curIdx];
           curEvent += eLen;
@@ -6759,6 +6951,7 @@ static inline void iniRx(rx_solve* rx) {
   rx->neta=0;
   rx->neps=0;
   rx->nIndSim=0;
+  rx->nSubjConst = 0;
   rx->simflg = 0;
   rx->nall = 0;
   rx->nevid9 = 0;
@@ -7303,6 +7496,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx_solve* rx = getRxSolve_();
     iniRx(rx);
     rx->nIndSim = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nIndSim];
+    rx->nSubjConst = rxSubjConstSetup(rx, rxSolveDat->mv[RxMv_trans],
+                                      rxSubjConstFlag(rxSolveDat->mv[RxMv_flags]));
     rx->mixnum  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_mix];
     rx->simflg  = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_simflg];
     rx->ndiff   =  INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_ndiff];
@@ -7489,6 +7684,10 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
           }
           _rxModels[".lastMv"] = rxSolveDat->mv;
           rxAssignPtr(rxSolveDat->mv);
+          // the swapped model keeps its own subject-level values
+          rx_solve *_rxSw = getRxSolve_();
+          _rxSw->nSubjConst = rxSubjConstSetup(_rxSw, rxSolveDat->mv[RxMv_trans],
+                                               rxSubjConstFlag(rxSolveDat->mv[RxMv_flags]));
         }
       }
     }
@@ -8081,6 +8280,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       (int64_t)rxSolveDat->initsC.size(),     /* n4_actual */
       (int64_t)scaleC.size(),                 /* n6_actual */
       &_mem);
+    rxMemLayoutSubjConst(&_mem, rx->nSubjConst, op->cores, rx->npars);
 
     // Guard 1: fast hard limit -- n0 > INT_MAX means gsolve alone exceeds ~16 GB.
     // Portable, zero-cost backstop that catches the dominant overflow path.
@@ -8110,6 +8310,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     if (_globals.gsolve != NULL) free(_globals.gsolve);
     _globals.gsolve = (double*)calloc(_mem.gsolve_total + _adjN, sizeof(double));
+    _globals.gSubjConst = rxSubjConstCarve(&_mem, rx->nSubjConst, op->cores);
 #ifdef rxSolveT
     RSprintf("Time12c (double alloc): %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
@@ -8238,6 +8439,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       rxSolveFree();
       stop(_("could not allocate enough memory for solving (gon)"));
     }
+    // the subject-level int headers and parameter kinds: the end of gon, the
+    // headers zero from the calloc
+    int *_scHead = (_mem.n12i > 0) ? _globals.gon + (_mem.gon_total - _mem.n12i) : NULL;
+    rxSubjConstParKinds(rx, op, _scHead);
+    _globals.gSubjConstI = (rx->nSubjConst > 0) ? _scHead : NULL;
     _globals.gBadDose    = _globals.gon          + _mem.n3a_c;
     _globals.grc         = _globals.gBadDose     + _mem.n3;
     _globals.slvr_counter = _globals.grc         + rxSolveDat->nSize;

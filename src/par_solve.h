@@ -127,7 +127,14 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
   // not a dose, and so not something a delay moves.  Clearing `seeded` is
   // what tells that first advance to subtract op->inits rather than book it
   // as a phantom dose.
-  static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
+  // The subject's solve starts: its subject-level values are recomputed on the
+// model's first call (#1726).
+extern "C" void rxSubjConstClear(rx_solving_options_ind *ind);
+static inline void rxSubjConstReset(rx_solving_options_ind *ind) {
+  rxSubjConstClear(ind);
+}
+
+static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     memset(ind->linCmtOrigin, 0, sizeof(ind->linCmtOrigin));
     memset(ind->linCmtOriginOut, 0, sizeof(ind->linCmtOriginOut));
     ind->linCmtOriginSeeded = 0;
@@ -231,6 +238,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     }
 		ind->cacheME=0;
 		ind->curShift=0.0;
+		rxSubjConstReset(ind);
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
     ind->idxHi=0;

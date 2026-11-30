@@ -177,6 +177,10 @@ void rxDfKeepRow(rx_solve *rx, rx_solving_options_ind *ind, int solveid,
 SEXP rxDfKeepCols(SEXP vals);
 SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow);
 int rxDfSolveRefused(rx_solve *rx);
+typedef void (*rxSubjConstEnableFn_t)(int gen);
+rxSubjConstEnableFn_t rxSubjConstEnable(SEXP trans);
+void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+void rxSubjConstClear(rx_solving_options_ind *ind);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
