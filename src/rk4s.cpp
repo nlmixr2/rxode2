@@ -7463,13 +7463,10 @@ static inline void rksSt(double *p, rksV2 v) { p[0] = v.a; p[1] = v.b; }
 static inline rksV2 rksB(double a) { return {a, a}; }
 #endif
 
-// One trial step of an adaptive embedded pair: compute all stages a_i (into
-// `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
-// solutions, and return the scaled error norm.  Does NOT advance y.
-static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, int nAll,
+// stages a_i and k_i of one trial step (does not advance y)
+static inline void rks_try_stages(t_dydt dydt, int *neq, const rksTableau &T, int nAll,
                                   double t, double dt, const double *y, double *stages,
-                                  double *kbuf, double *yhigh, double *ylow,
-                                  double atol, double rtol) {
+                                  double *kbuf) {
   int s = T.s;
   // stage i = y + sum_j (dt a_ij) k_j over the nonzero a_ij, j ascending, accumulated per
   // state in a register (the same operations in the same order as a_i[m] += (dt a_ij) k_j[m])
@@ -7499,24 +7496,34 @@ static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, in
     }
     dydt(neq, t + T.c[i] * dt, ai, kbuf + i * nAll);
   }
-  {
-    double bw[36], hw[36];
-    for (int i = 0; i < s; ++i) { bw[i] = dt * T.b[i]; hw[i] = dt * T.bhat[i]; }
-    int m = 0;
-    for (; m + 2 <= nAll; m += 2) {   // two states per pass (same operations per state)
-      rksV2 vh = rksLd(y + m), vl = vh;
-      for (int i = 0; i < s; ++i) {
-        const rksV2 k = rksLd(kbuf + i * nAll + m);
-        vh += rksB(bw[i]) * k; vl += rksB(hw[i]) * k;
-      }
-      rksSt(yhigh + m, vh); rksSt(ylow + m, vl);
+}
+
+// high-order (b) and low-order (bhat) solutions from the stages' k_i
+static inline void rks_try_solutions(const rksTableau &T, int nAll, double dt, const double *y,
+                                     const double *kbuf, double *yhigh, double *ylow) {
+  int s = T.s;
+  double bw[36], hw[36];
+  for (int i = 0; i < s; ++i) { bw[i] = dt * T.b[i]; hw[i] = dt * T.bhat[i]; }
+  int m = 0;
+  for (; m + 2 <= nAll; m += 2) {   // two states per pass (same operations per state)
+    rksV2 vh = rksLd(y + m), vl = vh;
+    for (int i = 0; i < s; ++i) {
+      const rksV2 k = rksLd(kbuf + i * nAll + m);
+      vh += rksB(bw[i]) * k; vl += rksB(hw[i]) * k;
     }
-    for (; m < nAll; ++m) {
-      double vh = y[m], vl = y[m];
-      for (int i = 0; i < s; ++i) { const double k = kbuf[i * nAll + m]; vh += bw[i] * k; vl += hw[i] * k; }
-      yhigh[m] = vh; ylow[m] = vl;
-    }
+    rksSt(yhigh + m, vh); rksSt(ylow + m, vl);
   }
+  for (; m < nAll; ++m) {
+    double vh = y[m], vl = y[m];
+    for (int i = 0; i < s; ++i) { const double k = kbuf[i * nAll + m]; vh += bw[i] * k; vl += hw[i] * k; }
+    yhigh[m] = vh; ylow[m] = vl;
+  }
+}
+
+// scaled error norm of a trial step
+static inline double rks_try_err(const rksTableau &T, int nAll, double dt, const double *y,
+                                 const double *kbuf, const double *yhigh, const double *ylow,
+                                 double atol, double rtol) {
   double err = 0.0;
   if (T.err3) {
     double e3s = 0.0;
@@ -7537,6 +7544,18 @@ static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, in
     double e = (yhigh[m] - ylow[m]) / sc; err += e * e;
   }
   return sqrt(err / (nAll > 0 ? nAll : 1));
+}
+
+// One trial step of an adaptive embedded pair: compute all stages a_i (into
+// `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
+// solutions, and return the scaled error norm.  Does NOT advance y.
+static inline double rks_try_step(t_dydt dydt, int *neq, const rksTableau &T, int nAll,
+                                  double t, double dt, const double *y, double *stages,
+                                  double *kbuf, double *yhigh, double *ylow,
+                                  double atol, double rtol) {
+  rks_try_stages(dydt, neq, T, nAll, t, dt, y, stages, kbuf);
+  rks_try_solutions(T, nAll, dt, y, kbuf, yhigh, ylow);
+  return rks_try_err(T, nAll, dt, y, kbuf, yhigh, ylow, atol, rtol);
 }
 
 // Adaptive embedded-RK driver: standard error-controlled step selection.  The
