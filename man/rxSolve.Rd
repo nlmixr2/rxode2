@@ -71,7 +71,7 @@ rxSolve(
   order = 5L,
   ...,
   cores,
-  covsInterpolation = c("locf", "linear", "nocb", "midpoint"),
+  covsInterpolation = c("locf", "linear", "nocb", "midpoint", "spline", "pchip"),
   naInterpolation = c("locf", "nocb"),
   keepInterpolation = c("na", "locf", "nocb"),
   addCov = TRUE,
@@ -172,6 +172,7 @@ rxSolve(
   addlCovAtTime = NULL,
   ssCmt = NULL,
   resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
   ssMethod = c("anderson", "iterate"),
   gpuBackend = c("auto", "opencl", "cpu"),
   gpuDevice = NULL,
@@ -896,6 +897,14 @@ that NONMEM uses.
 \item \code{"midpoint"} -- the mean of the two neighboring records over the whole
 interval between them, as \code{stats::approxfun(method = "constant", f = 0.5)}
 gives.
+\item \code{"spline"} -- a natural cubic spline through the subject's covariate
+values, so the covariate and its first two derivatives are continuous
+in time.  \code{"pchip"} -- a monotone piecewise cubic Hermite interpolant
+(as Matlab's \code{pchip()}), which does not overshoot the data.  Both use
+the records with a value at their data times (the last record's value
+at a tied time), hold the first/last value outside them, and are linear
+with two values.  Like \code{"linear"}, a \code{linCmt()} model refuses them for a
+covariate that varies within a subject and feeds its parameters.
 
 For time-varying covariates where a missing value is present, the
 interpolation method will use either "locf" or "nocb" throughout
@@ -1591,6 +1600,12 @@ added while solving is cancelled only when it is lagged past the reset,
 a reset added while solving cancels lagged doses but not \code{addl}
 repeats, and an event table already translated by \code{\link[=etTrans]{etTrans()}} keeps the
 \code{addl} repeats it was translated with.}
+
+\item{checkModeledRateDur}{When \code{TRUE} (default), translating the data
+warns when a bolus dose goes into a compartment with a modeled
+\code{rate()}/\code{dur()} (data \code{rate} is not \code{-1}/\code{-2}, so the model value is
+ignored), and when a dose requests a modeled rate (\code{-1}) or duration
+(\code{-2}) the model does not define.  \code{FALSE} turns the check off.}
 
 \item{ssMethod}{How an iterated steady state is found: \code{"anderson"} (the
 default) finds the fixed point of the one-cycle map with Anderson
