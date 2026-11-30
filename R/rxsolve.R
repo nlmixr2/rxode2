@@ -524,6 +524,15 @@
 #'   interval between them, as `stats::approxfun(method = "constant", f = 0.5)`
 #'   gives.
 #'
+#' * `"spline"` -- a natural cubic spline through the subject's covariate
+#'   values, so the covariate and its first two derivatives are continuous
+#'   in time.  `"pchip"` -- a monotone piecewise cubic Hermite interpolant
+#'   (as Matlab's `pchip()`), which does not overshoot the data.  Both use
+#'   the records with a value at their data times (the last record's value
+#'   at a tied time), hold the first/last value outside them, and are linear
+#'   with two values.  Like `"linear"`, a `linCmt()` model refuses them for a
+#'   covariate that varies within a subject and feeds its parameters.
+#'
 #'   For time-varying covariates where a missing value is present, the
 #'   interpolation method will use either "locf" or "nocb" throughout
 #'   if they are the type of covariate interpolation that is selected.
@@ -1140,6 +1149,12 @@
 #'   repeats, and an event table already translated by [etTrans()] keeps the
 #'   `addl` repeats it was translated with.
 #'
+#' @param checkModeledRateDur When `TRUE` (default), translating the data
+#'   warns when a bolus dose goes into a compartment with a modeled
+#'   `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the model value is
+#'   ignored), and when a dose requests a modeled rate (`-1`) or duration
+#'   (`-2`) the model does not define.  `FALSE` turns the check off.
+#'
 #' @param rateAtDoseTime Boolean that when `TRUE` keeps a modeled rate
 #'   (`rate()`, `RATE = -1`) at the value read at its dose.  When `FALSE` (the
 #'   default) the rate is re-read at each data record until the dose is
@@ -1719,7 +1734,7 @@ rxSolve <- function(
   order = 5L,
   ...,
   cores,
-  covsInterpolation = c("locf", "linear", "nocb", "midpoint"),
+  covsInterpolation = c("locf", "linear", "nocb", "midpoint", "spline", "pchip"),
   naInterpolation = c("locf", "nocb"),
   keepInterpolation = c("na", "locf", "nocb"),
   addCov = TRUE,
@@ -1832,6 +1847,7 @@ rxSolve <- function(
   addlCovAtTime = NULL,
   ssCmt = NULL,
   resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
   ssMethod = c("anderson", "iterate"),
   gpuBackend = c("auto", "opencl", "cpu"),
   gpuDevice = NULL,
@@ -2025,10 +2041,17 @@ rxSolve <- function(
       )
       returnType <- .matrixIdx[match.arg(returnType)]
     }
-    if (checkmate::testIntegerish(covsInterpolation, len = 1, lower = 0, upper = 3, any.missing = FALSE)) {
+    if (checkmate::testIntegerish(covsInterpolation, len = 1, lower = 0, upper = 5, any.missing = FALSE)) {
       covsInterpolation <- as.integer(covsInterpolation)
     } else {
-      covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L)[match.arg(covsInterpolation)]
+      covsInterpolation <- c(
+        "linear" = 0L,
+        "locf" = 1L,
+        "nocb" = 2L,
+        "midpoint" = 3L,
+        "spline" = 4L,
+        "pchip" = 5L
+      )[match.arg(covsInterpolation)]
     }
     if (checkmate::testIntegerish(naInterpolation, len = 1, lower = 0, upper = 1, any.missing = FALSE)) {
       naInterpolation <- as.integer(naInterpolation)
@@ -2168,6 +2191,7 @@ rxSolve <- function(
     checkmate::assertLogical(addlCovAtTime, any.missing = FALSE, len = 1)
     .rxAssertSsCmt(ssCmt)
     checkmate::assertLogical(resetCancelsPending, any.missing = FALSE, len = 1)
+    checkmate::assertLogical(checkModeledRateDur, any.missing = FALSE, len = 1)
     if (checkmate::testIntegerish(ssMethod, len = 1, lower = 0, upper = 1, any.missing = FALSE)) {
       .ssMethod <- as.integer(ssMethod)
     } else {
@@ -2688,7 +2712,8 @@ rxSolve <- function(
       gpuPrecision = gpuPrecision,
       gpuBatch = as.integer(gpuBatch),
       .simNames = .simNames,
-      ssCmt = ssCmt
+      ssCmt = ssCmt,
+      checkModeledRateDur = checkModeledRateDur
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -8245,7 +8270,7 @@ rxUiDeparse.rxControl <- function(object, var) {
     names(.ret)[.w],
     function(x) {
       if (x == "covsInterpolation") {
-        .covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L)
+        .covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L, "spline" = 4L, "pchip" = 5L)
         paste0(x, " =", deparse1(names(.covsInterpolation)[which(object[[x]] == .covsInterpolation)]))
       } else if (x == "method") {
         .methodIdx <- c(
