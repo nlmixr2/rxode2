@@ -156,6 +156,46 @@ rxTest({
     expect_lt(.rel(.r$got, .r$traj), 1e-10, label = "delay()")
   })
 
+  test_that("the ss = 1 window-start series does not depend on the cover's scale", {
+    .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    .m <- rxode2(.x$text)
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 2, 4, 8, 12))
+    set.seed(5)
+    .cover <- matrix(rnorm(10), 5, 2)
+    .g <- .rxAdjointSeeded(.m, .pOral, .ev, .cover, .x$np, method = "dop853s")
+    for (.sc in c(1e-14, 1e10)) {
+      .gs <- .rxAdjointSeeded(.m, .pOral, .ev, .sc * .cover, .x$np, method = "dop853s")
+      expect_lt(.rel(.gs$grad / .sc, .g$grad), 1e-10, label = paste("scale", .sc))
+    }
+  })
+
+  test_that("tmy7adj and tmy7sadj take the seeded sweep", {
+    for (.m in c("tmy7adj", "tmy7sadj")) {
+      .r <- .seedPair(.oral, .pOral, .evOral, .csOral, .m, atol = 1e-10, rtol = 1e-10)
+      expect_lt(.rel(.r$got, .r$traj), 1e-10, label = .m)
+    }
+  })
+
+  test_that("a stiff method refuses a non-stiff expansion", {
+    .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    expect_error(
+      .rxAdjointSeeded(rxode2(.x$text), .pOral, .evOral, matrix(1, 8, 2), .x$np, method = "ros4s"),
+      "stiff"
+    )
+  })
+
+  test_that("a slot-less expansion with every record at t0 solves without a seed", {
+    .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    .ev <- et(amt = 100, cmt = "depot") |> et(c(0, 0, 0))
+    .solve <- function(m) {
+      as.data.frame(rxSolve(m, .pOral, .ev, method = "dop853s", returnType = "data.frame"))
+    }
+    .a <- .solve(rxode2(.x$text))
+    .b <- .solve(rxode2(.oral))
+    expect_equal(.a$depot, .b$depot)
+    expect_equal(.a$central, .b$central)
+  })
+
   test_that("several subjects; a refused cover leaves ok = 0", {
     .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
     .m <- rxode2(.x$text)
@@ -167,6 +207,10 @@ rxTest({
     .g <- .rxAdjointSeeded(.m, .prm, .ev, .cover, .x$np, method = "dop853s")
     expect_equal(.g$ok, c(1L, 1L))
     expect_equal(dim(.g$grad), c(2L, 3L))
+    # the callback runs on the solver threads
+    .gc <- .rxAdjointSeeded(.m, .prm, .ev, .cover, .x$np, method = "dop853s", cores = 2L)
+    expect_equal(.gc$ok, c(1L, 1L))
+    expect_equal(.gc$grad, .g$grad, tolerance = 1e-12)
     for (.i in 1:2) {
       .gi <- .rxAdjointSeeded(.m, unlist(.prm[.i, ]), .evOral, .cover[[.i]], .x$np, method = "dop853s")
       expect_equal(.g$grad[.i, ], .gi$grad[1, ], tolerance = 1e-12)

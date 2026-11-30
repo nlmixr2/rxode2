@@ -185,7 +185,9 @@ int rxDfSolveRefused(rx_solve *rx);
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then
 // writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1.
-// fn = NULL turns it off.
+// fn = NULL turns it off.  One setting serves the whole solve: out and ok are
+// indexed by subject (sized nsub*np and nsub), and fn is called from the solver's
+// OpenMP threads, so it must be thread safe and must not call the R API.
 typedef int (*rxAdjSeedFn_t)(int cSub, int nObs, const double *tObs, const double *zObs,
                              int neq, double *cover, int nBase, void *ctx);
 void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok);

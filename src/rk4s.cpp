@@ -8407,10 +8407,12 @@ struct rk4sSsIc {
   void applyWindowIC(std::vector<double> &lam, std::vector<double> &mu) {
     if (haveMono) { std::vector<double> nu(lam.begin(), lam.begin()+nBase), muAdd(np, 0.0);
       StiffPeriod *SP = stiff() ? &ssStiff : NULL;
+      // cutoff relative to the incoming costate (a seeded sweep carries the caller's scale)
+      double n0 = 0; for (int j = 0; j < nBase; ++j) n0 += fabs(nu[j]);
       addFTerm(0, wsFCmt, wsFAmt, nu, muAdd);
-      for (int git = 0; git < maxGeo; ++git) { periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, SP, haveWsFC ? &wsFC : NULL);
+      for (int git = 0; git < maxGeo && n0 > 0; ++git) { periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, SP, haveWsFC ? &wsFC : NULL);
         addFTerm(git + 1, wsFCmt, wsFAmt, nu, muAdd);
-        double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<1e-14) break; }
+        double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<1e-14*n0) break; }
       for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
     } else if (haveCont) { std::vector<double> w(lam.begin(), lam.begin()+nBase);
       luSolveT(FXc.data(), nBase, contPiv.data(), w.data());
@@ -8818,13 +8820,14 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                                const double *ss2ContY = NULL,
                                std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
   size_t nStep = rec.nStep();
+  // a slot-less expansion (.rxAdjointExpand(slots = FALSE)) only serves the seeded
+  // mode; checked first so the t0-only fill below cannot write past the states
+  if (!rk4sSeedActive() && sensOff + nBase * np > rxEffNeq(ind, op)) return;
   if (nStep == 0) {
     // every record at t0: dX0/dp only (the seeded mode refuses it, ok = 0)
     if (!rk4sSeedActive()) rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;
   }
-  // a slot-less expansion (.rxAdjointExpand(slots = FALSE)) only serves the seeded mode
-  if (!rk4sSeedActive() && sensOff + nBase * np > rxEffNeq(ind, op)) return;
   if (rec.composite) {
     // Build the ss IC (recorded with the composite's primary explicit tableau T,
     // e.g. dop853) and hand it to the composite fill so ss dosing gets the same
@@ -9062,12 +9065,14 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     [&](std::vector<double> &lamS, std::vector<double> &muS) {
       if (ssN > 0) {                       // monodromy IC term (bolus / periodic infusion)
         std::vector<double> nu = lamS, muAdd(np, 0.0);
+        // cutoff relative to the incoming costate (a seeded sweep carries the caller's scale)
+        double n0 = 0; for (int j = 0; j < nBase; ++j) n0 += fabs(nu[j]);
         ssInt.addFTerm(0, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
-        for (int git = 0; git < op->maxSS + 5; ++git) {
+        for (int git = 0; git < op->maxSS + 5 && n0 > 0; ++git) {
           ssInt.periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, NULL, ssInt.haveWsFC ? &ssInt.wsFC : NULL);
           ssInt.addFTerm(git + 1, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
           double nn2 = 0; for (int j = 0; j < nBase; ++j) nn2 += fabs(nu[j]);
-          if (nn2 < 1e-14) break;
+          if (nn2 < 1e-14 * n0) break;
         }
         for (int p = 0; p < np; ++p) muS[p] += muAdd[p];
       } else if (ssContOn) {               // continuous-infusion linear-solve IC term
@@ -9659,7 +9664,8 @@ static int rxAdjSeedFixedFn(int cSub, int nObs, const double *tObs, const double
   // the sweep writes out[cSub*np..] with the engine's np: refuse a subject or np
   // the buffers were not sized for, and a cover block of the wrong size
   if (cSub < 0 || cSub >= _rxAdjSeedFixedNsub) return 1;
-  if (getRxSolve_()->op->adjNp != _rxAdjSeedFixedNp) return 1;
+  // op_global, not getRxSolve_(), which writes rx_global from the solver threads
+  if (op_global.adjNp != _rxAdjSeedFixedNp) return 1;
   _rxAdjSeedFixedNobs[cSub] = nObs;
   const R_xlen_t off = _rxAdjSeedFixedOff[cSub], n = (R_xlen_t)nObs * nBase;
   const R_xlen_t end = cSub + 1 < _rxAdjSeedFixedNsub ? (R_xlen_t)_rxAdjSeedFixedOff[cSub + 1] : _rxAdjSeedFixedLen;

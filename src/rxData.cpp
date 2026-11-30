@@ -9512,7 +9512,7 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   } else {
     // no output slots (.rxAdjointExpand(slots = FALSE)): only the seeded rk4s
     // sweep (.rxAdjointSeeded()) reads it; np from the F_p block
-    if (method == 202 || method == 208 || method == 221 || method == 282 || method == 283) {
+    if (method == 202 || method == 208 || method == 221) {
       if (why) *why = 3;
       return 2;
     }
@@ -9536,7 +9536,8 @@ extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay) {
 }
 
 // Exchange lay (rxode2AdjLayout's format) with op's adjoint layout and method: a
-// second call with the same array restores op.
+// second call with the same array restores op.  op->stiff2 (a composite's
+// secondary method) is not part of the layout and is left as it is.
 extern "C" void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay) {
   int cur[RXADJ_LAY_N] = {op->adjoint, op->adjNbase, op->adjNp, op->adjFxOff, op->adjFpOff,
                           op->adjDfOff, op->adjJpOff, op->adjJyOff, op->adjFxdOff, op->adjTauOff,

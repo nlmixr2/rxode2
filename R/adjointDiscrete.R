@@ -1160,6 +1160,17 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #'                  cbind(0, rep(1, 5)), x$np, method = "dop853s")
 #' }
 .rxAdjointSeeded <- function(object, params, events, cover, np, ...) {
+  # a stiff method needs the stiff expansion's Jacobian derivatives, without
+  # which its transpose silently drops terms
+  if (
+    .rxAdjointMethodStiff(list(...)$method) &&
+      !any(rxModelVars(object)$lhs == "rx__adjJp_0_0_0__")
+  ) {
+    stop(
+      "a stiff method needs the stiff adjoint expansion (.rxAdjointExpand(stiff = TRUE))",
+      call. = FALSE
+    )
+  }
   if (is.data.frame(cover) || !is.list(cover)) {
     cover <- list(as.matrix(cover))
   } else {

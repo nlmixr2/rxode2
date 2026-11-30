@@ -344,6 +344,8 @@ extern "C" {
   // Seeded scalar discrete adjoint (src/rk4s.cpp): after each subject's forward
   // solve the callback returns one covector per observation over the base
   // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
+  // out/ok are sized for every subject; fn runs on the solver's OpenMP threads
+  // (thread safe, no R API).
   typedef int (*rxAdjSeedCb_t)(int cSub, int nObs, const double *tObs, const double *zObs,
                                int neq, double *cover, int nBase, void *ctx);
   typedef void (*rxode2AdjSeedSet_t)(rxAdjSeedCb_t fn, void *ctx, double *out, int *ok);
