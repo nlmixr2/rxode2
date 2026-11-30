@@ -348,10 +348,9 @@ test_that('re-optimizing CSE output warns once, including chunked', {
 
 test_that('chunk renaming treats dotted names as whole identifiers', {
   chunks <- list(c('rx_expr_0~a+b', 'x=rx_expr_0*rx_expr_cse_0.foo*(c+d)+(c+d)'))
-  expect_warning(
-    out <- .rxOptExprChunk(1L, chunks, 'model'),
-    'optimized more than once'
-  )
+  # a chunk runs nested in the outer call, which is the one that warns about
+  # temporaries already in the model
+  expect_no_warning(out <- .rxOptExprChunk(1L, chunks, 'model'))
   expect_match(out, 'rx_expr_c1_cse_0~c+d', fixed = TRUE)
   expect_match(out, 'rx_expr_cse_0.foo', fixed = TRUE)
   expect_false(grepl('(^|[^A-Za-z0-9_.])rx_expr_cse_0([^A-Za-z0-9_.]|$)', out))
