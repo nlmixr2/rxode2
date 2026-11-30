@@ -1196,6 +1196,10 @@
 
 ### Solving
 
+- A lagged dose with a modeled duration or rate now reads its own record's
+  covariates when the solve recomputes its input; when its record fell inside
+  the previous dose's zero-order input it could take that dose's duration
+  (#1916).
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,
