@@ -108,6 +108,7 @@ static inline int handleIfElse(nodeInfo ni, char *name, int i) {
       // reset the buffers; they still hold the preceding statement's text
       // (each statement handler is what clears them)
       sb.o=0;sbDt.o=0; sbt.o=0;
+      scBlockOpen(0);
       aAppendN("if (", 4);
       sAppendN(&sbt, "if (", 4);
       return 1;
@@ -116,6 +117,7 @@ static inline int handleIfElse(nodeInfo ni, char *name, int i) {
       // Both branch statements only run conditionally; see
       // handleCmtPropertyIndLin().
       tb.nCond++;
+      tb.inCond = 0;
       aAppendN(") {", 3);
       // normalized text uses the same spelling as 'if (...){' so rxNorm() is a
       // fixed point when the statement is re-parsed
@@ -127,6 +129,7 @@ static inline int handleIfElse(nodeInfo ni, char *name, int i) {
       sb.o=0;sbDt.o=0; sbt.o=0;
       return 1;
     } else if (i == 5){
+      scBlockElse();
       sb.o=0;sbDt.o=0; sbt.o=0;
       aType(TLOGIC);
       aAppendN("}\nelse {", 8);
@@ -138,6 +141,7 @@ static inline int handleIfElse(nodeInfo ni, char *name, int i) {
       return 1;
     } else if (i == 7){
       if (tb.nCond > 0) tb.nCond--;
+      scBlockClose();
       sb.o=0;sbDt.o=0; sbt.o=0;
       aType(TLOGIC);
       aAppendN("}", 1);
@@ -280,6 +284,7 @@ static inline int handleStringEqualRhs(nodeInfo ni, char *name, int i, D_ParseNo
         clearStringCmpCurrent();
       } else {
         if (new_or_ith(v)) addSymbolStr(v);
+        scRecordName(v);
         int cmpInt = 0;
         if (tb.strCmpCurStr != NULL) {
           cmpInt = addStringCmpValue(tb.strCmpCurCov, (char*)tb.strCmpCurStr);
@@ -307,6 +312,7 @@ static inline int handleStringEqualLhs(nodeInfo ni, char *name, int i, D_ParseNo
         sAppendN(&sbt, "ID", 2);
       } else {
         if (new_or_ith(v)) addSymbolStr(v);
+        scRecordName(v);
         sAppend(&sbt, "%s", v);
       }
       return 1;
@@ -376,6 +382,7 @@ static inline int handleLogicalIfOrWhile(nodeInfo ni, char *name, int i, D_Parse
     // Statements inside the block (including its 'else') only run
     // conditionally; see handleCmtPropertyIndLin().
     tb.nCond++;
+    scBlockOpen(*isWhile);
     if (*isWhile) {
       sAppendN(&sb, "_itwhile=0;\nwhile (", 19);
       sAppendN(&sbDt, "_itwhile=0;\nwhile (", 19);
@@ -416,6 +423,7 @@ static inline int handleLogicalBreak(nodeInfo ni, char *name, int i, D_ParseNode
 
 static inline int handleLogicalBeginParen(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn, int *isWhile) {
   if (nodeHas(selection_statement) && i==3) {
+    tb.inCond = 0;
     aType(TLOGIC);
     /* aType(100); */
     aAppendN("{", 1);
@@ -432,6 +440,7 @@ static inline int handleLogicalBeginParen(nodeInfo ni, char *name, int i, D_Pars
 
 static inline int handleLogicalElse(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn, int *isWhile) {
   if (nodeHas(selection_statement__9) && i==0) {
+    scBlockElse();
     sb.o = 0; sbDt.o = 0; sbt.o = 0;
     aType(TLOGIC);
     aAppendN("}\nelse {", 8);
@@ -459,6 +468,7 @@ static inline int handleLogicalExpr(nodeInfo ni, char *name, int i, D_ParseNode 
 static inline int finalizeLineSelectionStatement(nodeInfo ni, char *name, int isWhile) {
   if (nodeHas(selection_statement)){
     if (tb.nCond > 0) tb.nCond--;
+    scBlockClose();
     sb.o = 0; sbDt.o = 0; sbt.o = 0;
     aType(TLOGIC);
     /* aType(300); */

@@ -2,6 +2,40 @@
 
 ## New features
 
+- Translating event data now warns when bolus doses go into a compartment
+  with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
+  model value is silently ignored), and when doses request a modeled rate
+  (`-1`) or duration (`-2`) the model does not define.
+  `rxSolve(checkModeledRateDur = FALSE)` (and
+  `etTrans(checkModeledRateDur = FALSE)`) turns the check off (#1794).
+- Model statements whose value cannot change within a subject -- they read
+  no time, state, random draw or smoothly interpolated (linear, spline,
+  pchip) covariate, directly or through earlier statements, including if/else
+  blocks with such a condition -- are computed once per subject instead of in
+  every right-hand-side and output call, and again only when a
+  locf/nocb/midpoint covariate they read changes.  This covers the log-normal
+  individual parameters (`exp(theta + eta)`) and the parameter-only
+  expressions of FOCEi sensitivity models.  The values are recomputed after
+  each subject initialization; `options(rxode2.subjConstCovKey = FALSE)` runs
+  statements reading a time-varying covariate per call instead, and
+  `options(rxode2.subjConst = FALSE)` turns this off (#1726).  User R
+  functions, `rxFun()` C functions and other packages' C functions count as
+  depending only on their arguments; register one with `rxImpureFun()` to
+  keep its lines per call.
+
+- `rxOptExpr()` gives an expensive call (`exp()`, `log()`, `pow()`, ...) its own
+  temporary by default, even when it appears only once
+  (`options(rxode2.optExprExpensive = FALSE)` restores the old behavior), so a
+  parameter-only call inside `d/dt()` or another per-call line becomes a
+  statement the subject-level values compute once per subject (#1726).
+
+- Downstream packages that run several models on one solve enable each for
+  the solve with `rxSubjConstEnable()`, give each its own block of
+  subject-level values with `rxSetIndCache()`, and clear an individual's
+  values after changing its parameters with `rxSubjConstClear()`
+  (function-pointer slots 114-116, #1726).  A model not enabled computes every
+  statement per call, as before.
+
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
@@ -49,10 +83,38 @@
   a lag path is tied to `Tlag1 + Tk01` when the first path has a lag,
   and a transit chain is reparameterized to `Mtt2 = Tk01 + diffMtt2`
   (or `Mtt2 = Tlag1 + Tk01 + diffMtt2`), estimating `diffMtt2`.
+- `addSecondAbsorption(delay = "transit")` gains
+  `transitType = "analytic"`: the second path's delay is the `transit()`
+  pseudo-function from `Mtt2`/`Ktr2` instead of `transitB` states.  The
+  dose fraction moves into transit()'s bioavailability argument, and a
+  split to a `transitDose()` compartment becomes a phantom dose, so the
+  analytic and ODE forms solve the same profile.  The delay converters
+  detect the analytic form as well.
 - `convertAbsForceLongerDelay()` now ties a transit-chain delay as well
   as a lag time: `Mtt2 = Mtt1 + diffMtt2` for two transit chains,
   `Mtt2 = Tlag1 + diffMtt2` or `Tlag2 = Mtt1 + diffTlag2` for the mixed
   cases.  Each chain is converted to its mean transit time first.
+- `addTransitAnalytic()` adds the other transit form: the delay is
+  evaluated with the `transit()` pseudo-function from an estimated
+  `Mtt` and `Ktr` (implied `Mtt * Ktr - 1` compartments), with doses
+  still recorded on `depot`.  It complements `addTransit()`, which
+  builds one ODE state per compartment and estimates `ktr`;
+  `removeTransitAnalytic()` undoes it.  The two forms agree at
+  `Mtt = N/ktr`, `Ktr = ktr`.  `addTransitAnalytic()` may run before or
+  after `addSecondAbsorption()`: in a split model it moves the first
+  path's fraction into `transit()`'s bioavailability, and it accepts
+  the deprecated `model =` alias like the rest of the family.
+- The model directive `transitDose(cmt)` makes `etTrans()` translate
+  bolus records on `cmt` to phantom doses: the record's amount drives
+  `transit()` but is not added to the compartment, so ordinary dosing
+  records need no `evid = 7`.  `addTransitAnalytic()` and
+  `addSecondAbsorption(transitType = "analytic")` write it.
+- `rxControl(covsInterpolation=)` gains `"spline"` (a natural cubic spline)
+  and `"pchip"` (a monotone piecewise cubic Hermite interpolant that does not
+  overshoot) for smooth time-varying covariates; the boundary value is held
+  outside the data, and two values give linear interpolation (#1804).
+  The model selects them per covariate with `spline(cov)` and `pchip(cov)`,
+  like `locf()`; `spline` and `pchip` stay usable as variable names.
 - `rxImpureFun()`/`rxRmImpureFun()` register user R functions, `rxFun()` C
   functions or package C functions that draw random numbers, keep state or
   have side effects.  `rxOptExpr()` never shares their calls and
@@ -255,6 +317,20 @@
 - `_update_par_ptr()`, called by every generated model function, returns
   before its steady-state time check when the model has no covariates (#1726).
 
+- `rxSolve()` defaults `indOwnAlloc` to `NA`, as `rxControl()` documents: each
+  individual gets its own arrays only when the model can push events
+  (`evid_()`, `bolus()`, ...); other models use the shared buffer.  The
+  default had been `TRUE`, which `rxMemoryEstimate()` did not count.
+
+- Setting up a subject reads the thread id once instead of once per
+  per-thread buffer.  The id is thread-local storage in a `dlopen()`ed
+  library, which older glibc (2.35, for one) serves on a slow path for the
+  rest of the session once a later library with thread-local storage loads.
+  The subject also records its thread slot (`ind->solveThread`), read by
+  `rxode2IndSolveThread()` (function-pointer slot 117), so code called per
+  record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
+  without that read (#1726, #1896).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather
@@ -267,6 +343,12 @@
 - `rxPrune()` rewrites `if`/`else` and string levels with a C walker of the
   parsed model instead of the recursive R walker, with identical output; the
   R walker stays as a fallback (`bench/rxPrune.R`, #1772).
+- `rxSolve()` no longer expands the `addl` repeats of a dose past a
+  subject's last record when only observations are returned
+  (`addDosing` `FALSE` or `NULL`); a long `addl` series with a short
+  observation window now solves quickly instead of failing with "excess
+  work".  Results are unchanged; `addlDropPastObs = FALSE` (also an
+  `etTrans()` argument, off there by default) keeps every repeat (#1798).
 
 - The model variable `rxSsAdvance` is `1` while the solver advances a
   steady-state dose and `0` otherwise, so `d/dt(auc) <- (1 - rxSsAdvance)*cp`
@@ -281,6 +363,23 @@
   longer runs the advance to `maxSS` (#1797).
 
 ## Bug fixes
+
+- Recompiling a deleted model (`rxDelete()` then a solve) under a different
+  `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
+  solve once the model cache was warm.
+- Event sensitivities (`calcSens`, `calcSens2`) build when a parameter used in
+  `f()`, `alag()`, `dur()` or `rate()` has a dotted name such as `eta.f`; the
+  generated C used the raw name (`'eta' undeclared`) and the second order
+  failed with a SymEngine parse error.
+- While a compartment is switched off (`evid = 2`, negative `cmt`), its
+  sensitivity states (`rx__sens_<state>_BY_...`, first and second order) are
+  now frozen too.  They only followed their own on/off flag, so a sensitivity
+  fed through an upstream state (e.g. `ka` through the depot) kept drifting
+  and the forward sensitivities were wrong once the compartment was on again.
+- The discrete adjoint (`dop853s` and the other `rk4s` solvers) now includes the
+  modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
+  gradient with respect to a parameter of `f()` on that compartment was missing
+  it.
 
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
@@ -429,6 +528,11 @@
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first
   `simeta()` of each initialization still reads that row (#1793).
+- Without `rxSetSeed()`, `rxSolve()` handed out the seeds it drew before
+  translating the events a second time after it, so the simulated ETAs
+  shared the thread engines' key and changed when the translation was
+  skipped.  Every seed drawn from R's stream now advances `.Random.seed`
+  at once, so simulations for a given `set.seed()`/`seed=` change (#1928).
 
 ### Documentation
 - The pipeline article no longer saves its simulation into the installed
@@ -914,6 +1018,12 @@
   subject's first record instead of before it, so that record's `f()`,
   `alag()`, `rate()`, `dur()` and `evid_()`/`bolus()` calls see
   `newind == 1`, as the output table already did (#1526).
+
+- The `rk4s`-family and `liblsodaadj` adjoint sensitivities now read a
+  modeled `f()` at the subject's first record with `newind == 1`, as the
+  forward solve does, instead of using the later doses' `dF/dp` for it; the
+  `rk4s` family does the same for a modeled `rate()`/`dur()` infusion and
+  for a steady-state dose at the first record (#1526).
 
 - Forward sensitivities through `alag()`, `f()`, `rate()`, `dur()` and a
   parameter-dependent `delay()` are now right for a parameter that also
