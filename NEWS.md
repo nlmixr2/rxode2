@@ -7,6 +7,12 @@
   models (thousands of variables, as optimized sensitivity models have) parse
   faster; the parsed model is unchanged.
 
+- Translating event data now warns when bolus doses go into a compartment
+  with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
+  model value is silently ignored), and when doses request a modeled rate
+  (`-1`) or duration (`-2`) the model does not define.
+  `rxSolve(checkModeledRateDur = FALSE)` (and
+  `etTrans(checkModeledRateDur = FALSE)`) turns the check off (#1794).
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
@@ -58,6 +64,12 @@
   as a lag time: `Mtt2 = Mtt1 + diffMtt2` for two transit chains,
   `Mtt2 = Tlag1 + diffMtt2` or `Tlag2 = Mtt1 + diffTlag2` for the mixed
   cases.  Each chain is converted to its mean transit time first.
+- `rxControl(covsInterpolation=)` gains `"spline"` (a natural cubic spline)
+  and `"pchip"` (a monotone piecewise cubic Hermite interpolant that does not
+  overshoot) for smooth time-varying covariates; the boundary value is held
+  outside the data, and two values give linear interpolation (#1804).
+  The model selects them per covariate with `spline(cov)` and `pchip(cov)`,
+  like `locf()`; `spline` and `pchip` stay usable as variable names.
 - `rxImpureFun()`/`rxRmImpureFun()` register user R functions, `rxFun()` C
   functions or package C functions that draw random numbers, keep state or
   have side effects.  `rxOptExpr()` never shares their calls and
@@ -910,6 +922,12 @@
   subject's first record instead of before it, so that record's `f()`,
   `alag()`, `rate()`, `dur()` and `evid_()`/`bolus()` calls see
   `newind == 1`, as the output table already did (#1526).
+
+- The `rk4s`-family and `liblsodaadj` adjoint sensitivities now read a
+  modeled `f()` at the subject's first record with `newind == 1`, as the
+  forward solve does, instead of using the later doses' `dF/dp` for it; the
+  `rk4s` family does the same for a modeled `rate()`/`dur()` infusion and
+  for a steady-state dose at the first record (#1526).
 
 - Forward sensitivities through `alag()`, `f()`, `rate()`, `dur()` and a
   parameter-dependent `delay()` are now right for a parameter that also
