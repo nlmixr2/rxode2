@@ -71,6 +71,20 @@ static inline IntegerVector mvIntByName(List &mv, const char *name) {
   return IntegerVector::create(0);
 }
 
+static inline bool etTransitDoseCmt(const IntegerVector &v, int cmt) {
+  for (R_xlen_t i = 0; i < v.size(); ++i) {
+    if (v[i] == cmt) return true;
+  }
+  return false;
+}
+
+// a plain bolus into a transitDose() compartment is a phantom dose: the
+// record's amount drives transit(), but is not added to the state
+static inline int etTransitDoseFlg(const IntegerVector &v, int flg, int rateI, int cmt) {
+  if (flg == 1 && rateI == 0 && cmt > 0 && etTransitDoseCmt(v, cmt)) return EVID0_PHANTOM;
+  return flg;
+}
+
 static inline bool etRateDurIsDose(double x) {
   return x > 0.0 || x == -1.0 || x == -2.0;
 }
@@ -1664,6 +1678,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   IntegerVector splitInfusion = mvIntByName(mv, "splitInfusion");
   IntegerVector splitInfBol = mvIntByName(mv, "splitInfusionBolus");
   IntegerVector splitBolInf = mvIntByName(mv, "splitBolusInfusion");
+  // transitDose(cmt): bolus doses into cmt drive transit() only (phantom)
+  IntegerVector transitDoseCmt = mvIntByName(mv, "transitDose");
   // the split directive's source then targets, for the lagged-dose knots
   IntegerVector knotSplit = splitBolusN >= 2 ? splitBolus :
     splitInfusion.size() >= 2 ? splitInfusion :
@@ -2849,6 +2865,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           stop(_("'amt' or 'dur'/'rate' are non-zero therefore MDV cannot = 0 (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
         // For Rates and non-zero amts, assume dosing event
+        flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
         cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
         allBolus=false;
       }
@@ -3040,6 +3057,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         flg = 50;
         cevid=1;
       }
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -3184,6 +3202,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       doseRow.push_back(-1);
       ndose++;
       // Now use the transformed compartment
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -3469,6 +3488,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     bool ssPromoteWarned = false;
     for (int j = 0; j < (int)evid.size(); ++j) {
       bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
+      if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
+          etTransitDoseCmt(transitDoseCmt, splitSrc)) {
+        // a phantom (transitDose) source splits too: its own copy stays
+        // phantom and the other targets become ordinary boluses
+        int _w, _c, _w100, _wI, _w0;
+        getWh(evid[j], &_w, &_c, &_w100, &_wI, &_w0);
+        splitBolusRec = _wI == 0 && _w0 == EVID0_PHANTOM;
+      }
       bool splitInfRec = splitBolusRec ? false :
         _rxShouldSplitTranslatedInfusion(evid[j], cmtF[j], amt[j], splitSrc);
       bool splitThis = (splitKind == 0 && splitBolusRec) ||
@@ -3477,7 +3504,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
       // does this record get promoted to modeled infusion pairs, and to how many targets
-      bool canPromote = splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && wh0J == EVID0_REGULAR;
+      // a phantom (transitDose) source bolus promotes like a plain one
+      bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
+      bool canPromote = splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && plainBolusJ;
       if (isDose(evid[j])) {
         if (!splitThis) {
           ndose += 1;
@@ -3506,7 +3535,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         newCount[j] = 1;
         continue;
       }
-      if (splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && wh0J != EVID0_REGULAR) {
+      if (splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && !plainBolusJ) {
         // steady-state boluses are copied as-is; warn once if the
         // designated infusion target declares a modeled infusion it
         // will not receive
@@ -3542,12 +3571,23 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // modeled infusion start immediately followed by its stop,
           // mirroring the translator's own RATE=-1/-2 record pairs
           int stopFlag = promotion == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
-          pushRow(_rxEncodeEventCmtInf(evid[j], curCmt, promotion));
-          pushRow(_rxEncodeEventCmtInf(evid[j], curCmt, stopFlag));
+          // the promoted infusion is never phantom, even from a phantom source
+          int evJ = wh0J == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(evid[j], curCmt) : evid[j];
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, promotion));
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, stopFlag));
           recImplied2.back() = 1;
           // the promoted stop is a record its dose row expands to
           doseRow2.back() = etTransPromotedDoseRow(idxInput[j], doseRow2.back());
           hasModeledRateDur = true;
+        } else if (plainBolusJ && etTransitDoseCmt(transitDoseCmt, curCmt)) {
+          // a split plain bolus into a target that feeds transit() gets a
+          // phantom dose; steady-state and infusion records keep their
+          // flags, as they do when dosed there directly
+          pushRow(_rxEncodeEventCmtPhantom(evid[j], curCmt));
+        } else if (wh0J == EVID0_PHANTOM) {
+          // a phantom source keeps the phantom copy on itself; the other
+          // targets are ordinary boluses
+          pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
         } else {
           pushRow(_rxEncodeEventCmt(evid[j], curCmt));
         }
