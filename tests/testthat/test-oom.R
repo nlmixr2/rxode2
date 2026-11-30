@@ -72,39 +72,68 @@ test_that("rxSolve with file creates a missing prefix directory (#1969)", {
   })
 })
 
-test_that("rxSolve with file errors before solving when the prefix directory cannot be made (#1969)", {
+test_that("rxSolve with file creates a prefix directory given with a trailing slash (#1969)", {
   rxTest({
     mod <- rxode2({
       d/dt(A) <- -k * A
     })
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
 
+    .dir <- file.path(tempfile("oomslash"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    .prefix <- paste0(.dir, "/")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(file.path(.dir, "_manifest.rds")))
+  })
+})
+
+test_that("rxSolve with file refuses an unwritable manifest before solving any chunk (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    # chunks are written to tempdir(); none may appear when the solve is refused
+    .refused <- function(prefix, msg) {
+      .before <- list.files(tempdir())
+      expect_error(
+        rxSolve(mod, c(k = 0.1), et_pop, file = prefix, chunkSize = 5L),
+        msg
+      )
+      expect_identical(setdiff(list.files(tempdir()), .before), character(0))
+    }
+
     # a regular file where the directory should be cannot become a directory
     .notDir <- tempfile("oomfile")
     writeLines("x", .notDir)
     on.exit(unlink(.notDir), add = TRUE)
-    .prefix <- file.path(.notDir, "sub", "pk")
-    expect_error(
-      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L),
-      "cannot create the directory"
-    )
-  })
-})
+    .refused(file.path(.notDir, "sub", "pk"), "cannot create the directory")
 
-test_that("a read-only prefix directory is refused before solving (#1969)", {
-  skip_on_os("windows")
-  .dir <- tempfile("oomro")
-  dir.create(.dir)
-  on.exit(
-    {
-      Sys.chmod(.dir, "0755")
-      unlink(.dir, recursive = TRUE)
-    },
-    add = TRUE
-  )
-  Sys.chmod(.dir, "0555")
-  skip_if(file.access(.dir, 2L) == 0L, "directory still writable (running as root)")
-  expect_error(.rxOomPrefixDir(file.path(.dir, "pk")), "cannot write to the directory")
+    # a directory sitting at the manifest path
+    .dirManifest <- tempfile("oomdm")
+    dir.create(paste0(.dirManifest, "_manifest.rds"))
+    on.exit(unlink(paste0(.dirManifest, "_manifest.rds"), recursive = TRUE), add = TRUE)
+    .refused(.dirManifest, "is a directory")
+
+    skip_on_os("windows")
+    .ro <- tempfile("oomro")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    Sys.chmod(.ro, "0555")
+    skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
+    .refused(file.path(.ro, "pk"), "cannot write to the directory")
+
+    # write bit but no search bit: file.access(dir, 2) alone passes this
+    Sys.chmod(.ro, "0600")
+    .refused(file.path(.ro, "pk"), "cannot write to the directory")
+  })
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {

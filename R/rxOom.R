@@ -203,32 +203,40 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (anyNA(.n)) NULL else .n
 }
 
-# Create the directory of the 'file=' prefix (the manifest is written there),
-# and fail before solving any chunk if it cannot be created or written to.
+# Create the directory the 'file=' manifest is written to, and fail before
+# solving any chunk if the manifest cannot be written there.
 .rxOomPrefixDir <- function(prefix) {
-  .dir <- dirname(prefix)
+  .manifest <- paste0(prefix, "_manifest.rds")
+  # from the manifest path, not the prefix: dirname() drops a trailing "/"
+  .dir <- dirname(.manifest)
+  .fail <- function(what) {
+    stop(
+      what,
+      " for the chunked solve 'file=' prefix '",
+      prefix,
+      "'",
+      call. = FALSE
+    )
+  }
   if (!dir.exists(.dir)) {
     dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
   }
   if (!dir.exists(.dir)) {
-    stop(
-      "cannot create the directory '",
-      .dir,
-      "' for the chunked solve 'file=' prefix '",
-      prefix,
-      "'",
-      call. = FALSE
-    )
+    .fail(paste0("cannot create the directory '", .dir, "'"))
   }
-  if (file.access(.dir, 2L) != 0L) {
-    stop(
-      "cannot write to the directory '",
-      .dir,
-      "' for the chunked solve 'file=' prefix '",
-      prefix,
-      "'",
-      call. = FALSE
-    )
+  if (dir.exists(.manifest)) {
+    .fail(paste0("the manifest '", .manifest, "' is a directory"))
+  }
+  if (file.exists(.manifest) && file.access(.manifest, 2L) != 0L) {
+    .fail(paste0("cannot overwrite the manifest '", .manifest, "'"))
+  }
+  # create a file: file.access() on a directory misses a missing search bit
+  # and Windows permissions
+  .probe <- tempfile("rxOomProbe", tmpdir = .dir)
+  .ok <- suppressWarnings(file.create(.probe, showWarnings = FALSE))
+  unlink(.probe)
+  if (!isTRUE(.ok)) {
+    .fail(paste0("cannot write to the directory '", .dir, "'"))
   }
   invisible(.dir)
 }
