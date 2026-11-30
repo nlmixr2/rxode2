@@ -417,10 +417,9 @@ rxTest({
         rtol = 1e-10
       )
       expect_equal(.a$rx__sens_center_BY_c0__, .c0[[.nm]], tolerance = 1e-8, label = .nm)
-      # the rest against the closed form: the dose alone at t = 1, the jump's
-      # decay at t = 4 and 5.  A finite difference of the solves across the
-      # reset is only good to about 1e-5, which the adjoint already meets to
-      # 2e-8.
+      # the rest against the closed form (a finite difference across the
+      # reset is less accurate than the adjoint): the dose alone at t = 1, the
+      # jump's decay at t = 4 and 5
       .pre <- .pkClosed(.p, 1, c0 = "c0")
       .post <- attr(
         do.call(
