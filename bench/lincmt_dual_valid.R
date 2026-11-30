@@ -15,8 +15,24 @@
 # are served by the full dual evaluator rather than the window path.
 #
 # Usage: Rscript bench/lincmt_dual_valid.R
+# From an rxode2 source tree load it; otherwise use the installed package
+if (
+  requireNamespace("pkgload", quietly = TRUE) &&
+    file.exists("DESCRIPTION") &&
+    identical(unname(read.dcf("DESCRIPTION", fields = "Package")[1, 1]), "rxode2")
+) {
+  pkgload::load_all(".", quiet = TRUE)
+  message("testing the rxode2 source tree at ", normalizePath("."))
+} else {
+  library(rxode2)
+  message(
+    "testing the installed rxode2 ",
+    format(utils::packageVersion("rxode2")),
+    " at ",
+    dirname(find.package("rxode2"))
+  )
+}
 .linCmtModelDouble <- utils::getFromNamespace("linCmtModelDouble", "rxode2")
-suppressMessages(devtools::load_all(".", compile = FALSE, quiet = TRUE))
 rxode2::setRxThreads(1L)
 
 diffKa <- 1L
