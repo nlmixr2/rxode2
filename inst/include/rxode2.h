@@ -1,5 +1,9 @@
 #pragma once
 #define STRICT_R_HEADERS
+// size of the rxode2AdjLayout()/rxode2AdjLayoutSwap() layout array (also for pointer-table users)
+#ifndef RXADJ_LAY_N
+#define RXADJ_LAY_N 16
+#endif
 #ifndef __rxode2_H__
 #define __rxode2_H__
 
@@ -177,6 +181,17 @@ void rxDfKeepRow(rx_solve *rx, rx_solving_options_ind *ind, int solveid,
 SEXP rxDfKeepCols(SEXP vals);
 SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow);
 int rxDfSolveRefused(rx_solve *rx);
+// rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
+// subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
+// record) and returns 0 (else the subject is refused); the backward sweep then
+// writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1.
+// fn = NULL turns it off.
+typedef int (*rxAdjSeedFn_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                             int neq, double *cover, int nBase, void *ctx);
+void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok);
+// discrete-adjoint layout of a model (src/rxData.cpp); lay has RXADJ_LAY_N ints
+int rxode2AdjLayout(SEXP mv, int method, int *lay);
+void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);

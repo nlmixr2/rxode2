@@ -497,13 +497,16 @@
 #' modifiers, output columns, etc.) is carried through unchanged.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
+#' @param slots emit the `rx__sens_*` output-slot states the full-trajectory
+#'   solve writes; `FALSE` for the seeded scalar adjoint
+#'   ([.rxAdjointSeeded()]), which needs none.
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none).
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxAdjointExpand <- function(object, calcSens, stiff = FALSE) {
+.rxAdjointExpand <- function(object, calcSens, stiff = FALSE, slots = TRUE) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
   # lines); the dosing modifiers (f/alag/rate/dur) remain as unconditional
@@ -712,9 +715,11 @@
   # backward sweep writes dy_k(t_i)/dtheta_p here per observation.  Emitted after
   # the base ODEs so state order is [base, sens]; slot (k,p) is nBase + k*np + p.
   .sensLines <- character(0)
-  for (k in seq_len(.ns)) {
-    for (p in seq_len(.np)) {
-      .sensLines <- c(.sensLines, sprintf("d/dt(rx__sens_%s_BY_%s__)=0", .st[k], calcSens[p]))
+  if (isTRUE(slots)) {
+    for (k in seq_len(.ns)) {
+      for (p in seq_len(.np)) {
+        .sensLines <- c(.sensLines, sprintf("d/dt(rx__sens_%s_BY_%s__)=0", .st[k], calcSens[p]))
+      }
     }
   }
   # dF/dtheta of per-compartment bioavailability F, as lhs (rx__adjdF_k_p__), for
@@ -1112,4 +1117,63 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' }
 .rxSetErrNeq <- function(n) {
   invisible(.Call(`_rxode2_rxSetErrNeq`, as.integer(n)))
+}
+
+#' Seeded scalar discrete adjoint (one reverse sweep per subject)
+#'
+#' Solves an adjoint-expanded model (built by [.rxAdjointExpand()], usually
+#' with `slots = FALSE`) with a discrete-adjoint method and, instead of the
+#' per-observation `rx__sens_*` columns, returns per subject
+#' `sum_o cover_o . dY(t_o)/dp`, where `cover_o` is the caller's covector over
+#' the base states at observation `o` (the gradient of a scalar objective of
+#' the base states at the observations).  One backward sweep per subject
+#' replaces the `nBase` sweeps per observation of the full-trajectory solve;
+#' the result is the same discrete adjoint contracted with `cover`.
+#'
+#' @param object adjoint-expanded rxode2 model.
+#' @param params parameters, as for [rxSolve()].
+#' @param events event table, as for [rxSolve()].
+#' @param cover one `nObs x nBase` matrix per subject (a list in subject
+#'   order), or one matrix for a single subject; the rows are the subject's
+#'   observation records (`evid = 0`) in time order.
+#' @param np number of sensitivity parameters of the expansion.
+#' @param ... passed to [rxSolve()] (for example `method = "dop853s"`).
+#' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
+#'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
+#'   sweep, or a subject whose records are all at the first time) and `nObs`
+#'   (observations the engine passed to the seed callback, `-1` if none).
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+#' @examples
+#' \donttest{
+#' pk <- function() {
+#'   model({
+#'     d/dt(depot) <- -ka * depot
+#'     d/dt(central) <- ka * depot - cl / v * central
+#'   })
+#' }
+#' x <- .rxAdjointExpand(rxode2(pk), c("ka", "cl", "v"), slots = FALSE)
+#' ev <- et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 8, 12))
+#' # gradient of sum(central) at the observations
+#' .rxAdjointSeeded(rxode2(x$text), c(ka = 1.2, cl = 3.5, v = 25), ev,
+#'                  cbind(0, rep(1, 5)), x$np, method = "dop853s")
+#' }
+.rxAdjointSeeded <- function(object, params, events, cover, np, ...) {
+  if (is.data.frame(cover) || !is.list(cover)) {
+    cover <- list(as.matrix(cover))
+  } else {
+    cover <- lapply(cover, as.matrix)
+  }
+  .len <- vapply(cover, length, integer(1))
+  .off <- as.integer(cumsum(c(0L, .len))[seq_along(cover)])
+  .flat <- as.double(unlist(lapply(cover, function(m) as.vector(t(m)))))
+  .Call(`_rxode2_rxAdjSeedFixedSet`, .flat, .off, as.integer(np))
+  .got <- FALSE
+  on.exit(if (!.got) .Call(`_rxode2_rxAdjSeedFixedGet`), add = TRUE)
+  rxode2::rxSolve(object, params, events, ...)
+  .got <- TRUE
+  .ret <- .Call(`_rxode2_rxAdjSeedFixedGet`)
+  .ret$grad <- t(.ret$grad)
+  .ret
 }

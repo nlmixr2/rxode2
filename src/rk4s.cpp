@@ -8418,6 +8418,131 @@ struct rk4sSsIc {
   }
 };
 
+// Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
+// solve the callback returns one covector per observation (evid 0) over the base
+// states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
+// instead of the rx__sens_* slots and sets ok[cSub] = 1.
+static rxAdjSeedFn_t _rxAdjSeedFn = NULL;
+static void *_rxAdjSeedCtx = NULL;
+static double *_rxAdjSeedOut = NULL;
+static int *_rxAdjSeedOk = NULL;
+extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
+  _rxAdjSeedFn = fn; _rxAdjSeedCtx = ctx; _rxAdjSeedOut = out; _rxAdjSeedOk = ok;
+}
+static inline bool rk4sSeedActive() { return _rxAdjSeedFn != NULL && _rxAdjSeedOut != NULL; }
+
+// The backward sweeps of a fill.  stepT(n, lam, mu) transposes step n,
+// seedJ(i, step, lam, mu) applies record i's coincident jumps to its seed,
+// interior(n, lam, mu) the ss events after step n, fin(lam, mu) the window-start
+// IC.  Full trajectory: per observation and base state k a reset sweep from the
+// observation's step with covector e_k, written to its rx__sens_* slots.  Seeded:
+// every term is linear in the costate, so one sweep sums the caller's covectors
+// (per observation for delay(), whose anticipating term needs each sweep's
+// costate history).
+template <class StepT, class SeedJ, class Interior, class Fin>
+static void rk4sSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
+                       int nBase, int np, int sensOff, const std::vector<size_t> &boundary,
+                       rk4s_dde &dde, const std::vector<rk4s_dose> &doses,
+                       StepT stepT, SeedJ seedJ, Interior interior, Fin fin) {
+  std::vector<double> lam(nBase), mu(np);
+  // one reset sweep from record i's step, costate lam, mu accumulated
+  auto sweep = [&](int i) {
+    size_t from = boundary[i];
+    seedJ(i, from, lam, mu);
+    dde.beginSweep(from, lam);
+    for (size_t nn = from; nn >= 1; --nn) {
+      stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam); interior(nn - 1, lam, mu);
+    }
+    dde.applyDoseJumps(mu, doses);
+    fin(lam, mu);
+  };
+  if (!rk4sSeedActive()) {
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      if (!isObs(getEvid(ind, ind->ix[i]))) continue;
+      double *out = getSolve(i);
+      for (int k = 0; k < nBase; ++k) {
+        for (int j = 0; j < nBase; ++j) lam[j] = (j == k) ? 1.0 : 0.0;
+        for (int p = 0; p < np; ++p) mu[p] = 0.0;
+        sweep(i);
+        for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
+      }
+    }
+    return;
+  }
+  // observation records only: other isObs() records (evid 2) carry no data
+  std::vector<int> obsI;
+  for (int i = 0; i < ind->n_all_times; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsI.push_back(i);
+  const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op);
+  rxAdjVec tObs(nObs), zObs((size_t)nObs * neq), cover((size_t)nObs * nBase, 0.0);
+  for (int o = 0; o < nObs; ++o) {
+    tObs[o] = getTime(ind->ix[obsI[o]], ind);
+    const double *z = getSolve(obsI[o]);
+    for (int q = 0; q < neq; ++q) zObs[(size_t)o * neq + q] = z[q];
+  }
+  // a refused subject keeps the caller's ok = 0 and out row
+  if (_rxAdjSeedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, _rxAdjSeedCtx) != 0) return;
+  std::vector<double> g(np, 0.0);
+  if (dde.active) {
+    for (int o = 0; o < nObs; ++o) {
+      for (int j = 0; j < nBase; ++j) lam[j] = cover[(size_t)o * nBase + j];
+      for (int p = 0; p < np; ++p) mu[p] = 0.0;
+      sweep(obsI[o]);
+      for (int p = 0; p < np; ++p) g[p] += mu[p];
+    }
+  } else {
+    // observations by step, latest first
+    std::vector<int> ord(nObs);
+    for (int o = 0; o < nObs; ++o) ord[o] = o;
+    auto stepOf = [&](int o) { size_t b = boundary[obsI[o]]; return b < nStep ? b : nStep; };
+    std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return stepOf(a) > stepOf(b); });
+    std::vector<double> seed(nBase);
+    for (int j = 0; j < nBase; ++j) lam[j] = 0.0;
+    for (int p = 0; p < np; ++p) mu[p] = 0.0;
+    // (no costate above the latest observation's step)
+    int at = 0;
+    for (size_t st = (nObs > 0 ? stepOf(ord[0]) : 0) + 1; st-- > 0;) {
+      for (; at < nObs && stepOf(ord[at]) == st; ++at) {
+        const int o = ord[at];
+        for (int j = 0; j < nBase; ++j) seed[j] = cover[(size_t)o * nBase + j];
+        seedJ(obsI[o], st, seed, mu);
+        for (int j = 0; j < nBase; ++j) lam[j] += seed[j];
+      }
+      if (st == 0) break;
+      stepT(st - 1, lam, mu);
+      interior(st - 1, lam, mu);
+    }
+    fin(lam, mu);
+    for (int p = 0; p < np; ++p) g[p] = mu[p];
+  }
+  std::copy(g.begin(), g.end(), _rxAdjSeedOut + (size_t)cSub * np);
+  if (_rxAdjSeedOk != NULL) _rxAdjSeedOk[cSub] = 1;
+}
+
+// rk4sSweeps of a ros / radau / composite fill: the event jumps and the ss IC
+// terms of ssic; fxAt(n) is step n's stage-0 F_X
+template <class StepT, class FxAt>
+static void rk4sSweepsIc(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
+                         int n, int np, int sensOff, const std::vector<size_t> &boundary,
+                         rk4s_dde &dde, const std::vector<rk4s_dose> &doses, StepT stepT, FxAt fxAt,
+                         const rk4s_doseBlocks &db, const double *dx0P,
+                         const std::vector<size_t> &boundaryDose, rk4sSsIc *ssic) {
+  const double *S2 = ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL;
+  rk4sSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT,
+    [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
+      // coincident state-jump at the obs's own step (see rk4s_backward_fill)
+      if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np,
+                                              fxAt(from < nStep ? from : nStep - 1), dx0P, boundaryDose[i], NULL, S2);
+      if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
+    },
+    [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) {
+      if (ssic) ssic->applyInterior(nn, lam, mu);       // interior ss=1 events
+    },
+    [&](std::vector<double> &lam, std::vector<double> &mu) {
+      if (ssic) ssic->applyWindowIC(lam, mu);           // window-start monodromy / continuous IC
+      if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
+    });
+}
+
 static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                               int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                               int fxOff, int fpOff, int dfOff, int sensOff,
@@ -8426,7 +8551,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
                               const std::vector<rk4s_infus> &infus,
                               const std::vector<size_t> &boundaryDose,
                               rk4sSsIc *ssic = NULL) {
-  size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
+  size_t nStep = rec.nStep(); if (nStep == 0) { if (!rk4sSeedActive()) rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s; int nfx = nBase*nBase, nfp = nBase*np;
   // precompute per step: factored W (+piv); per stage: F_X(u_i), F_p(u_i).
   std::vector<double> Wf(nStep*nfx); std::vector<int> pivf(nStep*nBase);
@@ -8455,7 +8580,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
-  std::vector<double> lam(nBase), ybar(nBase), ubar(nBase), rhsbar(nBase), kbar(s*nBase), mu(np);
+  std::vector<double> ybar(nBase), ubar(nBase), rhsbar(nBase), kbar(s*nBase);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, nBase, np, rec.nStep(), Ascratch, infM);
   auto stepT = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
@@ -8493,25 +8618,8 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, nBase, np, eff, Ascratch, [&](size_t n){ return &rec.a[(n*s)*nBase]; });
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
-    size_t fromStep = boundary[i]; double *out = getSolve(i);
-    for (int k = 0; k < nBase; ++k) {
-      for (int j = 0; j < nBase; ++j) lam[j] = (j == k) ? 1.0 : 0.0;
-      for (int p = 0; p < np; ++p) mu[p] = 0.0;
-      // coincident state-jump at the obs's own step (see rk4s_backward_fill)
-      if (!doses.empty()) rk4sApplyEventJumps(fromStep, lam, mu, doses, db, nBase, np,
-                                              &FX[(fromStep < nStep ? fromStep : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
-      if (ssic) ssic->seedBoundary(fromStep, i, lam, mu);   // coincident interior-ss=1 IC
-      dde.beginSweep(fromStep, lam);
-      for (size_t nn = fromStep; nn >= 1; --nn) { stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam);
-        if (ssic) ssic->applyInterior(nn - 1, lam, mu); }   // interior ss=1 events
-      dde.applyDoseJumps(mu, doses);
-      if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-      if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
-      for (int p = 0; p < np; ++p) out[sensOff + k*np + p] = mu[p];
-    }
-  }
+  rk4sSweepsIc(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepT,
+    [&](size_t k) { return &FX[k*s*nfx]; }, db, dx0P, boundaryDose, ssic);
 }
 
 // Fully-implicit RK (Radau IIA) backward transpose.  EXACT with first derivatives
@@ -8527,7 +8635,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
                                 const std::vector<rk4s_infus> &infus,
                                 const std::vector<size_t> &boundaryDose,
                                 rk4sSsIc *ssic = NULL) {
-  size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
+  size_t nStep = rec.nStep(); if (nStep == 0) { if (!rk4sSeedActive()) rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s, n = nBase, sn = s*n; int nfx = n*n, nfp = n*np;
   std::vector<double> Mf(nStep*sn*sn); std::vector<int> pivf(nStep*sn);
   std::vector<double> FX(nStep*s*nfx), FP(nStep*s*nfp);
@@ -8550,7 +8658,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
-  std::vector<double> lam(n), ybar(n), z(sn), mu(np);
+  std::vector<double> ybar(n), z(sn);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, n, np, rec.nStep(), Ascratch, infM);
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
@@ -8569,25 +8677,8 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, n, np, eff, Ascratch, [&](size_t nn){ return &rec.a[(nn*s)*n]; });
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
-    size_t fromStep = boundary[i]; double *out = getSolve(i);
-    for (int k = 0; k < n; ++k) {
-      for (int j = 0; j < n; ++j) lam[j] = (j == k) ? 1.0 : 0.0;
-      for (int p = 0; p < np; ++p) mu[p] = 0.0;
-      // coincident state-jump at the obs's own step (see rk4s_backward_fill)
-      if (!doses.empty()) rk4sApplyEventJumps(fromStep, lam, mu, doses, db, n, np,
-                                              &FX[(fromStep < nStep ? fromStep : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
-      if (ssic) ssic->seedBoundary(fromStep, i, lam, mu);   // coincident interior-ss=1 IC
-      dde.beginSweep(fromStep, lam);
-      for (size_t nn = fromStep; nn >= 1; --nn) { stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam);
-        if (ssic) ssic->applyInterior(nn - 1, lam, mu); }   // interior ss=1 events
-      dde.applyDoseJumps(mu, doses);
-      if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-      if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
-      for (int p = 0; p < np; ++p) out[sensOff + k*np + p] = mu[p];
-    }
-  }
+  rk4sSweepsIc(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT,
+    [&](size_t k) { return &FX[k*s*nfx]; }, db, dx0P, boundaryDose, ssic);
 }
 
 
@@ -8604,7 +8695,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
                                     const std::vector<rk4s_infus> &infus,
                                     const std::vector<size_t> &boundaryDose,
                                     rk4sSsIc *ssic = NULL) {
-  size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
+  size_t nStep = rec.nStep(); if (nStep == 0) { if (!rk4sSeedActive()) rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op), n = nBase, nfx = n*n, nfp = n*np;
   int jpOff = op->adjJpOff, jyOff = op->adjJyOff, njp = nfx*np, njy = nfx*n;
   std::vector<double> Ascratch(eff, 0.0);
@@ -8631,7 +8722,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
-  std::vector<double> lam(n), ybar(n), ubar(n), rhsbar(n), kbar(16*n), mu(np);
+  std::vector<double> ybar(n), ubar(n), rhsbar(n), kbar(16*n);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, n, np, rec.nStep(), Ascratch, infM);
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
@@ -8666,25 +8757,8 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, n, np, eff, Ascratch, [&](size_t nn){ return &rec.a[rec.aOff[nn]]; });
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
-    size_t fromStep = boundary[i]; double *out = getSolve(i);
-    for (int k = 0; k < n; ++k) {
-      for (int j = 0; j < n; ++j) lam[j] = (j == k) ? 1.0 : 0.0;
-      for (int p = 0; p < np; ++p) mu[p] = 0.0;
-      // coincident state-jump at the obs's own step (see rk4s_backward_fill)
-      if (!doses.empty()) rk4sApplyEventJumps(fromStep, lam, mu, doses, db, n, np,
-                                              pre[fromStep < nStep ? fromStep : nStep - 1].FX.data(), dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
-      if (ssic) ssic->seedBoundary(fromStep, i, lam, mu);   // coincident interior-ss=1 IC
-      dde.beginSweep(fromStep, lam);
-      for (size_t nn = fromStep; nn >= 1; --nn) { stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam);
-        if (ssic) ssic->applyInterior(nn - 1, lam, mu); }   // interior ss=1 events
-      dde.applyDoseJumps(mu, doses);
-      if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
-      if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
-      for (int p = 0; p < np; ++p) out[sensOff + k*np + p] = mu[p];
-    }
-  }
+  rk4sSweepsIc(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT,
+    [&](size_t k) { return pre[k].FX.data(); }, db, dx0P, boundaryDose, ssic);
 }
 
 // The solved model's dydt (set around rk4s_backward_fill) for the lag transversality.
@@ -8745,9 +8819,12 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                                std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
   size_t nStep = rec.nStep();
   if (nStep == 0) {
-    rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
+    // every record at t0: dX0/dp only (the seeded mode refuses it, ok = 0)
+    if (!rk4sSeedActive()) rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;
   }
+  // a slot-less expansion (.rxAdjointExpand(slots = FALSE)) only serves the seeded mode
+  if (!rk4sSeedActive() && sensOff + nBase * np > rxEffNeq(ind, op)) return;
   if (rec.composite) {
     // Build the ss IC (recorded with the composite's primary explicit tableau T,
     // e.g. dop853) and hand it to the composite fill so ss dosing gets the same
@@ -8816,7 +8893,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   rk4s_dde dde;
   dde.init(op, ind, cSub, rec, nBase, np, eff, Ascratch, [&](size_t n){ return &rec.a[(n * sN) * nBase]; });
 
-  std::vector<double> lam(nBase), Ybar(nBase), abar(nBase), kbar(sN * nBase), mu(np);
+  std::vector<double> Ybar(nBase), abar(nBase), kbar(sN * nBase);
 
   // The shared table-driven explicit-RK reverse-mode transpose (DRY): reverse of
   // one forward step under tableau T.  Given the incoming costate lamR
@@ -8959,41 +9036,32 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     ssInt.setWindowForce(cSub, ind, op, ss1Evs, ss1Steps, Ascratch, true);
   }
 
-  // Full-trajectory: for each observation and each base state k, an independent
-  // reset sweep boundary[i]->0 with terminal covector e_k.
-  for (int i = 0; i < ind->n_all_times; ++i) {
-    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
-    size_t fromStep = boundary[i];
-    double *out = getSolve(i);
-    for (int k = 0; k < nBase; ++k) {
-      for (int j = 0; j < nBase; ++j) lam[j] = (j == k) ? 1.0 : 0.0;
-      for (int p = 0; p < np; ++p) mu[p] = 0.0;
-      // An observation whose recorded step IS a state-jump step (reset / replace
-      // / multiply, or a modeled-F/alag bolus at the obs time) reads the
-      // POST-jump state, but the sweep below only applies jumps at steps
-      // fromStep-1..0 -- so transpose that coincident jump into the seed here.
-      // A reset adds no steps, so the pre- AND post-reset observations share the
-      // same boundary step; boundaryDose[i] (the dose count when the obs was
-      // stored) disambiguates -- only jumps recorded BEFORE this observation
-      // apply to it.
+  // The reset sweeps from each observation (rk4sSweeps).  An observation whose
+  // recorded step IS a state-jump step (reset / replace / multiply, or a
+  // modeled-F/alag bolus at the obs time) reads the POST-jump state, but the
+  // sweep only applies jumps at steps fromStep-1..0 -- so seedJ transposes that
+  // coincident jump into the seed.  A reset adds no steps, so the pre- AND
+  // post-reset observations share the same boundary step; boundaryDose[i] (the
+  // dose count when the obs was stored) disambiguates -- only jumps recorded
+  // BEFORE this observation apply to it.  An observation coincident with an
+  // interior ss=1 event reads its steady state: add lambda^T dY_ss/dp then reset
+  // lambda := 0 (gated by boundarySs1[i]); the interior ss=1 events of the sweep
+  // do the same (the event re-establishes a steady state, wiping the pre-event
+  // sensitivity).
+  rk4sSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose,
+    [&](int i, size_t fromStep, std::vector<double> &lamS, std::vector<double> &muS) {
       if (!doses.empty())
-        rk4sApplyEventJumps(fromStep, lam, mu, doses, db, nBase, np,
+        rk4sApplyEventJumps(fromStep, lamS, muS, doses, db, nBase, np,
                             &FXs[0][(fromStep < nStep ? fromStep : nStep - 1) * nfx],
                             dx0P, boundaryDose[i], lagDf, S2.empty() ? NULL : S2.data());
-      // An observation coincident with an interior ss=1 event reads its steady
-      // state: add lambda^T dY_ss/dp then reset lambda := 0 so the sweep below
-      // contributes nothing from before the event (gated by boundarySs1[i]).
-      ssInt.seedBoundary(fromStep, i, lam, mu);
-      dde.beginSweep(fromStep, lam);
-      for (size_t nn = fromStep; nn >= 1; --nn) {
-        stepTranspose(nn - 1, lam, mu); dde.applyStep(nn - 1, lam);
-        // interior ss=1: add lambda^T dY_ss/dp, then reset lambda := 0 (the event
-        // re-establishes a steady state, wiping the pre-event sensitivity).
-        ssInt.applyInterior(nn - 1, lam, mu);
-      }
-      dde.applyDoseJumps(mu, doses);
+      ssInt.seedBoundary(fromStep, i, lamS, muS);
+    },
+    [&](size_t nn, std::vector<double> &lamS, std::vector<double> &muS) {
+      ssInt.applyInterior(nn, lamS, muS);
+    },
+    [&](std::vector<double> &lamS, std::vector<double> &muS) {
       if (ssN > 0) {                       // monodromy IC term (bolus / periodic infusion)
-        std::vector<double> nu = lam, muAdd(np, 0.0);
+        std::vector<double> nu = lamS, muAdd(np, 0.0);
         ssInt.addFTerm(0, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
         for (int git = 0; git < op->maxSS + 5; ++git) {
           ssInt.periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, NULL, ssInt.haveWsFC ? &ssInt.wsFC : NULL);
@@ -9001,17 +9069,15 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
           double nn2 = 0; for (int j = 0; j < nBase; ++j) nn2 += fabs(nu[j]);
           if (nn2 < 1e-14) break;
         }
-        for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
+        for (int p = 0; p < np; ++p) muS[p] += muAdd[p];
       } else if (ssContOn) {               // continuous-infusion linear-solve IC term
-        std::vector<double> w(lam.begin(), lam.begin() + nBase);   // w = J^{-T} lam
+        std::vector<double> w(lamS.begin(), lamS.begin() + nBase);   // w = J^{-T} lam
         luSolveT(FXc.data(), nBase, ssPiv.data(), w.data());
-        for (int p = 0; p < np; ++p) { double s = 0; for (int j = 0; j < nBase; ++j) s += w[j] * ssFP[j * np + p]; mu[p] -= s; }
+        for (int p = 0; p < np; ++p) { double s = 0; for (int j = 0; j < nBase; ++j) s += w[j] * ssFP[j * np + p]; muS[p] -= s; }
       } else {                             // window starts from the model initial conditions
-        rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
+        rk4sAddIni(dx0P, lamS.data(), muS.data(), nBase, np);
       }
-      for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
-    }
-  }
+    });
 }
 
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
@@ -9578,4 +9644,89 @@ extern "C" void par_rk4s(rx_solve *rx){
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
 
+// R-level hook (.rxAdjointSeeded): fixed covers, subject cSub's nObs x nBase rows
+// (row-major) from off[cSub].  The covers and results are R vectors kept alive
+// (R_PreserveObject) between the set and the get.
+static SEXP _rxAdjSeedFixedKeep = NULL;   // list(cover, off, grad, ok, nObs)
+static const double *_rxAdjSeedFixedCover = NULL;
+static const int *_rxAdjSeedFixedOff = NULL;
+static int *_rxAdjSeedFixedNobs = NULL;
+static int _rxAdjSeedFixedNsub = 0, _rxAdjSeedFixedNp = 0;
+static R_xlen_t _rxAdjSeedFixedLen = 0;
+static int rxAdjSeedFixedFn(int cSub, int nObs, const double *tObs, const double *zObs,
+                            int neq, double *cover, int nBase, void *ctx) {
+  (void)tObs; (void)zObs; (void)neq; (void)ctx;
+  // the sweep writes out[cSub*np..] with the engine's np: refuse a subject or np
+  // the buffers were not sized for, and a cover block of the wrong size
+  if (cSub < 0 || cSub >= _rxAdjSeedFixedNsub) return 1;
+  if (getRxSolve_()->op->adjNp != _rxAdjSeedFixedNp) return 1;
+  _rxAdjSeedFixedNobs[cSub] = nObs;
+  const R_xlen_t off = _rxAdjSeedFixedOff[cSub], n = (R_xlen_t)nObs * nBase;
+  const R_xlen_t end = cSub + 1 < _rxAdjSeedFixedNsub ? (R_xlen_t)_rxAdjSeedFixedOff[cSub + 1] : _rxAdjSeedFixedLen;
+  if (end - off != n || off < 0 || end > _rxAdjSeedFixedLen) return 1;
+  std::copy(_rxAdjSeedFixedCover + off, _rxAdjSeedFixedCover + end, cover);
+  return 0;
+}
+static void rxAdjSeedFixedClear(void) {
+  rxode2AdjSeedSet(NULL, NULL, NULL, NULL);
+  if (_rxAdjSeedFixedKeep != NULL) R_ReleaseObject(_rxAdjSeedFixedKeep);
+  _rxAdjSeedFixedKeep = NULL;
+  _rxAdjSeedFixedCover = NULL; _rxAdjSeedFixedOff = NULL; _rxAdjSeedFixedNobs = NULL;
+  _rxAdjSeedFixedNsub = 0; _rxAdjSeedFixedNp = 0; _rxAdjSeedFixedLen = 0;
+}
+// coverS: the covers of all subjects (double); offS: each subject's first element
+// (integer, 0-based); npS: the expansion's sensitivity parameters
+extern "C" SEXP _rxode2_rxAdjSeedFixedSet(SEXP coverS, SEXP offS, SEXP npS) {
+  if (TYPEOF(coverS) != REALSXP || TYPEOF(offS) != INTSXP) {
+    Rf_error("the seeded adjoint covers need double values and integer offsets");
+  }
+  rxAdjSeedFixedClear();
+  rxProtect rx_protect;
+  const int nsub = Rf_length(offS), np = Rf_asInteger(npS);
+  SEXP grad = rx_protect.protect(Rf_allocMatrix(REALSXP, np, nsub));
+  SEXP ok = rx_protect.protect(Rf_allocVector(INTSXP, nsub));
+  SEXP nObs = rx_protect.protect(Rf_allocVector(INTSXP, nsub));
+  std::fill(REAL(grad), REAL(grad) + (R_xlen_t)np * nsub, 0.0);
+  std::fill(INTEGER(ok), INTEGER(ok) + nsub, 0);
+  std::fill(INTEGER(nObs), INTEGER(nObs) + nsub, -1);
+  SEXP keep = rx_protect.protect(Rf_allocVector(VECSXP, 5));
+  SET_VECTOR_ELT(keep, 0, coverS);
+  SET_VECTOR_ELT(keep, 1, offS);
+  SET_VECTOR_ELT(keep, 2, grad);
+  SET_VECTOR_ELT(keep, 3, ok);
+  SET_VECTOR_ELT(keep, 4, nObs);
+  R_PreserveObject(keep);
+  _rxAdjSeedFixedKeep = keep;
+  _rxAdjSeedFixedCover = REAL(coverS);
+  _rxAdjSeedFixedOff = INTEGER(offS);
+  _rxAdjSeedFixedNobs = INTEGER(nObs);
+  _rxAdjSeedFixedNsub = nsub;
+  _rxAdjSeedFixedNp = np;
+  _rxAdjSeedFixedLen = Rf_xlength(coverS);
+  rxode2AdjSeedSet(rxAdjSeedFixedFn, NULL, REAL(grad), INTEGER(ok));
+  return R_NilValue;
+}
+// list(grad = np x nsub, ok, nObs = the observations the engine saw); turns the
+// mode off
+extern "C" SEXP _rxode2_rxAdjSeedFixedGet(void) {
+  rxProtect rx_protect;
+  SEXP keep = _rxAdjSeedFixedKeep;
+  if (keep == NULL) {
+    rxode2AdjSeedSet(NULL, NULL, NULL, NULL);
+    return R_NilValue;
+  }
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 3));
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 3));
+  SET_VECTOR_ELT(ret, 0, VECTOR_ELT(keep, 2));
+  SET_VECTOR_ELT(ret, 1, VECTOR_ELT(keep, 3));
+  SET_VECTOR_ELT(ret, 2, VECTOR_ELT(keep, 4));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("grad"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("ok"));
+  SET_STRING_ELT(nm, 2, Rf_mkChar("nObs"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  rxAdjSeedFixedClear();
+  return ret;
+}
+
 #endif // IN_PAR_SOLVE
+
