@@ -206,10 +206,16 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Create the directory the 'file=' manifest is written to, and fail before
 # solving any chunk if the manifest cannot be written there.
 .rxOomPrefixDir <- function(prefix) {
-  .manifest <- paste0(prefix, "_manifest.rds")
+  # expanded, so unlink(expand = FALSE) below sees the file file.create() made
+  .manifest <- path.expand(paste0(prefix, "_manifest.rds"))
   # from the manifest path, not the prefix: dirname() drops a trailing "/"
   .dir <- dirname(.manifest)
+  # the topmost directory this creates, removed again if the check fails
+  .made <- NULL
   .fail <- function(what) {
+    if (!is.null(.made)) {
+      unlink(.made, recursive = TRUE, expand = FALSE)
+    }
     stop(
       what,
       " for the chunked solve 'file=' prefix '",
@@ -219,7 +225,14 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     )
   }
   if (!dir.exists(.dir)) {
+    .made <- .dir
+    while (!dir.exists(dirname(.made)) && dirname(.made) != .made) {
+      .made <- dirname(.made)
+    }
     dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
+    if (!dir.exists(.made)) {
+      .made <- NULL
+    }
   }
   if (!dir.exists(.dir)) {
     .fail(paste0("cannot create the directory '", .dir, "'"))
@@ -227,10 +240,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (dir.exists(.manifest)) {
     .fail(paste0("the manifest '", .manifest, "' is a directory"))
   }
-  # open the manifest path itself (a sibling probe misses its name, a symlink
-  # or a lock); append to an existing one so it is not truncated, otherwise
-  # create it (or a dangling link's target) and remove it again
+  # open the manifest path itself: a sibling probe misses its name or a lock
   if (file.exists(.manifest)) {
+    # append, so an existing manifest is not truncated
     .ok <- suppressWarnings(tryCatch(
       {
         close(file(.manifest, open = "ab"))
@@ -238,16 +250,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       },
       error = function(e) FALSE
     ))
+  } else if (isTRUE(nzchar(Sys.readlink(.manifest), keepNA = TRUE))) {
+    # a link with no target (Sys.readlink() is NA for a missing path, "" for
+    # a non-link) is left alone: probing it would create or remove files
+    .ok <- TRUE
   } else {
-    # Sys.readlink() is NA for a missing path and "" for a non-link
-    .target <- Sys.readlink(.manifest)
-    .probe <- if (isTRUE(nzchar(.target, keepNA = TRUE))) {
-      if (grepl("^(/|[A-Za-z]:)", .target)) .target else file.path(.dir, .target)
-    } else {
-      .manifest
+    .ok <- suppressWarnings(file.create(.manifest, showWarnings = FALSE))
+    if (isTRUE(.ok)) {
+      unlink(.manifest, expand = FALSE)
     }
-    .ok <- suppressWarnings(file.create(.probe, showWarnings = FALSE))
-    unlink(.probe, expand = FALSE)
   }
   if (!isTRUE(.ok)) {
     .fail(paste0("cannot write the manifest '", .manifest, "'"))

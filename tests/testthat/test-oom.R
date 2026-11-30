@@ -168,6 +168,7 @@ test_that("rxSolve with file overwrites a writable manifest in a read-only direc
     .prefix <- file.path(.ro, "pk")
     saveRDS(list(), paste0(.prefix, "_manifest.rds"))
     Sys.chmod(.ro, "0555")
+    skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
     out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
     expect_s3_class(out, "rxSolveOom")
     expect_identical(list.files(.ro), "pk_manifest.rds")
@@ -205,20 +206,32 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
       rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L, nSub = 20L),
       "nSub"
     )
+    expect_true(dir.exists(dirname(.prefix)))
     expect_identical(list.files(dirname(.prefix)), character(0))
   })
 
-  # a dangling symlink is probed through its target, which is removed again
+  # a failed check removes the directories it created
+  .long <- file.path(.root, "made", "nested")
+  expect_error(
+    .rxOomPrefixDir(file.path(.long, strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_false(dir.exists(file.path(.root, "made")))
+
+  # symlinks with no target (dangling, chained, looped) are left untouched
   skip_on_os("windows")
   .link <- file.path(.root, "link")
   dir.create(.link)
   file.symlink("target.rds", file.path(.link, "pk_manifest.rds"))
-  .rxOomPrefixDir(file.path(.link, "pk"))
-  expect_false(file.exists(file.path(.link, "target.rds")))
-  expect_identical(list.files(.link), "pk_manifest.rds")
-  # one whose target cannot be written is refused
-  file.symlink(file.path(.root, "missing", "x.rds"), file.path(.link, "bad_manifest.rds"))
-  expect_error(.rxOomPrefixDir(file.path(.link, "bad")), "cannot write the manifest")
+  file.symlink("hop.rds", file.path(.link, "chain_manifest.rds"))
+  file.symlink("target2.rds", file.path(.link, "hop.rds"))
+  file.symlink("loop_manifest.rds", file.path(.link, "loop_manifest.rds"))
+  .links <- sort(list.files(.link))
+  for (.p in c("pk", "chain", "loop")) {
+    .rxOomPrefixDir(file.path(.link, .p))
+  }
+  expect_identical(sort(list.files(.link)), .links)
+  expect_identical(Sys.readlink(file.path(.link, "hop.rds")), "target2.rds")
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {
