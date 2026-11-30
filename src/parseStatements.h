@@ -100,7 +100,7 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
     } else if (nodeHas(mtime)){
       sbt.o=0;
       sAppend(&sbt, "mtime(%s)", v);
-      needSort=1;
+      needSort |= 1;
       aType(TMTIME);
       nmtime++;
     } else {
