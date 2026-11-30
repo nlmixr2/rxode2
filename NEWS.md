@@ -974,6 +974,10 @@
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
   manifest after every chunk had been solved (#1969).
+- The automatic out-of-memory chunk size now takes the per-thread adjoint work
+  arena, the inverse-CDF memo and the per-thread infusion buffers off the top
+  as fixed, rather than spreading them over the subjects, so chunks are no
+  longer sized larger than these leave room for (#1970).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and

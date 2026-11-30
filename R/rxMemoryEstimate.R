@@ -890,7 +890,14 @@ rxMemoryEstimate <- function(
     "gpuSlotWork",
     "gpuStage",
     # per thread, not per subject
-    "subjConst"
+    "subjConst",
+    "gInfusionRate",
+    "invCdfMemo",
+    "adjointWork",
+    "adjointSsState",
+    # per solve
+    "gomega",
+    "gsigma"
   )
   .nProc <- max(1L, as.integer(nDaemons))
   .overhead <- if (nDaemons > 0L) daemonOverhead else 0
