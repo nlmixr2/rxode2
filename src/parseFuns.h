@@ -72,7 +72,7 @@ static inline int handleSimFunctions(nodeInfo ni, char *name, int *i, int nch,
     D_ParseNode *xpn = d_get_child(pn, 0);
     char *v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
     aType(TLOGIC);
-    tb.rng = 1;
+    tb.rng = 1; scMarkTime();
     if (!strcmp("simeta", v)) {
       foundF0=1;
       if ((tb.simflg & 1) == 0) tb.simflg += 1;
@@ -500,7 +500,7 @@ static inline int handleFunctionSum(transFunctions *tf) {
     } else if (!strcmp("rxord", tf->v)) {
       sAppend(&sb, "_rxord(_cSub, %d, (double) ", ii);
       sAppend(&sbDt, "_rxord(_cSub, %d, (double) ", ii);
-      tb.rng = 1; // _rxord() draws with rxunif()
+      tb.rng = 1; scMarkTime(); // _rxord() draws with rxunif()
     } else if (!strcmp("mix", tf->v)) {
       sAppend(&sb, "_mix(_cSub, %d, (double) ", ii);
       sAppend(&sbDt, "_mix(_cSub, %d, (double) ", ii);
@@ -689,8 +689,12 @@ static inline int handleBadFunctions(transFunctions *tf) {
           argMax = INTEGER(_rxode2parse_functionArgMax)[kk];
           curThread = INTEGER(_rxode2parse_functionThreadSafe)[kk];
           if (curThread == 0) tb.thread = notThreadSafe;
-          // another package's C function may draw random numbers
-          if (rxIsExtPkgFun(kk)) tb.rng = 1;
+          // another package's C function may draw random numbers; it is
+          // pure for the subject-level values unless registered impure
+          if (rxIsExtPkgFun(kk)) {
+            tb.rng = 1;
+            if (scIsImpureFun(tf->v)) scMarkTime();
+          }
           if (argMin == NA_INTEGER || argMax == NA_INTEGER) {
             argMin = argMax = -1;
             break;
@@ -736,6 +740,8 @@ static inline int handleBadFunctions(transFunctions *tf) {
       handleLlFunctions(tf);
       // Size the inverse-CDF memo from what this model actually calls
       handleInvCdfFunctions(tf);
+      // an rxFun() C function registered with rxImpureFun()
+      if (scIsImpureFun(tf->v)) scMarkTime();
       foundFun = 1;
       j=0;
       break;
@@ -758,7 +764,7 @@ static inline int handleBadFunctions(transFunctions *tf) {
         sAppendN(&sbDt, "_udf(\".rxUiUdfNone\",(double *) NULL, -42, (double) ", 51);
         sAppend(&sbt, "%s(", tf->v);
         tb.thread = notThreadSafe;
-        tb.rng = 1;
+        tb.rng = 1; scMarkTime();
         tf->i[0] = 1;// Parse next arguments
         tf->depth[0]=1;
         return 1;
@@ -775,7 +781,9 @@ static inline int handleBadFunctions(transFunctions *tf) {
         sAppend(&sbDt, "_udf(\"%s\", __udf, %d, (double) ", tf->v, ii);
         sAppend(&sbt, "%s(", tf->v);
         tb.thread = notThreadSafe;
+        // an R user function is pure unless registered with rxImpureFun()
         tb.rng = 1;
+        if (scIsImpureFun(tf->v)) scMarkTime();
         tf->i[0] = 1;// Parse next arguments
         tf->depth[0]=1;
         return 1;
@@ -840,6 +848,7 @@ static inline int handleFunctions(nodeInfo ni, char *name, int *i, int *depth, i
     tf->pn = pn;
     tf->v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
     rxgNoteFunction(tf);
+    if (scIsTimeFun(tf->v)) scMarkTime();
     if (assertNoEmptyFirstArg(pn, tf->v)) {
       // skip the call so its handler does not also act on the empty argument
       tf->i[0] = tf->nch;
