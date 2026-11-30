@@ -326,9 +326,10 @@
   per-thread buffer.  The id is thread-local storage in a `dlopen()`ed
   library, which older glibc (2.35, for one) serves on a slow path for the
   rest of the session once a later library with thread-local storage loads.
-  The subject also records its thread slot (`ind->solveThread`), so code
-  called per record, such as `linCmt()` in rxode2lincmt, can index its
-  per-thread pools without that read (#1726, #1896).
+  The subject also records its thread slot (`ind->solveThread`), read by
+  `rxode2IndSolveThread()` (function-pointer slot 117), so code called per
+  record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
+  without that read (#1726, #1896).
 
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model

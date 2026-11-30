@@ -357,6 +357,9 @@ extern "C" {
   // changing its parameters without re-initializing it
   typedef void (*rxSubjConstClear_t)(rx_solving_options_ind *ind);
   extern rxSubjConstClear_t rxSubjConstClear;
+  // 1 + the thread slot the individual was last set up on, 0 = none
+  typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
+  extern rxode2IndSolveThread_t rxode2IndSolveThread;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -554,6 +557,7 @@ extern "C" {
       rxSubjConstEnable = (rxSubjConstEnable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 114));
       rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
       rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
+      rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
     }
     return R_NilValue;
   }
@@ -676,6 +680,7 @@ extern "C" {
   rxSubjConstEnable_t rxSubjConstEnable = NULL;         \
   rxSetIndCache_t rxSetIndCache = NULL;                 \
   rxSubjConstClear_t rxSubjConstClear = NULL;           \
+  rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

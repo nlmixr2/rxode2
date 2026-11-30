@@ -400,9 +400,16 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 > - Never put linCmt entries in `_rxode2_rxode2Ptr`.
 > - Both tables and the X-macro field list are APPEND-ONLY and never validated
 >   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter).
-> - A field linCmt newly reads is a new `RXLC_HOST_FIELDS` row plus a bump of
->   `rxode2lincmt (>=)`; never rename or retype a field the list names
->   (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
+> - Never add a row to `RXLC_HOST_FIELDS` or `RXLC_HOST_FNS` after an
+>   rxode2lincmt release: rxode2 compiles an `offsetof()` and a `static_assert`
+>   of every row from rxode2lincmt's header, so a released rxode2 rebuilt
+>   against the newer header (as CRAN does) fails to compile on a field its
+>   struct lacks.  Something new linCmt needs from rxode2 is an accessor
+>   appended to rxode2's own pointer table (`_rxode2_rxode2Ptr()`), which
+>   rxode2lincmt reads in `.rxode2lincmtIniHost()` through `.rxode2ptrs()` when
+>   the table is long enough, falling back otherwise (as slot 117,
+>   `rxode2IndSolveThread`, does).  Never rename or retype a field the list
+>   names (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
 > - Memory rxode2lincmt allocates is freed only through `_p_linCmtFreeInd` /
 >   `_p_linCmtBindFree`; thread slots come only from `rxode2LinCmtThread`
 >   (C++, so `rx_get_thread()` sees OpenMP -- rxode2's `.c` files are compiled

@@ -1906,6 +1906,14 @@ static inline rx_solving_options_ind **curIndSlot(rx_solving_options *op) {
 // which is the integration's own state and not something a lock here could
 // paper over.  If you are tempted to widen a team past op->cores, this is what
 // breaks; raise op->cores instead.
+// The subject's thread slot (pointer-table slot 117): 1 + the slot it was last
+// set up on, 0 = none.  For code called per record in another package (eg
+// linCmt() in rxode2lincmt) to index its per-thread pools without reading the
+// thread id, which is thread-local storage.
+extern "C" int rxode2IndSolveThread(rx_solving_options_ind *ind) {
+  return ind->solveThread;
+}
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
