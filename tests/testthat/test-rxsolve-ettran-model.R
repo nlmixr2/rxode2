@@ -76,6 +76,11 @@ rxTest({
     expect_false(.forModel(etTrans(.d, .modA), .modB))
     # etTrans() collapses a table translated with allTimeVar = TRUE
     expect_false(.forModel(etTrans(.d, .modB, allTimeVar = TRUE), .modB))
+    # the class without the translation's list it carries
+    .bare <- etTrans(.d, .modB)
+    class(.bare) <- c("rxEtTran", "data.frame")
+    expect_null(attr(class(.bare), ".rxode2.lst"))
+    expect_false(.forModel(.bare, .modB))
   })
 
   test_that("the models read WT at different parameter positions", {

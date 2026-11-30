@@ -1392,9 +1392,12 @@ static SEXP rxEtTranLstFor(SEXP inData, const std::string &libName) {
 
 // Whether etTrans(inData, obj, allTimeVar = FALSE) hands back inData as it
 // is: inData was translated for model obj, and not with allTimeVar (a table
-// etTrans() collapses)
+// etTrans() collapses).  A table of class "rxEtTran" that has lost its
+// ".rxode2.lst" gives false, so it goes to etTrans() like any other table.
 bool rxEtTranForModel(SEXP inData, const RObject &obj) {
   if (!Rf_inherits(inData, "rxEtTran")) return false;
+  SEXP lst = Rf_getAttrib(Rf_getAttrib(inData, R_ClassSymbol), Rf_install(".rxode2.lst"));
+  if (TYPEOF(lst) != VECSXP || Rf_xlength(lst) <= RxTrans_allTimeVar) return false;
   List mv = rxModelVars_(obj);
   CharacterVector trans = mv[RxMv_trans];
   SEXP e0 = rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name]));
