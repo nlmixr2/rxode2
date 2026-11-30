@@ -23,7 +23,8 @@ visibly
 functions, \code{rxFun()} C functions and C functions from other packages as
 pure: the same arguments give the same value with no side effects, so
 repeated calls are evaluated once and a call whose result is unused may
-be left out.  Random draws, \code{simeta()} and \code{simeps()} are always impure;
+be left out, and a line whose arguments hold for the subject is computed
+once per subject (\code{options(rxode2.subjConst)}).  Random draws, \code{simeta()} and \code{simeps()} are always impure;
 register any other function that draws random numbers, keeps state or
 has side effects so every call is kept.  Registration changes the
 generated code, so models compiled afterwards are recompiled.
