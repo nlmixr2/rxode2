@@ -245,6 +245,13 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #'   not `-1`/`-2`), or a dose requests a modeled rate/duration the model
 #'   does not define.
 #'
+#' @param addlDropPastObs When `TRUE`, the `addl` repeats of a subject with
+#'   observations stop after the first one past the subject's last record,
+#'   as later ones cannot change any record before it.  Doses into
+#'   an `alag()` compartment, subjects whose time moves back and models with
+#'   model times (`mtime()`), `evid_()` pushes, `lead()`, `last()` or a
+#'   negative `lag()` keep every repeat.  Default `FALSE`.
+#'
 #' @inheritParams rxSolve
 #'
 #' @return Object for solving in rxode2
@@ -252,8 +259,8 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #' @keywords internal
 #'
 #' @export
-etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE, checkModeledRateDur = TRUE) {
-    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending, checkModeledRateDur)
+etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE, checkModeledRateDur = TRUE, addlDropPastObs = FALSE) {
+    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending, checkModeledRateDur, addlDropPastObs)
 }
 
 rxEtTransAsDataFrame_ <- function(inData1) {
@@ -1230,6 +1237,22 @@ rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
 #' @noRd
 rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
     .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
+}
+
+#' Report the bytes of the subject-level values region of gsolve
+#'
+#' The values of the model lines computed once per subject (#1726) take
+#' \code{nSubjConst} doubles per thread at the end of gsolve
+#' (\code{rxMemLayoutSubjConst()}), on top of what \code{rxMemoryComponents_()}
+#' reports.
+#'
+#' @param nSubjConst Doubles per thread (the model's \code{subjConst} flag).
+#' @param cores Number of parallel OMP threads.
+#' @param npars Number of model parameters.
+#' @return Named numeric vector with \code{subjConst} bytes.
+#' @noRd
+rxMemorySubjConstComponents_ <- function(nSubjConst, cores, npars) {
+    .Call(`_rxode2_rxMemorySubjConstComponents_`, nSubjConst, cores, npars)
 }
 
 #' Report the byte sizes of a GPU method's solve allocations
