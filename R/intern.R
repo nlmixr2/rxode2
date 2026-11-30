@@ -32,6 +32,15 @@
   .Call(`_rxode2_parseModel`, type)
 }
 
+# Subject-level classification of a model's lines (#1726): `unit` maps each
+# parsed line to its unit; per unit, `cand` says whether it can hold a value
+# computed once per subject, `out` the symbols it assigns and `leaf` the
+# parameters that value depends on.
+.rxSubjConstInfo <- function(model) {
+  rxode2parse(model)
+  .Call(`_rxode2_rxSubjConstInfo`)
+}
+
 .isLinCmt <- function() {
   .Call(`_rxode2_isLinCmt`)
 }
