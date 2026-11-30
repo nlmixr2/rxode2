@@ -5895,8 +5895,17 @@ static inline void lsodaCtxDiscard(struct lsoda_context_t *ctx) {
 
 // Set by par_liblsoda(), par_liblsodaR() and par_liblsodaadj() around their
 // subject loops, which raise a recorded failure after the loop on the main
-// thread
+// thread.  An R error raised on the main thread inside a one-thread loop
+// ("infusion start cannot be found") leaves the loop by longjmp with the flag
+// still set; par_solve() and rxSolveFree() clear it.  Nothing runs on the
+// error path itself, so a main-thread ind_solve() before either of them
+// records a failure instead of raising it: the subject fails, and the next
+// rxSolve() raises the message.
 static int _rxLsodaInLoop = 0;
+
+extern "C" void rxLsodaLoopReset(void) {
+  _rxLsodaInLoop = 0;
+}
 
 extern "C" void rxApiErrRecord(const char *msg);
 extern "C" const char *rxApiErrTakeImpl(void);
@@ -10075,13 +10084,50 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   return ret;
 }
 
+// What _rxode2_rxPeerSolveTeamTest() hands its team and its cleanup
+struct rxPeerTeamData {
+  rxPeerSolveData s;
+  int nt;
+};
+
+static SEXP rxPeerTeamRun(void *data) {
+  rxPeerTeamData *d = (rxPeerTeamData*) data;
+  rxPeerSolveData *s = &(d->s);
+#ifdef _OPENMP
+#pragma omp parallel num_threads(d->nt)
+  {
+    setRxThreadId(omp_get_thread_num());
+#pragma omp for schedule(static)
+    for (int j = 0; j < s->nsolve; j++) {
+      ind_solve(s->rx, (unsigned int)j, s->p_lls, s->p_lsoda, s->p_jdum, s->p_dydt, s->p_inis, s->p_jt);
+    }
+    setRxThreadId(-1);
+  }
+#else
+  setRxThreadId(0);
+  for (int j = 0; j < s->nsolve; j++) {
+    ind_solve(s->rx, (unsigned int)j, s->p_lls, s->p_lsoda, s->p_jdum, s->p_dydt, s->p_inis, s->p_jt);
+  }
+  setRxThreadId(-1);
+#endif
+  return R_NilValue;
+}
+
+static void rxPeerTeamReset(void *data) {
+  rxPeerTeamData *d = (rxPeerTeamData*) data;
+  rxPeerSolveReset(&(d->s));
+  setRxThreadId(-1);
+}
+
 // Test hook: the peer solve of _rxode2_rxPeerSolveTest() on an OpenMP team of
 // nThreads (at most op->cores), each thread naming itself with
-// setRxThreadId() as an external driver such as nlmixr2est does.  A failure
-// that cannot be raised on a worker is recorded there; after the team, on the
-// main thread, this takes it as rxSolveErrTake() does.  Returns the recorded
-// message (NULL when none), whether a second take found nothing, each
-// subject's err and op->badSolve.  Nothing but the tests drives this.
+// setRxThreadId() as an external driver such as nlmixr2est does.  A team of
+// one thread is an inactive region, where omp_in_parallel() is false and only
+// the thread id marks the thread as external.  A failure that cannot be
+// raised on a worker is recorded there; after the team, on the main thread,
+// this takes it as rxSolveErrTake() does.  Returns the recorded message (NULL
+// when none), whether a second take found nothing, each subject's err and
+// op->badSolve.  Nothing but the tests drives this.
 extern "C" SEXP _rxode2_rxPeerSolveTeamTest(SEXP trans, SEXP neqS, SEXP nThreadsS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
@@ -10107,23 +10153,11 @@ extern "C" SEXP _rxode2_rxPeerSolveTeamTest(SEXP trans, SEXP neqS, SEXP nThreads
     rx->subjects[j].err = 0;
   }
   op->badSolve = 0;
+  rxPeerTeamData d = {{rx, pn, nsolve, 0, p_jt, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, NULL}, nt};
   assignFuns();
-#ifdef _OPENMP
-#pragma omp parallel num_threads(nt)
-  {
-    setRxThreadId(omp_get_thread_num());
-#pragma omp for schedule(static)
-    for (int j = 0; j < nsolve; j++) {
-      ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
-    }
-    setRxThreadId(-1);
-  }
-#else
-  for (int j = 0; j < nsolve; j++) {
-    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
-  }
-#endif
-  for (int j = 0; j < nsolve; j++) rx->subjects[j].neqOverride = -1;
+  // a solve that raises on the main thread still leaves every subject's
+  // neqOverride and the thread id reset
+  R_ExecWithCleanup(rxPeerTeamRun, &d, rxPeerTeamReset, &d);
   const char *m = rxApiErrTakeImpl();
   SEXP msg = rx_protect.protect(m == NULL ? R_NilValue : Rf_mkString(m));
   SEXP again = rx_protect.protect(Rf_ScalarLogical(rxApiErrTakeImpl() == NULL));
@@ -10145,8 +10179,7 @@ extern "C" SEXP _rxode2_rxPeerSolveTeamTest(SEXP trans, SEXP neqS, SEXP nThreads
 }
 
 extern "C" void par_solve(rx_solve *rx) {
-  // an R error raised on the main thread inside a one-thread liblsoda loop
-  // (e.g. "supplied NA time") leaves it by longjmp with the flag still set
+  // a loop left by an R error keeps it set (see _rxLsodaInLoop)
   _rxLsodaInLoop = 0;
   _isRstudio = isRstudio();
   setRstudioPrint(_isRstudio);

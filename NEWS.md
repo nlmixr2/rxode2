@@ -613,15 +613,17 @@
   model that combines `linCmt()` with an ODE state.  Their Jacobian was
   sized for every state, including the `linCmt()` ones, while the stepper
   holds only the ODE states.
-- A `liblsoda` solve of a subject with no ODE states, which nlmixr2est can
-  request for a model whose only states are `linCmt()` ones, now stops with
+- A `liblsoda` solve of a subject with no ODE states, under
+  `method = "liblsoda"` or `"liblsodaadj"`, which nlmixr2est can request
+  for a model whose only states are `linCmt()` ones, now stops with
   an R error that names the cause, raised on the main thread.  It used to
   raise "not enough memory for lsoda context" inside the parallel solve,
   which with more than one thread crashed R ("stack smashing detected"),
   and the per-thread context pool could free a context it had never
-  prepared.  A caller that runs `ind_solve()` in its own parallel loop sees
-  a failed subject and fetches the error with the new C-callable
-  `rxSolveErrTake()`.
+  prepared.  A caller that runs `ind_solve()` in its own parallel loop
+  sees a failed subject and fetches the error with the new C-callable
+  `rxSolveErrTake()`; an error it does not fetch is raised by the next
+  `rxSolve()`.
 - A dose moved by `alag()` now takes the time-varying covariates imputed at
   its actual dosing time, as `addl` repeats do with `addlKeepsCov = FALSE`
   (the default); the covariates stay on the data records' own times.  It used

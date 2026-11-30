@@ -42,4 +42,18 @@ rxTest({
     expect_true(.r$badSolve)
     expect_equal(.nsNext(2L), .nsCenter, tolerance = 1e-8)
   })
+
+  test_that("on a one-thread external team the thread id alone defers it", {
+    skip_if_not(rxCores() >= 2L, "needs 2 threads")
+    .nsSetup(2L)
+    # one thread is an inactive region: omp_in_parallel() is false there, so
+    # only the id set with setRxThreadId() keeps the error from being raised
+    .r <- .Call("_rxode2_rxPeerSolveTeamTest", rxModelVars(.nsM)$trans, 0L, 1L, PACKAGE = "rxode2")
+    # one thread solves the subjects in order, so subject 1 records first
+    expect_identical(.r$msg, .nsMsg(1))
+    expect_true(.r$again)
+    expect_true(all(.r$err != 0L))
+    expect_true(.r$badSolve)
+    expect_equal(.nsNext(2L), .nsCenter, tolerance = 1e-8)
+  })
 })

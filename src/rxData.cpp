@@ -121,6 +121,7 @@ int ssNotConv_global = 0;
 
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
+extern "C" void rxLsodaLoopReset(void);
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxSplineCovFree(void);
 List etTrans(List inData, const RObject &obj, bool addCmt,
@@ -3492,6 +3493,8 @@ LogicalVector rxSolveFree(){
     // Only the main thread should be freeing the solver.
     return LogicalVector::create(false);
   }
+  // a liblsoda loop left by an R error (see _rxLsodaInLoop in par_solve.cpp)
+  rxLsodaLoopReset();
   _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();

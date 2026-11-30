@@ -39,8 +39,7 @@ rxTest({
 
   test_that("the recorded error surfaces at the next serial boundary", {
     skip_if_not(rxCores() >= 2L, "needs 2 threads")
-    # liblsoda raises it after its subject loop; another method, beside the
-    # op->abort check in rxSolve()
+    # the next solve raises it, under liblsoda and under another method
     for (.method in c("liblsoda", "dop853")) {
       .drain()
       .solve()
