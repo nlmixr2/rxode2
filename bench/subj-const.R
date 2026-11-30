@@ -86,6 +86,29 @@ models <- list(
   )
 )
 
+# user functions: a C function (rxFun()) and an R function computing the
+# individual parameters; pure unless registered with rxImpureFun()
+suppressMessages(rxFun(
+  "bcFun",
+  c("a", "b"),
+  "double bcFun(double a, double b) {\n  return exp(a + b);\n}\n"
+))
+bcR <- function(a, b) exp(a + b)
+.udfTwo <- function(f) {
+  paste0(
+    "ka <- exp(lka + eta.ka); cl <- ",
+    f,
+    "(lcl, eta.cl); v <- ",
+    f,
+    "(lv, eta.v)
+     q <- exp(lq); vp <- exp(lvp)
+     k10 <- cl / v; k12 <- q / v; k21 <- q / vp\n",
+    two
+  )
+}
+models$udfC <- .udfTwo("bcFun")
+models$udfR <- .udfTwo("bcR")
+
 # the weight changing never (constant per subject), once a dose (24 h),
 # every 4th record or at every record; locf
 .wt <- function(every) {
@@ -107,7 +130,9 @@ cases <- list(
   "wt-none" = list(model = "ode2wt", data = .wt("none")),
   "wt-dose" = list(model = "ode2wt", data = .wt("dose")),
   "wt-rec4" = list(model = "ode2wt", data = .wt("rec4")),
-  "wt-rec" = list(model = "ode2wt", data = .wt("rec"))
+  "wt-rec" = list(model = "ode2wt", data = .wt("rec")),
+  "udf-c" = list(model = "udfC", data = ev),
+  "udf-r" = list(model = "udfR", data = ev)
 )
 
 ## The case of #1879: two-compartment oral warfarin with a weight covariate,
