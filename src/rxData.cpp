@@ -9753,6 +9753,55 @@ extern "C" SEXP _rxode2_rxSetErrNeq(SEXP nS) {
 }
 
 // ---- discrete-adjoint layout (rxSolve's setup; downstream pooled solves) ----
+// base and linCmt() carry states of a model (the rest are sensitivity states)
+static void rxAdjCountStates(CharacterVector &st, int &nBase, int &nCarry) {
+  nBase = 0; nCarry = 0;
+  for (int i = 0; i < st.size(); ++i) {
+    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) {
+      nCarry++;
+    } else if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) {
+      nBase++;
+    }
+  }
+}
+
+// lhs index of the first lhs of each block: fx, fp, df, jp, jy, DDE
+// fxd/tau/dtau, dlag, drate, dx0 (-1: absent)
+static void rxAdjBlockOffsets(CharacterVector &lhs, int *off) {
+  static const char *const blk[11] = {"rx__adjFX_0_0__", "rx__adjFP_0_0__", "rx__adjdF_0_0__",
+    "rx__adjJp_0_0_0__", "rx__adjJy_0_0_0__", "rx__adjFXd_0_0__", "rx__adjTau_0_0__",
+    "rx__adjDtau_0_0_0__", "rx__adjDlag_0_0__", "rx__adjDrate_0_0__", "rx__adjDx0_0_0__"};
+  for (int k = 0; k < 11; ++k) off[k] = -1;
+  for (int i = 0; i < lhs.size(); ++i)
+    for (int k = 0; k < 11; ++k)
+      if (off[k] < 0 && strcmp(CHAR(lhs[i]), blk[k]) == 0) off[k] = i;
+}
+
+// No F_X/F_p lhs (or no ODE state).  A malformed expansion (rx__sens_* output
+// slots without the F_X/F_p lhs) would leave the slots at zero.  A plain model
+// may run forward-only (1) on the explicit/multistep adjoint variants; the
+// implicit/Rosenbrock/CVODES ones size their factorization from the expansion (2).
+static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
+  const bool stiffAdj = method == 213 || method == 221 || (method >= 231 && method <= 238);
+  if (nSens <= 0 && nBase > 0 && !stiffAdj) return 1;
+  if (why) *why = nBase <= 0 ? 1 : (nSens > 0 ? 2 : 3);
+  return 2;
+}
+
+// No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded rk4s sweep
+// (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
+// adjoints that are not rk4s sweeps
+static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
+  if (method == 202 || method == 208 || method == 221) {
+    if (why) *why = 3;
+    return -1;
+  }
+  int np = 0;
+  for (int i = 0; i < lhs.size(); ++i)
+    if (strncmp(CHAR(lhs[i]), "rx__adjFP_0_", 12) == 0) np++;
+  return np;
+}
+
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
 // lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
@@ -9764,50 +9813,13 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);
   for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = -1;
   lay[0] = 0; lay[14] = method;
-  // the linCmt() carry states are neither base nor sensitivity states
-  int _nBase = 0, _nCarry = 0;
-  for (int _i = 0; _i < _adjSt.size(); ++_i) {
-    if (strncmp(CHAR(_adjSt[_i]), "rx__carry_", 10) == 0) {
-      _nCarry++;
-    } else if (strncmp(CHAR(_adjSt[_i]), "rx__sens_", 9) != 0) {
-      _nBase++;
-    }
-  }
-  // first lhs of each block: fx, fp, df, jp, jy, DDE fxd/tau/dtau, dlag, drate, dx0
-  static const char *const _blk[11] = {"rx__adjFX_0_0__", "rx__adjFP_0_0__", "rx__adjdF_0_0__",
-    "rx__adjJp_0_0_0__", "rx__adjJy_0_0_0__", "rx__adjFXd_0_0__", "rx__adjTau_0_0__",
-    "rx__adjDtau_0_0_0__", "rx__adjDlag_0_0__", "rx__adjDrate_0_0__", "rx__adjDx0_0_0__"};
-  int _off[11] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
-  for (int _i = 0; _i < _adjLhs.size(); ++_i)
-    for (int k = 0; k < 11; ++k)
-      if (_off[k] < 0 && strcmp(CHAR(_adjLhs[_i]), _blk[k]) == 0) _off[k] = _i;
-  const int _fxOff = _off[0], _fpOff = _off[1];
-  int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-  int _np;
-  if (_fxOff < 0 || _fpOff < 0 || _nBase <= 0) {
-    // A malformed expansion (rx__sens_* output slots without the F_X/F_p lhs)
-    // would leave the slots at zero.  A plain model may run forward-only on the
-    // explicit/multistep adjoint variants; the implicit/Rosenbrock/CVODES ones
-    // size their factorization from the expansion.
-    const bool _stiffAdj = method == 213 || method == 221 || (method >= 231 && method <= 238);
-    if (_nSens > 0 || _nBase <= 0 || _stiffAdj) {
-      if (why) *why = _nBase <= 0 ? 1 : (_nSens > 0 ? 2 : 3);
-      return 2;
-    }
-    return 1;
-  } else if (_nSens > 0) {
-    _np = _nSens / _nBase;
-  } else {
-    // no output slots (.rxAdjointExpand(slots = FALSE)): only the seeded rk4s
-    // sweep (.rxAdjointSeeded()) reads it; np from the F_p block
-    if (method == 202 || method == 208 || method == 221) {
-      if (why) *why = 3;
-      return 2;
-    }
-    _np = 0;
-    for (int _i = 0; _i < _adjLhs.size(); ++_i)
-      if (strncmp(CHAR(_adjLhs[_i]), "rx__adjFP_0_", 12) == 0) _np++;
-  }
+  int _nBase, _nCarry, _off[11];
+  rxAdjCountStates(_adjSt, _nBase, _nCarry);
+  rxAdjBlockOffsets(_adjLhs, _off);
+  const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
+  if (_off[0] < 0 || _off[1] < 0 || _nBase <= 0) return rxAdjNoExpansion(method, _nSens, _nBase, why);
+  const int _np = _nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why);
+  if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
   lay[13] = _nBase; lay[15] = _off[10];
