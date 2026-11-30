@@ -1,21 +1,11 @@
 #' Add a metabolite compartment
 #'
-#' Adds a terminal metabolite to a parent model.  A fraction `fm` of the
-#' parent's elimination flux forms the metabolite, which has its own
-#' clearance (`clm`) and volume (`vm`).  The parent elimination is left
-#' unchanged, so `fm < 1` accounts for the parent cleared by other
-#' routes.
-#'
-#' The parent elimination is taken from the model's parameterization:
-#' with `parameterization = "clv"` the flux is `(cl / v) * central`;
-#' with `"kel"` it is `kel * central`.  `"auto"` (the default) uses
-#' `clv` when both variables are present and `kel` otherwise.
-#'
-#' `fm` is a logit-normal fraction in (0, 1) with an initial value of
-#' 0.5.  The added lines are
-#' `fm <- expit(logitfm)`,
-#' `d/dt(<metab>) <- fm * <parent elimination flux> - (clm / vm) * <metab>`,
-#' and the metabolite concentration `<concentration> <- <metab> / vm`.
+#' Adds a terminal metabolite: a logit-normal fraction `fm` (initial 0.5)
+#' of the parent elimination flux, `(cl / v) * central` (`"clv"`) or
+#' `kel * central` (`"kel"`; `"auto"` uses `clv` when both variables
+#' exist), forms `d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>`
+#' with concentration `<concentration> <- <metab> / vm`.  The parent
+#' elimination is unchanged, so `fm < 1` is parent cleared by other routes.
 #'
 #' @inheritParams addDepot
 #' @param metab name of the metabolite compartment
@@ -145,12 +135,7 @@ addMetabolite <- function(
     str2lang(sprintf("%s <- %s / %s", concentration, metab, vm))
   )
   .modelLines <- c(.modelLines[seq_len(.w)], .new, .modelLines[-seq_len(.w)])
-  .ui <- rxUiDecompress(.ui)
-  if (exists("description", envir = .ui$meta)) {
-    rm("description", envir = .ui$meta)
-  }
-  model(.ui) <- .modelLines
-  .ui <- rxUiCompress(.ui)
+  .ui <- .setModelLines(.ui, .modelLines)
   # ini() can only set an estimate for a model variable, so the expit() line
   # must be in place first
   .iniAddTheta(
@@ -204,11 +189,6 @@ removeMetabolite <- function(
     },
     .modelLines
   )
-  .ui <- rxUiDecompress(.ui)
-  if (exists("description", envir = .ui$meta)) {
-    rm("description", envir = .ui$meta)
-  }
-  model(.ui) <- .modelLines
-  .ui <- rxUiCompress(.ui)
+  .ui <- .setModelLines(.ui, .modelLines)
   rxUiCompress(removeLinesAndInis(.ui, c(clm, vm, fm, paste0("logit", fm))))
 }

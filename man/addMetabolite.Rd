@@ -52,23 +52,12 @@ instead of \code{ui} still works but emits a deprecation warning.}
 a model with the metabolite compartment
 }
 \description{
-Adds a terminal metabolite to a parent model.  A fraction \code{fm} of the
-parent's elimination flux forms the metabolite, which has its own
-clearance (\code{clm}) and volume (\code{vm}).  The parent elimination is left
-unchanged, so \code{fm < 1} accounts for the parent cleared by other
-routes.
-}
-\details{
-The parent elimination is taken from the model's parameterization:
-with \code{parameterization = "clv"} the flux is \code{(cl / v) * central};
-with \code{"kel"} it is \code{kel * central}.  \code{"auto"} (the default) uses
-\code{clv} when both variables are present and \code{kel} otherwise.
-
-\code{fm} is a logit-normal fraction in (0, 1) with an initial value of
-0.5.  The added lines are
-\code{fm <- expit(logitfm)},
-\verb{d/dt(<metab>) <- fm * <parent elimination flux> - (clm / vm) * <metab>},
-and the metabolite concentration \verb{<concentration> <- <metab> / vm}.
+Adds a terminal metabolite: a logit-normal fraction \code{fm} (initial 0.5)
+of the parent elimination flux, \code{(cl / v) * central} (\code{"clv"}) or
+\code{kel * central} (\code{"kel"}; \code{"auto"} uses \code{clv} when both variables
+exist), forms \verb{d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>}
+with concentration \verb{<concentration> <- <metab> / vm}.  The parent
+elimination is unchanged, so \code{fm < 1} is parent cleared by other routes.
 }
 \examples{
 pk1cmtDes <- function() {
