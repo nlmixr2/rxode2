@@ -1382,7 +1382,6 @@ OdeROW6A::OdeROW6A (unsigned long neq) :
     // Hairer & Wanner's transformed ones, (7.25)-(7.26), times gam (this
     // step's k is their U/gam), so with L = (I - C)^{-1}, C the c_ij below
     // the diagonal: alpha_i = sum_j (A L)_ij and gamma_i = gam*sum_j L_ij.
-    // That gives alpha = 0, 0.66828..., 0.82, 0.21964..., 0.9, 0.66586...
     const double A[6][6] = {
         {0, 0, 0, 0, 0, 0},
         {a21, 0, 0, 0, 0, 0},
