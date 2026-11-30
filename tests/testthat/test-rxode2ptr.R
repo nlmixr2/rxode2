@@ -68,4 +68,12 @@ rxTest({
       )
     }
   })
+
+  test_that("a table already read is not checked again", {
+    for (.pkg in .probes) {
+      .Call("rxPtrProbe", .ptrs, PACKAGE = .pkg)
+      expect_identical(.Call("rxPtrProbeAgain", NULL, PACKAGE = .pkg), length(.ptrs), label = .pkg)
+      expect_identical(.Call("rxPtrProbeAgain", 1:3, PACKAGE = .pkg), length(.ptrs), label = .pkg)
+    }
+  })
 })

@@ -453,10 +453,11 @@ extern "C" {
   }
 
   static inline SEXP iniRxodePtrs0(SEXP p) {
-    if (TYPEOF(p) != VECSXP) {
-      Rf_error("rxode2's function-pointer table must be a list (rxode2::.rxode2ptrs())");
-    }
     if (_rxode2_rxRmvnSEXP_ == NULL) {
+      // checked only on the first read, so a call that returned before still does
+      if (TYPEOF(p) != VECSXP) {
+        Rf_error("rxode2's function-pointer table must be a list (rxode2::.rxode2ptrs())");
+      }
       R_xlen_t n = Rf_xlength(p);
       rxode2PtrCount = (int) n;
       _rxode2_rxRmvnSEXP_ = (_rxode2_rxRmvnSEXP_t) rxode2PtrSlot(p, n, 0);

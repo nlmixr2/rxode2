@@ -53,6 +53,7 @@ lincmt-solve
 sens3
 adjoint-sens
 event-sensitivities-api
+rxode2ptr
 df-walk
 df-keep
 df-refused

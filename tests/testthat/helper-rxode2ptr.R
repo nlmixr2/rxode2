@@ -18,7 +18,8 @@
 # rxPtrProbe(p) clears every pointer (re-arming iniRxodePtrs()'s once-only
 # initialisation), calls iniRxodePtrs(p) and returns list(count =
 # rxode2PtrCount, set = <logical, one per slot from 0, whether that slot's
-# pointer is non-NULL>).
+# pointer is non-NULL>).  rxPtrProbeAgain(p) calls iniRxodePtrs(p) without
+# clearing anything and returns rxode2PtrCount.
 .rxPtrProbeCode <- function(slots, lang = c("c", "cxxIn", "cxxOut")) {
   lang <- match.arg(lang)
   .ord <- slots[order(slots$slot), ]
@@ -32,7 +33,9 @@
     sprintf("  %s = NULL;", .ord$var),
     "  rxode2PtrCount = -1;",
     "  iniRxodePtrs(p);",
-    sprintf("  SEXP set = PROTECT(Rf_allocVector(LGLSXP, %d));", nrow(.ord)),
+    # sized by the largest slot, so a slot the header regex missed cannot write past the end
+    sprintf("  SEXP set = PROTECT(Rf_allocVector(LGLSXP, %d));", max(.ord$slot) + 1L),
+    sprintf("  for (int i = 0; i < %d; ++i) LOGICAL(set)[i] = NA_LOGICAL;", max(.ord$slot) + 1L),
     sprintf("  LOGICAL(set)[%d] = %s != NULL;", .ord$slot, .ord$var),
     "  SEXP ret = PROTECT(Rf_allocVector(VECSXP, 2));",
     "  SET_VECTOR_ELT(ret, 0, Rf_ScalarInteger(rxode2PtrCount));",
@@ -43,6 +46,11 @@
     "  Rf_setAttrib(ret, R_NamesSymbol, nm);",
     "  UNPROTECT(3);",
     "  return ret;",
+    "}",
+    # iniRxodePtrs(p) on the pointers as they stand, as a second load does
+    if (lang == "c") "SEXP rxPtrProbeAgain(SEXP p) {" else "extern \"C\" SEXP rxPtrProbeAgain(SEXP p) {",
+    "  iniRxodePtrs(p);",
+    "  return Rf_ScalarInteger(rxode2PtrCount);",
     "}"
   )
 }
@@ -56,17 +64,20 @@
   .dir <- withr::local_tempdir(.local_envir = envir)
   .src <- paste0(name, if (lang == "c") ".c" else ".cpp")
   writeLines(.rxPtrProbeCode(.rxPtrHeaderSlots(), lang), file.path(.dir, .src))
-  .inc <- c(system.file("include", package = "rxode2"), system.file("include", package = "Rcpp"))
+  .inc <- normalizePath(
+    c(system.file("include", package = "rxode2"), system.file("include", package = "Rcpp")),
+    winslash = "/"
+  )
   .out <- withr::with_dir(
     .dir,
-    withr::with_envvar(
-      c(PKG_CPPFLAGS = paste(paste0("-I", shQuote(.inc)), collapse = " ")),
+    .rxWithCleanCompileEnv(withr::with_envvar(
+      c(PKG_CPPFLAGS = paste(paste0("-I\"", .inc, "\""), collapse = " ")),
       suppressWarnings(tools::Rcmd(
         c("SHLIB", "-o", paste0(name, .Platform$dynlib.ext), .src),
         stdout = TRUE,
         stderr = TRUE
       ))
-    )
+    ))
   )
   .dll <- file.path(.dir, paste0(name, .Platform$dynlib.ext))
   if (!is.null(attr(.out, "status")) || !file.exists(.dll)) {
