@@ -291,8 +291,10 @@
   subject-level classification as the host code, so an `if`/`else` block
   with a subject-level condition and lines computed from earlier
   subject-level lines qualify too, and only the statements reading a
-  covariate that changes within the interval are computed per evaluation
-  (#1901).
+  covariate that changes within the interval are computed per evaluation.
+  Their values are kept per subject and computed again only when a
+  parameter they read changes; `options(rxode2.subjConst = FALSE)` computes
+  them at every evaluation instead (#1901).
 - OpenCL launches size their work groups from the device so every compute
   unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
   driver.
