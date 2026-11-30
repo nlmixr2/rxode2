@@ -364,6 +364,10 @@
 
 ## Bug fixes
 
+- Event sensitivities (`calcSens`, `calcSens2`) build when a parameter used in
+  `f()`, `alag()`, `dur()` or `rate()` has a dotted name such as `eta.f`; the
+  generated C used the raw name (`'eta' undeclared`) and the second order
+  failed with a SymEngine parse error.
 - While a compartment is switched off (`evid = 2`, negative `cmt`), its
   sensitivity states (`rx__sens_<state>_BY_...`, first and second order) are
   now frozen too.  They only followed their own on/off flag, so a sensitivity
