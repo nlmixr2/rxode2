@@ -225,6 +225,13 @@ rxTest({
     expect_identical(.knots(.t)$WT, c(70, 90))
     expect_identical(.knots(.t), .knots(etTrans(.d, .old)))
     expect_identical(.knots(etTrans(as.data.frame(.t), .mv)), .knots(.t))
+    # a table translated with addlKeepsCov = TRUE holds the stops without
+    # covariates; translated again with FALSE, with the stops read before the
+    # doses at the same time, they take the doses' covariates
+    .tTrue <- as.data.frame(etTrans(.d, .mv, addlKeepsCov = TRUE))
+    expect_true(all(is.na(.knots(.tTrue)$WT)))
+    .tTrue <- .tTrue[order(.tTrue$ID, .tTrue$TIME, .tTrue$EVID != 8L), ]
+    expect_identical(.knots(etTrans(.tTrue, .mv, addlKeepsCov = FALSE)), .knots(.t))
     .s <- rxSolve(.m, .d, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
     expect_equal(.s$c, 70 * pmin(.obs, 5) + 90 * pmax(.obs - 5, 0), tolerance = 1e-8)
     .s4 <- 4 * exp(-0.5 * c(2, 5, 5))
@@ -245,10 +252,21 @@ rxTest({
       rate(a) <- 5
     })
     .obs <- c(1, 3, 6, 8, 10, 14)
-    .mk <- function(.rate, .dur) {
+    .mk <- function(.rate, .dur, .evid = 1, .addl = 1, .ss = 0) {
       rbind(
-        data.frame(id = 1, time = 2, evid = 1, cmt = "a", amt = 10, rate = .rate, dur = .dur, ii = 3, addl = 1),
-        data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0, dur = 0, ii = 0, addl = 0)
+        data.frame(
+          id = 1,
+          time = 2,
+          evid = .evid,
+          cmt = "a",
+          amt = 10,
+          rate = .rate,
+          dur = .dur,
+          ii = 3,
+          addl = .addl,
+          ss = .ss
+        ),
+        data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0, dur = 0, ii = 0, addl = 0, ss = 0)
       )
     }
     .mv <- rxModelVars(.m)
@@ -258,16 +276,27 @@ rxTest({
       .t <- etTrans(.d, .mv1, addlKeepsCov = .keep)
       .t$TIME[.t$EVID == 8L]
     }
-    for (.k in list(c(0, 2), c(-2, 0), c(-1, 0))) {
-      .d <- .mk(.k[1], .k[2])
+    .cases <- list(
+      "data dur" = .mk(0, 2),
+      "modeled dur" = .mk(-2, 0),
+      "modeled rate" = .mk(-1, 0),
+      "ss data dur" = .mk(0, 2, .addl = 0, .ss = 1),
+      "ss modeled dur" = .mk(-2, 0, .addl = 0, .ss = 1),
+      "evid 4 data dur" = .mk(0, 2, .evid = 4)
+    )
+    for (.cn in names(.cases)) {
       for (.keep in c(FALSE, TRUE)) {
-        expect_identical(
-          .stops(.d, .mv, .keep),
-          .stops(.d, .old, .keep),
-          label = paste("rate", .k[1], "dur", .k[2], "addlKeepsCov", .keep)
-        )
+        .d <- .cases[[.cn]]
+        .lab <- paste(.cn, "addlKeepsCov", .keep)
+        expect_identical(.stops(.d, .mv, .keep), .stops(.d, .old, .keep), label = .lab)
+        # the same records written with rxode2 evid codes
+        .t <- as.data.frame(etTrans(.d, .old, addlKeepsCov = .keep))
+        expect_identical(.stops(.t, .mv, .keep), .stops(.t, .old, .keep), label = paste(.lab, "rxode2 evid"))
       }
     }
+    # a fixed-rate infusion does get the stop at its repeat's data time
+    expect_identical(.stops(.mk(5, 0), .mv, FALSE), c(2, 5))
+    expect_identical(.stops(.mk(5, 0), .old, FALSE), 2)
     # with no record at any dose's or stop's data time and addlKeepsCov = TRUE,
     # each fixed-duration infusion keeps its sort-phase start and stop and runs
     # whole

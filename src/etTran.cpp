@@ -2233,12 +2233,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> nObsId;
   // Adds the hidden record (internal evid 8) at (kid, ktime) once.  It carries
   // the covariates of input row `row`, or none for -1; a knot first added
-  // without covariates takes those of a later call that has them.
+  // without covariates, or read back from a translated table with none, takes
+  // those of a later call that has them.
   auto addKnot = [&](int kid, double ktime, int row) {
     std::pair<int, double> key = std::make_pair(kid, ktime);
     std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
     if (it != knotRow.end()) {
-      if (row >= 0 && idxInput[it->second] < 0) idxInput[it->second] = row;
+      if (row >= 0 && (idxInput[it->second] < 0 || !rowHasCovData(idxInput[it->second]))) {
+        idxInput[it->second] = row;
+      }
       return;
     }
     knotRow[key] = (int)idxInput.size();
