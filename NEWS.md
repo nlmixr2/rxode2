@@ -364,6 +364,11 @@
 
 ## Bug fixes
 
+- While a compartment is switched off (`evid = 2`, negative `cmt`), its
+  sensitivity states (`rx__sens_<state>_BY_...`, first and second order) are
+  now frozen too.  They only followed their own on/off flag, so a sensitivity
+  fed through an upstream state (e.g. `ka` through the depot) kept drifting
+  and the forward sensitivities were wrong once the compartment was on again.
 - The discrete adjoint (`dop853s` and the other `rk4s` solvers) now includes the
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
