@@ -805,7 +805,7 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
   {
     rxProtectGuard;
     SEXP ns = rxP(R_FindNamespace(rxP(Rf_mkString("rxode2"))));
-    SEXP call = rxP(Rf_lang1(Rf_install(".rxImpureFunNames")));
+    SEXP call = rxP(Rf_lang1(Rf_install(".rxScImpureNames")));
     SEXP res = rxP(Rf_eval(call, ns));
     _rxScImpure = (TYPEOF(res) == STRSXP) ? _rxode2parse_preserve(res) : NULL;
     rxUPAll();

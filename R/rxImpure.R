@@ -43,6 +43,13 @@ rxRmImpureFun <- function(name) {
   invisible(.rxImpureEnv$names)
 }
 
+## The impure names the parser tags lines with (#1726): a recompile's recorded
+## registration (.rxFullOptState$impure, set from the model's md5), otherwise
+## the current one
+.rxScImpureNames <- function() {
+  .rxImpureFunNames(.rxFullOptState$impure)
+}
+
 ## The registered names (or `names`) together with the C spelling of any registered
 ## translation (rxFun()/package C function) they name
 .rxImpureFunNames <- function(names = NULL) {
