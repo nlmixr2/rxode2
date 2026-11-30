@@ -778,7 +778,7 @@
     .dl <- symengine::D(sym, .rxSEres(.l))
     .dlTxt <- rxFromSE(.dl)
     if (.dlTxt != "0" && .dlTxt != "0.0") {
-      .S <- symengine::S(paste0("rx__sens_", .l, "_BY_", param, "__"))
+      .S <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", param, "__"))
       .term <- .dl * .S
       .tot <- if (is.null(.tot)) .term else .tot + .term
     }
@@ -810,7 +810,7 @@
     .dl <- symengine::D(sym, .rxSEres(.l))
     .dlTxt <- rxFromSE(.dl)
     if (.dlTxt != "0" && .dlTxt != "0.0") {
-      .S <- symengine::S(paste0("rx__sens_", .l, "_BY_", param, "__"))
+      .S <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", param, "__"))
       .term <- .dl * .S
       .tot <- if (is.null(.tot)) .term else .tot + .term
     }
@@ -867,7 +867,7 @@
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
-    .Sq <- symengine::S(paste0("rx__sens_", .l, "_BY_", q, "__"))
+    .Sq <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", q, "__"))
     .term <- .dxl * .Sq
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -877,11 +877,11 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- symengine::D(.dgp, symengine::S(.Spl))
+    .dSpl <- symengine::D(.dgp, symengine::Symbol(.Spl))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
-    .Spq <- symengine::S(paste0("rx__sens_", .l, "_BY_", p, "_BY_", q, "__"))
+    .Spq <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", p, "_BY_", q, "__"))
     .term <- .dSpl * .Spq
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -921,7 +921,7 @@
     if (rxFromSE(.dxl) %in% c("0", "0.0")) {
       next
     }
-    .Sr <- symengine::S(paste0("rx__sens_", .l, "_BY_", r, "__"))
+    .Sr <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", r, "__"))
     .term <- .dxl * .Sr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -931,11 +931,11 @@
     if (!(.Spl %in% .vars)) {
       next
     }
-    .dSpl <- symengine::D(.dgpq, symengine::S(.Spl))
+    .dSpl <- symengine::D(.dgpq, symengine::Symbol(.Spl))
     if (rxFromSE(.dSpl) %in% c("0", "0.0")) {
       next
     }
-    .Spr <- symengine::S(paste0("rx__sens_", .l, "_BY_", p, "_BY_", r, "__"))
+    .Spr <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", p, "_BY_", r, "__"))
     .term <- .dSpl * .Spr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -945,11 +945,11 @@
     if (!(.Sql %in% .vars)) {
       next
     }
-    .dSql <- symengine::D(.dgpq, symengine::S(.Sql))
+    .dSql <- symengine::D(.dgpq, symengine::Symbol(.Sql))
     if (rxFromSE(.dSql) %in% c("0", "0.0")) {
       next
     }
-    .Sqr <- symengine::S(paste0("rx__sens_", .l, "_BY_", q, "_BY_", r, "__"))
+    .Sqr <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", q, "_BY_", r, "__"))
     .term <- .dSql * .Sqr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -959,11 +959,11 @@
     if (!(.Spql %in% .vars)) {
       next
     }
-    .dSpql <- symengine::D(.dgpq, symengine::S(.Spql))
+    .dSpql <- symengine::D(.dgpq, symengine::Symbol(.Spql))
     if (rxFromSE(.dSpql) %in% c("0", "0.0")) {
       next
     }
-    .Spqr <- symengine::S(paste0("rx__sens_", .l, "_BY_", p, "_BY_", q, "_BY_", r, "__"))
+    .Spqr <- symengine::Symbol(paste0("rx__sens_", .l, "_BY_", p, "_BY_", q, "_BY_", r, "__"))
     .term <- .dSpql * .Spqr
     .tot <- if (is.null(.tot)) .term else .tot + .term
   }
@@ -1255,7 +1255,11 @@
     }
     expr
   }
-  .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
+  expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
+  # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
+  .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
+  regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)
+  expr
 }
 
 #' Generate the C assignment lines for the dLag / dF functions
