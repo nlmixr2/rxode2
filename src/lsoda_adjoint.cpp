@@ -901,6 +901,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
   int curTick = 0, cur = 0, abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
+  _rxLsodaInLoop = 1;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
@@ -931,9 +932,11 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
       }
     }
   }
+  _rxLsodaInLoop = 0;
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
   if (abort == 1) { op->abort = 1; par_progress(cur, nsolve, curTick, cores, t0, 1); }
   else if (displayProgress && curTick < 50) par_progress(nsolve, nsolve, curTick, cores, t0, 0);
+  lsodaRaiseRecorded();
 }
 
 #endif // IN_PAR_SOLVE

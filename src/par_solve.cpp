@@ -5893,8 +5893,9 @@ static inline void lsodaCtxDiscard(struct lsoda_context_t *ctx) {
   }
 }
 
-// Set by par_liblsoda() and par_liblsodaR() around their subject loops, which
-// raise a recorded failure after the loop on the main thread
+// Set by par_liblsoda(), par_liblsodaR() and par_liblsodaadj() around their
+// subject loops, which raise a recorded failure after the loop on the main
+// thread
 static int _rxLsodaInLoop = 0;
 
 extern "C" void rxApiErrRecord(const char *msg);
