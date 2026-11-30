@@ -103,6 +103,19 @@ rxTest({
     }
   })
 
+  # .newindDur at 0.5, 1, 3, 5, 6, 8 with dur() read again at each data
+  # record: newind is 2 from t = 0.5 on, so the first dose's remaining 50 runs
+  # over [0.5, 2] and the second dose over [4, 6]
+  .newindDurReread <- local({
+    .k <- 0.2
+    .inf <- function(a0, rate, dt) a0 * exp(-.k * dt) + rate / .k * (1 - exp(-.k * dt))
+    .a05 <- .inf(0, 100, 0.5)
+    .a2 <- .inf(.a05, 50 / 1.5, 1.5)
+    .a4 <- .a2 * exp(-.k * 2)
+    .a6 <- .inf(.a4, 50, 2)
+    c(.a05, .inf(.a05, 50 / 1.5, 0.5), .a2 * exp(-.k), .inf(.a4, 50, 1), .a6, .a6 * exp(-.k * 2))
+  })
+
   .newindCheck <- function(method, dense = FALSE) {
     .lab <- paste0(method, if (dense) " (dense)" else "")
     .solve <- function(m, ev, ...) {
@@ -125,11 +138,22 @@ rxTest({
       )
       expect_equal(.s$central, rep(c(40.9365, 89.4985), 2), tolerance = 1e-3)
 
-      # a modeled duration at the first record
+      # a modeled duration at the first record, read at the dose only: by
+      # default it is read again at each data record, where newind is 2
       .obs <- c(0.5, 1, 3, 5, 6, 8)
-      .s <- .solve(.newindDur, et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs))
+      .s <- .solve(
+        .newindDur,
+        et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs),
+        durAtDoseTime = TRUE
+      )
       .ref <- .solve(.newindPlain, et(amt = 100, dur = 1) |> et(amt = 100, dur = 2, time = 4) |> et(.obs))
       expect_equal(.s$central, .ref$central, tolerance = 1e-3)
+      # dense dop853 does not read a modeled duration again at data records,
+      # so it is checked only with durAtDoseTime = TRUE
+      if (!(dense && method %in% c("dop853", "dop853+ros4"))) {
+        .s <- .solve(.newindDur, et(amt = 100, rate = -2) |> et(amt = 100, rate = -2, time = 4) |> et(.obs))
+        expect_equal(.s$central, .newindDurReread, tolerance = 1e-3)
+      }
 
       # data starting after time 0: the hidden start record is not the first
       .s <- .solve(.newindF, et(amt = 100, time = 1) |> et(c(2, 4)))
