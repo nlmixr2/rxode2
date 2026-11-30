@@ -364,6 +364,9 @@
 
 ## Bug fixes
 
+- Recompiling a deleted model (`rxDelete()` then a solve) under a different
+  `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
+  solve once the model cache was warm.
 - Event sensitivities (`calcSens`, `calcSens2`) build when a parameter used in
   `f()`, `alag()`, `dur()` or `rate()` has a dotted name such as `eta.f`; the
   generated C used the raw name (`'eta' undeclared`) and the second order
