@@ -1,47 +1,55 @@
-# Phase 3b.2 of the linCmt() sensitivity-carry subsystem (see
-# ~/.claude/plans/the-lincmt-solutions-are-calm-seahorse.md): multi-pair
-# carry storage. Phase 2 validated ind->linCmtCarryT for exactly ONE
-# carry-eligible (linCmt-parameter, eta) pair (m=1, 1-cmt IV); this script
-# proves the extended storage (4 rows x RX_LINCMT_CARRY_MAXPAIRS=8 pair
-# columns, each column an independent d(Alast)/d(eta) m-vector) keeps
-# SIMULTANEOUS pairs genuinely independent:
+# Multi-pair linCmt() sensitivity carry: the carry of a solved subject
+# holds one d(Alast)/d(eta) m-vector per pair, as many pairs as the solved
+# model reads or writes (it lives in ind->solve, sized to the model).  This
+# script drives the carry of the most recent solve with linCmtCarryLiveTest()
+# and checks that SIMULTANEOUS pairs stay independent:
 #
 #   A. 1-cmt IV, TWO pairs at once -- eta.cl on a wt-driven cl AND eta.v on
 #      a wt-driven v -- each validated independently against FD on ITS eta
 #      via a real re-solve. Non-uniform dose/observation spacing throughout
-#      (uniform spacing has hidden real pairing bugs twice in this effort).
+#      (uniform spacing has hidden pairing bugs).
 #   B. Cross-contamination: re-drive A with the per-row which1=-7 calls in
 #      the OPPOSITE pair order; results must be bit-identical, and a pair's
 #      stored value must be unchanged by the OTHER pair's -7.
-#   C. 2-cmt IV (m=2), two pairs -- exercises the row stride
-#      (row*RX_LINCMT_CARRY_MAXPAIRS + pair) with row > 0, exactly where an
-#      indexing bug would hide in m=1-only tests.
-#   D. Cap: pair index >= 8 must fail loudly (clear R error), not truncate
-#      or crash.
+#   C. 2-cmt IV (m=2), two pairs -- exercises the row stride (row > 0),
+#      exactly where an indexing bug would hide in m=1-only tests.
+#   D. A pair beyond the solved model's carry must fail loudly (clear R
+#      error), not truncate or crash.
 #
-# which2 encoding (the contract 3b.3's codegen must emit): row + m*pair,
-# m = ncmt+oral0. which1=-5 advances EVERY pair column at once (one shared
-# transition matrix per row -- M depends only on the row's theta, identical
-# for every eta) and is called ONCE PER ROW, not once per pair.
+# which2 encoding: row + m*pair, m = ncmt+oral0. which1=-5 advances EVERY
+# pair column at once (one shared transition matrix per row -- M depends
+# only on the row's theta, identical for every eta) and is called ONCE PER
+# ROW, not once per pair.
+#
+# The hook drives the carry of the most recent solve, so each scenario first
+# solves a carry model whose linCmtB() reads (which1=-6) give it the pairs it
+# drives.  The interval ending at a record takes the covariates of its start
+# record (locf), as the solve does; the record's own output (cp = A/v) takes
+# its own.
 
+# From an rxode2 source tree load it; otherwise use the installed package,
+# whose carry hooks are internal
 if (
-  requireNamespace("devtools", quietly = TRUE) &&
+  requireNamespace("pkgload", quietly = TRUE) &&
     file.exists("DESCRIPTION") &&
-    file.exists("src/linCmt.cpp")
+    identical(unname(read.dcf("DESCRIPTION", fields = "Package")[1, 1]), "rxode2")
 ) {
-  devtools::load_all(".", quiet = TRUE)
+  pkgload::load_all(".", quiet = TRUE)
 } else {
   library(rxode2)
+  linCmtModelDouble <- utils::getFromNamespace("linCmtModelDouble", "rxode2")
+  linCmtCarryLiveTest <- utils::getFromNamespace("linCmtCarryLiveTest", "rxode2")
 }
 
-nPass <- 0L
-nFail <- 0L
+counts <- new.env(parent = emptyenv())
+counts$pass <- 0L
+counts$fail <- 0L
 check <- function(label, ok) {
   if (isTRUE(ok)) {
-    nPass <<- nPass + 1L
+    counts$pass <- counts$pass + 1L
     cat(sprintf("  PASS %s\n", label))
   } else {
-    nFail <<- nFail + 1L
+    counts$fail <- counts$fail + 1L
     cat(sprintf("  FAIL %s\n", label))
   }
 }
@@ -89,6 +97,17 @@ solve1 <- function(eCl, eV) {
 clAt <- function(wt_i) tclVal * (wt_i / 70)^0.75 * exp(etaCl)
 vAt <- function(wt_i) tvVal * (wt_i / 70) * exp(etaV)
 
+## A 1-cmt IV model whose -6 reads give its carry two pairs (m = 1, which2 =
+## pair); solving it gives the hook a subject with that carry, zeroed.
+carryMod1 <- suppressWarnings(rxode2(paste(
+  "cr0 = linCmtB(rx__PTR__, t, 1, 1, 0, -6, 0, 1, tcl, tv, 0, 0, 0, 0, 0)",
+  "cr1 = linCmtB(rx__PTR__, t, 1, 1, 0, -6, 1, 1, tcl, tv, 0, 0, 0, 0, 0)",
+  sep = "\n"
+)))
+carrySolve1 <- function() {
+  invisible(rxSolve(carryMod1, c(tcl = tclVal, tv = tvVal), ev, returnType = "data.frame"))
+}
+
 ## Drives BOTH pairs through the live carry for one full pass over the grid.
 ## pairOrder: the order the two which1=-7 contributions are issued within a
 ## row (c(0,1) or c(1,0)) -- results must not depend on it.
@@ -97,9 +116,11 @@ driveTwoPair1cmt <- function(grid, pairOrder = c(0L, 1L)) {
   out <- list(s0 = rep(NA_real_, nRows), s1 = rep(NA_real_, nRows), pred = rep(NA_real_, nRows))
   rawAlast <- 0.0
   for (i in seq_len(nRows)) {
-    wt_i <- grid$wt[i]
-    cl_i <- clAt(wt_i)
-    v_i <- vAt(wt_i)
+    ## the interval ending here runs on its start record's covariates (locf)
+    wtStart <- grid$wt[max(i - 1L, 1L)]
+    cl_i <- clAt(wtStart)
+    v_i <- vAt(wtStart)
+    vOut <- vAt(grid$wt[i])
     amt_i <- if (grid$evid[i] != 0) grid$amt[i] else 0
     thetaRow <- matrix(c(cl_i, v_i, 0, 0, 0, 0, 0), nrow = 1)
     if (i > 1) {
@@ -179,7 +200,7 @@ driveTwoPair1cmt <- function(grid, pairOrder = c(0L, 1L)) {
       )
       out$s0[i] <- s0
       out$s1[i] <- s1
-      out$pred[i] <- rawAlast / v_i
+      out$pred[i] <- rawAlast / vOut
     }
   }
   out
@@ -189,6 +210,7 @@ real0 <- solve1(etaCl, etaV)
 grid <- real0[order(real0$time), c("time", "evid", "amt", "wt")]
 obsMask <- grid$evid == 0
 
+carrySolve1()
 resA <- driveTwoPair1cmt(grid)
 
 ## Sanity: my raw-value propagation must reproduce the real solve's cp
@@ -225,14 +247,14 @@ check("pair 1 (eta.v) matches FD-on-eta.v", relV < 1e-6)
 
 ## ---- Scenario B: permuted -7 order must not change anything ---------------
 cat("== B: cross-contamination (permuted -7 order) ==\n")
-invisible(solve1(etaCl, etaV)) # fresh solve -> fresh iniSubject() reset
+carrySolve1() # fresh solve -> zeroed carry
 resB <- driveTwoPair1cmt(grid, pairOrder = c(1L, 0L))
 check("pair 0 bit-identical under permuted -7 order", identical(resA$s0[obsMask], resB$s0[obsMask]))
 check("pair 1 bit-identical under permuted -7 order", identical(resA$s1[obsMask], resB$s1[obsMask]))
 
 ## Direct isolation: on a fresh solve, add ONLY into pair 1 and confirm
 ## pair 0 stays exactly 0 (and vice versa) after a -5 advance.
-invisible(solve1(etaCl, etaV))
+carrySolve1()
 thetaRow <- matrix(c(clAt(70), vAt(70), 0, 0, 0, 0, 0), nrow = 1)
 invisible(linCmtCarryLiveTest(
   id = 0L,
@@ -299,15 +321,32 @@ real2 <- solve2(etaCl, etaV)
 grid2 <- real2[order(real2$time), c("time", "evid", "amt", "wt")]
 obsMask2 <- grid2$evid == 0
 
+## 2-cmt IV carry model: two pairs of m = 2 rows, which2 = row + 2*pair
+carryMod2 <- suppressWarnings(rxode2(paste(
+  sprintf(
+    "cr%d = linCmtB(rx__PTR__, t, 1, 2, 0, -6, %d, 1, tcl, tv, tq, tv2, 0, 0, 0)",
+    0:3, 0:3
+  ),
+  collapse = "\n"
+)))
+invisible(rxSolve(
+  carryMod2,
+  c(tcl = tclVal, tv = tvVal, tq = tqVal, tv2 = tv2Val),
+  ev,
+  returnType = "data.frame"
+))
+
 m2 <- 2L
 rawAlast <- c(0, 0)
 s0Mat <- matrix(NA_real_, nrow(grid2), m2) # pair 0 carried vector per row
 s1Mat <- matrix(NA_real_, nrow(grid2), m2) # pair 1
 pred2 <- rep(NA_real_, nrow(grid2))
 for (i in seq_len(nrow(grid2))) {
-  wt_i <- grid2$wt[i]
-  cl_i <- clAt(wt_i)
-  v_i <- vAt(wt_i)
+  ## the interval ending here runs on its start record's covariates (locf)
+  wtStart <- grid2$wt[max(i - 1L, 1L)]
+  cl_i <- clAt(wtStart)
+  v_i <- vAt(wtStart)
+  vOut <- vAt(grid2$wt[i])
   amt_i <- if (grid2$evid[i] != 0) grid2$amt[i] else 0
   thetaRow <- matrix(c(cl_i, v_i, tqVal, tv2Val, 0, 0, 0), nrow = 1)
   if (i > 1) {
@@ -383,7 +422,7 @@ for (i in seq_len(nrow(grid2))) {
         which2 = r + 2L
       )
     }
-    pred2[i] <- rawAlast[1] / v_i
+    pred2[i] <- rawAlast[1] / vOut
   }
 }
 
@@ -412,8 +451,9 @@ cat(sprintf("  pair 1 (eta.v):  worst rel diff vs FD %.3e\n", relV2))
 check("2-cmt pair 0 (eta.cl) matches FD-on-eta.cl", relCl2 < 1e-6)
 check("2-cmt pair 1 (eta.v) matches FD-on-eta.v", relV2 < 1e-6)
 
-## ---- Scenario D: cap-exceeded fails loudly --------------------------------
-cat("== D: pair index cap ==\n")
+## ---- Scenario D: a pair beyond the model's carry fails loudly ------------
+cat("== D: pair index beyond the carry ==\n")
+carrySolve1() # two pairs, m = 1
 capErr <- tryCatch(
   {
     linCmtCarryLiveTest(
@@ -425,19 +465,22 @@ capErr <- tryCatch(
       oral0 = 0L,
       trans = 1L,
       which1 = -6L,
-      which2 = 8L
-    ) # m=1 -> pair 8, cap is 8
+      which2 = 2L
+    ) # m = 1 -> pair 2, the carry holds pairs 0 and 1
     NULL
   },
   error = function(e) conditionMessage(e)
 )
 check(
-  "pair index >= cap raises a clear R error",
-  !is.null(capErr) && grepl("out of range", capErr) && grepl("RX_LINCMT_CARRY_MAXPAIRS", capErr)
+  "pair index beyond the carry raises a clear R error",
+  identical(
+    capErr,
+    "carry pair index 2 out of range (which2=2, m=1): the solved model's carry holds 2 pairs"
+  )
 )
 cat(sprintf("  error message: %s\n", if (is.null(capErr)) "<none>" else capErr))
 
-cat(sprintf("\n%d/%d checks passed\n", nPass, nPass + nFail))
-if (nFail > 0) {
+cat(sprintf("\n%d/%d checks passed\n", counts$pass, counts$pass + counts$fail))
+if (counts$fail > 0) {
   stop("Phase 3b.2 multi-pair carry checks FAILED")
 }
