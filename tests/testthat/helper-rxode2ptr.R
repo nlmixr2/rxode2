@@ -12,17 +12,23 @@
   )
 }
 
-# C source of a library built the way a package linking to rxode2 builds its
-# own: rxode2ptr.h plus the iniRxode2ptr macro.  rxPtrProbe(p) clears every
-# pointer (re-arming iniRxodePtrs()'s once-only initialisation), calls
-# iniRxodePtrs(p) and returns list(count = rxode2PtrCount, set = <logical, one
-# per slot from 0, whether that slot's pointer is non-NULL>).
-.rxPtrProbeCode <- function(slots) {
+# Source of a library built the way a package linking to rxode2 builds its
+# own: rxode2ptr.h plus the iniRxode2ptr macro, as C ("c") or as C++ with the
+# macro inside ("cxxIn") or outside ("cxxOut") an extern "C" block.
+# rxPtrProbe(p) clears every pointer (re-arming iniRxodePtrs()'s once-only
+# initialisation), calls iniRxodePtrs(p) and returns list(count =
+# rxode2PtrCount, set = <logical, one per slot from 0, whether that slot's
+# pointer is non-NULL>).
+.rxPtrProbeCode <- function(slots, lang = c("c", "cxxIn", "cxxOut")) {
+  lang <- match.arg(lang)
   .ord <- slots[order(slots$slot), ]
   c(
+    # a C++ package includes Rcpp (or RcppArmadillo) before rxode2ptr.h, whose
+    # rxode2.h brings in R's headers
+    if (lang != "c") "#include <Rcpp.h>",
     "#include <rxode2ptr.h>",
-    "iniRxode2ptr",
-    "SEXP rxPtrProbe(SEXP p) {",
+    switch(lang, c = "iniRxode2ptr", cxxIn = c("extern \"C\" {", "iniRxode2ptr", "}"), cxxOut = "iniRxode2ptr"),
+    if (lang == "c") "SEXP rxPtrProbe(SEXP p) {" else "extern \"C\" SEXP rxPtrProbe(SEXP p) {",
     sprintf("  %s = NULL;", .ord$var),
     "  rxode2PtrCount = -1;",
     "  iniRxodePtrs(p);",
@@ -41,19 +47,20 @@
   )
 }
 
-# Compile .rxPtrProbeCode() as library `name` in a temporary directory with
-# R CMD SHLIB against rxode2's include directory, and load it.  The library
-# is unloaded and the directory removed when `envir` ends; a build that fails
-# is an error.  Returns the library's name, the PACKAGE of its .Call().
-.rxPtrProbeBuild <- function(name, envir = parent.frame()) {
+# Compile .rxPtrProbeCode(lang = lang) as library `name` in a temporary
+# directory with R CMD SHLIB, against rxode2's include directory (and Rcpp's,
+# which rxode2.h includes in C++), and load it.  The library is unloaded and
+# the directory removed when `envir` ends; a build that fails is an error.
+# Returns the library's name, the PACKAGE of its .Call().
+.rxPtrProbeBuild <- function(name, lang = "c", envir = parent.frame()) {
   .dir <- withr::local_tempdir(.local_envir = envir)
-  .src <- paste0(name, ".c")
-  writeLines(.rxPtrProbeCode(.rxPtrHeaderSlots()), file.path(.dir, .src))
-  .inc <- system.file("include", package = "rxode2")
+  .src <- paste0(name, if (lang == "c") ".c" else ".cpp")
+  writeLines(.rxPtrProbeCode(.rxPtrHeaderSlots(), lang), file.path(.dir, .src))
+  .inc <- c(system.file("include", package = "rxode2"), system.file("include", package = "Rcpp"))
   .out <- withr::with_dir(
     .dir,
     withr::with_envvar(
-      c(PKG_CPPFLAGS = paste0("-I", shQuote(.inc))),
+      c(PKG_CPPFLAGS = paste(paste0("-I", shQuote(.inc)), collapse = " ")),
       suppressWarnings(tools::Rcmd(
         c("SHLIB", "-o", paste0(name, .Platform$dynlib.ext), .src),
         stdout = TRUE,
