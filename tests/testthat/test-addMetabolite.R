@@ -80,6 +80,21 @@ rxTest({
     expect_error(.restored |> removeMetabolite(), regexp = "no metabolite compartment")
   })
 
+  test_that("removeMetabolite drops metabolite property lines and dotted names", {
+    .plain <- rxode2::rxode2(res0)
+    .withProps <- res0 |>
+      addMetabolite(metab = "met.a", fm = "f.m", concentration = "C.m") |>
+      model(met.a(0) <- 0, append = TRUE) |>
+      model(f(met.a) <- 1, append = TRUE)
+    .restored <- .withProps |>
+      removeMetabolite(metab = "met.a", fm = "f.m", concentration = "C.m")
+    expect_equal(
+      vapply(.restored$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE),
+      vapply(.plain$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    )
+    expect_equal(.restored$iniDf$name, .plain$iniDf$name)
+  })
+
   test_that("addMetabolite guards", {
     expect_error(res0 |> addMetabolite(metab = "central"), regexp = "already exists")
     expect_error(res0 |> addMetabolite(parameterization = "kel", kel = "nokel"), regexp = "needs")

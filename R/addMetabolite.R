@@ -183,20 +183,26 @@ removeMetabolite <- function(
 ) {
   .useModelAsUi()
   .ui <- assertRxUi(ui)
+  assertCompartmentName(metab)
+  assertVariableName(clm)
+  assertVariableName(vm)
+  assertVariableName(fm)
+  assertVariableName(concentration)
   if (!testCompartmentExists(.ui, metab)) {
     stop("no metabolite compartment '", metab, "' is present", call. = FALSE)
   }
-  .patterns <- c(
-    sprintf("^d/dt\\(%s\\) <-", metab),
-    sprintf("^%s <- %s ?/ ?%s$", concentration, metab, vm),
-    sprintf("^%s <- expit\\(logit%s\\)$", fm, fm)
+  .modelLines <- .rmDdt(.ui$lstExpr, metab)
+  .modelLines <- .rmCmtPropLines(.modelLines, metab)
+  # the fm line is dropped by removeLinesAndInis() below
+  .conc <- list(
+    str2lang(sprintf("%s <- %s / %s", concentration, metab, vm)),
+    str2lang(sprintf("%s = %s / %s", concentration, metab, vm))
   )
   .modelLines <- Filter(
     function(l) {
-      .d <- deparse1(l)
-      !any(vapply(.patterns, function(p) grepl(p, .d), logical(1), USE.NAMES = FALSE))
+      !any(vapply(.conc, function(e) identical(l, e), logical(1), USE.NAMES = FALSE))
     },
-    .ui$lstExpr
+    .modelLines
   )
   .ui <- rxUiDecompress(.ui)
   if (exists("description", envir = .ui$meta)) {
