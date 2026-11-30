@@ -6105,7 +6105,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           yp[ind->cmt] = op->inits[ind->cmt];
         }
         // the event changed the state or the right-hand side, so the integrator
-        // restarts from it whatever istateReset says (that covers mtime() records)
+        // restarts here; istateReset decides only the restart at an mtime() record
         ctx->state = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
@@ -6654,7 +6654,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
           yp[ind->cmt] = op->inits[ind->cmt];
         }
         // the event changed the state or the right-hand side, so the integrator
-        // restarts from it whatever istateReset says (that covers mtime() records)
+        // restarts here; istateReset decides only the restart at an mtime() record
         istate = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
@@ -6880,7 +6880,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, update_inis, ctx);
         if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
         // the event changed the state or the right-hand side, so the integrator
-        // restarts from it whatever istateReset says (that covers mtime() records)
+        // restarts here; istateReset decides only the restart at an mtime() record
         istate = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&

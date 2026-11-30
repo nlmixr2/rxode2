@@ -552,7 +552,7 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
       ind->solve[ind->cmt] = op->inits[ind->cmt];
     }
     // the event changed the state or the right-hand side, so the integrator
-    // restarts from it whatever istateReset says (that covers mtime() records)
+    // restarts here; istateReset decides only the restart at an mtime() record
     s->istate = 1;
     s->xp = s->xout;
   }
