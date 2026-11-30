@@ -133,7 +133,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt,
              Nullable<List> iCovIn = R_NilValue,
              std::string tieOrder = "evid",
              bool resetCancelsPending = true,
-             bool checkModeledRateDur = true);
+             bool checkModeledRateDur = true,
+             bool addlDropPastObs = false);
 // rxControl(tieOrder=); a control list built before that slot existed gets
 // the historical evid order
 std::string rxControlTieOrder(const List &control) {
@@ -150,6 +151,21 @@ bool rxControlResetCancelsPending(const List &control) {
 bool rxControlCheckModeledRateDur(const List &control) {
   if (Rf_length(control) <= Rxc_checkModeledRateDur) return true;
   return asBool(control[Rxc_checkModeledRateDur], "checkModeledRateDur");
+}
+// rxControl(addlDropPastObs=), on only when the output has no dose rows
+// (addDosing FALSE or NULL) and no covariate is resampled from another
+// subject's records; an older control list keeps every repeat
+bool rxControlAddlDropPastObs(const List &control) {
+  if (Rf_length(control) <= Rxc_addlDropPastObs) return false;
+  if (!asBool(control[Rxc_addlDropPastObs], "addlDropPastObs")) return false;
+  SEXP rs = control[Rxc_resample];
+  if (!Rf_isNull(rs) &&
+      !(TYPEOF(rs) == LGLSXP && Rf_length(rs) == 1 && LOGICAL(rs)[0] == FALSE)) {
+    return false;
+  }
+  SEXP ad = control[Rxc_addDosing];
+  if (Rf_isNull(ad)) return true;
+  return Rf_length(ad) == 1 && LOGICAL(ad)[0] == FALSE;
 }
 // 1 when tied records keep their translated order while solving
 int tieOrderData_global = 0;
@@ -824,8 +840,8 @@ List rxModelVars_rxode2(const RObject &obj){
 //'
 //' @noRd
 List rxModelVars_blank() {
-  List ret(35);
-  CharacterVector retN(35);
+  List ret(36);
+  CharacterVector retN(36);
   ret[0]  = CharacterVector::create(); // params
   retN[0] = "params";
   ret[1]  = CharacterVector::create(); // lhs
@@ -947,6 +963,9 @@ List rxModelVars_blank() {
 
   ret[34] = IntegerVector::create(0); // splitBolusInfusion
   retN[34] = "splitBolusInfusion";
+
+  ret[35] = IntegerVector::create(0); // transitDose
+  retN[35] = "transitDose";
 
   ret.attr("names") = retN;
   ret.attr("class") = "rxModelVars";
@@ -4004,7 +4023,8 @@ static inline void rxEv1UpdateRxEt(const RObject &obj, const List &rxControl,
                    R_NilValue,
                    rxControlTieOrder(rxControl),
                    rxControlResetCancelsPending(rxControl),
-                   false); // the doses were checked above
+                   false, // the doses were checked above
+                   rxControlAddlDropPastObs(rxControl));
   }
 }
 
@@ -4110,6 +4130,7 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                                  RObject &ev1, rxSolve_t* rxSolveDat,
                                  rx_solve *rx, Function &etTransR) {
   List ev1k;
+  bool dropPastObs = rxControlAddlDropPastObs(rxControl);
   {
     rxEtTransStrCmpQuietGuard strCmpQuiet(rxSolveDat->hasICov);
     ev1k = etTransR(ev1, obj, rxSolveDat->hasCmt,
@@ -4119,10 +4140,25 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                     R_NilValue,
                     rxControlTieOrder(rxControl),
                     rxControlResetCancelsPending(rxControl),
-                    rxControlCheckModeledRateDur(rxControl));
+                    rxControlCheckModeledRateDur(rxControl),
+                    dropPastObs);
   }
   CharacterVector tmpCk = ev1k.attr("class");
   List tmpLk = tmpCk.attr(".rxode2.lst");
+  if (dropPastObs && asInt(tmpLk[RxTrans_nobs], "nobs") == 0) {
+    // the sampling times span every dose: translate again with each repeat
+    rxEtTransStrCmpQuietGuard strCmpQuiet(rxSolveDat->hasICov);
+    ev1k = etTransR(ev1, obj, rxSolveDat->hasCmt,
+                    false, false, true, R_NilValue,
+                    rxControl[Rxc_keepF], rxControl[Rxc_addlKeepsCov],
+                    rxControl[Rxc_addlDropSs], rxControl[Rxc_ssAtDoseTime],
+                    R_NilValue,
+                    rxControlTieOrder(rxControl),
+                    rxControlResetCancelsPending(rxControl),
+                    false); // the doses were checked above
+    tmpCk = ev1k.attr("class");
+    tmpLk = tmpCk.attr(".rxode2.lst");
+  }
   if (asInt(tmpLk[RxTrans_nobs], "nobs") == 0) {
     rxSolveDat->labelID=true;
     rxSolveDat->idLevels = asCv(tmpLk[RxTrans_idLvl], "idLvl");
@@ -4140,7 +4176,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
                    rxControlResetCancelsPending(rxControl),
-                   false); // the doses were checked above
+                   false, // the doses were checked above
+                   dropPastObs);
   } else if (Rf_isNull(rxControl[Rxc_iCov])) {
     // Same arguments as ev1k; reuse it rather than translating twice
     ev1 = ev1k;
@@ -4152,7 +4189,8 @@ static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                    rxControl[Rxc_iCov],
                    rxControlTieOrder(rxControl),
                    rxControlResetCancelsPending(rxControl),
-                   false); // the doses were checked above
+                   false, // the doses were checked above
+                   dropPastObs);
   }
   rxSolveDat->labelID=true;
   CharacterVector tmpC = ev1.attr("class");
