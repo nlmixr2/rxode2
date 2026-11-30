@@ -368,6 +368,31 @@ rxTest({
       )
     })
 
+    # a model time: the saved state leaves the per-thread mtime0 unset, which
+    # the solve fills from mtime before reading it
+    mtimeMod <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      mtime(tq) <- 2
+      d / dt(central) <- -cl / v * central
+      cp <- central / v
+      e <- tq
+    })
+    mtimeTheta <- c(tcl = log(4), tv = log(20))
+    mtimeEv <- et(amt = 100) |> et(c(1, 2, 4, 8))
+    mtimeRef <- rxSolve(mtimeMod, mtimeTheta, mtimeEv)
+    mtimeFile <- tempfile(fileext = ".rxbin")
+    rxSolve(mtimeMod, mtimeTheta, mtimeEv, serializeFile = mtimeFile)
+
+    test_that("a state with mtime() restores and replays", {
+      expect_true(rxLoadState(mtimeFile))
+      expect_equal(
+        as.data.frame(cStateSolve(mtimeMod, .rxReadStateBundle(mtimeFile), params = mtimeTheta)),
+        as.data.frame(mtimeRef)
+      )
+      expect_equal(as.data.frame(rxSolve(mtimeMod, mtimeFile)), as.data.frame(mtimeRef))
+    })
+
     # op->linCmtLagMask (which linCmt() compartments carry a modeled alag()) is
     # only computed on a full setup, so the C-state replay has to carry it in
     # the stream: without it linCmtB(which1 = -3) reads a zero mask and falls

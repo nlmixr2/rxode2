@@ -294,6 +294,12 @@
 
 ## Bug fixes
 
+- A saved solver state from a model with `mtime()` can be restored again.
+  `rxLoadState()` and a replay from a serialization file refused it with
+  "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
+  state leaves the per-thread `mtime0` empty, as the solve refills it before
+  use, and the reader now accepts that.
+
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact

@@ -1297,7 +1297,20 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       // mtime / mtime0
       uint64_t exp_mtime = (uint64_t)(rx->nMtime > 0 ? rx->nMtime : 0);
       ind->mtime  = sReadDoubleBlobExpected(f, exp_mtime, "mtime");
-      ind->mtime0 = sReadDoubleBlobExpected(f, exp_mtime, "mtime0");
+      // mtime0 is per-thread scratch: _setIndPointersByThread() points it at
+      // the thread's slab and the solve fills it from mtime before reading it,
+      // so the saved values (none when the pointer was unset at save time,
+      // which is how the writer leaves it) are read past
+      {
+        uint64_t nm0;
+        double *m0 = sReadDoubleBlob(f, &nm0, "mtime0");
+        if (m0 != NULL) free(m0);
+        if (nm0 != 0 && nm0 != exp_mtime) {
+          (Rf_error)("rxRestoreState: mtime0 size mismatch (file: %llu, expected: 0 or %llu)",
+                     (unsigned long long)nm0, (unsigned long long)exp_mtime);
+        }
+        ind->mtime0 = NULL;
+      }
 
       // linH: 7 doubles per linB subject
       uint64_t exp_linH = (uint64_t)(rx->linB ? 7 : 0);
