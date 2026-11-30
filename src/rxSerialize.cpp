@@ -691,12 +691,6 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// rxRestoreState_: read binary and reconstruct live rx_solve state
-// ---------------------------------------------------------------------------
-
-extern "C" void rxSolveFreeC(void);
-
 // The per-subject arrays rxRestoreState_() allocates that a solve's own setup
 // points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr, mtime,
 // mtime0), so no per-subject free path owns them.  The restore keeps them
@@ -713,6 +707,12 @@ extern "C" void rxRestoreFreeOwned(void) {
   for (size_t i = 0; i < _rxRestoreOwned.size(); ++i) free(_rxRestoreOwned[i]);
   _rxRestoreOwned.clear();
 }
+
+// ---------------------------------------------------------------------------
+// rxRestoreState_: read binary and reconstruct live rx_solve state
+// ---------------------------------------------------------------------------
+
+extern "C" void rxSolveFreeC(void);
 
 //' Restore a pre-integration rxode2 solver state from binary file
 //'
