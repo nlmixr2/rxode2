@@ -80,4 +80,51 @@ rxTest({
       }
     }
   })
+
+  test_that("a state-dependent alag() moves a fixed-rate infusion's start and stop together", {
+    # a gets 10 at rate 5 from t = 2 and loses nothing, so it rises linearly
+    # over the two lagged hours and then holds all 10.  The lag is s at the
+    # dose's data time; the initial value of s would put the infusion at [6, 8].
+    .m <- rxode2({
+      s(0) <- 4
+      d/dt(s) <- -0.5 * s
+      d/dt(a) <- 0
+      alag(a) <- s
+    })
+    .obs <- c(1, 3, 4, 5, 6, 7, 10)
+    .methods <- list(
+      list(method = "liblsoda"),
+      list(method = "lsoda"),
+      list(method = "lsode"),
+      list(method = "dop853"),
+      list(method = "dop853", dense = TRUE),
+      list(method = "cvode"),
+      list(method = "cvode", dense = TRUE),
+      list(method = "rk4"),
+      list(method = "ros4"),
+      list(method = "dop5")
+    )
+    .dose <- data.frame(id = 1, time = 2, evid = 1, cmt = "a", amt = 10, rate = 5)
+    .o <- data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, rate = 0)
+    # a bolus of 6 into s at t = 0 makes s(2) differ from both the initial
+    # value (4) and the value in the first output row (10)
+    .sBolus <- data.frame(id = 1, time = 0, evid = 1, cmt = "s", amt = 6, rate = 0)
+    for (.bolus in c(FALSE, TRUE)) {
+      .d <- rbind(if (.bolus) .sBolus, .dose, .o)
+      .on <- 2 + (if (.bolus) 10 else 4) * exp(-1)
+      .exact <- pmin(pmax(.obs - .on, 0) * 5, 10)
+      for (.m1 in .methods) {
+        for (.dar in c(FALSE, TRUE)) {
+          .lab <- paste(.m1$method, if (isTRUE(.m1$dense)) "dense", "s bolus", .bolus, "doseAtRecord", .dar)
+          .s <- do.call(
+            rxSolve,
+            c(list(.m, .d, doseAtRecord = .dar, atol = 1e-10, rtol = 1e-10, returnType = "data.frame"), .m1)
+          )
+          expect_equal(.s$a, .exact, tolerance = 1e-7, label = .lab)
+          # all of the dose is infused, and no more
+          expect_equal(.s$a[length(.obs)], 10, tolerance = 1e-12, label = .lab)
+        }
+      }
+    }
+  })
 })
