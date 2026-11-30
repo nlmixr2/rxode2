@@ -591,16 +591,16 @@ rxTest({
     test_that("a saved state keeps all seven linCmtScale entries", {
       .st <- lcsState(lcsOral1, lcs7)
       expect_length(lcsFind(.st, lcsBlob(lcs7)), 1L)
-      expect_true(is.null(rxRestoreState_(.st)))
+      expect_null(rxRestoreState_(.st))
       expect_length(lcsFind(rxSaveState_(), lcsBlob(lcs7)), 1L)
     })
 
     test_that("a format 13 state's kept linCmtScale entry fills the others", {
       # one kept entry: rxControl() gives all seven the same value unless it is
       # handed seven, so the kept value is the best guess for the rest
-      expect_true(is.null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, rep(2, 7)), rep(2, 7), 1L))))
+      expect_null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, rep(2, 7)), rep(2, 7), 1L)))
       expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(2, 7))), 1L)
-      expect_true(is.null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, lcs7), lcs7, 1L))))
+      expect_null(rxRestoreState_(lcsFormat13(lcsState(lcsOral1, lcs7), lcs7, 1L)))
       expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(0.111, 7))), 1L)
     })
 
@@ -609,7 +609,7 @@ rxTest({
       # ones are unknown and take rxControl()'s default, 0 (no scaling), which
       # a solve without finite-difference linCmt() sensitivities never reads
       .old <- lcsFormat13(lcsState(lcsIv2, lcs7), lcs7, 2L)
-      expect_true(is.null(rxRestoreState_(.old)))
+      expect_null(rxRestoreState_(.old))
       expect_length(lcsFind(rxSaveState_(), lcsBlob(c(0.111, 0.222, 0, 0, 0, 0, 0))), 1L)
     })
 
@@ -743,34 +743,107 @@ rxTest({
       )
     })
 
+    # A one-compartment oral finite-difference linCmtB() model differentiating
+    # ka: a format 13 state of it keeps p1's scale only, and ka's is guessed
+    lcsOralB <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      ka <- exp(tka)
+      cp <- linCmtB(rx__PTR__, t, 2, 1, 1, -1, -1, 1, cl, v, 0, 0, 0, 0, ka)
+      dka <- linCmtB(rx__PTR__, t, 2, 1, 1, -2, 2, 1, cl, v, 0, 0, 0, 0, ka)
+    })
+    lcsKaMsg <- paste0(
+      "linCmtScale entries ka were not saved in this older state (format 13); ",
+      "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
+      "Re-save the state to keep all seven."
+    )
+
     test_that("a guessed linCmtScale entry warns once the state is installed", {
-      # the warning is given at the end of the restore, so with warn = 2 the
-      # error leaves a complete state behind and later restores and solves work
-      .mod <- rxode2({
-        cl <- exp(tcl)
-        v <- exp(tv)
-        ka <- exp(tka)
-        cp <- linCmtB(rx__PTR__, t, 2, 1, 1, -1, -1, 1, cl, v, 0, 0, 0, 0, ka)
-        dka <- linCmtB(rx__PTR__, t, 2, 1, 1, -2, 2, 1, cl, v, 0, 0, 0, 0, ka)
-      })
-      .old <- lcsFormat13(lcsState(.mod, lcs7, linCmtSensType = "forward"), lcs7, 1L)
-      .msg <- paste0(
-        "linCmtScale entries ka were not saved in this older state (format 13); ",
-        "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
-        "Re-save the state to keep all seven."
-      )
+      # the restore gives the warning after the whole state is installed, so
+      # with warn = 2 its error leaves a complete state, and later restores and
+      # solves work
+      .old <- lcsFormat13(lcsState(lcsOralB, lcs7, linCmtSensType = "forward"), lcs7, 1L)
       .r1 <- lcsWarnings(rxRestoreState_(.old))
-      expect_identical(.r1, list(value = NULL, warnings = .msg))
+      expect_identical(.r1, list(value = NULL, warnings = lcsKaMsg))
       withr::with_options(list(warn = 2), {
         expect_identical(
           tryCatch(rxRestoreState_(.old), error = conditionMessage),
-          paste0("(converted from warning) ", .msg)
+          paste0("(converted from warning) ", lcsKaMsg)
         )
       })
       expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(0.111, 7))), 1L)
-      expect_true(is.null(rxRestoreState_(lcsState(lcsOral1, lcs7))))
-      expect_equal(
+      expect_null(rxRestoreState_(lcsState(lcsOral1, lcs7)))
+      expect_identical(
         as.data.frame(rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE)),
+        as.data.frame(lcsRef)
+      )
+    })
+
+    # A one-compartment oral linCmtB() model with only the value call: it has
+    # no sensitivity directions (ndiff 0), so a finite-difference sensType
+    # uses the scale of every model parameter, and unlike a model with
+    # sensitivity calls rxSolve() can run it.  Its format 13 state guesses
+    # v1's and ka's scales.
+    lcsOralV <- rxode2({
+      cl <- exp(tcl)
+      v <- exp(tv)
+      ka <- exp(tka)
+      cp <- linCmtB(rx__PTR__, t, 1, 1, 1, -1, -1, 1, cl, v, 0, 0, 0, 0, ka)
+    })
+    lcsV1KaMsg <- paste0(
+      "linCmtScale entries v1, ka were not saved in this older state (format 13); ",
+      "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
+      "Re-save the state to keep all seven."
+    )
+
+    test_that("a replay gives the guessed-entry warning only once its solve is set up", {
+      # rxSolveFromRaw_() gives the warning just before the solve, so in a
+      # C-state replay its warn = 2 error leaves a complete state.
+      # rxSolve(model, file) collects warnings and gives them after the solve.
+      .p <- lcsPar[names(lcsPar) %in% rxModelVars(lcsOralV)$params]
+      .ref <- as.data.frame(rxSolve(lcsOralV, .p, lcsEv, linCmtScale = lcs7, linCmtSensType = "forward"))
+      .f <- tempfile(fileext = ".rxbin")
+      rxSolve(lcsOralV, .p, lcsEv, linCmtScale = lcs7, linCmtSensType = "forward", serializeFile = .f)
+      .b <- .rxReadStateBundle(.f)
+      .b$cState <- lcsFormat13(.b$cState, lcs7, 1L)
+      # without the saved R inputs, rxSolve(model, file) replays the C state
+      # instead of solving again from them
+      .b$params <- NULL
+      .b$events <- NULL
+      .b$inits <- NULL
+      .f13 <- tempfile(fileext = ".rxbin")
+      writeBin(memCompress(serialize(.b, NULL), type = "xz"), .f13)
+      .ctl <- rxControl(linCmtScale = lcs7, linCmtSensType = "forward")
+      expect_identical(
+        lcsWarnings(as.data.frame(cStateSolve(lcsOralV, .b, .ctl, params = .p))),
+        list(value = .ref, warnings = lcsV1KaMsg)
+      )
+      expect_identical(
+        lcsWarnings(as.data.frame(rxSolve(lcsOralV, .f13))),
+        list(value = .ref, warnings = lcsV1KaMsg)
+      )
+      withr::with_options(list(warn = 2), {
+        expect_identical(
+          tryCatch(cStateSolve(lcsOralV, .b, .ctl, params = .p), error = conditionMessage),
+          paste0("(converted from warning) ", lcsV1KaMsg)
+        )
+        expect_identical(
+          tryCatch(rxSolve(lcsOralV, .f13), error = conditionMessage),
+          paste0("(converted from warning) ", lcsV1KaMsg)
+        )
+      })
+      expect_null(rxRestoreState_(lcsState(lcsOral1, lcs7)))
+      expect_identical(
+        as.data.frame(rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE)),
+        as.data.frame(lcsRef)
+      )
+      expect_identical(
+        as.data.frame(cStateSolve(
+          lcsMod,
+          .rxReadStateBundle(lcsFile),
+          rxControl(linCmtScale = TRUE),
+          params = lcsTheta
+        )),
         as.data.frame(lcsRef)
       )
     })
@@ -785,7 +858,7 @@ rxTest({
         rep(0, 7)
       )
       .old <- lcsFormat13(lcsState(.ode, lcs7), lcs7, 0L)
-      expect_true(is.null(rxRestoreState_(.old)))
+      expect_null(rxRestoreState_(.old))
     })
 
     test_that("a format 15 state with another linCmtScale count is refused as corrupt", {
@@ -826,7 +899,7 @@ rxTest({
       )
       # with AD sensitivities nothing reads the scale, so the same state loads
       .oldAd <- lcsFormat13(lcsState(.mod, lcs7), lcs7, 2L)
-      expect_true(is.null(rxRestoreState_(.oldAd)))
+      expect_null(rxRestoreState_(.oldAd))
     })
   })
 })

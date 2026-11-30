@@ -80,7 +80,8 @@ extern "C" void ensureRworkPool(int nCores, int lrw, int liw);
 //#include "seed.h"
 
 SEXP rxSaveState_();         // defined in rxSerialize.cpp
-SEXP rxRestoreState_(SEXP pathSexp);      // defined in rxSerialize.cpp
+SEXP rxRestoreStateRaw(SEXP rawSexp);    // defined in rxSerialize.cpp
+void rxLinCmtScaleWarn(void);            // the restore's deferred warning
 bool rxIsSerializeFile_(SEXP pathSexp);   // defined in rxSerialize.cpp
 #include "rxPrintfFormat.h"
 extern "C" void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
@@ -7410,9 +7411,9 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   List mvRaw = rxModelVars_(obj);
 
   // Restore the pre-integration solve state from binary file.
-  // rxRestoreState_ calls rxSolveFreeC() (which clears ODE function pointers),
+  // rxRestoreStateRaw calls rxSolveFreeC() (which clears ODE function pointers),
   // then rebuilds inds_global via rxOptionsIniEnsure and populates per-subject data.
-  rxRestoreState_(rawObj);
+  rxRestoreStateRaw(rawObj);
   // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreState_.
   // rxUpdateFuns sets rx->subjects = inds_global (same pointer restored above).
   rxAssignPtr(SEXP(obj));
@@ -7448,6 +7449,10 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rxRawGpuClaim(mvRaw, op);
   }
 
+  // the restore's warning, given now that the solve is set up: R code a
+  // calling handler runs, or the error warn = 2 makes of it, finds the state
+  // complete
+  rxLinCmtScaleWarn();
   return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
                           params, events, inits, &rxSolveDat);
 }

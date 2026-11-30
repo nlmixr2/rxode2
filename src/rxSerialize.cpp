@@ -717,9 +717,15 @@ extern "C" void rxSolveFreeC(void);
 // and a stream that needs a used one is refused.  Frees `kept`.
 //
 // The warning is recorded in rxLinCmtScaleWarnMsg and given by
-// rxLinCmtScaleWarn() once the whole state is installed: a warning raised
-// here would, under options(warn = 2), be an error that leaves the restore
-// half done.  Nothing with a destructor is live when this errors.
+// rxLinCmtScaleWarn() only once the caller has the state fully set up
+// (rxRestoreState_() after the restore, rxSolveFromRaw_() just before its
+// solve): a warning raised here could run R code from a calling handler, or
+// be an error under options(warn = 2), in a half-installed state.  The
+// refusal is an Rf_error() like the restore's other refusals after the
+// version check, so it longjmps past rxRestoreStateRaw()'s two version
+// std::strings without running their destructors; the names it lists are in
+// a char buffer.  The warning goes through R's warning(), so its error under
+// warn = 2 unwinds as a C++ exception.
 static const char *rxLinCmtScaleName[RX_LINCMT_SCALE_N] = {"p1", "v1", "p2", "p3",
                                                           "p4", "p5", "ka"};
 static char rxLinCmtScaleWarnMsg[512] = "";
@@ -727,7 +733,7 @@ static char rxLinCmtScaleWarnMsg[512] = "";
 // Gives the warning rxLinCmtScaleUpgrade() recorded, if any, and clears it.
 // R's warning() rather than Rf_warningcall(): under options(warn = 2) the
 // error then unwinds as a C++ exception through the Rcpp export.
-static void rxLinCmtScaleWarn(void) {
+void rxLinCmtScaleWarn(void) {
   if (rxLinCmtScaleWarnMsg[0] == '\0') return;
   std::string msg(rxLinCmtScaleWarnMsg);
   rxLinCmtScaleWarnMsg[0] = '\0';
@@ -815,13 +821,9 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
   return R_NilValue;
 }
 
-//' Restore a pre-integration rxode2 solver state from binary file
-//'
-//' @param path File path written by rxSaveState_().
-//' @return Invisibly TRUE.
-//' @noRd
-// [[Rcpp::export]]
-SEXP rxRestoreState_(SEXP rawSexp) {
+// Restores the state; the caller gives the restore's warning, if any, with
+// rxLinCmtScaleWarn() once it has the state set up
+SEXP rxRestoreStateRaw(SEXP rawSexp) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
   }
@@ -1528,6 +1530,17 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   if (!rxSplineCovSetup(rx, (int)rx->nsub)) {
     (Rf_error)("rxRestoreState: out of memory for the covariate splines");
   }
+  return R_NilValue;
+}
+
+//' Restore a pre-integration rxode2 solver state from binary file
+//'
+//' @param path File path written by rxSaveState_().
+//' @return Invisibly TRUE.
+//' @noRd
+// [[Rcpp::export]]
+SEXP rxRestoreState_(SEXP rawSexp) {
+  rxRestoreStateRaw(rawSexp);
   rxLinCmtScaleWarn();
   return R_NilValue;
 }
