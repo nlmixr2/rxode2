@@ -7078,11 +7078,15 @@ static inline bool rxImplicitMethod(int m) {
   return m == 13 || m == 14 || (m >= 31 && m <= 38) || m == 108;
 }
 
+static inline void rxCompileJoinPending(SEXP trans); // R/compileAsync.R hooks, below
+
 // Swap in the model with its analytic Jacobian (see rxSolve_()); true when
 // swapped
 static bool rxJacSwapModel(RObject &object, rxSolve_t *rxSolveDat) {
   CharacterVector _tr = rxSolveDat->mv[RxMv_trans];
   if (as<std::string>(_tr[RxMvTrans_jac]) == "fulluser") return false;
+  // a pending background build is joined first, so the source dydt is bound below
+  rxCompileJoinPending(as<SEXP>(_tr));
   Function _jm = getRxFn(".rxJacSolveModelC");
   RObject _jo = _jm(object);
   if (Rf_isNull(_jo)) return false;
@@ -8898,43 +8902,41 @@ extern "C" SEXP _rxode2_rxCompilePendingSet(SEXP n) {
   _rxCompilePendingN = Rf_asInteger(n);
   return R_NilValue;
 }
-// join the build of the library `trans` describes
+// join the build of the library `trans` describes (Rcpp callers: an R error is
+// an Rcpp exception their BEGIN_RCPP/END_RCPP turns back into an R error)
 static inline void rxCompileJoinPending(SEXP trans) {
   if (_rxCompilePendingN > 0 && TYPEOF(trans) == STRSXP && Rf_length(trans) > 2) {
     Function join = getRxFn(".rxCompileJoinPrefix");
-    join(Rf_ScalarString(STRING_ELT(trans, 2)));
+    CharacterVector pre = CharacterVector::create(STRING_ELT(trans, 2));
+    join(pre);
   }
 }
 // The same for C entries that bind a model's functions by name from its trans and
-// have no BEGIN_RCPP/END_RCPP: the C++ exception Rcpp::Function throws for an R error
-// (a failed build) would abort R there, so the join runs through R_tryCatchError and
-// a failure is re-raised as a plain R error once nothing is protected.
-static SEXP rxCompileJoinBody(void *d) { return Rf_eval((SEXP) d, R_GlobalEnv); }
-static SEXP rxCompileJoinErr(SEXP cond, void *d) {
-  *((SEXP*) d) = cond;
-  return R_NilValue;
-}
+// have no BEGIN_RCPP/END_RCPP: .rxCompileJoinPrefixMsg() catches the R error itself
+// and returns its message (no C++ exception or R error crosses this frame), and
+// R_tryEval() contains anything else (an interrupt); the failure is raised as a
+// plain R error once nothing is protected.
 extern "C" void rxCompileJoinPendingC(SEXP trans) {
   if (_rxCompilePendingN <= 0 || TYPEOF(trans) != STRSXP || Rf_length(trans) <= 2) return;
   static char msg[1024];
   bool bad = false;
   {
     rxProtect rx_protect;
-    SEXP fn = rx_protect.protect(getRxFn(".rxCompileJoinPrefix"));
+    SEXP ns = rx_protect.protect(R_FindNamespace(Rf_mkString("rxode2")));
     SEXP pre = rx_protect.protect(Rf_ScalarString(STRING_ELT(trans, 2)));
-    SEXP call = rx_protect.protect(Rf_lang2(fn, pre));
-    SEXP cond = R_NilValue;
-    R_tryCatchError(rxCompileJoinBody, (void*) call, rxCompileJoinErr, (void*) &cond);
-    bad = cond != R_NilValue;
-    if (bad) {
+    SEXP call = rx_protect.protect(Rf_lang2(Rf_install(".rxCompileJoinPrefixMsg"), pre));
+    int err = 0;
+    SEXP res = rx_protect.protect(R_tryEval(call, ns, &err));
+    if (err) {
+      bad = true;
       snprintf(msg, sizeof(msg), "error building model");
-      if (TYPEOF(cond) == VECSXP && Rf_length(cond) > 0 &&
-          TYPEOF(VECTOR_ELT(cond, 0)) == STRSXP && Rf_length(VECTOR_ELT(cond, 0)) > 0) {
-        snprintf(msg, sizeof(msg), "%s", CHAR(STRING_ELT(VECTOR_ELT(cond, 0), 0)));
-      }
+    } else if (TYPEOF(res) == STRSXP && Rf_length(res) == 1 &&
+               STRING_ELT(res, 0) != NA_STRING && CHAR(STRING_ELT(res, 0))[0] != 0) {
+      bad = true;
+      snprintf(msg, sizeof(msg), "%s", CHAR(STRING_ELT(res, 0)));
     }
   }
-  if (bad) Rf_error("%s", msg);
+  if (bad) (Rf_error)("%s", msg);
 }
 
 //' Assign pointer based on model variables
@@ -9134,6 +9136,11 @@ bool rxDynLoad(RObject obj){
         Environment e = asEnv(e1, "e1");
         Function compile = as<Function>(e["compile"]);
         compile();
+        // inside a background-compile scope the rebuild is pending: join it now
+        if (_rxCompilePendingN > 0) {
+          List mv = rxModelVars(obj);
+          rxCompileJoinPending(as<SEXP>(mv[RxMv_trans]));
+        }
       }
     }
   }
@@ -9371,6 +9378,11 @@ bool rxDelete(RObject obj){
     }
   }
   std::string file = rxDll(obj);
+  if (_rxCompilePendingN > 0) {
+    // a pending background build of it is dropped, not joined (R/compileAsync.R)
+    Function discard = getRxFn(".rxCompileAsyncDiscard");
+    discard(CharacterVector::create(file));
+  }
   if (rxDynUnload(obj)){
     CharacterVector cfileV = rxC(obj);
     std::string cfile = asStr(cfileV[0], "cfileV[0]");

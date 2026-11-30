@@ -60,10 +60,12 @@
 #' @return invisible NULL; an error of a failed build
 #' @noRd
 .rxCompileAsyncEnd <- function(tok, keep = character(0)) {
-  if (is.environment(tok) && isTRUE(tok$open)) {
-    tok$open <- FALSE
-    .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
+  if (!(is.environment(tok) && isTRUE(tok$open))) {
+    # already ended (an on.exit() after an explicit end): leave `keep` pending
+    return(invisible())
   }
+  tok$open <- FALSE
+  .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
   .rxCompileJoinAll(keep)
 }
 
@@ -105,14 +107,27 @@
   for (.v in .ev) {
     if (is.na(.r$env[[.v]])) Sys.unsetenv(.v) else do.call(Sys.setenv, stats::setNames(list(.r$env[[.v]]), .v))
   }
-  .p$pid <- .rxWithCleanCompileEnv(.rxWithWd(.r$dir, {
-    sys::exec_background(
-      cmd = .r$cmd,
-      args = .r$args,
-      std_out = paste0(.p$tmp, ".out"),
-      std_err = paste0(.p$tmp, ".err")
-    )
-  }))
+  .pid <- tryCatch(
+    .rxWithCleanCompileEnv(.rxWithWd(.r$dir, {
+      sys::exec_background(
+        cmd = .r$cmd,
+        args = .r$args,
+        std_out = paste0(.p$tmp, ".out"),
+        std_err = paste0(.p$tmp, ".err")
+      )
+    })),
+    error = function(e) {
+      # not started: finished with a failure, reported (as a failed build) when joined
+      writeLines(conditionMessage(e), paste0(.p$tmp, ".err"))
+      NULL
+    }
+  )
+  if (is.null(.pid)) {
+    .p$pid <- NA_integer_
+    .p$status <- 127L
+  } else {
+    .p$pid <- .pid
+  }
   .rxCompileAsyncEnv$pend[[dll]] <- .p
   invisible()
 }
@@ -196,6 +211,52 @@
   invisible(TRUE)
 }
 
+#' Drop pending builds without loading them (`rxDelete()`, `rxClean()`)
+#'
+#' Waits for each running build, then removes its files and lock, so a deleted model
+#' is not resurrected by a later join and a cleaned directory is not written to.
+#' @param dll library paths to drop; `NULL` drops all
+#' @noRd
+.rxCompileAsyncDiscard <- function(dll = NULL) {
+  .d <- names(.rxCompileAsyncEnv$pend)
+  if (!is.null(dll)) {
+    .d <- intersect(.d, dll)
+  }
+  for (.k in .d) {
+    .p <- .rxCompileAsyncEnv$pend[[.k]]
+    if (!is.null(.p$pid) && !is.na(.p$pid) && is.null(.p$status)) {
+      try(sys::exec_status(.p$pid, wait = TRUE), silent = TRUE)
+    }
+    .rxCompileAsyncEnv$pend[[.k]] <- NULL
+    unlink(.p$lock, recursive = TRUE)
+    if (!is.null(.p$mk)) {
+      unlink(.p$mk)
+    }
+    unlink(c(.p$tmp, paste0(.p$tmp, c(".out", ".err"))))
+  }
+  .rxCompileAsyncSync()
+  .rxCompileAsyncPump()
+  invisible()
+}
+
+#' Join the pending build of a prefix for C code: the error message, or ""
+#'
+#' The C binders without `BEGIN_RCPP` call this so an R error never crosses them.
+#' @param prefix model prefix
+#' @noRd
+.rxCompileJoinPrefixMsg <- function(prefix) {
+  tryCatch(
+    {
+      .rxCompileJoinPrefix(prefix)
+      ""
+    },
+    error = function(e) {
+      .m <- conditionMessage(e)
+      if (length(.m) != 1L || !nzchar(.m)) "error building model" else .m
+    }
+  )
+}
+
 #' Join the pending build of the model with this prefix (the C binding hooks)
 #' @param prefix model prefix (`trans["prefix"]`)
 #' @noRd
@@ -242,6 +303,24 @@
   if (is.null(.p)) {
     return(invisible())
   }
+  # a queued build starts now
+  if (is.null(.p$pid)) {
+    .rxCompileAsyncStart(dll)
+    .p <- .rxCompileAsyncEnv$pend[[dll]]
+  }
+  # wait, starting queued builds as slots free; an interrupt leaves the build
+  # pending (its process, lock and files untouched) to be joined again
+  # (re-read each time: a pump may reap this build and record its status)
+  while (is.null(.status <- .p$status)) {
+    .st <- sys::exec_status(.p$pid, wait = FALSE)
+    if (is.na(.st)) {
+      .rxCompileAsyncPump()
+      Sys.sleep(0.02)
+      .p <- .rxCompileAsyncEnv$pend[[dll]]
+    } else {
+      .p$status <- .st
+    }
+  }
   # off the list, and the C-side join hook off while this one loads: loading the
   # library assigns its pointers (rxAssignPtr), which would join all the others
   .rxCompileAsyncEnv$pend[[dll]] <- NULL
@@ -257,14 +336,6 @@
     },
     add = TRUE
   )
-  # a queued build starts now; the others may take the freed slots
-  if (is.null(.p$pid)) {
-    .rxCompileAsyncEnv$pend[[dll]] <- .p
-    .rxCompileAsyncStart(dll)
-    .p <- .rxCompileAsyncEnv$pend[[dll]]
-    .rxCompileAsyncEnv$pend[[dll]] <- NULL
-  }
-  .status <- if (is.null(.p$status)) sys::exec_status(.p$pid, wait = TRUE) else .p$status
   .rxCompileAsyncPump()
   .rd <- function(f) if (file.exists(f)) paste(readLines(f, warn = FALSE), collapse = "\n") else ""
   .stdout <- .rd(paste0(.p$tmp, ".out"))
@@ -295,7 +366,13 @@
   }
   .tmp <- try(dynLoad(.p$dll), silent = TRUE)
   if (inherits(.tmp, "try-error")) {
-    .bad("Error loading model (though dll exists)", kind = "load", detail = conditionMessage(attr(.tmp, "condition")))
+    # as a synchronous build: unload the rxode2 libraries and try once more
+    rxUnloadAll()
+    .tmp <- try(dynLoad(.p$dll), silent = TRUE)
+    if (inherits(.tmp, "try-error")) {
+      .bad("Error loading model (though dll exists)", kind = "load", detail = conditionMessage(attr(.tmp, "condition")))
+    }
+    warning("unloaded all rxode2 dlls before loading the current DLL", call. = FALSE)
   }
   .mvn <- sprintf("%smodel_vars", .p$prefix)
   if (!is.loaded(.mvn)) {

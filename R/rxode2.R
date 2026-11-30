@@ -2730,14 +2730,18 @@ rxCompile.rxModelVars <- function(
         # into the session (rstan::stan_model does, with a forced C++
         # -include), which otherwise makes this C compile die with
         # "compilation terminated"
-        if (is.null(package) && .rxCompileAsyncOn()) {
+        if (is.null(package) && is.null(dir) && getOption("rxode2.tempfiles", TRUE) && .rxCompileAsyncOn()) {
           # inside .rxCompileAsyncBegin(): build in the background (queued while the
           # build slots are busy); the library is loaded when it is joined (its first
-          # load, or .rxCompileAsyncEnd())
-          .async <- TRUE
-          # the model variables the library returns: codegen serialized this list
-          # (rxQs) into its model_vars(), which hands back rxQr() of those bytes
-          .allModVars <- rxQr(rxQs(.rxModelVarsLast))
+          # load, or .rxCompileAsyncEnd()).  Only in the model's own directory: a
+          # shared one has one Makevars/extraC.h that the next model rewrites.
+          # The model variables the library returns: a copy still registered for
+          # this prefix, as a synchronous build returns, else the list codegen
+          # serialized (rxQs) into its model_vars(), which hands back its rxQr()
+          .allModVars <- get0(sprintf("%smodel_vars", prefix), envir = rxModels_(), inherits = FALSE)
+          if (is.null(.allModVars) || !isTRUE(tryCatch(rxIsCurrent(.allModVars), error = function(e) FALSE))) {
+            .allModVars <- rxQr(rxQs(.rxModelVarsLast))
+          }
           .rxCompileAsyncAdd(list(
             dll = .cDllFile,
             tmp = file.path(.dir, .tmpDll),
@@ -2753,6 +2757,8 @@ rxCompile.rxModelVars <- function(
               env = Sys.getenv(c("R_MAKEVARS_USER", "BINPREF"), unset = NA_character_)
             )
           ))
+          # registered: the lock and Makevars now belong to the pending build
+          .async <- TRUE
           .rxCompileEnv$lst <- list()
           .rxCompileEnv$success <- TRUE
         } else {

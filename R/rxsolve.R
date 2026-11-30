@@ -3738,7 +3738,10 @@ rxSolveCacheEnv$.order <- character()
     }
   }
   .fc <- paste(.fc, collapse = "\n")
-  list(code = .fc, obj = rxode2(.fc))
+  .obj <- rxode2(.fc)
+  # the caller binds it at once (a background build would read as not loaded)
+  .rxCompileAsyncJoinModel(.obj)
+  list(code = .fc, obj = .obj)
 }
 
 #' The cached Jacobian-augmented model of a model
