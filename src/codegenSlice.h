@@ -641,9 +641,10 @@ static inline void cslSetup(void) {
 }
 
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
-// state, or on a line that calls something impure and so may read one?  States
-// reach the generated functions through their preludes, so a model line reads
-// a state by name and no model line assigns it.
+// state, on a line that calls something impure, or on a variable computed
+// outside that function (linCmt()), any of which may read one?  States reach
+// the generated functions through their preludes, so a model line reads a
+// state by name and no model line assigns it.
 static inline int cslTypeReadsState(int t) {
   int own = cslOwner(t);
   if (own < 0) return 1;
@@ -654,7 +655,15 @@ static inline int cslTypeReadsState(int t) {
   }
   cslClosure(&w);
   for (int i = 0; i < _csl.n; ++i) {
-    if (w.keep[i] && _csl.impure[i]) return 1;
+    // linCmt() reads the states of the linear compartments
+    if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
+  }
+  // a variable the lag function does not compute itself, such as linCmt()'s
+  for (int v = 0; v < _csl.h.n; ++v) {
+    if (!w.needed[v]) continue;
+    for (int k = _csl.dlStart[v]; k < _csl.dlStart[v + 1]; ++k) {
+      if (!w.emit[_csl.dl[k]]) return 1;
+    }
   }
   sbuf buf;
   sNull(&buf);
@@ -671,10 +680,12 @@ static inline int cslTypeReadsState(int t) {
 }
 
 // Does the parsed model's alag() read an ODE state (or call something impure)?
-// 1 when the model cannot be analyzed.
+// 1 when the model or the impure names cannot be read.
 static inline int cslAlagReadsState(void) {
   cslReset();
   cslLoadInfo();
+  // without the impure names a random draw or linCmt() would look pure
+  if (_cslImpure.cap == 0) return 1;
   cslBuild();
   int ret = _csl.ok ? cslTypeReadsState(ALAG) : 1;
   cslReset();

@@ -983,13 +983,17 @@
   for a bolus, and the infusion's stop moves with its start.  It read the
   initial state, so the infusion ran where the initial state put it.
 - An `alag()` that reads a state (directly, through another variable, or
-  possibly through a random draw or other impure call) is now read at the
-  data time of every dose it lags: the solve stops there for `addl` repeats,
-  with `addlKeepsCov = TRUE`, and for doses written with rxode2 `evid` codes,
-  as it already did for a data record's dose with `addlKeepsCov = FALSE`.
-  Such a dose took its lag from the initial state unless a record sat at its
-  data time.  `rxModelVars()$needSort` marks these models with bit 32; a
-  model saved before that mark keeps the earlier stops.
+  possibly through `linCmt()`, a random draw or another impure call) is now
+  read at the data time of every bolus, fixed-rate infusion, replacement or
+  multiplication it lags: the solve stops there for `addl` repeats, with
+  `addlKeepsCov = TRUE`, and for doses written with rxode2 `evid` codes, as
+  it already did for a data record's dose with `addlKeepsCov = FALSE`.  Such
+  a dose took its lag from the initial state unless a record sat at its data
+  time.  Fixed-duration and modeled `rate()`/`dur()` infusions do not get the
+  new stop: their stop is timed apart from their start, so moving the start
+  alone would change the amount they deliver.  `rxModelVars()$needSort`
+  marks these models with bit 32; a model saved before that mark keeps the
+  earlier stops.
 - An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
   longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
   after an `mtime()` no longer reads as an `alag()`; the marks now do not
