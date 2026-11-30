@@ -72,6 +72,7 @@ SEXP _rxode2_rxIndLinSteps(void);
 SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
 SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
+SEXP _rxode2_rxPeerSolveTeamTest(SEXP, SEXP, SEXP);
 SEXP _rxode2_eventSensDeactivate(void);
 SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
 SEXP _rxode2_eventSensShapeSave(void);
@@ -1089,6 +1090,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxIndLinExpStats", (DL_FUNC) &_rxode2_rxIndLinExpStats, 1},
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
     {"_rxode2_rxPeerSolveTest", (DL_FUNC) &_rxode2_rxPeerSolveTest, 2},
+    {"_rxode2_rxPeerSolveTeamTest", (DL_FUNC) &_rxode2_rxPeerSolveTeamTest, 3},
     {"_rxode2_eventSensDeactivate", (DL_FUNC) &_rxode2_eventSensDeactivate, 0},
     {"_rxode2_dop853PairsMin", (DL_FUNC) &_rxode2_dop853PairsMin, 1},
     {"_rxode2_eventSensShapeSave", (DL_FUNC) &_rxode2_eventSensShapeSave, 0},
@@ -1300,7 +1302,11 @@ void R_init_rxode2(DllInfo *info){
   // with no ODE states, an accessor index out of range): returns its message
   // and clears it, or NULL.  A caller that runs ind_solve() in its own loop
   // calls it on the main thread after the loop, as rxSolveWarnFlush(), and
-  // raises the message; until then a failed subject is all it sees.
+  // raises the message; until then a failed subject is all it sees, and a
+  // message it never takes is raised by the next rxSolve().  The returned
+  // pointer is valid until the next record.  The caller's threads must name
+  // themselves with setRxThreadId(): rxode2's libgomp cannot see another
+  // DLL's team, so without it a failure would be raised on the worker.
   R_RegisterCCallable("rxode2", "rxSolveErrTake", (DL_FUNC) &rxApiErrTakeImpl);
   R_RegisterCCallable("rxode2", "rxSetIdLvlFactors", (DL_FUNC) &rxSetIdLvlFactors);
   R_RegisterCCallable("rxode2", "logit", (DL_FUNC) &logit);

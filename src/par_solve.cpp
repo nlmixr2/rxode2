@@ -10002,6 +10002,43 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
   return ret;
 }
 
+// What _rxode2_rxPeerSolveTest() hands its serial solve and its cleanup
+struct rxPeerSolveData {
+  rx_solve *rx;
+  int pn, nsolve, nrow, p_jt;
+  t_dydt_liblsoda p_lls;
+  t_dydt_lsoda_dum p_lsoda;
+  t_jdum_lsoda p_jdum;
+  t_dydt p_dydt;
+  t_update_inis p_inis;
+  double *out;
+};
+
+static SEXP rxPeerSolveRun(void *data) {
+  rxPeerSolveData *d = (rxPeerSolveData*) data;
+  rx_solve *rx = d->rx;
+  int r = 0;
+  for (int j = 0; j < d->nsolve; j++) {
+    rx_solving_options_ind *ind = &(rx->subjects[j]);
+    ind->neqOverride = d->pn;
+    ind_solve(rx, (unsigned int)j, d->p_lls, d->p_lsoda, d->p_jdum, d->p_dydt, d->p_inis, d->p_jt);
+    rx_solving_options *op = rx->op;
+    for (int i = 0; i < ind->n_all_times; i++, r++) {
+      d->out[r] = ind->timeThread[ind->ix[i]];
+      d->out[d->nrow + r] = (double) getEvid(ind, ind->ix[i]);
+      double *yp = getSolve(i);
+      for (int k = 0; k < d->pn; k++) d->out[(R_xlen_t)(k + 2) * d->nrow + r] = yp[k];
+    }
+    ind->neqOverride = -1;
+  }
+  return R_NilValue;
+}
+
+static void rxPeerSolveReset(void *data) {
+  rxPeerSolveData *d = (rxPeerSolveData*) data;
+  for (int j = 0; j < d->nsolve; j++) d->rx->subjects[j].neqOverride = -1;
+}
+
 // Test hook: solve every subject of the current solve with a PEER model's
 // functions (state count `neqS`, parameters in the same order), the way
 // nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
@@ -10025,22 +10062,11 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   int nrow = 0;
   for (int j = 0; j < nsolve; j++) nrow += rx->subjects[j].n_all_times;
   SEXP ret = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)nrow * (pn + 2)));
-  double *out = REAL(ret);
+  rxPeerSolveData d = {rx, pn, nsolve, nrow, p_jt, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, REAL(ret)};
   assignFuns();
-  int r = 0;
-  for (int j = 0; j < nsolve; j++) {
-    rx_solving_options_ind *ind = &(rx->subjects[j]);
-    ind->neqOverride = pn;
-    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
-    rx_solving_options *op = rx->op;
-    for (int i = 0; i < ind->n_all_times; i++, r++) {
-      out[r] = ind->timeThread[ind->ix[i]];
-      out[nrow + r] = (double) getEvid(ind, ind->ix[i]);
-      double *yp = getSolve(i);
-      for (int k = 0; k < pn; k++) out[(R_xlen_t)(k + 2) * nrow + r] = yp[k];
-    }
-    ind->neqOverride = -1;
-  }
+  // a solve that raises an R error (a peer with no ODE states) still leaves
+  // every subject's neqOverride reset
+  R_ExecWithCleanup(rxPeerSolveRun, &d, rxPeerSolveReset, &d);
   SEXP dim = rx_protect.protect(Rf_allocVector(INTSXP, 2));
   INTEGER(dim)[0] = nrow;
   INTEGER(dim)[1] = pn + 2;
@@ -10048,7 +10074,79 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   return ret;
 }
 
+// Test hook: the peer solve of _rxode2_rxPeerSolveTest() on an OpenMP team of
+// nThreads (at most op->cores), each thread naming itself with
+// setRxThreadId() as an external driver such as nlmixr2est does.  A failure
+// that cannot be raised on a worker is recorded there; after the team, on the
+// main thread, this takes it as rxSolveErrTake() does.  Returns the recorded
+// message (NULL when none), whether a second take found nothing, each
+// subject's err and op->badSolve.  Nothing but the tests drives this.
+extern "C" SEXP _rxode2_rxPeerSolveTeamTest(SEXP trans, SEXP neqS, SEXP nThreadsS) {
+  rxProtect rx_protect;
+  rx_solve *rx = getRxSolve_();
+  int pn = Rf_asInteger(neqS);
+  if (rx == NULL || rx->subjects == NULL || rx->op == NULL ||
+      rxSolveIsSetup() == 0 || pn < 0 || pn > rx->op->neq) {
+    return R_NilValue;
+  }
+  rx_solving_options *op = rx->op;
+  int nt = Rf_asInteger(nThreadsS);
+  if (nt < 1) nt = 1;
+  if (op->cores > 0 && nt > op->cores) nt = op->cores;
+  const char *lib = CHAR(STRING_ELT(trans, 0));
+  t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
+  t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));
+  t_dydt_lsoda_dum p_lsoda = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));
+  t_jdum_lsoda p_jdum = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));
+  t_dydt_liblsoda p_lls = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));
+  int p_jt = (strcmp(CHAR(STRING_ELT(trans, 1)), "fulluser") == 0) ? 1 : 2;
+  int nsolve = (int)(rx->nsim * rx->nsub);
+  for (int j = 0; j < nsolve; j++) {
+    rx->subjects[j].neqOverride = pn;
+    rx->subjects[j].err = 0;
+  }
+  op->badSolve = 0;
+  assignFuns();
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nt)
+  {
+    setRxThreadId(omp_get_thread_num());
+#pragma omp for schedule(static)
+    for (int j = 0; j < nsolve; j++) {
+      ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    }
+    setRxThreadId(-1);
+  }
+#else
+  for (int j = 0; j < nsolve; j++) {
+    ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+  }
+#endif
+  for (int j = 0; j < nsolve; j++) rx->subjects[j].neqOverride = -1;
+  const char *m = rxApiErrTakeImpl();
+  SEXP msg = rx_protect.protect(m == NULL ? R_NilValue : Rf_mkString(m));
+  SEXP again = rx_protect.protect(Rf_ScalarLogical(rxApiErrTakeImpl() == NULL));
+  SEXP err = rx_protect.protect(Rf_allocVector(INTSXP, nsolve));
+  for (int j = 0; j < nsolve; j++) INTEGER(err)[j] = rx->subjects[j].err;
+  SEXP bad = rx_protect.protect(Rf_ScalarLogical(op->badSolve != 0));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 4));
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 4));
+  SET_VECTOR_ELT(ret, 0, msg);
+  SET_STRING_ELT(nm, 0, Rf_mkChar("msg"));
+  SET_VECTOR_ELT(ret, 1, again);
+  SET_STRING_ELT(nm, 1, Rf_mkChar("again"));
+  SET_VECTOR_ELT(ret, 2, err);
+  SET_STRING_ELT(nm, 2, Rf_mkChar("err"));
+  SET_VECTOR_ELT(ret, 3, bad);
+  SET_STRING_ELT(nm, 3, Rf_mkChar("badSolve"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
+
 extern "C" void par_solve(rx_solve *rx) {
+  // an R error raised on the main thread inside a one-thread liblsoda loop
+  // (e.g. "supplied NA time") leaves it by longjmp with the flag still set
+  _rxLsodaInLoop = 0;
   _isRstudio = isRstudio();
   setRstudioPrint(_isRstudio);
   par_progress_1=0;

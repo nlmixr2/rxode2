@@ -14,10 +14,10 @@ rxTest({
   # from a worker when TRUE.  Nothing else can provoke this: every ordinary path
   # reaches these accessors with an index its own loop bound already made valid.
 
-  .solve <- function() {
+  .solve <- function(method = "liblsoda") {
     .m <- rxode2({ d/dt(a) <- -0.1 * a })
     .ev <- data.frame(id = rep(1:3, each = 3), time = rep(c(0, 1, 2), 3), amt = 0, evid = 0, cmt = "a")
-    invisible(rxSolve(.m, NULL, .ev, cores = 2, returnType = "data.frame"))
+    invisible(rxSolve(.m, NULL, .ev, cores = 2, method = method, returnType = "data.frame"))
   }
 
   test_that("a bad index raises directly when there is no region to unwind", {
@@ -39,13 +39,16 @@ rxTest({
 
   test_that("the recorded error surfaces at the next serial boundary", {
     skip_if_not(rxCores() >= 2L, "needs 2 threads")
-    .drain()
-    .solve()
-    invisible(.Call("_rxode2_rxApiErrTest_", TRUE, PACKAGE = "rxode2"))
-    # rxSolve() reports it beside the existing op->abort check
-    expect_error(.solve(), "getIndIx")
-    # and it is cleared, so the next solve is unaffected (it still prints the
-    # ordinary solve messages, so this asserts no ERROR, not silence)
-    expect_error(.solve(), NA)
+    # liblsoda raises it after its subject loop; another method, beside the
+    # op->abort check in rxSolve()
+    for (.method in c("liblsoda", "dop853")) {
+      .drain()
+      .solve()
+      invisible(.Call("_rxode2_rxApiErrTest_", TRUE, PACKAGE = "rxode2"))
+      expect_error(.solve(.method), "getIndIx", label = .method)
+      # and it is cleared, so the next solve is unaffected (it still prints the
+      # ordinary solve messages, so this asserts no ERROR, not silence)
+      expect_error(.solve(.method), NA, label = .method)
+    }
   })
 })
