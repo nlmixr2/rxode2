@@ -1349,7 +1349,8 @@
     )
   }
   if (!is.null(map$map3)) {
-    stop("event sensitivities: third order (calcSens3) at a moving mtime() is not supported", call. = FALSE)
+    # third order: the comparison keeps the smoothed step derivative (.rxMtimeThirdWarn())
+    return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
     stop(
@@ -1429,6 +1430,40 @@
     }
   }
   invisible(TRUE)
+}
+
+#' Warn about a moving mtime() at third order
+#'
+#' Third order has no exact jump at a moving mtime(): a comparison with the
+#' variable keeps the smoothed step derivative (as on main), so the
+#' sensitivities there are approximate.  One warning names the mtime()
+#' variables that move with the sensitivity parameters.
+#'
+#' @param model symengine environment
+#' @param params sensitivity parameters
+#' @return the names of the approximate mtime() variables, invisibly
+#' @noRd
+.rxMtimeThirdWarn <- function(model, params) {
+  .p <- .rxSEres(params)
+  .hit <- vapply(
+    model$..mtimeOrd,
+    function(.v) {
+      .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = model)
+      any(.rxEventSensFreeSyms(.e) %in% .p)
+    },
+    logical(1)
+  )
+  .v <- as.character(model$..mtimeOrd[.hit])
+  if (length(.v) > 0L) {
+    warning(
+      "third order sensitivities: no exact switch time for mtime(",
+      paste0(.v, collapse = "), mtime("),
+      "); its sensitivity uses the smoothed step and is approximate ",
+      "(first and second order are exact)",
+      call. = FALSE
+    )
+  }
+  invisible(.v)
 }
 
 #' Inline the mtime() variables in event-sensitivity expressions

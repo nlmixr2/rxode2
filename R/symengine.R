@@ -1611,7 +1611,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## for one translated as usual.
 .rxToSEMtimeCmp <- function(x, envir) {
   .mt <- envir$..mtimeOrd
-  if (length(.mt) == 0L) {
+  if (length(.mt) == 0L || isTRUE(.rxSEstate$mtimeSmooth)) {
     return(list(NULL, NULL))
   }
   .isT <- function(a) is.name(a) && as.character(a) %in% c("t", "time", "rx_time_pk")
