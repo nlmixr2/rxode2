@@ -8,6 +8,34 @@
   (`-1`) or duration (`-2`) the model does not define.
   `rxSolve(checkModeledRateDur = FALSE)` (and
   `etTrans(checkModeledRateDur = FALSE)`) turns the check off (#1794).
+- Model statements whose value cannot change within a subject -- they read
+  no time, state, random draw or smoothly interpolated (linear, spline,
+  pchip) covariate, directly or through earlier statements, including if/else
+  blocks with such a condition -- are computed once per subject instead of in
+  every right-hand-side and output call, and again only when a
+  locf/nocb/midpoint covariate they read changes.  This covers the log-normal
+  individual parameters (`exp(theta + eta)`) and the parameter-only
+  expressions of FOCEi sensitivity models.  The values are recomputed after
+  each subject initialization; `options(rxode2.subjConstCovKey = FALSE)` runs
+  statements reading a time-varying covariate per call instead, and
+  `options(rxode2.subjConst = FALSE)` turns this off (#1726).  User R
+  functions, `rxFun()` C functions and other packages' C functions count as
+  depending only on their arguments; register one with `rxImpureFun()` to
+  keep its lines per call.
+
+- `rxOptExpr()` gives an expensive call (`exp()`, `log()`, `pow()`, ...) its own
+  temporary by default, even when it appears only once
+  (`options(rxode2.optExprExpensive = FALSE)` restores the old behavior), so a
+  parameter-only call inside `d/dt()` or another per-call line becomes a
+  statement the subject-level values compute once per subject (#1726).
+
+- Downstream packages that run several models on one solve enable each for
+  the solve with `rxSubjConstEnable()`, give each its own block of
+  subject-level values with `rxSetIndCache()`, and clear an individual's
+  values after changing its parameters with `rxSubjConstClear()`
+  (function-pointer slots 114-116, #1726).  A model not enabled computes every
+  statement per call, as before.
+
 - `simeta(n)` and `simeps(n)` re-simulate only the `n`-th ETA/EPS inside a
   model, keeping the others; a correlated element is drawn conditional on
   the others.  The index counts the omega/sigma as given, before items with
@@ -289,6 +317,20 @@
 - `_update_par_ptr()`, called by every generated model function, returns
   before its steady-state time check when the model has no covariates (#1726).
 
+- `rxSolve()` defaults `indOwnAlloc` to `NA`, as `rxControl()` documents: each
+  individual gets its own arrays only when the model can push events
+  (`evid_()`, `bolus()`, ...); other models use the shared buffer.  The
+  default had been `TRUE`, which `rxMemoryEstimate()` did not count.
+
+- Setting up a subject reads the thread id once instead of once per
+  per-thread buffer.  The id is thread-local storage in a `dlopen()`ed
+  library, which older glibc (2.35, for one) serves on a slow path for the
+  rest of the session once a later library with thread-local storage loads.
+  The subject also records its thread slot (`ind->solveThread`), read by
+  `rxode2IndSolveThread()` (function-pointer slot 117), so code called per
+  record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
+  without that read (#1726, #1896).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather
@@ -321,6 +363,11 @@
   longer runs the advance to `maxSS` (#1797).
 
 ## Bug fixes
+
+- The discrete adjoint (`dop853s` and the other `rk4s` solvers) now includes the
+  modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
+  gradient with respect to a parameter of `f()` on that compartment was missing
+  it.
 
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
