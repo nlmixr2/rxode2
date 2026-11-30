@@ -142,4 +142,78 @@ rxTest({
     expect_false(any(c("lMtt", "lKtr", "Mtt", "Ktr") %in% .restored$iniDf$name))
     expect_error(.restored |> removeTransitAnalytic(), regexp = "no transit")
   })
+
+  test_that("transitDose() makes a phantom dose without an EVID column and for EVID=4", {
+    res <- res0 |> addTransitAnalytic()
+    d <- data.frame(id = 1, time = c(0, 1, 2), amt = c(100, 0, 0), cmt = "depot")
+    expect_equal(etTrans(d, res)$EVID[1], 150)
+    d4 <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 24, 25),
+      amt = c(100, 0, 0, 100, 0),
+      evid = c(1, 0, 0, 4, 0),
+      cmt = "depot"
+    )
+    .ev <- etTrans(d4, res)$EVID
+    expect_equal(sum(.ev == 150), 2L)
+    expect_false(101 %in% .ev)
+  })
+
+  test_that("an analytic transit first path keeps a zero-order second path's infusion", {
+    .common <- c(
+      lka = log(1.2),
+      lcl = log(0.1),
+      lvc = log(10),
+      ltk0 = log(2),
+      logitfDepot = logit(0.6),
+      propSd = 0.5
+    )
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(0.5, 1, 2, 4, 8, 24))
+    .ode <- res0 |> addTransit(3) |> addSecondAbsorption(type = "zero", f1 = 0.6)
+    .sOde <- as.data.frame(rxode2::rxSolve(.ode, e, params = c(.common, lktr = log(0.8))))
+    .analytic <- res0 |> addTransitAnalytic() |> addSecondAbsorption(type = "zero", f1 = 0.6)
+    .sAnalytic <- as.data.frame(rxode2::rxSolve(
+      .analytic,
+      e,
+      params = c(.common, lMtt = log(3 / 0.8), lKtr = log(0.8))
+    ))
+    expect_equal(.sAnalytic$central, .sOde$central, tolerance = 1e-6)
+  })
+
+  test_that("removeTransitAnalytic restores the split fraction on depot", {
+    .split <- res0 |>
+      addTransitAnalytic() |>
+      addSecondAbsorption(type = "first", delay = "lag", f1 = 0.6)
+    .restored <- .split |> removeTransitAnalytic()
+    expect_equal(modelExtract(.restored, "f(depot)"), "f(depot) <- fDepot")
+    .plain <- res0 |> addSecondAbsorption(type = "first", delay = "lag", f1 = 0.6)
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 2, 4, 8, 24))
+    .p <- c(
+      lka = log(1.2),
+      lka2 = log(0.9),
+      lcl = log(0.1),
+      lvc = log(10),
+      logitfDepot = logit(0.6),
+      propSd = 0.5
+    )
+    .pLag <- .plain$iniDf$name[grepl("lag", .plain$iniDf$name, ignore.case = TRUE)]
+    .p[.pLag] <- log(0.5)
+    expect_equal(
+      as.data.frame(rxode2::rxSolve(.restored, e, params = .p))$central,
+      as.data.frame(rxode2::rxSolve(.plain, e, params = .p))$central,
+      tolerance = 1e-6
+    )
+  })
+
+  test_that("a split steady-state bolus into a transitDose() target keeps its flag", {
+    .m <- res0 |>
+      addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic", f1 = 0.6)
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot", ss = 1, ii = 24) |>
+      rxode2::et(c(1, 2))
+    .t <- etTrans(e, .m)
+    .flg <- .t$EVID[.t$EVID > 100] %% 100
+    expect_false(50 %in% .flg)
+  })
 })

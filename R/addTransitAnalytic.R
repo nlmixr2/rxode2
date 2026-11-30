@@ -139,6 +139,16 @@ removeTransitAnalytic <- function(ui, depot = "depot", mtt = "Mtt", Ktr = "Ktr",
     stop("no transit() input on '", depot, "'", call. = FALSE)
   }
   .modelLines[[.w]][[3L]] <- .stripped
+  # a split model moved f(depot) into transit()'s bioavailability; put it
+  # back now that depot doses are ordinary boluses again
+  .bio <- .transitInputBio(.rhs)
+  if (!is.null(.bio)) {
+    .modelLines <- c(
+      .modelLines[seq_len(.w)],
+      list(as.call(list(as.name("<-"), str2lang(paste0("f(", depot, ")")), .bio))),
+      .modelLines[-seq_len(.w)]
+    )
+  }
   .tLine <- paste0("transitDose(", depot, ")")
   .modelLines <- Filter(function(l) deparse1(l) != .tLine, .modelLines)
   .ui <- rxUiDecompress(.ui)
@@ -156,6 +166,26 @@ removeTransitAnalytic <- function(ui, depot = "depot", mtt = "Mtt", Ktr = "Ktr",
     return(as.call(list(as.name("-"), term, rhs[[2L]])))
   }
   as.call(list(as.name("+"), term, rhs))
+}
+
+# the bioavailability argument of the first transit() call, or NULL
+.transitInputBio <- function(expr) {
+  if (!is.call(expr)) {
+    return(NULL)
+  }
+  if (identical(as.character(expr[[1L]]), "transit")) {
+    if (length(expr) >= 4L) {
+      return(expr[[4L]])
+    }
+    return(NULL)
+  }
+  for (.i in seq_along(expr)[-1L]) {
+    .b <- .transitInputBio(expr[[.i]])
+    if (!is.null(.b)) {
+      return(.b)
+    }
+  }
+  NULL
 }
 
 # drop transit() calls from an additive expression, keeping the signs of
