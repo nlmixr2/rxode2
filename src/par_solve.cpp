@@ -2163,6 +2163,22 @@ static inline void refreshRateInfusionStop(rx_solve *rx, rx_solving_options *op,
   }
 }
 
+// Records whose lag refreshLagTimesIfNeeded() never re-applies, by evid:
+// observations, evid 9, resets (cmt=-1 would index _alag[-1] in RxLag) and
+// mtime records (recomputeMtimeIfNeeded handles those).
+static inline int lagRefreshSkipsEvid(int evid) {
+  return isObs(evid) || evid == 9 || evid == 3 || (evid >= 10 && evid <= 99);
+}
+
+// Records whose lag refreshLagTimesIfNeeded() never re-applies, by kind:
+// modeled stops store absolute times, and a fixed-rate infusion's stop is timed
+// from its start (lagged start + F*dur), so it moves with its start instead.
+static inline int lagRefreshSkipsKind(rx_solving_options_ind *ind, int raw,
+                                      int whI, int wh0) {
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 1;
+  return whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0));
+}
+
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
                                           rx_solving_options_ind *ind,
                                           double *yp, int nextI,
@@ -2180,16 +2196,10 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
     int evid = getEvid(ind, raw);
-    if (isObs(evid) || evid == 9) continue;
-    if (evid == 3) continue;  // reset event: cmt=-1 would cause _alag[-1] UB in RxLag
-    if (evid >= 10 && evid <= 99) continue;  // mtime handled by recomputeMtimeIfNeeded
+    if (lagRefreshSkipsEvid(evid)) continue;
     int wh, cmt, wh100, whI, wh0;
     getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-    // Stop events store absolute times; lag must not be re-applied
-    if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) continue;
-    // A fixed-rate infusion's stop is timed from its start (lagged start + F*dur),
-    // so it moves with its start below rather than at its own data time.
-    if (whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0))) continue;
+    if (lagRefreshSkipsKind(ind, raw, whI, wh0)) continue;
     // Set ind->idx to j (ix[] position) so _update_par_ptr reads covariates at the
     // correct event position (getValue uses y[ind->ix[ind->idx]] = y[raw]).
     ind->idx = j;
