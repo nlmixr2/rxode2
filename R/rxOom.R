@@ -228,19 +228,26 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     .fail(paste0("the manifest '", .manifest, "' is a directory"))
   }
   # open the manifest path itself (a sibling probe misses its name, a symlink
-  # or a lock); append to an existing one so it is not truncated
-  if (file.exists(.manifest) || nzchar(Sys.readlink(.manifest))) {
-    .ok <- tryCatch(
+  # or a lock); append to an existing one so it is not truncated, otherwise
+  # create it (or a dangling link's target) and remove it again
+  if (file.exists(.manifest)) {
+    .ok <- suppressWarnings(tryCatch(
       {
         close(file(.manifest, open = "ab"))
         TRUE
       },
-      error = function(e) FALSE,
-      warning = function(w) FALSE
-    )
+      error = function(e) FALSE
+    ))
   } else {
-    .ok <- suppressWarnings(file.create(.manifest, showWarnings = FALSE))
-    unlink(.manifest, expand = FALSE)
+    # Sys.readlink() is NA for a missing path and "" for a non-link
+    .target <- Sys.readlink(.manifest)
+    .probe <- if (isTRUE(nzchar(.target, keepNA = TRUE))) {
+      if (grepl("^(/|[A-Za-z]:)", .target)) .target else file.path(.dir, .target)
+    } else {
+      .manifest
+    }
+    .ok <- suppressWarnings(file.create(.probe, showWarnings = FALSE))
+    unlink(.probe, expand = FALSE)
   }
   if (!isTRUE(.ok)) {
     .fail(paste0("cannot write the manifest '", .manifest, "'"))

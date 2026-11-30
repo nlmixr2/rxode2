@@ -175,19 +175,50 @@ test_that("rxSolve with file overwrites a writable manifest in a read-only direc
   })
 })
 
-test_that("rxSolve with file leaves nothing but the manifest in a bracketed directory (#1969)", {
+test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
+  .root <- tempfile("oomprobe")
+  dir.create(.root)
+  on.exit(unlink(.root, recursive = TRUE), add = TRUE)
+
+  # a new manifest is created to probe and removed again; a bracketed
+  # directory is not globbed
+  for (.dir in file.path(.root, c("plain", "study[1]"))) {
+    .rxOomPrefixDir(file.path(.dir, "pk"))
+    expect_true(dir.exists(.dir))
+    expect_identical(list.files(.dir), character(0))
+  }
+
+  # an existing manifest is checked without truncating it
+  .old <- file.path(.root, "plain", "old")
+  writeLines("x", paste0(.old, "_manifest.rds"))
+  .rxOomPrefixDir(.old)
+  expect_identical(readLines(paste0(.old, "_manifest.rds")), "x")
+
+  # nor is a manifest left behind when the solve stops after the check
   rxTest({
     mod <- rxode2({
       d/dt(A) <- -k * A
     })
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
-
-    .dir <- file.path(tempfile("oombr"), "study[1]")
-    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
-    out <- rxSolve(mod, c(k = 0.1), et_pop, file = file.path(.dir, "pk"), chunkSize = 5L)
-    expect_s3_class(out, "rxSolveOom")
-    expect_identical(list.files(.dir), "pk_manifest.rds")
+    .prefix <- file.path(.root, "nsub", "pk")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L, nSub = 20L),
+      "nSub"
+    )
+    expect_identical(list.files(dirname(.prefix)), character(0))
   })
+
+  # a dangling symlink is probed through its target, which is removed again
+  skip_on_os("windows")
+  .link <- file.path(.root, "link")
+  dir.create(.link)
+  file.symlink("target.rds", file.path(.link, "pk_manifest.rds"))
+  .rxOomPrefixDir(file.path(.link, "pk"))
+  expect_false(file.exists(file.path(.link, "target.rds")))
+  expect_identical(list.files(.link), "pk_manifest.rds")
+  # one whose target cannot be written is refused
+  file.symlink(file.path(.root, "missing", "x.rds"), file.path(.link, "bad_manifest.rds"))
+  expect_error(.rxOomPrefixDir(file.path(.link, "bad")), "cannot write the manifest")
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {
