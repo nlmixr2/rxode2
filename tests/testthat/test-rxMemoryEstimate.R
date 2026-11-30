@@ -997,6 +997,23 @@ rxTest({
     expect_equal(as.numeric(.adj$total), sum(vapply(.comps, as.numeric, numeric(1))))
   })
 
+  test_that("the out-of-memory chunk size counts every study of a chunk subject (nStud)", {
+    .m <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+    })
+    .ev <- as.data.frame(et(amt = 100, ii = 12, addl = 2) |> et(seq(0, 24, by = 1)) |> et(id = 1:2000))
+    local_mocked_bindings(.getFreeRamBytes = function() 2e9)
+    .one <- .rxOomChunkSize(.m, .ev, rxControl(cores = 1L))
+    .ten <- .rxOomChunkSize(.m, .ev, rxControl(cores = 1L, nStud = 10L))
+    expect_gt(.one, 10L)
+    ## each chunk subject is solved ten times (the event data is shared, so
+    ## not quite a tenth)
+    expect_lt(.ten, .one / 5)
+    expect_gt(.ten, .one / 20)
+  })
+
   test_that("the out-of-memory chunk size counts the per-thread adjoint arena as fixed", {
     .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
     .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 6, 12)) |> et(id = 1:2000))
