@@ -1914,6 +1914,21 @@ extern "C" int rxode2IndSolveThread(rx_solving_options_ind *ind) {
   return ind->solveThread;
 }
 
+// The linCmt() carry fields rxode2lincmt reads (pointer-table slots
+// 118-120), as accessors rather than host-table rows so a released rxode2
+// still compiles against rxode2lincmt's headers
+extern "C" int rxode2IndNAllTimes(rx_solving_options_ind *ind) {
+  return ind->n_all_times;
+}
+
+extern "C" int rxode2OpNumLinCarry(rx_solving_options *op) {
+  return op->numLinCarry;
+}
+
+extern "C" int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind) {
+  return &ind->linCmtCarryRow;
+}
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
