@@ -39,6 +39,21 @@ static inline void recordIndLinRef(int symbolIx) {
   tb.stmtRn[tb.curStmt]++;
 }
 
+// Line tags for the subject-level lines (#1726): a reserved name other than an
+// M_ constant (t, time, amt, tlast, newind, rxFlag, mix*, ...), THETA[]/ETA[],
+// or a name the printer maps to solver state makes the line time-varying.
+static inline void scTagIdentifier(int symbolIx, const char *value) {
+  if (symbolIx < 0) {
+    if (!tb.fn && strncmp(value, "M_", 2) &&
+        (isReservedVariable(value) || strchr(value, '[') != NULL)) {
+      scMarkTime();
+    }
+    return;
+  }
+  if (!rxstrcmpi("CMT", value) || isTbsVar(value)) scMarkTime();
+  scRecordRead(symbolIx);
+}
+
 static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
   // Handles identifiers, add it as a symbol if needed.
   if (isIdentifier(ni, name)) {
@@ -76,6 +91,7 @@ static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
     // A no-op outside an indLin() forcing / an assignment right-hand side; it
     // only feeds modelVars$indLin$wIndLin.
     recordIndLinRef(symbolIx);
+    scTagIdentifier(symbolIx, value);
   } else if (nodeHas(relational_op)) {
     // Relational operators include assignments
     // These secondary assignments are not supported
@@ -142,6 +158,7 @@ static inline int handleTheta(nodeInfo ni, char *name, D_ParseNode *xpn) {
     if (new_or_ith(_gbuf.s)){
       addSymbolStr(_gbuf.s);
     }
+    scRecordName(_gbuf.s);
     sAppend(&sb,"_THETA_%s_",v);
     sAppend(&sbDt,"_THETA_%s_",v);
     sAppend(&sbt,"THETA[%s]",v);
@@ -162,6 +179,7 @@ static inline int handleEta(nodeInfo ni, char *name, D_ParseNode *xpn) {
     if (new_or_ith(_gbuf.s)){
       addSymbolStr(_gbuf.s);
     }
+    scRecordName(_gbuf.s);
     sAppend(&sb, "_ETA_%s_",v);
     sAppend(&sbDt, "_ETA_%s_",v);
     sAppend(&sbt,"ETA[%s]",v);
