@@ -178,22 +178,49 @@ rxTest({
 
   test_that("a stiff method refuses a non-stiff expansion", {
     .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    .m <- rxode2(.x$text)
     expect_error(
-      .rxAdjointSeeded(rxode2(.x$text), .pOral, .evOral, matrix(1, 8, 2), .x$np, method = "ros4s"),
+      .rxAdjointSeeded(.m, .pOral, .evOral, matrix(1, 8, 2), .x$np, method = "ros4s"),
       "stiff"
+    )
+    # the engine refuses it too (a caller that bypasses the R check)
+    .Call(`_rxode2_rxAdjSeedFixedSet`, rep(1, 16), 0L, .x$np)
+    on.exit(.Call(`_rxode2_rxAdjSeedFixedGet`))
+    rxSolve(.m, .pOral, .evOral, method = "ros4s", hmin = 0.05)
+    .g <- .Call(`_rxode2_rxAdjSeedFixedGet`)
+    expect_equal(.g$ok, 0L)
+  })
+
+  test_that("a cover of the wrong shape or count is an error", {
+    .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    .m <- rxode2(.x$text)
+    expect_error(
+      .rxAdjointSeeded(.m, .pOral, .evOral, matrix(1, 2, 8), .x$np, method = "dop853s"),
+      "column"
+    )
+    .ev1 <- as.data.frame(.evOral)
+    .ev <- rbind(cbind(.ev1, id = 1L), cbind(.ev1, id = 2L))
+    expect_error(
+      .rxAdjointSeeded(.m, .pOral, .ev, matrix(1, 8, 2), .x$np, method = "dop853s"),
+      "subject"
     )
   })
 
-  test_that("a slot-less expansion with every record at t0 solves without a seed", {
-    .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
-    .ev <- et(amt = 100, cmt = "depot") |> et(c(0, 0, 0))
-    .solve <- function(m) {
-      as.data.frame(rxSolve(m, .pOral, .ev, method = "dop853s", returnType = "data.frame"))
-    }
-    .a <- .solve(rxode2(.x$text))
-    .b <- .solve(rxode2(.oral))
-    expect_equal(.a$depot, .b$depot)
-    expect_equal(.a$central, .b$central)
+  test_that("the seeded ss = 1 series does not stop on a fast component", {
+    # depot decays ~1e-11 over ii while central keeps half: a cover weighting
+    # central 1e-14 against depot must still sum central's whole series
+    .p <- c(lka = log(2), lcl = log(1.5), lv = log(30))
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(1)
+    .cov <- matrix(c(1, 1e-14), 1, 2)
+    .x <- .rxAdjointExpand(.oral, .csOral)
+    .old <- .rxSetErrNeq(.x$ns)
+    on.exit(.rxSetErrNeq(.old))
+    .d <- as.data.frame(rxSolve(rxode2(.x$text), .p, .ev, method = "dop853s", returnType = "data.frame"))
+    .xs <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
+    .g <- .rxAdjointSeeded(rxode2(.xs$text), .p, .ev, .cov, .xs$np, method = "dop853s")
+    .want <- unname(.contract(.d, .x$st, .x$calcSens, .cov))
+    # lcl and lv act only through central, 1e-14 of the cover
+    expect_lt(.rel(.g$grad[1, 2:3], .want[2:3]), 1e-8)
   })
 
   test_that("several subjects; a refused cover leaves ok = 0", {

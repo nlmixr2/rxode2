@@ -1176,6 +1176,17 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   } else {
     cover <- lapply(cover, as.matrix)
   }
+  # the engine only checks each cover's length: a transposed cover would pass
+  .st <- rxModelVars(object)$state
+  .nBase <- sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  if (any(vapply(cover, ncol, integer(1)) != .nBase)) {
+    stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
+  }
+  .ev <- as.data.frame(events)
+  .id <- which(tolower(names(.ev)) == "id")
+  if (length(.id) == 1L && length(cover) < length(unique(.ev[[.id]]))) {
+    stop("'cover' needs one matrix per subject", call. = FALSE)
+  }
   .len <- vapply(cover, length, integer(1))
   .off <- as.integer(cumsum(c(0L, .len))[seq_along(cover)])
   .flat <- as.double(unlist(lapply(cover, function(m) as.vector(t(m)))))

@@ -7985,6 +7985,38 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // ss1 IC terms.  All ss-period Jacobians are transposed with the tableau Tss used
 // to RECORD the ss period (for a composite solve that is the primary explicit
 // tableau, e.g. dop853 -- a stiff/implicit primary never reaches this fill).
+// Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
+// solve the callback returns one covector per observation (evid 0) over the base
+// states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
+// instead of the rx__sens_* slots and sets ok[cSub] = 1.
+static rxAdjSeedFn_t _rxAdjSeedFn = NULL;
+static void *_rxAdjSeedCtx = NULL;
+static double *_rxAdjSeedOut = NULL;
+static int *_rxAdjSeedOk = NULL;
+extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
+  _rxAdjSeedFn = fn; _rxAdjSeedCtx = ctx; _rxAdjSeedOut = out; _rxAdjSeedOk = ok;
+}
+static inline bool rk4sSeedActive() { return _rxAdjSeedFn != NULL && _rxAdjSeedOut != NULL; }
+
+// The window-start ss=1 geometric series of costate lam: series(nu, tol) sums
+// sum_g (M^T)^g nu until |nu|_1 < tol.  A full-trajectory sweep starts from a unit
+// covector: one series, absolute cutoff.  A seeded sweep runs one series per
+// component with a cutoff relative to it, so the result stays linear in lam (one
+// shared cutoff truncates a slow component next to a large fast one).
+template <class Series>
+static inline void rk4sSsSeries(const std::vector<double> &lam, int nBase, Series series) {
+  if (!rk4sSeedActive()) {
+    std::vector<double> nu(lam.begin(), lam.begin() + nBase);
+    series(nu, 1e-14);
+    return;
+  }
+  for (int k = 0; k < nBase; ++k) {
+    if (lam[k] == 0.0) continue;
+    std::vector<double> nu(nBase, 0.0); nu[k] = lam[k];
+    series(nu, 1e-14 * fabs(lam[k]));
+  }
+}
+
 struct rk4sSsIc {
   int nBase = 0, np = 0, sN = 0, nfx = 0, nfp = 0, maxGeo = 0;
   const rk4s_rec *ssRec = NULL, *ss2Rec = NULL; rksTableau Tss;
@@ -8405,33 +8437,20 @@ struct rk4sSsIc {
   // the window starts from a steady state (ss=1), not the model initial conditions
   bool fromSteadyState() const { return haveMono || haveCont; }
   void applyWindowIC(std::vector<double> &lam, std::vector<double> &mu) {
-    if (haveMono) { std::vector<double> nu(lam.begin(), lam.begin()+nBase), muAdd(np, 0.0);
+    if (haveMono) { std::vector<double> muAdd(np, 0.0);
       StiffPeriod *SP = stiff() ? &ssStiff : NULL;
-      // cutoff relative to the incoming costate (a seeded sweep carries the caller's scale)
-      double n0 = 0; for (int j = 0; j < nBase; ++j) n0 += fabs(nu[j]);
-      addFTerm(0, wsFCmt, wsFAmt, nu, muAdd);
-      for (int git = 0; git < maxGeo && n0 > 0; ++git) { periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, SP, haveWsFC ? &wsFC : NULL);
-        addFTerm(git + 1, wsFCmt, wsFAmt, nu, muAdd);
-        double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<1e-14*n0) break; }
+      rk4sSsSeries(lam, nBase, [&](std::vector<double> &nu, double tol) {
+        addFTerm(0, wsFCmt, wsFAmt, nu, muAdd);
+        for (int git = 0; git < maxGeo; ++git) { periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, SP, haveWsFC ? &wsFC : NULL);
+          addFTerm(git + 1, wsFCmt, wsFAmt, nu, muAdd);
+          double n2=0; for (int j=0;j<nBase;++j) n2+=fabs(nu[j]); if (n2<tol) break; }
+      });
       for (int p = 0; p < np; ++p) mu[p] += muAdd[p];
     } else if (haveCont) { std::vector<double> w(lam.begin(), lam.begin()+nBase);
       luSolveT(FXc.data(), nBase, contPiv.data(), w.data());
       for (int p = 0; p < np; ++p) { double s=0; for (int j=0;j<nBase;++j) s+=w[j]*contFP[j*np+p]; mu[p]-=s; } }
   }
 };
-
-// Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
-// solve the callback returns one covector per observation (evid 0) over the base
-// states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
-// instead of the rx__sens_* slots and sets ok[cSub] = 1.
-static rxAdjSeedFn_t _rxAdjSeedFn = NULL;
-static void *_rxAdjSeedCtx = NULL;
-static double *_rxAdjSeedOut = NULL;
-static int *_rxAdjSeedOk = NULL;
-extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
-  _rxAdjSeedFn = fn; _rxAdjSeedCtx = ctx; _rxAdjSeedOut = out; _rxAdjSeedOk = ok;
-}
-static inline bool rk4sSeedActive() { return _rxAdjSeedFn != NULL && _rxAdjSeedOut != NULL; }
 
 // The backward sweeps of a fill.  stepT(n, lam, mu) transposes step n,
 // seedJ(i, step, lam, mu) applies record i's coincident jumps to its seed,
@@ -8471,6 +8490,10 @@ static void rk4sSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int 
     }
     return;
   }
+  // a stiff method (Rosenbrock / implicit, or a composite's stiff secondary) needs
+  // the stiff expansion's dJ/dtheta: without it the transpose drops terms, so refuse
+  auto stiffCode = [](int m) { return m == 213 || (m >= 231 && m <= 238); };
+  if (op->adjJpOff < 0 && (stiffCode(op->stiff) || stiffCode(op->stiff2))) return;
   // observation records only: other isObs() records (evid 2) carry no data
   std::vector<int> obsI;
   for (int i = 0; i < ind->n_all_times; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsI.push_back(i);
@@ -9064,16 +9087,16 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     },
     [&](std::vector<double> &lamS, std::vector<double> &muS) {
       if (ssN > 0) {                       // monodromy IC term (bolus / periodic infusion)
-        std::vector<double> nu = lamS, muAdd(np, 0.0);
-        // cutoff relative to the incoming costate (a seeded sweep carries the caller's scale)
-        double n0 = 0; for (int j = 0; j < nBase; ++j) n0 += fabs(nu[j]);
-        ssInt.addFTerm(0, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
-        for (int git = 0; git < op->maxSS + 5 && n0 > 0; ++git) {
-          ssInt.periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, NULL, ssInt.haveWsFC ? &ssInt.wsFC : NULL);
-          ssInt.addFTerm(git + 1, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
-          double nn2 = 0; for (int j = 0; j < nBase; ++j) nn2 += fabs(nu[j]);
-          if (nn2 < 1e-14 * n0) break;
-        }
+        std::vector<double> muAdd(np, 0.0);
+        rk4sSsSeries(lamS, nBase, [&](std::vector<double> &nu, double tol) {
+          ssInt.addFTerm(0, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
+          for (int git = 0; git < op->maxSS + 5; ++git) {
+            ssInt.periodT(ssRec, ssFXs, ssFPs, ssN, nu, muAdd, NULL, ssInt.haveWsFC ? &ssInt.wsFC : NULL);
+            ssInt.addFTerm(git + 1, ssInt.wsFCmt, ssInt.wsFAmt, nu, muAdd);
+            double nn2 = 0; for (int j = 0; j < nBase; ++j) nn2 += fabs(nu[j]);
+            if (nn2 < tol) break;
+          }
+        });
         for (int p = 0; p < np; ++p) muS[p] += muAdd[p];
       } else if (ssContOn) {               // continuous-infusion linear-solve IC term
         std::vector<double> w(lamS.begin(), lamS.begin() + nBase);   // w = J^{-T} lam
