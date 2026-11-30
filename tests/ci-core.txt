@@ -30,6 +30,7 @@ tieOrder
 tieOrder-events
 # covariates, data handling and output
 cov
+cov-spline
 keep
 data-frame
 serialize
@@ -67,3 +68,5 @@ ss-anderson
 # GPU solving (device integrators, CPU build on CI)
 gpu-solve
 mem-alloc-tags
+# addl repeats past the last record
+addl-drop-past-obs

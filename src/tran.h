@@ -47,6 +47,8 @@ lhs symbols?
   // 2 = constant/locf  via constant() or locf()
   // 3 = nocb via nocb()
   // 4 = midpoint via midpoint()
+  // 5 = natural cubic spline via spline()
+  // 6 = monotone cubic Hermite via pchip()
   int interpC;// = 0; // current interpolation method
   int *ini;        /* initial variable assignment =2 if there are two assignments */
   int *mtime;
@@ -139,6 +141,8 @@ lhs symbols?
   int splitInfusionBolusN;
   int *splitBolusInfusion; // source then target de indexes (+1)
   int splitBolusInfusionN;
+  int *transitDose; // de indexes (+1) of phantom-dose compartments
+  int transitDoseN;
   int isMexp;
   int hasDdt;
   int curDdt; // currently parsing the RHS of a d/dt() statement
@@ -161,6 +165,27 @@ lhs symbols?
   int curLhs; // symbol index being assigned, -1 outside an assignment
   int nCond; // depth of the enclosing if/while/ifelse blocks
   int hasDelay; // Has delay() function (delay differential equation)
+  // Per sbPm line (#1726): whether it reads time or anything impure, and the
+  // symbols it reads (its right-hand side, or the condition it opens).
+  int *lnTime;
+  int *lnR0; // first lnRef index
+  int *lnRn; // number of lnRef entries
+  int *lnLhs; // the symbol the line assigns, -1 when none
+  int lnAlloc;
+  int *lnRef;
+  int lnRefN;
+  int lnRefAlloc;
+  int inCond; // parsing an if/while/ifelse condition
+  // if/while/ifelse blocks as sbPm line spans: condition line, else line (-1
+  // without one), closing line and whether it is a while loop
+  int *spC;
+  int *spElse;
+  int *spE;
+  int *spW;
+  int spN;
+  int spAlloc;
+  int *spStack; // open blocks, innermost last
+  int spStackN;
 } symtab;
 
 extern symtab tb;
@@ -340,6 +365,7 @@ typedef struct nodeInfo {
   int splitInfusion_statement;
   int splitInfusionBolus_statement;
   int splitBolusInfusion_statement;
+  int transitDose_statement;
   int param_statement;
   int interp_statement;
   int dvid_statementI;
@@ -420,6 +446,7 @@ static inline void niReset(nodeInfo *ni){
   ni->splitInfusion_statement = -1;
   ni->splitInfusionBolus_statement = -1;
   ni->splitBolusInfusion_statement = -1;
+  ni->transitDose_statement = -1;
   ni->param_statement = -1;
   ni->interp_statement = -1;
   ni->dvid_statementI = -1;

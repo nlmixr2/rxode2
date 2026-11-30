@@ -264,7 +264,11 @@ drug-disease modeling, etc.
 Each generated C function (the ODE right-hand side, the calculated
 variables, \code{f()}/\code{alag()}/\code{rate()}/\code{dur()}, ...) evaluates only the model
 statements its own outputs depend on; \code{options(rxode2.fullOpt = "none")}
-evaluates every statement in every function instead.
+evaluates every statement in every function instead.  Statements whose
+value cannot change within a subject (no time, state, random draw or
+smoothly interpolated covariate) are computed once per subject, and again
+when a locf/nocb/midpoint covariate they read changes;
+\code{options(rxode2.subjConst = FALSE)} computes them on every call instead.
 
 \subsection{Creating rxode2 models}{
 
@@ -394,8 +398,9 @@ by \code{param(par1, par2,...)}
 for specific covariates. These include \code{locf(cov1,     cov2, ...)} for
 last observation carried forward, \code{nocb(cov1,     cov2, ...)} for next
 observation carried backward, \code{linear(cov1,     cov2, ...)} for linear
-interpolation and \code{midpoint(cov1, cov2,     ...)} for midpoint
-interpolation.
+interpolation, \code{midpoint(cov1, cov2,     ...)} for midpoint
+interpolation, \code{spline(cov1, cov2, ...)} for a natural cubic spline
+and \code{pchip(cov1, cov2, ...)} for a monotone cubic Hermite interpolant.
 }
 
 An example model is shown below:
@@ -613,6 +618,7 @@ table:\tabular{lll}{
    first(par) \tab Get the first value of an input parameter \tab  \cr
    last(par) \tab Get the last value of an input parameter \tab  \cr
    transit() \tab The transit compartment pseudo function \tab  \cr
+   transitDose(cmt) \tab Bolus doses into cmt become phantom doses: they drive transit() but are not added to the compartment \tab  \cr
    delay(state, T) \tab Value of an ODE state delayed by T time units (delay differential equations); requires a dense solver \tab  \cr
    is.na() \tab Determine if a value is NA \tab  \cr
    is.nan() \tab Determine if a value is NaN \tab  \cr
