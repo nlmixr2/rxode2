@@ -9,6 +9,8 @@ struct rx_globals {
   double *gEsPendingJump;  // per-thread neq scratch: deferred non-dosed dtau jump
   int *gon;
   double *gIndSim;
+  double *gSubjConst; // subject-level model values (#1726), the end of gsolve
+  int *gSubjConstI;   // their int headers (RX_SC_IHEAD per thread), the end of gon
   double *gsolve;
   double **gInfusionRate;
   int    *gInfusionRateN;
@@ -59,6 +61,11 @@ struct rx_globals {
   int *gSampleCov;
   double *gmtime;
   double *gmtime0;
+  /* adjoint backward-work arena at the end of gsolve: gAdjWorkSlots slices of
+     gAdjWorkPer doubles (rxAdjWorkPerThread(), src/rxAdjArena.h) */
+  double *gAdjWork = NULL;
+  int64_t gAdjWorkPer = 0;
+  int gAdjWorkSlots = 0;
   double *gsigma = NULL;
   int nSigma = 0;
   double *gomega = NULL;
@@ -101,4 +108,5 @@ struct rx_globals {
   int geta_pre_n = 0;            // capacity of geta_pre_alloc
   bool alloc=false;
   int64_t gall_times_n = 0; // actual allocation count of gall_times (representative, not expanded)
+  int64_t gevid_dfN = 0; // gpar_cov/gpar_covInterp length in the gevid slab (event-table columns)
 };

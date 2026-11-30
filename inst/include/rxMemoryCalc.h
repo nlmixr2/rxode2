@@ -40,6 +40,9 @@ typedef struct {
   int64_t nmtime0_c;   /* nMtime * cores            -- per-thread mtime copy   */
   int64_t nllik_c;     /* rxLlikSaveSize * nLlik * cores -- llik save buffer   */
   int64_t gsolve_total;/* sum of all above -- passed directly to calloc        */
+  int64_t n12;         /* nSubjConst * cores        -- subject-level values (rxMemLayoutSubjConst) */
+  int64_t n12i;        /* RX_SC_IHEAD * cores + npars (gon) -- their int headers and the
+                          per-solve kind of each parameter (rxMemLayoutSubjConst)      */
 
   /* --- gon components (all int) --- */
   int64_t nSize;       /* nsim * nsub                                          */
@@ -114,8 +117,51 @@ static inline void rxFillMemLayout(
     out->nllik_c;
 
   /* gon_total mirrors the calloc expression for _globals.gon in rxData.cpp */
+  out->n12       = 0;
+  out->n12i      = 0;
   out->n3        = (int64_t)neq * out->nSize;
   out->gon_total = out->n3a_c + out->n3 + (int64_t)4 * out->nSize + nall * nsim;
+}
+
+/* ---------------------------------------------------------------------------
+ * rxMemLayoutSubjConst
+ *
+ * Adds the values of the model lines computed once per subject (#1726) to
+ * gsolve, after every other gsolve region: nSubjConst doubles per thread (a
+ * subject's solve runs on one thread).  Call it right after rxFillMemLayout().
+ * --------------------------------------------------------------------------- */
+/* ints per thread: the subject filled for + 1, the keys compared per call,
+   whether every unit is usable, and the individual's epoch it was filled in */
+#define RX_SC_IHEAD 4
+static inline void rxMemLayoutSubjConst(rx_mem_layout *out, int nSubjConst,
+                                        int cores, int npars) {
+  int c = cores > 0 ? cores : 1;
+  out->n12 = (int64_t)nSubjConst * c;
+  /* the kinds also serve the models a caller gives their own blocks */
+  out->n12i = ((nSubjConst > 0) ? (int64_t)RX_SC_IHEAD * c : 0) + (npars > 0 ? npars : 0);
+  out->gsolve_total += out->n12;
+  out->gon_total += out->n12i;
+}
+
+/* ---------------------------------------------------------------------------
+ * rxAdjWorkPerThread
+ *
+ * Doubles in one thread's slice of the adjoint backward-work arena, which
+ * sits at the end of gsolve when the model carries an adjoint expansion
+ * (op->adjNbase/op->adjNp > 0).  Each subject's backward pass bumps through
+ * its thread's slice (src/rxAdjArena.h).  The per-period Jacobian tapes,
+ * sized by the forward pass's step count, take the heap instead.
+ * One slot is the slice's ownership word.  Per subject: nine nBase*np dual
+ * vectors (two of them the infusion maps' dR/dp and dF/dp) and one neq state; per ss=1 dose (bounded by maxAllTimes): three
+ * nBase*np vectors, its neq state and the RX_ADJ_VEC_HDR doubles of the
+ * vector holding its steady state; per record: cvodesadj's post-event state
+ * and bolus vector-field jump (2 nBase).
+ * --------------------------------------------------------------------------- */
+#define RX_ADJ_VEC_HDR 3  /* a std::vector, in doubles (asserted in src/rxAdjArena.h) */
+static inline int64_t rxAdjWorkPerThread(int neq, int nBase, int np, int maxAllTimes) {
+  if (nBase <= 0 || np <= 0) return 0;
+  const int64_t nnp = (int64_t)nBase * np;
+  return 1 + 9 * nnp + neq + (int64_t)maxAllTimes * (3 * nnp + neq + RX_ADJ_VEC_HDR + 2 * (int64_t)nBase);
 }
 
 /* ---------------------------------------------------------------------------

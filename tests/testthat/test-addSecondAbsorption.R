@@ -37,96 +37,133 @@ rxTest({
     expect_error(res0 |> addSecondAbsorption(delay = "transit", n = 0))
   })
 
-  test_that("addSecondAbsorption zero-order second path", {
+  test_that("addSecondAbsorption zero-order second path is Monolix Tk02", {
     res <- res0 |> addSecondAbsorption(type = "zero", delay = "none")
 
-    expect_equal(modelExtract(res, "dur(depot2)"), "dur(depot2) <- tk0")
+    # Monolix's zero-order route is a modeled duration directly on the
+    # central compartment with the first-order depot as the F1 path; no
+    # second depot and no extra absorption rate are introduced
+    expect_equal(modelExtract(res, "dur(central)"), "dur(central) <- tk0")
     expect_true("ltk0" %in% res$iniDf$name)
-    # ka2 stays: it is depot2's disposition rate for the infused amount
-    expect_true("lka2" %in% res$iniDf$name)
-
-    # NOTE (rxode2#1381): 201 modeled-duration records mis-deliver
-    # whenever f() lines are present -- with an endpoint the translated
-    # 201 is dropped/rewritten; even endpoint-free a direct 201 on a
-    # depot2 with an f() line under-fills ~40% (54.1/54.1/36.3 vs
-    # 90.2/93.6/62.8 analytic).  The split directive additionally
-    # duplicates direct depot2 records.  Until that is fixed, verify
-    # the zero-order second path against the analytic with f() lines
-    # AND the split line REMOVED (dosing the post-f amounts directly),
-    # which matches exactly (90.15006/93.58782/62.79153); the F1
-    # apportionment itself is covered by the first/first solve test
-    # above and the mu-ref assertions.
-    expect_equal(modelExtract(res, "dur(depot2)"), "dur(depot2) <- tk0")
-    expect_equal(modelExtract(res, "d/dt(depot2)"), "d/dt(depot2) <- -ka2 * depot2")
-    expect_equal(modelExtract(res, "d/dt(central)"), "d/dt(central) <- ka * depot - kel * central + ka2 * depot2")
-
-    resNoF <- res
-    le <- resNoF$lstExpr
-    # drop the endpoint (~, propSd, Cc), the F1 apportionment (f(),
-    # fDepot expit line) and the split line; the dosing below uses
-    # post-f amounts directly.
-    # NOTE: fDepot also matches logitfDepot, so exclude the theta line
-    # explicitly to keep it available... instead drop the theta from
-    # iniDf and let the expit line fail? No -- simplest: keep the expit
-    # line AND its theta (harmless, unused), drop only the f() uses.
-    keep <- !vapply(
-      le,
-      function(l) {
-        .d <- deparse1(l)
-        grepl("~", .d, fixed = TRUE) ||
-          grepl("propSd", .d, fixed = TRUE) ||
-          grepl("Cc <-", .d, fixed = TRUE) ||
-          grepl("f\\(", .d) ||
-          grepl("splitInfusionBolus", .d, fixed = TRUE)
-      },
-      logical(1),
-      USE.NAMES = FALSE
+    expect_false("depot2" %in% res$state)
+    expect_false("lka2" %in% res$iniDf$name)
+    expect_equal(modelExtract(res, "f(depot)"), "f(depot) <- fDepot")
+    expect_equal(modelExtract(res, "f(central)"), "f(central) <- 1 - fDepot")
+    # the modeled-duration target must come first so the split promotes it
+    expect_true(
+      "splitInfusionBolus(depot, central, depot)" %in%
+        vapply(res$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
     )
-    resNoF <- rxUiDecompress(resNoF)
-    # drop the endpoint's theta BEFORE replacing the model block:
-    # model() validates iniDf against the new lines
-    resNoF$iniDf <- resNoF$iniDf[resNoF$iniDf$name != "propSd", ]
-    model(resNoF) <- le[keep]
-    resNoF <- rxUiCompress(resNoF)
 
-    e <- rxode2::et(time = 0, amt = 70, cmt = "depot") |>
-      rxode2::et(time = 0, amt = 30, cmt = "depot2", rate = -2) |>
-      rxode2::et(seq(0, 48, by = 0.5))
-    # NOTE: solve with explicit params matching the piped defaults
-    # (addDepot/addLogEstimates default est=0.1, so tk0=exp(0.1), NOT
-    # the log(4) used in hand-written probes -- a mismatch here cost an
-    # hour of debugging)
+    # F1 of the dose is first-order via depot, 1-F1 is zero-order over
+    # tk0 into central: compare with the closed form
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 4, 8, 24, 48))
     s <- as.data.frame(rxode2::rxSolve(
-      resNoF,
+      res,
       e,
       params = c(
         lka = log(1.2),
-        lka2 = 0.1,
         lcl = log(0.1),
         lvc = log(10),
-        ltk0 = 0.1,
-        logitfDepot = logit(0.7)
+        ltk0 = log(4),
+        logitfDepot = logit(0.7),
+        propSd = 0.5
       )
     ))
-    d <- s[s$time %in% c(4, 8, 48), c("time", "central")]
-
-    # path1: 70 first-order ka=1.2; path2: 30 infused at R=30/tk0 over
-    # tk0=exp(0.1) into depot2 draining at ka2=exp(0.1); kel=0.01
-    tk0 <- exp(0.1)
-    ka2 <- exp(0.1)
+    ka <- 1.2
     kel <- 0.01
-    R <- 30 / tk0
-    c1 <- function(t) 70 * 1.2 / (1.2 - kel) * (exp(-kel * t) - exp(-1.2 * t))
-    c2 <- function(t) {
-      if (t <= tk0) {
-        R * ka2 / (ka2 - kel) * ((1 - exp(-kel * t)) / kel - (1 - exp(-ka2 * t)) / ka2)
-      } else {
-        d4 <- R / ka2 * (1 - exp(-ka2 * tk0))
-        c4 <- R * ka2 / (ka2 - kel) * ((1 - exp(-kel * tk0)) / kel - (1 - exp(-ka2 * tk0)) / ka2)
-        c4 * exp(-kel * (t - tk0)) + ka2 * d4 / (ka2 - kel) * (exp(-kel * (t - tk0)) - exp(-ka2 * (t - tk0)))
-      }
+    tk0 <- 4
+    f1 <- 0.7
+    cFirst <- function(t) 100 * f1 * ka / (ka - kel) * (exp(-kel * t) - exp(-ka * t))
+    cZero <- function(t) {
+      r <- 100 * (1 - f1) / tk0
+      ifelse(t <= tk0, r / kel * (1 - exp(-kel * t)), r / kel * (exp(-kel * (t - tk0)) - exp(-kel * t)))
     }
-    expect_equal(d$central, c(c1(4) + c2(4), c1(8) + c2(8), c1(48) + c2(48)), tolerance = 1e-4)
+    expect_equal(
+      s$central[match(c(1, 4, 8, 24, 48), s$time)],
+      cFirst(c(1, 4, 8, 24, 48)) + cZero(c(1, 4, 8, 24, 48)),
+      tolerance = 1e-6
+    )
+  })
+
+  test_that("addSecondAbsorption zero-order second path lag delays central dosing", {
+    res <- res0 |> addSecondAbsorption(type = "zero", delay = "lag")
+    expect_equal(modelExtract(res, "lag(central)"), "lag(central) <- lagCentral")
+    expect_true("llagCentral" %in% res$iniDf$name)
+    expect_equal(modelExtract(res, "dur(central)"), "dur(central) <- tk0")
+
+    # the lag shifts only the zero-order (1-F1) share
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 4, 8, 24, 48))
+    s <- as.data.frame(rxode2::rxSolve(
+      res,
+      e,
+      params = c(
+        lka = log(1.2),
+        lcl = log(0.1),
+        lvc = log(10),
+        ltk0 = log(4),
+        llagCentral = log(2),
+        logitfDepot = logit(0.7),
+        propSd = 0.5
+      )
+    ))
+    ka <- 1.2
+    kel <- 0.01
+    tk0 <- 4
+    tlag <- 2
+    f1 <- 0.7
+    cFirst <- function(t) 100 * f1 * ka / (ka - kel) * (exp(-kel * t) - exp(-ka * t))
+    cZero <- function(t) {
+      r <- 100 * (1 - f1) / tk0
+      tt <- pmax(t - tlag, 0)
+      ifelse(tt <= tk0, r / kel * (1 - exp(-kel * tt)), r / kel * (exp(-kel * (tt - tk0)) - exp(-kel * tt)))
+    }
+    expect_equal(
+      s$central[match(c(1, 4, 8, 24, 48), s$time)],
+      cFirst(c(1, 4, 8, 24, 48)) + cZero(c(1, 4, 8, 24, 48)),
+      tolerance = 1e-6
+    )
+  })
+
+  test_that("convertAbsForceLongerDelay ties a zero-order second path's central lag", {
+    res <- res0 |>
+      addLag(depot) |>
+      addSecondAbsorption(type = "zero", delay = "lag") |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(res, "lag(central)"), "lag(central) <- lagDepot + diffTlag2")
+    expect_true("diffTlag2" %in% res$iniDf$name)
+    expect_false("llagCentral" %in% res$iniDf$name)
+  })
+
+  test_that("addSecondAbsorption refuses unsupported zero-order routes", {
+    # the central compartment must exist
+    expect_error(
+      res0 |> addSecondAbsorption(type = "zero", central = "nonexistent"),
+      regexp = "nonexistent"
+    )
+    # two modeled durations cannot share central
+    expect_error(
+      suppressWarnings(addZeroOrderAbs(res0)) |>
+        addSecondAbsorption(type = "zero"),
+      regexp = "two zero-order absorption routes"
+    )
+    # a transit delay needs a first-order second path
+    expect_error(
+      res0 |> addSecondAbsorption(type = "zero", delay = "transit", n = 2),
+      regexp = "transit-compartment delay"
+    )
+    # a model without a depot has no first-order first path to pair with
+    expect_error(
+      readModelDb("PK_2cmt_no_depot") |> addSecondAbsorption(type = "zero"),
+      regexp = "first-order first path"
+    )
+    # dur(central) needs an ODE block, not linCmt()
+    expect_error(
+      readModelDb("PK_1cmt") |> addSecondAbsorption(type = "zero"),
+      regexp = "ODE model"
+    )
   })
 
   test_that("addSecondAbsorption guards", {
@@ -171,14 +208,73 @@ rxTest({
       regexp = "zero-order first path"
     )
 
-    # second path must have a lag to tie
-    resNoLag <- suppressWarnings(res0 |> addZeroOrderAbs())
-    expect_error(
-      resNoLag |>
-        addSecondAbsorption(type = "first", delay = "none") |>
-        convertAbsSequential(),
-      regexp = "no lag time"
+    # a second path with no delay gets the Monolix sequential lag
+    resNoLag <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addSecondAbsorption(type = "first", delay = "none") |>
+      convertAbsSequential()
+    expect_equal(modelExtract(resNoLag, "lag(depot2)"), "lag(depot2) <- tk0")
+    expect_false("llagDepot2" %in% resNoLag$iniDf$name)
+  })
+
+  test_that("convertAbsSequential adds the first lag to the second delay", {
+    res <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addLag(central) |>
+      addSecondAbsorption(type = "first", delay = "lag") |>
+      convertAbsSequential()
+
+    # Monolix: Tlag2 = Tlag1 + Tk01
+    expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- lagCentral + tk0")
+    expect_false("llagDepot2" %in% res$iniDf$name)
+    expect_true("llagCentral" %in% res$iniDf$name)
+  })
+
+  test_that("convertAbsSequential reparameterizes a transit second delay by Mtt2", {
+    base <- function() {
+      suppressWarnings(addZeroOrderAbs(res0)) |>
+        addSecondAbsorption(type = "first", delay = "transit", n = 3)
+    }
+    res <- base() |> convertAbsSequential()
+    # Monolix: Mtt2 = Tk01 + diffMtt2, estimated as diffMtt2
+    expect_equal(modelExtract(res, "Mtt2"), "Mtt2 <- tk0 + diffMtt2")
+    expect_true("diffMtt2" %in% res$iniDf$name)
+    expect_false("lMtt2" %in% res$iniDf$name)
+    expect_false("lktrB" %in% res$iniDf$name)
+    expect_equal(modelExtract(res, "ktrB"), "ktrB <- (3 + 1)/Mtt2")
+
+    resLag <- base() |> addLag(central) |> convertAbsSequential()
+    # Monolix: Mtt2 = Tlag1 + Tk01 + diffMtt2
+    expect_equal(modelExtract(resLag, "Mtt2"), "Mtt2 <- lagCentral + tk0 + diffMtt2")
+  })
+
+  test_that("convertAbsSequential leaves the transit model unchanged at matched values", {
+    base <- function() {
+      suppressWarnings(addZeroOrderAbs(res0)) |>
+        addSecondAbsorption(type = "first", delay = "transit", n = 3)
+    }
+    .tk0 <- 4
+    .mtt2 <- 6
+    .common <- c(
+      lka2 = log(1.2),
+      lcl = log(0.1),
+      lvc = log(10),
+      logitfCentral = logit(0.7),
+      propSd = 0.5
     )
+    e <- rxode2::et(time = 0, amt = 100, cmt = "central") |>
+      rxode2::et(c(1, 4, 8, 24, 48))
+    .before <- base()
+    .sBefore <- as.data.frame(rxode2::rxSolve(
+      .before,
+      e,
+      params = c(.common, ltk0 = log(.tk0), lktrB = log((3 + 1) / .mtt2))
+    ))
+    .after <- .before |> convertAbsSequential()
+    .sAfter <- as.data.frame(rxode2::rxSolve(
+      .after,
+      e,
+      params = c(.common, ltk0 = log(.tk0), diffMtt2 = .mtt2 - .tk0)
+    ))
+    expect_equal(.sAfter$central, .sBefore$central, tolerance = 1e-6)
   })
 
   test_that("convertAbsForceLongerDelay estimates the lag increment", {
@@ -197,6 +293,218 @@ rxTest({
       res0 |> addSecondAbsorption(type = "first", delay = "none") |> convertAbsForceLongerDelay(),
       regexp = "both absorption paths"
     )
+  })
+
+  test_that("addSecondAbsorption analytic second transit matches the ODE chain", {
+    .n <- 3
+    .ktr <- 0.8
+    .ka <- 1.2
+    .ka2 <- 0.9
+    .kel <- 0.01
+    .v <- 10
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 2, 4, 8, 24, 48))
+    .ode <- res0 |> addSecondAbsorption(type = "first", delay = "transit", n = .n)
+    .sOde <- as.data.frame(rxode2::rxSolve(
+      .ode,
+      e,
+      params = c(
+        lka = log(.ka),
+        lka2 = log(.ka2),
+        lcl = log(.kel * .v),
+        lvc = log(.v),
+        lktrB = log(.ktr),
+        logitfDepot = logit(0.7),
+        propSd = 0.5
+      )
+    ))
+    .ana <- res0 |> addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic")
+    .lines <- vapply(.ana$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("transit(Mtt2 * Ktr2 - 1, Mtt2, 1 - fDepot)", .lines, fixed = TRUE)))
+    expect_true("transitDose(depot2)" %in% .lines)
+    expect_false(any(grepl("^transitB[0-9]+$", .ana$state)))
+    expect_false(any(grepl("^f\\(depot2\\) <-", .lines)))
+    .sAna <- as.data.frame(rxode2::rxSolve(
+      .ana,
+      e,
+      params = c(
+        lka = log(.ka),
+        lka2 = log(.ka2),
+        lcl = log(.kel * .v),
+        lvc = log(.v),
+        lMtt2 = log(.n / .ktr),
+        lKtr2 = log(.ktr),
+        logitfDepot = logit(0.7),
+        propSd = 0.5
+      )
+    ))
+    expect_equal(.sAna$central, .sOde$central, tolerance = 1e-4)
+  })
+
+  test_that("addSecondAbsorption moves an analytic first path's fraction into transit()", {
+    .common <- c(
+      lka = log(1.2),
+      lka2 = log(0.9),
+      lcl = log(0.1),
+      lvc = log(10),
+      logitfDepot = logit(0.6),
+      propSd = 0.5
+    )
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 2, 4, 8, 24, 48))
+    .ode <- res0 |>
+      addTransit(3) |>
+      addSecondAbsorption(type = "first", delay = "none", f1 = 0.6)
+    .sOde <- as.data.frame(rxode2::rxSolve(
+      .ode,
+      e,
+      params = c(.common, lktr = log(0.8))
+    ))
+    .ana <- res0 |>
+      addTransitAnalytic() |>
+      addSecondAbsorption(type = "first", delay = "none", f1 = 0.6)
+    .lines <- vapply(.ana$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("transit(Mtt * Ktr - 1, Mtt, fDepot)", .lines, fixed = TRUE)))
+    expect_false(any(grepl("^f\\(depot\\) <-", .lines)))
+    .sAna <- as.data.frame(rxode2::rxSolve(
+      .ana,
+      e,
+      params = c(.common, lMtt = log(3 / 0.8), lKtr = log(0.8))
+    ))
+    expect_equal(.sAna$central, .sOde$central, tolerance = 1e-4)
+  })
+
+  test_that("both absorption paths can use the analytic transit", {
+    .common <- c(
+      lka = log(1.2),
+      lka2 = log(0.9),
+      lcl = log(0.1),
+      lvc = log(10),
+      logitfDepot = logit(0.6),
+      propSd = 0.5
+    )
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 2, 4, 8, 24, 48))
+    .ode <- res0 |>
+      addTransit(3) |>
+      addSecondAbsorption(type = "first", delay = "transit", n = 2)
+    .sOde <- as.data.frame(rxode2::rxSolve(
+      .ode,
+      e,
+      params = c(.common, lktr = log(0.8), lktrB = log(0.5))
+    ))
+    .ana <- res0 |>
+      addTransitAnalytic() |>
+      addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic")
+    .lines <- vapply(.ana$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("transit(Mtt2 * Ktr2 - 1, Mtt2, 1 - fDepot)", .lines, fixed = TRUE)))
+    expect_equal(sum(grepl("^transitDose\\(", .lines)), 2L)
+    expect_false(any(grepl("^f\\(depot", .lines)))
+    .sAna <- as.data.frame(rxode2::rxSolve(
+      .ana,
+      e,
+      params = c(.common, lMtt = log(3 / 0.8), lKtr = log(0.8), lMtt2 = log(2 / 0.5), lKtr2 = log(0.5))
+    ))
+    expect_equal(.sAna$central, .sOde$central, tolerance = 1e-4)
+  })
+
+  test_that("convertAbsSequential reparameterizes an analytic second transit by Mtt2", {
+    res <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic") |>
+      convertAbsSequential()
+    expect_equal(modelExtract(res, "Mtt2"), "Mtt2 <- tk0 + diffMtt2")
+    expect_true("diffMtt2" %in% res$iniDf$name)
+    expect_false("lMtt2" %in% res$iniDf$name)
+  })
+
+  test_that("convertAbsForceLongerDelay handles an analytic second transit", {
+    res <- res0 |>
+      addLag(depot) |>
+      addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic") |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(res, "Mtt2"), "Mtt2 <- lagDepot + diffMtt2")
+    expect_true("diffMtt2" %in% res$iniDf$name)
+    expect_false("lMtt2" %in% res$iniDf$name)
+  })
+
+  test_that("convertAbsForceLongerDelay detects an analytic transit first path", {
+    .ana <- function() res0 |> addTransitAnalytic()
+    .tt <- .ana() |>
+      addSecondAbsorption(type = "first", delay = "transit", transitType = "analytic") |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(.tt, "Mtt2"), "Mtt2 <- Mtt + diffMtt2")
+    expect_true("diffMtt2" %in% .tt$iniDf$name)
+    expect_false("lMtt2" %in% .tt$iniDf$name)
+
+    .tl <- .ana() |>
+      addSecondAbsorption(type = "first", delay = "lag") |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(.tl, "lag(depot2)"), "lag(depot2) <- Mtt + diffTlag2")
+    expect_true("diffTlag2" %in% .tl$iniDf$name)
+    expect_false("llagDepot2" %in% .tl$iniDf$name)
+  })
+
+  test_that("convertAbsForceLongerDelay ties a transit second delay to the first delay", {
+    # lag first, transit second
+    res <- res0 |>
+      addLag(depot) |>
+      addSecondAbsorption(type = "first", delay = "transit", n = 2) |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(res, "Mtt2"), "Mtt2 <- lagDepot + diffMtt2")
+    expect_true("diffMtt2" %in% res$iniDf$name)
+    expect_false("lMtt2" %in% res$iniDf$name)
+    expect_false("lktrB" %in% res$iniDf$name)
+    expect_equal(modelExtract(res, "ktrB"), "ktrB <- (2 + 1)/Mtt2")
+
+    # transit first, transit second
+    resTT <- res0 |>
+      addTransit(3) |>
+      addSecondAbsorption(type = "first", delay = "transit", n = 2) |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(resTT, "Mtt2"), "Mtt2 <- Mtt + diffMtt2")
+    expect_equal(modelExtract(resTT, "Mtt"), "Mtt <- exp(lMtt)")
+    expect_equal(modelExtract(resTT, "ktr"), "ktr <- (3 + 1)/Mtt")
+
+    # transit first, lag second
+    resTL <- res0 |>
+      addTransit(3) |>
+      addSecondAbsorption(type = "first", delay = "lag") |>
+      convertAbsForceLongerDelay()
+    expect_equal(modelExtract(resTL, "lag(depot2)"), "lag(depot2) <- Mtt + diffTlag2")
+    expect_false("llagDepot2" %in% resTL$iniDf$name)
+    expect_true("diffTlag2" %in% resTL$iniDf$name)
+  })
+
+  test_that("convertAbsForceLongerDelay keeps the transit model at matched values", {
+    .base <- function() {
+      res0 |>
+        addTransit(3) |>
+        addSecondAbsorption(type = "first", delay = "transit", n = 2)
+    }
+    .mtt <- 5
+    .mtt2 <- 9
+    .common <- c(
+      lka2 = log(1.2),
+      lcl = log(0.1),
+      lvc = log(10),
+      logitfDepot = logit(0.7),
+      propSd = 0.5
+    )
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 4, 8, 24, 48))
+    .before <- .base()
+    .sBefore <- as.data.frame(rxode2::rxSolve(
+      .before,
+      e,
+      params = c(.common, lka = log(1.2), lktr = log((3 + 1) / .mtt), lktrB = log((2 + 1) / .mtt2))
+    ))
+    .after <- .before |> convertAbsForceLongerDelay()
+    .sAfter <- as.data.frame(rxode2::rxSolve(
+      .after,
+      e,
+      params = c(.common, lka = log(1.2), lMtt = log(.mtt), diffMtt2 = .mtt2 - .mtt)
+    ))
+    expect_equal(.sAfter$central, .sBefore$central, tolerance = 1e-6)
   })
 
   test_that("double absorption solves like the simultaneous first-order seed", {
@@ -314,6 +622,39 @@ rxTest({
     # the increment builds on the CUSTOM first lag variable, not lagDepot
     expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- tlag1 + diffTlag2")
     expect_true("diffTlag2" %in% res$iniDf$name)
+  })
+
+  test_that("convertAbsForceLongerDelay refuses a model with one absorption path", {
+    # a lone zero-order path's lag(central) is not a second delay
+    expect_error(
+      suppressWarnings(addZeroOrderAbs(res0)) |> addLag(central) |> convertAbsForceLongerDelay(),
+      regexp = "both absorption paths"
+    )
+    expect_error(
+      res0 |> addLag(depot) |> addLag(central) |> convertAbsForceLongerDelay(),
+      regexp = "both absorption paths"
+    )
+  })
+
+  test_that("convertAbsSequential drops a custom-named second lag", {
+    res <- suppressWarnings(addZeroOrderAbs(res0)) |>
+      addSecondAbsorption(type = "first", delay = "lag")
+    res <- rxRename(res, tlag2 = lagDepot2, ltlag2 = llagDepot2) |>
+      convertAbsSequential()
+    expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- tk0")
+    expect_false("ltlag2" %in% res$iniDf$name)
+    expect_false(any(grepl("tlag2", vapply(res$lstExpr, deparse1, character(1)))))
+  })
+
+  test_that("convertAbsForceLongerDelay keeps a lag shared by both paths", {
+    res <- res0 |>
+      addLag(depot) |>
+      addSecondAbsorption(type = "first", delay = "lag")
+    res <- rxode2::model(res, lag(depot2) <- lagDepot)
+    res <- suppressMessages(rxode2::ini(res, -llagDepot2))
+    res <- convertAbsForceLongerDelay(res)
+    expect_equal(modelExtract(res, "lag(depot2)"), "lag(depot2) <- lagDepot + diffTlag2")
+    expect_true("llagDepot" %in% res$iniDf$name)
   })
 
   test_that("addSecondAbsorption transit on a transit first path keeps both chains", {

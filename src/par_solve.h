@@ -18,9 +18,12 @@ extern "C" {
 #include "../inst/include/rxode2.h"
 #include "rxThreadData.h"
 #include "rxode2lincmtLink.h"
+#include "solveDiag.h"
 #include "rxDrawTape.h"
 
 void par_rkf78(rx_solve *rx);
+// Marks the start of a u_inis() initialization pass (rxthreefry.cpp)
+extern "C" void rxEtaPreIniStart(void);
 extern "C" void ind_rkf78(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis);
 void par_trapz(rx_solve *rx);
 extern "C" void ind_trapz(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis);
@@ -125,7 +128,14 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
   // not a dose, and so not something a delay moves.  Clearing `seeded` is
   // what tells that first advance to subtract op->inits rather than book it
   // as a phantom dose.
-  static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
+  // The subject's solve starts: its subject-level values are recomputed on the
+// model's first call (#1726).
+extern "C" void rxSubjConstClear(rx_solving_options_ind *ind);
+static inline void rxSubjConstReset(rx_solving_options_ind *ind) {
+  rxSubjConstClear(ind);
+}
+
+static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     memset(ind->linCmtOrigin, 0, sizeof(ind->linCmtOrigin));
     memset(ind->linCmtOriginOut, 0, sizeof(ind->linCmtOriginOut));
     ind->linCmtOriginSeeded = 0;
@@ -169,6 +179,8 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
 															 t_update_inis u_inis) {
 		ind->_rxFlag=1;
+    // a new solve of this subject: drop diagnostics left by an earlier failure
+    if (inLhs == 0) rxSolveDiagClear(solveid);
     ind->fns = &(rx->fns);
     ind->op = op;
     ind->rx = rx;
@@ -231,6 +243,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     }
 		ind->cacheME=0;
 		ind->curShift=0.0;
+		rxSubjConstReset(ind);
 		ind->lastIsSs2 = false;
     ind->idxLow=0;
     ind->idxHi=0;
@@ -264,6 +277,7 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
 				(inLhs == 1 && op->neq == 0 && (rx->nIndSim > 0 || (rx->simflg & 1) != 0 ))) {
       if (u_inis != NULL) {
         ind->isIni = 1;
+        rxEtaPreIniStart();
         // Also can update individual random variables (if needed)
         // Use rxEffNeq() for the memcpy length: under a per-individual
         // neqOverride (predNeq < op->neq), the per-event buffer stride is

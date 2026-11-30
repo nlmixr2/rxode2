@@ -34,7 +34,8 @@ SEXP _rxode2_rxSolveSEXP(SEXP, SEXP, SEXP, SEXP, SEXP,
                          SEXP, SEXP, SEXP);
 SEXP _rxode2_etTrans(SEXP, SEXP, SEXP, SEXP, SEXP,
                      SEXP, SEXP, SEXP, SEXP, SEXP,
-                     SEXP, SEXP, SEXP, SEXP);
+                     SEXP, SEXP, SEXP, SEXP, SEXP,
+                     SEXP);
 SEXP _rxode2_rxUpdateTrans_(SEXP, SEXP, SEXP);
 double powerDi(double x, double lambda, int yj);
 double powerD(double x, double lambda, int yj);
@@ -49,11 +50,13 @@ SEXP _rxProgressStop(SEXP);
 SEXP _rxProgressAbort(SEXP);
 SEXP _rxode2_codeLoaded(void);
 SEXP _rxode2_rxGpuClAvailable(void);
+SEXP _rxode2_rxGpuClDeviceMem(SEXP);
 SEXP _rxode2_rxGpuClNew(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxGpuClRound(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP,
                           SEXP, SEXP);
 SEXP _rxode2_rxGpuClFree(SEXP);
-SEXP _rxode2_rxGpuSolveSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxGpuSolveSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxGpuSolveStats(SEXP);
 SEXP _rxode2_rxDydtForceN(void);
 
 SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname, SEXP pMd5, SEXP lastMv, SEXP goodFuns, SEXP esDLagCode, SEXP esDFCode, SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode, SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode, SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode, SEXP esDLagQCode, SEXP esDDurQCode);
@@ -66,13 +69,17 @@ SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState, SEXP nParam
 SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2, SEXP nParam3, SEXP useCalcJac);
 SEXP _rxode2_eventSensGetDims(void);
 SEXP _rxode2_rxIndLinSteps(void);
+SEXP _rxode2_rxSubjConstEnable_(SEXP trans);
+SEXP _rxode2_rxSubjConstLayout_(void);
 SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
+SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
 SEXP _rxode2_eventSensDeactivate(void);
 SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
 SEXP _rxode2_eventSensShapeSave(void);
 SEXP _rxode2_eventSensShapeRestore(SEXP buf);
 SEXP _rxode2_parseModel(SEXP type);
+SEXP _rxode2_rxSubjConstInfo(void);
 /* symengine text -> rxode2/C, src/seFromSE.c */
 SEXP _rxode2_rxFromSEChar(SEXP strVec, SEXP numDerS, SEXP tabs, SEXP stamp);
 SEXP _rxode2_seFormatDouble(SEXP x, SEXP scipen);
@@ -84,7 +91,7 @@ SEXP _rxode2_seStatsR(SEXP resetS);
 SEXP _rxode2_rxToSEChar(SEXP strVec, SEXP stamp);
 SEXP _rxode2_rxToSEenv(SEXP str, SEXP stamp);
 /* common subexpression elimination, src/rxCse.c */
-SEXP _rxode2_rxCse(SEXP linesVec, SEXP impure);
+SEXP _rxode2_rxCse(SEXP linesVec, SEXP impure, SEXP expensiveS);
 SEXP _rxode2_rxCsePickThreads(SEXP n);
 SEXP _rxode2_rxDparserParallel(SEXP set);
 SEXP _rxode2_isLinCmt(void);
@@ -446,6 +453,8 @@ SEXP _rxode2_rxErf(SEXP);
 
 void simeps(void);
 void simeta(void);
+void simepsI(int n);
+void simetaI(int n);
 
 void nullGlobals(void);
 SEXP _rxode2_codeLoaded(void);
@@ -693,8 +702,12 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2rxDfKeepCols = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxDfKeepCols, R_NilValue, R_NilValue));
   SEXP rxode2getDfLevels = rxP(R_MakeExternalPtrFn((DL_FUNC)&getDfLevels, R_NilValue, R_NilValue));
   SEXP rxode2rxDfSolveRefused = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxDfSolveRefused, R_NilValue, R_NilValue));
+  SEXP rxode2rxSubjConstEnable = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstEnable, R_NilValue, R_NilValue));
+  SEXP rxode2rxSetIndCache = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSetIndCache, R_NilValue, R_NilValue));
+  SEXP rxode2rxSubjConstClear = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstClear, R_NilValue, R_NilValue));
+  SEXP rxode2IndSolveThreadP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveThread, R_NilValue, R_NilValue));
 
-#define nVec 114
+#define nVec 118
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -810,6 +823,10 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 111, rxode2rxDfKeepCols);
   SET_VECTOR_ELT(ret, 112, rxode2getDfLevels);
   SET_VECTOR_ELT(ret, 113, rxode2rxDfSolveRefused);
+  SET_VECTOR_ELT(ret, 114, rxode2rxSubjConstEnable);
+  SET_VECTOR_ELT(ret, 115, rxode2rxSetIndCache);
+  SET_VECTOR_ELT(ret, 116, rxode2rxSubjConstClear);
+  SET_VECTOR_ELT(ret, 117, rxode2IndSolveThreadP);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -934,6 +951,10 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 111, Rf_mkChar("rxode2rxDfKeepCols"));
   SET_STRING_ELT(retN, 112, Rf_mkChar("rxode2getDfLevels"));
   SET_STRING_ELT(retN, 113, Rf_mkChar("rxode2rxDfSolveRefused"));
+  SET_STRING_ELT(retN, 114, Rf_mkChar("rxode2rxSubjConstEnable"));
+  SET_STRING_ELT(retN, 115, Rf_mkChar("rxode2rxSetIndCache"));
+  SET_STRING_ELT(retN, 116, Rf_mkChar("rxode2rxSubjConstClear"));
+  SET_STRING_ELT(retN, 117, Rf_mkChar("rxode2IndSolveThread"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -970,8 +991,14 @@ SEXP _rxode2_dmexpit(SEXP p);
 SEXP _rxode2_mlogit_f(SEXP x, SEXP p);
 SEXP _rxode2_mlogit_j(SEXP x);
 SEXP _rxode2_rxMemoryComponents_(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryGpuComponents_(SEXP,SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryAdjointComponents_(SEXP,SEXP,SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
+SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
+SEXP _rxode2_rxPruneC(SEXP, SEXP, SEXP);
 
 extern SEXP _rxode2_rxRegisterTestParLoaders(SEXP);
 extern SEXP _rxode2_rxRemoveTestParLoaders(void);
@@ -1047,6 +1074,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSetIni0", (DL_FUNC) &_rxode2_rxSetIni0, 1},
     {"_rxode2_etTransEvidIsObs", (DL_FUNC) &_rxode2_etTransEvidIsObs, 1},
     {"_rxode2_rxTranslateOneEvent_", (DL_FUNC) &_rxode2_rxTranslateOneEvent_, 9},
+    {"_rxode2_rxPruneC", (DL_FUNC) &_rxode2_rxPruneC, 3},
     {"_rxode2_rxInvChol_", (DL_FUNC) &_rxode2_rxInvChol_, 2},
     {"_rxode2_parse_strncmpci",(DL_FUNC) &_rxode2_parse_strncmpci, 0},
     {"_rxode2_rxParseSetSilentErr", (DL_FUNC) &_rxode2_rxParseSetSilentErr, 1},
@@ -1071,15 +1099,19 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_eventSensLoadFull", (DL_FUNC) &_rxode2_eventSensLoadFull, 7},
     {"_rxode2_eventSensSetDims", (DL_FUNC) &_rxode2_eventSensSetDims, 6},
     {"_rxode2_eventSensGetDims", (DL_FUNC) &_rxode2_eventSensGetDims, 0},
+    {"_rxode2_rxSubjConstEnable_", (DL_FUNC) &_rxode2_rxSubjConstEnable_, 1},
+    {"_rxode2_rxSubjConstLayout_", (DL_FUNC) &_rxode2_rxSubjConstLayout_, 0},
     {"_rxode2_rxIndLinSteps", (DL_FUNC) &_rxode2_rxIndLinSteps, 0},
     {"_rxode2_rxIndLinExpStats", (DL_FUNC) &_rxode2_rxIndLinExpStats, 1},
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
+    {"_rxode2_rxPeerSolveTest", (DL_FUNC) &_rxode2_rxPeerSolveTest, 2},
     {"_rxode2_eventSensDeactivate", (DL_FUNC) &_rxode2_eventSensDeactivate, 0},
     {"_rxode2_dop853PairsMin", (DL_FUNC) &_rxode2_dop853PairsMin, 1},
     {"_rxode2_eventSensShapeSave", (DL_FUNC) &_rxode2_eventSensShapeSave, 0},
     {"_rxode2_eventSensShapeRestore", (DL_FUNC) &_rxode2_eventSensShapeRestore, 1},
     {"_rxode2_codeLoaded", (DL_FUNC) &_rxode2_codeLoaded, 0},
     {"_rxode2_parseModel", (DL_FUNC) &_rxode2_parseModel, 1},
+    {"_rxode2_rxSubjConstInfo", (DL_FUNC) &_rxode2_rxSubjConstInfo, 0},
     {"_rxode2_rxFromSEChar", (DL_FUNC) &_rxode2_rxFromSEChar, 4},
     {"_rxode2_rxToSEChar", (DL_FUNC) &_rxode2_rxToSEChar, 2},
     {"_rxode2_rxToSEenv", (DL_FUNC) &_rxode2_rxToSEenv, 2},
@@ -1088,7 +1120,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_seCachePutR", (DL_FUNC) &_rxode2_seCachePutR, 3},
     {"_rxode2_seCacheResetR", (DL_FUNC) &_rxode2_seCacheResetR, 0},
     {"_rxode2_seStatsR", (DL_FUNC) &_rxode2_seStatsR, 1},
-    {"_rxode2_rxCse", (DL_FUNC) &_rxode2_rxCse, 2},
+    {"_rxode2_rxCse", (DL_FUNC) &_rxode2_rxCse, 3},
     {"_rxode2_rxCsePickThreads", (DL_FUNC) &_rxode2_rxCsePickThreads, 1},
     {"_rxode2_rxDparserParallel", (DL_FUNC) &_rxode2_rxDparserParallel, 1},
     {"_rxode2_isLinCmt", (DL_FUNC) &_rxode2_isLinCmt, 0},
@@ -1130,7 +1162,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_setProgSupported", (DL_FUNC) &_rxode2_setProgSupported, 1},
     {"_rxode2_getProgSupported", (DL_FUNC) &_rxode2_getProgSupported, 0},
     {"_rxode2_rxUpdateTrans_", (DL_FUNC) &_rxode2_rxUpdateTrans_, 3},
-    {"_rxode2_etTrans", (DL_FUNC) &_rxode2_etTrans, 14},
+    {"_rxode2_etTrans", (DL_FUNC) &_rxode2_etTrans, 16},
     {"_rxode2_rxSolveSEXP", (DL_FUNC) &_rxode2_rxSolveSEXP, 8},
     {"_rxode2_dropUnitsRxSolve", (DL_FUNC) &_rxode2_dropUnitsRxSolve, 1},
     {"_rxode2_rxAdjointSweep", (DL_FUNC) &_rxode2_rxAdjointSweep, 9},
@@ -1239,6 +1271,11 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxTteSetup", (DL_FUNC) _rxode2_rxTteSetup, 1},
     {"_rxode2_rxErf", (DL_FUNC) &_rxode2_rxErf, 1},
     {"_rxode2_rxMemoryComponents_", (DL_FUNC) &_rxode2_rxMemoryComponents_, 25},
+    {"_rxode2_rxMemoryGpuComponents_", (DL_FUNC) &_rxode2_rxMemoryGpuComponents_, 4},
+    {"_rxode2_rxMemoryAdjointComponents_", (DL_FUNC) &_rxode2_rxMemoryAdjointComponents_, 5},
+    {"_rxode2_rxMemorySplineCovComponents_", (DL_FUNC) &_rxode2_rxMemorySplineCovComponents_, 2},
+    {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
+    {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},
     {"_rxode2_rxIsSerializeFile_", (DL_FUNC) _rxode2_rxIsSerializeFile_, 1},
@@ -1250,10 +1287,12 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},
     {"_rxode2_rxGpuClAvailable", (DL_FUNC) &_rxode2_rxGpuClAvailable, 0},
+    {"_rxode2_rxGpuClDeviceMem", (DL_FUNC) &_rxode2_rxGpuClDeviceMem, 1},
     {"_rxode2_rxGpuClNew", (DL_FUNC) &_rxode2_rxGpuClNew, 8},
     {"_rxode2_rxGpuClRound", (DL_FUNC) &_rxode2_rxGpuClRound, 10},
     {"_rxode2_rxGpuClFree", (DL_FUNC) &_rxode2_rxGpuClFree, 1},
-    {"_rxode2_rxGpuSolveSet", (DL_FUNC) &_rxode2_rxGpuSolveSet, 7},
+    {"_rxode2_rxGpuSolveSet", (DL_FUNC) &_rxode2_rxGpuSolveSet, 8},
+    {"_rxode2_rxGpuSolveStats", (DL_FUNC) &_rxode2_rxGpuSolveStats, 1},
     {"_rxode2_rxDydtForceN", (DL_FUNC) &_rxode2_rxDydtForceN, 0},
     {NULL, NULL, 0}
   };
@@ -1412,6 +1451,8 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "rxlnorm", (DL_FUNC) &rxlnorm);
   R_RegisterCCallable("rxode2", "simeps", (DL_FUNC) &simeps);
   R_RegisterCCallable("rxode2", "simeta", (DL_FUNC) &simeta);
+  R_RegisterCCallable("rxode2", "simepsI", (DL_FUNC) &simepsI);
+  R_RegisterCCallable("rxode2", "simetaI", (DL_FUNC) &simetaI);
   R_RegisterCCallable("rxode2", "getIndTolFactor", (DL_FUNC) &getIndTolFactor);
   R_RegisterCCallable("rxode2", "setIndTolFactor", (DL_FUNC) &setIndTolFactor);
   R_RegisterCCallable("rxode2", "getIndNeqOverride", (DL_FUNC) &getIndNeqOverride);

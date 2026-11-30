@@ -34,6 +34,7 @@ statement
   | splitInfusion_statement end_statement
   | splitInfusionBolus_statement end_statement
   | splitBolusInfusion_statement end_statement
+  | transitDose_statement end_statement
   | dvid_statementI end_statement
   | break_statement end_statement
   | simfun_statement end_statement
@@ -62,7 +63,8 @@ selection_statement
 break_statement
     : 'break';
 
-simfun_statement : "(simeps|simeta)" '(' ')' ;
+/* An optional 1-based index re-simulates only that ETA/EPS (#1793). */
+simfun_statement : "(simeps|simeta)" '(' decimalint? ')' ;
 
 obs_statement : function ;
 
@@ -167,10 +169,15 @@ splitBolusInfusion_statement
       (',' identifier_r_no_output)*
       ')';
 
+transitDose_statement
+    : 'transitDose' '('
+      identifier_r_no_output
+      ')';
+
 param_statement
     : "params?" '(' (identifier_r | theta0 | theta | eta) (',' (identifier_r | theta0 | theta | eta) )*  ')';
 
-interp_statement: ('locf' | 'linear' | 'nocb' | 'midpoint') '(' (identifier_r | theta0 | theta | eta) (',' (identifier_r | theta0 | theta | eta) )* ')';
+interp_statement: ('locf' | 'linear' | 'nocb' | 'midpoint' | 'spline' | 'pchip') '(' (identifier_r | theta0 | theta | eta) (',' (identifier_r | theta0 | theta | eta) )* ')';
 
 printf_statement
   : printf_command '(' string (',' logical_or_expression )* ')';
@@ -290,7 +297,7 @@ ifelse : 'ifelse' '(' logical_or_expression ',' logical_or_expression ',' logica
 
 function : function_name '(' (logical_or_expression)? (',' logical_or_expression)* ')' ;
 
-function_name: identifier | 'lag';
+function_name: identifier | 'lag' | 'spline' | 'pchip';
 
 ini_const : '-'? constant;
 trans_const: identifier_r | '-'? constant;
@@ -303,7 +310,8 @@ identifier_r_no_output: identifier_r_no_output_1 | identifier_r_no_output_2 | id
 
 identifier_r_extra: 'alag' | 'f'| 'F' | 'rate' | 'dur' | 'lag' | 'past' |
   'evid_' | 'bolus' | 'infuse' | 'infuseDur' | 'splitBolus' | 'splitInfusion' |
-  'splitInfusionBolus' | 'splitBolusInfusion' | 'replace' | 'reset';
+  'splitInfusionBolus' | 'splitBolusInfusion' | 'transitDose' | 'replace' | 'reset' |
+  'spline' | 'pchip';
 
 theta: ('THETA' | 'theta') '[' decimalintNo0 ']';
 eta: ('ETA' | 'eta') '[' decimalintNo0 ']';

@@ -240,6 +240,18 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #'   dropped from that reset's time on, as NONMEM cancels prior doses at a
 #'   reset.
 #'
+#' @param checkModeledRateDur When `TRUE` (default), warn when a bolus dose
+#'   goes into a compartment with a modeled `rate()`/`dur()` (data `rate` is
+#'   not `-1`/`-2`), or a dose requests a modeled rate/duration the model
+#'   does not define.
+#'
+#' @param addlDropPastObs When `TRUE`, the `addl` repeats of a subject with
+#'   observations stop after the first one past the subject's last record,
+#'   as later ones cannot change any record before it.  Doses into
+#'   an `alag()` compartment, subjects whose time moves back and models with
+#'   model times (`mtime()`), `evid_()` pushes, `lead()`, `last()` or a
+#'   negative `lag()` keep every repeat.  Default `FALSE`.
+#'
 #' @inheritParams rxSolve
 #'
 #' @return Object for solving in rxode2
@@ -247,8 +259,8 @@ cmtSupportsOff_ <- function(cmt, mv) {
 #' @keywords internal
 #'
 #' @export
-etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE) {
-    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending)
+etTrans <- function(inData, obj, addCmt = FALSE, dropUnits = FALSE, allTimeVar = FALSE, keepDosingOnly = FALSE, combineDvid = NULL, keep = character(0), addlKeepsCov = FALSE, addlDropSs = TRUE, ssAtDoseTime = TRUE, iCov = NULL, tieOrder = "evid", resetCancelsPending = TRUE, checkModeledRateDur = TRUE, addlDropPastObs = FALSE) {
+    .Call(`_rxode2_etTrans`, inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending, checkModeledRateDur, addlDropPastObs)
 }
 
 rxEtTransAsDataFrame_ <- function(inData1) {
@@ -722,6 +734,20 @@ rxSetupScale <- function(obj, scale = NULL, extraArgs = NULL) {
     .Call(`_rxode2_rxSetupScale`, obj, scale, extraArgs)
 }
 
+#' The adjoint backward-work arena of the last solve
+#'
+#' Test hook: for the last solve that set up the arena, the doubles per thread
+#' slice, the slices, how many requests sized at setup went to the heap because
+#' the arena could not serve them (should be 0), and how many period-tape
+#' allocations (always heap) there were.
+#'
+#' @return Named numeric vector \code{perThread}, \code{slots}, \code{spills},
+#'   \code{tapes}.
+#' @noRd
+rxAdjWorkStats_ <- function() {
+    .Call(`_rxode2_rxAdjWorkStats_`)
+}
+
 atolRtolFactor_ <- function(factor) {
     invisible(.Call(`_rxode2_atolRtolFactor_`, factor))
 }
@@ -1175,6 +1201,82 @@ rxSymInvCholEnvCalculate <- function(obj, what, theta = NULL) {
 #' @noRd
 rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, nsim, cores, nMtime, extraCmt, linB, nLlik, nIndSim, numLinSens, numLin, nsub, nallTotal, ndosesTotal, maxAllTimes, stiff, doIndLin, indOwnAlloc, sample, nDelayState) {
     .Call(`_rxode2_rxMemoryComponents_`, neq, stateSize, nlhs, npars, neta, neps, ncov, nsim, cores, nMtime, extraCmt, linB, nLlik, nIndSim, numLinSens, numLin, nsub, nallTotal, ndosesTotal, maxAllTimes, stiff, doIndLin, indOwnAlloc, sample, nDelayState)
+}
+
+#' Report the byte sizes of an adjoint method's backward-work arena
+#'
+#' The arena that \code{rxSolve()} adds at the end of \code{gsolve} for an
+#' adjoint expansion: one slice per thread of \code{rxAdjWorkPerThread()}
+#' doubles (\code{inst/include/rxMemoryCalc.h}), the layout
+#' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
+#' sized by the recorded period's steps, which take the heap.  Also reports
+#' \code{adjointSsState}, the per-thread heap copy of the state right after a
+#' steady-state dose (\code{neq} doubles per thread).
+#'
+#' @param neq Number of ODE states (\code{op->neq}).
+#' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
+#' @param np Number of sensitivity parameters (\code{op->adjNp}).
+#' @param cores Number of parallel OMP threads.
+#' @param maxAllTimes Maximum events for any single subject.
+#' @return Named numeric vector with \code{adjointWork} and
+#'   \code{adjointSsState} bytes.
+#' @noRd
+rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
+    .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
+}
+
+#' Report the byte sizes of the spline/pchip covariate knot buffers
+#'
+#' The knot times, values and derivatives (doubles) and knot counts (ints)
+#' that \code{rxSplineCovSetup()} (\code{src/approx.cpp}) lays out like
+#' \code{gcov}, one block per distinct covariate pointer.
+#'
+#' @param ncov Number of time-varying covariates.
+#' @param nallTotal Total events of one simulation across subjects.
+#' @return Named numeric vector with \code{splineCov} bytes.
+#' @noRd
+rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
+    .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
+}
+
+#' Report the bytes of the subject-level values region of gsolve
+#'
+#' The values of the model lines computed once per subject (#1726) take
+#' \code{nSubjConst} doubles per thread at the end of gsolve
+#' (\code{rxMemLayoutSubjConst()}), on top of what \code{rxMemoryComponents_()}
+#' reports.
+#'
+#' @param nSubjConst Doubles per thread (the model's \code{subjConst} flag).
+#' @param cores Number of parallel OMP threads.
+#' @param npars Number of model parameters.
+#' @return Named numeric vector with \code{subjConst} bytes.
+#' @noRd
+rxMemorySubjConstComponents_ <- function(nSubjConst, cores, npars) {
+    .Call(`_rxode2_rxMemorySubjConstComponents_`, nSubjConst, cores, npars)
+}
+
+#' Report the byte sizes of a GPU method's solve allocations
+#'
+#' The GPU methods (codes 110-114) allocate per slot (\code{gpuBatch}
+#' subjects in flight), not per subject, on top of what
+#' \code{rxMemoryComponents_()} reports.  Values come from the same layout
+#' the solve allocates with (\code{rxGpuHostBytes()} in
+#' \code{src/gpu_solve.cpp}, \code{rxGpuClBytes()} in
+#' \code{src/gpu_opencl.c}).
+#'
+#' @param dims  The run layout (\code{RXG_D_*}, \code{src/gpu_opencl.h});
+#'   \code{dims[1]} is the number of slots.
+#' @param single 1 for single-precision device buffers.
+#' @param opencl 1 for the OpenCL backend, 0 for the CPU backend.
+#' @param threads The OpenMP threads of the host work.
+#' @return Named numeric vector of bytes: \code{gpuHostWork},
+#'   \code{gpuHostState}, \code{gpuSlotWork}, \code{gpuTimeline} and
+#'   \code{gpuStage} on the host,
+#'   \code{gpuDevice} on the device (not host RAM); attribute
+#'   \code{gpuDeviceMaxBuffer} is the largest single device buffer.
+#' @noRd
+rxMemoryGpuComponents_ <- function(dims, single, opencl, threads) {
+    .Call(`_rxode2_rxMemoryGpuComponents_`, dims, single, opencl, threads)
 }
 
 rxTestAbiSubjectCounts_ <- function() {

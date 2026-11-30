@@ -7,21 +7,26 @@
 #include <RcppArmadillo.h>
 #include "../inst/include/rxode2.h"
 #include "../inst/include/rxMemoryCalc.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "../inst/include/rxode2parse_control.h"
 #include "rxGlobals.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include "rxSbufFormat.h"
+extern "C" void rxAdjWorkSet(double *base, int64_t per, int slots);
 
 using namespace Rcpp;
 
 extern "C" rx_solve *getRxSolve_(void);
+extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 12u;
+static const uint32_t rxSerializeFormatVer = 13u;
+// Format 13 appended op->adjNbase and op->adjNp (the adjoint expansion, which
+// sizes the backward-work arena at the end of gsolve) after numLinCarry.
 // Format 12 appended op->numLinCarry (the linCmt() carry states) after
 // indOwnAlloc.
 // Format 11 appended each subject's ind->addlParent (an addl repeat's offset
@@ -191,6 +196,7 @@ SEXP rxSaveState_() {
   W_I32(linCmtOriginMask); W_I32(ssSolved);
   W_I32(indOwnAlloc);
   W_I32(numLinCarry);
+  W_I32(adjNbase); W_I32(adjNp);
 
 #undef W_I32
 #undef W_U32
@@ -330,9 +336,10 @@ SEXP rxSaveState_() {
   // Allocated for the representative events only, not the expanded subject count.
   sWriteDoubleBlob(f, _globals.gall_times, 5u * nall_rep, "gall_times_slab");
 
-  // gevid slab: allocated as 3*nall_rep + dfN*2 + strLhs.size() ints.
-  uint64_t dfN = (rx->npars <= 0) ? 0 : rx->npars;
-  uint64_t gevid_n = 3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
+  // gevid slab: 3*nall_rep + dfN*2 + nlhs ints, dfN = event-table columns
+  uint64_t dfN = (_globals.gevid_dfN <= 0) ? 0 : (uint64_t)_globals.gevid_dfN;
+  uint64_t gevid_n = (_globals.gevid == NULL) ? 0 :
+    3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
   sWriteIntBlob(f, _globals.gevid, gevid_n, "gevid_slab");
 
   // gcov: ncov * nall_rep doubles (representative events only)
@@ -626,7 +633,7 @@ static void sInstallRecordInts(int **glob, const std::vector<int> &all,
                                int *rx_solving_options_ind::*member, const char *what) {
   if (all.empty()) return;
   if (*glob != NULL) free(*glob);
-  *glob = (int *)malloc(all.size() * sizeof(int));
+  *glob = (int *)rxMemMalloc(gRecordLinks, all.size() * sizeof(int));
   if (!*glob) (Rf_error)("rxRestoreState: out of memory for %s", what);
   std::copy(all.begin(), all.end(), *glob);
   for (uint32_t si = 0; si < nsub; si++) {
@@ -811,6 +818,11 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   } else {
     op->numLinCarry = 0;
   }
+  if (fmt >= 13u) {
+    R_I32(adjNbase); R_I32(adjNp);
+  } else {
+    op->adjNbase = 0; op->adjNp = 0;
+  }
 
 #undef R_I32
 #undef R_DBL
@@ -917,12 +929,15 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     (int64_t)n4_saved, (int64_t)n6_saved,
     &_mem);
 
+  // the adjoint backward-work arena after the rest (mirrors rxData.cpp)
+  const int64_t _adjPer = rxAdjWorkPerThread(op->neq, op->adjNbase, op->adjNp, rx->maxAllTimes);
   if (_globals.gsolve != NULL) free(_globals.gsolve);
-  _globals.gsolve = (double *)calloc(_mem.gsolve_total, sizeof(double));
+  _globals.gsolve = (double *)calloc(_mem.gsolve_total + _adjPer * op->cores, sizeof(double));
   if (!_globals.gsolve) {
-    
+    rxAdjWorkSet(NULL, 0, 0);
     (Rf_error)("rxRestoreState: out of memory for gsolve");
   }
+  rxAdjWorkSet(_globals.gsolve + _mem.gsolve_total, _adjPer, op->cores);
 
   // Re-establish gsolve pointer layout (mirrors rxData.cpp exactly)
   _globals.gLin        = _globals.gsolve     + _mem.n0;
@@ -1069,18 +1084,38 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     _globals.glimit = _globals.gii        + nall_rep;
   }
 
-  // gevid slab (3*nall_rep + dfN*2 + nlhs ints)
+  // gevid slab (3*nall_rep + dfN*2 + nlhs ints); dfN is recovered from its size
   {
-    uint64_t dfN = (rx->npars <= 0) ? 0 : rx->npars;
-    uint64_t expected = 3u * nall_rep + dfN * 2 + (uint64_t)op->nlhs;
-    int *buf = sReadIntBlobExpected(f, expected, "gevid_slab");
+    uint64_t n_out = 0;
+    int *buf = sReadIntBlob(f, &n_out, "gevid_slab");
+    uint64_t fixed = 3u * nall_rep + (uint64_t)(op->nlhs > 0 ? op->nlhs : 0);
+    if (n_out < fixed || ((n_out - fixed) & 1u) != 0) {
+      if (buf) free(buf);
+      (Rf_error)("rxRestoreState: gevid_slab size mismatch (file: %llu, expected: %llu + 2*ncol)",
+                 (unsigned long long)n_out, (unsigned long long)fixed);
+    }
+    uint64_t dfN = (n_out - fixed) / 2u;
+    if ((uint64_t)op->ncov > dfN) {
+      if (buf) free(buf);
+      (Rf_error)("rxRestoreState: gevid_slab holds %llu covariate slots, need %d",
+                 (unsigned long long)dfN, op->ncov);
+    }
     if (_globals.gevid != NULL) free(_globals.gevid);
     _globals.gevid  = buf;
-    _globals.gidose = _globals.gevid + nall_rep;
-    _globals.gcens  = _globals.gidose + nall_rep;
-    _globals.gpar_cov = _globals.gcens;
-    _globals.gpar_covInterp = _globals.gpar_cov + dfN;
-    _globals.glhs_str = _globals.gpar_covInterp + dfN;
+    _globals.gevid_dfN = (int64_t)dfN;
+    if (buf == NULL) {
+      _globals.gidose = _globals.gcens = _globals.gpar_cov = NULL;
+      _globals.gpar_covInterp = _globals.glhs_str = NULL;
+    } else {
+      _globals.gidose = _globals.gevid + nall_rep;
+      _globals.gcens  = _globals.gidose + nall_rep;
+      _globals.gpar_cov = _globals.gcens + nall_rep;
+      _globals.gpar_covInterp = _globals.gpar_cov + dfN;
+      _globals.glhs_str = _globals.gpar_covInterp + dfN;
+    }
+    op->par_cov = _globals.gpar_cov;
+    op->par_cov_interp = _globals.gpar_covInterp;
+    op->lhs_str = _globals.glhs_str;
   }
 
   // gcov (ncov * nall_rep doubles)
@@ -1276,6 +1311,19 @@ SEXP rxRestoreState_(SEXP rawSexp) {
         ind->linH = NULL;
       }
 
+      // subject-level values (#1726) are not saved, and their gsolve region is
+      // not rebuilt: a restored solve computes every line per call
+      ind->subjConst  = NULL;
+      ind->subjConstN = 0;
+      ind->subjConstUser  = NULL;
+      ind->subjConstUserN = 0;
+      ind->subjConstI = NULL;
+      ind->subjConstUserI = NULL;
+      ind->subjConstEpoch = 0;
+      ind->solveThread = 0;
+      _globals.gSubjConst = NULL;
+      _globals.gSubjConstI = NULL;
+
       // Mark as own-alloc so rxFreeInd frees the arrays we just allocated
       ind->indOwnAlloc    = 1;
       ind->indOwnAllocN   = nat;
@@ -1347,5 +1395,9 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   }
 
   _globals.alloc = true;
+  // the spline/pchip covariate knots are not serialized
+  if (!rxSplineCovSetup(rx, (int)rx->nsub)) {
+    (Rf_error)("rxRestoreState: out of memory for the covariate splines");
+  }
   return R_NilValue;
 }

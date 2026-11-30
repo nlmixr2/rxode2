@@ -53,6 +53,30 @@
   .ret
 }
 
+# ssCmt names the compartments the steady-state advance solves, or with a
+# leading "-" the ones it leaves out; the model's states are matched in
+# rxSolve_() (src/rxData.cpp)
+.rxAssertSsCmt <- function(ssCmt) {
+  if (is.null(ssCmt)) {
+    return(invisible())
+  }
+  checkmate::assertCharacter(
+    ssCmt,
+    any.missing = FALSE,
+    min.len = 1,
+    min.chars = 1,
+    .var.name = "ssCmt"
+  )
+  .neg <- startsWith(ssCmt, "-")
+  if (any(.neg) && !all(.neg)) {
+    stop(
+      "'ssCmt' names either the compartments to advance or, all starting with '-', the ones to leave out; not both", # nolint: line_length_linter.
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
 .rxAssertPositiveTol <- function(x, ..., .var.name = checkmate::vname(x)) {
   checkmate::assertNumeric(x, lower = 0, finite = TRUE, any.missing = FALSE, ..., .var.name = .var.name)
   if (any(x <= 0)) {
@@ -389,6 +413,15 @@
 #' @param ssRtol Steady state rtol convergence factor.  Can be a
 #'     vector based on each state.
 #'
+#' @param ssCmt Character vector naming the compartments the steady-state
+#'     advance solves; names starting with `-` instead name the compartments
+#'     it leaves out (eg `ssCmt = "-auc"` for an accumulating AUC).  A
+#'     compartment left out (with its sensitivities) is not tested for
+#'     convergence and keeps the value it had just before the steady-state
+#'     dose.  The other compartments still see it change during the advance;
+#'     to hold it there too, use the model variable `rxSsAdvance`.  By
+#'     default (`NULL`) every compartment is advanced.
+#'
 #' @param ssAtolSens Sensitivity absolute tolerance (atol) for
 #'     calculating if steady state has been achieved for sensitivity
 #'     compartments.  Must be `> 0`.
@@ -490,6 +523,15 @@
 #' * `"midpoint"` -- the mean of the two neighboring records over the whole
 #'   interval between them, as `stats::approxfun(method = "constant", f = 0.5)`
 #'   gives.
+#'
+#' * `"spline"` -- a natural cubic spline through the subject's covariate
+#'   values, so the covariate and its first two derivatives are continuous
+#'   in time.  `"pchip"` -- a monotone piecewise cubic Hermite interpolant
+#'   (as Matlab's `pchip()`), which does not overshoot the data.  Both use
+#'   the records with a value at their data times (the last record's value
+#'   at a tied time), hold the first/last value outside them, and are linear
+#'   with two values.  Like `"linear"`, a `linCmt()` model refuses them for a
+#'   covariate that varies within a subject and feeds its parameters.
 #'
 #'   For time-varying covariates where a missing value is present, the
 #'   interpolation method will use either "locf" or "nocb" throughout
@@ -963,6 +1005,15 @@
 #'   specification the steady state flag is dropped with repeated
 #'   doses (when `TRUE`) or retained (when `FALSE`)
 #'
+#' @param addlDropPastObs When `TRUE` (default) and only observations are
+#'   returned (`addDosing` is `FALSE` or `NULL`), an `addl` series of a
+#'   subject with observations stops after its first repeat past the
+#'   subject's last record, as later repeats cannot change the output.  It is off with `resample`, and doses
+#'   into an `alag()` compartment, subjects whose time moves back, models
+#'   with model times, `evid_()` pushes, `lead()`, `last()` or a negative
+#'   `lag()`, and an event table already translated by [etTrans()] keep every
+#'   repeat.
+#'
 #' @param ssAtDoseTime Boolean that when `TRUE` back calculates the
 #'   steady concentration at the actual time of dose, otherwise when
 #'   `FALSE` the doses are shifted
@@ -1106,6 +1157,12 @@
 #'   a reset added while solving cancels lagged doses but not `addl`
 #'   repeats, and an event table already translated by [etTrans()] keeps the
 #'   `addl` repeats it was translated with.
+#'
+#' @param checkModeledRateDur When `TRUE` (default), translating the data
+#'   warns when a bolus dose goes into a compartment with a modeled
+#'   `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the model value is
+#'   ignored), and when a dose requests a modeled rate (`-1`) or duration
+#'   (`-2`) the model does not define.  `FALSE` turns the check off.
 #'
 #' @param rateAtDoseTime Boolean that when `TRUE` keeps a modeled rate
 #'   (`rate()`, `RATE = -1`) at the value read at its dose.  When `FALSE` (the
@@ -1686,7 +1743,7 @@ rxSolve <- function(
   order = 5L,
   ...,
   cores,
-  covsInterpolation = c("locf", "linear", "nocb", "midpoint"),
+  covsInterpolation = c("locf", "linear", "nocb", "midpoint", "spline", "pchip"),
   naInterpolation = c("locf", "nocb"),
   keepInterpolation = c("na", "locf", "nocb"),
   addCov = TRUE,
@@ -1797,7 +1854,10 @@ rxSolve <- function(
   durAtDoseTime = NULL,
   doseAtRecord = NULL,
   addlCovAtTime = NULL,
+  ssCmt = NULL,
   resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = TRUE,
   ssMethod = c("anderson", "iterate"),
   gpuBackend = c("auto", "opencl", "cpu"),
   gpuDevice = NULL,
@@ -1860,7 +1920,7 @@ rxSolve <- function(
     } else {
       .bad <- .nxtra
     }
-    .bad <- .bad[!(.bad %in% c(".setupOnly", "keepF", ".zeros"))]
+    .bad <- .bad[!(.bad %in% c(".setupOnly", "keepF", ".zeros", ".simNames"))]
     if (length(.bad) > 0) {
       if ("transitAbs" %in% .bad) {
         stop("'transitAbs' is no longer supported, use 'evid=7' instead", call. = FALSE)
@@ -1991,10 +2051,17 @@ rxSolve <- function(
       )
       returnType <- .matrixIdx[match.arg(returnType)]
     }
-    if (checkmate::testIntegerish(covsInterpolation, len = 1, lower = 0, upper = 3, any.missing = FALSE)) {
+    if (checkmate::testIntegerish(covsInterpolation, len = 1, lower = 0, upper = 5, any.missing = FALSE)) {
       covsInterpolation <- as.integer(covsInterpolation)
     } else {
-      covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L)[match.arg(covsInterpolation)]
+      covsInterpolation <- c(
+        "linear" = 0L,
+        "locf" = 1L,
+        "nocb" = 2L,
+        "midpoint" = 3L,
+        "spline" = 4L,
+        "pchip" = 5L
+      )[match.arg(covsInterpolation)]
     }
     if (checkmate::testIntegerish(naInterpolation, len = 1, lower = 0, upper = 1, any.missing = FALSE)) {
       naInterpolation <- as.integer(naInterpolation)
@@ -2132,7 +2199,10 @@ rxSolve <- function(
       addlCovAtTime <- !nonmem
     }
     checkmate::assertLogical(addlCovAtTime, any.missing = FALSE, len = 1)
+    .rxAssertSsCmt(ssCmt)
     checkmate::assertLogical(resetCancelsPending, any.missing = FALSE, len = 1)
+    checkmate::assertLogical(checkModeledRateDur, any.missing = FALSE, len = 1)
+    checkmate::assertLogical(addlDropPastObs, any.missing = FALSE, len = 1)
     if (checkmate::testIntegerish(ssMethod, len = 1, lower = 0, upper = 1, any.missing = FALSE)) {
       .ssMethod <- as.integer(ssMethod)
     } else {
@@ -2454,6 +2524,8 @@ rxSolve <- function(
     maxwhile <- as.integer(maxwhile)
     maxExtra <- as.integer(maxExtra)
     .zeros <- .xtra$.zeros
+    # the omega/sigma names simeta(n)/simeps(n) index, before any are dropped
+    .simNames <- .rxSimNames(.xtra$.simNames, .omega, .sigma)
     if (inherits(.omega, "matrix")) {
       .w <- which(diag(.omega) == 0.0)
       if (length(.w) > 0) {
@@ -2649,7 +2721,11 @@ rxSolve <- function(
       gpuBackend = gpuBackend,
       gpuDevice = gpuDevice,
       gpuPrecision = gpuPrecision,
-      gpuBatch = as.integer(gpuBatch)
+      gpuBatch = as.integer(gpuBatch),
+      .simNames = .simNames,
+      ssCmt = ssCmt,
+      checkModeledRateDur = checkModeledRateDur,
+      addlDropPastObs = addlDropPastObs
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -2974,6 +3050,23 @@ rxSolve.function <- function(
   .bad
 }
 
+#' An event-table column by name, matched without case
+#'
+#' Event data may spell its columns in upper case (NONMEM `RATE`, `DUR`), which
+#' `$` does not match.
+#'
+#' @param df event table as a `data.frame`, or `NULL`
+#' @param name lower-case column name
+#' @return the first matching column, or `NULL` when there is none
+#' @noRd
+.rxEvCol <- function(df, name) {
+  if (is.null(df)) {
+    return(NULL)
+  }
+  .w <- which(tolower(names(df)) == name)
+  if (length(.w) == 0L) NULL else df[[.w[1]]]
+}
+
 #' The parameter names a `params` carries, whatever shape it is
 #'
 #' `names()` of a `matrix` is `NULL` -- its names are the column names -- so a
@@ -3027,6 +3120,25 @@ rxSolve.function <- function(
     "\n",
     "give one row per subject, or drop the id column to use the row for all"
   )
+}
+
+#' Names of the omega/sigma items `simeta(n)`/`simeps(n)` index
+#'
+#' @param simNames the names already recorded (`list(eta, eps)`) or `NULL`
+#' @param omega,sigma the matrices to take the names from when not recorded
+#' @return `list(eta, eps)` of the names in the order the index counts
+#' @noRd
+.rxSimNames <- function(simNames, omega = NULL, sigma = NULL) {
+  if (!is.list(simNames) || length(simNames) != 2L) {
+    simNames <- list(NULL, NULL)
+  }
+  if (is.null(simNames[[1]]) && inherits(omega, "matrix")) {
+    simNames[1] <- list(dimnames(omega)[[2]])
+  }
+  if (is.null(simNames[[2]]) && inherits(sigma, "matrix")) {
+    simNames[2] <- list(dimnames(sigma)[[2]])
+  }
+  simNames
 }
 
 #' Which zero variance omega/sigma items to fix at zero in `params`
@@ -3176,6 +3288,15 @@ rxSolve.function <- function(
       .rxControl$omega <- NULL
     }
   }
+  .rxControl$.simNames <- .rxSimNames(
+    .rxControl$.simNames,
+    .rxControl$omega,
+    if (inherits(.rxControl$sigma, "matrix")) {
+      .rxControl$sigma
+    } else {
+      object$simulationSigma
+    }
+  )
   if (inherits(.rxControl$omega, "matrix")) {
     .omega <- .rxControl$omega
     .v <- vapply(
@@ -3589,12 +3710,30 @@ rxSolveCacheEnv$.order <- character()
 #' @author Matthew L. Fidler
 .rxJacStateModel <- function(object) {
   .mvCur <- rxModelVars(object)
+  .origText <- rxNorm(.mvCur)
+  # calcJac drops the d/dt() of rx__sens_* states (calcSens regenerates them),
+  # but a solve integrates them: differentiate them under plain names
+  .sens <- .mvCur$sens
+  # temporary names that occur nowhere in the model
+  .base <- "rxJacSensState"
+  while (length(.sens) > 0L && grepl(.base, .origText, fixed = TRUE)) {
+    .base <- paste0(.base, "X")
+  }
+  .tmp <- paste0(.base, seq_along(.sens))
+  .ord <- order(-nchar(.sens))
+  .jacText <- .origText
+  for (.i in .ord) {
+    .jacText <- gsub(.sens[.i], .tmp[.i], .jacText, fixed = TRUE)
+  }
   .mv <- suppressMessages({
-    rxModelVars(rxode2::rxode2(object, calcJac = TRUE))
+    rxModelVars(rxode2::rxode2(.jacText, calcJac = TRUE))
   })
   .states <- .mvCur$state
   .normCode <- strsplit(rxNorm(.mv), "\n")[[1]]
-  .origCode <- strsplit(rxNorm(.mvCur), "\n")[[1]]
+  for (.i in rev(seq_along(.sens))) {
+    .normCode <- gsub(paste0("\\b", .tmp[.i], "\\b"), .sens[.i], .normCode, perl = TRUE)
+  }
+  .origCode <- strsplit(.origText, "\n")[[1]]
   # the Jacobian may read the PK record time (rx_time_pk~t)
   .fc <- c(.origCode, setdiff(grep("^rx_time_pk~", .normCode, value = TRUE), .origCode))
 
@@ -3705,7 +3844,7 @@ rxSolve.default <- function(
   events = NULL,
   inits = NULL,
   ...,
-  indOwnAlloc = TRUE,
+  indOwnAlloc = NA,
   theta = NULL,
   eta = NULL,
   envir = parent.frame()
@@ -3985,6 +4124,33 @@ rxSolve.default <- function(
     .ctl$method <- .up
     .ctl <- do.call(rxControl, c(.ctl, list(events = events, params = params)))
   }
+  # abs (Adams-Bashforth) carries the f() and alag() duals of a bolus only, so
+  # its sensitivities would leave out the rate()/dur() terms, and the f()/alag()
+  # terms of an infusion, of a modifier that depends on a sensitivity parameter.
+  if (.ctl$method == 208L && any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")) {
+    .bad <- .rxAdjointDoseDuals(object)
+    .evAbs <- tryCatch(as.data.frame(events), error = function(e) NULL)
+    .absRate <- .rxEvCol(.evAbs, "rate")
+    .absDur <- .rxEvCol(.evAbs, "dur")
+    .absInf <- is.null(.evAbs) ||
+      (!is.null(.absRate) && any(.absRate != 0, na.rm = TRUE)) ||
+      (!is.null(.absDur) && any(.absDur > 0, na.rm = TRUE))
+    if (!.absInf) {
+      .bad <- setdiff(.bad, c("f()", "alag()"))
+    }
+    if (length(.bad) > 0L) {
+      stop(
+        sprintf(
+          gettext(
+            "method='abs' cannot calculate sensitivities through %s that depend on sensitivity parameters; use %s"
+          ),
+          paste(.bad, collapse = ", "),
+          "method='rk4s' or method='liblsodaadj'"
+        ),
+        call. = FALSE
+      )
+    }
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
@@ -4000,6 +4166,18 @@ rxSolve.default <- function(
   ) {
     .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
     if (!is.null(.evDf) && !is.null(.evDf$ss) && any(.evDf$ss != 0, na.rm = TRUE)) {
+      # The ss IC term is the derivative of the converged steady state, not of
+      # the state after exactly minSS = maxSS doses.
+      if (.ctl$minSS == .ctl$maxSS) {
+        stop(
+          "adjoint sensitivities differentiate the converged steady state, not ",
+          "the state after a fixed number of doses (minSS = maxSS); set maxSS ",
+          "above minSS, or for forward sensitivities build the model with ",
+          "rxode2(model, calcSens = <parameters>) and solve it with a ",
+          "non-adjoint method",
+          call. = FALSE
+        )
+      }
       # Which ss cases carry the steady-state initial-condition sensitivity
       # (dY_ss/dp) depends on the adjoint driver.  The rk4s framework (explicit
       # AND the composite/AutoSwitch fill) covers, for both ss==1 and ss==2:
@@ -4007,10 +4185,10 @@ rxSolve.default <- function(
       # duration dur>ii via a two-phase monodromy; full-interval dur==ii via a
       # -J^{-1} df/dp linear solve), continuous infusion (rate, amt 0), and
       # interior ss==1 resets / multiple ss==2 superposition events.
-      # Still guarded (fall back to sensMethod="forward"): modeled-rate/dur
-      # infusion ss (dR/dp != 0, a moving period boundary); the liblsodaadj
-      # multistep driver for anything but continuous infusion; and the abs /
-      # cvodesadj / pure Rosenbrock-implicit drivers (no ss IC term at all).
+      # Still guarded (fall back to forward sensitivities): modeled-rate/dur
+      # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
+      # non-composite fill; ss==2 and several ss==1 events in one subject on
+      # liblsodaadj; and the abs / cvodesadj drivers (no ss IC term at all).
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
       .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
@@ -4042,12 +4220,12 @@ rxSolve.default <- function(
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
-        # liblsodaadj: single ss==1 (all durations)
-        # bolus and any fixed-rate infusion with an interval reach a periodic/
-        # constant steady state; the multistep driver re-records ONE ss period
-        # (recording-paused pre-solve) for the monodromy IC, or a -J^{-1} df/dp
-        # linear solve for the continuous/full-interval (kind-2) case.  ss==2 and
-        # interior/multiple ss==1 resets on liblsodaadj stay guarded (below).
+        # liblsodaadj: one ss==1 event per subject (all durations), at the window
+        # start or later.  Bolus and any fixed-rate infusion with an interval reach
+        # a periodic/constant steady state; the multistep driver re-records ONE ss
+        # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
+        # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
+        # and several ss==1 events in one subject stay guarded (below).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
@@ -4063,16 +4241,23 @@ rxSolve.default <- function(
         # abs / cvodesadj: none
         .supported <- rep(FALSE, nrow(.evDf))
       }
-      # Multiple ss==1 events (an interior ss=1 reset re-establishing steady
-      # state, not just the window-start ss=1) are handled on the explicit and
-      # composite fills (interior monodromy + reset); elsewhere they are guarded.
-      .multiSs1 <- length(unique(.evDf$time[.evDf$ss == 1 & .evDf$evid != 0])) > 1L
-      .badSs <- (.multiSs1 && !(.rk4sFw || .rk4sStiff)) ||
-        any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
+      # Several ss==1 events in one subject are handled by the rk4s family (each
+      # from its own regimen); liblsodaadj carries one per subject.
+      .idCol <- which(tolower(names(.evDf)) == "id")[1]
+      .ssId <- if (is.na(.idCol)) rep(1L, nrow(.evDf)) else .evDf[[.idCol]]
+      .ss1 <- which(.evDf$ss == 1 & .evDf$evid != 0)
+      .multiSs1 <- any(vapply(split(.evDf$time[.ss1], .ssId[.ss1]), function(.t) length(unique(.t)) > 1L, logical(1)))
+      # a subject with every record at one time takes no step, so the backward
+      # fill never reaches the steady state of its ss dose
+      .oneTime <- tapply(.evDf$time, .ssId, function(x) length(unique(x)) == 1L)
+      .ssOneTime <- any(.evDf$ss != 0 & .oneTime[as.character(.ssId)], na.rm = TRUE)
+      .badSs <- (.multiSs1 && !(.rk4sFw || .rk4sStiff)) || .ssOneTime || any(.evDf$ss != 0 & !.supported, na.rm = TRUE)
       if (.badSs) {
         stop(
           "adjoint sensitivities do not yet support this steady-state (ss) ",
-          "case; use sensMethod=\"forward\" for models with steady-state doses",
+          "case; for forward sensitivities build the model with ",
+          "rxode2(model, calcSens = <parameters>) and solve it with a ",
+          "non-adjoint method",
           call. = FALSE
         )
       }
@@ -8097,7 +8282,7 @@ rxUiDeparse.rxControl <- function(object, var) {
     names(.ret)[.w],
     function(x) {
       if (x == "covsInterpolation") {
-        .covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L)
+        .covsInterpolation <- c("linear" = 0L, "locf" = 1L, "nocb" = 2L, "midpoint" = 3L, "spline" = 4L, "pchip" = 5L)
         paste0(x, " =", deparse1(names(.covsInterpolation)[which(object[[x]] == .covsInterpolation)]))
       } else if (x == "method") {
         .methodIdx <- c(

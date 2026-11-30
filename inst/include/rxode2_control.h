@@ -156,4 +156,8 @@
 #define Rxc_gpuDevice 151
 #define Rxc_gpuPrecision 152
 #define Rxc_gpuBatch 153
+#define Rxc__simNames 154
+#define Rxc_ssCmt 155
+#define Rxc_checkModeledRateDur 156
+#define Rxc_addlDropPastObs 157
 #endif // __rxode2_control_H__

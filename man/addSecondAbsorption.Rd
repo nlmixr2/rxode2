@@ -15,6 +15,9 @@ addSecondAbsorption(
   ka = "ka",
   ka2 = "ka2",
   tk0 = "tk0",
+  mtt2 = "Mtt2",
+  ktr2 = "Ktr2",
+  transitType = c("ode", "analytic"),
   f1 = 0.7
 )
 }
@@ -23,12 +26,15 @@ addSecondAbsorption(
 object)}
 
 \item{type}{second-path input type: \code{"zero"} for a zero-order
-(modeled-duration) input or \code{"first"} for a first-order (\code{ka2})
-input}
+input (Monolix's \code{Tk02}: a modeled duration \code{dur(central)} on the
+central compartment) or \code{"first"} for a first-order (\code{ka2})
+input.  A zero-order second path is only available when the first
+path is first-order (two modeled durations cannot share the
+central compartment).}
 
 \item{delay}{second-path delay: \code{"none"}, \code{"lag"} (an \code{alag} on the
-second path), or \code{"transit"} (a transit chain feeding the second
-path)}
+second path), or \code{"transit"} (a transit delay before the second
+path).  \code{"transit"} needs a first-order second path.}
 
 \item{n}{number of transit compartments when \code{delay = "transit"}}
 
@@ -44,6 +50,18 @@ path)}
 
 \item{tk0}{name of the zero-order duration on the second path}
 
+\item{mtt2}{mean transit time variable of the analytic second-path
+transit delay}
+
+\item{ktr2}{transit rate variable of the analytic second-path transit
+delay}
+
+\item{transitType}{how a transit delay is built: \code{"ode"} (the default)
+adds one ODE state per transit compartment (see \code{\link[=addTransit]{addTransit()}});
+\code{"analytic"} evaluates the delay with the \code{transit()} pseudo-function
+from \code{mtt2}/\code{ktr2} and marks \code{depot2} with \code{transitDose()} (see
+\code{\link[=addTransitAnalytic]{addTransitAnalytic()}}).  The two forms solve the same profile.}
+
 \item{f1}{initial fraction of the dose entering the first path, in
 (0,1)}
 }
@@ -51,14 +69,19 @@ path)}
 a model with two parallel absorption paths
 }
 \description{
-Adds a parallel absorption path (\code{depot2}) to a model that already
-has first-order absorption through \code{depot}, for Monolix-style
+Adds a parallel absorption path to a model that already has
+first-order absorption through \code{depot}, for Monolix-style
 double-absorption models: one dose record is split at translation
 time into two parallel inputs with a logit-parameterized \code{F1}
 apportionment.  The second path can itself be zero-order
-(\code{type = "zero"}, a modeled \code{dur(depot2)} input), first-order
-(\code{type = "first"}, \code{ka2}), or a transit chain (\code{delay = "transit"}),
-with an optional lag.
+(\code{type = "zero"}, Monolix's \code{Tk02} modeled duration directly on the
+central compartment), first-order (\code{type = "first"}, \code{ka2}, which
+adds \code{depot2}), or a first-order path behind a transit delay
+(\code{delay = "transit"}), with an optional lag.  The transit delay is
+either an explicit compartment chain (\code{transitType = "ode"}) or the
+analytic \code{transit()} input (\code{transitType = "analytic"}).  When the
+first path is zero-order (\code{addZeroOrderAbs()}), only a first-order
+second path is available.
 }
 \details{
 Only one second absorption path is supported per model; applying
@@ -85,15 +108,21 @@ pk1cmtDes <- function() {
 }
 
 
-# simultaneous zero-order + first-order (Monolix double absorption)
+# simultaneous first-order + first-order (Monolix oral1_oral1)
 pk1cmtDes |>
   addSecondAbsorption(type = "first", delay = "lag", f1 = 0.7)
+
+# simultaneous zero-order + first-order (Monolix oral0_oral1:
+# Tk02 as dur(central), F1 on the first-order depot)
+pk1cmtDes |>
+  addSecondAbsorption(type = "zero", f1 = 0.5)
 
 }
 \seealso{
 Other Absorption building blocks:
 \code{\link[=addDepot]{addDepot()}},
 \code{\link[=addTransit]{addTransit()}},
+\code{\link[=addTransitAnalytic]{addTransitAnalytic()}},
 \code{\link[=addWeibullAbs]{addWeibullAbs()}},
 \code{\link[=addZeroOrderAbs]{addZeroOrderAbs()}},
 \code{\link[=convertAbsForceLongerDelay]{convertAbsForceLongerDelay()}},
@@ -101,6 +130,7 @@ Other Absorption building blocks:
 \code{\link[=convertTransitMtt]{convertTransitMtt()}},
 \code{\link[=removeDepot]{removeDepot()}},
 \code{\link[=removeTransit]{removeTransit()}},
+\code{\link[=removeTransitAnalytic]{removeTransitAnalytic()}},
 \code{\link[=removeZeroOrderAbs]{removeZeroOrderAbs()}}
 }
 \author{
