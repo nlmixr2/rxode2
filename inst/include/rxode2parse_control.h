@@ -158,6 +158,7 @@
 #define Rxc__simNames 154
 #define Rxc_ssCmt 155
 #define Rxc_checkModeledRateDur 156
+#define Rxc_addlDropPastObs 157
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2
@@ -193,6 +194,7 @@
 #define RxMv_splitInfusion 32
 #define RxMv_splitInfusionBolus 33
 #define RxMv_splitBolusInfusion 34
+#define RxMv_transitDose 35
 #define RxMvFlag_ncmt 0
 #define RxMvFlag_ka 1
 #define RxMvFlag_linB 2
@@ -215,6 +217,7 @@
 #define RxMvFlag_linCmtCarry 19
 #define RxMvFlag_gpuSafe 20
 #define RxMvFlag_timeDep 21
+#define RxMvFlag_subjConst 22
 
 #define RxMvTrans_lib_name 0
 #define RxMvTrans_jac 1
