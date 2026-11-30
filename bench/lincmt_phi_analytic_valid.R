@@ -10,6 +10,7 @@
 # engages it is also a direct check on the closed-form algebra itself.
 #
 # Usage: Rscript bench/lincmt_phi_analytic_valid.R
+
 # From an rxode2 source tree load it; otherwise use the installed package
 if (
   requireNamespace("pkgload", quietly = TRUE) &&

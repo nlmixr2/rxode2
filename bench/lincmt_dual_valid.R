@@ -15,6 +15,7 @@
 # are served by the full dual evaluator rather than the window path.
 #
 # Usage: Rscript bench/lincmt_dual_valid.R
+
 # From an rxode2 source tree load it; otherwise use the installed package
 if (
   requireNamespace("pkgload", quietly = TRUE) &&
@@ -183,7 +184,11 @@ diffP5 <- 64L
 nCase <- 0L
 nSkip <- 0L
 bad <- list()
+badRev <- list()
 worstRev <- 0
+# reverse mode is an independent code path, so it agrees with AD to
+# round-off, not bitwise (about 2e-9 at worst over these cases)
+revTol <- 1e-6
 for (cfg in .configs()) {
   for (dt in c(0.25, 1.0, 4.0)) {
     for (nd in .masks(cfg$ncmt, cfg$oral0)) {
@@ -213,7 +218,9 @@ for (cfg in .configs()) {
           )
       }
       rev <- try(.record(cfg, dt, 31L, nd), silent = TRUE)
-      if (!inherits(rev, "try-error")) {
+      if (inherits(rev, "try-error")) {
+        badRev[[length(badRev) + 1L]] <- sprintf("%s dt=%g nd=%d: ADr errored", cfg$name, dt, nd)
+      } else {
         ok <- is.finite(ref) & is.finite(rev)
         if (any(ok)) {
           rd <- abs(ref[ok] - rev[ok]) / pmax(abs(ref[ok]), 1e-8)
@@ -232,5 +239,17 @@ if (length(bad)) {
 } else {
   message("  all bitwise identical")
 }
-message(sprintf("== AD (3) vs ADr (31) worst relative difference: %.3e", worstRev))
+message(sprintf(
+  "== AD (3) vs ADr (31) worst relative difference: %.3e (tolerance %.0e)",
+  worstRev,
+  revTol
+))
+if (worstRev >= revTol) {
+  badRev[[length(badRev) + 1L]] <-
+    sprintf("AD vs ADr worst relative difference %.3e is not below %.0e", worstRev, revTol)
+}
+for (b in utils::head(badRev, 20)) {
+  message("  ", b)
+}
+bad <- c(bad, badRev)
 quit(status = if (length(bad)) 1L else 0L)
