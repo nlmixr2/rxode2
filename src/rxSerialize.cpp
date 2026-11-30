@@ -21,6 +21,7 @@ using namespace Rcpp;
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
+extern "C" int rxSolveIsSetup(void);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
@@ -125,8 +126,6 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
     else { for (uint32_t i = 0; i < n; i++) sWriteI32(f, 0, what); }
   }
 }
-
-extern "C" int rxSolveIsSetup(void); // rxData.cpp
 
 // ---------------------------------------------------------------------------
 // rxSaveState_: write live pre-integration rx_solve state to file
