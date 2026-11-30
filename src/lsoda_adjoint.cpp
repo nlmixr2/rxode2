@@ -51,7 +51,8 @@ struct lsAdjStep {
 //   6 multiply (y[cmt]*=factor).  amt is the raw dose or value (modeled-F mu), amtF =
 //   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
 //   y[cmt] (rxAdjJumpPre).
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; double pre = 0.0; };
+//   ni is the newind the forward pass saw at a bolus (1 = the first record).
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; };
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -146,6 +147,38 @@ static inline void lsAdjEval(int cSub, double t, const double *yBase, int nBase,
   *fp = &lhs[fpOff];
 }
 
+// dF/dp (nBase*np at adjDfOff) for a segment's bolus as the forward pass saw it:
+// a modeled f() may read newind, which is 1 at the subject's first record while
+// the segment's J/F_p use the integration's 2.  Otherwise it is read from lhs as is
+// (the returned pointer into lhs, filled by the following lsAdjEval).
+static inline const double *lsAdjDoseDf(int cSub, rx_solving_options_ind *ind,
+                                            rx_solving_options *op, const lsAdjSeg &Sg,
+                                            int nBase, int np, int eff, double *A,
+                                            double *lhs, rxAdjVec &out) {
+  if (op->adjDfOff < 0) return NULL;
+  bool first = false;   // only a bolus (also after an evid = 4 reset) sets ni
+  for (size_t k = 0; k < Sg.ev.size(); ++k) first = first || Sg.ev[k].ni == 1;
+  if (!first) return &lhs[op->adjDfOff];
+  int ni0 = ind->_newind;
+  for (int i = 0; i < eff; ++i) A[i] = 0.0;
+  for (int i = 0; i < nBase; ++i) A[i] = Sg.y0[i];
+  ind->_newind = 1;
+  calc_lhs(cSub, Sg.t0, A, lhs);
+  ind->_newind = ni0;
+  rxAdjAssign(out, lhs + op->adjDfOff, lhs + op->adjDfOff + nBase * np);
+  return out.data();
+}
+
+// F*amt for a bolus, with f() reading newind (ni) as the forward pass did.
+static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
+                                   double amt, double t, double *y) {
+  int ni0 = ind->_newind;
+  if (ni == 1) ind->_newind = 1;
+  double ret = getAmt(ind, ind->id, cmt, amt, t, y);
+  ind->_newind = ni0;
+  return ret;
+}
+
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
                                   t_update_inis u_inis) {
@@ -183,6 +216,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // The events at time t among the first `upTo` records, in the order the
   // forward solve applied them; y is the state at t, for a dose's F*amt.
   // Additive boluses (dPhi/dy=I) carry only their F/alag duals.
+  // the subject's first record (newind == 1): slot 0, or 1 after the evid 9 start
+  int _first = (rxNewindFirst(ind) == 2);
   auto lsEventsAt = [&](double t, int upTo, const double *y) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y(eff, 0.0);
@@ -205,7 +240,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) continue;
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
-        evs.push_back({0, _cmt, 1.0, amt, getAmt(ind, ind->id, _cmt, amt, t, _y.data())});
+        int ni = 2 - (i == _first);
+        evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
       } else if (_whI == EVIDF_REPLACE) {
         evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0});
       } else if (_whI == EVIDF_MULT) {
@@ -424,7 +460,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // couples rows 1 and 2, so the costate handed back is lam0[1] + h0*J(y0)^T*lam0[2]
   // (then the event jump's dPhi/dy^T).
   std::vector<double> wSeed(nBase);
-  rxAdjVec dx0V;                                    // parameter-dependent initial conditions
+  rxAdjVec dF1;                                     // first-record bolus dF/dp (newind = 1)
+  rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, lsAdjSegs[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
   // ss=1 steady-state IC term (built below, before any sweep runs)
@@ -448,6 +485,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (long n = (long)Sb; n >= (long)Sg.stepBegin; --n) stepTransposeN((size_t)n);
       // lamFlat is now the costate of the segment's initial Nordsieck [y0, h0*f(y0)].
       const double *fx0, *fp0;
+      const double *dFb = lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1);
       lsAdjEval(cSub, Sg.t0, Sg.y0.data(), nBase, eff, fxOff, fpOff, A.data(), lhs, &fx0, &fp0);
       const double *lam1 = &lamFlat[(size_t)1 * nBase];
       const double *lam2 = &lamFlat[(size_t)2 * nBase];
@@ -479,7 +517,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjEv &E = Sg.ev[k];
         if (E.type == 0) {
           int c = E.cmt;
-          if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
+          if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
             for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
@@ -725,6 +763,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::fill(yhP.begin(), yhP.end(), 0.0);
       std::fill(YHS.begin(), YHS.end(), 0.0);
       const double *fx0, *fp0;
+      const double *dFb = lsAdjDoseDf(cSub, ind, op, Sg, nBase, np, eff, A.data(), lhs, dF1);
       lsAdjEval(cSub, Sg.t0, Sg.y0.data(), nBase, eff, fxOff, fpOff, A.data(), lhs, &fx0, &fp0);
       for (int c = 0; c < nBase; ++c) yhP[SX(1, c)] = Sg.y0[c];
       for (int c = 0; c < eff; ++c) Aw[c] = 0.0;
@@ -751,7 +790,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         else if (E.type == 0) {
           int c = E.cmt;
-          if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += E.amt * dF[c * np + p]; }
+          if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += E.amt * dF[c * np + p]; }
           if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
             for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p]; }
         }
