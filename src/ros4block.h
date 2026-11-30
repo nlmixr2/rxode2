@@ -161,11 +161,9 @@ private:
   // blocks and every diagonal block equal to the leading one.  Then factor
   // M = I/(gamma dt) - J[0:bn, 0:bn] (partial pivoting) and keep the nonzero
   // entries left of each row's diagonal block.
-  bool blockSetup(int blkN, int blkMax, size_t N, double dt) {
-    if (blkN <= 0) return false;
-    size_t bn = (size_t)blkN;
-    if (N % bn != 0 || N / bn < 2 || N / bn > (size_t)blkMax) return false;
-    const double *J = &m_jac.data()[0];
+  // J has the block layout: every diagonal block equal to the leading one, zero
+  // above the diagonal blocks
+  static bool blockLayoutOk(const double *J, size_t N, size_t bn) {
     for (size_t r = bn; r < N; ++r) {
       size_t b0 = (r / bn) * bn;
       const double *Jr = J + r * N;
@@ -177,7 +175,11 @@ private:
       const double *Jr = J + r * N;
       for (size_t c = bn; c < N; ++c) if (Jr[c] != 0.0) return false;
     }
-    m_bn = bn;
+    return true;
+  }
+
+  // M = I/(gamma dt) - J[0:bn, 0:bn], LU-factored in place with partial pivoting
+  void blockFactor(const double *J, size_t N, size_t bn, double dt) {
     rxMemResize(fixed, m_M, bn * bn);
     rxMemResize(fixed, m_piv, bn);
     double cg = 1.0 / m_coef.gamma / dt;
@@ -203,6 +205,10 @@ private:
           for (size_t c = k + 1; c < bn; ++c) m_M[r * bn + c] -= l * m_M[k * bn + c];
       }
     }
+  }
+
+  // keep the nonzero entries left of each row's diagonal block
+  void blockCollectLow(const double *J, size_t N, size_t bn) {
     rxMemAssign(fixed, m_lowStart, N - bn + 1, 0);
     m_lowCol.clear();
     m_lowVal.clear();
@@ -214,6 +220,17 @@ private:
       }
       m_lowStart[r - bn + 1] = m_lowCol.size();
     }
+  }
+
+  bool blockSetup(int blkN, int blkMax, size_t N, double dt) {
+    if (blkN <= 0) return false;
+    size_t bn = (size_t)blkN;
+    if (N % bn != 0 || N / bn < 2 || N / bn > (size_t)blkMax) return false;
+    const double *J = &m_jac.data()[0];
+    if (!blockLayoutOk(J, N, bn)) return false;
+    m_bn = bn;
+    blockFactor(J, N, bn, dt);
+    blockCollectLow(J, N, bn);
     return true;
   }
 
