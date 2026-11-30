@@ -743,6 +743,38 @@ rxTest({
       )
     })
 
+    test_that("a guessed linCmtScale entry warns once the state is installed", {
+      # the warning is given at the end of the restore, so with warn = 2 the
+      # error leaves a complete state behind and later restores and solves work
+      .mod <- rxode2({
+        cl <- exp(tcl)
+        v <- exp(tv)
+        ka <- exp(tka)
+        cp <- linCmtB(rx__PTR__, t, 2, 1, 1, -1, -1, 1, cl, v, 0, 0, 0, 0, ka)
+        dka <- linCmtB(rx__PTR__, t, 2, 1, 1, -2, 2, 1, cl, v, 0, 0, 0, 0, ka)
+      })
+      .old <- lcsFormat13(lcsState(.mod, lcs7, linCmtSensType = "forward"), lcs7, 1L)
+      .msg <- paste0(
+        "linCmtScale entries ka were not saved in this older state (format 13); ",
+        "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
+        "Re-save the state to keep all seven."
+      )
+      .r1 <- lcsWarnings(rxRestoreState_(.old))
+      expect_identical(.r1, list(value = NULL, warnings = .msg))
+      withr::with_options(list(warn = 2), {
+        expect_identical(
+          tryCatch(rxRestoreState_(.old), error = conditionMessage),
+          paste0("(converted from warning) ", .msg)
+        )
+      })
+      expect_length(lcsFind(rxSaveState_(), lcsBlob(rep(0.111, 7))), 1L)
+      expect_true(is.null(rxRestoreState_(lcsState(lcsOral1, lcs7))))
+      expect_equal(
+        as.data.frame(rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE)),
+        as.data.frame(lcsRef)
+      )
+    })
+
     test_that("a format 13 state from a model without linCmt() loads with the default scale", {
       .ode <- rxode2({
         d / dt(central) <- -exp(tcl) / exp(tv) * central

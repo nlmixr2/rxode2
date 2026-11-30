@@ -715,8 +715,25 @@ extern "C" void rxSolveFreeC(void);
 // filled so gets a warning naming it (with one kept entry the guess cannot be
 // checked).  Otherwise the others take rxControl()'s default, 0 (no scaling),
 // and a stream that needs a used one is refused.  Frees `kept`.
+//
+// The warning is recorded in rxLinCmtScaleWarnMsg and given by
+// rxLinCmtScaleWarn() once the whole state is installed: a warning raised
+// here would, under options(warn = 2), be an error that leaves the restore
+// half done.  Nothing with a destructor is live when this errors.
 static const char *rxLinCmtScaleName[RX_LINCMT_SCALE_N] = {"p1", "v1", "p2", "p3",
                                                           "p4", "p5", "ka"};
+static char rxLinCmtScaleWarnMsg[512] = "";
+
+// Gives the warning rxLinCmtScaleUpgrade() recorded, if any, and clears it.
+// R's warning() rather than Rf_warningcall(): under options(warn = 2) the
+// error then unwinds as a C++ exception through the Rcpp export.
+static void rxLinCmtScaleWarn(void) {
+  if (rxLinCmtScaleWarnMsg[0] == '\0') return;
+  std::string msg(rxLinCmtScaleWarnMsg);
+  rxLinCmtScaleWarnMsg[0] = '\0';
+  Function warningR = Environment::base_namespace()["warning"];
+  warningR(msg, Named("call.") = false);
+}
 
 static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint32_t fmt) {
   double *scale = (double *)calloc(RX_LINCMT_SCALE_N, sizeof(double));
@@ -742,21 +759,22 @@ static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint
     if (rx->linCmtOral0) model |= diffKa;
     used = rx->ndiff == 0 ? model : (rx->ndiff & model);
   }
-  std::string missing;
+  // the used entries that were not kept, as "v1, ka" (at most seven names)
+  char missing[64] = "";
   for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) {
     if (agree) scale[i] = scale[0];
     if ((used & scaleBit[i]) != 0) {
-      if (!missing.empty()) missing += ", ";
-      missing += rxLinCmtScaleName[i];
+      if (missing[0] != '\0') strcat(missing, ", ");
+      strcat(missing, rxLinCmtScaleName[i]);
     }
   }
-  if (missing.empty()) return scale;
+  if (missing[0] == '\0') return scale;
   if (agree) {
-    Rf_warningcall(R_NilValue,
-                   "linCmtScale entries %s were not saved in this older state (format %u); "
-                   "using p1's value %g, which is right when linCmtScale was a single "
-                   "value or logical. Re-save the state to keep all seven.",
-                   missing.c_str(), fmt, scale[0]);
+    snprintf(rxLinCmtScaleWarnMsg, sizeof(rxLinCmtScaleWarnMsg),
+             "linCmtScale entries %s were not saved in this older state (format %u); "
+             "using p1's value %g, which is right when linCmtScale was a single "
+             "value or logical. Re-save the state to keep all seven.",
+             missing, fmt, scale[0]);
     return scale;
   }
   free(scale);
@@ -764,7 +782,7 @@ static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint
              "which kept %d of the %d 'linCmtScale' entries; its finite-difference "
              "linCmt() sensitivities need the ones for %s, which cannot be rebuilt: "
              "re-save the state with this version of rxode2",
-             fmt, (int)nk, RX_LINCMT_SCALE_N, missing.c_str());
+             fmt, (int)nk, RX_LINCMT_SCALE_N, missing);
   return NULL;
 }
 
@@ -783,12 +801,18 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
   R_xlen_t n = Rf_xlength(keptS);
   double *kept = n > 0 ? (double *)malloc((size_t)n * sizeof(double)) : NULL;
   if (n > 0) memcpy(kept, REAL(keptS), (size_t)n * sizeof(double));
+  rxLinCmtScaleWarnMsg[0] = '\0';
   double *scale = rxLinCmtScaleUpgrade(kept, (uint64_t)n, &rx, (uint32_t)Rf_asInteger(fmtS));
-  SEXP ret = PROTECT(Rf_allocVector(REALSXP, RX_LINCMT_SCALE_N));
-  memcpy(REAL(ret), scale, RX_LINCMT_SCALE_N * sizeof(double));
+  BEGIN_RCPP
+  NumericVector ret(RX_LINCMT_SCALE_N);
+  memcpy(ret.begin(), scale, RX_LINCMT_SCALE_N * sizeof(double));
   free(scale);
-  UNPROTECT(1);
+  scale = NULL;
+  rxLinCmtScaleWarn();
   return ret;
+  VOID_END_RCPP
+  if (scale != NULL) free(scale);
+  return R_NilValue;
 }
 
 //' Restore a pre-integration rxode2 solver state from binary file
@@ -861,6 +885,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
 
   // Start fresh
   rxSolveFreeC();
+  rxLinCmtScaleWarnMsg[0] = '\0';
 
   rx_solve *rx = getRxSolve_();
   rx_solving_options *op = rx->op;
@@ -1503,5 +1528,6 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   if (!rxSplineCovSetup(rx, (int)rx->nsub)) {
     (Rf_error)("rxRestoreState: out of memory for the covariate splines");
   }
+  rxLinCmtScaleWarn();
   return R_NilValue;
 }
