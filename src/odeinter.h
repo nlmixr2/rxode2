@@ -182,6 +182,23 @@ struct rxode2_system_jac_second {
   }
 };
 
+// Forward difference in time of dydt at (t, x), for the df/dt term of a
+// Rosenbrock step on a non-autonomous model; the step in t is the one
+// libode's ode_dfdt_() takes, sqrt(DBL_EPSILON)*max(|t|, 1)
+static inline void rxFdDfdt(t_dydt dydt, int *neq, double t, const double *x, double *dfdt, int n,
+                            rx_solving_options_ind *ind) {
+  if (n <= 0) return;
+  size_t nb = (size_t)(neq[0] > n ? neq[0] : n);
+  std::vector<double> y(nb, 0.0), f0(nb, 0.0), f1(nb, 0.0);
+  std::copy(x, x + n, y.begin());
+  dydt(neq, t, y.data(), f0.data());
+  volatile double t1 = t + sqrt(DBL_EPSILON) * (fabs(t) > 1.0 ? fabs(t) : 1.0);
+  double h = t1 - t;
+  dydt(neq, t1, y.data(), f1.data());
+  for (int r = 0; r < n; r++) dfdt[r] = (f1[r] - f0[r]) / h;
+  if (ind->err != 0) std::fill(dfdt, dfdt + n, 0.0);
+}
+
 struct rxode2_system_ros4_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
@@ -189,10 +206,15 @@ struct rxode2_system_ros4_second {
   int *neq;
   int neqOde;
   
+  // whether d/dt() can depend on t over the interval being integrated
+  // (implicit_nonautonomous()); df/dt is evaluated only then
+  bool nonAuto;
+
   // neqOde_in and dydt_in as for rxode2_system_jac_second
   rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
                             int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in),
+    nonAuto(true) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>
@@ -212,9 +234,15 @@ struct rxode2_system_ros4_second {
       rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     }
     
-    // Set dfdt to zero because rxode2 doesn't calculate explicit time derivatives
-    for(size_t i=0; i<dfdt.size(); ++i) {
-      dfdt[i] = 0.0;
+    // rosenbrock4 adds its d_i*dt*df/dt terms from this; rxode2 has no
+    // analytic df/dt, so it is a finite difference, and zero when f cannot
+    // depend on t
+    if (nonAuto && dydt != NULL) {
+      rxFdDfdt(dydt, neq, t, &x[0], &dfdt[0], neqOde, ind);
+    } else {
+      for(size_t i=0; i<dfdt.size(); ++i) {
+        dfdt[i] = 0.0;
+      }
     }
   }
 };

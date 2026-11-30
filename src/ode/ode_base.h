@@ -417,6 +417,17 @@ class OdeBase {
             \param[out] Jout Jacobian of ode_fun
         */
         void ode_jac_ (double *solin, double **Jout);
+        //!df/dt at (t0, solin) by a forward difference in time, for the
+        //!non-autonomous term of a Rosenbrock step
+        /*!
+        Calls ode_fun() once more, at t0 + sqrt(DBL_EPSILON)*max(|t0|, 1).
+            \param[in] t0 time of the evaluation
+            \param[in] solin solution at t0
+            \param[in] f0 ode_fun() at (t0, solin)
+            \param[out] dfdt difference quotient, length neq
+            \param[out] work scratch of length neq
+        */
+        void ode_dfdt_ (double t0, double *solin, const double *f0, double *dfdt, double *work);
 
         //------
         //extras

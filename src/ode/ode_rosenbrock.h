@@ -19,8 +19,14 @@ class OdeRosenbrock {
         OdeRosenbrock (unsigned long neq, int nk);
         //!destructs
         ~OdeRosenbrock ();
+        //!whether f depends on t (df/dt is evaluated only then)
+        void set_nonautonomous (bool b) { nonAuto_ = b; }
 
     protected:
+        //!df/dt at the start of the step (zero for an autonomous system)
+        double *dT_;
+        //!whether f may depend on t; true unless the caller says otherwise
+        bool nonAuto_;
         //!parameter multipying Jacobian or single diagonal gamma
         double gam;
         //!permutation array for LU factorization

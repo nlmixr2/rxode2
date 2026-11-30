@@ -2,8 +2,7 @@
 #define ODE_GRK4A_BRIDGE_H_
 
 // RxGRK4A: bridges rxode2's t_dydt / t_calc_jac interfaces into libode's OdeGRK4A.
-// Coefficients and step_() logic match ~/src/libode/src/ode_grk4a.cc exactly.
-// t_cur_ is updated before each ode_fun_() call to carry the stage time to dydt_.
+// t_cur_ carries the stage time OdeGRK4A::step_() sets to dydt_ and calc_jac_.
 // When calc_jac_ is NULL the base class finite-difference Jacobian is used.
 
 #include "ode/ode_grk4a.h"
@@ -58,50 +57,12 @@ protected:
                 Jout[r][c] = flat[r * neq_ + c];
     }
 
-    // Mirror libode's step_() exactly, adding t_cur_ tracking before each
-    // ode_fun_() call.  Stage 4 reuses the same soltemp_ as stage 3 (GRK4A).
-    void step_(double dt) override {
-        unsigned long i;
-
-        t_cur_ = t_;
-        ode_jac_(sol_, Jac_);
-        prep_jac(Jac_, neq_, dt, p_);
-
-        // Stage 1
-        ode_fun_(sol_, k_[0]);
-        for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i];
-        ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
-
-        // Stage 2
-        for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp21*k_[0][i];
-        t_cur_ = t_ + alp21*dt;
-        ode_fun_(soltemp_, k_[1]);
-        for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + g21*k_[0][i];
-        ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
-        for (i=0; i<neq_; i++) k_[1][i] -= g21*k_[0][i];
-
-        // Stage 3
-        for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp31*k_[0][i] + alp32*k_[1][i];
-        t_cur_ = t_ + (alp31 + alp32)*dt;
-        ode_fun_(soltemp_, k_[2]);
-        for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + g31*k_[0][i] + g32*k_[1][i];
-        ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
-        for (i=0; i<neq_; i++) k_[2][i] -= g31*k_[0][i] + g32*k_[1][i];
-
-        // Stage 4 -- same soltemp_ as stage 3 (GRK4A property)
-        for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp31*k_[0][i] + alp32*k_[1][i];
-        // t_cur_ unchanged: f evaluated at same point as stage 3
-        ode_fun_(soltemp_, k_[3]);
-        for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
-        ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
-        for (i=0; i<neq_; i++) k_[3][i] -= g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
-
-        // Solution and embedded solution
-        for (i=0; i<neq_; i++) {
-            solemb_[i] = sol_[i] + (d1*k_[0][i] + d2*k_[1][i] + d3*k_[2][i]);
-            sol_[i]    = sol_[i] + (b1*k_[0][i] + b2*k_[1][i] + b3*k_[2][i] + b4*k_[3][i]);
-        }
-    }
+    // OdeGRK4A::step_() sets each stage's time through these hooks; between
+    // stages f and the Jacobian take the step's start
+    void set_ode_eval_time(double t) override { t_cur_ = t; }
+    void clear_ode_eval_time() override { t_cur_ = t_; }
+    void set_jac_eval_time(double t) override { t_cur_ = t; }
+    void clear_jac_eval_time() override { t_cur_ = t_; }
 
     void after_step(double /*t*/) override {
         if (ind_->err != 0) throw std::runtime_error("grk4a: ode error");

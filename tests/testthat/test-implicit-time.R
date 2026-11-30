@@ -17,8 +17,7 @@ rxTest({
         hmin = 1e-3,
         hmax = 0.05
       )
-      .tol <- if (.method == "ros6") 1e-2 else 5e-3
-      expect_equal(out$y, .expected, tolerance = .tol, info = paste("method", .method))
+      expect_equal(out$y, .expected, tolerance = 5e-3, info = paste("method", .method))
     }
   })
 })

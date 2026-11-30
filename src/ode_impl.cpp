@@ -233,6 +233,15 @@ void OdeBase::ode_jac_ (double *solin, double **Jout) {
     nJac_++;
 }
 
+void OdeBase::ode_dfdt_ (double t0, double *solin, const double *f0, double *dfdt, double *work) {
+    volatile double t1 = t0 + std::sqrt(DBL_EPSILON)*ode_max2(std::fabs(t0), 1.0);
+    double dtd = t1 - t0;
+    set_ode_eval_time(t1);
+    ode_fun_(solin, work);
+    clear_ode_eval_time();
+    for (unsigned long i=0; i<neq_; i++) dfdt[i] = (work[i] - f0[i])/dtd;
+}
+
 void OdeBase::ode_jac (double *solin, double **Jout) {
     // finite-difference Jacobian (fallback; not used by trapz)
     if (!f_ || !g_) return;
@@ -1150,6 +1159,8 @@ OdeRosenbrock::OdeRosenbrock (unsigned long neq, int nk) {
     p_ = new int[neq];
     rhs_ = new double[neq];
     soltemp_ = new double[neq];
+    dT_ = new double[neq]();
+    nonAuto_ = true;
 }
 
 OdeRosenbrock::~OdeRosenbrock () {
@@ -1158,6 +1169,7 @@ OdeRosenbrock::~OdeRosenbrock () {
     delete [] p_;
     delete [] rhs_;
     delete [] soltemp_;
+    delete [] dT_;
 }
 
 void OdeRosenbrock::prep_jac (double **Jac, unsigned long n, double dt, int *p) {
@@ -1191,30 +1203,50 @@ OdeGRK4A::OdeGRK4A (unsigned long neq) :
 
 void OdeGRK4A::step_ (double dt) {
     unsigned long i;
+    double t0 = t_;
+    // The non-autonomous form (Hairer & Wanner II, IV.7, (7.4')) evaluates
+    // stage i at t0 + alpha_i*dt, alpha_i = sum_j alp_ij, and adds
+    // gamma_i*dt^2*df/dt with gamma_i = sum_{j<=i} gam_ij.  Stage 4 shares
+    // stage 3's state and time.
+    const double c2 = alp21, c3 = alp31 + alp32;
+    const double gs1 = gam, gs2 = gam + gam21, gs3 = gam + gam31 + gam32,
+                 gs4 = gam + gam41 + gam42 + gam43;
 
+    set_jac_eval_time(t0);
     ode_jac_(sol_, Jac_);
+    clear_jac_eval_time();
     prep_jac(Jac_, neq_, dt, p_);
 
+    set_ode_eval_time(t0);
     ode_fun_(sol_, k_[0]);
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i];
+    clear_ode_eval_time();
+    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    else for (i=0; i<neq_; i++) dT_[i] = 0.0;
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gs1*dt*dt*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp21*k_[0][i];
+    set_ode_eval_time(t0 + c2*dt);
     ode_fun_(soltemp_, k_[1]);
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + g21*k_[0][i];
+    clear_ode_eval_time();
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + g21*k_[0][i] + gs2*dt*dt*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
     for (i=0; i<neq_; i++) k_[1][i] -= g21*k_[0][i];
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp31*k_[0][i] + alp32*k_[1][i];
+    set_ode_eval_time(t0 + c3*dt);
     ode_fun_(soltemp_, k_[2]);
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + g31*k_[0][i] + g32*k_[1][i];
+    clear_ode_eval_time();
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + g31*k_[0][i] + g32*k_[1][i] + gs3*dt*dt*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
     for (i=0; i<neq_; i++) k_[2][i] -= g31*k_[0][i] + g32*k_[1][i];
 
     // Stage 4 uses the same soltemp as stage 3 (GRK4A property)
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + alp31*k_[0][i] + alp32*k_[1][i];
+    set_ode_eval_time(t0 + c3*dt);
     ode_fun_(soltemp_, k_[3]);
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
+    clear_ode_eval_time();
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i] + gs4*dt*dt*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
     for (i=0; i<neq_; i++) k_[3][i] -= g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
 
@@ -1344,6 +1376,45 @@ OdeROW6A::OdeROW6A (unsigned long neq) :
     c61 = -6.7357785372199458; c62 = -0.53593889506199845; c63 = 0.38622517020810987; c64 = 0.21066472713931598; c65 = -0.053546655670373728;
 
     m1 = 11.358660043232931; m2 = -6.9896898855829058; m3 = -4.5967580421042947; m4 = -3.7220984696531517; m5 = 0.96012685868421520; m6 = 12.953396234292936;
+
+    // Stage times alpha_i and df/dt weights gamma_i of the non-autonomous
+    // form (Hairer & Wanner II, IV.7, (7.4')).  The coefficients above are
+    // Hairer & Wanner's transformed ones, (7.25)-(7.26), times gam (this
+    // step's k is their U/gam), so with L = (I - C)^{-1}, C the c_ij below
+    // the diagonal: alpha_i = sum_j (A L)_ij and gamma_i = gam*sum_j L_ij.
+    // That gives alpha = 0, 0.66828..., 0.82, 0.21964..., 0.9, 0.66586...
+    const double A[6][6] = {
+        {0, 0, 0, 0, 0, 0},
+        {a21, 0, 0, 0, 0, 0},
+        {a31, a32, 0, 0, 0, 0},
+        {a41, a42, a43, 0, 0, 0},
+        {a51, a52, a53, a54, 0, 0},
+        {a61, a62, a63, a64, a65, 0}};
+    const double C[6][6] = {
+        {0, 0, 0, 0, 0, 0},
+        {c21, 0, 0, 0, 0, 0},
+        {c31, c32, 0, 0, 0, 0},
+        {c41, c42, c43, 0, 0, 0},
+        {c51, c52, c53, c54, 0, 0},
+        {c61, c62, c63, c64, c65, 0}};
+    double L[6][6] = {{0}};
+    for (int r = 0; r < 6; r++) {
+        L[r][r] = 1.0;
+        for (int c = 0; c < r; c++) {
+            double v = 0.0;
+            for (int k = c; k < r; k++) v += C[r][k]*L[k][c];
+            L[r][c] = v;
+        }
+    }
+    for (int r = 0; r < 6; r++) {
+        double a = 0.0, g = 0.0;
+        for (int c = 0; c <= r; c++) {
+            for (int k = c; k < r; k++) a += A[r][k]*L[k][c];
+            g += L[r][c];
+        }
+        alpha_[r] = a;
+        gsum_[r] = gam*g;
+    }
 }
 
 void OdeROW6A::step_ (double dt) {
@@ -1358,42 +1429,45 @@ void OdeROW6A::step_ (double dt) {
     set_ode_eval_time(t0);
     ode_fun_(sol_, k_[0]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i];
+    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    else for (i=0; i<neq_; i++) dT_[i] = 0.0;
+    const double dt2 = dt*dt;
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i] + gsum_[0]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a21*k_[0][i];
-    set_ode_eval_time(t0 + dt*a21);
+    set_ode_eval_time(t0 + dt*alpha_[1]);
     ode_fun_(soltemp_, k_[1]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + c21*k_[0][i];
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + c21*k_[0][i] + gsum_[1]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a31*k_[0][i] + a32*k_[1][i];
-    set_ode_eval_time(t0 + dt*(a31 + a32));
+    set_ode_eval_time(t0 + dt*alpha_[2]);
     ode_fun_(soltemp_, k_[2]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + c31*k_[0][i] + c32*k_[1][i];
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + c31*k_[0][i] + c32*k_[1][i] + gsum_[2]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a41*k_[0][i] + a42*k_[1][i] + a43*k_[2][i];
-    set_ode_eval_time(t0 + dt*(a41 + a42 + a43));
+    set_ode_eval_time(t0 + dt*alpha_[3]);
     ode_fun_(soltemp_, k_[3]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + c41*k_[0][i] + c42*k_[1][i] + c43*k_[2][i];
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + c41*k_[0][i] + c42*k_[1][i] + c43*k_[2][i] + gsum_[3]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a51*k_[0][i] + a52*k_[1][i] + a53*k_[2][i] + a54*k_[3][i];
-    set_ode_eval_time(t0 + dt*(a51 + a52 + a53 + a54));
+    set_ode_eval_time(t0 + dt*alpha_[4]);
     ode_fun_(soltemp_, k_[4]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[4][i] + c51*k_[0][i] + c52*k_[1][i] + c53*k_[2][i] + c54*k_[3][i];
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[4][i] + c51*k_[0][i] + c52*k_[1][i] + c53*k_[2][i] + c54*k_[3][i] + gsum_[4]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[4]);
 
     for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a61*k_[0][i] + a62*k_[1][i] + a63*k_[2][i] + a64*k_[3][i] + a65*k_[4][i];
-    set_ode_eval_time(t0 + dt*(a61 + a62 + a63 + a64 + a65));
+    set_ode_eval_time(t0 + dt*alpha_[5]);
     ode_fun_(soltemp_, k_[5]);
     clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[5][i] + c61*k_[0][i] + c62*k_[1][i] + c63*k_[2][i] + c64*k_[3][i] + c65*k_[4][i];
+    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[5][i] + c61*k_[0][i] + c62*k_[1][i] + c63*k_[2][i] + c64*k_[3][i] + c65*k_[4][i] + gsum_[5]*dt2*dT_[i];
     ode_solve_LU(Jac_, p_, rhs_, neq_, k_[5]);
 
     for (i=0; i<neq_; i++)
@@ -1445,12 +1519,6 @@ OdeRODAS5P::OdeRODAS5P (unsigned long neq) :
     };
     for (int i = 0; i < 28; i++) { A_[i] = A[i]; C_[i] = C[i]; }
     for (int i = 0; i < 8; i++) c_[i] = c[i];
-    dT_ = new double[neq]();
-    nonAuto_ = true;
-}
-
-OdeRODAS5P::~OdeRODAS5P () {
-    delete [] dT_;
 }
 
 void OdeRODAS5P::step_ (double dt) {
@@ -1466,16 +1534,8 @@ void OdeRODAS5P::step_ (double dt) {
     ode_fun_(sol_, k_[0]);
     clear_ode_eval_time();
     // df/dt by a forward difference in time (zero for an autonomous model)
-    if (nonAuto_) {
-        volatile double t1 = t0 + std::sqrt(DBL_EPSILON)*ode_max2(std::fabs(t0), 1.0);
-        double dtd = t1 - t0;
-        set_ode_eval_time(t1);
-        ode_fun_(sol_, soltemp_);
-        clear_ode_eval_time();
-        for (i=0; i<neq_; i++) dT_[i] = (soltemp_[i] - k_[0][i])/dtd;
-    } else {
-        for (i=0; i<neq_; i++) dT_[i] = 0.0;
-    }
+    if (nonAuto_) ode_dfdt_(t0, sol_, k_[0], dT_, soltemp_);
+    else for (i=0; i<neq_; i++) dT_[i] = 0.0;
     const double d[5] = {
         0.21193756319429014, -0.42387512638858027, -0.3384627126235924,
         1.8046452872882734, 2.325825639765069

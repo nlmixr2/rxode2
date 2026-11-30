@@ -21,6 +21,7 @@ class OdeGRK4A : public OdeEmbedded, protected OdeRosenbrock {
         \param[in] neq size of ODE system
         */
         OdeGRK4A (unsigned long neq);
+        using OdeRosenbrock::set_nonautonomous;
 
     protected:
         //function for taking a single step
