@@ -3602,6 +3602,14 @@ extern "C" void ensureExtraDosingC(int ncores) {
 
 void resetFkeep();
 static void rxSolveFreeAlloc(rx_solve *rx);
+
+// Frees rxode2's own copy of linCmtScale (rxLinCmtScaleSet(), or the one
+// rxRestoreState_() read).
+static void rxLinCmtScaleFree(rx_solve *rx) {
+  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
+  rx->linCmtScale = NULL;
+}
+
 //' Free the C solving/parsing information.
 //'
 //' Take the ODE C system and free it.
@@ -3622,11 +3630,9 @@ LogicalVector rxSolveFree(){
   // fails during setup does not leave the model locked or leak buffers
   rxSolveUnlockObj();
   rx_solve* rx = getRxSolve_();
-  // rxode2's own copy (rxLinCmtScaleSet(), or the one rxRestoreState_()
-  // read), freed even when the solve set up nothing else: a setup that
-  // stops after copying it has not set _globals.alloc
-  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
-  rx->linCmtScale = NULL;
+  // freed even when the solve set up nothing else: a setup that stops
+  // after copying it has not set _globals.alloc
+  rxLinCmtScaleFree(rx);
   // Free per-individual owned arrays over the whole subject array, since
   // nsub/nsim may not describe it after a partial setup
   int _nInd = 0;
@@ -3690,8 +3696,7 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
 // so rxSolveFree() and rxRestoreState_() can free it: a pointer into the R
 // vector would outlive it once the control list is garbage collected.
 static void rxLinCmtScaleSet(rx_solve *rx, SEXP scale) {
-  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
-  rx->linCmtScale = NULL;
+  rxLinCmtScaleFree(rx);
   R_xlen_t n = Rf_xlength(scale);
   if (n == 0) return;
   rx->linCmtScale = (double*)malloc((size_t)n * sizeof(double));
