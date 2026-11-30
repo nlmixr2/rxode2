@@ -620,9 +620,11 @@
   keeps all seven `linCmtScale` entries instead of only the first one to
   three, so a restored state has the finite-difference scales of every
   `linCmt()` parameter.  A state saved by an earlier version still loads:
-  the missing entries take the saved value when the saved entries agree, or
-  the default 0 otherwise, and only a state whose finite-difference
-  `linCmt()` sensitivities need a missing entry is refused.
+  the missing entries take the saved value when the saved entries agree
+  (with a warning naming those a finite-difference `linCmt()` sensitivity
+  reads), or the default 0 otherwise, and only a state whose
+  finite-difference `linCmt()` sensitivities need a missing entry that
+  cannot be rebuilt is refused.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
