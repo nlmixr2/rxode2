@@ -7599,6 +7599,17 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
   }
 }
 
+// Stage time fraction c_i of an implicit-RK stage, as libode evaluates it (stage i at
+// t + h c_i): the row sum of A in libode's order (a lower-triangular SDIRK row: a_ii first,
+// then a_i0 .. a_i,i-1; else a_i0 .. a_i,s-1), so the stage times match libode bitwise.
+static inline double rksIrkC(const rksTableau &T, int i) {
+  const int s = T.s;
+  bool lowTri = true;
+  for (int a = 0; a < s && lowTri; ++a) for (int b = a + 1; b < s; ++b) if (T.A[a*s+b] != 0.0) { lowTri = false; break; }
+  double c = lowTri ? T.A[i*s+i] : 0.0;
+  for (int j = 0; j < (lowTri ? i : s); ++j) c += T.A[i*s+j];
+  return c;
+}
 // Fully-implicit RK (Radau IIA) forward step.  Newton-solves the coupled stage
 // system G_i = k_i - f(u_i) = 0, u_i = y + h sum_j A_ij k_j, with the exact
 // Jacobian M_{ij} = delta_ij I - h A_ij J(u_i) (an (s*n)x(s*n) linear solve per
@@ -7611,12 +7622,14 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
   std::vector<double> K(sn, 0.0), G(sn), u(nAll, 0.0), fbuf(nAll), M(sn*sn);
   std::vector<int> piv(sn);
   const int maxit = 50; const double tol = 1e-12;
+  double tS[36];   // stage times t + h c_i (libode's), forward and backward alike
+  for (int i = 0; i < s; ++i) tS[i] = t + dt * rksIrkC(T, i);
   for (int it = 0; it < maxit; ++it) {
     for (int i = 0; i < s; ++i) {
       for (int m = 0; m < nAll; ++m) u[m] = y[m];
       for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j]; if (aij != 0.0) for (int m = 0; m < n; ++m) u[m] += dt*aij*K[j*n+m]; }
-      dydt(neq, t, u.data(), fbuf.data());
-      calc_lhs(cSub, t, u.data(), ind->lhs);                // F_X(u_i) -> ind->lhs[fxOff..]
+      dydt(neq, tS[i], u.data(), fbuf.data());
+      calc_lhs(cSub, tS[i], u.data(), ind->lhs);            // F_X(u_i) -> ind->lhs[fxOff..]
       for (int m = 0; m < n; ++m) G[i*n+m] = K[i*n+m] - fbuf[m];
       for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
         for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b)
@@ -8076,7 +8089,7 @@ struct rk4sSsIc {
     for (size_t n = 0; n < P.N; ++n) {
       double h = R->h[n];
       for (int i = 0; i < sN; ++i) {
-        rk4s_eval_jac(cSub, R->t0[n] + (P.implicitRK ? 0.0 : 0.0), &R->a[(n*sN+i)*nBase], nBase, np,
+        rk4s_eval_jac(cSub, R->t0[n] + (P.implicitRK ? h * rksIrkC(Tss, i) : 0.0), &R->a[(n*sN+i)*nBase], nBase, np,
                       fxOffM, fpOffM, Ascratch.data(), effM, ind, &P.FX[(n*sN+i)*nfx], &P.FP[(n*sN+i)*nfp]);
         if (i == 0 && jpOffM >= 0) for (int q = 0; q < nfx*np; ++q) P.Jp[n*nfx*np + q] = ind->lhs[jpOffM+q];
         if (i == 0 && jyOffM >= 0) for (int q = 0; q < nfx*nBase; ++q) P.Jy[n*nfx*nBase + q] = ind->lhs[jyOffM+q];
@@ -8667,8 +8680,8 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   std::vector<double> Ascratch(eff, 0.0);
   for (size_t nn = 0; nn < nStep; ++nn) {
     double h = rec.h[nn];
-    for (int i = 0; i < s; ++i)
-      rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
+    for (int i = 0; i < s; ++i)   // stage i at t0 + h c_i, as the forward evaluated it
+      rk4s_eval_jac(cSub, rec.t0[nn] + h * rksIrkC(T, i), &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
     double *Mn = &Mf[nn*sn*sn];
     for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx];
       for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];

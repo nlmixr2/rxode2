@@ -112,6 +112,30 @@ rxTest({
     }
   })
 
+  test_that("implicit-RK stages run at t + c_i h: a time-dependent model solves and differentiates as the method", {
+    # every stage at the step start would give an O(h) error here (0.03 at h = 0.05)
+    .td <- paste(
+      "d/dt(depot) = -exp(lka)*depot",
+      "d/dt(central) = exp(lka)*depot - exp(lcl - lv)*(1 + 2*exp(-0.5*t))*central + 3*sin(t)",
+      sep = "\n"
+    )
+    .x <- .rxAdjointExpand(.td, .csOral, stiff = .rxAdjointMethodStiff("radauiia5s"))
+    .st <- c("depot", "central")
+    .ref <- as.data.frame(rxSolve(rxode2(.td), .pOral, .evOral, method = "liblsoda", atol = 1e-12, rtol = 1e-12,
+                                  returnType = "data.frame", addDosing = FALSE))
+    for (.m in c("radauiia5s", "sdirk43s")) {
+      .old <- .rxSetErrNeq(.x$ns)
+      .got <- as.data.frame(rxSolve(rxode2(.x$text), .pOral, .evOral, method = .m, hmin = 0.05,
+                                    returnType = "data.frame", addDosing = FALSE))
+      .rxSetErrNeq(.old)
+      expect_lt(.rel(as.matrix(.got[, .st]), as.matrix(.ref[, .st])), if (.m == "radauiia5s") 1e-6 else 1e-4, label = .m)
+      .r <- .seedPair(.td, .pOral, .evOral, .csOral, .m, hmin = 0.05)
+      expect_lt(.rel(.r$got, .r$traj), 1e-10, label = paste(.m, "vs trajectory"))
+      .fd <- .fdWant(.td, .pOral, .evOral, .csOral, .r$cover, .r$st)
+      expect_lt(.rel(.r$got, unname(.fd)), if (.m == "radauiia5s") 1e-5 else 1e-3, label = paste(.m, "vs Richardson"))
+    }
+  })
+
   test_that("seeded = forward sensitivities (1-cmt oral)", {
     .s <- rxS(rxode2(.oral))
     .rxJacobian(.s, c("depot", "central", .csOral))
