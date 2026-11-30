@@ -149,6 +149,9 @@ rxTest({
     expect_identical(.bit("x <- 0.01 * central\nalag(depot) <- 0.2 + x"), 32L)
     expect_identical(.bit("if (central > 1) {\n lg <- 1\n} else {\n lg <- 0.5\n}\nalag(depot) <- lg"), 32L)
     expect_identical(.bit("alag(depot) <- exp(tlag + 0.1 * rxnorm())"), 32L)
+    # with an mtime() after it, the lag keeps both its marks
+    .ns <- rxModelVars(rxode2(paste0(.base, "alag(depot) <- 0.2 + 0.01 * central\nmtime(mt) <- 2")))$needSort
+    expect_identical(bitwAnd(.ns, 34L), 34L)
     # no state: a covariate, a constant, a parameter, time, or a state read by
     # a line the lag does not use
     expect_identical(.bit("alag(depot) <- 0.6 * WT / 70"), 0L)
