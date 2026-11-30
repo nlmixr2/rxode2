@@ -126,13 +126,67 @@ test_that("rxSolve with file refuses an unwritable manifest before solving any c
       },
       add = TRUE
     )
+    # an existing read-only manifest in a writable directory
+    .roManifest <- file.path(.ro, "old")
+    writeLines("x", paste0(.roManifest, "_manifest.rds"))
+    Sys.chmod(paste0(.roManifest, "_manifest.rds"), "0444")
+    skip_if(
+      file.access(paste0(.roManifest, "_manifest.rds"), 2L) == 0L,
+      "file still writable (running as root)"
+    )
+    .refused(.roManifest, "cannot write the manifest")
+    # not truncated by the check
+    expect_identical(readLines(paste0(.roManifest, "_manifest.rds")), "x")
+
     Sys.chmod(.ro, "0555")
-    skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
-    .refused(file.path(.ro, "pk"), "cannot write to the directory")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+    expect_identical(list.files(.ro), "old_manifest.rds")
 
     # write bit but no search bit: file.access(dir, 2) alone passes this
     Sys.chmod(.ro, "0600")
-    .refused(file.path(.ro, "pk"), "cannot write to the directory")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+  })
+})
+
+test_that("rxSolve with file overwrites a writable manifest in a read-only directory (#1969)", {
+  skip_on_os("windows")
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .ro <- tempfile("oomrom")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    .prefix <- file.path(.ro, "pk")
+    saveRDS(list(), paste0(.prefix, "_manifest.rds"))
+    Sys.chmod(.ro, "0555")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_identical(list.files(.ro), "pk_manifest.rds")
+    expect_equal(readRDS(paste0(.prefix, "_manifest.rds"))$prefix, .prefix)
+  })
+})
+
+test_that("rxSolve with file leaves nothing but the manifest in a bracketed directory (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oombr"), "study[1]")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = file.path(.dir, "pk"), chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_identical(list.files(.dir), "pk_manifest.rds")
   })
 })
 

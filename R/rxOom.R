@@ -227,16 +227,23 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (dir.exists(.manifest)) {
     .fail(paste0("the manifest '", .manifest, "' is a directory"))
   }
-  if (file.exists(.manifest) && file.access(.manifest, 2L) != 0L) {
-    .fail(paste0("cannot overwrite the manifest '", .manifest, "'"))
+  # open the manifest path itself (a sibling probe misses its name, a symlink
+  # or a lock); append to an existing one so it is not truncated
+  if (file.exists(.manifest) || nzchar(Sys.readlink(.manifest))) {
+    .ok <- tryCatch(
+      {
+        close(file(.manifest, open = "ab"))
+        TRUE
+      },
+      error = function(e) FALSE,
+      warning = function(w) FALSE
+    )
+  } else {
+    .ok <- suppressWarnings(file.create(.manifest, showWarnings = FALSE))
+    unlink(.manifest, expand = FALSE)
   }
-  # create a file: file.access() on a directory misses a missing search bit
-  # and Windows permissions
-  .probe <- tempfile("rxOomProbe", tmpdir = .dir)
-  .ok <- suppressWarnings(file.create(.probe, showWarnings = FALSE))
-  unlink(.probe)
   if (!isTRUE(.ok)) {
-    .fail(paste0("cannot write to the directory '", .dir, "'"))
+    .fail(paste0("cannot write the manifest '", .manifest, "'"))
   }
   invisible(.dir)
 }
