@@ -10,7 +10,8 @@
   with modeled `f()`/`alag()`/`rate()`/`dur()` are never pruned.  A pruned
   model has no event-jump sensitivities, so solving it with `evid` 5/6 or
   compartment turn-off (negative `cmt`) records stops with an error naming
-  `rxode2.sensPrune` instead of returning wrong sensitivities.
+  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
+  state prunes, `.rxSens()` returns no lines.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

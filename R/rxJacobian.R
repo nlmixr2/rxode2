@@ -406,7 +406,11 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se
-    .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+    ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
+    .ret <- character(0)
+    if (nrow(.grd) > 0L) {
+      .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+    }
     ## apply() named its result from the data frame's row names; keep that so
     ## downstream consumers see exactly what they saw before.
     names(.ret) <- rownames(.grd)

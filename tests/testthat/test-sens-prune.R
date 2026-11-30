@@ -85,6 +85,25 @@ rxTest({
     expect_equal(paste(.s[[.sn("depot", "eta.cl")]]), "0")
   })
 
+  test_that("a grid whose states all prune gives no lines", {
+    .txt <- "
+    ka <- exp(tka); cl <- exp(tcl); v <- exp(tv)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    cp <- center/v*exp(eta.e)"
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.txt)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, "eta.e")
+    .r <- .rxSens(.s, "eta.e", prune = TRUE)
+    expect_length(.r, 0L)
+    expect_setequal(attr(.r, "sensZero"), .sn(c("depot", "center"), "eta.e"))
+    .r2 <- .rxSens(.s, "eta.e", "eta.e", prune = TRUE)
+    expect_length(.r2, 0L)
+    .m <- .build(.txt, "eta.e", TRUE)
+    expect_length(.sens(.m), 0L)
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.e = 0.1)
+    expect_equal(rxSolve(.m, .p, .ev)$cp, rxSolve(rxode2(.txt), .p, .ev)$cp)
+  })
+
   test_that("modeled dose parameters disable pruning", {
     .m <- .build(paste0(.warf, "\n  f(depot) <- 1"), .warfE, TRUE)
     expect_length(.sens(.m), 9L)
