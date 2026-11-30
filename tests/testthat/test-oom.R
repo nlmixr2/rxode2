@@ -218,7 +218,7 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
   )
   expect_false(dir.exists(file.path(.root, "made")))
 
-  # symlinks with no target (dangling, chained, looped) are left untouched
+  # a symlink with no target (dangling, chained, looped) is refused untouched
   skip_on_os("windows")
   .link <- file.path(.root, "link")
   dir.create(.link)
@@ -228,10 +228,15 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
   file.symlink("loop_manifest.rds", file.path(.link, "loop_manifest.rds"))
   .links <- sort(list.files(.link))
   for (.p in c("pk", "chain", "loop")) {
-    .rxOomPrefixDir(file.path(.link, .p))
+    expect_error(.rxOomPrefixDir(file.path(.link, .p)), "symlink with no target")
   }
   expect_identical(sort(list.files(.link)), .links)
   expect_identical(Sys.readlink(file.path(.link, "hop.rds")), "target2.rds")
+  # one whose target exists is written through
+  writeLines("x", file.path(.link, "target3.rds"))
+  file.symlink("target3.rds", file.path(.link, "ok_manifest.rds"))
+  .rxOomPrefixDir(file.path(.link, "ok"))
+  expect_identical(readLines(file.path(.link, "target3.rds")), "x")
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {

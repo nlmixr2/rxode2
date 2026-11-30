@@ -250,10 +250,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       },
       error = function(e) FALSE
     ))
-  } else if (isTRUE(nzchar(Sys.readlink(.manifest), keepNA = TRUE))) {
-    # a link with no target (Sys.readlink() is NA for a missing path, "" for
-    # a non-link) is left alone: probing it would create or remove files
-    .ok <- TRUE
+  } else if (basename(.manifest) %in% list.files(.dir, all.files = TRUE, no.. = TRUE)) {
+    # listed but not there: a symlink with no target (dangling, chained or
+    # looped), which cannot be probed without creating or removing files
+    .fail(paste0("the manifest '", .manifest, "' is a symlink with no target"))
   } else {
     .ok <- suppressWarnings(file.create(.manifest, showWarnings = FALSE))
     if (isTRUE(.ok)) {
