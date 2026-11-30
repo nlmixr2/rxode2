@@ -54,6 +54,59 @@ test_that("rxSolve with file returns rxSolveOom and manifest is written", {
   })
 })
 
+test_that("rxSolve with file creates a missing prefix directory (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oomdir"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    expect_false(dir.exists(.dir))
+    .prefix <- file.path(.dir, "pk")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(paste0(.prefix, "_manifest.rds")))
+    expect_equal(nrow(as.data.frame(out)), 10L * 25L)
+  })
+})
+
+test_that("rxSolve with file errors before solving when the prefix directory cannot be made (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    # a regular file where the directory should be cannot become a directory
+    .notDir <- tempfile("oomfile")
+    writeLines("x", .notDir)
+    on.exit(unlink(.notDir), add = TRUE)
+    .prefix <- file.path(.notDir, "sub", "pk")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L),
+      "cannot create the directory"
+    )
+  })
+})
+
+test_that("a read-only prefix directory is refused before solving (#1969)", {
+  skip_on_os("windows")
+  .dir <- tempfile("oomro")
+  dir.create(.dir)
+  on.exit(
+    {
+      Sys.chmod(.dir, "0755")
+      unlink(.dir, recursive = TRUE)
+    },
+    add = TRUE
+  )
+  Sys.chmod(.dir, "0555")
+  skip_if(file.access(.dir, 2L) == 0L, "directory still writable (running as root)")
+  expect_error(.rxOomPrefixDir(file.path(.dir, "pk")), "cannot write to the directory")
+})
+
 test_that("$.rxSolveOom extracts a column across all chunks", {
   rxTest({
     mod <- rxode2({

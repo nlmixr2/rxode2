@@ -203,10 +203,41 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (anyNA(.n)) NULL else .n
 }
 
+# Create the directory of the 'file=' prefix (the manifest is written there),
+# and fail before solving any chunk if it cannot be created or written to.
+.rxOomPrefixDir <- function(prefix) {
+  .dir <- dirname(prefix)
+  if (!dir.exists(.dir)) {
+    dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
+  }
+  if (!dir.exists(.dir)) {
+    stop(
+      "cannot create the directory '",
+      .dir,
+      "' for the chunked solve 'file=' prefix '",
+      prefix,
+      "'",
+      call. = FALSE
+    )
+  }
+  if (file.access(.dir, 2L) != 0L) {
+    stop(
+      "cannot write to the directory '",
+      .dir,
+      "' for the chunked solve 'file=' prefix '",
+      prefix,
+      "'",
+      call. = FALSE
+    )
+  }
+  invisible(.dir)
+}
+
 # -- Main OOM solve loop -------------------------------------------------------
 
 .rxSolveOom <- function(object, params, events, inits, .ctl, .envir = parent.frame()) {
   .prefix <- .ctl$file
+  .rxOomPrefixDir(.prefix)
   .nDaemons <- if (is.null(.ctl$parallel)) 0L else as.integer(.ctl$parallel)
   .useMirai <- .nDaemons > 0L && requireNamespace("mirai", quietly = TRUE)
 
