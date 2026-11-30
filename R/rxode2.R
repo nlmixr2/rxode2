@@ -137,7 +137,11 @@ NA_LOGICAL <- NA # nolint
 #' Each generated C function (the ODE right-hand side, the calculated
 #' variables, `f()`/`alag()`/`rate()`/`dur()`, ...) evaluates only the model
 #' statements its own outputs depend on; `options(rxode2.fullOpt = "none")`
-#' evaluates every statement in every function instead.
+#' evaluates every statement in every function instead.  Statements whose
+#' value cannot change within a subject (no time, state, random draw or
+#' smoothly interpolated covariate) are computed once per subject, and again
+#' when a locf/nocb/midpoint covariate they read changes;
+#' `options(rxode2.subjConst = FALSE)` computes them on every call instead.
 #'
 #' @includeRmd man/rmdhunks/rxode2-create-models.Rmd
 #'
@@ -1854,6 +1858,23 @@ rxTrans.default <- function(
   }
   ## the code generated per function depends on rxode2.fullOpt; "" at "none"
   .parsedMd5 <- .rxFullOptMd5(.parsedMd5, fullOptKey)
+  ## options(rxode2.subjConst = FALSE) keeps every line per call (#1726)
+  if (!isTRUE(getOption("rxode2.subjConst", TRUE))) {
+    .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConst=0"), serialize = TRUE, algo = "md5")
+  } else {
+    if (!isTRUE(getOption("rxode2.subjConstCovKey", TRUE))) {
+      .parsedMd5 <- digest::digest(c(.parsedMd5, "subjConstCovKey=0"), serialize = TRUE, algo = "md5")
+    }
+    ## a function registered with rxImpureFun() keeps its lines per call; the
+    ## rxode2.fullOpt key already carries the registration unless it is "none"
+    if (length(.rxImpureEnv$names) > 0L && identical(fullOptKey, "")) {
+      .parsedMd5 <- digest::digest(
+        c(.parsedMd5, paste0("subjConstImpure=", paste(sort(.rxImpureEnv$names), collapse = ","))),
+        serialize = TRUE,
+        algo = "md5"
+      )
+    }
+  }
   md5 <- c(file_md5 = md5, parsed_md5 = .parsedMd5)
   .rxTimeId(md5["parsed_md5"])
   .ret$md5 <- md5
@@ -2552,6 +2573,18 @@ rxCompile.rxModelVars <- function(
         ## SYNTAX (`normModel`) is parsed: the sibling `indLin` slot holds
         ## generated matrix-exponential C, and it is restored from `.rxState$indLinInfo`
         ## / `.rxState$meCode` a few lines below anyway.
+        ## parse and generate at the level and rxImpureFun() registration the stored
+        ## md5 was made with, not the current options
+        .fullOptOf <- .rxFullOptOf(as.character(.trans["parsed_md5"]))
+        .rxFullOptState$level <- .fullOptOf$level
+        .rxFullOptState$impure <- .fullOptOf$impure
+        on.exit(
+          {
+            .rxFullOptState$level <- NULL
+            .rxFullOptState$impure <- NULL
+          },
+          add = TRUE
+        )
         .lastMd5 <- .rxState$modelVarsLast$md5["parsed_md5"]
         if (
           .Call(`_rxode2_codeLoaded`) == 0L ||
@@ -2570,21 +2603,13 @@ rxCompile.rxModelVars <- function(
         }
         ## a local copy: the global parser state is left as parsed
         .rxModelVarsLast <- .rxState$modelVarsLast
+        ## a re-parse above hashes with the current options (e.g. rxode2.fullOpt):
+        ## keep the md5 this model was compiled under
+        .rxModelVarsLast$md5 <- .mv$md5
         .rxModelVarsLast[[17]] <- .rxState$indLinInfo
         .model <- .rxModelVarsLast$model
         .model["indLin"] <- .rxState$meCode
         .rxModelVarsLast$model <- .model
-        ## generate at the level the stored md5 was made at, not the option's
-        .fullOptOf <- .rxFullOptOf(as.character(.trans["parsed_md5"]))
-        .rxFullOptState$level <- .fullOptOf$level
-        .rxFullOptState$impure <- .fullOptOf$impure
-        on.exit(
-          {
-            .rxFullOptState$level <- NULL
-            .rxFullOptState$impure <- NULL
-          },
-          add = TRUE
-        )
         if (!is.null(package) && !.newMod) {
           .libname <- c(package, gsub(.Platform$dynlib.ext, "", basename(.cDllFile)))
           .Call(

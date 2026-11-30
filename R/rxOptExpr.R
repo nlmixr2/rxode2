@@ -1343,10 +1343,12 @@
 #' @param expensive Logical; when `TRUE`, a call to an expensive function
 #'     (such as `exp()`, `log()`, `sqrt()` or `pnorm()`) inside a larger
 #'     expression gets its own temporary even when it appears only once; a
-#'     call that is a whole right-hand side stays where it is.  The GPU
-#'     methods compute the temporaries that depend only on parameters once
-#'     per interval.  Defaults to
-#'     `getOption("rxode2.optExprExpensive", FALSE)`, so estimation methods
+#'     call that is a whole right-hand side stays where it is.  A temporary
+#'     that depends only on parameters is then a statement of its own, which
+#'     the subject-level values (`options(rxode2.subjConst)`) compute once per
+#'     subject even when the call sat inside `d/dt()`; the GPU methods compute
+#'     such temporaries once per interval.  Defaults to
+#'     `getOption("rxode2.optExprExpensive", TRUE)`, so estimation methods
 #'     that call `rxOptExpr()` follow the option.
 #'
 #' @return Optimized rxode2 model text.  The order and type lhs and
@@ -1374,7 +1376,7 @@ rxOptExpr <- function(
   msg = "model",
   chunkLines = 40L,
   parallel = 0L,
-  expensive = getOption("rxode2.optExprExpensive", FALSE)
+  expensive = getOption("rxode2.optExprExpensive", TRUE)
 ) {
   .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
   if (.depth > 0L) {

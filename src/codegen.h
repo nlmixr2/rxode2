@@ -90,10 +90,12 @@
 // emitted as the dedicated _rxPast() history function (its own _past[] array,
 // independent of the modeled-lag _alag[] function)
 #define ode_past 35
-// show_ode == 36 event-sensitivity moving mtime() tables: d(tau)/dp,
+// _rxSubjConst(): the subject-level model values (codegenSubjConst.h)
+#define ode_subjConst 36
+// show_ode == 37 event-sensitivity moving mtime() tables: d(tau)/dp,
 // d2(tau)/dp/dq, tau and the right-hand side's time derivative (see
 // `.rxEventSensCLines()$mt` and _esMtJump())
-#define ode_dMt 36
+#define ode_dMt 37
 // True for any of the event-sensitivity dosing-derivative functions
 // (dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ);
 // they share the same codegen preamble (which also populates the second-
@@ -455,6 +457,7 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns\", (DL_FUNC) %sassignFuns);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sinis\",(DL_FUNC) %sinis);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt\",(DL_FUNC) %sdydt);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%ssubjConstEnable\",(DL_FUNC) %ssubjConstEnable);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%scalc_lhs\",(DL_FUNC) %scalc_lhs);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%scalc_jac\",(DL_FUNC) %scalc_jac);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt_lsoda\", (DL_FUNC) %sdydt_lsoda);\n", libname, prefix, prefix);
