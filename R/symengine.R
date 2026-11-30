@@ -1649,8 +1649,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## declared mtime() by the sensitivity models (.rxTimeSwitchLines()), so the
 ## moving-time jump applies; an mtime() with the same value is reused.  Any
 ## other comparison reading time is recorded in ..tswRefuse with the symbols
-## it depends on (.rxTimeSwitchCheck()).  With record = TRUE nothing is
-## rewritten.  Returns the two translated arguments.
+## it depends on and kept as written (.rxTimeSwitchCheck() warns).  With
+## record = TRUE nothing is rewritten.  Returns the two translated arguments.
 .rxToSETimeSwitch <- function(x, envir, record = FALSE) {
   .tm <- c("t", "time", "rx_time_pk")
   .isT <- function(a) is.name(a) && as.character(a) %in% .tm

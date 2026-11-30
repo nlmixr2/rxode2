@@ -2,7 +2,7 @@
 % Please edit documentation in R/eventSens.R
 \name{.rxTimeSwitchCheck}
 \alias{.rxTimeSwitchCheck}
-\title{Refuse a switch at a moving time that has no exact sensitivity}
+\title{Warn about a switch at a moving time that has no exact sensitivity}
 \usage{
 .rxTimeSwitchCheck(model, params, what = "sensitivities")
 }
@@ -11,15 +11,16 @@
 
 \item{params}{sensitivity parameters}
 
-\item{what}{what refuses, for the message}
+\item{what}{what is approximate, for the message}
 }
 \value{
-\code{TRUE} invisibly; an error naming the first refused comparison
+the approximate comparisons, invisibly
 }
 \description{
 Checks the comparisons \verb{rxS(timeSwitch = )} recorded (\code{..tswRefuse}) against
 the sensitivity parameters: a comparison reading time in another shape than
 \code{t >= g} (\code{t - tb >= 0}, \code{tad() >= tlag}), a switch time reading a state,
-or, with \code{timeSwitch = "check"} (matExp), any moving switch.
+or, with \code{timeSwitch = "check"} (matExp), any moving switch.  These keep the
+smoothed step derivative (as before \code{timeSwitch}); one warning names them.
 }
 \keyword{internal}

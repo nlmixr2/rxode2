@@ -103,22 +103,35 @@ rxTest({
     expect_match(rxNorm(.m), "rx_tsw_1_~exp(ltsw)", fixed = TRUE)
   })
 
-  test_that("a switch time with no exact jump is refused", {
-    expect_error(
-      rxode2(.tswModel("kx <- 0.3 * (t - exp(ltsw) >= 0)"), calcSens = .ps),
-      "t - exp(ltsw) >= 0",
+  test_that("a switch time with no exact jump keeps the smoothed step and warns", {
+    expect_warning(
+      .m <- rxode2(.tswModel("kx <- 0.3 * (t - exp(ltsw) >= 0)"), calcSens = .ps),
+      "'t - exp(ltsw) >= 0'; its sensitivity uses the smoothed step and is approximate",
       fixed = TRUE
     )
-    expect_error(
-      rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw) * 0.01 * center)"), calcSens = .ps),
-      "depends on the state 'center'"
+    expect_equal(rxModelVars(.m)$nMtime, 0L)
+    .s <- rxSolve(.m, .th, .ev, returnType = "data.frame")
+    expect_true(all(is.finite(.s[["rx__sens_center_BY_ltsw__"]])))
+    # several: one warning naming each
+    .w <- character(0)
+    withCallingHandlers(
+      rxode2(
+        .tswModel("kx <- 0.3 * (t >= exp(ltsw) * 0.01 * center) + 0.1 * (sin(t - exp(ltsw)) > 0)"),
+        calcSens = .ps
+      ),
+      warning = function(w) {
+        .w <<- c(.w, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
     )
+    expect_length(.w, 1L)
+    expect_match(.w, "'t >= exp(ltsw) * 0.01 * center', 'sin(t - exp(ltsw)) > 0'", fixed = TRUE)
     expect_error(
       rxode2(.tswModel("kx <- 0.3 * (t >= exp(ltsw))"), calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
       "third order"
     )
     # time in another shape that does not move with a sensitivity parameter is
-    # left as it was
-    expect_error(rxode2(.tswModel("kx <- 0.3 * (t - exp(ltsw) >= 0)"), calcSens = "lka"), NA)
+    # left as it was, silently
+    expect_warning(rxode2(.tswModel("kx <- 0.3 * (t - exp(ltsw) >= 0)"), calcSens = "lka"), NA)
   })
 })

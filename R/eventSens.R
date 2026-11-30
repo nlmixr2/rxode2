@@ -1465,59 +1465,43 @@
   )
 }
 
-#' Refuse a switch at a moving time that has no exact sensitivity
+#' Warn about a switch at a moving time that has no exact sensitivity
 #'
 #' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against
 #' the sensitivity parameters: a comparison reading time in another shape than
 #' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
-#' or, with `timeSwitch = "check"` (matExp), any moving switch.
+#' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
+#' smoothed step derivative (as before `timeSwitch`); one warning names them.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
-#' @param what what refuses, for the message
-#' @return `TRUE` invisibly; an error naming the first refused comparison
+#' @param what what is approximate, for the message
+#' @return the approximate comparisons, invisibly
 #' @keywords internal
 #' @export
 .rxTimeSwitchCheck <- function(model, params, what = "sensitivities") {
   .r <- model$..tswRefuse
   if (is.null(.r) || nrow(.r) == 0L) {
-    return(invisible(TRUE))
+    return(invisible(character(0)))
   }
-  .p <- .rxSEres(params)
-  .st <- .rxSEres(rxState(model$..mv))
-  for (.i in seq_len(nrow(.r))) {
-    .d <- strsplit(.r$deps[.i], ",", fixed = TRUE)[[1]]
-    .hit <- intersect(.d, .p)
-    .hitS <- intersect(.d, .st)
-    if (length(.hit) == 0L && length(.hitS) == 0L) {
-      next
-    }
-    .why <- switch(
-      .r$why[.i],
-      state = paste0("switches at a time that depends on the state '", .hitS[1L], "'"),
-      switch = paste0("switches at a time that moves with '", .hit[1L], "'"),
-      paste0(
-        "reads time and depends on ",
-        if (length(.hit) > 0L) {
-          paste0("the sensitivity parameter '", .hit[1L], "'")
-        } else {
-          paste0("the state '", .hitS[1L], "'")
-        },
-        "; only a comparison of time with an expression of the parameters (as `t >= exp(ltsw)`) gets ",
-        "the exact jump at the switch"
-      )
-    )
-    stop(
+  .dep <- c(.rxSEres(params), .rxSEres(rxState(model$..mv)))
+  .hit <- vapply(
+    strsplit(.r$deps, ",", fixed = TRUE),
+    function(.d) any(.d %in% .dep),
+    logical(1)
+  )
+  .e <- unique(.r$expr[.hit])
+  if (length(.e) > 0L) {
+    warning(
       what,
-      ": '",
-      .r$expr[.i],
-      "' ",
-      .why,
-      "; its sensitivity jump is not supported",
+      ": no exact switch time for ",
+      paste0("'", .e, "'", collapse = ", "),
+      "; its sensitivity uses the smoothed step and is approximate ",
+      "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )
   }
-  invisible(TRUE)
+  invisible(.e)
 }
 
 #' Inline the mtime() variables in event-sensitivity expressions

@@ -315,8 +315,9 @@
   It used to get a smoothed (`tanh`) step derivative.  A switch that does not
   move with a sensitivity parameter keeps its comparison.  Other comparisons
   that read time and move with a sensitivity parameter (`t - tb >= 0`,
-  `tad() >= tlag`) or a state-dependent switch time are refused.  Models
-  without sensitivities are unchanged.
+  `tad() >= tlag`) or a state-dependent switch time keep the smoothed step
+  derivative, with one warning naming them (the sensitivity there is
+  approximate).  Models without sensitivities are unchanged.
 
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
