@@ -796,10 +796,10 @@ rxTest({
       "Re-save the state to keep all seven."
     )
 
-    test_that("a replay gives the guessed-entry warning only once its solve is set up", {
-      # rxSolveFromRaw_() gives the warning just before the solve, so in a
-      # C-state replay its warn = 2 error leaves a complete state.
-      # rxSolve(model, file) collects warnings and gives them after the solve.
+    test_that("a replay gives the guessed-entry warning after its solve", {
+      # rxSolveFromRaw_() gives the warning once its solve has returned, and
+      # rxSolve(model, file) collects warnings and gives them after the solve,
+      # so under warn = 2 both errors come after a finished solve
       .p <- lcsPar[names(lcsPar) %in% rxModelVars(lcsOralV)$params]
       .ref <- as.data.frame(rxSolve(lcsOralV, .p, lcsEv, linCmtScale = lcs7, linCmtSensType = "forward"))
       .f <- tempfile(fileext = ".rxbin")
@@ -822,6 +822,20 @@ rxTest({
         lcsWarnings(as.data.frame(rxSolve(lcsOralV, .f13))),
         list(value = .ref, warnings = lcsV1KaMsg)
       )
+      # a calling handler that solves another model meets a finished replay
+      .acc <- new.env(parent = emptyenv())
+      .acc$n <- 0L
+      .rep <- withCallingHandlers(
+        as.data.frame(cStateSolve(lcsOralV, .b, .ctl, params = .p)),
+        warning = function(w) {
+          .acc$n <- .acc$n + 1L
+          .acc$other <- as.data.frame(rxSolve(lcsMod, lcsTheta, lcsEv, linCmtScale = TRUE))
+          invokeRestart("muffleWarning")
+        }
+      )
+      expect_identical(.acc$n, 1L)
+      expect_identical(.rep, .ref)
+      expect_identical(.acc$other, as.data.frame(lcsRef))
       withr::with_options(list(warn = 2), {
         expect_identical(
           tryCatch(cStateSolve(lcsOralV, .b, .ctl, params = .p), error = conditionMessage),

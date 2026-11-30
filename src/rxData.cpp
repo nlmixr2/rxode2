@@ -3605,7 +3605,7 @@ void resetFkeep();
 static void rxSolveFreeAlloc(rx_solve *rx);
 
 // Frees rxode2's own copy of linCmtScale (rxLinCmtScaleSet(), or the one
-// rxRestoreState_() read).
+// rxRestoreStateRaw() read).
 static void rxLinCmtScaleFree(rx_solve *rx) {
   if (rx->linCmtScale != NULL) free(rx->linCmtScale);
   rx->linCmtScale = NULL;
@@ -3694,7 +3694,7 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
 }
 
 // Gives rx->linCmtScale a copy of rxControl(linCmtScale=) that rxode2 owns,
-// so rxSolveFree() and rxRestoreState_() can free it: a pointer into the R
+// so rxSolveFree() and rxRestoreStateRaw() can free it: a pointer into the R
 // vector would outlive it once the control list is garbage collected.  The
 // copy always has RX_LINCMT_SCALE_N (7) entries, the length rxControl()
 // gives it, which is what the serializer writes.
@@ -7342,7 +7342,7 @@ static void rxRawRestoreModel(const List &mvRaw, const List &rxControl,
       op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
       op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
     }
-    // rxRestoreState_() frees the globals, so this has to be rebuilt here
+    // rxRestoreStateRaw() frees the globals, so this has to be rebuilt here
     // exactly as linCmtLagMask above is
     rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
     // rxSolve(ssCmt=) is set by the solve, not the saved state
@@ -7405,7 +7405,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
 
   // Take the model variables BEFORE the restore.  rxModelVars_() can run R --
   // a model that came from another package and no longer validates is
-  // re-parsed here -- and nothing that runs R belongs between rxRestoreState_()
+  // re-parsed here -- and nothing that runs R belongs between rxRestoreStateRaw()
   // and the solve it set up.  This is also the order the ordinary rxSolve_()
   // path uses: model vars first, then op.
   List mvRaw = rxModelVars_(obj);
@@ -7414,7 +7414,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   // rxRestoreStateRaw calls rxSolveFreeC() (which clears ODE function pointers),
   // then rebuilds inds_global via rxOptionsIniEnsure and populates per-subject data.
   rxRestoreStateRaw(rawObj);
-  // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreState_.
+  // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreStateRaw.
   // rxUpdateFuns sets rx->subjects = inds_global (same pointer restored above).
   rxAssignPtr(SEXP(obj));
 
@@ -7437,7 +7437,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   }
 
   // Mirror the setup calls that rxSolve_ does before rxSolve_finalize.
-  // rxRestoreState_ rebuilds op (including op->neq and op->cores) and
+  // rxRestoreStateRaw rebuilds op (including op->neq and op->cores) and
   // inds_global, but the thread-local pools are not serialized and must
   // be re-created here.
   {
@@ -7449,12 +7449,14 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rxRawGpuClaim(mvRaw, op);
   }
 
-  // the restore's warning, given now that the solve is set up: R code a
-  // calling handler runs, or the error warn = 2 makes of it, finds the state
-  // complete
+  RObject ret = rxSolve_finalize(obj, rxControl, specParams, extraArgs,
+                                 params, events, inits, &rxSolveDat);
+  // the restore's warning, given once the solve has returned, since R code a
+  // calling handler runs could solve again and replace the restored state;
+  // under warn = 2 its error comes after a finished solve, as on rxSolve()'s
+  // path, which collects warnings and gives them after the solve
   rxLinCmtScaleWarn();
-  return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
-                          params, events, inits, &rxSolveDat);
+  return ret;
 }
 extern "C" int solveMethodThreadSafe(rx_solving_options* op) {
   int stiff = op->stiff;

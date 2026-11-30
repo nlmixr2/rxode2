@@ -717,10 +717,11 @@ extern "C" void rxSolveFreeC(void);
 // and a stream that needs a used one is refused.  Frees `kept`.
 //
 // The warning is recorded in rxLinCmtScaleWarnMsg and given by
-// rxLinCmtScaleWarn() only once the caller has the state fully set up
-// (rxRestoreState_() after the restore, rxSolveFromRaw_() just before its
-// solve): a warning raised here could run R code from a calling handler, or
-// be an error under options(warn = 2), in a half-installed state.  The
+// rxLinCmtScaleWarn() only once the caller has nothing left to run on the
+// restored state (rxRestoreState_() right after the restore,
+// rxSolveFromRaw_() after its solve): a warning raised here could run R code
+// from a calling handler, or be an error under options(warn = 2), in a
+// half-installed state.  The
 // refusal is an Rf_error() like the restore's other refusals after the
 // version check, so it longjmps past rxRestoreStateRaw()'s two version
 // std::strings without running their destructors; the names it lists are in
@@ -822,7 +823,7 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
 }
 
 // Restores the state; the caller gives the restore's warning, if any, with
-// rxLinCmtScaleWarn() once it has the state set up
+// rxLinCmtScaleWarn() once it has nothing left to run on the restored state
 SEXP rxRestoreStateRaw(SEXP rawSexp) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
