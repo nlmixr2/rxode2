@@ -3558,6 +3558,7 @@ extern "C" void ensureExtraDosingC(int ncores) {
 }
 
 void resetFkeep();
+static void rxSolveFreeAlloc(rx_solve *rx);
 //' Free the C solving/parsing information.
 //'
 //' Take the ODE C system and free it.
@@ -3589,6 +3590,16 @@ LogicalVector rxSolveFree(){
   rx->splitBolus = NULL;
   rx->splitBolusN = 0;
   if (!_globals.alloc) return true;
+  rxSolveFreeAlloc(rx);
+  return LogicalVector::create(true);
+}
+
+extern "C" void rxSolveFreeC() {
+  rxSolveFree();
+}
+
+// The buffers a solve owns once `_globals.alloc` is set
+static void rxSolveFreeAlloc(rx_solve *rx) {
   // Free the solve id order
   if (rx->par_sample != NULL) free(rx->par_sample);
   rx->par_sample=NULL;
@@ -3627,11 +3638,6 @@ LogicalVector rxSolveFree(){
   rxOptionsIni();// realloc f77 lsoda cache
   rxClearFuns(); // Assign all the global ODE solving functions to NULL pointers
   gFree();// Frees all the global pointers
-  return LogicalVector::create(true);
-}
-
-extern "C" void rxSolveFreeC() {
-  rxSolveFree();
 }
 
 
@@ -6867,6 +6873,37 @@ static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat){
 }
 
 
+// Per-subject tolFactor from rxControl(tolFactor=), by id name or position
+static void rxSolveSetTolFactor(rx_solve *rx, const List &rxControl,
+                                rxSolve_t *rxSolveDat) {
+  SEXP _tfSEXP = rxControl[Rxc_tolFactor];
+  if (Rf_isNull(_tfSEXP) || (TYPEOF(_tfSEXP) != REALSXP && TYPEOF(_tfSEXP) != INTSXP)) {
+    return;
+  }
+  NumericVector _tf = as<NumericVector>(_tfSEXP);
+  SEXP _tfNames = Rf_getAttrib(_tfSEXP, R_NamesSymbol);
+  bool _named = (!Rf_isNull(_tfNames)) && (Rf_length(_tfNames) == (int)_tf.size());
+  if (!_named) {
+    uint32_t _n = std::min((uint32_t)_tf.size(), rx->nsub);
+    for (uint32_t _si = 0; _si < _n; _si++) {
+      rx->subjects[_si].tolFactor = _tf[_si];
+    }
+    return;
+  }
+  CharacterVector _ids = as<CharacterVector>(rxSolveDat->idLevels);
+  CharacterVector _tfn = as<CharacterVector>(_tfNames);
+  int _tnSize = (int)_tfn.size();
+  for (uint32_t _si = 0; _si < rx->nsub; _si++) {
+    std::string _sid = as<std::string>(_ids[_si]);
+    for (int _j = 0; _j < _tnSize; _j++) {
+      if (as<std::string>(_tfn[_j]) == _sid) {
+        rx->subjects[_si].tolFactor = _tf[_j];
+        break;
+      }
+    }
+  }
+}
+
 static inline SEXP rxSolve_finalize(const RObject &obj,
                                     const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -6891,33 +6928,7 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   if (_globals.zeroSigma) {
     cliAlert(_("zero 'sigma', no unexplained variability"));
   }
-  {
-    SEXP _tfSEXP = rxControl[Rxc_tolFactor];
-    if (!Rf_isNull(_tfSEXP) && (TYPEOF(_tfSEXP) == REALSXP || TYPEOF(_tfSEXP) == INTSXP)) {
-      NumericVector _tf = as<NumericVector>(_tfSEXP);
-      SEXP _tfNames = Rf_getAttrib(_tfSEXP, R_NamesSymbol);
-      bool _named = (!Rf_isNull(_tfNames)) && (Rf_length(_tfNames) == (int)_tf.size());
-      if (_named) {
-        CharacterVector _ids = as<CharacterVector>(rxSolveDat->idLevels);
-        CharacterVector _tfn = as<CharacterVector>(_tfNames);
-        int _tnSize = (int)_tfn.size();
-        for (uint32_t _si = 0; _si < rx->nsub; _si++) {
-          std::string _sid = as<std::string>(_ids[_si]);
-          for (int _j = 0; _j < _tnSize; _j++) {
-            if (as<std::string>(_tfn[_j]) == _sid) {
-              rx->subjects[_si].tolFactor = _tf[_j];
-              break;
-            }
-          }
-        }
-      } else {
-        uint32_t _n = std::min((uint32_t)_tf.size(), rx->nsub);
-        for (uint32_t _si = 0; _si < _n; _si++) {
-          rx->subjects[_si].tolFactor = _tf[_si];
-        }
-      }
-    }
-  }
+  rxSolveSetTolFactor(rx, rxControl, rxSolveDat);
   // An rxSolve() prints only its own solve warnings: an ind_solve() caller that
   // has not flushed (babelmixr2's PopED) loses its lines rather than passing them
   // to this solve's subjects.  SAEM calls par_solve() directly, so the reasons its
@@ -6948,20 +6959,8 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif// rxSolveT
   if (rx->matrix){
     // rxSolveFree();
-    if(_rxModels.exists(".sigma")){
-      _rxModels.remove(".sigma");
-    }
-    if(_rxModels.exists(".sigmaL")){
-      _rxModels.remove(".sigmaL");
-    }
-    if(_rxModels.exists(".omegaL")){
-      _rxModels.remove(".omegaL");
-    }
-    if(_rxModels.exists(".thetaL")){
-      _rxModels.remove(".thetaL");
-    }
-    if(_rxModels.exists(".theta")){
-      _rxModels.remove(".theta");
+    for (const char *_nm : {".sigma", ".sigmaL", ".omegaL", ".thetaL", ".theta"}) {
+      if (_rxModels.exists(_nm)) _rxModels.remove(_nm);
     }
     if (rx->matrix == 2){
       dat.attr("class") = "data.frame";
