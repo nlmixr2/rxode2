@@ -156,7 +156,7 @@ rxTest({
     .ev <- et(amt = 100) |> et(c(1, 2)) |> et(id = 1:3)
     .tr <- etTrans(.ev, .m)
     .sim <- function(e) {
-      rxWithSeed(42, rxSolve(.m, c(), e, omega = lotri::lotri(eta.cl ~ 1), nSub = 3))$params$eta.cl
+      rxWithSeed(42, rxSolve(.m, NULL, e, omega = lotri::lotri(eta.cl ~ 1), nSub = 3))$params$eta.cl
     }
     .ref <- .sim(.ev)
     expect_equal(.sim(.tr), .ref)
