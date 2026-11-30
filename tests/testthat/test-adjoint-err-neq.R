@@ -28,13 +28,34 @@ rxTest({
     on.exit(.rxSetErrNeq(.old))
     expect_equal(.old, 0L)
     expect_equal(.rxSetErrNeq(0L), 3L)
-    expect_equal(.rxSetErrNeq(-1L), 0L)
-    expect_equal(.rxSetErrNeq(0L), 0L)
-    expect_equal(.rxSetErrNeq(NA), 0L)
+    # a negative value or NA resets a non-zero setting
+    .rxSetErrNeq(3L)
+    expect_equal(.rxSetErrNeq(-1L), 3L)
+    expect_equal(.rxSetErrNeq(3L), 0L)
+    expect_equal(.rxSetErrNeq(NA), 3L)
+    expect_equal(.rxSetErrNeq(3L), 0L)
+    # rejected inputs leave the setting alone
     expect_error(.rxSetErrNeq(NULL))
     expect_error(.rxSetErrNeq(1:2))
     expect_error(.rxSetErrNeq(1.5))
-    expect_equal(.rxSetErrNeq(0L), 0L)
+    expect_equal(.rxSetErrNeq(0L), 3L)
+  })
+
+  test_that("trailing states with a non-zero error are left out of the norm", {
+    # a fast, non-trivial trailing state: in the default norm it changes the steps
+    .m2 <- rxode2(.txt)
+    .mz <- rxode2(paste0(.txt, "\nd/dt(z) = -2*z + depot\nz(0) = 1"))
+    .old <- .rxSetErrNeq(2L)
+    on.exit(.rxSetErrNeq(.old))
+    for (.meth in c("dop853s", "dop5s")) {
+      .a <- .solve(.m2, .meth)
+      .b <- .solve(.mz, .meth)
+      for (.n in c("depot", "central")) {
+        expect_equal(.b[[.n]], .a[[.n]], tolerance = 1e-12, label = paste(.meth, .n))
+      }
+    }
+    .rxSetErrNeq(0L)
+    expect_gt(max(abs(.solve(.mz)$central - .solve(.m2)$central)), 1e-8)
   })
 
   test_that("adjoint expansions with one and three parameters take the same steps", {
