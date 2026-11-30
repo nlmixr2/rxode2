@@ -8952,6 +8952,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   ssInt.init(op, fxOff, fpOff, eff, T, nBase, np);
   ssInt.buildInterior(cSub, ind, op, Ascratch, ss1Steps, boundarySs1, ss1Evs, nStep);
   if (ssN > 0) {
+    rk4sNewindScope _ni(ind, ssRec->ni);   // the window-start ss record's newind
     ssInt.ssRec = ssRec;
     ssInt.setWindowF(cSub, ind, op, ssRec->t0[0], ss1Evs, ss1Steps, ssRec->a.data(), Ascratch);
     ssInt.setWindowForce(cSub, ind, op, ss1Evs, ss1Steps, Ascratch, true);
