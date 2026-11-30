@@ -114,4 +114,17 @@ rxTest({
     s <- rxSolve(f, et(0:9))
     expect_equal(length(unique(s$e)), 10L)
   })
+
+  test_that("the memory estimate counts the draw tapes of a model that draws", {
+    .ev <- et(c(0, 1, 2), id = 1:4)
+    .m <- rxode2({
+      d / dt(x) <- 0
+      u <- rxunif(0, 1)
+    })
+    .p <- rxode2({
+      d / dt(x) <- 0
+    })
+    expect_gt(as.numeric(rxMemoryEstimate(.ev, model = .m)$drawTape), 0)
+    expect_null(rxMemoryEstimate(.ev, model = .p)$drawTape)
+  })
 })

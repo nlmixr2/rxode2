@@ -910,6 +910,14 @@ struct rxDrawTapeS {
   bool lhsUsed = false;
 };
 
+// Estimated bytes of the tapes of `nInd` subjects with `nRec` records in all:
+// a slot per record and context (RX_DRAW_*), each with its offset, count and
+// one draw.
+extern "C" double rxDrawTapeBytes(double nInd, double nRec) {
+  return nInd * sizeof(rxDrawTapeS) +
+    3.0 * (nRec + nInd) * (2.0 * sizeof(int) + sizeof(double));
+}
+
 extern "C" void rxDrawTapeReset(rx_solving_options_ind *ind) {
   ind->drawKey = 0;
   ind->drawPos = 0;
@@ -941,8 +949,8 @@ extern "C" void rxDrawTapeResumeLhs(rx_solving_options_ind *ind) {
 // that is not the last recorded moves to the end before it grows.
 static inline void rxDrawTapePut(rxDrawTapeS *tp, int slot, int pos, double v) {
   if (slot >= (int)tp->off.size()) {
-    tp->off.resize(slot + 1, -1);
-    tp->cnt.resize(slot + 1, 0);
+    rxMemResize(drawTape, tp->off, slot + 1, -1);
+    rxMemResize(drawTape, tp->cnt, slot + 1, 0);
   }
   if (tp->off[slot] < 0) {
     tp->off[slot] = (int)tp->vals.size();
@@ -954,10 +962,10 @@ static inline void rxDrawTapePut(rxDrawTapeS *tp, int slot, int pos, double v) {
     tp->off[slot] = (int)tp->vals.size();
     for (int j = 0; j < tp->cnt[slot]; j++) {
       double w = tp->vals[o + j];
-      tp->vals.push_back(w);
+      rxMemTag(drawTape, tp->vals.push_back(w));
     }
   }
-  tp->vals.push_back(v);
+  rxMemTag(drawTape, tp->vals.push_back(v));
   tp->cnt[slot]++;
 }
 
@@ -992,7 +1000,7 @@ static inline double rxTapeDraw(rx_solving_options_ind *ind, F draw) {
   if (key == 0) return ind->inLhs ? draw() : 0.0;
   rxDrawTapeS *tp = (rxDrawTapeS*)ind->drawTape;
   if (tp == NULL) {
-    tp = new rxDrawTapeS();
+    tp = rxMemTag(drawTape, new rxDrawTapeS());
     ind->drawTape = tp;
   }
   int slot = key - 1;

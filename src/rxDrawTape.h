@@ -20,6 +20,7 @@ extern "C" {
   void rxDrawTapeReset(rx_solving_options_ind *ind);
   void rxDrawTapeFree(rx_solving_options_ind *ind);
   void rxDrawTapeResumeLhs(rx_solving_options_ind *ind);
+  double rxDrawTapeBytes(double nInd, double nRec);
 #if defined(__cplusplus)
 }
 #endif
