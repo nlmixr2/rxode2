@@ -1722,6 +1722,8 @@ static thread_local int _rxEvidSortStart = -1;
 // thread.
 static thread_local int _rxEvidRequeueId  = -1;
 static thread_local int _rxEvidRequeueIdx = -1;
+// the model has a push statement (rxData.cpp; flags["evid_"])
+extern "C" int rxModelEvidPush;
 
 // Push a current/future event into the individual's own event arrays during ODE solving.
 // _curTime: current ODE model time (for past-time guard with solver tolerance).
@@ -2007,7 +2009,8 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   }
   // Every driver responds to a change by re-sorting and re-running this slot;
   // tell updateSolve() to sit this pass out (see _rxEvidRequeueId).
-  if (changed) {
+  // Only a solve that can fire evid_() reads it (updateSolve()).
+  if (changed && rx->op->indOwnAlloc && rxModelEvidPush) {
     _rxEvidRequeueId  = ind->id;
     _rxEvidRequeueIdx = nextI;
   }
@@ -5325,12 +5328,10 @@ static inline bool _rxFireEvid(rx_solving_options_ind *ind,
                      ind->timeThread[ind->ix[i-1]]);
 }
 
+// updateSolve()'s calc_lhs() for a solve that can fire evid_() pushes
 static inline void
-updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
-            double &xout,
-            int &i, int &nx) {
-  (void)nx; // the timeline can grow below, so ind->n_all_times is the authority
-  _growSolveIfNeeded(ind, op, i, 0);
+updateSolveFire(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
+                double &xout, int &i) {
   // Clear any sort-start stranded by an earlier call that did not return
   // normally (an R-level error inside a user function can longjmp out of
   // calc_lhs).  Safe to do unconditionally here: a push only ever happens
@@ -5354,6 +5355,25 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
   }
   calc_lhs(neq[1], xout, getSolve(i), ind->lhs);
   if (_fire) _rxEvidSortStart = -1;
+}
+
+static inline void
+updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
+            double &xout,
+            int &i, int &nx) {
+  (void)nx; // the timeline can grow below, so ind->n_all_times is the authority
+  _growSolveIfNeeded(ind, op, i, 0);
+  if (!op->indOwnAlloc || !rxModelEvidPush) {
+    // No evid_() can fire: the individual has no own arrays (_rxFireEvid(),
+    // _rxPushDose()) or the model has no push statement (flags["evid_"]; with
+    // indOwnAlloc = TRUE, rxSolve()'s default, the arrays are owned either
+    // way).  So updateSolveFire()'s push state is not read.  It is
+    // thread-local storage, which costs a __tls_get_addr() per record (see
+    // _rxTidRaw() in rxData.cpp).
+    calc_lhs(neq[1], xout, getSolve(i), ind->lhs);
+  } else {
+    updateSolveFire(ind, op, neq, xout, i);
+  }
   // Carry this record's state forward into the next slot.  Done AFTER calc_lhs
   // (which only reads getSolve(i) and writes ind->lhs) so that a slot the push
   // above just created is seeded too, rather than left with whatever the
@@ -5363,6 +5383,7 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
     std::copy(getSolve(i), getSolve(i) + rxEffNeq(ind, op), getSolve(i+1));
   }
 }
+
 
 //================================================================================
 // Inductive linearization routines
