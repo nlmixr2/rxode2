@@ -206,8 +206,10 @@ rxTest({
       )
       expect_identical(.e$sens, paste0("rx__sens_", .ex$st, "_BY_", names(.k$p)[1], "__"), label = paste(.nm, "sens"))
       # pkTime only governs how `t` is read under rxControl(nonmem = TRUE), and
-      # the capture/past lines the expansion emits are classified differently
-      .fl <- setdiff(names(.o$flags), "pkTime")
+      # the capture/past lines the expansion emits are classified differently;
+      # subjConst sizes the generated code's subject-level cache, which the
+      # expansion's own parameter-only lines add to (#1726)
+      .fl <- setdiff(names(.o$flags), c("pkTime", "subjConst"))
       expect_identical(.e$flags[.fl], .o$flags[.fl], label = paste(.nm, "flags"))
     }
   })
