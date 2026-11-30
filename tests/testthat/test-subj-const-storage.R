@@ -62,7 +62,9 @@ cp <- central / v"
     expect_identical(
       .n[115:118],
       c(
-        "rxode2rxSubjConstEnable", "rxode2rxSetIndCache", "rxode2rxSubjConstClear",
+        "rxode2rxSubjConstEnable",
+        "rxode2rxSetIndCache",
+        "rxode2rxSubjConstClear",
         "rxode2IndSolveThread"
       )
     )
