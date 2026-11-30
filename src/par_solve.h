@@ -453,7 +453,8 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
     cancelPendingDoses(ind, neq[1]);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
     u_inis(neq[1], yp); // Update initial conditions @ current time
-    if (rx->istateReset) *idid = 1;
+    // the state was reset: restart whatever istateReset says
+    *idid = 1;
     *xout -= rx->maxShift;
     *xp = *xout;
     ind->linCmtAlast = yp ;

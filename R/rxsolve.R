@@ -267,12 +267,14 @@
 #'     not take effect until the next change of `H` is considered.
 #'     This option is only considered with `method="liblsoda"`.
 #'
-#' @param istateReset When `TRUE`, reset the `ISTATE` variable to 1 for
-#'     lsoda and liblsoda with doses, like `deSolve`, and restart the lsoda
-#'     family (`liblsoda`, `lsoda`, `lsode`, `bdf`) at an `mtime()` record;
-#'     When `FALSE`, do not reset the `ISTATE` variable with doses or at
-#'     `mtime()` records, so a time window that starts at an `mtime()`
-#'     record can be stepped over.
+#' @param istateReset When `TRUE`, restart the lsoda family (`liblsoda`,
+#'     `lsoda`, `lsode`, `bdf`) at an `mtime()` record; when `FALSE`,
+#'     continue from the integrator's history there, so a time window that
+#'     starts at an `mtime()` record can be stepped over.  A dose, an
+#'     infusion start or stop, and a reset, replace or multiply (`evid` 3 to
+#'     6) change the state or the right-hand side, so the integrator always
+#'     restarts after them, like `deSolve`.  Other methods restart at every
+#'     record whatever this is set to.
 #'
 #' @param indLinMatExpType This is them matrix exponential type that
 #'     is use for rxode2.  Currently the following are supported:

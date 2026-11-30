@@ -4683,7 +4683,8 @@ void handleSS(int *neq,
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
     u_inis(neq[1], yp); // Update initial conditions @ current time
-    if (rx->istateReset) *istate = 1;
+    // the state was reset: restart whatever istateReset says
+    *istate = 1;
     int k;
     double xp2, xout2;
     int canBreak=0;
@@ -6103,7 +6104,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) ctx->state = 1;
+        // the event changed the state or the right-hand side, so the integrator
+        // restarts from it whatever istateReset says (that covers mtime() records)
+        ctx->state = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {
@@ -6650,7 +6653,9 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        // the event changed the state or the right-hand side, so the integrator
+        // restarts from it whatever istateReset says (that covers mtime() records)
+        istate = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {
@@ -6874,9 +6879,9 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, update_inis, ctx);
         if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
-        if (rx->istateReset) {
-          istate = 1;
-        }
+        // the event changed the state or the right-hand side, so the integrator
+        // restarts from it whatever istateReset says (that covers mtime() records)
+        istate = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {

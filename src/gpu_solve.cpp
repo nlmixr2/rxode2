@@ -551,7 +551,9 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
     if (ind->wh0 == EVID0_OFF) {
       ind->solve[ind->cmt] = op->inits[ind->cmt];
     }
-    if (rx->istateReset) s->istate = 1;
+    // the event changed the state or the right-hand side, so the integrator
+    // restarts from it whatever istateReset says (that covers mtime() records)
+    s->istate = 1;
     s->xp = s->xout;
   }
 }
