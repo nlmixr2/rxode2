@@ -121,6 +121,7 @@ int ssNotConv_global = 0;
 
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
+extern "C" void rxRestoreFreeOwned(void);
 List etTrans(List inData, const RObject &obj, bool addCmt,
              bool dropUnits, bool allTimeVar,
              bool keepDosingOnly, Nullable<LogicalVector> combineDvid,
@@ -3503,6 +3504,8 @@ LogicalVector rxSolveFree(){
     lineFree(&(rx->factors));
     lineFree(&(rx->factorNames));
   }
+  // the per-subject arrays a restored state allocated (rxSerialize.cpp)
+  rxRestoreFreeOwned();
   if (!rxIsNull(rxSolveFreeObj)) {
     rxUnlock(rxSolveFreeObj);
     rxSolveFreeObj=R_NilValue;

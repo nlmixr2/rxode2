@@ -666,8 +666,10 @@ static void sReadIntDirect(MemReader *f, int *dest, uint64_t expected_n, const c
 // vLines restore
 // ---------------------------------------------------------------------------
 
+// Frees what vl holds (a solve's factor lines, or a previous restore's)
+// before reading the saved lines into it
 static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
-  lineNull(vl);
+  lineFree(vl);
   uint32_t n = sReadU32(f, what);
   for (uint32_t i = 0; i < n; i++) {
     uint32_t len = sReadU32(f, what);
@@ -694,6 +696,23 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
 // ---------------------------------------------------------------------------
 
 extern "C" void rxSolveFreeC(void);
+
+// The per-subject arrays rxRestoreState_() allocates that a solve's own setup
+// points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr, mtime,
+// mtime0), so no per-subject free path owns them.  The restore keeps them
+// here, and rxSolveFree() releases them with the rest of the solve's state
+// (rxRestoreFreeOwned()), whatever the subjects point to by then.
+static std::vector<void *> _rxRestoreOwned;
+
+template <typename T> static inline T *rxRestoreKeep(T *buf) {
+  if (buf != NULL) _rxRestoreOwned.push_back((void *)buf);
+  return buf;
+}
+
+extern "C" void rxRestoreFreeOwned(void) {
+  for (size_t i = 0; i < _rxRestoreOwned.size(); ++i) free(_rxRestoreOwned[i]);
+  _rxRestoreOwned.clear();
+}
 
 //' Restore a pre-integration rxode2 solver state from binary file
 //'
@@ -763,8 +782,9 @@ SEXP rxRestoreState_(SEXP rawSexp) {
                sz_solve, (uint32_t)sizeof(rx_solve));
   }
 
-  // Start fresh
+  // Start fresh, including the arrays a restore that stopped part way kept
   rxSolveFreeC();
+  rxRestoreFreeOwned();
 
   rx_solve *rx = getRxSolve_();
   rx_solving_options *op = rx->op;
@@ -1273,12 +1293,12 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       ind->evid      = sReadIntBlobExpected(f, exp_nat, "evid");
       ind->ix        = sReadIntBlobExpected(f, exp_nat, "ix");
       ind->idose     = sReadIntBlobExpected(f, exp_nd, "idose");
-      ind->dv        = sReadDoubleBlobExpected(f, exp_nat, "dv");
-      ind->cens      = sReadIntBlobExpected(f, exp_nat, "cens");
-      ind->limit     = sReadDoubleBlobExpected(f, exp_nat, "limit");
+      ind->dv        = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_nat, "dv"));
+      ind->cens      = rxRestoreKeep(sReadIntBlobExpected(f, exp_nat, "cens"));
+      ind->limit     = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_nat, "limit"));
       
       uint64_t exp_cov = (uint64_t)(nat > 0 ? (int64_t)op->ncov * nat : 0);
-      ind->cov_ptr   = sReadDoubleBlobExpected(f, exp_cov, "cov_ptr");
+      ind->cov_ptr   = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_cov, "cov_ptr"));
 
       // solve: restore initial conditions into a fresh buffer
       int solveN = nat + EVID_EXTRA_SIZE;
@@ -1291,12 +1311,12 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       sReadDoubleDirect(f, ind->solve, exp_neq, "solve_init");
 
       uint64_t exp_npars = (uint64_t)(rx->npars > 0 ? rx->npars : 0);
-      ind->par_ptr = sReadDoubleBlobExpected(f, exp_npars, "par_ptr");
+      ind->par_ptr = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_npars, "par_ptr"));
 
       // mtime / mtime0
       uint64_t exp_mtime = (uint64_t)(rx->nMtime > 0 ? rx->nMtime : 0);
-      ind->mtime  = sReadDoubleBlobExpected(f, exp_mtime, "mtime");
-      ind->mtime0 = sReadDoubleBlobExpected(f, exp_mtime, "mtime0");
+      ind->mtime  = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_mtime, "mtime"));
+      ind->mtime0 = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_mtime, "mtime0"));
 
       // linH: 7 doubles per linB subject
       uint64_t exp_linH = (uint64_t)(rx->linB ? 7 : 0);

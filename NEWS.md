@@ -289,6 +289,10 @@
   `dlag/dp * lambda' (f(x-) - f(x+))` from the model's own `f`.  The Rosenbrock,
   Radau, composite, CVODES and LSODA adjoints keep the old approximation.
 
+- Restoring a saved solver state (`rxLoadState()`, or a replay from a
+  serialization file) no longer leaks the subjects' observation, censoring,
+  covariate and parameter arrays and the factor levels on each restore.
+
 - The `rk4s` family of solvers now steps only the states of a narrowed solve
   (a per-individual `neqOverride`, as nlmixr2est sets when it pools models),
   like `liblsoda`, `lsoda` and `dop853`.  Before, the stage vectors and the
