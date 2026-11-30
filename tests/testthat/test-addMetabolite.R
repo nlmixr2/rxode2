@@ -12,7 +12,7 @@ rxTest({
       fixed = TRUE
     )))
     expect_true(any(grepl("Cm <- metab/vmc", .lines, fixed = TRUE)))
-    expect_true(all(c("metab") %in% res$state))
+    expect_true("metab" %in% res$state)
     expect_true(all(c("lclm", "lvmc", "logitfm") %in% res$iniDf$name))
     # the logit fraction starts at 0.5
     expect_equal(res$iniDf$est[res$iniDf$name == "logitfm"], 0)
