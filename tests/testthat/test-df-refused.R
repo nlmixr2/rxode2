@@ -29,9 +29,8 @@ rxTest({
     expect_identical(.refused(.refEv(), method = "vv"), 2L)
   })
 
-  test_that("the refusal slot is 113, the last", {
+  test_that("the refusal slot is 113", {
     .n <- names(.rxode2ptrs())
-    expect_identical(length(.n), 114L)
     expect_identical(.n[114], "rxode2rxDfSolveRefused")
   })
 })

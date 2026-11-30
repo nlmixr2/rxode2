@@ -264,7 +264,11 @@ drug-disease modeling, etc.
 Each generated C function (the ODE right-hand side, the calculated
 variables, \code{f()}/\code{alag()}/\code{rate()}/\code{dur()}, ...) evaluates only the model
 statements its own outputs depend on; \code{options(rxode2.fullOpt = "none")}
-evaluates every statement in every function instead.
+evaluates every statement in every function instead.  Statements whose
+value cannot change within a subject (no time, state, random draw or
+smoothly interpolated covariate) are computed once per subject, and again
+when a locf/nocb/midpoint covariate they read changes;
+\code{options(rxode2.subjConst = FALSE)} computes them on every call instead.
 
 \subsection{Creating rxode2 models}{
 
