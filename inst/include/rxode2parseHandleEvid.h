@@ -819,8 +819,8 @@ static inline int pushUniqueDosingEvent(double time, double amt, int evid,
 }
 
 // Forward declarations: defined in rxode2parseGetTime.h (included after this header)
-static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp);
-static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp);
+static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started);
+static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started);
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate);
 static inline void handleInfusionGetStartOfInfusionIndex(int *startIdx, int *endIdx,
@@ -1629,11 +1629,11 @@ static inline int handle_evid(int evid, int neq,
           rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
           int _directIdx = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
           if (ind->whI == EVIDF_MODEL_RATE_ON && (rx->needSort & needSortRate)) {
-            updateRate(_directIdx, ind, yp);
+            updateRate(_directIdx, ind, yp, 1);
             ind->extraSorted = 0;
             if (ind->idx >= 0) ind->mainSorted = 0;  // flag main timeline re-sort
           } else if (ind->whI == EVIDF_MODEL_DUR_ON && (rx->needSort & needSortDur)) {
-            updateDur(_directIdx, ind, yp);
+            updateDur(_directIdx, ind, yp, 1);
             ind->extraSorted = 0;
             if (ind->idx >= 0) ind->mainSorted = 0;  // flag main timeline re-sort
           }
