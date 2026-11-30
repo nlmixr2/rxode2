@@ -5879,6 +5879,67 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
   };
 }
 
+// Releases what a failed lsoda_prepare() left in ctx (its error text and its
+// common block) without printing, so the context can be prepared again
+static inline void lsodaCtxDiscard(struct lsoda_context_t *ctx) {
+  if (ctx->error != NULL) {
+    free(ctx->error);
+    ctx->error = NULL;
+  }
+  if (ctx->common != NULL) {
+    free(ctx->common->memory);
+    free(ctx->common);
+    ctx->common = NULL;
+  }
+}
+
+// Set by par_liblsoda() and par_liblsodaR() around their subject loops, which
+// raise a recorded failure after the loop on the main thread
+static int _rxLsodaInLoop = 0;
+
+extern "C" void rxApiErrRecord(const char *msg);
+extern "C" const char *rxApiErrTakeImpl(void);
+extern "C" int rxInParallel(void);
+
+// A subject's liblsoda context cannot be set up: its solve has no ODE states
+// (neqOde <= 0), or there is not enough memory.  Called on the main thread
+// outside any loop, this raises an R error at once.  Otherwise it may run on
+// an OpenMP worker, where an R error cannot be raised: the message is
+// recorded (rxApiErrRecord(), the first one wins) for the loop's caller to
+// raise on the main thread, and the subject fails as any failed solve does.
+// iniDone: iniSubject() has already run for this subject.
+static void lsodaCtxFail(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
+                         int solveid, int neqOde, int iniDone, t_update_inis u_inis) {
+  char msg[256];
+  if (neqOde <= 0) {
+    snprintf(msg, sizeof(msg), "liblsoda: the solve of subject %s has no ODE states (neq = %d)",
+             rxGetId(ind->id), neqOde);
+  } else {
+    snprintf(msg, sizeof(msg), "liblsoda: not enough memory for the lsoda context (subject %s)",
+             rxGetId(ind->id));
+  }
+  if (!_rxLsodaInLoop && !rxInParallel() && getRxThreadId() < 0) {
+    (Rf_error)("%s", msg);
+  }
+  rxApiErrRecord(msg);
+  if (!iniDone && !iniSubject(solveid, 0, ind, op, rx, u_inis)) return;
+  rxSolveWarnPush(ind->id, "solve error: %s", msg);
+  rxSolverFail(ind);
+  int i = 0;
+  badSolveExit(i);
+}
+
+// Raises, on the main thread after a subject loop, a failure recorded on a
+// worker (lsodaCtxFail())
+static void lsodaRaiseRecorded(void) {
+  const char *m = rxApiErrTakeImpl();
+  if (m == NULL) return;
+  char msg[512];
+  snprintf(msg, sizeof(msg), "%s", m);
+  rxSolveFreeC();
+  (Rf_error)("%s", msg);
+}
+
 extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt, int solveid,
                               t_dydt_liblsoda dydt_liblsoda, t_update_inis u_inis) {
   clock_t t0 = clock();
@@ -5901,6 +5962,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   double *yp;
   int neqOde = *neq - op->numLin - op->numLinSens - op->numLinCarry;
   int localBadSolve = 0;
+  if (neqOde <= 0) {
+    lsodaCtxFail(rx, op, ind, neq[1], neqOde, 0, u_inis);
+    return;
+  }
 
   // -- LSODA context: use per-thread pool when available (avoids per-subject
   //    malloc/free of the large alloc_mem working-array block).
@@ -5914,8 +5979,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   } else {
     ctx = lsoda_create_ctx();
     if (ctx == NULL) {
-      rxSolveFreeC();
-      (Rf_error)(_("not enough memory for lsoda context"));
+      lsodaCtxFail(rx, op, ind, neq[1], neqOde, 0, u_inis);
+      return;
     }
   }
   ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -5945,9 +6010,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         ctx->common = NULL;
       }
       if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+        lsodaCtxDiscard(ctx);
+        _pool->allocated_neq = 0;
+        lsodaCtxFail(rx, op, ind, neq[1], neqOde, 1, u_inis);
+        return;
       }
       _pool->allocated_neq = neqOde;
     } else {
@@ -5957,9 +6023,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       lsoda_free(ctx);
       ctx->common = NULL;
       if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+        lsodaCtxDiscard(ctx);
+        _pool->allocated_neq = 0;
+        lsodaCtxFail(rx, op, ind, neq[1], neqOde, 1, u_inis);
+        return;
       }
       _pool->allocated_neq = neqOde;
       ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -5969,8 +6036,11 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ctx->error = NULL;
       ctx->opt = &_pool->opt;
     }
-  } else {
-    lsoda_prepare(ctx, &opt);
+  } else if (!lsoda_prepare(ctx, &opt)) {
+    lsodaCtxDiscard(ctx);
+    free(ctx);
+    lsodaCtxFail(rx, op, ind, neq[1], neqOde, 1, u_inis);
+    return;
   }
   /* Record the rxode2 subject id on the LSODA context so intdy.c can
      attribute its warnings to the correct subject. Placed before `memory`
@@ -6289,6 +6359,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
   // Use omp atomic read/write for thread-safe flag access across OpenMP threads
   int abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
+  _rxLsodaInLoop = 1;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores)
 #endif
@@ -6326,6 +6397,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
       }
     }
   }
+  _rxLsodaInLoop = 0;
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
   if (abort == 1){
     op->abort = 1;
@@ -6343,6 +6415,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
       RSprintf("\r                                                                                \r");
     }
   }
+  lsodaRaiseRecorded();
 }
 
 extern "C" void par_liblsoda(rx_solve *rx){
@@ -6379,6 +6452,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
   // Use omp atomic read/write for thread-safe flag access across OpenMP threads
   int abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
+  _rxLsodaInLoop = 1;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
@@ -6414,6 +6488,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       }
     }
   }
+  _rxLsodaInLoop = 0;
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
   if (abort == 1){
     op->abort = 1;
@@ -6431,6 +6506,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       RSprintf("\r                                                                                \r");
     }
   }
+  lsodaRaiseRecorded();
 }
 
 

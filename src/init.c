@@ -426,6 +426,7 @@ void setSilentErr(int silent);
 void rxSolveWarnPush(int id, const char *msg, ...) R_PRINTF_FORMAT(2, 3);
 void rxSolveWarnFlush(int maxIds);
 void rxSolveWarnReset(void);
+const char *rxApiErrTakeImpl(void);
 void rxSetIdLvlFactors(SEXP idLvl);
 const char *rxGetIdSim(int id, int *sim);
 SEXP _rxTestSolveWarnLabels(SEXP idLvl, SEXP ids, SEXP setLvl, SEXP maxIds);
@@ -1295,6 +1296,12 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "rxSolveWarnPush", (DL_FUNC) &rxSolveWarnPush);
   R_RegisterCCallable("rxode2", "rxSolveWarnFlush", (DL_FUNC) &rxSolveWarnFlush);
   R_RegisterCCallable("rxode2", "rxSolveWarnReset", (DL_FUNC) &rxSolveWarnReset);
+  // An error a solve could not raise on an OpenMP worker (a liblsoda subject
+  // with no ODE states, an accessor index out of range): returns its message
+  // and clears it, or NULL.  A caller that runs ind_solve() in its own loop
+  // calls it on the main thread after the loop, as rxSolveWarnFlush(), and
+  // raises the message; until then a failed subject is all it sees.
+  R_RegisterCCallable("rxode2", "rxSolveErrTake", (DL_FUNC) &rxApiErrTakeImpl);
   R_RegisterCCallable("rxode2", "rxSetIdLvlFactors", (DL_FUNC) &rxSetIdLvlFactors);
   R_RegisterCCallable("rxode2", "logit", (DL_FUNC) &logit);
   R_RegisterCCallable("rxode2", "expit", (DL_FUNC) &expit);

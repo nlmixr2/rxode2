@@ -662,6 +662,15 @@
   `addl` repeat now read `time` as the first data record at or after the
   repeat, as NONMEM evaluates `F1`, `R1` and `D1`; by default they still
   read the actual time of the `addl` dose (#1583).
+- A `liblsoda` solve of a subject with no ODE states, which nlmixr2est can
+  request for a model whose only states are `linCmt()` ones, now stops with
+  an R error that names the cause, raised on the main thread.  It used to
+  raise "not enough memory for lsoda context" inside the parallel solve,
+  which with more than one thread crashed R ("stack smashing detected"),
+  and the per-thread context pool could free a context it had never
+  prepared.  A caller that runs `ind_solve()` in its own parallel loop sees
+  a failed subject and fetches the error with the new C-callable
+  `rxSolveErrTake()`.
 - With `rxSolve(..., nonmem = TRUE)`, `alag()` of an `addl` repeat now reads
   `time` as the time of the dose record it repeats, as NONMEM evaluates
   `ALAG1`; by default it still reads the actual time of the `addl` dose
