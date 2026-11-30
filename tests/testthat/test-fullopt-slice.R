@@ -1,9 +1,11 @@
 rxTest({
-  ## generated C body of the function whose definition line matches `fun`,
-  ## without the loads of the previous record's lhs (`x = _PL[...]`)
+  ## generated C body of the model's function `fun` ("dydt", "calc_lhs", "F",
+  ## ...), without the loads of the previous record's lhs (`x = _PL[...]`).
+  ## The C name is read from the model: its prefix ends in the architecture
+  ## on Windows ("rx_<md5>_x64_dydt") and in "_" elsewhere ("rx_<md5>__dydt").
   .fullOptBody <- function(m, fun) {
     .l <- readLines(rxC(m))
-    .i <- grep(paste0("__", fun, "\\("), .l)[1]
+    .i <- grep(paste0(rxModelVars(m)$trans[[fun]], "("), .l, fixed = TRUE)[1]
     .e <- .i + which(.l[(.i + 1):length(.l)] == "}")[1]
     .l <- .l[.i:.e]
     .l[!grepl("= _PL\\[", .l)]
