@@ -419,11 +419,13 @@ extern "C" {
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
 
-  // Number of slots in the table iniRxodePtrs() last read (0 before then).
-  // The table only grows, by appending, so a package built against this header
-  // and loaded with an older rxode2 finds the entry points that rxode2 lacks
-  // left NULL: test `rxode2PtrCount > slot` (or the pointer against NULL)
-  // before calling through a slot newer than the oldest rxode2 it supports.
+  // A package built against this header and loaded with an older rxode2 finds
+  // the entry points that rxode2 lacks left NULL (the table only grows, by
+  // appending), so it tests the pointer against NULL before calling through a
+  // slot newer than the oldest rxode2 it supports.  rxode2PtrCount is the
+  // number of slots in the table iniRxodePtrs() last read (0 before then);
+  // comparing it with a slot means writing that slot's number, which this
+  // header does not export.
   extern int rxode2PtrCount;
 
   // Slot k of the table p of length n, or NULL when the table is shorter
