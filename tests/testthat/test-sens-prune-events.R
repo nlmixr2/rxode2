@@ -93,6 +93,13 @@ rxTest({
       et(time = 2, amt = 1, evid = 5, cmt = "center") |>
       et(c(1, 4))
     expect_error(rxSolve(.fd, .e, .p), "pruned")
+    ## classic (translated) codes and event matrices
+    .d$evid <- c(1, 5, 0)
+    .tr <- etTrans(.d, .fd)
+    expect_error(rxSolve(.fd, .p, .tr), "pruned")
+    expect_error(rxSolve(.fd, .p, data.frame(id = 1, time = .tr$TIME, evid = .tr$EVID, amt = .tr$AMT)), "pruned")
+    expect_error(rxSolve(.fd, .p, as.matrix(.d)), "pruned")
+    expect_equal(.rxSensGuardEvid(c(0, 1, 101, 40201, 50201, 130, 10101, 5)), c(0L, 1L, 1L, 5L, 6L, -2L, 1L, 5L))
   })
 
   test_that("pruned detector: equal counts but different second-order pairs", {

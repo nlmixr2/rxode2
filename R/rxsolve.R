@@ -5072,6 +5072,8 @@ rxSolve.default <- function(
     ## rxSolve(model, events) passes the events as `params`
     .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
       .eventsForSolve
+    } else if (is.matrix(.eventsForSolve)) {
+      as.data.frame(.eventsForSolve)
     } else if (is.rxEt(params)) {
       as.data.frame(params)
     } else if (inherits(params, "data.frame")) {

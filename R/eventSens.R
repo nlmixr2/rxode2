@@ -2104,6 +2104,9 @@
 
 #' Integer evid codes of an event column (numeric, `rxEvid`, or text)
 #'
+#' Classic (internal, `>= 100`) codes are read too: a replace/multiply record
+#' gives 5/6 and a compartment turn-off gives -2.
+#'
 #' @param ev evid column or `NULL`.
 #' @return integer vector (`NA` where not a code).
 #' @noRd
@@ -2112,10 +2115,11 @@
     return(integer(0))
   }
   .u <- unclass(ev)
-  if (is.numeric(.u)) {
-    return(as.integer(.u))
-  }
-  suppressWarnings(as.integer(as.character(ev)))
+  .e <- if (is.numeric(.u)) as.integer(.u) else suppressWarnings(as.integer(as.character(ev)))
+  .cl <- !is.na(.e) & .e >= 100L
+  .rateI <- (.e[.cl] %/% 10000L) %% 10L
+  .e[.cl] <- ifelse(.rateI == 4L, 5L, ifelse(.rateI == 5L, 6L, ifelse(.e[.cl] %% 100L == 30L, -2L, 1L)))
+  .e
 }
 
 #' Refuse pruned sensitivity models for events that need jump sensitivities
@@ -2140,7 +2144,7 @@
   .nm <- tolower(names(events))
   .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
   .cmt <- if ("cmt" %in% .nm) events[[which(.nm == "cmt")[1L]]] else NULL
-  .bad <- any(.rxSensGuardEvid(.ev) %in% c(5L, 6L)) ||
+  .bad <- any(.rxSensGuardEvid(.ev) %in% c(5L, 6L, -2L)) ||
     (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
     (!is.numeric(.cmt) && any(startsWith(as.character(.cmt), "-"), na.rm = TRUE))
   if (.bad) {
