@@ -89,15 +89,19 @@ rxTest({
   }
 
   # F that depends on a covariate that differs between dose records: the decline sees every dose
-  test_that("continuous adjoint: a modeled F that varies between records declines once", {
+  # without the events engine the decline sees every dose; with it the gradient is exact: never ok = 1 and wrong
+  test_that("continuous adjoint: a modeled F that varies between records declines once or is exact", {
     .txt <- paste0(.oral("exp(lcl)"), "\nf(depot) <- exp(lF)*FC")
     .evC <- .ev
     .evC$FC <- ifelse(.evC$time < 12, 0, 1)
     .prm <- c(.p0, lF = log(0.8))
     for (.m in c("dop853", "liblsoda")) {
       .r <- .run(.txt, c(names(.p0), "lF"), .prm, .evC, .m, 1e-9)
-      expect_false(isTRUE(.r$ok == 1L))
-      expect_equal(sum(grepl("continuous adjoint", .r$msgs)), 1L)
+      if (isTRUE(.r$ok == 1L)) {
+        expect_lt(.r$rel, 1e-6)
+      } else {
+        expect_equal(sum(grepl("continuous adjoint", .r$msgs)), 1L)
+      }
     }
   })
 
