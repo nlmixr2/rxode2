@@ -249,27 +249,8 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   B.vjp->eval(t, B.Y.data(), z, f, f + B.nB);
 }
 
-// dop853's twelve stages (Dormand-Prince 8th order), row = stage, column = earlier stage
-static const double kRkA[12][11] = {
-  {0},
-  {0.05260015195876773},
-  {0.0197250569845379, 0.0591751709536137},
-  {0.02958758547680685, 0, 0.08876275643042054},
-  {0.2413651341592667, 0, -0.8845494793282861, 0.924834003261792},
-  {0.037037037037037035, 0, 0, 0.17082860872947386, 0.12546768756682242},
-  {0.037109375, 0, 0, 0.17025221101954405, 0.06021653898045596, -0.017578125},
-  {0.03709200011850479, 0, 0, 0.17038392571223998, 0.10726203044637328, -0.015319437748624402, 0.008273789163814023},
-  {0.6241109587160757, 0, 0, -3.3608926294469414, -0.868219346841726, 27.59209969944671, 20.154067550477894, -43.48988418106996},
-  {0.47766253643826434, 0, 0, -2.4881146199716677, -0.590290826836843, 21.230051448181193, 15.279233632882423, -33.28821096898486, -0.020331201708508627},
-  {-0.9371424300859873, 0, 0, 5.186372428844064, 1.0914373489967295, -8.149787010746927, -18.52006565999696, 22.739487099350505, 2.4936055526796523, -3.0467644718982196},
-  {2.273310147516538, 0, 0, -10.53449546673725, -2.0008720582248625, -17.9589318631188, 27.94888452941996, -2.8589982771350235, -8.87285693353063, 12.360567175794303, 0.6433927460157636}};
-static const double kRkC[12] = {0, 0.05260015195876773, 0.0789002279381516, 0.1183503419072274, 0.2816496580927726, 1.0 / 3.0, 0.25,
-  0.3076923076923077, 0.6512820512820513, 0.6, 0.8571428571428571, 1.0};
-static const double kRkB[12] = {0.054293734116568765, 0, 0, 0, 0, 4.450312892752409, 1.8915178993145003, -5.801203960010585,
-  0.3111643669578199, -0.1521609496625161, 0.20136540080403034, 0.04471061572777259};
-// embedded 5th / 3rd order error weights (dop853's er, bhh), by stage
-static const double kRkE[12] = {0.1312004499419488073e-1, 0, 0, 0, 0, -0.1225156446376204441e1, -0.4957589496572501915,
-  0.1664377182454986537e1, -0.3503288487499736817, 0.3341791187130174790, 0.8192320648511571247e-1, -0.2235530786388629526e-1};
+// the Dormand-Prince coefficients are dop853's own (one copy)
+#include "dop853Tab.h"
 
 // One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate).
 // Only the costate block (the first nB entries) feeds the stages; the quadratures (mu) just accumulate the
@@ -281,15 +262,15 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
   for (int s = 1; s < 12; ++s) {
     for (int e = 0; e < nB; ++e) ys[e] = z[e];
     for (int i = 0; i < s; ++i) {
-      const double a = h * kRkA[s][i];
+      const double a = h * DOP853_A[s][i];
       if (a != 0.0) { const double *k = K + (size_t)i * nz; for (int e = 0; e < nB; ++e) ys[e] += a * k[e]; }
     }
-    rkContRhs(B, t - kRkC[s] * h, ys, K + (size_t)s * nz);
+    rkContRhs(B, t - DOP853_C[s] * h, ys, K + (size_t)s * nz);
   }
   static const int J[8] = {0, 5, 6, 7, 8, 9, 10, 11};
   const double *kp[8];
   double b8[8], e8[8];
-  for (int j = 0; j < 8; ++j) { kp[j] = K + (size_t)J[j] * nz; b8[j] = kRkB[J[j]]; e8[j] = kRkE[J[j]]; }
+  for (int j = 0; j < 8; ++j) { kp[j] = K + (size_t)J[j] * nz; b8[j] = DOP853_B[J[j]]; e8[j] = DOP853_E[J[j]]; }
   const double *k1 = kp[0], *k9 = kp[4], *k12 = kp[7];
   double *zn = B.zn.data();
   double e5 = 0.0, e3 = 0.0;
@@ -298,8 +279,7 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
     const double sk = B.at[e] + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e]));
-    const double r5 = est / sk, r3 = (inc - 0.244094488188976377952755905512 * k1[e] - 0.733846688281611857341361741547 * k9[e] -
-                                        0.220588235294117647058823529412e-1 * k12[e]) / sk;
+    const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
