@@ -256,7 +256,7 @@ static inline void printErrorLineHighlight2(Parser *p, char *buf, char *after, i
   if (firstErrD == 0) {
     sAppendN(&sbErr2, "\n      ", 7);
   }
-  if (_rxode2_reallyHasAfter == 1 && after){
+  if (after){
     printErrorLineHighligt2after(p, buf, after, len);
   } else {
     for (int i = 0; i < p->user.loc.col; i++){
@@ -358,6 +358,40 @@ static inline const char *rxBodilessIfWhile(Parser *p) {
   return NULL;
 }
 
+/* dparser is built with -DTRACK_PNODES (its src/Makevars), which puts two
+   pointers (xnext, xprev) in PNode before parse_node; parse.h is read here
+   without that define, so step over them. */
+static inline D_ParseNode *rxPNodeParseNode(PNode *pn) {
+#ifdef TRACK_PNODES
+  return &pn->parse_node;
+#else
+  return (D_ParseNode *)((char *)&pn->parse_node + 2 * sizeof(struct PNode *));
+#endif
+}
+
+/* the text of the last node parsed before the error, or NULL; only a range
+   inside the model text is copied */
+static inline char *rxSyntaxErrorAfter(Parser *p) {
+  if (gBuf == NULL || p->snode_hash.last_all == NULL ||
+      p->snode_hash.last_all->zns.v == NULL) return NULL;
+  ZNode *z = p->snode_hash.last_all->zns.v[0];
+  D_ParseNode *pn = NULL;
+  while (z && z->pn) {
+    pn = rxPNodeParseNode(z->pn);
+    if (pn->start_loc.s != pn->end) break;
+    pn = NULL;
+    z = (z->sns.v && z->sns.v[0]->zns.v) ? z->sns.v[0]->zns.v[0] : 0;
+  }
+  if (pn == NULL) return NULL;
+  const char *s = pn->start_loc.s, *e = pn->end, *bufEnd = gBuf + strlen(gBuf);
+  if (s < gBuf || e > bufEnd || s >= e || e - s > 40) return NULL;
+  size_t l = (size_t)(e - s);
+  char *c = rxMemTag(fixed, R_Calloc(l + 1, char));
+  memcpy(c, s, l);
+  c[l] = '\0';
+  return c;
+}
+
 static void rxSyntaxError(struct D_Parser *ap) {
   if (!rx_suppress_syntax_info){
     Parser *pb = (Parser *)ap;
@@ -374,17 +408,14 @@ static void rxSyntaxError(struct D_Parser *ap) {
     printSyntaxErrorHeader();
     Parser *p = (Parser *)ap;
     printPriorLines(p);
-    char *after = 0;
-    ZNode *z = p->snode_hash.last_all ? p->snode_hash.last_all->zns.v[0] : 0;
-    while (z && z->pn->parse_node.start_loc.s == z->pn->parse_node.end)
-      z = (z->sns.v && z->sns.v[0]->zns.v) ? z->sns.v[0]->zns.v[0] : 0;
-    if (_rxode2_reallyHasAfter==1 && z && z->pn->parse_node.start_loc.s != z->pn->parse_node.end)
-      after = rc_dup_str(z->pn->parse_node.start_loc.s, z->pn->parse_node.end);
+    char *after = rxSyntaxErrorAfter(p);
     sClear(&sbErr1);
     sClear(&sbErr2);
     _rxode2_reallyHasAfter = 0;
     printErrorLineHiglightRegion(p, after);
     printErrorInfo(p, 0, after, 0);
+    _rxode2_reallyHasAfter = 0;
+    if (after) R_Free(after);
     RSprintf("%s", sbErr1.s);
     if (firstErrD == 0) {
       firstErrD = 1;

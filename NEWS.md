@@ -426,6 +426,14 @@
   a large generated model (an nlmixr2est outer-gradient model) could crash
   R.  Each copy is now its own allocation.
 
+- A syntax error that follows an error underlined with `~` (such as an
+  invalid `simeta()` index) no longer crashes R on Windows, or fails
+  elsewhere with "string segment too long in rc_dup_str".  The report read
+  dparser's parse nodes with a layout that differed from dparser's build; it
+  now reads them at dparser's layout and copies only text inside the model.
+  Syntax errors again name the text they follow ("syntax error after 'x'")
+  and underline it with `~`.
+
 - mu-referencing only records a `covariate*theta` term that is exactly
   `theta*covariate`.  The allometric `0.75*log(V1/exp(tV1))`, whose
   derivative `-0.75` drops `V1`, was recorded with covariate `-0.75` and
