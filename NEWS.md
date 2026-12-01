@@ -22,6 +22,12 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
+  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
+  the full companion or, when the directions' states are the leading ones, through the
+  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
+  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
+  without a tangent gives NaN pair rows and keeps the gradient.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

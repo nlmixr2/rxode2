@@ -610,6 +610,93 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
   ind->idx = idx0;
 }
 
+// the fixed-seed route's output terms (rxAdjPairFixedSet), filled at once: outT(seed, po, jd)
+// with the subject's seeds and rows by subject offset
+template <class OutT>
+static void rk4sFixedOut(const std::vector<int> &obsP, int cSub, OutT outT) {
+  const rk4sAdjSt &A = rk4sAdj();
+  if (obsP.empty() || A.seedKFn != NULL || cSub >= (int)A.pairNObs.size() ||
+      (int)obsP.size() != A.pairNObs[cSub]) return;
+  const int npr = rk4sPairN(A.pairNDir), nOut = A.pairNOut;
+  const size_t off = A.pairOff[cSub];
+  const double *seed = A.pairPOut.empty() ? NULL : A.pairSeed.data() + off * nOut;
+  double *jd = A.pairJdot.empty() ? NULL : const_cast<double *>(A.pairJdot.data()) + off * (size_t)nOut * A.pairNDir;
+  double *po = seed ? const_cast<double *>(A.pairPOut.data()) + (size_t)cSub * npr : NULL;
+  if (po) for (int k = 0; k < npr; ++k) po[k] = 0.0;
+  outT(seed, po, jd);
+}
+
+// Straight-line program of the slice-direction sandwich W' H^ W over the packed scalar Hessian H^
+// of L'F on the leading hb states plus nh parameter rows (m = hb + nh): spOff/spC/spT list each
+// direction's (row, tangent index) entries, zH marks structurally zero H^ entries.  The program
+// is five groups of integer records, run by rk4sSandRun against the stage vector stg.
+static void rk4sSandBuild(const rk4sAdjSt &A, int hbv, int nhv, const std::vector<int> &spOff,
+                          const std::vector<int> &spC, const std::vector<int> &spT, const std::vector<char> &zH,
+                          std::vector<int> &pg) {
+  const int nDir = A.pairNDir, m = hbv + nhv, nz = rk4sHessN(hbv, nhv), zs = nz + nDir * m;
+  auto pk = [&](int r, int c) { return r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m); };
+  std::vector<int> slot((size_t)nDir * m), need(m);
+  std::vector<std::vector<int> > r1, rG, p0, p1, pG;
+  auto nzH = [&](int h) { return h >= 0 && !zH[h]; };
+  for (int b = 0; b < nDir; ++b) {
+    const int pb = A.pairPar[b], pbv = (pb >= 0 && pb < nhv) ? hbv + pb : -1;
+    int *sb = &slot[(size_t)b * m];
+    std::fill(need.begin(), need.end(), 0);
+    for (int a = 0; a <= b; ++a) {
+      for (int x = spOff[a]; x < spOff[a + 1]; ++x) need[spC[x]] = 1;
+      const int pa = A.pairPar[a];
+      if (pa >= 0 && pa < nhv) need[hbv + pa] = 1;
+    }
+    for (int r = 0; r < m; ++r) {
+      sb[r] = -1;   // -1: the row is +0
+      if (!need[r]) continue;
+      const int h0 = pbv >= 0 && nzH(pk(r, pbv)) ? pk(r, pbv) : -1;
+      std::vector<int> t;
+      for (int x = spOff[b]; x < spOff[b + 1]; ++x)
+        if (nzH(pk(r, spC[x]))) { t.push_back(pk(r, spC[x])); t.push_back(spT[x]); }
+      if (t.empty()) { sb[r] = h0; continue; }
+      sb[r] = nz + b * m + r;
+      std::vector<int> o = {sb[r], h0 >= 0 ? h0 : zs};
+      if (t.size() == 2) { o.insert(o.end(), t.begin(), t.end()); r1.push_back(o); }
+      else { o.push_back((int)t.size() / 2); o.insert(o.end(), t.begin(), t.end()); rG.push_back(o); }
+    }
+    for (int a = 0; a <= b; ++a) {
+      const int pa = A.pairPar[a], sl = (pa >= 0 && pa < nhv) ? sb[hbv + pa] : -1;
+      std::vector<int> t;
+      for (int x = spOff[a]; x < spOff[a + 1]; ++x) if (sb[spC[x]] >= 0) { t.push_back(spT[x]); t.push_back(sb[spC[x]]); }
+      std::vector<int> o = {rk4sPairK(a, b, nDir), sl >= 0 ? sl : zs};
+      if (t.empty()) p0.push_back(o);
+      else if (t.size() == 2) { o.insert(o.end(), t.begin(), t.end()); p1.push_back(o); }
+      else { o.push_back((int)t.size() / 2); o.insert(o.end(), t.begin(), t.end()); pG.push_back(o); }
+    }
+  }
+  pg.clear();
+  for (auto *g : {&r1, &rG, &p0, &p1, &pG}) {
+    pg.push_back((int)g->size());
+    for (const std::vector<int> &o : *g) pg.insert(pg.end(), o.begin(), o.end());
+  }
+}
+// row (npr) += W' H^ W for the Hessian block V (the companion's, with room for the program's rows)
+static inline void rk4sSandRun(const int *pg, const double *__restrict__ stg, double *__restrict__ V, double *__restrict__ row) {
+  for (int j = *pg++; j > 0; --j, pg += 4) V[pg[0]] = V[pg[1]] + V[pg[2]] * stg[pg[3]];
+  for (int j = *pg++; j > 0; --j) {
+    const int dst = pg[0], nt = pg[2];
+    double v = V[pg[1]];
+    pg += 3;
+    for (int t = 0; t < nt; ++t, pg += 2) v += V[pg[0]] * stg[pg[1]];
+    V[dst] = v;
+  }
+  for (int j = *pg++; j > 0; --j, pg += 2) row[pg[0]] += V[pg[1]];
+  for (int j = *pg++; j > 0; --j, pg += 4) row[pg[0]] += V[pg[1]] + stg[pg[2]] * V[pg[3]];
+  for (int j = *pg++; j > 0; --j) {
+    const int k = pg[0], nt = pg[2];
+    double v = V[pg[1]];
+    pg += 3;
+    for (int t = 0; t < nt; ++t, pg += 2) v += stg[pg[0]] * V[pg[1]];
+    row[k] += v;
+  }
+}
+
 // Seeded: every term is linear in the costate, so one sweep sums the observations'
 // covectors, each added at its own step (latest first); the window-start IC is left
 // to the caller (fin)

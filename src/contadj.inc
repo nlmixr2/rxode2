@@ -222,19 +222,131 @@ void rkContPushLs(double tn, double hu, double h, int nq, double **yh) {
     for (int i = 0; i < nb; ++i) H.c[o + (size_t)j * nb + i] = yh[j + 1][i + 1];
 }
 
+// ---- pair terms ----
+// The Hessian-vector (pair) quadratures of the seeded solve: for the directions W_a (rows of the sensitivity
+// states plus the parameter unit vectors) the backward adds P_ab' = W_a' H^(lambda) W_b, H^ the Hessian of
+// lambda' f.  Two routes over the same history: through the full companion (stage), and, when the
+// directions' x rows are the leading states, through the x-only pair companion with the compiled sandwich
+// (rk4sSandBuild / rk4sSandRun).  Needs the costate zero on every row without a known tangent; otherwise
+// the subject's pair row is NaN.  No event terms (declined with the events that need them).
+struct rkContPair {
+  rk4sVjp pv, px;
+  bool on = false, bad = false, pxOn = false;
+  int nDir = 0, nBase = 0, pm = 0, hbU = 0, pmx = 0;
+  std::vector<char> X;
+  std::vector<double> Hd, Wu, Hv;
+  std::vector<int> obsP, prog[2];   // observation records; sandwich programs (all / without the role-1 structural zeros)
+  rk4sPairCtx pc;
+  bool setup(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase_, int np, int eff, double t0, const double *a0) {
+    const rk4sAdjSt &A = rk4sAdj();
+    nBase = nBase_; nDir = rk4sSeedActive() ? A.pairNDir : 0;
+    if (nDir == 0 || A.pairNBase != nBase || A.pairNRec > nBase) return on = false;
+    pv.init(ind, cSub, nBase, np, eff, false);
+    hbU = (pv.hb > 0 && pv.hb < nBase) ? pv.hb : nBase;
+    on = pv.on && pv.hess && pv.hb == hbU;
+    rxMemAssign(adjointSweep, X, nBase, 0);
+    for (int a = 0; on && a < nDir; ++a) {
+      if (A.pairPar[a] >= pv.nh) on = false;
+      for (int c = 0; on && c < nBase; ++c) {
+        const int ti = A.pairTan[a * nBase + c];
+        if (ti >= nBase || (ti >= 0 && c >= hbU)) on = false; else if (ti >= 0) X[c] = 1;
+      }
+    }
+    for (int a = 0; on && a < nDir; ++a)   // S rows are not themselves x rows
+      for (int c = 0; on && c < nBase; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0 && X[ti]) on = false; }
+    if (on) {   // a direction's parameter must not move the states' rates through the companion's dO block
+      pv.evalW(t0, a0, NULL, NULL, -1);
+      for (int a = 0; a < nDir; ++a) { const int pa = A.pairPar[a]; if (pa >= 0 && pv.dbuf[pv.dO + pa] != 0.0) on = false; }
+    }
+    if (!on) return false;
+    pm = hbU + pv.nh;
+    rxMemAssign(adjointSweep, Hd, (size_t)pm * pm, 0.0); rxMemAssign(adjointSweep, Wu, (size_t)nDir * pm, 0.0);
+    rxMemAssign(adjointSweep, Hv, pm, 0.0);
+    if (pv.nOut > 0)
+      for (int i = 0; i < ind->n_all_times; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsP.push_back(i);
+    pc.done = true;
+    rk4sFixedOut(obsP, cSub, [&](const double *seed, double *po, double *jd) { outTerms(op, ind, seed, po, jd); });
+    if (!obsP.empty()) pc.outPairs = [this, op, ind](const double *seed, double *po) { outTerms(op, ind, seed, po, NULL); };
+    bindX(ind, cSub, np, eff);
+    return true;
+  }
+  // the x-only route: the pair companion over the leading hb states and its sandwich programs
+  void bindX(rx_solving_options_ind *ind, int cSub, int np, int eff) {
+    const rk4sAdjSt &A = rk4sAdj();
+    if (!(hbU < nBase && hbU == pv.hb && px.bindPx(ind, cSub, hbU, np, pv.nh, eff))) return;
+    std::vector<int> spOff(nDir + 1, 0), spC, spT;
+    for (int d = 0; d < nDir; ++d) {
+      spOff[d] = (int)spC.size();
+      for (int c = 0; c < hbU; ++c) { const int ti = A.pairTan[d * nBase + c]; if (ti >= 0 && ti < nBase) { spC.push_back(c); spT.push_back(ti); } }
+    }
+    spOff[nDir] = (int)spC.size();
+    const int nzH = rk4sHessN(hbU, pv.nh), zs = nzH + nDir * pm;
+    std::vector<char> z0(nzH, 0), z1 = z0;
+    if (A.kern[1].kcall != NULL && A.kern[1].n == px.n)
+      for (int h : A.kern[1].hz) if (h >= 0 && h < nzH) z1[h] = 1;
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, prog[0]);
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, prog[1]);
+    rxMemResize(adjointSweep, px.dbuf, (size_t)px.hO + zs + 1, 0.0);   // room for the program's rows
+    pxOn = true;
+  }
+  void expand(const double *H) {
+    for (int r = 0; r < pm; ++r)
+      for (int c = r; c < pm; ++c) Hd[(size_t)r * pm + c] = Hd[(size_t)c * pm + r] = H[rk4sPairK(r, c, pm)];
+  }
+  // the costate must be zero where the tangents are not known (x-only: past the leading hbU states)
+  bool xOnly(const double *r) {
+    for (int c = 0; c < nBase; ++c) if ((hbU < nBase ? c >= hbU : !X[c]) && r[c] != 0.0) bad = true;
+    return !bad;
+  }
+  // dense direction vectors over (z, hvp): out_a[c] = st[tan_a[c]] (+ e_pa)
+  void dirs(const double *st, double *out) {
+    const rk4sAdjSt &A = rk4sAdj();
+    std::fill(out, out + (size_t)nDir * pm, 0.0);
+    for (int a = 0; a < nDir; ++a) {
+      double *w = &out[(size_t)a * pm];
+      for (int c = 0; c < hbU; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0) w[c] = st[ti]; }
+      const int pa = A.pairPar[a];
+      if (pa >= 0 && pa < pv.nh) w[hbU + pa] = 1.0;
+    }
+  }
+  // P += r' f''(u)[W_a, W_b] over the full companion
+  void stage(double t, const double *u, const double *r, double *P) {
+    if (!xOnly(r)) return;
+    dirs(u, Wu.data());
+    pv.evalW(t, u, r, NULL, -1);
+    expand(&pv.dbuf[pv.hO]);
+    for (int b = 0; b < nDir; ++b) {
+      const double *wb = &Wu[(size_t)b * pm];
+      for (int r0 = 0; r0 < pm; ++r0) { double v = 0; const double *hr = &Hd[(size_t)r0 * pm]; for (int c = 0; c < pm; ++c) v += hr[c] * wb[c]; Hv[r0] = v; }
+      for (int a = 0; a <= b; ++a) { double v = 0; const double *wa = &Wu[(size_t)a * pm]; for (int c = 0; c < pm; ++c) v += wa[c] * Hv[c]; P[rk4sPairK(a, b, nDir)] += v; }
+    }
+  }
+  // output terms at the observations (rk4sOutTerms; slice directions)
+  void outTerms(rx_solving_options *op, rx_solving_options_ind *ind, const double *seed, double *po, double *jd) {
+    rk4sOutTerms(pv, rk4sAdj(), op, ind, obsP, nBase, seed, po, jd);
+  }
+  // row += W' H^ W from the x-only companion's last call (its kernel role picks the program)
+  void sandwich(rk4sVjp &v, const double *Y, double *row) {
+    rk4sSandRun(prog[v.kw == 1 ? 1 : 0].data(), Y, v.dbuf.data() + v.hO, row);
+  }
+};
+
 // ---- backward ----
 struct rkContBwd {
   const rkContHist *H = NULL;
   size_t i0 = 0, i1 = 0, step = 0; double hg = 0.0;   // steps of the current interval, the step being marched, the step size carried
-  int nB = 0, np = 0, nz = 0;                         // base states, parameters, backward state (lambda, mu)
+  // base states, parameters, backward state (lambda, mu, pairs); nA costate rows, nP pair quadratures; mode 0 the lean
+  // VJP companion, 2 the pair set through the full companion, 3 through the x-only pair companion and the sandwich
+  int nB = 0, np = 0, nz = 0, nA = 0, nP = 0, mode = 0;
   rk4sVjp *vjp = NULL;
+  rkContPair *pr = NULL;
   bool bad = false;
   double lastT = NAN;                                 // time of the history evaluation in Y
   std::vector<double> Y, K, ys, zn, rt, at;           // primal, march stages, tolerances
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
-// s = -t:  d lambda/ds = J^T lambda,  d mu/ds = F_p^T lambda; linear in z, the primal from the history
+// s = -t:  d lambda/ds = J^T lambda,  d mu/ds = F_p^T lambda,  d P/ds = W' H(lambda) W; linear in z, the primal from the history
 static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   if (t != B.lastT) {
     const rkContHist &H = *B.H;
@@ -245,8 +357,32 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
     H.eval(a, t, B.Y.data(), B.nB);
     B.lastT = t;
   }
-  std::fill(f + B.nB, f + B.nB + B.np, 0.0);
-  B.vjp->eval(t, B.Y.data(), z, f, f + B.nB);
+  const int nA = B.nA, np = B.np;
+  switch (B.mode) {
+  case 0:
+    std::fill(f + nA, f + nA + np, 0.0);
+    B.vjp->eval(t, B.Y.data(), z, f, f + nA);
+    return;
+  case 2: {
+    std::fill(f + nA + np, f + B.nz, 0.0);
+    B.pr->stage(t, B.Y.data(), z, f + nA + np);
+    if (B.pr->bad) { B.bad = true; std::fill(f, f + B.nz, 0.0); return; }
+    const double *d = B.pr->pv.dbuf.data();
+    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
+    for (int p = 0; p < np; ++p) f[nA + p] = d[2 * nA + p];
+    return;
+  }
+  default: {   // 3
+    rk4sVjp &v = B.pr->px;
+    std::fill(f + nA, f + nA + np, 0.0);
+    v.eval(t, B.Y.data(), z, NULL, f + nA);
+    const double *d = v.dbuf.data();
+    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
+    double *row = f + nA + np;
+    std::fill(row, row + B.nP, 0.0);
+    B.pr->sandwich(v, B.Y.data(), row);
+  }
+  }
 }
 
 // dop853's twelve stages (Dormand-Prince 8th order), row = stage, column = earlier stage
@@ -272,10 +408,10 @@ static const double kRkE[12] = {0.1312004499419488073e-1, 0, 0, 0, 0, -0.1225156
   0.1664377182454986537e1, -0.3503288487499736817, 0.3341791187130174790, 0.8192320648511571247e-1, -0.2235530786388629526e-1};
 
 // One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate).
-// Only the costate block (the first nB entries) feeds the stages; the quadratures (mu) just accumulate the
-// stage values, so their stage vectors are never formed.
+// Only the costate block (the first nA entries) feeds the stages; the quadratures (mu, pairs) just accumulate the
+// stage values, so their stage vectors are never formed; the error test covers lambda and mu.
 static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
-  const int nB = B.nB, nz = B.nz;
+  const int nB = B.nA, nz = B.nz, nT = B.nA + B.np;
   double *K = B.K.data(), *ys = B.ys.data();
   rkContRhs(B, t, z, K);
   for (int s = 1; s < 12; ++s) {
@@ -293,7 +429,7 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
   const double *k1 = kp[0], *k9 = kp[4], *k12 = kp[7];
   double *zn = B.zn.data();
   double e5 = 0.0, e3 = 0.0;
-  for (int e = 0; e < nz; ++e) {
+  for (int e = 0; e < nT; ++e) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
@@ -302,8 +438,13 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
                                         0.220588235294117647058823529412e-1 * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
+  for (int e = nT; e < nz; ++e) {
+    double inc = 0.0;
+    for (int j = 0; j < 8; ++j) inc += b8[j] * kp[j][e];
+    zn[e] = z[e] + h * inc;
+  }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * nz);
+  return std::fabs(h) * e5 / std::sqrt(den * nT);
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the
@@ -436,23 +577,34 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   rk4sVjp vjp;
   vjp.init(ind, cSub, nBase, np, eff);
   if (!vjp.on) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: no VJP companion"); return; }
+  // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
+  rkContPair pr;
+  if (rk4sAdj().pairNDir > 0 && nKnot > 0 && H.nStep() > 0) {
+    std::vector<double> y0(nBase, 0.0);
+    H.eval(0, knots[0], y0.data(), nBase);
+    pr.setup(op, ind, cSub, nBase, np, eff, knots[0], y0.data());
+  }
+  const int nPr = pr.on ? rk4sPairN(pr.nDir) : 0;
   rxAdjVec dx0V;
   rk4sIniDx0(op, ind, cSub, nKnot > 0 ? knots[0] : 0.0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
 
   rkContBwd B;
-  B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp;
+  B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp; B.pr = &pr;
   rxMemAssign(adjointSweep, B.Y, (size_t)nBase, 0.0);
-  rxMemAssign(adjointSweep, B.rt, (size_t)B.nz, 0.0); rxMemAssign(adjointSweep, B.at, (size_t)B.nz, 0.0);
+  const int nzMax = nBase + np + nPr;
+  rxMemAssign(adjointSweep, B.rt, (size_t)nzMax, 0.0); rxMemAssign(adjointSweep, B.at, (size_t)nzMax, 0.0);
   const rkContStepFn bwd = rkContBwdFor(H);
   const double fac = _rkContTolFac;
   const double *rt2 = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at2 = ind->atol2 != NULL ? ind->atol2 : op->atol2;
-  for (int i = 0; i < B.nz; ++i) {   // lambda from its state's tolerances, the quadratures from state 0
-    const int si = i < nBase ? i : 0;
-    B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
-    if (i >= nBase && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
-  }
-  std::vector<double> z((size_t)B.nz);
+  auto setTol = [&]() {   // lambda from its state's tolerances, mu from state 0 (the pair quadratures are not tested)
+    for (int i = 0; i < B.nA + np; ++i) {
+      const int si = i < B.nA ? i : 0;
+      B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
+      if (i >= B.nA && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
+    }
+  };
+  std::vector<double> z((size_t)nzMax);
   bool failedBwd = false;
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
     const double tb = knots[k + 1], ta = knots[k];
@@ -464,12 +616,30 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     }
     if (gap[k]) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
-    std::copy(lam.begin(), lam.begin() + nBase, z.begin());
-    std::copy(mu.begin(), mu.begin() + np, z.begin() + nBase);
+    double *prow = pr.pc.row;   // the set that carries the pairs (its sweep points the row)
+    if (prow != NULL && std::isnan(prow[0])) prow = NULL;   // pairs given up for this set
+    if (prow != NULL && !pr.xOnly(lam.data())) {   // a costate on rows without a tangent: no pair terms, the gradient stays
+      for (int q = 0; q < nPr; ++q) prow[q] = R_NaN;
+      prow = NULL;
+    }
+    pr.bad = false;
+    B.mode = 0; B.nA = nBase; B.nP = 0;
+    if (prow != NULL) {
+      bool tail = true;   // the x-only route needs the costate on the leading states only
+      for (int j = pr.hbU; tail && j < nBase; ++j) tail = lam[j] == 0.0;
+      B.mode = pr.pxOn && tail ? 3 : 2;
+      B.nA = B.mode == 3 ? pr.hbU : nBase; B.nP = nPr;
+    }
+    B.nz = B.nA + np + B.nP;
+    setTol();
+    std::copy(lam.begin(), lam.begin() + B.nA, z.begin());
+    std::copy(mu.begin(), mu.begin() + np, z.begin() + B.nA);
+    std::fill(z.begin() + B.nA + np, z.begin() + B.nz, 0.0);
     bwd(B, ta, tb, z.data());
     if (B.bad || !std::isfinite(z[0])) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
-    std::copy(z.begin(), z.begin() + nBase, lam.begin());
-    std::copy(z.begin() + nBase, z.end(), mu.begin());
+    std::copy(z.begin(), z.begin() + B.nA, lam.begin());
+    std::copy(z.begin() + B.nA, z.begin() + B.nA + np, mu.begin());
+    for (int q = 0; q < B.nP; ++q) prow[q] += z[B.nA + np + q];
   };
   std::vector<rk4s_dose> noDoses;
   rk4s_dde dde;
@@ -481,5 +651,6 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
         std::fill(l.begin(), l.end(), 0.0);
       }
     },
-    [&](std::vector<double> &l, std::vector<double> &m) { rk4sAddIni(dx0P, l.data(), m.data(), nBase, np); });
+    [&](std::vector<double> &l, std::vector<double> &m) { rk4sAddIni(dx0P, l.data(), m.data(), nBase, np); },
+    pr.on ? &pr.pc : NULL);
 }
