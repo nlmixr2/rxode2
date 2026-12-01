@@ -4488,6 +4488,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           }
         }
         stop(paste0(.ret0[[1]], "() takes 0-1 arguments"))
+      } else if (identical(paste(.ret0[[1]]), "!") && length(.ret0) == 2L) {
+        # rxNot() written back as rxode2, read again by the Subs() pass (#2002)
+        return(paste0("(!(", .ret0[[2]], "))"))
       } else if (identical(paste(.ret0[[1]]), "ifelse")) {
         # a selection (#2002), never an R user function
         if (length(.ret0) != 4L) {

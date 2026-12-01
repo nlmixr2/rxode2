@@ -135,4 +135,13 @@ rxTest({
     }
     .f()
   })
+
+  test_that("a pruned negated condition differentiates (#2002)", {
+    .d <- function(naSafe) {
+      .s <- rxS(rxPrune("if (!dosed) cl <- exp(tcl + eta.cl)", naSafe = naSafe))
+      .rxFromSEv('assign("rxTmpD", with(.s, D(cl, eta.cl)), envir = .s)', .s)
+    }
+    expect_equal(.d(TRUE), "exp(eta.cl+tcl)*ifelse((!(dosed)), 1, 0)")
+    expect_equal(.d(FALSE), "exp(eta.cl+tcl)*(!(dosed))")
+  })
 })
