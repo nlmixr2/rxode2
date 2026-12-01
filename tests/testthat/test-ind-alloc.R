@@ -41,6 +41,9 @@ rxTest({
     expect_true(is.na(formals(rxSolve.default)$indOwnAlloc))
     .r <- rxSolve(.m, .p, .e)
     .rref <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
+    # -1 asks rxSolve_() to take the model's evid_ flag; TRUE forces the arrays
+    expect_identical(as.integer(.r$.args$indOwnAlloc), -1L)
+    expect_identical(as.integer(.rref$.args$indOwnAlloc), 1L)
     expect_equal(.r$cp, .rref$cp, tolerance = 1e-8)
     # a model that pushes doses still gets its own arrays
     .mp <- rxode2({
