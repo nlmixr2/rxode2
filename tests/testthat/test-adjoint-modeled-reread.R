@@ -103,4 +103,34 @@ rxTest({
     .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
     expect_error(.adj(.md, c("ka", "D1"), .d), "modeled dur\\(\\) that can change")
   })
+
+  test_that("the reread check sees time functions, overridden defaults, case and addl repeats", {
+    skip_on_cran()
+    .msg <- "modeled dur\\(\\) that can change"
+    # a zero-argument time function reads the clock
+    expect_error(
+      .adj(paste0(.b, "rate(depot)=R1*(1+tad0())"), c("ka", "R1"), .evRate),
+      "modeled rate\\(\\) that can change"
+    )
+    # a time-varying data column overrides a numeric model default
+    .d <- as.data.frame(.evDur)
+    .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
+    expect_error(.adj(paste0(.b, "WT=1\ndur(depot)=D1*WT"), c("ka", "D1"), .d), .msg)
+    # a missing value is filled from its neighbors, so it is not a change
+    .d$WT <- 1
+    .d$WT[nrow(.d)] <- NA
+    expect_error(.adj(paste0(.b, "dur(depot)=D1*WT"), c("ka", "D1"), .d), NA)
+    # upper-case event columns
+    .d <- as.data.frame(.evDur)
+    names(.d) <- toupper(names(.d))
+    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .d), .msg)
+    # the addl repeats of a steady-state dose are plain doses that are re-read
+    .ss <- et(amt = 100, cmt = "depot", rate = -2, ss = 1, ii = 12, addl = 1) |>
+      et(c(13, 14, 16))
+    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .ss), .msg)
+    # a covariate an imported event table hides is still read
+    .d <- as.data.frame(.evDur)
+    .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
+    expect_error(.adj(paste0(.b, "dur(depot)=D1*WT"), c("ka", "D1"), et(.d)), .msg)
+  })
 })

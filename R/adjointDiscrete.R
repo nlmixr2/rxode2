@@ -1114,6 +1114,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   if (is.null(.exprs)) {
     return(kinds)
   }
+  # a time- or dose-relative function (tad0(), dosenum(), lag(), ...) reads the
+  # clock or other records, so it counts as reading time
+  .timeFuns <- c(.rxToSEDualVarFunction, "lag", "lead", "diff", "lag0", "lead0", "diff0", "first", "last")
+  .vars <- function(.x) {
+    c(all.vars(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
+  }
   .def <- new.env(parent = emptyenv()) # name -> variables it reads
   .roots <- list(dur = character(0), rate = character(0))
   .add <- function(.nm, .vars, .root = FALSE) {
@@ -1133,12 +1139,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         .walk(.x, .ctl)
       }
     } else if (.h == "if") {
-      .c <- c(.ctl, all.vars(.e[[2L]]))
+      .c <- c(.ctl, .vars(.e[[2L]]))
       .walk(.e[[3L]], .c)
       if (length(.e) > 3L) .walk(.e[[4L]], .c)
     } else if (.h %in% c("=", "<-", "~")) {
       .l <- .e[[2L]]
-      .v <- c(.ctl, all.vars(.e[[3L]]))
+      .v <- c(.ctl, .vars(.e[[3L]]))
       if (is.name(.l)) {
         .add(as.character(.l), .v)
       } else if (is.call(.l) && as.character(.l[[1L]])[1L] %in% c("dur", "rate")) {
@@ -1153,7 +1159,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   # a data column that holds one value for each subject cannot change either
   .idCol <- which(tolower(names(evDf)) == "id")[1L]
   .ids <- if (is.na(.idCol)) rep(1L, nrow(evDf)) else evDf[[.idCol]]
-  .oneVal <- function(.x) all(vapply(split(.x, .ids), function(.v) length(unique(.v)) <= 1L, logical(1)))
+  # a missing value is filled from the neighboring records, so it is not a change
+  .oneVal <- function(.x) {
+    all(vapply(split(.x, .ids), function(.v) length(unique(.v[!is.na(.v)])) <= 1L, logical(1)))
+  }
   # only the columns the dur()/rate() definitions can read
   .used <- intersect(names(evDf), c(unlist(as.list(.def), use.names = FALSE), unlist(.roots, use.names = FALSE)))
   .cols <- .used[!vapply(evDf[.used], .oneVal, logical(1))]
@@ -1165,6 +1174,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         next
       }
       .seen <<- c(.seen, .v)
+      # a changing data column overrides a model default of the same name
+      if (.v %in% .cols) {
+        return(TRUE)
+      }
       if (exists(.v, envir = .def, inherits = FALSE)) {
         if (.changes(get(.v, envir = .def, inherits = FALSE))) return(TRUE)
       } else if (!(.v %in% .par)) {
@@ -1195,17 +1208,32 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @noRd
 #' @author Matthew L. Fidler
 .rxAdjointAssertReread <- function(object, events, ctl) {
-  .evDf <- tryCatch(as.data.frame(events), error = function(e) NULL)
-  if (is.null(.evDf) || is.null(.evDf$rate)) {
+  # all = TRUE keeps the covariates an imported event table hides but solves with
+  .evDf <- tryCatch(
+    if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events),
+    error = function(e) NULL
+  )
+  if (is.null(.evDf)) {
     return(invisible(NULL))
   }
-  .ss <- if (is.null(.evDf$ss)) 0 else .evDf$ss
-  # a steady-state dose keeps the rate of the dose in the solve as well
-  .evid <- if (is.null(.evDf$evid)) rep(1L, nrow(.evDf)) else .evDf$evid
-  .dose <- !is.na(.evDf$rate) & .evid %in% c(1L, 4L) & .ss == 0
+  # event columns are matched without case, as etTrans() does
+  .col <- function(.nm, .def) {
+    .i <- which(tolower(names(.evDf)) == .nm)[1L]
+    if (is.na(.i)) rep(.def, nrow(.evDf)) else .evDf[[.i]]
+  }
+  .rate <- .col("rate", NA_real_)
+  .ss <- .col("ss", 0)
+  .addl <- .col("addl", 0)
+  .evid <- .col("evid", 1L)
+  .amt <- .col("amt", 0)
+  .dv <- .col("dv", NA_real_)
+  # evid 0 with a nonzero amt is read as a dose; a steady-state dose keeps the
+  # rate of the dose in the solve as well, but its addl repeats are plain doses
+  .isDose <- .evid %in% c(1L, 4L) | (.evid %in% 0L & is.na(.dv) & !is.na(.amt) & .amt != 0)
+  .dose <- !is.na(.rate) & .isDose & (.ss %in% 0 | (!is.na(.addl) & .addl > 0))
   .kinds <- c(
-    if (!isTRUE(ctl$durAtDoseTime) && any(.dose & .evDf$rate == -2)) "dur",
-    if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .evDf$rate == -1)) "rate"
+    if (!isTRUE(ctl$durAtDoseTime) && any(.dose & .rate == -2)) "dur",
+    if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .rate == -1)) "rate"
   )
   if (length(.kinds) == 0L) {
     return(invisible(NULL))
@@ -1217,14 +1245,14 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         paste0(
           "adjoint sensitivities do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
-          "that does) while %s = FALSE re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s = TRUE, or for forward sensitivities ",
+          "that does) while %s re-reads it at each data record, as the ",
+          "adjoint reads it at the dose; set %s, or for forward sensitivities ",
           "build the model with rxode2(model, calcSens = <parameters>) and solve it ",
           "with a non-adjoint method"
         ),
-        paste(.bad, collapse = "()/"),
-        paste0(.bad, "AtDoseTime", collapse = "/"),
-        paste0(.bad, "AtDoseTime", collapse = "/")
+        paste(.bad, collapse = "() and "),
+        paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
+        paste0(.bad, "AtDoseTime = TRUE", collapse = " and ")
       ),
       call. = FALSE
     )
