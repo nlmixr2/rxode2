@@ -203,6 +203,46 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (anyNA(.n)) NULL else .n
 }
 
+# Whether an existing manifest can be opened the way saveRDS() writes it
+# (truncated), which an append-only (chattr +a) file refuses; its bytes are
+# written back so the check leaves it unchanged (#2000).
+.rxOomManifestTruncOk <- function(manifest) {
+  .size <- file.size(manifest)
+  .bytes <- if (is.na(.size)) {
+    NULL
+  } else {
+    suppressWarnings(tryCatch(
+      readBin(manifest, "raw", n = .size),
+      error = function(e) NULL
+    ))
+  }
+  if (is.null(.bytes) || length(.bytes) != .size) {
+    # unreadable: appending at least checks it is writable, without truncating
+    return(suppressWarnings(tryCatch(
+      {
+        close(file(manifest, open = "ab"))
+        TRUE
+      },
+      error = function(e) FALSE
+    )))
+  }
+  .con <- suppressWarnings(tryCatch(
+    file(manifest, open = "wb"),
+    error = function(e) NULL
+  ))
+  if (is.null(.con)) {
+    return(FALSE)
+  }
+  on.exit(close(.con))
+  tryCatch(
+    {
+      writeBin(.bytes, .con)
+      TRUE
+    },
+    error = function(e) FALSE
+  )
+}
+
 # Create the directory the 'file=' manifest is written to, and fail before
 # solving any chunk if the manifest cannot be written there.
 .rxOomPrefixDir <- function(prefix) {
@@ -242,14 +282,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   # open the manifest path itself: a sibling probe misses its name or a lock
   if (file.exists(.manifest)) {
-    # append, so an existing manifest is not truncated
-    .ok <- suppressWarnings(tryCatch(
-      {
-        close(file(.manifest, open = "ab"))
-        TRUE
-      },
-      error = function(e) FALSE
-    ))
+    .ok <- .rxOomManifestTruncOk(.manifest)
   } else if (basename(.manifest) %in% list.files(.dir, all.files = TRUE, no.. = TRUE)) {
     # listed but not there: a symlink with no target (dangling, chained or
     # looped), which cannot be probed without creating or removing files
