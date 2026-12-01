@@ -173,24 +173,23 @@ rxTest({
     expect_length(.sens(.m), 4L)
   })
 
-  test_that("pruned layouts are recognized, including a fully pruned state", {
+  test_that("pruned layouts are recognized", {
     expect_false(.rxSensLooksPruned(rxModelVars(.build(.warf, .warfE, FALSE))))
     expect_true(.rxSensLooksPruned(rxModelVars(.build(.warf, .warfE, TRUE))))
     ## depot keeps no sensitivity at all; center keeps all of them
     .txt <- "
-    ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+    ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv)
     d/dt(depot) <- -ka*depot
     d/dt(center) <- ka*depot - cl/v*center
     cp <- center/v"
     .pr <- .build(.txt, "eta.cl", TRUE)
     expect_equal(.sens(.pr), .sn("center", "eta.cl"))
-    expect_true(.rxSensLooksPruned(rxModelVars(.pr)))
     expect_false(.rxSensLooksPruned(rxModelVars(.build(.txt, "eta.cl", FALSE))))
     ## without event-jump sensitivities, evid 5 is refused, also when the
     ## events are the second argument
-    .fd <- withr::with_options(list(rxode2.eventSens = "fd"), .build(.txt, "eta.cl", TRUE))
+    .fd <- withr::with_options(list(rxode2.eventSens = "fd"), .build(.txt, c("eta.cl", "eta.ka"), TRUE))
     .d <- data.frame(time = c(0, 2, 4), evid = c(1, 5, 0), cmt = c(1, 2, 2), amt = c(100, 1, 0))
-    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.cl = 0)
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.cl = 0, eta.ka = 0)
     expect_error(rxSolve(.fd, .d, params = .p), "pruned")
     expect_error(rxSolve(.fd, .p, .d), "pruned")
     expect_error(rxSolve(.fd, .d, .p), "pruned")
@@ -212,7 +211,7 @@ rxTest({
     expect_true(.rxSensLooksPruned(.mv))
     .mv$state <- c(.mv$state, "rx__carry_central__")
     expect_true(.rxSensLooksPruned(.mv))
-    .full <- list(state = c("a", "b", .sn(c("a", "b"), "e1"), "rx__carry_central__"))
+    .full <- list(state = c("a", "b", "output", .sn(c("a", "b"), "e1"), "rx__carry_central__"))
     expect_false(.rxSensLooksPruned(.full))
   })
 
@@ -224,7 +223,6 @@ rxTest({
     d/dt(eff) <- k1 * a + cp - ke * eff"
     .pr <- .build(.txt, "eta.ke", TRUE)
     expect_false(.rxSensLooksPruned(rxModelVars(.build(.txt, "eta.ke", FALSE))))
-    expect_true(.rxSensLooksPruned(rxModelVars(.pr)))
     expect_false(is.null(.pr$eventSensInfo$map$pruned))
   })
 

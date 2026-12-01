@@ -2023,8 +2023,10 @@
 #' Is this sensitivity layout missing some (state, parameter) states?
 #'
 #' `.rxSens()` builds the full grid over the ODE states, so a pruned model has,
-#' for some order, ODE states with differing sensitivity counts, or fewer
-#' first-order sensitivities than first-order parameters.
+#' for some order, states with differing parameter tuples, or fewer first-order
+#' sensitivities than first-order parameters.  Only states keeping at least one
+#' sensitivity are compared (a state with none, such as the `matExp()` output
+#' accumulator, cannot be told from a fully pruned one).
 #'
 #' @param mv model variables.
 #' @return `TRUE` when the ODE sensitivity states are not the full grid.
@@ -2053,6 +2055,7 @@
   .ok <- !is.na(.own)
   .sn <- .sn[.ok]
   .own <- .own[.ok]
+  .base <- .base[.base %in% .own]
   .suf <- substring(.sn, nchar(.own) + 14L)
   .ord <- lengths(regmatches(.suf, gregexpr("_BY_", .suf, fixed = TRUE))) + 1L
   for (.o in unique(.ord)) {
