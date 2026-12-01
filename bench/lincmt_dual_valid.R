@@ -7,7 +7,8 @@
 # single pass computes what the fvar pass for that direction computes.  They
 # are different template instantiations, though, and a compiler may contract
 # a*b+c into an FMA in one and not the other, so they agree to round-off
-# (adTol), not bitwise; NA/NaN patterns must still match.
+# (adTol, relative to each record's largest entry), not bitwise; NA/NaN
+# patterns must still match.
 #
 # Sweeps ncmt x oral x trans x steady-state type x dt x requested-direction
 # mask, so every kernel in linCmt.h is exercised -- including the
@@ -205,13 +206,16 @@ for (cfg in .configs()) {
         next
       }
       nCase <- nCase + 1L
-      # NA/NaN patterns must match; finite entries agree to adTol
+      # NA/NaN patterns must match; finite entries agree to adTol of the record
       if (length(ref) != length(cand)) {
         bad[[length(bad) + 1L]] <-
           sprintf("%s dt=%g nd=%d: ADm length differs", cfg$name, dt, nd)
         next
       }
-      relAd <- abs(ref - cand) / pmax(abs(ref), 1e-8)
+      # relative to the record's largest entry: a cancellation that is zero
+      # up to round-off moves by round-off of the operands, not of itself
+      scAd <- suppressWarnings(max(abs(ref[is.finite(ref)])))
+      relAd <- abs(ref - cand) / max(scAd, 1e-8)
       w <- which(is.na(ref) != is.na(cand) | (!is.na(relAd) & !(relAd < adTol)))
       if (length(w)) {
         bad[[length(bad) + 1L]] <-
