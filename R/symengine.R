@@ -1547,7 +1547,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .syms <- .syms[!(.syms %in% c("TRUE", "FALSE", "NaN", "Inf", "NULL"))]
   if (
     any(.syms %in% .rxToSEDualVarFunction) ||
-      any(.syms %in% names(envir$..laggedAssignN))
+      any(.syms %in% names(envir$..laggedAssignN)) ||
+      any(.syms %in% sub("^rx_SymPy_Res_", "", envir$..mtimeOrd))
   ) {
     return(.rxToSE(x, envir = envir))
   }
@@ -1587,6 +1588,72 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .r[[1]]
 }
 
+## mtime(v) <- rhs: bind v to its value at this line, so smooth uses of v
+## differentiate through it, and keep the declaration (rx__mtimeRhs_<v>__,
+## ..mtimeOrd, ..mtimeLines) for the models generated from this environment.
+## A comparison reads v itself (see .rxToSEMtimeCmp()).
+.rxToSEMtime <- function(var, x, envir) {
+  .val <- try(eval(parse(text = paste0("with(envir,", .rxToSE(x[[3]], envir = envir), ")"))), silent = TRUE)
+  if (inherits(.val, "try-error")) {
+    return(invisible(NULL))
+  }
+  if (is.numeric(.val)) {
+    .val <- symengine::S(as.character(.val))
+  }
+  .rxSEassign(var, .val, envir)
+  assign(paste0("rx__mtimeRhs_", var, "__"), .val, envir = envir)
+  .op <- if (identical(x[[1]], quote(`~`))) "~" else "="
+  .line <- paste0("mtime(", rxFromSE(var), ")", .op, rxFromSE(.val))
+  # a re-declared variable keeps one declaration, the last
+  .w <- match(var, envir$..mtimeOrd)
+  if (is.na(.w)) {
+    envir$..mtimeOrd <- c(envir$..mtimeOrd, var)
+    envir$..mtimeLines <- c(envir$..mtimeLines, .line)
+  } else {
+    envir$..mtimeLines[.w] <- .line
+  }
+  invisible(NULL)
+}
+
+## A comparison of time with an mtime() variable (t >= v) keeps v itself: the
+## switch is an event at the modeled time, whose moving-time jump the event
+## sensitivities add (.rxEventSensDerivs()), so the comparison has no
+## derivative in the parameters.  A comparison of time with any other
+## expression reading an mtime() variable is recorded in ..mtimeCmpExpr
+## (refused for sensitivities).  Returns the two translated arguments, NULL
+## for one translated as usual.
+.rxToSEMtimeCmp <- function(x, envir) {
+  .mt <- envir$..mtimeOrd
+  if (length(.mt) == 0L || isTRUE(.rxSEstate$mtimeSmooth)) {
+    return(list(NULL, NULL))
+  }
+  # ..mtimeOrd holds symengine names (e -> rx_SymPy_Res_e)
+  .se <- function(n) ifelse(n %in% names(.rxSEreserved), paste0("rx_SymPy_Res_", n), n)
+  .isT <- function(a) is.name(a) && as.character(a) %in% c("t", "time", "rx_time_pk")
+  .isV <- function(a) is.name(a) && .se(as.character(a)) %in% .mt
+  .frz <- function(a) {
+    .n <- .se(as.character(a))
+    .f <- paste0("rx__mtimeFrz_", .n, "__")
+    if (!exists(.f, envir = envir, inherits = FALSE)) {
+      assign(.f, symengine::Symbol(.n), envir = envir)
+    }
+    .f
+  }
+  .a <- x[[2]]
+  .b <- x[[3]]
+  if (.isT(.a) && .isV(.b)) {
+    return(list(NULL, .frz(.b)))
+  }
+  if (.isV(.a) && .isT(.b)) {
+    return(list(.frz(.a), NULL))
+  }
+  .v <- all.vars(x)
+  if (any(.se(.v) %in% .mt) && any(.v %in% c("t", "time", "rx_time_pk"))) {
+    envir$..mtimeCmpExpr <- unique(c(envir$..mtimeCmpExpr, deparse1(x)))
+  }
+  list(NULL, NULL)
+}
+
 .rxToSEAssignOperators <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   .rxSEstate$isLhs <- TRUE
   .var <- .rxToSE(x[[2]], envir = envir)
@@ -1597,6 +1664,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       if (as.character(x[[2]][[1]]) == "mtime") {
         .mtimeVar <- .rxToSE(x[[2]][[2]], envir = envir)
         envir$..mtimeVars <- unique(c(.mtimeVar, envir$..mtimeVars))
+        .rxToSEMtime(.mtimeVar, x, envir)
         return(invisible(NULL))
       }
       if (as.character(x[[2]][[1]]) == "indLin") {
@@ -2867,11 +2935,17 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       if (!is.null(.xc)) {
         .x1 <- as.character(x[[1]])
         if (length(x) == 3) {
+          .a <- .b <- NULL
+          if (isEnv && !is.null(envir) && .x1 %in% c("==", "!=", ">=", "<=", "<", ">")) {
+            .ab <- .rxToSEMtimeCmp(x, envir)
+            .a <- .ab[[1]]
+            .b <- .ab[[2]]
+          }
           .ret <- paste0(
             .xc[1],
-            .rxToSE(x[[2]], envir = envir),
+            if (is.null(.a)) .rxToSE(x[[2]], envir = envir) else .a,
             .xc[2],
-            .rxToSE(x[[3]], envir = envir),
+            if (is.null(.b)) .rxToSE(x[[3]], envir = envir) else .b,
             .xc[3]
           )
           return(.ret)
@@ -4772,6 +4846,9 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$..curCall <- character(0)
   .env$..eventVars <- NULL
   .env$..mtimeVars <- NULL
+  .env$..mtimeOrd <- character(0)
+  .env$..mtimeLines <- character(0)
+  .env$..mtimeCmpExpr <- character(0)
   .env$polygamma <- function(a, b) {
     ## symengine::subs(symengine::subs(..polygamma, ..a, a), ..b,  b)
     symengine::psigamma(b, a)
