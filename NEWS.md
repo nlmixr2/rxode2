@@ -364,6 +364,10 @@
 
 ## Bug fixes
 
+- The rk4s-family discrete adjoint reads the window-start ss bolus's or
+  infusion's modeled `f()`, `rate()` and `dur()` with the `newind` of the
+  record that started the steady state (1 at the subject's first record),
+  as the forward solve does, instead of `newind = 2` (#1526).
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
