@@ -181,6 +181,11 @@ void rxDfKeepRow(rx_solve *rx, rx_solving_options_ind *ind, int solveid,
 SEXP rxDfKeepCols(SEXP vals);
 SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow);
 int rxDfSolveRefused(rx_solve *rx);
+typedef void (*rxSubjConstEnableFn_t)(int gen);
+rxSubjConstEnableFn_t rxSubjConstEnable(SEXP trans);
+void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+void rxSubjConstClear(rx_solving_options_ind *ind);
+int rxode2IndSolveThread(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then

@@ -277,10 +277,10 @@ rxTest({
     expect_equal(.gn$ok, c(0L, 0L))
   })
 
-  test_that("the seeded adjoint and layout entries are pointer-table slots 114-116", {
+  test_that("the seeded adjoint and layout entries are pointer-table slots 118-120", {
     .n <- names(.rxode2ptrs())
-    expect_identical(length(.n), 117L)
-    expect_identical(.n[115:117], c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap"))
+    expect_identical(length(.n), 121L)
+    expect_identical(.n[119:121], c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap"))
   })
 
   test_that("liblsodaadj does not take a slot-less expansion", {
