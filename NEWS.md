@@ -614,6 +614,10 @@
 
 ### Solving
 
+- `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
+  events, parameters and residual draws, and keeps at most two chunks per
+  daemon in flight, instead of sending every task (and the task function's
+  enclosing frame) the inputs of the whole solve (#1987).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and

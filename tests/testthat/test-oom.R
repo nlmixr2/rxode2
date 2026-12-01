@@ -244,6 +244,46 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
   })
 })
 
+test_that("each mirai task is sent only its own chunk (#1987)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # a closure made inside .rxSolveOom() would carry its frame (the whole
+    # event table) to every daemon; the namespace serializes by name
+    expect_identical(environment(.rxOomMiraiTask), asNamespace("rxode2"))
+    withr::local_options(rxode2.oom.backend = getOption("rxode2.oom.backend"))
+    mod <- rxode2({
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .sent <- list()
+    local_mocked_bindings(
+      .rxOomMiraiSubmit = function(.args) {
+        .sent[[length(.sent) + 1L]] <<- .args
+        do.call(.rxOomMiraiTask, .args, quote = TRUE)
+      }
+    )
+    .res <- rxSolve(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      e,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      file = tempfile("rxOwnChunk"),
+      chunkSize = 2,
+      parallel = 2
+    )
+    expect_equal(sort(unique(as.data.frame(.res)$id)), 1:6)
+    expect_length(.sent, 3L)
+    for (.a in .sent) {
+      expect_length(.a$.chunkIds, 2L)
+      expect_setequal(unique(.a$.chunkEv$id), .a$.chunkIds)
+      expect_equal(nrow(.a$.chunkParams), 2L)
+    }
+  })
+})
+
 test_that("a control the daemons accept still reaches them", {
   rxTest({
     skip_if_not_installed("mirai")
