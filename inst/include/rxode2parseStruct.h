@@ -624,6 +624,13 @@ struct rx_solving_options_ind_s {
   void   *drawTape;
   int    drawKey;
   int    drawPos;
+  // Event ("jump") sensitivities: the dose-time sensitivities tlast()/tfirst()
+  // (tad()/tafd()) read in the sensitivity right-hand side as _rxTlS(i), set
+  // at each dose (handle_evid) and reset in iniSubject().  Owned by the
+  // subject, freed in rxFreeInd().
+  double *esTlS;
+  int     esTlSCap;    /* allocated doubles in esTlS */
+  int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
 };
 
 typedef struct rx_solve_s {
