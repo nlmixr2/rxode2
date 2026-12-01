@@ -9494,8 +9494,10 @@ struct rk4sRosPre {
     rec = &r; s = T.s; n = nBase; np = nP; nfx = n * n; nfp = n * np; njp = nfx * np; njy = nfx * n;
     const size_t nStep = r.nStep();
     const int jpOff = op->adjJpOff, jyOff = op->adjJyOff;
-    Wf.resize(nStep * nfx); pivf.resize(nStep * n); FX.resize(nStep * s * nfx); FP.resize(nStep * s * nfp);
-    if (jpOff >= 0) Jp.resize(nStep * njp); if (jyOff >= 0) Jy.resize(nStep * njy);
+    rxMemResize(adjointSweep, Wf, nStep * nfx); rxMemResize(adjointSweep, pivf, nStep * n);
+    rxMemResize(adjointSweep, FX, nStep * s * nfx); rxMemResize(adjointSweep, FP, nStep * s * nfp);
+    if (jpOff >= 0) rxMemResize(adjointSweep, Jp, nStep * njp);
+    if (jyOff >= 0) rxMemResize(adjointSweep, Jy, nStep * njy);
     for (size_t st = 0; st < nStep; ++st) {
       factorW(st, T.gamma);
       for (int i = 0; i < s; ++i) {
@@ -9628,7 +9630,7 @@ struct rksStepPre { int method, s, rosen; double h; size_t aOff;
     const int nfx = n*n, nfp = n*np;
     method = rec.method[nn]; rksTableau Tm = rksGetTableau(method);
     s = Tm.s; rosen = Tm.rosenbrock; h = rec.h[nn]; aOff = rec.aOff[nn];
-    FX.resize(s*nfx); FP.resize(s*nfp);
+    rxMemResize(adjointSweep, FX, s*nfx); rxMemResize(adjointSweep, FP, s*nfp);
     for (int i = 0; i < s; ++i) {
       rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[aOff + (size_t)i*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[i*nfx], &FP[i*nfp]);
       if (i == 0 && rosen) copyJ(ind, op->adjJpOff, op->adjJyOff, nfx*np, nfx*n);
@@ -9637,14 +9639,15 @@ struct rksStepPre { int method, s, rosen; double h; size_t aOff;
   }
   void copyJ(rx_solving_options_ind *ind, int jpOff, int jyOff, int njp, int njy) {
     if (jpOff < 0) return;
-    Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff >= 0) Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
+    rxMemAssign(adjointSweep, Jp, &ind->lhs[jpOff], &ind->lhs[jpOff]+njp);
+    if (jyOff >= 0) rxMemAssign(adjointSweep, Jy, &ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
   }
   void factorW(const rk4s_rec &rec, size_t nn, int n, double gamma) {
     double invhg = 1.0/(h*gamma); const double *Jn = &rec.J[rec.JOff[nn]];
-    Wlu.resize(n*n); piv.resize(n);
+    rxMemResize(adjointSweep, Wlu, n*n); rxMemResize(adjointSweep, piv, n);
     for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) Wlu[a*n+b] = (a==b?invhg:0.0) - Jn[a*n+b];
     luFactor(Wlu.data(), n, piv.data());
-    kf.assign(&rec.k[rec.kOff[nn]], &rec.k[rec.kOff[nn]] + (size_t)s*n);
+    rxMemAssign(adjointSweep, kf, &rec.k[rec.kOff[nn]], &rec.k[rec.kOff[nn]] + (size_t)s*n);
   }
   rk4sRosStage stage(int i, int n, int np) const {
     return {&FX[i*n*n], &FP[i*n*np], Wlu.data(), piv.data(),
@@ -10711,7 +10714,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
         rxMemAssign(adjointSweep, isSs2, nStep + 1, 0);
         for (size_t z : *ss2Steps) if (z <= nStep) isSs2[z] = 1;
       } else {
-        S2.assign((size_t)nBase * np, R_NaN);   // singular I - M2: no exact IC
+        rxMemAssign(adjointSweep, S2, (size_t)nBase * np, R_NaN);   // singular I - M2: no exact IC
       }
       pc.row = pr;
     } else {
