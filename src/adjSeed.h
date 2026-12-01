@@ -6,6 +6,7 @@
 //
 // The setting is per-solve adjoint state: one process-global copy, and a copy per
 // thread slot for a thread between rxode2AdjTlsBegin() and rxode2AdjTlsEnd().
+#define RXADJ_KROLES 4
 // plain adjoint kernel registration (rxode2AdjVjpKernelSet, below)
 struct rk4sKern {
   rxAdjKSet_t kset = NULL, pset = NULL; rxAdjKCall_t kcall = NULL, pcall = NULL;
@@ -33,8 +34,9 @@ struct rk4sAdjSt {
   // VJP companions: full (with the second-order block), VJP-only (lean) and x-only pair
   t_dydt vjpFn = NULL, vjpFnLean = NULL, vjpFnPx = NULL;
   int vjpN = 0, vjpNLean = 0, vjpNPx = 0, pxHb = 0;
-  // plain kernels by role: 0 VJP-only (lean), 1 x-only pair, 2 the full companion's output block
-  rk4sKern kern[3];
+  // plain kernels by role: 0 VJP-only (lean), 1 x-only pair, 2 the full companion's output block, 3 the lean
+  // companion over several costate columns (one call per stage for all of them)
+  rk4sKern kern[RXADJ_KROLES];
   // pair configuration (rxode2AdjPairSet); the fixed-seed route's rows (rxAdjPairFixedSet)
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   std::vector<int> pairTan, pairPar, pairNObs;
@@ -118,14 +120,15 @@ extern "C" void rxode2AdjVjpPairXSet(t_dydt fn, int nComp, int hb) {
   A.vjpFnPx = fn; A.vjpNPx = (fn == NULL) ? 0 : nComp; A.pxHb = (fn == NULL) ? 0 : hb;
 }
 // plain adjoint kernels (device code as host C): which 0 replaces the VJP-only
-// companion, 1 the x-only pair companion, 2 the output block of the full companion.
+// companion, 1 the x-only pair companion, 2 the output block of the full companion, 3 the lean companion's
+// costate-column kernel.
 // Parameter-only terms are hoisted into a pre kernel whose derivatives are the hoisted
 // values; the kernel's parameters are the model's followed by them.  Per stage the
 // parameters are updated at t as the generated dydt does, and the pre kernel reruns only
 // when they change.
 extern "C" void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
                                       rxAdjKCall_t pcall, int npar, int nh, int nComp) {
-  if (which < 0 || which > 2) return;
+  if (which < 0 || which >= RXADJ_KROLES) return;
   rk4sKern &k = _rxAdjKern[which];
   k.kset = kset; k.kcall = kcall; k.pset = pset; k.pcall = pcall;
   k.npar = kset == NULL ? 0 : npar; k.nh = nh; k.n = kset == NULL ? 0 : nComp;
@@ -141,7 +144,7 @@ extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
   for (int i = 0; i < 4; ++i) f[i] = R_ExternalPtrAddrFn(VECTOR_ELT(fns, i));
   rxode2AdjVjpKernelSet(w, (rxAdjKSet_t)f[0], (rxAdjKCall_t)f[1], (rxAdjKSet_t)f[2], (rxAdjKCall_t)f[3],
                         INTEGER(dims)[0], INTEGER(dims)[1], INTEGER(dims)[2]);
-  if (w < 0 || w > 2) return R_NilValue;
+  if (w < 0 || w >= RXADJ_KROLES) return R_NilValue;
   rk4sKern &kk = _rxAdjKern[w];
   // dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based)
   const int nd = Rf_length(dims), *di = INTEGER(dims);
@@ -183,12 +186,12 @@ struct rk4sKernState { std::vector<double> par, kpar, z, hz; int which = -1; con
 // one per role: the roles a sweep alternates between (VJP and pair companions in one step)
 // keep their parameters (each kernel has its own per-thread context)
 // slot table (no thread-local storage): this thread's state of each role
-static rk4sKernState _rxKstG[3];
+static rk4sKernState _rxKstG[RXADJ_KROLES];
 static rk4sKernState *_rxKstSlot[RXADJ_SLOTS] = {NULL};
 static rk4sKernState &rk4sKst(int which) {
   const int t = rk4sAdjTid();
   if (t < 0 || t >= RXADJ_SLOTS) return _rxKstG[which];
-  if (_rxKstSlot[t] == NULL) _rxKstSlot[t] = rxMemTag(adjointSweep, new rk4sKernState[3]);
+  if (_rxKstSlot[t] == NULL) _rxKstSlot[t] = rxMemTag(adjointSweep, new rk4sKernState[RXADJ_KROLES]);
   return _rxKstSlot[t][which];
 }
 // the subject's covariates among the parameters kernel kk reads are the same at every
@@ -299,8 +302,8 @@ struct rk4sVjp {
   // plain kernel of the current role (-1: the compiled companion); fixRole >= 0 pins one
   // (kKey: the state it was resolved for, -1 to resolve again)
   int kKey = -1, kw = -1, fixRole = -1;
-  std::vector<double> buf, dbuf, ir;
-  std::vector<int> onv;
+  std::vector<double> buf, dbuf, ir, bufK, dbufK;   // bufK: the K-column kernel's buffers
+  std::vector<int> onv, onK;
   // buffers of the n-wide call; onv from ind->on below lim
   void alloc(int lim) {
     rxMemAssign(adjointSweep, buf, n, 0.0); rxMemAssign(adjointSweep, dbuf, n, 0.0);
@@ -372,6 +375,33 @@ struct rk4sVjp {
     const double *d = dbuf.data();
     if (outY) std::memcpy(outY, d + nBase, sizeof(double) * nBase);
     for (int p = 0; p < np; ++p) outP[p] += d[2 * nBase + p];
+  }
+  // nc costate columns v + c nBase at one Y: outY + c nBase = J(Y)^T v_c, outP + c np (+=) F_p(Y)^T v_c.  Through
+  // the kernel of the K-column text (role 3) when one is registered for this layout, nc columns per call at
+  // most K (the rest of a call zero); else column by column.
+  void evalCols(double t, const double *Y, const double *v, int nc, double *outY, double *outP) {
+    if (nc <= 1) { eval(t, Y, v, outY, outP); return; }   // (no kernel lookup on the single-set path)
+    const rk4sKern &k = rk4sAdj().kern[3];
+    const int w = nBase + np, K = (k.kcall != NULL && !px && w > 0) ? (k.n - nBase) / w : 0;
+    if (K <= 1 || k.n != nBase + K * w) {
+      for (int c = 0; c < nc; ++c) eval(t, Y, v + (size_t)c * nBase, outY + (size_t)c * nBase, outP + (size_t)c * np);
+      return;
+    }
+    rxMemResize(adjointSweep, bufK, (size_t)k.n); rxMemResize(adjointSweep, dbufK, (size_t)k.n);
+    rxMemAssign(adjointSweep, onK, (size_t)k.n, 1);   // the kernel's state flags: the base states' as the lean kernel's
+    std::copy(onv.begin(), onv.begin() + nBase, onK.begin());
+    for (int c0 = 0; c0 < nc; c0 += K) {
+      const int m = std::min(K, nc - c0);
+      double *b = bufK.data();
+      std::fill(b, b + k.n, 0.0);
+      std::memcpy(b, Y, sizeof(double) * nBase);
+      std::memcpy(b + nBase, v + (size_t)c0 * nBase, sizeof(double) * nBase * m);
+      rk4sKernPrep(3, ind, cSub, t, onK.data());
+      k.kcall(t, b, dbufK.data());
+      const double *d = dbufK.data() + nBase;
+      std::memcpy(outY + (size_t)c0 * nBase, d, sizeof(double) * nBase * m);
+      for (int c = 0; c < m; ++c) for (int p = 0; p < np; ++p) outP[(size_t)(c0 + c) * np + p] += d[(size_t)K * nBase + (size_t)c * np + p];
+    }
   }
   // second-order call at Y with costate v (NULL: 0) along (wy, wp), wp NULL: e_pk
   // (pk < 0: no parameter part); results in dbuf (Oy at oO, Op at oO+nBase, J at jO)
@@ -699,32 +729,37 @@ static inline void rk4sSandRun(const int *pg, const double *__restrict__ stg, do
 
 // Seeded: every term is linear in the costate, so one sweep sums the observations'
 // covectors, each added at its own step (latest first); the window-start IC is left
-// to the caller (fin)
-template <class StepT, class SeedJ, class Interior>
+// to the caller (fin).  nSet cover sets (cover[k]: nObs x nBase) share the sweep: their
+// costates (lam[k], mu[k]) are independent, only the step transposes may share work.
+template <class StepK, class SeedJ, class Interior>
 static void rk4sSeedMerged(size_t nStep, int nBase, int np, const std::vector<size_t> &boundary,
-                           const std::vector<int> &obsI, const rxAdjVec &cover,
-                           std::vector<double> &lam, std::vector<double> &mu,
-                           StepT stepT, SeedJ seedJ, Interior interior) {
-  const int nObs = (int)obsI.size();
+                           const std::vector<int> &obsI, const std::vector<const double *> &cover,
+                           std::vector<std::vector<double> > &lam, std::vector<std::vector<double> > &mu,
+                           StepK stepK, SeedJ seedJ, Interior interior) {
+  const int nObs = (int)obsI.size(), nSet = (int)cover.size();
   std::vector<int> ord(nObs);
   for (int o = 0; o < nObs; ++o) ord[o] = o;
   auto stepOf = [&](int o) { size_t b = boundary[obsI[o]]; return b < nStep ? b : nStep; };
   std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return stepOf(a) > stepOf(b); });
   std::vector<double> seed(nBase);
-  for (int j = 0; j < nBase; ++j) lam[j] = 0.0;
-  for (int p = 0; p < np; ++p) mu[p] = 0.0;
+  for (int k = 0; k < nSet; ++k) {
+    std::fill(lam[k].begin(), lam[k].begin() + nBase, 0.0);
+    std::fill(mu[k].begin(), mu[k].begin() + np, 0.0);
+  }
   // (no costate above the latest observation's step)
   int at = 0;
   for (size_t st = (nObs > 0 ? stepOf(ord[0]) : 0) + 1; st-- > 0;) {
     for (; at < nObs && stepOf(ord[at]) == st; ++at) {
       const int o = ord[at];
-      for (int j = 0; j < nBase; ++j) seed[j] = cover[(size_t)o * nBase + j];
-      seedJ(obsI[o], st, seed, mu);
-      for (int j = 0; j < nBase; ++j) lam[j] += seed[j];
+      for (int k = 0; k < nSet; ++k) {
+        for (int j = 0; j < nBase; ++j) seed[j] = cover[k][(size_t)o * nBase + j];
+        seedJ(obsI[o], st, seed, mu[k]);
+        for (int j = 0; j < nBase; ++j) lam[k][j] += seed[j];
+      }
     }
     if (st == 0) break;
-    stepT(st - 1, lam, mu);
-    interior(st - 1, lam, mu);
+    stepK(st - 1, lam, mu);
+    for (int k = 0; k < nSet; ++k) interior(st - 1, lam[k], mu[k]);
   }
 }
 
@@ -740,12 +775,13 @@ static void rk4sSeedMerged(size_t nStep, int nBase, int np, const std::vector<si
 // carries the pairs (NULL in the others), sets pc->lean for a K-set set without pairs,
 // and reads pc->done (the engine covers this subject's pair terms) and pc->outPairs
 // (its output terms).  An engine without pairs passes NULL: its pair rows are NaN.
-template <class StepT, class SeedJ, class Interior, class Fin>
+struct rk4sNoBatch {};   // the engine transposes one set per call
+template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
                             int nBase, int np, const std::vector<size_t> &boundary,
                             rk4s_dde &dde, const std::vector<rk4s_dose> &doses,
                             StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
-                            rk4sPairCtx *pc = NULL) {
+                            rk4sPairCtx *pc = NULL, StepK stepK = StepK()) {
   if (!rk4sSeedActive()) return;
   std::vector<double> lam(nBase), mu(np);
   // one reset sweep from record i's step, costate lam, mu accumulated
@@ -762,6 +798,18 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   rk4sAdjSt &A = rk4sAdj();
   const bool pairs = A.pairNDir > 0, done = pc != NULL && pc->done;
   const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+  // the sets' step transposes: the engine's batched one, or its single one set by set
+  auto stepKf = [&](size_t n, std::vector<std::vector<double> > &l, std::vector<std::vector<double> > &m) {
+    if constexpr (std::is_same<StepK, rk4sNoBatch>::value) { for (size_t k = 0; k < l.size(); ++k) stepT(n, l[k], m[k]); }
+    else stepK(n, l, m);
+  };
+  // cover sets cv[k] (nObs x nBase) through one sweep (no delay()): their gradients into g (np each)
+  auto runSets = [&](const std::vector<int> &obsI, const std::vector<const double *> &cv, double *g) {
+    const size_t nSet = cv.size();
+    std::vector<std::vector<double> > lamK(nSet, std::vector<double>(nBase)), muK(nSet, std::vector<double>(np));
+    rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cv, lamK, muK, stepKf, seedJ, interior);
+    for (size_t k = 0; k < nSet; ++k) { fin(lamK[k], muK[k]); std::copy(muK[k].begin(), muK[k].end(), g + k * np); }
+  };
   // one cover set into g (np)
   auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
     if (dde.active) {
@@ -773,9 +821,7 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
         for (int p = 0; p < np; ++p) g[p] += mu[p];
       }
     } else {
-      rk4sSeedMerged(nStep, nBase, np, boundary, obsI, cv, lam, mu, stepT, seedJ, interior);
-      fin(lam, mu);
-      g = mu;
+      runSets(obsI, std::vector<const double *>(1, cv.data()), g.data());
     }
   };
   if (A.seedKFn == NULL) {
@@ -815,8 +861,11 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     havePair = false;
+    // the set that carries the pairs runs alone; the others share one sweep (no delay())
+    std::vector<int> rest;
     for (int k = 0; k < K; ++k) {
       const bool pk = pairs && k == pairSet && done;
+      if (!pk && !dde.active) { rest.push_back(k); continue; }
       if (pk) {
         std::fill(prow.begin(), prow.end(), 0.0);
         if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
@@ -826,6 +875,14 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
       runSet(obsI, cv, g);
       std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
       havePair = havePair || pk;
+    }
+    if (!rest.empty()) {
+      if (pc != NULL) { pc->row = NULL; pc->lean = true; }
+      std::vector<const double *> cvs;
+      for (int k : rest) cvs.push_back(cover.data() + (size_t)k * nObs * nBase);
+      std::vector<double> gs(rest.size() * np);
+      runSets(obsI, cvs, gs.data());
+      for (size_t r = 0; r < rest.size(); ++r) std::copy(gs.begin() + r * np, gs.begin() + (r + 1) * np, grad.begin() + (size_t)rest[r] * np);
     }
     if (pc != NULL) { pc->row = NULL; pc->lean = false; }
     nPrev = K;

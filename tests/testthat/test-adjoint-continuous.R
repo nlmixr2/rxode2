@@ -417,4 +417,34 @@ rxTest({
     )
     expect_equal(.r$ok, 0L)
   })
+
+  test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
+    skip_on_cran()
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .nb <- length(.pp$states)
+    .ns <- 3L
+    .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+    .run <- function(passes, cores = 1L) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m, .ns), NULL, .pp$x$np, method = "dop853", vjp = .pp$vjp,
+                       atol = 1e-10, rtol = 1e-10, cores = cores, passes = passes)$grad[[1]]
+    }
+    .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+    .all <- .run(list(.sets))
+    # one set alone is the single march; three share one march and its step control: the march's tolerance
+    for (.k in 1:3) expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-7, info = .k)
+    expect_identical(.run(list(.sets), cores = 4L), .all)
+    # the kernel of the three-column text (one call per stage) is the same companion
+    .xk <- .rxAdjointExpand(.m$txt, .m$cs, slots = FALSE, vjp = TRUE, jac = FALSE, vjpCols = 3L)
+    skip_if_not_installed("symengine")
+    .kk <- .rxAdjointKernels(.pp$mod, list(leanK = list(text = .xk$vjpKText)))$leanK
+    skip_if(is.null(.kk), "no kernel library")
+    .un <- .rxAdjointRegister(kernels = list(leanK = .kk))
+    on.exit(.un())
+    .allK <- .run(list(.sets))
+    for (.k in 1:3) expect_equal(.allK[[.k]], .all[[.k]], tolerance = 1e-10, info = .k)
+    expect_identical(.run(list(.sets), cores = 4L), .allK)
+  })
 })
