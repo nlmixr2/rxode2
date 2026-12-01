@@ -210,6 +210,41 @@ void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay);
 // Returns 0, and the thread keeps the global state, when its id is past the slots.
 int rxode2AdjTlsBegin(int inherit);
 void rxode2AdjTlsEnd(void);
+// Vector-Jacobian-product companion of an adjoint expansion (src/rk4s.cpp;
+// .rxAdjointVjpModel()): in seeded mode the explicit rk4s-family reverse stages call it
+// for (J^T v, F_p^T v) instead of the dense lhs.  NULL trans / fn unsets.
+void rxode2AdjVjpSetModel(SEXP trans, int nComp);
+void rxode2AdjVjpSet(t_dydt fn, int nComp);
+// K-set seeded adjoint (src/rk4s.cpp): one forward pass, then backward passes over its
+// stored steps.  Per subject fn is called with pass = 0, 1, ...; it fills K <= kMax cover
+// sets (cover: K x nObs x nBase) and returns K (0: done, < 0 at pass 0: refused); pairs
+// run on set *pairSet (-1 none) with output seeds outSeed (nObs x nOut).  The next call
+// gets that pass's grad (K x np) and pair / pairOut (npr each; NULL unless pairs ran).
+// It takes precedence over rxode2AdjSeedSet(); fn = NULL turns it off.
+typedef int (*rxAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                              int neq, int nBase, int np, double *cover, double *outSeed,
+                              int *pairSet, void *ctx);
+void rxode2AdjSeedKSet(rxAdjSeedKFn_t fn, void *ctx, int kMax);
+// pair quadratures of the K-set pair set (src/rk4s.cpp): tan nDir x nBase
+// (direction-major) recorded-state indices of each direction's tangent (-1 zero), par its
+// hvp parameter (-1 none), kind 0 (reserved), nRec = nBase, nh / nOut the companion's
+// hvp parameters and outputs, hess = 1 for the scalar-Hessian stage pairs; npr =
+// nDir (nDir + 1) / 2 pairs a <= b, row-major.  nDir = 0 turns pairs off.
+void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
+                      int nRec, int nh, int nOut, int hess);
+// VJP-only companion of the same expansion for the K-set sets without pairs; NULL unsets
+void rxode2AdjVjpLeanSet(t_dydt fn, int nComp);
+// x-only pair companion (VJP over the leading hb states plus their scalar Hessian); NULL unsets
+void rxode2AdjVjpPairXSet(t_dydt fn, int nComp, int hb);
+// plain adjoint kernels (device code compiled as host C, parameter-only terms hoisted
+// into a pre kernel): which 0 replaces the VJP-only companion, 1 the x-only pair
+// companion, 2 the full companion's output block; kset(par, on, shift) once per
+// parameter change, kcall per stage; NULL unsets
+typedef void (*rxAdjKSet_t)(const double *par, const int *on, double curShift);
+typedef void (*rxAdjKCall_t)(double t, double *y, double *dy);
+void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
+                           rxAdjKCall_t pcall, int npar, int nh, int nComp);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
