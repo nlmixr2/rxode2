@@ -375,7 +375,8 @@
   are refused.
   With dense output (`dense = TRUE`, and every `delay()` model) the `mtime()`
   record is a stopping point of the integration, so the jump is applied there
-  too.
+  too.  A modeled time with a fractional power (`sqrt()`) compiles at second
+  order.
 - A subject's failed-solve reason now has a second word (`errExt`, a new last
   field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
   of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31

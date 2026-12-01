@@ -1543,7 +1543,100 @@
   # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
   .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
   regmatches(expr, .m) <- lapply(regmatches(expr, .m), gsub, pattern = ".", replacement = "_DoT_", fixed = TRUE)
+  # rxFromSE() writes powers as Rx_pow(); a derivative template's text can
+  # still carry `^` (x^1.5 of a sqrt() switch time), which is XOR in C
+  .w <- grepl("^", expr, fixed = TRUE)
+  expr[.w] <- vapply(expr[.w], .rxEventSensCPow, character(1), USE.NAMES = FALSE)
   expr
+}
+
+#' Rewrite every `a^b` in a C expression as `Rx_pow(a, b)`
+#'
+#' Right to left, so `a^b^c` is `Rx_pow(a, Rx_pow(b, c))` as R parses it; the
+#' operands are an identifier or number, a parenthesized group, or a call
+#' (an exponent may carry a sign).
+#'
+#' @param x One C expression.
+#' @return `x` without `^`.
+#' @noRd
+.rxEventSensCPow <- function(x) {
+  .id <- function(ch) grepl("[A-Za-z0-9_.]", ch)
+  repeat {
+    .ch <- strsplit(x, "", fixed = TRUE)[[1]]
+    .p <- rev(which(.ch == "^"))
+    if (length(.p) == 0L) {
+      return(x)
+    }
+    .p <- .p[1]
+    .n <- length(.ch)
+    # left operand: (...) or a token, a call's name in front of its (...)
+    .a <- .p - 1L
+    while (.a >= 1L && .ch[.a] == " ") {
+      .a <- .a - 1L
+    }
+    .le <- .a
+    if (.a >= 1L && .ch[.a] == ")") {
+      .d <- 0L
+      repeat {
+        if (.ch[.a] == ")") {
+          .d <- .d + 1L
+        }
+        if (.ch[.a] == "(") {
+          .d <- .d - 1L
+        }
+        if (.d == 0L) {
+          break
+        }
+        .a <- .a - 1L
+      }
+      .a <- .a - 1L
+    }
+    while (.a >= 1L && .id(.ch[.a])) {
+      .a <- .a - 1L
+    }
+    .ls <- .a + 1L
+    # right operand: an optional sign, then a token and/or (...)
+    .b <- .p + 1L
+    while (.b <= .n && .ch[.b] == " ") {
+      .b <- .b + 1L
+    }
+    .rs <- .b
+    if (.b <= .n && .ch[.b] %in% c("-", "+")) {
+      .b <- .b + 1L
+    }
+    while (.b <= .n && .id(.ch[.b])) {
+      .b <- .b + 1L
+    }
+    if (.b <= .n && .ch[.b] == "(") {
+      .d <- 0L
+      repeat {
+        if (.ch[.b] == "(") {
+          .d <- .d + 1L
+        }
+        if (.ch[.b] == ")") {
+          .d <- .d - 1L
+        }
+        if (.d == 0L) {
+          break
+        }
+        .b <- .b + 1L
+      }
+      .b <- .b + 1L
+    }
+    .re <- .b - 1L
+    if (.ls > .le || .rs > .re) {
+      stop("cannot translate '^' in: ", x, call. = FALSE)
+    }
+    x <- paste0(
+      substr(x, 1L, .ls - 1L),
+      "Rx_pow(",
+      substr(x, .ls, .le),
+      ", ",
+      substr(x, .rs, .re),
+      ")",
+      substr(x, .re + 1L, nchar(x))
+    )
+  }
 }
 
 #' Generate the C assignment lines for the dLag / dF functions
