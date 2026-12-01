@@ -71,6 +71,48 @@ const char *lastStr;
 int lastStrLoc=0;
 
 SEXP _goodFuns;
+static int _gfCap = 0;
+static char **_gfKey = NULL;
+
+static inline unsigned int gfHash(const char *s) {
+  unsigned int h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)(*s)) * 16777619u;
+  return h;
+}
+
+// hash set of _goodFuns, rebuilt (own copies) right after each assignment
+void rxGoodFunsBuild(void) {
+  int n = Rf_length(_goodFuns), cap = 64;
+  while (cap <= 2 * n) cap *= 2;
+  if (_gfKey != NULL) {
+    for (int j = 0; j < _gfCap; j++) if (_gfKey[j] != NULL) R_Free(_gfKey[j]);
+    R_Free(_gfKey);
+  }
+  _gfKey = rxMemTag(fixed, R_Calloc(cap, char *));
+  _gfCap = cap;
+  for (int j = 0; j < n; j++) {
+    const char *k = CHAR(STRING_ELT(_goodFuns, j));
+    unsigned int m = (unsigned int)cap - 1u, i = gfHash(k) & m;
+    while (_gfKey[i] != NULL && strcmp(_gfKey[i], k)) i = (i + 1u) & m;
+    if (_gfKey[i] == NULL) {
+      size_t l = strlen(k);
+      _gfKey[i] = rxMemTag(fixed, R_Calloc(l + 1, char));
+      memcpy(_gfKey[i], k, l + 1);
+    }
+  }
+}
+
+// is s one of _goodFuns?  (instead of a scan per printed node)
+int rxGoodFun(const char *s) {
+  if (_gfKey == NULL) return 0;
+  unsigned int m = (unsigned int)_gfCap - 1u, i = gfHash(s) & m;
+  while (_gfKey[i] != NULL) {
+    if (!strcmp(_gfKey[i], s)) return 1;
+    i = (i + 1u) & m;
+  }
+  return 0;
+}
+
 // rxImpureFun() names (and their C spellings) for the subject-level tags
 SEXP _rxScImpure = NULL;
 // rc_dup_str() copies: each its own allocation, so a copy held while more are
@@ -266,7 +308,53 @@ static inline int parseNodeAfterRecursion(nodeInfo ni, char *name, D_ParseNode *
   return 0;
 }
 
+// Precedence-chain nonterminals (logical_or_expression ... primary_expression and
+// their subrules) that no handler reacts to: walking one only resets tb.fn before
+// each child (setFunctionFlag) and visits its children, so do just that.
+static D_Symbol *_chainSym = NULL;
+static signed char *_chainIs = NULL;
+static unsigned int _chainN = 0;
+
+static inline int isChainName(const char *name) {
+  static const char *base[] = {"logical_or_expression", "logical_and_expression",
+    "equality_expression", "relational_expression", "additive_expression",
+    "multiplicative_expression", "unary_expression", "exponent_expression",
+    "primary_expression"};
+  if (!strcmp(name, "equality_expression0")) return 1;
+  for (int k = 0; k < (int)(sizeof(base)/sizeof(base[0])); k++) {
+    size_t n = strlen(base[k]);
+    if (!strncmp(name, base[k], n) && (name[n] == 0 || (name[n] == '_' && name[n + 1] == '_'))) return 1;
+  }
+  return 0;
+}
+
+static inline int isChainSym(D_ParserTables pt, int sym) {
+  if (_chainSym != pt.symbols || _chainN != pt.nsymbols) {
+    if (_chainIs != NULL) R_Free(_chainIs);
+    _chainIs = rxMemTag(fixed, R_Calloc(pt.nsymbols, signed char));
+    for (unsigned int k = 0; k < pt.nsymbols; k++) _chainIs[k] = -1;
+    _chainSym = pt.symbols;
+    _chainN = pt.nsymbols;
+  }
+  if (sym < 0 || (unsigned int)sym >= _chainN) return 0;
+  if (_chainIs[sym] < 0) {
+    _chainIs[sym] = (pt.symbols[sym].kind != D_SYMBOL_STRING &&
+                     pt.symbols[sym].kind != D_SYMBOL_REGEX &&
+                     pt.symbols[sym].kind != D_SYMBOL_TOKEN &&
+                     isChainName(pt.symbols[sym].name)) ? 1 : 0;
+  }
+  return _chainIs[sym];
+}
+
 void wprint_parsetree(D_ParserTables pt, D_ParseNode *pn, int depth, print_node_fn_t fn, void *client_data) {
+  if (isChainSym(pt, pn->symbol)) {
+    int nch0 = d_get_number_of_children(pn);
+    for (int k = 0; k < nch0; k++) {
+      tb.fn = 0;
+      wprint_parsetree(pt, d_get_child(pn, k), depth, fn, client_data);
+    }
+    return;
+  }
   char *name = (char*)pt.symbols[pn->symbol].name;
   nodeInfo ni;
   niReset(&ni);
@@ -355,6 +443,7 @@ void parseFree(int last) {
   lineFree(&sbDoseArgVar);
   lineFree(&sbDoseArgCtx);
   lineFree(&(tb.ss));
+  symHashReset();
   lineFree(&(tb.de));
   lineFree(&(tb.str));
   lineFree(&(tb.strVal));
@@ -466,6 +555,7 @@ void reset(void) {
   dupStrFree();
 
   lineIni(&(tb.ss));
+  symHashReset();
   lineIni(&(tb.de));
   lineIni(&(tb.str));
 
@@ -806,6 +896,7 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
      see the comment on _rxode2parse_preserve() in codegen.c for why this
      cannot be a PROTECT */
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
   {
     rxProtectGuard;
     SEXP ns = rxP(R_FindNamespace(rxP(Rf_mkString("rxode2"))));
@@ -1080,6 +1171,7 @@ char * rc_dup_str(const char *s, const char *e) {
 void transIniNull(void) {
   sNull(&(s_inits));
   lineNull(&(tb.ss));
+  symHashReset();
   lineNull(&(tb.de));
   lineNull(&(tb.str));
   lineNull(&(tb.strVal));
