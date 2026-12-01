@@ -385,6 +385,12 @@
   window start and stop.  The forward analytic FOCEi gradient
   (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
   percent for such fits.
+- Third-order sensitivities (`calcSens3`) now stop with an error when a
+  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter.
+  Only the fixed-time bioavailability (`f()`) event jump is implemented at
+  third order, so the third-order sensitivity states were silently wrong for a
+  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
+  are unchanged.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
