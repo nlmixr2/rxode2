@@ -497,13 +497,26 @@
 #' modifiers, output columns, etc.) is carried through unchanged.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
+#' @param vjp also return `vjpText`, the vector-Jacobian-product companion
+#'   (see [.rxAdjointVjpModel()]); `NULL` for delay models.
+#' @param hvp parameter names (need not be in `calcSens`) for the second-order
+#'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion.
+#' @param outputs named character vector of output expressions in the base
+#'   states and parameters (needs `hvp`); adds their directional derivatives and
+#'   Hessian-vector products to the companion.
+#' @param hess with `hvp`, also the scalar Hessian of \eqn{L^T F} over (base states,
+#'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
+#'   integer keeps only the leading `hess` base states and also returns
+#'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
-#'   `dx0Off` (the initial-condition derivative block, -1 if none).
+#'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
+#'   `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxAdjointExpand <- function(object, calcSens, stiff = FALSE) {
+.rxAdjointExpand <- function(object, calcSens, stiff = FALSE, vjp = FALSE,
+                             hvp = character(0), outputs = character(0), hess = FALSE) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
   # lines); the dosing modifiers (f/alag/rate/dur) remain as unconditional
@@ -521,6 +534,7 @@
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
+    if (.rxSEisZero(.d)) return("0")
     rxode2::rxFromSE(.d)
   }
   .odeLines <- vapply(
@@ -568,12 +582,11 @@
       }
     }
   }
+  .fxE <- matrix("0", .ns, .ns)
   for (i in seq_len(.ns)) {
     for (j in seq_len(.ns)) {
-      .fxLines <- c(
-        .fxLines,
-        sprintf("rx__adjFX_%d_%d__=%s", i - 1L, j - 1L, .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__")))
-      )
+      .fxE[i, j] <- .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"))
+      .fxLines <- c(.fxLines, sprintf("rx__adjFX_%d_%d__=%s", i - 1L, j - 1L, .fxE[i, j]))
     }
   }
   # F_p is built AFTER the delay scan so a param-dependent delay tau(p) can add
@@ -675,6 +688,7 @@
   # tau(p), the breaking-point term -(d f_i/d delay(y_j,tau)) * rxDelayD(y_j,tau)
   # * d tau/dp (dual of the forward-sens term in .rxDelaySensAugment).
   .fpLines <- character(0)
+  .fpE <- matrix("0", .ns, .np)
   for (i in seq_len(.ns)) {
     for (p in seq_len(.np)) {
       .fpExpr <- .fromSE(paste0("rx__df_", .st[i], "_dy_", calcSens[p], "__"))
@@ -684,6 +698,7 @@
           .fpExpr <- paste0(.fpExpr, "-(", .z$djac, ")*rxDelayD(", .z$stateJ, ",", .z$tau, ")*(", .dt, ")")
         }
       }
+      .fpE[i, p] <- .fpExpr
       .fpLines <- c(.fpLines, sprintf("rx__adjFP_%d_%d__=%s", i - 1L, p - 1L, .fpExpr))
     }
   }
@@ -885,6 +900,10 @@
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
   .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
   .drateLen <- if (.hasRateAdj) .ns * .np else 0L
+  .hvpText <- if (isTRUE(vjp) && !.hasDelayAdj && length(hvp)) {
+    .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
+  }
+  .vjpText <- if (isTRUE(vjp) && !.hasDelayAdj) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
   list(
     text = paste(
       c(
@@ -927,8 +946,158 @@
     dx0Off = if (.hasDx0Adj) .afterDelay + .dlagLen + .drateLen else -1L,
     hasDelay = .hasDelayAdj,
     nlhsAdj = .ns * .ns + .ns * .np,
-    sensOff = .ns
+    sensOff = .ns,
+    vjpText = .vjpText,
+    hvp = as.character(hvp),
+    # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
+    pairXText = if (isTRUE(vjp) && !.hasDelayAdj && length(hvp) && is.numeric(hess) && hess >= 1L) {
+      .hx <- seq_len(as.integer(hess))
+      c(.rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
+        .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE))
+    },
+    nh = length(hvp),
+    outputs = if (length(hvp)) outputs else character(0),
+    nOut = if (length(hvp)) length(outputs) else 0L,
+    hess = if (length(hvp) && (isTRUE(hess) || is.numeric(hess))) hess else FALSE
   )
+}
+
+#' Is a symengine expression the literal 0? (`rxFromSE()` would give "0"; skips its cost)
+#' @noRd
+.rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
+
+#' Text of the vector-Jacobian-product companion of an adjoint expansion
+#'
+#' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
+#' `d/dt = sum_i df_i/dy_j * rx__vjpL_<i>__` and `rx__vjpQ_<p>__` with
+#' `d/dt = sum_i df_i/dp * rx__vjpL_<i>__`, so one `dydt` call is a transposed
+#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.
+#' @param st base states
+#' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
+#' @return character vector of model lines
+#' @noRd
+.rxAdjointVjpText <- function(st, fxE, fpE) {
+  .ns <- length(st)
+  .sum <- function(.e) {
+    .nz <- which(!(.e %in% c("0", "0.0", "")))
+    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*rx__vjpL_", .nz - 1L, "__", collapse = "+")
+  }
+  c(
+    sprintf("d/dt(%s)=0", st),
+    vapply(seq_len(.ns), function(j) sprintf("d/dt(rx__vjpL_%d__)=%s", j - 1L, .sum(fxE[, j])), character(1)),
+    vapply(seq_len(ncol(fpE)), function(p) sprintf("d/dt(rx__vjpQ_%d__)=%s", p - 1L, .sum(fpE[, p])), character(1))
+  )
+}
+
+#' Does a base state's dosing modifier or initial value depend on each hvp parameter?
+#' @noRd
+.rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp) {
+  .ex <- c(mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model,
+    ifnotfound = list(NULL)), mget(st[hasIni], iniEnv, ifnotfound = list(NULL)))
+  .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
+  vapply(hvp, function(.p) {
+    .ps <- symengine::S(.rxSEres(.p))
+    any(vapply(.ex, function(.e) {
+      .d <- symengine::D(.e, .ps)
+      !identical(rxode2::rxFromSE(.d), "0")
+    }, logical(1)))
+  }, logical(1))
+}
+
+#' Second-order block of the VJP companion
+#'
+#' Inputs `rx__hvpWy_<j>__`, `rx__hvpWp_<k>__` (derivative 0), then
+#' `rx__hvpOy_<j>__` / `rx__hvpOp_<k>__` = the `(y, hvp)` Hessian of
+#' `sum_i rx__vjpL_<i>__ f_i` times `(Wy, Wp)`, `rx__jvpO_<j>__` = `F_y Wy +
+#' F_hvp Wp`, the constant flags `rx__hvpDep_<k>__`, and for each output `G_k`:
+#' `rx__ojvO_<k>__`, `rx__ohvO_<k>_<j>__` (k-major), `rx__ohvP_<k>_<m>__`
+#' (k-major).  Structural zeros are dropped.
+#' @param model pruned model environment (holds `rx__d_dt_<state>__`)
+#' @param st base states
+#' @param hvp parameter names
+#' @param dep logical per `hvp`: a dosing modifier or initial value depends on it
+#' @param outputs output expressions
+#' @param hess append `rx__hessO_<a>_<b>__`, the upper triangle of the `(y, hvp)`
+#'   Hessian of `sum_i rx__vjpL_<i>__ f_i`; an integer keeps only the leading `hess`
+#'   states (rows and columns)
+#' @return character vector of model lines
+#' @noRd
+.rxAdjointHvpText <- function(model, st, hvp, dep = logical(length(hvp)), outputs = character(0), hess = FALSE,
+                              hessOnly = FALSE) {
+  .ns <- length(st)
+  .nh <- length(hvp)
+  .vars <- c(st, hvp)
+  .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
+  .isZero <- function(.x) .x %in% c("0", "0.0", "")
+  .sumT <- function(.t) if (length(.t)) paste(.t, collapse = "+") else "0"
+  .nv <- length(.vars)
+  .hb <- if (isTRUE(hess)) .ns else if (is.numeric(hess)) as.integer(hess) else 0L
+  .hs <- vector("list", .nv * .nv)   # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
+  .second <- function(.e, .wt, .rec = FALSE) {
+    .jv <- character(0)
+    .hr <- vector("list", length(.vars))
+    for (u in seq_along(.vars)) {
+      .d1 <- symengine::D(.e, .sym[[u]])
+      if (.rxSEisZero(.d1)) next
+      .d1s <- rxode2::rxFromSE(.d1)
+      if (.isZero(.d1s)) next
+      .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
+      for (r in seq_along(.vars)) {
+        .d2 <- symengine::D(.d1, .sym[[r]])
+        if (.rxSEisZero(.d2)) next
+        .d2 <- rxode2::rxFromSE(.d2) # rxFromSE() takes its argument unevaluated
+        if (.isZero(.d2)) next
+        .hr[[r]] <- c(.hr[[r]], sprintf("(%s)*%s%s", .d2, .w[u], .wt))
+        if (.rec && u <= r) .hs[[(u - 1L) * .nv + r]] <<- c(.hs[[(u - 1L) * .nv + r]], sprintf("(%s)%s", .d2, .wt))
+      }
+    }
+    list(jv = .jv, hr = .hr)
+  }
+  .terms <- vector("list", length(.vars))
+  .jvp <- rep("0", .ns)
+  for (i in seq_len(if (hessOnly) .hb else .ns)) {
+    .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
+    if (!inherits(.f, "Basic")) next
+    .s <- .second(.f, sprintf("*rx__vjpL_%d__", i - 1L), i <= .hb)
+    .jvp[i] <- .sumT(.s$jv)
+    .terms <- Map(c, .terms, .s$hr)
+  }
+  .rhs <- vapply(.terms, .sumT, character(1))
+  .out <- if (hessOnly) character(0) else c(
+    sprintf("d/dt(%s)=0", .w),
+    sprintf("d/dt(rx__hvpOy_%d__)=%s", seq_len(.ns) - 1L, .rhs[seq_len(.ns)]),
+    if (.nh) sprintf("d/dt(rx__hvpOp_%d__)=%s", seq_len(.nh) - 1L, .rhs[.ns + seq_len(.nh)]),
+    sprintf("d/dt(rx__jvpO_%d__)=%s", seq_len(.ns) - 1L, .jvp),
+    if (.nh) sprintf("d/dt(rx__hvpDep_%d__)=%d", seq_len(.nh) - 1L, as.integer(dep))
+  )
+  .nOut <- if (hessOnly) 0L else length(outputs)
+  if (.nOut) {
+    # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
+    # derivatives of an unknown function rxFromSE() writes as finite differences
+    .g <- lapply(outputs, function(.x) symengine::S(rxode2::rxToSE(.x)))
+    .so <- lapply(.g, .second, .wt = "")
+    .oj <- vapply(.so, function(.s) .sumT(.s$jv), character(1))
+    .oy <- unlist(lapply(.so, function(.s) vapply(.s$hr[seq_len(.ns)], .sumT, character(1))))
+    .op <- unlist(lapply(.so, function(.s) vapply(.s$hr[.ns + seq_len(.nh)], .sumT, character(1))))
+    .k <- seq_len(.nOut) - 1L
+    .out <- c(
+      .out,
+      sprintf("d/dt(rx__ojvO_%d__)=%s", .k, .oj),
+      sprintf("d/dt(rx__ohvO_%d_%d__)=%s", rep(.k, each = .ns), rep(seq_len(.ns) - 1L, .nOut), .oy),
+      if (.nh) sprintf("d/dt(rx__ohvP_%d_%d__)=%s", rep(.k, each = .nh), rep(seq_len(.nh) - 1L, .nOut), .op)
+    )
+  }
+  if (.hb > 0L) {
+    .iv <- c(seq_len(.hb), .ns + seq_len(.nh))   # Hessian variables: leading states, hvp
+    .m <- length(.iv)
+    .ut <- which(upper.tri(diag(.m), diag = TRUE), arr.ind = TRUE)
+    .ut <- .ut[order(.ut[, 1], .ut[, 2]), , drop = FALSE]   # row-major upper triangle
+    .out <- c(.out, sprintf("d/dt(rx__hessO_%d_%d__)=%s", .ut[, 1] - 1L, .ut[, 2] - 1L,
+      vapply(seq_len(nrow(.ut)), function(.k) .sumT(.hs[[(.iv[.ut[.k, 1]] - 1L) * .nv + .iv[.ut[.k, 2]]]]), character(1))))
+  }
+  .out
 }
 
 ## Dosing modifiers with a non-zero parameter derivative in an adjoint
@@ -950,6 +1119,35 @@
     if (any(.nz$Drate %in% .prop$rateCmt)) "rate()",
     if (any(.nz$Drate %in% .prop$durCmt)) "dur()"
   )
+}
+
+#' Compile the vector-Jacobian-product companion of an adjoint model
+#'
+#' @param object compiled adjoint-expanded model (the solve's model)
+#' @param vjpText `vjpText` from [.rxAdjointExpand()]
+#' @param optExpression share common subexpressions with [rxOptExpr()]
+#' @return compiled companion model, whose parameters match `object`'s order
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxAdjointVjpModel <- function(object, vjpText, optExpression = TRUE) {
+  .par <- rxModelVars(object)$params
+  .body <- paste(vjpText, collapse = "\n")
+  # the expanded derivatives share most of their factors; rxOptExpr() computes each once
+  if (isTRUE(optExpression)) {
+    .body <- tryCatch(rxOptExpr(.body, "adjoint VJP model"), error = function(e) .body)
+  }
+  .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .body), collapse = "\n")
+  # long straight-line code: -O1 compiles faster and runs as fast as the default -O3
+  .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+  on.exit(options(.op), add = TRUE)
+  .m <- rxode2(.txt)
+  .p2 <- rxModelVars(.m)$params
+  if (!identical(.p2[seq_along(.par)], .par)) {
+    stop("the VJP companion's parameters do not match the model's", call. = FALSE)
+  }
+  rxDynLoad(.m)
+  .m
 }
 
 ## Cached build + solve convenience for the in-engine discrete adjoint ----------
