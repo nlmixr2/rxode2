@@ -77,6 +77,8 @@ rxTest({
       expect_error(rxSolve(.sym, .p, .d, returnType = "data.frame"), "symmetric")
       ## events as the second argument
       expect_error(rxSolve(.sym, .d, .p, returnType = "data.frame"), "symmetric")
+      ## a translated table carries classic codes
+      expect_error(rxSolve(.sym, .p, etTrans(.d, .sym), returnType = "data.frame"), "symmetric")
       expect_error(rxSolve(.full, .p, .d, returnType = "data.frame"), NA)
     }
     ## compartment turn-off and ordinary doses are exact on the symmetric layout

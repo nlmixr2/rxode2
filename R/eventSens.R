@@ -1417,6 +1417,9 @@
 
 #' Integer evid codes of an event column (numeric, `rxEvid`, or text)
 #'
+#' Classic (internal, `>= 100`) codes are read too: a replace/multiply record
+#' gives 5/6 and a compartment turn-off gives -2.
+#'
 #' @param ev evid column or `NULL`.
 #' @return integer vector (`NA` where not a code).
 #' @noRd
@@ -1425,10 +1428,11 @@
     return(integer(0))
   }
   .u <- unclass(ev)
-  if (is.numeric(.u)) {
-    return(as.integer(.u))
-  }
-  suppressWarnings(as.integer(as.character(ev)))
+  .e <- if (is.numeric(.u)) as.integer(.u) else suppressWarnings(as.integer(as.character(ev)))
+  .cl <- !is.na(.e) & .e >= 100L
+  .rateI <- (.e[.cl] %/% 10000L) %% 10L
+  .e[.cl] <- ifelse(.rateI == 4L, 5L, ifelse(.rateI == 5L, 6L, ifelse(.e[.cl] %% 100L == 30L, -2L, 1L)))
+  .e
 }
 
 #' Refuse symmetric second-order sensitivity models where event jumps need them
