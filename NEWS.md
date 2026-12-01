@@ -15,6 +15,11 @@
   packages reach the same sweep through the C entries `rxode2AdjSeedSet()`,
   `rxode2AdjLayout()` and `rxode2AdjLayoutSwap()`.  Solves without a seed
   are unchanged.
+- `rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()` (C entries) give the calling
+  thread its own seeded-adjoint state (seed callback and adjoint layout), so a
+  downstream package can run seeded subject solves on several threads with
+  different callbacks and layouts.  The copies are kept per rxode2 thread slot,
+  not in thread-local storage.  Nothing changes unless they are called.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

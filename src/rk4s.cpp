@@ -8012,14 +8012,99 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // solve the callback returns one covector per observation (evid 0) over the base
 // states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
 // instead of the rx__sens_* slots and sets ok[cSub] = 1.
-static rxAdjSeedFn_t _rxAdjSeedFn = NULL;
-static void *_rxAdjSeedCtx = NULL;
-static double *_rxAdjSeedOut = NULL;
-static int *_rxAdjSeedOk = NULL;
-extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
-  _rxAdjSeedFn = fn; _rxAdjSeedCtx = ctx; _rxAdjSeedOut = out; _rxAdjSeedOk = ok;
+// The setting is per-solve adjoint state: one process-global copy, and a copy per
+// thread slot for a thread between rxode2AdjTlsBegin() and rxode2AdjTlsEnd().
+struct rk4sAdjSt {
+  rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
+  bool on = false;      // slot copy in use
+  bool layOn = false;   // slot copy only: lay replaces the op's layout in ind_rk4s_0
+  int lay[RXADJ_LAY_N] = {0};
+};
+// Slots are indexed by the thread's rxode2 id (setRxThreadId(), else the OpenMP
+// thread number) and hold heap copies, so there is no thread-local storage.  A slot
+// is written only by its own thread; rxode2AdjTlsFreeAll() frees them at unload.
+#define RXADJ_SLOTS 1024
+static rk4sAdjSt _rxAdjG;
+static rk4sAdjSt *_rxAdjSlot[RXADJ_SLOTS] = {NULL};
+static inline int rk4sAdjTid() {
+#ifdef _OPENMP
+  int t = getRxThreadId();
+  return t >= 0 ? t : omp_get_thread_num();
+#else
+  return 0;
+#endif
 }
-static inline bool rk4sSeedActive() { return _rxAdjSeedFn != NULL && _rxAdjSeedOut != NULL; }
+// this thread's slot copy, NULL when it has none in use
+static inline rk4sAdjSt *rk4sAdjMine() {
+  const int t = rk4sAdjTid();
+  if (t < 0 || t >= RXADJ_SLOTS) return NULL;
+  rk4sAdjSt *s = _rxAdjSlot[t];
+  return (s != NULL && s->on) ? s : NULL;
+}
+static inline rk4sAdjSt &rk4sAdj() { rk4sAdjSt *s = rk4sAdjMine(); return s != NULL ? *s : _rxAdjG; }
+extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
+  rk4sAdjSt &A = rk4sAdj();
+  A.seedFn = fn; A.seedCtx = ctx; A.seedOut = out; A.seedOk = ok;
+}
+static inline bool rk4sSeedActive() { const rk4sAdjSt &A = rk4sAdj(); return A.seedFn != NULL && A.seedOut != NULL; }
+// Per-thread adjoint state: from rxode2AdjTlsBegin() to rxode2AdjTlsEnd() the
+// setters and the rk4s-family solves on the calling thread use its own copy (inherit
+// != 0: starting from the global one, else empty), so a caller's team can run seeded
+// subject solves (ind_solve on each thread) with different callbacks and layouts.
+// Returns 0 (the thread keeps the global state) when its id is past the slots.
+extern "C" int rxode2AdjTlsBegin(int inherit) {
+  const int t = rk4sAdjTid();
+  if (t < 0 || t >= RXADJ_SLOTS) return 0;
+  rk4sAdjSt *s = _rxAdjSlot[t];
+  if (s == NULL) s = _rxAdjSlot[t] = rxMemTag(adjointSweep, new rk4sAdjSt());
+  if (inherit) *s = _rxAdjG; else *s = rk4sAdjSt();
+  s->layOn = false;
+  s->on = true;
+  return 1;
+}
+extern "C" void rxode2AdjTlsEnd(void) {
+  rk4sAdjSt *s = rk4sAdjMine();
+  if (s != NULL) *s = rk4sAdjSt();
+}
+// R_unload_rxode2 (no solve runs then)
+extern "C" void rxode2AdjTlsFreeAll(void) {
+  for (int t = 0; t < RXADJ_SLOTS; ++t) {
+    delete _rxAdjSlot[t];
+    _rxAdjSlot[t] = NULL;
+  }
+}
+extern "C" void rxAdjLayGet(const rx_solving_options *op, int *lay);
+extern "C" void rxAdjLaySet(rx_solving_options *op, const int *lay);
+// rxode2AdjLayoutSwap() on a thread with its own state: exchange lay with the thread's
+// layout (initially op's); 0 when the thread has none (the swap then goes to op)
+extern "C" int rk4sAdjTlsLaySwap(const rx_solving_options *op, int *lay) {
+  rk4sAdjSt *s = rk4sAdjMine();
+  if (s == NULL) return 0;
+  int cur[RXADJ_LAY_N];
+  if (s->layOn) std::copy(s->lay, s->lay + RXADJ_LAY_N, cur); else rxAdjLayGet(op, cur);
+  std::copy(lay, lay + RXADJ_LAY_N, s->lay);
+  std::copy(cur, cur + RXADJ_LAY_N, lay);
+  s->layOn = true;
+  return 1;
+}
+// a thread with its own adjoint layout solves on a copy of op carrying it; the
+// solve's failure flags go back to op
+template <class Solve>
+static inline void rk4sOnLay(rx_solving_options *op, Solve solve) {
+  const rk4sAdjSt *s = rk4sAdjMine();
+  if (s == NULL || !s->layOn) { solve(op); return; }
+  rx_solving_options o = *op;
+  rxAdjLaySet(&o, s->lay);
+  solve(&o);
+  if (o.badSolve) {
+#pragma omp atomic write
+    op->badSolve = 1;
+  }
+  if (o.abort) {
+#pragma omp atomic write
+    op->abort = 1;
+  }
+}
 
 // The window-start ss=1 geometric series of costate lam: series(nu, tol) sums
 // sum_g (M^T)^g nu until |nu|_1 < tol.  A full-trajectory sweep starts from a unit
@@ -8513,7 +8598,8 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
     const double *z = getSolve(obsI[o]);
     for (int q = 0; q < neq; ++q) zObs[(size_t)o * neq + q] = z[q];
   }
-  return _rxAdjSeedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, _rxAdjSeedCtx) == 0;
+  const rk4sAdjSt &A = rk4sAdj();
+  return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
 // Seeded, delay(): one sweep per observation (the anticipating term needs each
@@ -8600,8 +8686,9 @@ static void rk4sSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int 
     fin(lam, mu);
     g = mu;
   }
-  std::copy(g.begin(), g.end(), _rxAdjSeedOut + (size_t)cSub * np);
-  if (_rxAdjSeedOk != NULL) _rxAdjSeedOk[cSub] = 1;
+  const rk4sAdjSt &A = rk4sAdj();
+  std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
+  if (A.seedOk != NULL) A.seedOk[cSub] = 1;
 }
 
 // rk4sSweeps of a ros / radau / composite fill: the event jumps and the ss IC
@@ -9273,9 +9360,8 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     });
 }
 
-extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
-                           t_dydt c_dydt, t_update_inis u_inis) {
-  rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
+                        t_dydt c_dydt, t_update_inis u_inis) {
   clock_t t0 = clock();
   int i;
   int istate = 1;
@@ -9802,6 +9888,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
 }
 
+extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
+                           t_dydt c_dydt, t_update_inis u_inis) {
+  rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+  rk4sOnLay(op, [&](rx_solving_options *o) { ind_rk4s_00(rx, o, solveid, neq, c_dydt, u_inis); });
+}
+
 extern "C" void ind_rk4s(rx_solve *rx, int solveid,
                          t_dydt c_dydt, t_update_inis u_inis){
   rx_solving_options *op = rx->op;
@@ -9924,5 +10016,117 @@ extern "C" SEXP _rxode2_rxAdjSeedFixedGet(void) {
   return ret;
 }
 
-#endif // IN_PAR_SOLVE
+// Test hook: re-solve every subject of the set-up solve (rxSolve(.setupOnly = 1L)) in an
+// OpenMP team of nThreads, each subject on its thread's own adjoint state
+// (rxode2AdjTlsBegin(inherit)) with its own seed callback, cover and layout.
+// specs[[id + 1]]: list(cover = nObs x nBase row-major, lay = NULL or the RXADJ_LAY_N
+// layout); gLay: NULL or a layout put into the global op for the drive.  Returns
+// list(grad = nsub x np, ok, nObs, tid = the OpenMP thread of each subject).
+struct rk4sTlsSub {
+  const double *cov = NULL; R_xlen_t nCov = 0;
+  int np = 0, nObs = -1, tid = 0;
+  bool layOn = false;
+  int lay[RXADJ_LAY_N] = {0};
+};
+static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs, int neq,
+                     double *cover, int nBase, void *ctx) {
+  (void)cSub; (void)tObs; (void)zObs; (void)neq;
+  rk4sTlsSub &S = *(rk4sTlsSub *)ctx;
+  S.nObs = nObs;
+  if ((R_xlen_t)nObs * nBase != S.nCov) return 1;
+  std::copy(S.cov, S.cov + S.nCov, cover);
+  return 0;
+}
+static SEXP rk4sTlsEl(SEXP l, const char *nm) {
+  SEXP n = Rf_getAttrib(l, R_NamesSymbol);
+  for (int i = 0; i < Rf_length(l); ++i) if (!strcmp(CHAR(STRING_ELT(n, i)), nm)) return VECTOR_ELT(l, i);
+  return R_NilValue;
+}
+extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS, SEXP gLayS) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
+  rx_solving_options *op = rx->op;
+  const int nsolve = (int)(rx->nsim * rx->nsub);
+  if (Rf_length(specs) != nsolve) Rf_error("one spec per subject");
+  int nt = Rf_asInteger(nThreadsS), inherit = Rf_asInteger(inheritS);
+  if (nt < 1) nt = 1;
+  if (op->cores > 0 && nt > op->cores) nt = op->cores;
+  const bool gOn = !Rf_isNull(gLayS) && TYPEOF(gLayS) == INTSXP && Rf_length(gLayS) == RXADJ_LAY_N;
+  std::vector<rk4sTlsSub> S(nsolve);
+  int np = gOn ? INTEGER(gLayS)[2] : op->adjNp;
+  for (int i = 0; i < nsolve; ++i) {
+    SEXP e = VECTOR_ELT(specs, i), v = rk4sTlsEl(e, "cover");
+    rk4sTlsSub &s = S[i];
+    if (TYPEOF(v) != REALSXP) Rf_error("cover");
+    s.cov = REAL(v); s.nCov = Rf_xlength(v);
+    v = rk4sTlsEl(e, "lay");
+    if (!Rf_isNull(v)) {
+      if (TYPEOF(v) != INTSXP || Rf_length(v) != RXADJ_LAY_N) Rf_error("lay");
+      s.layOn = true;
+      std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
+      if (np <= 0) np = s.lay[2];
+      if (s.lay[0] == 1 && s.lay[2] != np) Rf_error("every layout needs the same np");
+    }
+  }
+  if (np < 0) np = 0;
+  // out rows by subject id, np wide (the sweep writes out[cSub*np])
+  std::vector<double> out((size_t)nsolve * np, 0.0);
+  std::vector<int> ok(nsolve, 0);
+  int gSave[RXADJ_LAY_N];
+  if (gOn) { rxAdjLayGet(op, gSave); rxAdjLaySet(op, INTEGER(gLayS)); }
+  assignFuns();
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nt)
+#endif
+  {
+#ifdef _OPENMP
+    setRxThreadId(omp_get_thread_num());
+#pragma omp for schedule(static, 1)
+#endif
+    for (int pos = 0; pos < nsolve; ++pos) {
+      const int id = rxDriveTeamId(rx, pos);
+      rk4sTlsSub &s = S[id];
+#ifdef _OPENMP
+      s.tid = omp_get_thread_num();
+#endif
+      rxode2AdjTlsBegin(inherit);
+      rxode2AdjSeedSet(rk4sTlsCb, &s, out.data(), ok.data());
+      int lay[RXADJ_LAY_N];
+      if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
+      ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
+      if (s.layOn) rxode2AdjLayoutSwap(op, lay);
+      rxode2AdjTlsEnd();
+    }
+#ifdef _OPENMP
+    setRxThreadId(-1);
+#endif
+  }
+  if (gOn) rxAdjLaySet(op, gSave);
+  rxProtect pr;
+  SEXP grad = pr.protect(Rf_allocMatrix(REALSXP, nsolve, np));
+  SEXP okS = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  SEXP nObs = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  SEXP tid = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  for (int i = 0; i < nsolve; ++i) {
+    for (int p = 0; p < np; ++p) REAL(grad)[i + (R_xlen_t)p * nsolve] = out[(size_t)i * np + p];
+    INTEGER(okS)[i] = ok[i]; INTEGER(nObs)[i] = S[i].nObs; INTEGER(tid)[i] = S[i].tid;
+  }
+  SEXP ret = pr.protect(Rf_allocVector(VECSXP, 4));
+  SEXP nm = pr.protect(Rf_allocVector(STRSXP, 4));
+  const char *nms[4] = {"grad", "ok", "nObs", "tid"};
+  SEXP els[4] = {grad, okS, nObs, tid};
+  for (int i = 0; i < 4; ++i) { SET_VECTOR_ELT(ret, i, els[i]); SET_STRING_ELT(nm, i, Rf_mkChar(nms[i])); }
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
+// Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
+extern "C" SEXP _rxode2_rxAdjOpLay(void) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->op == NULL) return R_NilValue;
+  rxProtect pr;
+  SEXP r = pr.protect(Rf_allocVector(INTSXP, RXADJ_LAY_N));
+  rxAdjLayGet(rx->op, INTEGER(r));
+  return r;
+}
 
+#endif // IN_PAR_SOLVE

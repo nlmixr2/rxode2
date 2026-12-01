@@ -938,6 +938,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     invCdfMemo = "invCdfMemo (per-thread inverse-CDF memo)",
     adjointWork = "adjointWork (per-thread adjoint backward-work arena)",
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
+    adjointSweep = "adjointSweep (seeded adjoint per-thread state, when on)",
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",

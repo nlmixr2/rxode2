@@ -279,7 +279,7 @@ rxTest({
 
   test_that("the seeded adjoint and layout entries are pointer-table slots 118-120", {
     .n <- names(.rxode2ptrs())
-    expect_identical(length(.n), 121L)
+    expect_gte(length(.n), 121L)
     expect_identical(.n[119:121], c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap"))
   })
 

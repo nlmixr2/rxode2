@@ -9835,18 +9835,31 @@ extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay) {
   }
 }
 
-// Exchange lay (rxode2AdjLayout's format) with op's adjoint layout and method: a
-// second call with the same array restores op.  op->stiff2 (a composite's
-// secondary method) is not part of the layout and is left as it is.
-extern "C" void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay) {
-  int cur[RXADJ_LAY_N] = {op->adjoint, op->adjNbase, op->adjNp, op->adjFxOff, op->adjFpOff,
-                          op->adjDfOff, op->adjJpOff, op->adjJyOff, op->adjFxdOff, op->adjTauOff,
-                          op->adjDtauOff, op->adjDlagOff, op->adjDrateOff, op->adjSensOff, op->stiff,
-                          op->adjDx0Off};
+// op's adjoint layout and method in rxode2AdjLayout's format, and back
+extern "C" void rxAdjLayGet(const rx_solving_options *op, int *lay) {
+  const int cur[RXADJ_LAY_N] = {op->adjoint, op->adjNbase, op->adjNp, op->adjFxOff, op->adjFpOff,
+                                op->adjDfOff, op->adjJpOff, op->adjJyOff, op->adjFxdOff, op->adjTauOff,
+                                op->adjDtauOff, op->adjDlagOff, op->adjDrateOff, op->adjSensOff, op->stiff,
+                                op->adjDx0Off};
+  for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = cur[i];
+}
+extern "C" void rxAdjLaySet(rx_solving_options *op, const int *lay) {
   op->adjoint = lay[0]; op->adjNbase = lay[1]; op->adjNp = lay[2]; op->adjFxOff = lay[3];
   op->adjFpOff = lay[4]; op->adjDfOff = lay[5]; op->adjJpOff = lay[6]; op->adjJyOff = lay[7];
   op->adjFxdOff = lay[8]; op->adjTauOff = lay[9]; op->adjDtauOff = lay[10];
   op->adjDlagOff = lay[11]; op->adjDrateOff = lay[12]; op->adjSensOff = lay[13]; op->stiff = lay[14];
   op->adjDx0Off = lay[15];
+}
+extern "C" int rk4sAdjTlsLaySwap(const rx_solving_options *op, int *lay);
+// Exchange lay (rxode2AdjLayout's format) with op's adjoint layout and method: a
+// second call with the same array restores op.  op->stiff2 (a composite's
+// secondary method) is not part of the layout and is left as it is.  On a thread
+// with its own adjoint state (rxode2AdjTlsBegin) the exchange is with that
+// thread's layout, and op is not touched.
+extern "C" void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay) {
+  if (rk4sAdjTlsLaySwap(op, lay)) return;
+  int cur[RXADJ_LAY_N];
+  rxAdjLayGet(op, cur);
+  rxAdjLaySet(op, lay);
   for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = cur[i];
 }

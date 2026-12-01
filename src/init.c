@@ -308,6 +308,8 @@ SEXP _rxode2_rxAdjointSweep(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP
 SEXP _rxode2_rxSetErrNeq(SEXP);
 SEXP _rxode2_rxAdjSeedFixedSet(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedFixedGet(void);
+SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjOpLay(void);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
 SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
@@ -712,8 +714,10 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjSeedSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjSeedSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayout, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutSwapPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayoutSwap, R_NilValue, R_NilValue));
+  SEXP rxode2AdjTlsBeginPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsBegin, R_NilValue, R_NilValue));
+  SEXP rxode2AdjTlsEndPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsEnd, R_NilValue, R_NilValue));
 
-#define nVec 121
+#define nVec 123
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -836,6 +840,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 118, rxode2AdjSeedSetPtr);
   SET_VECTOR_ELT(ret, 119, rxode2AdjLayoutPtr);
   SET_VECTOR_ELT(ret, 120, rxode2AdjLayoutSwapPtr);
+  SET_VECTOR_ELT(ret, 121, rxode2AdjTlsBeginPtr);
+  SET_VECTOR_ELT(ret, 122, rxode2AdjTlsEndPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -967,6 +973,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2AdjSeedSet"));
   SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2AdjLayout"));
   SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2AdjLayoutSwap"));
+  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2AdjTlsBegin"));
+  SET_STRING_ELT(retN, 122, Rf_mkChar("rxode2AdjTlsEnd"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1181,6 +1189,8 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSetErrNeq", (DL_FUNC) &_rxode2_rxSetErrNeq, 1},
     {"_rxode2_rxAdjSeedFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedFixedSet, 3},
     {"_rxode2_rxAdjSeedFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedFixedGet, 0},
+    {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 4},
+    {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},
@@ -1494,7 +1504,9 @@ void rxOptionsFree(void);
 void gFree(void);
 void rxFreeLast(void);
 void rxGpuSolveFreeAll(void);
+void rxode2AdjTlsFreeAll(void);
 void R_unload_rxode2(DllInfo *info){
+  rxode2AdjTlsFreeAll();
   gFree();
   rxGpuSolveFreeAll();
   rxOptionsFree();
