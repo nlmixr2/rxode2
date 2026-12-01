@@ -279,7 +279,8 @@ rxTest({
     .rS <- do.call(.rxAdjointSeeded, c(list(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, pairs = .pairs(B, TRUE)), .so))
     expect_equal(.rS$ok, 1L)
     expect_true(all(is.finite(.rS$pair)))
-    .evS2 <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(amt = 160, cmt = "depot", ii = 12, ss = 1, time = 12) |>
+    .evS2 <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
+      et(amt = 160, cmt = "depot", ii = 12, ss = 1, time = 12) |>
       et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
     .rS2 <- do.call(.rxAdjointSeeded, c(list(B$m, .prm, .evS2, .cC, B$x$np, vjp = B$v, pairs = .pairs(B, TRUE)), .so))
     expect_equal(.rS2$ok, 1L)
@@ -334,8 +335,16 @@ rxTest({
       d$id <- 1L
       d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, evid = 0L, id = 1L))
       d <- d[order(d$time, -d$evid), ]
-      as.data.frame(rxSolve(.mr, p, d, method = "dop853", atol = 1e-13, rtol = 1e-13,
-        returnType = "data.frame", addDosing = FALSE))
+      as.data.frame(rxSolve(
+        .mr,
+        p,
+        d,
+        method = "dop853",
+        atol = 1e-13,
+        rtol = 1e-13,
+        returnType = "data.frame",
+        addDosing = FALSE
+      ))
     }
     .J <- function(p) {
       d <- data.frame(time = numeric(0), cmt = character(0), amt = numeric(0), evid = integer(0))
@@ -351,9 +360,11 @@ rxTest({
         xp["depot"] <- xp["depot"] + A * Fv
         df <- .fx(xm, p) - .fx(xp, p)
         d <- rbind(d, data.frame(time = tk, cmt = "depot", amt = A, evid = 1L))
-        for (a in .dirs) for (i in .st) {
-          j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
-          if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .sa(i, a), amt = j, evid = 1L))
+        for (a in .dirs) {
+          for (i in .st) {
+            j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
+            if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .sa(i, a), amt = j, evid = 1L))
+          }
         }
       }
       s <- .sol(p, d, .obs)
@@ -368,7 +379,6 @@ rxTest({
       expect_lt(.rel, .e$tol)
     }
   })
-
 
   # S-jump at infusion windows (modeled dur()/rate(), data rate/duration) into a state with
   # F(h), lag(h) and rate/dur(h), and at two boluses in one step: the seeded gradient of
@@ -387,7 +397,9 @@ rxTest({
     .bol <- data.frame(t0 = c(12, 12), A = c(30, 20))
     .nw <- nrow(.inf)
     .Sx <- function(j, a) {
-      if (j != "depot") return(.scn(j, a))
+      if (j != "depot") {
+        return(.scn(j, a))
+      }
       sprintf("(%s + %s)", .scn(j, a), paste(sprintf("r_%d_%s*u_%d", seq_len(.nw), a, seq_len(.nw)), collapse = " + "))
     }
     .rpar <- as.vector(outer(seq_len(.nw), .dirs, function(w, a) sprintf("r_%d_%s", w, a)))
@@ -400,21 +412,47 @@ rxTest({
       d$id <- 1L
       d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, rate = 0, evid = 0L, id = 1L))
       d <- d[order(d$time, -d$evid), ]
-      as.data.frame(rxSolve(.mr, p, d, method = "dop853", atol = 1e-13, rtol = 1e-13, returnType = "data.frame",
-        addDosing = FALSE))
+      as.data.frame(rxSolve(
+        .mr,
+        p,
+        d,
+        method = "dop853",
+        atol = 1e-13,
+        rtol = 1e-13,
+        returnType = "data.frame",
+        addDosing = FALSE
+      ))
     }
     for (kind in c("dur", "rate", "drate", "ddur")) {
       .Qe <- switch(kind, dur = "exp(tq+eQ)*(1+0.3*eF)", rate = "exp(tq+eQ+0.2*eL)", "exp(tq+eQ)")
-      .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, tq = switch(kind, dur = log(1.5), rate = log(60), 0),
-        eF = 0.15, eL = 0.1, eQ = 0.12, ecl = 0.05)
-      .ev <- switch(kind,
+      .prm <- c(
+        tka = 0.3,
+        tcl = 1.5,
+        km = 20,
+        tlag = -0.4,
+        tf = 0.2,
+        tq = switch(kind, dur = log(1.5), rate = log(60), 0),
+        eF = 0.15,
+        eL = 0.1,
+        eQ = 0.12,
+        ecl = 0.05
+      )
+      .ev <- switch(
+        kind,
         dur = et(amt = 100, rate = -2, cmt = "depot") |> et(amt = 50, rate = -2, cmt = "depot", time = 6),
         rate = et(amt = 100, rate = -1, cmt = "depot") |> et(amt = 50, rate = -1, cmt = "depot", time = 6),
         drate = et(amt = 100, rate = 60, cmt = "depot") |> et(amt = 50, rate = 40, cmt = "depot", time = 6),
-        ddur = et(amt = 100, dur = 2, cmt = "depot") |> et(amt = 50, dur = 1.5, cmt = "depot", time = 6))
+        ddur = et(amt = 100, dur = 2, cmt = "depot") |> et(amt = 50, dur = 1.5, cmt = "depot", time = 6)
+      )
       .ev <- .ev |> et(amt = 30, cmt = "depot", time = 12) |> et(amt = 20, cmt = "depot", time = 12) |> et(.obs)
-      .txtK <- paste(c(.txt, if (kind == "dur") sprintf("dur(depot) = %s", .Qe),
-        if (kind == "rate") sprintf("rate(depot) = %s", .Qe)), collapse = "\n")
+      .txtK <- paste(
+        c(
+          .txt,
+          if (kind == "dur") sprintf("dur(depot) = %s", .Qe),
+          if (kind == "rate") sprintf("rate(depot) = %s", .Qe)
+        ),
+        collapse = "\n"
+      )
       list2env(.adjSjBuild(environment(), .dirs, length(.obs), .txtK), environment())
       expect_equal(.x$st, .base)
       .J <- function(p) {
@@ -429,16 +467,47 @@ rxTest({
         for (w in seq_len(.nw)) {
           A <- .inf$A[w]
           t1 <- .inf$t0[w] + L
-          if (kind == "dur") { R <- Fv * A / Q; Dl <- Q; Ra <- A * (Fa / Q - Fv * Qa / Q^2); Da <- Qa }
-          if (kind == "rate") { R <- Q; Dl <- Fv * A / Q; Ra <- Qa; Da <- A * (Fa / Q - Fv * Qa / Q^2) }
-          if (kind == "drate") { R <- .inf$r[w]; Dl <- Fv * A / R; Ra <- 0 * Fa; Da <- Fa * A / R }
-          if (kind == "ddur") { Dl <- .inf$d[w]; R <- Fv * A / Dl; Ra <- Fa * A / Dl; Da <- 0 * Fa }
-          d <- rbind(d, data.frame(time = t1, cmt = "depot", amt = R * Dl, rate = R, evid = 1L),
-            data.frame(time = t1, cmt = sprintf("u_%d", w), amt = Dl, rate = 1, evid = 1L))
+          if (kind == "dur") {
+            R <- Fv * A / Q
+            Dl <- Q
+            Ra <- A * (Fa / Q - Fv * Qa / Q^2)
+            Da <- Qa
+          }
+          if (kind == "rate") {
+            R <- Q
+            Dl <- Fv * A / Q
+            Ra <- Qa
+            Da <- A * (Fa / Q - Fv * Qa / Q^2)
+          }
+          if (kind == "drate") {
+            R <- .inf$r[w]
+            Dl <- Fv * A / R
+            Ra <- 0 * Fa
+            Da <- Fa * A / R
+          }
+          if (kind == "ddur") {
+            Dl <- .inf$d[w]
+            R <- Fv * A / Dl
+            Ra <- Fa * A / Dl
+            Da <- 0 * Fa
+          }
+          d <- rbind(
+            d,
+            data.frame(time = t1, cmt = "depot", amt = R * Dl, rate = R, evid = 1L),
+            data.frame(time = t1, cmt = sprintf("u_%d", w), amt = Dl, rate = 1, evid = 1L)
+          )
           for (a in .dirs) {
             rp[sprintf("r_%d_%s", w, a)] <- Ra[[a]]
-            d <- rbind(d, data.frame(time = c(t1, t1 + Dl), cmt = .scn("depot", a),
-              amt = c(-R * La[[a]], R * (La[[a]] + Da[[a]])), rate = 0, evid = 1L))
+            d <- rbind(
+              d,
+              data.frame(
+                time = c(t1, t1 + Dl),
+                cmt = .scn("depot", a),
+                amt = c(-R * La[[a]], R * (La[[a]] + Da[[a]])),
+                rate = 0,
+                evid = 1L
+              )
+            )
           }
         }
         p2 <- c(p, rp)
@@ -451,20 +520,30 @@ rxTest({
           xp["depot"] <- xp["depot"] + A * Fv
           df <- .fx(xm, p) - .fx(xp, p)
           d <- rbind(d, data.frame(time = tk, cmt = "depot", amt = A * Fv, rate = 0, evid = 1L))
-          for (a in .dirs) for (i in .st) {
-            j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
-            if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .scn(i, a), amt = j, rate = 0, evid = 1L))
+          for (a in .dirs) {
+            for (i in .st) {
+              j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
+              if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .scn(i, a), amt = j, rate = 0, evid = 1L))
+            }
           }
           xprev <- xp
         }
         s <- .sol(p2, d, .obs)
         Sm <- as.matrix(s[, .st])
-        for (a in .dirs) for (i in .st) {
-          v <- s[[.scn(i, a)]]
-          if (i == "depot") for (w in seq_len(.nw)) v <- v + rp[[sprintf("r_%d_%s", w, a)]] * s[[sprintf("u_%d", w)]]
-          Sm <- cbind(Sm, v)
+        for (a in .dirs) {
+          for (i in .st) {
+            v <- s[[.scn(i, a)]]
+            if (i == "depot") {
+              for (w in seq_len(.nw)) {
+                v <- v + rp[[sprintf("r_%d_%s", w, a)]] * s[[sprintf("u_%d", w)]]
+              }
+            }
+            Sm <- cbind(Sm, v)
+          }
         }
-        if (isTRUE(retS)) return(Sm)
+        if (isTRUE(retS)) {
+          return(Sm)
+        }
         sum(.cov * Sm)
       }
       retS <- FALSE
@@ -479,10 +558,21 @@ rxTest({
         Sm <- .J(p)
         vapply(seq_len(.nd), function(a) sum(.cov[, seq_along(.st)] * Sm[, 2 + (a - 1) * 2 + seq_along(.st)]), 0)
       }
-      .pf <- function(h) unlist(lapply(seq_len(.nd), function(a) vapply(a:.nd, function(b) {
-        .pp <- .prm; .pm <- .prm; .pp[.dirs[b]] <- .pp[.dirs[b]] + h; .pm[.dirs[b]] <- .pm[.dirs[b]] - h
-        (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
-      }, 0)))
+      .pf <- function(h) {
+        unlist(lapply(seq_len(.nd), function(a) {
+          vapply(
+            a:.nd,
+            function(b) {
+              .pp <- .prm
+              .pm <- .prm
+              .pp[.dirs[b]] <- .pp[.dirs[b]] + h
+              .pm[.dirs[b]] <- .pm[.dirs[b]] - h
+              (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
+            },
+            0
+          )
+        }))
+      }
       .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
       for (.e in .sjEngines) {
         .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
@@ -491,8 +581,16 @@ rxTest({
         expect_equal(.g2$ok, 1L)
         .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
         .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
-        message("S-jump windows (", kind, ", ", .e$lab, ") gradient / pair terms vs extrapolated central differences: ",
-          format(.rel, digits = 3), " / ", format(.relP, digits = 3))
+        message(
+          "S-jump windows (",
+          kind,
+          ", ",
+          .e$lab,
+          ") gradient / pair terms vs extrapolated central differences: ",
+          format(.rel, digits = 3),
+          " / ",
+          format(.relP, digits = 3)
+        )
         expect_lt(.rel, .e$tol)
         expect_lt(.relP, .e$tol)
       }
@@ -516,8 +614,16 @@ rxTest({
     expect_equal(.x$st, .base)
     .mr <- rxode2(.txtI)
     .Sm <- function(p) {
-      s <- as.data.frame(rxSolve(.mr, p, .ev, method = "dop853", atol = 1e-13, rtol = 1e-13,
-        returnType = "data.frame", addDosing = FALSE))
+      s <- as.data.frame(rxSolve(
+        .mr,
+        p,
+        .ev,
+        method = "dop853",
+        atol = 1e-13,
+        rtol = 1e-13,
+        returnType = "data.frame",
+        addDosing = FALSE
+      ))
       as.matrix(s[s$time %in% .obs, .base])
     }
     .J <- function(p) sum(.cov * .Sm(p))
@@ -528,10 +634,21 @@ rxTest({
       Sm <- .Sm(p)
       vapply(seq_len(.nd), function(a) sum(.cov[, seq_along(.st)] * Sm[, 2 + (a - 1) * 2 + seq_along(.st)]), 0)
     }
-    .pf <- function(h) unlist(lapply(seq_len(.nd), function(a) vapply(a:.nd, function(b) {
-      .pp <- .prm; .pm <- .prm; .pp[.dirs[b]] <- .pp[.dirs[b]] + h; .pm[.dirs[b]] <- .pm[.dirs[b]] - h
-      (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
-    }, 0)))
+    .pf <- function(h) {
+      unlist(lapply(seq_len(.nd), function(a) {
+        vapply(
+          a:.nd,
+          function(b) {
+            .pp <- .prm
+            .pm <- .prm
+            .pp[.dirs[b]] <- .pp[.dirs[b]] + h
+            .pm[.dirs[b]] <- .pm[.dirs[b]] - h
+            (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
+          },
+          0
+        )
+      }))
+    }
     .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
     for (.e in .sjEngines) {
       .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
@@ -540,8 +657,14 @@ rxTest({
       expect_equal(.g2$ok, 1L)
       .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
       .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
-      message("S-jump IC eta (", .e$lab, ") gradient / pair terms vs extrapolated central differences: ",
-        format(.rel, digits = 3), " / ", format(.relP, digits = 3))
+      message(
+        "S-jump IC eta (",
+        .e$lab,
+        ") gradient / pair terms vs extrapolated central differences: ",
+        format(.rel, digits = 3),
+        " / ",
+        format(.relP, digits = 3)
+      )
       expect_lt(.rel, .e$tol)
       expect_lt(.relP, .e$tol)
     }

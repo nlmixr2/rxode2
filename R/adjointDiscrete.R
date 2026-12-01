@@ -553,7 +553,9 @@
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
-    if (.rxSEisZero(.d)) return("0")
+    if (.rxSEisZero(.d)) {
+      return("0")
+    }
     rxode2::rxFromSE(.d)
   }
   .odeLines <- vapply(
@@ -978,8 +980,10 @@
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.vjpOn && length(hvp) && is.numeric(hess) && hess >= 1L) {
       .hx <- seq_len(as.integer(hess))
-      c(.rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
-        .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE))
+      c(
+        .rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
+        .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE)
+      )
     },
     jac = .jac,
     hvp = as.character(hvp),
@@ -1042,7 +1046,9 @@
   # with cs and infus: also for modifiers that read only sweep parameters (the engine's
   # window and event-record path)
   .anyMod <- length(cs) && isTRUE(infus) && any(vapply(st, .isAny, logical(1)))
-  if (!any(.dep) && !.anyMod) return(NULL)
+  if (!any(.dep) && !.anyMod) {
+    return(NULL)
+  }
   .nh <- length(hvp)
   .ps <- lapply(.rxSEres(hvp), symengine::S)
   .fr <- function(.e) {
@@ -1050,10 +1056,11 @@
     if (is.null(.r) || !nzchar(.r)) "0" else .r
   }
   .blk <- function(.e) {
-    if (!inherits(.e, "Basic")) return(rep("0", .nh + .nh * .nh))
+    if (!inherits(.e, "Basic")) {
+      return(rep("0", .nh + .nh * .nh))
+    }
     .d1 <- lapply(.ps, function(.p) symengine::D(.e, .p))
-    c(vapply(.d1, .fr, ""),
-      unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
+    c(vapply(.d1, .fr, ""), unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
   }
   .v <- sprintf("%.1f", -(1000 * length(st) + .nh) - 0.5)
   for (k in seq_along(st)) {
@@ -1061,44 +1068,85 @@
     .x <- if (hasIni[k]) get0(st[k], envir = iniEnv, inherits = FALSE)
     .v <- c(.v, if (inherits(.f, "Basic")) .fr(.f) else "1", .blk(.f), .blk(.mod("lag", st[k])), .blk(.x))
   }
-  .rd <- vapply(.ps, function(.p) {
-    any(vapply(st, function(.s) {
-      any(vapply(c("rate", "dur"), function(.w) {
-        .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
-      }, logical(1)))
-    }, logical(1)))
-  }, logical(1))
+  .rd <- vapply(
+    .ps,
+    function(.p) {
+      any(vapply(
+        st,
+        function(.s) {
+          any(vapply(
+            c("rate", "dur"),
+            function(.w) {
+              .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
+            },
+            logical(1)
+          ))
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
   .v <- c(.v, as.character(as.integer(.rd)))
   if (length(cs)) {
     .pc <- lapply(.rxSEres(cs), symengine::S)
     .ks <- which(vapply(st, function(.s) .is("f", .s) || .is("lag", .s), logical(1)))
     .x2 <- function(.e) {
-      if (!inherits(.e, "Basic")) return(rep("0", .nh * length(.pc)))
+      if (!inherits(.e, "Basic")) {
+        return(rep("0", .nh * length(.pc)))
+      }
       unlist(lapply(.ps, function(.h) {
         .d <- symengine::D(.e, .h)
         vapply(.pc, function(.p) .fr(symengine::D(.d, .p)), "")
       }))
     }
-    .v <- c(.v, sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25), as.character(length(.ks)),
-      as.character(.ks - 1L), unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k]))))))
+    .v <- c(
+      .v,
+      sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25),
+      as.character(length(.ks)),
+      as.character(.ks - 1L),
+      unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k])))))
+    )
     if (isTRUE(infus)) {
       .kw <- which(vapply(st, .isAny, logical(1)))
       .d1 <- function(.e, .ps) {
-        if (!inherits(.e, "Basic")) return(rep("0", length(.ps)))
+        if (!inherits(.e, "Basic")) {
+          return(rep("0", length(.ps)))
+        }
         vapply(.ps, function(.p) .fr(symengine::D(.e, .p)), "")
       }
-      .v <- c(.v, sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125), as.character(length(.kw)),
-        as.character(.kw - 1L), unlist(lapply(.kw, function(k) {
+      .v <- c(
+        .v,
+        sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125),
+        as.character(length(.kw)),
+        as.character(.kw - 1L),
+        unlist(lapply(.kw, function(k) {
           .q <- if (.is("rate", st[k])) .mod("rate", st[k]) else .mod("dur", st[k])
           .f <- .mod("f", st[k])
-          c(if (.is("rate", st[k])) "1" else if (.is("dur", st[k])) "2" else "0",
-            if (inherits(.f, "Basic")) .fr(.f) else "1", if (inherits(.q, "Basic")) .fr(.q) else "0",
-            .d1(.f, .pc), .d1(.mod("lag", st[k]), .pc), .d1(.q, .pc), .d1(.q, .ps),
+          c(
+            if (.is("rate", st[k])) {
+              "1"
+            } else if (.is("dur", st[k])) {
+              "2"
+            } else {
+              "0"
+            },
+            if (inherits(.f, "Basic")) .fr(.f) else "1",
+            if (inherits(.q, "Basic")) .fr(.q) else "0",
+            .d1(.f, .pc),
+            .d1(.mod("lag", st[k]), .pc),
+            .d1(.q, .pc),
+            .d1(.q, .ps),
             unlist(lapply(.ps, function(.h) {
-              if (!inherits(.q, "Basic")) return(rep("0", .nh))
+              if (!inherits(.q, "Basic")) {
+                return(rep("0", .nh))
+              }
               .d1(symengine::D(.q, .h), .ps)
-            })), .x2(.q))
-        })))
+            })),
+            .x2(.q)
+          )
+        }))
+      )
     }
   }
   sprintf("rx__adjEv_%d__=%s", seq_along(.v) - 1L, .v)
@@ -1107,16 +1155,26 @@
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
 #' @noRd
 .rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp) {
-  .ex <- c(mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model,
-    ifnotfound = list(NULL)), mget(st[hasIni], iniEnv, ifnotfound = list(NULL)))
+  .ex <- c(
+    mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model, ifnotfound = list(NULL)),
+    mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
+  )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
-  vapply(hvp, function(.p) {
-    .ps <- symengine::S(.rxSEres(.p))
-    any(vapply(.ex, function(.e) {
-      .d <- symengine::D(.e, .ps)
-      !identical(rxode2::rxFromSE(.d), "0")
-    }, logical(1)))
-  }, logical(1))
+  vapply(
+    hvp,
+    function(.p) {
+      .ps <- symengine::S(.rxSEres(.p))
+      any(vapply(
+        .ex,
+        function(.e) {
+          .d <- symengine::D(.e, .ps)
+          !identical(rxode2::rxFromSE(.d), "0")
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
 }
 
 #' Second-order block of the VJP companion
@@ -1137,8 +1195,15 @@
 #'   states (rows and columns)
 #' @return character vector of model lines
 #' @noRd
-.rxAdjointHvpText <- function(model, st, hvp, dep = logical(length(hvp)), outputs = character(0), hess = FALSE,
-                              hessOnly = FALSE) {
+.rxAdjointHvpText <- function(
+  model,
+  st,
+  hvp,
+  dep = logical(length(hvp)),
+  outputs = character(0),
+  hess = FALSE,
+  hessOnly = FALSE
+) {
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
@@ -1147,23 +1212,37 @@
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
   .sumT <- function(.t) if (length(.t)) paste(.t, collapse = "+") else "0"
   .nv <- length(.vars)
-  .hb <- if (isTRUE(hess)) .ns else if (is.numeric(hess)) as.integer(hess) else 0L
-  .hs <- vector("list", .nv * .nv)   # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  .hb <- if (isTRUE(hess)) {
+    .ns
+  } else if (is.numeric(hess)) {
+    as.integer(hess)
+  } else {
+    0L
+  }
+  .hs <- vector("list", .nv * .nv) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
   .second <- function(.e, .wt, .rec = FALSE) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
     for (u in seq_along(.vars)) {
       .d1 <- symengine::D(.e, .sym[[u]])
-      if (.rxSEisZero(.d1)) next
+      if (.rxSEisZero(.d1)) {
+        next
+      }
       .d1s <- rxode2::rxFromSE(.d1)
-      if (.isZero(.d1s)) next
+      if (.isZero(.d1s)) {
+        next
+      }
       .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
       for (r in seq_along(.vars)) {
         .d2 <- symengine::D(.d1, .sym[[r]])
-        if (.rxSEisZero(.d2)) next
+        if (.rxSEisZero(.d2)) {
+          next
+        }
         .d2 <- rxode2::rxFromSE(.d2) # rxFromSE() takes its argument unevaluated
-        if (.isZero(.d2)) next
+        if (.isZero(.d2)) {
+          next
+        }
         .hr[[r]] <- c(.hr[[r]], sprintf("(%s)*%s%s", .d2, .w[u], .wt))
         if (.rec && u <= r) .hs[[(u - 1L) * .nv + r]] <<- c(.hs[[(u - 1L) * .nv + r]], sprintf("(%s)%s", .d2, .wt))
       }
@@ -1174,19 +1253,25 @@
   .jvp <- rep("0", .ns)
   for (i in seq_len(if (hessOnly) .hb else .ns)) {
     .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
-    if (!inherits(.f, "Basic")) next
+    if (!inherits(.f, "Basic")) {
+      next
+    }
     .s <- .second(.f, sprintf("*rx__vjpL_%d__", i - 1L), i <= .hb)
     .jvp[i] <- .sumT(.s$jv)
     .terms <- Map(c, .terms, .s$hr)
   }
   .rhs <- vapply(.terms, .sumT, character(1))
-  .out <- if (hessOnly) character(0) else c(
-    sprintf("d/dt(%s)=0", .w),
-    sprintf("d/dt(rx__hvpOy_%d__)=%s", seq_len(.ns) - 1L, .rhs[seq_len(.ns)]),
-    if (.nh) sprintf("d/dt(rx__hvpOp_%d__)=%s", seq_len(.nh) - 1L, .rhs[.ns + seq_len(.nh)]),
-    sprintf("d/dt(rx__jvpO_%d__)=%s", seq_len(.ns) - 1L, .jvp),
-    if (.nh) sprintf("d/dt(rx__hvpDep_%d__)=%d", seq_len(.nh) - 1L, as.integer(dep))
-  )
+  .out <- if (hessOnly) {
+    character(0)
+  } else {
+    c(
+      sprintf("d/dt(%s)=0", .w),
+      sprintf("d/dt(rx__hvpOy_%d__)=%s", seq_len(.ns) - 1L, .rhs[seq_len(.ns)]),
+      if (.nh) sprintf("d/dt(rx__hvpOp_%d__)=%s", seq_len(.nh) - 1L, .rhs[.ns + seq_len(.nh)]),
+      sprintf("d/dt(rx__jvpO_%d__)=%s", seq_len(.ns) - 1L, .jvp),
+      if (.nh) sprintf("d/dt(rx__hvpDep_%d__)=%d", seq_len(.nh) - 1L, as.integer(dep))
+    )
+  }
   .nOut <- if (hessOnly) 0L else length(outputs)
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
@@ -1205,12 +1290,23 @@
     )
   }
   if (.hb > 0L) {
-    .iv <- c(seq_len(.hb), .ns + seq_len(.nh))   # Hessian variables: leading states, hvp
+    .iv <- c(seq_len(.hb), .ns + seq_len(.nh)) # Hessian variables: leading states, hvp
     .m <- length(.iv)
     .ut <- which(upper.tri(diag(.m), diag = TRUE), arr.ind = TRUE)
-    .ut <- .ut[order(.ut[, 1], .ut[, 2]), , drop = FALSE]   # row-major upper triangle
-    .out <- c(.out, sprintf("d/dt(rx__hessO_%d_%d__)=%s", .ut[, 1] - 1L, .ut[, 2] - 1L,
-      vapply(seq_len(nrow(.ut)), function(.k) .sumT(.hs[[(.iv[.ut[.k, 1]] - 1L) * .nv + .iv[.ut[.k, 2]]]]), character(1))))
+    .ut <- .ut[order(.ut[, 1], .ut[, 2]), , drop = FALSE] # row-major upper triangle
+    .out <- c(
+      .out,
+      sprintf(
+        "d/dt(rx__hessO_%d_%d__)=%s",
+        .ut[, 1] - 1L,
+        .ut[, 2] - 1L,
+        vapply(
+          seq_len(nrow(.ut)),
+          function(.k) .sumT(.hs[[(.iv[.ut[.k, 1]] - 1L) * .nv + .iv[.ut[.k, 2]]]]),
+          character(1)
+        )
+      )
+    )
   }
   .out
 }

@@ -5,33 +5,63 @@ rxTest({
   # the seeded gradient of a set covering the S_eta rows.
   # base (x, S_eta), Michaelis-Menten elimination, Vmax above the dose rate; K-set covers on
   # x (.covC) and all (.covA) and the x-only pair set
-  .ssTxt <- paste(c(
-    "param(tka, tcl, tv, etacl, etav)",
-    "d/dt(depot) = -exp(tka)*depot",
-    "d/dt(center) = exp(tka)*depot - exp(tcl+etacl)*center/(exp(tv+etav)+center)",
-    "d/dt(s_depot_1) = -exp(tka)*s_depot_1",
-    "d/dt(s_depot_2) = -exp(tka)*s_depot_2",
-    "d/dt(s_center_1) = exp(tka)*s_depot_1 - exp(tcl+etacl)*center/(exp(tv+etav)+center) - exp(tcl+etacl)*exp(tv+etav)/(exp(tv+etav)+center)^2*s_center_1",
-    "d/dt(s_center_2) = exp(tka)*s_depot_2 + exp(tcl+etacl)*center*exp(tv+etav)/(exp(tv+etav)+center)^2 - exp(tcl+etacl)*exp(tv+etav)/(exp(tv+etav)+center)^2*s_center_2"
-  ), collapse = "\n")
-  .ssXS <- function(txt, .cs = c("etacl", "etav", "tka"), .prm = c(tka = 0.3, tcl = 4.1, tv = 3, etacl = 0.1, etav = -0.05)) {
-    .xh <- .rxAdjointExpand(rxModelVars(txt), .cs, slots = FALSE, vjp = TRUE, jac = FALSE,
-      hvp = c("etacl", "etav"), hess = 2L)
+  .ssTxt <- paste(
+    c(
+      "param(tka, tcl, tv, etacl, etav)",
+      "d/dt(depot) = -exp(tka)*depot",
+      "d/dt(center) = exp(tka)*depot - exp(tcl+etacl)*center/(exp(tv+etav)+center)",
+      "d/dt(s_depot_1) = -exp(tka)*s_depot_1",
+      "d/dt(s_depot_2) = -exp(tka)*s_depot_2",
+      "d/dt(s_center_1) = exp(tka)*s_depot_1 - exp(tcl+etacl)*center/(exp(tv+etav)+center) - exp(tcl+etacl)*exp(tv+etav)/(exp(tv+etav)+center)^2*s_center_1",
+      "d/dt(s_center_2) = exp(tka)*s_depot_2 + exp(tcl+etacl)*center*exp(tv+etav)/(exp(tv+etav)+center)^2 - exp(tcl+etacl)*exp(tv+etav)/(exp(tv+etav)+center)^2*s_center_2"
+    ),
+    collapse = "\n"
+  )
+  .ssXS <- function(
+    txt,
+    .cs = c("etacl", "etav", "tka"),
+    .prm = c(tka = 0.3, tcl = 4.1, tv = 3, etacl = 0.1, etav = -0.05)
+  ) {
+    .xh <- .rxAdjointExpand(
+      rxModelVars(txt),
+      .cs,
+      slots = FALSE,
+      vjp = TRUE,
+      jac = FALSE,
+      hvp = c("etacl", "etav"),
+      hess = 2L
+    )
     .m <- rxode2(.xh$text)
     .vh <- .rxAdjointVjpModel(.m, .xh$vjpText)
     .vx <- .rxAdjointVjpModel(.m, .xh$pairXText)
     .st <- rxModelVars(.m)$state
     .tan <- matrix(-1L, 2L, .xh$ns)
-    for (l in 1:2) for (c in 1:2) .tan[l, c] <- match(sprintf("s_%s_%d", .st[c], l), .st) - 1L
+    for (l in 1:2) {
+      for (c in 1:2) {
+        .tan[l, c] <- match(sprintf("s_%s_%d", .st[c], l), .st) - 1L
+      }
+    }
     .tobs <- c(0.5, 2, 8, 12, 24)
     .nO <- length(.tobs)
     set.seed(2)
     .covC <- matrix(0, .nO, .xh$ns)
     .covC[, 1:2] <- rnorm(2 * .nO)
     .covA <- matrix(rnorm(.nO * .xh$ns), .nO, .xh$ns)
-    list(.xh = .xh, .m = .m, .vh = .vh, .vx = .vx, .st = .st, .tan = .tan, .cs = .cs, .prm = .prm,
-      .tobs = .tobs, .nO = .nO, .covC = .covC, .covA = .covA,
-      .pr = list(tan = .tan, par = 0:1, nRec = .xh$ns, hess = TRUE, set = c(0L, 0L)))
+    list(
+      .xh = .xh,
+      .m = .m,
+      .vh = .vh,
+      .vx = .vx,
+      .st = .st,
+      .tan = .tan,
+      .cs = .cs,
+      .prm = .prm,
+      .tobs = .tobs,
+      .nO = .nO,
+      .covC = .covC,
+      .covA = .covA,
+      .pr = list(tan = .tan, par = 0:1, nRec = .xh$ns, hess = TRUE, set = c(0L, 0L))
+    )
   }
   # Vmax (tcl) above the dose rate
   .rel <- function(a, b) max(abs(a - b) / pmax(abs(b), 1e-12 * max(abs(b))))
@@ -43,15 +73,37 @@ rxTest({
     for (.k in names(evs)) {
       .ev <- evs[[.k]]
       .run <- function(p, passes, pairs = NULL) {
-        .rxAdjointSeeded(.m, p, .ev, NULL, .xh$np, method = "rk4s", hmin = 0.05, vjp = .vh,
-          vjpPairX = .vx, pairs = pairs, passes = passes)
+        .rxAdjointSeeded(
+          .m,
+          p,
+          .ev,
+          NULL,
+          .xh$np,
+          method = "rk4s",
+          hmin = 0.05,
+          vjp = .vh,
+          vjpPairX = .vx,
+          pairs = pairs,
+          passes = passes
+        )
       }
       .r <- .run(.prm, list(list(.covC, .covA)), .pr)
       expect_equal(.r$ok, 1L, label = .k)
       expect_true(all(is.finite(.r$pair)), label = .k)
       .J <- function(p, cv) {
-        .d <- as.data.frame(rxSolve(.m, p, .ev, method = "rk4s", hmin = 0.05, ssAtol = 1e-300,
-          ssRtol = 1e-15, maxSS = 20000, minSS = 10, returnType = "data.frame", addDosing = FALSE))
+        .d <- as.data.frame(rxSolve(
+          .m,
+          p,
+          .ev,
+          method = "rk4s",
+          hmin = 0.05,
+          ssAtol = 1e-300,
+          ssRtol = 1e-15,
+          maxSS = 20000,
+          minSS = 10,
+          returnType = "data.frame",
+          addDosing = FALSE
+        ))
         sum(cv * as.matrix(.d[, .st[seq_len(.xh$ns)]]))
       }
       for (.s in 1:2) {
@@ -59,17 +111,34 @@ rxTest({
         .f <- .adjCd(function(p) .J(p, .cv), .prm, .cs)
         expect_lt(.rel(.r$grad[[1]][[.s]][1, ], .f), 1e-8, label = .k)
       }
-      .H <- t(vapply(1:2, function(a) {
-        .cvS <- matrix(0, .nO, .xh$ns)
-        for (c in 1:2) .cvS[, .tan[a, c] + 1] <- .covC[, c]
-        .run(.prm, list(list(.cvS)))$grad[[1]][[1]][1, 1:2]
-      }, numeric(2)))
+      .H <- t(vapply(
+        1:2,
+        function(a) {
+          .cvS <- matrix(0, .nO, .xh$ns)
+          for (c in 1:2) {
+            .cvS[, .tan[a, c] + 1] <- .covC[, c]
+          }
+          .run(.prm, list(list(.cvS)))$grad[[1]][[1]][1, 1:2]
+        },
+        numeric(2)
+      ))
       .P <- matrix(.r$pair[1, c(1, 2, 2, 3)], 2)
       expect_lt(.rel(.P, .H), 1e-11, label = .k)
       # and central differences in eta_b of sum_o covC_o . S_a(t_o), the model's own S states
       .JS <- function(p, a) {
-        .d <- as.data.frame(rxSolve(.m, p, .ev, method = "rk4s", hmin = 0.05, ssAtol = 1e-300,
-          ssRtol = 1e-15, maxSS = 20000, minSS = 10, returnType = "data.frame", addDosing = FALSE))
+        .d <- as.data.frame(rxSolve(
+          .m,
+          p,
+          .ev,
+          method = "rk4s",
+          hmin = 0.05,
+          ssAtol = 1e-300,
+          ssRtol = 1e-15,
+          maxSS = 20000,
+          minSS = 10,
+          returnType = "data.frame",
+          addDosing = FALSE
+        ))
         sum(.covC[, 1:2] * as.matrix(.d[, .st[.tan[a, 1:2] + 1]]))
       }
       .Sfd <- vapply(1:2, function(a) .adjCd(function(p) .JS(p, a), .prm, c("etacl", "etav")), numeric(2))
@@ -85,15 +154,28 @@ rxTest({
       bolus = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.tobs),
       inf = et(amt = 320, cmt = "center", ii = 12, ss = 1, rate = 160) |> et(.tobs),
       cont = et(amt = 0, cmt = "center", ss = 1, rate = 50) |> et(.tobs),
-      ss2 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |>
+      ss2 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
+        et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |>
         et(.tobs)
     )
     .ssPairCheck(.ssS, .evs)
     # two ss=1 regimens in one subject: no exact IC for the second, so no pairs
-    .ev2 <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(amt = 160, cmt = "depot", ii = 12, ss = 1, time = 12) |>
+    .ev2 <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
+      et(amt = 160, cmt = "depot", ii = 12, ss = 1, time = 12) |>
       et(.tobs)
-    .r2 <- .rxAdjointSeeded(.m, .prm, .ev2, NULL, .xh$np, method = "rk4s", hmin = 0.05, vjp = .vh,
-      vjpPairX = .vx, pairs = .pr, passes = list(list(.covC, .covA)))
+    .r2 <- .rxAdjointSeeded(
+      .m,
+      .prm,
+      .ev2,
+      NULL,
+      .xh$np,
+      method = "rk4s",
+      hmin = 0.05,
+      vjp = .vh,
+      vjpPairX = .vx,
+      pairs = .pr,
+      passes = list(list(.covC, .covA))
+    )
     expect_false(all(is.finite(.r2$pair)))
   })
 
@@ -101,15 +183,25 @@ rxTest({
   # of every cycle is in the exact IC, and the slice-direction pairs stay exact
   test_that("exact ss: pairs with a modeled f() that reads no direction", {
     skip_if_not_installed("symengine")
-    .txt <- paste(c(sub("param(tka, tcl, tv, etacl, etav)", "param(tka, tcl, tv, tf, etacl, etav)", .ssTxt, fixed = TRUE),
-      "f(depot) = 1/(1+exp(-tf))"), collapse = "\n")
-    .S <- .ssXS(.txt, c("etacl", "etav", "tka", "tf"),
-      c(tka = 0.3, tcl = 4.1, tv = 3, tf = 0.2, etacl = 0.1, etav = -0.05))
+    .txt <- paste(
+      c(
+        sub("param(tka, tcl, tv, etacl, etav)", "param(tka, tcl, tv, tf, etacl, etav)", .ssTxt, fixed = TRUE),
+        "f(depot) = 1/(1+exp(-tf))"
+      ),
+      collapse = "\n"
+    )
+    .S <- .ssXS(
+      .txt,
+      c("etacl", "etav", "tka", "tf"),
+      c(tka = 0.3, tcl = 4.1, tv = 3, tf = 0.2, etacl = 0.1, etav = -0.05)
+    )
     .S$.pr$par <- 0:1
     .evs <- list(
       bolus = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.S$.tobs),
-      ss2 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |>
-        et(.S$.tobs))
+      ss2 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
+        et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |>
+        et(.S$.tobs)
+    )
     .ssPairCheck(.S, .evs)
   })
 
@@ -118,8 +210,19 @@ rxTest({
   # map, so the seeded gradient equals central differences of an ss solved to round-off
   .ssFD <- function(.m, .ev, .prm, .cs, .cover, .ns) {
     .J <- function(p) {
-      .d <- as.data.frame(rxSolve(.m, p, .ev, method = "rk4s", hmin = 0.05, ssAtol = 1e-300,
-        ssRtol = 1e-15, maxSS = 20000, minSS = 10, returnType = "data.frame", addDosing = FALSE))
+      .d <- as.data.frame(rxSolve(
+        .m,
+        p,
+        .ev,
+        method = "rk4s",
+        hmin = 0.05,
+        ssAtol = 1e-300,
+        ssRtol = 1e-15,
+        maxSS = 20000,
+        minSS = 10,
+        returnType = "data.frame",
+        addDosing = FALSE
+      ))
       sum(.cover * as.matrix(.d[, rxModelVars(.m)$state[seq_len(.ns)]]))
     }
     .adjCd(.J, .prm, .cs)
@@ -128,7 +231,9 @@ rxTest({
     .x <- .rxAdjointExpand(rxModelVars(txt), cs, slots = FALSE)
     .m <- rxode2(.x$text)
     set.seed(11)
-    if (is.null(cover)) cover <- matrix(rnorm(5 * .x$ns), 5, .x$ns)
+    if (is.null(cover)) {
+      cover <- matrix(rnorm(5 * .x$ns), 5, .x$ns)
+    }
     .g <- .rxAdjointSeeded(.m, prm, ev, cover, .x$np, method = "rk4s", hmin = 0.05, cores = cores)
     list(g = .g, m = .m, x = .x, cover = cover)
   }
@@ -137,23 +242,35 @@ rxTest({
     .tobs <- c(0.5, 2, 8, 12, 24)
     .base <- c(
       "d/dt(depot) = -exp(tka)*depot",
-      "d/dt(center) = exp(tka)*depot - exp(tcl+etacl)*center/(exp(tv+etav)+center)")
+      "d/dt(center) = exp(tka)*depot - exp(tcl+etacl)*center/(exp(tv+etav)+center)"
+    )
     .prm <- c(tka = 0.3, tcl = 4.1, tv = 3, tf = 0.2, tdur = 0.7, etacl = 0.1, etav = -0.05, etaf = 0.15, etad = -0.1)
     .cs <- c("etacl", "etav", "tka", "etaf", "etad", "tf", "tdur")
-    .txtF <- paste(c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .base,
-      "f(depot) = 1/(1+exp(-(tf+etaf)))"), collapse = "\n")
-    .txtD <- paste(c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .base,
-      "dur(center) = exp(tdur+etad)"), collapse = "\n")
+    .txtF <- paste(
+      c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .base, "f(depot) = 1/(1+exp(-(tf+etaf)))"),
+      collapse = "\n"
+    )
+    .txtD <- paste(
+      c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .base, "dur(center) = exp(tdur+etad)"),
+      collapse = "\n"
+    )
     .evs <- list(
       bolus = list(.base, et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.tobs)),
       inf = list(.base, et(amt = 320, cmt = "center", ii = 12, ss = 1, rate = 160) |> et(.tobs)),
       f = list(.txtF, et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.tobs)),
-      f2 = list(.txtF, et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
-        et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |> et(.tobs)),
-      dur = list(.txtD, et(amt = 320, cmt = "center", ii = 12, ss = 1, rate = -2) |> et(.tobs)))
+      f2 = list(
+        .txtF,
+        et(amt = 320, cmt = "depot", ii = 12, ss = 1) |>
+          et(amt = 160, cmt = "depot", ii = 8, ss = 2, time = 6) |>
+          et(.tobs)
+      ),
+      dur = list(.txtD, et(amt = 320, cmt = "center", ii = 12, ss = 1, rate = -2) |> et(.tobs))
+    )
     for (.k in names(.evs)) {
       .txt <- .evs[[.k]][[1]]
-      if (length(.txt) > 1L) .txt <- paste(c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .txt), collapse = "\n")
+      if (length(.txt) > 1L) {
+        .txt <- paste(c("param(tka, tcl, tv, tf, tdur, etacl, etav, etaf, etad)", .txt), collapse = "\n")
+      }
       .ev <- .evs[[.k]][[2]]
       .cs1 <- if (.k %in% c("bolus", "inf")) c("etacl", "etav", "tka") else .cs
       .a <- .ssGrad(.txt, .prm, .cs1, .ev)
@@ -176,13 +293,30 @@ rxTest({
     skip_if_not_installed("symengine")
     list2env(.ssXS(.ssTxt), environment())
     .txt <- paste(c(.ssTxt, "f(depot) = 1/(1+exp(-(0.2+etav)))"), collapse = "\n")
-    .xh2 <- .rxAdjointExpand(rxModelVars(.txt), .cs, slots = FALSE, vjp = TRUE, jac = FALSE,
-      hvp = c("etacl", "etav"), hess = 2L)
+    .xh2 <- .rxAdjointExpand(
+      rxModelVars(.txt),
+      .cs,
+      slots = FALSE,
+      vjp = TRUE,
+      jac = FALSE,
+      hvp = c("etacl", "etav"),
+      hess = 2L
+    )
     .m2 <- rxode2(.xh2$text)
     .ev <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.tobs)
-    .r <- suppressWarnings(.rxAdjointSeeded(.m2, .prm, .ev, NULL, .xh2$np, method = "rk4s", hmin = 0.05,
-      vjp = .rxAdjointVjpModel(.m2, .xh2$vjpText), vjpPairX = .rxAdjointVjpModel(.m2, .xh2$pairXText),
-      pairs = .pr, passes = list(list(.covC, .covA))))
+    .r <- suppressWarnings(.rxAdjointSeeded(
+      .m2,
+      .prm,
+      .ev,
+      NULL,
+      .xh2$np,
+      method = "rk4s",
+      hmin = 0.05,
+      vjp = .rxAdjointVjpModel(.m2, .xh2$vjpText),
+      vjpPairX = .rxAdjointVjpModel(.m2, .xh2$pairXText),
+      pairs = .pr,
+      passes = list(list(.covC, .covA))
+    ))
     expect_false(isTRUE(all(is.finite(.r$pair))) && .r$ok == 1L)
   })
 })
