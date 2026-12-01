@@ -91,13 +91,10 @@ static double seEvalParen(seEval *s) {
   double v = seEvalAdd(s);
   seEvalWs(s);
   if (*s->p != ')') {
-    /* a comparison or logical operator: R computes it, so unsure (#2002) */
-    if (*s->p != '\0' && strchr("<>=!&|", *s->p) != NULL) {
-      seEvalSt(s, 2);
-      seEvalSkipArgs(s);
-      return 0;
-    }
-    seEvalSt(s, 1);
+    /* an operator this does not model (a comparison, !, %%, ...): R may
+       still compute it, so unsure rather than dead (#2002) */
+    seEvalSt(s, 2);
+    seEvalSkipArgs(s);
     return 0;
   }
   s->p++;

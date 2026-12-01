@@ -889,22 +889,20 @@ static const char *seCallSEeq(seCtx *ctx, const seCall *c, int eqN) {
                                ")", NULL, NULL));
 }
 
-/* ifelse() text the R walker could treat differently: it constant-folds a
-   call whose only variable is pi (.rxSEfoldValue()), and rejects NA, NULL,
-   keywords and strings.  1 when any argument has one of those or no
-   argument names a variable (an identifier not followed by '(') */
+/* 1 when an ifelse() argument holds what the R walker rejects: NA, NULL, a
+   keyword, a string, or a name starting with '_'.  Whether R constant-folds
+   it is left to the fold (seFoldStr() bails on anything it cannot judge). */
 static int seIfelseToR(const char **a, int n) {
-  static const char *const cnst[] = {"pi", "Inf", "NaN", "TRUE", "FALSE"};
   static const char *const bad[] = {"NA", "NULL", "if", "else", "for", "while",
                                     "repeat", "function", "break", "next", "in",
                                     "NA_real_", "NA_integer_", "NA_character_",
                                     "NA_complex_"};
-  int k, hasVar = 0;
+  int k;
   for (k = 0; k < n; k++) {
     const char *p = a[k];
     while (*p) {
       unsigned char ch = (unsigned char)*p;
-      if (ch == '"' || ch == '\'' || ch == '`') return 1;
+      if (ch == '"' || ch == '\'' || ch == '`' || ch == '_') return 1;
       if (isdigit(ch) || ch == '.') {
         /* a number: digits and dots, then an exponent only when digits follow */
         while (isdigit((unsigned char)*p) || *p == '.') p++;
@@ -918,31 +916,21 @@ static int seIfelseToR(const char **a, int n) {
         }
         continue;
       }
-      if (ch == '_') return 1; /* not an R name */
       if (isalpha(ch)) {
         const char *st = p;
         size_t len;
-        int j, isCnst = 0;
+        int j;
         while (isalnum((unsigned char)*p) || *p == '_' || *p == '.') p++;
         len = (size_t)(p - st);
         for (j = 0; j < (int)(sizeof(bad) / sizeof(bad[0])); j++) {
           if (strlen(bad[j]) == len && strncmp(st, bad[j], len) == 0) return 1;
         }
-        {
-          const char *q = p;
-          while (*q == ' ' || *q == '\t') q++;
-          if (*q == '(') continue;
-        }
-        for (j = 0; j < (int)(sizeof(cnst) / sizeof(cnst[0])); j++) {
-          if (strlen(cnst[j]) == len && strncmp(st, cnst[j], len) == 0) isCnst = 1;
-        }
-        if (!isCnst) hasVar = 1;
         continue;
       }
       p++;
     }
   }
-  return !hasVar;
+  return 0;
 }
 
 /* 5. the branches after .SEeq; anything else is an R user function (or an
