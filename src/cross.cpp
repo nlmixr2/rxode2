@@ -88,7 +88,9 @@ void rxCrossWatch(int subj) {
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
   if (st->crossed || ISNAN(g) || ISNA(st->tRun)) return;
   if (t < st->tRun) {
-    // the solver went back (a rejected step): continue from here
+    // the solver went back (a rejected step): continue from here, without a
+    // candidate the rejected step gave
+    if (!ISNA(st->cB) && t < st->cB) st->cA = st->cB = NA_REAL;
     st->gRun = g;
     st->tRun = t;
     return;

@@ -31,100 +31,108 @@ static double rxCrossDot(rx_solving_options_ind *ind, int subj, int k, int neq,
   return (gp - p.g(k)) / (2.0 * h);
 }
 
-// Time in (xs, xout] where crossing k's g reaches 0 (g0 at xs, g1 at
-// xout), from g re-integrated from ys
+// Time in (lo, hi] where crossing k's g reaches 0 (glo at lo, ghi at hi), from
+// g re-integrated from (x0, y0): every re-integration starts at the interval
+// start, so a delay() history stays whole
 static double rxCrossRoot(rx_solving_options_ind *ind, int subj, int k, int neq,
-                          double xs, const double *ys, double xout, double g0,
-                          double g1, const rxTteInteg &integ) {
+                          double x0, const double *y0, double lo, double hi,
+                          double glo, double ghi, const rxTteInteg &integ) {
   std::vector<double> tmp(neq);
   rxCrossProbeVal p;
   auto f = [&](double t) {
-    std::copy(ys, ys + neq, tmp.begin());
-    integ(tmp.data(), xs, t);
+    std::copy(y0, y0 + neq, tmp.begin());
+    integ(tmp.data(), x0, t);
     rxCrossProbe(ind, subj, t, tmp.data(), p);
     return p.g(k);
   };
+  // bisect until both ends are finite (g may be +/-Inf, e.g. log(0))
+  for (int i = 0; i < 200 && (!R_FINITE(glo) || !R_FINITE(ghi)); i++) {
+    double mid = 0.5 * (lo + hi), gm = f(mid);
+    if (ISNAN(gm)) break;
+    if ((gm < 0.0) == (glo < 0.0)) {
+      lo = mid;
+      glo = gm;
+    } else {
+      hi = mid;
+      ghi = gm;
+    }
+  }
+  if (!R_FINITE(glo) || !R_FINITE(ghi)) return 0.5 * (lo + hi);
   boost::uintmax_t maxIter = 100;
   boost::math::tools::eps_tolerance<double> tol(40);
   try {
     std::pair<double, double> r =
-      boost::math::tools::toms748_solve(f, xs, xout, g0, g1, tol, maxIter);
-    return 0.5 * (r.first + r.second);
+      boost::math::tools::toms748_solve(f, lo, hi, glo, ghi, tol, maxIter);
+    double t = 0.5 * (r.first + r.second);
+    if (R_FINITE(t)) return t;
   } catch (...) {
-    // g is not continuous in t here: interpolate the end values
-    return xs + (xout - xs) * g0 / (g0 - g1);
   }
+  // g is not continuous in t here: interpolate the end values
+  return lo + (hi - lo) * glo / (glo - ghi);
 }
 
-// The candidate crossing in (xs, xout], confirmed on the re-integrated
-// trajectory: *tA/*gA and *tB/*gB bracket it and yA is the state at *tA.  A
-// candidate after xout is kept for a later interval; *used is set when the
-// integrator was used.
-static int rxCrossConfirm(rx_solving_options_ind *ind, int subj, int k, int neq,
-                          rxCrossState *st, double xs, const double *ys, double xout,
-                          double dir, double *tA, double *gA, double *tB, double *gB,
-                          std::vector<double> &yA, const rxTteInteg &integ, int *used) {
-  if (ISNA(st->cB) || st->cB > xout) return 0;
-  double a = st->cA > xs ? st->cA : xs, b = st->cB;
-  st->cA = st->cB = NA_REAL;
-  if (!(b > a)) return 0;
-  *used = 1;
-  std::vector<double> yb(neq);
-  rxCrossProbeVal p;
-  std::copy(ys, ys + neq, yA.begin());
-  double ga = st->gLast;
-  if (a > xs) {
-    integ(yA.data(), xs, a);
-    rxCrossProbe(ind, subj, a, yA.data(), p);
-    ga = p.g(k);
-  }
-  std::copy(yA.begin(), yA.end(), yb.begin());
-  integ(yb.data(), a, b);
-  rxCrossProbe(ind, subj, b, yb.data(), p);
-  double gb = p.g(k);
-  if (ISNAN(ga) || ISNAN(gb) || !rxCrossTransition(ga, gb, dir)) return 0;
-  *tA = a;
-  *gA = ga;
-  *tB = b;
-  *gB = gb;
-  return 1;
-}
-
-// Crossing k at tau in (xs, xout]: dg/dt there, and the frozen states
-static void rxCrossFound(rx_solving_options_ind *ind, int subj, int k, int neq,
-                         rxCrossState *st, double xs, const double *ys, double xout,
-                         double *yout, const rxTteInteg &integ) {
-  std::vector<double> yStar(yout, yout + neq);
-  if (st->tau < xout) {
-    std::copy(ys, ys + neq, yStar.begin());
-    integ(yStar.data(), xs, st->tau);
-  }
-  st->dot = rxCrossDot(ind, subj, k, neq, st->tau, yStar.data());
-  if (!R_FINITE(st->dot) || st->dot == 0.0) st->dot = R_PosInf;
-  rxCrossFreeze(st->m, neq, yStar.data(), yout);
-}
-
-// Call site k (g1 at xout) after the interval (xs, xout]: its first crossing
-// there, one the solver was seen to step over or else one between the
-// interval's ends.  Returns 1 when the integrator was used.
-int rxCrossLocate(rx_solving_options_ind *ind, int subj, int k, int neq,
-                         rxCrossState *st, double xs, const double *ys, double xout,
-                         double *yout, double g1, double dir, int m,
+// g of call site k at t on the trajectory re-integrated from (xs, ys)
+static double rxCrossGAt(rx_solving_options_ind *ind, int subj, int k, int neq,
+                         double xs, const double *ys, double t,
                          const rxTteInteg &integ) {
-  int used = 0;
-  double tA = xs, gA = st->gLast, tB = xout, gB = g1;
-  std::vector<double> yA(ys, ys + neq);
-  if (!rxCrossConfirm(ind, subj, k, neq, st, xs, ys, xout, dir, &tA, &gA, &tB, &gB,
-                      yA, integ, &used)) {
-    if (!rxCrossTransition(st->gLast, g1, dir)) return used;
-    std::copy(ys, ys + neq, yA.begin());
+  std::vector<double> y(ys, ys + neq);
+  if (t > xs) integ(y.data(), xs, t);
+  rxCrossProbeVal p;
+  rxCrossProbe(ind, subj, t, y.data(), p);
+  return p.g(k);
+}
+
+// The crossing the solver was seen to step over, when it lies in (t0, xout]
+// and the re-integrated trajectory confirms it: *a/*ga and *b/*gb bracket it
+static int rxCrossConfirm(rx_solving_options_ind *ind, int subj, int k, int neq,
+                          const rxCrossState *st, double xs, const double *ys,
+                          double t0, double xout, double dir, double *a, double *ga,
+                          double *b, double *gb, const rxTteInteg &integ, int *used) {
+  if (ISNA(st->cB) || !(st->cB > t0) || st->cB > xout) return 0;
+  *a = st->cA > t0 ? st->cA : t0;
+  *b = st->cB;
+  *used = 1;
+  *ga = *a > t0 ? rxCrossGAt(ind, subj, k, neq, xs, ys, *a, integ) : st->gLast;
+  *gb = rxCrossGAt(ind, subj, k, neq, xs, ys, *b, integ);
+  return !ISNAN(*ga) && !ISNAN(*gb) && rxCrossTransition(*ga, *gb, dir);
+}
+
+// The first crossing in (t0, xout] of call site k, g at t0 its start and g1 at
+// xout: one the solver was seen to step over, else one between the ends; NA
+// for none.  *used is set when the integrator was used.
+double rxCrossFindSite(rx_solving_options_ind *ind, int subj, int k, int neq,
+                       const rxCrossState *st, double xs, const double *ys,
+                       double t0, double xout, double g1, double dir,
+                       const rxTteInteg &integ, int *used) {
+  double a = t0, ga = st->gLast, b = xout, gb = g1;
+  if (!rxCrossConfirm(ind, subj, k, neq, st, xs, ys, t0, xout, dir, &a, &ga, &b, &gb,
+                      integ, used)) {
+    if (!rxCrossTransition(st->gLast, g1, dir)) return NA_REAL;
+    a = t0;
+    ga = st->gLast;
+    b = xout;
+    gb = g1;
   }
-  // located before it is marked crossed, so the probes see g before it
-  st->tau = (gB == 0.0 || !(tB > tA)) ? tB :
-    rxCrossRoot(ind, subj, k, neq, tA, yA.data(), tB, gA, gB, integ);
+  if (gb == 0.0 || !(b > a)) return b;
+  *used = 1;
+  return rxCrossRoot(ind, subj, k, neq, xs, ys, a, b, ga, gb, integ);
+}
+
+// Call site k crosses at tau in (xs, xout]: dg/dt there, and the frozen
+// states of its group m in yout
+void rxCrossCommit(rx_solving_options_ind *ind, int subj, int k, int neq,
+                   rxCrossState *st, double tau, int m, double xs, const double *ys,
+                   double xout, double *yout, const rxTteInteg &integ) {
+  std::vector<double> yStar(yout, yout + neq);
+  if (tau < xout) {
+    std::copy(ys, ys + neq, yStar.begin());
+    if (tau > xs) integ(yStar.data(), xs, tau);
+  }
+  st->tau = tau;
   st->crossed = 1;
   st->m = m;
-  rxCrossFound(ind, subj, k, neq, st, xs, ys, xout, yout, integ);
-  return 1;
+  st->cA = st->cB = NA_REAL;
+  st->dot = rxCrossDot(ind, subj, k, neq, tau, yStar.data());
+  if (!R_FINITE(st->dot) || st->dot == 0.0) st->dot = R_PosInf;
+  rxCrossFreeze(m, neq, yStar.data(), yout);
 }
-

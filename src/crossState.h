@@ -54,9 +54,12 @@ rxCrossState *rxCrossGet(int subj, int k);
 void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t, double *y,
                   rxCrossProbeVal &p);
 
-int rxCrossLocate(rx_solving_options_ind *ind, int subj, int k, int neq,
-                  rxCrossState *st, double xs, const double *ys, double xout,
-                  double *yout, double g1, double dir, int m,
-                  const rxTteInteg &integ);
+double rxCrossFindSite(rx_solving_options_ind *ind, int subj, int k, int neq,
+                       const rxCrossState *st, double xs, const double *ys,
+                       double t0, double xout, double g1, double dir,
+                       const rxTteInteg &integ, int *used);
+void rxCrossCommit(rx_solving_options_ind *ind, int subj, int k, int neq,
+                   rxCrossState *st, double tau, int m, double xs, const double *ys,
+                   double xout, double *yout, const rxTteInteg &integ);
 
 #endif
