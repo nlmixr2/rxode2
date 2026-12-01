@@ -8,6 +8,7 @@ src/ab_adjoint.cpp,1
 src/boost.cpp,1
 src/call_dvode.c,2
 src/codegen.c,4
+src/correction.c,1
 src/cvode.cpp,1
 src/cvode_dense.cpp,1
 src/cvode_solver.cpp,1
@@ -18,7 +19,7 @@ src/expm.cpp,6
 src/genModelVars.h,7
 src/invChol.cpp,2
 src/lsoda.c,4
-src/lsoda_adjoint.cpp,12
+src/lsoda_adjoint.cpp,8
 src/matexp_HM98.c,2
 src/ode_impl.cpp,29
 src/ode_vern76_bridge.h,1

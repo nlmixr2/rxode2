@@ -5620,32 +5620,8 @@ extern "C" int  lsAdjIsActive(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
+extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
-// liblsoda polished corrector (.rxLsodaAdjOpt(polish =)): off by default; counters
-// of the polishes run, their f evaluations and those that stopped short of roundoff
-static std::atomic<int> _lsPolishMode(0);
-static std::atomic<long> _lsPolN(0), _lsPolF(0), _lsPolBad(0), _lsPolFloor(0);
-extern "C" void lsPolishStat(int nf, int conv) {
-  _lsPolN.fetch_add(1, std::memory_order_relaxed);
-  _lsPolF.fetch_add(nf, std::memory_order_relaxed);
-  if (!conv) _lsPolBad.fetch_add(1, std::memory_order_relaxed);
-  if (conv == 2) _lsPolFloor.fetch_add(1, std::memory_order_relaxed);
-}
-extern "C" SEXP _rxode2_rxLsodaAdjOpt(SEXP polishS) {
-  const int old = _lsPolishMode.load();
-  if (!Rf_isNull(polishS) && Rf_asInteger(polishS) != NA_INTEGER) _lsPolishMode = Rf_asInteger(polishS) != 0;
-  SEXP ret = PROTECT(Rf_allocVector(REALSXP, 5));
-  double *r = REAL(ret);
-  r[0] = old;
-  r[1] = (double)_lsPolN.exchange(0); r[2] = (double)_lsPolF.exchange(0);
-  r[3] = (double)_lsPolBad.exchange(0); r[4] = (double)_lsPolFloor.exchange(0);
-  SEXP nm = PROTECT(Rf_allocVector(STRSXP, 5));
-  const char *nms[5] = {"polish", "polishSteps", "polishF", "polishBad", "polishFloor"};
-  for (int i = 0; i < 5; ++i) SET_STRING_ELT(nm, i, Rf_mkChar(nms[i]));
-  Rf_setAttrib(ret, R_NamesSymbol, nm);
-  UNPROTECT(2);
-  return ret;
-}
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
 static inline double rxDelayStepCap(rx_solving_options_ind *ind);
@@ -6028,13 +6004,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   // init hooks when the adjoint driver has flagged this thread active; set
   // unconditionally so a pooled ctx never carries a stale hook onto a following
   // non-adjoint subject.
-  if (lsAdjIsActive()) {
-    ctx->common->adjInit = lsAdjInitStep;
-    ctx->common->adjPush = lsAdjPushStep;
-  } else {
-    ctx->common->adjInit = NULL;
-    ctx->common->adjPush = NULL;
-  }
+  lsAdjCtxSetup(ctx, op);
   // delay() history, as in ind_dop0_dense(): each lsoda call stops at its
   // target and every step is recorded, with the step capped at the smallest
   // delay (learned from one RHS evaluation).
@@ -6045,12 +6015,6 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  // polished corrector and error-norm states (.rxLsodaAdjOpt, .rxSetErrNeq); set per
-  // subject so a pooled ctx never carries a stale value.  The adjoint recorder
-  // keeps LSODA's own corrector.
-  ctx->common->polish = (_lsPolishMode.load() != 0 && !lsAdjIsActive()) ? 1 : 0;
-  ctx->common->nErr = op->errNeq;
-  ctx->common->polHl0 = 0.0;
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
     std::vector<double> _ddt((size_t)neq[0]);

@@ -30,11 +30,21 @@ struct lsoda_common_t {
 	/* delay() history: called after every accepted step, like adjPush; set
 	   per subject in ind_liblsoda0 (NULL = off). */
 	void (*stepPush)(struct lsoda_context_t *ctx);
-	/* polish: iterate the corrector to roundoff after LSODA's own test passes
-	   (.rxLsodaAdjOpt); nErr: states the error norms cover (0 = all);
-	   polHl0: h el1 of the polish P kept in wm for Adams steps (0 none) */
+	/* liblsodaadj (lsoda_adjoint.cpp): adjRestart after the >= 3 error-failure
+	   restart (yh[2] = h f(y)); adjForce replays a recorded schedule (where 0
+	   before an attempt, 1 after acceptance, 2 asks whether to accept).  polish:
+	   corrector to roundoff (.rxLsodaAdjOpt); nErr: states the error norms cover
+	   (0 = all). */
+	void (*adjRestart)(struct lsoda_context_t *ctx);
+	int (*adjForce)(struct lsoda_context_t *ctx, int where);
 	int      polish, nErr;
-	double   polHl0;
+	double   polHl0;  /* h el1 of the polish P kept in wm for Adams steps (0 none) */
+	/* polish block mode (blkNx > 0): y = (x, S_1..S_blkQ, tail, blkZ zero-derivative
+	   states), S_k' = J_x S_k + f_pk.  P keeps the diagonal blocks: one LU of
+	   I - h el1 J_x (wm[1..nx][1..nx]) for x and every S_k, the tail's LU in
+	   wm[lead+i][1..nt], identity on the zero states.  blkWm: wm holds this form;
+	   blkFull: the next prja is full (a fresh block P failed LSODA's corrector). */
+	int      blkNx, blkQ, blkZ, blkWm, blkFull;
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
 	void * memory;

@@ -2,26 +2,50 @@
 % Please edit documentation in R/adjointDiscrete.R
 \name{.rxLsodaAdjOpt}
 \alias{.rxLsodaAdjOpt}
-\title{Option of the polished liblsoda corrector}
+\title{Options of the polished liblsoda corrector and the liblsodaadj recorder}
 \usage{
-.rxLsodaAdjOpt(polish = NA_integer_)
+.rxLsodaAdjOpt(
+  polish = NA_integer_,
+  sched = NA_integer_,
+  check = NA_integer_,
+  blocks = NA_integer_
+)
 }
 \arguments{
 \item{polish}{\code{1} iterates the corrector of every \code{liblsoda} solve to
 roundoff after LSODA's own convergence test, so the computed step is the
-exactly solved corrector map; \code{0} (default) is LSODA's own corrector,
-unchanged bitwise.  \code{NA} keeps the setting.  Solves of the discrete-adjoint
-recorder (\code{liblsodaadj}) always run LSODA's own corrector.}
+exactly solved corrector map; \code{0} is LSODA's own corrector, unchanged
+bitwise; \code{-1} (default) polishes \code{liblsodaadj} solves only, which is what
+its transpose differentiates.  \code{NA} keeps the setting.}
+
+\item{sched}{\code{1} records the step schedule of the next \code{liblsodaadj} solve;
+\code{2} replays it (frozen steps, orders and methods, one subject, serial), so
+finite differences of the computed solution are of one smooth map.}
+
+\item{check}{\code{1} replays every \code{liblsodaadj} solve on its recorded schedule
+with an exactly solved corrector and counts how far the primal replay and
+the adjoint are from it (\code{checkPrimal}, \code{checkSens}).}
+
+\item{blocks}{block-diagonal chord matrix in polished solves of a
+forward-sensitivity system \verb{(x, S_1, ..., S_q)} (\code{dS_k/dt = J_x S_k + f_{p_k}},
+each \code{S_k} ordered like \code{x}): \code{n > 0} states in \code{x} (one finite-difference
+Jacobian of \code{x} and one LU serve every block), \code{-1} (default) the adjoint base
+as \code{x} in \code{liblsodaadj} solves, \code{0} off (full Jacobian).  \code{c(n, q)} limits the
+S blocks to \code{q}; later states get their own finite-difference block.  Used
+only when the block matrix costs at most half the function evaluations of the
+full one.  The polish still converges to the same corrector root.}
 }
 \value{
-a named numeric vector: the previous \code{polish}, then the counters
-since the last call: polishes run (\code{polishSteps}), their function
-evaluations (\code{polishF}), polishes not at roundoff (\code{polishBad}) and
-polishes stopped at the rounding floor of the model function
-(\code{polishFloor}).
+a named numeric vector: the previous \code{polish}, \code{sched}, \code{check} and
+\code{blocks}, then the counters since the last call: polishes run
+(\code{polishSteps}), their function evaluations (\code{polishF}), polishes not at
+roundoff (\code{polishBad}), polishes stopped at the rounding floor of the model
+function (\code{polishFloor}), error-failure restarts, replay mismatches, the
+self-check's relative adjoint and primal replay errors, steps, method
+switches and the maximum order.
 }
 \description{
-Option of the polished liblsoda corrector
+Options of the polished liblsoda corrector and the liblsodaadj recorder
 }
 \author{
 Matthew L. Fidler

@@ -30,6 +30,15 @@ int solsy(struct lsoda_context_t * ctx, double *y)
 		/* miter has to be 2. the miter=5 case is not implemented. */
 		Rf_errorcall(R_NilValue, "liblsoda does not implement this. (solsy)");
 	}
+	if (_rxC(blkWm)) {
+		/* block form (prja.c prjaBlk): x and each S_k with the J_x LU, then the tail */
+		const int nx = _rxC(blkNx), lead = nx * (1 + _rxC(blkQ)), nt = neq - _rxC(blkZ) - lead;
+		for (int k = 0; k < lead; k += nx)
+			dgesl0(_rxC(wm), nx, _rxC(ipvt), y + k, 0);
+		if (nt > 0)
+			dgesl0(_rxC(wm) + lead, nt, _rxC(ipvt) + lead, y + lead, 0);
+		return 1;
+	}
 	if (_rxC(miter) == 2)
 		dgesl0(_rxC(wm), neq, _rxC(ipvt), y, 0);
 	return 1;

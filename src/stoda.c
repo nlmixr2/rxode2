@@ -172,6 +172,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 */
 		_rxC(jcur) = 0;
 		while (1) {
+			if (ctx->common->adjForce) ctx->common->adjForce(ctx, 0);
 			if (fabs(_rxC(rc) - 1.) > CCMAX)
 				_rxC(ipup) = _rxC(miter);
 			if (_rxC(nst) >= _rxC(nslp) + MSBP)
@@ -204,6 +205,8 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 			dsm = del / _rxC(tesco)[_rxC(nq)][2];
 		if (m > 0)
 			dsm = vmnorm0(_rxNE, _rxC(acor), _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][2];
+		if (ctx->common->adjForce && ctx->common->adjForce(ctx, 2))
+			dsm = 0.;
 		if (dsm <= 1.) {
 /*
    After a successful step, update the _rxC(yh) array.
@@ -226,6 +229,10 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 			for (j = 1; j <= (_rxC(nq) + 1); j++) {
 				r = _rxC(el)[j];
 				lsodaRowAxpy(neq, _rxC(yh)[j], r, _rxC(acor));
+			}
+			if (ctx->common->adjForce && ctx->common->adjForce(ctx, 1)) {
+				endstoda();
+				break;
 			}
 			_rxC(icount)--;
 			if (_rxC(icount) < 0) {
@@ -354,6 +361,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 						_rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
 					_rxC(ipup) = _rxC(miter);
 					_rxC(ialth) = 5;
+					if (ctx->common->adjRestart) ctx->common->adjRestart(ctx);
 					if (_rxC(nq) == 1)
 						continue;
 					_rxC(nq) = 1;

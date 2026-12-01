@@ -1122,24 +1122,42 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   invisible(.Call(`_rxode2_rxSetErrNeq`, as.integer(n)))
 }
 
-#' Option of the polished liblsoda corrector
+#' Options of the polished liblsoda corrector and the liblsodaadj recorder
 #'
 #' @param polish `1` iterates the corrector of every `liblsoda` solve to
 #'   roundoff after LSODA's own convergence test, so the computed step is the
-#'   exactly solved corrector map; `0` (default) is LSODA's own corrector,
-#'   unchanged bitwise.  `NA` keeps the setting.  Solves of the discrete-adjoint
-#'   recorder (`liblsodaadj`) always run LSODA's own corrector.
-#' @return a named numeric vector: the previous `polish`, then the counters
-#'   since the last call: polishes run (`polishSteps`), their function
-#'   evaluations (`polishF`), polishes not at roundoff (`polishBad`) and
-#'   polishes stopped at the rounding floor of the model function
-#'   (`polishFloor`).
+#'   exactly solved corrector map; `0` is LSODA's own corrector, unchanged
+#'   bitwise; `-1` (default) polishes `liblsodaadj` solves only, which is what
+#'   its transpose differentiates.  `NA` keeps the setting.
+#' @param sched `1` records the step schedule of the next `liblsodaadj` solve;
+#'   `2` replays it (frozen steps, orders and methods, one subject, serial), so
+#'   finite differences of the computed solution are of one smooth map.
+#' @param check `1` replays every `liblsodaadj` solve on its recorded schedule
+#'   with an exactly solved corrector and counts how far the primal replay and
+#'   the adjoint are from it (`checkPrimal`, `checkSens`).
+#' @param blocks block-diagonal chord matrix in polished solves of a
+#'   forward-sensitivity system `(x, S_1, ..., S_q)` (`dS_k/dt = J_x S_k + f_{p_k}`,
+#'   each `S_k` ordered like `x`): `n > 0` states in `x` (one finite-difference
+#'   Jacobian of `x` and one LU serve every block), `-1` (default) the adjoint base
+#'   as `x` in `liblsodaadj` solves, `0` off (full Jacobian).  `c(n, q)` limits the
+#'   S blocks to `q`; later states get their own finite-difference block.  Used
+#'   only when the block matrix costs at most half the function evaluations of the
+#'   full one.  The polish still converges to the same corrector root.
+#' @return a named numeric vector: the previous `polish`, `sched`, `check` and
+#'   `blocks`, then the counters since the last call: polishes run
+#'   (`polishSteps`), their function evaluations (`polishF`), polishes not at
+#'   roundoff (`polishBad`), polishes stopped at the rounding floor of the model
+#'   function (`polishFloor`), error-failure restarts, replay mismatches, the
+#'   self-check's relative adjoint and primal replay errors, steps, method
+#'   switches and the maximum order.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxLsodaAdjOpt <- function(polish = NA_integer_) {
+.rxLsodaAdjOpt <- function(polish = NA_integer_, sched = NA_integer_, check = NA_integer_,
+                           blocks = NA_integer_) {
   checkmate::assertIntegerish(polish, len = 1)
-  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish))
+  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish), as.integer(sched), as.integer(check),
+        as.integer(blocks))
 }
 
 #' Seeded scalar discrete adjoint (one reverse sweep per subject)

@@ -17,9 +17,63 @@
 #include "rxPrintfFormat.h"
 void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 
+/* Block mode (see common.h): finite differences of the x columns (x rows only) and
+   of the tail columns (tail rows only), nx + nt evaluations instead of neq; the
+   couplings are dropped (the chord still converges to the same corrector root, at
+   the rate of the diagonal blocks).  pdnorm is the norm of the block-diagonal J. */
+static int prjaBlk(struct lsoda_context_t * ctx, double *y)
+{
+	const int neq = ctx->neq, nx = _rxC(blkNx), lead = nx * (1 + _rxC(blkQ));
+	const int nz = neq - _rxC(blkZ), nt = nz - lead, ne = _rxNE;
+	double **wm = _rxC(wm), *ewt = _rxC(ewt);
+	int i, j, ier;
+	_rxC(nje)++;
+	const double hl0 = _rxC(h) * _rxC(el)[1];
+	double fac = vmnorm0(ne, _rxC(savf), ewt);
+	double r0 = 1000. * fabs(_rxC(h)) * ETA * ((double) ne) * fac;
+	if (r0 == 0.)
+		r0 = 1.;
+	for (j = 1; j <= nz; j++) {
+		if (j > nx && j <= lead) continue;
+		const int lo = j <= nx ? 1 : lead + 1, hi = j <= nx ? nx : nz, c = j <= nx ? j : j - lead;
+		double yj = y[j], r = fmax(SQRTETA * fabs(yj), r0 / ewt[j]);
+		y[j] += r;
+		fac = -hl0 / r;
+		(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
+		for (i = lo; i <= hi; i++)
+			wm[i][c] = (_rxC(acor)[i] - _rxC(savf)[i]) * fac;
+		y[j] = yj;
+		_rxC(nfe)++;
+	}
+	double an = 0.;
+	for (i = 1; i <= ne && i <= nz; i++) {
+		double sum = 0.;
+		if (i <= lead) {
+			const int a = (i - 1) % nx + 1, off = i - a;
+			for (j = 1; j <= nx && off + j <= ne; j++) sum += fabs(wm[a][j]) / ewt[off + j];
+		} else {
+			for (j = lead + 1; j <= nz && j <= ne; j++) sum += fabs(wm[i][j - lead]) / ewt[j];
+		}
+		an = fmax(an, sum * ewt[i]);
+	}
+	_rxC(pdnorm) = an / fabs(hl0);
+	for (i = 1; i <= nx; i++) wm[i][i] += 1.;
+	for (i = 1; i <= nt; i++) wm[lead + i][i] += 1.;
+	_rxC(blkWm) = 1;
+	dgefa0(wm, nx, _rxC(ipvt), &ier);
+	if (ier != 0) return 0;
+	if (nt > 0) {
+		dgefa0(wm + lead, nt, _rxC(ipvt) + lead, &ier);
+		if (ier != 0) return 0;
+	}
+	return 1;
+}
+
 int prja(struct lsoda_context_t * ctx, double *y)
 {
 	int             i, ier, j;
+	if (_rxC(blkNx) > 0 && !_rxC(blkFull)) return prjaBlk(ctx, y);
+	_rxC(blkWm) = _rxC(blkFull) = 0;
 	double          fac, hl0, r, r0, yj;
 	const int neq = ctx->neq;
 /*

@@ -283,9 +283,9 @@ rxTest({
     expect_identical(.n[119:121], c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap"))
   })
 
-  test_that("liblsodaadj does not take a slot-less expansion", {
+  test_that("cvodesadj does not take a slot-less expansion", {
     .x <- .rxAdjointExpand(.oral, .csOral, slots = FALSE)
-    expect_error(rxSolve(rxode2(.x$text), .pOral, .evOral, method = "liblsodaadj"))
+    expect_error(rxSolve(rxode2(.x$text), .pOral, .evOral, method = "cvodesadj"))
   })
 
   test_that("solves without a seed are unchanged", {

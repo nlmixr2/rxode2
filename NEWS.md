@@ -11,6 +11,14 @@
   convergence test (`.rxLsodaAdjOpt(polish = 1)`), and its error norms
   follow `.rxSetErrNeq()`.  Both are off by default, which leaves every
   `liblsoda` solve bitwise unchanged.
+- `method = "liblsodaadj"` runs the polished corrector, so its discrete
+  adjoint is the exact transpose of the computed solution, and takes a
+  forward-sensitivity chord matrix in block form (`.rxLsodaAdjOpt(blocks =)`).
+  `.rxAdjointSeeded()` and a slot-less `.rxAdjointExpand(slots = FALSE)` work
+  with it: one backward sweep per subject gives the gradient of a scalar
+  objective.  `.rxLsodaAdjOpt(sched =, check =)` replays a recorded step
+  schedule and checks the transpose against forward sensitivities.  Plain
+  `liblsoda` solves are unchanged.
 - `.rxAdjointSeeded()` returns the gradient of a scalar objective of the
   base states at the observations (one covector per observation) from one
   backward sweep per subject of the discrete-adjoint (`s`) methods, instead

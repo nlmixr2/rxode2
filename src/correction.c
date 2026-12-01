@@ -12,33 +12,40 @@
 
 void lsPolishStat(int nf, int conv);
 
-/* P = I - h el1 J at the iterate (savf = f(y)) for the polish.  prja uses acor as
-   scratch.  Returns the f count, -1 on a failed LU. */
-static int lsodaPolishP(struct lsoda_context_t * ctx, double *y, int miter0)
+/* P = I - h el1 J at the iterate (savf = f(y)) for the polish; full = 0 keeps the
+   block form when set.  prja uses acor as scratch.  Returns the f count, -1 on a
+   failed LU. */
+static int lsodaPolishP(struct lsoda_context_t * ctx, double *y, int miter0, int full)
 {
-	const int neq = ctx->neq;
+	const int neq = ctx->neq, blk = _rxC(blkNx);
 	double *ac = _rxC(acor);
 	double *keep = (double *) malloc((neq + 1) * sizeof(double));
 	if (keep == NULL) return -1;
 	for (int i = 1; i <= neq; i++) keep[i] = ac[i];
 	_rxC(miter) = 2;
+	if (full) _rxC(blkNx) = 0;
 	int ok = prja(ctx, y);
+	_rxC(blkNx) = blk;
 	_rxC(miter) = miter0;
 	for (int i = 1; i <= neq; i++) ac[i] = keep[i];
 	free(keep);
-	return ok ? neq : -1;
+	if (!ok) return -1;
+	return blk > 0 && !full ? neq - _rxC(blkZ) - blk * _rxC(blkQ) : neq;
 }
 
 /* After LSODA's own test passes, iterate the corrector until the last increment
    is at roundoff over all states (the step is then the exactly solved corrector
    map).  The chord matrix (or functional iteration for Adams) is reused; when it
-   contracts too slowly, P is rebuilt at the iterate.  y = yh1 + el1 acor on exit. */
+   contracts too slowly, P is rebuilt at the iterate (block form first, then full
+   when the block form still contracts slowly).  y = yh1 + el1 acor on exit. */
 static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 {
 	const int neq = ctx->neq;
 	const double tolR = 100. * ETA * vmnorm0(neq, _rxC(yh)[1], _rxC(ewt));
-	/* refresh P when more iterations than its f evaluations (at most 6) are predicted */
-	const int nP = neq > 6 ? 6 : neq;
+	/* refresh P when more iterations than its f evaluations (block form: x and
+	   tail columns only; at most 6) are predicted */
+	int nP = _rxC(blkNx) > 0 ? neq - _rxC(blkZ) - _rxC(blkNx) * _rxC(blkQ) : neq;
+	if (nP > 6) nP = 6;
 	double dPrev = 0., rate = _rxC(crate);
 	int k, nf = 0, conv = 0, fresh = 0, kF = 0;
 	const int miter0 = _rxC(miter);
@@ -54,8 +61,8 @@ static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 		_rxC(nfe)++;
 		nf++;
 		const int slow = rate > 0.2 || log(tolR / dPrev) / log(rate) > nP;
-		if (!fresh && k >= 1 && slow) {
-			int f = lsodaPolishP(ctx, y, miter0);
+		if ((!fresh && k >= 1 && slow) || (fresh == 1 && _rxC(blkWm) && k >= kF + 2 && slow)) {
+			int f = lsodaPolishP(ctx, y, miter0, fresh);
 			if (f < 0) {
 				/* a failed LU leaves no usable P */
 				if (miter0 != 0) _rxC(ipup) = miter0;
@@ -63,7 +70,7 @@ static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 				break;
 			}
 			nf += f;
-			fresh = 1;
+			fresh++;
 			kF = k;
 			chord = 1;
 			if (miter0 == 0) _rxC(polHl0) = hl;
@@ -87,9 +94,9 @@ static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 			conv = 1;
 			break;
 		}
-		/* stalled near roundoff with a fresh Newton P: the floor set by f's own
+		/* stalled near roundoff with a fresh full Newton P: the floor set by f's own
 		   rounding (cancellation in stiff terms), counted apart */
-		if (fresh && k >= kF + 2 && rate >= 0.5 && d <= 1e3 * tolR) {
+		if (fresh && !_rxC(blkWm) && k >= kF + 2 && rate >= 0.5 && d <= 1e3 * tolR) {
 			conv = 2;
 			break;
 		}
@@ -209,7 +216,10 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 		(*m)++;
 		if (*m == MAXCOR || (*m >= 2 && *del > 2. * *delp)) {
 			if (_rxC(miter) == 0 || _rxC(jcur) == 1) {
-				return corfailure(ctx, told);
+				if (_rxC(miter) == 0 || !_rxC(blkWm))
+					return corfailure(ctx, told);
+				/* a fresh block P failed: retry with the full one */
+				_rxC(blkFull) = 1;
 			}
 			_rxC(ipup) = _rxC(miter);
 /*

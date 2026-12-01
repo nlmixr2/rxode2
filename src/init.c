@@ -306,7 +306,7 @@ SEXP _rxode2_rxAllowUnload(SEXP);
 void rxode2AdjointSweep(double *tg, double *J, double *dP, double *cover, int *obsK, int ns, int np, int nt, int nobs, double *out, int nCj, int *cjK, int *cjCmt, double *cjAlpha, int nDual, int *dualK, double *dualW, double *dualC);
 SEXP _rxode2_rxAdjointSweep(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxSetErrNeq(SEXP);
-SEXP _rxode2_rxLsodaAdjOpt(SEXP);
+SEXP _rxode2_rxLsodaAdjOpt(SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedFixedSet(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedFixedGet(void);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
@@ -1180,7 +1180,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_dropUnitsRxSolve", (DL_FUNC) &_rxode2_dropUnitsRxSolve, 1},
     {"_rxode2_rxAdjointSweep", (DL_FUNC) &_rxode2_rxAdjointSweep, 9},
     {"_rxode2_rxSetErrNeq", (DL_FUNC) &_rxode2_rxSetErrNeq, 1},
-    {"_rxode2_rxLsodaAdjOpt", (DL_FUNC) &_rxode2_rxLsodaAdjOpt, 1},
+    {"_rxode2_rxLsodaAdjOpt", (DL_FUNC) &_rxode2_rxLsodaAdjOpt, 4},
     {"_rxode2_rxAdjSeedFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedFixedSet, 3},
     {"_rxode2_rxAdjSeedFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedFixedGet, 0},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
