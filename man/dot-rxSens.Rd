@@ -9,7 +9,8 @@
   vars,
   vars2,
   vars3,
-  prune = getOption("rxode2.sensPrune", FALSE)
+  prune = getOption("rxode2.sensPrune", FALSE),
+  symmetric = FALSE
 )
 }
 \arguments{
@@ -27,6 +28,12 @@ their symbols are bound to 0 in \code{model} and their names are added to
 \code{model$..sensZero} (also the \code{"sensZero"} attribute of the result).
 Default \code{getOption("rxode2.sensPrune", FALSE)}.  Skipped for delay models
 and models with modeled alag/F/rate/dur.}
+
+\item{symmetric}{for 2nd order with \code{vars2 == vars}, only build each
+unordered pair once (\code{p} before \code{q} in \code{vars}).  The second-order
+sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
+duplicates; the kept states keep their names and equations.  Not used for
+delay models.}
 }
 \value{
 Sensitivity

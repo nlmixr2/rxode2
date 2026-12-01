@@ -1456,6 +1456,58 @@
   invisible(NULL)
 }
 
+#' Refuse symmetric second-order sensitivity models where event jumps need them
+#'
+#' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
+#' sensitivities of the unordered pairs only, so its second-order states are
+#' not the full `(p, q)` grid the event jump code addresses.  That code would
+#' leave the second-order states wrong (silently) for
+#' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
+#' * a modeled `f()`/`alag()`/`rate()`/`dur()` (second-order dose jump skipped).
+#' So refuse both.  A compartment turn-off (negative `cmt`) strides over every
+#' state and stays exact.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensSymmetricGuard <- function(object, events) {
+  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
+  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
+    return(invisible(NULL))
+  }
+  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  .map2 <- .map$map2
+  if (is.null(.map2) || nrow(.map2) == 0L) {
+    return(invisible(NULL))
+  }
+  ## full grid: every state carries length(unique(p)) * length(unique(q)) rows
+  .full <- length(unique(.map2$p)) * length(unique(.map2$q))
+  if (all(table(.map2$state) == .full)) {
+    return(invisible(NULL))
+  }
+  .what <- NULL
+  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
+    .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (inherits(events, "data.frame")) {
+    .nm <- tolower(names(events))
+    .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+    if (any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+      .what <- "replace/multiply (evid 5/6) records"
+    }
+  }
+  if (is.null(.what)) {
+    return(invisible(NULL))
+  }
+  stop(
+    "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
+    "which are not supported with ",
+    .what,
+    "; rebuild the model with `symmetric = FALSE`",
+    call. = FALSE
+  )
+}
+
 #' Push the event-sensitivity runtime dims to the solver before a solve
 #'
 #' Reads the model's `eventSensInfo` (attached by `rxode2()` when

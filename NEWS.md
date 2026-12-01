@@ -12,6 +12,17 @@
   compartment turn-off (negative `cmt`) records stops with an error naming
   `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
   state prunes, `.rxSens()` returns no lines.
+- `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
+  of one parameter set (`vars2 == vars`) once per unordered pair.  The
+  second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
+  carries each state twice; with `q` parameters this is `q(q+1)/2` instead
+  of `q^2` states per base state.  The kept states keep their names and
+  equations.  Off by default; delay models keep the full grid.  The
+  replace/multiply (`evid` 5/6) and modeled `f()`/`alag()`/`rate()`/`dur()`
+  event jumps address the full second-order grid, so a model with symmetric
+  second-order states solved with such records or modifiers stops with an
+  error instead of returning wrong second-order sensitivities (compartment
+  turn-off and ordinary doses are exact).
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

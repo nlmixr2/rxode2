@@ -335,6 +335,19 @@ rxExpandGrid <- function(x, y, type = 0L) {
   list(grd = grd, se = se, s0se = s0se, zero = .zero)
 }
 
+# symmetric: keep only d2/(dp dq) with p before q (every kept line references only kept
+# states); delay models keep the full grid for their augmentation.
+.rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
+  if (!isTRUE(symmetric) || !identical(vars, vars2) || length(model$..delayedStates)) {
+    return(grd)
+  }
+  .n1 <- length(state)
+  .n2 <- length(vars)
+  .i <- seq_len(nrow(grd)) - 1L
+  .keep <- (.i %/% .n1) %% .n2 <= .i %/% (.n1 * .n2)
+  grd[.keep, , drop = FALSE] # keeps each row's name in the full grid
+}
+
 ## Assumes .rxJacobian called on model c(state,vars)
 #'  Sensitivity for model
 #'
@@ -348,11 +361,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
 #'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
 #'   and models with modeled alag/F/rate/dur.
+#' @param symmetric for 2nd order with `vars2 == vars`, only build each
+#'   unordered pair once (`p` before `q` in `vars`).  The second-order
+#'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
+#'   duplicates; the kept states keep their names and equations.  Not used for
+#'   delay models.
 #' @return Sensitivity
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(model, vars, vars2, vars3, prune = getOption("rxode2.sensPrune", FALSE), symmetric = FALSE) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -378,6 +396,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .grd <- rxode2::rxExpandSens3_(.state, vars, vars2, vars3)
     } else if (!missing(vars2)) {
       .grd <- rxode2::rxExpandSens2_(.state, vars, vars2)
+      .grd <- .rxSensSymGrid(model, .grd, .state, vars, vars2, symmetric)
     } else {
       .grd <- rxode2::rxExpandSens_(.state, vars)
     }
