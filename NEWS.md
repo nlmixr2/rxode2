@@ -68,8 +68,6 @@
   tolerance of the steady-state solve.  A steady state with a lag time, a modeled
   `rate()` / `dur()` or a modeled `f()` / `alag()` that depends on a parameter declines
   with one message.
-  sensitivity states, with the second-order event terms of the pair rows).  Steady-state
-  doses and `mtime()` still decline with one message.
 - Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
   carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
   and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
