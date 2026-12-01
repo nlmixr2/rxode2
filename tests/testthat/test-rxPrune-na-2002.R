@@ -69,6 +69,13 @@ rxTest({
     # a non-logical naSafe means FALSE in both walkers
     expect_identical(rxPrune("if (a == 1) x <- 2", naSafe = 1), "x=(a==1)*(2)")
     expect_identical(.rxPruneR("if (a == 1) x <- 2", naSafe = 1), "x=(a==1)*(2)")
+    .e1 <- quote({
+      if (a == 1) x <- 2
+    })
+    expect_identical(
+      .Call(`_rxode2_rxPruneC`, .e1, list(), FALSE, 1),
+      .rxPrune(.e1, envir = new.env(), naSafe = 1)
+    )
   })
 
   test_that("the ifelse() pruned model has the indicator model's derivatives (#2002)", {
