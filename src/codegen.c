@@ -1373,6 +1373,7 @@ void writeSb(sbuf *sbb, FILE *fp){
 }
 
 extern SEXP _goodFuns;
+void rxGoodFunsBuild(void);
 
 static inline int rxgIsIdChar(char c) {
   return isalnum((unsigned char)c) || c == '_' || c == '.';
@@ -1519,6 +1520,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   _es_dLagQCode = _es_dup(esDLagQCode);
   _es_dDurQCode = _es_dup(esDDurQCode);
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
   cslReset();
   if (!sbPm.o || !sbNrm.o){
     _rxode2parse_unprotect();
