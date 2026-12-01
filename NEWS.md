@@ -25,6 +25,10 @@
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
