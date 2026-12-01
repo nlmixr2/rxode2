@@ -1,0 +1,42 @@
+rxTest({
+  test_that("rxS() does not paste the accumulated d/dt, Jacobian and sensitivity lists per line", {
+    .n <- 60L
+    .i <- seq_len(.n)
+    .mod <- paste(c(
+      sprintf("k%d <- exp(tk%d)", .i, .i),
+      sprintf("d/dt(A%d) = -k%d*A%d%s", .i, .i, .i,
+              c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))),
+      sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
+    ), collapse = "\n")
+    .orig <- rxode2:::.rxToSECurlyBrace
+    .mx <- 0
+    .s <- testthat::with_mocked_bindings(
+      rxS(.mod),
+      .rxToSECurlyBrace = function(...) {
+        .r <- .orig(...)
+        .mx <<- max(.mx, sum(nchar(.r)))
+        .r
+      },
+      .package = "rxode2"
+    )
+    ## 31 kB with the fix, 198 kB before it (the list was pasted per line)
+    expect_lt(.mx, 80000)
+    expect_length(.s$..ddt.., .n)
+    expect_length(.s$..jac0.., .n)
+  })
+
+  test_that("a sensitivity model loads with all its sensitivity lines", {
+    .base <- paste0(
+      "cl <- tcl; v1 <- tv1; q1 <- tq1; v2 <- tv2; ka <- tka\n",
+      "d/dt(depot) = -ka*depot\n",
+      "d/dt(cen) = ka*depot - cl/v1*cen - q1/v1*cen + q1/v2*p1\n",
+      "d/dt(p1) = q1/v1*cen - q1/v2*p1\n",
+      "cp = cen/v1"
+    )
+    .sm <- rxGetModel(.base, calcSens = c("tcl", "tv1"), collapseModel = FALSE)
+    .s <- rxS(.sm)
+    ## 3 states x 2 parameters
+    expect_length(.s$..sens0.., 6L)
+    expect_length(.s$..ddt.., 3L)
+  })
+})

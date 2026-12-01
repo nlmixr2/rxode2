@@ -364,6 +364,12 @@
 
 ## Bug fixes
 
+- Loading a model with `d/dt()`, `df()/dy()` or sensitivity lines into symengine
+  (`rxS()`) no longer builds text that grows with the square of the number of
+  lines: those lines returned the whole list accumulated so far, which was
+  pasted per line.  The load is faster and the 80-state third-order case no
+  longer overflows `paste()`.
+
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
