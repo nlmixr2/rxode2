@@ -34,8 +34,8 @@ The backward method is fixed by this configuration and the forward's method, nev
 chosen while solving.  With \code{backward = "retrace"} (the default) a forward that is an
 explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
 records the stage arguments of its steps and the backward retraces them (the exact
-adjoint of the computed steps: it equals the discrete adjoint to roundoff and the
-generic walk to the tolerance, in less time); every other forward takes the generic
+adjoint of the computed steps: it equals the generic walk to the tolerance, in less
+time); every other forward takes the generic
 walk.  \code{backward = "generic"} always takes the generic walk.  A forward whose steps
 the retrace cannot walk declines the subject with one message.
 }

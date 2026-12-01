@@ -2031,8 +2031,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' chosen while solving.  With `backward = "retrace"` (the default) a forward that is an
 #' explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
 #' records the stage arguments of its steps and the backward retraces them (the exact
-#' adjoint of the computed steps: it equals the discrete adjoint to roundoff and the
-#' generic walk to the tolerance, in less time); every other forward takes the generic
+#' adjoint of the computed steps: it equals the generic walk to the tolerance, in less
+#' time); every other forward takes the generic
 #' walk.  `backward = "generic"` always takes the generic walk.  A forward whose steps
 #' the retrace cannot walk declines the subject with one message.
 #'
