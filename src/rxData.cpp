@@ -4688,6 +4688,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->doSS   = 0;
   ind->dosenum    = 0;
   ind->err    = 0;
+  ind->errExt = 0;
   ind->idx    = 0;
   ind->ixds   = 0;
   ind->lambda   = 1.0;
@@ -7257,6 +7258,23 @@ static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
   return rxLinCmtPropMask(mv, linOffset, numLin, 2 | 4);
 }
 
+// LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states
+static inline void rxRworkSizes(int stiff, int neq, int &lrw, int &liw) {
+  if (stiff == 107) {
+    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
+    lrw = 22 + 9 * neq + 2 * neq * neq;
+    liw = 30 + neq;
+  } else if (stiff == 106) {
+    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
+     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 30 + neq;
+  } else {
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 20 + neq;
+  }
+}
+
 static int _rxSolveCallN = 0;
 
 // Restore serialized state then run integration + build output data frame.
@@ -7305,19 +7323,7 @@ static void rxRawEnsurePools(rx_solving_options* op) {
   ensureExtraDosing((int)op->cores);
   int _bneq = (int)op->neq;
   int _lrw, _liw;
-  if (op->stiff == 107) {
-    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
-    _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
-    _liw = 30 + _bneq;
-  } else if (op->stiff == 106) {
-    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
-     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
-    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-    _liw = 30 + _bneq;
-  } else {
-    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-    _liw = 20 + _bneq;
-  }
+  rxRworkSizes(op->stiff, _bneq, _lrw, _liw);
   ensureRworkPool((int)op->cores, _lrw, _liw);
 }
 
