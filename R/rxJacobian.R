@@ -323,6 +323,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
 .rxSensDrop <- function(model, grd, se, s0se, prune) {
   .zero <- character(0)
+  ## the grid symbols were just rebound, so none of them is zero yet
+  assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
   if (isTRUE(prune) && .rxSensCanPrune(model, rxStateOde(model))) {
     .zero <- .rxSensPrune(model, grd, s0se)
     if (length(.zero) > 0L) {

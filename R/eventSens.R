@@ -1435,7 +1435,18 @@
     return(invisible(NULL))
   }
   .base <- .st[!(.st %in% .sn)]
-  .have <- vapply(.base, function(b) sum(startsWith(.sn, paste0("rx__sens_", b, "_BY_"))), 1L)
+  ## each name belongs to its longest matching state, so a state named `x_BY_y`
+  ## does not also count under `x` (as in .rxEventSensSplit())
+  .own <- vapply(
+    .sn,
+    function(s) {
+      .m <- .base[startsWith(s, paste0("rx__sens_", .base, "_BY_"))]
+      if (length(.m) == 0L) NA_character_ else .m[which.max(nchar(.m))]
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .have <- vapply(.base, function(b) sum(.own == b, na.rm = TRUE), 1L)
   if (all(.have[.have > 0L] >= max(.have))) {
     return(invisible(NULL))
   }

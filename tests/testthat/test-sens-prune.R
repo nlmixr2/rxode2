@@ -124,4 +124,27 @@ rxTest({
     ## ordinary dosing still solves
     expect_error(rxSolve(.pr, .warfP, .ev), NA)
   })
+
+  test_that("a state named like a sensitivity prefix is not taken as pruned", {
+    .txt <- "
+    d/dt(x) <- -k*x
+    d/dt(x_BY_y) <- k*x - k2*x_BY_y"
+    .m <- .build(.txt, c("k", "k2"), FALSE)
+    .e5 <- et(amt = 100, cmt = "x") |>
+      et(time = 2, amt = 5, cmt = "x", evid = 5) |>
+      et(seq(0.5, 6, length.out = 6))
+    expect_error(rxSolve(.m, c(k = 0.3, k2 = 0.1), .e5), NA)
+  })
+
+  test_that("an unpruned rebuild after a pruned one drops the stale zeros", {
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.warf)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, .warfE)
+    .rxSens(.s, .warfE, prune = TRUE)
+    expect_length(.s$..sensZero, 2L)
+    .r <- .rxSens(.s, .warfE, prune = FALSE)
+    expect_length(.r, 9L)
+    expect_length(.s$..sensZero, 0L)
+    .jac <- .rxFwdSensJacBlock(.s, c("depot", "center", "periph"), .warfE)
+    expect_true(any(startsWith(.jac, paste0("df(", .sn("depot", "eta.cl"), ")/dy("))))
+  })
 })
