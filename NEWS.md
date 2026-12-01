@@ -32,6 +32,13 @@
   x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
   `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
   without a tangent gives NaN pair rows and keeps the gradient.
+- Seeded adjoint core, event transposes: the transposed tangent jumps of a bolus, a replace
+  or multiply and an infusion window (`rk4sSJump::transpose`, `transposeRM`,
+  `winTranspose`), called by `rk4sApplyEventJumps()`, the forward S-jump state of one event
+  (`rk4sSJEv`), the lagged-bolus event blocks, the window forcing and the second-order
+  event terms of the pair rows, and the `rx__adjEv_*` event derivative block of
+  `.rxAdjointExpand(vjp = TRUE, hvp = )`.  No solve uses them yet; default solves are
+  unchanged.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
