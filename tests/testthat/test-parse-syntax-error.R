@@ -16,8 +16,11 @@ test_that("a syntax error is reported the same way after an underlined error", {
   .bad <- "d/dt(depot) <- -depot; x <- rxode2::tad(depot)"
   .before <- .syntaxErrorReport(.bad)
   expect_s3_class(.before$err, "error")
-  expect_match(conditionMessage(.before$err), "rxode2 syntax error after 'rxode2'",
-               fixed = TRUE)
+  expect_match(
+    conditionMessage(.before$err),
+    "rxode2 syntax error after 'rxode2'",
+    fixed = TRUE
+  )
   expect_match(conditionMessage(.before$err), "~~~~~~^", fixed = TRUE)
   .underlined <- .syntaxErrorReport("d/dt(depot) <- -depot; x <- simeta(-1)")
   expect_s3_class(.underlined$err, "error")
@@ -31,17 +34,27 @@ test_that("a syntax error is reported the same way after an underlined error", {
 
 test_that("a syntax error names the text it follows and underlines it with ~", {
   .r <- .syntaxErrorReport("a = b + c\nd = foo + bar baz")
-  expect_match(conditionMessage(.r$err), "rxode2 syntax error after 'baz'",
-               fixed = TRUE)
+  expect_match(
+    conditionMessage(.r$err),
+    "rxode2 syntax error after 'baz'",
+    fixed = TRUE
+  )
   expect_match(conditionMessage(.r$err), "~~~^", fixed = TRUE)
 })
 
 test_that("the ~ underline starts at the text just before the error", {
   ## an earlier copy of the same text on the line is not underlined
   .r <- .syntaxErrorReport("d = baz + bar baz")
-  expect_match(conditionMessage(.r$err), "\n                    ~~~^", fixed = TRUE)
+  expect_match(
+    conditionMessage(.r$err),
+    "\n                    ~~~^",
+    fixed = TRUE
+  )
   ## text at column 0 is found too
   .r <- .syntaxErrorReport("x = 1\nx = x x")
-  expect_match(conditionMessage(.r$err), "rxode2 syntax error after 'x'",
-               fixed = TRUE)
+  expect_match(
+    conditionMessage(.r$err),
+    "rxode2 syntax error after 'x'",
+    fixed = TRUE
+  )
 })

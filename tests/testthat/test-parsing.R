@@ -1318,8 +1318,11 @@ mu = 1+bad ## nonstiff; 10 moderately stiff; 1000 stiff
   test_that("after isn't shown or garbled", {
     t <- try(rxode2parse("a+b<-fun+fun  +  fun"))
     expect_true(inherits(t, "try-error"))
-    print(attr(t, "condition")$message)
-    expect_true(regexpr("after", attr(t, "condition")$message) == -1)
+    expect_match(
+      attr(t, "condition")$message,
+      "rxode2 syntax error after 'a':\n\n:001: a+b<-fun+fun  +  fun\n      ~^",
+      fixed = TRUE
+    )
   })
 
   test_that("throws parsing error with wrong number of arguments", {
