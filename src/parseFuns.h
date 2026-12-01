@@ -569,6 +569,11 @@ static inline int handleFunctionTte(transFunctions *tf) {
   return 1;
 }
 
+#include "parseFunsDiff.h"
+#include "parseFunsRandom.h"
+#include "parseFunsNa.h"
+#include "parseFunsLinCmt.h"
+
 // Threshold crossings: every crossTime()/crossValue() call site is crossing k
 // (1-based), dispatched through _rxCross(_cSub, t, what, k, g, dir)
 // (src/cross.cpp); the one-argument form is _rxCross1(), dir = 0
@@ -577,7 +582,7 @@ static inline int handleFunctionCross(transFunctions *tf) {
   if (!strcmp("crossTime", tf->v)) what = 0;
   else if (!strcmp("crossValue", tf->v)) what = 1;
   if (what < 0) return 0;
-  int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
+  int ii = getFunctionNargs(tf, 3);
   if (ii != 1 && ii != 2) {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s' takes 1-2 arguments %s(expr, direction)"), tf->v, tf->v);
@@ -592,11 +597,6 @@ static inline int handleFunctionCross(transFunctions *tf) {
   tf->depth[0]=1;
   return 1;
 }
-
-#include "parseFunsDiff.h"
-#include "parseFunsRandom.h"
-#include "parseFunsNa.h"
-#include "parseFunsLinCmt.h"
 
 static inline int handleFunctionsDoseTime(transFunctions *tf) {
   return handleFunctionDosenum(tf) ||
