@@ -11,6 +11,14 @@
   convergence test (`.rxLsodaAdjOpt(polish = 1)`), and its error norms
   follow `.rxSetErrNeq()`.  Both are off by default, which leaves every
   `liblsoda` solve bitwise unchanged.
+- `.rxAdjointSeeded()` returns the gradient of a scalar objective of the
+  base states at the observations (one covector per observation) from one
+  backward sweep per subject of the discrete-adjoint (`s`) methods, instead
+  of the `rx__sens_*` columns of every state; `.rxAdjointExpand(slots =
+  FALSE)` builds the expansion it needs, without those columns.  Downstream
+  packages reach the same sweep through the C entries `rxode2AdjSeedSet()`,
+  `rxode2AdjLayout()` and `rxode2AdjLayoutSwap()`.  Solves without a seed
+  are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

@@ -31,6 +31,7 @@ rxTest({
 
   test_that("the refusal slot is 113", {
     .n <- names(.rxode2ptrs())
+    expect_gte(length(.n), 114L)
     expect_identical(.n[114], "rxode2rxDfSolveRefused")
   })
 })

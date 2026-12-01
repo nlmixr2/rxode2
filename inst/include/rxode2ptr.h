@@ -360,6 +360,21 @@ extern "C" {
   // 1 + the thread slot the individual was last set up on, 0 = none
   typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
   extern rxode2IndSolveThread_t rxode2IndSolveThread;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 118-120): after each subject's forward
+  // solve the callback returns one covector per observation over the base
+  // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
+  // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
+  // OpenMP threads (thread safe, no R API); clear the setting even on an error.
+  typedef int (*rxAdjSeedCb_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                               int neq, double *cover, int nBase, void *ctx);
+  typedef void (*rxode2AdjSeedSet_t)(rxAdjSeedCb_t fn, void *ctx, double *out, int *ok);
+  extern rxode2AdjSeedSet_t rxode2AdjSeedSet;
+  // Discrete-adjoint layout of a model (rxModelVars) and its swap into a solve's
+  // options (src/rxData.cpp): lay[0..15], method in lay[14]; swapping twice restores.
+  typedef int (*rxode2AdjLayout_t)(SEXP mv, int method, int *lay);
+  extern rxode2AdjLayout_t rxode2AdjLayout;
+  typedef void (*rxode2AdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -558,6 +573,11 @@ extern "C" {
       rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
       rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
       rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
+      if (Rf_length(p) > 120) {
+        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
+        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
+        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      }
     }
     return R_NilValue;
   }
@@ -681,6 +701,9 @@ extern "C" {
   rxSetIndCache_t rxSetIndCache = NULL;                 \
   rxSubjConstClear_t rxSubjConstClear = NULL;           \
   rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
+  rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
+  rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
+  rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

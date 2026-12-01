@@ -4,12 +4,16 @@
 \alias{.rxAdjointExpand}
 \title{Build the adjoint-expansion model text for an in-engine discrete-adjoint solve}
 \usage{
-.rxAdjointExpand(object, calcSens, stiff = FALSE)
+.rxAdjointExpand(object, calcSens, stiff = FALSE, slots = TRUE)
 }
 \arguments{
 \item{object}{model definition accepted by \code{\link[=rxode2]{rxode2()}}.}
 
 \item{calcSens}{character vector of parameters to differentiate w.r.t.}
+
+\item{slots}{emit the \verb{rx__sens_*} output-slot states the full-trajectory
+solve writes; \code{FALSE} for the seeded scalar adjoint
+(\code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}), which needs none.}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
