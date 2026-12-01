@@ -469,7 +469,7 @@ rxTest({
       ),
       c("depot", "central", "fast"),
       c("etacl", "etakf"),
-      c("tka"),
+      "tka",
       c(tka = log(1.2), tcl = log(3.5), tv = log(25), tkf = log(2000), etacl = 0.1, etakf = 0.05),
       et(amt = 100, cmt = "depot") |> et(c(1, 4, 12, 24, 48, 96)),
       6L,
