@@ -26,8 +26,8 @@ rxTest({
     .m <- rxode2("d/dt(x) <- 1/(abs(t-1)+1e-300)") # non-integrable singularity at t = 1
     .d <- .sol(.m, "dop853")
     .s <- .sol(.m, "dop853s")
-    expect_true(all(is.na(.d$x)))
-    expect_true(all(is.na(.s$x)))
+    expect_equal(.d$x, rep(NA_real_, 2))
+    expect_equal(.s$x, rep(NA_real_, 2))
     expect_true(any(grepl("could not solve the ODEs", .s$w)))
   })
   test_that("dop853s still solves what dop853 solves", {
