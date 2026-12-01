@@ -305,6 +305,12 @@ SEXP _rxode2_rxAllowUnload(SEXP);
 
 void rxode2AdjointSweep(double *tg, double *J, double *dP, double *cover, int *obsK, int ns, int np, int nt, int nobs, double *out, int nCj, int *cjK, int *cjCmt, double *cjAlpha, int nDual, int *dualK, double *dualW, double *dualC);
 SEXP _rxode2_rxAdjointSweep(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjSeedFixedSet(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjSeedFixedGet(void);
+SEXP _rxode2_rxAdjProbe(SEXP);
+SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjOpLay(void);
+SEXP _rxode2_rxAdjLayoutOf(SEXP, SEXP);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
 SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
@@ -706,8 +712,13 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2rxSetIndCache = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSetIndCache, R_NilValue, R_NilValue));
   SEXP rxode2rxSubjConstClear = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstClear, R_NilValue, R_NilValue));
   SEXP rxode2IndSolveThreadP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveThread, R_NilValue, R_NilValue));
+  SEXP rxode2AdjSeedSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjSeedSet, R_NilValue, R_NilValue));
+  SEXP rxode2AdjLayoutPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayout, R_NilValue, R_NilValue));
+  SEXP rxode2AdjLayoutSwapPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayoutSwap, R_NilValue, R_NilValue));
+  SEXP rxode2AdjTlsBeginPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsBegin, R_NilValue, R_NilValue));
+  SEXP rxode2AdjTlsEndPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsEnd, R_NilValue, R_NilValue));
 
-#define nVec 118
+#define nVec 123
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -827,6 +838,11 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 115, rxode2rxSetIndCache);
   SET_VECTOR_ELT(ret, 116, rxode2rxSubjConstClear);
   SET_VECTOR_ELT(ret, 117, rxode2IndSolveThreadP);
+  SET_VECTOR_ELT(ret, 118, rxode2AdjSeedSetPtr);
+  SET_VECTOR_ELT(ret, 119, rxode2AdjLayoutPtr);
+  SET_VECTOR_ELT(ret, 120, rxode2AdjLayoutSwapPtr);
+  SET_VECTOR_ELT(ret, 121, rxode2AdjTlsBeginPtr);
+  SET_VECTOR_ELT(ret, 122, rxode2AdjTlsEndPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -955,6 +971,11 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 115, Rf_mkChar("rxode2rxSetIndCache"));
   SET_STRING_ELT(retN, 116, Rf_mkChar("rxode2rxSubjConstClear"));
   SET_STRING_ELT(retN, 117, Rf_mkChar("rxode2IndSolveThread"));
+  SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2AdjSeedSet"));
+  SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2AdjLayout"));
+  SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2AdjLayoutSwap"));
+  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2AdjTlsBegin"));
+  SET_STRING_ELT(retN, 122, Rf_mkChar("rxode2AdjTlsEnd"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1166,6 +1187,12 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSolveSEXP", (DL_FUNC) &_rxode2_rxSolveSEXP, 8},
     {"_rxode2_dropUnitsRxSolve", (DL_FUNC) &_rxode2_dropUnitsRxSolve, 1},
     {"_rxode2_rxAdjointSweep", (DL_FUNC) &_rxode2_rxAdjointSweep, 9},
+    {"_rxode2_rxAdjSeedFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedFixedSet, 3},
+    {"_rxode2_rxAdjSeedFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedFixedGet, 0},
+    {"_rxode2_rxAdjProbe", (DL_FUNC) &_rxode2_rxAdjProbe, 1},
+    {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 3},
+    {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
+    {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},
@@ -1478,8 +1505,10 @@ void parseFree(int last);
 void rxOptionsFree(void);
 void gFree(void);
 void rxFreeLast(void);
+void rxode2AdjTlsFreeAll(void);
 void rxGpuSolveFreeAll(void);
 void R_unload_rxode2(DllInfo *info){
+  rxode2AdjTlsFreeAll();
   gFree();
   rxGpuSolveFreeAll();
   rxOptionsFree();

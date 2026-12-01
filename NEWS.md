@@ -2,6 +2,13 @@
 
 ## New features
 
+- Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
+  subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
+  expansion can be built without the `rx__sens_*` output slots
+  (`.rxAdjointExpand(slots = FALSE)`), and the callback and layout can be kept per
+  thread (`rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()`, a fixed table of heap slots, no
+  thread-local storage).  Nothing reverses a solve with these yet; they are the entry
+  points the engines register on, so default solves are unchanged.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

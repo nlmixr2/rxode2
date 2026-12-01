@@ -497,6 +497,9 @@
 #' modifiers, output columns, etc.) is carried through unchanged.
 #'
 #' @inheritParams .rxDiscreteAdjointBuild
+#' @param slots emit the `rx__sens_*` output-slot states the full-trajectory
+#'   solve writes; `FALSE` for the seeded scalar adjoint
+#'   ([.rxAdjointSeeded()]), which needs none.
 #' @param vjp also return `vjpText`, the vector-Jacobian-product companion
 #'   (see [.rxAdjointVjpModel()]); `NULL` for delay models.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
@@ -519,6 +522,7 @@
   object,
   calcSens,
   stiff = FALSE,
+  slots = TRUE,
   vjp = FALSE,
   hvp = character(0),
   outputs = character(0),
@@ -736,9 +740,11 @@
   # backward sweep writes dy_k(t_i)/dtheta_p here per observation.  Emitted after
   # the base ODEs so state order is [base, sens]; slot (k,p) is nBase + k*np + p.
   .sensLines <- character(0)
-  for (k in seq_len(.ns)) {
-    for (p in seq_len(.np)) {
-      .sensLines <- c(.sensLines, sprintf("d/dt(rx__sens_%s_BY_%s__)=0", .st[k], calcSens[p]))
+  if (isTRUE(slots)) {
+    for (k in seq_len(.ns)) {
+      for (p in seq_len(.np)) {
+        .sensLines <- c(.sensLines, sprintf("d/dt(rx__sens_%s_BY_%s__)=0", .st[k], calcSens[p]))
+      }
     }
   }
   # dF/dtheta of per-compartment bioavailability F, as lhs (rx__adjdF_k_p__), for
@@ -1344,4 +1350,71 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .df <- as.data.frame(rxode2::rxSolve(.b$model, events, params = params, method = method, ...))
   .drop <- grep("^(rx__adj|rxCaptureId[0-9]+$)", names(.df), value = TRUE)
   .df[, setdiff(names(.df), .drop), drop = FALSE]
+}
+
+#' Seeded scalar adjoint (one reverse sweep per subject)
+#'
+#' Entry of the seeded adjoint: solves an adjoint-expanded model (built by
+#' [.rxAdjointExpand()], usually with `slots = FALSE`) and, instead of
+#' per-observation `rx__sens_*` columns, returns per subject
+#' `sum_o cover_o . dY(t_o)/dp`, where `cover_o` is the caller's covector over
+#' the base states at observation `o` (the gradient of a scalar objective of
+#' the base states at the observations).  The covectors are handed to the engine
+#' through the seed callback (`rxode2AdjSeedSet()`); the engine reverses the
+#' subject's forward solve once and writes the contraction.  A solve with no
+#' engine active refuses every subject (`ok` is 0, `grad` zero).
+#'
+#' @param object adjoint-expanded rxode2 model.
+#' @param params parameters, as for [rxSolve()].
+#' @param events event table, as for [rxSolve()].
+#' @param cover one `nObs x nBase` matrix per subject (a list in subject
+#'   order), or one matrix for a single subject; the rows are the subject's
+#'   observation records (`evid = 0`) in time order.
+#' @param np number of sensitivity parameters of the expansion.
+#' @param ... passed to [rxSolve()].
+#' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
+#'   engine covered, 0 otherwise: a refused cover or no engine) and `nObs`
+#'   (observations the engine passed to the seed callback, `-1` if none).
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+#' @examples
+#' \donttest{
+#' pk <- function() {
+#'   model({
+#'     d/dt(depot) <- -ka * depot
+#'     d/dt(central) <- ka * depot - cl / v * central
+#'   })
+#' }
+#' x <- .rxAdjointExpand(rxode2(pk), c("ka", "cl", "v"), slots = FALSE)
+#' ev <- et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 8, 12))
+#' # no engine is active: the subject is refused
+#' .rxAdjointSeeded(rxode2(x$text), c(ka = 1.2, cl = 3.5, v = 25), ev,
+#'                  cbind(0, rep(1, 5)), x$np, method = "dop853")$ok
+#' }
+.rxAdjointSeeded <- function(object, params, events, cover, np, ...) {
+  .one <- function(x) if (is.data.frame(x) || !is.list(x)) list(as.matrix(x)) else lapply(x, as.matrix)
+  cover <- .one(cover)
+  # the engine only checks each cover's length: a transposed cover would pass
+  .st <- rxModelVars(object)$state
+  .nBase <- sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  if (any(vapply(cover, ncol, integer(1)) != .nBase)) {
+    stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
+  }
+  .ev <- as.data.frame(events)
+  .id <- which(tolower(names(.ev)) == "id")
+  if (length(.id) == 1L && length(cover) < length(unique(.ev[[.id]]))) {
+    stop("'cover' needs one matrix per subject", call. = FALSE)
+  }
+  .len <- vapply(cover, length, integer(1))
+  .off <- as.integer(cumsum(c(0L, .len))[seq_along(cover)])
+  .flat <- as.double(unlist(lapply(cover, function(m) as.vector(t(m)))))
+  .Call(`_rxode2_rxAdjSeedFixedSet`, .flat, .off, as.integer(np), PACKAGE = "rxode2")
+  .got <- FALSE
+  on.exit(if (!.got) .Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2"), add = TRUE)
+  rxode2::rxSolve(object, params, events, ...)
+  .got <- TRUE
+  .ret <- .Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2")
+  .ret$grad <- t(.ret$grad)
+  .ret
 }
