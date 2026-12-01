@@ -1415,6 +1415,22 @@
   length(rxModelVars(object)$indLin) > 0L
 }
 
+#' Integer evid codes of an event column (numeric, `rxEvid`, or text)
+#'
+#' @param ev evid column or `NULL`.
+#' @return integer vector (`NA` where not a code).
+#' @noRd
+.rxSensGuardEvid <- function(ev) {
+  if (is.null(ev)) {
+    return(integer(0))
+  }
+  .u <- unclass(ev)
+  if (is.numeric(.u)) {
+    return(as.integer(.u))
+  }
+  suppressWarnings(as.integer(as.character(ev)))
+}
+
 #' Refuse symmetric second-order sensitivity models where event jumps need them
 #'
 #' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
@@ -1422,8 +1438,9 @@
 #' not the full `(p, q)` grid the event jump code addresses.  That code would
 #' leave the second-order states wrong (silently) for
 #' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
-#' * a modeled `f()`/`alag()`/`rate()`/`dur()` (second-order dose jump skipped).
-#' So refuse both.  A compartment turn-off (negative `cmt`) strides over every
+#' * a modeled `f()`/`alag()`/`rate()`/`dur()` or an `mtime()` (second-order
+#'   jump skipped).
+#' So refuse them.  A compartment turn-off (negative `cmt`) strides over every
 #' state and stays exact.
 #'
 #' @param object solve target.
@@ -1448,10 +1465,12 @@
   .what <- NULL
   if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
     .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
+    .what <- "mtime()"
   } else if (inherits(events, "data.frame")) {
     .nm <- tolower(names(events))
     .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
-    if (any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+    if (any(.rxSensGuardEvid(.ev) %in% c(5L, 6L))) {
       .what <- "replace/multiply (evid 5/6) records"
     }
   }

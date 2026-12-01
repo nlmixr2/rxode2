@@ -75,6 +75,8 @@ rxTest({
     }
     for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5))) {
       expect_error(rxSolve(.sym, .p, .d, returnType = "data.frame"), "symmetric")
+      ## events as the second argument
+      expect_error(rxSolve(.sym, .d, .p, returnType = "data.frame"), "symmetric")
       expect_error(rxSolve(.full, .p, .d, returnType = "data.frame"), NA)
     }
     ## compartment turn-off and ordinary doses are exact on the symmetric layout
@@ -137,5 +139,17 @@ rxTest({
     ## an off-diagonal pair without its mirror is the symmetric layout
     local_mocked_bindings(.rxEventSensMap = function(...) .m2(c("x", "x", "x"), c("p", "p", "q"), c("p", "q", "q")))
     expect_error(.rxSensSymmetricGuard(NULL, NULL), "symmetric")
+    ## an mtime() switch jump addresses the full grid too
+    local_mocked_bindings(rxModelVars = function(...) list(state = .st, nMtime = 1L))
+    local_mocked_bindings(.rxEventSensMap = function(...) {
+      .m <- .m2(c("x", "x", "x"), c("p", "p", "q"), c("p", "q", "q"))
+      .m$fCmt <- NULL
+      .m
+    })
+    expect_error(.rxSensSymmetricGuard(NULL, NULL), "mtime")
+    ## rxEvid columns are read as their codes
+    local_mocked_bindings(rxModelVars = function(...) list(state = .st))
+    .d <- data.frame(time = 0:1, evid = rxEvid(c(1, 5)), cmt = 1, amt = 1)
+    expect_error(.rxSensSymmetricGuard(NULL, .d), "evid 5/6")
   })
 })
