@@ -40,8 +40,8 @@ rxTest({
     mm = list(.mm, .evMm, c(ka = 0.8, vm = 20, km = 15))
   )
   .solve <- function(case, cores = 1L, method = "liblsoda", ...) {
-    as.data.frame(rxSolve(case[[1]], case[[3]], case[[2]], method = method, cores = cores,
-                          atol = 1e-8, rtol = 1e-8, ...))
+    .s <- rxSolve(case[[1]], case[[3]], case[[2]], method = method, cores = cores, atol = 1e-8, rtol = 1e-8, ...)
+    as.data.frame(.s)
   }
   .reset <- function() {
     .rxLsodaAdjOpt(0L)
