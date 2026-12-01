@@ -9830,6 +9830,12 @@ static bool rxAdjDenseOnly(int method) {
 // filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
 // 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
 // expansion or cannot run this one).
+// a VJP companion model the method cannot run: 1 (why filled) or 0
+static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
+  if (!rxAdjDenseOnly(method) && nBase > 0 && nSens == 0) return 0;
+  if (why) *why = nBase <= 0 ? 1 : (nSens != 0 ? 2 : 3);
+  return 1;
+}
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   CharacterVector _adjSt = VECTOR_ELT(mv, RxMv_state);
   CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);
@@ -9840,10 +9846,7 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
   const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
-  if (_npVjp >= 0 && (rxAdjDenseOnly(method) || _nBase <= 0 || _nSens != 0)) {
-    if (why) *why = _nBase <= 0 ? 1 : (_nSens != 0 ? 2 : 3);
-    return 2;
-  }
+  if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
   if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
   const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
   if (_np < 0) return 2;
