@@ -326,19 +326,33 @@
   if (!is.null(map2) && nrow(map2) > 0L) {
     .q2 <- unique(map2$q)
     .np2 <- length(.q2)
-    if (nrow(map2) != ns * .np * .np2) return(FALSE)
-    .c <- .off + map2$stateCmt + ns * ((match(map2$p, sensParams) - 1L) +
-      (match(map2$q, .q2) - 1L) * .np)
+    if (nrow(map2) != ns * .np * .np2) {
+      return(FALSE)
+    }
+    .c <- .off +
+      map2$stateCmt +
+      ns *
+        ((match(map2$p, sensParams) - 1L) +
+          (match(map2$q, .q2) - 1L) * .np)
     if (anyNA(.c) || !identical(as.integer(map2$sensCmt), as.integer(.c))) return(FALSE)
   }
   if (!is.null(map3) && nrow(map3) > 0L) {
-    if (.np2 == 0L) return(FALSE)
+    if (.np2 == 0L) {
+      return(FALSE)
+    }
     .q2 <- unique(map2$q)
     .r3 <- unique(map3$r)
     .np3 <- length(.r3)
-    if (nrow(map3) != ns * .np * .np2 * .np3) return(FALSE)
-    .c <- .off + ns * .np * .np2 + map3$stateCmt + ns * ((match(map3$p, sensParams) - 1L) +
-      .np * (match(map3$q, .q2) - 1L) + .np * .np2 * (match(map3$r, .r3) - 1L))
+    if (nrow(map3) != ns * .np * .np2 * .np3) {
+      return(FALSE)
+    }
+    .c <- .off +
+      ns * .np * .np2 +
+      map3$stateCmt +
+      ns *
+        ((match(map3$p, sensParams) - 1L) +
+          .np * (match(map3$q, .q2) - 1L) +
+          .np * .np2 * (match(map3$r, .r3) - 1L))
     if (anyNA(.c) || !identical(as.integer(map3$sensCmt), as.integer(.c))) return(FALSE)
   }
   TRUE
@@ -373,10 +387,15 @@
   .lin <- .rxLinCmt(mv)
   .sens <- setdiff(mv$sens, .lin)
   .long <- states[order(nchar(states), decreasing = TRUE)]
-  .st <- vapply(.sens, function(.s) {
-    .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
-    if (length(.h)) .h[1] else NA_character_
-  }, character(1), USE.NAMES = FALSE)
+  .st <- vapply(
+    .sens,
+    function(.s) {
+      .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
+      if (length(.h)) .h[1] else NA_character_
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
   .cmt <- unname(.ord[.sens])
   if (anyNA(.st) || anyNA(.cmt) || any(.cmt <= .ns)) {
     return(NULL)
@@ -386,7 +405,9 @@
   .m1 <- map$map[map$map$state %in% states, , drop = FALSE]
   .sp <- map$sensParams[map$sensParams %in% .m1$param]
   .f <- function(m) {
-    if (is.null(m) || nrow(m) == 0L) return(NULL)
+    if (is.null(m) || nrow(m) == 0L) {
+      return(NULL)
+    }
     m <- m[m$state %in% states & m$p %in% .sp, , drop = FALSE]
     if (nrow(m) == 0L) NULL else m
   }
@@ -1678,7 +1699,8 @@
 .rxEventSensSetPruned <- function(object, info) {
   .pr <- info$map$pruned
   .Call(
-    `_rxode2_eventSensSetPruned`, rxModelVars(object)$trans[3],
+    `_rxode2_eventSensSetPruned`,
+    rxModelVars(object)$trans[3],
     if (is.null(.pr)) NULL else as.integer(.pr$off),
     if (is.null(.pr)) NULL else as.integer(.pr$cmt)
   )

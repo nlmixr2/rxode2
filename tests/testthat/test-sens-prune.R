@@ -123,8 +123,7 @@ rxTest({
       expect_length(.pm$off, length(.mv$normal.state) + 1L)
       for (.k in seq_along(.mv$normal.state)) {
         .c <- .pm$cmt[seq_len(.pm$off[.k + 1L] - .pm$off[.k]) + .pm$off[.k]] + 1L
-        expect_true(all(startsWith(names(.mv$stateOrd)[.c],
-          paste0("rx__sens_", .mv$normal.state[.k], "_BY_"))))
+        expect_true(all(startsWith(names(.mv$stateOrd)[.c], paste0("rx__sens_", .mv$normal.state[.k], "_BY_"))))
       }
       .cmpEv(.full, .pr, .case[[3]], .evJ(.case[[4]]))
     }
