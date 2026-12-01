@@ -510,6 +510,11 @@ rxode2 <- # nolint
     ## rather than silently return the single-delay answer for a model that
     ## lags its linCmt() compartments differently (nlmixr2/rxode2#1237).
     .rxLinCmtDoseTimeSensCheck(.env$.mv)
+    ## Keyed on the parsed third-order states, not `calcSens3`, so a
+    ## pre-expanded model is checked too; "fd" injects no jumps at any order.
+    if (!(.eventSensMode %in% c("fd", "fdAll"))) {
+      .rxEventSens3MovingCheck(.env$.mv)
+    }
     .indLinSens <- length(.env$.mv$indLin) > 0L &&
       length(.env$.mv$sens) > 0L
     if (.indLinSens) {
@@ -2867,6 +2872,13 @@ rxCompile.rxModelVars <- function(
   )
   if (is.null(.allModVars)) {
     stop("something went wrong in compilation")
+  }
+  # a cached DLL keeps the user-function record of the session that built it,
+  # naming an environment that is gone; this session's parse has the live one
+  .udfAddr <- as.character(names(.allModVars$udf)[is.na(.allModVars$udf)])
+  .udfAddr <- .udfAddr[!startsWith(.udfAddr, "model:")]
+  if (length(.udfAddr) > 0L && length(model$udf) > 0L && !is.environment(.udfEnv$envList[[.udfAddr[1]]])) {
+    .allModVars$udf <- model$udf
   }
   assign(.cDllFile, 0L, envir = .rxModels) ## Loaded model.
   ret <- suppressWarnings({
