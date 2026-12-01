@@ -9820,7 +9820,7 @@ struct rksStepPre { int method, s, rosen, irk; double h; size_t aOff;
   // Radau: M = I - h A (x) J(u_i) over the converged stages, LU in Wlu / piv
   void factorM(const rksTableau &Tm, int n) {
     const int sn = s*n, nfx = n*n;
-    Wlu.resize((size_t)sn*sn); piv.resize(sn);
+    rxMemResize(fixed, Wlu, (size_t)sn*sn); rxMemResize(fixed, piv, sn);
     rk4sRadauM(Wlu.data(), s, n, n, 0, h, Tm.A, [&](int i) { return &FX[(size_t)i*nfx]; });
     luFactor(Wlu.data(), sn, piv.data());
   }
@@ -9882,7 +9882,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
     rksStepPre &P = pre[nn]; const rksTableau &Tm = rksTableauCached(P.method); int s = P.s; double h = P.h;
     if (P.irk) {   // Radau: M^T z = h b (x) lam, ybar = lam + sum_i J(u_i)' z_i, mu += sum_i F_p(u_i)' z_i
-      zR.resize((size_t)s*n);
+      rxMemResize(fixed, zR, (size_t)s*n);
       for (int i = 0; i < s; ++i) { const double hb = h*Tm.b[i]; for (int m = 0; m < n; ++m) zR[i*n+m] = hb*lamR[m]; }
       luSolveT(P.Wlu.data(), s*n, P.piv.data(), zR.data());
       for (int c = 0; c < n; ++c) ybar[c] = lamR[c];
