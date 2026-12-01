@@ -195,7 +195,7 @@ statements:</p>
 <span>  <span class="va">cp</span> <span class="op">&lt;-</span> <span class="va">center</span> <span class="op">/</span> <span class="va">v</span></span>
 <span><span class="op">}</span><span class="op">)</span></span>
 <span><span class="va">mod</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_8b1c86493172f9ca995a15d24f317671</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_f64d986176f6a26b9854c7da14cf483f</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$state</span>: depot, center</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$params</span>: tka, tcl, tv</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$lhs</span>: ka, cl, v, cp</span></span></code></pre></div>
@@ -212,7 +212,7 @@ statements:</p>
 <span>             <span class="st">"cp &lt;- center / v"</span><span class="op">)</span>, <span class="va">modFile</span><span class="op">)</span></span>
 <span><span class="va">modFile</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxode2.html">rxode2</a></span><span class="op">(</span>filename <span class="op">=</span> <span class="va">modFile</span><span class="op">)</span></span>
 <span><span class="va">modFile</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_73e7a8ea82b18a94762db9b96beeb7d3</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_fb162bde06139efd14cde09afbd2628d</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$state</span>: center</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$params</span>: cl, v</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$lhs</span>: cp</span></span></code></pre></div>
@@ -311,21 +311,21 @@ have to be written by hand with <code>sigma=</code> in
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">ui</span>, <span class="va">ev</span>, seed <span class="op">=</span> <span class="fl">42</span><span class="op">)</span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── Solved rxode2 object ──</span></span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── Parameters (</span><span style="color: #BBBB00; font-weight: bold;">x</span><span style="color: #0000BB; font-weight: bold;">$params</span><span style="font-weight: bold;">): ──</span></span></span>
-<span><span class="co">#&gt;        tka        tcl         tv     add.sd     eta.cl </span></span>
-<span><span class="co">#&gt; 0.45000000 1.00000000 3.45000000 0.70000000 0.07431574 </span></span>
+<span><span class="co">#&gt;       tka       tcl        tv    add.sd    eta.cl </span></span>
+<span><span class="co">#&gt;  0.450000  1.000000  3.450000  0.700000 -0.183267 </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── Initial Conditions (</span><span style="color: #BBBB00; font-weight: bold;">x</span><span style="color: #0000BB; font-weight: bold;">$inits</span><span style="font-weight: bold;">): ──</span></span></span>
 <span><span class="co">#&gt;  depot center </span></span>
 <span><span class="co">#&gt;      0      0 </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── First part of data (object): ──</span></span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># A tibble: 13 × 9</span></span></span>
-<span><span class="co">#&gt;    time    ka    cl     v    cp ipredSim   sim       depot center</span></span>
-<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     0  1.57  2.93  31.5  0        0    0.815 300             0 </span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     2  1.57  2.93  31.5  7.97     7.97 7.46   13.0         251.</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>     4  1.57  2.93  31.5  6.96     6.96 6.62    0.566       219.</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>     6  1.57  2.93  31.5  5.80     5.80 5.47    0.024<span style="text-decoration: underline;">6</span>      183.</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span>     8  1.57  2.93  31.5  4.81     4.81 4.73    0.001<span style="text-decoration: underline;">07</span>     152.</span></span>
-<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span>    10  1.57  2.93  31.5  4.00     4.00 3.21    0.000<span style="text-decoration: underline;">046</span>3   126.</span></span>
+<span><span class="co">#&gt;    time    ka    cl     v    cp ipredSim    sim       depot center</span></span>
+<span><span class="co">#&gt;   <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span> <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>    <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>       <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span>  <span style="color: #949494; font-style: italic;">&lt;dbl&gt;</span></span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">1</span>     0  1.57  2.26  31.5  0        0    0.064<span style="text-decoration: underline;">5</span> 300             0 </span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">2</span>     2  1.57  2.26  31.5  8.21     8.21 8.47    13.0         259.</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">3</span>     4  1.57  2.26  31.5  7.47     7.47 7.22     0.566       235.</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>     6  1.57  2.26  31.5  6.48     6.48 6.01     0.024<span style="text-decoration: underline;">6</span>      204.</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span>     8  1.57  2.26  31.5  5.62     5.62 4.33     0.001<span style="text-decoration: underline;">07</span>     177.</span></span>
+<span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span>    10  1.57  2.26  31.5  4.87     4.87 5.60     0.000<span style="text-decoration: underline;">046</span>3   153.</span></span>
 <span><span class="co">#&gt; <span style="color: #949494;"># ℹ 7 more rows</span></span></span></code></pre></div>
 <div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">hidden</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxode2.html">rxode2</a></span><span class="op">(</span><span class="op">{</span></span>
@@ -429,7 +429,7 @@ code for the endpoints:</li>
 </ul>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">ui</span><span class="op">$</span><span class="va">simulationModel</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_3d3bd46cd313f912cddaf5b9930a8f06</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_86cdea93fc2d9eda63302b40e550b93d</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$state</span>: depot, center</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$stateExtra</span>: cp</span></span>
 <span><span class="co">#&gt; <span style="color: #BBBB00;">x</span><span style="color: #0000BB; font-weight: bold;">$params</span>: tka, tcl, tv, add.sd, eta.cl, rxerr.cp</span></span>
@@ -467,7 +467,7 @@ model function itself:</li>
 <span><span class="co">#&gt;         cp = center/v</span></span>
 <span><span class="co">#&gt;     })</span></span>
 <span><span class="co">#&gt; }</span></span>
-<span><span class="co">#&gt; &lt;environment: 0x6266be529348&gt;</span></span></code></pre></div>
+<span><span class="co">#&gt; &lt;environment: 0x60b01e984500&gt;</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="when-a-low-level-model-is-still-the-right-tool">When a low-level model is still the right tool<a class="anchor" aria-label="anchor" href="#when-a-low-level-model-is-still-the-right-tool"></a>

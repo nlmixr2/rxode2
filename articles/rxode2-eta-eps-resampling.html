@@ -221,12 +221,12 @@ solving with OpenMP is fully supported.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">f</span><span class="op">$</span><span class="va">wt</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    Min. 1st Qu.  Median    Mean 3rd Qu.    Max. </span></span>
-<span><span class="co">#&gt;   60.49   65.30   69.51   69.78   74.90   79.97</span></span></code></pre></div>
+<span><span class="co">#&gt;   60.12   64.26   68.93   69.35   74.38   79.97</span></span></code></pre></div>
 <p>All simulated weights fall within the 60-80 kg window:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/all.html" class="external-link">all</a></span><span class="op">(</span><span class="va">f</span><span class="op">$</span><span class="va">wt</span> <span class="op">&gt;=</span> <span class="fl">60</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/all.html" class="external-link">all</a></span><span class="op">(</span><span class="va">f</span><span class="op">$</span><span class="va">wt</span> <span class="op">&lt;=</span> <span class="fl">80</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/range.html" class="external-link">range</a></span><span class="op">(</span><span class="va">f</span><span class="op">$</span><span class="va">wt</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 60.48968 79.97034</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 60.11514 79.97034</span></span></code></pre></div>
 <div class="section level3">
 <h3 id="interaction-with-nstud">Interaction with <code>nStud</code><a class="anchor" aria-label="anchor" href="#interaction-with-nstud"></a>
 </h3>
@@ -243,7 +243,7 @@ studies (<code>nStud</code>). Each study draws its own omega matrix (if
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/range.html" class="external-link">range</a></span><span class="op">(</span><span class="va">f2</span><span class="op">$</span><span class="va">wt</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 60.01110 79.97703</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 60.02603 79.97220</span></span></code></pre></div>
 </div>
 </div>
 <div class="section level2">
@@ -338,7 +338,7 @@ past the size of omega/sigma is an error.</p>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/all.html" class="external-link">all</a></span><span class="op">(</span><span class="va">f4</span><span class="op">$</span><span class="va">wt</span> <span class="op">&gt;=</span> <span class="fl">60</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/all.html" class="external-link">all</a></span><span class="op">(</span><span class="va">f4</span><span class="op">$</span><span class="va">wt</span> <span class="op">&lt;=</span> <span class="fl">80</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/range.html" class="external-link">range</a></span><span class="op">(</span><span class="va">f4</span><span class="op">$</span><span class="va">wt</span><span class="op">)</span></span>
-<span><span class="co">#&gt; [1] 60.34521 79.93623</span></span></code></pre></div>
+<span><span class="co">#&gt; [1] 60.31379 79.50893</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="differences-from-a-pure-post-hoc-truncation">Differences from a pure post-hoc truncation<a class="anchor" aria-label="anchor" href="#differences-from-a-pure-post-hoc-truncation"></a>

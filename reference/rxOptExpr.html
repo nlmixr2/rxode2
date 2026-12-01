@@ -137,7 +137,7 @@ calculating redundant expressions once.</p>
 <span>  msg <span class="op">=</span> <span class="st">"model"</span>,</span>
 <span>  chunkLines <span class="op">=</span> <span class="fl">40L</span>,</span>
 <span>  parallel <span class="op">=</span> <span class="fl">0L</span>,</span>
-<span>  expensive <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"rxode2.optExprExpensive"</span>, <span class="cn">FALSE</span><span class="op">)</span></span>
+<span>  expensive <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/options.html" class="external-link">getOption</a></span><span class="op">(</span><span class="st">"rxode2.optExprExpensive"</span>, <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -190,10 +190,12 @@ covers the startup.</p></dd>
 <dd><p>Logical; when <code>TRUE</code>, a call to an expensive function
 (such as <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">exp()</a></code>, <code><a href="https://rdrr.io/r/base/Log.html" class="external-link">log()</a></code>, <code><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt()</a></code> or <code><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">pnorm()</a></code>) inside a larger
 expression gets its own temporary even when it appears only once; a
-call that is a whole right-hand side stays where it is.  The GPU
-methods compute the temporaries that depend only on parameters once
-per interval.  Defaults to
-<code>getOption("rxode2.optExprExpensive", FALSE)</code>, so estimation methods
+call that is a whole right-hand side stays where it is.  A temporary
+that depends only on parameters is then a statement of its own, which
+the subject-level values (<code>options(rxode2.subjConst)</code>) compute once per
+subject even when the call sat inside <code>d/dt()</code>; the GPU methods compute
+such temporaries once per interval.  Defaults to
+<code>getOption("rxode2.optExprExpensive", TRUE)</code>, so estimation methods
 that call <code>rxOptExpr()</code> follow the option.</p></dd>
 
 </dl></div>
@@ -251,7 +253,8 @@ modified.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> rx_expr_1~exp(lka)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> d/dt(depot)=-rx_expr_1*depot</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> rx_expr_0~exp(lv)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> d/dt(central)=rx_expr_1*depot-exp(lcl)/rx_expr_0*central</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rx_expr_2~exp(lcl)</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> d/dt(central)=rx_expr_1*depot-rx_expr_2/rx_expr_0*central</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> cp=central/rx_expr_0</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>

@@ -275,27 +275,27 @@ converted to thread safe simulation;</p>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">414</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">rxRmvn</span><span class="op">(</span><span class="fl">4</span>, <span class="fl">1</span><span class="op">:</span><span class="va">d</span>, <span class="va">mcov</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]      [,2]     [,3]       [,4]      [,5]</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.6608716 7.5738898 4.621124  3.3241603 4.2655067</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.4935312 0.7122176 4.990710 -0.6100023 0.4268195</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.0749315 4.6833305 3.514479  6.1895827 4.2226896</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2164326 1.8892581 2.958542 -2.3482145 1.4124614</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]     [,2]     [,3]     [,4]      [,5]</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.9855698 5.634833 8.686713 5.257449  4.864905</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.6259988 2.372629 5.008441 1.774615 10.110559</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.1702717 5.036615 7.056083 4.243465  2.111828</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2356289 1.386523 2.236126 1.273418 10.132953</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">414</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">rxRmvn</span><span class="op">(</span><span class="fl">4</span>, <span class="fl">1</span><span class="op">:</span><span class="va">d</span>, <span class="va">mcov</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]      [,2]     [,3]       [,4]      [,5]</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.6608716 7.5738898 4.621124  3.3241603 4.2655067</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.4935312 0.7122176 4.990710 -0.6100023 0.4268195</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.0749315 4.6833305 3.514479  6.1895827 4.2226896</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2164326 1.8892581 2.958542 -2.3482145 1.4124614</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]     [,2]     [,3]     [,4]      [,5]</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.9855698 5.634833 8.686713 5.257449  4.864905</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.6259988 2.372629 5.008441 1.774615 10.110559</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.1702717 5.036615 7.056083 4.243465  2.111828</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2356289 1.386523 2.236126 1.273418 10.132953</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">414</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">rxRmvn</span><span class="op">(</span><span class="fl">4</span>, <span class="fl">1</span><span class="op">:</span><span class="va">d</span>, <span class="va">mcov</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># r.v. generated on the second core are different</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]      [,2]     [,3]       [,4]      [,5]</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.6608716 7.5738898 4.621124  3.3241603 4.2655067</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.4935312 0.7122176 4.990710 -0.6100023 0.4268195</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.0749315 4.6833305 3.514479  6.1895827 4.2226896</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2164326 1.8892581 2.958542 -2.3482145 1.4124614</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]     [,2]     [,3]     [,4]      [,5]</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.9855698 5.634833 8.686713 5.257449  4.864905</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.6259988 2.372629 5.008441 1.774615 10.110559</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.1702717 5.036615 7.056083 4.243465  2.111828</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2356289 1.386523 2.236126 1.273418 10.132953</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">###### Here we create the matrix that will hold the simulated</span></span></span>
 <span class="r-in"><span><span class="co">#  random variables upfront.</span></span></span>
@@ -305,26 +305,26 @@ converted to thread safe simulation;</p>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">414</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu">rxRmvn</span><span class="op">(</span><span class="va">A</span>, <span class="fl">1</span><span class="op">:</span><span class="va">d</span>, <span class="va">mcov</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># This returns NULL ...</span></span></span>
 <span class="r-in"><span><span class="va">A</span> <span class="co"># ... but the result is here</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]      [,2]     [,3]       [,4]      [,5]</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.6608716 7.5738898 4.621124  3.3241603 4.2655067</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.4935312 0.7122176 4.990710 -0.6100023 0.4268195</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.0749315 4.6833305 3.514479  6.1895827 4.2226896</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2164326 1.8892581 2.958542 -2.3482145 1.4124614</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]     [,2]     [,3]     [,4]      [,5]</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1,]  4.9855698 5.634833 8.686713 5.257449  4.864905</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [2,] -0.6259988 2.372629 5.008441 1.774615 10.110559</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [3,]  2.1702717 5.036615 7.056083 4.243465  2.111828</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [4,]  1.2356289 1.386523 2.236126 1.273418 10.132953</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## You can also simulate from a truncated normal:</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxRmvn</span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1</span><span class="op">:</span><span class="va">d</span>, <span class="va">mcov</span>, lower <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="va">d</span> <span class="op">-</span> <span class="fl">1</span>, upper <span class="op">=</span> <span class="fl">1</span><span class="op">:</span><span class="va">d</span> <span class="op">+</span> <span class="fl">1</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>            [,1]     [,2]     [,3]     [,4]     [,5]</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1,] 0.7725537 1.630020 3.468369 3.812808 4.701049</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [2,] 1.5637231 1.373974 2.352726 4.088726 4.431997</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [3,] 1.8638700 2.497416 2.788762 3.224494 5.992147</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [4,] 0.4303879 1.176349 3.037488 3.054974 5.730034</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [5,] 1.3607637 2.072727 2.443296 4.903593 4.250157</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [6,] 0.9707127 2.185934 2.051977 4.181108 4.836537</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7,] 1.5984015 2.589284 2.988982 4.875853 5.136572</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [8,] 0.6496949 1.037021 3.263141 4.618208 4.462288</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [9,] 1.8022521 2.537430 2.999467 3.466715 5.480964</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [10,] 0.4920491 1.489116 3.015654 4.131002 4.431231</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1,] 0.6968988 1.213134 2.630567 4.464590 4.817926</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [2,] 0.4268233 1.747043 2.374630 3.335699 5.101508</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [3,] 1.9922291 2.950964 3.496773 3.858171 4.211791</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [4,] 1.7239355 1.916194 2.176808 4.101642 4.050845</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [5,] 0.2512008 1.731970 3.072603 3.397011 5.909236</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [6,] 0.8393111 2.550238 3.185628 3.050435 5.189234</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7,] 1.1442752 2.079661 3.588622 3.959633 5.877228</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [8,] 0.4535403 1.317100 2.037143 4.216685 5.624807</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [9,] 1.4860036 2.757031 3.536773 4.041807 4.457427</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [10,] 0.4271370 1.688861 2.489765 3.986731 5.145104</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># You can also simulate from different matrices (if they match</span></span></span>

@@ -213,14 +213,14 @@ results do not depend on the number of cores used.</p>
 <span class="r-in"><span><span class="co">## Use threefry engine</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxchisq</span><span class="op">(</span><span class="fl">0.5</span>, n <span class="op">=</span> <span class="fl">10</span><span class="op">)</span> <span class="co"># with rxchisq you have to explicitly state n</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 0.0248259168 0.1101364224 0.0231432664 0.0001078825 0.0874456687</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [6] 0.0001107083 0.0757854941 0.1487023268 0.6140396819 0.0080539975</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 1.265024e-01 2.896389e-01 2.355626e+00 1.916736e-02 4.485973e-03</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [6] 1.078766e-01 2.479617e-06 3.561556e-02 5.160518e-01 1.364207e-03</span>
 <span class="r-in"><span><span class="fu">rxchisq</span><span class="op">(</span><span class="fl">5</span>, n <span class="op">=</span> <span class="fl">10</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># You can parallelize the simulation using openMP</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  4.7492596  3.6745425  3.0535637  4.3759625  3.4571192  0.2705985</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  1.8994661  3.2664300  2.8103164 10.8946355</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  2.923142  2.946625  3.629061 13.298128  5.294053  1.971223  4.167078</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [8]  4.072488  7.067734  1.801422</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxchisq</span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.1102922</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2.929693</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This example uses `rxchisq` directly in the model</span></span></span>

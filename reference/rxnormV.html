@@ -189,14 +189,14 @@ an alias of <code>rxnorm</code>. It is no longer supported in <code>rxode2({})</
 <span class="r-in"><span><span class="co">## Use threefry engine</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxnorm</span><span class="op">(</span>n <span class="op">=</span> <span class="fl">10</span><span class="op">)</span> <span class="co"># with rxnorm you have to explicitly state n</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] -0.62754349 -0.04141467  0.71908886  2.36372576  0.82768292  0.51918986</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  0.42283046  0.07889732 -0.59693248 -2.04716855</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  1.03418456  2.46404390  0.71072714 -0.15351950  0.08328510  1.12139834</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  0.03647215 -1.17151663 -0.94215723  0.27537518</span>
 <span class="r-in"><span><span class="fu">rxnorm</span><span class="op">(</span>n <span class="op">=</span> <span class="fl">10</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># You can parallelize the simulation using openMP</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] -0.7876435 -0.7030067 -0.8240945 -0.6517051 -0.3237729 -0.5524559</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] -0.9277947  2.9279140 -1.2441623  1.2282876</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  0.4004264  0.1813893 -0.2761587 -0.6898475 -0.0392220  0.4489455</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  0.8918879  0.6308843  0.2669023 -1.1997182</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxnorm</span><span class="op">(</span><span class="fl">2</span>, <span class="fl">3</span><span class="op">)</span> <span class="co">## The first 2 arguments are the mean and standard deviation</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 10.56542</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2.192228</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This example uses `rxnorm` directly in the model</span></span></span>

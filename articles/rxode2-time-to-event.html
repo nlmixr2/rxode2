@@ -225,11 +225,11 @@ of the window, <code>sim = 1</code> at each event and
 <span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="va">tte</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    id      time sim</span></span>
 <span><span class="co">#&gt; 2   1  0.000000   0</span></span>
-<span><span class="co">#&gt; 5   1 10.463112   1</span></span>
+<span><span class="co">#&gt; 5   1  9.291771   1</span></span>
 <span><span class="co">#&gt; 17  2  0.000000   0</span></span>
-<span><span class="co">#&gt; 21  2 15.113297   1</span></span>
+<span><span class="co">#&gt; 22  2 17.207318   1</span></span>
 <span><span class="co">#&gt; 32  3  0.000000   0</span></span>
-<span><span class="co">#&gt; 34  3  4.985583   1</span></span></code></pre></div>
+<span><span class="co">#&gt; 34  3  5.024270   1</span></span></code></pre></div>
 <p>A steady-state dose (<code>ss = 1</code>) brings the model states to
 steady state but holds the cumulative hazard fixed, so no hazard
 accumulates over the doses before it.</p>
@@ -318,7 +318,7 @@ observations of every endpoint, as in a joint PK/dropout simulation:</p>
 <span><span class="va">s</span> <span class="op">&lt;-</span> <span class="fu">withr</span><span class="fu">::</span><span class="fu"><a href="https://withr.r-lib.org/reference/with_seed.html" class="external-link">with_seed</a></span><span class="op">(</span><span class="fl">42</span>, <span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">dr</span>, <span class="va">e</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/tapply.html" class="external-link">tapply</a></span><span class="op">(</span><span class="va">s</span><span class="op">$</span><span class="va">time</span><span class="op">[</span><span class="va">s</span><span class="op">$</span><span class="va">CMT</span> <span class="op">==</span> <span class="fl">3</span><span class="op">]</span>, <span class="va">s</span><span class="op">$</span><span class="va">id</span><span class="op">[</span><span class="va">s</span><span class="op">$</span><span class="va">CMT</span> <span class="op">==</span> <span class="fl">3</span><span class="op">]</span>, <span class="va">max</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span><span class="op">:</span><span class="fl">10</span><span class="op">]</span></span>
 <span><span class="co">#&gt;  1  2  3  4  5  6  7  8  9 10 </span></span>
-<span><span class="co">#&gt;  8 12  4 48  8 16 36 24 48  0</span></span></code></pre></div>
+<span><span class="co">#&gt;  8 16  4 48  4 24 32 32 48  0</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="repeated-events">Repeated events<a class="anchor" aria-label="anchor" href="#repeated-events"></a>

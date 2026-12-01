@@ -216,13 +216,13 @@ dropout is equal to or after tmax.</p>
     <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## Sample homogenous Poisson process of rate 1/10</span></span></span>
 <span class="r-in"><span><span class="fu">rxPp</span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1</span> <span class="op">/</span> <span class="fl">10</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  6.077768 22.665782 23.617748 23.713796 28.247910 51.302167 73.913293</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [8] 76.775997 79.789859 79.927935</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  2.563712  8.797990 16.001533 17.221069 26.564248 30.886886 35.168568</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [8] 36.090032 38.489845 49.467779</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## Sample inhomogenous Poisson rate of 1/10</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxPp</span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1</span> <span class="op">/</span> <span class="fl">10</span>, gamma <span class="op">=</span> <span class="fl">2</span>, tmax <span class="op">=</span> <span class="fl">100</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  23.13272  38.67615  55.22575  56.08766  76.99928  79.80645  80.83790</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  31.77095  45.50908  52.81464  79.84025  85.63359 100.00000 100.00000</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  [8] 100.00000 100.00000 100.00000</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## Typically the Poisson process times are in a sequential order,</span></span></span>
@@ -230,15 +230,15 @@ dropout is equal to or after tmax.</p>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxPp</span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1</span> <span class="op">/</span> <span class="fl">10</span>, gamma <span class="op">=</span> <span class="fl">2</span>, tmax <span class="op">=</span> <span class="fl">10</span>, randomOrder <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 10.000000 10.000000 10.000000 10.000000 10.000000 10.000000 10.000000</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [8]  8.355783  6.073167 10.000000</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [8] 10.000000  2.779357 10.000000</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This uses an arbitrary function to sample a non-homogenous Poisson process</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxPp</span><span class="op">(</span><span class="fl">10</span>, <span class="fl">1</span> <span class="op">/</span> <span class="fl">10</span>, prob <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="op">{</span></span></span>
 <span class="r-in"><span>  <span class="fl">1</span><span class="op">/</span><span class="op">(</span><span class="fl">1</span><span class="op">+</span><span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">abs</a></span><span class="op">(</span><span class="va">x</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="op">}</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]    3.894435   42.205721  194.470466  334.969363  437.481336  496.269052</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  505.971079  665.989759  834.522203 1062.614359</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]   0.4179903  18.6099714  77.9997149 221.5016381 237.7515982 285.7389731</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] 383.7886978 521.1897093 613.3222802 726.6679740</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>
