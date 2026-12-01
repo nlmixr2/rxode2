@@ -883,6 +883,25 @@ struct rkContPair {
     bindX(ind, cSub, np, eff);
     return true;
   }
+  // The programs depend on the layout only (pair map, hb, nh, structural zeros), not on the subject:
+  // the last pair is kept and copied, so a gradient builds them once, not per subject
+  void sandPrograms(const rk4sAdjSt &A, const std::vector<int> &spOff, const std::vector<int> &spC,
+                    const std::vector<int> &spT, const std::vector<char> &z0, const std::vector<char> &z1) {
+    static std::mutex mtx;
+    static std::vector<int> keyL, progL[2];
+    std::vector<int> key = {hbU, pv.nh, nBase, nDir};
+    key.insert(key.end(), A.pairPar.begin(), A.pairPar.begin() + nDir);
+    key.insert(key.end(), A.pairTan.begin(), A.pairTan.begin() + (size_t)nDir * nBase);
+    key.insert(key.end(), z1.begin(), z1.end());
+    {
+      std::lock_guard<std::mutex> lk(mtx);
+      if (key == keyL) { prog[0] = progL[0]; prog[1] = progL[1]; return; }
+    }
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, prog[0]);
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, prog[1]);
+    std::lock_guard<std::mutex> lk(mtx);
+    keyL.swap(key); progL[0] = prog[0]; progL[1] = prog[1];
+  }
   // the x-only route: the pair companion over the leading hb states and its sandwich programs
   void bindX(rx_solving_options_ind *ind, int cSub, int np, int eff) {
     const rk4sAdjSt &A = rk4sAdj();
@@ -897,15 +916,7 @@ struct rkContPair {
     std::vector<char> z0(nzH, 0), z1 = z0;
     if (A.kern[1].kcall != NULL && A.kern[1].n == px.n)
       for (int h : A.kern[1].hz) if (h >= 0 && h < nzH) z1[h] = 1;
-    std::vector<int> key = {hbU, pv.nh, nDir};   // everything the programs are built from; the thread's subjects share them
-    for (const std::vector<int> *v : std::initializer_list<const std::vector<int> *>{&spOff, &spC, &spT, &A.pairPar}) key.insert(key.end(), v->begin(), v->end());
-    key.insert(key.end(), z1.begin(), z1.end());
-    if (A.sandKey != key) {
-      rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, A.sandProg[0]);
-      rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, A.sandProg[1]);
-      A.sandKey.swap(key);
-    }
-    prog[0] = A.sandProg[0]; prog[1] = A.sandProg[1];
+    sandPrograms(A, spOff, spC, spT, z0, z1);
     rxMemResize(adjointSweep, px.dbuf, (size_t)px.hO + zs + 1, 0.0);   // room for the program's rows
     pxOn = true;
   }
@@ -1068,13 +1079,14 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
-    if (B.dec ? e >= B.nA : (e < B.e0 || e >= B.e1)) continue;   // decoupled march: the costate rows only; else per quadErr
-    const double sk = B.tf * (B.at[e] * (B.dec ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
+    const bool cost = e < B.nA;   // the decoupled march tests the costate rows (atol scaled by its size) and the quadrature rows quadErr selects
+    if (!(B.dec ? (cost || (e >= B.e0 && e < B.e1)) : (e >= B.e0 && e < B.e1))) continue;
+    const double sk = (B.dec && !cost ? 1.0 : B.tf) * (B.at[e] * (B.dec && cost ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
     const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * (B.dec ? B.nA : B.e1 - B.e0));
+  return std::fabs(h) * e5 / std::sqrt(den * (B.dec ? B.nA + (B.e1 > B.nA ? B.e1 - B.nA : 0) : B.e1 - B.e0));
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the

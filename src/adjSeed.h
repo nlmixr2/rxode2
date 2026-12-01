@@ -41,8 +41,6 @@ struct rk4sAdjSt {
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   std::vector<int> pairTan, pairPar, pairNObs;
   std::vector<size_t> pairOff;
-  // the pair set's compiled sandwich programs (rk4sSandBuild), shared by the subjects of a thread: the inputs they were built from, and them
-  mutable std::vector<int> sandKey, sandProg[2];
   std::vector<double> pairOut, pairSeed, pairPOut, pairJdot;
   bool on = false;      // slot copy in use
   bool layOn = false;   // slot copy only: lay replaces the op's layout for the subject solve
@@ -634,11 +632,19 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
   const double *gF = NULL;
   auto G = [&](int r) -> double { return gF != NULL ? gF[r] : (gIdx[r] >= 0 ? cdb[gIdx[r]] : 0.0); };
   const int idx0 = ind->idx;
+  std::vector<int> wNz, wOff;
+  rxMemResize(adjointSweep, wNz, (size_t)nDir * nBase); rxMemAssign(adjointSweep, wOff, (size_t)nDir + 1, 0);
   for (size_t o = 0; o < obsP.size(); ++o) {
     const int i = obsP[o];
     const double *sv = getSolve(i);
     const double tO = getTime(ind->ix[i], ind);
     rk4sFillW(W.data(), A, nBase, sv, nBase);
+    // each direction's nonzero rows (x and its own tangent): the pair sums run over these only
+    int nzN = 0;
+    for (int a = 0; a < nDir; ++a) {
+      for (int c = 0; c < nBase; ++c) if (W[(size_t)a * nBase + c] != 0.0) wNz[nzN++] = c;
+      wOff[(size_t)a + 1] = nzN;
+    }
     ind->idx = i;   // the record's own covariates (same-time records differ)
     for (int b = 0; b < nDir; ++b) {
       if (cmp) {
@@ -668,7 +674,7 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
         for (int k = 0; k < nOut; ++k) {
           if (sk[k] == 0.0) continue;
           double d = 0.0;
-          for (int c = 0; c < nBase; ++c) d += wa[c] * G(nOut + k * nBase + c);
+          for (int x = wOff[a]; x < wOff[a + 1]; ++x) d += wa[wNz[x]] * G(nOut + k * nBase + wNz[x]);
           if (pa >= 0 && pa < nh) d += G(nOut + nOut * nBase + k * nh + pa);
           v += sk[k] * d;
         }
