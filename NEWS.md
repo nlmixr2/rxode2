@@ -2,6 +2,16 @@
 
 ## New features
 
+- The model parser looks up symbols and supported function names in hash
+  tables instead of scanning every known symbol for each identifier, so large
+  models (thousands of variables, as optimized sensitivity models have) parse
+  faster; the parsed model is unchanged.
+- The parser's tree walk passes straight through the operator-precedence
+  nodes (`logical_or_expression` ... `primary_expression`) that no statement
+  handler acts on, instead of running every handler on each of them; large
+  generated models normalize about a third faster.  The parsed model is
+  unchanged.
+
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
@@ -374,6 +384,11 @@
 
 ## Bug fixes
 
+- `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
+  restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
+  restarts within one solve added up against `maxsteps`, so long dosing
+  histories or `ssMethod = "iterate"` could fail while `dop853` solved them.
+  Solves that never reached `maxsteps` are bitwise unchanged.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
