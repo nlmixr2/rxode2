@@ -570,6 +570,11 @@ extern "C" rx_solving_options_ind *rxIndsGlobal(int *n) {
   *n = inds_global == NULL ? 0 : inds_globalN;
   return inds_global;
 }
+// Draw tapes (C++ state) left on the subjects, before inds_global goes.
+static void rxFreeIndsDrawTapes(void) {
+  if (inds_global == NULL) return;
+  for (int _i = 0; _i < inds_globalN; _i++) rxDrawTapeFree(&inds_global[_i]);
+}
 
 rx_solving_options_ind *inds_thread = NULL;
 // The individual each thread is currently solving.  `inds_thread` holds a COPY
@@ -805,6 +810,7 @@ t_set_solve set_solve = NULL;
 extern "C" { size_t rxIndSize = sizeof(rx_solving_options_ind); }
 
 extern "C" void rxOptionsIniEnsure(int mx, int cores) {
+  rxFreeIndsDrawTapes();
   R_Free(inds_global);
   inds_globalN = 0;
   R_Free(inds_thread);
@@ -991,7 +997,9 @@ extern "C" SEXP _rxode2_setEventSensNParam3(SEXP nParam3) {
 // compartment-count bound (<= neq), so leaving this active while solving a
 // smaller model (no sensitivity compartments, e.g. the FOCEi pred model) is
 // safe: those solves skip the injection automatically.
+extern "C" void rxCompileJoinPendingC(SEXP trans);
 extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nParam, int nParam2) {
+  rxCompileJoinPendingC(trans); // its library must be in place (R/compileAsync.R)
   const char *lib = CHAR(STRING_ELT(trans, 0));
   const char *prefix = CHAR(STRING_ELT(trans, 2));
   const char *s_dydt = CHAR(STRING_ELT(trans, 3));
@@ -2036,7 +2044,9 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   // can selectively apply only the slot(s) whose trigger time has arrived.
   double newMtime[90];
   for (int k = 0; k < nm; k++) newMtime[k] = ind->mtime[k];
+  rxDrawKeySet(ind, -1, RX_DRAW_MTIME);
   if (ind->fns && ind->fns->mtime) ind->fns->mtime(ind->id, newMtime, yp);
+  rxDrawKeyClear(ind);
   int changed = 0;
   for (int k = 0; k < nm; k++) {
     if (ind->mtime0[k] == R_NegInf) continue;          // already fired
@@ -4756,7 +4766,9 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
+    rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
     u_inis(neq[1], yp); // Update initial conditions @ current time
+    rxDrawKeyClear(ind);
     if (rx->istateReset) *istate = 1;
     int k;
     double xp2, xout2;
@@ -5407,7 +5419,10 @@ updateSolveFire(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
     _rxEvidSortStart = i + 1;
     ind->_atEventTime = 1;
   }
+  // draws made here are the ones the output pass shows for this record
+  rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
   calc_lhs(neq[1], xout, getSolve(i), ind->lhs);
+  rxDrawKeyClear(ind);
   if (_fire) _rxEvidSortStart = -1;
 }
 
@@ -6608,6 +6623,7 @@ extern "C" void rxOptionsFree(){
 extern "C" void freeExtraDosingC();
 extern "C" void rxFreeLast(){
   freeExtraDosingC();
+  rxFreeIndsDrawTapes();
   R_Free(inds_global);
   R_Free(inds_thread);
   R_Free(inds_threadCur);
@@ -8466,7 +8482,9 @@ static void dopDenseSolout(long int nr, double xold, double x, double *y,
         for (int j = 0; j < n; j++)
           slot[j] = contd8(ctx, j, t_obs);   // 0-based component index
       }
+      rxDrawKeySet(ind, raw, RX_DRAW_LHS);
       calc_lhs(solveid, t_obs, slot, ind->lhs);
+      rxDrawKeyClear(ind);
     }
     dc->obs_next++;
   }
@@ -8765,7 +8783,9 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
         _growSolveIfNeeded(ind, op, i, 1);
         int src = (last_key_i >= 0) ? last_key_i : 0;
         std::copy(getSolve(src), getSolve(src) + eff, getSolve(i));
+        rxDrawKeySet(ind, ind->ix[i], RX_DRAW_LHS);
         calc_lhs(solveid, xout, getSolve(i), ind->lhs);
+        rxDrawKeyClear(ind);
         // also prime the next slot so getSolve(i+1) stays consistent
         std::copy(getSolve(i), getSolve(i) + eff, getSolve(i+1));
       }

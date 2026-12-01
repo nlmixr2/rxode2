@@ -47,6 +47,13 @@
   reset with an observation at its time, and an eta in any of them (the jump of the
   sensitivity states, with the second-order event terms of the pair rows).  Steady-state
   doses and `mtime()` still decline with one message.
+- Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
+  a model compiled between the internal `.rxCompileAsyncBegin()` and
+  `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
+  `options(rxode2.compile.jobs=)` at once) while R continues.  The library is
+  joined at its first load or bind, when the model is compiled again, and at the end
+  of the scope; a failed build errors there as a synchronous build does.  Off by
+  default; nothing changes unless a caller opens a scope.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
@@ -439,6 +446,11 @@
 
 ## Bug fixes
 
+- In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
+  evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
+  `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
+  real draw, reproducible from the seed, and the output shows the same draw
+  the dynamics used (#1812).  Draws inside `d/dt()` are still 0.
 - Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
   side switches at a modeled time that moves with a sensitivity parameter
   (`mtime(tsw) <- exp(ltsw)` with `t >= tsw` or `if (t >= tsw)`) are exact:
