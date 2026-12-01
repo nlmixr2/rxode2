@@ -911,18 +911,16 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .rxSEstate$lastAssignedDdt <- ""
   if (is(substitute(x), "character")) {
     force(x)
-    ## The C emitter only accepts self-contained expressions -- no envir side
-    ## effects, no user functions, no linCmt() -- so when it accepts one the
-    ## answer cannot depend on `envir`, and when it does not it returns NA and
-    ## the R walker below runs exactly as before.
-    if (length(x) == 1L && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
+    ## The C emitter only accepts self-contained expressions -- no user
+    ## functions, no linCmt() -- and makes none of the R walker's `envir`
+    ## bindings, so it runs only without an `envir`; when it declines it
+    ## returns NA and the R walker below runs exactly as before.
+    if (length(x) == 1L && is.null(envir) && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
       .c <- .rxToSEC(x)
       if (!is.na(.c)) {
         return(.c)
       }
-      if (
-        is.null(envir) && !is.na(x) && isTRUE(attr(.c, "why") %in% .rxSEwhyToSEcache) && .rxSEcallerFree(x, toSE = TRUE)
-      ) {
+      if (!is.na(x) && isTRUE(attr(.c, "why") %in% .rxSEwhyToSEcache) && .rxSEcallerFree(x, toSE = TRUE)) {
         ## A single expression the R walker translates without touching the
         ## caller's functions or any session state: remember its answer.
         ## Statements (a parse failure here) and calls the C side does not

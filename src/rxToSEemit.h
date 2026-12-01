@@ -218,6 +218,25 @@ static const char *rtIndex(seCtx *ctx, D_ParseNode *pn) {
   return seCat(ctx, nm, "_", ix, "_", NULL, NULL);
 }
 
+/* R reserved words other than the constants R writes back as text (TRUE,
+   FALSE, Inf, NaN); NA is declined separately */
+static const char *rtRKeywords[] = {
+  "NULL", "if", "else", "repeat", "while", "function", "for", "next", "break",
+  "in", "NA_integer_", "NA_real_", "NA_character_", "NA_complex_"
+};
+#define rtNRKeywords ((int)(sizeof(rtRKeywords)/sizeof(rtRKeywords[0])))
+
+/* a keyword, or an identifier R does not read as a name (_a, .2a) */
+static int rtNotRName(const char *raw) {
+  int i;
+  if (raw[0] == '_') return 1;
+  if (raw[0] == '.' && raw[1] >= '0' && raw[1] <= '9') return 1;
+  for (i = 0; i < rtNRKeywords; i++) {
+    if (raw[0] == rtRKeywords[i][0] && strcmp(raw, rtRKeywords[i]) == 0) return 1;
+  }
+  return 0;
+}
+
 static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
   const char *raw = rtNodeText(ctx, pn);
   int i;
@@ -229,6 +248,8 @@ static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
   }
   /* NA and dosenum0 raise in rxToSE(); let the R walker produce the message */
   if (strcmp(raw, "NA") == 0 || strcmp(raw, "dosenum0") == 0) return rtFail(ctx);
+  /* R keywords (NULL, if, NA_real_, ...) and names R does not parse */
+  if (rtNotRName(raw)) return rtFail(ctx);
   /* a bare dual variable/function name means the call */
   for (i = 0; i < rtNduals; i++) {
     if (raw[0] != rtDuals[i].name[0]) continue;
@@ -356,17 +377,55 @@ static const char *rtEmitUnary(seCtx *ctx, D_ParseNode *pn) {
   return seCat(ctx, rtNodeName(opNode), " ", inner, NULL, NULL, NULL);
 }
 
+/* does the right edge of pn end in a `!`?  In R `!` binds looser than every
+   operator but & and |, so `!a == 1` and `a^!b + 1` negate the whole rest;
+   this grammar negates only the next operand. */
+static int rtEndsInNot(D_ParseNode *pn) {
+  while (pn != NULL) {
+    int nch = d_get_number_of_children(pn);
+    if (nch == 1) {
+      pn = d_get_child(pn, 0);
+    } else if (nch == 2 && rtNiIs(pn, unary_expression)) {
+      if (rtIsLit(d_get_child(pn, 0), '!')) return 1;
+      pn = d_get_child(pn, 1);
+    } else if (nch == 3 && !rtNiIs(pn, function_call) &&
+               !rtIsLit(d_get_child(pn, 0), '(')) {
+      pn = d_get_child(pn, 2);
+    } else {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+/* a parse R does not make: `!` absorbing less than R's, `a * b %% c` (R binds
+   %% tighter than * and /) and chained comparisons (a syntax error in R) */
+static int rtNotRParse(D_ParseNode *pn, const char *op) {
+  D_ParseNode *lhs = d_get_child(pn, 0);
+  if (rtNiIs(pn, or_expression) || rtNiIs(pn, and_expression)) return 0;
+  if (rtEndsInNot(lhs)) return 1;
+  if (rtNiIs(pn, rel_expression)) {
+    return rtNiIs(lhs, rel_expression) && d_get_number_of_children(lhs) == 3;
+  }
+  if (op[0] == '%' && rtNiIs(lhs, mul_expression) &&
+      d_get_number_of_children(lhs) == 3) {
+    return !rtIsLit(d_get_child(lhs, 1), '%');
+  }
+  return 0;
+}
+
 static const char *rtEmitBinary(seCtx *ctx, D_ParseNode *pn) {
   D_ParseNode *opNode = d_get_child(pn, 1);
   const char *op, *rw;
-  const char *a = rtEmit(ctx, d_get_child(pn, 0));
-  const char *b;
-  if (ctx->failed) return "";
-  b = rtEmit(ctx, d_get_child(pn, 2));
-  if (ctx->failed) return "";
+  const char *a, *b;
   /* rel_op wraps the operator token one level down */
   op = rtNiIs(opNode, rel_op) ? rtNodeName(d_get_child(opNode, 0))
     : rtNodeName(opNode);
+  if (rtNotRParse(pn, op)) return rtFail(ctx);
+  a = rtEmit(ctx, d_get_child(pn, 0));
+  if (ctx->failed) return "";
+  b = rtEmit(ctx, d_get_child(pn, 2));
+  if (ctx->failed) return "";
   rw = rtBinaryOp(ctx, op, a, b);
   if (rw != NULL) return rw;
   /* symengine reads '^'; rxode2 writes either */

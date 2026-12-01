@@ -601,6 +601,14 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+### Symbolic translation
+
+- The C translator from rxode2 to symengine text now declines (falling back to
+  the R walker) expressions R parses differently -- `!a == 1`, `2 * a %% 3`,
+  chained comparisons -- and R keywords such as `NULL`, so the result no longer
+  depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
+  binds the expression's symbols in `e` (#2038).
+
 ### Sensitivities
 - Forward sensitivities now include the `f()` of a fixed-duration infusion,
   read at its start and removed at its stop, steady-state (`ss = 1`/`ss = 2`)

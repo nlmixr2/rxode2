@@ -69,4 +69,55 @@ rxTest({
     .r <- .seFixtureCmp(.f$toSE, function(x) rxode2::rxToSE(x), "rxToSE")
     expect_equal(.r$nbad, 0L, info = .r$msg)
   })
+  test_that("the rxToSE C emitter declines parses R makes differently (#2038)", {
+    .rToSE <- function(x) {
+      tryCatch(
+        .rxToSE(eval(parse(text = paste0("quote({", x, "})")))),
+        error = function(e) NA_character_
+      )
+    }
+    ## R binds `!` looser and `%%` tighter than this grammar does
+    .declined <- c(
+      "exp(!a == 1)",
+      "exp(!a + 1)",
+      "exp(- !a == 1)",
+      "exp(a^!b + 1)",
+      "exp(!a %% 2)",
+      "exp(2 * a %% 3 == 0)",
+      "exp(a / b %% 3)",
+      ## R rejects these outright
+      "exp(a == b == c)",
+      "exp(a < b > c)",
+      "exp(NULL)",
+      "exp(if)",
+      "exp(NA_real_)",
+      "exp(_a)"
+    )
+    expect_true(all(is.na(.rxToSEC(.declined))))
+    for (.x in .declined) {
+      .r <- withr::with_options(list(rxode2.symengineC = TRUE), .rToSE(.x))
+      .w <- withr::with_options(list(rxode2.symengineC = FALSE), .rToSE(.x))
+      expect_identical(.r, .w, info = .x)
+    }
+    ## what both parse the same way is still translated in C, identically
+    .kept <- c(
+      "exp(!a & b)",
+      "exp(a == !b)",
+      "exp(!a^2)",
+      "exp(-a %% 3)",
+      "exp(a %% 3 * 2)",
+      "exp((a == b) == c)",
+      "exp((!a) == 1)",
+      "exp(TRUE)"
+    )
+    .c <- .rxToSEC(.kept)
+    expect_false(any(is.na(.c)))
+    expect_identical(.c, vapply(.kept, .rToSE, character(1), USE.NAMES = FALSE))
+  })
+
+  test_that("rxToSE() binds the symbols of a string in envir (#2038)", {
+    .e <- new.env(parent = emptyenv())
+    withr::with_options(list(rxode2.symengineC = TRUE), rxToSE("exp(a)", envir = .e))
+    expect_true(exists("a", envir = .e, inherits = FALSE))
+  })
 })
