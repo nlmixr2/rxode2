@@ -144,7 +144,7 @@ rxTest({
       rtol = 1e-10,
       pairs = .pairs(B, TRUE)
     )
-    .fs <- .adjFd(.txt, .ev, .ps, .eta)
+    .fs <- .adjFd(.txt, .ev, .ps, .eta, method = "liblsoda")
     .want <- vapply(
       list(c(1, 1), c(1, 2), c(2, 2)),
       function(ab) {
