@@ -239,6 +239,18 @@ rxTest({
       "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i",
       "an extended solve error with no reason recorded"
     )
+    # the extended reasons: bit k of errExt, pushed with rxErrExt (2^30) in err
+    .extTexts <- c(
+      paste0(
+        "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the ",
+        "right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a ",
+        "modeled time that does not match"
+      ),
+      paste0(
+        "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
+        "falls at the same time and does not move with it (a kink); move one of the two switch times"
+      )
+    )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
     .want <- 2^c(0:28, 30)
     # every rxErr bit in the installed header has a text: the NA-time codes
@@ -256,23 +268,27 @@ rxTest({
       expect_false(grepl("^\\[solve error: code [0-9]+\\]", .line), label = names(.bits)[.k])
       expect_identical(.line, paste0("[solve error: ", .texts[.k], "]: 1 warning(s)"), label = names(.bits)[.k])
     }
-    # a bit with no text is pushed as its code
-    expect_identical(.errPush(bitwShiftL(1L, 29L)), "[solve error: code 536870912]: 1 warning(s)")
-    # the extended reasons (bits of errExt, err's second element, with rxErrExt
-    # in err) have their own table; one with no text is pushed as its code
-    # (the lines are sorted)
+    .ext <- regmatches(.l, regexec("^#define +(rxExtErr[A-Za-z0-9]+) +([0-9]+)", .l))
+    .ext <- .ext[lengths(.ext) == 3L]
+    .extBits <- sort(setNames(as.numeric(vapply(.ext, `[`, "", 3L)), vapply(.ext, `[`, "", 2L)))
+    expect_identical(unname(.extBits), 2^(seq_along(.extTexts) - 1))
     .rxErrExt <- bitwShiftL(1L, 30L)
-    .mtext <- paste0(
-      "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the ",
-      "right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a ",
-      "modeled time that does not match"
-    )
-    expect_identical(.errPush(c(.rxErrExt, 1L)), paste0("[solve error: ", .mtext, "]: 1 warning(s)"))
-    expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
+    for (.k in seq_along(.extBits)) {
+      expect_identical(
+        .errPush(c(.rxErrExt, as.integer(.extBits[[.k]]))),
+        paste0("[solve error: ", .extTexts[.k], "]: 1 warning(s)"),
+        label = names(.extBits)[.k]
+      )
+    }
+    # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
-      .errPush(c(.rxErrExt + 2L, 8L)),
-      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 8]: 1 warning(s)")
+      .errPush(c(.rxErrExt + 2L, 1L)),
+      c("[solve error: Rate is zero/negative]: 1 warning(s)", paste0("[solve error: ", .extTexts[1L], "]: 1 warning(s)"))
     )
+    # a bit with no text is pushed as its code: bits 0-30 of err all have one, so an
+    # unassigned extended bit
+    expect_identical(.errPush(c(.rxErrExt, bitwShiftL(1L, 29L))), "[solve error: extended code 536870912]: 1 warning(s)")
+    expect_identical(.errPush(NA_integer_), "[solve error: code -2147483648]: 1 warning(s)")
     # bits that share a text push it once
     expect_identical(
       .errPush(bitwShiftL(1L, 20L) + bitwShiftL(1L, 21L) + bitwShiftL(1L, 22L)),

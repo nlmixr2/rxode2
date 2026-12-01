@@ -90,6 +90,87 @@ rxTest({
     }
   })
 
+  # Two switches at the same moving time, not equal as written: the jump of
+  # the whole right-hand side is taken once
+  .slvM <- function(m, p, meth) {
+    .d <- as.data.frame(rxSolve(m, p, .ev, method = meth, atol = 1e-12, rtol = 1e-12))
+    .d[.d$time %in% .obs, ]
+  }
+  for (.sw in c(
+    "kx <- 0.2 * (t >= exp(ltsw + 0.2 * lka)) + 0.1 * (t >= sqrt(exp(2 * ltsw + 0.4 * lka)))",
+    "mtime(tsw) <- exp(ltsw + 0.2 * lka)\nkx <- 0.2 * (t >= tsw) + 0.1 * (t >= sqrt(exp(2 * ltsw + 0.4 * lka)))"
+  )) {
+    .code <- .tswModel(.sw)
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = .ps)
+    # first order only: the second-order model of a sqrt() switch time writes a
+    # fractional power (x^1.5) in the moving time's derivative that the generated
+    # C does not yet turn into Rx_pow()
+    for (.meth in c("liblsoda", "dop853")) {
+      test_that(paste("coincident switches jump once:", .meth, .sw), {
+        expect_equal(rxModelVars(.m1)$nMtime, 2L)
+        .s1 <- .slvM(.m1, .th, .meth)
+        for (.p in .ps) {
+          .f <- .rich(function(x) .slvM(.m0, x, .meth)$center, .p)
+          .col <- paste0("rx__sens_center_BY_", .p, "__")
+          expect_lt(.rel(.s1[[.col]], .f), 1e-6)
+        }
+      })
+    }
+  }
+
+  test_that("a switch at the moving time that does not move with it fails the solve", {
+    # .th has ltsw = log(2): each second switch falls on exp(ltsw) = 2
+    for (.sw in c(
+      "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t >= 2)",
+      "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t >= exp(2 * ltsw - log(2)))",
+      "mtime(tsw) <- exp(ltsw)\nmtime(tsx) <- 2\nkx <- 0.2 * (t >= tsw) + 0.1 * (t >= tsx)"
+    )) {
+      for (.o in 1:2) {
+        .m <- if (.o == 1L) rxode2(.tswModel(.sw), calcSens = .ps) else
+          rxode2(.tswModel(.sw), calcSens = .ps, calcSens2 = .ps)
+        # subject 1 at the coincidence fails; subject 2 (ltsw = log(2.1)) has the
+        # jumps apart
+        .p <- data.frame(lka = .th[["lka"]], lcl = .th[["lcl"]], lv = .th[["lv"]], ltsw = c(log(2), log(2.1)))
+        .d <- as.data.frame(.ev)
+        .d <- rbind(cbind(id = 1L, .d), cbind(id = 2L, .d))
+        # the reason is printed with the subject; the warning is rxSolve()'s NA one
+        .out <- capture.output(
+          expect_warning(.s <- as.data.frame(rxSolve(.m, .p, .d, method = "dop853")), "could not solve")
+        )
+        expect_true(
+          any(grepl("falls at the same time and does not move with it.*subject\\(s\\): 1$", .out)),
+          label = .sw
+        )
+        expect_true(all(is.na(.s$rx__sens_center_BY_ltsw__[.s$id == 1])), label = .sw)
+        expect_false(anyNA(.s$rx__sens_center_BY_ltsw__[.s$id == 2]), label = .sw)
+      }
+    }
+  })
+
+  test_that("a covariate step at the moving time is not part of the jump", {
+    # the covariate is read at the switch's record on both sides
+    .code <- .tswModel("kx <- 0.2 * (t >= exp(ltsw)) + 0.01 * wt")
+    .m0 <- rxode2(.code)
+    .m <- rxode2(.code, calcSens = .ps)
+    .d <- data.frame(
+      id = 1, time = c(0, .obs[.obs < 2], 2, .obs[.obs > 2]), evid = c(1, rep(0, length(.obs) + 1)),
+      amt = c(320, rep(0, length(.obs) + 1)), cmt = "depot"
+    )
+    .d$wt <- ifelse(.d$time < 2, 70, 80)
+    for (.int in c("locf", "nocb")) {
+      .slv <- function(m, p) {
+        .r <- as.data.frame(rxSolve(m, p, .d, method = "dop853", atol = 1e-12, rtol = 1e-12, covsInterpolation = .int))
+        .r[.r$time %in% .obs, ]
+      }
+      .s <- .slv(.m, .th)
+      for (.p in .ps) {
+        .f <- .rich(function(x) .slv(.m0, x)$center, .p)
+        expect_lt(.rel(.s[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6, label = paste(.int, .p))
+      }
+    }
+  })
+
   test_that("the plain model is not rewritten; a fixed switch stays a plain value", {
     .code <- .tswModel("kx <- 0.3 * (t >= exp(ltsw))")
     expect_false(grepl("rx_tsw_", rxNorm(rxode2(.code))))

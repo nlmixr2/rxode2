@@ -45,6 +45,8 @@
 // Extended reasons, bits of ind->errExt
 // moving mtime() sensitivities (_esMtJump())
 #define rxExtErrMtimeSens     1
+// two switches at the same moving time that do not move together (_esMtJump())
+#define rxExtErrMtimeSame     2
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

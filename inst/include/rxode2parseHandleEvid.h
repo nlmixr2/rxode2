@@ -2920,6 +2920,21 @@ static inline int handle_evid(int evid, int neq,
 // dD/dt = (f_t + J f-)(-) - (f_t + J f-)(+), f_t the time derivative between
 // switches (dMtEs) and J f- a difference of two first-order rows (linear in
 // S).  -/+ evaluate at tau -/+ a few ulps.  Buffer layout: .rxEventSensCLines().
+//
+// D is the jump of the whole right-hand side, so another switch within the
+// window would add its jump to tau_k's.  Records at the same time whose tau
+// moves exactly as tau_k does (equal first and second derivatives: the same
+// switch time written twice) are one switch: the first of them jumps once for
+// all, over a window covering every one.  Any other switch there (a record
+// that moves differently or not at all, or a switch that is not a record,
+// flagged by dMtEs) fails the solve (rxExtErrMtimeSame): the jump of each
+// cannot be told apart.  (A covariate is read at the record on both sides,
+// so its step at tau is not in D.)
+static inline int _esMtSameD(double a, double b) {
+  double m = fabs(a) > fabs(b) ? fabs(a) : fabs(b);
+  return fabs(a - b) <= 1e-10 * m;
+}
+
 static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
                              int neq, double *yp, double xout, int k) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = rx->nMtime;
@@ -2928,7 +2943,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   int npar = rx->npars;
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
-    nb = o8 + npar;
+    o9 = o8 + npar, nb = o9 + nMt;
   double *b = (double*) rxMemCalloc(fixed, 3 * nb + 6 * (size_t)neq, sizeof(double));
   if (b == NULL) return;
   double *bM = b + nb, *bP = bM + nb, *rM = bP + nb, *rP = rM + neq,
@@ -2946,7 +2961,33 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     free(b);
     return;
   }
-  double dlt = 4.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  double dlt = 4.0 * DBL_EPSILON * atau, gLo = tau, gHi = tau;
+  if (b[o9 + k] != 0.0) {
+    rxErrSetExt(ind, rxExtErrMtimeSame);
+    free(b);
+    return;
+  }
+  for (int j = 0; j < nMt; j++) {
+    double tj = b[o5 + j];
+    if (j == k || !(fabs(tj - tau) <= 2.0 * dlt)) continue;
+    int same = 1;
+    for (int p = 0; p < np && same; p++) {
+      same = _esMtSameD(b[(size_t)k * np + p], b[(size_t)j * np + p]);
+      for (int q = 0; q < np2 && same; q++) {
+        same = _esMtSameD(b[o2 + (size_t)k * np * np2 + (size_t)p * np2 + q],
+                          b[o2 + (size_t)j * np * np2 + (size_t)p * np2 + q]);
+      }
+    }
+    if (!same) {
+      rxErrSetExt(ind, rxExtErrMtimeSame);
+      free(b);
+      return;
+    }
+    if (j < k) { free(b); return; } // record j jumps for both
+    if (tj < gLo) gLo = tj;
+    if (tj > gHi) gHi = tj;
+  }
+  double tm = gLo - dlt, tp = gHi + dlt;
   int nj[2]; nj[0] = neq; nj[1] = id;
   dydtEs(nj, tm, yp, rM);
   dydtEs(nj, tp, yp, rP);

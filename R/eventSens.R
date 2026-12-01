@@ -1399,7 +1399,65 @@
     }
     .par <- which(.mpSE %in% setdiff(.used, .skip) & !grepl("^(THETA|ETA)_[0-9]+_$", .mpSE)) - 1L
   }
-  list(n = .n, d1 = .d1, d2 = .d2, val = .val, ft = .ft, par = .par, npar = length(.mv$params))
+  list(
+    n = .n, d1 = .d1, d2 = .d2, val = .val, ft = .ft, par = .par, npar = length(.mv$params),
+    fix = .rxEventSensFixedSwitch(model, .states, .vars)
+  )
+}
+
+#' Times of the right-hand side's switches that are not mtime() records
+#'
+#' `_esMtJump()` takes the jump of the whole right-hand side across a moving
+#' tau_k, so a second switch at the same time (`t >= 2` with tau_k = 2) would
+#' add its own jump to tau_k's.  These are the other switch times, `g` of every
+#' comparison of time with a time-free expression `g` that is not an mtime()
+#' variable (those are records, checked at run time against each other); the
+#' solve fails when one of them falls on a moving tau_k.
+#'
+#' @param model symengine environment
+#' @param states state names
+#' @param mtVars mtime() variable names
+#' @return data frame `(expr)` of switch-time expressions, `NULL` when none
+#' @noRd
+.rxEventSensFixedSwitch <- function(model, states, mtVars) {
+  .cmp <- c("rxGeq", "rxGt", "rxLeq", "rxLt")
+  .skip <- c("t", "time", "rx_time_pk", .rxSEres(states))
+  .out <- character(0)
+  .walk <- function(x) {
+    if (!is.call(x)) {
+      return(invisible())
+    }
+    .fn <- as.character(x[[1]])
+    if (length(.fn) == 1L && .fn %in% .cmp && length(x) == 3L) {
+      for (.s in 2:3) {
+        .a <- x[[.s]]
+        .o <- x[[5L - .s]]
+        if (is.name(.a) && as.character(.a) %in% c("t", "time", "rx_time_pk") &&
+          !(is.name(.o) && as.character(.o) %in% mtVars) && !any(all.vars(.o) %in% .skip)) {
+          .out <<- c(.out, paste(deparse(.o), collapse = ""))
+        }
+      }
+    }
+    for (.i in seq_along(x)[-1L]) .walk(x[[.i]])
+    invisible()
+  }
+  for (.st in states) {
+    .fn <- paste0("rx__d_dt_", .st, "__")
+    if (!exists(.fn, envir = model)) {
+      next
+    }
+    .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
+    .walk(.e)
+  }
+  .out <- unique(.out)
+  if (length(.out) == 0L) {
+    return(NULL)
+  }
+  .se <- function(.x) {
+    .s <- symengine::S(.x)
+    rxFromSE(.s)
+  }
+  data.frame(expr = vapply(.out, .se, character(1), USE.NAMES = FALSE), stringsAsFactors = FALSE)
 }
 
 #' Refuse a time comparison with an expression of a moving mtime() variable
@@ -1761,6 +1819,22 @@
   ## the 0-based state of S^pq_k at (p*np2 + q)*ns + k (-1 when the model has
   ## none) and one slot per model parameter (1 when the right-hand side reads it)
   .linesMt <- character(0)
+  ## then one flag per mtime() (1 when a switch that is not a record, from
+  ## .rxEventSensFixedSwitch(), falls within 8 ulps of the moving tau_k)
+  .linesMtFix <- function(mt, o9) {
+    if (is.null(mt$fix) || nrow(mt$fix) == 0L) {
+      return(character(0))
+    }
+    .k <- unique(mt$d1$k)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    unlist(lapply(seq_along(.k), function(.i) {
+      sprintf(
+        "  if (fabs((%s) - (%s)) <= 1.7763568394002505e-15 * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
+        .g, .tau[.i], .tau[.i], as.integer(o9 + .k[.i])
+      )
+    }))
+  }
   .mt <- info$derivs$mt
   if (!is.null(.mt)) {
     .n <- .mt$n
@@ -1791,7 +1865,8 @@
           as.integer(.m2$sensCmt) - 1L
         )
       },
-      if (length(.mt$par) > 0L) sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$par)
+      if (length(.mt$par) > 0L) sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$par),
+      .linesMtFix(.mt, .o6 + 1L + .np * .np2 * .ns + .mt$npar)
     )
   }
   list(

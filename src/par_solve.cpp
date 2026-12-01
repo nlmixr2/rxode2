@@ -464,6 +464,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 // err), as {rxExtErr*, text}
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
+  {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
