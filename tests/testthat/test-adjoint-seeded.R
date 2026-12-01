@@ -390,7 +390,8 @@ rxTest({
       })
     }
     .m3 <- rxode2(.rxAdjointExpand(rxode2(.mod3), .kps, slots = FALSE)$text)
-    ev <- et(amt = 100, cmt = "depot", id = 1:2) |> et(amt = 50, time = 6, cmt = "depot", id = 1:2) |>
+    ev <- et(amt = 100, cmt = "depot", id = 1:2) |>
+      et(amt = 50, time = 6, cmt = "depot", id = 1:2) |>
       et(c(0.5, 1, 2, 4, 6, 8, 12, 24), id = 1:2)
     .pp <- data.frame(id = 1:2, lka = log(c(1.2, 0.8)), lcl = log(c(3, 4)), lv = log(c(30, 25)))
     set.seed(5)
