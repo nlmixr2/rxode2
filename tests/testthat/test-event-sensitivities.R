@@ -686,6 +686,14 @@ rxTest({
     expect_true("params" %in% names(m$eventSensInfo))
   })
 
+  test_that(".rxEventSensCExpr matches a dotted state name literally", {
+    # `a.b` must not match `aXb` (the state name is not a regex)
+    expect_equal(
+      .rxEventSensCExpr(c("tlast(aXb)", "tlast(a.b)"), stateCmt = c(a.b = 1L, aXb = 2L)),
+      c("_tlast1(1)", "_tlast1(0)")
+    )
+  })
+
   test_that(".rxEventSensCExpr translates every element of a vector (#1196)", {
     # expr is one entry per emitted assignment line; indices appearing only in a
     # later line must be translated too, otherwise raw ETA[n]/THETA[n] leaks into

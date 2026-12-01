@@ -1491,8 +1491,9 @@
   .fns <- "(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
   expr <- gsub(paste0("\\b", .fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
+    .stRe <- gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", .st)
     expr <- gsub(
-      paste0("\\b", .fns, "\\(\\s*", .st, "\\s*\\)"),
+      paste0("\\b", .fns, "\\(\\s*", .stRe, "\\s*\\)"),
       paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
       expr,
       perl = TRUE
