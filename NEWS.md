@@ -444,9 +444,9 @@
   longer runs the advance to `maxSS` (#1797).
 - `rxSolve()` spends less time per subject outside integration: each
   subject's solve is timed with a monotonic clock read in user space instead
-  of `clock()`, a system call, and a solve reuses the previous solve's subject
-  array when the subject count is similar.  A 100,000-subject solve of a
-  one-state model is about 40% faster (#1745).
+  of `clock()`, a system call, and the subject array is zeroed once per solve
+  and reused by the next solve when the subject count is similar.  A
+  100,000-subject solve of a one-state model is about twice as fast (#1745).
 
 ## Bug fixes
 
