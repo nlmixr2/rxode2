@@ -11,6 +11,7 @@
 #define __SE_PARSE_NODE_H__
 
 #include "seFromSEarena.h"
+#include "../inst/include/rxMemAlloc.h"
 
 static const char *seNodeNameT(D_ParserTables *t, D_ParseNode *pn) {
   return (const char*) t->symbols[pn->symbol].name;
@@ -59,23 +60,43 @@ static int seIsLitT(D_ParserTables *t, D_ParseNode *pn, char c) {
 #define SE_ARGS_MAX_DEPTH 32
 static int seArgsFlattenT(D_ParserTables *t, D_ParseNode *pn,
                           D_ParseNode **args, int max) {
-  D_ParseNode *stack[SE_ARGS_MAX_DEPTH];
+  /* the spine stack: fixed for the usual small calls, else as long as `max` */
+  D_ParseNode *stack0[SE_ARGS_MAX_DEPTH];
+  int cap = max > SE_ARGS_MAX_DEPTH ? max : SE_ARGS_MAX_DEPTH;
+  D_ParseNode **stack = cap > SE_ARGS_MAX_DEPTH ?
+    (D_ParseNode **) rxMemMalloc(fixed, sizeof(D_ParseNode *) * (size_t) cap) : stack0;
   int top = 0, n = 0;
+  if (stack == NULL) return -1;
   for (;;) {
     if (d_get_number_of_children(pn) == 3 &&
         seIsLitT(t, d_get_child(pn, 1), ',')) {
-      if (top >= SE_ARGS_MAX_DEPTH) return -1;
+      if (top >= cap) { n = -1; break; }
       stack[top++] = d_get_child(pn, 2);
       pn = d_get_child(pn, 0);
       continue;
     }
     break;
   }
-  if (n >= max) return -1;
-  args[n++] = pn;                 /* leftmost */
-  while (top > 0) {
-    if (n >= max) return -1;
-    args[n++] = stack[--top];
+  if (n == 0) {
+    if (n >= max) n = -1;
+    else {
+      args[n++] = pn;             /* leftmost */
+      while (top > 0) {
+        if (n >= max) { n = -1; break; }
+        args[n++] = stack[--top];
+      }
+    }
+  }
+  if (stack != stack0) free(stack);
+  return n;
+}
+
+/* the number of arguments in an arg_list (its left spine plus one) */
+static int seArgsCountT(D_ParserTables *t, D_ParseNode *pn) {
+  int n = 1;
+  while (d_get_number_of_children(pn) == 3 && seIsLitT(t, d_get_child(pn, 1), ',')) {
+    n++;
+    pn = d_get_child(pn, 0);
   }
   return n;
 }
