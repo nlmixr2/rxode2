@@ -2929,9 +2929,11 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
     nb = o8 + npar;
-  double *b = (double*) rxMemCalloc(fixed, 3 * nb + 6 * (size_t)neq, sizeof(double));
-  if (b == NULL) return;
-  double *bM = b + nb, *bP = bM + nb, *rM = bP + nb, *rP = rM + neq,
+  // each buffer has a leading slot read by dMt as _dMtSave[-1]: 0 at the
+  // record (its own covariates), 1 beside tau (the covariates at __t)
+  double *b0 = (double*) rxMemCalloc(fixed, 3 * (nb + 1) + 6 * (size_t)neq, sizeof(double));
+  if (b0 == NULL) return;
+  double *b = b0 + 1, *bM = b + nb + 1, *bP = bM + nb + 1, *rM = bP + nb, *rP = rM + neq,
     *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq;
   for (int q = 0; q < np2; q++) b[o4 + q] = -1.0;
   for (size_t r = o7; r < o8; r++) b[r] = -1.0;
@@ -2943,28 +2945,41 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   for (size_t r = o2 + (size_t)k * np * np2; r < o2 + (size_t)(k + 1) * np * np2; r++) {
     any |= (b[r] != 0.0);
   }
-  if (b[o6] != 1.0 || !any) { free(b); return; }
+  if (b[o6] != 1.0 || !any) { free(b0); return; }
   double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
   if (!(fabs(tau - xout) <= 1e-10 * atau)) {
     rxErrSetExt(ind, rxExtErrMtimeSens);
-    free(b);
+    free(b0);
     return;
   }
-  double dlt = 4.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  // beyond every solver's same-time tolerance (isSameTimeDop), so tau -/+
+  // reads the covariates there and not the record's
+  double dlt = 64.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  bM[-1] = bP[-1] = 1.0;
+  for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
+  dMtEs(id, tm, yp, bM);
+  dMtEs(id, tp, yp, bP);
+  // tau read with the covariates just before it must be the record's tau
+  // (a covariate in the modeled time that changes before the switch)
+  if (!(fabs(bM[o5 + k] - tau) <= 1e-10 * atau)) {
+    rxErrSetExt(ind, rxExtErrMtimeSens);
+    free(b0);
+    return;
+  }
   int nj[2]; nj[0] = neq; nj[1] = id;
   dydtEs(nj, tm, yp, rM);
   dydtEs(nj, tp, yp, rP);
   // D = 0 leaves S^p alone, but the second-order rows can still jump
   int anyD = 0;
   for (int j = 0; j < ns; j++) anyD |= (rM[j] != rP[j]);
-  if (!anyD && np2 <= 0) { free(b); return; }
+  if (!anyD && np2 <= 0) { free(b0); return; }
   memcpy(yPre, yp, (size_t)neq * sizeof(double));
   for (int p = 0; p < np; p++) {
     double tp_ = b[(size_t)k * np + p];
     if (tp_ == 0.0) continue;
     for (int j = 0; j < ns; j++) yp[ns + p * ns + j] += (rM[j] - rP[j]) * tp_;
   }
-  if (np2 <= 0) { free(b); return; }
+  if (np2 <= 0) { free(b0); return; }
   dydtEs(nj, tp, yp, rPp);
   // dD/dt, needed when some calcSens2 parameter also moves tau
   int needDt = 0;
@@ -2972,7 +2987,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     int qp = (int) b[o4 + q];
     if (qp < 0 || qp >= np) {
       rxErrSetExt(ind, rxExtErrMtimeSens);
-      free(b);
+      free(b0);
       return;
     }
     needDt |= (b[(size_t)k * np + qp] != 0.0);
@@ -2986,15 +3001,12 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
       // linear, spline and pchip vary between records (dc/dt is not in f_t)
       if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && b[o8 + pj] != 0.0) {
         rxErrSetExt(ind, rxExtErrMtimeSens);
-        free(b);
+        free(b0);
         return;
       }
     }
-    for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
-    dMtEs(id, tm, yPre, bM);
-    dMtEs(id, tp, yPre, bP);
     double *jmv = (double*) rxMemCalloc(fixed, 2 * (size_t)ns, sizeof(double));
-    if (jmv == NULL) { free(b); return; }
+    if (jmv == NULL) { free(b0); return; }
     // J f- on either side from the first sensitivity rows: R_0(f-) - R_0(0)
     for (int side = 0; side < 2; side++) {
       double ts = side == 0 ? tm : tp;
@@ -3029,7 +3041,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
       }
     }
   }
-  free(b);
+  free(b0);
 }
 
 // An observation record a dense driver may interpolate over.  An mtime()

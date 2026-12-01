@@ -1393,8 +1393,9 @@
       if (!("t" %in% .fv)) {
         next
       }
-      .dt <- symengine::S(.rxEventSensDropCmpD(as.character(symengine::D(.f, symengine::S("t")))))
-      .x <- rxFromSE(.dt)
+      .dt <- .rxEventSensDropCmpD(as.character(symengine::D(.f, symengine::S("t"))))
+      # symengine cannot re-parse a dotted name (k.el); translate the text then
+      .x <- tryCatch(rxFromSE(symengine::S(.dt)), error = function(e) rxFromSE(.dt))
       if (!(.x %in% c("0", "0.0"))) {
         .ft <- rbind(.ft, data.frame(j = .j - 1L, expr = .x, stringsAsFactors = FALSE))
       }

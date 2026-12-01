@@ -262,4 +262,61 @@ rxTest({
       expect_equal(.at(.s, 4, paste0("rx__sens_x_BY_", .p, "__")), (.f(.a) - .f(.b)) / 2e-4, tolerance = 1e-5)
     }
   })
+
+  test_that("a moving mtime() reads covariates beside the switch, not the record's", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .chk <- function(code, th, ev, second = FALSE, ...) {
+      .m0 <- rxode2(code)
+      .m1 <- rxode2(code, calcSens = "p")
+      .g <- function(m, col, h) {
+        .a <- th
+        .b <- th
+        .a["p"] <- .a["p"] + h
+        .b["p"] <- .b["p"] - h
+        .f <- function(x) .at(as.data.frame(rxSolve(m, x, ev, atol = 1e-12, rtol = 1e-12, ...)), 4, col)
+        (.f(.a) - .f(.b)) / (2 * h)
+      }
+      .fd <- function(m, col) (4 * .g(m, col, 5e-4) - .g(m, col, 1e-3)) / 3
+      .s <- as.data.frame(rxSolve(.m1, th, ev, atol = 1e-12, rtol = 1e-12, ...))
+      expect_equal(.at(.s, 4, "rx__sens_x_BY_p__"), .fd(.m0, "x"), tolerance = 1e-6)
+      if (second) {
+        .m2 <- rxode2(code, calcSens = "p", calcSens2 = "p")
+        .s2 <- as.data.frame(rxSolve(.m2, th, ev, atol = 1e-12, rtol = 1e-12, ...))
+        expect_equal(.at(.s2, 4, "rx__sens_x_BY_p_BY_p__"), .fd(.m1, "rx__sens_x_BY_p__"), tolerance = 1e-6)
+      }
+    }
+    .evw <- data.frame(id = 1, time = c(0, 1, 4), evid = c(1, 0, 0), amt = c(10, 0, 0), w = c(1, 5, 5))
+    # dop853's same-time tolerance used to put tau -/+ on the record
+    for (.ci in c("linear", "nocb", "midpoint")) {
+      .chk(
+        "mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * (t >= tsw) * x",
+        c(p = 2),
+        .evw,
+        method = "dop853",
+        covsInterpolation = .ci
+      )
+    }
+    .chk(
+      "mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * t * (t >= tsw) * x",
+      c(p = 2),
+      .evw,
+      second = TRUE,
+      method = "dop853",
+      covsInterpolation = "locf"
+    )
+    # a covariate constant within the subject may set the modeled time
+    .evc <- .evw
+    .evc$w <- 2
+    .chk("mtime(tsw) <- p * w\nd/dt(x) <- -(1 + (t >= tsw)) * x", c(p = 1.1), .evc, second = TRUE)
+    # one that changes before the switch moves it away from its record: refused
+    .mw <- rxode2("mtime(tsw) <- 2 + (p - 1) * w\nd/dt(x) <- -(1 + (t >= tsw)) * x", calcSens = "p")
+    expect_error(rxSolve(.mw, c(p = 1.1), .evw), "could not solve")
+    # a dotted name in the right-hand side at second order
+    .chk(
+      "mtime(tsw) <- p\nd/dt(x) <- -k.el * (1 + 0.1 * t) * (t >= tsw) * x",
+      c(p = 2, k.el = 0.3),
+      et(amt = 10) |> et(c(1, 4)),
+      second = TRUE
+    )
+  })
 })
