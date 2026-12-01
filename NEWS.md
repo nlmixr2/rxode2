@@ -364,6 +364,14 @@
 
 ## Bug fixes
 
+- An adjoint solve (`rk4s`, `dop853s`, `liblsodaadj`, ...) of a model with a
+  modeled `dur()`/`rate()` that can change during an infusion (it reads time,
+  `newind`, a covariate or a statement that does) now stops with a message
+  when the data request it (`rate = -2`/`-1`) and `durAtDoseTime`/`rateAtDoseTime`
+  is `FALSE`.  The solve re-reads such a value at each later record, the adjoint
+  reads it at the dose, so the gradient was that of a different model.  Use
+  `durAtDoseTime = TRUE` (`rateAtDoseTime = TRUE`) or forward sensitivities.
+  Solves with parameter-only `dur()`/`rate()` are unchanged.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.

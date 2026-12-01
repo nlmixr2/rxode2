@@ -1551,8 +1551,10 @@ delivered: the rate read at a record holds until the next one, or with
 \code{nonmem = TRUE} the rate read with a record applies to the interval it
 ends.  A re-read rate changes the rate and moves the end of the infusion
 so the dose amount is kept.  Steady-state doses, doses added while
-solving, event sensitivities and the adjoint always keep the rate of the
-dose.}
+solving and event sensitivities always keep the rate of the dose.  The
+adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+rate can change (it reads time, a state, \code{newind}, a covariate or a statement
+that does) and the data request a modeled rate, unless \code{rateAtDoseTime = TRUE}.}
 
 \item{durAtDoseTime}{Boolean that when \code{TRUE} keeps a modeled duration
 (\code{dur()}, \code{RATE = -2}) at the value read at its dose.  When \code{FALSE} it is
