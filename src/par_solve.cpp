@@ -463,7 +463,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 // The reasons the bits of a subject's `errExt` stand for (rxErrExt set in
 // err), as {rxExtErr*, text}
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
-  {0, ""}, // none assigned yet; a flag of 0 matches no bit
+  {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
@@ -959,6 +959,8 @@ t_dLag dLagQEs = NULL;
 // index space), avoiding a calcSens2-position -> calcSens-position
 // cross-index map (see `.rxEventSensDerivs()`'s "durQ" table).
 t_dDur dDurQEs = NULL;
+// Moving mtime() tables (`.rxEventSensDerivs()`'s "mt"; see _esMtJump()).
+t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
 
@@ -1010,6 +1012,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   snprintf(nm, 300, "%sdLagJac", prefix); dLagJacEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdLagQ", prefix); dLagQEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdDurQ", prefix); dDurQEs = (t_dDur) R_GetCCallable(lib, nm);
+  snprintf(nm, 300, "%sdMt", prefix); dMtEs = (t_dLag) R_GetCCallable(lib, nm);
   _rxEsActive = active;
   _rxEsNState = nState;
   _rxEsNParam = nParam;
@@ -1055,7 +1058,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455331  /* "rES1" */
+#define RX_ES_SHAPE_MAGIC 0x72455332  /* "rES2" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1081,6 +1084,7 @@ typedef struct rxEsShape {
   t_dDur dDurEs;
   t_dDur d2DurEs;
   t_dDur dDurQEs;
+  t_dLag dMtEs;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1118,6 +1122,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.dDurEs = dDurEs;
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
+  s.dMtEs = dMtEs;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1156,6 +1161,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   dDurEs = s.dDurEs;
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
+  dMtEs = s.dMtEs;
   return 1;
 }
 
@@ -1541,7 +1547,7 @@ void rxUpdateFuns(SEXP trans){
     const char *s_prefix = CHAR(STRING_ELT(trans, 2));
     char s_dLag[300], s_dF[300], s_dRate[300], s_dDur[300], s_d2F[300];
     char s_d2Lag[300], s_d2Rate[300], s_d2Dur[300], s_d3F[300];
-    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300];
+    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300], s_dMt[300];
     snprintf(s_dLag, 300, "%sdLag", s_prefix);
     snprintf(s_dF, 300, "%sdF", s_prefix);
     snprintf(s_dRate, 300, "%sdRate", s_prefix);
@@ -1555,6 +1561,7 @@ void rxUpdateFuns(SEXP trans){
     snprintf(s_dLagJac, 300, "%sdLagJac", s_prefix);
     snprintf(s_dLagQ, 300, "%sdLagQ", s_prefix);
     snprintf(s_dDurQ, 300, "%sdDurQ", s_prefix);
+    snprintf(s_dMt, 300, "%sdMt", s_prefix);
     dLag = (t_dLag) R_GetCCallable(lib, s_dLag);
     dF = (t_dF) R_GetCCallable(lib, s_dF);
     dLagEs = dLag;   // expose to handle_evid (jump sensitivities)
@@ -1569,6 +1576,7 @@ void rxUpdateFuns(SEXP trans){
     dLagJacEs = (t_dLag) R_GetCCallable(lib, s_dLagJac);
     dLagQEs = (t_dLag) R_GetCCallable(lib, s_dLagQ);
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
+    dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt;
   }
   update_inis =(t_update_inis) R_GetCCallable(lib, s_inis);
@@ -5684,7 +5692,7 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   double tc = ind->timeThread[ind->ix[ind->n_all_times - 1]];
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    if (!isPassObs(getEvid(ind, raw))) {
+    if (!isPassObsEs(getEvid(ind, raw))) {
       tc = ind->timeThread[raw];
       break;
     }
@@ -8670,7 +8678,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // integration after it sees newind == 2
     bool is_first = is_obs && ind->_newind == 1;
     // a lagged dose's knot (evid 8) closes one too, where its covariates start
-    bool need_seg = is_obs && (is_last || is_first || !isPassObs(this_evid));
+    bool need_seg = is_obs && (is_last || is_first || !isPassObsEs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.

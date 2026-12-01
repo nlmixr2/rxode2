@@ -262,10 +262,18 @@ rxTest({
     # in err) have their own table; one with no text is pushed as its code
     # (the lines are sorted)
     .rxErrExt <- bitwShiftL(1L, 30L)
-    expect_identical(.errPush(c(.rxErrExt, 1L)), "[solve error: extended code 1]: 1 warning(s)")
+    .mtext <- paste0(
+      "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated ",
+      "covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled ",
+      "time that changes within the subject, a covariate in the right-hand side that changes at the switch, a ",
+      "calcSens2 parameter not in calcSens, or a ",
+      "modeled time that does not match"
+    )
+    expect_identical(.errPush(c(.rxErrExt, 1L)), paste0("[solve error: ", .mtext, "]: 1 warning(s)"))
+    expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
     expect_identical(
-      .errPush(c(.rxErrExt + 2L, 4L)),
-      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 4]: 1 warning(s)")
+      .errPush(c(.rxErrExt + 2L, 8L)),
+      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 8]: 1 warning(s)")
     )
     # bits that share a text push it once
     expect_identical(

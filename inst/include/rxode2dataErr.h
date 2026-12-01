@@ -42,7 +42,9 @@
 #define rxErrExt              1073741824
 #define rxErrSetExt(ind, code) do { (ind)->err |= rxErrExt; (ind)->errExt |= (code); } while (0)
 
-// Extended reasons, bits of ind->errExt (none assigned yet)
+// Extended reasons, bits of ind->errExt
+// moving mtime() sensitivities (_esMtJump())
+#define rxExtErrMtimeSens     1
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
