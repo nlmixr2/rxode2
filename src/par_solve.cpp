@@ -5620,7 +5620,10 @@ extern "C" int  lsAdjIsActive(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
-extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op);
+extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind);
+// liblsodaadj S-jump at events (no-ops unless that solve loaded one)
+extern "C" void lsAdjEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, const double *yp);
+extern "C" void lsAdjEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -5664,6 +5667,21 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   }
   return (tc > xout) ? tc : xout;
 }
+
+// liblsodaadj: one lsoda call integrates the interval [t0, t1] under the adjoint
+// covariate step scope (rxAdjCovStep), so a locf / nocb covariate read at an end of
+// it takes its value inside the interval, as plain liblsoda reads it there
+// (rxStepCovSide, which adjoint methods skip).  Each recorded step and segment keeps
+// the scope it was taken in (lsCovNow) and the backward evaluates it in the same
+// scope.  t0 == t1: none.
+extern "C" void rxAdjCovStep(double t0, double t1, double *prev);
+struct lsCovScope {
+  double prev[2];
+  bool on;
+  lsCovScope(bool o, double t0, double t1) : on(o) { if (on) rxAdjCovStep(t0, t1, prev); }
+  ~lsCovScope() { if (on) rxAdjCovStep(prev[0], prev[1], NULL); }
+};
+static inline void lsCovNow(double *c) { rxAdjCovStep(0.0, 0.0, c); rxAdjCovStep(c[0], c[1], NULL); }
 
 // lsoda() toward tout, stepping no further than tcrit (the next event), so
 // the solver stops at it and a delay() history never runs past one.  For a
@@ -6004,7 +6022,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   // init hooks when the adjoint driver has flagged this thread active; set
   // unconditionally so a pooled ctx never carries a stale hook onto a following
   // non-adjoint subject.
-  lsAdjCtxSetup(ctx, op);
+  lsAdjCtxSetup(ctx, op, ind);
   // delay() history, as in ind_dop0_dense(): each lsoda call stops at its
   // target and every step is recorded, with the step capped at the smallest
   // delay (learned from one RHS evaluation).
@@ -6068,7 +6086,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
                                &(ctx->state), op, ind, u_inis, ctx)) {
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
-            rxLsodaTo(ctx, yp, &xp, ind->extraDoseNewXout, ind->extraDoseNewXout, ind);
+            {
+              lsCovScope _cs(op->stiff >= 200, xp, ind->extraDoseNewXout);
+              rxLsodaTo(ctx, yp, &xp, ind->extraDoseNewXout, ind->extraDoseNewXout, ind);
+            }
             copyLinCmt(neq, ind, op, yp);
             postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
             if (*rc < 0) localBadSolve = 1;
@@ -6091,9 +6112,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         }
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
-          rxLsodaTo(ctx, yp, &xp, xout,
-                    ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) :
-                    lsStop.at(ind, i, xp, xout), ind);
+          {
+            lsCovScope _cs(op->stiff >= 200, xp, xout);
+            rxLsodaTo(ctx, yp, &xp, xout,
+                      ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) :
+                      lsStop.at(ind, i, xp, xout), ind);
+          }
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;
@@ -6105,6 +6129,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      lsAdjEvPre(ind, op, i, xout, yp);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6120,6 +6145,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
         }
+        lsAdjEvPost(ind, op, i, xout, yp);
         if (rx->istateReset) ctx->state = 1;
         xp = xout;
       } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&

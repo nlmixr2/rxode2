@@ -184,6 +184,49 @@ rxTest({
     expect_equal(as.vector(.l$grad), as.vector(.d$grad), tolerance = 1e-6)
   })
 
+  # a locf / nocb covariate stepping at the records, in d/dt, no doses: the forward reads it
+  # inside each lsoda call's interval (the adjoint covariate step scope), as plain liblsoda
+  # does, and the backward reads it in each recorded step's interval: forward bitwise
+  # liblsoda's, gradient exact
+  test_that("liblsodaadj with a step covariate in d/dt: forward is liblsoda's, gradient exact", {
+    on.exit(.rxLsodaAdjOpt(polish = -1L, sched = 0L), add = TRUE)
+    .f <- function() {
+      model({
+        k <- exp(lk); b <- exp(lb)
+        d/dt(x) <- -k * x + b * wt
+      })
+    }
+    .p <- c(lk = log(0.3), lb = 0)
+    .d <- data.frame(id = 1, time = 0:6, evid = 0, amt = 0, wt = c(1, 5, 1, 5, 1, 5, 1))
+    # the plain model: without the scope the last record read the next interval's value
+    .m0 <- rxode2({
+      d/dt(x) <- -k * x + wt
+    })
+    invisible(.rxLsodaAdjOpt(polish = 1L))
+    for (.ci in c("locf", "nocb")) {
+      .s0 <- function(meth) rxSolve(.m0, c(k = 0.3), .d, method = meth, inits = c(x = 1), cores = 1,
+        covsInterpolation = .ci)$x
+      expect_identical(.s0("liblsodaadj"), .s0("liblsoda"))
+    }
+    invisible(.rxLsodaAdjOpt(polish = -1L))
+    .x <- .rxAdjointExpand(rxode2(.f), names(.p))
+    .m <- rxode2(.x$text)
+    for (.ci in c("locf", "nocb")) {
+      .solve <- function(p) as.data.frame(rxSolve(.m, p, .d, method = "liblsodaadj", inits = c(x = 1),
+        cores = 1, covsInterpolation = .ci))
+      invisible(.rxLsodaAdjOpt(sched = 1L))
+      .a <- .solve(.p)
+      invisible(.rxLsodaAdjOpt(sched = 0L))
+      set.seed(7)
+      .cover <- matrix(rnorm(nrow(.a) * .x$ns), nrow(.a), .x$ns)
+      .g <- .rxAdjointSeeded(.m, .p, .d, .cover, .x$np, method = "liblsodaadj", inits = c(x = 1),
+        cores = 1, covsInterpolation = .ci)
+      expect_equal(.g$ok, 1L)
+      expect_equal(as.vector(.g$grad), unname(.adjSlot(.a, .x$st, names(.p), .cover)), tolerance = 1e-10)
+      .adjLsCd(.solve, .x$st, .cover, .p, names(.p), .g$grad, 1e-8, 5e-4)
+    }
+  })
+
   test_that("liblsodaadj refuses istateReset = FALSE", {
     M <- .lsMods$oral2
     .x <- .rxAdjointExpand(rxode2(M$f), M$cs)

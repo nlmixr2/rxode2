@@ -42,7 +42,10 @@ a named numeric vector: the previous \code{polish}, \code{sched}, \code{check} a
 roundoff (\code{polishBad}), polishes stopped at the rounding floor of the model
 function (\code{polishFloor}), error-failure restarts, replay mismatches, the
 self-check's relative adjoint and primal replay errors, steps, method
-switches and the maximum order.
+switches and the maximum order, then the subject solves that carried the
+S-jump of the sensitivity states at events (\code{sjump}: an eta in \code{f()},
+\code{alag()}, \code{rate()} or \code{dur()} read by a seeded solve whose base holds slice
+tangents).
 }
 \description{
 Options of the polished liblsoda corrector and the liblsodaadj recorder

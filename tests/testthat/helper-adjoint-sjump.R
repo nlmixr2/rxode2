@@ -64,6 +64,8 @@
   .cov <- matrix(rnorm(nObs * length(G$.base)), nObs, length(G$.base))
   .x <- .rxAdjointExpand(rxode2(txt), G$.cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = dirs)
   .m <- rxode2(.x$text)
+  # the dense F_X / F_p lhs liblsodaadj transposes
+  .mL <- rxode2(.rxAdjointExpand(rxode2(txt), G$.cs, slots = FALSE, vjp = TRUE, jac = TRUE, hvp = dirs)$text)
   .nd <- length(dirs)
   .tan <- matrix(-1L, .nd, length(G$.base))
   for (a in seq_len(.nd)) {
@@ -75,6 +77,7 @@
     .cov = .cov,
     .x = .x,
     .m = .m,
+    .mL = .mL,
     .v = .rxAdjointVjpModel(.m, .x$vjpText),
     .nd = .nd,
     .tan = .tan,

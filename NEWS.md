@@ -19,6 +19,14 @@
   objective.  `.rxLsodaAdjOpt(sched =, check =)` replays a recorded step
   schedule and checks the transpose against forward sensitivities.  Plain
   `liblsoda` solves are unchanged.
+- A seeded `method = "liblsodaadj"` solve whose base holds slice tangents
+  (`.rxAdjointSeeded(pairs = )`) carries the jump of the tangents at events like
+  `dop853s` does: an eta in `f()`, `alag()`, `rate()` or `dur()` of a bolus or
+  infusion (data or modeled), several doses at one time.  A locf / nocb
+  covariate that steps at a record is read inside the interval of each
+  recorded step and segment, as plain `liblsoda` reads it; a subject whose
+  events the S-jump does not cover is declined with a warning.  Plain
+  `liblsoda` solves are unchanged.
 - `.rxAdjointSeeded()` returns the gradient of a scalar objective of the
   base states at the observations (one covector per observation) from one
   backward sweep per subject of the discrete-adjoint (`s`) methods, instead

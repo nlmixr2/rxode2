@@ -302,8 +302,24 @@ rxTest({
   })
 
   # S-jump engine: the seeded sweep with the slice tangents as base states
-  .sjEngines <- list(list(m = "dop853s", lab = "dop853s", tol = 1e-8))
-  .sjSeed <- function(e, ...) suppressWarnings(.rxAdjointSeeded(..., method = e$m))
+  # (liblsodaadj carries the gradient through the S-jump; its pair terms are not in this engine)
+  .sjEngines <- list(
+    list(m = "dop853s", lab = "dop853s", tol = 1e-8, pair = TRUE),
+    list(m = "liblsodaadj", lab = "liblsodaadj", tol = 1e-8, pair = FALSE)
+  )
+  .sjSeed <- function(e, m, ..., mL = m) suppressWarnings(.rxAdjointSeeded(if (e$m == "liblsodaadj") mL else m, ..., method = e$m))
+  # liblsodaadj: the schedule of the seeded solve (sched = 1) replayed (sched = 2) in the
+  # reference's final solve, so Richardson differences of J are of the map the sweep transposes
+  # (the frozen steps cannot follow an event that moves: cs are the parameters that move none)
+  .sjRep <- function(seed, J, p, cs) {
+    on.exit(.rxLsodaAdjOpt(sched = 0L))
+    invisible(.rxLsodaAdjOpt(sched = 1L))
+    g <- seed()
+    invisible(.rxLsodaAdjOpt(sched = 2L))
+    cd <- .adjCd(J, p, cs)
+    r <- .rxLsodaAdjOpt(sched = 0L)
+    list(g = g, cd = cd, bad = unname(r["replayBad"]), i = match(cs, names(p)))
+  }
   .num <- function(e, p) eval(parse(text = as.character(e)), as.list(p))
   # S-jump: base-state tangents S_a = dx/dh_a (slice pair directions) jumped by the
   # engine at F(h)/lag(h) boluses; the seeded gradient of sum_o cover_o . (x, S)(t_o)
@@ -324,7 +340,8 @@ rxTest({
     # reference: x doses at tau without alag(), S jumps as doses at tau
     .mr <- rxode2(paste(c(.par, .ode, sprintf("f(depot) = %s", .Fe)), collapse = "\n"))
     .fx <- function(x, p) vapply(.st, function(i) .num(.rhs[[i]], c(p, x)), 0)
-    .sol <- function(p, d, tt) {
+    .solM <- "dop853"
+    .sol <- function(p, d, tt, fin = FALSE) {
       d$id <- 1L
       d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, evid = 0L, id = 1L))
       d <- d[order(d$time, -d$evid), ]
@@ -332,7 +349,7 @@ rxTest({
         .mr,
         p,
         d,
-        method = "dop853",
+        method = if (fin) .solM else "dop853",
         atol = 1e-13,
         rtol = 1e-13,
         returnType = "data.frame",
@@ -360,17 +377,50 @@ rxTest({
           }
         }
       }
-      s <- .sol(p, d, .obs)
+      s <- .sol(p, d, .obs, TRUE)
       sum(.cov * as.matrix(s[, .base]))
     }
     .fr <- .adjCd(.J, .prm, .cs)
     for (.e in .sjEngines) {
-      .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      .g <- .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
       expect_equal(.g$ok, 1L)
       .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
       message("S-jump seeded gradient (", .e$lab, ") vs extrapolated central differences: ", format(.rel, digits = 3))
       expect_lt(.rel, .e$tol)
+      if (.e$m == "liblsodaadj") {
+        .solM <- "liblsodaadj"
+        .rp <- .sjRep(function() .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk),
+          .J, .prm, setdiff(.cs, c("tlag", "eL")))
+        .solM <- "dop853"
+        .relR <- max(abs(as.vector(.rp$g$grad)[.rp$i] - .rp$cd)) / max(abs(.rp$cd))
+        message("S-jump seeded gradient (", .e$lab, ") vs frozen replay: ", format(.relR, digits = 3))
+        expect_equal(.rp$bad, 0)
+        expect_lt(.relR, 1e-8)
+      }
     }
+    # liblsodaadj agrees with dop853s's S-jump gradient at a tight tolerance
+    .gl <- .sjSeed(.sjEngines[[2]], .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-11, rtol = 1e-11, vjp = .v, pairs = .pk)
+    .gd <- .sjSeed(.sjEngines[[1]], .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-11, rtol = 1e-11, vjp = .v, pairs = .pk)
+    expect_equal(.gl$ok, 1L)
+    expect_equal(.gd$ok, 1L)
+    expect_equal(as.vector(.gl$grad), as.vector(.gd$grad), tolerance = 1e-6)
+    # four subjects: 1 and 4 threads are identical
+    .ns <- 4L
+    .evN <- do.call(rbind, lapply(seq_len(.ns), function(i) {
+      .e <- as.data.frame(.ev)
+      .e$id <- i
+      .e
+    }))
+    .pN <- data.frame(id = seq_len(.ns), t(vapply(seq_len(.ns), function(i) .prm * (1 + 0.02 * i * sign(.prm)), .prm)))
+    .cN <- lapply(seq_len(.ns), function(i) .cov * (1 + 0.1 * i))
+    .tN <- function(cores) .sjSeed(.sjEngines[[2]], .m, mL = .mL, .pN, .evN, .cN, .x$np, atol = 1e-10, rtol = 1e-10,
+      vjp = .v, pairs = .pk, cores = cores)
+    .t1 <- .tN(1L)
+    .t4 <- .tN(4L)
+    expect_equal(.t1$ok, rep(1L, .ns))
+    expect_true(all(is.finite(.t1$grad)))
+    expect_identical(.t4$grad, .t1$grad)
+    expect_identical(.t4$ok, .t1$ok)
   })
 
   # S-jump at infusion windows (modeled dur()/rate(), data rate/duration) into a state with
@@ -401,7 +451,8 @@ rxTest({
       collapse = "\n"))
     .dn <- function(e, a, p) .num(.D(.S(e), .S(a)), p)
     .fx <- function(x, p) vapply(.st, function(i) .num(.rhs[[i]], c(p, x)), 0)
-    .sol <- function(p, d, tt) {
+    .solM <- "dop853"
+    .sol <- function(p, d, tt, fin = FALSE) {
       d$id <- 1L
       d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, rate = 0, evid = 0L, id = 1L))
       d <- d[order(d$time, -d$evid), ]
@@ -409,7 +460,7 @@ rxTest({
         .mr,
         p,
         d,
-        method = "dop853",
+        method = if (fin) .solM else "dop853",
         atol = 1e-13,
         rtol = 1e-13,
         returnType = "data.frame",
@@ -521,7 +572,7 @@ rxTest({
           }
           xprev <- xp
         }
-        s <- .sol(p2, d, .obs)
+        s <- .sol(p2, d, .obs, TRUE)
         Sm <- as.matrix(s[, .st])
         for (a in .dirs) {
           for (i in .st) {
@@ -568,12 +619,12 @@ rxTest({
       }
       .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
       for (.e in .sjEngines) {
-        .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
-        .g2 <- .sjSeed(.e, .m, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+        .g <- .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+        .g2 <- .sjSeed(.e, .m, mL = .mL, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
         expect_equal(.g$ok, 1L)
         expect_equal(.g2$ok, 1L)
         .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
-        .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
+        .relP <- if (.e$pair) max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr)) else NA_real_
         message(
           "S-jump windows (",
           kind,
@@ -585,7 +636,18 @@ rxTest({
           format(.relP, digits = 3)
         )
         expect_lt(.rel, .e$tol)
-        expect_lt(.relP, .e$tol)
+        if (.e$pair) expect_lt(.relP, .e$tol)
+        if (.e$m == "liblsodaadj") {
+          .solM <- "liblsodaadj"
+          .rp <- .sjRep(function() .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk),
+            .J, .prm, setdiff(.cs, c("tlag", "eL", switch(kind, dur = c("tq", "eQ", "eF"), rate = c("tf", "eF", "tq", "eQ"),
+              drate = c("tf", "eF"), character(0)))))
+          .solM <- "dop853"
+          .relR <- max(abs(as.vector(.rp$g$grad)[.rp$i] - .rp$cd)) / max(abs(.rp$cd))
+          message("S-jump windows (", kind, ", ", .e$lab, ") gradient vs frozen replay: ", format(.relR, digits = 3))
+          expect_equal(.rp$bad, 0)
+          expect_lt(.relR, 1e-8)
+        }
       }
     }
   })
@@ -606,12 +668,13 @@ rxTest({
     list2env(.adjSjBuild(environment(), .dirs, length(.obs), .txtI), environment())
     expect_equal(.x$st, .base)
     .mr <- rxode2(.txtI)
+    .solM <- "dop853"
     .Sm <- function(p) {
       s <- as.data.frame(rxSolve(
         .mr,
         p,
         .ev,
-        method = "dop853",
+        method = .solM,
         atol = 1e-13,
         rtol = 1e-13,
         returnType = "data.frame",
@@ -644,12 +707,12 @@ rxTest({
     }
     .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
     for (.e in .sjEngines) {
-      .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
-      .g2 <- .sjSeed(.e, .m, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      .g <- .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      .g2 <- .sjSeed(.e, .m, mL = .mL, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
       expect_equal(.g$ok, 1L)
       expect_equal(.g2$ok, 1L)
       .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
-      .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
+      .relP <- if (.e$pair) max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr)) else NA_real_
       message(
         "S-jump IC eta (",
         .e$lab,
@@ -659,7 +722,17 @@ rxTest({
         format(.relP, digits = 3)
       )
       expect_lt(.rel, .e$tol)
-      expect_lt(.relP, .e$tol)
+      if (.e$pair) expect_lt(.relP, .e$tol)
+      if (.e$m == "liblsodaadj") {
+        .solM <- "liblsodaadj"
+        .rp <- .sjRep(function() .sjSeed(.e, .m, mL = .mL, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk),
+          .J, .prm, .cs)
+        .solM <- "dop853"
+        .relR <- max(abs(as.vector(.rp$g$grad)[.rp$i] - .rp$cd)) / max(abs(.rp$cd))
+        message("S-jump IC eta (", .e$lab, ") gradient vs frozen replay: ", format(.relR, digits = 3))
+        expect_equal(.rp$bad, 0)
+        expect_lt(.relR, 1e-8)
+      }
     }
   })
 })

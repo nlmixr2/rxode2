@@ -1553,7 +1553,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #'   roundoff (`polishBad`), polishes stopped at the rounding floor of the model
 #'   function (`polishFloor`), error-failure restarts, replay mismatches, the
 #'   self-check's relative adjoint and primal replay errors, steps, method
-#'   switches and the maximum order.
+#'   switches and the maximum order, then the subject solves that carried the
+#'   S-jump of the sensitivity states at events (`sjump`: an eta in `f()`,
+#'   `alag()`, `rate()` or `dur()` read by a seeded solve whose base holds slice
+#'   tangents).
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
