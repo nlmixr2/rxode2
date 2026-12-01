@@ -81,7 +81,9 @@ rxTest({
     .r <- .run()
     expect_equal(.r$ok, rep(1L, .nsub))
     expect_equal(.r$nObs, rep(length(.tObs), .nsub))
-    for (i in seq_len(.nsub)) expect_equal(.r$grad[, i], .want(i), tolerance = 1e-9)
+    for (i in seq_len(.nsub)) {
+      expect_equal(.r$grad[, i], .want(i), tolerance = 1e-9)
+    }
     .setup() # (.want() re-solved)
     # a callback refuses a subject whose cover block has the wrong size or np
     .bad <- .off
@@ -100,7 +102,10 @@ rxTest({
     expect_equal(.r$nObs, -1L)
     expect_true(all(.r$grad == 0))
     expect_error(
-      do.call(.rxAdjointSeeded, c(list(.m, .prm, .ev1(1), .cov[[1]][, 1, drop = FALSE], .x$np, method = "dop853"), .opts)),
+      do.call(
+        .rxAdjointSeeded,
+        c(list(.m, .prm, .ev1(1), .cov[[1]][, 1, drop = FALSE], .x$np, method = "dop853"), .opts)
+      ),
       "one column per base state"
     )
   })

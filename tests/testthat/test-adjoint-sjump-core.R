@@ -7,9 +7,9 @@ rxTest({
   }
   test_that("a bolus moves the tangents by amt F_a and the lag transversality", {
     # two base states (indices 0, 1), two directions; S_{k,a} at y[2 + 2 a + k]
-    tan <- matrix(c(2L, 4L, 3L, 5L), 2L, 2L)   # row a, column k
-    fa <- matrix(c(0.3, -0.1, 0, 0), 2L, 2L)    # dF_c/dh_a at c = 0
-    la <- matrix(c(0.2, 0.5, 0, 0), 2L, 2L)     # dlag_c/dh_a
+    tan <- matrix(c(2L, 4L, 3L, 5L), 2L, 2L) # row a, column k
+    fa <- matrix(c(0.3, -0.1, 0, 0), 2L, 2L) # dF_c/dh_a at c = 0
+    la <- matrix(c(0.2, 0.5, 0, 0), 2L, 2L) # dlag_c/dh_a
     fm <- c(-1.5, 0.75)
     fp <- c(-0.5, 0.25)
     y0 <- c(7, 8, 1, 2, 3, 4)
@@ -34,8 +34,16 @@ rxTest({
   test_that("the event derivative block is emitted when a dosing modifier reads an hvp parameter", {
     skip_if_not_installed("symengine")
     .m <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central\nka = exp(lka)\nk = exp(lk + etae)"
-    .e <- function(extra) .rxAdjointExpand(paste(.m, extra, sep = "\n"), c("etae", "lka"), slots = FALSE, vjp = TRUE,
-                                          jac = FALSE, hvp = "etae")$text
+    .e <- function(extra) {
+      .rxAdjointExpand(
+        paste(.m, extra, sep = "\n"),
+        c("etae", "lka"),
+        slots = FALSE,
+        vjp = TRUE,
+        jac = FALSE,
+        hvp = "etae"
+      )$text
+    }
     # marker -(1000 ns + nh) - 0.5 = -2001.5 (ns = 2 states, nh = 1)
     .t <- .e("f(depot) = exp(lF + etae)")
     expect_true(any(grepl("rx__adjEv_0__=-2001.5", gsub(" ", "", .t), fixed = TRUE)))

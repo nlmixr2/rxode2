@@ -1421,6 +1421,12 @@ extern "C" void rxJacSrcSet(SEXP trans) {
                                          CHAR(STRING_ELT(trans, 3)));
 }
 
+// the model a driver's c_dydt integrates, as the caller named it (the keep store's key): rxSolve_() may
+// have replaced it by its Jacobian model
+static inline t_dydt rxDydtSource(t_dydt f) {
+  return f == dydt && rxJacSrcDydt != NULL ? rxJacSrcDydt : f;
+}
+
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
 // calc_jac belongs to the model rxSolve_() set up, so a peer solved in its
 // pool (nlmixr2est's odeSwapSolveInd) must not use it, and without df()/dy()
@@ -2203,14 +2209,18 @@ bool rkContModeOn(void);
 bool rkContSeeded(void);
 bool rkContRecOn(void);
 int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model);
+bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx);
+bool rkContKeepArmed(void);
+bool rkContReplay(int *neq, double xp, double xout, double *yp);
+int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, int n, int *stOut);
+void rkContLsDone(int stIn, int stOut, const double *yp, double t, double tout, double tcrit, int n);
 bool rkContNative(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
 void rkContSegEnd(double xout, const double *yp);
 void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContPushLs(double tn, double hu, double h, int nq, double **yh);
+void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
 void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
@@ -5698,7 +5708,7 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 // Record the step lsoda just accepted into the delay() history: a degree-7
 // record from intdy() on 8 equispaced nodes of [tn - hu, tn].
 static void lsContPushStep(struct lsoda_context_t *ctx) {
-  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh));
+  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh), _rxC(mused));
 }
 static void lsDelayPushStep(struct lsoda_context_t *ctx) {
   int *neq = (int *)ctx->data;
@@ -5741,8 +5751,8 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
 // the solver stops at it and a delay() history never runs past one.  For a
 // delay() model, if a step fails on the history from before a delay
 // breakpoint (a kink in the solution), restart there once.
-static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
-                             double tout, double tcrit, rx_solving_options_ind *ind) {
+static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t,
+                              double tout, double tcrit, rx_solving_options_ind *ind) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
   lsoda(ctx, yp, t, tout);
@@ -5755,6 +5765,20 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
     ctx->state = 1;
     lsoda(ctx, yp, t, tout);
   }
+}
+
+// the call of rxLsodaTo0 as the continuous adjoint's history sees it: replayed from the kept solve of the
+// subject, or solved and (a plain keep solve) kept
+static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
+                             double tout, double tcrit, rx_solving_options_ind *ind) {
+  if (!rkContRecOn()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
+  const int st0 = ctx->state;
+  int st1 = st0;
+  const int r = rkContLsReplay(st0, yp, t, tout, tcrit, ctx->neq, &st1);
+  if (r == 1) { ctx->state = st1; return; }
+  if (r == 2) ctx->state = 1;   // a replay that stopped: lsoda restarts from this point
+  rxLsodaTo0(ctx, yp, t, tout, tcrit, ind);
+  rkContLsDone(st0, ctx->state, yp, *t, tout, tcrit, ctx->neq);
 }
 
 // The stop time (tcrit, with itask 4) an lsoda-family solver integrates
@@ -6093,7 +6117,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContBegin(op, ind, 2, neq[1], dydt);   // continuous adjoint: record the Nordsieck history
+  const bool _contRec = rkContBegin(op, ind, 2, neq[1], dydt, rx);   // continuous adjoint: record the Nordsieck history
   if (_contRec && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
@@ -7763,6 +7787,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           double h0, double *hNext) {
   if (!rkContRecOn() || ind->delayHistOn)
     return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
+  if (rkContReplay(neq, xp, xout, yp)) { *hNext = 0.0; return 1; }
   rkContSegBegin(neq, c_dydt, xp, yp);
   const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
   rkContSegEnd(xout, yp);
@@ -7783,7 +7808,7 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 // loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
 // loop (Nordsieck history)
 static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContModeOn() && rkContSeeded();
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContModeOn() && (rkContSeeded() || rkContKeepArmed());
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)
@@ -7870,7 +7895,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContBegin(op, ind, 0, neq[1], c_dydt);   // continuous adjoint: record the history
+  const bool _contRec = rkContBegin(op, ind, 0, neq[1], c_dydt, rx);   // continuous adjoint: record the history
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8964,7 +8989,8 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      if (op->useDense && rxTteN() == 0)
+      // the dense loop has no history hooks: an armed keep store records through the plain one
+      if (op->useDense && rxTteN() == 0 && !rkContKeepArmed())
         ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
       else
         ind_dop0(rx, op, _id, neq, dydt, update_inis);
