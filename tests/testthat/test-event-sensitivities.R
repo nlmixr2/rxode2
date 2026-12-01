@@ -2186,6 +2186,17 @@ rxTest({
     }
   })
 
+  test_that(".rxEventSensCExpr maps dose-history calls to the codegen helpers", {
+    .sc <- c(a.b = 1L, axb = 2L, depot = 3L)
+    expect_identical(
+      .rxEventSensCExpr(
+        c("tlast(axb) + tad0( a.b ) - tafd()", "pk.tad() * tfirst0(depot) + podo(depot)"),
+        stateCmt = .sc
+      ),
+      c("_tlast1(1) + _tad01(0) - _tafd0()", "pk_DoT_tad() * _tfirst01(2) + _podo1(2)")
+    )
+  })
+
   test_that("compartment off (EVID 2, CMT < 0): the off state's sensitivities stay frozen", {
     # While `center` is off it stays at its initial value whatever the parameters, so
     # every sensitivity of it (first and second order) is zero until the re-dose turns
