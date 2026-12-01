@@ -36,7 +36,7 @@ rxTest({
     et(id = 1:4)
   .cases <- list(
     pk = list(.pk, .evPk, .pPk),
-    stiff = list(.stiff, .evSt, c()),
+    stiff = list(.stiff, .evSt, NULL),
     mm = list(.mm, .evMm, c(ka = 0.8, vm = 20, km = 15))
   )
   .solve <- function(case, cores = 1L, method = "liblsoda", ...) {
