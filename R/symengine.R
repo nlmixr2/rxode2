@@ -6441,7 +6441,8 @@ rxFun2c <- function(fun, name, onlyF = FALSE) {
       collapse = ""
     )
     # take out if/else
-    .body <- rxPrune(.body)
+    # rxFun() C text must also parse as rxode2, which has no C ternary
+    .body <- rxPrune(.body, naSafe = FALSE)
     .s <- rxS(.body)
     .lastValue <- .s$rxLastValue
     return(c(

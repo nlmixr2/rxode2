@@ -60,11 +60,18 @@
 #' @param x List of quoted lines
 #' @param envir Environment where information is stored
 #' @param strAssign string assignment list from  model variables
+#' @param naSafe when `TRUE`, branches become `ifelse()` selections, so a
+#'   `NA`/`NaN`/`Inf` value in the branch not taken does not reach the
+#'   result; when `FALSE` (default) they become arithmetic with 0/1
+#'   indicators, for software without `ifelse()`
 #' @return Pruned model code
 #' @author Matthew L. Fidler
 #' @keywords internal
 #' @export
-.rxPrune <- function(x, envir = parent.frame(), strAssign = list()) {
+.rxPrune <- function(x, envir = parent.frame(), strAssign = list(), naSafe = FALSE) {
+  if (isTRUE(naSafe)) {
+    envir$.naSafe <- TRUE
+  }
   if (is.name(x) || is.atomic(x)) {
     if (is.character(x)) {
       return(deparse1(x))
@@ -138,7 +145,21 @@
       if (length(envir$.if > 0)) {
         .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
         .if <- paste0(paste0("(", envir$.if, ")"), collapse = "*")
-        if (any(envir$.def1 == .f2)) {
+        if (isTRUE(envir$.naSafe)) {
+          # R checks `.def1` before pruning the rhs
+          .no <- if (any(envir$.def1 == .f2) || any(envir$.else == .f2)) .f2 else "0"
+          .ret <- paste0(
+            .f2,
+            as.character(x[[1]]),
+            "ifelse(",
+            .if,
+            ",",
+            .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
+            ",",
+            .no,
+            ")"
+          )
+        } else if (any(envir$.def1 == .f2)) {
           .ret <- paste0(
             .f2,
             as.character(x[[1]]),
@@ -203,6 +224,9 @@
       .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
       .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
       .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign)
+      if (isTRUE(envir$.naSafe)) {
+        return(paste0("ifelse(", .f2, ",", .f3, ",", .f4, ")"))
+      }
       return(paste0("((", .f2, ")*(", .f3, ")+(1-(", .f2, "))*(", .f4, "))"))
     } else if (identical(x[[1]], quote(`[`))) {
       .type <- toupper(as.character(x[[2]]))
@@ -249,12 +273,14 @@
 #'
 #' @param expr quoted `{...}` of the normalized model
 #' @param strAssign `strAssign` list from the model variables
+#' @param naSafe see `.rxPrune()`
 #' @return Pruned model text, with a `capturedEvid` attribute when an
 #'   adaptive dosing call was captured
 #' @noRd
 #' @author Matthew L. Fidler
-.rxPruneWalkR <- function(expr, strAssign) {
+.rxPruneWalkR <- function(expr, strAssign, naSafe = TRUE) {
   .env <- new.env(parent = emptyenv())
+  .env$.naSafe <- naSafe
   .env$.if <- NULL
   .env$.def1 <- NULL
   .env$..captureN <- 0L
@@ -285,13 +311,13 @@
 #' Reference implementation of `rxPrune()`, kept for the equality test
 #' and benchmark against the C walker.
 #'
-#' @param x rxode2 model that can be accessed by rxNorm
+#' @inheritParams rxPrune
 #' @return Pruned rxode2 model text.
 #' @noRd
 #' @author Matthew L. Fidler
-.rxPruneR <- function(x) {
+.rxPruneR <- function(x, naSafe = TRUE) {
   .p <- .rxPruneParse(x)
-  .rxPruneWalkR(.p$expr, .p$strAssign)
+  .rxPruneWalkR(.p$expr, .p$strAssign, naSafe)
 }
 
 #' Prune branches (ie if/else) from rxode2
@@ -299,16 +325,20 @@
 #' This prunes branches (ie if/else) from rxode2.
 #'
 #' @param x rxode2 model that can be accessed by rxNorm
+#' @param naSafe when `TRUE` (default), branches become `ifelse()`
+#'   selections, so a `NA`/`NaN`/`Inf` value in the branch not taken
+#'   does not reach the result; when `FALSE` they become arithmetic with
+#'   0/1 indicators
 #' @return Pruned rxode2 model text.
 #' @author Matthew L. Fidler
 #' @keywords internal
 #' @export
-rxPrune <- function(x) {
+rxPrune <- function(x, naSafe = TRUE) {
   .p <- .rxPruneParse(x)
-  .ret <- .Call(`_rxode2_rxPruneC`, .p$expr, .p$strAssign, TRUE)
+  .ret <- .Call(`_rxode2_rxPruneC`, .p$expr, .p$strAssign, TRUE, naSafe)
   if (is.null(.ret)) {
     # a construct the C walker does not reproduce exactly
-    .ret <- .rxPruneWalkR(.p$expr, .p$strAssign)
+    .ret <- .rxPruneWalkR(.p$expr, .p$strAssign, naSafe)
   }
   .ret
 }

@@ -4,10 +4,15 @@
 \alias{rxPrune}
 \title{Prune branches (ie if/else) from rxode2}
 \usage{
-rxPrune(x)
+rxPrune(x, naSafe = TRUE)
 }
 \arguments{
 \item{x}{rxode2 model that can be accessed by rxNorm}
+
+\item{naSafe}{when \code{TRUE} (default), branches become \code{ifelse()}
+selections, so a \code{NA}/\code{NaN}/\code{Inf} value in the branch not taken
+does not reach the result; when \code{FALSE} they become arithmetic with
+0/1 indicators}
 }
 \value{
 Pruned rxode2 model text.

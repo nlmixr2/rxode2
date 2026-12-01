@@ -1,16 +1,19 @@
 rxTest({
-  .pruneC <- function(expr, strAssign = list(), capture = FALSE) {
-    .Call(`_rxode2_rxPruneC`, expr, strAssign, capture)
+  .pruneC <- function(expr, strAssign = list(), capture = FALSE, naSafe = FALSE) {
+    .Call(`_rxode2_rxPruneC`, expr, strAssign, capture, naSafe)
   }
 
   test_that("the C rxPrune() walker matches the R walker on the model set", {
     for (.n in names(.rxPruneModelSet())) {
       .m <- .rxPruneModelSet()[[.n]]
       .p <- .rxPruneParse(.m)
-      .c <- .pruneC(.p$expr, .p$strAssign, TRUE)
-      expect_false(is.null(.c), info = .n)
-      expect_identical(.c, .rxPruneR(.m), info = .n)
-      expect_identical(rxPrune(.m), .c, info = .n)
+      for (.na in c(TRUE, FALSE)) {
+        .info <- paste0(.n, ", naSafe=", .na)
+        .c <- .pruneC(.p$expr, .p$strAssign, TRUE, .na)
+        expect_false(is.null(.c), info = .info)
+        expect_identical(.c, .rxPruneR(.m, naSafe = .na), info = .info)
+        expect_identical(rxPrune(.m, naSafe = .na), .c, info = .info)
+      }
     }
   })
 
@@ -31,7 +34,13 @@ rxTest({
     )
     for (.c in .cases) {
       .e <- str2lang(.c[[1]])
-      expect_identical(.pruneC(.e, .c[[2]]), .rxPrune(.e, envir = new.env(), strAssign = .c[[2]]), info = .c[[1]])
+      for (.na in c(FALSE, TRUE)) {
+        expect_identical(
+          .pruneC(.e, .c[[2]], naSafe = .na),
+          .rxPrune(.e, envir = new.env(), strAssign = .c[[2]], naSafe = .na),
+          info = paste0(.c[[1]], ", naSafe=", .na)
+        )
+      }
     }
   })
 

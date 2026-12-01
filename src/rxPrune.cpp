@@ -45,6 +45,8 @@ struct rxPruneState {
   SEXP strAssign;
   SEXP strNames;
   bool capture;
+  // ifelse() selections instead of 0/1 indicator arithmetic (#2002)
+  bool naSafe;
   std::vector<std::string> ifs;
   std::unordered_set<std::string> def1;
   // the lhs of the enclosing `else` branch's `then` branch (`.else`)
@@ -236,7 +238,10 @@ std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
     bool defined = st.def1.count(f2) > 0;
     std::string r = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
     std::string ret;
-    if (defined) {
+    if (st.naSafe) {
+      bool keep = defined || (st.els != nullptr && st.els->count(f2));
+      ret = f2 + op + "ifelse(" + ifs + "," + r + "," + (keep ? f2 : "0") + ")";
+    } else if (defined) {
       ret = f2 + op + ifs + "*(" + r + ")+(1-(" + ifs + "))*(" + f2 + ")";
     } else {
       ret = f2 + op + ifs + "*(" + r + ")";
@@ -351,6 +356,7 @@ std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
   std::string f2 = rxPruneWalk(st, rxPruneArg(x, 1));
   std::string f3 = rxPruneWalk(st, rxPruneArg(x, 2));
   std::string f4 = rxPruneWalk(st, rxPruneArg(x, 3));
+  if (st.naSafe) return "ifelse(" + f2 + "," + f3 + "," + f4 + ")";
   return "((" + f2 + ")*(" + f3 + ")+(1-(" + f2 + "))*(" + f4 + "))";
 }
 
@@ -462,10 +468,12 @@ bool rxPruneRun(rxPruneState &st, SEXP expr, std::string &out) {
 } // namespace
 
 // Prune the parsed expression `expr` (quoted `{...}` of rxNorm() text) with the
-// model's `strAssign`; `capture` turns on adaptive-dosing capture.  Returns the
+// model's `strAssign`; `capture` turns on adaptive-dosing capture and `naSafe`
+// the ifelse() selections.  Returns the
 // pruned text (with a `capturedEvid` attribute when any call was captured), or
 // NULL when the R walker has to be used.
-extern "C" SEXP _rxode2_rxPruneC(SEXP expr, SEXP strAssign, SEXP capture) {
+extern "C" SEXP _rxode2_rxPruneC(SEXP expr, SEXP strAssign, SEXP capture,
+                                 SEXP naSafe) {
   rxProtect rx_protect;
   rxPruneState st;
   rxPruneInitOps(st);
@@ -477,6 +485,7 @@ extern "C" SEXP _rxode2_rxPruneC(SEXP expr, SEXP strAssign, SEXP capture) {
     return R_NilValue;
   }
   st.capture = Rf_asLogical(capture) == 1;
+  st.naSafe = Rf_asLogical(naSafe) == 1;
   st.els = nullptr;
   std::string out;
   if (!rxPruneRun(st, expr, out)) return R_NilValue;

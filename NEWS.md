@@ -578,6 +578,12 @@
   `rx__sens_*` state.
 - Symbolic derivatives of `ifelse(cond, yes, no)` are now exact (the derivative
   of the selected branch) instead of a finite difference (#2002).
+- `rxPrune()` now writes each pruned branch as an `ifelse()` selection, so a
+  value that is `NA`, `NaN` or `Inf` in the branch not taken (such as `tad()`
+  before the first dose under `if (dosed == 0) td <- 0`) no longer makes the
+  pruned model `NA` where the unpruned one is not.  `.rxPrune(naSafe = TRUE)`
+  gives the same form to callers that prune directly; its default and
+  `rxPrune(naSafe = FALSE)` keep the 0/1 indicator arithmetic (#2002).
 
 ### Expression optimization
 - `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated

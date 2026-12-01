@@ -4,7 +4,7 @@
 \alias{.rxPrune}
 \title{Internal Pruning function}
 \usage{
-.rxPrune(x, envir = parent.frame(), strAssign = list())
+.rxPrune(x, envir = parent.frame(), strAssign = list(), naSafe = FALSE)
 }
 \arguments{
 \item{x}{List of quoted lines}
@@ -12,6 +12,11 @@
 \item{envir}{Environment where information is stored}
 
 \item{strAssign}{string assignment list from  model variables}
+
+\item{naSafe}{when \code{TRUE}, branches become \code{ifelse()} selections, so a
+\code{NA}/\code{NaN}/\code{Inf} value in the branch not taken does not reach the
+result; when \code{FALSE} (default) they become arithmetic with 0/1
+indicators, for software without \code{ifelse()}}
 }
 \value{
 Pruned model code

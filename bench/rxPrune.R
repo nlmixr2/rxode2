@@ -18,7 +18,7 @@ if (length(.args) && .args[1] == "load_all") {
 .rxPruneWalkR <- utils::getFromNamespace(".rxPruneWalkR", "rxode2")
 .rxPruneR <- utils::getFromNamespace(".rxPruneR", "rxode2")
 .pruneC <- function(p) {
-  .Call(utils::getFromNamespace("_rxode2_rxPruneC", "rxode2"), p$expr, p$strAssign, TRUE)
+  .Call(utils::getFromNamespace("_rxode2_rxPruneC", "rxode2"), p$expr, p$strAssign, TRUE, TRUE)
 }
 source("tests/testthat/helper-rxPrune-models.R")
 
