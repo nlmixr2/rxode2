@@ -4,17 +4,32 @@ rxTest({
   # objective at the frozen step schedule (.rxLsodaAdjOpt(sched = 2)), to the replay's
   # forward sensitivities, and its seeded sweep equals the contracted slot trajectory.
   # sum_o cover[o, ] . d(base state at o)/dp for p in cs, from the rx__sens_ columns of d
-  .adjSlot <- function(d, st, cs, cover) vapply(cs, function(p) {
-    sum(vapply(seq_along(st), function(j) sum(cover[, j] * d[[paste0("rx__sens_", st[j], "_BY_", p, "__")]]), 0))
-  }, 0)
+  .adjSlot <- function(d, st, cs, cover) {
+    vapply(
+      cs,
+      function(p) {
+        sum(vapply(seq_along(st), function(j) sum(cover[, j] * d[[paste0("rx__sens_", st[j], "_BY_", p, "__")]]), 0))
+      },
+      0
+    )
+  }
   # Richardson central differences of J along each parameter of cs
-  .adjCd <- function(J, p, cs = names(p), h = 5e-4) vapply(cs, function(k) {
-    .d <- function(h) {
-      .pp <- p; .pp[[k]] <- .pp[[k]] + h; .jp <- J(.pp); .pp[[k]] <- p[[k]] - h
-      (.jp - J(.pp)) / (2 * h)
-    }
-    (4 * .d(h) - .d(2 * h)) / 3
-  }, 0)
+  .adjCd <- function(J, p, cs = names(p), h = 5e-4) {
+    vapply(
+      cs,
+      function(k) {
+        .d <- function(h) {
+          .pp <- p
+          .pp[[k]] <- .pp[[k]] + h
+          .jp <- J(.pp)
+          .pp[[k]] <- p[[k]] - h
+          (.jp - J(.pp)) / (2 * h)
+        }
+        (4 * .d(h) - .d(2 * h)) / 3
+      },
+      0
+    )
+  }
   # Richardson central differences of the computed objective sum(solve(p)[, st] * cover)
   # on the frozen schedule (sched = 2) against grad; returns the replay counters
   .adjLsCd <- function(solve, st, cover, p, cs, grad, tol, h = 5e-4) {
@@ -37,7 +52,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lcl = log(3.5), lv = log(25), lq = log(4), lvp = log(60)),
       cs = c("lka", "lcl", "lv"),
-      ev = et(amt = 100, cmt = "depot") |> et(amt = 100, time = 12, cmt = "depot") |>
+      ev = et(amt = 100, cmt = "depot") |>
+        et(amt = 100, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     ),
     infusion = list(
@@ -89,7 +105,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lvm = log(40), lkm = log(2), lv = log(25)),
       cs = c("lka", "lvm", "lkm"),
-      ev = et(amt = 300, cmt = "depot") |> et(amt = 300, time = 12, cmt = "depot") |>
+      ev = et(amt = 300, cmt = "depot") |>
+        et(amt = 300, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     ),
     # forward-sensitivity base (x, S_lka, S_lvm), Michaelis-Menten (S rows couple
@@ -110,7 +127,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lvm = log(40), lkm = log(2), lv = log(25)),
       cs = c("lka", "lvm", "lkm"),
-      ev = et(amt = 300, cmt = "depot") |> et(amt = 300, time = 12, cmt = "depot") |>
+      ev = et(amt = 300, cmt = "depot") |>
+        et(amt = 300, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     )
   )
@@ -119,8 +137,11 @@ rxTest({
     invisible(.rxLsodaAdjOpt(blocks = blocks))
     .x <- .rxAdjointExpand(rxode2(M$f), M$cs)
     .m <- rxode2(.x$text)
-    .solve <- function(p) as.data.frame(rxSolve(.m, p, M$ev, method = "liblsodaadj", atol = 1e-6, rtol = 1e-6,
-      cores = 1, addDosing = FALSE))
+    .solve <- function(p) {
+      as.data.frame(
+        rxSolve(.m, p, M$ev, method = "liblsodaadj", atol = 1e-6, rtol = 1e-6, cores = 1, addDosing = FALSE)
+      )
+    }
     invisible(.rxLsodaAdjOpt(check = 1L, sched = 1L))
     .a <- .solve(M$p)
     .st <- .rxLsodaAdjOpt(check = 0L, sched = 0L)
@@ -137,8 +158,7 @@ rxTest({
   .lsSeed <- function(m, x, M, a, seed, tol = 1e-11) {
     set.seed(seed)
     .cover <- matrix(rnorm(nrow(a) * x$ns), nrow(a), x$ns)
-    .g <- .rxAdjointSeeded(m, M$p, M$ev, .cover, x$np, method = "liblsodaadj", atol = 1e-6,
-      rtol = 1e-6, cores = 1)
+    .g <- .rxAdjointSeeded(m, M$p, M$ev, .cover, x$np, method = "liblsodaadj", atol = 1e-6, rtol = 1e-6, cores = 1)
     expect_equal(.g$ok, 1L)
     expect_equal(as.vector(.g$grad), unname(.adjSlot(a, x$st, M$cs, .cover)), tolerance = tol)
     list(cover = .cover, grad = .g$grad)
@@ -158,8 +178,9 @@ rxTest({
     .m <- rxode2(M$f)
     .s <- function(b) {
       invisible(.rxLsodaAdjOpt(polish = 1L, blocks = b))
-      .o <- as.data.frame(rxSolve(.m, M$p, M$ev, method = "liblsoda", atol = 1e-6, rtol = 1e-6, cores = 1,
-        addDosing = FALSE))
+      .o <- as.data.frame(
+        rxSolve(.m, M$p, M$ev, method = "liblsoda", atol = 1e-6, rtol = 1e-6, cores = 1, addDosing = FALSE)
+      )
       list(o = .o, st = .rxLsodaAdjOpt())
     }
     .f <- .s(0L)
@@ -204,23 +225,36 @@ rxTest({
     })
     invisible(.rxLsodaAdjOpt(polish = 1L))
     for (.ci in c("locf", "nocb")) {
-      .s0 <- function(meth) rxSolve(.m0, c(k = 0.3), .d, method = meth, inits = c(x = 1), cores = 1,
-        covsInterpolation = .ci)$x
+      .s0 <- function(meth) {
+        rxSolve(.m0, c(k = 0.3), .d, method = meth, inits = c(x = 1), cores = 1, covsInterpolation = .ci)$x
+      }
       expect_identical(.s0("liblsodaadj"), .s0("liblsoda"))
     }
     invisible(.rxLsodaAdjOpt(polish = -1L))
     .x <- .rxAdjointExpand(rxode2(.f), names(.p))
     .m <- rxode2(.x$text)
     for (.ci in c("locf", "nocb")) {
-      .solve <- function(p) as.data.frame(rxSolve(.m, p, .d, method = "liblsodaadj", inits = c(x = 1),
-        cores = 1, covsInterpolation = .ci))
+      .solve <- function(p) {
+        as.data.frame(
+          rxSolve(.m, p, .d, method = "liblsodaadj", inits = c(x = 1), cores = 1, covsInterpolation = .ci)
+        )
+      }
       invisible(.rxLsodaAdjOpt(sched = 1L))
       .a <- .solve(.p)
       invisible(.rxLsodaAdjOpt(sched = 0L))
       set.seed(7)
       .cover <- matrix(rnorm(nrow(.a) * .x$ns), nrow(.a), .x$ns)
-      .g <- .rxAdjointSeeded(.m, .p, .d, .cover, .x$np, method = "liblsodaadj", inits = c(x = 1),
-        cores = 1, covsInterpolation = .ci)
+      .g <- .rxAdjointSeeded(
+        .m,
+        .p,
+        .d,
+        .cover,
+        .x$np,
+        method = "liblsodaadj",
+        inits = c(x = 1),
+        cores = 1,
+        covsInterpolation = .ci
+      )
       expect_equal(.g$ok, 1L)
       expect_equal(as.vector(.g$grad), unname(.adjSlot(.a, .x$st, names(.p), .cover)), tolerance = 1e-10)
       .adjLsCd(.solve, .x$st, .cover, .p, names(.p), .g$grad, 1e-8, 5e-4)
@@ -231,8 +265,10 @@ rxTest({
     M <- .lsMods$oral2
     .x <- .rxAdjointExpand(rxode2(M$f), M$cs)
     .m <- rxode2(.x$text)
-    .a <- suppressWarnings(as.data.frame(rxSolve(.m, M$p, M$ev, method = "liblsodaadj", istateReset = FALSE,
-      cores = 1, addDosing = FALSE)))
+    .a <- suppressWarnings(
+      rxSolve(.m, M$p, M$ev, method = "liblsodaadj", istateReset = FALSE, cores = 1, addDosing = FALSE)
+    )
+    .a <- as.data.frame(.a)
     expect_true(all(is.nan(.a$rx__sens_central_BY_lcl__)))
   })
 
@@ -243,17 +279,19 @@ rxTest({
     .x <- .rxAdjointExpand(rxode2(M$f), M$cs, slots = FALSE)
     .m <- rxode2(.x$text)
     .nSub <- 4L
-    .ev <- do.call(rbind, lapply(seq_len(.nSub), function(i) {
+    .ev <- lapply(seq_len(.nSub), function(i) {
       .e <- as.data.frame(M$ev)
       .e$id <- i
       .e
-    }))
+    })
+    .ev <- do.call(rbind, .ev)
     .p <- data.frame(id = seq_len(.nSub), t(vapply(seq_len(.nSub), function(i) M$p * (1 + 0.02 * i * sign(M$p)), M$p)))
     .nObs <- sum(M$ev$evid == 0)
     set.seed(9)
     .cover <- lapply(seq_len(.nSub), function(i) matrix(rnorm(.nObs * .x$ns), .nObs, .x$ns))
-    .s <- function(cores) .rxAdjointSeeded(.m, .p, .ev, .cover, .x$np, method = "liblsodaadj",
-      atol = 1e-6, rtol = 1e-6, cores = cores)
+    .s <- function(cores) {
+      .rxAdjointSeeded(.m, .p, .ev, .cover, .x$np, method = "liblsodaadj", atol = 1e-6, rtol = 1e-6, cores = cores)
+    }
     .a <- .s(1L)
     .b <- .s(4L)
     expect_equal(.a$ok, rep(1L, .nSub))
