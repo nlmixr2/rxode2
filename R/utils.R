@@ -104,6 +104,7 @@ rxClean <- function(wd) {
   if (!missing(wd)) {
     warning("'wd' is depreciated")
   }
+  .rxCompileAsyncDiscard() # background builds write into rxTempDir()
   rxUnloadAll()
   unlink(rxTempDir(), recursive = TRUE, force = TRUE)
   suppressMessages(.mkCache(rxTempDir()))
