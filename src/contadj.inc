@@ -178,12 +178,17 @@ struct rkContSink {
   size_t repI = 0; bool repMiss = false;
   size_t hs0 = 0; double lsT0 = 0.0;          // this call's first step, liblsoda's call start
 };
-static thread_local rkContSink *_rkSink = NULL;
+// one recording per thread slot (the shared core's slot table: no thread-local storage)
+static rkContSink *_rkSinkSlot[RXADJ_SLOTS] = {NULL};
+static inline rkContSink *&rkContSinkRef() {
+  const int t = rk4sAdjTid();
+  return _rkSinkSlot[t >= 0 && t < RXADJ_SLOTS ? t : 0];
+}
 
-bool rkContRecOn(void) { return _rkSink != NULL; }
-int rkContNrd(void) { return _rkSink != NULL ? _rkSink->nb : 0; }
+bool rkContRecOn(void) { return rkContSinkRef() != NULL; }
+int rkContNrd(void) { return rkContSinkRef() != NULL ? rkContSinkRef()->nb : 0; }
 // the solver's own dense output is the source (plain dop853)
-bool rkContNative(void) { return _rkSink != NULL && _rkSink->nat; }
+bool rkContNative(void) { return rkContSinkRef() != NULL && rkContSinkRef()->nat; }
 
 // the op a thread with its own adjoint layout solves on (rk4sOnLay)
 struct rkContOp {
@@ -217,7 +222,7 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
 // record (the mode is off, or this is neither a seeded solve nor a plain solve of the armed keep model).  A
 // seeded solve looks up the kept solve of its subject.
 bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx) {
-  if (_rkSink != NULL) { delete _rkSink; _rkSink = NULL; }
+  if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   if (!rkContModeOn()) return false;
   const bool seeded = rk4sSeedActive();
   const bool keep = !seeded && _rkKeepModel != NULL && model == _rkKeepModel && solveid >= 0 &&
@@ -226,8 +231,8 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   rkContOp O(op0); rx_solving_options *op = O.p;
   const int nb = seeded ? op->adjNbase : op->neq;
   if (nb <= 0) return false;
-  _rkSink = new rkContSink();
-  rkContSink &S = *_rkSink;
+  rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
+  rkContSink &S = *rkContSinkRef();
   S.nb = nb; S.H.nb = nb; S.kind = kind; S.keep = keep; S.sid = solveid; S.model = model;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
   if (seeded) {
@@ -240,7 +245,7 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
 // ---- the generic producer ----
 // start of one interval's solve (rxSegmentSolve): the model context and the first point
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || S->kind != 0) return;
   S->gen = true;
   S->neq[0] = neq[0]; S->neq[1] = neq[1]; S->nOde = neq[0]; S->fn = fn;
@@ -253,7 +258,7 @@ void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
 // an accepted step boundary (t, y) of any solver; a time not past the last point is a rewound
 // (composite) solve: its later points are dropped
 void rkContAcc(double t, const double *y) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !S->gen) return;
   const double tol = 1e-13 * (1.0 + fabs(t));
   size_t n = S->tt.size();
@@ -264,6 +269,14 @@ void rkContAcc(double t, const double *y) {
   S->tt.push_back(t);
   S->yy.insert(S->yy.end(), y, y + S->nb);
   S->nAcc++;
+}
+// the same for a solver that hands over only n states of its state (the symplectic family reports its
+// coordinate half): no history of the base states
+void rkContAccN(double t, const double *y, int n) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL || !S->gen) return;
+  if (n < S->nb) { S->coarse = true; return; }
+  rkContAcc(t, y);
 }
 // the step points (tt, yy) as quintic Hermite steps: f from the model at each point, d = f' = J f by a
 // forward difference along f (one more right-hand side)
@@ -304,7 +317,7 @@ static void rkContMaterialize(rkContSink &S) {
 }
 // end of one interval's solve: the end point; the points become steps unless the solver pushed its own
 void rkContSegEnd(double xout, const double *yp) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !S->gen) return;
   if (S->nAcc == 0 && S->natN == 0 && xout > S->tt[0]) S->coarse = true;
   rkContAcc(xout, yp);
@@ -320,7 +333,7 @@ void rkContSegEnd(double xout, const double *yp) {
 // the interval [xp, xout] of the generic record loop from the kept solve: its end state and steps instead
 // of solving; false (and no replay from here on) when the kept solve has another interval here
 bool rkContReplay(int *neq, double xp, double xout, double *yp) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || S->rep == NULL || S->kind != 0) return false;
   const rkContKept &K = *S->rep;
   if (S->repI >= K.iv.size() || K.iv[S->repI].xp != xp || K.iv[S->repI].xout != xout || K.nOde != neq[0]) { S->rep = NULL; return false; }
@@ -334,7 +347,7 @@ bool rkContReplay(int *neq, double xp, double xout, double *yp) {
 // liblsoda (kind 2): one lsoda call.  1: replayed from the kept solve (y, t and the state set); 2: a miss after
 // replayed calls (lsoda's own state is stale, the caller restarts it); 0: solve it
 int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, int n, int *stOut) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || S->kind != 2) return 0;
   S->nOde = n; S->hs0 = S->H.nStep(); S->lsT0 = *t;
   if (S->rep == NULL) return S->repMiss ? 2 : 0;
@@ -353,7 +366,7 @@ int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, i
 }
 // a solved lsoda call of a plain keep solve
 void rkContLsDone(int stIn, int stOut, const double *yp, double t, double tout, double tcrit, int n) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || S->kind != 2 || !S->keep) return;
   S->iv.push_back({S->lsT0, tout, t, tcrit, S->hs0, S->H.nStep(), stIn, stOut});
   S->endY.insert(S->endY.end(), yp, yp + n);
@@ -367,7 +380,7 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 // dop853's dense output (rcont1..8), the native source
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn) {
   (void)nr; (void)y; (void)nptr; (void)ud; (void)irtrn;
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !(x != xold)) return;   // the interval's start point
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
@@ -378,7 +391,7 @@ void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop8
 }
 // yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq)
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL) return;
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
@@ -414,27 +427,8 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   B.vjp->eval(t, B.Y.data(), z, f, f + B.nB);
 }
 
-// dop853's twelve stages (Dormand-Prince 8th order), row = stage, column = earlier stage
-static const double kRkA[12][11] = {
-  {0},
-  {0.05260015195876773},
-  {0.0197250569845379, 0.0591751709536137},
-  {0.02958758547680685, 0, 0.08876275643042054},
-  {0.2413651341592667, 0, -0.8845494793282861, 0.924834003261792},
-  {0.037037037037037035, 0, 0, 0.17082860872947386, 0.12546768756682242},
-  {0.037109375, 0, 0, 0.17025221101954405, 0.06021653898045596, -0.017578125},
-  {0.03709200011850479, 0, 0, 0.17038392571223998, 0.10726203044637328, -0.015319437748624402, 0.008273789163814023},
-  {0.6241109587160757, 0, 0, -3.3608926294469414, -0.868219346841726, 27.59209969944671, 20.154067550477894, -43.48988418106996},
-  {0.47766253643826434, 0, 0, -2.4881146199716677, -0.590290826836843, 21.230051448181193, 15.279233632882423, -33.28821096898486, -0.020331201708508627},
-  {-0.9371424300859873, 0, 0, 5.186372428844064, 1.0914373489967295, -8.149787010746927, -18.52006565999696, 22.739487099350505, 2.4936055526796523, -3.0467644718982196},
-  {2.273310147516538, 0, 0, -10.53449546673725, -2.0008720582248625, -17.9589318631188, 27.94888452941996, -2.8589982771350235, -8.87285693353063, 12.360567175794303, 0.6433927460157636}};
-static const double kRkC[12] = {0, 0.05260015195876773, 0.0789002279381516, 0.1183503419072274, 0.2816496580927726, 1.0 / 3.0, 0.25,
-  0.3076923076923077, 0.6512820512820513, 0.6, 0.8571428571428571, 1.0};
-static const double kRkB[12] = {0.054293734116568765, 0, 0, 0, 0, 4.450312892752409, 1.8915178993145003, -5.801203960010585,
-  0.3111643669578199, -0.1521609496625161, 0.20136540080403034, 0.04471061572777259};
-// embedded 5th / 3rd order error weights (dop853's er, bhh), by stage
-static const double kRkE[12] = {0.1312004499419488073e-1, 0, 0, 0, 0, -0.1225156446376204441e1, -0.4957589496572501915,
-  0.1664377182454986537e1, -0.3503288487499736817, 0.3341791187130174790, 0.8192320648511571247e-1, -0.2235530786388629526e-1};
+// the Dormand-Prince coefficients are dop853's own (one copy)
+#include "dop853Tab.h"
 
 // One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate).
 // Only the costate block (the first nB entries) feeds the stages; the quadratures (mu) just accumulate the
@@ -446,15 +440,15 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
   for (int s = 1; s < 12; ++s) {
     for (int e = 0; e < nB; ++e) ys[e] = z[e];
     for (int i = 0; i < s; ++i) {
-      const double a = h * kRkA[s][i];
+      const double a = h * DOP853_A[s][i];
       if (a != 0.0) { const double *k = K + (size_t)i * nz; for (int e = 0; e < nB; ++e) ys[e] += a * k[e]; }
     }
-    rkContRhs(B, t - kRkC[s] * h, ys, K + (size_t)s * nz);
+    rkContRhs(B, t - DOP853_C[s] * h, ys, K + (size_t)s * nz);
   }
   static const int J[8] = {0, 5, 6, 7, 8, 9, 10, 11};
   const double *kp[8];
   double b8[8], e8[8];
-  for (int j = 0; j < 8; ++j) { kp[j] = K + (size_t)J[j] * nz; b8[j] = kRkB[J[j]]; e8[j] = kRkE[J[j]]; }
+  for (int j = 0; j < 8; ++j) { kp[j] = K + (size_t)J[j] * nz; b8[j] = DOP853_B[J[j]]; e8[j] = DOP853_E[J[j]]; }
   const double *k1 = kp[0], *k9 = kp[4], *k12 = kp[7];
   double *zn = B.zn.data();
   double e5 = 0.0, e3 = 0.0;
@@ -463,8 +457,7 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
     const double sk = B.at[e] + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e]));
-    const double r5 = est / sk, r3 = (inc - 0.244094488188976377952755905512 * k1[e] - 0.733846688281611857341361741547 * k9[e] -
-                                        0.220588235294117647058823529412e-1 * k12[e]) / sk;
+    const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
@@ -514,8 +507,8 @@ static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, 
 
 // end of the subject's forward: the backward over its history and the seeds
 void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *ind, int cSub, bool failed) {
-  std::unique_ptr<rkContSink> S(_rkSink);
-  _rkSink = NULL;
+  std::unique_ptr<rkContSink> S(rkContSinkRef());
+  rkContSinkRef() = NULL;
   if (!S) return;
   if (S->keep) { rkContKeepCommit(*S, rx, op0, ind, failed); return; }
   if (failed) return;

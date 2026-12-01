@@ -27,6 +27,10 @@
   steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
   takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
   the same forward map).  Bounded to 256 MB; off unless armed.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

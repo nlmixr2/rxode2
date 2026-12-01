@@ -92,7 +92,9 @@ rxTest({
     dop853 = list(method = "dop853", tol = 1e-10, fwd = 1e-9, fd = 1e-8),
     liblsoda = list(method = "liblsoda", tol = 1e-10, fwd = 1e-7, fd = 1e-8),
     rk4 = list(method = "rk4", tol = 1e-8, fwd = 1e-8, fd = 1e-8, hmin = 0.005),
-    ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8)
+    ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8),
+    lsoda = list(method = "lsoda", tol = 1e-9, fwd = 1e-6, fd = 1e-7),
+    cvode = list(method = "cvode", tol = 1e-9, fwd = 1e-6, fd = 1e-7)
   )
   .extra <- function(cf) if (is.null(cf$hmin)) list() else list(hmin = cf$hmin)
 
@@ -211,6 +213,26 @@ rxTest({
     .msgs <- c(.msgs, .out, .out2)
     expect_equal(.r$ok, 0L)
     expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
+  })
+
+  test_that("continuous adjoint: a solver without a step history declines with one message", {
+    .m <- .models$oral
+    .pp <- .prep(.m)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half
+    for (.meth in c("ab", "sem", "sb3a")) {
+      .msgs <- character(0)
+      .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
+        .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = .meth, vjp = .pp$vjp),
+        warning = function(w) {
+          .msgs <<- c(.msgs, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }), type = "output"), type = "message")
+      .msgs <- c(.msgs, .out, .out2)
+      expect_equal(.r$ok, 0L, info = .meth)
+      expect_equal(sum(grepl("records no step history", .msgs)), 1L, info = .meth)
+    }
   })
 
   test_that("continuous adjoint: off by default, the expansion is solved forward only", {
