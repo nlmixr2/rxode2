@@ -1600,7 +1600,7 @@ rxTest({
                    e = et(amt = 100, cmt = "depot", rate = 40)),
       ddur = list(m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)", p = c(tf = -0.2),
                   e = et(amt = 100, cmt = "depot", dur = 2.5) |> et(amt = 60, time = 7, cmt = "depot", dur = 1.5)),
-      lagrate = list(m = "alag(depot) <- exp(-0.5 + eta)\nrate(depot) <- exp(trate)", p = c(trate = 3.5),
+      lagrate = list(m = "alag(depot) <- exp(tlag + eta)\nrate(depot) <- exp(trate)", p = c(tlag = -0.5, trate = 3.5),
                      e = et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1)),
       fbolus = list(m = "f(depot) <- exp(tf + eta)", p = c(tf = -0.2),
                     e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot"))

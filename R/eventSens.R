@@ -481,7 +481,12 @@
   if (length(map$lagCmt) == 0L) {
     return(FALSE)
   }
-  .model <- .rxLoadPrune(obj)
+  ## Only the model without its sensitivity lines can feed an alag(): loading
+  ## the full expanded model into symengine is the dominant cost at third order.
+  .model <- tryCatch({
+    .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
+    .rxLoadPrune(paste(.lines[!grepl("rx__sens_", .lines, fixed = TRUE)], collapse = "\n"))
+  }, error = function(e) .rxLoadPrune(obj))
   for (.c in map$lagCmt) {
     .symName <- paste0("rx_lag_", map$states[match(.c, map$stateCmt)], "_")
     if (!exists(.symName, envir = .model)) {
