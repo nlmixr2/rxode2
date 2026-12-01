@@ -4363,6 +4363,18 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
+            ## symengine::S() cannot read a dotted name such as `eta.cl`:
+            ## stand each one in by a placeholder and put it back afterwards
+            .dots <- unique(regmatches(
+              .se,
+              gregexpr("\\b[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+\\b", .se)
+            )[[1]])
+            .dotTmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+            for (.j in seq_along(.dots)) {
+              .pat <- paste0("\\b", gsub(".", "\\.", .dots[.j], fixed = TRUE), "\\b")
+              .se <- gsub(.pat, .dotTmp[.j], .se)
+              .sv <- gsub(.pat, .dotTmp[.j], .sv)
+            }
             .sy <- try(symengine::S(.se), silent = TRUE)
             if (inherits(.sy, "try-error")) {
               return(NULL)
@@ -4378,6 +4390,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .out <- try(rxFromSE(.d), silent = TRUE)
             if (inherits(.out, "try-error")) {
               return(NULL)
+            }
+            for (.j in seq_along(.dots)) {
+              .out <- gsub(paste0("\\b", .dotTmp[.j], "\\b"), .dots[.j], .out)
             }
             if (.hasSolvedSens && identical(gsub("[ ()]", "", .out), "0")) {
               return(NULL)
