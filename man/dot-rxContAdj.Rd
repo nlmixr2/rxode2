@@ -4,7 +4,7 @@
 \alias{.rxContAdj}
 \title{Continuous seeded adjoint: switch and tolerance of its backward}
 \usage{
-.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_)
+.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_)
 }
 \arguments{
 \item{mode}{\code{1} on, \code{0} off, \code{NULL} keep}
@@ -13,9 +13,13 @@
 
 \item{quadErr}{\code{1} includes the parameter quadrature in the backward step-size
 control, \code{0} leaves it out; \code{NA} keeps}
+
+\item{decTol}{extra tolerance factor (default 30) of the decoupled march over the Adams
+steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
+forward tolerance); \code{NA} keeps}
 }
 \value{
-the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}
+the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{decTol}
 }
 \description{
 While on, a seeded solve (\code{.rxAdjointSeeded()}) of an adjoint expansion runs the
@@ -28,6 +32,10 @@ solve's tolerance, as with forward sensitivities.  Delay, \code{mtime()}, \code{
 modeled F, lag, rate or duration, \code{ss}, replace/multiply doses and an observation at
 a reset time decline the subject with one message.  With the switch off the
 expansion is solved forward only, as before.
+
+An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
 }
 \author{
 Matthew L. Fidler
