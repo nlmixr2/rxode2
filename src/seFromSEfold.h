@@ -256,6 +256,8 @@ static double seEvalAdd(seEval *s) {
 
 static seFoldRes seFoldStr(const seCtx *ctx, const char *str, double *out) {
   seEval s;
+  /* a string literal can hold any character; this does not lex them */
+  if (strchr(str, '"') != NULL) return SE_FOLD_BAIL;
   s.p = str;
   s.st = 0;
   s.ctx = ctx;

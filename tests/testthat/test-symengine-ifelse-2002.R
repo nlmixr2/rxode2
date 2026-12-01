@@ -80,7 +80,10 @@ rxTest({
       "a + Derivative(ifelse(rxMod(3, 2), x, y), x)",
       "a + exp(rxNot(0))",
       "a + exp(rxMod(3, 2))",
-      "ifelse(rxGt(2, 1), 3, 4)"
+      "ifelse(rxGt(2, 1), 3, 4)",
+      "1 + rxEq(1, rxQ___29_2ba__rxQ)",
+      "a + exp(rxEq(1, rxQ___29_2ba__rxQ))",
+      "1 + rxEq(rxQ___2ba__rxQ, rxQ___2ba__rxQ)"
     )
     .c <- .rxFromSEC(.in)
     .rr <- vapply(.in, .r, character(1), USE.NAMES = FALSE)
@@ -119,5 +122,17 @@ rxTest({
       })
     }
     expect_identical(.f(TRUE), .f(FALSE))
+  })
+
+  test_that("ifelse() with the wrong number of arguments is an error, not a user function", {
+    .f <- function() {
+      ifelse <- function(u, v) u + v
+      withr::with_options(list(rxode2.symengineC = FALSE), {
+        expect_error(rxFromSE("a + ifelse(x, y)"), "3 arguments")
+        expect_error(.rxToSE(str2lang("ifelse(x, y)")), "3 arguments")
+      })
+      expect_error(rxFromSE("a + ifelse(rxGt(2, 1), 3, 4) + ifelse(x, y)"), "3 arguments")
+    }
+    .f()
   })
 })

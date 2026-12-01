@@ -2959,8 +2959,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     } else {
       .fun <- paste(.ret0[[1]])
       .ret0 <- .ret0[-1]
-      if (.fun == "ifelse" && length(.ret0) == 3L) {
+      if (.fun == "ifelse") {
         # a selection (#2002), never an R user function
+        if (length(.ret0) != 3L) {
+          stop("'ifelse' takes 3 arguments", call. = FALSE)
+        }
         if (is.environment(envir)) {
           assign(.fun, .rxFunction(.fun), envir = envir)
         }
@@ -4485,8 +4488,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           }
         }
         stop(paste0(.ret0[[1]], "() takes 0-1 arguments"))
-      } else if (identical(paste(.ret0[[1]]), "ifelse") && length(.ret0) == 4L) {
+      } else if (identical(paste(.ret0[[1]]), "ifelse")) {
         # a selection (#2002), never an R user function
+        if (length(.ret0) != 4L) {
+          stop("'ifelse' takes 3 arguments", call. = FALSE)
+        }
         return(paste0("ifelse(", paste(unlist(.ret0[-1]), collapse = ", "), ")"))
       } else {
         .fun <- paste(.ret0[[1]])
