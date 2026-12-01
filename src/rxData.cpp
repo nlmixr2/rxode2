@@ -92,6 +92,7 @@ extern "C" void rxClearFuns();
 extern "C" void rxJacSrcSet(SEXP trans);
 bool rxIsLoaded(RObject obj);
 extern "C" void rxFreeLast();
+extern "C" rx_solving_options_ind *rxIndsGlobal(int *n);
 extern "C" void rxode2_assign_fn_pointers(SEXP);
 extern "C" int getThrottle();
 // Raises an index error an accessor recorded from inside a parallel region,
@@ -119,9 +120,24 @@ int nPastEvid_global = 0;
 // set when an iterated steady state stops at maxSS without converging (#1749)
 int ssNotConv_global = 0;
 
+// The model rxSolve_() locked; released once, by rxSolve_finalize() or
+// rxSolveFree()
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
 extern "C" void rxRestoreFreeOwned(void);
+RObject rxUnlock(RObject obj);
+RObject rxLock(RObject obj);
+static void rxSolveUnlockObj() {
+  if (!rxIsNull(rxSolveFreeObj)) {
+    rxUnlock(rxSolveFreeObj);
+    rxSolveFreeObj = R_NilValue;
+  }
+}
+static void rxSolveLockObj(RObject obj) {
+  rxSolveUnlockObj();
+  rxLock(obj);
+  rxSolveFreeObj = obj;
+}
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxSplineCovFree(void);
 List etTrans(List inData, const RObject &obj, bool addCmt,
@@ -187,7 +203,6 @@ extern "C" SEXP _rxode2_cvPost_(SEXP nuS, SEXP omega, SEXP n, SEXP omegaIsChol, 
 RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
-RObject setupOnlyObj = R_NilValue;
 
 int rxcEvid  = -1;
 int rxcTime  = -1;
@@ -2134,28 +2149,12 @@ static inline std::string rxSsHoldCmt(const std::string &cur,
   return best;
 }
 
-// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
-// error message, or "" when ssCmt is fine
-static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
-                                 rx_solving_options *op) {
-  _rxSsHold.clear();
-  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
-      mv.size() <= RxMv_state) {
-    return "";
-  }
-  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
-  CharacterVector state = mv[RxMv_state];
-  int nState = min2((int)state.size(), op->neq);
-  std::vector<std::string> base;
-  std::unordered_set<std::string> all;
-  for (int k = 0; k < nState; ++k) {
-    std::string cur = (std::string)state[k];
-    all.insert(cur);
-    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
-  }
-  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
-  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
-  std::vector<std::string> named;
+// Check the compartments ssCmt names and collect them in `named`; returns an
+// error message, or "" when they are fine
+static std::string rxSsHoldNamed(const CharacterVector &ssCmt,
+                                 const CharacterVector &state, int nState,
+                                 bool neg, int linB, int linE,
+                                 std::vector<std::string> &named) {
   for (int j = 0; j < ssCmt.size(); ++j) {
     std::string cur = (std::string)ssCmt[j];
     if (neg) cur = cur.substr(1);
@@ -2172,6 +2171,51 @@ static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
     }
     named.push_back(cur);
   }
+  return "";
+}
+
+// The model's states (`all`) and those that are not sensitivities (`base`)
+static void rxSsHoldStates(const CharacterVector &state, int nState,
+                           std::vector<std::string> &base,
+                           std::unordered_set<std::string> &all) {
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    all.insert(cur);
+    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
+  }
+}
+
+// Whether state `cur` (not in the linCmt() block) is held during steady state
+static inline bool rxSsHoldState(const std::string &cur, bool neg, bool isNamed) {
+  // the positive form leaves out only the model's own compartments and their
+  // sensitivities
+  if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
+      cur.compare(0, 9, "rx__sens_") != 0) {
+    return false;
+  }
+  return neg ? isNamed : !isNamed;
+}
+
+// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
+// error message, or "" when ssCmt is fine
+static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
+                                 rx_solving_options *op) {
+  _rxSsHold.clear();
+  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
+      mv.size() <= RxMv_state) {
+    return "";
+  }
+  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
+  CharacterVector state = mv[RxMv_state];
+  int nState = min2((int)state.size(), op->neq);
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all;
+  rxSsHoldStates(state, nState, base, all);
+  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
+  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
+  std::vector<std::string> named;
+  std::string err = rxSsHoldNamed(ssCmt, state, nState, neg, linB, linE, named);
+  if (!err.empty()) return err;
   std::vector<int> hold(op->neq, 0);
   bool any = false;
   for (int k = 0; k < nState; ++k) {
@@ -2185,13 +2229,7 @@ static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
       }
       continue;
     }
-    // the positive form leaves out only the model's own compartments and
-    // their sensitivities
-    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
-        cur.compare(0, 9, "rx__sens_") != 0) {
-      continue;
-    }
-    hold[k] = neg ? isNamed : !isNamed;
+    hold[k] = rxSsHoldState(cur, neg, isNamed);
     any = any || hold[k];
   }
   if (any) _rxSsHold.swap(hold);
@@ -3544,6 +3582,7 @@ extern "C" void ensureExtraDosingC(int ncores) {
 }
 
 void resetFkeep();
+static void rxSolveFreeAlloc(rx_solve *rx);
 //' Free the C solving/parsing information.
 //'
 //' Take the ODE C system and free it.
@@ -3565,20 +3604,34 @@ LogicalVector rxSolveFree(){
   _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();
-  if (!_globals.alloc) return true;
+  // Release what a solve acquires before `alloc` is set, so a solve that
+  // fails during setup does not leave the model locked or leak buffers
+  rxSolveUnlockObj();
   rx_solve* rx = getRxSolve_();
-  // Free per-individual owned arrays (inds_global still valid here)
-  if (rx->subjects != NULL) {
-    for (uint32_t _i = 0; _i < rx->nsub*rx->nsim; _i++) {
-      rxFreeInd(&rx->subjects[_i]);
-    }
+  // Free per-individual owned arrays over the whole subject array, since
+  // nsub/nsim may not describe it after a partial setup
+  int _nInd = 0;
+  rx_solving_options_ind *_inds = rxIndsGlobal(&_nInd);
+  for (int _i = 0; _i < _nInd; _i++) {
+    rxFreeInd(&_inds[_i]);
   }
-  // Free the solve id order
-  if (rx->par_sample != NULL) free(rx->par_sample);
-  rx->par_sample=NULL;
   if (rx->splitBolus != NULL) free(rx->splitBolus);
   rx->splitBolus = NULL;
   rx->splitBolusN = 0;
+  if (!_globals.alloc) return true;
+  rxSolveFreeAlloc(rx);
+  return LogicalVector::create(true);
+}
+
+extern "C" void rxSolveFreeC() {
+  rxSolveFree();
+}
+
+// The buffers a solve owns once `_globals.alloc` is set
+static void rxSolveFreeAlloc(rx_solve *rx) {
+  // Free the solve id order
+  if (rx->par_sample != NULL) free(rx->par_sample);
+  rx->par_sample=NULL;
   // linCmtScale points into an R vector (via REAL()), never malloc'd -- just null it
   rx->linCmtScale = NULL;
   if (_globals.ordId != NULL) free(_globals.ordId);
@@ -3602,10 +3655,6 @@ LogicalVector rxSolveFree(){
     lineFree(&(rx->factors));
     lineFree(&(rx->factorNames));
   }
-  if (!rxIsNull(rxSolveFreeObj)) {
-    rxUnlock(rxSolveFreeObj);
-    rxSolveFreeObj=R_NilValue;
-  }
   if (_globals.gindLin != NULL) R_Free(_globals.gindLin);
 
   //freeExtraDosing();
@@ -3618,11 +3667,6 @@ LogicalVector rxSolveFree(){
   rxOptionsIni();// realloc f77 lsoda cache
   rxClearFuns(); // Assign all the global ODE solving functions to NULL pointers
   gFree();// Frees all the global pointers
-  return LogicalVector::create(true);
-}
-
-extern "C" void rxSolveFreeC() {
-  rxSolveFree();
 }
 
 
@@ -6009,6 +6053,25 @@ static inline void rxSolve_parOneRowIdCheck(rxSolve_t* rxSolveDat) {
   }
 }
 
+// A multi-row parameter data frame or matrix is matched to the subjects by
+// position; warn (when warnIdSort) if its id column says otherwise.  The
+// message is .rxParamsIdOrderMsg()'s, which a chunked solve also uses.
+static inline void rxSolve_parIdOrderCheck(rxSolve_t* rxSolveDat) {
+  if (!rxSolveDat->warnIdSort || rxSolveDat->idLevels.size() <= 1) return;
+  SEXP p = rxSolveDat->par1;
+  if (!Rf_inherits(p, "data.frame") && !Rf_isMatrix(p)) return;
+  std::string m;
+  {
+    Function msgFn = getRxFn(".rxParamsIdOrderMsg");
+    RObject msg = msgFn(rxSolveDat->par1, rxSolveDat->idLevels);
+    if (Rf_isNull(msg)) return;
+    m = as<std::string>(msg);
+  }
+  // the Rcpp objects are released before warning(), which options(warn=2) can
+  // turn into an error
+  Rf_warningcall(R_NilValue, "%s", m.c_str());
+}
+
 // Normalizes parameter input
 // It will also load the parameters into the solving data structure.
 // Doubles per subject for the subject-level model values (#1726); models
@@ -6858,6 +6921,37 @@ static inline void rxSolve_assignGpars(rxSolve_t* rxSolveDat){
 }
 
 
+// Per-subject tolFactor from rxControl(tolFactor=), by id name or position
+static void rxSolveSetTolFactor(rx_solve *rx, const List &rxControl,
+                                rxSolve_t *rxSolveDat) {
+  SEXP _tfSEXP = rxControl[Rxc_tolFactor];
+  if (Rf_isNull(_tfSEXP) || (TYPEOF(_tfSEXP) != REALSXP && TYPEOF(_tfSEXP) != INTSXP)) {
+    return;
+  }
+  NumericVector _tf = as<NumericVector>(_tfSEXP);
+  SEXP _tfNames = Rf_getAttrib(_tfSEXP, R_NamesSymbol);
+  bool _named = (!Rf_isNull(_tfNames)) && (Rf_length(_tfNames) == (int)_tf.size());
+  if (!_named) {
+    uint32_t _n = std::min((uint32_t)_tf.size(), rx->nsub);
+    for (uint32_t _si = 0; _si < _n; _si++) {
+      rx->subjects[_si].tolFactor = _tf[_si];
+    }
+    return;
+  }
+  CharacterVector _ids = as<CharacterVector>(rxSolveDat->idLevels);
+  CharacterVector _tfn = as<CharacterVector>(_tfNames);
+  int _tnSize = (int)_tfn.size();
+  for (uint32_t _si = 0; _si < rx->nsub; _si++) {
+    std::string _sid = as<std::string>(_ids[_si]);
+    for (int _j = 0; _j < _tnSize; _j++) {
+      if (as<std::string>(_tfn[_j]) == _sid) {
+        rx->subjects[_si].tolFactor = _tf[_j];
+        break;
+      }
+    }
+  }
+}
+
 static inline SEXP rxSolve_finalize(const RObject &obj,
                                     const List &rxControl,
                                     const Nullable<CharacterVector> &specParams,
@@ -6882,33 +6976,7 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   if (_globals.zeroSigma) {
     cliAlert(_("zero 'sigma', no unexplained variability"));
   }
-  {
-    SEXP _tfSEXP = rxControl[Rxc_tolFactor];
-    if (!Rf_isNull(_tfSEXP) && (TYPEOF(_tfSEXP) == REALSXP || TYPEOF(_tfSEXP) == INTSXP)) {
-      NumericVector _tf = as<NumericVector>(_tfSEXP);
-      SEXP _tfNames = Rf_getAttrib(_tfSEXP, R_NamesSymbol);
-      bool _named = (!Rf_isNull(_tfNames)) && (Rf_length(_tfNames) == (int)_tf.size());
-      if (_named) {
-        CharacterVector _ids = as<CharacterVector>(rxSolveDat->idLevels);
-        CharacterVector _tfn = as<CharacterVector>(_tfNames);
-        int _tnSize = (int)_tfn.size();
-        for (uint32_t _si = 0; _si < rx->nsub; _si++) {
-          std::string _sid = as<std::string>(_ids[_si]);
-          for (int _j = 0; _j < _tnSize; _j++) {
-            if (as<std::string>(_tfn[_j]) == _sid) {
-              rx->subjects[_si].tolFactor = _tf[_j];
-              break;
-            }
-          }
-        }
-      } else {
-        uint32_t _n = std::min((uint32_t)_tf.size(), rx->nsub);
-        for (uint32_t _si = 0; _si < _n; _si++) {
-          rx->subjects[_si].tolFactor = _tf[_si];
-        }
-      }
-    }
-  }
+  rxSolveSetTolFactor(rx, rxControl, rxSolveDat);
   // An rxSolve() prints only its own solve warnings: an ind_solve() caller that
   // has not flushed (babelmixr2's PopED) loses its lines rather than passing them
   // to this solve's subjects.  SAEM calls par_solve() directly, so the reasons its
@@ -6927,7 +6995,8 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   RSprintf("  Time2: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
   _lastT0 = clock();
 #endif// rxSolveT
-  rxUnlock(obj);
+  // release the lock rxSolve_() took (rxSolveFromRaw_() takes none)
+  rxSolveUnlockObj();
   if (rx->matrix == 0 && rxDropB){
     rx->matrix=2;
     warning(_("dropped key column, returning data.frame instead of special solved data.frame"));
@@ -6938,20 +7007,8 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
 #endif// rxSolveT
   if (rx->matrix){
     // rxSolveFree();
-    if(_rxModels.exists(".sigma")){
-      _rxModels.remove(".sigma");
-    }
-    if(_rxModels.exists(".sigmaL")){
-      _rxModels.remove(".sigmaL");
-    }
-    if(_rxModels.exists(".omegaL")){
-      _rxModels.remove(".omegaL");
-    }
-    if(_rxModels.exists(".thetaL")){
-      _rxModels.remove(".thetaL");
-    }
-    if(_rxModels.exists(".theta")){
-      _rxModels.remove(".theta");
+    for (const char *_nm : {".sigma", ".sigmaL", ".omegaL", ".thetaL", ".theta"}) {
+      if (_rxModels.exists(_nm)) _rxModels.remove(_nm);
     }
     if (rx->matrix == 2){
       dat.attr("class") = "data.frame";
@@ -7209,6 +7266,83 @@ static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
 static int _rxSolveCallN = 0;
 
 // Restore serialized state then run integration + build output data frame.
+// rxSolveFromRaw_(): the model-derived masks and ssCmt hold, which the saved
+// state does not carry
+static void rxRawRestoreModel(const List &mvRaw, const List &rxControl,
+                              rx_solving_options* op) {
+  // Which linCmt() compartments carry a modeled alag() is a property of the
+  // MODEL, so take it from the model rather than the stream: a stream
+  // written before format 6 does not carry it at all, and would otherwise
+  // leave the mask at 0 and let linCmtB(which1 = -3) answer a mixed-delay
+  // regimen it should refuse (nlmixr2/rxode2#1119).  Only when the model
+  // describes the layout that was just restored, though -- otherwise the
+  // stream's own value (format 6 and later) is the better answer.
+  if (mvRaw.size() > RxMv_state) {
+    CharacterVector mvState = mvRaw[RxMv_state];
+    if (mvState.size() == op->neq) {
+      op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
+      op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
+    }
+    // rxRestoreState_() frees the globals, so this has to be rebuilt here
+    // exactly as linCmtLagMask above is
+    rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
+    // rxSolve(ssCmt=) is set by the solve, not the saved state
+    std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
+    if (!_ssCmtErr.empty()) {
+      rxSolveFree();
+      stop(_ssCmtErr.c_str());
+    }
+    if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
+    if (_globals.gssAtolThread != NULL) {
+      for (int _core = 0; _core < op->cores; _core++) {
+        rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
+      }
+    }
+  }
+}
+
+// rxSolveFromRaw_(): the per-thread pools, which are not serialized
+static void rxRawEnsurePools(rx_solving_options* op) {
+  seedEng((int)(op->cores));
+  _p_ensureLinCmtA((int)op->cores);
+  _p_ensureLinCmtB((int)op->cores);
+  ensureLsodaCtxPool((int)op->cores);
+  ensureIndLinExpCache((int)op->cores);
+  ensureExtraDosing((int)op->cores);
+  int _bneq = (int)op->neq;
+  int _lrw, _liw;
+  if (op->stiff == 107) {
+    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
+    _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
+    _liw = 30 + _bneq;
+  } else if (op->stiff == 106) {
+    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
+     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
+    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
+    _liw = 30 + _bneq;
+  } else {
+    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
+    _liw = 20 + _bneq;
+  }
+  ensureRworkPool((int)op->cores, _lrw, _liw);
+}
+
+// rxSolveFromRaw_(): claim the GPU setup R installed for this model
+static void rxRawGpuClaim(const List &mvRaw, rx_solving_options* op) {
+  if (op->stiff >= 110 && op->stiff <= 114) {
+    // a restored GPU solve runs on the setup R installed for this model just
+    // before, with the restored per-thread pools as its slots
+    CharacterVector _trans = mvRaw[RxMv_trans];
+    std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" +
+      std::to_string(op->stiff);
+    if (!rxGpuSolveClaim(_key.c_str())) {
+      (Rf_errorcall)(R_NilValue, _("the GPU solve of the restored state is not set up"));
+    }
+    if (op->cores <= 1) rxGpuSolveOneThread();
+    rxGpuSolveWorkers(op->cores);
+  }
+}
+
 // [[Rcpp::export]]
 SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
                               const RObject &solveState,
@@ -7263,69 +7397,9 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rx_solve* rx = getRxSolve_();
     rx_solving_options* op = rx->op;
     if (op->cores == 0) op->cores = 1;
-    // Which linCmt() compartments carry a modeled alag() is a property of the
-    // MODEL, so take it from the model rather than the stream: a stream
-    // written before format 6 does not carry it at all, and would otherwise
-    // leave the mask at 0 and let linCmtB(which1 = -3) answer a mixed-delay
-    // regimen it should refuse (nlmixr2/rxode2#1119).  Only when the model
-    // describes the layout that was just restored, though -- otherwise the
-    // stream's own value (format 6 and later) is the better answer.
-    if (mvRaw.size() > RxMv_state) {
-      CharacterVector mvState = mvRaw[RxMv_state];
-      if (mvState.size() == op->neq) {
-        op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
-        op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
-      }
-      // rxRestoreState_() frees the globals, so this has to be rebuilt here
-      // exactly as linCmtLagMask above is
-      rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
-      // rxSolve(ssCmt=) is set by the solve, not the saved state
-      std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
-      if (!_ssCmtErr.empty()) {
-        rxSolveFree();
-        stop(_ssCmtErr.c_str());
-      }
-      if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
-      if (_globals.gssAtolThread != NULL) {
-        for (int _core = 0; _core < op->cores; _core++) {
-          rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
-        }
-      }
-    }
-    seedEng((int)(op->cores));
-    _p_ensureLinCmtA((int)op->cores);
-    _p_ensureLinCmtB((int)op->cores);
-    ensureLsodaCtxPool((int)op->cores);
-    ensureIndLinExpCache((int)op->cores);
-    ensureExtraDosing((int)op->cores);
-    int _bneq = (int)op->neq;
-    int _lrw, _liw;
-    if (op->stiff == 107) {
-      /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
-      _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
-      _liw = 30 + _bneq;
-    } else if (op->stiff == 106) {
-      /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
-       * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 30 + _bneq;
-    } else {
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 20 + _bneq;
-    }
-    ensureRworkPool((int)op->cores, _lrw, _liw);
-    if (op->stiff >= 110 && op->stiff <= 114) {
-      // a restored GPU solve runs on the setup R installed for this model just
-      // before, with the restored per-thread pools as its slots
-      CharacterVector _trans = mvRaw[RxMv_trans];
-      std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" +
-        std::to_string(op->stiff);
-      if (!rxGpuSolveClaim(_key.c_str())) {
-        (Rf_errorcall)(R_NilValue, _("the GPU solve of the restored state is not set up"));
-      }
-      if (op->cores <= 1) rxGpuSolveOneThread();
-      rxGpuSolveWorkers(op->cores);
-    }
+    rxRawRestoreModel(mvRaw, rxControl, op);
+    rxRawEnsurePools(op);
+    rxRawGpuClaim(mvRaw, op);
   }
 
   return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
@@ -7369,7 +7443,6 @@ static bool rxJacSwapModel(RObject &object, rxSolve_t *rxSolveDat) {
   if (rxIsLoaded(object)) rxJacSrcSet(_tr);
   object = _jo;
   rxSolveDat->mv = rxModelVars(object);
-  rxSolveFreeObj = object;
   return true;
 }
 
@@ -7486,7 +7559,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       object = obj;
     }
     rxSolveDat->mv = rxModelVars(object);
-    rxSolveFreeObj = object;
   }
   if (rxSolveDat->mv.size() == 0) {
     // sometimes the model variables have not been assigned, but this
@@ -7502,7 +7574,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     Function rxode2 = getRxFn("rxode2");
     object = rxode2(object);
     rxSolveDat->mv = rxModelVars(object);
-    rxSolveFreeObj = object;
   }
   if (!rxSolveDat->isRxSolve && !rxSolveDat->isEnvironment &&
       (rxImplicitMethod(asInt(rxControl[Rxc_method], "method")) ||
@@ -7529,7 +7600,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
                           extraArgs, params, events, inits,
                           rxSolveDat);
   } else {
-    rxLock(object);
+    rxSolveLockObj(object);
 #ifdef rxSolveT
     RSprintf("Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
@@ -7723,10 +7794,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         }
         // the host ros54p reads calc_jac(): the model with its Jacobian, as
         // for any implicit solve set up from C
-        RObject _locked = object;
         if ((method == 108 || op->stiff2 == 108) && rxJacSwapModel(object, rxSolveDat)) {
-          rxUnlock(_locked);
-          rxLock(object);
+          rxSolveLockObj(object);
           if (!rxDynLoad(object)) {
             rxSolveFree();
             stop(_("cannot load rxode2 dlls for this model"));
@@ -7746,11 +7815,13 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       if (op->stiff2 == 1 || op->stiff2 == 2 ||
           op->stiff2 == 21 ||
           op->stiff2 == 106 || op->stiff2 == 107) {
+        rxSolveFree();
         (Rf_error)("stiff2=%d is not allowed for AutoSwitch; use a single-step "
                    "stiff method (e.g. ros4=13, grk4a=31)", op->stiff2);
       }
       if (method == 1 || method == 2 || method == 21 ||
           method == 106 || method == 107) {
+        rxSolveFree();
         (Rf_error)("AutoSwitch (stiff2>0) requires a single-step primary method; "
                    "stiff=%d is not compatible", method);
       }
@@ -7799,6 +7870,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // loop, whose dense steps record the history
     if (op->hasDelay && INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] &&
         rxTteN() == 0) {
+      rxSolveFree();
       (Rf_error)("a model cannot combine delay() with evid_() event pushing: "
                  "delay() requires dense output, which cannot apply an event "
                  "pushed at an observation");
@@ -7870,6 +7942,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
           int _why = _nBase <= 0 ? 1 : (_nSens > 0 ? 2 : 3);
           Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
           std::string _msg = as<std::string>(_msgFn(method, _why));
+          rxSolveFree();
           Rcpp::stop(_msg);
         }
         // plain explicit/multistep model: forward-only, leave op->adjoint == 0
@@ -8187,6 +8260,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       rxSolveDat->maxItemsPerId = evT[RxTrans_maxItemsPerId];
     }
     rxSolve_parOneRowIdCheck(rxSolveDat);
+    rxSolve_parIdOrderCheck(rxSolveDat);
     rxSolveDat->par1ini = rxSolveDat->par1;
     // This will update par1 with simulated values
 #ifdef rxSolveT
@@ -8287,6 +8361,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       rxSolveDat->nSize = (uint32_t)nSizeLong;
     }
     if (rx->input_mixnum && rx->nsim > 1) {
+      rxSolveFree();
       stop(_("with mixnum or mixunif specified, cannot simulate %u simulations"),
            rx->nsim);
     }
@@ -8523,7 +8598,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // also for a setup-only solve, whose par_solve() a caller runs later
     rxSolveCheckSimIndex(rxSolveDat, getRxSolve_(), rxControl);
     if (setupOnly){
-      setupOnlyObj = obj;
       return as<SEXP>(LogicalVector::create(true));
     }
 #ifdef rxSolveT
@@ -8535,10 +8609,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxProtect rx_protect;
     SEXP ret = rx_protect.protect(rxSolve_finalize(object, rxControl, specParams, extraArgs,
                                                    params, events, inits, rxSolveDat));
-    if (!rxIsNull(setupOnlyObj)) {
-      rxUnlock(setupOnlyObj);
-      setupOnlyObj = R_NilValue;
-    }
 #ifdef rxSolveT
     RSprintf("Time15: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
