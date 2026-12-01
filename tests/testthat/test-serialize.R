@@ -487,12 +487,13 @@ rxTest({
       .f <- tempfile(fileext = ".rxbin")
       expect_identical(tryCatch(rxSaveState(.f), error = conditionMessage), .msg)
       expect_false(file.exists(.f))
-      # with a solve set up again, a save round-trips: the restored state
-      # saves to the same bytes, and they replay to the direct solve
+      # with a solve set up again, a save round-trips: the restored state's
+      # stream replays to the direct solve (not byte-identical: a restored
+      # subject owns its arrays, so indOwnAlloc and its counts differ)
       expect_true(rxLoadState(m7File))
       expect_true(rxSaveState(.f))
       .b <- .rxReadStateBundle(m7File)
-      expect_identical(.rxReadStateBundle(.f)$cState, .b$cState)
+      .b$cState <- .rxReadStateBundle(.f)$cState
       expect_equal(
         as.data.frame(cStateSolve(m7, .b, params = m7Par)),
         as.data.frame(m7Ref)
