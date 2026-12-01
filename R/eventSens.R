@@ -2089,6 +2089,121 @@
   length(rxModelVars(object)$indLin) > 0L
 }
 
+#' Is this sensitivity layout missing some (state, parameter) states?
+#'
+#' `.rxSens()` builds the full grid over the ODE states, so a pruned model has,
+#' for some order, states with differing parameter tuples, or fewer first-order
+#' sensitivities than first-order parameters.  Only states keeping at least one
+#' sensitivity are compared (a state with none, such as the `matExp()` output
+#' accumulator, cannot be told from a fully pruned one).
+#'
+#' @param mv model variables.
+#' @return `TRUE` when the ODE sensitivity states are not the full grid.
+#' @noRd
+.rxSensLooksPruned <- function(mv) {
+  .lin <- .rxLinCmt(mv)
+  .st <- mv$state
+  .all <- grep("^rx__sens_.*_BY_.*__$", .st, value = TRUE)
+  .sn <- setdiff(.all, .lin)
+  .base <- setdiff(.st[!(.st %in% .all)], .lin)
+  ## internal states (linCmt carry, adjoint costates) carry no sensitivities
+  .base <- .base[!startsWith(.base, "rx__")]
+  if (length(.sn) == 0L || length(.base) == 0L) {
+    return(FALSE)
+  }
+  .long <- .base[order(nchar(.base), decreasing = TRUE)]
+  .own <- vapply(
+    .sn,
+    function(.s) {
+      .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
+      if (length(.h)) .h[1] else NA_character_
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .ok <- !is.na(.own)
+  .sn <- .sn[.ok]
+  .own <- .own[.ok]
+  .base <- .base[.base %in% .own]
+  .suf <- substring(.sn, nchar(.own) + 14L)
+  .ord <- lengths(regmatches(.suf, gregexpr("_BY_", .suf, fixed = TRUE))) + 1L
+  for (.o in unique(.ord)) {
+    .w <- .ord == .o
+    .n <- tabulate(match(.own[.w], .base), nbins = length(.base))
+    if (any(.n != .n[1])) {
+      return(TRUE)
+    }
+    if (.o == 1L && .n[1] < length(unique(.suf[.w]))) {
+      return(TRUE)
+    }
+    ## every state keeps the same parameter tuples unless pruned
+    .key <- vapply(
+      split(.suf[.w], factor(.own[.w], levels = .base)),
+      function(.x) paste(sort(.x), collapse = " "),
+      character(1)
+    )
+    if (any(.key != .key[1])) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
+#' Integer evid codes of an event column (numeric, `rxEvid`, or text)
+#'
+#' Classic (internal, `>= 100`) codes are read too: a replace/multiply record
+#' gives 5/6 and a compartment turn-off gives -2.
+#'
+#' @param ev evid column or `NULL`.
+#' @return integer vector (`NA` where not a code).
+#' @noRd
+.rxSensGuardEvid <- function(ev) {
+  if (is.null(ev)) {
+    return(integer(0))
+  }
+  .u <- unclass(ev)
+  .e <- if (is.numeric(.u)) as.integer(.u) else suppressWarnings(as.integer(as.character(ev)))
+  .cl <- !is.na(.e) & .e >= 100L
+  .rateI <- (.e[.cl] %/% 10000L) %% 10L
+  .e[.cl] <- ifelse(.rateI == 4L, 5L, ifelse(.rateI == 5L, 6L, ifelse(.e[.cl] %% 100L == 30L, -2L, 1L)))
+  .e
+}
+
+#' Refuse pruned sensitivity models for events that need jump sensitivities
+#'
+#' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
+#' has no event-jump sensitivities, so replace/multiply events (`evid` 5/6) or a
+#' compartment turn-off (negative `cmt`) would give wrong sensitivities.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensPruneGuard <- function(object, events) {
+  if (is.null(events) || !is.data.frame(events)) {
+    return(invisible(NULL))
+  }
+  .mv <- tryCatch(rxModelVars(object), error = function(e) NULL)
+  if (is.null(.mv) || !.rxSensLooksPruned(.mv)) {
+    return(invisible(NULL))
+  }
+  .nm <- tolower(names(events))
+  .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+  .cmt <- if ("cmt" %in% .nm) events[[which(.nm == "cmt")[1L]]] else NULL
+  .bad <- any(.rxSensGuardEvid(.ev) %in% c(5L, 6L, -2L)) ||
+    (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
+    (!is.numeric(.cmt) && any(startsWith(as.character(.cmt), "-"), na.rm = TRUE))
+  if (.bad) {
+    stop(
+      "the model was built with pruned sensitivities (option 'rxode2.sensPrune' / `.rxSens(prune = TRUE)`), ",
+      "which have no event-jump sensitivities for evid 5/6 or compartment turn-off (negative cmt) records; ",
+      "rebuild the model with options(rxode2.sensPrune = FALSE)",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
 #' Push the event-sensitivity runtime dims to the solver before a solve
 #'
 #' Reads the model's `eventSensInfo` (attached by `rxode2()` when

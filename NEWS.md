@@ -2,6 +2,17 @@
 
 ## New features
 
+- `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
+  drops structurally zero forward-sensitivity states, e.g. the depot
+  sensitivity to an eta on clearance in an oral model: zero initial condition,
+  no direct parameter term, and depending only on other zero states.  The
+  remaining states are unchanged.  Off by default; delay models, `mtime()`
+  models and models with modeled `f()`/`alag()`/`rate()`/`dur()` are never
+  pruned.  A pruned
+  model has no event-jump sensitivities, so solving it with `evid` 5/6 or
+  compartment turn-off (negative `cmt`) records stops with an error naming
+  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
+  state prunes, `.rxSens()` returns no lines.
 - Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
   a model compiled between the internal `.rxCompileAsyncBegin()` and
   `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
