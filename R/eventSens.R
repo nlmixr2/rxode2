@@ -1499,7 +1499,7 @@
     )
   }
   if (!is.null(map$map3)) {
-    # third order: the comparison keeps the smoothed step derivative (.rxMtimeThirdWarn())
+    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
     return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
@@ -1601,38 +1601,77 @@
   invisible(TRUE)
 }
 
-#' Warn about a moving mtime() at third order
+#' Declarations of the time switches of a sensitivity model
 #'
-#' Third order has no exact jump at a moving mtime(): a comparison with the
-#' variable keeps the smoothed step derivative (as on main), so the
-#' sensitivities there are approximate.  One warning names the mtime()
-#' variables that move with the sensitivity parameters.
+#' `rxS(timeSwitch = TRUE)` loads `t >= g` (g an expression of the parameters)
+#' as `t >= rx_tsw_<k>_`.  A switch that moves with a sensitivity parameter is
+#' declared `mtime(rx_tsw_<k>_)~g`, so the solver stops there and the
+#' moving-time jump applies; any other is a plain `rx_tsw_<k>_~g`, the same
+#' value the comparison read before.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
-#' @return the names of the approximate mtime() variables, invisibly
-#' @noRd
-.rxMtimeThirdWarn <- function(model, params) {
+#' @return character vector of model lines
+#' @keywords internal
+#' @export
+.rxTimeSwitchLines <- function(model, params) {
+  .v <- model$..tswOrd
+  if (length(.v) == 0L) {
+    return(character(0))
+  }
   .p <- .rxSEres(params)
-  .hit <- vapply(
-    model$..mtimeOrd,
-    function(.v) {
-      .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = model)
-      any(.rxEventSensFreeSyms(.e) %in% .p)
+  vapply(
+    seq_along(.v),
+    function(.i) {
+      .e <- model$..tswVal[[.i]]
+      .txt <- rxFromSE(.e)
+      if (any(.rxEventSensFreeSyms(.e) %in% .p)) {
+        paste0("mtime(", .v[.i], ")~", .txt)
+      } else {
+        paste0(.v[.i], "~", .txt)
+      }
     },
+    character(1)
+  )
+}
+
+#' Warn about a switch at a moving time that has no exact sensitivity
+#'
+#' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against
+#' the sensitivity parameters: a comparison reading time in another shape than
+#' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
+#' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
+#' smoothed step derivative (as before `timeSwitch`); one warning names them.
+#'
+#' @param model symengine environment
+#' @param params sensitivity parameters
+#' @param what what is approximate, for the message
+#' @return the approximate comparisons, invisibly
+#' @keywords internal
+#' @export
+.rxTimeSwitchCheck <- function(model, params, what = "sensitivities") {
+  .r <- model$..tswRefuse
+  if (is.null(.r) || nrow(.r) == 0L) {
+    return(invisible(character(0)))
+  }
+  .dep <- c(.rxSEres(params), .rxSEres(rxState(model$..mv)))
+  .hit <- vapply(
+    strsplit(.r$deps, ",", fixed = TRUE),
+    function(.d) any(.d %in% .dep),
     logical(1)
   )
-  .v <- as.character(model$..mtimeOrd[.hit])
-  if (length(.v) > 0L) {
+  .e <- unique(.r$expr[.hit])
+  if (length(.e) > 0L) {
     warning(
-      "third order sensitivities: no exact switch time for mtime(",
-      paste0(.v, collapse = "), mtime("),
-      "); its sensitivity uses the smoothed step and is approximate ",
-      "(first and second order are exact)",
+      what,
+      ": no exact switch time for ",
+      paste0("'", .e, "'", collapse = ", "),
+      "; its sensitivity uses the smoothed step and is approximate ",
+      "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )
   }
-  invisible(.v)
+  invisible(.e)
 }
 
 #' Inline the mtime() variables in event-sensitivity expressions

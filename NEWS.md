@@ -497,6 +497,19 @@
   record is a stopping point of the integration, so the jump is applied there
   too.  A modeled time with a fractional power (`sqrt()`) compiles at second
   order.
+
+- The same exact jump applies to a switch written without `mtime()`: in a
+  sensitivity model a comparison of time with an expression of the
+  parameters (`t >= exp(ltsw)`, `if (t > tlag2)`, `t < tb + dur`,
+  `t >= tsw + 1`) is a switch at that moving time, declared `mtime()` inside
+  the sensitivity model (the solve stops there and has a row at that time).
+  It used to get a smoothed (`tanh`) step derivative.  A switch that does not
+  move with a sensitivity parameter keeps its comparison.  Other comparisons
+  that read time and move with a sensitivity parameter (`t - tb >= 0`,
+  `tad() >= tlag`) or a state-dependent switch time keep the smoothed step
+  derivative, with one warning naming them (the sensitivity there is
+  approximate).  Models without sensitivities are unchanged.
+
 - A subject's failed-solve reason now has a second word (`errExt`, a new last
   field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
   of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
