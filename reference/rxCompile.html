@@ -150,7 +150,7 @@ files.</p>
 <span>  force <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  modName <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  package <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  eventSensCode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="st">""</span>, <span class="fl">13L</span><span class="op">)</span>,</span>
+<span>  eventSensCode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="st">""</span>, <span class="fl">14L</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -162,7 +162,7 @@ files.</p>
 <span>  force <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  modName <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  package <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  eventSensCode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="st">""</span>, <span class="fl">13L</span><span class="op">)</span>,</span>
+<span>  eventSensCode <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="st">""</span>, <span class="fl">14L</span><span class="op">)</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -231,13 +231,13 @@ function.</p></dd>
 
 
 <dt id="arg-eventsenscode">eventSensCode<a class="anchor" aria-label="anchor" href="#arg-eventsenscode"></a></dt>
-<dd><p>character vector of length 13 giving the C body
+<dd><p>character vector of length 14 giving the C body
 lines for the event ("jump") sensitivity helper functions
 <code>dLag</code>/<code>dF</code>/<code>dRate</code>/<code>dDur</code>/<code>d2F</code>/<code>d2Lag</code>/<code>d2Rate</code>/<code>d2Dur</code>/<code>d3F</code>/<code>dFQ</code>/
-<code>dLagJac</code>/<code>dLagQ</code>/<code>dDurQ</code> (in that order).  These are the per-model
+<code>dLagJac</code>/<code>dLagQ</code>/<code>dDurQ</code>/<code>dMt</code> (in that order).  These are the per-model
 dosing-parameter total-derivative assignments produced by the
 event-sensitivity code generator and are emitted verbatim into the
-corresponding generated functions.  The default of thirteen empty
+corresponding generated functions.  The default of fourteen empty
 strings produces trivial (no-op) helpers, which is what
 non-sensitivity models and <code>eventSens = "fd"</code> models use.</p></dd>
 
@@ -287,7 +287,7 @@ using the <code><a href="https://rdrr.io/r/base/CallExternal.html" class="extern
 <span class="r-in"><span><span class="op">}</span></span></span>
 <span class="r-in"><span><span class="va">dll</span> <span class="op">&lt;-</span> <span class="fu">rxCompile</span><span class="op">(</span><span class="fu"><a href="rxModelVars.html">rxModelVars</a></span><span class="op">(</span><span class="fu">mod</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>, dir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"rxCompile"</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">dll</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_480c804881953156c270a7855860008c_.so" is loaded and ready to use.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_2f02a8037578104a90ede152d01c3e7a_.so" is loaded and ready to use.</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>
