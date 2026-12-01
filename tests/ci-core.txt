@@ -74,3 +74,4 @@ mem-alloc-tags
 addl-drop-past-obs
 # Threshold crossings (crossTime()/crossValue())
 cross
+cross-solve

@@ -16,18 +16,6 @@ rxTest({
   }
   .tcBolus <- function(dose = 100, cl = 1, v = 10, cThr = 2) log(dose / (v * cThr)) / (cl / v)
 
-  test_that("crossTime() matches the closed-form crossing for every solver family", {
-    .e <- et(amt = 100) |> et(c(1, 5, 10, 20, 30))
-    for (.m in c("liblsoda", "lsoda", "dop853", "rk4", "ck54", "ros4", "lsode", "cvode")) {
-      .s <- as.data.frame(rxSolve(.bolus(), .e, method = .m, atol = 1e-10, rtol = 1e-10))
-      .after <- .s$time >= .tcBolus()
-      expect_equal(.s$tc[.after], rep(.tcBolus(), sum(.after)), tolerance = 1e-6, info = .m)
-      expect_true(all(is.na(.s$tc[!.after])), info = .m)
-      expect_equal(.s$rv[.after], rep(0, sum(.after)), info = .m)
-      expect_equal(.s$rv[!.after], .s$cp[!.after] - 2, info = .m)
-    }
-  })
-
   test_that("the mini-language direction codes and the default direction", {
     .m <- rxode2({
       d/dt(center) <- -cl / v * center
@@ -130,31 +118,6 @@ rxTest({
     .last <- .s[nrow(.s), ]
     expect_equal(.last$tUp, .up, tolerance = 1e-6)
     expect_equal(.last$tDown, .down, tolerance = 1e-6)
-  })
-
-  test_that("a crossing may depend on an earlier one", {
-    m <- rxode2({
-      d/dt(x) <- 1
-      a <- crossTime(x - 1, 1)
-      b <- crossTime(x - a - 1, 1)
-    })
-    .s <- rxSolve(m, et(c(0, 1.5, 3)))
-    expect_equal(.s$a[3], 1, tolerance = 1e-6)
-    expect_equal(.s$b[3], 2, tolerance = 1e-6)
-  })
-
-  test_that("locating a crossing leaves a delay() solution unchanged", {
-    .m <- function(cross) {
-      rxode2(paste0(
-        "d/dt(x) = 1 - 0.5 * delay(x, 1); x(0) = 0;",
-        if (cross) " tc = crossTime(x - 0.8, 1);" else ""
-      ))
-    }
-    .e <- et(seq(0, 10, by = 2))
-    .a <- rxSolve(.m(FALSE), .e, atol = 1e-10, rtol = 1e-10)
-    .b <- rxSolve(.m(TRUE), .e, atol = 1e-10, rtol = 1e-10)
-    expect_equal(.b$x, .a$x, tolerance = 1e-7)
-    expect_equal(.b$tc[6], 0.8, tolerance = 1e-6)
   })
 
   test_that("crossTime() is an ordinary prediction of a ui endpoint", {
