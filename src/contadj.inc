@@ -5,7 +5,7 @@
 // solve is active, the solver's accepted steps are recorded for the leading nBase states (a "history"):
 //   - dop853: the dense output of every step (rkContDopOut), liblsoda: the Nordsieck array (rkContPushLs),
 //   - every other solver: its accepted step points (rkContAcc, one hook per solver family), interpolated by
-//     quintic Hermite polynomials from (y, f, f') at both ends.
+//     quintic Hermite polynomials from (y, f, f') at both ends, f' = J f + df/dt.
 // After the forward, rkContEnd integrates the continuous adjoint
 //   lambda' = -J(y(t))^T lambda,  mu' = -F_p(y(t))^T lambda
 // backward over each interval between records with the VJP companion on the interpolated primal, adds the
@@ -159,8 +159,7 @@ void rkContAccN(double t, const double *y, int n) {
   if (n < S->nb) { S->coarse = true; return; }
   rkContAcc(t, y);
 }
-// the step points (tt, yy) as quintic Hermite steps: f from the model at each point, d = f' = J f by a
-// forward difference along f (one more right-hand side)
+// the step points (tt, yy) as quintic Hermite steps: f and d = f' from the model at each point
 static void rkContMaterialize(rkContSink &S) {
   const int nb = S.nb, n = std::max(S.nOde, nb);
   const size_t np = S.tt.size();
@@ -170,15 +169,16 @@ static void rkContMaterialize(rkContSink &S) {
   auto at = [&](size_t k, std::vector<double> &f, std::vector<double> &d) {
     std::fill(yf.begin(), yf.end(), 0.0);
     std::copy(S.yy.begin() + k * nb, S.yy.begin() + (k + 1) * nb, yf.begin());
-    S.fn(S.neq, S.tt[k], yf.data(), ff.data());
+    const double t = S.tt[k];
+    S.fn(S.neq, t, yf.data(), ff.data());
     for (int i = 0; i < nb; ++i) f[i] = ff[i];
     double fm = 0.0, ym = 1.0;
     for (int i = 0; i < nb; ++i) { fm = std::max(fm, std::fabs(f[i])); ym = std::max(ym, std::fabs(yf[i])); }
-    if (fm == 0.0) { for (int i = 0; i < nb; ++i) d[i] = 0.0; return; }
-    const double eps = 1.5e-8 * ym / fm;
+    const double tm = std::max(1.0, std::fabs(t));
+    const double eps = (k + 1 == np ? -1.5e-8 : 1.5e-8) * (fm > 0.0 ? std::min(ym / fm, tm) : tm);
     yp2 = yf; for (int i = 0; i < nb; ++i) yp2[i] += eps * f[i];
     std::fill(fp2.begin(), fp2.end(), 0.0);
-    S.fn(S.neq, S.tt[k], yp2.data(), fp2.data());
+    S.fn(S.neq, t + eps, yp2.data(), fp2.data());
     for (int i = 0; i < nb; ++i) d[i] = (fp2[i] - f[i]) / eps;
   };
   at(0, pf, pd);
@@ -203,6 +203,8 @@ void rkContSegEnd(double xout, const double *yp) {
   if (S->nAcc == 0 && S->natN == 0 && xout > S->tt[0]) S->coarse = true;
   rkContAcc(xout, yp);
   S->gen = false;
+  // f and d = df/dt along the solution (J f + f_t) at point k: a one-sided difference along (1, f), toward the
+  // inside of the segment (a covariate may change at its ends), one more right-hand side
   if (S->natN == 0) rkContMaterialize(*S);
   S->natN = 0;
   S->tt.clear(); S->yy.clear();
