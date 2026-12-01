@@ -311,6 +311,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ind->esPendingJump != NULL) {
       memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
     }
+    if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
 		for (int j = ncmt; j--;) {
@@ -514,6 +515,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     linCmtOriginReset(ind);
     ind->ixds++;
     resetDoseTracking(ind, op);
+    _esTlReset(ind, neq[0]);
   }
 
 #if defined(__cplusplus)
