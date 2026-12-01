@@ -1443,6 +1443,19 @@ static inline void _esEv3Free(_esEv3Tr *tr) {
   tr->buf = tr->bufL = NULL;
 }
 
+// 1 when the loaded ev3 table indices are within bounds of neq
+static inline int _esEv3Valid(const _esEv3Tr *tr, int neq) {
+  int ns = tr->ns, np = tr->np, n3 = tr->n3;
+  int ok = (tr->flag & 1) && ns * (1 + np) <= neq;
+  for (size_t i = 0; ok && i < 2 * (size_t)ns * np; i++) ok = tr->hc[i] < neq;
+  for (int s = 0; ok && s < n3; s++) {
+    const double *sl = _esEv3Sl(tr, s);
+    for (int j = 0; ok && j < 3; j++) ok = sl[j] >= 0 && sl[j] < np;
+    for (int j = 6; ok && j < 6 + 4 * ns; j++) ok = sl[j] >= 0 && sl[j] < neq;
+  }
+  return ok;
+}
+
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
@@ -1457,13 +1470,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->ns = ns; tr->np = np; tr->np2 = _rxEsNParam2; tr->n3 = n3;
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
-  int ok = (tr->flag & 1) && ns * (1 + np) <= neq;
-  for (size_t i = 0; ok && i < 2 * (size_t)ns * np; i++) ok = tr->hc[i] < neq;
-  for (int s = 0; ok && s < n3; s++) {
-    const double *sl = _esEv3Sl(tr, s);
-    for (int j = 0; ok && j < 3; j++) ok = sl[j] >= 0 && sl[j] < np;
-    for (int j = 6; ok && j < 6 + 4 * ns; j++) ok = sl[j] >= 0 && sl[j] < neq;
-  }
+  int ok = _esEv3Valid(tr, neq);
   if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < 0 || tr->c1 >= np)) tr->flag &= 1;
   if (!ok) {
     _esEv3Free(tr);
@@ -1627,52 +1634,64 @@ static inline double _esEv3T(const _esEv3Tr *tr, const _esEv3Side *sd, const dou
 // infusion rates (NULL: IR); y1: post (orders 1, 2 and the state jumped).
 // kind: the fixed-time map on compartment c; tauS (8 per slot) event-time and
 // gS (8 per slot) amt*F derivatives (mask 0: alpha for multiply).
+// 1 when the event time moves (and both sides evaluate); *sbp then holds the
+// side buffers the caller frees
+static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int id,
+                           double xout, double *y0, const double *ir0, double *y1,
+                           double *IR, int neq, const double *tauS,
+                           rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, n3 = tr->n3, mv = 0;
+  *sbp = NULL;
+  if (tr->flag & 2) {
+    for (int i = 0; i < 8 * n3 && !mv; i++) mv = (i % 8) != 0 && tauS[i] != 0.0;
+  }
+  if (!mv) return 0;
+  size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
+  double *sb = (double*) calloc(2 * n1 + 5 * (size_t)neq, sizeof(double));
+  if (sb == NULL) return 0;
+  *sbp = sb;
+  for (int j = 0; j < 2; j++) {
+    sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
+    sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
+  }
+  double *w = sb + 2 * n1, *e = w + neq;
+  return _esEv3SideEval(tr, sd, id, xout, y0, IR, ir0, neq, 1, w, e, ind) &&
+    _esEv3SideEval(tr, sd + 1, id, xout, y1, IR, NULL, neq, 1, w, e, ind);
+}
+
+// the fixed-time map kind applied to z, compartment k of slot sl
+static inline double _esEv3JumpKind(const _esEv3Tr *tr, const _esEv3Side *sd,
+                                    const double *sl, int k, int kind, int mv,
+                                    double z, const double *y0, const double *tau,
+                                    const double *g) {
+  if (kind == _ES_EV3_ADD) return z + g[7];
+  if (kind == _ES_EV3_REPL) return g[7];
+  if (kind != _ES_EV3_MULT) return z;
+  double u[8];
+  u[7] = z;
+  for (int m = 0; m < 7; m++) {
+    u[m] = y0[_esEv3C(tr, sl, m, k)] + ((mv && m) ? _esEv3T(tr, sd, sl, m, k, tau) : 0.0);
+  }
+  z = 0.0;
+  for (int q = 0; q < 8; q++) z += g[q] * u[7 ^ q];
+  return z;
+}
+
 static void _esEv3Jump(const _esEv3Tr *tr, int id, double xout, double *yp, double *y0,
                        const double *ir0, double *y1, double *IR, int neq, int c,
                        int kind, const double *tauS, const double *gS,
                        rx_solving_options_ind *ind) {
-  int ns = tr->ns, np = tr->np, n3 = tr->n3, mv = 0;
-  if (tr->flag & 2) {
-    for (int i = 0; i < 8 * n3 && !mv; i++) mv = (i % 8) != 0 && tauS[i] != 0.0;
-  }
+  int ns = tr->ns, n3 = tr->n3;
   _esEv3Side sd[2];
   double *sb = NULL;
-  if (mv) {
-    size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
-    sb = (double*) calloc(2 * n1 + 5 * (size_t)neq, sizeof(double));
-    if (sb == NULL) {
-      mv = 0;
-    } else {
-      for (int j = 0; j < 2; j++) {
-        sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
-        sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
-      }
-      double *w = sb + 2 * n1, *e = w + neq;
-      mv = _esEv3SideEval(tr, sd, id, xout, y0, IR, ir0, neq, 1, w, e, ind) &&
-        _esEv3SideEval(tr, sd + 1, id, xout, y1, IR, NULL, neq, 1, w, e, ind);
-    }
-  }
+  int mv = _esEv3JumpSides(tr, sd, &sb, id, xout, y0, ir0, y1, IR, neq, tauS, ind);
   for (int s = 0; s < n3; s++) {
     const double *sl = _esEv3Sl(tr, s), *tau = tauS + 8 * s, *g = gS + 8 * s;
     for (int k = 0; k < ns; k++) {
       if (k != c && !mv) continue;
       int c7 = _esEv3C(tr, sl, 7, k);
       double z = y0[c7] + (mv ? _esEv3T(tr, sd, sl, 7, k, tau) : 0.0);
-      if (k == c) {
-        if (kind == _ES_EV3_ADD) {
-          z += g[7];
-        } else if (kind == _ES_EV3_REPL) {
-          z = g[7];
-        } else if (kind == _ES_EV3_MULT) {
-          double u[8];
-          u[7] = z;
-          for (int m = 0; m < 7; m++) {
-            u[m] = y0[_esEv3C(tr, sl, m, k)] + ((mv && m) ? _esEv3T(tr, sd, sl, m, k, tau) : 0.0);
-          }
-          z = 0.0;
-          for (int q = 0; q < 8; q++) z += g[q] * u[7 ^ q];
-        }
-      }
+      if (k == c) z = _esEv3JumpKind(tr, sd, sl, k, kind, mv, z, y0, tau, g);
       yp[c7] = z - (mv ? _esEv3T(tr, sd + 1, sl, 7, k, tau) : 0.0);
     }
   }
