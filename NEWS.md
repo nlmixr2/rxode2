@@ -27,6 +27,18 @@
   packages reach the same sweep through the C entries `rxode2AdjSeedSet()`,
   `rxode2AdjLayout()` and `rxode2AdjLayoutSwap()`.  Solves without a seed
   are unchanged.
+- `rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()` (C entries) give the calling
+  thread its own seeded-adjoint state (seed callback and adjoint layout), so a
+  downstream package can run seeded subject solves on several threads with
+  different callbacks and layouts.  The copies are kept per rxode2 thread slot,
+  not in thread-local storage.  Nothing changes unless they are called.
+- `rxode2AdjKeep()` (C entry) is a keep / replay store for the discrete-adjoint
+  `s` methods: a caller keeps the steps of a plain solve of a model, and a
+  later solve (plain, or the seeded adjoint sweep) of the same subject with the
+  same parameters, data and options replays them instead of stepping again,
+  bitwise the fresh solve.  Models with the same forward map (equal
+  `.rxAdjointFwdId()`) replay each other's solves.  Nothing changes unless it is
+  turned on.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

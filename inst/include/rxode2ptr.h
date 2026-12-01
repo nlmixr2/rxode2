@@ -375,6 +375,15 @@ extern "C" {
   extern rxode2AdjLayout_t rxode2AdjLayout;
   typedef void (*rxode2AdjLayoutSwap_t)(rx_solving_options *op, int *lay);
   extern rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap;
+  // Per-thread adjoint state (see rxode2.h): the calling thread's seed setting and
+  // layout swap use its own copy until rxode2AdjTlsEnd(); 0 when it has none.
+  typedef int (*rxode2AdjTlsBegin_t)(int inherit);
+  extern rxode2AdjTlsBegin_t rxode2AdjTlsBegin;
+  typedef void (*rxode2AdjTlsEnd_t)(void);
+  extern rxode2AdjTlsEnd_t rxode2AdjTlsEnd;
+  // Keep / replay store (see rxode2.h)
+  typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
+  extern rxode2AdjKeep_t rxode2AdjKeep;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -578,6 +587,11 @@ extern "C" {
         rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
         rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
       }
+      if (Rf_length(p) > 122) {
+        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
+        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+      }
+      if (Rf_length(p) > 123) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
     }
     return R_NilValue;
   }
@@ -704,6 +718,9 @@ extern "C" {
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
+  rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
+  rxode2AdjTlsEnd_t rxode2AdjTlsEnd = NULL;             \
+  rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

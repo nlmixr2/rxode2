@@ -4,6 +4,8 @@
 #include "odeinter.h"
 #include <vector>
 #include <cstring>
+#include <atomic>
+#include <algorithm>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
@@ -7354,7 +7356,10 @@ struct rk4s_rec {
   std::vector<int> method;   // per-step method code (rksGetTableau input)
   std::vector<size_t> aOff, JOff, kOff;  // per-step offsets into a/J/k (SIZE_MAX if none)
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
-  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); method.clear(); aOff.clear(); JOff.clear(); kOff.clear(); }
+  // reuse keep only: stop recording past cap doubles of a (over set; the keep is dropped)
+  size_t cap = 0;
+  bool over = false;
+  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); method.clear(); aOff.clear(); JOff.clear(); kOff.clear(); over = false; }
   size_t nStep() const { return h.size(); }
 };
 
@@ -7459,8 +7464,11 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
       current_dt = xout - t;
     }
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+    // a kept recording past its cap stops recording (the keep is dropped at the interval end)
+    if (rec && rec->cap != 0 && !rec->over && rec->a.size() + 2 * rec->h.size() >= rec->cap) rec->over = true;
     try {
-      rk4s_step_record(dydt, neq, T, nAll, nRec, t, current_dt, yp, scratch.data(), rec);
+      rk4s_step_record(dydt, neq, T, nAll, nRec, t, current_dt, yp, scratch.data(),
+                       rec != NULL && rec->over ? NULL : rec);
     } catch (const std::exception &e) {
       if (ind->rc[0] == 0) ind->rc[0] = -2019;
       rxSolverFail(ind);
@@ -7537,7 +7545,9 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : FACMAX;
     if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
     if (err <= 1.0 || fabs(dt) <= 1e-13 * span) {
-      if (rec) {
+      if (rec && rec->cap != 0 && rec->a.size() + 2 * rec->h.size() >= rec->cap) {
+        rec->over = true;
+      } else if (rec) {
         for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * nAll, stages + i * nAll + nRec);
         rec->t0.push_back(t); rec->h.push_back(dt);
       }
@@ -8012,14 +8022,99 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // solve the callback returns one covector per observation (evid 0) over the base
 // states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
 // instead of the rx__sens_* slots and sets ok[cSub] = 1.
-static rxAdjSeedFn_t _rxAdjSeedFn = NULL;
-static void *_rxAdjSeedCtx = NULL;
-static double *_rxAdjSeedOut = NULL;
-static int *_rxAdjSeedOk = NULL;
-extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
-  _rxAdjSeedFn = fn; _rxAdjSeedCtx = ctx; _rxAdjSeedOut = out; _rxAdjSeedOk = ok;
+// The setting is per-solve adjoint state: one process-global copy, and a copy per
+// thread slot for a thread between rxode2AdjTlsBegin() and rxode2AdjTlsEnd().
+struct rk4sAdjSt {
+  rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
+  bool on = false;      // slot copy in use
+  bool layOn = false;   // slot copy only: lay replaces the op's layout in ind_rk4s_0
+  int lay[RXADJ_LAY_N] = {0};
+};
+// Slots are indexed by the thread's rxode2 id (setRxThreadId(), else the OpenMP
+// thread number) and hold heap copies, so there is no thread-local storage.  A slot
+// is written only by its own thread; rxode2AdjTlsFreeAll() frees them at unload.
+#define RXADJ_SLOTS 1024
+static rk4sAdjSt _rxAdjG;
+static rk4sAdjSt *_rxAdjSlot[RXADJ_SLOTS] = {NULL};
+static inline int rk4sAdjTid() {
+#ifdef _OPENMP
+  int t = getRxThreadId();
+  return t >= 0 ? t : omp_get_thread_num();
+#else
+  return 0;
+#endif
 }
-static inline bool rk4sSeedActive() { return _rxAdjSeedFn != NULL && _rxAdjSeedOut != NULL; }
+// this thread's slot copy, NULL when it has none in use
+static inline rk4sAdjSt *rk4sAdjMine() {
+  const int t = rk4sAdjTid();
+  if (t < 0 || t >= RXADJ_SLOTS) return NULL;
+  rk4sAdjSt *s = _rxAdjSlot[t];
+  return (s != NULL && s->on) ? s : NULL;
+}
+static inline rk4sAdjSt &rk4sAdj() { rk4sAdjSt *s = rk4sAdjMine(); return s != NULL ? *s : _rxAdjG; }
+extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
+  rk4sAdjSt &A = rk4sAdj();
+  A.seedFn = fn; A.seedCtx = ctx; A.seedOut = out; A.seedOk = ok;
+}
+static inline bool rk4sSeedActive() { const rk4sAdjSt &A = rk4sAdj(); return A.seedFn != NULL && A.seedOut != NULL; }
+// Per-thread adjoint state: from rxode2AdjTlsBegin() to rxode2AdjTlsEnd() the
+// setters and the rk4s-family solves on the calling thread use its own copy (inherit
+// != 0: starting from the global one, else empty), so a caller's team can run seeded
+// subject solves (ind_solve on each thread) with different callbacks and layouts.
+// Returns 0 (the thread keeps the global state) when its id is past the slots.
+extern "C" int rxode2AdjTlsBegin(int inherit) {
+  const int t = rk4sAdjTid();
+  if (t < 0 || t >= RXADJ_SLOTS) return 0;
+  rk4sAdjSt *s = _rxAdjSlot[t];
+  if (s == NULL) s = _rxAdjSlot[t] = rxMemTag(adjointSweep, new rk4sAdjSt());
+  if (inherit) *s = _rxAdjG; else *s = rk4sAdjSt();
+  s->layOn = false;
+  s->on = true;
+  return 1;
+}
+extern "C" void rxode2AdjTlsEnd(void) {
+  rk4sAdjSt *s = rk4sAdjMine();
+  if (s != NULL) *s = rk4sAdjSt();
+}
+// R_unload_rxode2 (no solve runs then)
+extern "C" void rxode2AdjTlsFreeAll(void) {
+  for (int t = 0; t < RXADJ_SLOTS; ++t) {
+    delete _rxAdjSlot[t];
+    _rxAdjSlot[t] = NULL;
+  }
+}
+extern "C" void rxAdjLayGet(const rx_solving_options *op, int *lay);
+extern "C" void rxAdjLaySet(rx_solving_options *op, const int *lay);
+// rxode2AdjLayoutSwap() on a thread with its own state: exchange lay with the thread's
+// layout (initially op's); 0 when the thread has none (the swap then goes to op)
+extern "C" int rk4sAdjTlsLaySwap(const rx_solving_options *op, int *lay) {
+  rk4sAdjSt *s = rk4sAdjMine();
+  if (s == NULL) return 0;
+  int cur[RXADJ_LAY_N];
+  if (s->layOn) std::copy(s->lay, s->lay + RXADJ_LAY_N, cur); else rxAdjLayGet(op, cur);
+  std::copy(lay, lay + RXADJ_LAY_N, s->lay);
+  std::copy(cur, cur + RXADJ_LAY_N, lay);
+  s->layOn = true;
+  return 1;
+}
+// a thread with its own adjoint layout solves on a copy of op carrying it; the
+// solve's failure flags go back to op
+template <class Solve>
+static inline void rk4sOnLay(rx_solving_options *op, Solve solve) {
+  const rk4sAdjSt *s = rk4sAdjMine();
+  if (s == NULL || !s->layOn) { solve(op); return; }
+  rx_solving_options o = *op;
+  rxAdjLaySet(&o, s->lay);
+  solve(&o);
+  if (o.badSolve) {
+#pragma omp atomic write
+    op->badSolve = 1;
+  }
+  if (o.abort) {
+#pragma omp atomic write
+    op->abort = 1;
+  }
+}
 
 // The window-start ss=1 geometric series of costate lam: series(nu, tol) sums
 // sum_g (M^T)^g nu until |nu|_1 < tol.  A full-trajectory sweep starts from a unit
@@ -8513,7 +8608,8 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
     const double *z = getSolve(obsI[o]);
     for (int q = 0; q < neq; ++q) zObs[(size_t)o * neq + q] = z[q];
   }
-  return _rxAdjSeedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, _rxAdjSeedCtx) == 0;
+  const rk4sAdjSt &A = rk4sAdj();
+  return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
 // Seeded, delay(): one sweep per observation (the anticipating term needs each
@@ -8600,8 +8696,9 @@ static void rk4sSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int 
     fin(lam, mu);
     g = mu;
   }
-  std::copy(g.begin(), g.end(), _rxAdjSeedOut + (size_t)cSub * np);
-  if (_rxAdjSeedOk != NULL) _rxAdjSeedOk[cSub] = 1;
+  const rk4sAdjSt &A = rk4sAdj();
+  std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
+  if (A.seedOk != NULL) A.seedOk[cSub] = 1;
 }
 
 // rk4sSweeps of a ros / radau / composite fill: the event jumps and the ss IC
@@ -9273,10 +9370,464 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     });
 }
 
-extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
-                           t_dydt c_dydt, t_update_inis u_inis) {
-  rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+// Reuse: a plain solve of a keep model records its stages; a later solve (seeded
+// or plain) whose key (par_ptr at t0, tolerances, method, error states, event intervals and
+// their start states) matches a kept one exactly replays it: the event code runs as usual,
+// the stepping is copied and the rows are the kept ones.  Any mismatch solves as before.
+// Per subject 4 slots: 0-1 class 0 (inner solves, via a per-thread hot scratch: the
+// finished subject's recording at its current parameters, else its latest, is copied once
+// to the older slot), 2 class 1 (e.g. the eta = 0 solve), 3 the latest seeded solve.  A
+// recording of another model replays only with the same forward-map id.
+struct rk4sKeptSlot {
+  rk4s_rec rec;
+  std::vector<double> iv;     // per interval: xp, xout
+  std::vector<size_t> ivN;    // steps after each interval
+  std::vector<double> ivY;    // end state per interval (nRec)
+  std::vector<double> ivY0;   // start state per interval (nRec)
+  std::vector<double> rows;   // solve rows (n_all_times x nRec)
+  std::vector<double> par;    // par_ptr at t0
+  std::vector<double> dat;    // the subject's data and solve options (rxKeepDataPut)
+  double atol = 0, rtol = 0, tolF = 0, h0 = 0, hmax = 0, hmin = 0;
+  int nRec = 0, errNeq = 0, stiff = 0, mxstep = 0, nTimes = 0;
+  t_dydt model = NULL;        // recording model and its forward kernel
+  const void *kern = NULL;
+  uint64_t gen = 0;
+  long long acc = 0;          // subject slots: its share of _rxKeepAcc
+  bool ok = false;
+};
+#define RK4S_KEEP_SITES 16
+#define RK4S_KEEP_CAP ((size_t)1 << 20)   // doubles of stages per kept solve (8 MB)
+#define RK4S_KEEP_BUDGET ((long long)1 << 25)   // doubles of stages in all subject slots (256 MB)
+static t_dydt _rxKeepModel = NULL;      // [what 1]
+// forward-map ids [what 10] (.rxAdjointFwdId): models with the same nonzero id replay
+// each other's solves (bitwise a fresh solve); any other model's recording is not replayed
+#define RK4S_KEEP_FID 8
+static t_dydt _rxKeepFidM[RK4S_KEEP_FID];
+static int _rxKeepFid[RK4S_KEEP_FID];
+// verify mode [what 11] (tests): a solve that would replay solves fresh instead and its
+// recording, end states and rows are compared bitwise with the kept ones (equal, differ,
+// not compared: _rxKeepVerCnt)
+static bool _rxKeepVer = false;
+static thread_local const struct rk4sKeptSlot *_rxKeepVerS = NULL;
+static std::atomic<long long> _rxKeepVerCnt[3];
+static inline int rk4sFid(t_dydt m) {
+  for (int i = 0; i < RK4S_KEEP_FID; ++i) if (_rxKeepFidM[i] == m && m != NULL) return _rxKeepFid[i];
+  return 0;
+}
+static thread_local rk4sKeptSlot _rxKeepVerV;   // verify mode: the fresh solve's recording
+static bool _rxReplayOn = false;
+static bool _rxKeepSeed = false;        // seeded solves keep into slot 3 [what 7]
+static int _rxKeepCls = 0;              // class of plain recordings [what 6]: -1 none
+static int _rxKeepSite = 0;             // stats site [what 8]
+static thread_local int _rxKeepTcls = -2;   // this thread's class [what 5]: -2 the global one
+static thread_local bool _rxReplaySkip = false;
+static std::atomic<uint64_t> _rxKeepGen(0);
+static std::atomic<long long> _rxKeepAcc(0);   // stage doubles held by the subject slots
+// kept, replayed, missed (no matching slot), aborted replays, plain solve ns / count,
+// seeded solve ns / count, recorded bytes (all keep solves), largest recording
+static std::atomic<long long> _rxKeepCnt[10];
+// per site: replayed, missed, aborted
+static std::atomic<long long> _rxKeepSiteCnt[3 * RK4S_KEEP_SITES];
+static inline void rk4sSiteCnt(int what) {
+  int s = _rxKeepSite;
+  if (s < 0 || s >= RK4S_KEEP_SITES) s = 0;
+  _rxKeepSiteCnt[3 * s + what]++;
+}
+
+static inline bool rk4sBitEq(const double *a, const double *b, size_t n) {
+  return memcmp(a, b, sizeof(double) * n) == 0;
+}
+// the store's budget: a slot holding acc doubles takes n; false (nothing changes) past it
+static inline bool rk4sKeepAccN(long long &acc, long long n) {
+  long long cur = _rxKeepAcc.load();
+  do {
+    if (n > acc && cur - acc + n > RK4S_KEEP_BUDGET) return false;
+  } while (!_rxKeepAcc.compare_exchange_weak(cur, cur - acc + n));
+  acc = n;
+  return true;
+}
+static inline bool rk4sKeepAcc(rk4sKeptSlot &k, long long n) { return rk4sKeepAccN(k.acc, n); }
+// all doubles a slot holds (stages, steps, intervals, rows, key)
+static inline long long rk4sKeepDoubles(const rk4sKeptSlot &k) {
+  return (long long)(k.rec.a.size() + k.rec.h.size() + k.rec.t0.size() + k.iv.size() + k.ivN.size() +
+                     k.ivY.size() + k.ivY0.size() + k.rows.size() + k.par.size() + k.dat.size());
+}
+#include "adjKeep.h"
+// the store (adjKeep.h): a commit copies the scratch into the slot (which keeps its capacity)
+// and charges the slot its doubles
+struct rk4sKeepPol {
+  typedef rk4sKeptSlot Slot;
+  enum { nSlot = 4 };
+  static bool parEq(const double *a, const double *b, size_t n) { return rk4sBitEq(a, b, n); }
+  static void move(Slot &S, const Slot &T) {
+    if (S.ok && S.gen > T.gen) return;
+    const long long nd = rk4sKeepDoubles(T);
+    if (!rk4sKeepAcc(S, nd)) return;
+    S = T;
+    S.acc = nd;
+  }
+};
+static adjKeepStore<rk4sKeepPol> _rxKs;
+typedef adjKeepStore<rk4sKeepPol>::Sub rk4sKeptSub;
+// Data identity of a kept solve: everything of the subject's event table and
+// covariates (and the rx-level options) its forward reads, so a kept solve replays only
+// for the same inputs; ints as doubles.  The stop records of modeled rates / durations
+// are written by the solve from their start records (dose, time: skipped).  The sort
+// order is data only without run-time sorting.
+static void rxKeepDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
+                   std::vector<double> &d) {
+  const int n = ind->n_all_times_orig > 0 ? ind->n_all_times_orig : ind->n_all_times, nc = op->ncov;
+  const bool cov = nc > 0 && ind->cov_ptr != NULL;
+  d.clear();
+  const double h[] = {(double)n, (double)nc, (double)cov, (double)rx->needSort, (double)op->do_par_cov,
+                      (double)op->is_locf, (double)op->instant_backward, (double)op->keep_interp,
+                      (double)rx->safeZero, (double)rx->safeLog, (double)rx->safePow, (double)rx->useStdPow,
+                      (double)rx->sumType, (double)rx->prodType, rx->stateTrimU, rx->stateTrimL,
+                      (double)(ind->infPair != NULL), (double)(ind->pkSkip != NULL),
+                      (double)(ind->doseRow != NULL), (double)(ind->addlParent != NULL)};
+  d.insert(d.end(), h, h + sizeof(h) / sizeof(double));
+  for (int k = 0; k < nc; ++k) {
+    d.push_back(op->par_cov != NULL ? (double)op->par_cov[k] : -1.0);
+    d.push_back(op->par_cov_interp != NULL ? (double)op->par_cov_interp[k] : -1.0);
+  }
+  for (int i = 0; i < n; ++i) {
+    const int ev = ind->evid[i];
+    bool mod = false;
+    if (isDose(ev)) {
+      int wh, c, wh100, whI, wh0;
+      getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+      mod = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
+    }
+    d.push_back((double)ev); d.push_back(ind->ii[i]);
+    d.push_back(mod ? 0.0 : ind->all_times[i]); d.push_back(mod ? 0.0 : ind->dose[i]);
+  }
+  if (cov) d.insert(d.end(), ind->cov_ptr, ind->cov_ptr + (size_t)nc * n);
+  const int *opt[] = {ind->infPair, ind->pkSkip, ind->doseRow, ind->addlParent,
+                      rx->needSort == 0 ? ind->ix : NULL};
+  for (const int *a : opt) if (a != NULL) for (int i = 0; i < n; ++i) d.push_back((double)a[i]);
+}
+static thread_local std::vector<double> _rxKeepDatT;   // this solve's data identity
+// what: 0 off (frees the store), 1 keep plain solves of `model` for n subjects, 2 replay on
+// (serial: commits what the threads still hold), 3 replay off, 5 this thread's class n (0
+// inner slots, 1 slot 2, -1 none, -2 the global one), 6 the global class n (serial: commits
+// first), 7 seeded solves keep (n != 0) into slot 3, 8 stats site n, 10 forward-map id n of
+// `model` (0 clears; reset by 0 and 1), 11 verify mode n (tests).  Other values do nothing.
+extern "C" void rxode2AdjKeep(int what, t_dydt model, int n) {
+  if (what <= 2) _rxReplaySkip = false;   // left set by a solve that did not return
+  if (what == 0 || what == 1)
+    for (int i = 0; i < RK4S_KEEP_FID; ++i) { _rxKeepFidM[i] = NULL; _rxKeepFid[i] = 0; }
+  if (what == 0) {
+    _rxKeepModel = NULL; _rxReplayOn = false; _rxKeepSeed = false; _rxKeepCls = 0; _rxKeepSite = 0;
+    std::vector<rk4sKeptSub>().swap(_rxKs.sub);
+    std::vector<adjKeepStore<rk4sKeepPol>::Thr>().swap(_rxKs.thr);
+    _rxKeepAcc = 0;
+  } else if (what == 1) {
+    _rxKeepModel = model;
+    _rxKeepSeed = false; _rxKeepCls = 0;
+    if ((int)_rxKs.sub.size() != n) std::vector<rk4sKeptSub>(n < 0 ? 0 : (size_t)n).swap(_rxKs.sub);
+    for (rk4sKeptSub &k : _rxKs.sub) {
+      for (rk4sKeptSlot &s : k.s) { s.ok = false; s.acc = 0; }
+      k.own = -1;
+    }
+    _rxKeepAcc = 0;
+    if (_rxKs.thr.size() != ADJ_KEEP_THR) std::vector<adjKeepStore<rk4sKeepPol>::Thr>(ADJ_KEEP_THR).swap(_rxKs.thr);
+    for (auto &t : _rxKs.thr) {
+      t.sub[0] = t.sub[1] = -1;
+      for (rk4sKeptSlot &s : t.s) { s.ok = false; s.acc = 0; }
+    }
+  } else if (what == 2) {
+    _rxReplayOn = _rxKeepModel != NULL;
+    _rxKs.commitAll();
+  } else if (what == 3) {
+    _rxReplayOn = false;
+  } else if (what == 5) {
+    _rxKeepTcls = n;
+  } else if (what == 6) {
+    _rxKs.commitAll();
+    _rxKeepCls = n;
+  } else if (what == 7) {
+    _rxKeepSeed = n != 0 && _rxKeepModel != NULL;
+  } else if (what == 8) {
+    _rxKeepSite = n;
+  } else if (what == 11) {
+    _rxKeepVer = n != 0;
+  } else if (what == 10 && model != NULL) {
+    int j = -1;
+    for (int i = 0; i < RK4S_KEEP_FID; ++i) {
+      if (_rxKeepFidM[i] == model) { j = i; break; }
+      if (j < 0 && _rxKeepFidM[i] == NULL) j = i;
+    }
+    if (j >= 0) { _rxKeepFidM[j] = n != 0 ? model : NULL; _rxKeepFid[j] = n; }
+  }
+}
+// .Call (tests): rxode2AdjKeep with the model given by its trans
+extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
+  t_dydt fn = NULL;
+  if (trans != R_NilValue && Rf_length(trans) >= 20)
+    fn = (t_dydt) R_GetCCallable(CHAR(STRING_ELT(trans, 0)), CHAR(STRING_ELT(trans, 3)));
+  rxode2AdjKeep(Rf_asInteger(whatS), fn, Rf_asInteger(nS));
+  return R_NilValue;
+}
+// .Call: verify mode counts (equal, differ, not compared); reset = TRUE zeroes them
+extern "C" SEXP _rxode2_rxAdjKeepVerStats(SEXP reset) {
+  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+  for (int i = 0; i < 3; ++i) REAL(r)[i] = (double)_rxKeepVerCnt[i].load();
+  if (Rf_asLogical(reset) == 1) for (int i = 0; i < 3; ++i) _rxKeepVerCnt[i] = 0;
+  UNPROTECT(1);
+  return r;
+}
+// .Call: kept, replayed, missed, aborted, plain solve s / count, seeded solve s / count, the
+// store's bytes, (index 9 unused), largest recording bytes, then per site (replayed, missed,
+// aborted); reset = TRUE zeroes the counters
+extern "C" SEXP _rxode2_rxAdjKeepStats(SEXP reset) {
+  SEXP r = PROTECT(Rf_allocVector(REALSXP, 11 + 3 * RK4S_KEEP_SITES));
+  for (int i = 0; i < 8; ++i) REAL(r)[i] = (double)_rxKeepCnt[i].load();
+  REAL(r)[9] = (double)_rxKeepCnt[8].load(); REAL(r)[10] = (double)_rxKeepCnt[9].load();
+  REAL(r)[4] *= 1e-9; REAL(r)[6] *= 1e-9;
+  for (int i = 0; i < 3 * RK4S_KEEP_SITES; ++i) REAL(r)[11 + i] = (double)_rxKeepSiteCnt[i].load();
+  double b = 0;
+  _rxKs.each([&](const rk4sKeptSlot &s) {
+    b += 8.0 * (s.rec.a.capacity() + s.rec.h.capacity() + s.rec.t0.capacity() + s.iv.capacity() +
+                s.ivN.capacity() + s.ivY.capacity() + s.ivY0.capacity() + s.rows.capacity() +
+                s.par.capacity());
+  });
+  REAL(r)[8] = b;
+  if (Rf_asLogical(reset) == 1) {
+    for (int i = 0; i < 10; ++i) _rxKeepCnt[i] = 0;
+    for (int i = 0; i < 3 * RK4S_KEEP_SITES; ++i) _rxKeepSiteCnt[i] = 0;
+  }
+  UNPROTECT(1);
+  return r;
+}
+// a steady-state dose in this subject's record (more: also an on/off or ondose record)
+static bool rk4sIndHasSs(rx_solving_options_ind *ind, bool more = false) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    int ev = getEvid(ind, ind->ix[i]);
+    if (!isDose(ev)) continue;
+    int wh, cmt, wh100, whI, wh0; getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    if (wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SS2 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF ||
+        (more && (wh0 == EVID0_OFF || wh0 == EVID0_ONDOSE)))
+      return true;
+  }
+  return false;
+}
+// keepable subject: no steady state, on/off, delay, modeled times or linCmt
+static bool rk4sKeepEvOk(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind) {
+  return !(op->hasDelay || rx->nMtime > 0 || (rx->needSort & needSortAlag) ||
+           op->numLin + op->numLinSens + op->numLinCarry != 0) && !rk4sIndHasSs(ind, true);
+}
+// key: par at t0, the data identity, and every option the forward reads (ATOL, RTOL,
+// tolFactor, H0, HMAX, HMIN, mxstep, stiff, errNeq; the recorded states); stiff2, delay,
+// mtime, alag sort and linCmt are not kept
+static void rk4sKeyPut(rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *op,
+                       rx_solving_options_ind *ind, int nRec, t_dydt model) {
+  rxMemAssign(adjointKeep, k.par, ind->par_ptr, ind->par_ptr + rx->npars);
+  k.dat = _rxKeepDatT;
+  k.atol = op->ATOL; k.rtol = op->RTOL; k.tolF = ind->tolFactor; k.h0 = op->H0; k.hmax = ind->HMAX;
+  k.hmin = op->HMIN;
+  k.nRec = nRec; k.errNeq = op->errNeq; k.stiff = op->stiff; k.mxstep = op->mxstep;
+  k.nTimes = ind->n_all_times; k.model = model;
+}
+static bool rk4sKeyEq(const rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *op,
+                      rx_solving_options_ind *ind, int nRec) {
+  return k.ok && k.nRec == nRec && k.errNeq == op->errNeq && k.par.size() == (size_t)rx->npars &&
+    k.stiff == op->stiff && k.mxstep == op->mxstep && k.nTimes == ind->n_all_times &&
+    rk4sBitEq(k.par.data(), ind->par_ptr, k.par.size()) &&
+    rk4sBitEq(&k.atol, &op->ATOL, 1) && rk4sBitEq(&k.rtol, &op->RTOL, 1) &&
+    rk4sBitEq(&k.tolF, &ind->tolFactor, 1) && rk4sBitEq(&k.h0, &op->H0, 1) &&
+    rk4sBitEq(&k.hmax, &ind->HMAX, 1) && rk4sBitEq(&k.hmin, &op->HMIN, 1) &&
+    k.dat.size() == _rxKeepDatT.size() && rk4sBitEq(k.dat.data(), _rxKeepDatT.data(), k.dat.size());
+}
+// the keep model (what 1); this thread's class (what 5 / 6); replay on (what 2 / 3)
+static inline bool rk4sKeepIsModel(t_dydt m) { return m != NULL && m == _rxKeepModel; }
+static inline int rk4sKeepCls() { return _rxKeepTcls >= -1 ? _rxKeepTcls : _rxKeepCls; }
+static inline bool rk4sKeepReplayOn() { return _rxReplayOn && !_rxReplaySkip; }
+// a slot's recording memory released (not kept)
+static inline void rk4sKeepFree(rk4sKeptSlot &k) {
+  k.ok = false;
+  rk4sKeepAcc(k, 0);
+  { rk4s_rec e; std::swap(k.rec, e); }
+  std::vector<double>().swap(k.iv); std::vector<size_t>().swap(k.ivN);
+  std::vector<double>().swap(k.ivY); std::vector<double>().swap(k.ivY0); std::vector<double>().swap(k.rows);
+}
+static inline void rk4sKeepClear(rk4sKeptSlot &k, int s, int nRec) {
+  k.ok = false;
+  rk4sKeepAcc(k, 0);
+  k.rec.clear(); k.rec.s = s; k.rec.nq = nRec; k.rec.composite = 0;
+  k.iv.clear(); k.ivN.clear(); k.ivY.clear(); k.ivY0.clear();
+}
+
+// reuse: pick the slot this solve keeps into (keepS; keepA: a seeded solve, steps stay in
+// rec) or the one it replays (repS: this model's recording, or another model's with the same
+// nonzero forward-map id); all states recorded
+static __attribute__((noinline)) void rk4sKeepBegin(rx_solve *rx, rx_solving_options *op,
+                                                    rx_solving_options_ind *ind, int solveid, int adj,
+                                                    t_dydt model, const rksTableau &T,
+                                                    int nAll, int nRec, int eff, rk4sKeptSlot *&keepS,
+                                                    bool &keepA, const rk4sKeptSlot *&repS, rk4s_rec &rec) {
+  const bool replay = rk4sKeepReplayOn();
+  const int cls = rk4sKeepCls();
+  const bool kPlain = !adj && rk4sKeepIsModel(model) && (cls == 0 || cls == 1), kSeed = adj && _rxKeepSeed;
+  if (!(replay || kPlain || kSeed)) return;
+  if (solveid < 0 || solveid >= (int)_rxKs.sub.size() || op->stiff2 > 0 || T.rosenbrock ||
+      T.implicitRK || nAll != nRec || nAll != eff || !rk4sKeepEvOk(rx, op, ind)) {
+    if (replay) { _rxKeepCnt[2]++; rk4sSiteCnt(1); }
+    return;
+  }
+  rk4sKeptSub &K = _rxKs.sub[(size_t)solveid];
+  const int tn = _rxKs.tid();
+  _rxKs.ownFirst(rx, ind, solveid, tn);   // another thread's scratch of this subject first
+  rxKeepDataPut(rx, op, ind, _rxKeepDatT);
+  if (replay) {
+    // another model replays only with the same forward-map id
+    auto pick = [&](const rk4sKeptSlot &s) {
+      if (repS != NULL || !rk4sKeyEq(s, rx, op, ind, nRec) || s.rec.s != T.s) return;
+      if (s.model != model && !(rk4sFid(s.model) != 0 && rk4sFid(s.model) == rk4sFid(model))) return;
+      repS = &s;
+    };
+    _rxKs.eachSub(K, pick);
+    if (repS != NULL && _rxKeepVer) {   // verify: solve fresh, keep into the scratch, compare
+      _rxKeepVerS = repS; repS = NULL;
+      keepS = &_rxKeepVerV; keepA = adj != 0;
+      rk4sKeepClear(*keepS, T.s, nRec);
+      keepS->rec.cap = keepA ? 0 : RK4S_KEEP_CAP;
+      rk4sKeyPut(*keepS, rx, op, ind, nRec, model);
+      return;
+    }
+    if (repS != NULL) {
+      if (adj) {
+        rec.h.reserve(repS->rec.h.size());
+        rec.t0.reserve(repS->rec.t0.size());
+        rec.a.reserve(repS->rec.a.size());
+      }
+      return;
+    }
+    _rxKeepCnt[2]++; rk4sSiteCnt(1);
+  }
+  if (kSeed) {
+    keepS = &K.s[3]; keepA = true;
+  } else if (kPlain && cls == 1) {
+    keepS = &K.s[2];
+  } else if (kPlain) {
+    if (tn >= 0) {
+      keepS = &_rxKs.scratch(rx, solveid, tn);
+    } else {
+      keepS = &K.s[K.s[0].gen <= K.s[1].gen ? 0 : 1];   // the subject's older slot
+    }
+  } else {
+    return;
+  }
+  rk4sKeepClear(*keepS, T.s, nRec);
+  keepS->rec.cap = keepA ? 0 : RK4S_KEEP_CAP;
+  rk4sKeyPut(*keepS, rx, op, ind, nRec, model);
+}
+// a kept interval: its start state (before the interval), then times, step count and end
+// state (after it)
+static __attribute__((noinline)) void rk4sKeepIv0(rk4sKeptSlot &K, const double *yp, int nRec) {
+  K.ivY0.insert(K.ivY0.end(), yp, yp + nRec);
+}
+// false: the recording passed the cap and is dropped (its memory freed)
+static __attribute__((noinline)) bool rk4sKeepIv(rk4sKeptSlot &K, const rk4s_rec &r, double a, double b,
+                                                 const double *yp, int nRec) {
+  if (r.over || r.a.size() + 2 * r.h.size() + K.iv.size() + K.ivN.size() + K.ivY.size() + K.ivY0.size() >
+      RK4S_KEEP_CAP) {
+    K.ok = false;
+    rk4sKeepAcc(K, 0);
+    std::vector<double>().swap(K.rec.a);
+    K.rec.clear(); K.rec.h.shrink_to_fit(); K.rec.t0.shrink_to_fit();
+    return false;
+  }
+  K.iv.push_back(a); K.iv.push_back(b);
+  K.ivN.push_back(r.nStep());
+  K.ivY.insert(K.ivY.end(), yp, yp + nRec);
+  return true;
+}
+// a replayed interval: copy its kept steps (into rec when adj) and end state; false when
+// the times or the start state differ.  Another model's recording is a candidate only with
+// the same nonzero forward-map id (fwdid, rk4sKeepBegin), so a replay is bitwise a fresh
+// solve of this model and needs no re-step check
+static __attribute__((noinline)) bool rk4sReplayIv(const rk4sKeptSlot &R, size_t &k, double a, double b,
+                                                   const rksTableau &T, int nRec, rk4s_rec &rec, double *yp,
+                                                   bool adj) {
+  if (k >= R.ivN.size() || !rk4sBitEq(&R.iv[2 * k], &a, 1) || !rk4sBitEq(&R.iv[2 * k + 1], &b, 1) ||
+      !rk4sBitEq(&R.ivY0[k * nRec], yp, nRec))
+    return false;
+  const int s = T.s;
+  size_t n0 = k ? R.ivN[k - 1] : 0, n1 = R.ivN[k], w = (size_t)s * nRec;
+  if (adj) {
+    rec.h.insert(rec.h.end(), R.rec.h.begin() + n0, R.rec.h.begin() + n1);
+    rec.t0.insert(rec.t0.end(), R.rec.t0.begin() + n0, R.rec.t0.begin() + n1);
+    rec.a.insert(rec.a.end(), R.rec.a.begin() + n0 * w, R.rec.a.begin() + n1 * w);
+  }
+  std::copy(R.ivY.begin() + k * nRec, R.ivY.begin() + (k + 1) * nRec, yp);
+  k++;
+  return true;
+}
+// verify mode: the fresh solve (V) against the recording it would have replayed (R)
+static void rk4sKeepVerify(const rk4sKeptSlot &V, const rk4sKeptSlot &R, int nRec) {
+  auto eqd = [](const std::vector<double> &a, const std::vector<double> &b) {
+    return a.size() == b.size() && (a.empty() || rk4sBitEq(a.data(), b.data(), a.size()));
+  };
+  if (!V.ok || V.rec.over) { _rxKeepVerCnt[2]++; return; }
+  const bool eq = eqd(V.rec.h, R.rec.h) && eqd(V.rec.t0, R.rec.t0) && eqd(V.rec.a, R.rec.a) &&
+    eqd(V.iv, R.iv) && V.ivN == R.ivN && eqd(V.ivY, R.ivY) && eqd(V.ivY0, R.ivY0) &&
+    eqd(V.rows, R.rows) && V.nRec == nRec;
+  _rxKeepVerCnt[eq ? 0 : 1]++;
+}
+// end of the time loop: a replay writes the kept rows (false: it left the kept intervals);
+// a kept solve that succeeded commits (a seeded one: keepFin, its steps are swapped in from
+// rec once the solve no longer needs them, rk4sKeepFin)
+static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_solving_options_ind *ind,
+                                                  rk4sKeptSlot *keepS, bool keepA, const rk4sKeptSlot *repS,
+                                                  bool repOk, bool solveOk, int nRec, const rk4s_rec &rec,
+                                                  bool &keepFin) {
+  if (repS != NULL) {
+    if (!repOk || ind->n_all_times != repS->nTimes) return false;
+    for (int k = 0; k < ind->n_all_times; ++k)
+      std::copy(repS->rows.begin() + (size_t)k * nRec, repS->rows.begin() + (size_t)(k + 1) * nRec,
+                getSolve(k));
+    _rxKeepCnt[1]++; rk4sSiteCnt(0);
+    return true;
+  }
+  if (keepA && rec.a.size() > RK4S_KEEP_CAP) return true;   // too big to keep
+  const rk4s_rec &kr = keepA ? rec : keepS->rec;
+  long long b = 8LL * (long long)kr.a.size();
+  _rxKeepCnt[8] += b;
+  for (long long m = _rxKeepCnt[9].load(); b > m && !_rxKeepCnt[9].compare_exchange_weak(m, b);) {}
+  // a subject slot (class 1, seeded) that keeps nothing is freed (below); the thread
+  // scratches keep their capacity (hot by design)
+  const bool sub = !_rxKs.sub.empty() && keepS >= &_rxKs.sub.front().s[0] && keepS <= &_rxKs.sub.back().s[3];
+  if (solveOk && ind->n_all_times == keepS->nTimes && keepS->ivN.size() * 2 == keepS->iv.size()) {
+    rxMemResize(adjointKeep, keepS->rows, (size_t)ind->n_all_times * nRec);
+    for (int k = 0; k < ind->n_all_times; ++k)
+      std::copy(getSolve(k), getSolve(k) + nRec, keepS->rows.begin() + (size_t)k * nRec);
+    // all its doubles: at most the per-solve cap (plus the rows); every slot (subject or
+    // thread scratch) counts against the store budget
+    // (the verify-mode scratch is not counted: what 1 zeroes the budget but cannot reach the
+    // other threads' thread_local scratch, so its share would drift the budget)
+    const long long nd = rk4sKeepDoubles(*keepS) +
+      (keepA ? (long long)(rec.a.size() + rec.h.size() + rec.t0.size()) : 0);
+    const bool ver = keepS == &_rxKeepVerV;
+    if ((keepA || nd <= (long long)(RK4S_KEEP_CAP + keepS->rows.size())) &&
+        (ver || rk4sKeepAcc(*keepS, nd))) {
+      keepS->gen = ++_rxKeepGen;
+      keepS->ok = !keepA;
+      keepFin = keepA;
+      _rxKeepCnt[0]++;
+      return true;
+    }
+  }
+  // not kept (budget refused, over the per-solve cap, failed solve)
+  if (sub) rk4sKeepFree(*keepS);
+  return true;
+}
+
+
+static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
+                        t_dydt c_dydt, t_update_inis u_inis) {
   clock_t t0 = clock();
+  const auto _wt0 = std::chrono::steady_clock::now();
+  const t_dydt dydt0 = c_dydt;
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -9315,6 +9866,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // rx__sens_* compartments have d/dt=0 -> they stay 0); we RECORD only the
   // nBase base-state stages the backward sweep needs.
   int adj = op->adjoint;
+  // a slot-less expansion is reversed only by a seeded sweep (see rk4s_backward_fill)
+  if (adj && !rk4sSeedActive() && op->adjSensOff + op->adjNbase * op->adjNp > eff) adj = 0;
   int nAll = neqOde;                          // full state advanced each step
   int nRec = adj ? op->adjNbase : neqOde;     // base states recorded per stage
   double *yp;
@@ -9331,6 +9884,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   rec.nq = nRec;
   rec.composite = (op->stiff2 > 0) ? 1 : 0;   // AutoSwitch composite (dop853s+ros4s)
   std::vector<double> scratch;
+  // reuse: keep this solve (keepS) or replay a kept one (repS)
+  rk4sKeptSlot *keepS = NULL;
+  const rk4sKeptSlot *repS = NULL;
+  size_t repK = 0;
+  bool repBad = false, keepA = false, keepFin = false;
+  _rxKeepVerS = NULL;
+  if (_rxKeepModel != NULL)
+    rk4sKeepBegin(rx, op, ind, solveid, adj, dydt0, T, nAll, nRec, eff, keepS, keepA, repS, rec);
   std::vector<size_t> boundary(ind->n_all_times, 0);  // cumulative steps at each stored time
   std::vector<size_t> boundaryDose(ind->n_all_times, 0); // # doses recorded when each time was stored
   std::vector<size_t> boundarySs2(ind->n_all_times, 0);  // # ss2 events recorded when each time was stored
@@ -9376,6 +9937,17 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // lambda^T dY_ss/dp there, then resets lambda := 0.
   std::vector<size_t> ss1Steps; std::vector<rk4s_ss1Ev> ss1Evs;
 
+  // one interval [a, b] from yp: replayed from repS, else stepped (recorded, kept)
+  auto stepIv = [&](double a, double b) {
+    if (repS != NULL) {
+      repBad = repBad || !rk4sReplayIv(*repS, repK, a, b, T, nRec, rec, yp, adj);
+      return;
+    }
+    if (keepS) rk4sKeepIv0(*keepS, yp, nRec);
+    rk4s_rec *rr = (keepS && !keepA) ? &keepS->rec : (adj ? &rec : NULL);
+    rks_step_interval(ind, op, c_dydt, neq, T, nAll, nRec, yp, a, b, rr, scratch);
+    if (keepS && !rk4sKeepIv(*keepS, *rr, a, b, yp, nRec)) keepS = NULL;
+  };
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
@@ -9413,7 +9985,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
               preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
               if (nAll > 0) {
-                  rks_step_interval(ind, op, c_dydt, neq, T, nAll, nRec, yp, xp, ind->extraDoseNewXout, adj ? &rec : NULL, scratch);
+                  stepIv(xp, ind->extraDoseNewXout);
               }
               copyLinCmt(neq, ind, op, yp);
               const char* err_msg = "rk4s failed";
@@ -9447,7 +10019,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
           if (nAll > 0) {
-              rks_step_interval(ind, op, c_dydt, neq, T, nAll, nRec, yp, xp, xout, adj ? &rec : NULL, scratch);
+              stepIv(xp, xout);
           }
           copyLinCmt(neq, ind, op, yp);
           const char* err_msg = "rk4s failed";
@@ -9709,6 +10281,17 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind->solvedIdx = i;
   }
 
+  if ((repS != NULL || keepS != NULL) &&
+      !rk4sKeepEnd(op, ind, keepS, keepA, repS, !repBad && repK == (repS ? repS->ivN.size() : 0) &&
+                   !ssActive && !ss2Active && !ssCont, !localBadSolve && ind->err == 0, nRec, rec, keepFin)) {
+    // a replay that left the kept intervals solves again without it
+    _rxKeepCnt[3]++; rk4sSiteCnt(2);
+    _rxReplaySkip = true;
+    ind_rk4s_00(rx, op, solveid, neq, dydt0, u_inis);
+    _rxReplaySkip = false;
+    return;
+  }
+
   // Record one steady-state period's flow (from the PEAK = dose(trough)) for the
   // backward IC-term monodromy.  Done once here on a copy so the actual solve is
   // untouched; only for the table-driven explicit path (not composite/implicit/
@@ -9799,7 +10382,22 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     _rxAdjLagDydt = NULL;
   }
 
+  if (keepFin) {   // a kept seeded solve: its steps (read-only since the forward pass)
+    keepS->rec.h.swap(rec.h); keepS->rec.t0.swap(rec.t0); keepS->rec.a.swap(rec.a);
+    keepS->ok = true;
+  }
+  if (_rxKeepVerS != NULL) rk4sKeepVerify(_rxKeepVerV, *_rxKeepVerS, nRec);
   ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  long long _ns = (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::steady_clock::now() - _wt0).count();
+  _rxKeepCnt[adj ? 6 : 4] += _ns;
+  _rxKeepCnt[adj ? 7 : 5]++;
+}
+
+extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
+                           t_dydt c_dydt, t_update_inis u_inis) {
+  rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+  rk4sOnLay(op, [&](rx_solving_options *o) { ind_rk4s_00(rx, o, solveid, neq, c_dydt, u_inis); });
 }
 
 extern "C" void ind_rk4s(rx_solve *rx, int solveid,
@@ -9924,5 +10522,117 @@ extern "C" SEXP _rxode2_rxAdjSeedFixedGet(void) {
   return ret;
 }
 
-#endif // IN_PAR_SOLVE
+// Test hook: re-solve every subject of the set-up solve (rxSolve(.setupOnly = 1L)) in an
+// OpenMP team of nThreads, each subject on its thread's own adjoint state
+// (rxode2AdjTlsBegin(inherit)) with its own seed callback, cover and layout.
+// specs[[id + 1]]: list(cover = nObs x nBase row-major, lay = NULL or the RXADJ_LAY_N
+// layout); gLay: NULL or a layout put into the global op for the drive.  Returns
+// list(grad = nsub x np, ok, nObs, tid = the OpenMP thread of each subject).
+struct rk4sTlsSub {
+  const double *cov = NULL; R_xlen_t nCov = 0;
+  int np = 0, nObs = -1, tid = 0;
+  bool layOn = false;
+  int lay[RXADJ_LAY_N] = {0};
+};
+static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs, int neq,
+                     double *cover, int nBase, void *ctx) {
+  (void)cSub; (void)tObs; (void)zObs; (void)neq;
+  rk4sTlsSub &S = *(rk4sTlsSub *)ctx;
+  S.nObs = nObs;
+  if ((R_xlen_t)nObs * nBase != S.nCov) return 1;
+  std::copy(S.cov, S.cov + S.nCov, cover);
+  return 0;
+}
+static SEXP rk4sTlsEl(SEXP l, const char *nm) {
+  SEXP n = Rf_getAttrib(l, R_NamesSymbol);
+  for (int i = 0; i < Rf_length(l); ++i) if (!strcmp(CHAR(STRING_ELT(n, i)), nm)) return VECTOR_ELT(l, i);
+  return R_NilValue;
+}
+extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS, SEXP gLayS) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
+  rx_solving_options *op = rx->op;
+  const int nsolve = (int)(rx->nsim * rx->nsub);
+  if (Rf_length(specs) != nsolve) Rf_error("one spec per subject");
+  int nt = Rf_asInteger(nThreadsS), inherit = Rf_asInteger(inheritS);
+  if (nt < 1) nt = 1;
+  if (op->cores > 0 && nt > op->cores) nt = op->cores;
+  const bool gOn = !Rf_isNull(gLayS) && TYPEOF(gLayS) == INTSXP && Rf_length(gLayS) == RXADJ_LAY_N;
+  std::vector<rk4sTlsSub> S(nsolve);
+  int np = gOn ? INTEGER(gLayS)[2] : op->adjNp;
+  for (int i = 0; i < nsolve; ++i) {
+    SEXP e = VECTOR_ELT(specs, i), v = rk4sTlsEl(e, "cover");
+    rk4sTlsSub &s = S[i];
+    if (TYPEOF(v) != REALSXP) Rf_error("cover");
+    s.cov = REAL(v); s.nCov = Rf_xlength(v);
+    v = rk4sTlsEl(e, "lay");
+    if (!Rf_isNull(v)) {
+      if (TYPEOF(v) != INTSXP || Rf_length(v) != RXADJ_LAY_N) Rf_error("lay");
+      s.layOn = true;
+      std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
+      if (np <= 0) np = s.lay[2];
+      if (s.lay[0] == 1 && s.lay[2] != np) Rf_error("every layout needs the same np");
+    }
+  }
+  if (np < 0) np = 0;
+  // out rows by subject id, np wide (the sweep writes out[cSub*np])
+  std::vector<double> out((size_t)nsolve * np, 0.0);
+  std::vector<int> ok(nsolve, 0);
+  int gSave[RXADJ_LAY_N];
+  if (gOn) { rxAdjLayGet(op, gSave); rxAdjLaySet(op, INTEGER(gLayS)); }
+  assignFuns();
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nt)
+#endif
+  {
+#ifdef _OPENMP
+    setRxThreadId(omp_get_thread_num());
+#pragma omp for schedule(static, 1)
+#endif
+    for (int pos = 0; pos < nsolve; ++pos) {
+      const int id = rxDriveTeamId(rx, pos);
+      rk4sTlsSub &s = S[id];
+#ifdef _OPENMP
+      s.tid = omp_get_thread_num();
+#endif
+      rxode2AdjTlsBegin(inherit);
+      rxode2AdjSeedSet(rk4sTlsCb, &s, out.data(), ok.data());
+      int lay[RXADJ_LAY_N];
+      if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
+      ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
+      if (s.layOn) rxode2AdjLayoutSwap(op, lay);
+      rxode2AdjTlsEnd();
+    }
+#ifdef _OPENMP
+    setRxThreadId(-1);
+#endif
+  }
+  if (gOn) rxAdjLaySet(op, gSave);
+  rxProtect pr;
+  SEXP grad = pr.protect(Rf_allocMatrix(REALSXP, nsolve, np));
+  SEXP okS = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  SEXP nObs = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  SEXP tid = pr.protect(Rf_allocVector(INTSXP, nsolve));
+  for (int i = 0; i < nsolve; ++i) {
+    for (int p = 0; p < np; ++p) REAL(grad)[i + (R_xlen_t)p * nsolve] = out[(size_t)i * np + p];
+    INTEGER(okS)[i] = ok[i]; INTEGER(nObs)[i] = S[i].nObs; INTEGER(tid)[i] = S[i].tid;
+  }
+  SEXP ret = pr.protect(Rf_allocVector(VECSXP, 4));
+  SEXP nm = pr.protect(Rf_allocVector(STRSXP, 4));
+  const char *nms[4] = {"grad", "ok", "nObs", "tid"};
+  SEXP els[4] = {grad, okS, nObs, tid};
+  for (int i = 0; i < 4; ++i) { SET_VECTOR_ELT(ret, i, els[i]); SET_STRING_ELT(nm, i, Rf_mkChar(nms[i])); }
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
+// Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
+extern "C" SEXP _rxode2_rxAdjOpLay(void) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->op == NULL) return R_NilValue;
+  rxProtect pr;
+  SEXP r = pr.protect(Rf_allocVector(INTSXP, RXADJ_LAY_N));
+  rxAdjLayGet(rx->op, INTEGER(r));
+  return r;
+}
 
+#endif // IN_PAR_SOLVE

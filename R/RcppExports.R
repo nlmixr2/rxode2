@@ -1211,15 +1211,18 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
 #' sized by the recorded period's steps, which take the heap.  Also reports
 #' \code{adjointSsState}, the per-thread heap copy of the state right after a
-#' steady-state dose (\code{neq} doubles per thread).
+#' steady-state dose (\code{neq} doubles per thread), \code{adjointSweep}, the
+#' seeded sweep's per-thread state copies and work, and \code{adjointKeep}, the
+#' keep / replay store (bounded by its budget, 256 MB).  The last two are 0
+#' (a downstream caller turns them on and they do not scale with the solve).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 #' @param np Number of sensitivity parameters (\code{op->adjNp}).
 #' @param cores Number of parallel OMP threads.
 #' @param maxAllTimes Maximum events for any single subject.
-#' @return Named numeric vector with \code{adjointWork} and
-#'   \code{adjointSsState} bytes.
+#' @return Named numeric vector with \code{adjointWork},
+#'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 #' @noRd
 rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
