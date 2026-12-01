@@ -26,6 +26,10 @@
   the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
   their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
   solution, in less time than the generic march; `backward = "generic"` keeps the generic march.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
