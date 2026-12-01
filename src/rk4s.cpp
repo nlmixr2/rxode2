@@ -9526,6 +9526,19 @@ typedef adjKeepStore<rk4sKeepPol>::Sub rk4sKeptSub;
 // for the same inputs; ints as doubles.  The stop records of modeled rates / durations
 // are written by the solve from their start records (dose, time: skipped).  The sort
 // order is data only without run-time sorting.
+static void rxKeepDataPutRecs(rx_solving_options_ind *ind, int n, std::vector<double> &d) {
+  for (int i = 0; i < n; ++i) {
+    const int ev = ind->evid[i];
+    bool mod = false;
+    if (isDose(ev)) {
+      int wh, c, wh100, whI, wh0;
+      getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+      mod = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
+    }
+    d.push_back((double)ev); d.push_back(ind->ii[i]);
+    d.push_back(mod ? 0.0 : ind->all_times[i]); d.push_back(mod ? 0.0 : ind->dose[i]);
+  }
+}
 static void rxKeepDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                    std::vector<double> &d) {
   const int n = ind->n_all_times_orig > 0 ? ind->n_all_times_orig : ind->n_all_times, nc = op->ncov;
@@ -9542,17 +9555,7 @@ static void rxKeepDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_optio
     d.push_back(op->par_cov != NULL ? (double)op->par_cov[k] : -1.0);
     d.push_back(op->par_cov_interp != NULL ? (double)op->par_cov_interp[k] : -1.0);
   }
-  for (int i = 0; i < n; ++i) {
-    const int ev = ind->evid[i];
-    bool mod = false;
-    if (isDose(ev)) {
-      int wh, c, wh100, whI, wh0;
-      getWh(ev, &wh, &c, &wh100, &whI, &wh0);
-      mod = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
-    }
-    d.push_back((double)ev); d.push_back(ind->ii[i]);
-    d.push_back(mod ? 0.0 : ind->all_times[i]); d.push_back(mod ? 0.0 : ind->dose[i]);
-  }
+  rxKeepDataPutRecs(ind, n, d);
   if (cov) d.insert(d.end(), ind->cov_ptr, ind->cov_ptr + (size_t)nc * n);
   const int *opt[] = {ind->infPair, ind->pkSkip, ind->doseRow, ind->addlParent,
                       rx->needSort == 0 ? ind->ix : NULL};
@@ -9899,23 +9902,28 @@ static void rk4sKeepVerify(const rk4sKeptSlot &V, const rk4sKeptSlot &R, int nRe
 // end of the time loop: a replay writes the kept rows (false: it left the kept intervals);
 // a kept solve that succeeded commits (a seeded one: keepFin, its steps are swapped in from
 // rec once the solve no longer needs them, rk4sKeepFin)
+static bool rk4sKeepReplayRows(rx_solving_options *op, rx_solving_options_ind *ind, const rk4sKeptSlot *repS,
+                               bool repOk, int nRec) {
+  if (!repOk || ind->n_all_times != repS->nTimes) return false;
+  for (int k = 0; k < ind->n_all_times; ++k)
+    std::copy(repS->rows.begin() + (size_t)k * nRec, repS->rows.begin() + (size_t)(k + 1) * nRec,
+              getSolve(k));
+  _rxKeepCnt[1]++; rk4sSiteCnt(0);
+  return true;
+}
+// recording bytes: the running total and the largest
+static void rk4sKeepCountBytes(const rk4s_rec &kr) {
+  long long b = 8LL * (long long)kr.a.size();
+  _rxKeepCnt[8] += b;
+  for (long long m = _rxKeepCnt[9].load(); b > m && !_rxKeepCnt[9].compare_exchange_weak(m, b);) {}
+}
 static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_solving_options_ind *ind,
                                                   rk4sKeptSlot *keepS, bool keepA, const rk4sKeptSlot *repS,
                                                   bool repOk, bool solveOk, int nRec, const rk4s_rec &rec,
                                                   bool &keepFin) {
-  if (repS != NULL) {
-    if (!repOk || ind->n_all_times != repS->nTimes) return false;
-    for (int k = 0; k < ind->n_all_times; ++k)
-      std::copy(repS->rows.begin() + (size_t)k * nRec, repS->rows.begin() + (size_t)(k + 1) * nRec,
-                getSolve(k));
-    _rxKeepCnt[1]++; rk4sSiteCnt(0);
-    return true;
-  }
+  if (repS != NULL) return rk4sKeepReplayRows(op, ind, repS, repOk, nRec);
   if (keepA && rec.a.size() > RK4S_KEEP_CAP) return true;   // too big to keep
-  const rk4s_rec &kr = keepA ? rec : keepS->rec;
-  long long b = 8LL * (long long)kr.a.size();
-  _rxKeepCnt[8] += b;
-  for (long long m = _rxKeepCnt[9].load(); b > m && !_rxKeepCnt[9].compare_exchange_weak(m, b);) {}
+  rk4sKeepCountBytes(keepA ? rec : keepS->rec);
   // a subject slot (class 1, seeded, node) that keeps nothing is freed (below): a node slot
   // per subject and node would otherwise hold its recording past the budget; the thread
   // scratches keep their capacity (hot by design)

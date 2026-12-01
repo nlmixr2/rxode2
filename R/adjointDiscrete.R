@@ -1164,11 +1164,22 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxLsodaAdjOpt <- function(polish = NA_integer_, sched = NA_integer_, check = NA_integer_,
-                           blocks = NA_integer_, blockMap = NULL) {
+.rxLsodaAdjOpt <- function(
+  polish = NA_integer_,
+  sched = NA_integer_,
+  check = NA_integer_,
+  blocks = NA_integer_,
+  blockMap = NULL
+) {
   checkmate::assertIntegerish(polish, len = 1)
-  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish), as.integer(sched), as.integer(check),
-        as.integer(blocks), if (is.null(blockMap)) NULL else as.integer(blockMap))
+  .Call(
+    `_rxode2_rxLsodaAdjOpt`,
+    as.integer(polish),
+    as.integer(sched),
+    as.integer(check),
+    as.integer(blocks),
+    if (is.null(blockMap)) NULL else as.integer(blockMap)
+  )
 }
 
 #' Seeded scalar discrete adjoint (one reverse sweep per subject)

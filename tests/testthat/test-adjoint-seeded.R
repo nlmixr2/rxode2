@@ -121,14 +121,37 @@ rxTest({
     )
     .x <- .rxAdjointExpand(.td, .csOral, stiff = .rxAdjointMethodStiff("radauiia5s"))
     .st <- c("depot", "central")
-    .ref <- as.data.frame(rxSolve(rxode2(.td), .pOral, .evOral, method = "liblsoda", atol = 1e-12, rtol = 1e-12,
-                                  returnType = "data.frame", addDosing = FALSE))
+    .ref <- as.data.frame(
+      rxSolve(
+        rxode2(.td),
+        .pOral,
+        .evOral,
+        method = "liblsoda",
+        atol = 1e-12,
+        rtol = 1e-12,
+        returnType = "data.frame",
+        addDosing = FALSE
+      )
+    )
     for (.m in c("radauiia5s", "sdirk43s")) {
       .old <- .rxSetErrNeq(.x$ns)
-      .got <- as.data.frame(rxSolve(rxode2(.x$text), .pOral, .evOral, method = .m, hmin = 0.05,
-                                    returnType = "data.frame", addDosing = FALSE))
+      .got <- as.data.frame(
+        rxSolve(
+          rxode2(.x$text),
+          .pOral,
+          .evOral,
+          method = .m,
+          hmin = 0.05,
+          returnType = "data.frame",
+          addDosing = FALSE
+        )
+      )
       .rxSetErrNeq(.old)
-      expect_lt(.rel(as.matrix(.got[, .st]), as.matrix(.ref[, .st])), if (.m == "radauiia5s") 1e-6 else 1e-4, label = .m)
+      expect_lt(
+        .rel(as.matrix(.got[, .st]), as.matrix(.ref[, .st])),
+        if (.m == "radauiia5s") 1e-6 else 1e-4,
+        label = .m
+      )
       .r <- .seedPair(.td, .pOral, .evOral, .csOral, .m, hmin = 0.05)
       expect_lt(.rel(.r$got, .r$traj), 1e-10, label = paste(.m, "vs trajectory"))
       .fd <- .fdWant(.td, .pOral, .evOral, .csOral, .r$cover, .r$st)
@@ -390,7 +413,8 @@ rxTest({
       })
     }
     .m3 <- rxode2(.rxAdjointExpand(rxode2(.mod3), .kps, slots = FALSE)$text)
-    ev <- et(amt = 100, cmt = "depot", id = 1:2) |> et(amt = 50, time = 6, cmt = "depot", id = 1:2) |>
+    ev <- et(amt = 100, cmt = "depot", id = 1:2) |>
+      et(amt = 50, time = 6, cmt = "depot", id = 1:2) |>
       et(c(0.5, 1, 2, 4, 6, 8, 12, 24), id = 1:2)
     .pp <- data.frame(id = 1:2, lka = log(c(1.2, 0.8)), lcl = log(c(3, 4)), lv = log(c(30, 25)))
     set.seed(5)

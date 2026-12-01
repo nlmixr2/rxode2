@@ -37,7 +37,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lcl = log(3.5), lv = log(25), lq = log(4), lvp = log(60)),
       cs = c("lka", "lcl", "lv"),
-      ev = et(amt = 100, cmt = "depot") |> et(amt = 100, time = 12, cmt = "depot") |>
+      ev = et(amt = 100, cmt = "depot") |>
+        et(amt = 100, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     ),
     infusion = list(
@@ -89,7 +90,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lvm = log(40), lkm = log(2), lv = log(25)),
       cs = c("lka", "lvm", "lkm"),
-      ev = et(amt = 300, cmt = "depot") |> et(amt = 300, time = 12, cmt = "depot") |>
+      ev = et(amt = 300, cmt = "depot") |>
+        et(amt = 300, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     ),
     # forward-sensitivity base (x, S_lka, S_lvm), Michaelis-Menten (S rows couple
@@ -110,7 +112,8 @@ rxTest({
       },
       p = c(lka = log(1.2), lvm = log(40), lkm = log(2), lv = log(25)),
       cs = c("lka", "lvm", "lkm"),
-      ev = et(amt = 300, cmt = "depot") |> et(amt = 300, time = 12, cmt = "depot") |>
+      ev = et(amt = 300, cmt = "depot") |>
+        et(amt = 300, time = 12, cmt = "depot") |>
         et(c(0.5, 2, 8, 12, 16, 24, 48))
     )
   )
@@ -243,7 +246,8 @@ rxTest({
     })
   }
   .oralP <- c(lka = log(1.2), lcl = log(3.5), lv = log(25), lq = log(4), lvp = log(60))
-  .oralEv <- et(amt = 100, cmt = "depot") |> et(amt = 100, time = 12, cmt = "depot") |>
+  .oralEv <- et(amt = 100, cmt = "depot") |>
+    et(amt = 100, time = 12, cmt = "depot") |>
     et(c(0.5, 2, 8, 12, 16, 24, 48))
   .oralCs <- c("lka", "lcl", "lv")
 
@@ -397,7 +401,8 @@ rxTest({
       })
     }
     .p <- c(lka = log(1.2), lvm = log(40), lkm = log(2), lv = log(25))
-    .ev <- et(amt = 300, cmt = "depot") |> et(amt = 300, time = 12, cmt = "depot") |>
+    .ev <- et(amt = 300, cmt = "depot") |>
+      et(amt = 300, time = 12, cmt = "depot") |>
       et(c(0.5, 2, 8, 12, 16, 24, 48))
     .x <- .rxAdjointExpand(rxode2(f), c("lka", "lvm", "lkm"), slots = FALSE)
     .m <- rxode2(.x$text)
@@ -498,7 +503,7 @@ rxTest({
     # extend replay: the kept solve of the narrower model replays into the wide model's split solve,
     # bitwise the fresh split solve (the leading-state forward-map id of the wide model is the
     # narrow model's id)
-    .id <- rxode2:::.rxAdjointFwdId(.nar)
+    .id <- .rxAdjointFwdId(.nar)
     expect_gt(.id, 0)
     .kp(1L, rxModelVars(.nar)$trans, 1L)
     .kp(10L, rxModelVars(.nar)$trans, .id)

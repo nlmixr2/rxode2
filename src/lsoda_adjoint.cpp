@@ -256,6 +256,29 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
 // Schedule replay (stoda hooks): where 0 before an attempt sets the recorded
 // method/order/step (and a recorded restart), 2 accepts the step, 1 applies the
 // recorded transition after the update.  The cursor is the live recording.
+// where 0: the recorded restart (if one begins at step k), method, order and step
+static void lsAdjForceBefore(struct lsoda_context_t *ctx, const lsAdjStep &r, size_t k) {
+  size_t g = lsAdjSegs.size();
+  if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
+    const int neq = ctx->neq;
+    (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
+    _rxC(h) = _lsAdjSchedSegs[g].h0;
+    for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
+    _rxC(nq) = 1;
+    lsAdjRestartStep(ctx);
+  }
+  if (_rxC(meth) != r.meth) {
+    _lsStReplayBad.fetch_add(1);
+    _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
+    cfode(ctx, r.meth);
+  }
+  _rxC(nq) = r.nq;
+  for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
+  lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
+  _rxC(h) = r.h;
+  _rxC(rc) = 1.0;
+  _rxC(ipup) = _rxC(miter);
+}
 extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
   if (!lsAdjActive) return 0;
   size_t k = lsAdjSteps.size();
@@ -263,26 +286,7 @@ extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
   const lsAdjStep &r = _lsAdjSchedSteps[k];
   if (where == 2) return 1;
   if (where == 0) {
-    size_t g = lsAdjSegs.size();
-    if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
-      const int neq = ctx->neq;
-      (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
-      _rxC(h) = _lsAdjSchedSegs[g].h0;
-      for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
-      _rxC(nq) = 1;
-      lsAdjRestartStep(ctx);
-    }
-    if (_rxC(meth) != r.meth) {
-      _lsStReplayBad.fetch_add(1);
-      _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
-      cfode(ctx, r.meth);
-    }
-    _rxC(nq) = r.nq;
-    for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
-    lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
-    _rxC(h) = r.h;
-    _rxC(rc) = 1.0;
-    _rxC(ipup) = _rxC(miter);
+    lsAdjForceBefore(ctx, r, k);
     return 0;
   }
   // where 1: transition
@@ -622,6 +626,15 @@ static inline bool lsNoSplitOn(void) { return lsNoSplitE != 0 && lsNoSplitE == _
 // fallback, so a capped corrector solves again unsplit; 0 the default 24 with the fallback)
 static int _lsTailCap = 24;
 static bool _lsTailFixOn = true;
+// the split-table slot of m (else the first free one, else -1)
+static int lsSplitSlot(t_dydt m) {
+  int j = -1;
+  for (int i = 0; i < LS_SPLIT_N; ++i) {
+    if (_lsSplitM[i] == m) return i;
+    if (j < 0 && _lsSplitM[i] == NULL) j = i;
+  }
+  return j;
+}
 extern "C" void lsSplitSet(int what, t_dydt m, int n) {
   if (what == 20) { _lsTailCap = n > 0 ? n : (n < 0 ? -n : 24); _lsTailFixOn = n >= 0; return; }
   if (what == 18) { lsTailZeroE = n != 0 ? _lsSplitEp.load() : 0; return; }
@@ -629,11 +642,7 @@ extern "C" void lsSplitSet(int what, t_dydt m, int n) {
   _lsSplitEp.fetch_add(1);
   lsTailZeroE = 0; lsNoSplitE = 0;
   if (m == NULL) { for (int i = 0; i < LS_SPLIT_N; ++i) { _lsSplitM[i] = NULL; _lsSplitN[i] = 0; } return; }
-  int j = -1;
-  for (int i = 0; i < LS_SPLIT_N; ++i) {
-    if (_lsSplitM[i] == m) { j = i; break; }
-    if (j < 0 && _lsSplitM[i] == NULL) j = i;
-  }
+  const int j = lsSplitSlot(m);
   if (j < 0) return;
   _lsSplitM[j] = n > 0 ? m : NULL; _lsSplitN[j] = n > 0 ? n : 0;
 }
