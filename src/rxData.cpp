@@ -2133,6 +2133,63 @@ static inline std::string rxSsHoldCmt(const std::string &cur,
   return best;
 }
 
+// Check the compartments rxControl(ssCmt=) names and collect them into `named`
+// (the leading "-" of the negative form removed); returns an error message, or
+// "" when they are fine
+static std::string rxSsHoldNamed(const CharacterVector &ssCmt,
+                                 const CharacterVector &state, int nState,
+                                 bool neg, int linB, int linE,
+                                 std::vector<std::string> &named) {
+  for (int j = 0; j < ssCmt.size(); ++j) {
+    std::string cur = (std::string)ssCmt[j];
+    if (neg) cur = cur.substr(1);
+    if (cur.compare(0, 9, "rx__sens_") == 0) {
+      return "'ssCmt' names compartments, not sensitivities like '" + cur + "'";
+    }
+    int k = 0;
+    while (k < nState && (std::string)state[k] != cur) k++;
+    if (k == nState) {
+      return "'ssCmt' names '" + cur + "', which is not a compartment of the model";
+    }
+    if (neg && k >= linB && k < linE) {
+      return "'ssCmt' cannot leave out the linCmt() compartment '" + cur + "'";
+    }
+    named.push_back(cur);
+  }
+  return "";
+}
+
+// Fill the per-state hold flags from the named compartments; returns an error
+// message, or "" when they are fine.  `any` is set when some state is held
+static std::string rxSsHoldFlags(const CharacterVector &state, int nState,
+                                 const std::vector<std::string> &base,
+                                 const std::unordered_set<std::string> &all,
+                                 const std::vector<std::string> &named,
+                                 bool neg, int linB, int linE,
+                                 std::vector<int> &hold, bool &any) {
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    std::string cmt = rxSsHoldCmt(cur, base, all);
+    bool isNamed = std::find(named.begin(), named.end(), cmt) != named.end();
+    if (k >= linB && k < linE) {
+      // the linCmt() block is always advanced, so it has to be named
+      if (!neg && !isNamed && cur.compare(0, 4, "rx__") != 0) {
+        return "'ssCmt' has to name the linCmt() compartment '" + cur + "'";
+      }
+      continue;
+    }
+    // the positive form leaves out only the model's own compartments and
+    // their sensitivities
+    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
+        cur.compare(0, 9, "rx__sens_") != 0) {
+      continue;
+    }
+    hold[k] = neg ? isNamed : !isNamed;
+    any = any || hold[k];
+  }
+  return "";
+}
+
 // Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
 // error message, or "" when ssCmt is fine
 static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
@@ -2155,44 +2212,12 @@ static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
   int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
   bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
   std::vector<std::string> named;
-  for (int j = 0; j < ssCmt.size(); ++j) {
-    std::string cur = (std::string)ssCmt[j];
-    if (neg) cur = cur.substr(1);
-    if (cur.compare(0, 9, "rx__sens_") == 0) {
-      return "'ssCmt' names compartments, not sensitivities like '" + cur + "'";
-    }
-    int k = 0;
-    while (k < nState && (std::string)state[k] != cur) k++;
-    if (k == nState) {
-      return "'ssCmt' names '" + cur + "', which is not a compartment of the model";
-    }
-    if (neg && k >= linB && k < linE) {
-      return "'ssCmt' cannot leave out the linCmt() compartment '" + cur + "'";
-    }
-    named.push_back(cur);
-  }
+  std::string err = rxSsHoldNamed(ssCmt, state, nState, neg, linB, linE, named);
+  if (!err.empty()) return err;
   std::vector<int> hold(op->neq, 0);
   bool any = false;
-  for (int k = 0; k < nState; ++k) {
-    std::string cur = (std::string)state[k];
-    std::string cmt = rxSsHoldCmt(cur, base, all);
-    bool isNamed = std::find(named.begin(), named.end(), cmt) != named.end();
-    if (k >= linB && k < linE) {
-      // the linCmt() block is always advanced, so it has to be named
-      if (!neg && !isNamed && cur.compare(0, 4, "rx__") != 0) {
-        return "'ssCmt' has to name the linCmt() compartment '" + cur + "'";
-      }
-      continue;
-    }
-    // the positive form leaves out only the model's own compartments and
-    // their sensitivities
-    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
-        cur.compare(0, 9, "rx__sens_") != 0) {
-      continue;
-    }
-    hold[k] = neg ? isNamed : !isNamed;
-    any = any || hold[k];
-  }
+  err = rxSsHoldFlags(state, nState, base, all, named, neg, linB, linE, hold, any);
+  if (!err.empty()) return err;
   if (any) _rxSsHold.swap(hold);
   return "";
 }
@@ -4644,6 +4669,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->doSS   = 0;
   ind->dosenum    = 0;
   ind->err    = 0;
+  ind->errExt = 0;
   ind->idx    = 0;
   ind->ixds   = 0;
   ind->lambda   = 1.0;
@@ -7200,6 +7226,23 @@ static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
   return rxLinCmtPropMask(mv, linOffset, numLin, 2 | 4);
 }
 
+// LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states
+static inline void rxRworkSizes(int stiff, int neq, int &lrw, int &liw) {
+  if (stiff == 107) {
+    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
+    lrw = 22 + 9 * neq + 2 * neq * neq;
+    liw = 30 + neq;
+  } else if (stiff == 106) {
+    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
+     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 30 + neq;
+  } else {
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 20 + neq;
+  }
+}
+
 static int _rxSolveCallN = 0;
 
 // Restore serialized state then run integration + build output data frame.
@@ -7294,19 +7337,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     ensureExtraDosing((int)op->cores);
     int _bneq = (int)op->neq;
     int _lrw, _liw;
-    if (op->stiff == 107) {
-      /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
-      _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
-      _liw = 30 + _bneq;
-    } else if (op->stiff == 106) {
-      /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
-       * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 30 + _bneq;
-    } else {
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 20 + _bneq;
-    }
+    rxRworkSizes(op->stiff, _bneq, _lrw, _liw);
     ensureRworkPool((int)op->cores, _lrw, _liw);
     if (op->stiff >= 110 && op->stiff <= 114) {
       // a restored GPU solve runs on the setup R installed for this model just

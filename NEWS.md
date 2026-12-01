@@ -376,6 +376,11 @@
   With dense output (`dense = TRUE`, and every `delay()` model) the `mtime()`
   record is a stopping point of the integration, so the jump is applied there
   too.
+- A subject's failed-solve reason now has a second word (`errExt`, a new last
+  field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
+  of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
+  more reason bits now that bits 0-29 are nearly all used.
+  The moving-`mtime()` reason is its first extended reason.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.

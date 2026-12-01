@@ -321,13 +321,15 @@ extern "C" SEXP _rxTestSolveWarnStat(SEXP xSEXP) {
   return R_NilValue;
 }
 
-static void rxSolveErrPush(int id, int err);
+static void rxSolveErrPush(int id, int err, int errExt);
 
-// Reset, push the reasons the bits of `err` stand for (no subject), and flush,
-// so a test can read each reason's line.
+// Reset, push the reasons the bits of `err` (and of `errExt`, err's second
+// element) stand for (no subject), and flush, so a test can read each
+// reason's line.
 extern "C" SEXP _rxTestSolveErrPush(SEXP errSEXP) {
   rxSolveWarnReset();
-  rxSolveErrPush(-1, Rf_asInteger(errSEXP));
+  int errExt = (TYPEOF(errSEXP) == INTSXP && Rf_length(errSEXP) > 1) ? INTEGER(errSEXP)[1] : 0;
+  rxSolveErrPush(-1, Rf_asInteger(errSEXP), errExt);
   rxSolveWarnFlush(64);
   return R_NilValue;
 }
@@ -455,29 +457,50 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
   {rxErrIndLinExcept, "Inductive linearization failed with an unhandled exception (most likely out of memory)"},
   {rxErrSolverFail, rxSolverFailText},
   {rxErrVvNotPairs, "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"},
-  {rxErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
+  {rxErrExt, "an extended solve error with no reason recorded"},
 };
+
+// The reasons the bits of a subject's `errExt` stand for (rxErrExt set in
+// err), as {rxExtErr*, text}
+static const rxSolveErrReason rxSolveErrExtReasons[] = {
+  {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
+};
+
+// Push each distinct text of the bits of `bits` in `tab`; the bits with no
+// text are pushed as their code (`fmt`).
+static void rxSolveErrPushTab(int id, int bits, const rxSolveErrReason *tab, size_t n,
+                              const char *fmt) {
+  int known = 0;
+  for (size_t i = 0; i < n; i++) {
+    if (!(bits & tab[i].flag)) continue;
+    known |= tab[i].flag;
+    bool pushed = false;
+    for (size_t j = 0; j < i && !pushed; j++) {
+      pushed = (bits & tab[j].flag) && strcmp(tab[j].text, tab[i].text) == 0;
+    }
+    if (!pushed) rxSolveWarnPush(id, "solve error: %s", tab[i].text);
+  }
+  if (bits & ~known) {
+    rxSolveWarnPush(id, fmt, bits & ~known);
+  }
+}
 
 // Push the reasons a subject's solve failed to the solve-warning aggregator,
 // which names the subjects whatever thread solved them; `id` is the subject's
 // ind->id.  Each distinct text is pushed once; bits with no text, as their code.
 // "solve error", not "could not solve": nlmixr2est retries a failed subject.
-static void rxSolveErrPush(int id, int err) {
-  const size_t n = sizeof(rxSolveErrReasons) / sizeof(rxSolveErrReasons[0]);
-  int known = 0;
-  for (size_t i = 0; i < n; i++) {
-    if (!(err & rxSolveErrReasons[i].flag)) continue;
-    known |= rxSolveErrReasons[i].flag;
-    bool pushed = false;
-    for (size_t j = 0; j < i && !pushed; j++) {
-      pushed = (err & rxSolveErrReasons[j].flag) &&
-        strcmp(rxSolveErrReasons[j].text, rxSolveErrReasons[i].text) == 0;
-    }
-    if (!pushed) rxSolveWarnPush(id, "solve error: %s", rxSolveErrReasons[i].text);
+// With rxErrExt the reasons are errExt's bits; its own text only when errExt
+// has none.
+static void rxSolveErrPush(int id, int err, int errExt) {
+  if ((err & rxErrExt) && errExt != 0) {
+    err &= ~rxErrExt;
+    rxSolveErrPushTab(id, errExt, rxSolveErrExtReasons,
+                      sizeof(rxSolveErrExtReasons) / sizeof(rxSolveErrExtReasons[0]),
+                      "solve error: extended code %d");
   }
-  if (err & ~known) {
-    rxSolveWarnPush(id, "solve error: code %d", err & ~known);
-  }
+  rxSolveErrPushTab(id, err, rxSolveErrReasons,
+                    sizeof(rxSolveErrReasons) / sizeof(rxSolveErrReasons[0]),
+                    "solve error: code %d");
 }
 
 rx_solving_options op_global;
@@ -927,8 +950,6 @@ t_dLag dLagQEs = NULL;
 // index space), avoiding a calcSens2-position -> calcSens-position
 // cross-index map (see `.rxEventSensDerivs()`'s "durQ" table).
 t_dDur dDurQEs = NULL;
-// Moving mtime() tables (`.rxEventSensDerivs()`'s "mt"; see _esMtJump()).
-t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
 
@@ -980,7 +1001,6 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   snprintf(nm, 300, "%sdLagJac", prefix); dLagJacEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdLagQ", prefix); dLagQEs = (t_dLag) R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdDurQ", prefix); dDurQEs = (t_dDur) R_GetCCallable(lib, nm);
-  snprintf(nm, 300, "%sdMt", prefix); dMtEs = (t_dLag) R_GetCCallable(lib, nm);
   _rxEsActive = active;
   _rxEsNState = nState;
   _rxEsNParam = nParam;
@@ -1026,7 +1046,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455332  /* "rES2" */
+#define RX_ES_SHAPE_MAGIC 0x72455331  /* "rES1" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1052,7 +1072,6 @@ typedef struct rxEsShape {
   t_dDur dDurEs;
   t_dDur d2DurEs;
   t_dDur dDurQEs;
-  t_dLag dMtEs;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1090,7 +1109,6 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.dDurEs = dDurEs;
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
-  s.dMtEs = dMtEs;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1129,7 +1147,6 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   dDurEs = s.dDurEs;
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
-  dMtEs = s.dMtEs;
   return 1;
 }
 
@@ -1515,7 +1532,7 @@ void rxUpdateFuns(SEXP trans){
     const char *s_prefix = CHAR(STRING_ELT(trans, 2));
     char s_dLag[300], s_dF[300], s_dRate[300], s_dDur[300], s_d2F[300];
     char s_d2Lag[300], s_d2Rate[300], s_d2Dur[300], s_d3F[300];
-    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300], s_dMt[300];
+    char s_dFQ[300], s_dLagJac[300], s_dLagQ[300], s_dDurQ[300];
     snprintf(s_dLag, 300, "%sdLag", s_prefix);
     snprintf(s_dF, 300, "%sdF", s_prefix);
     snprintf(s_dRate, 300, "%sdRate", s_prefix);
@@ -1529,7 +1546,6 @@ void rxUpdateFuns(SEXP trans){
     snprintf(s_dLagJac, 300, "%sdLagJac", s_prefix);
     snprintf(s_dLagQ, 300, "%sdLagQ", s_prefix);
     snprintf(s_dDurQ, 300, "%sdDurQ", s_prefix);
-    snprintf(s_dMt, 300, "%sdMt", s_prefix);
     dLag = (t_dLag) R_GetCCallable(lib, s_dLag);
     dF = (t_dF) R_GetCCallable(lib, s_dF);
     dLagEs = dLag;   // expose to handle_evid (jump sensitivities)
@@ -1544,7 +1560,6 @@ void rxUpdateFuns(SEXP trans){
     dLagJacEs = (t_dLag) R_GetCCallable(lib, s_dLagJac);
     dLagQEs = (t_dLag) R_GetCCallable(lib, s_dLagQ);
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
-    dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt;
   }
   update_inis =(t_update_inis) R_GetCCallable(lib, s_inis);
@@ -3054,7 +3069,7 @@ static inline void solveWith1PtComposite(int *neq, double *yp, double xout, doub
   bool _failed = (idid <= 0 || ind->rc[0] == -2019 || ind->err != 0);
   if (_failed) {
     bool _stiffStop = (idid == -4);
-    ind->rc[0] = 0; ind->err = 0; *istate = 1; idid = 1;
+    ind->rc[0] = 0; ind->err = 0; ind->errExt = 0; *istate = 1; idid = 1;
     rxSolveDiagClear(ind->id); // the secondary takes over: not a failure
     // yp/xp are the probe's last fully accepted step when the primary is dop853
     // and it got anywhere; otherwise rewind to the interval start.
@@ -5660,7 +5675,7 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
   double tc = ind->timeThread[ind->ix[ind->n_all_times - 1]];
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    if (!isPassObsEs(getEvid(ind, raw))) {
+    if (!isPassObs(getEvid(ind, raw))) {
       tc = ind->timeThread[raw];
       break;
     }
@@ -7535,6 +7550,7 @@ static int rxSegmentAutoSwitchGeneric(rx_solving_options *op,
     bool cont = rxProbeContinues(idid, xp, xout, xpLoc);
     ind->rc[0] = 0;
     ind->err = 0;
+    ind->errExt = 0;
     rxSolveDiagClear(ind->id); // the secondary takes over: not a failure
     *istate = 1;
     idid = 1;
@@ -7619,6 +7635,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
       // rewind when the probe accepted nothing.
       ind->rc[0] = 0;
       ind->err = 0;
+      ind->errExt = 0;
       rxSolveDiagClear(ind->id); // the secondary takes over: not a failure
       *istate = 1;
       double xpLoc = st.xLast;
@@ -8449,6 +8466,7 @@ static int denseSegmentSolve(rx_solve *rx, rx_solving_options *op,
       // but not obs_next, so a re-solved segment kept the probe's fills.
       ind->rc[0] = 0;
       ind->err = 0;
+      ind->errExt = 0;
       rxSolveDiagClear(ind->id); // ros4 takes over: not a failure
       double xpLoc = st.xLast;
       bool continueFrom = (xout > xp) ? (xpLoc > xp && xpLoc < xout)
@@ -8642,7 +8660,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // integration after it sees newind == 2
     bool is_first = is_obs && ind->_newind == 1;
     // a lagged dose's knot (evid 8) closes one too, where its covariates start
-    bool need_seg = is_obs && (is_last || is_first || !isPassObsEs(this_evid));
+    bool need_seg = is_obs && (is_last || is_first || !isPassObs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.
@@ -9810,7 +9828,7 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
                           int jt) {
   ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
-  if (ind->err != 0) rxSolveErrPush(ind->id, ind->err);
+  if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
 }
 
@@ -10334,7 +10352,7 @@ extern "C" void par_solve(rx_solve *rx) {
   uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
   for (uint32_t _sid = 0; _sid < nsubErr; _sid++) {
     rx_solving_options_ind *_indErr = &rx->subjects[_sid];
-    if (_indErr->err != 0) rxSolveErrPush(_indErr->id, _indErr->err);
+    if (_indErr->err != 0) rxSolveErrPush(_indErr->id, _indErr->err, _indErr->errExt);
     rxSolveDiagPush(_indErr->id);
   }
   /* Standalone rxSolve users see one summary line per call instead of a
