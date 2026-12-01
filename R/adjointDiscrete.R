@@ -1043,7 +1043,9 @@
   # with cs and infus: also for modifiers that read only sweep parameters (the engine's
   # window and event-record path)
   .anyMod <- length(cs) && isTRUE(infus) && any(vapply(st, .isAny, logical(1)))
-  if (!any(.dep) && !.anyMod) return(NULL)
+  if (!any(.dep) && !.anyMod) {
+    return(NULL)
+  }
   .nh <- length(hvp)
   .ps <- lapply(.rxSEres(hvp), symengine::S)
   .fr <- function(.e) {
@@ -1051,10 +1053,11 @@
     if (is.null(.r) || !nzchar(.r)) "0" else .r
   }
   .blk <- function(.e) {
-    if (!inherits(.e, "Basic")) return(rep("0", .nh + .nh * .nh))
+    if (!inherits(.e, "Basic")) {
+      return(rep("0", .nh + .nh * .nh))
+    }
     .d1 <- lapply(.ps, function(.p) symengine::D(.e, .p))
-    c(vapply(.d1, .fr, ""),
-      unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
+    c(vapply(.d1, .fr, ""), unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
   }
   .v <- sprintf("%.1f", -(1000 * length(st) + .nh) - 0.5)
   for (k in seq_along(st)) {
@@ -1062,44 +1065,85 @@
     .x <- if (hasIni[k]) get0(st[k], envir = iniEnv, inherits = FALSE)
     .v <- c(.v, if (inherits(.f, "Basic")) .fr(.f) else "1", .blk(.f), .blk(.mod("lag", st[k])), .blk(.x))
   }
-  .rd <- vapply(.ps, function(.p) {
-    any(vapply(st, function(.s) {
-      any(vapply(c("rate", "dur"), function(.w) {
-        .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
-      }, logical(1)))
-    }, logical(1)))
-  }, logical(1))
+  .rd <- vapply(
+    .ps,
+    function(.p) {
+      any(vapply(
+        st,
+        function(.s) {
+          any(vapply(
+            c("rate", "dur"),
+            function(.w) {
+              .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
+            },
+            logical(1)
+          ))
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
   .v <- c(.v, as.character(as.integer(.rd)))
   if (length(cs)) {
     .pc <- lapply(.rxSEres(cs), symengine::S)
     .ks <- which(vapply(st, function(.s) .is("f", .s) || .is("lag", .s), logical(1)))
     .x2 <- function(.e) {
-      if (!inherits(.e, "Basic")) return(rep("0", .nh * length(.pc)))
+      if (!inherits(.e, "Basic")) {
+        return(rep("0", .nh * length(.pc)))
+      }
       unlist(lapply(.ps, function(.h) {
         .d <- symengine::D(.e, .h)
         vapply(.pc, function(.p) .fr(symengine::D(.d, .p)), "")
       }))
     }
-    .v <- c(.v, sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25), as.character(length(.ks)),
-      as.character(.ks - 1L), unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k]))))))
+    .v <- c(
+      .v,
+      sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25),
+      as.character(length(.ks)),
+      as.character(.ks - 1L),
+      unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k])))))
+    )
     if (isTRUE(infus)) {
       .kw <- which(vapply(st, .isAny, logical(1)))
       .d1 <- function(.e, .ps) {
-        if (!inherits(.e, "Basic")) return(rep("0", length(.ps)))
+        if (!inherits(.e, "Basic")) {
+          return(rep("0", length(.ps)))
+        }
         vapply(.ps, function(.p) .fr(symengine::D(.e, .p)), "")
       }
-      .v <- c(.v, sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125), as.character(length(.kw)),
-        as.character(.kw - 1L), unlist(lapply(.kw, function(k) {
+      .v <- c(
+        .v,
+        sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125),
+        as.character(length(.kw)),
+        as.character(.kw - 1L),
+        unlist(lapply(.kw, function(k) {
           .q <- if (.is("rate", st[k])) .mod("rate", st[k]) else .mod("dur", st[k])
           .f <- .mod("f", st[k])
-          c(if (.is("rate", st[k])) "1" else if (.is("dur", st[k])) "2" else "0",
-            if (inherits(.f, "Basic")) .fr(.f) else "1", if (inherits(.q, "Basic")) .fr(.q) else "0",
-            .d1(.f, .pc), .d1(.mod("lag", st[k]), .pc), .d1(.q, .pc), .d1(.q, .ps),
+          c(
+            if (.is("rate", st[k])) {
+              "1"
+            } else if (.is("dur", st[k])) {
+              "2"
+            } else {
+              "0"
+            },
+            if (inherits(.f, "Basic")) .fr(.f) else "1",
+            if (inherits(.q, "Basic")) .fr(.q) else "0",
+            .d1(.f, .pc),
+            .d1(.mod("lag", st[k]), .pc),
+            .d1(.q, .pc),
+            .d1(.q, .ps),
             unlist(lapply(.ps, function(.h) {
-              if (!inherits(.q, "Basic")) return(rep("0", .nh))
+              if (!inherits(.q, "Basic")) {
+                return(rep("0", .nh))
+              }
               .d1(symengine::D(.q, .h), .ps)
-            })), .x2(.q))
-        })))
+            })),
+            .x2(.q)
+          )
+        }))
+      )
     }
   }
   sprintf("rx__adjEv_%d__=%s", seq_along(.v) - 1L, .v)
@@ -2115,17 +2159,217 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' a reset time decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
 #'
+#' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+#' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+#' step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
+#'
 #' @param mode `1` on, `0` off, `NULL` keep
 #' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
 #' @param quadErr `1` includes the parameter quadrature in the backward step-size
 #'   control, `0` leaves it out; `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`
+#' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
+#'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
+#'   forward tolerance); `NA` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_) {
-  .Call(`_rxode2_rxContAdj`, if (is.null(mode)) NULL else as.integer(mode), as.double(tolFac),
-        as.integer(quadErr), PACKAGE = "rxode2")
+.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
+  .Call(
+    `_rxode2_rxContAdj`,
+    if (is.null(mode)) NULL else as.integer(mode),
+    as.double(tolFac),
+    as.integer(quadErr),
+    as.double(decTol),
+    PACKAGE = "rxode2"
+  )
+}
+
+#' Forward-map id of a compiled model (the keep / replay key of the continuous adjoint)
+#'
+#' A hash of what a solve's forward map evaluates: every state's d/dt(), initial value and
+#' dosing modifiers, the assignments they read substituted as one shared expression tree
+#' (so temporaries and redundant parentheses do not count), states and parameters by
+#' position.  Two models with the same id evaluate the same floating-point operations on
+#' the same inputs: a solve kept on one is bitwise a fresh solve of the other.  0 (no
+#' cross-model replay) when the text branches or a forward line reads a variable assigned
+#' twice or before its assignment, or a parameter that also has an in-model assignment
+#' (`ka = 0.5` with `ka` in the parameters: a supplied `ka` overrides the line, so the text
+#' alone does not fix the value).  Jacobian lines (`df(x)/dy(y)`) are roots too: a solver
+#' that uses them (`calc_jac`) steps differently with them.
+#'
+#' With `nLead`, the id of the forward map of the first `nLead` states alone (their d/dt(),
+#' initial values, dosing modifiers and Jacobian rows, with the state count `nLead`): equal
+#' to the full id of a model of those `nLead` states with the same lines, so a recording of
+#' that model is the forward map of this model's leading states.  0 when a leading line
+#' reads a trailing state (the trailing states must never feed the leading ones).
+#' @param object compiled model (or its model variables)
+#' @param nLead NULL, or the number of leading states
+#' @return integer id (0: none)
+#' @noRd
+.rxAdjointFwdId <- function(object, nLead = NULL) {
+  .mv <- rxModelVars(object)
+  .key <- tryCatch(.mv$md5[["parsed_md5"]], error = function(e) NULL)
+  if (!is.null(.key) && !is.null(nLead)) {
+    .key <- paste0(.key, ":", as.integer(nLead))
+  }
+  .hit <- if (!is.null(.key)) get0(.key, envir = .rxAdjointFwdIdCache, inherits = FALSE)
+  if (!is.null(.hit)) {
+    return(.hit)
+  }
+  .id <- tryCatch(.rxAdjointFwdId0(.mv, nLead), error = function(e) 0L)
+  if (!is.null(.key)) {
+    assign(.key, .id, envir = .rxAdjointFwdIdCache)
+  }
+  .id
+}
+.rxAdjointFwdIdCache <- new.env(parent = emptyenv())
+.rxAdjointFwdId0 <- function(mv, nLead = NULL) {
+  .ln <- trimws(sub(";[[:space:]]*$", "", strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]))
+  .ln <- .ln[nzchar(.ln)]
+  if (any(grepl("^(if|else)\\b|^[{}]", .ln))) {
+    return(0L)
+  }
+  .st <- mv$state
+  .nS <- length(.st)
+  if (!is.null(nLead)) {
+    .nS <- as.integer(nLead)
+    if (is.na(.nS) || .nS < 1L || .nS >= length(.st)) return(0L)
+  }
+  .par <- mv$params
+  .m <- regmatches(.ln, regexec("^([^=~]*[^=~[:space:]])[[:space:]]*(=|~)(.*)$", .ln))
+  .def <- new.env(parent = emptyenv()) # plain assignments: their right-hand side
+  .early <- new.env(parent = emptyenv()) # names read before their assignment
+  .twice <- character(0)
+  .root <- list()
+  .read <- function(.e) {
+    for (.v in all.vars(.e)) {
+      if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
+    }
+  }
+  for (.x in .m) {
+    if (length(.x) != 4L) {
+      next
+    }
+    .lhs <- gsub("[[:space:]]", "", .x[2])
+    .e <- str2lang(.x[4])
+    .r <- regmatches(.lhs, regexec("^(d/dt|f|F|alag|lag|rate|dur)[(]([^()]+)[)]$|^([^()]+)[(]0[)]$", .lhs))[[1]]
+    .j <- regmatches(.lhs, regexec("^df[(]([^()]+)[)]/dy[(]([^()]+)[)]$", .lhs))[[1]]
+    if (length(.j)) {
+      # Jacobian entry df(i)/dy(j), j a state or a parameter: one integer index per entry
+      .ji <- match(.j[2], .st)
+      .jj <- match(.j[3], c(.st, .par))
+      if (is.na(.ji) || is.na(.jj)) {
+        return(0L)
+      }
+      if (.ji > .nS) {
+        next
+      } # a trailing state's row
+      if (.jj > .nS && .jj <= length(.st)) {
+        return(0L)
+      } # a leading row reads a trailing state
+      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
+      .read(.e)
+      .root[[.k]] <- .e
+    } else if (length(.r)) {
+      .si <- match(if (nzchar(.r[4])) .r[4] else .r[3], .st)
+      if (!is.na(.si) && .si > .nS) {
+        next
+      } # a trailing state's line
+      .k <- if (nzchar(.r[4])) {
+        paste0("ini:", match(.r[4], .st))
+      } else {
+        paste0(sub("^lag$", "alag", tolower(.r[2])), ":", match(.r[3], .st))
+      }
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
+      .read(.e)
+      .root[[.k]] <- .e
+    } else if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", .lhs)) {
+      if (!is.null(.def[[.lhs]])) {
+        .twice <- c(.twice, .lhs)
+      }
+      .read(.e)
+      assign(.lhs, list(.e), envir = .def)
+    }
+  }
+  # expression nodes interned in first-visit order from the roots
+  .tab <- new.env(parent = emptyenv())
+  .keys <- character(0)
+  .memo <- new.env(parent = emptyenv())
+  .intern <- function(k) {
+    .i <- .tab[[k]]
+    if (is.null(.i)) {
+      .keys[length(.keys) + 1L] <<- k
+      .i <- length(.keys)
+      assign(k, .i, envir = .tab)
+    }
+    .i
+  }
+  .nm <- function(n) {
+    .p <- match(n, .par)
+    if (!is.na(.p)) {
+      return(paste0("p", .p))
+    }
+    .s <- match(n, .st)
+    if (!is.na(.s) && .s > .nS) {
+      stop("a leading line reads a trailing state")
+    }
+    if (!is.na(.s)) {
+      return(paste0("s", .s))
+    }
+    paste0("v", n)
+  }
+  .canon <- function(e) {
+    if (is.symbol(e)) {
+      .n <- as.character(e)
+      .d <- .def[[.n]]
+      if (is.null(.d)) {
+        return(.intern(.nm(.n)))
+      }
+      # a parameter with an in-model default: its value is the supplied one or the line's
+      if (.n %in% .twice || isTRUE(.early[[.n]]) || .n %in% .par) {
+        stop("not a fixed forward map")
+      }
+      .h <- .memo[[.n]]
+      if (is.null(.h)) {
+        .h <- .canon(.d[[1]])
+        assign(.n, .h, envir = .memo)
+      }
+      return(.h)
+    }
+    if (is.numeric(e) || is.logical(e)) {
+      return(.intern(paste0("n", deparse(e, control = "digits17"))))
+    }
+    if (is.character(e)) {
+      return(.intern(paste0("c", e)))
+    }
+    if (!is.call(e)) {
+      stop("not a fixed forward map")
+    }
+    .f <- deparse(e[[1]])
+    if (.f == "(") {
+      return(.canon(e[[2]]))
+    }
+    if (.f == "[") {
+      return(.intern(.nm(deparse(e))))
+    }
+    .a <- vapply(as.list(e)[-1], .canon, integer(1))
+    .intern(paste0(.f, "(", paste(.a, collapse = ","), ")"))
+  }
+  .ix <- suppressWarnings(as.integer(sub("^.*:", "", names(.root))))
+  if (anyNA(.ix)) {
+    return(0L)
+  }
+  .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
+  .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys), algo = "md5")
+  # 31 bits (R integers); 0 means no id
+  max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }
 
 #' What the continuous seeded adjoint covers, for callers that route on it

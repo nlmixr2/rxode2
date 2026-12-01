@@ -32,21 +32,27 @@ rxTest({
     .s <- 0
     for (o in seq_len(.no)) {
       .h <- (.tObs[o] - .t) / m
-      for (j in seq_len(m)) .z <- .z + .h * c(-.ka * .z[1], .ka * .z[1] - .cl * .z[2])
+      for (j in seq_len(m)) {
+        .z <- .z + .h * c(-.ka * .z[1], .ka * .z[1] - .cl * .z[2])
+      }
       .t <- .tObs[o]
       .s <- .s + sum(cover[o, ] * .z)
     }
     .s
   }
   .fd <- function(cover, z0, ...) {
-    vapply(seq_along(.prm), function(k) {
-      .e <- 1e-5
-      .p1 <- .prm
-      .p1[k] <- .p1[k] + .e
-      .p2 <- .prm
-      .p2[k] <- .p2[k] - .e
-      (.obj(.p1, cover, z0, ...) - .obj(.p2, cover, z0, ...)) / (2 * .e)
-    }, 0)
+    vapply(
+      seq_along(.prm),
+      function(k) {
+        .e <- 1e-5
+        .p1 <- .prm
+        .p1[k] <- .p1[k] + .e
+        .p2 <- .prm
+        .p2[k] <- .p2[k] - .e
+        (.obj(.p1, cover, z0, ...) - .obj(.p2, cover, z0, ...)) / (2 * .e)
+      },
+      0
+    )
   }
   set.seed(11)
   .rc <- function() matrix(rnorm(.no * 2), .no, 2)
@@ -210,7 +216,13 @@ rxTest({
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(.vo)$trans, length(.vs), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
     # the seed callback is asked once per subject; the stand-in engine declines the sweep
-    .Call(`_rxode2_rxAdjOutHvpFixed`, as.double(c(.wy, .wp, c(0, 0))), as.integer(c(2L, 3L, .nh, .nOut)), 1L, PACKAGE = "rxode2")
+    .Call(
+      `_rxode2_rxAdjOutHvpFixed`,
+      as.double(c(.wy, .wp, c(0, 0))),
+      as.integer(c(2L, 3L, .nh, .nOut)),
+      1L,
+      PACKAGE = "rxode2"
+    )
     .Call(`_rxode2_rxAdjProbe`, .lay, PACKAGE = "rxode2")
     .res <- .Call(`_rxode2_rxAdjOutHvpFixed`, NULL, NULL, 0L, PACKAGE = "rxode2")
     .len <- c(.nOut, .nOut * 2L, .nOut * .nh, 2L, 2L, 2L, .nh)
@@ -218,7 +230,12 @@ rxTest({
     expect_equal(nrow(.m1), .no)
     .z <- as.data.frame(rxSolve(.mp <- rxode2(.txt), .prm, .ev1(1), method = "liblsoda", atol = 1e-10, rtol = 1e-10))
     # y: the observed base states
-    expect_equal(.m1[, 1 + 2 + 1 + 1:2, drop = FALSE], as.matrix(.z[, c("depot", "central")]), tolerance = 1e-9, ignore_attr = TRUE)
+    expect_equal(
+      .m1[, 1 + 2 + 1 + 1:2, drop = FALSE],
+      as.matrix(.z[, c("depot", "central")]),
+      tolerance = 1e-9,
+      ignore_attr = TRUE
+    )
     # ojv: d/de G(y + e wy, lka + e wp) at e = 0 for G = central * exp(lka)
     .G <- function(e) (.z$central + e * .wy[2]) * exp(.prm[["lka"]] + e * .wp)
     .h <- 1e-5
@@ -244,7 +261,9 @@ rxTest({
     .Call(`_rxode2_rxAdjVjpSetModel`, .rxAdjointKernelTrans("lean"), .n, PACKAGE = "rxode2")
     .k <- .Call(`_rxode2_rxAdjEulerDrive`, lapply(seq_len(.nsub), .spec), 1L, PACKAGE = "rxode2")
     .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
-    for (i in seq_len(.nsub)) expect_equal(.k[[i]]$grad, .a[[i]]$grad, tolerance = 1e-12)
+    for (i in seq_len(.nsub)) {
+      expect_equal(.k[[i]]$grad, .a[[i]]$grad, tolerance = 1e-12)
+    }
     # unregistered, the kernel-trans companion has no kernel: NaN
     .un()
     .setup()
@@ -272,4 +291,3 @@ rxTest({
     )
   })
 })
-

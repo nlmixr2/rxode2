@@ -18,86 +18,191 @@ rxTest({
   )
   .eta <- c("etae", "etacl")
   .x0 <- c("depot", "central")
-  .prm0 <- c(tka = 0.3, tcl = 1, tv = 3, lF = log(0.8), llag = log(0.7), lR = log(40), lD = log(2.5), lc0 = log(4),
-             etae = -0.1, etacl = -0.05)
+  .prm0 <- c(
+    tka = 0.3,
+    tcl = 1,
+    tv = 3,
+    lF = log(0.8),
+    llag = log(0.7),
+    lR = log(40),
+    lD = log(2.5),
+    lc0 = log(4),
+    etae = -0.1,
+    etacl = -0.05
+  )
   .obs <- c(0.5, 1, 2, 3, 4, 6, 8, 12, 16, 24)
   .obs2 <- c(.obs, 24 + c(0.5, 1, 2, 4, 8, 12))
   .e <- function(...) {
     .l <- list(...)
     .r <- .l[[1]]
-    for (.i in seq_along(.l)[-1]) .r <- .r |> et(.l[[.i]])
+    for (.i in seq_along(.l)[-1]) {
+      .r <- .r |> et(.l[[.i]])
+    }
     .r
   }
   .cases <- list(
-    etaF = list(mod = "f(depot) = exp(lF + etae)", th = "lF",
-                ev = et(amt = 50, cmt = "central") |> et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)),
-    etaFcen = list(mod = "f(central) = exp(lF + etae)", th = "lF",
-                   ev = et(amt = 50, cmt = "central") |> et(amt = 100, cmt = "depot", time = 24) |>
-                     et(amt = 60, cmt = "central", time = 30) |> et(.obs2)),
-    etaLag = list(mod = "alag(depot) = exp(llag + etae)", th = "llag",
-                  ev = et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 12) |> et(.obs)),
-    etaFLag = list(mod = c("f(depot) = exp(lF + etae)", "alag(depot) = exp(llag + etae)"), th = c("lF", "llag"),
-                   ev = et(amt = 100, cmt = "depot", addl = 2, ii = 8) |> et(.obs2)),
-    etaRate = list(mod = "rate(central) = exp(lR + etae)", th = "lR",
-                   ev = et(amt = 100, cmt = "central", rate = -1) |> et(amt = 60, cmt = "central", rate = -1, time = 12) |>
-                     et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)),
-    etaDur = list(mod = c("f(central) = exp(lF)", "dur(central) = exp(lD + etae)"), th = c("lF", "lD"),
-                  ev = et(amt = 100, cmt = "central", rate = -2) |> et(amt = 60, cmt = "central", rate = -2, time = 12) |>
-                    et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)),
-    etaDataRate = list(mod = "f(central) = exp(lF + etae)", th = "lF",
-                       ev = et(amt = 100, cmt = "central", rate = 50) |> et(amt = 60, cmt = "central", rate = 30, time = 12) |>
-                         et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)),
-    etaRateLag = list(mod = c("rate(central) = exp(lR + etae)", "alag(central) = exp(llag + etae)"), th = c("lR", "llag"),
-                      ev = et(amt = 100, cmt = "central", rate = -1) |> et(amt = 60, cmt = "central", rate = -1, time = 12) |>
-                        et(.obs2)),
-    replaceEtaF = list(mod = "f(central) = exp(lF + etae)", th = "lF",
-                       ev = et(amt = 100, cmt = "depot") |> et(amt = 30, cmt = "central", evid = 5, time = 6) |> et(.obs)),
-    multiplyEtaF = list(mod = "f(central) = exp(lF + etae)", th = "lF",
-                        ev = et(amt = 100, cmt = "depot") |> et(amt = 0.5, cmt = "central", evid = 6, time = 6) |> et(.obs)),
-    replaceBoth = list(mod = "f(depot) = exp(lF + etae)", th = "lF",
-                       ev = et(amt = 100, cmt = "depot") |> et(amt = 30, cmt = "central", evid = 5, time = 6) |>
-                         et(amt = 0.6, cmt = "depot", evid = 6, time = 9) |> et(.obs)),
+    etaF = list(
+      mod = "f(depot) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 50, cmt = "central") |> et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)
+    ),
+    etaFcen = list(
+      mod = "f(central) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 50, cmt = "central") |>
+        et(amt = 100, cmt = "depot", time = 24) |>
+        et(amt = 60, cmt = "central", time = 30) |>
+        et(.obs2)
+    ),
+    etaLag = list(
+      mod = "alag(depot) = exp(llag + etae)",
+      th = "llag",
+      ev = et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 12) |> et(.obs)
+    ),
+    etaFLag = list(
+      mod = c("f(depot) = exp(lF + etae)", "alag(depot) = exp(llag + etae)"),
+      th = c("lF", "llag"),
+      ev = et(amt = 100, cmt = "depot", addl = 2, ii = 8) |> et(.obs2)
+    ),
+    etaRate = list(
+      mod = "rate(central) = exp(lR + etae)",
+      th = "lR",
+      ev = et(amt = 100, cmt = "central", rate = -1) |>
+        et(amt = 60, cmt = "central", rate = -1, time = 12) |>
+        et(amt = 100, cmt = "depot", time = 24) |>
+        et(.obs2)
+    ),
+    etaDur = list(
+      mod = c("f(central) = exp(lF)", "dur(central) = exp(lD + etae)"),
+      th = c("lF", "lD"),
+      ev = et(amt = 100, cmt = "central", rate = -2) |>
+        et(amt = 60, cmt = "central", rate = -2, time = 12) |>
+        et(amt = 100, cmt = "depot", time = 24) |>
+        et(.obs2)
+    ),
+    etaDataRate = list(
+      mod = "f(central) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 100, cmt = "central", rate = 50) |>
+        et(amt = 60, cmt = "central", rate = 30, time = 12) |>
+        et(amt = 100, cmt = "depot", time = 24) |>
+        et(.obs2)
+    ),
+    etaRateLag = list(
+      mod = c("rate(central) = exp(lR + etae)", "alag(central) = exp(llag + etae)"),
+      th = c("lR", "llag"),
+      ev = et(amt = 100, cmt = "central", rate = -1) |> et(amt = 60, cmt = "central", rate = -1, time = 12) |> et(.obs2)
+    ),
+    replaceEtaF = list(
+      mod = "f(central) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 100, cmt = "depot") |> et(amt = 30, cmt = "central", evid = 5, time = 6) |> et(.obs)
+    ),
+    multiplyEtaF = list(
+      mod = "f(central) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 100, cmt = "depot") |> et(amt = 0.5, cmt = "central", evid = 6, time = 6) |> et(.obs)
+    ),
+    replaceBoth = list(
+      mod = "f(depot) = exp(lF + etae)",
+      th = "lF",
+      ev = et(amt = 100, cmt = "depot") |>
+        et(amt = 30, cmt = "central", evid = 5, time = 6) |>
+        et(amt = 0.6, cmt = "depot", evid = 6, time = 9) |>
+        et(.obs)
+    ),
     # the initial value reads the eta; a reset restores it
-    resetIC = list(mod = "central(0) = exp(lc0 + etae)", th = "lc0", ic = "s_central_1(0) = exp(lc0 + etae)",
-                   ev = et(amt = 100, cmt = "depot") |> et(time = 8, evid = 3) |> et(amt = 100, cmt = "depot", time = 8) |>
-                     et(c(0, 0.5, 2, 4, 8, 8, 11, 14)))
+    resetIC = list(
+      mod = "central(0) = exp(lc0 + etae)",
+      th = "lc0",
+      ic = "s_central_1(0) = exp(lc0 + etae)",
+      ev = et(amt = 100, cmt = "depot") |>
+        et(time = 8, evid = 3) |>
+        et(amt = 100, cmt = "depot", time = 8) |>
+        et(c(0, 0.5, 2, 4, 8, 8, 11, 14))
+    )
   )
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .nOf <- function(k) sum(as.data.frame(k$ev)$evid == 0)
   .mkTxt <- function(k, tangents) {
-    paste(c(sprintf("param(tka, tcl, tv, %s, etae, etacl)", paste(k$th, collapse = ", ")), .s0, if (tangents) c(.sS, k$ic),
-            k$mod), collapse = "\n")
+    paste(
+      c(
+        sprintf("param(tka, tcl, tv, %s, etae, etacl)", paste(k$th, collapse = ", ")),
+        .s0,
+        if (tangents) c(.sS, k$ic),
+        k$mod
+      ),
+      collapse = "\n"
+    )
   }
   .build <- function(k, hess = TRUE) {
     .cs <- c(.eta, "tka", k$th)
     .x <- .rxAdjointExpand(.mkTxt(k, TRUE), .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = hess)
     .m <- rxode2(.x$text)
     .tan <- matrix(-1L, 2L, .x$ns)
-    for (l in 1:2) for (c in 1:2) .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
-    list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan, cs = .cs, k = k,
-         px = if (!is.null(.x$pairXText)) .rxAdjointVjpModel(.m, .x$pairXText))
+    for (l in 1:2) {
+      for (c in 1:2) {
+        .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
+      }
+    }
+    list(
+      x = .x,
+      m = .m,
+      v = .rxAdjointVjpModel(.m, .x$vjpText),
+      tan = .tan,
+      cs = .cs,
+      k = k,
+      px = if (!is.null(.x$pairXText)) .rxAdjointVjpModel(.m, .x$pairXText)
+    )
   }
   .pairs <- function(B, hess = TRUE) list(tan = B$tan, par = 0:1, hess = hess)
   .seeded <- function(B, cover, method = "dop853", tol = 1e-11, ...) {
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    suppressWarnings(.rxAdjointSeeded(B$m, .prm0[names(.prm0) %in% B$m$params], B$k$ev, cover, B$x$np, vjp = B$v,
-                                      method = method, atol = tol, rtol = tol, ...))
+    suppressWarnings(.rxAdjointSeeded(
+      B$m,
+      .prm0[names(.prm0) %in% B$m$params],
+      B$k$ev,
+      cover,
+      B$x$np,
+      vjp = B$v,
+      method = method,
+      atol = tol,
+      rtol = tol,
+      ...
+    ))
   }
   # x at the observations of the plain model: nObs x 2
   .xm <- function(k) rxode2(.mkTxt(k, FALSE))
   .xAt <- function(m, k, p) {
-    .s <- as.data.frame(suppressWarnings(rxSolve(m, p, k$ev, method = "dop853", atol = 1e-13, rtol = 1e-13, addDosing = FALSE)))
+    .s <- as.data.frame(suppressWarnings(rxSolve(
+      m,
+      p,
+      k$ev,
+      method = "dop853",
+      atol = 1e-13,
+      rtol = 1e-13,
+      addDosing = FALSE
+    )))
     as.matrix(.s[, .x0])
   }
   # derivative(s) of the observed x along the named parameters: Richardson of the central differences (h, h / 2)
   .d <- function(f, p, nm, h) {
     .one <- function(h) {
-      .pu <- p; .pd <- p
-      .pu[nm[1]] <- .pu[nm[1]] + h; .pd[nm[1]] <- .pd[nm[1]] - h
-      if (length(nm) == 1L) return((f(.pu) - f(.pd)) / (2 * h))
-      .r <- function(q, s) { q[nm[2]] <- q[nm[2]] + s * h; f(q) }
-      if (nm[1] == nm[2]) return((f(.pu) - 2 * f(p) + f(.pd)) / h^2)
+      .pu <- p
+      .pd <- p
+      .pu[nm[1]] <- .pu[nm[1]] + h
+      .pd[nm[1]] <- .pd[nm[1]] - h
+      if (length(nm) == 1L) {
+        return((f(.pu) - f(.pd)) / (2 * h))
+      }
+      .r <- function(q, s) {
+        q[nm[2]] <- q[nm[2]] + s * h
+        f(q)
+      }
+      if (nm[1] == nm[2]) {
+        return((f(.pu) - 2 * f(p) + f(.pd)) / h^2)
+      }
       (.r(.pu, 1) - .r(.pu, -1) - .r(.pd, 1) + .r(.pd, -1)) / (4 * h^2)
     }
     (4 * .one(h / 2) - .one(h)) / 3
@@ -107,11 +212,17 @@ rxTest({
     .m <- .xm(.k)
     .p <- .prm0[names(.prm0) %in% .m$params]
     .f <- function(q) .xAt(.m, .k, q)
-    vapply(B$cs, function(.nm) {
-      .v <- sum(cover[, 1:2] * .d(.f, .p, .nm, 2e-2))
-      for (.l in 1:2) .v <- .v + sum(cover[, 2 + .l * 2 - 1 + 0:1][, 1:2] * .d(.f, .p, c(.eta[.l], .nm), 2e-2))
-      .v
-    }, 0)
+    vapply(
+      B$cs,
+      function(.nm) {
+        .v <- sum(cover[, 1:2] * .d(.f, .p, .nm, 2e-2))
+        for (.l in 1:2) {
+          .v <- .v + sum(cover[, 2 + .l * 2 - 1 + 0:1][, 1:2] * .d(.f, .p, c(.eta[.l], .nm), 2e-2))
+        }
+        .v
+      },
+      0
+    )
   }
   .pairWant <- function(B, cover) {
     .k <- B$k
@@ -166,17 +277,35 @@ rxTest({
     skip_if_not_installed("symengine")
     .k <- .cases$etaFLag
     B <- .build(.k, hess = 2L)
-    .ev8 <- do.call(rbind, lapply(1:8, function(i) {
-      .d <- as.data.frame(et(amt = 100 * (1 + 0.1 * i), cmt = "depot", addl = 2, ii = 8) |> et(.obs2))
-      .d$id <- i
-      .d
-    }))
-    .cv <- lapply(1:8, function(i) { set.seed(i); cbind(matrix(rnorm(2 * length(.obs2)), length(.obs2), 2), matrix(0, length(.obs2), 4)) })
+    .ev8 <- do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .d <- as.data.frame(et(amt = 100 * (1 + 0.1 * i), cmt = "depot", addl = 2, ii = 8) |> et(.obs2))
+        .d$id <- i
+        .d
+      })
+    )
+    .cv <- lapply(1:8, function(i) {
+      set.seed(i)
+      cbind(matrix(rnorm(2 * length(.obs2)), length(.obs2), 2), matrix(0, length(.obs2), 4))
+    })
     .run <- function(cores, method) {
       .rxContAdj(1)
       on.exit(.rxContAdj(0))
-      .rxAdjointSeeded(B$m, .prm0[names(.prm0) %in% B$m$params], .ev8, .cv, B$x$np, vjp = B$v, method = method,
-                       atol = 1e-10, rtol = 1e-10, pairs = .pairs(B), vjpPairX = B$px, cores = cores)
+      .rxAdjointSeeded(
+        B$m,
+        .prm0[names(.prm0) %in% B$m$params],
+        .ev8,
+        .cv,
+        B$x$np,
+        vjp = B$v,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        pairs = .pairs(B),
+        vjpPairX = B$px,
+        cores = cores
+      )
     }
     for (.meth in c("dop853", "liblsoda")) {
       .r1 <- .run(1L, .meth)

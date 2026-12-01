@@ -25,12 +25,30 @@ rxTest({
   .nObs <- 8L
   .x0 <- c("depot", "center")
   .build <- function(hess = FALSE, outputs = character(0)) {
-    .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = hess, outputs = outputs)
+    .x <- .rxAdjointExpand(
+      .txt,
+      .cs,
+      slots = FALSE,
+      vjp = TRUE,
+      jac = FALSE,
+      hvp = .eta,
+      hess = hess,
+      outputs = outputs
+    )
     .m <- rxode2(.x$text)
     .tan <- matrix(-1L, 2L, .x$ns)
-    for (l in 1:2) for (c in 1:2) .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
-    list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan,
-         px = if (!is.null(.x$pairXText)) .rxAdjointVjpModel(.m, .x$pairXText))
+    for (l in 1:2) {
+      for (c in 1:2) {
+        .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
+      }
+    }
+    list(
+      x = .x,
+      m = .m,
+      v = .rxAdjointVjpModel(.m, .x$vjpText),
+      tan = .tan,
+      px = if (!is.null(.x$pairXText)) .rxAdjointVjpModel(.m, .x$pairXText)
+    )
   }
   set.seed(3)
   .cC <- cbind(matrix(rnorm(2 * .nObs), .nObs, 2), matrix(0, .nObs, 4))
@@ -47,7 +65,11 @@ rxTest({
   .pairWant <- vapply(
     list(c(1, 1), c(1, 2), c(2, 2)),
     function(ab) {
-      sum(vapply(1:2, function(c) sum(.cC[, c] * .fd[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]), 0))
+      sum(vapply(
+        1:2,
+        function(c) sum(.cC[, c] * .fd[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+        0
+      ))
     },
     0
   )
@@ -83,16 +105,27 @@ rxTest({
     B <- .build(hess = 2L)
     .ref <- .seeded(B, .cC, pairs = .pairs(B, TRUE), vjpPairX = B$px)
     .refA <- .seeded(B, .cA)
-    .k <- .seeded(B, NULL, passes = list(list(.cC, .cA), list(.cA)),
-                  pairs = c(.pairs(B, TRUE), list(set = c(0L, 0L))), vjpPairX = B$px)
+    .k <- .seeded(
+      B,
+      NULL,
+      passes = list(list(.cC, .cA), list(.cA)),
+      pairs = c(.pairs(B, TRUE), list(set = c(0L, 0L))),
+      vjpPairX = B$px
+    )
     expect_equal(.k$ok, 1L)
     expect_identical(as.vector(.k$grad[[1]][[1]]), as.vector(.ref$grad))
     expect_identical(as.vector(.k$pair), as.vector(.ref$pair))
     expect_lt(.rel(as.vector(.k$grad[[1]][[2]]), as.vector(.refA$grad)), 1e-12)
     # the sets without pairs through the VJP-only companion
     .vl <- .rxAdjointVjpModel(B$m, .rxAdjointExpand(.txt, .cs, slots = FALSE, vjp = TRUE, jac = FALSE)$vjpText)
-    .kl <- .seeded(B, NULL, passes = list(list(.cC, .cA)), pairs = c(.pairs(B, TRUE), list(set = c(0L, 0L))),
-                   vjpPairX = B$px, vjpLean = .vl)
+    .kl <- .seeded(
+      B,
+      NULL,
+      passes = list(list(.cC, .cA)),
+      pairs = c(.pairs(B, TRUE), list(set = c(0L, 0L))),
+      vjpPairX = B$px,
+      vjpLean = .vl
+    )
     expect_identical(as.vector(.kl$pair), as.vector(.ref$pair))
     expect_lt(.rel(as.vector(.kl$grad[[1]][[2]]), as.vector(.refA$grad)), 1e-12)
   })
@@ -107,8 +140,16 @@ rxTest({
     expect_equal(dim(.r$pairOut), c(1L, 3L))
     expect_equal(dim(.r$pairJdot[[1]]), c(.nObs, 4L))
     # the outputs as R functions of (center, etacl, etav) at the observed states along W_a = (S_a, e_a)
-    .d <- as.data.frame(rxSolve(B$m, .prm, .ev, returnType = "data.frame", addDosing = FALSE, method = "dop853",
-                                atol = 1e-12, rtol = 1e-12))
+    .d <- as.data.frame(rxSolve(
+      B$m,
+      .prm,
+      .ev,
+      returnType = "data.frame",
+      addDosing = FALSE,
+      method = "dop853",
+      atol = 1e-12,
+      rtol = 1e-12
+    ))
     .G <- list(function(ce, e1, e2) ce / exp(.prm[["tv"]] + e2), function(ce, e1, e2) log(ce) * exp(e1))
     .w <- function(o, a) c(.d[[sprintf("s_center_%d", a)]][o], a == 1, a == 2)
     .gAt <- function(k, o, v) .G[[k]](.d$center[o] + v[1], .prm[["etacl"]] + v[2], .prm[["etav"]] + v[3])
@@ -117,14 +158,20 @@ rxTest({
     .po <- c(0, 0, 0)
     .ab <- list(c(1, 1), c(1, 2), c(2, 2))
     for (o in seq_len(.nObs)) {
-      for (b in 1:2) for (k in 1:2)
-        .jd[o, (b - 1) * 2 + k] <- (.gAt(k, o, .h * .w(o, b)) - .gAt(k, o, -.h * .w(o, b))) / (2 * .h)
+      for (b in 1:2) {
+        for (k in 1:2) {
+          .jd[o, (b - 1) * 2 + k] <- (.gAt(k, o, .h * .w(o, b)) - .gAt(k, o, -.h * .w(o, b))) / (2 * .h)
+        }
+      }
       for (q in 1:3) {
         .wa <- .w(o, .ab[[q]][1])
         .wb <- .w(o, .ab[[q]][2])
         for (k in 1:2) {
-          .d2 <- (.gAt(k, o, .h * (.wa + .wb)) - .gAt(k, o, .h * (.wa - .wb)) - .gAt(k, o, .h * (.wb - .wa)) +
-                    .gAt(k, o, -.h * (.wa + .wb))) / (4 * .h^2)
+          .d2 <- (.gAt(k, o, .h * (.wa + .wb)) -
+            .gAt(k, o, .h * (.wa - .wb)) -
+            .gAt(k, o, .h * (.wb - .wa)) +
+            .gAt(k, o, -.h * (.wa + .wb))) /
+            (4 * .h^2)
           .po[q] <- .po[q] + .seedO[o, k] * .d2
         }
       }
@@ -132,24 +179,47 @@ rxTest({
     expect_lt(.rel(as.vector(.r$pairJdot[[1]]), as.vector(.jd)), 1e-7)
     expect_lt(.rel(as.vector(.r$pairOut), .po), 1e-6)
     # the K-set route takes its output seeds from the callback: the same terms
-    .k <- .seeded(B, NULL, passes = list(list(.cC)), pairs = c(.pairs(B, TRUE), list(outSeed = .seedO, set = c(0L, 0L))))
+    .k <- .seeded(
+      B,
+      NULL,
+      passes = list(list(.cC)),
+      pairs = c(.pairs(B, TRUE), list(outSeed = .seedO, set = c(0L, 0L)))
+    )
     expect_identical(as.vector(.k$pairOut), as.vector(.r$pairOut))
   })
 
   test_that("continuous pair quadratures: 1 and 4 threads give identical rows", {
     skip_if_not_installed("symengine")
     B <- .build(hess = 2L)
-    .ev8 <- do.call(rbind, lapply(1:8, function(i) {
-      .d <- as.data.frame(et(amt = 100 * (1 + 0.2 * i), cmt = "depot") |> et(c(0.5, 1, 2, 4, 8, 24)))
-      .d$id <- i
-      .d
-    }))
-    .cv <- lapply(1:8, function(i) { set.seed(i); cbind(matrix(rnorm(12), 6, 2), matrix(0, 6, 4)) })
+    .ev8 <- do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .d <- as.data.frame(et(amt = 100 * (1 + 0.2 * i), cmt = "depot") |> et(c(0.5, 1, 2, 4, 8, 24)))
+        .d$id <- i
+        .d
+      })
+    )
+    .cv <- lapply(1:8, function(i) {
+      set.seed(i)
+      cbind(matrix(rnorm(12), 6, 2), matrix(0, 6, 4))
+    })
     .run <- function(cores) {
       .rxContAdj(1)
       on.exit(.rxContAdj(0))
-      .rxAdjointSeeded(B$m, .prm, .ev8, .cv, B$x$np, vjp = B$v, method = "dop853", atol = 1e-10, rtol = 1e-10,
-                       pairs = .pairs(B, TRUE), vjpPairX = B$px, cores = cores)
+      .rxAdjointSeeded(
+        B$m,
+        .prm,
+        .ev8,
+        .cv,
+        B$x$np,
+        vjp = B$v,
+        method = "dop853",
+        atol = 1e-10,
+        rtol = 1e-10,
+        pairs = .pairs(B, TRUE),
+        vjpPairX = B$px,
+        cores = cores
+      )
     }
     .r1 <- .run(1L)
     .r4 <- .run(4L)
@@ -165,14 +235,24 @@ rxTest({
     .x <- .rxAdjointExpand(.txtI, .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = TRUE)
     .m <- rxode2(.x$text)
     .tan <- matrix(-1L, 2L, .x$ns)
-    for (l in 1:2) for (c in 1:2) .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
+    for (l in 1:2) {
+      for (c in 1:2) {
+        .tan[l, c] <- match(sprintf("s_%s_%d", .x0[c], l), .x$st) - 1L
+      }
+    }
     BI <- list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan)
     .r <- .seeded(BI, .cC, pairs = .pairs(BI, TRUE))
     expect_equal(.r$ok, 1L)
     .fdI <- .adjFd(.txtI, .ev, .prm, .eta)
     .wantI <- vapply(
       list(c(1, 1), c(1, 2), c(2, 2)),
-      function(ab) sum(vapply(1:2, function(c) sum(.cC[, c] * .fdI[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]), 0)),
+      function(ab) {
+        sum(vapply(
+          1:2,
+          function(c) sum(.cC[, c] * .fdI[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+          0
+        ))
+      },
       0
     )
     expect_lt(.rel(as.vector(.r$pair), .wantI), 1e-6)
@@ -193,13 +273,30 @@ rxTest({
     for (.nm in names(.cases)) {
       .evSs <- .cases[[.nm]]
       .rxContAdj(1)
-      .r <- .rxAdjointSeeded(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, method = "dop853", atol = 1e-10, rtol = 1e-10, pairs = .pairs(B, TRUE))
+      .r <- .rxAdjointSeeded(
+        B$m,
+        .prm,
+        .evSs,
+        .cC,
+        B$x$np,
+        vjp = B$v,
+        method = "dop853",
+        atol = 1e-10,
+        rtol = 1e-10,
+        pairs = .pairs(B, TRUE)
+      )
       .rxContAdj(0)
       expect_equal(.r$ok, 1L, label = paste(.nm, "ok"))
       .fdS <- .adjFd(.txt, .evSs, .prm, .eta)
       .wantS <- vapply(
         list(c(1, 1), c(1, 2), c(2, 2)),
-        function(ab) sum(vapply(1:2, function(c) sum(.cC[, c] * .fdS[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]), 0)),
+        function(ab) {
+          sum(vapply(
+            1:2,
+            function(c) sum(.cC[, c] * .fdS[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+            0
+          ))
+        },
         0
       )
       expect_lt(.rel(as.vector(.r$pair), .wantS), 1e-5, label = paste(.nm, "pair rows"))

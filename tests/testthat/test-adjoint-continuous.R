@@ -8,23 +8,33 @@ rxTest({
     # oral one compartment, linear
     oral = list(
       txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central",
-      cs = c("lka", "lcl", "lv"), prm = c(lka = log(1.2), lcl = log(3), lv = log(30)),
-      dose = "depot", amt = 100, obs = c(0.5, 1, 2, 4, 8, 12, 24)
+      cs = c("lka", "lcl", "lv"),
+      prm = c(lka = log(1.2), lcl = log(3), lv = log(30)),
+      dose = "depot",
+      amt = 100,
+      obs = c(0.5, 1, 2, 4, 8, 12, 24)
     ),
     # Michaelis-Menten elimination, nonlinear
     mm = list(
       txt = "d/dt(central) = -exp(lvm)*central/(exp(lkm) + central)/exp(lv)*central - exp(lk0)*central",
-      cs = c("lvm", "lkm", "lv", "lk0"), prm = c(lvm = log(8), lkm = log(20), lv = log(10), lk0 = log(0.05)),
-      dose = "central", amt = 150, obs = c(0.25, 1, 2, 3, 6, 10, 20)
+      cs = c("lvm", "lkm", "lv", "lk0"),
+      prm = c(lvm = log(8), lkm = log(20), lv = log(10), lk0 = log(0.05)),
+      dose = "central",
+      amt = 150,
+      obs = c(0.25, 1, 2, 3, 6, 10, 20)
     ),
     # transit absorption into a two compartment disposition
     tr = list(
-      txt = paste0("d/dt(tr1) = -exp(lktr)*tr1\nd/dt(depot) = exp(lktr)*tr1 - exp(lka)*depot\n",
-                   "d/dt(central) = exp(lka)*depot - (exp(lcl - lv) + exp(lq - lv))*central + exp(lq - lv2)*periph\n",
-                   "d/dt(periph) = exp(lq - lv)*central - exp(lq - lv2)*periph"),
+      txt = paste0(
+        "d/dt(tr1) = -exp(lktr)*tr1\nd/dt(depot) = exp(lktr)*tr1 - exp(lka)*depot\n",
+        "d/dt(central) = exp(lka)*depot - (exp(lcl - lv) + exp(lq - lv))*central + exp(lq - lv2)*periph\n",
+        "d/dt(periph) = exp(lq - lv)*central - exp(lq - lv2)*periph"
+      ),
       cs = c("lktr", "lka", "lcl", "lv", "lq", "lv2"),
       prm = c(lktr = log(2), lka = log(1.1), lcl = log(2.5), lv = log(20), lq = log(1.5), lv2 = log(40)),
-      dose = "tr1", amt = 200, obs = c(0.5, 1, 2, 3, 5, 8, 12, 24)
+      dose = "tr1",
+      amt = 200,
+      obs = c(0.5, 1, 2, 3, 5, 8, 12, 24)
     )
   )
   .nsub <- 4L
@@ -43,15 +53,32 @@ rxTest({
   .prep <- function(m) {
     .x <- .rxAdjointExpand(m$txt, m$cs, slots = FALSE, vjp = TRUE, jac = FALSE)
     .mod <- rxode2(.x$text)
-    list(x = .x, mod = .mod, states = rxStateOde(rxode2(m$txt)), vjp = .rxAdjointVjpModel(.mod, .x$vjpText), fwd = rxode2(.rxAdjointExpand(m$txt, m$cs)$text))
+    list(
+      x = .x,
+      mod = .mod,
+      states = rxStateOde(rxode2(m$txt)),
+      vjp = .rxAdjointVjpModel(.mod, .x$vjpText),
+      fwd = rxode2(.rxAdjointExpand(m$txt, m$cs)$text)
+    )
   }
   .seeded <- function(m, pp, method, tol, nsub = 1L, cores = 1L, ...) {
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     .ev <- .evOf(m, nsub)
     .nb <- length(pp$states)
-    .rxAdjointSeeded(pp$mod, m$prm, .ev, .cover(m, .nb, nsub), pp$x$np, method = method, vjp = pp$vjp,
-                     atol = tol, rtol = tol, cores = cores, ...)
+    .rxAdjointSeeded(
+      pp$mod,
+      m$prm,
+      .ev,
+      .cover(m, .nb, nsub),
+      pp$x$np,
+      method = method,
+      vjp = pp$vjp,
+      atol = tol,
+      rtol = tol,
+      cores = cores,
+      ...
+    )
   }
   # forward sensitivities of the same solver: grad_p = sum_o cover_o . dz(t_o)/dp
   .fwdGrad <- function(m, pp, method, tol, nsub = 1L, ...) {
@@ -59,8 +86,15 @@ rxTest({
     .cv <- .cover(m, .nb, nsub)
     .ret <- matrix(0, nsub, length(m$cs))
     for (i in seq_len(nsub)) {
-      .s <- as.data.frame(rxSolve(pp$fwd, m$prm, .evOf(m, nsub)[.evOf(m, nsub)$id == i, ], method = method,
-                                  atol = tol, rtol = tol, ...))
+      .s <- as.data.frame(rxSolve(
+        pp$fwd,
+        m$prm,
+        .evOf(m, nsub)[.evOf(m, nsub)$id == i, ],
+        method = method,
+        atol = tol,
+        rtol = tol,
+        ...
+      ))
       for (p in seq_along(m$cs)) {
         for (j in seq_len(.nb)) {
           .ret[i, p] <- .ret[i, p] + sum(.cv[[i]][, j] * .s[[paste0("rx__sens_", pp$states[j], "_BY_", m$cs[p], "__")]])
@@ -104,14 +138,17 @@ rxTest({
     .fd <- .fdGrad(.m, .pp)
     for (.cn in names(.cfg)) {
       .cf <- .cfg[[.cn]]
-      test_that(paste0("continuous adjoint: ", .mn, " on ", .cn, " matches forward sensitivities and finite differences"), {
-        .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
-        expect_equal(.r$ok, 1L)
-        .g <- .r$grad
-        .fw <- do.call(.fwdGrad, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
-        expect_lt(.rel(.g, .fw), .cf$fwd)
-        expect_lt(.rel(.g, .fd), .cf$fd)
-      })
+      test_that(
+        paste0("continuous adjoint: ", .mn, " on ", .cn, " matches forward sensitivities and finite differences"),
+        {
+          .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
+          expect_equal(.r$ok, 1L)
+          .g <- .r$grad
+          .fw <- do.call(.fwdGrad, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
+          expect_lt(.rel(.g, .fw), .cf$fwd)
+          expect_lt(.rel(.g, .fd), .cf$fd)
+        }
+      )
     }
   }
 
@@ -129,6 +166,169 @@ rxTest({
     }
   })
 
+  # keep / replay: a plain solve of the keep model is kept per subject and a seeded solve of the same inputs
+  # takes its history from it instead of solving the forward again
+  .kp <- function(what, m = NULL, n = 0L) {
+    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
+  }
+  # the same forward map without the adjoint output lines: a model another solve can replay from
+  .fwdOnly <- function(pp) rxode2(paste(grep("^rx__adj", pp$x$text, value = TRUE, invert = TRUE), collapse = "\n"))
+  .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L) {
+    .kp(1L, keepModel, nsub)
+    if (id > 0L) {
+      .kp(10L, keepModel, id)
+      .kp(10L, pp$mod, id)
+    }
+    .kp(2L)
+    .rxContAdj(1)
+    do.call(
+      rxSolve,
+      c(
+        list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L),
+        .extra(cf)
+      )
+    )
+    .rxContAdj(0)
+    do.call(.seeded, c(list(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores), .extra(cf)))
+  }
+  test_that("continuous adjoint: a forward-map id ignores output lines and names", {
+    .pp <- .prep(.models$tr)
+    .fo <- .fwdOnly(.pp)
+    .id <- rxode2:::.rxAdjointFwdId(.pp$mod)
+    expect_true(.id > 0L)
+    expect_equal(rxode2:::.rxAdjointFwdId(.fo), .id)
+    expect_false(rxode2:::.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
+    expect_equal(rxode2:::.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+  })
+  for (.cn in c("dop853", "liblsoda", "rk4")) {
+    test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
+      .m <- .models$tr
+      .pp <- .prep(.m)
+      .cf <- .cfg[[.cn]]
+      on.exit(.kp(0L), add = TRUE)
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))$grad
+      # the plain solve of the seeded model itself: its history is the seeded solve's, replayed bitwise
+      .r <- .keepRun(.m, .pp, .pp$mod, .cf, 4L)
+      .st <- .kp(2L)
+      expect_gt(.st[1], 0)
+      expect_equal(.st[2:3], c(4, 0))
+      expect_identical(.r$grad, .ref)
+      # a model with the same forward map, kept under its id
+      .kp(0L)
+      .r <- .keepRun(.m, .pp, .fwdOnly(.pp), .cf, 4L, id = rxode2:::.rxAdjointFwdId(.pp$mod))
+      expect_equal(.kp(2L)[2:3], c(4, 0))
+      expect_lt(.rel(.r$grad, .ref), 1e-8)
+      # another parameter vector does not match the kept solve: solved, not replayed
+      .m2 <- .m
+      .m2$prm[1] <- .m2$prm[1] + 0.01
+      .r2 <- do.call(.seeded, c(list(.m2, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))
+      expect_true(all(.r2$ok == 1L))
+      expect_equal(.kp(2L)[2:3], c(4, 4))
+      .kp(0L)
+      expect_equal(.kp(2L)[1], 0)
+    })
+  }
+  test_that("continuous adjoint: a kept solve under other inits= or solver options is not replayed", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda")) {
+      .cf <- .cfg[[.cn]]
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))$grad
+      for (.o in list(list(inits = c(depot = 0, central = 50)), list(maxSS = 7L))) {
+        .kp(1L, .pp$mod, 2L)
+        .kp(2L)
+        .rxContAdj(1)
+        do.call(
+          rxSolve,
+          c(
+            list(.pp$mod, .m$prm, .evOf(.m, 2L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf),
+            .o
+          )
+        )
+        .rxContAdj(0)
+        .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))
+        expect_equal(.kp(2L)[2:3], c(0, 2))
+        expect_identical(.r$grad, .ref)
+        .kp(0L)
+      }
+    }
+  })
+
+  test_that("continuous adjoint: a plain solve is identical with the keep store armed", {
+    .m <- .models$tr
+    .plain <- rxode2(.m$txt)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda", "rk4")) {
+      .cf <- .cfg[[.cn]]
+      .solve <- function() {
+        as.data.frame(do.call(
+          rxSolve,
+          c(
+            list(.plain, .m$prm, .evOf(.m, 3L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf)
+          )
+        ))
+      }
+      .a <- .solve()
+      .kp(1L, .plain, 3L)
+      .kp(2L)
+      .rxContAdj(1)
+      .b <- .solve()
+      .rxContAdj(0)
+      .kp(0L)
+      expect_identical(.a, .b)
+    }
+  })
+
+  test_that("continuous adjoint: replayed gradients are identical for 1 and 4 threads", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    .cf <- .cfg$dop853
+    .g1 <- .keepRun(.m, .pp, .pp$mod, .cf, 8L, cores = 1L)$grad
+    .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
+    expect_identical(.g1, .g4)
+    expect_equal(.kp(2L)[2], 16)
+  })
+
+  # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward
+  # marches the BDF runs with the linearly implicit step
+  .stiff <- list(
+    txt = paste0(
+      "d/dt(central) = -exp(lcl - lv)*central\n",
+      "d/dt(eff) = exp(lke0)*(central/exp(lv) - eff)\n",
+      "d/dt(res) = exp(lkr)*eff - exp(lkd)*res"
+    ),
+    cs = c("lcl", "lv", "lke0", "lkr", "lkd"),
+    prm = c(lcl = log(3), lv = log(30), lke0 = log(2000), lkr = log(0.5), lkd = log(0.3)),
+    dose = "central",
+    amt = 300,
+    obs = c(0.5, 1, 2, 4, 8, 12, 24)
+  )
+  test_that("continuous adjoint: a stiff liblsoda forward is reversed by the implicit step", {
+    .pp <- .prep(.stiff)
+    .r <- .seeded(.stiff, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.stiff, .pp, "liblsoda", 1e-9)), 1e-4)
+    expect_lt(.rel(.r$grad, .fdGrad(.stiff, .pp)), 1e-5)
+    .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
+    .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
+    expect_identical(.g1, .g4)
+  })
+
+  test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
+    .pp <- .prep(.stiff)
+    .cf <- .cfg$liblsoda
+    on.exit(.kp(0L), add = TRUE)
+    .cf$tol <- 1e-9
+    .ref <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 3L)$grad
+    .r <- .keepRun(.stiff, .pp, .pp$mod, .cf, 3L)
+    expect_equal(.kp(2L)[2:3], c(3, 0))
+    expect_identical(.r$grad, .ref)
+  })
+
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
     .pp <- .prep(.m)
@@ -139,13 +339,29 @@ rxTest({
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     .nb <- 2L
-    .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
-      .rxAdjointSeeded(.pp$mod, .m$prm, .ev, matrix(1, length(.m$obs), .nb), .pp$x$np, method = "dop853", vjp = .pp$vjp,
-                       atol = 1e-8, rtol = 1e-8),
-      warning = function(w) {
-        .msgs <<- c(.msgs, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      }), type = "output"), type = "message")
+    .out2 <- capture.output(
+      .out <- capture.output(
+        .r <- withCallingHandlers(
+          .rxAdjointSeeded(
+            .pp$mod,
+            .m$prm,
+            .ev,
+            matrix(1, length(.m$obs), .nb),
+            .pp$x$np,
+            method = "dop853",
+            vjp = .pp$vjp,
+            atol = 1e-8,
+            rtol = 1e-8
+          ),
+          warning = function(w) {
+            .msgs <<- c(.msgs, conditionMessage(w))
+            invokeRestart("muffleWarning")
+          }
+        ),
+        type = "output"
+      ),
+      type = "message"
+    )
     .msgs <- c(.msgs, .out, .out2)
     expect_equal(.r$ok, 0L)
     expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
@@ -159,12 +375,27 @@ rxTest({
     # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half
     for (.meth in c("ab", "sem", "sb3a")) {
       .msgs <- character(0)
-      .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
-        .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = .meth, vjp = .pp$vjp),
-        warning = function(w) {
-          .msgs <<- c(.msgs, conditionMessage(w))
-          invokeRestart("muffleWarning")
-        }), type = "output"), type = "message")
+      .out2 <- capture.output(
+        .out <- capture.output(
+          .r <- withCallingHandlers(
+            .rxAdjointSeeded(
+              .pp$mod,
+              .m$prm,
+              .evOf(.m),
+              matrix(1, length(.m$obs), 2L),
+              .pp$x$np,
+              method = .meth,
+              vjp = .pp$vjp
+            ),
+            warning = function(w) {
+              .msgs <<- c(.msgs, conditionMessage(w))
+              invokeRestart("muffleWarning")
+            }
+          ),
+          type = "output"
+        ),
+        type = "message"
+      )
       .msgs <- c(.msgs, .out, .out2)
       expect_equal(.r$ok, 0L, info = .meth)
       expect_equal(sum(grepl("records no step history", .msgs)), 1L, info = .meth)
@@ -175,8 +406,15 @@ rxTest({
     expect_equal(.rxContAdj()[1], 0)
     .m <- .models$oral
     .pp <- .prep(.m)
-    .r <- .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = "dop853",
-                           vjp = .pp$vjp)
+    .r <- .rxAdjointSeeded(
+      .pp$mod,
+      .m$prm,
+      .evOf(.m),
+      matrix(1, length(.m$obs), 2L),
+      .pp$x$np,
+      method = "dop853",
+      vjp = .pp$vjp
+    )
     expect_equal(.r$ok, 0L)
   })
 })
