@@ -1043,7 +1043,9 @@
   # with cs and infus: also for modifiers that read only sweep parameters (the engine's
   # window and event-record path)
   .anyMod <- length(cs) && isTRUE(infus) && any(vapply(st, .isAny, logical(1)))
-  if (!any(.dep) && !.anyMod) return(NULL)
+  if (!any(.dep) && !.anyMod) {
+    return(NULL)
+  }
   .nh <- length(hvp)
   .ps <- lapply(.rxSEres(hvp), symengine::S)
   .fr <- function(.e) {
@@ -1051,10 +1053,11 @@
     if (is.null(.r) || !nzchar(.r)) "0" else .r
   }
   .blk <- function(.e) {
-    if (!inherits(.e, "Basic")) return(rep("0", .nh + .nh * .nh))
+    if (!inherits(.e, "Basic")) {
+      return(rep("0", .nh + .nh * .nh))
+    }
     .d1 <- lapply(.ps, function(.p) symengine::D(.e, .p))
-    c(vapply(.d1, .fr, ""),
-      unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
+    c(vapply(.d1, .fr, ""), unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
   }
   .v <- sprintf("%.1f", -(1000 * length(st) + .nh) - 0.5)
   for (k in seq_along(st)) {
@@ -1062,44 +1065,85 @@
     .x <- if (hasIni[k]) get0(st[k], envir = iniEnv, inherits = FALSE)
     .v <- c(.v, if (inherits(.f, "Basic")) .fr(.f) else "1", .blk(.f), .blk(.mod("lag", st[k])), .blk(.x))
   }
-  .rd <- vapply(.ps, function(.p) {
-    any(vapply(st, function(.s) {
-      any(vapply(c("rate", "dur"), function(.w) {
-        .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
-      }, logical(1)))
-    }, logical(1)))
-  }, logical(1))
+  .rd <- vapply(
+    .ps,
+    function(.p) {
+      any(vapply(
+        st,
+        function(.s) {
+          any(vapply(
+            c("rate", "dur"),
+            function(.w) {
+              .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
+            },
+            logical(1)
+          ))
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
   .v <- c(.v, as.character(as.integer(.rd)))
   if (length(cs)) {
     .pc <- lapply(.rxSEres(cs), symengine::S)
     .ks <- which(vapply(st, function(.s) .is("f", .s) || .is("lag", .s), logical(1)))
     .x2 <- function(.e) {
-      if (!inherits(.e, "Basic")) return(rep("0", .nh * length(.pc)))
+      if (!inherits(.e, "Basic")) {
+        return(rep("0", .nh * length(.pc)))
+      }
       unlist(lapply(.ps, function(.h) {
         .d <- symengine::D(.e, .h)
         vapply(.pc, function(.p) .fr(symengine::D(.d, .p)), "")
       }))
     }
-    .v <- c(.v, sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25), as.character(length(.ks)),
-      as.character(.ks - 1L), unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k]))))))
+    .v <- c(
+      .v,
+      sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25),
+      as.character(length(.ks)),
+      as.character(.ks - 1L),
+      unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k])))))
+    )
     if (isTRUE(infus)) {
       .kw <- which(vapply(st, .isAny, logical(1)))
       .d1 <- function(.e, .ps) {
-        if (!inherits(.e, "Basic")) return(rep("0", length(.ps)))
+        if (!inherits(.e, "Basic")) {
+          return(rep("0", length(.ps)))
+        }
         vapply(.ps, function(.p) .fr(symengine::D(.e, .p)), "")
       }
-      .v <- c(.v, sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125), as.character(length(.kw)),
-        as.character(.kw - 1L), unlist(lapply(.kw, function(k) {
+      .v <- c(
+        .v,
+        sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125),
+        as.character(length(.kw)),
+        as.character(.kw - 1L),
+        unlist(lapply(.kw, function(k) {
           .q <- if (.is("rate", st[k])) .mod("rate", st[k]) else .mod("dur", st[k])
           .f <- .mod("f", st[k])
-          c(if (.is("rate", st[k])) "1" else if (.is("dur", st[k])) "2" else "0",
-            if (inherits(.f, "Basic")) .fr(.f) else "1", if (inherits(.q, "Basic")) .fr(.q) else "0",
-            .d1(.f, .pc), .d1(.mod("lag", st[k]), .pc), .d1(.q, .pc), .d1(.q, .ps),
+          c(
+            if (.is("rate", st[k])) {
+              "1"
+            } else if (.is("dur", st[k])) {
+              "2"
+            } else {
+              "0"
+            },
+            if (inherits(.f, "Basic")) .fr(.f) else "1",
+            if (inherits(.q, "Basic")) .fr(.q) else "0",
+            .d1(.f, .pc),
+            .d1(.mod("lag", st[k]), .pc),
+            .d1(.q, .pc),
+            .d1(.q, .ps),
             unlist(lapply(.ps, function(.h) {
-              if (!inherits(.q, "Basic")) return(rep("0", .nh))
+              if (!inherits(.q, "Basic")) {
+                return(rep("0", .nh))
+              }
               .d1(symengine::D(.q, .h), .ps)
-            })), .x2(.q))
-        })))
+            })),
+            .x2(.q)
+          )
+        }))
+      )
     }
   }
   sprintf("rx__adjEv_%d__=%s", seq_along(.v) - 1L, .v)
