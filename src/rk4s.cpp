@@ -285,6 +285,23 @@ static inline void rk4sAddDfJump(std::vector<double> &muR, double scale, const r
   for (int p = 0; p < np; ++p) muR[p] += scale * dFdp[d.cmt * np + p] * lamC;
 }
 
+// mu += lambda^T S2 at an ss = 2 dose (S2 NULL: nothing)
+static inline void rk4sAddSsJump(const double *S2, const std::vector<double> &lamR,
+                                 std::vector<double> &muR, int nBase, int np) {
+  if (!S2) return;
+  for (int p = 0; p < np; ++p) {
+    double v = 0.0;
+    for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p];
+    muR[p] += v;
+  }
+}
+
+// the S-jump tangent rows of a replace / multiply, when recorded
+static inline void rk4sSJumpRM(const rk4sSJump *sj, const rk4s_dose &d, const rk4s_doseBlocks &db,
+                               std::vector<double> &lamR, std::vector<double> &muR) {
+  if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -337,12 +354,12 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     case 5:                                   // x_c := F raw: mu += raw dF/dp lambda+[c]
       rk4sAddDfJump(muR, d.raw, db, d, np, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
-      if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // its tangent rows
+      rk4sSJumpRM(sj, d, db, lamR, muR);   // its tangent rows
       break;
     case 6:                                   // x_c *= F raw: mu += x_c- raw dF/dp lambda+[c]
       rk4sAddDfJump(muR, d.xm * d.raw, db, d, np, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
-      if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);
+      rk4sSJumpRM(sj, d, db, lamR, muR);
       break;
     case 9:   // an S-jump window carries the lagged rate change of its state itself
       if (dlag && !(sj && sj->winAt(d.cmt)))
@@ -351,7 +368,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     case 8:
       return;
     case 10:
-      if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
+      rk4sAddSsJump(S2, lamR, muR, nBase, np);
       break;
     case RK4S_DOSE_WIN_ON:
     case RK4S_DOSE_WIN_OFF:
@@ -8726,6 +8743,19 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
+// whether dose di is a moving-lag bolus whose step holds only boluses (the later ones
+// without an S-jump record), so rk4sLagDf can rebuild its x- / x+
+static inline bool rk4sLagDfApplies(const std::vector<rk4s_dose> &doses, size_t di,
+                                    const double *dlag, int np, size_t nStep) {
+  const rk4s_dose &d = doses[di];
+  if (d.type != 0 || d.step >= nStep) return false;
+  bool mv = false;
+  for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
+  if (!mv) return false;
+  for (size_t dj = 0; dj < doses.size(); ++dj)
+    if (doses[dj].step == d.step && (doses[dj].type != 0 || (dj > di && doses[dj].ev >= 0))) return false;
+  return true;
+}
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
 // boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
 // recorded order), x- = x+ - F amt e_c (a bolus with an S-jump record after it also moves S)
@@ -8739,14 +8769,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
-    if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    if (!mv) continue;
-    bool bol = true;
-    for (size_t dj = 0; dj < doses.size(); ++dj)
-      bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
-    if (!bol) continue;
+    if (!rk4sLagDfApplies(doses, di, dlag, np, nStep)) continue;
     const double *z0 = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
     for (size_t dj = di + 1; dj < doses.size(); ++dj)

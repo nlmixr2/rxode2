@@ -165,7 +165,7 @@ rxTest({
   })
 
   test_that("the seeded sweep's memory component is reported and off by default", {
-    .a <- rxode2:::rxMemoryAdjointComponents_(2L, 2L, 3L, 4L, 20)
+    .a <- rxMemoryAdjointComponents_(2L, 2L, 3L, 4L, 20)
     expect_true("adjointSweep" %in% names(.a))
     expect_equal(unname(.a["adjointSweep"]), 0)
   })
