@@ -51,7 +51,11 @@ rxTest({
     .env <- paste0("PKG_CPPFLAGS=-I", shQuote(.inc))
     .out <- suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"), env = .env, stdout = TRUE, stderr = TRUE))
     .so <- file.path(.dir, paste0("indss", .Platform$dynlib.ext))
-    skip_if(!file.exists(.so), paste(.out, collapse = "\n"))
+    # rxode2 compiles its models with this same toolchain, so a helper that
+    # does not build is a failure, not a skip
+    if (!file.exists(.so)) {
+      fail(paste(c("indss.c did not build:", .out), collapse = "\n"))
+    }
     .dll <- dyn.load(.so)
     on.exit(dyn.unload(.so), add = TRUE)
     # installed model: wider, and its first two states eliminate 3x faster

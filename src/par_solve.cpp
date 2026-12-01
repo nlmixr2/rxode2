@@ -873,7 +873,18 @@ static t_dydt dydt_global = NULL;
 static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
+static thread_local int rxDydtSwapDepth = 0;
 static std::atomic<int> rxDydtSwapN(0);
+
+// Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
+// so a later solve does not integrate a stale (possibly unloaded) model.
+static void rxDydtSwapReset(void) {
+  if (rxDydtSwapDepth == 0) return;
+  rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
+  rxDydtSwapDepth = 0;
+  rxDydtSwap = NULL;
+  rxDydtLsodaSwap = NULL;
+}
 
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
@@ -1500,6 +1511,7 @@ void rxUpdateFuns(SEXP trans){
     *s_ode_solver_solvedata, *s_ode_solver_get_solvedata, *s_dydt_liblsoda, *s_AMT, *s_LAG, *s_RATE,
     *s_DUR, *s_mtime, *s_assignFuns,
     *s_ME, *s_IndF;
+  rxDydtSwapReset();
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
   s_calc_jac = CHAR(STRING_ELT(trans, 4));
@@ -9831,18 +9843,24 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
                           t_dydt c_dydt, t_update_inis u_inis,
                           int jt) {
   // Route the by-name `dydt` / `dydt_lsoda_dum` (steady state, single-interval
-  // solves) to this subject's model when it is not the installed one.
+  // solves) to this subject's model when it is not the installed one.  Each
+  // callback is checked on its own, and a nested call always sets both so it
+  // never inherits the outer call's model.
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
-  bool swap = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
+  bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
+  bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
+                dydt_lsoda != dydt_lsoda_dum_global);
+  bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   if (swap) {
-    rxDydtSwap = c_dydt;
-    rxDydtLsodaSwap = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-                       dydt_lsoda != dydt_lsoda_dum_global) ? dydt_lsoda : NULL;
+    rxDydtSwap = swapD ? c_dydt : NULL;
+    rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;
+    rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
   ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
   if (swap) {
+    rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
     rxDydtSwap = prevDydt;
     rxDydtLsodaSwap = prevLsoda;
