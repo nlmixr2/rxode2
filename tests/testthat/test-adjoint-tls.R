@@ -240,8 +240,18 @@ rxTest({
     .th <- c("tka", "tcl", "km", "tlag", "tf", "tq")
     list2env(.adjSj(.dirs, .th), environment())
     .txtQ <- paste(c(.txt, "rate(depot) = exp(tq+eQ+0.2*eL)"), collapse = "\n")
-    .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, tq = log(60), eF = 0.15, eL = 0.1,
-      eQ = 0.12, ecl = 0.05)
+    .prm <- c(
+      tka = 0.3,
+      tcl = 1.5,
+      km = 20,
+      tlag = -0.4,
+      tf = 0.2,
+      tq = log(60),
+      eF = 0.15,
+      eL = 0.1,
+      eQ = 0.12,
+      ecl = 0.05
+    )
     .tObs <- c(0.5, 1, 2, 4, 6, 8, 12, 12.2, 14, 24)
     .nsub <- 8L
     .ev1 <- function(i) {
@@ -251,9 +261,12 @@ rxTest({
       } else {
         et(amt = 100 + 10 * i, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 6)
       }
-      .d <- as.data.frame(.e |> et(amt = 30 + i, cmt = "depot", time = 12) |>
-        et(amt = 20, cmt = "depot", time = 12) |> et(.tObs))
-      if (is.null(.d$rate)) .d$rate <- 0
+      .d <- as.data.frame(
+        .e |> et(amt = 30 + i, cmt = "depot", time = 12) |> et(amt = 20, cmt = "depot", time = 12) |> et(.tObs)
+      )
+      if (is.null(.d$rate)) {
+        .d$rate <- 0
+      }
       .d$id <- i
       .d[, c("id", "time", "amt", "rate", "cmt", "evid")]
     }
@@ -268,8 +281,23 @@ rxTest({
     .opts <- list(atol = 1e-10, rtol = 1e-10)
     .pk <- list(tan = .B$.tan, par = seq_len(.B$.nd) - 1L, hess = FALSE, nRec = .nb, kind = integer(.B$.nd))
     .glob <- function(i) {
-      suppressWarnings(do.call(.rxAdjointSeeded, c(list(.m, .prm, .ev1(i), NULL, .x$np, method = "dop853s",
-        vjp = .vh, pairs = c(.pk, list(set = c(0L, 0L))), passes = list(list(.covs[[i]]))), .opts)))
+      suppressWarnings(do.call(
+        .rxAdjointSeeded,
+        c(
+          list(
+            .m,
+            .prm,
+            .ev1(i),
+            NULL,
+            .x$np,
+            method = "dop853s",
+            vjp = .vh,
+            pairs = c(.pk, list(set = c(0L, 0L))),
+            passes = list(list(.covs[[i]]))
+          ),
+          .opts
+        )
+      ))
     }
     .ref <- lapply(seq_len(.nsub), .glob)
     suppressWarnings(do.call(rxSolve, c(list(.m, .prm, .ev, method = "dop853s", cores = 4L, .setupOnly = 1L), .opts)))
@@ -281,8 +309,11 @@ rxTest({
         pairSet = 0L,
         seed = NULL,
         nBase = as.integer(.nb),
-        pair = list(tan = as.integer(t(.B$.tan)), par = as.integer(seq_len(.B$.nd) - 1L),
-          dim = as.integer(c(.nb, .x$nh, 0L, 0L))),
+        pair = list(
+          tan = as.integer(t(.B$.tan)),
+          par = as.integer(seq_len(.B$.nd) - 1L),
+          dim = as.integer(c(.nb, .x$nh, 0L, 0L))
+        ),
         lay = .lay
       )
     })

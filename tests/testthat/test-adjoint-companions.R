@@ -77,15 +77,19 @@ rxTest({
     .e["jvp"] <- .relErr(.gv(sprintf("rx__jvpO_%d__", seq_len(.ns) - 1L)), as.vector(.jv))
     # VJP: gradient of L.F over (y, p)
     .grad <- function(x0) {
-      vapply(seq_along(.vars), function(k) {
-        .dk <- numeric(length(.vars))
-        .dk[k] <- 1
-        .p <- x0
-        .p[, .vars] <- unlist(x0[, .vars]) + .hh * .dk
-        .q <- x0
-        .q[, .vars] <- unlist(x0[, .vars]) - .hh * .dk
-        sum(.L * (.fOf(.p) - .fOf(.q))) / (2 * .hh)
-      }, numeric(1))
+      vapply(
+        seq_along(.vars),
+        function(k) {
+          .dk <- numeric(length(.vars))
+          .dk[k] <- 1
+          .p <- x0
+          .p[, .vars] <- unlist(x0[, .vars]) + .hh * .dk
+          .q <- x0
+          .q[, .vars] <- unlist(x0[, .vars]) - .hh * .dk
+          sum(.L * (.fOf(.p) - .fOf(.q))) / (2 * .hh)
+        },
+        numeric(1)
+      )
     }
     .gr <- .grad(.x0)
     .e["vjpY"] <- .relErr(.gv(sprintf("rx__vjpL_%d__", seq_len(.ns) - 1L)), .gr[seq_len(.ns)])
@@ -94,7 +98,11 @@ rxTest({
     # is the companion's own vjpL / vjpQ evaluated at the shifted point
     .vjpAt <- function(x) {
       .g <- .evalAt(.comp, cbind(x, as.data.frame(as.list(.in))), t)
-      unlist(.g[1, c(paste0("o_rx__vjpL_", seq_len(.ns) - 1L, "__"), paste0("o_rx__vjpQ_", seq_len(.np) - 1L, "__")), drop = FALSE])
+      unlist(.g[
+        1,
+        c(paste0("o_rx__vjpL_", seq_len(.ns) - 1L, "__"), paste0("o_rx__vjpQ_", seq_len(.np) - 1L, "__")),
+        drop = FALSE
+      ])
     }
     .hv <- (.vjpAt(.shift(.d, .hh * 10)) - .vjpAt(.shift(.d, -.hh * 10))) / (2e-4)
     .hv2 <- (.vjpAt(.shift(.d, .hh * 5)) - .vjpAt(.shift(.d, -.hh * 5))) / (1e-4)
@@ -104,15 +112,19 @@ rxTest({
     # outputs: first derivative along W, Hessian-vector products (Richardson on
     # the outer difference of an inner central-difference gradient)
     .gradG <- function(x0, k) {
-      vapply(seq_along(.vars), function(j) {
-        .dk <- numeric(length(.vars))
-        .dk[j] <- 1
-        .p <- x0
-        .p[, .vars] <- unlist(x0[, .vars]) + .hh * .dk
-        .q <- x0
-        .q[, .vars] <- unlist(x0[, .vars]) - .hh * .dk
-        (.gOf(.p)[1, k] - .gOf(.q)[1, k]) / (2 * .hh)
-      }, numeric(1))
+      vapply(
+        seq_along(.vars),
+        function(j) {
+          .dk <- numeric(length(.vars))
+          .dk[j] <- 1
+          .p <- x0
+          .p[, .vars] <- unlist(x0[, .vars]) + .hh * .dk
+          .q <- x0
+          .q[, .vars] <- unlist(x0[, .vars]) - .hh * .dk
+          (.gOf(.p)[1, k] - .gOf(.q)[1, k]) / (2 * .hh)
+        },
+        numeric(1)
+      )
     }
     for (k in seq_len(.nO)) {
       .g0 <- .gradG(.x0, k)
@@ -120,7 +132,10 @@ rxTest({
       .hg <- function(s) (.gradG(.shift(.d, s), k) - .gradG(.shift(.d, -s), k)) / (2 * s)
       .hgR <- (4 * .hg(5e-4) - .hg(1e-3)) / 3
       .e[paste0("ohvY", k)] <- .relErr(.gv(sprintf("rx__ohvO_%d_%d__", k - 1L, seq_len(.ns) - 1L)), .hgR[seq_len(.ns)])
-      .e[paste0("ohvP", k)] <- .relErr(.gv(sprintf("rx__ohvP_%d_%d__", k - 1L, seq_len(.np) - 1L)), .hgR[.ns + seq_len(.np)])
+      .e[paste0("ohvP", k)] <- .relErr(
+        .gv(sprintf("rx__ohvP_%d_%d__", k - 1L, seq_len(.np) - 1L)),
+        .hgR[.ns + seq_len(.np)]
+      )
     }
     .e
   }
@@ -128,8 +143,11 @@ rxTest({
   .models <- list(
     oral = list(
       txt = paste(
-        "ka <- exp(tka + eka)", "cl <- exp(tcl + ecl)", "v <- exp(tv + ev)",
-        "d/dt(depot) = -ka*depot", "d/dt(center) = ka*depot - cl/v*center",
+        "ka <- exp(tka + eka)",
+        "cl <- exp(tcl + ecl)",
+        "v <- exp(tv + ev)",
+        "d/dt(depot) = -ka*depot",
+        "d/dt(center) = ka*depot - cl/v*center",
         sep = "\n"
       ),
       sens = c("eka", "ecl", "ev"),
@@ -152,8 +170,13 @@ rxTest({
     ),
     branch = list(
       txt = paste(
-        "if (t > 2) {", "  kk <- k*2", "} else {", "  kk <- k", "}",
-        "d/dt(y) = -kk*y*z/(1 + z)", "d/dt(z) = kk*y - k2*z",
+        "if (t > 2) {",
+        "  kk <- k*2",
+        "} else {",
+        "  kk <- k",
+        "}",
+        "d/dt(y) = -kk*y*z/(1 + z)",
+        "d/dt(z) = kk*y - k2*z",
         sep = "\n"
       ),
       sens = c("k", "k2"),
@@ -224,15 +247,31 @@ rxTest({
       .n <- sub(" =.*", "", .l)
       setNames(vapply(.n, function(.q) if (.q %in% names(.s)) .s[[.q]][1] else 0, numeric(1)), .n)
     }
-    .in <- c(depot = 80, center = 15, ka = 1.3, cl = 3.1, v = 20,
-      rx__vjpL_0__ = 0.7, rx__vjpL_1__ = -1.3,
-      rx__hvpWy_0__ = 0.4, rx__hvpWy_1__ = 0.9,
-      rx__hvpWp_0__ = 1.1, rx__hvpWp_1__ = -0.6, rx__hvpWp_2__ = 0.3)
+    .in <- c(
+      depot = 80,
+      center = 15,
+      ka = 1.3,
+      cl = 3.1,
+      v = 20,
+      rx__vjpL_0__ = 0.7,
+      rx__vjpL_1__ = -1.3,
+      rx__hvpWy_0__ = 0.4,
+      rx__hvpWy_1__ = 0.9,
+      rx__hvpWp_0__ = 1.1,
+      rx__hvpWp_1__ = -0.6,
+      rx__hvpWp_2__ = 0.3
+    )
     .g <- .ev(.f$vjpText, .in)
     .H <- matrix(0, 5, 5)
     .u <- .g[grepl("^o_rx__hessO_", names(.g))]
-    .ab <- do.call(rbind, lapply(strsplit(sub("^o_rx__hessO_([0-9]+)_([0-9]+)__$", "\\1,\\2", names(.u)), ","), as.integer)) + 1L
-    for (k in seq_along(.u)) .H[.ab[k, 1], .ab[k, 2]] <- .H[.ab[k, 2], .ab[k, 1]] <- .u[k]
+    .ab <- do.call(
+      rbind,
+      lapply(strsplit(sub("^o_rx__hessO_([0-9]+)_([0-9]+)__$", "\\1,\\2", names(.u)), ","), as.integer)
+    ) +
+      1L
+    for (k in seq_along(.u)) {
+      .H[.ab[k, 1], .ab[k, 2]] <- .H[.ab[k, 2], .ab[k, 1]] <- .u[k]
+    }
     .w <- unname(.in[c("rx__hvpWy_0__", "rx__hvpWy_1__", "rx__hvpWp_0__", "rx__hvpWp_1__", "rx__hvpWp_2__")])
     .hv <- as.vector(.H %*% .w)
     .ref <- c(.g[grepl("^o_rx__hvpOy_", names(.g))], .g[grepl("^o_rx__hvpOp_", names(.g))])
