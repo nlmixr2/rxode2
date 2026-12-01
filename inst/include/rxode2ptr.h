@@ -381,6 +381,9 @@ extern "C" {
   extern rxode2AdjTlsBegin_t rxode2AdjTlsBegin;
   typedef void (*rxode2AdjTlsEnd_t)(void);
   extern rxode2AdjTlsEnd_t rxode2AdjTlsEnd;
+  // Keep / replay store (see rxode2.h)
+  typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
+  extern rxode2AdjKeep_t rxode2AdjKeep;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -588,6 +591,7 @@ extern "C" {
         rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
         rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
       }
+      if (Rf_length(p) > 123) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
     }
     return R_NilValue;
   }
@@ -716,6 +720,7 @@ extern "C" {
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
   rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
   rxode2AdjTlsEnd_t rxode2AdjTlsEnd = NULL;             \
+  rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

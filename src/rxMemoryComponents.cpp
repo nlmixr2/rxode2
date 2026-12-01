@@ -283,9 +283,10 @@ NumericVector rxMemoryComponents_(
 //' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
 //' sized by the recorded period's steps, which take the heap.  Also reports
 //' \code{adjointSsState}, the per-thread heap copy of the state right after a
-//' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
-//' seeded sweep's per-thread state copies and work (0: a downstream caller turns
-//' them on and they do not scale with the solve).
+//' steady-state dose (\code{neq} doubles per thread), \code{adjointSweep}, the
+//' seeded sweep's per-thread state copies and work, and \code{adjointKeep}, the
+//' keep / replay store (bounded by its budget, 256 MB).  The last two are 0
+//' (a downstream caller turns them on and they do not scale with the solve).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
@@ -293,7 +294,7 @@ NumericVector rxMemoryComponents_(
 //' @param cores Number of parallel OMP threads.
 //' @param maxAllTimes Maximum events for any single subject.
 //' @return Named numeric vector with \code{adjointWork},
-//'   \code{adjointSsState} and \code{adjointSweep} bytes.
+//'   \code{adjointSsState}, \code{adjointSweep} and \code{adjointKeep} bytes.
 //' @noRd
 // [[Rcpp::export]]
 NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
@@ -301,7 +302,7 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double),
-                               Named("adjointSweep") = 0.0);
+                               Named("adjointSweep") = 0.0, Named("adjointKeep") = 0.0);
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers

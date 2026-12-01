@@ -209,6 +209,14 @@ void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay);
 // Returns 0, and the thread keeps the global state, when its id is past the slots.
 int rxode2AdjTlsBegin(int inherit);
 void rxode2AdjTlsEnd(void);
+// keep / replay store (src/rk4s.cpp): a plain solve of a keep model records its steps; a
+// later solve (seeded or plain) with the same parameters, data and options replays them
+// instead of stepping again, bitwise the fresh solve.  what: 0 off (frees the store); 1 keep
+// plain solves of `model`, for n subjects; 2 replay on; 3 replay off; 5 this thread's class n
+// (0 inner slots, 1 slot 2, -1 none, -2 the global one); 6 the global class n; 7 seeded
+// solves keep (n != 0); 8 stats site n; 10 forward-map id n of `model` (models with the same
+// nonzero id replay each other's solves); 11 verify mode n.  Not thread safe: serial calls.
+void rxode2AdjKeep(int what, t_dydt model, int n);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
