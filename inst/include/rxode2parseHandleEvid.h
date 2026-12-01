@@ -406,6 +406,35 @@ static inline double getAmt(rx_solving_options_ind *ind, int id, int cmt,
   return ret;
 }
 
+// Pruned sensitivity layout (.rxSens(prune = TRUE)): the dense addressing
+// nState + p*nState + k does not hold, so every (state, param) site is skipped
+// (_esDense() is 0).  Pruning refuses modeled alag/F/rate/dur, so the only
+// nonzero jumps left are replace (S = 0), multiply (S *= alpha) and turning
+// the compartment off (S = S(0)).  They act on all kept sensitivity
+// compartments of the event's state, _rxEsPrCmt[_rxEsPrOff[k] ..
+// _rxEsPrOff[k + 1]) (any order); a pruned one is zero and stays zero.
+static inline int _esDense(int neq) {
+  return _rxEsPrOff == NULL && _rxEsNState * (1 + _rxEsNParam) <= neq;
+}
+
+// kind 0: replace, 1: multiply by a, 2: off (S(0), forcing stopped)
+static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
+                                 int cmt, int neq, int kind, double a) {
+  if (!_rxEsActive || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
+  for (int j = _rxEsPrOff[cmt]; j < _rxEsPrOff[cmt + 1]; j++) {
+    int c = _rxEsPrCmt[j];
+    if (c < 0 || c >= neq) continue;
+    if (kind == 0) {
+      yp[c] = 0.0;
+    } else if (kind == 1) {
+      yp[c] *= a;
+    } else {
+      yp[c] = inits[c];
+      rate[c] = 0.0;
+    }
+  }
+}
+
 // A fixed-duration infusion's rate is F*amt/dur with F read once, at its start
 // (rxode2#1568); evaluating a state-dependent f() again at the stop leaves a
 // residual rate.  The start records the rate it added under its stop record,
@@ -1600,12 +1629,13 @@ static inline int handle_evid(int evid, int neq,
       // and its event sensitivities, whose forcing the ignored stop no longer
       // removes
       if (_rxEsActive && cmt < _rxEsNState &&
-          _rxEsNState * (1 + _rxEsNParam) <= neq) {
+          _esDense(neq)) {
         for (int _k = cmt + _rxEsNState; _k < op->neq; _k += _rxEsNState) {
           yp[_k] = op->inits[_k];
           InfusionRate[_k] = 0;
         }
       }
+      _esPrunedJump(yp, InfusionRate, op->inits, cmt, op->neq, 2, 0.0);
       ind->cacheME=0;
       ind->on[cmt] = 0;
       return 1;
@@ -1651,7 +1681,7 @@ static inline int handle_evid(int evid, int neq,
         // start time tau1 = t0 + alag shifts by d(alag)/dp; the forcing change
         // here is -tmp, so the sensitivity jumps by [S] = -(-tmp)*d(alag)/dp =
         // tmp*d(alag)/dp.  (Applies to both MODEL_RATE_ON and MODEL_DUR_ON.)
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dLagEs != NULL) {
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_eA != NULL) {
@@ -1676,7 +1706,7 @@ static inline int handle_evid(int evid, int neq,
         // f), so the symbolic sensitivity ODE misses d(rate)/dp.  Mirror the same
         // InfusionRate operation on each sensitivity compartment using d(rate)/dp
         // so the sens ODE picks up the forcing over [tau1, tau2].
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
             ind->whI == EVIDF_MODEL_RATE_ON && dRateEs != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -1727,7 +1757,7 @@ static inline int handle_evid(int evid, int neq,
         //                    - 2*tmp*dDur_p*dDurQ_q/dur^2
         // Compartment layout is model-type-specific, same reason/formula as
         // the additive-bolus d2F row and the infusion moving-boundary term.
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
             ind->whI == EVIDF_MODEL_DUR_ON && dDurEs != NULL && durEsFn != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double _esAmt = getDoseIndex(ind, ind->idx);
@@ -1857,7 +1887,7 @@ static inline int handle_evid(int evid, int neq,
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
       // [S] = -tmp*d(alag)/dp.  (Applies to MODEL_RATE_OFF and MODEL_DUR_OFF.)
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dLagEs != NULL) {
+      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
         if (_eA != NULL) {
@@ -1888,7 +1918,7 @@ static inline int handle_evid(int evid, int neq,
       // Event ("jump") sensitivities -- modeled rate continuous forcing OFF.
       // Mirror of the MODEL_RATE_ON injection: remove d(rate)/dp from the
       // sensitivity compartments' forcing at the end of the infusion.
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
+      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
           ind->whI == EVIDF_MODEL_RATE_OFF && dRateEs != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -1921,7 +1951,7 @@ static inline int handle_evid(int evid, int neq,
       // [S](tau2) = -[xdot]*d(tau2)/dp = rate*d(dur)/dp.  (rate = -tmp.)  The
       // continuous d(rate)/dp forcing alone is NOT enough for modeled duration --
       // unlike modeled rate, whose boundary is captured by the solver's OFF event.
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
+      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
           ind->whI == EVIDF_MODEL_DUR_OFF && dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         // At the OFF event getDoseIndex returns the rate, so recover the dose
@@ -2117,7 +2147,7 @@ static inline int handle_evid(int evid, int neq,
         // over the infusion.  Mirror it on each sensitivity compartment: the
         // start adds it with dF read at the start, the stop removes it.
         int _esNp = (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState &&
-                     _rxEsNState * (1 + _rxEsNParam) <= neq && dF != NULL) ?
+                     _esDense(neq) && dF != NULL) ?
           _rxEsNParam : 0;
         double *_esDRate = (_esNp > 0) ?
           (double*) calloc((size_t)_rxEsNState * _esNp, sizeof(double)) : NULL;
@@ -2160,7 +2190,7 @@ static inline int handle_evid(int evid, int neq,
         // +tmp (this InfusionRate change) at the boundary, so the sensitivity jumps
         // by [S] = -tmp*d(alag)/dp.  Covers both the start (tmp > 0) and stop
         // (tmp < 0) records of a fixed-rate/duration infusion.
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dLagEs != NULL) {
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_eA != NULL) {
@@ -2213,7 +2243,7 @@ static inline int handle_evid(int evid, int neq,
       InfusionRate[cmt] += tmp;
       // Infusion moving boundary from a modeled lag (see EVIDF_INF_DUR above):
       // [S] = -tmp*d(alag)/dp at each start/stop record.
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dLagEs != NULL) {
+      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
         if (_eA != NULL) {
@@ -2233,7 +2263,7 @@ static inline int handle_evid(int evid, int neq,
       // rate*d(tstop)/dp = rate*dur*dF/dp.  First order only.
       if (tmp < 0.0 && ind->idx >= 0 && dF != NULL && _rxEsActive &&
           _rxEsNParam > 0 && cmt < _rxEsNState &&
-          _rxEsNState * (1 + _rxEsNParam) <= neq &&
+          _esDense(neq) &&
           _esSSDurOffCmt != cmt && _esSSRateOffCmt != cmt &&
           ind->wh0 != EVID0_RATEADJ && ind->wh0 != EVID0_SSINF &&
           ind->wh0 != EVID0_SS0 && ind->wh0 != EVID0_SS20) {
@@ -2267,7 +2297,7 @@ static inline int handle_evid(int evid, int neq,
       // marker for this cmt (only under _rxEsActive), run that logic here at the
       // OFF (tmp < 0) exactly as EVIDF_MODEL_DUR_OFF would.
       if (_esSSDurOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
-          cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
+          cmt < _rxEsNState && _esDense(neq) &&
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _esAmt = ind->curDoseS[cmt];
@@ -2294,7 +2324,7 @@ static inline int handle_evid(int evid, int neq,
       // the MODEL_RATE_OFF sens logic (forcing removal + moving-boundary jump
       // [S] = amt*dF - (F*amt/rate)*d(rate)/dp, rate = -tmp) at this OFF.
       if (_esSSRateOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
-          cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dRateEs != NULL) {
+          cmt < _rxEsNState && _esDense(neq) && dRateEs != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _rrate = -tmp;
         double _amt0 = ind->curDoseS[cmt];
@@ -2321,12 +2351,13 @@ static inline int handle_evid(int evid, int neq,
       break;
     case EVIDF_REPLACE: // replace
       ind->on[cmt] = 1;
+      _esPrunedJump(yp, InfusionRate, NULL, cmt, neq, 0, 0.0);
       // Event ("jump") sensitivities -- replacement (plan Section 0, Table 1).
       // The replaced state is set to xi = F*amt, so its sensitivity wrt p is
       // reset to amt*dF/dp (0 without a modeled F).  Done BEFORE the physical
       // replace so the pre-event state is still available.  Sens compartment
       // for (state k, param p) = nState + p*nState + k.
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq) {
+      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
         int _ns = _rxEsNState;
         int _np = _rxEsNParam;
         double _esRawAmt = getDoseIndex(ind, ind->idx);
@@ -2415,11 +2446,12 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 1;
       {
         double _esAlpha = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);
+        _esPrunedJump(yp, InfusionRate, NULL, cmt, neq, 1, _esAlpha);
         // Event ("jump") sensitivities -- multiplicative (plan Section 0,
         // Table 3).  The state is scaled by alpha, so each of its parameter
         // sensitivities is scaled by the same alpha.  Done BEFORE the physical
         // multiply so the pre-event state/sens are still available.
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq) {
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
           int _ns = _rxEsNState;
           int _np = _rxEsNParam;
           double _esX1 = yp[cmt]; // pre-event state, before the *= alpha below
@@ -2522,7 +2554,7 @@ static inline int handle_evid(int evid, int neq,
         // physical Jacobian column J[.][c] is taken by a central difference of
         // dydt (calc_jac is empty by default; this is a local df/dx, not the
         // event-parameter FD this method replaces).
-        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq) {
+        if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq)) {
           int _np = _rxEsNParam, _ns = _rxEsNState;
           // Phase H1-dtau Leibniz term prerequisite: dS^p_k/dt BEFORE any of
           // this event's jumps are applied (captured now, before the ddelta/

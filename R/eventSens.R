@@ -306,6 +306,109 @@
   identical(as.integer(map1$sensCmt), as.integer(.ns + (.p - 1L) * .ns + .k))
 }
 
+#' Does the 2nd/3rd-order map match the grid layout the runtime assumes?
+#'
+#' `handle_evid()` zeroes (replace) or scales (multiply) the 2nd-order
+#' compartment of (state k, p, q) at `nState*(1 + nParam) + k + nState*(p +
+#' q*nParam)` (0-based; 3rd order one block further on).  A symmetric
+#' `.rxSens()` build keeps only p <= q, so that addressing points at other
+#' states.
+#'
+#' @param ns number of ODE states, in map order 1..ns.
+#' @param sensParams first-order sensitivity parameters, in map order.
+#' @param map2,map3 2nd/3rd-order map rows, or `NULL`.
+#' @return `TRUE` when every row sits where the runtime looks for it.
+#' @noRd
+.rxEventSensLayoutHiOk <- function(ns, sensParams, map2, map3) {
+  .np <- length(sensParams)
+  .off <- ns * (1L + .np)
+  .np2 <- 0L
+  if (!is.null(map2) && nrow(map2) > 0L) {
+    .q2 <- unique(map2$q)
+    .np2 <- length(.q2)
+    if (nrow(map2) != ns * .np * .np2) return(FALSE)
+    .c <- .off + map2$stateCmt + ns * ((match(map2$p, sensParams) - 1L) +
+      (match(map2$q, .q2) - 1L) * .np)
+    if (anyNA(.c) || !identical(as.integer(map2$sensCmt), as.integer(.c))) return(FALSE)
+  }
+  if (!is.null(map3) && nrow(map3) > 0L) {
+    if (.np2 == 0L) return(FALSE)
+    .q2 <- unique(map2$q)
+    .r3 <- unique(map3$r)
+    .np3 <- length(.r3)
+    if (nrow(map3) != ns * .np * .np2 * .np3) return(FALSE)
+    .c <- .off + ns * .np * .np2 + map3$stateCmt + ns * ((match(map3$p, sensParams) - 1L) +
+      .np * (match(map3$q, .q2) - 1L) + .np * .np2 * (match(map3$r, .r3) - 1L))
+    if (anyNA(.c) || !identical(as.integer(map3$sensCmt), as.integer(.c))) return(FALSE)
+  }
+  TRUE
+}
+
+#' Jump map for a pruned sensitivity layout
+#'
+#' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the
+#' dense `nState + p*nState + k` addressing fails.  Pruning refuses modeled
+#' alag/F/rate/dur (`.rxSensCanPrune()`), which leaves replace (S = 0),
+#' multiply (S *= alpha) and compartment off (S = S(0)) as the only nonzero
+#' jumps; each acts on every sensitivity compartment of the event's state, so
+#' the runtime only needs that list per state.  An absent (pruned) sensitivity
+#' is identically zero and stays zero under all three.
+#'
+#' @param mv Model vars.
+#' @param map `.rxEventSensMap()` result.
+#' @param states ODE state names; must be compartments 1..nState.
+#' @return `map` restricted to `states` with `pruned = list(off, cmt)` (CSR by
+#'   state, 0-based compartments, every order), or `NULL` when not addressable.
+#' @noRd
+.rxEventSensPrunedMap <- function(mv, map, states) {
+  .ord <- mv$stateOrd
+  .ns <- length(states)
+  if (.ns == 0L || anyNA(.ord[states]) || !identical(unname(.ord[states]), seq_len(.ns))) {
+    return(NULL)
+  }
+  # (state, param) jumps (modeled alag/F/rate/dur) need the dense layout
+  if (length(unlist(.rxEventSensProp(mv)))) {
+    return(NULL)
+  }
+  .lin <- .rxLinCmt(mv)
+  .sens <- setdiff(mv$sens, .lin)
+  .long <- states[order(nchar(states), decreasing = TRUE)]
+  .st <- vapply(.sens, function(.s) {
+    .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
+    if (length(.h)) .h[1] else NA_character_
+  }, character(1), USE.NAMES = FALSE)
+  .cmt <- unname(.ord[.sens])
+  if (anyNA(.st) || anyNA(.cmt) || any(.cmt <= .ns)) {
+    return(NULL)
+  }
+  .k <- match(.st, states)
+  .o <- order(.k, .cmt)
+  .m1 <- map$map[map$map$state %in% states, , drop = FALSE]
+  .sp <- map$sensParams[map$sensParams %in% .m1$param]
+  .f <- function(m) {
+    if (is.null(m) || nrow(m) == 0L) return(NULL)
+    m <- m[m$state %in% states & m$p %in% .sp, , drop = FALSE]
+    if (nrow(m) == 0L) NULL else m
+  }
+  list(
+    states = states,
+    nState = .ns,
+    stateCmt = stats::setNames(seq_len(.ns), states),
+    sensParams = .sp,
+    map = .m1,
+    map2 = .f(map$map2),
+    map3 = .f(map$map3),
+    lagCmt = integer(0),
+    fCmt = integer(0),
+    rateCmt = integer(0),
+    durCmt = integer(0),
+    pruned = list(
+      off = c(0L, cumsum(tabulate(.k, nbins = .ns))),
+      cmt = as.integer(.cmt[.o] - 1L)
+    )
+  )
+}
+
 #' Restrict jump sensitivities to ODE states for mixed ODE+linCmt models
 #'
 #' For pure linCmt models (no ODE states), event sensitivities are handled by the
@@ -321,7 +424,12 @@
   .lin <- .rxLinNcmt(.mv)
   if (.lin["numLin"] <= 0L) {
     if (!.rxEventSensLayoutOk(map$states, map$sensParams, map$map)) {
-      return(NULL)
+      return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
+    }
+    ## a symmetric 2nd/3rd-order build: the per-state jump list covers every order
+    if (!.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)) {
+      .pr <- .rxEventSensPrunedMap(.mv, map, .mv$normal.state)
+      if (!is.null(.pr)) return(.pr)
     }
     return(map)
   }
@@ -357,7 +465,7 @@
   ## compartments, so the assumed (nState + p*nState + k) addressing still has
   ## to hold for the ODE part; verify against the true indices.
   if (!.rxEventSensLayoutOk(.odeStates, .sensParams, .map1)) {
-    return(NULL)
+    return(.rxEventSensPrunedMap(.mv, map, .odeStates))
   }
   .map2 <- map$map2
   if (!is.null(.map2) && nrow(.map2) > 0L) {
@@ -376,6 +484,10 @@
       drop = FALSE
     ]
     if (nrow(.map3) == 0L) .map3 <- NULL
+  }
+  if (!.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)) {
+    .pr <- .rxEventSensPrunedMap(.mv, map, .odeStates)
+    if (!is.null(.pr)) return(.pr)
   }
   list(
     states = .odeStates,
@@ -1415,18 +1527,29 @@
   length(rxModelVars(object)$indLin) > 0L
 }
 
+#' Does the model carry a per-state jump list (pruned / symmetric layout)?
+#'
+#' @param object solve target.
+#' @return `TRUE` when the event jumps act through `.rxEventSensPrunedMap()`.
+#' @noRd
+.rxEventSensHasPrunedJumps <- function(object) {
+  .i <- tryCatch(object$eventSensInfo, error = function(e) NULL)
+  !is.null(.i) && !identical(.i$mode, "fd") && !is.null(.i$map$pruned)
+}
+
 #' Refuse pruned sensitivity models for events that need jump sensitivities
 #'
 #' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
-#' has no event-jump sensitivities, so replace/multiply events (`evid` 5/6) or a
-#' compartment turn-off (negative `cmt`) would give wrong sensitivities.
+#' whose layout the jump list cannot address (no event-jump sensitivities)
+#' would give wrong sensitivities for replace/multiply events (`evid` 5/6) or a
+#' compartment turn-off (negative `cmt`).
 #'
 #' @param object solve target.
 #' @param events event data (data frame or event table) or `NULL`.
 #' @return invisibly `NULL`; an error for the unsupported combination.
 #' @noRd
 .rxSensPruneGuard <- function(object, events) {
-  if (is.null(events) || !is.data.frame(events)) {
+  if (is.null(events) || !is.data.frame(events) || .rxEventSensHasPrunedJumps(object)) {
     return(invisible(NULL))
   }
   .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
@@ -1464,8 +1587,9 @@
 #' leave the second-order states wrong (silently) for
 #' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
 #' * a modeled `f()`/`alag()`/`rate()`/`dur()` (second-order dose jump skipped).
-#' So refuse both.  A compartment turn-off (negative `cmt`) strides over every
-#' state and stays exact.
+#' A modeled `f()`/`alag()`/`rate()`/`dur()` is refused.  Replace/multiply and
+#' compartment turn-off act through the per-state jump list when the model has
+#' one (`.rxEventSensHasPrunedJumps()`); otherwise `evid` 5/6 is refused.
 #'
 #' @param object solve target.
 #' @param events event data (data frame or event table) or `NULL`.
@@ -1489,7 +1613,7 @@
   .what <- NULL
   if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
     .what <- "a modeled f()/alag()/rate()/dur()"
-  } else if (inherits(events, "data.frame")) {
+  } else if (inherits(events, "data.frame") && !.rxEventSensHasPrunedJumps(object)) {
     .nm <- tolower(names(events))
     .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
     if (any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
@@ -1524,6 +1648,7 @@
   if (is.null(.info) || identical(.info$mode, "fd")) {
     return(invisible(.Call(`_rxode2_eventSensDeactivate`)))
   }
+  .rxEventSensSetPruned(object, .info)
   .nState <- .info$map$nState
   .nParam <- length(.info$map$sensParams)
   ## number of second-order (calcSens2) parameters; 0 when no Hessian path
@@ -1539,6 +1664,25 @@
     as.integer(.nParam3),
     as.integer(.rxEventSensUseCalcJac(object))
   ))
+}
+
+#' Register and install a model's pruned jump layout
+#'
+#' Keyed by the model prefix, so the C load (`rxode2EventSensLoadFull()`)
+#' installs it again for later swaps; a dense model clears it.
+#'
+#' @param object Model carrying `eventSensInfo`.
+#' @param info Its `eventSensInfo`.
+#' @return invisibly `NULL`.
+#' @noRd
+.rxEventSensSetPruned <- function(object, info) {
+  .pr <- info$map$pruned
+  .Call(
+    `_rxode2_eventSensSetPruned`, rxModelVars(object)$trans[3],
+    if (is.null(.pr)) NULL else as.integer(.pr$off),
+    if (is.null(.pr)) NULL else as.integer(.pr$cmt)
+  )
+  invisible(NULL)
 }
 
 #' Read the installed event-sensitivity runtime dims
@@ -1598,6 +1742,8 @@ rxEventSensLoadModel <- function(model) {
     return(invisible(FALSE))
   }
   .trans <- rxModelVars(model)$trans
+  # registered first: the load looks the layout up by the model prefix
+  .rxEventSensSetPruned(model, .info)
   .nState <- .info$map$nState
   .nParam <- length(.info$map$sensParams)
   .nParam2 <- if (is.null(.info$map$map2)) 0L else length(unique(.info$map$map2$q))

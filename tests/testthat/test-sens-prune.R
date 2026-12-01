@@ -85,6 +85,65 @@ rxTest({
     expect_equal(paste(.s[[.sn("depot", "eta.cl")]]), "0")
   })
 
+  # replace / multiply / compartment-off events on a pruned layout
+  .evJ <- function(st) {
+    et(amt = 100, cmt = "depot", ii = 24, addl = 3) |>
+      et(time = 6, amt = 2, evid = 5, cmt = "center") |>
+      et(time = 30, amt = 0.5, evid = 6, cmt = "center") |>
+      et(time = 33, amt = 0.25, evid = 6, cmt = st) |>
+      et(time = 50, amt = 3, evid = 5, cmt = st) |>
+      et(time = 49.5, cmt = "-depot") |>
+      et(seq(0.25, 120, length.out = 60))
+  }
+  .cmpEv <- function(full, pr, p, ev) {
+    .a <- rxSolve(full, p, ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    .b <- rxSolve(pr, p, ev, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    .s <- .sens(pr)
+    for (.c in c("cp", .s)) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-12, info = .c)
+    }
+  }
+
+  test_that("event jumps on a pruned layout: replace, multiply, compartment off", {
+    for (.case in list(
+      list(.tr, .trE, .trP, "t2", NULL),
+      list(.warf, .warfE, .warfP, "periph", NULL),
+      list(.warf, .warfE, .warfP, "depot", .warfE)
+    )) {
+      .full <- .build(.case[[1]], .case[[2]], FALSE, .case[[5]])
+      .pr <- .build(.case[[1]], .case[[2]], TRUE, .case[[5]])
+      expect_gt(length(.sens(.full)), length(.sens(.pr)))
+      expect_null(.full$eventSensInfo$map$pruned)
+      .info <- .pr$eventSensInfo
+      expect_false(is.null(.info))
+      .pm <- .info$map$pruned
+      .mv <- rxModelVars(.pr)
+      # every kept sensitivity compartment listed once, under its own state
+      expect_setequal(.pm$cmt + 1L, unname(.mv$stateOrd[.sens(.pr)]))
+      expect_length(.pm$off, length(.mv$normal.state) + 1L)
+      for (.k in seq_along(.mv$normal.state)) {
+        .c <- .pm$cmt[seq_len(.pm$off[.k + 1L] - .pm$off[.k]) + .pm$off[.k]] + 1L
+        expect_true(all(startsWith(names(.mv$stateOrd)[.c],
+          paste0("rx__sens_", .mv$normal.state[.k], "_BY_"))))
+      }
+      .cmpEv(.full, .pr, .case[[3]], .evJ(.case[[4]]))
+    }
+  })
+
+  test_that("pruned jump layout is registered and cleared with the shape", {
+    .pr <- .build(.warf, .warfE, TRUE)
+    .full <- .build(.warf, .warfE, FALSE)
+    expect_true(rxEventSensLoadModel(.pr))
+    .d <- rxode2:::.rxGetEventSensDims()
+    expect_equal(.d[["nState"]], 3L)
+    .buf <- rxode2:::.rxEventSensShapeSave()
+    expect_true(rxEventSensLoadModel(.full))
+    rxode2:::.rxEventSensShapeRestore(.buf)
+    expect_equal(rxode2:::.rxGetEventSensDims()[["nState"]], 3L)
+    rxEventSensDeactivate()
+    expect_equal(rxode2:::.rxGetEventSensDims()[["active"]], 0L)
+  })
+
   test_that("a grid whose states all prune gives no lines", {
     .txt <- "
     ka <- exp(tka); cl <- exp(tcl); v <- exp(tv)
@@ -107,21 +166,5 @@ rxTest({
   test_that("modeled dose parameters disable pruning", {
     .m <- .build(paste0(.warf, "\n  f(depot) <- 1"), .warfE, TRUE)
     expect_length(.sens(.m), 9L)
-  })
-  test_that("a pruned model refuses events that need jump sensitivities", {
-    .pr <- .build(.warf, .warfE, TRUE)
-    .full <- .build(.warf, .warfE, FALSE)
-    .e5 <- et(amt = 100, cmt = "depot") |>
-      et(time = 12, amt = 50, cmt = "center", evid = 5) |>
-      et(seq(0.25, 24, length.out = 10))
-    .eoff <- et(amt = 100, cmt = "depot") |>
-      et(time = 12, cmt = "-depot", evid = 2) |>
-      et(seq(0.25, 24, length.out = 10))
-    for (.e in list(.e5, .eoff)) {
-      expect_error(rxSolve(.pr, .warfP, .e), "rxode2.sensPrune")
-      expect_error(rxSolve(.full, .warfP, .e), NA)
-    }
-    ## ordinary dosing still solves
-    expect_error(rxSolve(.pr, .warfP, .ev), NA)
   })
 })

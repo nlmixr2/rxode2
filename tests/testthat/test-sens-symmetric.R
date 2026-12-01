@@ -56,7 +56,7 @@ rxTest({
     expect_equal(.a[[.sn("center", "eta.ka", "eta.v")]], .a[[.sn("center", "eta.v", "eta.ka")]], tolerance = 1e-8)
     expect_equal(.a[[.sn("depot", "eta.cl", "eta.v")]], .a[[.sn("depot", "eta.v", "eta.cl")]], tolerance = 1e-8)
   })
-  test_that("symmetric second order refuses replace/multiply records", {
+  test_that("symmetric second order: replace/multiply/off jumps match the full grid", {
     .full <- rxode2(.mod, calcSens = .et, calcSens2 = .et)
     .keep <- vapply(strsplit(.sens2(TRUE), "=", fixed = TRUE), `[`, "", 1L)
     .txt <- strsplit(rxNorm(.full), "\n")[[1]]
@@ -73,16 +73,16 @@ rxTest({
       )
       .d[order(.d$time, -.d$evid), ]
     }
-    for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5))) {
-      expect_error(rxSolve(.sym, .p, .d, returnType = "data.frame"), "symmetric")
-      expect_error(rxSolve(.full, .p, .d, returnType = "data.frame"), NA)
+    .cmpFull <- function(.d) {
+      .a <- rxSolve(.full, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      .b <- rxSolve(.sym, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      expect_gt(length(grep("_BY_.*_BY_", names(.b))), 0L)
+      for (.c in c("cp", grep("^rx__sens_", names(.b), value = TRUE))) {
+        expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-12, info = .c)
+      }
     }
-    ## compartment turn-off and ordinary doses are exact on the symmetric layout
-    .off <- .mk(2, "-depot", 0)
-    .a <- rxSolve(.full, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-    .b <- rxSolve(.sym, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-    for (.c in grep("_BY_.*_BY_", names(.b), value = TRUE)) {
-      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
+    for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5), .mk(5, "depot", 20), .mk(2, "-depot", 0))) {
+      .cmpFull(.d)
     }
     expect_error(rxSolve(.sym, .p, .ev, returnType = "data.frame"), NA)
   })

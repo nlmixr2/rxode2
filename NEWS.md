@@ -7,22 +7,22 @@
   sensitivity to an eta on clearance in an oral model: zero initial condition,
   no direct parameter term, and depending only on other zero states.  The
   remaining states are unchanged.  Off by default; delay models and models
-  with modeled `f()`/`alag()`/`rate()`/`dur()` are never pruned.  A pruned
-  model has no event-jump sensitivities, so solving it with `evid` 5/6 or
-  compartment turn-off (negative `cmt`) records stops with an error naming
-  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
-  state prunes, `.rxSens()` returns no lines.
+  with modeled `f()`/`alag()`/`rate()`/`dur()` are never pruned.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off (negative `cmt`) act
+  on the kept sensitivity states of the event's compartment, so a pruned model
+  gives the same sensitivities as the full layout there.  When every state
+  prunes, `.rxSens()` returns no lines.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
   carries each state twice; with `q` parameters this is `q(q+1)/2` instead
   of `q^2` states per base state.  The kept states keep their names and
-  equations.  Off by default; delay models keep the full grid.  The
-  replace/multiply (`evid` 5/6) and modeled `f()`/`alag()`/`rate()`/`dur()`
-  event jumps address the full second-order grid, so a model with symmetric
-  second-order states solved with such records or modifiers stops with an
-  error instead of returning wrong second-order sensitivities (compartment
-  turn-off and ordinary doses are exact).
+  equations.  Off by default; delay models keep the full grid.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off act on the kept
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` addresses
+  the full second-order grid, so a model with symmetric second-order states
+  solved with one stops with an error instead of returning wrong second-order
+  sensitivities.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
