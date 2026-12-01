@@ -911,8 +911,9 @@ struct rkContPair {
       for (int c = r; c < pm; ++c) Hd[(size_t)r * pm + c] = Hd[(size_t)c * pm + r] = H[rk4sPairK(r, c, pm)];
   }
   // the costate must be zero where the tangents are not known (x-only: past the leading hbU states)
+  bool rowOk(int c) const { return hbU < nBase ? c < hbU : X[c] != 0; }   // a costate row the pair companion takes
   bool xOnly(const double *r) {
-    for (int c = 0; c < nBase; ++c) if ((hbU < nBase ? c >= hbU : !X[c]) && r[c] != 0.0) bad = true;
+    for (int c = 0; c < nBase; ++c) if (!rowOk(c) && r[c] != 0.0) bad = true;
     return !bad;
   }
   // dense direction vectors over (z, hvp): out_a[c] = st[tan_a[c]] (+ e_pa)
@@ -954,7 +955,8 @@ struct rkContBwd {
   size_t i0 = 0, i1 = 0, step = 0; double hg = 0.0;   // steps of the current interval, the step being marched, the step size carried
   // base states, parameters, backward state (lambda, mu, pairs); nA costate rows, nP pair quadratures; mode 0 the lean
   // VJP companion, 2 the pair set through the full companion, 3 through the x-only pair companion and the sandwich
-  int nB = 0, np = 0, nz = 0, nA = 0, nP = 0, mode = 0;
+  // nC cost-sets share one march (mode 0): z = (lambda_1 .. lambda_nC, mu_1 .. mu_nC), nA and np count all of them
+  int nB = 0, np = 0, nz = 0, nA = 0, nP = 0, mode = 0, nC = 1;
   int e0 = 0, e1 = 0;                                 // rows of z that drive the step size
   rk4sVjp *vjp = NULL;
   rkContPair *pr = NULL;
@@ -986,7 +988,7 @@ static void rkContRhsAt(rkContBwd &B, double t, const double *z, double *f) {
   switch (B.mode) {
   case 0:
     std::fill(f + nA, f + nA + np, 0.0);
-    B.vjp->eval(t, Yv, z, f, f + nA);
+    B.vjp->evalCols(t, Yv, z, B.nC, f, f + nA);   // one history evaluation serves every set
     break;
   case 2: {
     std::fill(f + nA + np, f + B.nz, 0.0);
@@ -1167,7 +1169,12 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
     std::fill(ze, ze + nz, 0.0);
-    for (int j = 0; j < nA; ++j) { ze[j] = 1.0; rhs(s, ze, J + (size_t)j * nz); ze[j] = 0.0; }
+    for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
+      double *Jj = J + (size_t)j * nz;
+      if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
+      ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
+      if (B.bad) return false;
+    }
     for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
     const double d = 1e-3 * h;   // f_s by a forward difference in s
     rhs(s + d, z, ft);
@@ -1350,7 +1357,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   // the kernel contexts of this thread belong to the subject and parameters of an earlier solve (a thread solves
   // different subjects, and the same one with other parameters, from call to call): rk4sKernPrep would take the
   // cached "constant parameters" shortcut and keep them.  The discrete solve resets them per subject.
-  for (int w = 0; w < 3; ++w) rk4sKst(w).which = -1;
+  for (int w = 0; w < RXADJ_KROLES; ++w) rk4sKst(w).which = -1;
   const int nBase = op->adjNbase, np = op->adjNp, eff = rxEffNeq(ind, op);
   S->H.seal();
   const rkContHist &H = S->H;
@@ -1490,8 +1497,10 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const double fac = _rkContTolFac;
   const double *rt2 = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at2 = ind->atol2 != NULL ? ind->atol2 : op->atol2;
   auto setTol = [&]() {   // lambda from its state's tolerances, mu and the pair rows from state 0; the rows that drive the step size
+    const int nr = B.nA / B.nC;
+    if ((int)B.rt.size() < B.nz) { rxMemResize(adjointSweep, B.rt, (size_t)B.nz); rxMemResize(adjointSweep, B.at, (size_t)B.nz); }
     for (int i = 0; i < B.nz; ++i) {
-      const int si = i < B.nA ? i : 0;
+      const int si = i < B.nA ? i % nr : 0;
       B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
     }
     B.e0 = _rkContQuadErr ? B.nA : 0; B.e1 = _rkContQuadErr ? B.nz : B.nA;   // (ROS3P tests every row)
@@ -1640,6 +1649,43 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     if (!Ev.ss2) std::fill(lam.begin(), lam.end(), 0.0);
   };
   const std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> ssFn = ssEvent;
+  // the lean sets of one pass share one march: one history evaluation and one step control per stage, the
+  // companion once per set (the set that carries the pairs, a single set and a gap take stepT)
+  const rkContBwdRow bwd = rkContBwdFor(H);
+  auto stepK = [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) {
+    const int nc = (int)L.size();
+    // a BDF run of the LSODA mirror (a linearly implicit march with an LU over the costate rows) stays per set
+    bool bdf = false;
+    for (size_t j = sBeg[k]; !bdf && j < sEnd[k] && !H.bdf.empty(); ++j) bdf = H.bdf[j] != 0;
+    // an interval with infusion-window forcing (modeled rate / dur / F, S-jump windows) is per set too: the forcing is
+    // written for one costate
+    const bool forced = (!infM.fAny.empty() && infM.fAny[k]) || (winOn && k < winL.size() && !winL[k].empty());
+    // a history that records stage data for the retrace plug-in walks each set with it (the plug-in steps one costate)
+    if (nc == 1 || pr.pc.row != NULL || gap[k] || bdf || forced || H.plug != NULL) { for (int c = 0; c < nc; ++c) stepT(k, L[c], M[c]); return; }
+    const double tb = knots[k + 1], ta = knots[k];
+    if (!(tb > ta) || failedBwd) return;
+    bool allZero = true;
+    for (int c = 0; allZero && c < nc; ++c) for (int j = 0; allZero && j < nBase; ++j) allZero = L[c][j] == 0.0;
+    if (allZero) return;
+    B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = NULL;
+    B.mode = 0; B.nP = 0; B.nC = nc; B.nA = nc * nBase; B.np = nc * np; B.nz = B.nA + B.np;
+    setTol();
+    if ((int)z.size() < B.nz) z.resize((size_t)B.nz);
+    for (int c = 0; c < nc; ++c) {
+      std::copy(L[c].begin(), L[c].begin() + nBase, z.begin() + (size_t)c * nBase);
+      std::copy(M[c].begin(), M[c].begin() + np, z.begin() + B.nA + (size_t)c * np);
+    }
+    rkContDoseSet(ind, ncmt, dsAt(ta));
+    bwd.step(B, ta, tb, z.data());
+    rkContDoseSet(ind, ncmt, dsEnd.data());
+    const bool ok = !B.bad && std::isfinite(z[0]);
+    B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
+    for (int c = 0; c < nc; ++c) {
+      if (!ok) { failedBwd = true; for (int j = 0; j < nBase; ++j) L[c][j] = NA_REAL; continue; }
+      std::copy(z.begin() + (size_t)c * nBase, z.begin() + (size_t)(c + 1) * nBase, L[c].begin());
+      std::copy(z.begin() + nc * nBase + (size_t)c * np, z.begin() + nc * nBase + (size_t)(c + 1) * np, M[c].begin());
+    }
+  };
   rk4s_dde dde;
   // the events: an observation's seed passes the events recorded before it at its knot (seedJ); the costate then
   // crosses each knot's events, latest first, after the interval that starts there (interior).  Reset, bolus F and
@@ -1660,7 +1706,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
       if (pr.on && pr.pev.on && pr.pc.row != NULL) pr.pev.addX2(l.data(), pr.nDir, pr.pc.row);   // x0_ab
       rk4sAddIni(dx0P, l.data(), m.data(), nBase, np);
     },
-    pr.on ? &pr.pc : NULL);
+    pr.on ? &pr.pc : NULL, stepK);
 }
 
 // ---- control: rxode2AdjKeep ----
