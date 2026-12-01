@@ -281,6 +281,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (inLhs == 0 && ind->rc != NULL) {
       ind->rc[0] = 0;
       ind->err = 0;
+      ind->errExt = 0;
     }
     // AutoSwitch state is per subject solve.  It lives here rather than in
     // setupRxInd() because op (and therefore the autoSwitch* controls) is only
