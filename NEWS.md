@@ -394,6 +394,10 @@
 
 ## Bug fixes
 
+- An adaptive explicit RK solve (`dop853s` and the `rk4s` family) whose step
+  keeps failing the error test down to `dop853`'s minimum step size now fails
+  that subject's solve (NA values and the usual warning), as `dop853` does,
+  instead of force-accepting the step.
 - A model with an R user function that is loaded from the model cache in a new
   R session solves again; it used to stop with "environment were user
   functions were defined is no longer present", or with "user function not
