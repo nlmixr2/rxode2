@@ -373,6 +373,13 @@
 - `rxPrune()` rewrites `if`/`else` and string levels with a C walker of the
   parsed model instead of the recursive R walker, with identical output; the
   R walker stays as a fallback (`bench/rxPrune.R`, #1772).
+- The compiled right-hand side (`dydt()`), its Jacobian and the
+  matrix-exponential / inductive-linearization functions interpolate only the
+  time-varying covariates and data columns they read.  Before, every call
+  interpolated every covariate, including `DV` (or another data column) that
+  only the model outputs read, as in an `ll()` endpoint; the outputs, initial
+  conditions and dosing functions still update all of them.  Results are
+  unchanged.
 - `rxSolve()` no longer expands the `addl` repeats of a dose past a
   subject's last record when only observations are returned
   (`addDosing` `FALSE` or `NULL`); a long `addl` series with a short
@@ -394,6 +401,71 @@
 
 ## Bug fixes
 
+- Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
+  together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
+  now load; the event-sensitivity C code maps them to the same helpers as the
+  rest of the generated code.
+- With `eventSens = "jump"`, the second-order jump at a dose whose modeled
+  `alag()` moves with the parameter now takes the time derivative of the
+  saltation exactly (Jacobian-vector products from the sensitivity rows plus
+  the right-hand side's explicit time partial) instead of a central
+  difference in time, whose step grew with the event time.  The Jacobian
+  column fallback also uses the sensitivity rows instead of a central
+  difference of `dydt`.  The time derivative includes a covariate's
+  interpolation slope (`covsInterpolation = "linear"`, `"spline"` or
+  `"pchip"`, also for a covariate listed in `calcSens`) when the right-hand
+  side reads the covariate, an `if`/`else` condition counts as locally
+  constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
+  `podo()` and `transit()` terms map to their C helpers, and every power is
+  written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
+  A right-hand side with `delay()` is refused there (the instantaneous
+  Jacobian has no delayed-state term).
+- Third-order sensitivities (`calcSens3`) now stop with an error when a
+  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter
+  (unless `eventSens = "fd"`, which injects no event jumps).
+  Only the fixed-time bioavailability (`f()`) event jump is implemented at
+  third order, so the third-order sensitivity states were silently wrong for a
+  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
+  are unchanged.
+- An adaptive explicit RK solve (`dop853s` and the `rk4s` family) whose step
+  keeps failing the error test down to `dop853`'s minimum step size now fails
+  that subject's solve (NA values and the usual warning), as `dop853` does,
+  instead of force-accepting the step.
+- A model with an R user function that is loaded from the model cache in a new
+  R session solves again; it used to stop with "environment were user
+  functions were defined is no longer present", or with "user function not
+  found" when the function lives in a calling function's frame.  The cached
+  model now takes the user-function record of the current parse.
+- The adaptive explicit `rk4s` solvers (`dop853s` and the other adaptive
+  explicit "s" methods) now cap the step so that `h * lambda` stays inside
+  the method's stability region, `lambda` the dominant eigenvalue of the
+  right-hand side's Jacobian (a power iteration with a 2-d Ritz step, so a
+  complex pair is estimated correctly) and the bound taken along its
+  direction (oscillatory and feedback models have complex eigenvalues, where
+  most regions are much smaller than on the real axis).  On stiff models the
+  error control alone accepted steps outside the region; the solution stayed
+  accurate through feedback, but the frozen-step map, and so its exact
+  discrete adjoint, was unstable: `rxSolveAdjointRk4(method = "dop853s")`
+  sensitivities were off by 1e-2 at `rtol = 1e-6` and by many orders of
+  magnitude at tighter tolerances, without a warning (`dop5s` and `ck54s` on
+  a feedback turnover model: 1e14 and 1e22 at `rtol = 1e-8`).
+- Second-order event ("jump") sensitivities of infusions are now exact when
+  `f()`, `alag()`, `rate()` or `dur()` depend on the sensitivity parameters,
+  for data-rate, data-duration, modeled-rate and modeled-duration infusions.
+  Before, pairs involving a parameter in `f()`, `rate()` or `dur()` were left
+  at zero or got only part of their terms.  One switch rule now covers every
+  window start and stop.  The forward analytic FOCEi gradient
+  (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
+  percent for such fits.  A data-rate or data-duration infusion's stop reads
+  the `f()` its start used, and the steady-state stop of a modeled `rate()`
+  or `dur()` infusion removes the window's second-order forcing.
+- `ind_solve()` now uses the caller's model for steady-state doses.  The
+  steady-state path (`dop853`, `lsoda` and the `rk4` solvers) called the
+  right-hand side that `rxUpdateFuns()` last installed instead of the
+  `c_dydt` passed to `ind_solve()`, so a solve pool running a different
+  (often narrower) model got a silently wrong steady state or, with a wider
+  installed model, a heap corruption abort in `dop853`.  This stopped
+  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.
 - In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
   evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
   `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
@@ -438,7 +510,6 @@
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
   it.
-
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
@@ -676,6 +747,20 @@
 
 ### Solving
 
+- The reversible adjoint methods (`rk4s`, `dop853s`, `dop5s`, `ros4s`,
+  `radauiia5s`, ...) now read a `locf` or `nocb` covariate at the ends of an
+  interval with the value it has inside it, as the base methods do, in the
+  solve and in the backward sweep.  The step landing on a record where the
+  covariate changed used the record's own value, so `rk4s` (and `rk4` on an
+  adjoint-expanded model) differed from `rk4` by the step size times the jump.
+  Resampled covariates keep the record's own value there.
+- A chunked solve (`file=`/`chunkSize=`) with a multi-row `params` data
+  frame or matrix gave every chunk the whole table, so chunks were solved as
+  extra simulations or failed with "number of parameters ... needs to be a
+  multiple of the number of subjects"; each chunk now gets its own subjects'
+  rows, and any other number of rows (such as several simulations per
+  subject) is refused
+  (#1520).
 - A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
   the record is a stopping point, as it is without `dense`.  With the
   Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
@@ -733,8 +818,8 @@
   stops on, including next to a lagged dose or a record pushed by `evid_()`.
   Resampled covariates (`resample = TRUE`) follow the same rule; outputs at a
   record still report the record's value, and `linear` and `midpoint`
-  interpolation and the adjoint methods (`rk4s`, `dop853s`, ...) are
-  unchanged.
+  interpolation and the `liblsodaadj`, `cvodesadj` and `abs` adjoint methods
+  are unchanged.
 - The libode-based methods (`"t54"`, `"vern76"`, `"dop54"`, the implicit
   methods and the rest of that family) now integrate with the subject's
   tolerances, so a per-subject `tolFactor` loosens them as it does for the
