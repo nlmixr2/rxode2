@@ -369,50 +369,12 @@ rxTest({
     }
   })
 
-  test_that("an adjoint method's sensitivities stay exact across a step", {
-    # the backward sweep re-evaluates the stages without their interval, so an
-    # adjoint method keeps the record's own value at both ends; its rx__sens_*
-    # columns must match central differences of the same RK4 map
-    withr::local_options(rxode2.useLinCmt = FALSE)
-    .mText <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl*wt/v)*center"
-    .cs <- c("ka", "cl", "v")
-    .p <- c(ka = 1.2, cl = 3.5, v = 25)
-    .ex <- .rxAdjointExpand(.mText, .cs)
-    .madj <- rxode2(.ex$text)
-    .mbase <- rxode2(.mText)
-    .d <- data.frame(
-      id = 1,
-      time = c(0, 1, 2, 4, 8, 12, 24),
-      evid = c(1, rep(0, 6)),
-      amt = c(100, rep(0, 6)),
-      cmt = "depot",
-      wt = c(1, 1, 2, 2, 0.5, 3, 3)
-    )
+  test_that("the adjoint methods are exact on a step covariate", {
+    .d <- .stepData("obs")
     for (.interp in c("locf", "nocb")) {
-      .sd <- as.data.frame(rxSolve(.madj, .d, params = .p, method = "rk4s", cores = 1, covsInterpolation = .interp))
-      .sb <- function(pp) {
-        as.matrix(as.data.frame(rxSolve(
-          .mbase,
-          .d,
-          params = pp,
-          method = "rk4s",
-          cores = 1,
-          covsInterpolation = .interp
-        ))[, c("depot", "center")])
+      for (.method in c("dop853s", "rk4s")) {
+        expect_lt(.stepError(.stepSolve(.d, .method, .interp), .interp), 1e-13, label = paste(.interp, .method))
       }
-      .err <- 0
-      for (.pn in .cs) {
-        .h <- .p[[.pn]] * 1e-5
-        .pp <- .p
-        .pm <- .p
-        .pp[.pn] <- .pp[.pn] + .h
-        .pm[.pn] <- .pm[.pn] - .h
-        .fd <- (.sb(.pp) - .sb(.pm)) / (2 * .h)
-        for (.k in seq_along(.ex$st)) {
-          .err <- max(.err, abs(.sd[[sprintf("rx__sens_%s_BY_%s__", .ex$st[.k], .pn)]] - .fd[, .k]))
-        }
-      }
-      expect_lt(.err, 1e-7, label = .interp)
     }
   })
 })
