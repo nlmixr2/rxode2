@@ -151,6 +151,14 @@ void rkContAcc(double t, const double *y) {
   S->yy.insert(S->yy.end(), y, y + S->nb);
   S->nAcc++;
 }
+// the same for a solver that hands over only n states of its state (the symplectic family reports its
+// coordinate half): no history of the base states
+void rkContAccN(double t, const double *y, int n) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL || !S->gen) return;
+  if (n < S->nb) { S->coarse = true; return; }
+  rkContAcc(t, y);
+}
 // the step points (tt, yy) as quintic Hermite steps: f from the model at each point, d = f' = J f by a
 // forward difference along f (one more right-hand side)
 static void rkContMaterialize(rkContSink &S) {

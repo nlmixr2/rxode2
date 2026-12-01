@@ -154,18 +154,21 @@ rxTest({
   test_that("continuous adjoint: a solver without a step history declines with one message", {
     .m <- .models$oral
     .pp <- .prep(.m)
-    .msgs <- character(0)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
-      .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = "ab", vjp = .pp$vjp),
-      warning = function(w) {
-        .msgs <<- c(.msgs, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      }), type = "output"), type = "message")
-    .msgs <- c(.msgs, .out, .out2)
-    expect_equal(.r$ok, 0L)
-    expect_equal(sum(grepl("records no step history", .msgs)), 1L)
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half
+    for (.meth in c("ab", "sem", "sb3a")) {
+      .msgs <- character(0)
+      .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
+        .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = .meth, vjp = .pp$vjp),
+        warning = function(w) {
+          .msgs <<- c(.msgs, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }), type = "output"), type = "message")
+      .msgs <- c(.msgs, .out, .out2)
+      expect_equal(.r$ok, 0L, info = .meth)
+      expect_equal(sum(grepl("records no step history", .msgs)), 1L, info = .meth)
+    }
   })
 
   test_that("continuous adjoint: off by default, the expansion is solved forward only", {
