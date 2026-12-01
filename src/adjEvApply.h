@@ -391,6 +391,7 @@ static bool rk4sPairEvSetup(rk4sPairEv &pev, rk4sVjp &vjp, const rk4sPairEvArgs 
   for (int m = 0; m < vjp.nh; ++m) if (dep[m] && pev.rd(m) && !winPair) return false;
   pev.lagDir = pev.lagDep(doses, nDir);
   for (const rk4s_dose &d : doses) {                     // z-+ and the tangents before the event come from its record
+    if (d.type == 8 || d.type == 10) return false;       // event terms at an ss dose: not covered
     if (d.cmt < 0 || d.cmt >= nBase || d.ev >= 0) continue;
     if (d.type == 0 && !pev.lagAny(d.cmt, nDir)) continue;
     if (d.type != 0 && d.type != 6) continue;

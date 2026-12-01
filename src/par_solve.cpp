@@ -2214,6 +2214,9 @@ void rkContPushLs(double tn, double hu, double h, int nq, double **yh);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
 void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
+// steady state: the ss pre-solve is not recorded (rkContSsPause); the converged event is (rkContSsResume)
+void *rkContSsPause(void);
+void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp);
 
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
@@ -6195,8 +6198,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
         if (_lsWasActive) lsAdjSetActive(0);
+        void *_ssPause = _contRec ? rkContSsPause() : NULL;
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
+        if (_contRec) rkContSsResume(_ssPause, ind, neq, i, xout, yp);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = op->inits[ind->cmt];
@@ -7998,8 +8003,10 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
+        void *_ssPause = _contRec ? rkContSsPause() : NULL;
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+        if (_contRec) rkContSsResume(_ssPause, ind, neq, i, xout, yp);
         if (ind->wh0 == EVID0_OFF){
           yp[ind->cmt] = inits[ind->cmt];
         }

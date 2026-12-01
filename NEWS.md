@@ -45,8 +45,17 @@
   bolus with modeled `f()` and `alag()`, modeled and data `rate()` / `dur()` infusions
   (also overlapping ones), several doses at one time, replace / multiply (EVID 5 / 6),
   reset with an observation at its time, and an eta in any of them (the jump of the
-  sensitivity states, with the second-order event terms of the pair rows).  Steady-state
-  doses and `mtime()` still decline with one message.
+  sensitivity states, with the second-order event terms of the pair rows).  `mtime()` and
+  compartment on / off records still decline with one message.
+- Continuous seeded adjoint, steady state (`.rxContAdj(1)`): `ss = 1` / `ss = 2` bolus and
+  infusion doses, an infusion that fills the interval and a continuous infusion.  The ss
+  pre-solve is not recorded; the period it closes is re-solved once from the converged
+  state, the costate at the dose is mapped through `(I - M^T)^-1` (the period's own
+  backward march per state, the solver's `luFactor()`) and the parameter gradient (and the
+  pair rows) gain the period's backward quadrature from it.  The gradient carries the
+  tolerance of the steady-state solve.  A steady state with a lag time, a modeled
+  `rate()` / `dur()` or a modeled `f()` / `alag()` that depends on a parameter declines
+  with one message.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

@@ -179,20 +179,30 @@ rxTest({
     expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
   })
 
-  test_that("continuous pair quadratures: steady state is declined with one message", {
+  test_that("continuous pair quadratures: steady-state doses carry the pair rows", {
     skip_if_not_installed("symengine")
     B <- .build(hess = TRUE)
-    .evSs <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
-    .msgs <- character(0)
-    .rxContAdj(1)
-    on.exit(.rxContAdj(0))
-    .o1 <- capture.output(.o2 <- capture.output(.r <- withCallingHandlers(
-      .rxAdjointSeeded(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, method = "dop853", atol = 1e-10, rtol = 1e-10,
-                       pairs = .pairs(B, TRUE)),
-      warning = function(w) { .msgs <<- c(.msgs, conditionMessage(w)); invokeRestart("muffleWarning") }),
-      type = "output"), type = "message")
-    .msgs <- c(.msgs, .o1, .o2)
-    expect_equal(.r$ok, 0L)
-    expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
+    # the period's backward quadrature from nu adds the pair terms (the tangent states are in the period history)
+    .obsS <- c(0.5, 1, 2, 4, 6, 8, 12, 24)
+    .cases <- list(
+      ss1 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.obsS),
+      ss1inf = et(amt = 320, rate = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obsS),
+      ss2 = et(amt = 100, cmt = "depot") |> et(amt = 320, cmt = "depot", ii = 12, ss = 2, time = 3) |> et(.obsS + 3),
+      ss1cont = et(amt = 0, rate = 20, cmt = "center", ii = 0, ss = 1) |> et(.obsS)
+    )
+    for (.nm in names(.cases)) {
+      .evSs <- .cases[[.nm]]
+      .rxContAdj(1)
+      .r <- .rxAdjointSeeded(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, method = "dop853", atol = 1e-10, rtol = 1e-10, pairs = .pairs(B, TRUE))
+      .rxContAdj(0)
+      expect_equal(.r$ok, 1L, label = paste(.nm, "ok"))
+      .fdS <- .adjFd(.txt, .evSs, .prm, .eta)
+      .wantS <- vapply(
+        list(c(1, 1), c(1, 2), c(2, 2)),
+        function(ab) sum(vapply(1:2, function(c) sum(.cC[, c] * .fdS[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]), 0)),
+        0
+      )
+      expect_lt(.rel(as.vector(.r$pair), .wantS), 1e-5, label = paste(.nm, "pair rows"))
+    }
   })
 })

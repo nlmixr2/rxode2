@@ -304,6 +304,8 @@ static inline void rk4sAddDfJump(std::vector<double> &muR, double scale, const r
 //   ss = 2   (type 10, at the ss dose's position): the state gains the added
 //            regimen's steady state, mu += lambda^T S2 (S2 = dY_ss_new/dp,
 //            nBase x np, or NULL); lambda passes through.
+//   ssFn     (continuous core): called at a type 8 / 10 record with the costate just
+//            after the dose, instead of the S2 term; it does the steady-state term.
 // A constant replace/multiply value contributes nothing to mu; a modeled value
 // would add mu += lambda_n+[c] * dvalue/dp (a later addition).
 // fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
@@ -317,7 +319,8 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_doseBlocks &db, int nBase, int np,
     const double *fx0, const double *dx0,
     size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL,
-    const rk4sSJump *sj = NULL) {
+    const rk4sSJump *sj = NULL,
+    const std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> *ssFn = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
   const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
@@ -348,10 +351,12 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag && !(sj && sj->winAt(d.cmt)))
         for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamR[d.cmt];
       break;
-    case 8:
+    case 8:   // ssFn: the engine's own transpose of the ss dose (the continuous core; d.ev = its event)
+      if (ssFn) (*ssFn)(d, lamR, muR);
       return;
     case 10:
-      if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
+      if (ssFn) (*ssFn)(d, lamR, muR);
+      else if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
       break;
     case RK4S_DOSE_WIN_ON:
     case RK4S_DOSE_WIN_OFF:

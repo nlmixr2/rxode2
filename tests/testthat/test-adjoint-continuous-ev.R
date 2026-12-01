@@ -143,7 +143,8 @@ rxTest({
 
   test_that("continuous adjoint events: unsupported records decline with one message", {
     skip_if_not_installed("symengine")
-    .k <- .mk(NULL, .cs3, et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obs))
+    # turning a compartment off is not a jump the engine differentiates
+    .k <- .mk(NULL, .cs3, et(amt = 100, cmt = "depot") |> et(time = 3, cmt = "-depot") |> et(.obs))
     .pp <- .prep(.k)
     .msgs <- character(0)
     .o1 <- capture.output(.o2 <- capture.output(.r <- withCallingHandlers(
