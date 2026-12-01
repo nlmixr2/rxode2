@@ -236,8 +236,11 @@ rxTest({
       "Unsupported inductive linearization code; the model's 'indLin' descriptor does not match the solver",
       "Inductive linearization failed with an unhandled exception (most likely out of memory)",
       "the ODE solver failed (an exception, or a step it could not take)",
-      "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"
+      "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i",
+      "an extended solve error with no reason recorded"
     )
+    # bits 0-28, then rxErrExt (2^30): 2^29 is free
+    .want <- 2^c(0:28, 30)
     # every rxErr bit in the installed header has a text: the NA-time codes
     # (rxErrNaTime*, 1-5) are not bits
     .hdr <- system.file("include", "rxode2dataErr.h", package = "rxode2")
@@ -247,7 +250,7 @@ rxTest({
     .def <- .def[lengths(.def) == 3L]
     .bits <- setNames(as.numeric(vapply(.def, `[`, "", 3L)), vapply(.def, `[`, "", 2L))
     .bits <- sort(.bits[!grepl("^rxErrNaTime", names(.bits))])
-    expect_identical(unname(.bits), 2^(seq_along(.texts) - 1))
+    expect_identical(unname(.bits), .want)
     for (.k in seq_along(.bits)) {
       .line <- .errPush(.bits[[.k]])
       expect_false(grepl("^\\[solve error: code [0-9]+\\]", .line), label = names(.bits)[.k])
@@ -255,6 +258,23 @@ rxTest({
     }
     # a bit with no text is pushed as its code
     expect_identical(.errPush(bitwShiftL(1L, 29L)), "[solve error: code 536870912]: 1 warning(s)")
+    # the extended reasons (bits of errExt, err's second element, with rxErrExt
+    # in err) have their own table; one with no text is pushed as its code
+    # (the lines are sorted)
+    .rxErrExt <- bitwShiftL(1L, 30L)
+    .mtext <- paste0(
+      "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated ",
+      "covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled ",
+      "time that changes within the subject, a covariate in the right-hand side that changes at the switch, a ",
+      "calcSens2 parameter not in calcSens, or a ",
+      "modeled time that does not match"
+    )
+    expect_identical(.errPush(c(.rxErrExt, 1L)), paste0("[solve error: ", .mtext, "]: 1 warning(s)"))
+    expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
+    expect_identical(
+      .errPush(c(.rxErrExt + 2L, 8L)),
+      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 8]: 1 warning(s)")
+    )
     # bits that share a text push it once
     expect_identical(
       .errPush(bitwShiftL(1L, 20L) + bitwShiftL(1L, 21L) + bitwShiftL(1L, 22L)),
