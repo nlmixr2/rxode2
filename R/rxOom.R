@@ -961,10 +961,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 
 # Submit one chunk to the mirai daemons; `.args` holds only that chunk's inputs.
 .rxOomMiraiSubmit <- function(.args) {
-  mirai::mirai(
-    do.call(.f, .a, quote = TRUE),
-    .args = list(.f = .rxOomMiraiTask, .a = .args)
-  )
+  # a language object in a variable (mirai evaluates an inline quote()), which
+  # also keeps R CMD check from seeing `.f`/`.a` as undefined globals
+  .expr <- quote(do.call(.f, .a, quote = TRUE))
+  mirai::mirai(.expr, .args = list(.f = .rxOomMiraiTask, .a = .args))
 }
 
 # Stamp a chunk's parameter table with its subject ids so the chunk tables
