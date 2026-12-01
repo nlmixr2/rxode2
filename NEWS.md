@@ -2,6 +2,10 @@
 
 ## New features
 
+- The model parser looks up symbols and supported function names in hash
+  tables instead of scanning every known symbol for each identifier, so large
+  models (thousands of variables, as optimized sensitivity models have) parse
+  faster; the parsed model is unchanged.
 - The parser's tree walk passes straight through the operator-precedence
   nodes (`logical_or_expression` ... `primary_expression`) that no statement
   handler acts on, instead of running every handler on each of them; large
