@@ -1265,6 +1265,17 @@ extern "C" SEXP _rxode2_rxAdjProbe(SEXP layS) {
   return R_NilValue;
 }
 
+// The set-up solve a per-thread driver runs on, one spec per subject; *nt is clamped to the cores
+static rx_solve *rk4sDriveSetup(SEXP specs, SEXP nThreadsS, int *nsolve, int *nt) {
+  rx_solve *rx = getRxSolve_();
+  if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
+  *nsolve = (int)(rx->nsim * rx->nsub);
+  if (Rf_length(specs) != *nsolve) Rf_error("one spec per subject");
+  *nt = Rf_asInteger(nThreadsS);
+  if (*nt < 1) *nt = 1;
+  if (rx->op->cores > 0 && *nt > rx->op->cores) *nt = rx->op->cores;
+  return rx;
+}
 // Per-thread probe (rxode2AdjTlsBegin / rxode2AdjTlsEnd).  specs[[id + 1]]:
 // list(cover = one subject's covers, row-major nObs x nBase, np, lay = NULL or the
 // RXADJ_LAY_N layout of that thread).  Each subject is solved plain on a team thread
@@ -1287,30 +1298,38 @@ static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs,
   std::copy(S.cov.begin(), S.cov.end(), cover);
   return 0;
 }
-extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS) {
-  rx_solve *rx = getRxSolve_();
-  if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
-  rx_solving_options *op = rx->op;
-  const int nsolve = (int)(rx->nsim * rx->nsub);
-  if (Rf_length(specs) != nsolve) Rf_error("one spec per subject");
-  int nt = Rf_asInteger(nThreadsS), inherit = Rf_asInteger(inheritS);
-  if (nt < 1) nt = 1;
-  if (op->cores > 0 && nt > op->cores) nt = op->cores;
-  std::vector<rk4sTlsSub> S(nsolve);
-  for (int i = 0; i < nsolve; ++i) {
-    SEXP e = VECTOR_ELT(specs, i), v;
-    rk4sTlsSub &s = S[i];
-    s.id = i;
-    v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
-    s.np = Rf_asInteger(rk4sTlsEl(e, "np"));
-    v = rk4sTlsEl(e, "lay");
-    if (!Rf_isNull(v)) {
-      if (Rf_length(v) != RXADJ_LAY_N) Rf_error("lay length");
-      s.layOn = true; std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
-      s.nBase = s.lay[1];
-    }
-    rxMemAssign(adjointSweep, s.grad, (size_t)nsolve * s.np, 0.0);
+static void rk4sTlsParse(SEXP e, rk4sTlsSub &s, int i, int nsolve) {
+  SEXP v;
+  s.id = i;
+  v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
+  s.np = Rf_asInteger(rk4sTlsEl(e, "np"));
+  v = rk4sTlsEl(e, "lay");
+  if (!Rf_isNull(v)) {
+    if (Rf_length(v) != RXADJ_LAY_N) Rf_error("lay length");
+    s.layOn = true; std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
+    s.nBase = s.lay[1];
   }
+  rxMemAssign(adjointSweep, s.grad, (size_t)nsolve * s.np, 0.0);
+}
+static SEXP rk4sTlsResult(rxProtect &pr, const rk4sTlsSub &s, int i, int ok) {
+  SEXP x[5];
+  x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
+  std::copy(s.grad.begin() + (size_t)i * s.np, s.grad.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
+  x[1] = pr.protect(Rf_ScalarInteger(ok));
+  x[2] = pr.protect(Rf_ScalarInteger(s.nObs));
+  x[3] = pr.protect(Rf_ScalarInteger(s.tid));
+  x[4] = pr.protect(Rf_allocVector(INTSXP, 3));
+  std::copy(s.seen, s.seen + 3, INTEGER(x[4]));
+  const char *nm[5] = {"grad", "ok", "nObs", "tid", "seen"};
+  return rk4sNamedList(pr, 5, nm, x);
+}
+extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS) {
+  int nsolve, nt;
+  rx_solve *rx = rk4sDriveSetup(specs, nThreadsS, &nsolve, &nt);
+  rx_solving_options *op = rx->op;
+  const int inherit = Rf_asInteger(inheritS);
+  std::vector<rk4sTlsSub> S(nsolve);
+  for (int i = 0; i < nsolve; ++i) rk4sTlsParse(VECTOR_ELT(specs, i), S[i], i, nsolve);
   std::vector<int> okv(nsolve, 0);
   assignFuns();
 #ifdef _OPENMP
@@ -1346,19 +1365,7 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) {
-    rk4sTlsSub &s = S[i];
-    SEXP x[5];
-    x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
-    std::copy(s.grad.begin() + (size_t)i * s.np, s.grad.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
-    x[1] = pr.protect(Rf_ScalarInteger(okv[i]));
-    x[2] = pr.protect(Rf_ScalarInteger(s.nObs));
-    x[3] = pr.protect(Rf_ScalarInteger(s.tid));
-    x[4] = pr.protect(Rf_allocVector(INTSXP, 3));
-    std::copy(s.seen, s.seen + 3, INTEGER(x[4]));
-    const char *nm[5] = {"grad", "ok", "nObs", "tid", "seen"};
-    SET_VECTOR_ELT(ret, i, rk4sNamedList(pr, 5, nm, x));
-  }
+  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sTlsResult(pr, S[i], i, okv[i]));
   return ret;
 }
 // ---- Euler test engine ----
@@ -1466,39 +1473,53 @@ static int rk4sEulCb(int cSub, int pass, int nPrev, const double *grad, const do
   *pairSet = S.pairSet[pass];
   return K;
 }
-extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
-  rx_solve *rx = getRxSolve_();
-  if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
-  rx_solving_options *op = rx->op;
-  const int nsolve = (int)(rx->nsim * rx->nsub);
-  if (Rf_length(specs) != nsolve) Rf_error("one spec per subject");
-  int nt = Rf_asInteger(nThreadsS);
-  if (nt < 1) nt = 1;
-  if (op->cores > 0 && nt > op->cores) nt = op->cores;
-  std::vector<rk4sEulSub> S(nsolve);
-  for (int i = 0; i < nsolve; ++i) {
-    SEXP e = VECTOR_ELT(specs, i), v;
-    rk4sEulSub &s = S[i];
-    s.id = i;
-    v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
-    v = rk4sTlsEl(e, "k"); rxMemAssign(adjointSweep, s.k, INTEGER(v), INTEGER(v) + Rf_length(v));
-    v = rk4sTlsEl(e, "pairSet"); rxMemAssign(adjointSweep, s.pairSet, INTEGER(v), INTEGER(v) + Rf_length(v));
-    if (s.k.empty() || s.pairSet.size() != s.k.size()) Rf_error("bad k / pairSet");
-    rxMemAssign(adjointSweep, s.koff, s.k.size(), 0);
-    for (size_t p = 0; p < s.k.size(); ++p) { s.koff[p] = s.nSet; s.nSet += s.k[p]; if (s.k[p] > s.kMax) s.kMax = s.k[p]; }
-    s.np = Rf_asInteger(rk4sTlsEl(e, "np")); s.nBase = Rf_asInteger(rk4sTlsEl(e, "nBase"));
-    v = rk4sTlsEl(e, "z0"); rxMemAssign(adjointSweep, s.z0, REAL(v), REAL(v) + Rf_length(v));
-    if (Rf_length(v) != s.nBase) Rf_error("z0 length");
-    s.t0 = Rf_asReal(rk4sTlsEl(e, "t0")); s.m = Rf_asInteger(rk4sTlsEl(e, "m"));
-    s.scalar = Rf_asLogical(rk4sTlsEl(e, "scalar")) == TRUE;
-    SEXP pr = rk4sTlsEl(e, "pair");
-    if (!Rf_isNull(pr)) {
-      s.pairOn = true;
-      v = rk4sTlsEl(pr, "tan"); rxMemAssign(adjointSweep, s.tan, INTEGER(v), INTEGER(v) + Rf_length(v));
-      v = rk4sTlsEl(pr, "par"); rxMemAssign(adjointSweep, s.par, INTEGER(v), INTEGER(v) + Rf_length(v));
-      if (s.tan.size() != s.par.size() * (size_t)s.nBase) Rf_error("pair tan");
-    }
+static void rk4sEulParse(SEXP e, rk4sEulSub &s, int i) {
+  SEXP v;
+  s.id = i;
+  v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
+  v = rk4sTlsEl(e, "k"); rxMemAssign(adjointSweep, s.k, INTEGER(v), INTEGER(v) + Rf_length(v));
+  v = rk4sTlsEl(e, "pairSet"); rxMemAssign(adjointSweep, s.pairSet, INTEGER(v), INTEGER(v) + Rf_length(v));
+  if (s.k.empty() || s.pairSet.size() != s.k.size()) Rf_error("bad k / pairSet");
+  rxMemAssign(adjointSweep, s.koff, s.k.size(), 0);
+  for (size_t p = 0; p < s.k.size(); ++p) { s.koff[p] = s.nSet; s.nSet += s.k[p]; if (s.k[p] > s.kMax) s.kMax = s.k[p]; }
+  s.np = Rf_asInteger(rk4sTlsEl(e, "np")); s.nBase = Rf_asInteger(rk4sTlsEl(e, "nBase"));
+  v = rk4sTlsEl(e, "z0"); rxMemAssign(adjointSweep, s.z0, REAL(v), REAL(v) + Rf_length(v));
+  if (Rf_length(v) != s.nBase) Rf_error("z0 length");
+  s.t0 = Rf_asReal(rk4sTlsEl(e, "t0")); s.m = Rf_asInteger(rk4sTlsEl(e, "m"));
+  s.scalar = Rf_asLogical(rk4sTlsEl(e, "scalar")) == TRUE;
+  SEXP pr = rk4sTlsEl(e, "pair");
+  if (!Rf_isNull(pr)) {
+    s.pairOn = true;
+    v = rk4sTlsEl(pr, "tan"); rxMemAssign(adjointSweep, s.tan, INTEGER(v), INTEGER(v) + Rf_length(v));
+    v = rk4sTlsEl(pr, "par"); rxMemAssign(adjointSweep, s.par, INTEGER(v), INTEGER(v) + Rf_length(v));
+    if (s.tan.size() != s.par.size() * (size_t)s.nBase) Rf_error("pair tan");
   }
+}
+static SEXP rk4sEulResult(rxProtect &pr, rk4sEulSub &s, int i, const std::vector<double> &outAll,
+                          const std::vector<int> &okAll) {
+  SEXP x[5];
+  if (s.scalar) {
+    x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
+    std::copy(outAll.begin() + (size_t)i * s.np, outAll.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
+    s.ok = okAll[i];
+  } else {
+    x[0] = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)s.grad.size()));
+    std::copy(s.grad.begin(), s.grad.end(), REAL(x[0]));
+  }
+  x[1] = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)s.pair.size()));
+  std::copy(s.pair.begin(), s.pair.end(), REAL(x[1]));
+  x[2] = pr.protect(Rf_ScalarInteger(s.ok));
+  x[3] = pr.protect(Rf_ScalarInteger(s.nObs));
+  x[4] = pr.protect(Rf_ScalarInteger(s.tid));
+  const char *nm[5] = {"grad", "pair", "ok", "nObs", "tid"};
+  return rk4sNamedList(pr, 5, nm, x);
+}
+extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
+  int nsolve, nt;
+  rx_solve *rx = rk4sDriveSetup(specs, nThreadsS, &nsolve, &nt);
+  rx_solving_options *op = rx->op;
+  std::vector<rk4sEulSub> S(nsolve);
+  for (int i = 0; i < nsolve; ++i) rk4sEulParse(VECTOR_ELT(specs, i), S[i], i);
   assignFuns();
   // the scalar route's out / ok rows are indexed by solve id (the engine contract)
   const int npAll = S[0].np;
@@ -1535,33 +1556,15 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) {
-    rk4sEulSub &s = S[i];
-    SEXP x[5];
-    if (s.scalar) {
-      x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
-      std::copy(outAll.begin() + (size_t)i * s.np, outAll.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
-      s.ok = okAll[i];
-    } else {
-      x[0] = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)s.grad.size()));
-      std::copy(s.grad.begin(), s.grad.end(), REAL(x[0]));
-    }
-    x[1] = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)s.pair.size()));
-    std::copy(s.pair.begin(), s.pair.end(), REAL(x[1]));
-    x[2] = pr.protect(Rf_ScalarInteger(s.ok));
-    x[3] = pr.protect(Rf_ScalarInteger(s.nObs));
-    x[4] = pr.protect(Rf_ScalarInteger(s.tid));
-    const char *nm[5] = {"grad", "pair", "ok", "nObs", "tid"};
-    SET_VECTOR_ELT(ret, i, rk4sNamedList(pr, 5, nm, x));
-  }
+  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sEulResult(pr, S[i], i, outAll, okAll));
   return ret;
 }
 // Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
 extern "C" SEXP _rxode2_rxAdjOpLay(void) {
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || rx->op == NULL) return R_NilValue;
-  SEXP r = PROTECT(Rf_allocVector(INTSXP, RXADJ_LAY_N));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(INTSXP, RXADJ_LAY_N));
   rxAdjLayGet(rx->op, INTEGER(r));
-  UNPROTECT(1);
   return r;
 }

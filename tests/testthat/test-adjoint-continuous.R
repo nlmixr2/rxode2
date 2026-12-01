@@ -194,11 +194,11 @@ rxTest({
   test_that("continuous adjoint: a forward-map id ignores output lines and names", {
     .pp <- .prep(.models$tr)
     .fo <- .fwdOnly(.pp)
-    .id <- rxode2:::.rxAdjointFwdId(.pp$mod)
+    .id <- .rxAdjointFwdId(.pp$mod)
     expect_true(.id > 0L)
-    expect_equal(rxode2:::.rxAdjointFwdId(.fo), .id)
-    expect_false(rxode2:::.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
-    expect_equal(rxode2:::.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    expect_equal(.rxAdjointFwdId(.fo), .id)
+    expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
+    expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -215,7 +215,7 @@ rxTest({
       expect_identical(.r$grad, .ref)
       # a model with the same forward map, kept under its id
       .kp(0L)
-      .r <- .keepRun(.m, .pp, .fwdOnly(.pp), .cf, 4L, id = rxode2:::.rxAdjointFwdId(.pp$mod))
+      .r <- .keepRun(.m, .pp, .fwdOnly(.pp), .cf, 4L, id = .rxAdjointFwdId(.pp$mod))
       expect_equal(.kp(2L)[2:3], c(4, 0))
       expect_lt(.rel(.r$grad, .ref), 1e-8)
       # another parameter vector does not match the kept solve: solved, not replayed
