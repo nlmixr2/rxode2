@@ -5,13 +5,25 @@ rxTest({
   # covariate that changes between dose records, against Richardson finite differences of the plain solve.
   .p0 <- c(lka = log(1.2), lcl = log(3), lv = log(30))
   .oral <- function(cl) {
-    paste("ka <- exp(lka); v <- exp(lv)", paste0("cl <- ", cl), "d/dt(depot) <- -ka * depot",
-      "d/dt(central) <- ka * depot - cl / v * central", sep = "\n")
+    paste(
+      "ka <- exp(lka); v <- exp(lv)",
+      paste0("cl <- ", cl),
+      "d/dt(depot) <- -ka * depot",
+      "d/dt(central) <- ka * depot - cl / v * central",
+      sep = "\n"
+    )
   }
   .prep <- function(txt, cs) {
     .x <- .rxAdjointExpand(txt, cs, slots = FALSE, vjp = TRUE, jac = FALSE)
     .mod <- rxode2(.x$text)
-    list(x = .x, mod = .mod, states = rxStateOde(rxode2(txt)), vjp = .rxAdjointVjpModel(.mod, .x$vjpText), txt = txt, cs = cs)
+    list(
+      x = .x,
+      mod = .mod,
+      states = rxStateOde(rxode2(txt)),
+      vjp = .rxAdjointVjpModel(.mod, .x$vjpText),
+      txt = txt,
+      cs = cs
+    )
   }
   # the seeded gradient (quietly) and the finite-difference one
   .run <- function(txt, cs, prm, ev, method, tol) {
@@ -37,9 +49,17 @@ rxTest({
     )
     .msgs <- c(.msgs, .o1, .o2)
     .f <- suppressWarnings(.adjFd(txt, ev, prm, cs))
-    .fd <- vapply(cs, function(p) {
-      sum(vapply(seq_along(.pp$states), function(j) sum(.cv[[1]][, j] * .f[[paste0("rx__sens_", .pp$states[j], "_BY_", p, "__")]][seq_len(.no)]), 0))
-    }, 0)
+    .fd <- vapply(
+      cs,
+      function(p) {
+        sum(vapply(
+          seq_along(.pp$states),
+          function(j) sum(.cv[[1]][, j] * .f[[paste0("rx__sens_", .pp$states[j], "_BY_", p, "__")]][seq_len(.no)]),
+          0
+        ))
+      },
+      0
+    )
     list(ok = .r$ok, grad = .r$grad, fd = .fd, msgs = .msgs, rel = max(abs(.r$grad - .fd)) / max(abs(.fd)))
   }
   .obs <- c(0.5, 1, 2, 4, 6, 8, 11, 13, 16, 24)
@@ -87,8 +107,18 @@ rxTest({
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     expect_error(
-      suppressMessages(suppressWarnings(.rxAdjointSeeded(.pp$mod, .p0, .evT, list(matrix(1, 7, 2)), .pp$x$np, method = "cvode",
-        vjp = .pp$vjp, atol = 1e-9, rtol = 1e-9, maxsteps = 5L))),
+      suppressMessages(suppressWarnings(.rxAdjointSeeded(
+        .pp$mod,
+        .p0,
+        .evT,
+        list(matrix(1, 7, 2)),
+        .pp$x$np,
+        method = "cvode",
+        vjp = .pp$vjp,
+        atol = 1e-9,
+        rtol = 1e-9,
+        maxsteps = 5L
+      ))),
       "could not solve"
     )
   })
