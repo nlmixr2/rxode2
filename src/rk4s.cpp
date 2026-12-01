@@ -3,6 +3,7 @@
 #undef max
 #include "odeinter.h"
 #include <vector>
+#include <mutex>
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
