@@ -380,6 +380,11 @@
 
 ## Bug fixes
 
+- `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
+  restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
+  restarts within one solve added up against `maxsteps`, so long dosing
+  histories or `ssMethod = "iterate"` could fail while `dop853` solved them.
+  Solves that never reached `maxsteps` are bitwise unchanged.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
