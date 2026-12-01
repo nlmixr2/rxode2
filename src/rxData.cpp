@@ -7832,6 +7832,12 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         Rcpp::stop(_msg);
       }
       // _rc == 1: plain model, forward-only (op->adjoint stays 0)
+      // a composite's stiff secondary needs the dense F_X lhs
+      if (_rc == 0 && _lay[3] < 0 && op->stiff2 > 0) {
+        Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
+        std::string _msg = as<std::string>(_msgFn(method, 3));
+        Rcpp::stop(_msg);
+      }
       if (_rc == 0) rxode2AdjLayoutSwap(op, _lay);
     }
 
@@ -9802,6 +9808,22 @@ static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
   return np;
 }
 
+// An expansion without the dense F_X/F_p lhs (.rxAdjointExpand(jac = FALSE)) carries
+// the marker rx__adjVjp_<np>__: its np, or -1 when there is none.  Only the seeded
+// explicit rk4s fill reverses it (through the VJP companion): the stiff, liblsoda and
+// other adjoint engines refuse it (why 3), as does a model with output slots (why 2).
+static int rxAdjVjpNp(CharacterVector &lhs) {
+  for (int i = 0; i < lhs.size(); ++i) {
+    const char *s = CHAR(lhs[i]);
+    int k = 0;
+    if (strncmp(s, "rx__adjVjp_", 11) == 0 && sscanf(s + 11, "%d", &k) == 1) return k;
+  }
+  return -1;
+}
+static bool rxAdjDenseOnly(int method) {
+  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
+}
+
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
 // lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
 // tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
@@ -9817,8 +9839,13 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjCountStates(_adjSt, _nBase, _nCarry);
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-  if (_off[0] < 0 || _off[1] < 0 || _nBase <= 0) return rxAdjNoExpansion(method, _nSens, _nBase, why);
-  const int _np = _nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why);
+  const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
+  if (_npVjp >= 0 && (rxAdjDenseOnly(method) || _nBase <= 0 || _nSens != 0)) {
+    if (why) *why = _nBase <= 0 ? 1 : (_nSens != 0 ? 2 : 3);
+    return 2;
+  }
+  if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
+  const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];

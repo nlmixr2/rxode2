@@ -10,6 +10,7 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
+  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
   hess = FALSE
@@ -27,23 +28,31 @@ solve writes; \code{FALSE} for the seeded scalar adjoint
 \item{vjp}{also return \code{vjpText}, the vector-Jacobian-product companion
 (see \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}}); \code{NULL} for delay models.}
 
+\item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with \code{vjp = TRUE},
+\code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
+needs the companion and an explicit method.  The returned \code{jac} says which
+was built.}
+
 \item{hvp}{parameter names (need not be in \code{calcSens}) for the second-order
-(Hessian-, Jacobian-vector-product) block of the \code{vjp} companion.}
+(Hessian-, Jacobian-vector-product) block of the \code{vjp} companion, used by
+the pair quadratures of \code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}.}
 
 \item{outputs}{named character vector of output expressions in the base
-states and parameters (needs \code{hvp}); adds their directional derivatives and
-Hessian-vector products to the companion.}
+states and parameters (needs \code{hvp}); adds their directional derivatives
+and Hessian-vector products to the companion.}
 
-\item{hess}{with \code{hvp}, also the scalar Hessian of \eqn{L^T F} over (base states,
-\code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle).  An
-integer keeps only the leading \code{hess} base states and also returns
-\code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
+\item{hess}{with \code{hvp}, also the scalar Hessian of \eqn{L^T F} over (base
+states, \code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle):
+the pair quadratures then take one companion call per stage instead of one
+per direction.  An integer keeps only the leading \code{hess} base states and
+also returns \code{pairXText}, the x-only pair companion over them.}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
-\code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
-\code{dx0Off} (the initial-condition derivative block, -1 if none), \code{vjpText},
-\code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
+\code{calcSens}, and lhs layout \code{fxOff} (=0, -1 without the dense lhs), \code{fpOff}
+(=ns*ns), \code{nlhsAdj}, and \code{dx0Off} (the initial-condition derivative block,
+-1 if none); with \code{vjp}, \code{vjpText}, \code{pairXText}, \code{jac}, \code{hvp}, \code{nh},
+\code{outputs}, \code{nOut} and \code{hess}.
 }
 \description{
 Exposes the state Jacobian \code{F_X = dF/dy} and parameter forcing

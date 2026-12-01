@@ -26,6 +26,18 @@
   right-hand side and of output expressions), compiled by the new
   `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
   `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
+- `.rxAdjointSeeded()` gains second-order pieces for exact-Hessian work:
+  `vjp` (the reverse stages of the explicit `s` methods through a
+  vector-Jacobian-product companion, `.rxAdjointVjpModel()`, so the expansion
+  needs no dense Jacobian lhs: `.rxAdjointExpand(vjp = TRUE, jac = FALSE)`),
+  `pairs` (pair quadratures `sum W_a' H W_b` over the reverse stages for
+  slice-tangent directions, from the companion's Hessian-vector or scalar
+  Hessian block, `.rxAdjointExpand(hvp = , hess = , outputs = )`, with an
+  x-only pair companion `pairXText`), and `passes` (several backward passes of
+  cover sets over one forward solve).  Downstream packages reach them through
+  `rxode2AdjVjpSet()`, `rxode2AdjSeedKSet()`, `rxode2AdjPairSet()`,
+  `rxode2AdjVjpLeanSet()` and `rxode2AdjVjpPairXSet()`.  Solves without them
+  are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
