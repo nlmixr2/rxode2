@@ -211,6 +211,7 @@ rxTest({
     .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
     expect_equal(.kp(2L)[2], 16)
+  })
 
   # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward
   # marches the BDF runs with the linearly implicit step
