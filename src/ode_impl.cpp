@@ -16,6 +16,7 @@
 #include <Rinternals.h>
 
 #include <cfloat>
+void rkContAcc(double t, const double *y);   // the continuous adjoint's accepted-step hook (contadj.inc)
 #include "ode/ode_util.h"
 #include "ode/ode_io.h"
 #include "ode/ode_base.h"
@@ -172,6 +173,7 @@ void OdeBase::solve_fixed_ (double tint, double dt, bool extra) {
     while (!solve_done(dt, tend)) {
         if (std::fabs(tend - t_) < std::fabs(dt)) dt = tend - t_;
         step(dt, extra);
+        ::rkContAcc(t_, sol_);
     }
 }
 
@@ -310,6 +312,7 @@ bool OdeAdaptive::step_adaptive_ (double dt, bool extra) {
         nrej_++;
         return false;
     }
+    ::rkContAcc(t_, sol_);
     return true;
 }
 

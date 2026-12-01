@@ -1,0 +1,160 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # The continuous seeded adjoint on the user's own solver (.rxContAdj): the gradient of
+  # sum_o cover_o . z(t_o) of a seeded solve, against the forward sensitivities of the same
+  # solver at the same tolerance, and against Richardson finite differences of the solve.
+  .models <- list(
+    # oral one compartment, linear
+    oral = list(
+      txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central",
+      cs = c("lka", "lcl", "lv"), prm = c(lka = log(1.2), lcl = log(3), lv = log(30)),
+      dose = "depot", amt = 100, obs = c(0.5, 1, 2, 4, 8, 12, 24)
+    ),
+    # Michaelis-Menten elimination, nonlinear
+    mm = list(
+      txt = "d/dt(central) = -exp(lvm)*central/(exp(lkm) + central)/exp(lv)*central - exp(lk0)*central",
+      cs = c("lvm", "lkm", "lv", "lk0"), prm = c(lvm = log(8), lkm = log(20), lv = log(10), lk0 = log(0.05)),
+      dose = "central", amt = 150, obs = c(0.25, 1, 2, 3, 6, 10, 20)
+    ),
+    # transit absorption into a two compartment disposition
+    tr = list(
+      txt = paste0("d/dt(tr1) = -exp(lktr)*tr1\nd/dt(depot) = exp(lktr)*tr1 - exp(lka)*depot\n",
+                   "d/dt(central) = exp(lka)*depot - (exp(lcl - lv) + exp(lq - lv))*central + exp(lq - lv2)*periph\n",
+                   "d/dt(periph) = exp(lq - lv)*central - exp(lq - lv2)*periph"),
+      cs = c("lktr", "lka", "lcl", "lv", "lq", "lv2"),
+      prm = c(lktr = log(2), lka = log(1.1), lcl = log(2.5), lv = log(20), lq = log(1.5), lv2 = log(40)),
+      dose = "tr1", amt = 200, obs = c(0.5, 1, 2, 3, 5, 8, 12, 24)
+    )
+  )
+  .nsub <- 4L
+  .evOf <- function(m, nsub = 1L) {
+    .one <- function(i) {
+      .d <- as.data.frame(et(amt = m$amt * (1 + 0.2 * i), cmt = m$dose) |> et(m$obs))
+      .d$id <- i
+      .d
+    }
+    do.call(rbind, lapply(seq_len(nsub), .one))
+  }
+  .cover <- function(m, nb, nsub, seed = 3) {
+    set.seed(seed)
+    lapply(seq_len(nsub), function(i) matrix(rnorm(length(m$obs) * nb), length(m$obs), nb))
+  }
+  .prep <- function(m) {
+    .x <- .rxAdjointExpand(m$txt, m$cs, slots = FALSE, vjp = TRUE, jac = FALSE)
+    .mod <- rxode2(.x$text)
+    list(x = .x, mod = .mod, states = rxStateOde(rxode2(m$txt)), vjp = .rxAdjointVjpModel(.mod, .x$vjpText), fwd = rxode2(.rxAdjointExpand(m$txt, m$cs)$text))
+  }
+  .seeded <- function(m, pp, method, tol, nsub = 1L, cores = 1L, ...) {
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .ev <- .evOf(m, nsub)
+    .nb <- length(pp$states)
+    .rxAdjointSeeded(pp$mod, m$prm, .ev, .cover(m, .nb, nsub), pp$x$np, method = method, vjp = pp$vjp,
+                     atol = tol, rtol = tol, cores = cores, ...)
+  }
+  # forward sensitivities of the same solver: grad_p = sum_o cover_o . dz(t_o)/dp
+  .fwdGrad <- function(m, pp, method, tol, nsub = 1L, ...) {
+    .nb <- length(pp$states)
+    .cv <- .cover(m, .nb, nsub)
+    .ret <- matrix(0, nsub, length(m$cs))
+    for (i in seq_len(nsub)) {
+      .s <- as.data.frame(rxSolve(pp$fwd, m$prm, .evOf(m, nsub)[.evOf(m, nsub)$id == i, ], method = method,
+                                  atol = tol, rtol = tol, ...))
+      for (p in seq_along(m$cs)) {
+        for (j in seq_len(.nb)) {
+          .ret[i, p] <- .ret[i, p] + sum(.cv[[i]][, j] * .s[[paste0("rx__sens_", pp$states[j], "_BY_", m$cs[p], "__")]])
+        }
+      }
+    }
+    .ret
+  }
+  .fdGrad <- function(m, pp, nsub = 1L) {
+    .nb <- length(pp$states)
+    .cv <- .cover(m, .nb, nsub)
+    .ret <- matrix(0, nsub, length(m$cs))
+    for (i in seq_len(nsub)) {
+      .f <- .adjFd(m$txt, .evOf(m, nsub)[.evOf(m, nsub)$id == i, ], m$prm, m$cs)
+      for (p in seq_along(m$cs)) {
+        for (j in seq_len(.nb)) {
+          .ret[i, p] <- .ret[i, p] + sum(.cv[[i]][, j] * .f[[paste0("rx__sens_", pp$states[j], "_BY_", m$cs[p], "__")]])
+        }
+      }
+    }
+    .ret
+  }
+  .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
+  # the solvers: a method, its tolerance (rtol = atol) and what is allowed to differ
+  # ros4's own forward sensitivities are far less accurate than its states at this tolerance (3e-4 apart from
+  # the finite differences), so the comparison with them is loose there; the gradient itself agrees with the
+  # finite differences to 1e-10
+  .cfg <- list(
+    dop853 = list(method = "dop853", tol = 1e-10, fwd = 1e-9, fd = 1e-8),
+    liblsoda = list(method = "liblsoda", tol = 1e-10, fwd = 1e-7, fd = 1e-8),
+    rk4 = list(method = "rk4", tol = 1e-8, fwd = 1e-8, fd = 1e-8, hmin = 0.005),
+    ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8)
+  )
+  .extra <- function(cf) if (is.null(cf$hmin)) list() else list(hmin = cf$hmin)
+
+  for (.mn in names(.models)) {
+    .m <- .models[[.mn]]
+    .pp <- .prep(.m)
+    .fd <- .fdGrad(.m, .pp)
+    for (.cn in names(.cfg)) {
+      .cf <- .cfg[[.cn]]
+      test_that(paste0("continuous adjoint: ", .mn, " on ", .cn, " matches forward sensitivities and finite differences"), {
+        .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
+        expect_equal(.r$ok, 1L)
+        .g <- .r$grad
+        .fw <- do.call(.fwdGrad, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))
+        expect_lt(.rel(.g, .fw), .cf$fwd)
+        expect_lt(.rel(.g, .fd), .cf$fd)
+      })
+    }
+  }
+
+  test_that("continuous adjoint: 1 and 4 threads give identical gradients", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    for (.cn in c("dop853", "liblsoda", "ros4")) {
+      .cf <- .cfg[[.cn]]
+      .g1 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 1L)$grad
+      .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
+      .g4b <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
+      expect_true(all(is.finite(.g1)))
+      expect_identical(.g1, .g4)
+      expect_identical(.g4, .g4b)
+    }
+  })
+
+  test_that("continuous adjoint: a decline gives one message and no gradient", {
+    .m <- .models$oral
+    .pp <- .prep(.m)
+    # steady state doses are not supported by the engine
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.m$obs))
+    .ev$id <- 1L
+    .msgs <- character(0)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .nb <- 2L
+    .out2 <- capture.output(.out <- capture.output(.r <- withCallingHandlers(
+      .rxAdjointSeeded(.pp$mod, .m$prm, .ev, matrix(1, length(.m$obs), .nb), .pp$x$np, method = "dop853", vjp = .pp$vjp,
+                       atol = 1e-8, rtol = 1e-8),
+      warning = function(w) {
+        .msgs <<- c(.msgs, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }), type = "output"), type = "message")
+    .msgs <- c(.msgs, .out, .out2)
+    expect_equal(.r$ok, 0L)
+    expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
+  })
+
+  test_that("continuous adjoint: off by default, the expansion is solved forward only", {
+    expect_equal(.rxContAdj()[1], 0)
+    .m <- .models$oral
+    .pp <- .prep(.m)
+    .r <- .rxAdjointSeeded(.pp$mod, .m$prm, .evOf(.m), matrix(1, length(.m$obs), 2L), .pp$x$np, method = "dop853",
+                           vjp = .pp$vjp)
+    expect_equal(.r$ok, 0L)
+  })
+})

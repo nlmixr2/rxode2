@@ -16,6 +16,12 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
+- Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
+  expansion runs the user's own solver and reverses its recorded accepted steps (dop853
+  dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
+  other solver) with the continuous adjoint, one explicit backward march per interval;
+  the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
+  default solves are unchanged.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
