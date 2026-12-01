@@ -746,6 +746,28 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     calc_lhs(cSub, st.tn, A.data(), lhs);
     fbFill(st.seg, lhs, out);
   };
+  // Pair mode (.rxAdjointSeeded(pairs=), the pair set's sweep only): per step h w' F''[W_a, W_b]
+  // at the converged y_n (w the P^-T solution, h w the costate of f(y_n)) and per segment
+  // start h0 lam2' F''[W_a, W_b] at y0, through the companion's HVP block or its scalar
+  // Hessian.  W_d = (slice tangent of d read from the recorded states, e_par[d]): the
+  // corrector is converged, so the recorded tangent states are the exact discrete tangents.
+  rk4sVjp pvP;
+  rk4sPairCtx pairCtx;
+  bool pairOn = false;
+  std::vector<int> nzI, nzOff;
+  std::vector<double> pW, pKb(nBase, 0.0), pDy(nBase, 0.0), pDp(np, 0.0), nzV;
+  auto pairStage = [&](double t, const double *y, double hk, const double *wv) {
+    const rk4sAdjSt &Ap = rk4sAdj();
+    for (int c = 0; c < nBase; ++c) pKb[c] = hk * wv[c];
+    rk4sFillW(pW.data(), Ap, nBase, y, nBase);
+    // the scalar Hessian covers the costate's leading hb states only
+    bool xz = pvP.hess;
+    for (int c = pvP.hb; xz && c < nBase; ++c) xz = pKb[c] == 0.0;
+    if (xz) pvP.eval(t, y, pKb.data(), pDy.data(), pDp.data());
+    rk4sPairNode(pvP, Ap, xz ? &pvP.dbuf[pvP.hO] : NULL, t, y, pKb.data(), pW.data(), nBase, nzI, nzV, nzOff,
+                 pairCtx.row);
+  };
+
   // Transpose one recorded step n in place on lamFlat (TRANSITION^T -> STEP^T ->
   // BRIDGE^T), accumulating the parameter quadrature into mu.  hPrevEnd for the
   // rejection bridge is segment-aware: a segment's first step bridges from its
@@ -774,6 +796,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // modeled rate()/dur() in-window forcing: inside the infusion the RHS gains +R, so
     // F_p[cmt] gains durMult*dR/dp[cmt] -> mu += h*durMult*dR/dp[cmt]*w[cmt].
     if (dr != NULL) fbQuad(dr, h, w.data(), mu);
+    if (pairOn && pairCtx.row != NULL) pairStage(st.tn, st.y.data(), h, w.data());   // (after the F_X / F_p reads)
     for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) { double *dst = &adjPred[(size_t)(i1 + 1) * nBase]; const double *src = &adjPred[(size_t)i1 * nBase]; for (int c = 0; c < nBase; ++c) dst[c] += src[c]; }
     std::fill(lamFlat.begin(), lamFlat.end(), 0.0);
     for (int j = 1; j <= nq + 1; ++j) { double *lamj = &lamFlat[(size_t)j * nBase]; const double *pj = &adjPred[(size_t)j * nBase]; for (int c = 0; c < nBase; ++c) lamj[c] = pj[c]; }
@@ -983,6 +1006,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (const lsAdjJump &jp : Sg.jumps) firstB = firstB || jp.ni == 1;
     if (firstB && op->adjDfOff >= 0) lsAdjDfFirst(cSub, ind, op, Sg.t0, Sg.y0.data(), nBase, np, eff, A.data(), lhs, dF1);
     {   // the init h0 f(y0)
+      if (pairOn && pairCtx.row != NULL) pairStage(Sg.t0, Sg.y0.data(), Sg.h0, lam2);   // (before lsAdjEval: the companion may share ind->lhs)
       lsAdjEval(cSub, Sg.t0, Sg.y0.data(), nBase, eff, fxOff, fpOff, A.data(), lhs, &fx0, &fp0);
       for (int p = 0; p < np; ++p) { double s = 0; for (int c = 0; c < nBase; ++c) s += fp0[c * np + p] * lam2[c]; mu[p] += Sg.h0 * s; }
       if (segInf(seg)) {   // infusion forcing in h0 f(y0)
@@ -1140,6 +1164,45 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
 
   ssIcF = ssIc;
 
+  // ---- pair mode set-up.  Not covered (NaN pair row, the gradient is still returned):
+  // steady state, tail events, and a dose modifier or initial value that reads a
+  // direction's parameter (second-order event terms).
+  std::vector<int> obsP;
+  if (seeded && rk4sAdj().pairNDir > 0) {
+    const rk4sAdjSt &Ap = rk4sAdj();
+    pvP.init(ind, cSub, nBase, np, eff, false);
+    pairOn = Ap.pairNDir > 0 && pvP.hvp && Ap.pairNRec == nBase && _lsSsKind == 0 && lsSsSeg <= 0 && !anyTail;
+    if (pairOn) {
+      pvP.evalW(lsAdjSegs[0].t0, lsAdjSegs[0].y0.data(), NULL, NULL, -1);
+      for (int d = 0; pairOn && d < Ap.pairNDir; ++d) {
+        const int pd = Ap.pairPar[d];
+        if (pd >= 0 && pd < pvP.nh && pvP.dbuf[pvP.dO + pd] != 0.0) pairOn = false;
+      }
+    }
+    if (pairOn) {
+      const int nDir = Ap.pairNDir;
+      rxMemAssign(adjointSweep, pW, (size_t)nDir * nBase, 0.0);
+      rxMemAssign(adjointSweep, nzOff, (size_t)nDir + 1, 0);
+      pairCtx.done = true;
+      // output terms at the observations: the K-set route's from its seeds, the fixed-seed
+      // route's (rxAdjPairFixedSet) at once
+      if (pvP.nOut > 0) {
+        for (int i = 0; i < nAll; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsP.push_back(i);
+        pairCtx.outPairs = [&](const double *seed, double *po) { rk4sOutTerms(pvP, Ap, op, ind, obsP, nBase, seed, po, NULL); };
+        if (Ap.seedKFn == NULL && cSub < (int)Ap.pairNObs.size() && (int)obsP.size() == Ap.pairNObs[cSub]) {
+          rk4sAdjSt &Aw = rk4sAdj();
+          const int npr = rk4sPairN(nDir), nOut = pvP.nOut;
+          const size_t off = Aw.pairOff[cSub];
+          const double *seed = Aw.pairPOut.empty() ? NULL : Aw.pairSeed.data() + off * nOut;
+          double *jd = Aw.pairJdot.empty() ? NULL : Aw.pairJdot.data() + off * (size_t)nOut * nDir;
+          double *po = seed ? Aw.pairPOut.data() + (size_t)cSub * npr : NULL;
+          if (po) std::fill(po, po + npr, 0.0);
+          rk4sOutTerms(pvP, Ap, op, ind, obsP, nBase, seed, po, jd);
+        }
+      }
+    }
+  }
+
   // cases the seeded transpose does not cover: declined (ok stays 0); the slot columns
   // keep their behaviour
   if (seeded) {
@@ -1169,7 +1232,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // one backward sweep, all observations at once (rk4sSweeps)
     rk4s_dde dde0; std::vector<rk4s_dose> noDoses;
     resetSweep();
-    rk4sSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde0, noDoses, stepT, seedJ, interior, fin);
+    rk4sSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde0, noDoses, stepT, seedJ, interior, fin, &pairCtx);
   } else {
     // rx__sens_* slots: one sweep per (observation, state)
     std::vector<double> mu(np, 0.0), seed(nBase), lam0(nBase, 0.0);

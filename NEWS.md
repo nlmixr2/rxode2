@@ -50,6 +50,13 @@
   `rxode2AdjVjpSet()`, `rxode2AdjSeedKSet()`, `rxode2AdjPairSet()`,
   `rxode2AdjVjpLeanSet()` and `rxode2AdjVjpPairXSet()`.  Solves without them
   are unchanged.
+- `method = "liblsodaadj"` takes `pairs` and `passes` in `.rxAdjointSeeded()`:
+  the pair quadratures of a polished LSODA solve are the exact second
+  derivative of the computed solution (per accepted step and per segment
+  start, through the companion's second-order block).  Steady state, events
+  after the last observation and a dose modifier or initial value that reads a
+  pair direction's parameter leave the pair row `NaN`; the gradient is
+  unchanged.  Solves without `pairs` are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
