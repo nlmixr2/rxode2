@@ -206,39 +206,32 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   lsAdjSteps.push_back(std::move(s));
 }
 
-// Schedule replay (stoda hooks): where 0 before an attempt sets the recorded
-// method/order/step (and a recorded restart), 2 accepts the step, 1 applies the
-// recorded transition after the update.  The cursor is the live recording.
-extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
-  if (!lsAdjActive) return 0;
-  size_t k = lsAdjSteps.size();
-  if (k >= _lsAdjSchedSteps.size()) { if (where == 0) _lsStReplayBad.fetch_add(1); return 0; }
-  const lsAdjStep &r = _lsAdjSchedSteps[k];
-  if (where == 2) return 1;
-  if (where == 0) {
-    size_t g = lsAdjSegs.size();
-    if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
-      const int neq = ctx->neq;
-      (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
-      _rxC(h) = _lsAdjSchedSegs[g].h0;
-      for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
-      _rxC(nq) = 1;
-      lsAdjRestartStep(ctx);
-    }
-    if (_rxC(meth) != r.meth) {
-      _lsStReplayBad.fetch_add(1);
-      _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
-      cfode(ctx, r.meth);
-    }
-    _rxC(nq) = r.nq;
-    for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
-    lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
-    _rxC(h) = r.h;
-    _rxC(rc) = 1.0;
-    _rxC(ipup) = _rxC(miter);
-    return 0;
+// where 0: set the recorded method/order/step (and a recorded restart)
+static void lsAdjForceBegin(struct lsoda_context_t *ctx, const lsAdjStep &r, size_t k) {
+  size_t g = lsAdjSegs.size();
+  if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
+    const int neq = ctx->neq;
+    (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
+    _rxC(h) = _lsAdjSchedSegs[g].h0;
+    for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
+    _rxC(nq) = 1;
+    lsAdjRestartStep(ctx);
   }
-  // where 1: transition
+  if (_rxC(meth) != r.meth) {
+    _lsStReplayBad.fetch_add(1);
+    _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
+    cfode(ctx, r.meth);
+  }
+  _rxC(nq) = r.nq;
+  for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
+  lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
+  _rxC(h) = r.h;
+  _rxC(rc) = 1.0;
+  _rxC(ipup) = _rxC(miter);
+}
+
+// where 1: apply the recorded order/step transition after the update
+static void lsAdjForceTransition(struct lsoda_context_t *ctx, const lsAdjStep &r, size_t k) {
   const int neq = ctx->neq;
   if (r.dOrder == 1) for (int i = 1; i <= neq; ++i) _rxC(yh)[r.nq + 2][i] = _rxC(acor)[i] * r.rInc;
   _rxC(nq) = r.nqNext;
@@ -250,7 +243,42 @@ extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
   lsAdjScaleRows(ctx, r.nqNext, r.hNext / _rxC(h));
   _rxC(h) = r.hNext;
   _rxC(ialth) = r.nqNext + 1;
+}
+
+// Schedule replay (stoda hooks): where 0 before an attempt sets the recorded
+// method/order/step (and a recorded restart), 2 accepts the step, 1 applies the
+// recorded transition after the update.  The cursor is the live recording.
+extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
+  if (!lsAdjActive) return 0;
+  size_t k = lsAdjSteps.size();
+  if (k >= _lsAdjSchedSteps.size()) { if (where == 0) _lsStReplayBad.fetch_add(1); return 0; }
+  const lsAdjStep &r = _lsAdjSchedSteps[k];
+  if (where == 2) return 1;
+  if (where == 0) {
+    lsAdjForceBegin(ctx, r, k);
+    return 0;
+  }
+  lsAdjForceTransition(ctx, r, k);
   return 1;
+}
+
+// block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
+// a slotted expansion's trailing rx__sens_* slots have zero derivative
+static void lsAdjBlockSetup(struct lsoda_common_t *c, const int neq, rx_solving_options *op) {
+  c->blkNx = c->blkQ = c->blkZ = c->blkWm = c->blkFull = 0;
+  const bool adj = op->adjoint && op->adjNbase > 0 && op->adjNbase <= neq;
+  const int lead = adj ? op->adjNbase : neq;
+  const int nx = _lsAdjBlockNx > 0 ? _lsAdjBlockNx : (_lsAdjBlockNx < 0 && adj ? lead : 0);
+  if (!c->polish || nx <= 0 || nx > lead) return;
+  c->blkNx = nx;
+  c->blkQ = lead / nx - 1;
+  if (_lsAdjBlockNx > 0 && _lsAdjBlockQ >= 0 && _lsAdjBlockQ < c->blkQ) c->blkQ = _lsAdjBlockQ;
+  const int nz = op->adjNbase * op->adjNp;
+  if (adj && op->adjSensOff >= lead && op->adjSensOff + nz == neq) c->blkZ = nz;
+  // off unless the block P costs at most half the full one's f calls: a large
+  // general tail (e.g. higher-order forward states) gains nothing and loses couplings
+  const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
+  if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
 }
 
 // per-subject context set-up (ind_liblsoda0): recording hooks while the adjoint driver
@@ -265,24 +293,7 @@ extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *o
   c->polish = (_lsAdjPolishMode == 1 || (_lsAdjPolishMode < 0 && rec)) ? 1 : 0;
   c->nErr = op->errNeq;
   c->polHl0 = 0.0;
-  // block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
-  // a slotted expansion's trailing rx__sens_* slots have zero derivative
-  c->blkNx = c->blkQ = c->blkZ = c->blkWm = c->blkFull = 0;
-  const int neq = ctx->neq;
-  const bool adj = op->adjoint && op->adjNbase > 0 && op->adjNbase <= neq;
-  const int lead = adj ? op->adjNbase : neq;
-  const int nx = _lsAdjBlockNx > 0 ? _lsAdjBlockNx : (_lsAdjBlockNx < 0 && adj ? lead : 0);
-  if (c->polish && nx > 0 && nx <= lead) {
-    c->blkNx = nx;
-    c->blkQ = lead / nx - 1;
-    if (_lsAdjBlockNx > 0 && _lsAdjBlockQ >= 0 && _lsAdjBlockQ < c->blkQ) c->blkQ = _lsAdjBlockQ;
-    const int nz = op->adjNbase * op->adjNp;
-    if (adj && op->adjSensOff >= lead && op->adjSensOff + nz == neq) c->blkZ = nz;
-    // off unless the block P costs at most half the full one's f calls: a large
-    // general tail (e.g. higher-order forward states) gains nothing and loses couplings
-    const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
-    if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
-  }
+  lsAdjBlockSetup(c, ctx->neq, op);
 }
 
 extern "C" SEXP _rxode2_rxLsodaAdjOpt(SEXP polishS, SEXP schedS, SEXP checkS, SEXP blocksS) {

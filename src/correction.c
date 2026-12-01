@@ -34,6 +34,47 @@ static int lsodaPolishP(struct lsoda_context_t * ctx, double *y, int miter0, int
 	return blk > 0 && !full ? neq - _rxC(blkZ) - blk * _rxC(blkQ) : neq;
 }
 
+/* rebuild P at the iterate (block form unless fresh); a failed LU leaves no usable
+   P.  Returns the f count, -1 on a failed LU. */
+static int lsodaPolishRefresh(struct lsoda_context_t * ctx, double *y, int miter0, int fresh, double hl)
+{
+	int f = lsodaPolishP(ctx, y, miter0, fresh);
+	if (f < 0) {
+		if (miter0 != 0) _rxC(ipup) = miter0;
+		_rxC(polHl0) = 0.;
+		return -1;
+	}
+	if (miter0 == 0) {
+		_rxC(polHl0) = hl;
+	} else {
+		_rxC(jcur) = 1;
+		_rxC(rc) = 1.;
+		_rxC(nslp) = _rxC(nst);
+	}
+	return f;
+}
+
+/* rebuild P when it contracts too slowly: once, then (block P) once more in full */
+static int lsodaPolishWantP(int fresh, int blkWm, int k, int kF, double rate, double tolR,
+			    double dPrev, int nP)
+{
+	const int slow = rate > 0.2 || log(tolR / dPrev) / log(rate) > nP;
+	return (!fresh && k >= 1 && slow) || (fresh == 1 && blkWm && k >= kF + 2 && slow);
+}
+
+/* 1: converged, or the next increment (measured contraction rate) is below it;
+   2: stalled near roundoff with a fresh full Newton P (the floor set by f's own
+   rounding, cancellation in stiff terms), counted apart; 0: continue */
+static int lsodaPolishConv(double d, double tolR, double rate, int k, int miter0, int fresh,
+			   int blkWm, int kF)
+{
+	if (d <= tolR || ((k >= 1 || miter0 != 0) && rate < 0.5 && d * rate <= 0.5 * tolR))
+		return 1;
+	if (fresh && !blkWm && k >= kF + 2 && rate >= 0.5 && d <= 1e3 * tolR)
+		return 2;
+	return 0;
+}
+
 /* After LSODA's own test passes, iterate the corrector until the last increment
    is at roundoff over all states (the step is then the exactly solved corrector
    map).  The chord matrix (or functional iteration for Adams) is reused; when it
@@ -61,25 +102,13 @@ static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 		(*ctx->function) (_rxC(tn), y + 1, _rxC(savf) + 1, ctx->data);
 		_rxC(nfe)++;
 		nf++;
-		const int slow = rate > 0.2 || log(tolR / dPrev) / log(rate) > nP;
-		if ((!fresh && k >= 1 && slow) || (fresh == 1 && _rxC(blkWm) && k >= kF + 2 && slow)) {
-			int f = lsodaPolishP(ctx, y, miter0, fresh);
-			if (f < 0) {
-				/* a failed LU leaves no usable P */
-				if (miter0 != 0) _rxC(ipup) = miter0;
-				_rxC(polHl0) = 0.;
-				break;
-			}
+		if (lsodaPolishWantP(fresh, _rxC(blkWm), k, kF, rate, tolR, dPrev, nP)) {
+			int f = lsodaPolishRefresh(ctx, y, miter0, fresh, hl);
+			if (f < 0) break;
 			nf += f;
 			fresh++;
 			kF = k;
 			chord = 1;
-			if (miter0 == 0) _rxC(polHl0) = hl;
-			if (miter0 != 0) {
-				_rxC(jcur) = 1;
-				_rxC(rc) = 1.;
-				_rxC(nslp) = _rxC(nst);
-			}
 		}
 		lsodaCorrNewtonRhs(neq, y, _rxC(h), _rxC(savf), _rxC(yh)[2], _rxC(acor));
 		if (chord) {
@@ -90,17 +119,8 @@ static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
 		double d = vmnorm0(neq, y, _rxC(ewt));
 		lsodaCorrNewtonY(neq, _rxC(acor), y, _rxC(yh)[1], _rxC(el)[1]);
 		if (k >= 1 && dPrev > 0.) rate = d / dPrev;
-		/* converged, or the next increment (measured contraction rate) is below it */
-		if (d <= tolR || ((k >= 1 || miter0 != 0) && rate < 0.5 && d * rate <= 0.5 * tolR)) {
-			conv = 1;
-			break;
-		}
-		/* stalled near roundoff with a fresh full Newton P: the floor set by f's own
-		   rounding (cancellation in stiff terms), counted apart */
-		if (fresh && !_rxC(blkWm) && k >= kF + 2 && rate >= 0.5 && d <= 1e3 * tolR) {
-			conv = 2;
-			break;
-		}
+		conv = lsodaPolishConv(d, tolR, rate, k, miter0, fresh, _rxC(blkWm), kF);
+		if (conv) break;
 		if (!(rate < 0.99)) rate = 0.99;
 		if (!(rate > 1e-12)) rate = 1e-12;
 		dPrev = d;
