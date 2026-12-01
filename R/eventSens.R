@@ -1842,7 +1842,7 @@
     .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
-        "  if (fabs((%s) - (%s)) <= 1.7763568394002505e-15 * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
+        "  if (fabs((%s) - (%s)) <= 8.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
         .g,
         .tau[.i],
         .tau[.i],
