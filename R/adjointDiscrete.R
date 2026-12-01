@@ -2154,9 +2154,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
 #' interpolation of the accepted step points of every other solver) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
+#' solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+#' reversed (`.rxContAdjCovers()`); delay, `mtime()`, `linCmt()` and the other cases it
+#' does not list decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
 #'
 #' The backward method is fixed by this configuration and the forward's method, never
