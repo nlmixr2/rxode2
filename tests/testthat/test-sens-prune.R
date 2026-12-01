@@ -129,6 +129,16 @@ rxTest({
     }
   })
 
+  test_that("event jumps on a pruned layout with an implicit method (Jacobian model swap)", {
+    .full <- .build(.warf, .warfE, FALSE, .warfE)
+    .pr <- .build(.warf, .warfE, TRUE, .warfE)
+    .a <- rxSolve(.full, .warfP, .evJ("depot"), method = "ros4", atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
+    .b <- rxSolve(.pr, .warfP, .evJ("depot"), method = "ros4", atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
+    for (.c in c("cp", .sens(.pr))) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-6, info = .c)
+    }
+  })
+
   test_that("pruned jump layout is registered and cleared with the shape", {
     .pr <- .build(.warf, .warfE, TRUE)
     .full <- .build(.warf, .warfE, FALSE)

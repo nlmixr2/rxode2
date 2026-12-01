@@ -20,10 +20,10 @@
   of `q^2` states per base state.  The kept states keep their names and
   equations.  Off by default; delay models keep the full grid.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off act on the kept
-  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` addresses
-  the full second-order grid, so a model with symmetric second-order states
-  solved with one stops with an error instead of returning wrong second-order
-  sensitivities.
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
+  `mtime()` addresses the full second-order grid, so a model with symmetric
+  second-order states solved with one stops with an error instead of returning
+  wrong second-order sensitivities.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

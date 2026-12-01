@@ -2188,6 +2188,8 @@
   .what <- NULL
   if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
     .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
+    .what <- "mtime()"
   } else if (inherits(events, "data.frame") && !.rxEventSensHasPrunedJumps(object)) {
     .nm <- tolower(names(events))
     .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL

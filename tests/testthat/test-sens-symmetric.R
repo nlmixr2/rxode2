@@ -103,9 +103,12 @@ rxTest({
       etaCl = 0.05,
       etaF = 0.05,
       etaAl = 0.05,
-      etaD = 0.05
+      etaD = 0.05,
+      ttsw = log(4),
+      etaSw = 0.05
     )
     .cases <- list(
+      list("mtime(tsw) <- exp(ttsw + etaSw)\ncp2 <- center*(t >= tsw)", "etaSw", .ev),
       list("f(depot) <- 1/(1+exp(-(tf+etaF)))", "etaF", .ev),
       list("alag(depot) <- exp(talag+etaAl)", "etaAl", .ev),
       list("dur(depot) <- exp(tdr+etaD)", "etaD", et(amt = 100, cmt = "depot", rate = -2) |> et(seq(0.5, 24, 1.5)))

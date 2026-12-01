@@ -1671,9 +1671,11 @@ void rxUpdateFuns(SEXP trans){
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt;
-    // the pruned jump layout follows the bound model (none if unregistered)
+    // the pruned jump layout follows a registered bound model; an unregistered
+    // one (e.g. the Jacobian variant an implicit method swaps in) keeps the
+    // layout installed for the solve
     rxEsPrEntry *e = _rxEsPrFind(s_prefix);
-    _rxEsPrInstall((e != NULL && e->n > 0) ? e : NULL);
+    if (e != NULL) _rxEsPrInstall(e->n > 0 ? e : NULL);
   }
   update_inis =(t_update_inis) R_GetCCallable(lib, s_inis);
   dydt_lsoda_dum =(t_dydt_lsoda_dum) R_GetCCallable(lib, s_dydt_lsoda_dum);
