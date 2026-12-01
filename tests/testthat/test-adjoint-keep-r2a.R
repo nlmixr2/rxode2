@@ -38,7 +38,7 @@ rxTest({
   .plain <- function(e, meth, p = .pp(), cores = 1L, ...) as.data.frame(rxSolve(.m, p, e, method = meth,
     atol = 1e-8, rtol = 1e-8, cores = cores, returnType = "data.frame", addDosing = FALSE, ...))
 
-  for (.meth in c("dop853s")) {
+  for (.meth in "dop853s") {
     test_that(paste0("reuse key: other data never replays, the same data does (", .meth, ")"), {
       on.exit(.kp(0L), add = TRUE)
       A <- .mk(10); B <- .mk(20); C <- .mk(10, 100)
@@ -93,7 +93,7 @@ rxTest({
 
   # fewer subjects than threads, subjects move between threads from region to region:
   # every kept / replayed result equals the 1-thread fresh one bitwise
-  for (.meth in c("dop853s")) {
+  for (.meth in "dop853s") {
     test_that(paste0("reuse threads: commits race-free, results bitwise as 1 thread (", .meth, ")"), {
       skip_on_cran()
       on.exit(.kp(0L), add = TRUE)

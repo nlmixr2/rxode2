@@ -427,7 +427,7 @@ rxTest({
     .kp(3L)
     # another dll of the same model: the same forward-map id, so it replays (what 10);
     # without the ids it does not
-    .fid <- rxode2:::.rxAdjointFwdId
+    .fid <- utils::getFromNamespace(".rxAdjointFwdId", "rxode2")
     expect_identical(.fid(.m2), .fid(.m))
     expect_false(identical(.fid(.m3), .fid(.m)))
     .kp(1L, rxModelVars(.m2)$trans, 2L)
@@ -480,7 +480,7 @@ rxTest({
   })
 
   test_that("forward-map id: a defaulted parameter or a Jacobian line is not hashed as text", {
-    .fid <- rxode2:::.rxAdjointFwdId
+    .fid <- utils::getFromNamespace(".rxAdjointFwdId", "rxode2")
     # `ka = 0.5` keeps ka a parameter that a supplied value overrides: not the constant 0.5
     .mA <- rxode2({ ka = 0.5; d/dt(x) = -ka*x })
     .mB <- rxode2({ param(ka); d/dt(x) = -0.5*x })
@@ -495,7 +495,7 @@ rxTest({
     expect_false(.fid(.mI) == .fid(.mJ))
     expect_false(.fid(.mI) == .fid(.mK))
     # A kept and B solved with the ids registered: B is never A's replay
-    ev <- et(amt = 10) |> et(seq(1, 5))
+    ev <- et(amt = 10) |> et(seq_len(5))
     .sol <- function(m) rxSolve(m, c(ka = 2), ev, method = "dop853s", cores = 1)$x
     .a0 <- .sol(.mA); .b0 <- .sol(.mB)
     expect_false(isTRUE(all.equal(.a0, .b0)))
