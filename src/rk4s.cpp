@@ -378,19 +378,18 @@ struct rk4sSJump {
     }
     return true;
   }
-  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
-                 const double *dFdp) const {
-    const int c = d.cmt;
-    if (!at(c)) return;
+  // mu += amt * dF_a/dp lambda[S_{c,a}] (the bolus's modeled-F term on each S row)
+  void doseFaJump(int c, double amt, const std::vector<double> &lamR, std::vector<double> &muR) const {
     for (int a = 0; a < nA; ++a) {
       int t = T(a, c);
       double lc = t >= 0 ? lamR[t] : 0.0;
-      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
+      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += amt * FaP[((size_t)a * nb + c) * np + j] * lc;
     }
-    if (di >= evIdx.size() || evIdx[di] < 0) return;
-    const Ev &E = ev[evIdx[di]];
+  }
+  // v[i] = sum_a La[a,c] lambda[S_{x_i,a}]; mu += (lambda' df) dLa/dp per a
+  void doseLaJump(int c, const Ev &E, const std::vector<double> &lamR, std::vector<double> &muR,
+                  std::vector<double> &v) const {
     const int nx = (int)xs.size();
-    std::vector<double> v(nx, 0.0);
     for (int a = 0; a < nA; ++a) {
       double la = La[(size_t)a * nb + c], s = 0.0;
       for (int i = 0; i < nx; ++i) {
@@ -401,6 +400,17 @@ struct rk4sSJump {
       }
       if (s != 0.0) for (int j = 0; j < np; ++j) muR[j] += s * LaP[((size_t)a * nb + c) * np + j];
     }
+  }
+  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                 const double *dFdp) const {
+    const int c = d.cmt;
+    if (!at(c)) return;
+    doseFaJump(c, d.amt, lamR, muR);
+    if (di >= evIdx.size() || evIdx[di] < 0) return;
+    const Ev &E = ev[evIdx[di]];
+    const int nx = (int)xs.size();
+    std::vector<double> v(nx, 0.0);
+    doseLaJump(c, E, lamR, muR, v);
     std::vector<double> g(nb, 0.0);
     double gpc = 0.0;
     for (int i = 0; i < nx; ++i) {
@@ -545,6 +555,12 @@ static inline void rk4sAddDfJump(std::vector<double> &muR, double scale, const r
   for (int p = 0; p < np; ++p) muR[p] += scale * dFdp[d.cmt * np + p] * lamC;
 }
 
+// mu += -amt * dlag[c][.] * lambda+[c] (a lagged rate change on cmt c)
+static inline void rk4sAddRateLagJump(std::vector<double> &muR, const rk4s_dose &d, double lamC,
+                                      const double *dlag, int np) {
+  for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamC;
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -603,13 +619,12 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       lamR[d.cmt] *= d.amt;
       break;
     case 9:   // an S-jump window carries the lagged rate change of its state itself
-      if (dlag && !(sj && sj->winAt(d.cmt)))
-        for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamR[d.cmt];
+      if (dlag && !(sj && sj->winAt(d.cmt))) rk4sAddRateLagJump(muR, d, lamR[d.cmt], dlag, np);
       break;
     case 8:
       return;
     case 10:
-      if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
+      rk4sAddIni(S2, lamR.data(), muR.data(), nBase, np);   // mu += lambda^T S2
       break;
     case RK4S_DOSE_WIN_ON:
     case RK4S_DOSE_WIN_OFF:
@@ -9064,35 +9079,44 @@ static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const dou
 // row (npr) += the pair terms of one stage with direction tangents W: H != NULL (the
 // packed scalar Hessian over (pv.hb states, hvp)): W_a' H W_b over each direction's
 // nonzero support; else from pv.evalW(t, y, kb) per direction (overwrites pv.dbuf)
+// the direction tangents' nonzero support over (pv.hb states, hvp): nzI/nzV, by direction nzOff
+static void rk4sPairNz(const rk4sVjp &pv, const rk4sAdjSt &A, const double *W, int nBase,
+                       std::vector<int> &nzI, std::vector<double> &nzV, std::vector<int> &nzOff) {
+  const int nDir = A.pairNDir, hb = pv.hb;
+  nzI.clear(); nzV.clear();
+  for (int d = 0; d < nDir; ++d) {
+    nzOff[d] = (int)nzI.size();
+    const double *wd = &W[d * nBase];
+    for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
+    int pd = A.pairPar[d];
+    if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
+  }
+  nzOff[nDir] = (int)nzI.size();
+}
+// W_a' H W_b over the nonzero supports nzI/nzV/nzOff (packed H of side m)
+static double rk4sPairQuad(const double *H, int m, int a, int b, const std::vector<int> &nzI,
+                           const std::vector<double> &nzV, const std::vector<int> &nzOff) {
+  double v = 0.0;
+  for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
+    const int r = nzI[x];
+    double hv = 0.0;
+    for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
+      const int c = nzI[u];
+      hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
+    }
+    v += nzV[x] * hv;
+  }
+  return v;
+}
 static void rk4sPairNode(rk4sVjp &pv, const rk4sAdjSt &A, const double *H, double t, const double *y,
                          const double *kb, const double *W, int nBase, std::vector<int> &nzI,
                          std::vector<double> &nzV, std::vector<int> &nzOff, double *row) {
   const int nDir = A.pairNDir;
   if (H) {
-    const int hb = pv.hb, m = hb + pv.nh;
-    nzI.clear(); nzV.clear();
-    for (int d = 0; d < nDir; ++d) {
-      nzOff[d] = (int)nzI.size();
-      const double *wd = &W[d * nBase];
-      for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
-      int pd = A.pairPar[d];
-      if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
-    }
-    nzOff[nDir] = (int)nzI.size();
+    const int m = pv.hb + pv.nh;
+    rk4sPairNz(pv, A, W, nBase, nzI, nzV, nzOff);
     for (int b = 0; b < nDir; ++b)
-      for (int a = 0; a <= b; ++a) {
-        double v = 0.0;
-        for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
-          const int r = nzI[x];
-          double hv = 0.0;
-          for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
-            const int c = nzI[u];
-            hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
-          }
-          v += nzV[x] * hv;
-        }
-        row[rk4sPairK(a, b, nDir)] += v;
-      }
+      for (int a = 0; a <= b; ++a) row[rk4sPairK(a, b, nDir)] += rk4sPairQuad(H, m, a, b, nzI, nzV, nzOff);
     return;
   }
   for (int b = 0; b < nDir; ++b) {
@@ -9712,6 +9736,24 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
 // boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
 // recorded order), x- = x+ - F amt e_c
+// whether bolus di's lag moves with a parameter and its step holds only what rk4sLagDf
+// handles: a lone event (plain sweep) or boluses (an S-jump one after it also moves S)
+static inline bool rk4sLagDfApplies(const std::vector<rk4s_dose> &doses, size_t di, const double *dlag,
+                                    int np) {
+  const rk4s_dose &d = doses[di];
+  bool mv = false;
+  for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
+  if (!mv) return false;
+  if (_rxAdjSJ == NULL) {
+    int nAt = 0;
+    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
+    return nAt == 1;
+  }
+  bool bol = true;
+  for (size_t dj = 0; dj < doses.size(); ++dj)
+    bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
+  return bol;
+}
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -9722,20 +9764,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
-    if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    if (!mv) continue;
-    bool bol = true;
-    if (_rxAdjSJ == NULL) {                        // plain sweep: a lone event at its step
-      int nAt = 0;
-      for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-      bol = nAt == 1;
-    } else {                                       // several boluses at one step (an S-jump one after it also moves S)
-      for (size_t dj = 0; dj < doses.size(); ++dj)
-        bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
-    }
-    if (!bol) continue;
+    if (d.type != 0 || d.step >= nStep || !rk4sLagDfApplies(doses, di, dlag, np)) continue;
     const double *z0 = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
     for (size_t dj = di + 1; dj < doses.size(); ++dj)
@@ -11358,6 +11387,16 @@ extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {
 static std::vector<double> _rxAdjKFixCov, _rxAdjKFixSeed, _rxAdjKFixGrad, _rxAdjKFixPair, _rxAdjKFixPairOut;
 static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk;
 static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr = 0;
+// keep subject cSub's results of pass p0 (gradients, pair terms)
+static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
+                           const double *pairOut, int np, int nsub) {
+  for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
+              _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
+  if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
+  if (pairOut && _rxAdjKFixNpr)
+    std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -11370,13 +11409,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
-                _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
-    if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
-    if (pairOut && _rxAdjKFixNpr)
-      std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+    rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
   }
   if (pass >= nPass) return 0;
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
@@ -11564,6 +11597,15 @@ static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs,
   std::copy(S.cov, S.cov + S.nCov, cover);
   return 0;
 }
+// keep the subject's results of pass p0 (gradients, pair terms)
+static void rk4sTlsKStore(rk4sTlsSub &S, int p0, int nPrev, const double *grad, const double *pair,
+                          const double *pairOut, int np) {
+  for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
+  const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
+  if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
+  if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+}
 static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nObs, const double *tObs, const double *zObs,
                       int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -11577,12 +11619,7 @@ static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const d
     S.nObs = nObs; S.ok = 1;
     rxMemAssign(adjointSweep, S.grad, (size_t)S.nSet * np, R_NaN);
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
-    const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
-    if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
-    if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+    rk4sTlsKStore(S, pass - 1, nPrev, grad, pair, pairOut, np);
   }
   if (pass >= nPass) return 0;
   const int K = S.k[pass];
