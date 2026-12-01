@@ -384,6 +384,19 @@ rxTest({
     expect_equal(rxFromSE("Derivative(rxMod(a,b), b)"), "0")
   })
 
+  test_that("ifelse() has an exact derivative (#2002)", {
+    expect_equal(rxFromSE("Derivative(ifelse(c, a, b), a)"), "ifelse(c,1,0)")
+    expect_equal(rxFromSE("Derivative(ifelse(c, a, b), b)"), "ifelse(c,0,1)")
+    expect_equal(rxFromSE("Derivative(ifelse(c, a, b), c)"), "(a-b)")
+    .s <- rxS("b <- ifelse(x > 1, eta*2, eta^2)")
+    .d <- eval(parse(text = 'assign("rxTmpD", with(.s, D(b, eta)), envir=.s)'))
+    .d <- rxFromSE(.d)
+    expect_false(grepl("e-06", .d, fixed = TRUE))
+    .f <- function(x, eta) eval(parse(text = .d))
+    expect_equal(.f(2, 3), 2)
+    expect_equal(.f(0, 3), 6)
+  })
+
   test_that("logic tests", {
     expect_equal(rxFromSE("rxEq(a,b)"), "(a==b)")
     expect_equal(rxFromSE("rxNeq(a,b)"), "(a!=b)")

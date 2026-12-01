@@ -445,6 +445,20 @@
   }
 )
 
+## ifelse(cond, yes, no) differentiates like cond*yes + (1-cond)*no, but
+## selects so a NA/Inf value in the branch not taken stays out
+.rxD$ifelse <- list(
+  function(cond, yes, no) {
+    paste0("(", yes, "-", no, ")")
+  },
+  function(cond, yes, no) {
+    paste0("ifelse(", cond, ",1,0)")
+  },
+  function(cond, yes, no) {
+    paste0("ifelse(", cond, ",0,1)")
+  }
+)
+
 ## Approx a==b by
 ## (1-tanh(k*(a-b))^2) -- a bump centered at a==b
 .rxD$rxEq <- list(
