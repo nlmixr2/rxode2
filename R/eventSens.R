@@ -1702,12 +1702,13 @@
     }
     expr
   }
-  # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0)
-  .fns <- "(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
-  expr <- gsub(paste0("\\b", .fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
+  # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
+  # the lookbehind keeps a user function such as pk.tad() intact
+  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
+  expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
     expr <- gsub(
-      paste0("\\b", .fns, "\\(\\s*\\Q", .st, "\\E\\s*\\)"),
+      paste0(.fns, "\\(\\s*\\Q", .st, "\\E\\s*\\)"),
       paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
       expr,
       perl = TRUE

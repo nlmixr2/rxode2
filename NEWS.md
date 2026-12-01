@@ -401,6 +401,10 @@
 
 ## Bug fixes
 
+- Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
+  together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
+  now load; the event-sensitivity C code maps them to the same helpers as the
+  rest of the generated code.
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus
