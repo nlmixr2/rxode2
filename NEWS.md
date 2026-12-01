@@ -22,6 +22,11 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
+  a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
+  steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
+  takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
+  the same forward map).  Bounded to 256 MB; off unless armed.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

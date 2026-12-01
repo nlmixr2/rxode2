@@ -127,6 +127,70 @@ rxTest({
     }
   })
 
+  # keep / replay: a plain solve of the keep model is kept per subject and a seeded solve of the same inputs
+  # takes its history from it instead of solving the forward again
+  .kp <- function(what, m = NULL, n = 0L) {
+    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
+  }
+  # the same forward map without the adjoint output lines: a model another solve can replay from
+  .fwdOnly <- function(pp) rxode2(paste(grep("^rx__adj", pp$x$text, value = TRUE, invert = TRUE), collapse = "\n"))
+  .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L) {
+    .kp(1L, keepModel, nsub)
+    if (id > 0L) { .kp(10L, keepModel, id); .kp(10L, pp$mod, id) }
+    .kp(2L)
+    .rxContAdj(1)
+    do.call(rxSolve, c(list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L), .extra(cf)))
+    .rxContAdj(0)
+    .seeded(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores)
+  }
+  test_that("continuous adjoint: a forward-map id ignores output lines and names", {
+    .pp <- .prep(.models$tr)
+    .fo <- .fwdOnly(.pp)
+    .id <- rxode2:::.rxAdjointFwdId(.pp$mod)
+    expect_true(.id > 0L)
+    expect_equal(rxode2:::.rxAdjointFwdId(.fo), .id)
+    expect_false(rxode2:::.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
+    expect_equal(rxode2:::.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+  })
+  for (.cn in c("dop853", "liblsoda", "rk4")) {
+    test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
+      .m <- .models$tr
+      .pp <- .prep(.m)
+      .cf <- .cfg[[.cn]]
+      on.exit(.kp(0L), add = TRUE)
+      .ref <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 4L)$grad
+      # the plain solve of the seeded model itself: its history is the seeded solve's, replayed bitwise
+      .r <- .keepRun(.m, .pp, .pp$mod, .cf, 4L)
+      .st <- .kp(2L)
+      expect_gt(.st[1], 0)
+      expect_equal(.st[2:3], c(4, 0))
+      expect_identical(.r$grad, .ref)
+      # a model with the same forward map, kept under its id
+      .kp(0L)
+      .r <- .keepRun(.m, .pp, .fwdOnly(.pp), .cf, 4L, id = rxode2:::.rxAdjointFwdId(.pp$mod))
+      expect_equal(.kp(2L)[2:3], c(4, 0))
+      expect_lt(.rel(.r$grad, .ref), 1e-8)
+      # another parameter vector does not match the kept solve: solved, not replayed
+      .m2 <- .m
+      .m2$prm[1] <- .m2$prm[1] + 0.01
+      .r2 <- .seeded(.m2, .pp, .cf$method, .cf$tol, nsub = 4L)
+      expect_true(all(.r2$ok == 1L))
+      expect_equal(.kp(2L)[2:3], c(4, 4))
+      .kp(0L)
+      expect_equal(.kp(2L)[1], 0)
+    })
+  }
+  test_that("continuous adjoint: replayed gradients are identical for 1 and 4 threads", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    .cf <- .cfg$dop853
+    .g1 <- .keepRun(.m, .pp, .pp$mod, .cf, 8L, cores = 1L)$grad
+    .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
+    expect_identical(.g1, .g4)
+    expect_equal(.kp(2L)[2], 16)
+  })
+
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
     .pp <- .prep(.m)
