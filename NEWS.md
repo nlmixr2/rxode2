@@ -915,6 +915,8 @@
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
   manifest after every chunk had been solved (#1969).
+  A failed check removes every directory it created, including one a `..`
+  in the prefix passes through (#2001).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
