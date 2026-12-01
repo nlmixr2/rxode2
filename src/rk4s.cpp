@@ -9945,14 +9945,22 @@ static void rk4sKeyPut(rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *op,
   k.nRec = nRec; k.errNeq = op->errNeq; k.stiff = op->stiff; k.mxstep = op->mxstep;
   k.nTimes = ind->n_all_times; k.model = model;
 }
+// the key's integer settings
+static bool rk4sKeyEqInt(const rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *op,
+                         rx_solving_options_ind *ind, int nRec) {
+  return k.ok && k.nRec == nRec && k.errNeq == op->errNeq && k.par.size() == (size_t)rx->npars &&
+    k.stiff == op->stiff && k.mxstep == op->mxstep && k.nTimes == ind->n_all_times;
+}
+// the key's tolerances and step limits (bitwise)
+static bool rk4sKeyEqTol(const rk4sKeptSlot &k, rx_solving_options *op, rx_solving_options_ind *ind) {
+  return rk4sBitEq(&k.atol, &op->ATOL, 1) && rk4sBitEq(&k.rtol, &op->RTOL, 1) &&
+    rk4sBitEq(&k.tolF, &ind->tolFactor, 1) && rk4sBitEq(&k.h0, &op->H0, 1) &&
+    rk4sBitEq(&k.hmax, &ind->HMAX, 1) && rk4sBitEq(&k.hmin, &op->HMIN, 1);
+}
 static bool rk4sKeyEq(const rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *op,
                       rx_solving_options_ind *ind, int nRec) {
-  return k.ok && k.nRec == nRec && k.errNeq == op->errNeq && k.par.size() == (size_t)rx->npars &&
-    k.stiff == op->stiff && k.mxstep == op->mxstep && k.nTimes == ind->n_all_times &&
-    rk4sBitEq(k.par.data(), ind->par_ptr, k.par.size()) &&
-    rk4sBitEq(&k.atol, &op->ATOL, 1) && rk4sBitEq(&k.rtol, &op->RTOL, 1) &&
-    rk4sBitEq(&k.tolF, &ind->tolFactor, 1) && rk4sBitEq(&k.h0, &op->H0, 1) &&
-    rk4sBitEq(&k.hmax, &ind->HMAX, 1) && rk4sBitEq(&k.hmin, &op->HMIN, 1) &&
+  return rk4sKeyEqInt(k, rx, op, ind, nRec) &&
+    rk4sBitEq(k.par.data(), ind->par_ptr, k.par.size()) && rk4sKeyEqTol(k, op, ind) &&
     k.dat.size() == _rxKeepDatT.size() && rk4sBitEq(k.dat.data(), _rxKeepDatT.data(), k.dat.size());
 }
 // the keep model (what 1); this thread's class (what 5 / 6); replay on (what 2 / 3)
@@ -10141,6 +10149,20 @@ static void rk4sKeepCountBytes(const rk4s_rec &kr) {
   _rxKeepCnt[8] += b;
   for (long long m = _rxKeepCnt[9].load(); b > m && !_rxKeepCnt[9].compare_exchange_weak(m, b);) {}
 }
+// commit a slot whose share was taken (a new node slot is created now, with that share)
+static void rk4sKeepCommit(rk4sKeptSlot *keepS, bool keepA, bool &keepFin) {
+  if (keepS == &_rxKeepNdTmp) {
+    rk4sKeptSlot &D = *_rxKs.node(_rxKs.sub[(size_t)_rxKeepNdSub], (int)_rxKeepNdC);
+    rk4sKeepAcc(D, 0);   // (a slot made meanwhile: its share returns)
+    std::swap(D, _rxKeepNdTmp);
+    rk4sKeepFree(_rxKeepNdTmp);
+    keepS = &D;
+  }
+  keepS->gen = ++_rxKeepGen;
+  keepS->ok = !keepA;
+  keepFin = keepA;
+  _rxKeepCnt[0]++;
+}
 static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_solving_options_ind *ind,
                                                   rk4sKeptSlot *keepS, bool keepA, const rk4sKeptSlot *repS,
                                                   bool repOk, bool solveOk, int nRec, const rk4s_rec &rec,
@@ -10166,17 +10188,7 @@ static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_sol
     const bool ver = keepS == &_rxKeepVerV;
     if ((keepA || nd <= (long long)(RK4S_KEEP_CAP + keepS->rows.size())) &&
         (ver || rk4sKeepAcc(*keepS, nd))) {
-      if (keepS == &_rxKeepNdTmp) {   // a new node slot: created now, with the share just taken
-        rk4sKeptSlot &D = *_rxKs.node(_rxKs.sub[(size_t)_rxKeepNdSub], (int)_rxKeepNdC);
-        rk4sKeepAcc(D, 0);   // (a slot made meanwhile: its share returns)
-        std::swap(D, _rxKeepNdTmp);
-        rk4sKeepFree(_rxKeepNdTmp);
-        keepS = &D;
-      }
-      keepS->gen = ++_rxKeepGen;
-      keepS->ok = !keepA;
-      keepFin = keepA;
-      _rxKeepCnt[0]++;
+      rk4sKeepCommit(keepS, keepA, keepFin);
       return true;
     }
   }
