@@ -489,7 +489,7 @@ void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, do
   const bool ok0 = wh0 == EVID0_REGULAR || wh0 == EVID0_RATEADJ || wh0 == EVID0_INFRM || wh0 == EVID0_PHANTOM;
   if (!okI || !ok0) { E.bad = true; E.why = "continuous adjoint: steady state, an on/off record or an unsupported dose type"; return; }
   if (cmt < 0 || cmt >= nb) return;
-  auto push = [&](rk4s_dose &d) { d.ni = ind->_newind; E.doses.push_back(d); E.lagRow.resize(E.doses.size() * (size_t)nb, R_NaN); };
+  auto push = [&](rk4s_dose &d) { d.ni = ind->_newind; d.rec = i; d.idx = (int)E.doses.size(); E.doses.push_back(d); E.lagRow.resize(E.doses.size() * (size_t)nb, R_NaN); };
   E.pIr = ind->InfusionRate[cmt];
   // S-jump: x- of a bolus that jumps S, z- / f(z-) / the rate of a recorded event (as ind_rk4s_0 and lsAdjEvPre)
   const bool rmEv = E.sj.rm && (whI == EVIDF_REPLACE || whI == EVIDF_MULT);
@@ -1003,6 +1003,38 @@ static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, 
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
 
+// The dose blocks as each dose record saw them: calc_lhs refreshes the covariates of record ind->idx, with the
+// record's own newind.  dF of a bolus / replace / multiply is kept per dose (db.dFd); a lag, a rate or duration
+// block, or an infusion's dF, that differs from the first-record block the maps were built from is not supported
+// (false).  Nothing to do without covariates.
+static bool rkContDoseBlocksAt(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const std::vector<double> &recT,
+                               const std::vector<rk4s_dose> &doses, int len, rk4s_doseBlocks &db, const rk4sInfusMaps &infM) {
+  if (!op->do_par_cov || op->ncov == 0) return true;
+  const bool dF = op->adjDfOff >= 0, dL = op->adjDlagOff >= 0 && db.haveLag, dR = op->adjDrateOff >= 0 && infM.dRate != NULL;
+  if (!dF && !dL && !dR) return true;
+  const int nT = ind->n_all_times, idx0 = ind->idx, ni0 = ind->_newind;
+  std::vector<int> doseOf(nT, -1);
+  for (const rk4s_dose &d : doses) if (d.rec >= 0 && d.rec < nT && d.idx >= 0 && d.type != 3) doseOf[d.rec] = d.idx;
+  if (dF) db.dFd.assign(doses.size(), std::vector<double>());
+  std::vector<double> a(rxEffNeq(ind, op), 0.0);
+  auto differs = [&](int off, const double *ref) {
+    for (int q = 0; q < len; ++q) if (!(ind->lhs[off + q] == ref[q])) return true;
+    return false;
+  };
+  bool ok = true;
+  for (int i = 0; i < nT && ok; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || ev == 3 || !isDose(ev)) continue;
+    ind->idx = i; ind->_newind = i == 0 ? 1 : 2;
+    calc_lhs(cSub, recT[i], a.data(), ind->lhs);
+    if (doseOf[i] >= 0 && dF) db.dFd[doseOf[i]].assign(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len);
+    else if (dF && infM.dF != NULL && i > 0 && differs(op->adjDfOff, infM.dF)) ok = false;
+    if (i > 0 && ((dL && differs(op->adjDlagOff, db.lag())) || (dR && differs(op->adjDrateOff, infM.dRate)))) ok = false;
+  }
+  ind->idx = idx0; ind->_newind = ni0;
+  return ok;
+}
+
 // end of the subject's forward: the backward over its history and the seeds
 void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *ind, int cSub, bool failed) {
   std::unique_ptr<rkContSink> S(rkContSinkRef());
@@ -1106,6 +1138,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rk4s_rec recT0; recT0.t0.assign(1, tEv0);
     rk4sBuildInfusMaps(op, ind, cSub, recT0, winOn ? infusKeep : infus, nBase, np, (size_t)nKnot, Ascr, infM);
   }
+  if (!rkContDoseBlocksAt(op, ind, cSub, E.recT, doses, nBase * np, db, infM)) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag, rate or duration that varies between dose records"); return; }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
   rkContPair pr;

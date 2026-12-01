@@ -40,7 +40,8 @@
 // first record, else 2).  11 / 12: an S-jump infusion window's start / stop (rk4sSJump
 // windows); ev: the event's rk4sSJump record (-1 none).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0, raw = 0.0, xm = 0.0; int ni = 2;
-                   int ev = -1; };
+                   int ev = -1;
+                   int idx = -1, rec = -1; };   // idx: its place in the dose list; rec: its event-table record (-1: unknown)
 #define RK4S_DOSE_WIN_ON 11
 #define RK4S_DOSE_WIN_OFF 12
 
@@ -49,6 +50,7 @@ struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0
 // with newind = 1 as well, since a modeled f() may read newind.
 struct rk4s_doseBlocks {
   std::vector<double> dF[2], dlag;
+  std::vector<std::vector<double> > dFd;   // dF at the covariates each dose's own record saw, by rk4s_dose::idx (else dF)
   bool haveDf = false, haveLag = false;
   void fill(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, double t,
             double *A, const std::vector<rk4s_dose> &doses, int dfOff, int len) {
@@ -66,7 +68,9 @@ struct rk4s_doseBlocks {
     }
     ind->_newind = ni0;
   }
-  const double *F(const rk4s_dose &d) const { return dF[d.ni == 1 ? 0 : 1].data(); }
+  const double *F(const rk4s_dose &d) const {
+    return d.idx >= 0 && (size_t)d.idx < dFd.size() && !dFd[d.idx].empty() ? dFd[d.idx].data() : dF[d.ni == 1 ? 0 : 1].data();
+  }
   const double *lag() const { return haveLag ? dlag.data() : NULL; }
 };
 
