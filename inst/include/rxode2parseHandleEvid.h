@@ -31,6 +31,10 @@ extern "C" {
   extern rx_solve rx_global;
 #endif
 
+#ifndef _isrxode2parse_
+  double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k);
+#endif
+
 #if defined(__cplusplus)
 }
 #endif
@@ -895,10 +899,10 @@ static inline void _esMoveDeferredToPending(rx_solving_options_ind *ind, double 
 // optionally f_cmt), the linearized fallback of _esDtauRow() and the
 // matExp() source of the 2nd-order rows.  matExp()/indLin() models
 // (_rxEsUseCalcJac) read it from calc_jac, with the Jacobian row dotted with
-// the state as f_cmt; ordinary ODE models take a central difference of dydt,
-// with f_cmt the average of the two evaluations.  `_esJcol` (size >= ns) and
-// `*_esFc` are left untouched if neither source is available; pass
-// `_esFc = NULL` when no f_cmt is needed.
+// the state as f_cmt; ordinary ODE models take it exactly from the
+// sensitivity rows of dydt (_esJv()).  `_esJcol` (size >= ns) and `*_esFc`
+// are left untouched if neither source is available; pass `_esFc = NULL` when
+// no f_cmt is needed.
 static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt,
                                     int ns, double *_esJcol, double *_esFc) {
   double *_esPD = (double*) calloc((size_t)ns * ns, sizeof(double));
@@ -913,27 +917,44 @@ static inline void _esJacColCalcJac(int *_esNj, double xout, double *yp, int cmt
   free(_esPD);
 }
 
-// Ordinary ODE: central difference of dydt about yp[cmt], which yields f_cmt as
-// the average of the two evaluations already made (O(eps^2), no third call).
-static inline void _esJacColFd(int *_esNj, double xout, double *yp, int cmt,
-                               int ns, int neq, double *_esJcol, double *_esFc) {
-  double *_esF0 = (double*) calloc((size_t)neq, sizeof(double));
-  double *_esF1 = (double*) calloc((size_t)neq, sizeof(double));
-  if (_esF0 != NULL && _esF1 != NULL) {
-    double _esXc = yp[cmt];
-    double _esAx = _esXc < 0 ? -_esXc : _esXc;
-    double _esEps = 6e-6 * (_esAx > 1.0 ? _esAx : 1.0);
-    yp[cmt] = _esXc + _esEps; dydtEs(_esNj, xout, yp, _esF1);
-    yp[cmt] = _esXc - _esEps; dydtEs(_esNj, xout, yp, _esF0);
-    yp[cmt] = _esXc; // restore pre-event state
-    double _esInv = 1.0 / (2.0 * _esEps);
-    for (int _k = 0; _k < ns; _k++) {
-      _esJcol[_k] = (_esF1[_k] - _esF0[_k]) * _esInv;
-    }
-    if (_esFc != NULL) *_esFc = 0.5 * (_esF0[cmt] + _esF1[cmt]);
+static inline int _esRhsFull(int id, double xout, double *y, int neq,
+                             double *fOut, rx_solving_options_ind *ind);
+
+// J(y) v (physical rows) into `out`, exactly: a first-order sensitivity row
+// is affine in its own direction's states, so with direction 0 set to v and
+// to 0, R_0(v) - R_0(0) = J v.  `fOut` (ns, or NULL) gets f(y).  Needs the
+// dense layout; returns 0 (out untouched) otherwise.
+static inline int _esJv(int id, double xout, const double *y, int ns, int neq,
+                        const double *v, double *out, double *fOut,
+                        rx_solving_options_ind *ind) {
+  if (_rxEsNParam <= 0 || _rxEsNState * (1 + _rxEsNParam) > neq) return 0;
+  double *_esW = (double*) malloc(3 * (size_t)neq * sizeof(double));
+  if (_esW == NULL) return 0;
+  double *_esE1 = _esW + neq, *_esE0 = _esE1 + neq;
+  memcpy(_esW, y, (size_t)neq * sizeof(double));
+  for (int _k = 0; _k < ns; _k++) _esW[ns + _k] = v[_k];
+  int _ok = _esRhsFull(id, xout, _esW, neq, _esE1, ind);
+  for (int _k = 0; _k < ns; _k++) _esW[ns + _k] = 0.0;
+  _ok = _ok && _esRhsFull(id, xout, _esW, neq, _esE0, ind);
+  if (_ok) {
+    for (int _k = 0; _k < ns; _k++) out[_k] = _esE1[ns + _k] - _esE0[ns + _k];
+    if (fOut != NULL) memcpy(fOut, _esE0, (size_t)ns * sizeof(double));
   }
-  if (_esF0 != NULL) free(_esF0);
-  if (_esF1 != NULL) free(_esF1);
+  free(_esW);
+  return _ok;
+}
+
+// Ordinary ODE: J e_cmt and f_cmt from _esJv().
+static inline void _esJacColRhs(int id, double xout, double *yp, int cmt, int ns,
+                                int neq, double *_esJcol, double *_esFc,
+                                rx_solving_options_ind *ind) {
+  double *_esV = (double*) calloc(2 * (size_t)ns, sizeof(double));
+  if (_esV == NULL) return;
+  _esV[cmt] = 1.0;
+  if (_esJv(id, xout, yp, ns, neq, _esV, _esJcol, _esV + ns, ind) && _esFc != NULL) {
+    *_esFc = _esV[ns + cmt];
+  }
+  free(_esV);
 }
 
 static inline void _esJacColF(int id, double xout, double *yp, int cmt, int ns,
@@ -943,14 +964,14 @@ static inline void _esJacColF(int id, double xout, double *yp, int cmt, int ns,
   if (_rxEsUseCalcJac) {
     _esJacColCalcJac(_esNj, xout, yp, cmt, ns, _esJcol, _esFc);
   } else if (dydtEs != NULL) {
-    _esJacColFd(_esNj, xout, yp, cmt, ns, neq, _esJcol, _esFc);
+    _esJacColRhs(id, xout, yp, cmt, ns, neq, _esJcol, _esFc, ind);
   }
 }
 
 // Is a physical Jacobian column source available for this model (see
 // _esJacColF())?  Mirrors the guard the additive-bolus dtau row already used.
 static inline int _esHaveJacCol(void) {
-  return _rxEsUseCalcJac ? (calc_jac != NULL) : (dydtEs != NULL);
+  return _rxEsUseCalcJac ? (calc_jac != NULL) : (dydtEs != NULL && _rxEsNParam > 0);
 }
 
 // State count ME()/IndF() write: the compiled one when known.
@@ -1056,45 +1077,102 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
   return 1;
 }
 
-// One side (step h) of _esDtauRowDt()'s central difference, accumulated into
-// `out` with weight sgn/(2*eps).  `fm` is f(x-); `fa`/`fb`/`ys` are scratch.
-static inline int _esDtauRowDtSide(int id, double xout, double *yp, int cmt, int ns,
-                                   int neq, double xcPost, double gx, double h,
-                                   double w, double *fm, double *fa, double *fb,
-                                   double *ys, double *out,
-                                   rx_solving_options_ind *ind) {
-  memcpy(ys, yp, (size_t)neq * sizeof(double));
-  for (int _k = 0; _k < ns; _k++) ys[_k] += h * fm[_k];
-  if (!_esRhs(id, xout + h, ys, ns, neq, fa, ind)) return 0;
-  ys[cmt] = xcPost + h * gx * fm[cmt];
-  if (!_esRhs(id, xout + h, ys, ns, neq, fb, ind)) return 0;
-  for (int _k = 0; _k < ns; _k++) {
-    double _esD = fa[_k] - fb[_k];
-    if (_k == cmt) _esD -= (1.0 - gx) * fa[cmt];
-    out[_k] += w * _esD;
+// d/dtau of the _esDtauRow() saltation along the trajectory: x- moves with
+// f(x-), x+ = x- except x+_c = g(x-_c) moving with gx*f_c(x-) (gx = dg/dx_c),
+// so with v+ = f(x-) (v+_c = gx*f_c(x-)) and f_t the time partial,
+//   out_k = [J(x-) f(x-) + f_t(x-)]_k - [J(x+) v+ + f_t(x+)]_k
+//           - [k==c] (1-gx) [J(x-) f(x-) + f_t(x-)]_c.
+// J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none):
+// the explicit partial plus, for each covariate the right-hand side reads,
+// df/dc times the covariate's interpolation slope dc/dt (_rxCovSlope(); 0
+// for a step covariate).  Without a complete table (matExp()), f_t is a
+// central difference in time.
+// The 2nd-order dtau rows need it when q also drives the event time.
+static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
+static inline int _esRhsQOk(double *G, int ns, int np2);
+
+// Number of model parameters (the d(f_k)/dp_j block of the dLagJac table).
+static inline int _esNPar(void) {
+  return rx_global.npars > 0 ? rx_global.npars : 0;
+}
+
+// Covariate part of f_t: the dLagJac table holds, after the explicit time
+// partials, a slot with the parameter count (0: no block) and then
+// d(f_k)/dp_j (ns x npar, k major) for every parameter the right-hand side
+// reads; for each covariate k' (parameter par_cov[k']-1) add
+// d(f_k)/dc * dc/dt at x- (gPre) and x+ (gPost) into fm / fp.
+static inline void _esFtCov(int id, double xout, int ns, const double *gPre,
+                            const double *gPost, double *fm, double *fp,
+                            rx_solving_options_ind *ind) {
+  int np2 = _rxEsNParam2, npar = _esNPar();
+  size_t _esTc = (size_t)ns * ns * np2 + np2 + 2 + ns;
+  if (npar <= 0 || gPre[_esTc] != (double)npar) return;
+  rx_solve *_esRx = (ind != NULL && ind->rx) ? ind->rx : &rx_global;
+  rx_solving_options *op = _esRx->op;
+  if (op == NULL || !op->do_par_cov) return;
+  rx_solving_options_ind *_esInd = ind != NULL ? ind : &(_esRx->subjects[id]);
+  for (int _c = 0; _c < op->ncov; _c++) {
+    int _p = op->par_cov[_c] - 1;
+    if (_p < 0 || _p >= npar) continue;
+    double _sl = _rxCovSlope(xout, (unsigned int)id, _esRx, _esInd->idx, _c);
+    if (_sl == 0.0) continue;
+    for (int _k = 0; _k < ns; _k++) {
+      fm[_k] += gPre[_esTc + 1 + (size_t)_k * npar + _p] * _sl;
+      fp[_k] += gPost[_esTc + 1 + (size_t)_k * npar + _p] * _sl;
+    }
   }
+}
+
+// Add f_t(y) by a central difference in time into `out`; `w` is 2*ns scratch.
+static inline int _esFtFd(int id, double xout, double *y, int ns, int neq, double *w,
+                          double *out, rx_solving_options_ind *ind) {
+  double _esAt = xout < 0 ? -xout : xout;
+  double _esH = 6e-6 * (_esAt > 1.0 ? _esAt : 1.0);
+  if (!_esRhs(id, xout + _esH, y, ns, neq, w, ind) ||
+      !_esRhs(id, xout - _esH, y, ns, neq, w + ns, ind)) return 0;
+  for (int _k = 0; _k < ns; _k++) out[_k] += (w[_k] - w[ns + _k]) / (2.0 * _esH);
   return 1;
 }
 
-// d/dtau of the _esDtauRow() saltation along the trajectory (x- moves with
-// f(x-) and explicit time; x+_c = g(x-_c) moves with gx*f_c(x-), gx = dg/dx_c),
-// by a central difference.  The 2nd-order dtau rows need it when q also drives
-// the event time; it vanishes only for a linear, autonomous right-hand side.
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
-                               int neq, double xcPost, double gx, double *out,
-                               rx_solving_options_ind *ind) {
-  double *_esBuf = (double*) calloc((size_t)ns * 3 + (size_t)neq, sizeof(double));
+                               int neq, double xcPost, double gx, const double *gPre,
+                               double *out, rx_solving_options_ind *ind) {
+  double *_esBuf = (double*) calloc((size_t)ns * 6 + (size_t)neq, sizeof(double));
   if (_esBuf == NULL) return 0;
-  double *_esFm = _esBuf, *_esFa = _esBuf + ns, *_esFb = _esBuf + 2 * ns;
-  double *_esYs = _esBuf + 3 * ns;
-  double _esAt = xout < 0 ? -xout : xout;
-  double _esEps = 6e-6 * (_esAt > 1.0 ? _esAt : 1.0);
-  for (int _k = 0; _k < ns; _k++) out[_k] = 0.0;
+  double *_esFm = _esBuf, *_esJm = _esBuf + ns, *_esV = _esBuf + 2 * ns;
+  double *_esJp = _esBuf + 3 * ns, *_esFt = _esBuf + 4 * ns, *_esYp = _esBuf + 6 * ns;
   int _ok = _esRhs(id, xout, yp, ns, neq, _esFm, ind) &&
-    _esDtauRowDtSide(id, xout, yp, cmt, ns, neq, xcPost, gx, _esEps, 0.5 / _esEps,
-                     _esFm, _esFa, _esFb, _esYs, out, ind) &&
-    _esDtauRowDtSide(id, xout, yp, cmt, ns, neq, xcPost, gx, -_esEps, -0.5 / _esEps,
-                     _esFm, _esFa, _esFb, _esYs, out, ind);
+    _esJv(id, xout, yp, ns, neq, _esFm, _esJm, NULL, ind);
+  if (_ok) {
+    memcpy(_esYp, yp, (size_t)neq * sizeof(double));
+    _esYp[cmt] = xcPost;
+    memcpy(_esV, _esFm, (size_t)ns * sizeof(double));
+    _esV[cmt] = gx * _esFm[cmt];
+    _ok = _esJv(id, xout, _esYp, ns, neq, _esV, _esJp, NULL, ind);
+  }
+  int np2 = _rxEsNParam2;
+  size_t _esTo = (size_t)ns * ns * np2 + np2 + 1;
+  if (_ok && !_esRhsQOk((double *)gPre, ns, np2)) {
+    // no complete symbolic table (matExp())
+    _ok = _esFtFd(id, xout, yp, ns, neq, _esFt, _esJm, ind) &&
+      _esFtFd(id, xout, _esYp, ns, neq, _esFt, _esJp, ind);
+  } else if (_ok && gPre[_esTo] == 1.0) {
+    double *_esGp = _esRhsQ(id, xout, _esYp, ns, np2);
+    if (_esGp == NULL) {
+      _ok = 0;
+    } else {
+      for (int _k = 0; _k < ns; _k++) {
+        _esJm[_k] += gPre[_esTo + 1 + _k];
+        _esJp[_k] += _esGp[_esTo + 1 + _k];
+      }
+      _esFtCov(id, xout, ns, gPre, _esGp, _esJm, _esJp, ind);
+      free(_esGp);
+    }
+  }
+  if (_ok) {
+    for (int _k = 0; _k < ns; _k++) out[_k] = _esJm[_k] - _esJp[_k];
+    out[cmt] -= (1.0 - gx) * _esJm[cmt];
+  }
   free(_esBuf);
   return _ok;
 }
@@ -1102,11 +1180,13 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
 // dLagJac output: G[k][q] = d(f_k)/dq (total) for each lag compartment
 // (cmt*(ns*np2) + k*np2 + q), then np2 slots mapping each calcSens2 index to
 // its calcSens index (-1 when absent), then a flag that is 1 when G is
-// complete (0 for matExp(), which has no symbolic right-hand side).  Caller
-// frees.
+// complete (0 for matExp(), which has no symbolic right-hand side), then the
+// time-partial flag and ns slots, then the d(f_k)/dp block (_esFtCov()).
+// Caller frees.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2) {
   size_t _n = (size_t)ns * ns * np2;
-  double *_esG = (double*) calloc(_n + (size_t)np2 + 1, sizeof(double));
+  double *_esG = (double*) calloc(_n + (size_t)np2 + 3 + (size_t)ns * (1 + _esNPar()),
+                                  sizeof(double));
   if (_esG == NULL) return NULL;
   for (int _q = 0; _q < np2; _q++) _esG[_n + _q] = -1.0;
   dLagJacEs(id, xout, y, _esG);
@@ -1266,7 +1346,8 @@ static inline int _esRm2AnyLagQ(const _esRm2 *s) {
 static inline int _esRm2HaveDt(_esRm2 *s, int id, double xout, double xcPost,
                                int neq, int hasRow, rx_solving_options_ind *ind) {
   if (!hasRow || !s->haveR || !_esRm2AnyLagQ(s)) return 0;
-  return _esDtauRowDt(id, xout, s->yPre, s->cmt, s->ns, neq, xcPost, s->gx, s->dDt, ind);
+  return _esDtauRowDt(id, xout, s->yPre, s->cmt, s->ns, neq, xcPost, s->gx, s->map,
+                      s->dDt, ind);
 }
 
 // Add the S^{pq} increments into yp (layout: matExp p-outer, ODE q-outer).
@@ -1530,6 +1611,274 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
 // (defined in rxode2parseGetTime.h)
 static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int cmt,
                                        double amt, double xout, double *yp);
+
+// Dose-time sensitivities tlast()/tfirst() (tad()/tafd()) read in the
+// sensitivity right-hand side as _rxTlS(i): the sensitivity of the
+// (lag-shifted) time of the last dose into each state and into any state,
+// then of the first dose likewise.  Slot k = cmt0, ns for any state, plus
+// ns + 1 for tfirst; i = k*np + p (first order), then
+// 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
+static inline int _esTlNp2(int ns, int np, int neq) {
+  int np2 = _rxEsNParam2;
+  return (np2 > 0 && ns * (1 + np) + ns * np * np2 <= neq) ? np2 : 0;
+}
+
+// EVID 3 clears tlast (not tfirst): zero its slots.
+static inline void _esTlReset(rx_solving_options_ind *ind, int neq) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _esTlNp2(ns, np, neq);
+  if (ind->esTlS == NULL || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  memset(ind->esTlS, 0, (size_t)(ns + 1) * np * sizeof(double));
+  memset(ind->esTlS + 2 * (ns + 1) * np, 0, (size_t)(ns + 1) * np * np2 * sizeof(double));
+}
+
+// The moved dose time (tau_p = dLag, tau_pq = d2Lag of cmt c) into slot k.
+static inline void _esTlSet(double *b, int k, int c, int ns, int np, int np2,
+                            const double *dLag, const double *d2Lag) {
+  memcpy(b + k * np, dLag + c * np, (size_t)np * sizeof(double));
+  if (np2 > 0) {
+    memcpy(b + 2 * (ns + 1) * np + k * (np * np2), d2Lag + c * (np * np2),
+           (size_t)np * np2 * sizeof(double));
+  }
+}
+
+// Dose-history values a dose updates (handleTlastInline()), swapped to
+// evaluate the right-hand side before or after it.
+typedef struct {
+  double tlast, tlastS, tfirst, tfirstS, curDose, curDoseS;
+  int dosenum;
+} _esTlHist;
+
+static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
+  _esTlHist o = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  ind->tlast = h->tlast; ind->tlastS[c] = h->tlastS;
+  ind->tfirst = h->tfirst; ind->tfirstS[c] = h->tfirstS;
+  ind->curDose = h->curDose; ind->curDoseS[c] = h->curDoseS;
+  ind->dosenum = h->dosenum;
+  *h = o;
+}
+
+// A dose whose time is not tracked (eg into a compartment past the
+// sensitivity states) becomes the last dose into any state: zero the
+// any-state slots it now owns (and tfirst()'s, when it was the first).
+static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  for (int j = 0; j < 1 + firstAny; j++) {
+    int k = j == 0 ? ns : 2 * ns + 1;
+    memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
+    memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+  }
+}
+
+// One dose's dose-time sensitivity work: dims, the alag() derivatives of
+// the event (tau_p = L, tau_q = LQ, tau_pq = L2), the full right-hand side
+// before it and the dose history before it.
+typedef struct {
+  int id, neq, c, ns, np, np2;
+  double xout;
+  double *yp, *L, *LQ, *L2, *rPre;
+  _esTlHist h;
+  rx_solving_options_ind *ind;
+} _esTl;
+
+// d(dF)/dt along x' (= rPre) at a fixed dose history, central difference;
+// dF = f(x; -) - f(x; +).
+static inline void _esTlDFdt(_esTl *s, double *ys, double *rS, double *dFt) {
+  double at = s->xout < 0 ? -s->xout : s->xout;
+  double eps = 6e-6 * (at > 1.0 ? at : 1.0);
+  for (int sg = -1; sg <= 1; sg += 2) {
+    memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+    for (int k = 0; k < s->ns; k++) ys[k] += sg * eps * s->rPre[k];
+    for (int side = 0; side < 2; side++) {
+      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+      _esRhsFull(s->id, s->xout + sg * eps, ys, s->neq, rS, s->ind);
+      if (side == 1) _esTlSwap(s->ind, s->c, &(s->h));
+      double w = (side == 1 ? 0.5 : -0.5) * sg / eps;
+      for (int k = 0; k < s->ns; k++) dFt[k] += w * rS[k];
+    }
+  }
+}
+
+// Second-order part of _esTlJump() (ODE layout); rPost = full right-hand side
+// after the dose at S-, rS scratch.
+static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
+                              double *ys, double *rS, const double *map,
+                              const double *dFt) {
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  memcpy(ys, s->yp, (size_t)s->neq * sizeof(double));
+  for (int p = 0; p < np; p++) {
+    for (int k = 0; k < ns; k++) ys[ns + p * ns + k] += dF[k] * s->L[c * np + p];
+  }
+  _esRhsFull(s->id, s->xout, ys, s->neq, rS, s->ind); // R(S+; +)
+  for (int q = 0; q < np2; q++) {
+    int pq = _esQToP((double*)map, ns, np, np2, q);
+    double tq = s->LQ[c * np2 + q];
+    for (int p = 0; p < np; p++) {
+      double tp = s->L[c * np + p], tpq = s->L2[c * (np * np2) + p * np2 + q];
+      for (int k = 0; k < ns; k++) {
+        int i = ns + p * ns + k;
+        double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
+        if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
+        s->yp[ns * (1 + np) + k + ns * (p + q * np)] += v;
+      }
+    }
+  }
+}
+
+// Jump of switching f(x; history-) to f(x; history+) at the moving dose time
+// tau (x continuous).  With dF = f(x; -) - f(x; +), S^p+ = S^p- + dF*tau_p and
+//   S^{pq} += tau_q*(R_p(S-; -) - R_p(S+; +)) + tau_p*(R_q(S-; -) - R_q(S-; +))
+//           + tau_p*tau_q*d(dF)/dt + dF*tau_pq,
+// R_p the first-order sensitivity rows of the full right-hand side.  The
+// non-dosed first-order jump is also recorded in `defer`.
+static inline void _esTlJump(_esTl *s, double *defer) {
+  int ns = s->ns, np = s->np, neq = s->neq;
+  double *buf = (double*) rxMemCalloc(fixed, 3 * (size_t)neq + 2 * (size_t)ns, sizeof(double));
+  if (buf == NULL) return;
+  double *rPost = buf, *rS = rPost + neq, *ys = rS + neq, *dF = ys + neq, *dFt = dF + ns;
+  int any = 0;
+  if (_esRhsFull(s->id, s->xout, s->yp, neq, rPost, s->ind)) {
+    for (int k = 0; k < ns; k++) {
+      dF[k] = s->rPre[k] - rPost[k];
+      any |= dF[k] != 0.0;
+    }
+  }
+  // with dF = 0 the second-order jump still has the kink terms (the right-hand
+  // side reads the moved dose time: _rxTlS() set esTlUsed in rPre)
+  double *map = ((any || s->ind->esTlUsed) && s->np2 > 0 && dLagJacEs != NULL) ?
+    _esRhsQ(s->id, s->xout, s->yp, ns, s->np2) : NULL;
+  if (map != NULL) {
+    _esTlDFdt(s, ys, rS, dFt);
+    _esTlJump2(s, dF, rPost, ys, rS, map, dFt);
+    free(map);
+  }
+  for (int p = 0; any && p < np; p++) {
+    for (int k = 0; k < ns; k++) {
+      double v = dF[k] * s->L[s->c * np + p];
+      s->yp[ns + p * ns + k] += v;
+      if (k != s->c && defer != NULL) defer[p * ns + k] += v;
+    }
+  }
+  free(buf);
+}
+
+// Grow ind->esTlS to n doubles (new slots 0); 0 on failure.
+static inline int _esTlBuf(rx_solving_options_ind *ind, int n) {
+  if (ind->esTlSCap >= n) return 1;
+  double *b = (double*) rxMemRealloc(indOwnAlloc, ind->esTlS, (size_t)n * sizeof(double));
+  if (b == NULL) return 0;
+  memset(b + ind->esTlSCap, 0, (size_t)(n - ind->esTlSCap) * sizeof(double));
+  ind->esTlS = b;
+  ind->esTlSCap = n;
+  return 1;
+}
+
+// alag() derivatives of this dose and, when they move it, the full
+// right-hand side before it; 1 when the dose time moves.
+static inline int _esTlLag(_esTl *s) {
+  int c = s->c, np = s->np, np2 = s->np2, moves = 0;
+  rxEsLag(dLagEs, s->id, s->xout, s->yp, s->L);
+  for (int p = 0; p < np; p++) moves |= s->L[c * np + p] != 0.0;
+  if (np2 > 0) {
+    rxEsLag(dLagQEs, s->id, s->xout, s->yp, s->LQ);
+    rxEsLag(d2LagEs, s->id, s->xout, s->yp, s->L2);
+    for (int q = 0; q < np2; q++) moves |= s->LQ[c * np2 + q] != 0.0;
+  }
+  s->ind->esTlUsed = 0;
+  return moves && !_rxEsUseCalcJac && !s->ind->doSS &&
+    _esRhsFull(s->id, s->xout, s->yp, s->neq, s->rPre, s->ind);
+}
+
+// Does this dose of a forward-sensitivity solve need the dose-time work?
+static inline int _esTlOn(rx_solving_options_ind *ind, int neq) {
+  int ns = _rxEsNState, np = _rxEsNParam, c = ind->cmt;
+  return _rxEsActive && np > 0 && c >= 0 && c < ns && ns * (1 + np) <= neq &&
+    dLagEs != NULL && !ind->inLhs;
+}
+
+// Record the dose-time sensitivities of the dose just handled (slots of its
+// compartment and of any compartment; tfirst too when it was the first).
+static inline void _esTlRecord(_esTl *s, int firstC, int firstAny) {
+  double *b = s->ind->esTlS;
+  int ns = s->ns, np = s->np, np2 = s->np2, c = s->c;
+  _esTlSet(b, c, c, ns, np, np2, s->L, s->L2);
+  _esTlSet(b, ns, c, ns, np, np2, s->L, s->L2);
+  if (firstC) _esTlSet(b, ns + 1 + c, c, ns, np, np2, s->L, s->L2);
+  if (firstAny) _esTlSet(b, 2 * ns + 1, c, ns, np, np2, s->L, s->L2);
+}
+
+// handleTlastInline() for a forward-sensitivity model: a dose moved by a
+// modeled alag() moves tlast()/tfirst() with it.  Records the dose-time
+// sensitivities and adds the jump of the right-hand side reading them; the
+// non-dosed first-order part is returned in *defer (caller frees).
+static inline void _esTlEvent(int id, double xout, double *yp, int neq,
+                              rx_solving_options_ind *ind, double **defer) {
+  _esTl s = {id, neq, ind->cmt, _rxEsNState, _rxEsNParam, 0, xout, yp,
+             NULL, NULL, NULL, NULL, {0}, ind};
+  int ns = s.ns, np = s.np, c = s.c;
+  if (_esTlOn(ind, neq)) {
+    s.np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+    if (_esTlBuf(ind, 2 * (ns + 1) * np * (1 + s.np2))) {
+      s.L = (double*) rxMemCalloc(fixed, (size_t)ns * np * (1 + s.np2) * 2 + (size_t)neq, sizeof(double));
+    }
+  }
+  if (s.L == NULL) {
+    int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
+    handleTlastInline(&xout, ind);
+    if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
+    return;
+  }
+  s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
+  int moves = _esTlLag(&s);
+  int firstC = ISNA(ind->tfirstS[c]), firstAny = ISNA(ind->tfirst);
+  _esTlHist h = {ind->tlast, ind->tlastS[c], ind->tfirst, ind->tfirstS[c],
+                 ind->curDose, ind->curDoseS[c], ind->dosenum};
+  s.h = h;
+  handleTlastInline(&xout, ind);
+  if (ind->dosenum != h.dosenum) {
+    _esTlRecord(&s, firstC, firstAny);
+    if (moves && ind->esPendingJump != NULL) {
+      *defer = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+    }
+    if (moves) _esTlJump(&s, *defer);
+  }
+  free(s.L);
+}
+
+// Steady-state doses (their cycles and the doses handleSS() pushes) do not
+// carry the dose-time sensitivities: fail the subject when the right-hand side
+// reads them (one evaluation; _rxTlS() sets ind->esTlUsed).
+static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
+                                rx_solving_options_ind *ind) {
+  int w = ind->wh0;
+  if (ind->inLhs || dydtEs == NULL || dLagEs == NULL || _rxEsUseCalcJac ||
+      !(w == EVID0_SS0 || w == EVID0_SS || w == EVID0_SS20 || w == EVID0_SS2 ||
+        w == EVID0_SSINF)) {
+    return;
+  }
+  double *f = (double*) rxMemCalloc(fixed, (size_t)neq, sizeof(double));
+  if (f == NULL) return;
+  int nj[2] = {neq, id};
+  ind->esTlUsed = 0;
+  dydtEs(nj, xout, yp, f);
+  free(f);
+  if (ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
+}
+
+// The dose-time part of handle_evid() for a forward-sensitivity solve, run
+// just before it (its own handleTlastInline() is then a no-op).  Returns the
+// non-dosed first-order jump to defer, or NULL.
+static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int id,
+                               rx_solving_options_ind *ind) {
+  if (!_rxEsActive || isObs(evid) || isIgnoredDose(ind, ind->ixds)) return NULL;
+  getWh(evid, &(ind->wh), &(ind->cmt), &(ind->wh100), &(ind->whI), &(ind->wh0));
+  _esTlSsCheck(xout, yp, neq, id, ind);
+  double *defer = NULL;
+  _esTlEvent(id, xout, yp, neq, ind, &defer);
+  return defer;
+}
 
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
@@ -2246,9 +2595,7 @@ static inline int handle_evid(int evid, int neq,
         //   ddelta row: d(sens_xc_BY_p) += amt * dF[c][p]   (bioavailability)
         //   dtau   row: d(sens_xk_BY_p) += -J[k][c]*delta*dLag[c][p]  (lag time)
         // Sens compartment for (state k, param p) = nState + p*nState + k.  The
-        // physical Jacobian column J[.][c] is taken by a central difference of
-        // dydt (calc_jac is empty by default; this is a local df/dx, not the
-        // event-parameter FD this method replaces).
+        // saltation is exact (f(x-) - f(x+), _esDtauRow()).
         if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq) {
           int _np = _rxEsNParam, _ns = _rxEsNState;
           // Phase H1-dtau Leibniz term prerequisite: dS^p_k/dt BEFORE any of
@@ -2377,13 +2724,13 @@ static inline int handle_evid(int evid, int neq,
           // dtau row (lag time), only if the lag is modeled.  Jacobian column
           // J[.,cmt] source depends on _rxEsUseCalcJac: matExp()/indLin()
           // models have no functional dydt() (the primal system is solved by
-          // matrix-exponential propagation, not RHS evaluation, so a central
-          // difference of dydt is always zero for them) -- for those, read
+          // matrix-exponential propagation, not RHS evaluation, so dydt
+          // rows are always zero for them) -- for those, read
           // the column from calc_jac instead (populated by rxSensMatExp()'s
           // explicit df/dy lines, sized/strided to the physical state count
-          // to match how those lines are emitted). Ordinary ODE models keep
-          // the central-difference-of-dydt approach (calc_jac is normally an
-          // empty stub for them -- only populated by user-written df/dy).
+          // to match how those lines are emitted). Ordinary ODE models take
+          // it exactly from the sensitivity rows of dydt (_esJv(); calc_jac
+          // is normally an empty stub for them).
           // The saltation is exact: f(x-) - f(x+) with x+ = x- + delta*e_c
           // (the paper's -J[k][c]*delta is its linearization, wrong once f is
           // nonlinear in the states).
@@ -2526,7 +2873,7 @@ static inline int handle_evid(int evid, int neq,
                 _esDSaltDt = (double*) calloc((size_t)_ns, sizeof(double));
                 if (_esDSaltDt != NULL &&
                     !_esDtauRowDt(id, xout, yp, cmt, _ns, neq, yp[cmt] + _esDelta,
-                                  1.0, _esDSaltDt, ind)) {
+                                  1.0, _esGPre, _esDSaltDt, ind)) {
                   free(_esDSaltDt);
                   _esDSaltDt = NULL;
                 }
@@ -2828,9 +3175,15 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   // tlast (tad/podo would otherwise be off by the endpoint vs. event-time delta).
   double evTime = ind->timeThread[ind->ix[ind->idx]];
   double effectiveXout = (!isSameTime(evTime, *xout) && evTime < *xout) ? evTime : *xout;
+  double *esTlDefer = _esTlPre(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
+                               yp, effectiveXout, neq[1], ind);
   int he = handle_evid(getEvid(ind, ind->ix[ind->idx]), neq[0] + op->extraCmt,
                        ind->BadDose, ind->InfusionRate, ind->dose, yp,
                        effectiveXout, neq[1], ind);
+  if (esTlDefer != NULL) {
+    _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
+    free(esTlDefer);
+  }
   int ev = getEvid(ind, ind->ix[ind->idx]);
   if (ev >= 10 && ev <= 99 && _rxEsActive && dMtEs != NULL && !ind->doSS) {
     _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);

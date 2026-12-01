@@ -134,6 +134,10 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addMetabolite()` adds a terminal metabolite compartment: a logit
+  fraction `fm` of the parent elimination flux forms the metabolite
+  (`clv` or `kel` parent parameterization), which has its own `clm` and
+  volume and a `Cm` concentration; `removeMetabolite()` undoes it.
 - The model directive `transitDose(cmt)` makes `etTrans()` translate
   bolus records on `cmt` to phantom doses: the record's amount drives
   `transit()` but is not added to the compartment, so ordinary dosing
@@ -401,6 +405,34 @@
 
 ## Bug fixes
 
+- Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
+  together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
+  now load; the event-sensitivity C code maps them to the same helpers as the
+  rest of the generated code.
+- Forward sensitivities with respect to a parameter of a modeled `alag()` now
+  include that the lag moves the dose time `tad()`/`tlast()`/`tafd()`/
+  `tfirst()` read: the sensitivity equations (first and second order) carry
+  d(f)/d(tlast) times the dose-time sensitivity the solver records at each
+  dose, and the jump of the right-hand side at the moved dose is added.  They
+  disagreed with finite differences before.  Third-order and matrix-exponential
+  sensitivities of such a model are refused, and so is a steady-state dose in
+  such a solve (the subject fails with a solve error).  `tafd0()`/`tfirst0()`
+  in a sensitivity model also translate back from symengine.
+- With `eventSens = "jump"`, the second-order jump at a dose whose modeled
+  `alag()` moves with the parameter now takes the time derivative of the
+  saltation exactly (Jacobian-vector products from the sensitivity rows plus
+  the right-hand side's explicit time partial) instead of a central
+  difference in time, whose step grew with the event time.  The Jacobian
+  column fallback also uses the sensitivity rows instead of a central
+  difference of `dydt`.  The time derivative includes a covariate's
+  interpolation slope (`covsInterpolation = "linear"`, `"spline"` or
+  `"pchip"`, also for a covariate listed in `calcSens`) when the right-hand
+  side reads the covariate, an `if`/`else` condition counts as locally
+  constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
+  `podo()` and `transit()` terms map to their C helpers, and every power is
+  written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
+  A right-hand side with `delay()` is refused there (the instantaneous
+  Jacobian has no delayed-state term).
 - Third-order sensitivities (`calcSens3`) now stop with an error when a
   modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter
   (unless `eventSens = "fd"`, which injects no event jumps).
