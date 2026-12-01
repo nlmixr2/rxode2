@@ -553,7 +553,9 @@
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
-    if (.rxSEisZero(.d)) return("0")
+    if (.rxSEisZero(.d)) {
+      return("0")
+    }
     rxode2::rxFromSE(.d)
   }
   .odeLines <- vapply(
@@ -977,8 +979,10 @@
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.vjpOn && length(hvp) && is.numeric(hess) && hess >= 1L) {
       .hx <- seq_len(as.integer(hess))
-      c(.rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
-        .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE))
+      c(
+        .rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
+        .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE)
+      )
     },
     jac = .jac,
     hvp = as.character(hvp),
@@ -1019,16 +1023,26 @@
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
 #' @noRd
 .rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp) {
-  .ex <- c(mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model,
-    ifnotfound = list(NULL)), mget(st[hasIni], iniEnv, ifnotfound = list(NULL)))
+  .ex <- c(
+    mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model, ifnotfound = list(NULL)),
+    mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
+  )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
-  vapply(hvp, function(.p) {
-    .ps <- symengine::S(.rxSEres(.p))
-    any(vapply(.ex, function(.e) {
-      .d <- symengine::D(.e, .ps)
-      !identical(rxode2::rxFromSE(.d), "0")
-    }, logical(1)))
-  }, logical(1))
+  vapply(
+    hvp,
+    function(.p) {
+      .ps <- symengine::S(.rxSEres(.p))
+      any(vapply(
+        .ex,
+        function(.e) {
+          .d <- symengine::D(.e, .ps)
+          !identical(rxode2::rxFromSE(.d), "0")
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
 }
 
 #' Second-order block of the VJP companion
@@ -1049,8 +1063,15 @@
 #'   states (rows and columns)
 #' @return character vector of model lines
 #' @noRd
-.rxAdjointHvpText <- function(model, st, hvp, dep = logical(length(hvp)), outputs = character(0), hess = FALSE,
-                              hessOnly = FALSE) {
+.rxAdjointHvpText <- function(
+  model,
+  st,
+  hvp,
+  dep = logical(length(hvp)),
+  outputs = character(0),
+  hess = FALSE,
+  hessOnly = FALSE
+) {
   .ns <- length(st)
   .nh <- length(hvp)
   .vars <- c(st, hvp)
@@ -1059,23 +1080,37 @@
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
   .sumT <- function(.t) if (length(.t)) paste(.t, collapse = "+") else "0"
   .nv <- length(.vars)
-  .hb <- if (isTRUE(hess)) .ns else if (is.numeric(hess)) as.integer(hess) else 0L
-  .hs <- vector("list", .nv * .nv)   # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  .hb <- if (isTRUE(hess)) {
+    .ns
+  } else if (is.numeric(hess)) {
+    as.integer(hess)
+  } else {
+    0L
+  }
+  .hs <- vector("list", .nv * .nv) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
   .second <- function(.e, .wt, .rec = FALSE) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
     for (u in seq_along(.vars)) {
       .d1 <- symengine::D(.e, .sym[[u]])
-      if (.rxSEisZero(.d1)) next
+      if (.rxSEisZero(.d1)) {
+        next
+      }
       .d1s <- rxode2::rxFromSE(.d1)
-      if (.isZero(.d1s)) next
+      if (.isZero(.d1s)) {
+        next
+      }
       .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
       for (r in seq_along(.vars)) {
         .d2 <- symengine::D(.d1, .sym[[r]])
-        if (.rxSEisZero(.d2)) next
+        if (.rxSEisZero(.d2)) {
+          next
+        }
         .d2 <- rxode2::rxFromSE(.d2) # rxFromSE() takes its argument unevaluated
-        if (.isZero(.d2)) next
+        if (.isZero(.d2)) {
+          next
+        }
         .hr[[r]] <- c(.hr[[r]], sprintf("(%s)*%s%s", .d2, .w[u], .wt))
         if (.rec && u <= r) .hs[[(u - 1L) * .nv + r]] <<- c(.hs[[(u - 1L) * .nv + r]], sprintf("(%s)%s", .d2, .wt))
       }
@@ -1086,19 +1121,25 @@
   .jvp <- rep("0", .ns)
   for (i in seq_len(if (hessOnly) .hb else .ns)) {
     .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
-    if (!inherits(.f, "Basic")) next
+    if (!inherits(.f, "Basic")) {
+      next
+    }
     .s <- .second(.f, sprintf("*rx__vjpL_%d__", i - 1L), i <= .hb)
     .jvp[i] <- .sumT(.s$jv)
     .terms <- Map(c, .terms, .s$hr)
   }
   .rhs <- vapply(.terms, .sumT, character(1))
-  .out <- if (hessOnly) character(0) else c(
-    sprintf("d/dt(%s)=0", .w),
-    sprintf("d/dt(rx__hvpOy_%d__)=%s", seq_len(.ns) - 1L, .rhs[seq_len(.ns)]),
-    if (.nh) sprintf("d/dt(rx__hvpOp_%d__)=%s", seq_len(.nh) - 1L, .rhs[.ns + seq_len(.nh)]),
-    sprintf("d/dt(rx__jvpO_%d__)=%s", seq_len(.ns) - 1L, .jvp),
-    if (.nh) sprintf("d/dt(rx__hvpDep_%d__)=%d", seq_len(.nh) - 1L, as.integer(dep))
-  )
+  .out <- if (hessOnly) {
+    character(0)
+  } else {
+    c(
+      sprintf("d/dt(%s)=0", .w),
+      sprintf("d/dt(rx__hvpOy_%d__)=%s", seq_len(.ns) - 1L, .rhs[seq_len(.ns)]),
+      if (.nh) sprintf("d/dt(rx__hvpOp_%d__)=%s", seq_len(.nh) - 1L, .rhs[.ns + seq_len(.nh)]),
+      sprintf("d/dt(rx__jvpO_%d__)=%s", seq_len(.ns) - 1L, .jvp),
+      if (.nh) sprintf("d/dt(rx__hvpDep_%d__)=%d", seq_len(.nh) - 1L, as.integer(dep))
+    )
+  }
   .nOut <- if (hessOnly) 0L else length(outputs)
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
@@ -1117,12 +1158,23 @@
     )
   }
   if (.hb > 0L) {
-    .iv <- c(seq_len(.hb), .ns + seq_len(.nh))   # Hessian variables: leading states, hvp
+    .iv <- c(seq_len(.hb), .ns + seq_len(.nh)) # Hessian variables: leading states, hvp
     .m <- length(.iv)
     .ut <- which(upper.tri(diag(.m), diag = TRUE), arr.ind = TRUE)
-    .ut <- .ut[order(.ut[, 1], .ut[, 2]), , drop = FALSE]   # row-major upper triangle
-    .out <- c(.out, sprintf("d/dt(rx__hessO_%d_%d__)=%s", .ut[, 1] - 1L, .ut[, 2] - 1L,
-      vapply(seq_len(nrow(.ut)), function(.k) .sumT(.hs[[(.iv[.ut[.k, 1]] - 1L) * .nv + .iv[.ut[.k, 2]]]]), character(1))))
+    .ut <- .ut[order(.ut[, 1], .ut[, 2]), , drop = FALSE] # row-major upper triangle
+    .out <- c(
+      .out,
+      sprintf(
+        "d/dt(rx__hessO_%d_%d__)=%s",
+        .ut[, 1] - 1L,
+        .ut[, 2] - 1L,
+        vapply(
+          seq_len(nrow(.ut)),
+          function(.k) .sumT(.hs[[(.iv[.ut[.k, 1]] - 1L) * .nv + .iv[.ut[.k, 2]]]]),
+          character(1)
+        )
+      )
+    )
   }
   .out
 }
@@ -1361,7 +1413,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   # the texts' optimization, device code and library are built once per session
   .key <- digest::digest(list(.par, specs))
   .hit <- get0(.key, envir = .rxAdjointKernelCache, inherits = FALSE)
-  if (!is.null(.hit) && file.exists(.hit$dll)) return(.rxAdjointKernelsLoad(object, .hit))
+  if (!is.null(.hit) && file.exists(.hit$dll)) {
+    return(.rxAdjointKernelsLoad(object, .hit))
+  }
   .units <- list()
   .split <- function(.sp) {
     .ln0 <- unlist(strsplit(.sp$text, "\n", fixed = TRUE))
@@ -1369,7 +1423,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     # structurally zero Hessian entries (packed upper triangle in line order)
     .hl <- .ln0[grepl("^[[:space:]]*d/dt[(]rx__hessO_", .ln0)]
     .hz <- which(grepl("[)][[:space:]]*[=~][[:space:]]*0[[:space:]]*;?[[:space:]]*$", .hl)) - 1L
-    if (!is.null(.sp$quad)) {   # only these quadratures (1-based); the others are 0
+    if (!is.null(.sp$quad)) {
+      # only these quadratures (1-based); the others are 0
       .qp <- suppressWarnings(as.integer(sub("^[[:space:]]*d/dt[(]rx__vjpQ_([0-9]+)__[)].*$", "\\1", .ln0)))
       .ln0 <- ifelse(!is.na(.qp) & !((.qp + 1L) %in% .sp$quad), sprintf("d/dt(rx__vjpQ_%d__)=0", .qp), .ln0)
     }
@@ -1381,7 +1436,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .known <- .par
     .h <- logical(length(.ln))
     for (.i in seq_along(.ln)) {
-      if (!startsWith(.lhs[.i], "rx_expr_")) next
+      if (!startsWith(.lhs[.i], "rx_expr_")) {
+        next
+      }
       .v <- tryCatch(all.vars(str2lang(.rhs[.i])), error = function(e) NA_character_)
       if (!anyNA(.v) && all(.v %in% .known)) {
         .h[.i] <- TRUE
@@ -1396,63 +1453,94 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       .lhs <- c(.lhs, .ih$name)
       .h <- c(.h, rep(TRUE, length(.ih$name)))
       # (each rewritten line keeps its own assignment operator)
-      .ln[.ih$line] <- paste0(regmatches(.ln[.ih$line], regexpr("^[^~=]*[~=]", .ln[.ih$line])),
-        sub("^[^~=]*[~=]", "", .ih$repl))
+      .ln[.ih$line] <- paste0(
+        regmatches(.ln[.ih$line], regexpr("^[^~=]*[~=]", .ln[.ih$line])),
+        sub("^[^~=]*[~=]", "", .ih$repl)
+      )
       .rhs <- sub("^[^~=]*[~=]", "", .ln)
     }
     .hn <- .lhs[.h]
     # the model parameters the kernel (and its pre kernel) read, 0-based; NULL: all
     .v <- unique(unlist(lapply(.rhs, function(.r) tryCatch(all.vars(str2lang(.r)), error = function(e) NA_character_))))
     .use <- if (anyNA(.v)) NULL else which(.par %in% .v) - 1L
-    list(ker = c(sprintf("param(%s)", paste(c(.par, .hn), collapse = ", ")), .ln[!.h]),
-      pre = if (length(.hn)) c(sprintf("param(%s)", paste(.par, collapse = ", ")), .ln[.h],
-        sprintf("d/dt(rx__hz_%d__)=%s", seq_along(.hn) - 1L, .hn)),
-      nh = length(.hn), hz = .hz, use = .use, full = .sp$full)
+    list(
+      ker = c(sprintf("param(%s)", paste(c(.par, .hn), collapse = ", ")), .ln[!.h]),
+      pre = if (length(.hn)) {
+        c(
+          sprintf("param(%s)", paste(.par, collapse = ", ")),
+          .ln[.h],
+          sprintf("d/dt(rx__hz_%d__)=%s", seq_along(.hn) - 1L, .hn)
+        )
+      },
+      nh = length(.hn),
+      hz = .hz,
+      use = .use,
+      full = .sp$full
+    )
   }
   .sp <- lapply(specs, .split)
   .dir <- file.path(rxTempDir(), "rxk")
-  if (!dir.exists(.dir)) dir.create(.dir, recursive = TRUE)
+  if (!dir.exists(.dir)) {
+    dir.create(.dir, recursive = TRUE)
+  }
   # one unit per model text: its device code plus exports under a unit prefix
   .unit <- function(.txt, .k) {
     .txt <- paste(.txt, collapse = "\n")
     .md <- digest::digest(.txt)
     .c <- file.path(.dir, paste0("m_", .md, ".c"))
     .mv <- rxode2parse(.txt, code = .c)
-    if (!isTRUE(as.integer(.mv$flags["gpuSafe"]) == 1L) || !file.exists(paste0(.c, "l"))) return(NULL)
+    if (!isTRUE(as.integer(.mv$flags["gpuSafe"]) == 1L) || !file.exists(paste0(.c, "l"))) {
+      return(NULL)
+    }
     .p <- sprintf("rxk%d_", .k)
-    list(neq = length(.mv$state), st = .mv$state, md5 = .md, pre = .p, src = c(
-      .rxGpuDefines(),
-      sprintf("#include \"%s\"", normalizePath(paste0(.c, "l"), winslash = "/")),
-      "#include <string.h>",
-      "static _Thread_local rxg_ctx _rxkc;",
-      sprintf("void %skset(const double *par, const int *on, double sh) {", .p),
-      "  memset(&_rxkc, 0, sizeof(_rxkc));",
-      "  memcpy(_rxkc.p0, par, sizeof(double)*RXG_NPAR); memcpy(_rxkc.p1, par, sizeof(double)*RXG_NPAR);",
-      "  memcpy(_rxkc.on, on, sizeof(int)*RXG_NEQ); _rxkc.curShift = sh;",
-      "}",
-      sprintf("void %skcall(double t, double *y, double *dy) { rxg_dydt(t, y, dy, &_rxkc); }", .p),
-      # this thread's context, then calls on it (no thread-local lookup per call)
-      sprintf("void *%skctx(void) { return &_rxkc; }", .p),
-      sprintf("void %skcallc(void *c, double t, double *y, double *dy) { rxg_dydt(t, y, dy, (rxg_ctx *)c); }", .p)))
+    list(
+      neq = length(.mv$state),
+      st = .mv$state,
+      md5 = .md,
+      pre = .p,
+      src = c(
+        .rxGpuDefines(),
+        sprintf("#include \"%s\"", normalizePath(paste0(.c, "l"), winslash = "/")),
+        "#include <string.h>",
+        "static _Thread_local rxg_ctx _rxkc;",
+        sprintf("void %skset(const double *par, const int *on, double sh) {", .p),
+        "  memset(&_rxkc, 0, sizeof(_rxkc));",
+        "  memcpy(_rxkc.p0, par, sizeof(double)*RXG_NPAR); memcpy(_rxkc.p1, par, sizeof(double)*RXG_NPAR);",
+        "  memcpy(_rxkc.on, on, sizeof(int)*RXG_NEQ); _rxkc.curShift = sh;",
+        "}",
+        sprintf("void %skcall(double t, double *y, double *dy) { rxg_dydt(t, y, dy, &_rxkc); }", .p),
+        # this thread's context, then calls on it (no thread-local lookup per call)
+        sprintf("void *%skctx(void) { return &_rxkc; }", .p),
+        sprintf("void %skcallc(void *c, double t, double *y, double *dy) { rxg_dydt(t, y, dy, (rxg_ctx *)c); }", .p)
+      )
+    )
   }
   .k <- 0L
   .u <- lapply(.sp, function(.s) {
     .ker <- .unit(.s$ker, .k <<- .k + 1L)
     .pre <- if (.s$nh) .unit(.s$pre, .k <<- .k + 1L)
-    if (is.null(.ker) || (.s$nh && is.null(.pre))) return(NULL)
+    if (is.null(.ker) || (.s$nh && is.null(.pre))) {
+      return(NULL)
+    }
     list(ker = .ker, pre = .pre)
   })
   .all <- unlist(lapply(.u, function(.x) list(.x$ker, .x$pre)), recursive = FALSE)
   .all <- .all[!vapply(.all, is.null, logical(1))]
-  if (!length(.all)) return(lapply(specs, function(.x) NULL))
+  if (!length(.all)) {
+    return(lapply(specs, function(.x) NULL))
+  }
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
-    .files <- vapply(.all, function(.x) {
-      .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
-      writeLines(.x$src, .f)
-      basename(.f)
-    }, character(1))
+    .files <- vapply(
+      .all,
+      function(.x) {
+        .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
+        writeLines(.x$src, .f)
+        basename(.f)
+      },
+      character(1)
+    )
     writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.dir, "Makevars"))
     # long straight-line code: -O1 compiles faster and runs as fast as -O3
     .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
@@ -1465,12 +1553,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
     .old <- setwd(.dir)
     on.exit(setwd(.old), add = TRUE)
-    .out <- suppressWarnings(system2(file.path(R.home("bin"), "R"),
-      c("CMD", "SHLIB", "-o", basename(.dll), .files), stdout = TRUE, stderr = TRUE))
+    .out <- suppressWarnings(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "SHLIB", "-o", basename(.dll), .files),
+      stdout = TRUE,
+      stderr = TRUE
+    ))
     if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
-  .b <- list(dll = .dll, u = .u, sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
-    qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad)))
+  .b <- list(
+    dll = .dll,
+    u = .u,
+    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
+    qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad))
+  )
   assign(.key, .b, envir = .rxAdjointKernelCache)
   .rxAdjointKernelsLoad(object, .b)
 }
@@ -1488,33 +1584,94 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @return list(name, text, line, repl): new temporaries (name = text) and the rewritten lines
 #' @noRd
 .rxAdjointHoistInline <- function(rhs, lhs, h, known) {
-  .pure <- c("+", "-", "*", "/", "^", "(", "exp", "log", "sqrt", "abs", "fabs", "sin", "cos", "tan",
-    "asin", "acos", "atan", "sinh", "cosh", "tanh", "log1p", "expm1", "log10", "log2", "lgamma",
-    "gamma", "expit", "logit", "probit", "probitInv", "R_pow", "R_pow_di", "Rx_pow", "Rx_pow_di",
-    "pow", "lbeta", "beta", "erf", "pnorm", "qnorm", "phi", "abs0", "lfactorial", "factorial")
-  .name <- character(0); .text <- character(0); .line <- integer(0); .repl <- character(0)
+  .pure <- c(
+    "+",
+    "-",
+    "*",
+    "/",
+    "^",
+    "(",
+    "exp",
+    "log",
+    "sqrt",
+    "abs",
+    "fabs",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "log1p",
+    "expm1",
+    "log10",
+    "log2",
+    "lgamma",
+    "gamma",
+    "expit",
+    "logit",
+    "probit",
+    "probitInv",
+    "R_pow",
+    "R_pow_di",
+    "Rx_pow",
+    "Rx_pow_di",
+    "pow",
+    "lbeta",
+    "beta",
+    "erf",
+    "pnorm",
+    "qnorm",
+    "phi",
+    "abs0",
+    "lfactorial",
+    "factorial"
+  )
+  .name <- character(0)
+  .text <- character(0)
+  .line <- integer(0)
+  .repl <- character(0)
   .dp <- function(e) paste(deparse(e, width.cutoff = 500L, control = "digits17"), collapse = " ")
   # q: e qualifies (all symbols known, at least one symbol, pure calls only, nontrivial)
   .q <- function(e) {
-    if (!is.call(e)) return(FALSE)
-    .ok <- TRUE; .nt <- FALSE
+    if (!is.call(e)) {
+      return(FALSE)
+    }
+    .ok <- TRUE
+    .nt <- FALSE
     .w <- function(x) {
-      if (!.ok) return(invisible())
+      if (!.ok) {
+        return(invisible())
+      }
       if (is.call(x)) {
         .f <- x[[1L]]
-        if (!is.name(.f) || !(as.character(.f) %in% .pure)) { .ok <<- FALSE; return(invisible()) }
+        if (!is.name(.f) || !(as.character(.f) %in% .pure)) {
+          .ok <<- FALSE
+          return(invisible())
+        }
         .fn <- as.character(.f)
-        if (!(.fn == "(" || (.fn %in% c("-", "+") && length(x) == 2L))) .nt <<- TRUE
-        for (.a in as.list(x)[-1L]) .w(.a)
+        if (!(.fn == "(" || (.fn %in% c("-", "+") && length(x) == 2L))) {
+          .nt <<- TRUE
+        }
+        for (.a in as.list(x)[-1L]) {
+          .w(.a)
+        }
       } else if (is.name(x)) {
         if (!(as.character(x) %in% known)) .ok <<- FALSE
-      } else if (!(is.numeric(x) && length(x) == 1L)) .ok <<- FALSE
+      } else if (!(is.numeric(x) && length(x) == 1L)) {
+        .ok <<- FALSE
+      }
     }
     .w(e)
     .ok && .nt && length(all.vars(e)) > 0L
   }
   .sub <- function(e) {
-    if (!is.call(e)) return(e)
+    if (!is.call(e)) {
+      return(e)
+    }
     if (.q(e)) {
       .t <- .dp(e)
       .k <- match(.t, .text)
@@ -1525,14 +1682,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       }
       return(as.name(.name[.k]))
     }
-    for (.i in seq_along(e)[-1L]) if (!is.null(e[[.i]])) e[[.i]] <- .sub(e[[.i]])
+    for (.i in seq_along(e)[-1L]) {
+      if (!is.null(e[[.i]])) e[[.i]] <- .sub(e[[.i]])
+    }
     e
   }
   for (.i in which(!h)) {
     .e <- tryCatch(str2lang(rhs[.i]), error = function(e) NULL)
-    if (is.null(.e) || !is.call(.e)) next
+    if (is.null(.e) || !is.call(.e)) {
+      next
+    }
     .e2 <- .sub(.e)
-    if (identical(.e2, .e)) next
+    if (identical(.e2, .e)) {
+      next
+    }
     .line <- c(.line, .i)
     .repl <- c(.repl, paste0(lhs[.i], "=", .dp(.e2)))
   }
@@ -1545,17 +1708,42 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .par <- rxModelVars(object)$params
   .info <- dyn.load(b$dll)
   .sym <- function(.x, .s) getNativeSymbolInfo(paste0(.x$pre, .s), .info)$address
-  Map(function(.x, .s, .q) {
-    if (is.null(.x)) return(NULL)
-    .pr <- if (is.null(.x$pre)) .x$ker else .x$pre
-    .fns <- list(.sym(.x$ker, "kset"), .sym(.x$ker, "kcall"), .sym(.pr, "kset"), .sym(.pr, "kcall"),
-      NULL, .sym(.x$ker, "kctx"), .sym(.x$ker, "kcallc"))
-    # a compact text (`full`: the full companion's states): each kernel state's full position
-    .mp <- if (length(.s$full)) match(.x$ker$st, .s$full) - 1L
-    if (anyNA(.mp)) .mp <- NULL
-    list(fns = .fns, npar = length(.par), nh = .s$nh, n = .x$ker$neq, quad = .q, hz = .s$hz, use = .s$use,
-      map = .mp, nFull = if (!is.null(.mp)) length(.s$full))
-  }, b$u, b$sp, b$qd)
+  Map(
+    function(.x, .s, .q) {
+      if (is.null(.x)) {
+        return(NULL)
+      }
+      .pr <- if (is.null(.x$pre)) .x$ker else .x$pre
+      .fns <- list(
+        .sym(.x$ker, "kset"),
+        .sym(.x$ker, "kcall"),
+        .sym(.pr, "kset"),
+        .sym(.pr, "kcall"),
+        NULL,
+        .sym(.x$ker, "kctx"),
+        .sym(.x$ker, "kcallc")
+      )
+      # a compact text (`full`: the full companion's states): each kernel state's full position
+      .mp <- if (length(.s$full)) match(.x$ker$st, .s$full) - 1L
+      if (anyNA(.mp)) {
+        .mp <- NULL
+      }
+      list(
+        fns = .fns,
+        npar = length(.par),
+        nh = .s$nh,
+        n = .x$ker$neq,
+        quad = .q,
+        hz = .s$hz,
+        use = .s$use,
+        map = .mp,
+        nFull = if (!is.null(.mp)) length(.s$full)
+      )
+    },
+    b$u,
+    b$sp,
+    b$qd
+  )
 }
 
 #' A `trans` that resolves a companion's dydt to its registered plain kernel
@@ -1586,15 +1774,24 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 .rxAdjointRegister <- function(vjpPairX = NULL, kernels = NULL) {
   if (!is.null(vjpPairX)) {
     .pxs <- rxModelVars(vjpPairX)$state
-    .Call(`_rxode2_rxAdjVjpPairXSetModel`, rxModelVars(vjpPairX)$trans, length(.pxs), sum(startsWith(.pxs, "rx__vjpL_")))
+    .Call(
+      `_rxode2_rxAdjVjpPairXSetModel`,
+      rxModelVars(vjpPairX)$trans,
+      length(.pxs),
+      sum(startsWith(.pxs, "rx__vjpL_"))
+    )
   }
   .ws <- integer(0)
   for (.w in seq_along(kernels)) {
     .kk <- kernels[[.w]]
-    if (is.null(.kk)) next
+    if (is.null(.kk)) {
+      next
+    }
     # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out
     .wi <- match(names(kernels)[.w], c("lean", "pairX", "out")) - 1L
-    if (is.na(.wi)) stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
+    if (is.na(.wi)) {
+      stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
+    }
     # then the kept quadratures (0-based), -1 all; then the structurally zero H^ entries
     .q <- if (is.null(.kk$quad)) -1L else c(length(.kk$quad), .kk$quad - 1L)
     .hz <- c(length(.kk$hz), .kk$hz)
@@ -1609,8 +1806,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .px <- !is.null(vjpPairX)
   function() {
-    if (.px) .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
-    for (.wi in .ws) .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    if (.px) {
+      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
+    }
+    for (.wi in .ws) {
+      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    }
     invisible(NULL)
   }
 }
