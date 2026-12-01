@@ -394,6 +394,11 @@
 
 ## Bug fixes
 
+- A model with an R user function that is loaded from the model cache in a new
+  R session solves again; it used to stop with "environment were user
+  functions were defined is no longer present", or with "user function not
+  found" when the function lives in a calling function's frame.  The cached
+  model now takes the user-function record of the current parse.
 - The adaptive explicit `rk4s` solvers (`dop853s` and the other adaptive
   explicit "s" methods) now cap the step so that `h * lambda` stays inside
   the method's stability region, `lambda` the dominant eigenvalue of the
