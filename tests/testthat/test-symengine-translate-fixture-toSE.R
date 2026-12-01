@@ -95,7 +95,8 @@ rxTest({
     )
     expect_true(all(is.na(.rxToSEC(.declined))))
     .pub <- function(x) {
-      tryCatch(rxToSE(x), error = function(e) "error")
+      ## do.call() hands rxToSE() the string itself, so it takes the C path
+      tryCatch(do.call(rxToSE, list(x)), error = function(e) "error")
     }
     for (.x in .declined) {
       .r <- withr::with_options(list(rxode2.symengineC = TRUE), .pub(.x))
