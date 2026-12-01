@@ -117,7 +117,7 @@ struct rkContTabView {
 };
 struct rkContTabCache {
   std::map<int, rkContTabView> v;   // node based: references stay valid
-  const rkContTabView &get(int code) { return v.emplace(code, rkContTabView(code)).first->second; }
+  const rkContTabView &get(int code) { auto it = v.find(code); return it != v.end() ? it->second : v.emplace(code, rkContTabView(code)).first->second; }
 };
 
 // ---- the backward-step plug-ins: one registration point ----
