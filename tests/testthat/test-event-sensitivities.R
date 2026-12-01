@@ -1564,6 +1564,35 @@ rxTest({
     }
   })
 
+  test_that("third-order sensitivities refuse a parameter-dependent alag/rate/dur", {
+    .body <- "
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl/v * central
+    "
+    .build3 <- function(.hdr) {
+      rxode2(paste0(.hdr, .body), calcSens = "tp", calcSens2 = "tp",
+             calcSens3 = "tp", eventSens = "jump")
+    }
+    expect_error(.build3("alag(depot) <- exp(tp)\n"), "calcSens3.*alag\\(\\)")
+    expect_error(.build3("rate(depot) <- exp(tp)*10\n"), "calcSens3.*rate\\(\\)")
+    expect_error(.build3("dur(depot) <- exp(tp)*3\n"), "calcSens3.*dur\\(\\)")
+    # a constant alag, F-only and no-modifier models still build
+    expect_no_error(.build3("alag(depot) <- 0.5\nf(depot) <- expit(tp)\n"))
+    expect_no_error(.build3("f(depot) <- expit(tp)\n"))
+    # the same models without calcSens3 are unaffected
+    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
+                           calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+    # eventSens = "fd" injects no jump at any order, so it is not refused
+    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
+                           calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
+                           eventSens = "fd"))
+    # a model whose text already carries the third-order states is refused too
+    .pre <- rxNorm(rxGetModel(paste0("alag(depot) <- exp(tp)\n", .body),
+                              calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
+                              collapseModel = FALSE))
+    expect_error(rxode2(.pre, eventSens = "jump"), "calcSens3.*alag\\(\\)")
+  })
+
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {
     # tlag drives alag; tf drives F only (independent of tlag).  Differentiating
     # the 1st-order dtau jump (-J[k][c]*delta*dLag_p[c]) by the product rule
@@ -2136,6 +2165,119 @@ rxTest({
     chk(mtF, et(amt = 100, rate = -1, cmt = "central") |> et(c(1, 4, 8, 12, 16, 20))) # non-ss, F != 1
     chk(mt, et(amt = 100, rate = -1, cmt = "central", ss = 1, ii = 24) |> et(c(4, 8, 12, 16, 24, 30)), TRUE) # ss
   })
+
+  test_that("infusion windows with f(), alag(), rate() and dur() on the parameters: first and second order match FD", {
+    # Every infusion kind into a compartment whose f()/alag() (and rate()/dur())
+    # read the sensitivity parameters.  rxode2 semantics: data rate R = r with
+    # duration F*amt/r; data duration R = F*amt/d; rate() R = Q with duration
+    # F*amt/Q; dur() R = F*amt/Q with duration Q.  First-order columns against
+    # central differences of the states, second-order columns against central
+    # differences of the first-order columns (the forward analytic FOCEi
+    # gradient reads both).  A data rate/duration infusion reads f() once at
+    # its start, so a time-varying f() checks that the stop uses that value.
+    .ode <- "d/dt(depot) <- -0.7 * depot\n      d/dt(central) <- 0.7 * depot - 0.26 * central"
+    .p0 <- c(tf = log(0.8), tl = log(1.1), tq = log(2.5), eta_f = 0.05, eta_l = -0.03, eta_q = 0.04)
+    .obs <- c(0.5, 1.3, 2.2, 3.1, 4.4, 5.5, 7, 8.1, 9.3, 11, 14)
+    .cases <- list(
+      drate = list(q = NULL, rate = 30, dur = 0),
+      ddur = list(q = NULL, rate = 0, dur = 2.7),
+      mrate = list(q = "rate(%s) <- 10 * exp(tq + eta_q)", rate = -1, dur = 0),
+      mdur = list(q = "dur(%s) <- exp(tq + eta_q)", rate = -2, dur = 0)
+    )
+    .sol <- function(m, e, p) {
+      as.data.frame(rxSolve(m, e, p, method = "dop853", atol = 1e-12, rtol = 1e-12))
+    }
+    .fs <- c(const = "exp(tf + eta_f)", tv = "exp(tf + eta_f + 0.3 * t)")
+    for (.tgt in c("depot", "central")) {
+      for (.kf in c(names(.cases), "drate.tv", "ddur.tv")) {
+        .k <- sub("[.]tv$", "", .kf)
+        .fe <- .fs[[if (.k == .kf) "const" else "tv"]]
+        .cs <- .cases[[.k]]
+        .etas <- c("eta_f", "eta_l", if (!is.null(.cs$q)) "eta_q")
+        .lines <- c(
+          sprintf("f(%s) <- %s", .tgt, .fe),
+          sprintf("alag(%s) <- exp(tl + eta_l)", .tgt),
+          if (!is.null(.cs$q)) sprintf(.cs$q, .tgt),
+          .ode
+        )
+        .mod <- paste(.lines, collapse = "\n      ")
+        e <- et(amt = 100, rate = .cs$rate, dur = .cs$dur, cmt = .tgt) |>
+          et(amt = 50, time = 6.3, rate = .cs$rate, dur = .cs$dur, cmt = .tgt) |>
+          et(.obs)
+        m1 <- rxode2(.mod, calcSens = .etas, eventSens = "jump")
+        m2 <- rxode2(.mod, calcSens = .etas, calcSens2 = .etas, eventSens = "jump")
+        s2 <- .sol(m2, e, .p0)
+        h <- 1e-4
+        for (.q in .etas) {
+          pp <- .p0
+          pp[.q] <- pp[.q] + h
+          pm <- .p0
+          pm[.q] <- pm[.q] - h
+          sp <- .sol(m1, e, pp)
+          sm <- .sol(m1, e, pm)
+          for (.st in c("depot", "central")) {
+            .info <- paste(.tgt, .kf, .q, .st)
+            fd <- (sp[[.st]] - sm[[.st]]) / (2 * h)
+            expect_equal(s2[[sprintf("rx__sens_%s_BY_%s__", .st, .q)]], fd, tolerance = 1e-6, info = .info)
+            for (.p in .etas) {
+              .c1 <- sprintf("rx__sens_%s_BY_%s__", .st, .p)
+              .c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .p, .q)
+              if (!(.c2 %in% names(s2))) {
+                .c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .q, .p)
+              }
+              fd2 <- (sp[[.c1]] - sm[[.c1]]) / (2 * h)
+              expect_equal(s2[[.c2]], fd2, tolerance = 1e-6, info = paste(.info, .p))
+            }
+          }
+        }
+      }
+    }
+  })
+
+  test_that("steady-state modeled rate()/dur() infusions: second order matches FD after the stop", {
+    # The steady-state stop of a modeled rate()/dur() window is a fixed-rate
+    # record; it must remove the window's second-order forcing too.
+    .ode <- "d/dt(depot) <- -0.7 * depot\n      d/dt(central) <- 0.7 * depot - 0.26 * central"
+    .p0 <- c(tf = log(0.8), tq = log(2.5), eta_f = 0.05, eta_q = 0.04)
+    .etas <- c("eta_f", "eta_q")
+    .sol <- function(m, e, p) {
+      as.data.frame(rxSolve(m, e, p, method = "dop853", atol = 1e-12, rtol = 1e-12))
+    }
+    .cases <- list(
+      mrate = list(q = "rate(depot) <- 10 * exp(tq + eta_q)", rate = -1),
+      mdur = list(q = "dur(depot) <- exp(tq + eta_q)", rate = -2)
+    )
+    for (.k in names(.cases)) {
+      .cs <- .cases[[.k]]
+      .mod <- paste(c("f(depot) <- exp(tf + eta_f)", .cs$q, .ode), collapse = "\n      ")
+      e <- et(amt = 100, rate = .cs$rate, cmt = "depot", ss = 1, ii = 12) |>
+        et(c(1, 2, 3, 5, 8, 12, 20, 30))
+      m1 <- rxode2(.mod, calcSens = .etas, eventSens = "jump")
+      m2 <- rxode2(.mod, calcSens = .etas, calcSens2 = .etas, eventSens = "jump")
+      s2 <- .sol(m2, e, .p0)
+      h <- 1e-4
+      for (.q in .etas) {
+        pp <- .p0
+        pp[.q] <- pp[.q] + h
+        pm <- .p0
+        pm[.q] <- pm[.q] - h
+        sp <- .sol(m1, e, pp)
+        sm <- .sol(m1, e, pm)
+        for (.st in c("depot", "central")) {
+          for (.p in .etas) {
+            .c1 <- sprintf("rx__sens_%s_BY_%s__", .st, .p)
+            .c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .p, .q)
+            if (!(.c2 %in% names(s2))) {
+              .c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .q, .p)
+            }
+            fd2 <- (sp[[.c1]] - sm[[.c1]]) / (2 * h)
+            expect_equal(s2[[.c2]], fd2, tolerance = 1e-6, info = paste(.k, .st, .p, .q))
+          }
+        }
+      }
+    }
+  })
+
   test_that("compartment off (EVID 2, CMT < 0): the off state's sensitivities stay frozen", {
     # While `center` is off it stays at its initial value whatever the parameters, so
     # every sensitivity of it (first and second order) is zero until the re-dose turns
