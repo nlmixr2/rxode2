@@ -193,4 +193,20 @@ rxTest({
       }
     }
   })
+
+  test_that("a moving mtime() jumps at second order when tau_p or the switch size is zero", {
+    # tau = 2 + a^2 at a = 0: tau_a = 0, tau_aa = 2; y = max(0, t - 2 - a^2)
+    .ev0 <- et(c(1, 3, 5))
+    .m <- rxode2("mtime(tsw) <- 2 + a * a\nd/dt(y) <- (t >= tsw)", calcSens = "a", calcSens2 = "a")
+    .s <- as.data.frame(rxSolve(.m, c(a = 0), .ev0, atol = 1e-12, rtol = 1e-12))
+    .s <- .s[.s$time %in% c(1, 3, 5), ]
+    expect_equal(.s$rx__sens_y_BY_a__, c(0, 0, 0), tolerance = 1e-8)
+    expect_equal(.s$rx__sens_y_BY_a_BY_a__, c(0, -2, -2), tolerance = 1e-8)
+    # f is continuous at a = 0 (D = 0); y = a * (t - 2 - a) after the switch
+    .m <- rxode2("mtime(tsw) <- 2 + a\nd/dt(y) <- a * (t >= tsw)", calcSens = "a", calcSens2 = "a")
+    .s <- as.data.frame(rxSolve(.m, c(a = 0), .ev0, atol = 1e-12, rtol = 1e-12))
+    .s <- .s[.s$time %in% c(1, 3, 5), ]
+    expect_equal(.s$rx__sens_y_BY_a__, c(0, 1, 3), tolerance = 1e-8)
+    expect_equal(.s$rx__sens_y_BY_a_BY_a__, c(0, -2, -2), tolerance = 1e-8)
+  })
 })

@@ -2937,8 +2937,12 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   for (size_t r = o7; r < o8; r++) b[r] = -1.0;
   dMtEs(id, xout, yp, b);
   double tau = b[o5 + k];
+  // tau may be stationary in p (tau_p = 0) and still curve (tau_pq != 0)
   int any = 0;
   for (int p = 0; p < np; p++) any |= (b[(size_t)k * np + p] != 0.0);
+  for (size_t r = o2 + (size_t)k * np * np2; r < o2 + (size_t)(k + 1) * np * np2; r++) {
+    any |= (b[r] != 0.0);
+  }
   if (b[o6] != 1.0 || !any) { free(b); return; }
   double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
   if (!(fabs(tau - xout) <= 1e-10 * atau)) {
@@ -2950,9 +2954,10 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   int nj[2]; nj[0] = neq; nj[1] = id;
   dydtEs(nj, tm, yp, rM);
   dydtEs(nj, tp, yp, rP);
+  // D = 0 leaves S^p alone, but the second-order rows can still jump
   int anyD = 0;
   for (int j = 0; j < ns; j++) anyD |= (rM[j] != rP[j]);
-  if (!anyD) { free(b); return; }
+  if (!anyD && np2 <= 0) { free(b); return; }
   memcpy(yPre, yp, (size_t)neq * sizeof(double));
   for (int p = 0; p < np; p++) {
     double tp_ = b[(size_t)k * np + p];
