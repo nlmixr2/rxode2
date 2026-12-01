@@ -70,6 +70,12 @@
   with one message.
   sensitivity states, with the second-order event terms of the pair rows).  Steady-state
   doses and `mtime()` still decline with one message.
+- Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
+  carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
+  and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
+  one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
+  `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
+  marched as before (identical results); several agree with their own sweeps to the march's tolerance.
 - Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
   a model compiled between the internal `.rxCompileAsyncBegin()` and
   `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
