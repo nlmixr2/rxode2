@@ -2983,7 +2983,8 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
       int pj = op->par_cov[c] - 1;
       int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
-      if (pj >= 0 && pj < npar && lin == 0 && b[o8 + pj] != 0.0) {
+      // linear, spline and pchip vary between records (dc/dt is not in f_t)
+      if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && b[o8 + pj] != 0.0) {
         rxErrSetExt(ind, rxExtErrMtimeSens);
         free(b);
         return;

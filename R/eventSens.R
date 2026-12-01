@@ -1249,7 +1249,8 @@
 .rxEventSensMtimeOrder <- function(obj, vars) {
   # string literals (printf()) hold no symbols
   .txt <- gsub("\"([^\"\\\\]|\\\\.)*\"", "", paste(rxNorm(obj), collapse = "\n"))
-  .tok <- regmatches(.txt, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .txt))[[1]]
+  # a symbol never follows a digit (the e of 1e-10)
+  .tok <- regmatches(.txt, gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_.][A-Za-z0-9_.]*", .txt, perl = TRUE))[[1]]
   vars[order(match(sub("^rx_SymPy_Res_", "", vars), .tok))]
 }
 
@@ -1363,7 +1364,8 @@
   if (length(.q2) > 0L) {
     .mp <- .mv$params
     .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
-    .skip <- .rxSEres(c(.states, .params, .q2))
+    # a covariate stays flagged even when it is a sensitivity parameter
+    .skip <- .rxSEres(.states)
     .used <- character(0)
     for (.j in seq_along(.states)) {
       .fn <- paste0("rx__d_dt_", .states[.j], "__")

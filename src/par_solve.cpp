@@ -463,7 +463,7 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 // The reasons the bits of a subject's `errExt` stand for (rxErrExt set in
 // err), as {rxExtErr*, text}
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
-  {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
+  {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no

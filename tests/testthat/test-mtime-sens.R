@@ -209,4 +209,57 @@ rxTest({
     expect_equal(.s$rx__sens_y_BY_a__, c(0, 1, 3), tolerance = 1e-8)
     expect_equal(.s$rx__sens_y_BY_a_BY_a__, c(0, -2, -2), tolerance = 1e-8)
   })
+
+  test_that("second order at a moving mtime() reads covariates on either side of the switch", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .code <- "mtime(tsw) <- ts\nd/dt(x) <- -(k + cov * t * (t >= tsw)) * x\nx(0) <- 1"
+    .m1 <- rxode2(.code, calcSens = "ts")
+    .m2 <- rxode2(.code, calcSens = "ts", calcSens2 = "ts")
+    .evc <- data.frame(id = 1, time = c(0, 1, 3, 4), amt = 0, evid = 0, cov = c(1, 2, 3, 3.5))
+    .thc <- c(ts = 2, k = 0.2)
+    .col <- "rx__sens_x_BY_ts__"
+    for (.ci in c("locf", "nocb", "midpoint")) {
+      .s <- as.data.frame(rxSolve(.m2, .thc, .evc, covsInterpolation = .ci, atol = 1e-12, rtol = 1e-12))
+      .g <- function(h) {
+        .a <- .thc
+        .b <- .thc
+        .a["ts"] <- .a["ts"] + h
+        .b["ts"] <- .b["ts"] - h
+        .f <- function(p) {
+          .at(as.data.frame(rxSolve(.m1, p, .evc, covsInterpolation = .ci, atol = 1e-12, rtol = 1e-12)), 3, .col)
+        }
+        (.f(.a) - .f(.b)) / (2 * h)
+      }
+      .fd <- (4 * .g(5e-4) - .g(1e-3)) / 3
+      expect_equal(.at(.s, 3, "rx__sens_x_BY_ts_BY_ts__"), .fd, tolerance = 1e-6)
+    }
+    # covariates that change between records are refused at second order,
+    # also when the covariate is itself a sensitivity parameter
+    for (.ci in c("linear", "spline", "pchip")) {
+      expect_error(rxSolve(.m2, .thc, .evc, covsInterpolation = .ci), "could not solve")
+    }
+    .m2c <- rxode2(.code, calcSens = c("ts", "cov"), calcSens2 = "ts")
+    expect_error(rxSolve(.m2c, .thc, .evc, covsInterpolation = "linear"), "could not solve")
+  })
+
+  test_that("a moving mtime() named e keeps its order after a 1e-10 literal", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .code <- paste0(
+      "mtime(t0) <- 1e-10\nmtime(t1) <- p1\nmtime(e) <- p2\n",
+      "d/dt(x) <- -(k + (t >= t0) + 0.3 * (t >= t1) + 0.7 * (t >= e)) * x\nx(0) <- 1"
+    )
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = c("p1", "p2"))
+    .the <- c(p1 = 2, p2 = 3, k = 0.2)
+    .eve <- et(c(1, 2.5, 4))
+    .s <- as.data.frame(rxSolve(.m1, .the, .eve, atol = 1e-12, rtol = 1e-12))
+    for (.p in c("p1", "p2")) {
+      .a <- .the
+      .b <- .the
+      .a[.p] <- .a[.p] + 1e-4
+      .b[.p] <- .b[.p] - 1e-4
+      .f <- function(th) .at(as.data.frame(rxSolve(.m0, th, .eve, atol = 1e-12, rtol = 1e-12)), 4, "x")
+      expect_equal(.at(.s, 4, paste0("rx__sens_x_BY_", .p, "__")), (.f(.a) - .f(.b)) / 2e-4, tolerance = 1e-5)
+    }
+  })
 })

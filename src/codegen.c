@@ -385,7 +385,10 @@ static void writeUpdateParPtr(int show_ode) {
     sAppend(&sbOut, "  double _rxgPP[RXG_NPAR1];\n  const double *_PP = rxg_par(_rxg, __t, _rxgPP);\n  (void)_PP;\n");
     return;
   }
-  if (ode_is_es_dcode(show_ode)) show_ode = ode_lag;
+  // dMt is evaluated on either side of the moving time, so it reads the
+  // covariates there, as dydt does
+  if (show_ode == ode_dMt) show_ode = ode_dydt;
+  else if (ode_is_es_dcode(show_ode)) show_ode = ode_lag;
   switch (show_ode) {
   case ode_ini:
     sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
