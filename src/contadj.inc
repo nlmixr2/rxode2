@@ -5,7 +5,7 @@
 // solve is active, the solver's accepted steps are recorded for the leading nBase states (a "history"):
 //   - dop853: the dense output of every step (rkContDopOut), liblsoda: the Nordsieck array (rkContPushLs),
 //   - every other solver: its accepted step points (rkContAcc, one hook per solver family), interpolated by
-//     quintic Hermite polynomials from (y, f, f') at both ends.
+//     quintic Hermite polynomials from (y, f, f') at both ends, f' = J f + df/dt.
 // A plain solve of the armed keep model (rxode2AdjKeep) records the same history and keeps it per subject; a
 // seeded solve whose inputs match (rkContKeyEq) takes each interval's end state and steps from the kept solve
 // instead of solving it (rkContReplay, rkContLsReplay): the history is bitwise the recorded one.
@@ -253,6 +253,11 @@ struct rkContSink {
   const rkContKept *rep = NULL;               // replay source (NULL: solve), the next record, a miss after replayed calls
   size_t repI = 0; bool repMiss = false;
   size_t hs0 = 0; double lsT0 = 0.0;          // this call's first step, liblsoda's call start
+  // the dose-history state (tlast, tfirst, dose of tad() / tlast() / tafd() / dose() / podo(), total and per
+  // compartment) after the records up to time dsT[k]: the backward evaluates the model with the state the
+  // forward had in each interval, not the end-of-solve state
+  std::vector<double> dsT, ds;
+  int dsN = 0;                                // doubles per snapshot: 3 + 3 ncmt
 };
 // one recording per thread slot (the shared core's slot table: no thread-local storage)
 static rkContSink *_rkSinkSlot[RXADJ_SLOTS] = {NULL};
@@ -262,6 +267,37 @@ static inline rkContSink *&rkContSinkRef() {
 }
 
 bool rkContRecOn(void) { return rkContSinkRef() != NULL; }
+void rkContDrop(void) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
+
+// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS
+static void rkContDoseGet(const rx_solving_options_ind *ind, int ncmt, double *o) {
+  o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose;
+  std::copy(ind->tlastS, ind->tlastS + ncmt, o + 3);
+  std::copy(ind->tfirstS, ind->tfirstS + ncmt, o + 3 + ncmt);
+  std::copy(ind->curDoseS, ind->curDoseS + ncmt, o + 3 + 2 * ncmt);
+}
+static void rkContDoseSet(rx_solving_options_ind *ind, int ncmt, const double *o) {
+  ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2];
+  std::copy(o + 3, o + 3 + ncmt, ind->tlastS);
+  std::copy(o + 3 + ncmt, o + 3 + 2 * ncmt, ind->tfirstS);
+  std::copy(o + 3 + 2 * ncmt, o + 3 + 3 * ncmt, ind->curDoseS);
+}
+// after the records at time t: keep the dose-history state when it changed
+void rkContDoseState(rx_solving_options_ind *ind, double t) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL) return;
+  rx_solving_options *op = getRxSolve_()->op;
+  const int ncmt = op->neq + op->extraCmt;
+  if (ind->tlastS == NULL) return;
+  std::vector<double> cur(3 + 3 * (size_t)ncmt);
+  rkContDoseGet(ind, ncmt, cur.data());
+  const size_t n = S->dsT.size();
+  S->dsN = (int)cur.size();
+  auto same = [](double a, double b) { return a == b || (ISNA(a) && ISNA(b)); };
+  if (n > 0 && std::equal(cur.begin(), cur.end(), S->ds.begin() + (n - 1) * cur.size(), same)) { return; }
+  S->dsT.push_back(t);
+  S->ds.insert(S->ds.end(), cur.begin(), cur.end());
+}
 int rkContNrd(void) { return rkContSinkRef() != NULL ? rkContSinkRef()->nb : 0; }
 // the solver's own dense output is the source (plain dop853)
 bool rkContNative(void) { return rkContSinkRef() != NULL && rkContSinkRef()->nat; }
@@ -393,26 +429,28 @@ void rkContAccN(double t, const double *y, int n) {
   if (n < S->nb) { S->coarse = true; return; }
   rkContAcc(t, y);
 }
-// the step points (tt, yy) as quintic Hermite steps: f from the model at each point, d = f' = J f by a
-// forward difference along f (one more right-hand side)
+// the step points (tt, yy) as quintic Hermite steps: f and d = f' from the model at each point
 static void rkContMaterialize(rkContSink &S) {
   const int nb = S.nb, n = std::max(S.nOde, nb);
   const size_t np = S.tt.size();
   if (np < 2) return;
   std::vector<double> yf((size_t)n + 2, 0.0), ff(yf.size(), 0.0), yp2(yf.size()), fp2(yf.size());
   std::vector<double> pf((size_t)nb), pd((size_t)nb), cf((size_t)nb), cd((size_t)nb);
+  // f and d = df/dt along the solution (J f + f_t) at point k: a one-sided difference along (1, f), toward the
+  // inside of the segment (a covariate may change at its ends), one more right-hand side
   auto at = [&](size_t k, std::vector<double> &f, std::vector<double> &d) {
     std::fill(yf.begin(), yf.end(), 0.0);
     std::copy(S.yy.begin() + k * nb, S.yy.begin() + (k + 1) * nb, yf.begin());
-    S.fn(S.neq, S.tt[k], yf.data(), ff.data());
+    const double t = S.tt[k];
+    S.fn(S.neq, t, yf.data(), ff.data());
     for (int i = 0; i < nb; ++i) f[i] = ff[i];
     double fm = 0.0, ym = 1.0;
     for (int i = 0; i < nb; ++i) { fm = std::max(fm, std::fabs(f[i])); ym = std::max(ym, std::fabs(yf[i])); }
-    if (fm == 0.0) { for (int i = 0; i < nb; ++i) d[i] = 0.0; return; }
-    const double eps = 1.5e-8 * ym / fm;
+    const double tm = std::max(1.0, std::fabs(t));
+    const double eps = (k + 1 == np ? -1.5e-8 : 1.5e-8) * (fm > 0.0 ? std::min(ym / fm, tm) : tm);
     yp2 = yf; for (int i = 0; i < nb; ++i) yp2[i] += eps * f[i];
     std::fill(fp2.begin(), fp2.end(), 0.0);
-    S.fn(S.neq, S.tt[k], yp2.data(), fp2.data());
+    S.fn(S.neq, t + eps, yp2.data(), fp2.data());
     for (int i = 0; i < nb; ++i) d[i] = (fp2[i] - f[i]) / eps;
   };
   at(0, pf, pd);
@@ -544,7 +582,7 @@ void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, do
   if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) { E.bad = true; E.why = "continuous adjoint: a steady state with a lag time"; return; }
   if (!okI || !ok0) { E.bad = true; E.why = "continuous adjoint: an on/off record or an unsupported dose type"; return; }
   if (cmt < 0 || cmt >= nb) return;
-  auto push = [&](rk4s_dose &d) { d.ni = ind->_newind; E.doses.push_back(d); E.lagRow.resize(E.doses.size() * (size_t)nb, R_NaN); };
+  auto push = [&](rk4s_dose &d) { d.ni = ind->_newind; d.rec = i; d.idx = (int)E.doses.size(); E.doses.push_back(d); E.lagRow.resize(E.doses.size() * (size_t)nb, R_NaN); };
   E.pIr = ind->InfusionRate[cmt];
   // S-jump: x- of a bolus that jumps S, z- / f(z-) / the rate of a recorded event (as ind_rk4s_0 and lsAdjEvPre)
   const bool rmEv = E.sj.rm && (whI == EVIDF_REPLACE || whI == EVIDF_MULT);
@@ -791,6 +829,7 @@ struct rkContBwd {
   // base states, parameters, backward state (lambda, mu, pairs); nA costate rows, nP pair quadratures; mode 0 the lean
   // VJP companion, 2 the pair set through the full companion, 3 through the x-only pair companion and the sandwich
   int nB = 0, np = 0, nz = 0, nA = 0, nP = 0, mode = 0;
+  int e0 = 0, e1 = 0;                                 // rows of z that drive the step size
   rk4sVjp *vjp = NULL;
   rkContPair *pr = NULL;
   bool bad = false;
@@ -857,11 +896,13 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
 // the Dormand-Prince coefficients are dop853's own (one copy)
 #include "dop853Tab.h"
 
-// One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate).
+// One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate) of the
+// rows e0..e1 (the quadratures: the gradient is what must meet the tolerance, and the costate where the primal
+// is negligible is far more demanding than anything it feeds into the gradient).
 // Only the costate block (the first nA entries) feeds the stages; the quadratures (mu, pairs) just accumulate the
-// stage values, so their stage vectors are never formed; the error test covers lambda and mu.
+// stage values, so their stage vectors are never formed.
 static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
-  const int nB = B.nA, nz = B.nz, nT = B.nA + B.np;
+  const int nB = B.nA, nz = B.nz;
   double *K = B.K.data(), *ys = B.ys.data();
   rkContRhs(B, t, z, K);
   for (int s = 1; s < 12; ++s) {
@@ -879,23 +920,17 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
   const double *k1 = kp[0], *k9 = kp[4], *k12 = kp[7];
   double *zn = B.zn.data();
   double e5 = 0.0, e3 = 0.0;
-  const int nErr = B.dec ? B.nA : nT;   // decoupled march: no error control on the quadratures
-  for (int e = 0; e < nT; ++e) {
+  for (int e = 0; e < nz; ++e) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
-    if (e >= nErr) continue;
+    if (B.dec ? e >= B.nA : (e < B.e0 || e >= B.e1)) continue;   // decoupled march: the costate rows only; else per quadErr
     const double sk = B.tf * (B.at[e] * (B.dec ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
     const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
-  for (int e = nT; e < nz; ++e) {
-    double inc = 0.0;
-    for (int j = 0; j < 8; ++j) inc += b8[j] * kp[j][e];
-    zn[e] = z[e] + h * inc;
-  }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * nErr);
+  return std::fabs(h) * e5 / std::sqrt(den * (B.dec ? B.nA : B.e1 - B.e0));
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the
@@ -968,7 +1003,7 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
 // rows are solved by substitution.  Integrates z over [sa, sb]; false when the step count or the step
 // control runs out.
 static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
-  const int nz = B.nz, nA = B.nA, nT = B.nA + B.np;
+  const int nz = B.nz, nA = B.nA;
   const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
   rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
@@ -1011,15 +1046,14 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     Jmul(k1, h * G31); Jmul(k2, h * G32);
     solveK(k3, h);
     double err = 0.0;
-    for (int i = 0; i < nz; ++i) {   // the pair quadratures (beyond nT) are not error controlled
+    for (int i = 0; i < nz; ++i) {   // all rows are error tested: ROS3P is not stiffly accurate, so a quadrature row can drift
       const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
       zt[i] = zn;
-      if (i >= nT) continue;
       const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
       const double e = (k1[i] - k2[i]) / (3.0 * sk);
       err += e * e;
     }
-    err = std::sqrt(err / nT);
+    err = std::sqrt(err / nz);
     if (!std::isfinite(err)) { h *= 0.1; ++nrej; continue; }
     const double fac = std::min(5.0, std::max(0.2, 0.9 * std::pow(std::max(err, 1e-10), -1.0 / 3.0)));
     if (err <= 1.0) { s += h; std::copy(zt, zt + nz, z); nrej = 0; h = std::max(hq, h * fac); }
@@ -1123,6 +1157,38 @@ static const char *rkContSsPeriod(const rkContSsEv &E, t_dydt fn, rx_solving_opt
   for (int i = 0; i < nb; ++i) { sc = std::max(sc, std::fabs(E.ref[i])); df = std::max(df, std::fabs(y[i] - E.ref[i])); }
   mis = df / (sc + 1e-12);
   return NULL;
+}
+
+// The dose blocks as each dose record saw them: calc_lhs refreshes the covariates of record ind->idx, with the
+// record's own newind.  dF of a bolus / replace / multiply is kept per dose (db.dFd); a lag, a rate or duration
+// block, or an infusion's dF, that differs from the first-record block the maps were built from is not supported
+// (false).  Nothing to do without covariates.
+static bool rkContDoseBlocksAt(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const std::vector<double> &recT,
+                               const std::vector<rk4s_dose> &doses, int len, rk4s_doseBlocks &db, const rk4sInfusMaps &infM) {
+  if (!op->do_par_cov || op->ncov == 0) return true;
+  const bool dF = op->adjDfOff >= 0, dL = op->adjDlagOff >= 0 && db.haveLag, dR = op->adjDrateOff >= 0 && infM.dRate != NULL;
+  if (!dF && !dL && !dR) return true;
+  const int nT = ind->n_all_times, idx0 = ind->idx, ni0 = ind->_newind;
+  std::vector<int> doseOf(nT, -1);
+  for (const rk4s_dose &d : doses) if (d.rec >= 0 && d.rec < nT && d.idx >= 0 && d.type != 3) doseOf[d.rec] = d.idx;
+  if (dF) db.dFd.assign(doses.size(), std::vector<double>());
+  std::vector<double> a(rxEffNeq(ind, op), 0.0);
+  auto differs = [&](int off, const double *ref) {
+    for (int q = 0; q < len; ++q) if (!(ind->lhs[off + q] == ref[q])) return true;
+    return false;
+  };
+  bool ok = true;
+  for (int i = 0; i < nT && ok; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || ev == 3 || !isDose(ev)) continue;
+    ind->idx = i; ind->_newind = i == 0 ? 1 : 2;
+    calc_lhs(cSub, recT[i], a.data(), ind->lhs);
+    if (doseOf[i] >= 0 && dF) db.dFd[doseOf[i]].assign(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len);
+    else if (dF && infM.dF != NULL && i > 0 && differs(op->adjDfOff, infM.dF)) ok = false;
+    if (i > 0 && ((dL && differs(op->adjDlagOff, db.lag())) || (dR && differs(op->adjDrateOff, infM.dRate)))) ok = false;
+  }
+  ind->idx = idx0; ind->_newind = ni0;
+  return ok;
 }
 
 // end of the subject's forward: the backward over its history and the seeds
@@ -1248,6 +1314,16 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rk4s_rec recT0; recT0.t0.assign(1, tEv0);
     rk4sBuildInfusMaps(op, ind, cSub, recT0, winOn ? infusKeep : infus, nBase, np, (size_t)nKnot, Ascr, infM);
   }
+  if (!rkContDoseBlocksAt(op, ind, cSub, E.recT, doses, nBase * np, db, infM)) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag, rate or duration that varies between dose records"); return; }
+  {   // an observation at the stop of an infusion whose end moves with the parameters (modeled rate / duration, or a
+      // modeled lag): the derivative there is one-sided
+    std::vector<char> obsK((size_t)std::max(nKnot, 1), 0);
+    for (int i = 0; i < nT; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsK[boundary[i]] = 1;
+    for (const rk4s_infus &f : infus)
+      if (f.offStep < obsK.size() && obsK[f.offStep] && (!f.fixed || db.haveLag)) {
+        rkContDeclined(op, ind, nBase, np, "continuous adjoint: an observation at the stop of a moving infusion"); return;
+      }
+  }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
   rkContPair pr;
@@ -1267,14 +1343,23 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const rkContStepFn bwd = rkContBwdFor(H);
   const double fac = _rkContTolFac;
   const double *rt2 = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at2 = ind->atol2 != NULL ? ind->atol2 : op->atol2;
-  auto setTol = [&]() {   // lambda from its state's tolerances, mu from state 0 (the pair quadratures are not tested)
-    for (int i = 0; i < B.nA + np; ++i) {
+  auto setTol = [&]() {   // lambda from its state's tolerances, mu and the pair rows from state 0; the rows that drive the step size
+    for (int i = 0; i < B.nz; ++i) {
       const int si = i < B.nA ? i : 0;
       B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
-      if (i >= B.nA && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
     }
+    B.e0 = _rkContQuadErr ? B.nA : 0; B.e1 = _rkContQuadErr ? B.nz : B.nA;   // (ROS3P tests every row)
   };
   std::vector<double> z((size_t)nzMax);
+  // the dose-history state of the interval starting at ta: the last snapshot taken at or before it
+  const int ncmt = rx->op->neq + rx->op->extraCmt;
+  std::vector<double> dsEnd(3 + 3 * (size_t)ncmt);
+  rkContDoseGet(ind, ncmt, dsEnd.data());
+  auto dsAt = [&](double ta) -> const double * {
+    if (S->dsT.empty() || S->dsN != (int)dsEnd.size()) return dsEnd.data();
+    const size_t k = (size_t)(std::upper_bound(S->dsT.begin(), S->dsT.end(), ta + 16.0 * DBL_EPSILON * (1.0 + fabs(ta))) - S->dsT.begin());
+    return k == 0 ? dsEnd.data() : &S->ds[(k - 1) * dsEnd.size()];
+  };
   bool failedBwd = false;
   // the set's mode (lean, or the pair set through the full / x-only companion) for the costate lam; the pair row to
   // accumulate into (NULL: none)
@@ -1306,7 +1391,9 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     std::copy(lam.begin(), lam.begin() + B.nA, z.begin());
     std::copy(mu.begin(), mu.begin() + np, z.begin() + B.nA);
     std::fill(z.begin() + B.nA + np, z.begin() + B.nz, 0.0);
+    rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
+    rkContDoseSet(ind, ncmt, dsEnd.data());
     if (B.bad || !std::isfinite(z[0])) { fail(lam); return false; }
     std::copy(z.begin(), z.begin() + B.nA, lam.begin());
     std::copy(z.begin() + B.nA, z.begin() + B.nA + np, mu.begin());

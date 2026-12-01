@@ -11,8 +11,8 @@
 
 \item{tolFac}{factor on the forward's \code{rtol}/\code{atol} for the backward march; \code{NA} keeps}
 
-\item{quadErr}{\code{1} includes the parameter quadrature in the backward step-size
-control, \code{0} leaves it out; \code{NA} keeps}
+\item{quadErr}{\code{1} controls the backward step size by the parameter quadrature (the
+gradient), \code{0} by the costate; \code{NA} keeps}
 
 \item{decTol}{extra tolerance factor (default 30) of the decoupled march over the Adams
 steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
