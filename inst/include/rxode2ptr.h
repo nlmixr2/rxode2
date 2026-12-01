@@ -375,6 +375,31 @@ extern "C" {
   extern rxode2AdjLayout_t rxode2AdjLayout;
   typedef void (*rxode2AdjLayoutSwap_t)(rx_solving_options *op, int *lay);
   extern rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap;
+  // Per-thread adjoint state (see rxode2.h): the calling thread's seed setting and
+  // layout swap use its own copy until rxode2AdjTlsEnd(); 0 when it has none.
+  typedef int (*rxode2AdjTlsBegin_t)(int inherit);
+  extern rxode2AdjTlsBegin_t rxode2AdjTlsBegin;
+  typedef void (*rxode2AdjTlsEnd_t)(void);
+  extern rxode2AdjTlsEnd_t rxode2AdjTlsEnd;
+  // Vector-Jacobian-product companion, K-set passes and pair quadratures of the seeded
+  // adjoint (see rxode2.h)
+  typedef void (*rxode2AdjVjpSetModel_t)(SEXP trans, int nComp);
+  extern rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel;
+  typedef void (*rxode2AdjVjpSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpSet_t rxode2AdjVjpSet;
+  typedef int (*rxAdjSeedKCb_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*rxode2AdjSeedKSet_t)(rxAdjSeedKCb_t fn, void *ctx, int kMax);
+  extern rxode2AdjSeedKSet_t rxode2AdjSeedKSet;
+  typedef void (*rxode2AdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir,
+                                     int nBase, int nRec, int nh, int nOut, int hess);
+  extern rxode2AdjPairSet_t rxode2AdjPairSet;
+  typedef void (*rxode2AdjVjpLeanSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet;
+  typedef void (*rxode2AdjVjpPairXSet_t)(t_dydt fn, int nComp, int hb);
+  extern rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -578,6 +603,18 @@ extern "C" {
         rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
         rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
       }
+      if (Rf_length(p) > 122) {
+        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
+        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+      }
+      if (Rf_length(p) > 128) {
+        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
+        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
+        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
+        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+      }
     }
     return R_NilValue;
   }
@@ -704,6 +741,14 @@ extern "C" {
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
+  rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
+  rxode2AdjTlsEnd_t rxode2AdjTlsEnd = NULL;             \
+  rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel = NULL;   \
+  rxode2AdjVjpSet_t rxode2AdjVjpSet = NULL;             \
+  rxode2AdjSeedKSet_t rxode2AdjSeedKSet = NULL;         \
+  rxode2AdjPairSet_t rxode2AdjPairSet = NULL;           \
+  rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet = NULL;     \
+  rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
