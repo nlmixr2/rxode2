@@ -1400,7 +1400,13 @@
     .par <- which(.mpSE %in% setdiff(.used, .skip) & !grepl("^(THETA|ETA)_[0-9]+_$", .mpSE)) - 1L
   }
   list(
-    n = .n, d1 = .d1, d2 = .d2, val = .val, ft = .ft, par = .par, npar = length(.mv$params),
+    n = .n,
+    d1 = .d1,
+    d2 = .d2,
+    val = .val,
+    ft = .ft,
+    par = .par,
+    npar = length(.mv$params),
     fix = .rxEventSensFixedSwitch(model, .states, .vars)
   )
 }
@@ -1432,13 +1438,19 @@
       for (.s in 2:3) {
         .a <- x[[.s]]
         .o <- x[[5L - .s]]
-        if (is.name(.a) && as.character(.a) %in% c("t", "time", "rx_time_pk") &&
-          !(is.name(.o) && as.character(.o) %in% mtVars) && !any(all.vars(.o) %in% .skip)) {
+        if (
+          is.name(.a) &&
+            as.character(.a) %in% c("t", "time", "rx_time_pk") &&
+            !(is.name(.o) && as.character(.o) %in% mtVars) &&
+            !any(all.vars(.o) %in% .skip)
+        ) {
           .out <<- c(.out, paste(deparse(.o), collapse = ""))
         }
       }
     }
-    for (.i in seq_along(x)[-1L]) .walk(x[[.i]])
+    for (.i in seq_along(x)[-1L]) {
+      .walk(x[[.i]])
+    }
     invisible()
   }
   for (.st in states) {
@@ -1831,7 +1843,10 @@
     unlist(lapply(seq_along(.k), function(.i) {
       sprintf(
         "  if (fabs((%s) - (%s)) <= 1.7763568394002505e-15 * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
-        .g, .tau[.i], .tau[.i], as.integer(o9 + .k[.i])
+        .g,
+        .tau[.i],
+        .tau[.i],
+        as.integer(o9 + .k[.i])
       )
     }))
   }

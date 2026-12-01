@@ -136,8 +136,11 @@ rxTest({
       "mtime(tsw) <- exp(ltsw)\nmtime(tsx) <- 2\nkx <- 0.2 * (t >= tsw) + 0.1 * (t >= tsx)"
     )) {
       for (.o in 1:2) {
-        .m <- if (.o == 1L) rxode2(.tswModel(.sw), calcSens = .ps) else
+        .m <- if (.o == 1L) {
+          rxode2(.tswModel(.sw), calcSens = .ps)
+        } else {
           rxode2(.tswModel(.sw), calcSens = .ps, calcSens2 = .ps)
+        }
         # subject 1 at the coincidence fails; subject 2 (ltsw = log(2.1)) has the
         # jumps apart
         .p <- data.frame(lka = .th[["lka"]], lcl = .th[["lcl"]], lv = .th[["lv"]], ltsw = c(log(2), log(2.1)))
@@ -163,8 +166,11 @@ rxTest({
     .m0 <- rxode2(.code)
     .m <- rxode2(.code, calcSens = .ps)
     .d <- data.frame(
-      id = 1, time = c(0, .obs[.obs < 2], 2, .obs[.obs > 2]), evid = c(1, rep(0, length(.obs) + 1)),
-      amt = c(320, rep(0, length(.obs) + 1)), cmt = "depot"
+      id = 1,
+      time = c(0, .obs[.obs < 2], 2, .obs[.obs > 2]),
+      evid = c(1, rep(0, length(.obs) + 1)),
+      amt = c(320, rep(0, length(.obs) + 1)),
+      cmt = "depot"
     )
     .d$wt <- ifelse(.d$time < 2, 70, 80)
     for (.int in c("locf", "nocb")) {

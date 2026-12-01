@@ -283,11 +283,17 @@ rxTest({
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),
-      c("[solve error: Rate is zero/negative]: 1 warning(s)", paste0("[solve error: ", .extTexts[1L], "]: 1 warning(s)"))
+      c(
+        "[solve error: Rate is zero/negative]: 1 warning(s)",
+        paste0("[solve error: ", .extTexts[1L], "]: 1 warning(s)")
+      )
     )
     # a bit with no text is pushed as its code: bits 0-30 of err all have one, so an
     # unassigned extended bit
-    expect_identical(.errPush(c(.rxErrExt, bitwShiftL(1L, 29L))), "[solve error: extended code 536870912]: 1 warning(s)")
+    expect_identical(
+      .errPush(c(.rxErrExt, bitwShiftL(1L, 29L))),
+      "[solve error: extended code 536870912]: 1 warning(s)"
+    )
     expect_identical(.errPush(NA_integer_), "[solve error: code -2147483648]: 1 warning(s)")
     # bits that share a text push it once
     expect_identical(
