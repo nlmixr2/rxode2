@@ -306,7 +306,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
         any(vapply(
           params,
           function(.p) {
-            paste(symengine::D(.l, .p)) != "0"
+            paste(symengine::D(.l, .rxSEres(.p))) != "0"
           },
           logical(1)
         ))

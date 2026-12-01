@@ -2237,6 +2237,27 @@ rxTest({
     )
   })
 
+  test_that("an alag() parameter named like a symengine constant still moves the dose time", {
+    .ode <- "
+      ka <- exp(tka)
+      alag(depot) <- exp(tlag + E)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), E = 0)
+    m1 <- rxode2(.ode, calcSens = "E", eventSens = "jump")
+    e <- et(amt = 100, cmt = "depot") |> et(seq(1, 12, by = 1))
+    .sol <- function(p) rxSolve(m1, e, p, atol = 1e-12, rtol = 1e-12)
+    .h <- 1e-4
+    .pp <- .pm <- pars
+    .pp["E"] <- .h
+    .pm["E"] <- -.h
+    expect_equal(
+      .sol(pars)$rx__sens_central_BY_E__,
+      (.sol(.pp)$central - .sol(.pm)$central) / (2 * .h),
+      tolerance = 1e-6
+    )
+  })
+
   test_that("a dose into a compartment without dose-time tracking resets the any-state slot", {
     # the linCmt() dose at t = 6 becomes tlast(); its time does not move with eta_lag
     .ode <- "
