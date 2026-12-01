@@ -494,7 +494,8 @@ parameter in the ODE system; the names must correspond to the
 parameter identifiers used in the ODE specification.  A data
 frame or matrix gives one row per subject (or per subject and
 simulation), matched to the subjects by position in data order;
-an <code>id</code> column is not used to match them.  A one-row data frame
+an <code>id</code> column is not used to match them, but one out of data
+order is warned about (see <code>warnIdSort</code>).  A one-row data frame
 or matrix is used for every subject, unless it has an <code>id</code>
 column and the data has more than one subject, which is an
 error;</p></dd>
@@ -1571,9 +1572,10 @@ hmxi = 0.0 is allowed and corresponds to an infinite <code>hmax1 (default).  </c
 
 
 <dt id="arg-warnidsort">warnIdSort<a class="anchor" aria-label="anchor" href="#arg-warnidsort"></a></dt>
-<dd><p>Warn if the ID is not present and rxode2 assumes
-the order of the parameters/iCov are the same as the order of
-the parameters in the input dataset.</p></dd>
+<dd><p>Warn when a multi-row <code>params</code> data frame or
+matrix has an <code>id</code> column that does not list the data's
+subjects in data order (rows are used by position, not by
+<code>id</code>).  Data with one subject is exempt.</p></dd>
 
 
 <dt id="arg-warndrop">warnDrop<a class="anchor" aria-label="anchor" href="#arg-warndrop"></a></dt>
