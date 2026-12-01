@@ -377,6 +377,14 @@
   sensitivities of such a model are refused, and so is a steady-state dose in
   such a solve (the subject fails with a solve error).  `tafd0()`/`tfirst0()`
   in a sensitivity model also translate back from symengine.
+- Second-order event ("jump") sensitivities of infusions are now exact when
+  `f()`, `alag()`, `rate()` or `dur()` depend on the sensitivity parameters,
+  for data-rate, data-duration, modeled-rate and modeled-duration infusions.
+  Before, pairs involving a parameter in `f()`, `rate()` or `dur()` were left
+  at zero or got only part of their terms.  One switch rule now covers every
+  window start and stop.  The forward analytic FOCEi gradient
+  (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
+  percent for such fits.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
@@ -393,7 +401,6 @@
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
   it.
-
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
