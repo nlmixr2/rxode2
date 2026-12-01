@@ -96,13 +96,18 @@ rxTest({
     expect_true(all(is.na(.rxToSEC(.declined))))
     .pub <- function(x) {
       ## do.call() hands rxToSE() the string itself, so it takes the C path
-      tryCatch(do.call(rxToSE, list(x)), error = function(e) "error")
+      tryCatch(do.call(rxToSE, list(x)), error = function(e) paste("error:", conditionMessage(e)))
     }
     for (.x in .declined) {
       .r <- withr::with_options(list(rxode2.symengineC = TRUE), .pub(.x))
       .w <- withr::with_options(list(rxode2.symengineC = FALSE), .pub(.x))
       expect_identical(.r, .w, info = .x)
-      expect_false(is.na(.r), info = .x)
+      .want <- .rToSE(.x)
+      if (is.na(.want)) {
+        expect_match(.r, "^error:", info = .x)
+      } else {
+        expect_identical(.r, .want, info = .x)
+      }
     }
     ## what both parse the same way is still translated in C, identically
     .kept <- c(
