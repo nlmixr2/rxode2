@@ -52,10 +52,9 @@ void rxCrossStart(rx_solving_options_ind *ind, int subj, double xs, double *ys) 
     }
     st->gLast = gk;
     st->have = 1;
-    if (ISNA(st->cB)) {
-      st->gRun = gk;
-      st->tRun = xs;
-    }
+    // the solver's evaluations from here are on the trajectory after any dose
+    st->gRun = gk;
+    st->tRun = xs;
   }
 }
 

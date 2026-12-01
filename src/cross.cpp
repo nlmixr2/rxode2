@@ -82,7 +82,8 @@ void rxCrossWatch(int subj) {
 // two of them is a candidate
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
   if (st->crossed || ISNAN(g) || ISNA(st->tRun) || t < st->tRun) return;
-  if (ISNA(st->cB) && rxCrossTransition(st->gRun, g, dir)) {
+  // an earlier candidate wins (one past the record may predate a dose there)
+  if ((ISNA(st->cB) || t < st->cB) && rxCrossTransition(st->gRun, g, dir)) {
     st->cA = st->tRun;
     st->cB = t;
   }

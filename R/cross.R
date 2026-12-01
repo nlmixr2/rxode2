@@ -152,6 +152,9 @@ rxUdfUi.crossValue <- function(fun) {
     return(NULL)
   }
   .state <- .rxCrossStates(mv)
+  if (length(.state) == 0L) {
+    return(NULL)
+  }
   .w <- unlist(lapply(seq_len(.m), function(.i) {
     paste0("d/dt(rx_crossW", .i, "_", .state, ")=0")
   }))

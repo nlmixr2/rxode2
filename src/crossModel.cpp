@@ -9,6 +9,7 @@
 
 extern t_calc_lhs calc_lhs;
 extern t_dydt dydt;
+extern t_dydt_liblsoda dydt_liblsoda;
 
 // The frozen states rx_crossW<m>_<name> (and every state whose name holds
 // that prefix, e.g. its sensitivities) and the states they copy: the name
@@ -96,11 +97,16 @@ int rxCrossBind(DL_FUNC f, int neq) {
       return 1;
     }
   }
-  if (neq != _rxCrossSetup.nState || calc_lhs == NULL) return 0;
-  _rxCrossSetup.lhs = calc_lhs;
-  _rxCrossSetup.dydt = (DL_FUNC)dydt;
-  _rxCrossSetup.nlhs = getRxSolve2_()->op->nlhs;
-  _rxCrossCur = &_rxCrossSetup;
+  // otherwise only the setup model itself, through rxode2's own functions; each
+  // thread binds its own copy
+  if (f == NULL || (f != (DL_FUNC)dydt && f != (DL_FUNC)dydt_liblsoda) ||
+      neq != _rxCrossSetup.nState || calc_lhs == NULL) return 0;
+  static thread_local rxCrossModel local;
+  local = _rxCrossSetup;
+  local.lhs = calc_lhs;
+  local.dydt = (DL_FUNC)dydt;
+  local.nlhs = getRxSolve2_()->op->nlhs;
+  _rxCrossCur = &local;
   return 1;
 }
 
