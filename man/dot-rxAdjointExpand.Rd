@@ -13,7 +13,8 @@
   jac = TRUE,
   hvp = character(0),
   outputs = character(0),
-  hess = FALSE
+  hess = FALSE,
+  vjpCols = 1L
 )
 }
 \arguments{
@@ -44,12 +45,15 @@ Hessian-vector products to the companion.}
 \code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle).  An
 integer keeps only the leading \code{hess} base states and also returns
 \code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
+
+\item{vjpCols}{with \code{vjp}, an integer above 1 also returns \code{vjpKText}, the VJP companion
+with that many costate columns (one kernel call transposes a stage for all of them).}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
 \code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
 \code{dx0Off} (the initial-condition derivative block, -1 if none), \code{vjpText},
-\code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
+\code{vjpKText}, \code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
 }
 \description{
 Exposes the state Jacobian \code{F_X = dF/dy} and parameter forcing
