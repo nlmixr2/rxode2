@@ -8,7 +8,7 @@ rxTest({
               c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))),
       sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
     ), collapse = "\n")
-    .orig <- rxode2:::.rxToSECurlyBrace
+    .orig <- .rxToSECurlyBrace
     .mx <- 0
     .s <- testthat::with_mocked_bindings(
       rxS(.mod),
