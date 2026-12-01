@@ -1092,7 +1092,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' States the adaptive explicit-RK error norm covers in the next solves
 #'
 #' With `n > 0`, the adaptive discrete-adjoint explicit Runge-Kutta methods
-#' (`dop853s`, `dop5s`, ...) control the step size on the first `n` states
+#' (`dop853s`, `dop5s`, ...) and `liblsoda` (its error, step, order and
+#' method-switch norms) control the step size on the first `n` states
 #' only, so models that differ only in appended sensitivity states (e.g. an
 #' adjoint expansion and its plain model) take the same steps.  The value is
 #' read at each solve's setup (including a solve restored from a serialized
@@ -1114,4 +1115,24 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 .rxSetErrNeq <- function(n) {
   checkmate::assertIntegerish(n, len = 1)
   invisible(.Call(`_rxode2_rxSetErrNeq`, as.integer(n)))
+}
+
+#' Option of the polished liblsoda corrector
+#'
+#' @param polish `1` iterates the corrector of every `liblsoda` solve to
+#'   roundoff after LSODA's own convergence test, so the computed step is the
+#'   exactly solved corrector map; `0` (default) is LSODA's own corrector,
+#'   unchanged bitwise.  `NA` keeps the setting.  Solves of the discrete-adjoint
+#'   recorder (`liblsodaadj`) always run LSODA's own corrector.
+#' @return a named numeric vector: the previous `polish`, then the counters
+#'   since the last call: polishes run (`polishSteps`), their function
+#'   evaluations (`polishF`), polishes not at roundoff (`polishBad`) and
+#'   polishes stopped at the rounding floor of the model function
+#'   (`polishFloor`).
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxLsodaAdjOpt <- function(polish = NA_integer_) {
+  checkmate::assertIntegerish(polish, len = 1)
+  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish))
 }

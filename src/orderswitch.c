@@ -35,7 +35,7 @@ int orderswitch(struct lsoda_context_t * ctx, double rhup, double dsm, double *r
 
 	rhdn = 0.;
 	if (_rxC(nq) != 1) {
-		ddn = vmnorm0(neq, _rxC(yh)[(_rxC(nq) + 1)], _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][1];
+		ddn = vmnorm0(_rxNE, _rxC(yh)[(_rxC(nq) + 1)], _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][1];
 		exdn = 1. / (double) _rxC(nq);
 		rhdn = 1. / (1.3 * pow(ddn, exdn) + 0.0000013);
 	}

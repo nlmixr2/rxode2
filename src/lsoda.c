@@ -663,10 +663,10 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					hardfailure("[lsoda] tout too close to t to start integration%s\n","");
 				}
 				tol = 0.;;
-				for (i = 1; i <= neq; i++)
+				for (i = 1; i <= _rxNE; i++)
 					tol = fmax(tol, rtol[i]);
 				if (tol <= 0.) {
-					for (i = 1; i <= neq; i++) {
+					for (i = 1; i <= _rxNE; i++) {
 						double atoli = atol[i];
 						double ayi = fabs(y[i]);
 						if (ayi != 0.)
@@ -675,7 +675,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 				}
 				tol = fmax(tol, 100. * ETA);
 				tol = fmin(tol, 0.001);
-				sum = vmnorm0(neq, _rxC(yh)[2], _rxC(ewt));
+				sum = vmnorm0(_rxNE, _rxC(yh)[2], _rxC(ewt));
 				sum = 1. / (tol * w0 * w0) + tol * sum * sum;
 				h0 = 1. / sqrt(sum);
 				h0 = fmin(h0, tdist);
@@ -776,7 +776,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					}
 				}
 			}
-			tolsf = ETA * vmnorm0(neq, _rxC(yh)[1], _rxC(ewt));
+			tolsf = ETA * vmnorm0(_rxNE, _rxC(yh)[1], _rxC(ewt));
 			if (tolsf > 0.01) {
 				tolsf = tolsf * 200.;
 				if (_rxC(nst) == 0) {

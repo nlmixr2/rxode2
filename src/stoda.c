@@ -180,7 +180,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 			for (j = _rxC(nq); j >= 1; j--)
 				for (i1 = j; i1 <= _rxC(nq); i1++)
 					lsodaRowAdd(neq, _rxC(yh)[i1], _rxC(yh)[i1 + 1]);
-			pnorm = vmnorm0(neq, _rxC(yh)[1], _rxC(ewt));
+			pnorm = vmnorm0(_rxNE, _rxC(yh)[1], _rxC(ewt));
 
 			int corflag = correction(ctx, y, pnorm, &del, &delp, told, &m);
 			if (corflag == 0)
@@ -203,7 +203,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 		if (m == 0)
 			dsm = del / _rxC(tesco)[_rxC(nq)][2];
 		if (m > 0)
-			dsm = vmnorm0(neq, _rxC(acor), _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][2];
+			dsm = vmnorm0(_rxNE, _rxC(acor), _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][2];
 		if (dsm <= 1.) {
 /*
    After a successful step, update the _rxC(yh) array.
@@ -247,7 +247,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 				if ((_rxC(nq) + 1) != maxord + 1) {
 					for (i = 1; i <= neq; i++)
 						_rxC(savf)[i] = _rxC(acor)[i] - _rxC(yh)[maxord + 1][i];
-					dup = vmnorm0(neq, _rxC(savf), _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][3];
+					dup = vmnorm0(_rxNE, _rxC(savf), _rxC(ewt)) / _rxC(tesco)[_rxC(nq)][3];
 					exup = 1. / (double) ((_rxC(nq) + 1) + 1);
 					rhup = 1. / (1.4 * pow(dup, exup) + 0.0000014);
 				}

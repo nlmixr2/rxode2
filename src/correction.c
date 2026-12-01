@@ -8,6 +8,97 @@
 #include "blas.h"
 #include "lsoda_internal.h"
 #include "lsoda_rows.h"
+#include <stdlib.h>
+
+void lsPolishStat(int nf, int conv);
+
+/* P = I - h el1 J at the iterate (savf = f(y)) for the polish.  prja uses acor as
+   scratch.  Returns the f count, -1 on a failed LU. */
+static int lsodaPolishP(struct lsoda_context_t * ctx, double *y, int miter0)
+{
+	const int neq = ctx->neq;
+	double *ac = _rxC(acor);
+	double *keep = (double *) malloc((neq + 1) * sizeof(double));
+	if (keep == NULL) return -1;
+	for (int i = 1; i <= neq; i++) keep[i] = ac[i];
+	_rxC(miter) = 2;
+	int ok = prja(ctx, y);
+	_rxC(miter) = miter0;
+	for (int i = 1; i <= neq; i++) ac[i] = keep[i];
+	free(keep);
+	return ok ? neq : -1;
+}
+
+/* After LSODA's own test passes, iterate the corrector until the last increment
+   is at roundoff over all states (the step is then the exactly solved corrector
+   map).  The chord matrix (or functional iteration for Adams) is reused; when it
+   contracts too slowly, P is rebuilt at the iterate.  y = yh1 + el1 acor on exit. */
+static void lsodaPolish(struct lsoda_context_t * ctx, double *y)
+{
+	const int neq = ctx->neq;
+	const double tolR = 100. * ETA * vmnorm0(neq, _rxC(yh)[1], _rxC(ewt));
+	/* refresh P when more iterations than its f evaluations (at most 6) are predicted */
+	const int nP = neq > 6 ? 6 : neq;
+	double dPrev = 0., rate = _rxC(crate);
+	int k, nf = 0, conv = 0, fresh = 0, kF = 0;
+	const int miter0 = _rxC(miter);
+	const double hl = _rxC(h) * _rxC(el)[1];
+	/* an Adams step reuses the polish P of an earlier one as a chord while h el1
+	   is close; BDF steps use LSODA's own P (which then owns wm) */
+	int chord = miter0 != 0 || (_rxC(polHl0) != 0. && fabs(hl / _rxC(polHl0) - 1.) < 0.3);
+	if (miter0 != 0) _rxC(polHl0) = 0.;
+	/* a reused Adams chord has no rate estimate yet: decide after one */
+	if (miter0 == 0 && chord) rate = 1e-12;
+	for (k = 0; k < 12; k++) {
+		(*ctx->function) (_rxC(tn), y + 1, _rxC(savf) + 1, ctx->data);
+		_rxC(nfe)++;
+		nf++;
+		const int slow = rate > 0.2 || log(tolR / dPrev) / log(rate) > nP;
+		if (!fresh && k >= 1 && slow) {
+			int f = lsodaPolishP(ctx, y, miter0);
+			if (f < 0) {
+				/* a failed LU leaves no usable P */
+				if (miter0 != 0) _rxC(ipup) = miter0;
+				_rxC(polHl0) = 0.;
+				break;
+			}
+			nf += f;
+			fresh = 1;
+			kF = k;
+			chord = 1;
+			if (miter0 == 0) _rxC(polHl0) = hl;
+			if (miter0 != 0) {
+				_rxC(jcur) = 1;
+				_rxC(rc) = 1.;
+				_rxC(nslp) = _rxC(nst);
+			}
+		}
+		lsodaCorrNewtonRhs(neq, y, _rxC(h), _rxC(savf), _rxC(yh)[2], _rxC(acor));
+		if (chord) {
+			_rxC(miter) = 2;
+			solsy(ctx, y);
+			_rxC(miter) = miter0;
+		}
+		double d = vmnorm0(neq, y, _rxC(ewt));
+		lsodaCorrNewtonY(neq, _rxC(acor), y, _rxC(yh)[1], _rxC(el)[1]);
+		if (k >= 1 && dPrev > 0.) rate = d / dPrev;
+		/* converged, or the next increment (measured contraction rate) is below it */
+		if (d <= tolR || ((k >= 1 || miter0 != 0) && rate < 0.5 && d * rate <= 0.5 * tolR)) {
+			conv = 1;
+			break;
+		}
+		/* stalled near roundoff with a fresh Newton P: the floor set by f's own
+		   rounding (cancellation in stiff terms), counted apart */
+		if (fresh && k >= kF + 2 && rate >= 0.5 && d <= 1e3 * tolR) {
+			conv = 2;
+			break;
+		}
+		if (!(rate < 0.99)) rate = 0.99;
+		if (!(rate > 1e-12)) rate = 1e-12;
+		dPrev = d;
+	}
+	lsPolishStat(nf, conv);
+}
 
 /* m is the correction count */
 int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *del, double *delp, double told, int *m)
@@ -62,7 +153,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
    the result of the last function evaluation.
 */
 			lsodaCorrFunctional(neq, _rxC(savf), _rxC(h), _rxC(yh)[2], _rxC(acor), y);
-			*del = vmnorm0(neq, y, _rxC(ewt));
+			*del = vmnorm0(_rxNE, y, _rxC(ewt));
 			lsodaCorrFunctionalY(neq, y, _rxC(yh)[1], _rxC(el)[1], _rxC(savf), _rxC(acor));
 		}
 		/* end functional iteration   */
@@ -74,7 +165,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 		else {
 			lsodaCorrNewtonRhs(neq, y, _rxC(h), _rxC(savf), _rxC(yh)[2], _rxC(acor));
 			solsy(ctx, y);
-			*del = vmnorm0(neq, y, _rxC(ewt));
+			*del = vmnorm0(_rxNE, y, _rxC(ewt));
 			lsodaCorrNewtonY(neq, _rxC(acor), y, _rxC(yh)[1], _rxC(el)[1]);
 		}		/* end chord method   */
 /*
@@ -141,5 +232,9 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 			_rxC(nfe)++;
 		}
 	}			/* end while   */
+	if (_rxC(polish)) {
+		lsodaPolish(ctx, y);
+		if (*m == 0) *m = 1;
+	}
 	return 0;
 }				/* end correction   */

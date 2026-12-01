@@ -15,7 +15,8 @@ the previous value, invisibly
 }
 \description{
 With \code{n > 0}, the adaptive discrete-adjoint explicit Runge-Kutta methods
-(\code{dop853s}, \code{dop5s}, ...) control the step size on the first \code{n} states
+(\code{dop853s}, \code{dop5s}, ...) and \code{liblsoda} (its error, step, order and
+method-switch norms) control the step size on the first \code{n} states
 only, so models that differ only in appended sensitivity states (e.g. an
 adjoint expansion and its plain model) take the same steps.  The value is
 read at each solve's setup (including a solve restored from a serialized

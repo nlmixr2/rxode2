@@ -43,8 +43,8 @@ int prja(struct lsoda_context_t * ctx, double *y)
 		return 0;
 	}
 	if (_rxC(miter) == 2) {
-		fac = vmnorm0(neq, _rxC(savf), _rxC(ewt));
-		r0 = 1000. * fabs(_rxC(h)) * ETA * ((double) neq) * fac;
+		fac = vmnorm0(_rxNE, _rxC(savf), _rxC(ewt));
+		r0 = 1000. * fabs(_rxC(h)) * ETA * ((double) _rxNE) * fac;
 		if (r0 == 0.)
 			r0 = 1.;
 		for (j = 1; j <= neq; j++) {
@@ -61,7 +61,7 @@ int prja(struct lsoda_context_t * ctx, double *y)
 /*
    Compute norm of Jacobian.
 */
-		_rxC(pdnorm) = fnorm0(neq, _rxC(wm), _rxC(ewt)) / fabs(hl0);
+		_rxC(pdnorm) = fnorm0(_rxNE, _rxC(wm), _rxC(ewt)) / fabs(hl0);
 /*
    Add identity matrix.
 */

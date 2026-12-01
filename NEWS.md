@@ -7,6 +7,10 @@
   states, so a model with appended sensitivity states (an adjoint expansion
   or a forward-sensitivity model) takes the same steps as the plain model.
   The default (`0`, all states) is unchanged.
+- `liblsoda` can iterate its corrector to roundoff after LSODA's own
+  convergence test (`.rxLsodaAdjOpt(polish = 1)`), and its error norms
+  follow `.rxSetErrNeq()`.  Both are off by default, which leaves every
+  `liblsoda` solve bitwise unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

@@ -30,6 +30,11 @@ struct lsoda_common_t {
 	/* delay() history: called after every accepted step, like adjPush; set
 	   per subject in ind_liblsoda0 (NULL = off). */
 	void (*stepPush)(struct lsoda_context_t *ctx);
+	/* polish: iterate the corrector to roundoff after LSODA's own test passes
+	   (.rxLsodaAdjOpt); nErr: states the error norms cover (0 = all);
+	   polHl0: h el1 of the polish P kept in wm for Adams steps (0 none) */
+	int      polish, nErr;
+	double   polHl0;
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
 	void * memory;
@@ -61,3 +66,5 @@ struct lsoda_common_t {
 					ncf, nfe, nje, nqu, miter;
 };
 #define _rxC(x) (ctx->common->x)
+/* states the error / step-control norms cover */
+#define _rxNE (_rxC(nErr) > 0 && _rxC(nErr) < ctx->neq ? _rxC(nErr) : ctx->neq)
