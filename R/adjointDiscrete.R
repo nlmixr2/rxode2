@@ -1425,11 +1425,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxLsodaAdjOpt <- function(polish = NA_integer_, sched = NA_integer_, check = NA_integer_,
-                           blocks = NA_integer_) {
+.rxLsodaAdjOpt <- function(polish = NA_integer_, sched = NA_integer_, check = NA_integer_, blocks = NA_integer_) {
   checkmate::assertIntegerish(polish, len = 1)
-  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish), as.integer(sched), as.integer(check),
-        as.integer(blocks))
+  .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish), as.integer(sched), as.integer(check), as.integer(blocks))
 }
 
 #' Seeded scalar discrete adjoint (one reverse sweep per subject)
@@ -1624,10 +1622,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .gotK <- TRUE
     .r <- .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")
     .nsub <- length(cover)
-    .g <- array(.r$grad, c(as.integer(np), .nsub, sum(lengths(passes))))
+    .g <- matrix(.r$grad, as.integer(np) * .nsub, sum(lengths(passes)))
     .ko <- cumsum(c(0L, lengths(passes)))
     .r$grad <- lapply(seq_along(passes), function(.p) {
-      lapply(seq_along(passes[[.p]]), function(.k) t(matrix(.g[,, .ko[.p] + .k], as.integer(np), .nsub)))
+      lapply(seq_along(passes[[.p]]), function(.k) t(matrix(.g[, .ko[.p] + .k], as.integer(np), .nsub)))
     })
     if (!is.null(vjp)) {
       .r$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
