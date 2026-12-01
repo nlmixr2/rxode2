@@ -235,7 +235,7 @@ rxTest({
     for (.cn in c("dop853", "liblsoda")) {
       .cf <- .cfg[[.cn]]
       .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))$grad
-      for (.o in list(list(inits = c(depot = 0, central = 50)), list(maxSS = 7L))) {
+      for (.o in list(list(inits = c(depot = 0, central = 50)), list(minSS = 20L))) {
         .kp(1L, .pp$mod, 2L)
         .kp(2L)
         .rxContAdj(1)
