@@ -23,13 +23,40 @@ rxTest({
     expect_identical(.c, .r)
   })
 
-  test_that("an R function named ifelse does not change the translation", {
+  test_that("an R function named ifelse does not change the R walker's translation", {
     .f <- function() {
       ifelse <- function(...) base::ifelse(...)
-      .s <- rxS(rxPrune("if (a == 1) x <- 2"))
-      .rxFromSEv('assign("rxTmpX", with(.s, x), envir = .s)', .s)
+      withr::with_options(list(rxode2.symengineC = FALSE), {
+        c(rxToSE("ifelse(a > 1, b, c)"), rxFromSE("ifelse(rxGt(a, 1), b, c)"))
+      })
     }
-    expect_equal(.f(), "ifelse((a==1), 2, 0)")
+    expect_identical(.f(), c("ifelse(rxGt(a,1), b, c)", "ifelse((a>1), b, c)"))
+  })
+
+  test_that("a constant ifelse() folds the same in C and R", {
+    .in <- c(
+      "a + ifelse(rxGt(2, 1), 3, 4)",
+      "2*ifelse(rxGt(2, 1), 1, 0)",
+      "a + ifelse(1 - rxEq(1, 1), 2, 0)",
+      "ifelse(rxEq(1, 1), 2, 3) + 1",
+      "a*ifelse(rxGt(2, 1), 1e-06, 2)"
+    )
+    .r <- vapply(.in, function(.x) .rxFromSE(str2lang(.x)), character(1), USE.NAMES = FALSE)
+    .c <- .rxFromSEC(.in)
+    .ok <- !is.na(.c)
+    expect_identical(.c[.ok], .r[.ok])
+    expect_identical(rxFromSE("a + ifelse(rxGt(2, 1), 3, 4)"), "a+3")
+  })
+
+  test_that("rxToSE(envir=) binds ifelse on the C path as on the R path", {
+    .bind <- function(.o) {
+      .e <- new.env()
+      withr::with_options(list(rxode2.symengineC = .o), try(rxToSE("y = ifelse(a, b, c)", envir = .e), silent = TRUE))
+      sort(setdiff(ls(.e, all.names = TRUE), "..curCall"))
+    }
+    .c <- .bind(TRUE)
+    expect_true("ifelse" %in% .c)
+    expect_identical(.c, .bind(FALSE))
   })
 
   test_that("rxS() of a pruned model is the same with the C and R paths", {

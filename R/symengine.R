@@ -1534,6 +1534,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (is.null(.r)) {
     return(.rxToSE(x, envir = envir))
   }
+  if (grepl("ifelse(", .r[[1]], fixed = TRUE)) {
+    ## .rxToSECall()'s ifelse branch binds it
+    assign("ifelse", .rxFunction("ifelse"), envir = envir)
+  }
   .syms <- unique(.r[[2]])
   ## not names in R's tree: constants R writes back as.character()
   .syms <- .syms[!(.syms %in% c("TRUE", "FALSE", "NaN", "Inf", "NULL"))]

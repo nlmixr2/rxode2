@@ -24,6 +24,7 @@
  */
 #ifndef __SE_FROM_SE_CALLS_H__
 #define __SE_FROM_SE_CALLS_H__
+#include <ctype.h>
 
 /* ----------------------------------------------------------- fixed names -- */
 
@@ -888,6 +889,22 @@ static const char *seCallSEeq(seCtx *ctx, const seCall *c, int eqN) {
                                ")", NULL, NULL));
 }
 
+/* a name in converted text (as all.vars() would see one): a letter or '_'
+   that does not continue a number, as the 'e' of 1e-06 does */
+static int seHasSymbol(const char *s) {
+  const char *p;
+  for (p = s; *p; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (!(isalpha(ch) || ch == '_')) continue;
+    if (p > s && (isdigit((unsigned char)p[-1]) || p[-1] == '.') &&
+        (ch == 'e' || ch == 'E')) {
+      continue;
+    }
+    return 1;
+  }
+  return 0;
+}
+
 /* 5. the branches after .SEeq; anything else is an R user function (or an
    error R raises) */
 static const char *seCallLate(seCtx *ctx, const seCall *c) {
@@ -904,6 +921,11 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
     return seFailWhy(ctx, SE_WHY_ARITY);
   case SE_K_IFELSE:
     if (c->nargs != 3) return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
+    /* without a symbol R's .rxSEfoldValue() evaluates it; leave that to R */
+    if (!seHasSymbol(c->ret0[0]) && !seHasSymbol(c->ret0[1]) &&
+        !seHasSymbol(c->ret0[2])) {
+      return seFailWhy(ctx, SE_WHY_OTHER);
+    }
     return seCat(ctx, "ifelse(", seJoin(ctx, c->ret0, 3, ", "), ")", NULL, NULL, NULL);
   default:
     return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
