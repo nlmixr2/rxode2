@@ -1590,20 +1590,37 @@ rxTest({
       d/dt(central) <- ka * depot - cl / v * central - central * central / 100
     "
     .cases <- list(
-      lag = list(m = "alag(depot) <- exp(tlag + eta)\nf(depot) <- 0.8", p = c(tlag = -0.5),
-                 e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")),
-      rate = list(m = "rate(depot) <- exp(trate + eta)", p = c(trate = 4),
-                  e = et(amt = 100, cmt = "depot", rate = -1)),
-      dur = list(m = "dur(depot) <- exp(tdur + eta)\nf(depot) <- exp(tdur / 4)", p = c(tdur = 0.4),
-                 e = et(amt = 100, cmt = "depot", rate = -2)),
-      drate = list(m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)", p = c(tf = -0.2),
-                   e = et(amt = 100, cmt = "depot", rate = 40)),
-      ddur = list(m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)", p = c(tf = -0.2),
-                  e = et(amt = 100, cmt = "depot", dur = 2.5) |> et(amt = 60, time = 7, cmt = "depot", dur = 1.5)),
-      lagrate = list(m = "alag(depot) <- exp(tlag + eta)\nrate(depot) <- exp(trate)", p = c(tlag = -0.5, trate = 3.5),
-                     e = et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1)),
-      fbolus = list(m = "f(depot) <- exp(tf + eta)", p = c(tf = -0.2),
-                    e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot"))
+      lag = list(
+        m = "alag(depot) <- exp(tlag + eta)\nf(depot) <- 0.8",
+        p = c(tlag = -0.5),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")
+      ),
+      rate = list(m = "rate(depot) <- exp(trate + eta)", p = c(trate = 4), e = et(amt = 100, cmt = "depot", rate = -1)),
+      dur = list(
+        m = "dur(depot) <- exp(tdur + eta)\nf(depot) <- exp(tdur / 4)",
+        p = c(tdur = 0.4),
+        e = et(amt = 100, cmt = "depot", rate = -2)
+      ),
+      drate = list(
+        m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", rate = 40)
+      ),
+      ddur = list(
+        m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", dur = 2.5) |> et(amt = 60, time = 7, cmt = "depot", dur = 1.5)
+      ),
+      lagrate = list(
+        m = "alag(depot) <- exp(tlag + eta)\nrate(depot) <- exp(trate)",
+        p = c(tlag = -0.5, trate = 3.5),
+        e = et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1)
+      ),
+      fbolus = list(
+        m = "f(depot) <- exp(tf + eta)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")
+      )
     )
     .tl <- 1e-13
     for (.nm in names(.cases)) {
@@ -1627,11 +1644,15 @@ rxTest({
         }
         .A <- .d(.h)
         .B <- .d(.h / 2)
-        for (.p in .s) for (.q in .s) for (.st in c("depot", "central")) {
-          c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .p, .q)
-          c3 <- sprintf("rx__sens_%s_BY_%s_BY_%s_BY_%s__", .st, .p, .q, .r)
-          fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
-          expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+        for (.p in .s) {
+          for (.q in .s) {
+            for (.st in c("depot", "central")) {
+              c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .p, .q)
+              c3 <- sprintf("rx__sens_%s_BY_%s_BY_%s_BY_%s__", .st, .p, .q, .r)
+              fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+              expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+            }
+          }
         }
       }
     }

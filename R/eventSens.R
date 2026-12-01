@@ -483,10 +483,13 @@
   }
   ## Only the model without its sensitivity lines can feed an alag(): loading
   ## the full expanded model into symengine is the dominant cost at third order.
-  .model <- tryCatch({
-    .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
-    .rxLoadPrune(paste(.lines[!grepl("rx__sens_", .lines, fixed = TRUE)], collapse = "\n"))
-  }, error = function(e) .rxLoadPrune(obj))
+  .model <- tryCatch(
+    {
+      .lines <- strsplit(rxNorm(obj), "\n", fixed = TRUE)[[1]]
+      .rxLoadPrune(paste(.lines[!grepl("rx__sens_", .lines, fixed = TRUE)], collapse = "\n"))
+    },
+    error = function(e) .rxLoadPrune(obj)
+  )
   for (.c in map$lagCmt) {
     .symName <- paste0("rx_lag_", map$states[match(.c, map$stateCmt)], "_")
     if (!exists(.symName, envir = .model)) {
@@ -1012,11 +1015,17 @@
 #' @noRd
 .rxEventSensAuto <- function(model, states) {
   .t <- c("t", "time", "tad", "tafd", "tlast", "tfirst", "podo", "dose")
-  all(vapply(states, function(.st) {
-    .n <- paste0("rx__d_dt_", .st, "__")
-    if (!exists(.n, envir = model)) return(FALSE)
-    !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
-  }, logical(1)))
+  all(vapply(
+    states,
+    function(.st) {
+      .n <- paste0("rx__d_dt_", .st, "__")
+      if (!exists(.n, envir = model)) {
+        return(FALSE)
+      }
+      !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
+    },
+    logical(1)
+  ))
 }
 
 #' ev3 slot table: the trailer of the d3F buffer
@@ -1035,15 +1044,21 @@
 .rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
   .m2 <- map$map2
   .m3 <- map$map3
-  if (is.null(.m3) || nrow(.m3) == 0L) return(NULL)
+  if (is.null(.m3) || nrow(.m3) == 0L) {
+    return(NULL)
+  }
   .sl <- .rxEventSensSlots3(.m3)
   .n3 <- nrow(.sl)
   .ns <- map$nState
   .st <- map$states
   .sp <- map$sensParams
   .np <- length(.sp)
-  .ok <- !is.null(.m2) && nrow(.m2) > 0L && is.null(map$pruned) && !useCalcJac &&
-    .rxEventSensLayoutOk(.st, .sp, map$map) && all(c(.sl$p, .sl$q, .sl$r) %in% .sp)
+  .ok <- !is.null(.m2) &&
+    nrow(.m2) > 0L &&
+    is.null(map$pruned) &&
+    !useCalcJac &&
+    .rxEventSensLayoutOk(.st, .sp, map$map) &&
+    all(c(.sl$p, .sl$q, .sl$r) %in% .sp)
   .p2 <- if (is.null(.m2)) character(0) else unique(.m2$p)
   .q2 <- if (is.null(.m2)) character(0) else unique(.m2$q)
   .np2 <- length(.q2)
@@ -1057,8 +1072,12 @@
     if (.v[1] < 0L) .c2(b, a) else .v
   }
   .i2 <- function(a, b) {
-    if (a %in% .p2 && b %in% .q2) return((match(a, .sp) - 1L) * .np2 + match(b, .q2) - 1L)
-    if (b %in% .p2 && a %in% .q2) return((match(b, .sp) - 1L) * .np2 + match(a, .q2) - 1L)
+    if (a %in% .p2 && b %in% .q2) {
+      return((match(a, .sp) - 1L) * .np2 + match(b, .q2) - 1L)
+    }
+    if (b %in% .p2 && a %in% .q2) {
+      return((match(b, .sp) - 1L) * .np2 + match(a, .q2) - 1L)
+    }
     -1L
   }
   .k3 <- paste(.m3$state, .m3$p, .m3$q, .m3$r)
@@ -1066,8 +1085,16 @@
     .a <- c(.sl$p[.s], .sl$q[.s], .sl$r[.s])
     .i <- match(paste(.st, .a[1], .a[2], .a[3]), .k3)
     .c3 <- if (anyNA(.i)) rep(-1L, .ns) else as.integer(.m3$sensCmt[.i] - 1L)
-    c(match(.a, .sp) - 1L, .i2(.a[1], .a[2]), .i2(.a[1], .a[3]), .i2(.a[2], .a[3]),
-      .c2e(.a[1], .a[2]), .c2e(.a[1], .a[3]), .c2e(.a[2], .a[3]), .c3)
+    c(
+      match(.a, .sp) - 1L,
+      .i2(.a[1], .a[2]),
+      .i2(.a[1], .a[3]),
+      .i2(.a[2], .a[3]),
+      .c2e(.a[1], .a[2]),
+      .c2e(.a[1], .a[3]),
+      .c2e(.a[2], .a[3]),
+      .c3
+    )
   }))
   .ok <- .ok && !anyNA(.slv) && all(.slv >= 0L)
   # helper directions for the moving-time rows
@@ -1090,7 +1117,9 @@
   }
   .move <- .ok && auto && !is.na(.c1)
   .hc <- unlist(lapply(.sp, function(.a) {
-    if (is.na(.c0) || identical(.a, .c0)) return(rep(-1L, 2L * .ns))
+    if (is.na(.c0) || identical(.a, .c0)) {
+      return(rep(-1L, 2L * .ns))
+    }
     c(.c2(.a, .c0), .c2(.c0, .a))
   }))
   list(
@@ -1100,7 +1129,8 @@
       as.integer(.ok) + 2L * as.integer(.move),
       if (is.na(.c0)) -1L else match(.c0, .sp) - 1L,
       if (is.na(.c1)) -1L else match(.c1, .sp) - 1L,
-      .hc, .slv
+      .hc,
+      .slv
     )
   )
 }
@@ -1405,7 +1435,8 @@
     dur3 = .build3(map$durCmt, "dur"),
     ## the physical right-hand side reads no time (ev3 moving-time jumps take
     ## its time derivatives from the sensitivity rows)
-    auto3 = is.null(map$map3) || !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt)) ||
+    auto3 = is.null(map$map3) ||
+      !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt)) ||
       .rxEventSensAuto(.model, .states),
     fq = .buildQ(map$fCmt, "f", .q2All),
     lagRhsQ = .buildRhsQ(map$lagCmt),
@@ -1622,7 +1653,9 @@
     .idx <- kind * (.ns3 * .n3) + (tab$cmt - 1L) * .n3 + tab$slot - 1L
     sprintf("  _d3FSave[%d] = %s;", .idx, .rxEventSensCExpr(tab$expr, .pp, .sc))
   }
-  .trail3 <- if (.n3 == 0L) character(0) else {
+  .trail3 <- if (.n3 == 0L) {
+    character(0)
+  } else {
     .v <- .ev3$vals
     .w <- which(.v != 0L)
     sprintf("  _d3FSave[%d] = %d;", 4L * .ns3 * .n3 + .w - 1L, .v[.w])
@@ -1670,8 +1703,13 @@
     lag2 = .lines2(info$derivs$lag2, "_d2LagSave"),
     rate2 = .lines2(info$derivs$rate2, "_d2RateSave"),
     dur2 = .lines2(info$derivs$dur2, "_d2DurSave"),
-    f3 = c(.lines3(info$derivs$f3, 0L), .lines3(info$derivs$lag3, 1L),
-      .lines3(info$derivs$rate3, 2L), .lines3(info$derivs$dur3, 3L), .trail3),
+    f3 = c(
+      .lines3(info$derivs$f3, 0L),
+      .lines3(info$derivs$lag3, 1L),
+      .lines3(info$derivs$rate3, 2L),
+      .lines3(info$derivs$dur3, 3L),
+      .trail3
+    ),
     fq = .linesQ(info$derivs$fq, "_dFQSave"),
     lagRhsQ = c(
       .linesJacQ(info$derivs$lagRhsQ, "_dLagJacSave"),
@@ -1911,6 +1949,5 @@ rxEventSensDeactivate <- function() {
     }
   }
   # declared param names (plain vs indexed)
-  list(mode = mode, map = .map, derivs = .d, params = rxModelVars(obj)$params,
-    ev3 = .ev3)
+  list(mode = mode, map = .map, derivs = .d, params = rxModelVars(obj)$params, ev3 = .ev3)
 }
