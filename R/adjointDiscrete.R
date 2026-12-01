@@ -2174,8 +2174,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #'
 #' @param mode `1` on, `0` off, `NULL` keep
 #' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
-#' @param quadErr `1` includes the parameter quadrature in the backward step-size
-#'   control, `0` leaves it out; `NA` keeps
+#' @param quadErr `1` controls the backward step size by the parameter quadrature (the
+#'   gradient), `0` by the costate; `NA` keeps
 #' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
 #'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
 #'   forward tolerance); `NA` keeps

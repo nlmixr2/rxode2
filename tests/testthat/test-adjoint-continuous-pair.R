@@ -124,7 +124,7 @@ rxTest({
   }
 
   # a stiff liblsoda forward (fast elimination: LSODA runs BDF) with pair rows: the mirror's ROS3P march carries the pair
-  # quadratures (costate rows only in its error norm) and matches finite differences of the slice tangents
+  # quadratures (every row in its error norm) and matches finite differences of the slice tangents
   test_that("continuous pair quadratures: a stiff liblsoda forward (mirror march) carries the pair rows", {
     skip_if_not_installed("symengine")
     .ps <- .prm

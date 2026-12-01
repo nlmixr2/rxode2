@@ -20,7 +20,11 @@
   expansion runs the user's own solver and reverses its recorded accepted steps (dop853
   dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
   other solver) with the continuous adjoint, one explicit backward march per interval;
-  the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
+  the gradient equals the forward sensitivities to the solve's tolerance.  The backward
+  step size is controlled by the parameter quadrature (`quadErr = 1`; `0`: by the
+  costate), which keeps the backward near the forward's step count.  Models that read
+  the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
+  Hermite history of solvers without dense output includes `df/dt`.  Off by default;
   default solves are unchanged.
 - Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
   a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
