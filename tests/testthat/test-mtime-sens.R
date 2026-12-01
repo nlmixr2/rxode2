@@ -130,4 +130,56 @@ rxTest({
     .m <- rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps)
     expect_equal(rxModelVars(.m)$nMtime, 2L)
   })
+
+  test_that("a re-declared or reserved-name moving mtime() keeps exact sensitivities", {
+    .base <- .mtModel("kx <- 0.3 * (t >= tsw)")
+    for (.code in c(
+      sub("mtime(tsw)", "mtime(tsw) <- 1\nmtime(tsw)", .base, fixed = TRUE),
+      gsub("\\btsw\\b", "e", .base, perl = TRUE)
+    )) {
+      .m0 <- rxode2(.code)
+      .m1 <- rxode2(.code, calcSens = .ps)
+      .slv <- function(m, p) {
+        .d <- as.data.frame(rxSolve(m, p, .ev, atol = 1e-12, rtol = 1e-12))
+        .d <- .d[.d$time %in% .obs, ]
+        .d[!duplicated(.d$time), ]
+      }
+      .s1 <- .slv(.m1, .th)
+      for (.p in .ps) {
+        .f <- .rich(function(x) .slv(.m0, x)$center, .p)
+        expect_lt(.rel(.s1[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6)
+      }
+    }
+  })
+
+  test_that("a fractional-power moving mtime() compiles at second order and is exact", {
+    # d2(tau) of sqrt(u) carries u^1.5: the generated C needs Rx_pow(), not `^`
+    .code <- sub(
+      "mtime(tsw) <- exp(ltsw + 0.2 * lka)",
+      "mtime(tsw) <- sqrt(exp(2 * ltsw + 0.4 * lka))",
+      .mtModel("kx <- 0.3 * (t >= tsw)"),
+      fixed = TRUE
+    )
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = .ps)
+    .m2 <- rxode2(.code, calcSens = .ps, calcSens2 = .ps)
+    .slv <- function(m, p) {
+      .d <- as.data.frame(rxSolve(m, p, .ev, atol = 1e-12, rtol = 1e-12))
+      .d <- .d[.d$time %in% .obs, ]
+      .d[!duplicated(.d$time), ]
+    }
+    .s2 <- .slv(.m2, .th)
+    for (.p in .ps) {
+      .f <- .rich(function(x) .slv(.m0, x)$center, .p)
+      expect_lt(.rel(.s2[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6)
+      for (.q in .ps) {
+        .col <- paste0("rx__sens_center_BY_", .p, "_BY_", .q, "__")
+        if (!.col %in% names(.s2)) {
+          next
+        }
+        .f2 <- .rich(function(x) .slv(.m1, x)[[paste0("rx__sens_center_BY_", .p, "__")]], .q)
+        expect_lt(.rel(.s2[[.col]], .f2), 1e-5)
+      }
+    }
+  })
 })

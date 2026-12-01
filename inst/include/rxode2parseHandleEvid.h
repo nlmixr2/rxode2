@@ -2942,7 +2942,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   if (b[o6] != 1.0 || !any) { free(b); return; }
   double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
   if (!(fabs(tau - xout) <= 1e-10 * atau)) {
-    ind->err |= rxErrMtimeSens;
+    rxErrSetExt(ind, rxExtErrMtimeSens);
     free(b);
     return;
   }
@@ -2966,7 +2966,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   for (int q = 0; q < np2; q++) {
     int qp = (int) b[o4 + q];
     if (qp < 0 || qp >= np) {
-      ind->err |= rxErrMtimeSens;
+      rxErrSetExt(ind, rxExtErrMtimeSens);
       free(b);
       return;
     }
@@ -2979,7 +2979,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
       int pj = op->par_cov[c] - 1;
       int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
       if (pj >= 0 && pj < npar && lin == 0 && b[o8 + pj] != 0.0) {
-        ind->err |= rxErrMtimeSens;
+        rxErrSetExt(ind, rxExtErrMtimeSens);
         free(b);
         return;
       }
