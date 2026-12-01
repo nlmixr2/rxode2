@@ -22,6 +22,10 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
