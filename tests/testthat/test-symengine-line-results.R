@@ -2,12 +2,14 @@ rxTest({
   test_that("rxS() does not paste the accumulated d/dt, Jacobian and sensitivity lists per line", {
     .n <- 60L
     .i <- seq_len(.n)
-    .mod <- paste(c(
-      sprintf("k%d <- exp(tk%d)", .i, .i),
-      sprintf("d/dt(A%d) = -k%d*A%d%s", .i, .i, .i,
-              c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))),
-      sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
-    ), collapse = "\n")
+    .mod <- paste(
+      c(
+        sprintf("k%d <- exp(tk%d)", .i, .i),
+        sprintf("d/dt(A%d) = -k%d*A%d%s", .i, .i, .i, c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))),
+        sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
+      ),
+      collapse = "\n"
+    )
     .orig <- .rxToSECurlyBrace
     .mx <- 0
     .s <- testthat::with_mocked_bindings(
