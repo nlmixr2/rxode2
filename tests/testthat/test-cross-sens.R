@@ -7,7 +7,11 @@ rxTest({
     .ex <- lapply(lhs, function(.l) {
       lapply(p, function(.p) {
         str2lang(paste0(
-          "assign('rxCrossDtmp', with(s, D(", .l, ", ", .p, ")",
+          "assign('rxCrossDtmp', with(s, D(",
+          .l,
+          ", ",
+          .p,
+          ")",
           paste0("+rx__sens_", st, "_BY_", .p, "__*D(", .l, ",", st, ")", collapse = ""),
           "), envir=s)"
         ))
@@ -25,15 +29,20 @@ rxTest({
     rxode2(paste(c(s$..ddt, s$..sens, s$..lhs, .d), collapse = "\n"))
   }
   .fd <- function(m, par, ev, p, col, row) {
-    vapply(p, function(.p) {
-      h <- 1e-5 * par[[.p]]
-      a <- par
-      b <- par
-      a[.p] <- a[.p] + h
-      b[.p] <- b[.p] - h
-      (rxSolve(m, a, ev, atol = 1e-12, rtol = 1e-12)[[col]][row] -
-        rxSolve(m, b, ev, atol = 1e-12, rtol = 1e-12)[[col]][row]) / (2 * h)
-    }, numeric(1))
+    vapply(
+      p,
+      function(.p) {
+        h <- 1e-5 * par[[.p]]
+        a <- par
+        b <- par
+        a[.p] <- a[.p] + h
+        b[.p] <- b[.p] - h
+        (rxSolve(m, a, ev, atol = 1e-12, rtol = 1e-12)[[col]][row] -
+          rxSolve(m, b, ev, atol = 1e-12, rtol = 1e-12)[[col]][row]) /
+          (2 * h)
+      },
+      numeric(1)
+    )
   }
   .txt <- "d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center; cp = center/v; tc = crossTime(cp - 2, 1); rv = crossValue(cp - 2, -1)"
   .p <- c("ka", "cl", "v")
@@ -51,11 +60,23 @@ rxTest({
     ev <- et(amt = 100) |> et(c(0.1, 1, 30))
     s <- as.data.frame(rxSolve(m, .par, ev, atol = 1e-12, rtol = 1e-12))
     # the crossing at 0.226 lies between the records at 0.1 and 1
-    expect_equal(s$tc[2], uniroot(function(t) 100 / 10 / 0.9 * (exp(-0.1 * t) - exp(-t)) - 2, c(0, 1), tol = 1e-12)$root, tolerance = 1e-8)
+    expect_equal(
+      s$tc[2],
+      uniroot(function(t) 100 / 10 / 0.9 * (exp(-0.1 * t) - exp(-t)) - 2, c(0, 1), tol = 1e-12)$root,
+      tolerance = 1e-8
+    )
     expect_true(is.na(s$dtc_ka[1]))
-    expect_equal(unlist(s[3, paste0("dtc_", .p)], use.names = FALSE), unname(.fd(m, .par, ev, .p, "tc", 3)), tolerance = 1e-5)
+    expect_equal(
+      unlist(s[3, paste0("dtc_", .p)], use.names = FALSE),
+      unname(.fd(m, .par, ev, .p, "tc", 3)),
+      tolerance = 1e-5
+    )
     # crossValue(): d(g)/dp before the (falling) crossing, 0 after it
-    expect_equal(unlist(s[2, paste0("drv_", .p)], use.names = FALSE), unname(.fd(m, .par, ev, .p, "rv", 2)), tolerance = 1e-5)
+    expect_equal(
+      unlist(s[2, paste0("drv_", .p)], use.names = FALSE),
+      unname(.fd(m, .par, ev, .p, "rv", 2)),
+      tolerance = 1e-5
+    )
     expect_equal(unlist(s[3, paste0("drv_", .p)], use.names = FALSE), c(0, 0, 0))
   })
 
