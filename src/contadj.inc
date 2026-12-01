@@ -13,17 +13,21 @@
 // identity on lambda and a reset as a zeroing, and declines everything else (rk4sRefuse).
 //
 // The backward method of an interval is a property of the configuration (rkContBwdFor), never chosen while
-// solving: here every history is walked by one explicit Dormand-Prince 8(5,3) march on the forward's own step
-// mesh.
+// solving: an explicit Dormand-Prince 8(5,3) march on the forward's own step mesh; for an LSODA history the
+// backward mirrors the forward's recorded method per step: a decoupled explicit march over Adams runs, a
+// linearly implicit ROS3P march over BDF runs (rkContMarchMirror).
 
 static std::atomic<int> _rkContModeA(0);
 static double _rkContTolFac = 1.0;
 static int _rkContQuadErr = 1;
+static double _rkContDecTol = 30.0;   // tolerance factor of the decoupled (LSODA Adams) march, on top of tolFac
 
-// .rxContAdj(): the settings before the change (mode, tolFac, quadErr); NULL / NA leave one unchanged
-extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+// .rxContAdj(): the settings before the change (mode, tolFac, quadErr, decTol); NULL / NA leave one unchanged
+extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP decS) {
+  SEXP r = PROTECT(Rf_allocVector(REALSXP, 4));
   REAL(r)[0] = (double)_rkContModeA.load(); REAL(r)[1] = _rkContTolFac; REAL(r)[2] = (double)_rkContQuadErr;
+  REAL(r)[3] = _rkContDecTol;
+  if (!Rf_isNull(decS) && R_FINITE(Rf_asReal(decS)) && Rf_asReal(decS) > 0.0) _rkContDecTol = Rf_asReal(decS);
   if (!Rf_isNull(modeS)) _rkContModeA = Rf_asInteger(modeS);
   if (!Rf_isNull(tolS) && R_FINITE(Rf_asReal(tolS)) && Rf_asReal(tolS) > 0.0) _rkContTolFac = Rf_asReal(tolS);
   if (!Rf_isNull(quadS) && Rf_asInteger(quadS) != NA_INTEGER) _rkContQuadErr = Rf_asInteger(quadS);
@@ -41,11 +45,12 @@ struct rkContHist {
   int nb = 0;
   std::vector<double> lo, hi, t0, h, c, ih;   // ih: 1 / h
   std::vector<int> nq;
+  std::vector<char> bdf;                      // LSODA: the step used the stiff (BDF) method
   std::vector<size_t> off;
   size_t nStep() const { return lo.size(); }
   void seal() { rxMemResize(adjointSweep, ih, h.size()); for (size_t i = 0; i < h.size(); ++i) ih[i] = 1.0 / h[i]; }
-  void add(double a, double b, double o, double hh, int q, size_t nd) {
-    lo.push_back(a); hi.push_back(b); t0.push_back(o); h.push_back(hh); nq.push_back(q);
+  void add(double a, double b, double o, double hh, int q, size_t nd, bool bd = false) {
+    lo.push_back(a); hi.push_back(b); t0.push_back(o); h.push_back(hh); nq.push_back(q); bdf.push_back(bd);
     off.push_back(c.size()); c.resize(c.size() + nd);
   }
   // y(t) (the first nc states, default all) from step a
@@ -211,13 +216,13 @@ void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop8
   for (int k = 0; k < 8; ++k) std::copy(rc[k], rc[k] + nb, &H.c[o + (size_t)k * nb]);
   S->natN++;
 }
-// yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq)
-void rkContPushLs(double tn, double hu, double h, int nq, double **yh) {
+// yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq); meth: 1 Adams, 2 BDF
+void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth) {
   rkContSink *S = _rkSink;
   if (S == NULL) return;
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
-  H.add(tn - hu, tn, tn, h, nq, (size_t)(nq + 1) * nb);
+  H.add(tn - hu, tn, tn, h, nq, (size_t)(nq + 1) * nb, meth == 2);
   for (int j = 0; j <= nq; ++j)
     for (int i = 0; i < nb; ++i) H.c[o + (size_t)j * nb + i] = yh[j + 1][i + 1];
 }
@@ -229,8 +234,12 @@ struct rkContBwd {
   int nB = 0, np = 0, nz = 0;                         // base states, parameters, backward state (lambda, mu)
   rk4sVjp *vjp = NULL;
   bool bad = false;
+  bool dec = false; double sc = 1.0, tf = 1.0;        // decoupled march: error on the costate rows only, atol scaled by sc; tolerance factor tf
+  double hgI = 0.0;                                   // implicit march: step size carried
   double lastT = NAN;                                 // time of the history evaluation in Y
   std::vector<double> Y, K, ys, zn, rt, at;           // primal, march stages, tolerances
+  std::vector<double> W, Jc, ros;                     // implicit march: stage matrix, costate-column Jacobian, work vectors
+  std::vector<int> piv;
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
@@ -293,17 +302,19 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
   const double *k1 = kp[0], *k9 = kp[4], *k12 = kp[7];
   double *zn = B.zn.data();
   double e5 = 0.0, e3 = 0.0;
+  const int nErr = B.dec ? B.nB : nz;   // decoupled march: no error control on the quadratures
   for (int e = 0; e < nz; ++e) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
-    const double sk = B.at[e] + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e]));
+    if (e >= nErr) continue;
+    const double sk = B.tf * (B.at[e] * (B.dec ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
     const double r5 = est / sk, r3 = (inc - 0.244094488188976377952755905512 * k1[e] - 0.733846688281611857341361741547 * k9[e] -
                                         0.220588235294117647058823529412e-1 * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * nz);
+  return std::fabs(h) * e5 / std::sqrt(den * nErr);
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the
@@ -339,9 +350,128 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
   }
 }
 
-// the static backward-method table: the stepper of a history.  A property of the configuration, never
-// of the problem being solved; later rows (stiff, retraced) register here.
-static rkContStepFn rkContBwdFor(const rkContHist &) { return rkContMarch; }
+// ---- LSODA histories: the backward mirrors the forward's recorded method ----
+// Decoupled march over an Adams run: adaptive dop853 over the whole run, free of the forward's step boundaries
+// (the history is evaluated by the cursor in rkContRhs); the error is that of the costate rows only, with the
+// atol scaled by the costate's size and the tolerance factor decTol (the forward's own error is far above what
+// dop853 resolves at its tolerance).  The step size guess is carried (B.hg).
+static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
+  const int nz = B.nz;
+  if ((int)B.K.size() < 12 * nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
+  double m = 0.0;
+  for (int j = 0; j < B.nB; ++j) m = std::max(m, std::fabs(z[j]));
+  B.dec = true; B.tf = _rkContDecTol; B.sc = m > 0.0 ? m : 1.0; B.step = B.i1 - 1;
+  double t = tb, h = B.hg > 0.0 && B.hg < 1e299 ? std::min(B.hg, tb - ta) : (tb - ta) / 2.0;
+  for (int guard = 0; t > ta && guard < 100000; ++guard) {
+    bool last = false;
+    if (t - 1.01 * h < ta) { h = t - ta; last = true; }
+    const double err = rkContStep(B, t, h, z);
+    const double fac = std::max(0.2, std::min(5.0, 0.9 * std::pow(std::max(err, 1e-10), -0.125)));
+    if (err <= 1.0) {
+      std::copy(B.zn.begin(), B.zn.begin() + nz, z);
+      t = last ? ta : t - h;
+      B.hg = last ? std::max(B.hg < 1e299 ? B.hg : 0.0, h) : h * fac;
+      if (!last) h *= fac;
+    } else {
+      if (!std::isfinite(err)) { B.bad = true; break; }
+      h *= std::min(1.0, fac);
+    }
+    if (guard == 99999) B.bad = true;
+  }
+  B.dec = false; B.tf = 1.0;
+}
+
+// ROS3P (Lang and Verwer 2001: 3 stages, L-stable, order 3(2), exact Jacobian) for the linear costate system
+// z' = f(s, z), s = -t.  J is the nz x nB block of the lambda columns (nB unit-vector calls of the right-hand
+// side); one LU of I - gamma h J_lam per step serves the three stages (linear: no Newton) and the quadrature
+// rows are solved by substitution.  Integrates z over [sa, sb]; false when the step count or the step
+// control runs out.
+static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
+  const int nz = B.nz, nA = B.nB;
+  const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
+  rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
+  rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
+  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
+  double *J = B.Jc.data(), *W = B.W.data();
+  auto rhs = [&](double s, const double *zz, double *ff) { rkContRhs(B, -s, zz, ff); };
+  double s = sa, h = B.hgI > 0.0 ? B.hgI : sb - sa;
+  if (h > sb - sa) h = sb - sa;
+  const double eps = 16.0 * DBL_EPSILON * (1.0 + std::fabs(sb));
+  int nrej = 0;
+  auto Jmul = [&](const double *kv, double c) {   // r += c J kv
+    for (int j = 0; j < nA; ++j) { const double a = c * kv[j]; if (a != 0.0) for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i]; }
+  };
+  auto solveK = [&](double *k, double hh) {   // k = (I - g hh J)^-1 r: lambda rows by the LU, the quadrature rows by substitution
+    std::copy(r, r + nz, k);
+    luSolve(W, nA, B.piv.data(), k);
+    for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
+  };
+  const long mx = 100000;
+  for (long it = 0; s < sb - eps; ++it) {
+    if (it >= mx || nrej > 60) return false;
+    const double hq = h;
+    if (s + 1.05 * h >= sb) h = sb - s;
+    std::fill(ze, ze + nz, 0.0);
+    for (int j = 0; j < nA; ++j) { ze[j] = 1.0; rhs(s, ze, J + (size_t)j * nz); ze[j] = 0.0; }
+    for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
+    const double d = 1e-3 * h;   // f_s by a forward difference in s
+    rhs(s + d, z, ft);
+    for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
+    for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
+    if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
+    for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
+    solveK(k1, h);
+    for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
+    rhs(s + h, zt, f1);
+    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
+    Jmul(k1, h * G21);
+    solveK(k2, h);
+    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
+    Jmul(k1, h * G31); Jmul(k2, h * G32);
+    solveK(k3, h);
+    double err = 0.0;
+    for (int i = 0; i < nz; ++i) {
+      const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
+      zt[i] = zn;
+      const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
+      const double e = (k1[i] - k2[i]) / (3.0 * sk);
+      err += e * e;
+    }
+    err = std::sqrt(err / nz);
+    if (!std::isfinite(err)) { h *= 0.1; ++nrej; continue; }
+    const double fac = std::min(5.0, std::max(0.2, 0.9 * std::pow(std::max(err, 1e-10), -1.0 / 3.0)));
+    if (err <= 1.0) { s += h; std::copy(zt, zt + nz, z); nrej = 0; h = std::max(hq, h * fac); }
+    else { h *= std::min(1.0, fac); ++nrej; }
+  }
+  B.hgI = h;
+  return true;
+}
+static void rkContMarchImp(rkContBwd &B, double ta, double tb, double *z) {
+  B.step = B.i1 - 1;
+  if (!rkContRos3(B, -tb, -ta, z)) B.bad = true;
+}
+
+// the mirror: split the interval's steps into runs of equal forward method (Adams: decoupled explicit, BDF:
+// ROS3P) and march each run, from the end down, over the span of its steps
+static void rkContMarchMirror(rkContBwd &B, double ta, double tb, double *z) {
+  const rkContHist &H = *B.H;
+  const size_t j0 = B.i0, j1 = B.i1;
+  for (size_t jb = j1; jb > j0 && !B.bad; ) {
+    const bool bd = H.bdf[jb - 1] != 0;
+    size_t ja = jb - 1;
+    while (ja > j0 && (H.bdf[ja - 1] != 0) == bd) --ja;
+    B.i0 = ja; B.i1 = jb; B.lastT = NAN;
+    (bd ? rkContMarchImp : rkContMarchDec)(B, ja == j0 ? ta : H.lo[ja], jb == j1 ? tb : H.lo[jb], z);
+    jb = ja;
+  }
+  B.i0 = j0; B.i1 = j1;
+}
+
+// the static backward-method table: the stepper of a history.  A property of the configuration, never of the
+// problem being solved: the forward's own mesh for dop853 and the Hermite histories, the mirror for LSODA.
+static rkContStepFn rkContBwdFor(const rkContHist &H) {
+  return H.nStep() > 0 && H.nq[0] >= 0 ? rkContMarchMirror : rkContMarch;
+}
 
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);

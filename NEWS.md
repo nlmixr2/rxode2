@@ -22,6 +22,9 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
+  the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
+  stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
