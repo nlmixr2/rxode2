@@ -232,6 +232,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   # kept until the bytes are back, so a failed write-back loses nothing
   .backup <- tempfile("manifest", tmpdir = dirname(manifest), fileext = ".bak")
   if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
+    # a partial copy (disk full) is removed, not left behind
+    unlink(.backup, expand = FALSE)
     .backup <- tempfile("manifest", fileext = ".bak")
     if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
       unlink(.backup, expand = FALSE)
