@@ -1083,9 +1083,11 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
 // J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none):
 // the explicit partial plus, for each covariate the right-hand side reads,
 // df/dc times the covariate's interpolation slope dc/dt (_rxCovSlope(); 0
-// except under linear interpolation).
+// for a step covariate).  Without a complete table (matExp()), f_t is a
+// central difference in time.
 // The 2nd-order dtau rows need it when q also drives the event time.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
+static inline int _esRhsQOk(double *G, int ns, int np2);
 
 // Number of model parameters (the d(f_k)/dp_j block of the dLagJac table).
 static inline int _esNPar(void) {
@@ -1119,13 +1121,24 @@ static inline void _esFtCov(int id, double xout, int ns, const double *gPre,
   }
 }
 
+// Add f_t(y) by a central difference in time into `out`; `w` is 2*ns scratch.
+static inline int _esFtFd(int id, double xout, double *y, int ns, int neq, double *w,
+                          double *out, rx_solving_options_ind *ind) {
+  double _esAt = xout < 0 ? -xout : xout;
+  double _esH = 6e-6 * (_esAt > 1.0 ? _esAt : 1.0);
+  if (!_esRhs(id, xout + _esH, y, ns, neq, w, ind) ||
+      !_esRhs(id, xout - _esH, y, ns, neq, w + ns, ind)) return 0;
+  for (int _k = 0; _k < ns; _k++) out[_k] += (w[_k] - w[ns + _k]) / (2.0 * _esH);
+  return 1;
+}
+
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
                                int neq, double xcPost, double gx, const double *gPre,
                                double *out, rx_solving_options_ind *ind) {
-  double *_esBuf = (double*) calloc((size_t)ns * 4 + (size_t)neq, sizeof(double));
+  double *_esBuf = (double*) calloc((size_t)ns * 6 + (size_t)neq, sizeof(double));
   if (_esBuf == NULL) return 0;
   double *_esFm = _esBuf, *_esJm = _esBuf + ns, *_esV = _esBuf + 2 * ns;
-  double *_esJp = _esBuf + 3 * ns, *_esYp = _esBuf + 4 * ns;
+  double *_esJp = _esBuf + 3 * ns, *_esFt = _esBuf + 4 * ns, *_esYp = _esBuf + 6 * ns;
   int _ok = _esRhs(id, xout, yp, ns, neq, _esFm, ind) &&
     _esJv(id, xout, yp, ns, neq, _esFm, _esJm, NULL, ind);
   if (_ok) {
@@ -1137,7 +1150,11 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
   }
   int np2 = _rxEsNParam2;
   size_t _esTo = (size_t)ns * ns * np2 + np2 + 1;
-  if (_ok && gPre != NULL && gPre[_esTo] == 1.0) {
+  if (_ok && !_esRhsQOk((double *)gPre, ns, np2)) {
+    // no complete symbolic table (matExp())
+    _ok = _esFtFd(id, xout, yp, ns, neq, _esFt, _esJm, ind) &&
+      _esFtFd(id, xout, _esYp, ns, neq, _esFt, _esJp, ind);
+  } else if (_ok && gPre[_esTo] == 1.0) {
     double *_esGp = _esRhsQ(id, xout, _esYp, ns, np2);
     if (_esGp == NULL) {
       _ok = 0;

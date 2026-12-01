@@ -1257,10 +1257,10 @@
     }
     data.frame(k = .k, expr = .e, stringsAsFactors = FALSE)
   }
-  ## d(f_k)/dp_j for every model parameter p_j the right-hand side reads (not
-  ## a sensitivity parameter, so possibly a covariate): with a linearly
-  ## interpolated covariate c, f_t gets d(f_k)/dc * dc/dt at run time
-  ## (_esFtCov()).  j is the 0-based parameter index (rxModelVars()$params).
+  ## d(f_k)/dp_j for every model parameter p_j the right-hand side reads (a
+  ## sensitivity parameter can be a covariate too): with an interpolated
+  ## covariate c, f_t gets d(f_k)/dc * dc/dt at run time (_esFtCov()).  j is
+  ## the 0-based parameter index (rxModelVars()$params).
   .buildRhsC <- function(cmts) {
     .e <- character(0)
     .k <- integer(0)
@@ -1270,7 +1270,7 @@
     }
     .mp <- rxModelVars(obj)$params
     .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
-    .skip <- c(.rxSEres(c(.states, .params, unique(map$map2$q))), "t")
+    .skip <- c(.rxSEres(.states), "t")
     for (.kIdx in seq_along(.states)) {
       .fSymName <- paste0("rx__d_dt_", .states[.kIdx], "__")
       if (!exists(.fSymName, envir = .model)) {
@@ -1353,7 +1353,7 @@
   expr <- gsub(paste0("\\b", .fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
     expr <- gsub(
-      paste0("\\b", .fns, "\\(\\s*", .st, "\\s*\\)"),
+      paste0("\\b", .fns, "\\(\\s*\\Q", .st, "\\E\\s*\\)"),
       paste0("_\\11(", stateCmt[[.st]] - 1L, ")"),
       expr,
       perl = TRUE
@@ -1380,6 +1380,8 @@
 #' @return `x` without `^`.
 #' @noRd
 .rxEventSensCPow <- function(x) {
+  # a signed exponent (1e-3) is one operand
+  x <- gsub("(?<![A-Za-z0-9_.])([0-9]*\\.?[0-9]+[eE][-+][0-9]+)", "(\\1)", x, perl = TRUE)
   .id <- function(ch) grepl("[A-Za-z0-9_.]", ch)
   repeat {
     .ch <- strsplit(x, "", fixed = TRUE)[[1]]

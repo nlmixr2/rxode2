@@ -371,7 +371,8 @@
   difference in time, whose step grew with the event time.  The Jacobian
   column fallback also uses the sensitivity rows instead of a central
   difference of `dydt`.  The time derivative includes a covariate's
-  interpolation slope (`covsInterpolation = "linear"`) when the right-hand
+  interpolation slope (`covsInterpolation = "linear"`, `"spline"` or
+  `"pchip"`, also for a covariate listed in `calcSens`) when the right-hand
   side reads the covariate, an `if`/`else` condition counts as locally
   constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
   `podo()` and `transit()` terms map to their C helpers, and every power is

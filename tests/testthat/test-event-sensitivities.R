@@ -1774,6 +1774,55 @@ rxTest({
     d <- d[order(d$time, -d$evid), ]
     expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "linear"), 1e-8)
     expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "locf"), 1e-8)
+    # a smooth covariate, and the bend between knots
+    d$WT <- 50 + 4 * d$time + 0.3 * d$time^2
+    expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "spline"), 1e-8)
+    expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "pchip"), 1e-8)
+  })
+
+  test_that("second-order moving-lag row keeps the slope of a covariate that is also a calcSens parameter", {
+    ode <- "
+      alag(center) <- exp(tlag)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center * WT / 70 - vm * center^2
+    "
+    pars <- c(ka = 0.6, cl = 1.1, v = 3.3, vm = 1e-3, tlag = -0.5)
+    ob <- seq(0.37, 12, by = 0.5)
+    d <- data.frame(
+      id = 1,
+      time = c(0, 6, ob),
+      evid = c(1, 1, rep(0, length(ob))),
+      amt = c(100, 50, rep(0, length(ob))),
+      cmt = 2
+    )
+    d$WT <- 50 + 4 * d$time
+    d <- d[order(d$time, -d$evid), ]
+    .s2 <- function(s) {
+      m <- rxode2(ode, calcSens = s, calcSens2 = "tlag", eventSens = "jump")
+      rxSolve(
+        m,
+        d,
+        pars,
+        atol = 1e-13,
+        rtol = 1e-13,
+        method = "dop853",
+        covsInterpolation = "linear",
+        returnType = "data.frame",
+        addCov = FALSE
+      )$rx__sens_center_BY_tlag_BY_tlag__
+    }
+    a <- .s2("tlag")
+    expect_gt(max(abs(a)), 1)
+    expect_equal(.s2(c("tlag", "WT")), a, tolerance = 1e-8)
+  })
+
+  test_that(".rxEventSensCExpr: signed exponents and dotted state names", {
+    expect_equal(.rxEventSensCPow("x^1e-3"), "Rx_pow(x, (1e-3))")
+    expect_equal(.rxEventSensCPow("1.5e-3^x"), "Rx_pow((1.5e-3), x)")
+    expect_equal(
+      .rxEventSensCExpr("tlast(axb) + tlast(a.b)", character(0), c(a.b = 1L, axb = 2L)),
+      "_tlast1(1) + _tlast1(0)"
+    )
   })
 
   test_that("second-order moving-lag row with if (t > c) in the right-hand side", {
