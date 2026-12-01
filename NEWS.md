@@ -747,6 +747,7 @@
   Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
   mtime` ignored the switch (the other dense methods only found it by step
   rejection).
+
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
