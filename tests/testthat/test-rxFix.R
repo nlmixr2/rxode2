@@ -312,9 +312,9 @@ rxTest({
       })
     }
     expect_error(.res <- rxFixPop(f), NA)
-    expect_equal(deparse1(.res$lstExpr[[2]]), "a <- -(-0.35)")
-    expect_equal(deparse1(.res$lstExpr[[3]]), "b <- -(-0.5)^2")
-    expect_equal(deparse1(.res$lstExpr[[4]]), "c1 <- 3^(-0.5)")
+    expect_identical(.res$lstExpr[[2]], bquote(a <- -(.(-0.35))))
+    expect_identical(.res$lstExpr[[3]], bquote(b <- -(.(-0.5))^2))
+    expect_identical(.res$lstExpr[[4]], bquote(c1 <- 3^(.(-0.5))))
     expect_equal(eval(.res$lstExpr[[3]][[3]]), -0.25)
 
     g <- function() {

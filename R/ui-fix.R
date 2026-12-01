@@ -4,7 +4,8 @@
 #' (`-lsd` becomes `--0.3`, `-k^2` becomes `--0.5^2`), which is a syntax error
 #' or changes the precedence.
 #' @param call call whose arguments were already substituted
-#' @return `call` with negative numeric operands wrapped in `(`
+#' @return `call` with negative numeric operands wrapped in
+#'   parentheses
 #' @noRd
 .rxFixPopParen <- function(call) {
   if (!is.name(call[[1]]) || !(as.character(call[[1]]) %in% c("-", "+", "*", "/", "^", "**"))) {
