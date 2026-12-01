@@ -852,6 +852,7 @@ rxMemoryEstimate <- function(
   # device memory, not host RAM: an attribute, so the list keeps its shape
   if (!is.null(.gpuMem)) {
     attr(.ret, "gpuDeviceBytes") <- .gpuMem[["gpuDevice"]]
+    attr(.ret, "gpuBatch") <- attr(.gpuMem, "batch")
   }
   attr(.ret, "summary") <- .summary
   .ret
@@ -867,7 +868,7 @@ rxMemoryEstimate <- function(
   # Dividing them by the subject count would understate the chunk, and would
   # keep understating it however small the chunks got.  Take them off the top.
   # A GPU method's per-slot buffers stop growing at gpuBatch slots, so they
-  # are fixed too.
+  # are fixed for a chunk of at least gpuBatch subjects.
   .fixedNames <- c(
     "indLinExpCache",
     "indLinWork",
@@ -880,13 +881,37 @@ rxMemoryEstimate <- function(
     # per thread, not per subject
     "subjConst"
   )
-  .fixed <- sum(vapply(.est[intersect(names(.est), .fixedNames)], as.numeric, numeric(1)))
-  .memPerSub <- (as.numeric(.est$total) - .fixed) / max(1L, .est$effectiveSubs)
-  .avail <- .est$freeRamBytes * safetyFactor - .fixed
-  if (.memPerSub <= 0 || .avail <= 0) {
-    return(1L)
+  # subjects that fit beside the fixed buffers of an estimate
+  .fit <- function(.e) {
+    .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1L, .e$effectiveSubs)
+    .avail <- .est$freeRamBytes * safetyFactor - .fixed
+    if (.memPerSub <= 0 || .avail <= 0) {
+      return(0)
+    }
+    floor(.avail / .memPerSub)
   }
-  max(1L, as.integer(floor(.avail / .memPerSub)))
+  .n <- .fit(.est)
+  # A chunk below gpuBatch allocates only its own slots (and threads), so the
+  # slot buffers scale with it there: find the largest such chunk that fits
+  # with its buffers sized for it
+  .batch <- attr(.est, "gpuBatch")
+  if (!is.null(.batch) && .n < .batch) {
+    .lo <- 0
+    .hi <- .batch
+    while (.hi - .lo > 1) {
+      .mid <- (.lo + .hi) %/% 2
+      .ctl <- control
+      .ctl$gpuBatch <- .mid
+      if (.fit(rxMemoryEstimate(summary, model = model, control = .ctl)) >= .mid) {
+        .lo <- .mid
+      } else {
+        .hi <- .mid
+      }
+    }
+    .n <- .lo
+  }
+  max(1L, as.integer(min(.n, .Machine$integer.max)))
 }
 
 #' @export

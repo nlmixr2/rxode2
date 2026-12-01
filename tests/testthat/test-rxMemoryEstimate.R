@@ -865,7 +865,7 @@ rxTest({
     expect_error(.rxGpuCheckDeviceMem0(1e12, c(1e12, NA), 1L, 512L, .big), "device memory")
   })
 
-  test_that("the out-of-memory chunk size counts a GPU method's slot buffers as fixed", {
+  test_that("the out-of-memory chunk size sizes a GPU method's slot buffers per chunk (#1988)", {
     .m <- rxode2({
       d / dt(depot) <- -ka * depot
       d / dt(center) <- ka * depot - cl / v * center
@@ -874,11 +874,41 @@ rxTest({
     .ev <- as.data.frame(et(amt = 100, ii = 12, addl = 2) |> et(seq(0, 24, by = 4)) |> et(id = 1:2000))
     .ctl <- rxControl(method = "gpuT54", gpuBackend = "cpu", gpuBatch = 512L, cores = 2L)
     .est <- rxMemoryEstimate(.ev, model = .m, control = .ctl)
+    .gpuNames <- c("gpuHostWork", "gpuHostState", "gpuSlotWork", "gpuStage")
     ## the names .rxOomChunkSize() takes off the top are the estimate's own
-    expect_true(all(c("extraDosing", "gpuHostWork", "gpuHostState", "gpuSlotWork", "gpuStage") %in% names(.est)))
-    ## with no RAM to spare beyond the slot buffers, one subject at a time
-    local_mocked_bindings(.getFreeRamBytes = function() as.numeric(.est$gpuHostWork))
+    expect_true(all(c("extraDosing", .gpuNames) %in% names(.est)))
+    expect_equal(attr(.est, "gpuBatch"), 512L)
+    .fixedOf <- function(e) {
+      .nm <- c("indLinExpCache", "indLinWork", "extraDosing", .gpuNames, "subjConst")
+      sum(vapply(e[intersect(names(e), .nm)], as.numeric, numeric(1)))
+    }
+    ## memory a chunk of n subjects needs: its slot buffers are sized for n
+    .need <- function(n) {
+      .c <- .ctl
+      .c$gpuBatch <- n
+      .e <- rxMemoryEstimate(.ev, model = .m, control = .c)
+      .fixed <- .fixedOf(.e)
+      .fixed + n * (as.numeric(.e$total) - .fixed) / .e$effectiveSubs
+    }
+    ## the full batch's slot buffers alone exceed the free RAM, yet a chunk of
+    ## fewer subjects, with fewer slots, fits
+    .free <- as.numeric(.est$gpuHostWork)
+    local_mocked_bindings(.getFreeRamBytes = function() .free)
+    .n <- .rxOomChunkSize(.m, .ev, .ctl)
+    expect_gt(.n, 1L)
+    expect_lt(.n, 512L)
+    expect_lte(.need(.n), 0.8 * .free)
+    expect_gt(.need(.n + 1L), 0.8 * .free)
+    ## with no RAM to spare, one subject at a time
+    .free <- 1
     expect_equal(.rxOomChunkSize(.m, .ev, .ctl), 1L)
+    ## at or above gpuBatch the slot buffers stay fixed at gpuBatch slots
+    .free <- 1e12
+    .fixed <- .fixedOf(.est)
+    expect_equal(
+      .rxOomChunkSize(.m, .ev, .ctl),
+      as.integer(floor((0.8 * .free - .fixed) / ((as.numeric(.est$total) - .fixed) / .est$effectiveSubs)))
+    )
   })
 
   test_that("an adjoint expansion's ss backward work is in the estimate (rxMemoryAdjointComponents_)", {

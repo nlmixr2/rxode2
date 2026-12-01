@@ -878,6 +878,10 @@
 - A chunked GPU solve (`rxSolve(file =)` with a GPU method) now sizes each
   chunk's GPU batch and thread count for that chunk's subjects; before, every
   chunk ran with the slots and `cores` of the whole dataset (#1988).
+- The automatic chunk size of a GPU solve (`rxSolve(file =)` without
+  `chunkSize =`) now sizes the GPU slot buffers for the chunk below
+  `gpuBatch` subjects; before, it charged the whole dataset's `gpuBatch` slots
+  as fixed, so a large dataset could fall to one subject per chunk (#1988).
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
