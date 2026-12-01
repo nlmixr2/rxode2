@@ -68,9 +68,13 @@ static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
   const rksTableau &T = rksTableauCached(H.xtab);
   const rkRetraceCols &C = rkRetraceColsFor(H.xtab);
   const int s = T.s, nB = B.nB, nb = H.nb, nx = C.off[s];
-  // work: abar (one row per stage), the stage costate kbar, the step's start lambda, h a_li
+  // work: abar (one row per stage that feeds an earlier one), the stage costate kbar, the step's start costate, h a_li
   rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nB + (size_t)nx);
   double *abar = B.K.data(), *kb = abar + (size_t)s * nB, *lam1 = kb + nB, *hl = lam1 + nB;
+  static thread_local std::vector<const double *> lpv;
+  if ((int)lpv.size() < nx) lpv.resize(nx);
+  const double **lp = lpv.data();
+  for (int x = 0; x < nx; ++x) lp[x] = abar + (size_t)C.l[x] * nB;   // the later stages' abar rows, by column entry
   double *mu = z + nB;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
@@ -80,14 +84,15 @@ static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
     for (int i = s - 1; i >= 0; --i) {
       const double hbi = h * T.b[i];
       const int x0 = C.off[i], nl = C.off[i + 1] - x0;
+      const double *const *lq = lp + x0, *hx = hl + x0;
       for (int e = 0; e < nB; ++e) {
         double v = hbi * lam1[e];
-        for (int x = 0; x < nl; ++x) v += hl[x0 + x] * abar[(size_t)C.l[x0 + x] * nB + e];
+        for (int x = 0; x < nl; ++x) v += hx[x] * lq[x][e];
         kb[e] = v;
       }
-      const double *Yi = i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb;
-      double *ab = abar + (size_t)i * nB;
-      B.vjp->eval(t0 + T.c[i] * h, Yi, kb, ab, mu);
+      B.vjp->eval(t0 + T.c[i] * h, i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb, kb, NULL, mu);   // J^T kbar stays in the companion's buffer
+      const double *ab = B.vjp->dbuf.data() + nB;
+      if (C.cany[i]) std::copy(ab, ab + nB, abar + (size_t)i * nB);
       for (int e = 0; e < nB; ++e) z[e] += ab[e];
     }
   }
