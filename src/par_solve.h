@@ -20,6 +20,10 @@ extern "C" {
 #include "rxode2lincmtLink.h"
 #include "solveDiag.h"
 
+void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
+// rxSolve(resetCancelsPending=) (rxData.cpp)
+extern int resetCancelsPending_global;
+
 void par_rkf78(rx_solve *rx);
 // Marks the start of a u_inis() initialization pass (rxthreefry.cpp)
 extern "C" void rxEtaPreIniStart(void);
@@ -173,6 +177,57 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
   static inline void rxNewindAfterRecord(rx_solving_options_ind *ind, int i) {
     if (i < 0) ind->_newind = rxNewindFirstResort(ind);
     else ind->_newind = (i == 0 && getEvid(ind, ind->ix[0]) == 9) ? 1 : 2;
+  }
+  // Is record `r` a dose whose record comes before the reset record `reset`?
+  // (rxSolve(resetCancelsPending=TRUE), see cancelPendingPriorDoses())
+  static inline int isPriorDoseRecord(rx_solving_options_ind *ind, int r,
+                                      int reset, double tReset) {
+    if (r < 0 || !isDose(getEvid(ind, r))) return 0;
+    double tRec = getAllTimes(ind, r);
+    return tRec < tReset || (tRec == tReset && r < reset);
+  }
+  // Ignore dose record `r` at the reset at ix position `pos`, with its
+  // infusion's stop.
+  static inline void ignoreDoseAtReset(rx_solving_options_ind *ind, rx_solve *rx,
+                                       rx_solving_options *op, int r, int pos,
+                                       int neq) {
+    int l = getDoseNumberFromIndexAny(ind, r);
+    if (l < 0) return;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
+    if (isInfusionStartRecord(wh0, whI) && cmt >= 0 && cmt < neq) {
+      int e = getInfusionStopDoseNumber(ind, rx, op, r, cmt, whI);
+      if (e >= 0) ignoreStopAfter(ind, pos, e);
+    }
+    pushIgnoredDose(l, ind);
+  }
+  // Final dose-tracking reset and sort of iniSubject()
+  static inline void iniSubjectFinish(int inLhs, int ncmt,
+                                      rx_solving_options_ind *ind,
+                                      rx_solving_options *op) {
+		ind->_newind = 1;
+		ind->dosenum = 0;
+		ind->tlast = NA_REAL;
+		ind->tfirst = NA_REAL;
+		ind->curDose = NA_REAL;
+		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
+			ind->solved = -1;
+		}
+    if (inLhs == 0 || op->neq == 0) {
+      // Sort for solving (inLhs==0), or for LHS-only models (neq==0) where no
+      // ODE solver ran.  When inLhs==1 and neq>0 the ODE solve loop already ran
+      // sortInd and may have re-sorted for state-dep lag; preserve that order so
+      // getSolve(i) positions in rxode2_df agree with the solve loop.
+      sortInd(ind);
+      if (inLhs == 0) ind->_newind = rxNewindFirst(ind);
+      // Note: op->badSolve is NOT checked here -- it is a shared global flag.
+      // In parallel mode another thread's failed solve would prevent THIS
+      // individual from initializing.  Bad-solve state is handled per-individual
+      // via localBadSolve / *rc in the caller.
+    }
+    ind->mainSorted = 1;
+		ind->ixds=ind->idx=0;
+    if (ncmt) ind->pendingDosesN[0] = 0;
   }
 
 	static inline int iniSubject(int solveid, int inLhs, rx_solving_options_ind *ind, rx_solving_options *op, rx_solve *rx,
@@ -376,60 +431,16 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
       // ind->mtime[evid-10] so using the correct final time is essential for the
       // output dataframe to show the actual event time, not the trigger time.
     }
-		ind->_newind = 1;
-		ind->dosenum = 0;
-		ind->tlast = NA_REAL;
-		ind->tfirst = NA_REAL;
-		ind->curDose = NA_REAL;
-		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
-			ind->solved = -1;
-		}
-    if (inLhs == 0 || op->neq == 0) {
-      // Sort for solving (inLhs==0), or for LHS-only models (neq==0) where no
-      // ODE solver ran.  When inLhs==1 and neq>0 the ODE solve loop already ran
-      // sortInd and may have re-sorted for state-dep lag; preserve that order so
-      // getSolve(i) positions in rxode2_df agree with the solve loop.
-      sortInd(ind);
-      if (inLhs == 0) ind->_newind = rxNewindFirst(ind);
-      // Note: op->badSolve is NOT checked here -- it is a shared global flag.
-      // In parallel mode another thread's failed solve would prevent THIS
-      // individual from initializing.  Bad-solve state is handled per-individual
-      // via localBadSolve / *rc in the caller.
-    }
-    ind->mainSorted = 1;
-		ind->ixds=ind->idx=0;
-    if (ncmt) ind->pendingDosesN[0] = 0;
+    iniSubjectFinish(inLhs, ncmt, ind, op);
 		return 1;
 	}
-  extern int resetCancelsPending_global;
   // rxSolve(resetCancelsPending=TRUE): NONMEM cancels prior doses at a reset
   // (rxode2#1720).  A dose whose record comes before the reset at ix position
   // `pos` (an earlier record time, or the same time and translated first) but
   // that is processed after it -- a lagged dose -- is ignored, with its
   // infusion's stop; etTrans() already dropped the addl repeats.  A reset
   // pushed while solving is translated last, hence the record-time test.
-  // Is record `r` a dose whose record comes before the reset record `reset`?
-  static inline int isPriorDoseRecord(rx_solving_options_ind *ind, int r,
-                                      int reset, double tReset) {
-    if (r < 0 || !isDose(getEvid(ind, r))) return 0;
-    double tRec = getAllTimes(ind, r);
-    return tRec < tReset || (tRec == tReset && r < reset);
-  }
-  // Ignore dose record `r` at the reset at ix position `pos`, with its
-  // infusion's stop.
-  static inline void ignoreDoseAtReset(rx_solving_options_ind *ind, rx_solve *rx,
-                                       rx_solving_options *op, int r, int pos,
-                                       int neq) {
-    int l = getDoseNumberFromIndexAny(ind, r);
-    if (l < 0) return;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(getEvid(ind, r), &wh, &cmt, &wh100, &whI, &wh0);
-    if (isInfusionStartRecord(wh0, whI) && cmt >= 0 && cmt < neq) {
-      int e = getInfusionStopDoseNumber(ind, rx, op, r, cmt, whI);
-      if (e >= 0) ignoreStopAfter(ind, pos, e);
-    }
-    pushIgnoredDose(l, ind);
-  }
+  // The helpers isPriorDoseRecord()/ignoreDoseAtReset() are above iniSubject().
   static inline void cancelPendingPriorDoses(rx_solving_options_ind *ind,
                                              rx_solve *rx, rx_solving_options *op,
                                              int pos, int neq) {
@@ -445,6 +456,26 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
       }
     }
   }
+  // Turn every compartment on with no running infusion rate at a reset.
+  static inline void resetInfusionRatesAndOn(rx_solving_options_ind *ind, int neq) {
+    for (unsigned int j = neq; j--;) {
+      ind->InfusionRate[j] = 0;
+      ind->on[j] = 1;
+      ind->cacheME=0;
+    }
+  }
+  // Reset dose-tracking after time reset so tad is never negative post-reset.
+  // Any dose that fires after this EVID=3 re-establishes tlast from scratch.
+  static inline void resetDoseTracking(rx_solving_options_ind *ind,
+                                       rx_solving_options *op) {
+    int _ncmt = op->neq + op->extraCmt;
+    for (int _j = _ncmt; _j--;) {
+      ind->tlastS[_j]   = NA_REAL;
+      ind->curDoseS[_j] = NA_REAL;
+    }
+    ind->tlast   = NA_REAL;
+    ind->curDose = NA_REAL;
+  }
   static inline void handleEvid3(rx_solving_options_ind *ind, rx_solving_options *op,
                                  rx_solve *rx, int *neq, double *xp, double *xout,
                                  double *yp, int *idid, t_update_inis u_inis) {
@@ -453,30 +484,23 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
     if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; }
-    for (unsigned int j = neq[0]; j--;) {
-      ind->InfusionRate[j] = 0;
-      ind->on[j] = 1;
-      ind->cacheME=0;
-    }
+    resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
     memcpy(yp, op->inits, neq[0]*sizeof(double));
-    u_inis(neq[1], yp); // Update initial conditions @ current time
+    // cmt(0) reads the reset record's covariates, as NONMEM re-runs $PK on
+    // it (rxode2#1587); _inis() would otherwise reload them at t = 0
+    _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
+    ind->_update_par_ptr_in = 1;
+    u_inis(neq[1], yp);
+    ind->_update_par_ptr_in = 0;
     if (rx->istateReset) *idid = 1;
     *xout -= rx->maxShift;
     *xp = *xout;
     ind->linCmtAlast = yp ;
     linCmtOriginReset(ind);
     ind->ixds++;
-    // Reset dose-tracking after time reset so tad is never negative post-reset.
-    // Any dose that fires after this EVID=3 re-establishes tlast from scratch.
-    int _ncmt = op->neq + op->extraCmt;
-    for (int _j = _ncmt; _j--;) {
-      ind->tlastS[_j]   = NA_REAL;
-      ind->curDoseS[_j] = NA_REAL;
-    }
-    ind->tlast   = NA_REAL;
-    ind->curDose = NA_REAL;
+    resetDoseTracking(ind, op);
     _esTlReset(ind, neq[0]);
   }
 
@@ -565,6 +589,24 @@ struct rxStepKeeper {
   }
 };
 
+// Sort the pending extra doses by time, then evid, then push order.
+static inline void sortExtraDoses(rx_solving_options_ind *ind) {
+  SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
+       [ind](int a, int b){
+         double timea = ind->extraDoseTime[a],
+           timeb = ind->extraDoseTime[b];
+         if (timea == timeb) {
+           int evida = ind->extraDoseEvid[a],
+             evidb = ind->extraDoseEvid[b];
+           if (evida == evidb){
+             return a < b;
+           }
+           return evida < evidb;
+         }
+         return timea < timeb;
+       });
+}
+
 // Returns 1 when the next extra dose lies in [xp, xout]; callers loop until it
 // returns 0, since an extra dose left for the next interval falls before xp and
 // is skipped.
@@ -582,21 +624,7 @@ static inline int handleExtraDose(int *neq,
                                   void *ctx) {
   if (ind->extraDoseN[0] > ind->idxExtra) {
     if (ind->extraSorted == 0) {
-      // do sort
-      SORT(ind->extraDoseTimeIdx + ind->idxExtra, ind->extraDoseTimeIdx + ind->extraDoseN[0],
-           [ind](int a, int b){
-             double timea = ind->extraDoseTime[a],
-               timeb = ind->extraDoseTime[b];
-             if (timea == timeb) {
-               int evida = ind->extraDoseEvid[a],
-                 evidb = ind->extraDoseEvid[b];
-               if (evida == evidb){
-                 return a < b;
-               }
-               return evida < evidb;
-             }
-             return timea < timeb;
-           });
+      sortExtraDoses(ind);
       ind->extraSorted=1;
       ind->idxExtra=0;
     }
@@ -619,14 +647,7 @@ static inline int handleExtraDose(int *neq,
         (isSameTimeOp(time, xout) || time <= xout)) {
       bool ignore = true;
       while (ignore && time <= xout) {
-        ignore=false;
-        for (int i = 0; i < ind->ignoredDosesN[0]; ++i) {
-          int curIdx = ind->ignoredDoses[i];
-          if (curIdx < 0 && -1-curIdx == trueIdx) {
-            ignore = true;
-            break;
-          }
-        }
+        ignore = isIgnoredExtraDose(ind, trueIdx) != 0;
         if (ignore) {
           ind->idxExtra++;
           if (ind->idxExtra < ind->extraDoseN[0]) {
