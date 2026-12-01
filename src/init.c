@@ -313,6 +313,8 @@ SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
 void rxode2AdjointTrajSweep(double *tg, double *J, double *dP, int ns, int np, int nt, int *outK, int nOut, int *stateIdx, int nStates, double *result, int nCj, int *cjK, int *cjCmt, double *cjAlpha, int nDual, int *dualK, double *dualW, double *dualC);
 SEXP _rxode2_rxAdjointTrajSweep(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAutoStats(SEXP);
+SEXP _rxode2_rxAutoFreeze(SEXP, SEXP);
 SEXP _rxode2_rxExpandGrid_(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxExpandSens_(SEXP, SEXP);
 SEXP _rxode2_rxExpandSens2_(SEXP, SEXP, SEXP);
@@ -1182,6 +1184,8 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjSeedFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedFixedSet, 3},
     {"_rxode2_rxAdjSeedFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedFixedGet, 0},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
+    {"_rxode2_rxAutoStats", (DL_FUNC) &_rxode2_rxAutoStats, 1},
+    {"_rxode2_rxAutoFreeze", (DL_FUNC) &_rxode2_rxAutoFreeze, 2},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},
     {"_rxode2_rxPriorOmegaToCholOmegaInvGrad", (DL_FUNC) &_rxode2_rxPriorOmegaToCholOmegaInvGrad, 2},

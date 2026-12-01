@@ -19,6 +19,12 @@
   include the exact discrete lag term in the seeded backward sweep, so
   `.rxAdjointSeeded()` gradients of models with lag times match finite
   differences of the same fixed-step map.  Plain solves are unchanged.
+- New discrete-adjoint method `autos`: `dop853s` steps with a per-step switch to
+  Radau IIA5 when the stability limit holds the explicit step well below the
+  error-controlled one (and back when the stiff step costs more).  The gradient
+  from `.rxAdjointSeeded()` is the exact derivative of the step sequence the
+  solve took, switch points included.  Plain (unexpanded) models solve with it
+  too.  Steady-state dosing is declined in the adjoint.
 - The adaptive explicit `s` methods (`dop853s`, `dop5s`, `ck54s`, ...) carry their step
   size across output times instead of restarting from a hundredth of the interval at every
   observation, and `dop853s` uses DOP853's error estimate and step control, so it takes about as

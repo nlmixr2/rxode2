@@ -9571,6 +9571,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       case 210: // dop5s     -- discrete-adjoint adaptive Dormand-Prince 5(4)
       case 225: // rk43s     -- discrete-adjoint adaptive Runge-Kutta 4(3)
       case 200: // dop853s   -- discrete-adjoint adaptive Dormand-Prince 8(5,3)
+      case 250: // autos     -- dop853s / Radau IIA5 per-step switch
       case 207: // ck54s     -- discrete-adjoint adaptive Cash-Karp 5(4)
       case 265: // bs32s     -- discrete-adjoint adaptive Bogacki-Shampine 3(2)
       case 227: // vern65s   -- discrete-adjoint adaptive Verner 6(5)
@@ -10079,6 +10080,7 @@ extern "C" void par_solve(rx_solve *rx) {
       case 210: // dop5s
       case 225: // rk43s
       case 200: // dop853s
+      case 250: // autos     -- dop853s / Radau IIA5 per-step switch
       case 207: // ck54s
       case 265: // bs32s
       case 227: // vern65s
