@@ -27,6 +27,7 @@ struct cvode_ctx_t {
   cvode_rhs_fn_t  rhs;
   void           *rhs_data;
   double          tret;   // time at end of last CV_ONE_STEP (dense output)
+  long int        mxstep; // the per-call step limit (CV_ONE_STEP calls do not count against it)
 };
 
 static int cvode_rhs_wrapper(sunrealtype t, N_Vector y, N_Vector ydot,
@@ -97,7 +98,8 @@ cvode_ctx_t *cvode_ctx_create(int neq, double *yp, double *atol, double rtol,
 
   if (hmin > 0.0) CVodeSetMinStep(ctx->mem, (sunrealtype)hmin);
   if (hmax > 0.0) CVodeSetMaxStep(ctx->mem, (sunrealtype)hmax);
-  CVodeSetMaxNumSteps(ctx->mem, (long int)(mxstep > 0 ? mxstep : 5000));
+  ctx->mxstep = (long int)(mxstep > 0 ? mxstep : 5000);
+  CVodeSetMaxNumSteps(ctx->mem, ctx->mxstep);
 
   switch (lin_type) {
   case 3:
@@ -146,7 +148,8 @@ void rkContAcc(double t, const double *y);
 static int cvode_go(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
   if (!rkContRecOn()) return CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
   int ret;
-  for (;;) {
+  for (long int nst = 0;; ++nst) {
+    if (nst >= ctx->mxstep) { ret = CV_TOO_MUCH_WORK; break; }   // the plain call's mxstep limit
     ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_ONE_STEP);
     if (ret < 0) break;
     if (*tret >= tout) {
