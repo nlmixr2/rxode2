@@ -906,10 +906,15 @@ static int seIfelseToR(const char **a, int n) {
       unsigned char ch = (unsigned char)*p;
       if (ch == '"' || ch == '\'' || ch == '`') return 1;
       if (isdigit(ch) || ch == '.') {
-        /* a number, exponent included */
-        while (isalnum((unsigned char)*p) || *p == '.' ||
-               ((*p == '-' || *p == '+') && (p[-1] == 'e' || p[-1] == 'E'))) {
-          p++;
+        /* a number: digits and dots, then an exponent only when digits follow */
+        while (isdigit((unsigned char)*p) || *p == '.') p++;
+        if (*p == 'e' || *p == 'E') {
+          const char *q = p + 1;
+          if (*q == '+' || *q == '-') q++;
+          if (isdigit((unsigned char)*q)) {
+            p = q;
+            while (isdigit((unsigned char)*p)) p++;
+          }
         }
         continue;
       }
@@ -923,7 +928,11 @@ static int seIfelseToR(const char **a, int n) {
         for (j = 0; j < (int)(sizeof(bad) / sizeof(bad[0])); j++) {
           if (strlen(bad[j]) == len && strncmp(st, bad[j], len) == 0) return 1;
         }
-        if (*p == '(') continue;
+        {
+          const char *q = p;
+          while (*q == ' ' || *q == '\t') q++;
+          if (*q == '(') continue;
+        }
         for (j = 0; j < (int)(sizeof(cnst) / sizeof(cnst[0])); j++) {
           if (strlen(cnst[j]) == len && strncmp(st, cnst[j], len) == 0) isCnst = 1;
         }

@@ -66,7 +66,13 @@ rxTest({
       "ifelse(a, b)",
       "Derivative(ifelse(c, a, b), a)",
       "Derivative(ifelse(c, a^2, b), c)",
-      "Derivative(ifelse(c, a^2, b), a, a)"
+      "Derivative(ifelse(c, a^2, b), a, a)",
+      "a + Derivative(ifelse(rxGt(2, 1), x, y), x)",
+      "2*Derivative(ifelse(rxGt(80, 70), eta, 0), eta)",
+      "Derivative(ifelse(rxGt(2, 1), x, y), y) + 1",
+      "a + Derivative(ifelse(x, rxGt(2, 1), 0), x)",
+      "ifelse(a, b, rx_f_1_.e + NA*x)",
+      "a + exp(rxGt(2, 1))"
     )
     .c <- .rxFromSEC(.in)
     .rr <- vapply(.in, .r, character(1), USE.NAMES = FALSE)

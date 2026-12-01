@@ -42,6 +42,7 @@ typedef struct {
 } seEval;
 
 static double seEvalAdd(seEval *s);
+static void seEvalSkipArgs(seEval *s);
 static double seEvalUnary(seEval *s);
 
 static void seEvalWs(seEval *s) {
@@ -89,7 +90,16 @@ static double seEvalParen(seEval *s) {
   s->p++;
   double v = seEvalAdd(s);
   seEvalWs(s);
-  if (*s->p != ')') { seEvalSt(s, 1); return 0; }
+  if (*s->p != ')') {
+    /* a comparison or logical operator: R computes it, so unsure (#2002) */
+    if (*s->p != '\0' && strchr("<>=!&|", *s->p) != NULL) {
+      seEvalSt(s, 2);
+      seEvalSkipArgs(s);
+      return 0;
+    }
+    seEvalSt(s, 1);
+    return 0;
+  }
   s->p++;
   return v;
 }
