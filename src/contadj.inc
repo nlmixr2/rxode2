@@ -757,6 +757,25 @@ struct rkContPair {
     bindX(ind, cSub, np, eff);
     return true;
   }
+  // The programs depend on the layout only (pair map, hb, nh, structural zeros), not on the subject:
+  // the last pair is kept and copied, so a gradient builds them once, not per subject
+  void sandPrograms(const rk4sAdjSt &A, const std::vector<int> &spOff, const std::vector<int> &spC,
+                    const std::vector<int> &spT, const std::vector<char> &z0, const std::vector<char> &z1) {
+    static std::mutex mtx;
+    static std::vector<int> keyL, progL[2];
+    std::vector<int> key = {hbU, pv.nh, nBase, nDir};
+    key.insert(key.end(), A.pairPar.begin(), A.pairPar.begin() + nDir);
+    key.insert(key.end(), A.pairTan.begin(), A.pairTan.begin() + (size_t)nDir * nBase);
+    key.insert(key.end(), z1.begin(), z1.end());
+    {
+      std::lock_guard<std::mutex> lk(mtx);
+      if (key == keyL) { prog[0] = progL[0]; prog[1] = progL[1]; return; }
+    }
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, prog[0]);
+    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, prog[1]);
+    std::lock_guard<std::mutex> lk(mtx);
+    keyL.swap(key); progL[0] = prog[0]; progL[1] = prog[1];
+  }
   // the x-only route: the pair companion over the leading hb states and its sandwich programs
   void bindX(rx_solving_options_ind *ind, int cSub, int np, int eff) {
     const rk4sAdjSt &A = rk4sAdj();
@@ -771,8 +790,7 @@ struct rkContPair {
     std::vector<char> z0(nzH, 0), z1 = z0;
     if (A.kern[1].kcall != NULL && A.kern[1].n == px.n)
       for (int h : A.kern[1].hz) if (h >= 0 && h < nzH) z1[h] = 1;
-    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, prog[0]);
-    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, prog[1]);
+    sandPrograms(A, spOff, spC, spT, z0, z1);
     rxMemResize(adjointSweep, px.dbuf, (size_t)px.hO + zs + 1, 0.0);   // room for the program's rows
     pxOn = true;
   }
