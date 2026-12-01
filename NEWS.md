@@ -391,6 +391,20 @@
   third order, so the third-order sensitivity states were silently wrong for a
   moving event.  Models with `f()` only, a constant `alag()`, or no modifier
   are unchanged.
+- With `eventSens = "jump"`, the second-order jump at a dose whose modeled
+  `alag()` moves with the parameter now takes the time derivative of the
+  saltation exactly (Jacobian-vector products from the sensitivity rows plus
+  the right-hand side's explicit time partial) instead of a central
+  difference in time, whose step grew with the event time.  The Jacobian
+  column fallback also uses the sensitivity rows instead of a central
+  difference of `dydt`.  The time derivative includes a covariate's
+  interpolation slope (`covsInterpolation = "linear"`) when the right-hand
+  side reads the covariate, an `if`/`else` condition counts as locally
+  constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
+  `podo()` and `transit()` terms map to their C helpers, and every power is
+  written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
+  A right-hand side with `delay()` is refused there (the instantaneous
+  Jacobian has no delayed-state term).
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.

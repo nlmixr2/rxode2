@@ -1698,6 +1698,130 @@ rxTest({
     expect_gt(max(abs(fdp)), 1)
   })
 
+  test_that("second-order moving-lag row is exact for a time-dependent nonlinear RHS at a late event", {
+    # d(saltation)/dtau needs J*f along the trajectory plus the explicit time
+    # partial; a time step proportional to |t| would be inexact here (t = 500)
+    ode <- "
+      alag(central) <- exp(tlag)
+      d/dt(depot)   = -ka * depot
+      d/dt(central) =  ka * depot - cl / v * central * (1 + 0.5 * sin(3 * t)) - vm * central^2
+    "
+    pars <- c(ka = 0.5, cl = 0.2, v = 10, vm = 0.003, tlag = log(0.5))
+    e <- et(amt = 100, time = 500, cmt = "central") |> et(seq(500.55, 505, by = 0.25))
+    m1 <- rxode2(ode, calcSens = "tlag", eventSens = "jump")
+    m2 <- rxode2(ode, calcSens = "tlag", calcSens2 = "tlag", eventSens = "jump")
+    .s <- function(m, p, v) {
+      rxSolve(m, e, p, atol = 1e-13, rtol = 1e-13, method = "dop853")[[v]]
+    }
+    s2 <- .s(m2, pars, "rx__sens_central_BY_tlag_BY_tlag__")
+    .fd <- function(h) {
+      p1 <- pars
+      p1["tlag"] <- pars["tlag"] + h
+      p2 <- pars
+      p2["tlag"] <- pars["tlag"] - h
+      (.s(m1, p1, "rx__sens_central_BY_tlag__") - .s(m1, p2, "rx__sens_central_BY_tlag__")) / (2 * h)
+    }
+    fd <- (4 * .fd(5e-4) - .fd(1e-3)) / 3
+    expect_gt(max(abs(fd)), 1)
+    expect_lt(max(abs(s2 - fd)) / max(abs(fd)), 1e-8)
+  })
+
+  # second-order moving-lag jumps vs a Richardson difference of the first order
+  .lagFd2 <- function(ode, pars, d, s, ci = "locf") {
+    m1 <- rxode2(ode, calcSens = s, eventSens = "jump")
+    m2 <- rxode2(ode, calcSens = s, calcSens2 = s, eventSens = "jump")
+    .s <- function(m, p) {
+      as.data.frame(rxSolve(
+        m,
+        d,
+        p,
+        atol = 1e-13,
+        rtol = 1e-13,
+        method = "dop853",
+        covsInterpolation = ci,
+        returnType = "data.frame",
+        addCov = FALSE
+      ))
+    }
+    s2 <- .s(m2, pars)
+    worst <- 0
+    for (r in s) {
+      .fd <- function(h) {
+        p1 <- pars
+        p1[r] <- pars[r] + h
+        p2 <- pars
+        p2[r] <- pars[r] - h
+        a <- .s(m1, p1)
+        b <- .s(m1, p2)
+        lapply(setNames(s, s), function(p) {
+          .c <- sprintf("rx__sens_center_BY_%s__", p)
+          (a[[.c]] - b[[.c]]) / (2 * h)
+        })
+      }
+      A <- .fd(1e-3)
+      B <- .fd(5e-4)
+      for (p in s) {
+        fd <- (4 * B[[p]] - A[[p]]) / 3
+        .c <- sprintf("rx__sens_center_BY_%s_BY_%s__", p, r)
+        if (!(.c %in% names(s2))) {
+          .c <- sprintf("rx__sens_center_BY_%s_BY_%s__", r, p)
+        }
+        worst <- max(worst, max(abs(s2[[.c]] - fd)) / max(1, max(abs(fd))))
+      }
+    }
+    worst
+  }
+
+  test_that("second-order moving-lag row includes a linearly interpolated covariate's slope", {
+    # the right-hand side of the lagged compartment reads WT, which changes
+    # inside each interval under linear interpolation: d(saltation)/dtau needs
+    # df/dWT * dWT/dt besides the explicit time partial
+    ode <- "
+      alag(center) <- exp(tlag)
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center * (WT / 70)^0.75 - vm * center^2
+    "
+    pars <- c(ka = 0.6, cl = 1.1, v = 3.3, vm = 1e-3, tlag = -0.5)
+    ob <- seq(0.37, 12, by = 0.5)
+    d <- data.frame(
+      id = 1,
+      time = c(0, 6, ob),
+      evid = c(1, 1, rep(0, length(ob))),
+      amt = c(100, 50, rep(0, length(ob))),
+      cmt = 2
+    )
+    d$WT <- 50 + 4 * d$time
+    d <- d[order(d$time, -d$evid), ]
+    expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "linear"), 1e-8)
+    expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl"), "locf"), 1e-8)
+  })
+
+  test_that("second-order moving-lag row with if (t > c) in the right-hand side", {
+    # the condition is locally constant: its time derivative is 0, not the
+    # smoothed step (whose `^` did not compile as C)
+    ode <- "
+      alag(center) <- exp(tlag)
+      if (t > 6.5) {
+        kx <- 0.2
+      } else {
+        kx <- 0
+      }
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center * (1 + kx) - vm * center^2
+    "
+    pars <- c(ka = 0.6, cl = 1.1, v = 3.3, vm = 1e-3, tlag = -0.5)
+    ob <- seq(0.37, 12, by = 0.5)
+    d <- data.frame(
+      id = 1,
+      time = c(0, 6, ob),
+      evid = c(1, 1, rep(0, length(ob))),
+      amt = c(100, 50, rep(0, length(ob))),
+      cmt = 2
+    )
+    d <- d[order(d$time, -d$evid), ]
+    expect_lt(.lagFd2(ode, pars, d, c("tlag", "cl")), 1e-8)
+  })
+
   test_that("second-order dtau/lag row: mirror compartment symmetry (Phase H1-dtau)", {
     # S^{p,q} and S^{q,p} must be identical (Schwarz).  Before the Leibniz
     # term was added, S^{tlag,tf} validated correctly (tlag drives alag, so
