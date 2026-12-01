@@ -92,6 +92,8 @@ rxTest({
     dop853 = list(method = "dop853", tol = 1e-10, fwd = 1e-9, fd = 1e-8),
     liblsoda = list(method = "liblsoda", tol = 1e-10, fwd = 1e-7, fd = 1e-8),
     rk4 = list(method = "rk4", tol = 1e-8, fwd = 1e-8, fd = 1e-8, hmin = 0.005),
+    dop54 = list(method = "dop54", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
+    vern65 = list(method = "vern65", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
     ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8)
   )
   .extra <- function(cf) if (is.null(cf$hmin)) list() else list(hmin = cf$hmin)
@@ -113,10 +115,36 @@ rxTest({
     }
   }
 
+  # the retrace plug-in (explicit Runge-Kutta forwards): the transpose of the forward's own steps
+  .retraceCfg <- c("dop853", "rk4", "dop54", "vern65")
+  test_that("retrace: explicit Runge-Kutta forwards agree with the generic walk to tolerance", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    for (.cn in .retraceCfg) {
+      .cf <- .cfg[[.cn]]
+      .rxContAdj(backward = "generic")
+      .gg <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
+      .rxContAdj(backward = "retrace")
+      .st <- .rxContAdj()
+      expect_equal(.st[4], 2)
+      .gr <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
+      expect_lt(.rel(.gr, .gg), 100 * .cf$tol)
+    }
+    .rxContAdj(backward = "retrace")
+  })
+
+  test_that("retrace: methods without a tableau take the generic walk and still work", {
+    .m <- .models$oral
+    .pp <- .prep(.m)
+    .r <- .seeded(.m, .pp, "bs", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fdGrad(.m, .pp)), 1e-6)
+  })
+
   test_that("continuous adjoint: 1 and 4 threads give identical gradients", {
     .m <- .models$tr
     .pp <- .prep(.m)
-    for (.cn in c("dop853", "liblsoda", "ros4")) {
+    for (.cn in c("dop853", "rk4", "dop54", "liblsoda", "ros4")) {
       .cf <- .cfg[[.cn]]
       .g1 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 1L)$grad
       .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad

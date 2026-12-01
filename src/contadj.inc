@@ -13,17 +13,22 @@
 // identity on lambda and a reset as a zeroing, and declines everything else (rk4sRefuse).
 //
 // The backward method of an interval is a property of the configuration (rkContBwdFor), never chosen while
-// solving: here every history is walked by one explicit Dormand-Prince 8(5,3) march on the forward's own step
-// mesh.
+// solving: every history is walked by one explicit Dormand-Prince 8(5,3) march on the forward's own step
+// mesh (the generic walk), or, with options(backward = "retrace") and a forward that recorded its stage data,
+// by that forward's retrace plug-in (adjRetraceRK.inc).
 
 static std::atomic<int> _rkContModeA(0);
 static double _rkContTolFac = 1.0;
 static int _rkContQuadErr = 1;
+// the backward of a forward that recorded plug-in data: 2 retrace plug-in (default), 1 generic walk
+static std::atomic<int> _rkContBwdMode(2);
 
-// .rxContAdj(): the settings before the change (mode, tolFac, quadErr); NULL / NA leave one unchanged
-extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+// .rxContAdj(): the settings before the change (mode, tolFac, quadErr, backward); NULL / NA leave one unchanged
+extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP bwdS) {
+  SEXP r = PROTECT(Rf_allocVector(REALSXP, 4));
   REAL(r)[0] = (double)_rkContModeA.load(); REAL(r)[1] = _rkContTolFac; REAL(r)[2] = (double)_rkContQuadErr;
+  REAL(r)[3] = (double)_rkContBwdMode.load();
+  if (!Rf_isNull(bwdS) && Rf_asInteger(bwdS) != NA_INTEGER) _rkContBwdMode = Rf_asInteger(bwdS) == 1 ? 1 : 2;
   if (!Rf_isNull(modeS)) _rkContModeA = Rf_asInteger(modeS);
   if (!Rf_isNull(tolS) && R_FINITE(Rf_asReal(tolS)) && Rf_asReal(tolS) > 0.0) _rkContTolFac = Rf_asReal(tolS);
   if (!Rf_isNull(quadS) && Rf_asInteger(quadS) != NA_INTEGER) _rkContQuadErr = Rf_asInteger(quadS);
@@ -36,9 +41,13 @@ bool rkContSeeded(void) { return rk4sSeedActive(); }
 // ---- forward history (solver-agnostic) ----
 // A list of accepted steps [lo, hi] of the leading nb states.  Step type nq: -1 dop853's dense output
 // rcont1..8 (8 nb doubles, origin t0, length h), -3 quintic Hermite c = [y0 f0 d0 y1 f1 d1] with d = f' = J f
-// (6 nb), >= 0 LSODA's Nordsieck polynomial of order nq (nq + 1 nb).
+// (6 nb), >= 0 LSODA's Nordsieck polynomial of order nq (nq + 1 nb), -4 a plug-in-only step: its start state
+// (nb), no interpolant.  A plug-in that retraces the forward's own steps also gets a per-step record (ex, xw
+// doubles per step, opaque to the core) and owns the history (plug).
+struct rkContPlug;
 struct rkContHist {
   int nb = 0;
+  std::vector<double> ex; int xw = 0, xtab = -1; const rkContPlug *plug = NULL;
   std::vector<double> lo, hi, t0, h, c, ih;   // ih: 1 / h
   std::vector<int> nq;
   std::vector<size_t> off;
@@ -54,6 +63,7 @@ struct rkContHist {
     const double *cp = &c[off[a]];
     const double s = (t - t0[a]) * ih[a];
     const int q = nq[a];
+    if (q == -4) { for (int i = 0; i < nbo; ++i) out[i] = cp[i]; return; }   // plug-in-only step: its start state
     if (q == -1) {
       const double s1 = 1.0 - s;
       const double *c1 = cp, *c2 = cp + nb, *c3 = cp + 2 * nb, *c4 = cp + 3 * nb, *c5 = cp + 4 * nb, *c6 = cp + 5 * nb,
@@ -78,6 +88,37 @@ struct rkContHist {
   }
 };
 
+// the tableau of a method code (rksGetTableau), cached per thread: the plug-ins read it once per interval.  A
+// reference stays valid until two other codes are fetched on the same thread.
+static const rksTableau &rksTableauCached(int method) {
+  static thread_local std::unique_ptr<rksTableau> tab[2];
+  static thread_local int code[2] = {INT_MIN, INT_MIN}, next = 0;
+  for (int i = 0; i < 2; ++i) if (code[i] == method) return *tab[i];
+  const int i = next; next ^= 1;
+  if (!tab[i]) tab[i].reset(new rksTableau);
+  *tab[i] = rksGetTableau(method); code[i] = method;
+  return *tab[i];
+}
+
+// ---- the backward-step plug-ins: one registration point ----
+// The core (adjoint ODE, seeds, jumps, declines) is written once; the backward step of one interval between
+// records is the generic walk (rkContMarch) or the plug-in of a forward that recorded its own stage data.  A
+// plug-in knows nothing about seeds, events or the history's interpolants: it gets one interval [ta, tb]
+// (steps [i0, i1) of the history) and the packed costate z = (lambda, mu), and returns z at ta.  Each plug-in
+// file registers itself once with rkContPlugAdd (adjRetraceRK.inc is the only one so far).
+struct rkContBwd;
+struct rkContPlug {
+  const char *name;
+  // per-step record width (doubles) of the forward (kind, op, nb leading states; native: the solver records itself)
+  // that this plug-in walks, 0 if it does not; *tab = its table id
+  int (*recWidth)(int kind, const rx_solving_options *op, int nb, bool native, int *tab);
+  // can the plug-in walk the interval [ta, tb]?  (false declines the subject: there is no fallback)
+  bool (*avail)(const rkContBwd &B, double ta, double tb);
+  void (*step)(rkContBwd &B, double ta, double tb, double *z);
+};
+static const rkContPlug *_rkContPlugs[4] = {NULL, NULL, NULL, NULL};
+static void rkContPlugAdd(const rkContPlug *p) { for (int i = 0; i < 4; ++i) if (_rkContPlugs[i] == NULL) { _rkContPlugs[i] = p; return; } }
+
 // The recording of one subject's forward (a thread solves one subject at a time).
 struct rkContSink {
   rkContHist H;
@@ -88,10 +129,14 @@ struct rkContSink {
   bool coarse = false;                        // a segment no step hook saw: no usable history
   int neq[2] = {0, 0}; int nOde = 0;
   t_dydt fn = NULL;
+  std::vector<double> xbuf, yPrev;            // plug-in record: the solver's stage buffer (native), the last step's end state
+  bool rec = false;                           // plug-in record rebuilt from the step points (explicit RK that is not dop853)
 };
 static thread_local rkContSink *_rkSink = NULL;
 
 bool rkContRecOn(void) { return _rkSink != NULL; }
+// dop853 computes its dense output unless a plug-in walks the stages
+bool rkContDense(void) { return _rkSink == NULL || _rkSink->H.xw <= 0; }
 int rkContNrd(void) { return _rkSink != NULL ? _rkSink->nb : 0; }
 // the solver's own dense output is the source (plain dop853)
 bool rkContNative(void) { return _rkSink != NULL && _rkSink->nat; }
@@ -116,6 +161,12 @@ bool rkContBegin(rx_solving_options *op0, int kind) {
   rkContSink &S = *_rkSink;
   S.nb = op->adjNbase; S.H.nb = S.nb; S.kind = kind;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
+  // the backward plug-in that walks this forward's own steps (fixed by the configuration and the forward's method)
+  if (_rkContBwdMode.load() == 2)
+    for (int i = 0; i < 4 && _rkContPlugs[i] != NULL && S.H.plug == NULL; ++i) {
+      const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab);
+      if (w > 0) { S.H.xw = w; S.H.plug = _rkContPlugs[i]; S.xbuf.assign((size_t)w, 0.0); S.rec = kind == 0 && !S.nat; }
+    }
   return true;
 }
 
@@ -183,6 +234,46 @@ static void rkContMaterialize(rkContSink &S) {
     pf.swap(cf); pd.swap(cd);
   }
 }
+// the step points (tt, yy) of an explicit Runge-Kutta forward as plug-in-only steps (type -4: the start state) with
+// their record: the stage arguments Y_1 .. Y_{s-1} of the method's own tableau, rebuilt from the step's start state
+// and length (s - 1 right-hand sides per step).  The step end is checked against the recorded one; a step the
+// tableau does not reproduce (a solver step that is not one tableau step) gets a NaN record and the subject is
+// declined by the plug-in's avail.
+static void rkContMaterializeStages(rkContSink &S, const rksTableau &T) {
+  const int nb = S.nb, n = std::max(S.nOde, nb), s = T.s;
+  std::vector<double> yf((size_t)n + 2, 0.0), ff(yf.size(), 0.0), k((size_t)s * nb), Y((size_t)s * nb), y1((size_t)nb);
+  rkContHist &H = S.H;
+  for (size_t j = 1; j < S.tt.size(); ++j) {
+    const double t0 = S.tt[j - 1], h = S.tt[j] - t0;
+    if (!(h > 0.0)) continue;
+    const double *y0 = &S.yy[(j - 1) * nb];
+    std::copy(y0, y0 + nb, Y.begin());
+    for (int i = 0; i < s; ++i) {
+      if (i > 0) for (int e = 0; e < nb; ++e) {
+        double v = 0.0;
+        for (int l = 0; l < i; ++l) v += T.A[i * s + l] * k[(size_t)l * nb + e];
+        Y[(size_t)i * nb + e] = y0[e] + h * v;
+      }
+      if (i == s - 1 && T.b[i] == 0.0) break;   // the last stage only matters when the step end uses it
+      std::fill(yf.begin(), yf.end(), 0.0);
+      std::copy(&Y[(size_t)i * nb], &Y[(size_t)i * nb] + nb, yf.begin());
+      S.fn(S.neq, t0 + T.c[i] * h, yf.data(), ff.data());
+      std::copy(ff.begin(), ff.begin() + nb, &k[(size_t)i * nb]);
+    }
+    bool ok = true;
+    for (int e = 0; e < nb; ++e) {
+      double v = 0.0;
+      for (int i = 0; i < s; ++i) v += T.b[i] * k[(size_t)i * nb + e];
+      const double ye = S.yy[j * nb + e];
+      ok = ok && std::fabs(y0[e] + h * v - ye) <= 1e-8 * (std::fabs(ye) + std::fabs(y0[e])) + 1e-13;
+    }
+    const size_t o = H.c.size();
+    H.add(t0, S.tt[j], t0, h, -4, (size_t)nb);
+    std::copy(y0, y0 + nb, &H.c[o]);
+    H.ex.resize(H.ex.size() + (size_t)H.xw, NAN);
+    if (ok) std::copy(Y.begin() + nb, Y.begin() + (size_t)s * nb, H.ex.end() - H.xw);
+  }
+}
 // end of one interval's solve: the end point; the points become steps unless the solver pushed its own
 void rkContSegEnd(double xout, const double *yp) {
   rkContSink *S = _rkSink;
@@ -190,7 +281,10 @@ void rkContSegEnd(double xout, const double *yp) {
   if (S->nAcc == 0 && S->natN == 0 && xout > S->tt[0]) S->coarse = true;
   rkContAcc(xout, yp);
   S->gen = false;
-  if (S->natN == 0) rkContMaterialize(*S);
+  if (S->natN == 0) {
+    if (S->rec) rkContMaterializeStages(*S, rksTableauCached(S->H.xtab));
+    else rkContMaterialize(*S);
+  }
   S->natN = 0;
   S->tt.clear(); S->yy.clear();
 }
@@ -203,13 +297,30 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn) {
   (void)nr; (void)y; (void)nptr; (void)ud; (void)irtrn;
   rkContSink *S = _rkSink;
-  if (S == NULL || !(x != xold)) return;   // the interval's start point
+  if (S == NULL) return;
+  if (!(x != xold)) { if (S->H.xw > 0) S->yPrev.assign(y, y + S->H.nb); return; }   // the interval's start point
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
+  if (H.xw > 0) {   // a plug-in walks the forward's own stages: no dense output, the step keeps its start state and the record
+    H.add(xold, x, xold, ctx->hout, -4, (size_t)nb);
+    std::copy(S->yPrev.begin(), S->yPrev.begin() + nb, &H.c[o]);
+    H.ex.insert(H.ex.end(), S->xbuf.begin(), S->xbuf.end());
+    std::copy(y, y + nb, S->yPrev.begin());
+    S->natN++;
+    return;
+  }
   H.add(xold, x, xold, ctx->hout, -1, 8 * (size_t)nb);
   const double *rc[8] = {ctx->rcont1, ctx->rcont2, ctx->rcont3, ctx->rcont4, ctx->rcont5, ctx->rcont6, ctx->rcont7, ctx->rcont8};
   for (int k = 0; k < 8; ++k) std::copy(rc[k], rc[k] + nb, &H.c[o + (size_t)k * nb]);
   S->natN++;
+}
+// dop853's stage-argument buffer for the plug-in record (NULL: not recording); dop853.c copies the 11 stage
+// arguments Y_2..Y_12 (nb leading states each) of every step into it, rkContDopOut keeps the accepted step's copy
+extern "C" double *rkContStgBuf(void *solout, int n, int *nbOut) {
+  rkContSink *S = _rkSink;
+  if (S == NULL || S->H.xw <= 0 || !S->nat || (void *)solout != (void *)&rkContDopOut || n < S->nb) return NULL;
+  *nbOut = S->nb;
+  return S->xbuf.data();
 }
 // yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq)
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh) {
@@ -339,9 +450,20 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
   }
 }
 
-// the static backward-method table: the stepper of a history.  A property of the configuration, never
-// of the problem being solved; later rows (stiff, retraced) register here.
-static rkContStepFn rkContBwdFor(const rkContHist &) { return rkContMarch; }
+// the retrace plug-ins: one file each, one registration point (rkContPlugAdd)
+#include "adjRetraceRK.inc"
+
+// the static backward-method table: the stepper of a history.  A property of the configuration and of the
+// forward's method, never of the problem being solved:
+//   forward                                           backward = "retrace" (default)   backward = "generic"
+//   explicit Runge-Kutta with a tableau (dop853, ...) retrace-RK                       generic walk
+//   every other forward                               generic walk                     generic walk
+// A plug-in that cannot walk its interval declines the subject; there is no fallback to another method.
+struct rkContBwdRow { rkContStepFn step; const rkContPlug *plug; };
+static rkContBwdRow rkContBwdFor(const rkContHist &H) {
+  if (H.plug != NULL && H.xw > 0 && _rkContBwdMode.load() == 2) return {H.plug->step, H.plug};
+  return {rkContMarch, NULL};
+}
 
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
@@ -444,7 +566,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp;
   rxMemAssign(adjointSweep, B.Y, (size_t)nBase, 0.0);
   rxMemAssign(adjointSweep, B.rt, (size_t)B.nz, 0.0); rxMemAssign(adjointSweep, B.at, (size_t)B.nz, 0.0);
-  const rkContStepFn bwd = rkContBwdFor(H);
+  const rkContBwdRow bwd = rkContBwdFor(H);
   const double fac = _rkContTolFac;
   const double *rt2 = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at2 = ind->atol2 != NULL ? ind->atol2 : op->atol2;
   for (int i = 0; i < B.nz; ++i) {   // lambda from its state's tolerances, the quadratures from state 0
@@ -452,6 +574,15 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
     if (i >= nBase && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
   }
+  if (bwd.plug != NULL)   // the plug-in must be able to walk every interval (one decline, no fallback)
+    for (size_t k = 0; k < nStep; ++k) {
+      if (gap[k]) continue;
+      B.i0 = sBeg[k]; B.i1 = sEnd[k];
+      if (!bwd.plug->avail(B, knots[k], knots[k + 1])) {
+        rkContDeclined(op, ind, nBase, np, "continuous adjoint: the forward's recorded steps cannot be retraced (backward = \"generic\" walks any history)");
+        return;
+      }
+    }
   std::vector<double> z((size_t)B.nz);
   bool failedBwd = false;
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
@@ -466,7 +597,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
     std::copy(lam.begin(), lam.begin() + nBase, z.begin());
     std::copy(mu.begin(), mu.begin() + np, z.begin() + nBase);
-    bwd(B, ta, tb, z.data());
+    bwd.step(B, ta, tb, z.data());
     if (B.bad || !std::isfinite(z[0])) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
     std::copy(z.begin(), z.begin() + nBase, lam.begin());
     std::copy(z.begin() + nBase, z.end(), mu.begin());

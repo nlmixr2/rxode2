@@ -2205,6 +2205,7 @@ bool rkContRecOn(void);
 int rkContNrd(void);
 bool rkContBegin(rx_solving_options *op, int kind);
 bool rkContNative(void);
+bool rkContDense(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
 void rkContSegEnd(double xout, const double *yp);
@@ -7660,7 +7661,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
       std::vector<int> ic;
       if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
       return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                        rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                        rkContDopOut, rkContDense() ? 2 : 1, NULL, DBL_EPSILON, 0, 0, 0, 0,
                         ind->HMAX, h0, op->mxstep, 1, -1,
                         nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
     }

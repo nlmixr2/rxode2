@@ -2,9 +2,9 @@
 % Please edit documentation in R/adjointDiscrete.R
 \name{.rxContAdj}
 \alias{.rxContAdj}
-\title{Continuous seeded adjoint: switch and tolerance of its backward}
+\title{Continuous seeded adjoint: switch, tolerance and backward method}
 \usage{
-.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_)
+.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, backward = NULL)
 }
 \arguments{
 \item{mode}{\code{1} on, \code{0} off, \code{NULL} keep}
@@ -15,7 +15,8 @@
 control, \code{0} leaves it out; \code{NA} keeps}
 }
 \value{
-the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}
+the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{backward}
+(\code{2} retrace, \code{1} generic)
 }
 \description{
 While on, a seeded solve (\code{.rxAdjointSeeded()}) of an adjoint expansion runs the
@@ -28,6 +29,15 @@ solve's tolerance, as with forward sensitivities.  Delay, \code{mtime()}, \code{
 modeled F, lag, rate or duration, \code{ss}, replace/multiply doses and an observation at
 a reset time decline the subject with one message.  With the switch off the
 expansion is solved forward only, as before.
+
+The backward method is fixed by this configuration and the forward's method, never
+chosen while solving.  With \code{backward = "retrace"} (the default) a forward that is an
+explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
+records the stage arguments of its steps and the backward retraces them (the exact
+adjoint of the computed steps: it equals the discrete adjoint to roundoff and the
+generic walk to the tolerance, in less time); every other forward takes the generic
+walk.  \code{backward = "generic"} always takes the generic walk.  A forward whose steps
+the retrace cannot walk declines the subject with one message.
 }
 \author{
 Matthew L. Fidler

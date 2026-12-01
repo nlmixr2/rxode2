@@ -2014,7 +2014,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .ret
 }
 
-#' Continuous seeded adjoint: switch and tolerance of its backward
+#' Continuous seeded adjoint: switch, tolerance and backward method
 #'
 #' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
 #' solver the user chose, unchanged, and reverses it with the continuous adjoint
@@ -2027,15 +2027,27 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' a reset time decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
 #'
+#' The backward method is fixed by this configuration and the forward's method, never
+#' chosen while solving.  With `backward = "retrace"` (the default) a forward that is an
+#' explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
+#' records the stage arguments of its steps and the backward retraces them (the exact
+#' adjoint of the computed steps: it equals the discrete adjoint to roundoff and the
+#' generic walk to the tolerance, in less time); every other forward takes the generic
+#' walk.  `backward = "generic"` always takes the generic walk.  A forward whose steps
+#' the retrace cannot walk declines the subject with one message.
+#'
 #' @param mode `1` on, `0` off, `NULL` keep
 #' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
 #' @param quadErr `1` includes the parameter quadrature in the backward step-size
 #'   control, `0` leaves it out; `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`
+#' @param backward `"retrace"` or `"generic"`; `NULL` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `backward`
+#'   (`2` retrace, `1` generic)
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_) {
+.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, backward = NULL) {
+  .bw <- if (is.null(backward)) NULL else c(generic = 1L, retrace = 2L)[[match.arg(backward, c("retrace", "generic"))]]
   .Call(`_rxode2_rxContAdj`, if (is.null(mode)) NULL else as.integer(mode), as.double(tolFac),
-        as.integer(quadErr), PACKAGE = "rxode2")
+        as.integer(quadErr), .bw, PACKAGE = "rxode2")
 }

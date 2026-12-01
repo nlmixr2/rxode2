@@ -10,6 +10,9 @@
 #include <memory.h>
 /* #include <malloc.h> */
 #include "dop853.h"
+
+/* stage-argument buffer of the continuous adjoint's retrace plug-in (contadj.inc): NULL unless the forward records */
+double *rkContStgBuf(void *solout, int n, int *nbOut);
 #include <R.h>
 #include <Rinternals.h>
 
@@ -378,6 +381,9 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
   /* local aliases for context arrays */
   double *yy1 = ctx->yy1, *k1 = ctx->k1, *k2 = ctx->k2, *k3 = ctx->k3;
   double *k4 = ctx->k4, *k5 = ctx->k5, *k6 = ctx->k6, *k7 = ctx->k7;
+  int stgN = 0;
+  double *stg = solout != NULL ? rkContStgBuf((void *) solout, n, &stgN) : NULL;
+#define DOP_STG(s) do { if (stg != NULL) memcpy(stg + (size_t)(s) * stgN, yy1, (size_t)stgN * sizeof(double)); } while (0)
   double *k8 = ctx->k8, *k9 = ctx->k9, *k10 = ctx->k10;
   double *rcont1 = ctx->rcont1, *rcont2 = ctx->rcont2;
   double *rcont3 = ctx->rcont3, *rcont4 = ctx->rcont4;
@@ -639,30 +645,41 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
 
       /* the twelve stages */
       dopStage1(n, yy1, y, h, a21, k1);
+      DOP_STG(0);
       fcn (nptr, x+c2*h, yy1, k2);
       dopStage2(n, yy1, y, h, a31, k1, a32, k2);
+      DOP_STG(1);
       fcn (nptr, x+c3*h, yy1, k3);
       dopStage2(n, yy1, y, h, a41, k1, a43, k3);
+      DOP_STG(2);
       fcn (nptr, x+c4*h, yy1, k4);
       dopStage3(n, yy1, y, h, a51, k1, a53, k3, a54, k4);
+      DOP_STG(3);
       fcn (nptr, x+c5*h, yy1, k5);
       dopStage3(n, yy1, y, h, a61, k1, a64, k4, a65, k5);
+      DOP_STG(4);
       fcn (nptr, x+c6*h, yy1, k6);
       dopStage4(n, yy1, y, h, a71, k1, a74, k4, a75, k5, a76, k6);
+      DOP_STG(5);
       fcn (nptr, x+c7*h, yy1, k7);
       dopStage5(n, yy1, y, h, a81, k1, a84, k4, a85, k5, a86, k6, a87, k7);
+      DOP_STG(6);
       fcn (nptr, x+c8*h, yy1, k8);
       dopStage6(n, yy1, y, h, a91, k1, a94, k4, a95, k5, a96, k6, a97, k7, a98, k8);
+      DOP_STG(7);
       fcn (nptr, x+c9*h, yy1, k9);
       dopStage7(n, yy1, y, h, a101, k1, a104, k4, a105, k5, a106, k6, a107, k7,
                 a108, k8, a109, k9);
+      DOP_STG(8);
       fcn (nptr, x+c10*h, yy1, k10);
       dopStage8(n, yy1, y, h, a111, k1, a114, k4, a115, k5, a116, k6, a117, k7,
                 a118, k8, a119, k9, a1110, k10);
+      DOP_STG(9);
       fcn (nptr, x+c11*h, yy1, k2);
       xph = x + h;
       dopStage9(n, yy1, y, h, a121, k1, a124, k4, a125, k5, a126, k6, a127, k7,
                 a128, k8, a129, k9, a1210, k10, a1211, k2);
+      DOP_STG(10);
       fcn (nptr, xph, yy1, k3);
       ctx->nfcn += 11;
       dopStageSol(n, k4, k5, y, h, b1, k1, b6, k6, b7, k7, b8, k8, b9, k9,

@@ -22,6 +22,10 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Continuous adjoint retrace plug-in for explicit Runge-Kutta forwards (`.rxContAdj(backward = "retrace")`,
+  the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
+  their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
+  solution, in less time than the generic march; `backward = "generic"` keeps the generic march.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
