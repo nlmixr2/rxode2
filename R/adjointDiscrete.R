@@ -1129,7 +1129,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
     .h <- as.character(.e[[1L]])[1L]
     if (.h %in% c("{", "(")) {
-      for (.x in as.list(.e)[-1L]) .walk(.x, .ctl)
+      for (.x in as.list(.e)[-1L]) {
+        .walk(.x, .ctl)
+      }
     } else if (.h == "if") {
       .c <- c(.ctl, all.vars(.e[[2L]]))
       .walk(.e[[3L]], .c)
@@ -1145,7 +1147,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
     invisible()
   }
-  for (.e in .exprs) .walk(.e, character(0))
+  for (.e in .exprs) {
+    .walk(.e, character(0))
+  }
   # a data column that holds one value for each subject cannot change either
   .idCol <- which(tolower(names(evDf)) == "id")[1L]
   .ids <- if (is.na(.idCol)) rep(1L, nrow(evDf)) else evDf[[.idCol]]
@@ -1155,7 +1159,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .seen <- character(0)
   .changes <- function(.vars) {
     for (.v in .vars) {
-      if (.v %in% .seen) next
+      if (.v %in% .seen) {
+        next
+      }
       .seen <<- c(.seen, .v)
       if (exists(.v, envir = .def, inherits = FALSE)) {
         if (.changes(get(.v, envir = .def, inherits = FALSE))) return(TRUE)
@@ -1165,10 +1171,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
     FALSE
   }
-  Filter(function(.k) {
-    .seen <<- character(0)
-    .changes(.roots[[.k]])
-  }, kinds)
+  Filter(
+    function(.k) {
+      .seen <<- character(0)
+      .changes(.roots[[.k]])
+    },
+    kinds
+  )
 }
 
 #' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads

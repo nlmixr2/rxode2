@@ -9,8 +9,16 @@ rxTest({
   .evRate <- et(et(amt = 100, cmt = "depot", rate = -1), c(1, 2.2, 5, 7))
 
   .adj <- function(.m, .cs, .ev, .meth = "rk4s", ...) {
-    as.data.frame(rxSolve(rxode2(.rxAdjointExpand(.m, .cs)$text), .ev, params = .p,
-      method = .meth, cores = 1, atol = 1e-10, rtol = 1e-10, ...))
+    as.data.frame(rxSolve(
+      rxode2(.rxAdjointExpand(.m, .cs)$text),
+      .ev,
+      params = .p,
+      method = .meth,
+      cores = 1,
+      atol = 1e-10,
+      rtol = 1e-10,
+      ...
+    ))
   }
 
   # central Richardson difference of the forward solve
@@ -31,16 +39,15 @@ rxTest({
     skip_on_cran()
     .md <- paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)")
     for (.meth in c("rk4s", "dop853s", "liblsodaadj")) {
-      expect_error(.adj(.md, c("ka", "cl", "D1", "D2"), .evDur, .meth),
-                   "modeled dur\\(\\) that can change during an infusion")
+      expect_error(
+        .adj(.md, c("ka", "cl", "D1", "D2"), .evDur, .meth),
+        "modeled dur\\(\\) that can change during an infusion"
+      )
     }
     # time, a covariate column, or a statement reading them
-    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .evDur),
-                 "durAtDoseTime")
-    expect_error(.adj(paste0(.b, "x=D1+t\ndur(depot)=x"), c("ka", "D1"), .evDur),
-                 "durAtDoseTime")
-    expect_error(.adj(paste0(.b, "rate(depot)=R1+t"), c("ka", "R1"), .evRate),
-                 "modeled rate\\(\\) that can change")
+    expect_error(.adj(paste0(.b, "dur(depot)=D1+0.1*t"), c("ka", "D1"), .evDur), "durAtDoseTime")
+    expect_error(.adj(paste0(.b, "x=D1+t\ndur(depot)=x"), c("ka", "D1"), .evDur), "durAtDoseTime")
+    expect_error(.adj(paste0(.b, "rate(depot)=R1+t"), c("ka", "R1"), .evRate), "modeled rate\\(\\) that can change")
     # the forward solve is not touched
     expect_error(rxSolve(rxode2(.md), .evDur, params = .p), NA)
   })
@@ -50,8 +57,12 @@ rxTest({
     .md <- paste0(.b, "dur(depot)=D1*(t >= 0)")
     .s <- .adj(.md, c("ka", "cl", "D1"), .evDur, durAtDoseTime = TRUE)
     for (.pn in c("ka", "cl", "D1")) {
-      expect_equal(.s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
-                   .rich(.md, .evDur, .pn, durAtDoseTime = TRUE), tolerance = 1e-6, label = .pn)
+      expect_equal(
+        .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
+        .rich(.md, .evDur, .pn, durAtDoseTime = TRUE),
+        tolerance = 1e-6,
+        label = .pn
+      )
     }
     .mr <- paste0(.b, "rate(depot)=R1+t")
     expect_error(.adj(.mr, c("ka", "R1"), .evRate, rateAtDoseTime = TRUE), NA)
@@ -63,14 +74,24 @@ rxTest({
     .s <- .adj(.md, c("ka", "cl", "D1"), .evDur)
     expect_identical(.s, .adj(.md, c("ka", "cl", "D1"), .evDur, durAtDoseTime = TRUE))
     for (.pn in c("ka", "cl", "D1")) {
-      expect_equal(.s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
-                   .rich(.md, .evDur, .pn), tolerance = 1e-6, label = .pn)
+      expect_equal(
+        .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
+        .rich(.md, .evDur, .pn),
+        tolerance = 1e-6,
+        label = .pn
+      )
     }
     .mr <- paste0(.b, "rate(depot)=R1")
     expect_error(.adj(.mr, c("ka", "R1"), .evRate), NA)
     # data with no modeled infusion: nothing to re-read
-    expect_error(.adj(paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)"), c("ka", "D1"),
-                      et(et(amt = 100, cmt = "depot", rate = 50), c(1, 3, 5))), NA)
+    expect_error(
+      .adj(
+        paste0(.b, "dur(depot)=D1*(newind <= 1) + D2*(newind > 1)"),
+        c("ka", "D1"),
+        et(et(amt = 100, cmt = "depot", rate = 50), c(1, 3, 5))
+      ),
+      NA
+    )
   })
 
   test_that("a data column with one value per subject is not refused, a time-varying one is", {
