@@ -388,6 +388,10 @@
 
 ## Bug fixes
 
+- A subject's failed-solve reason now has a second word (`errExt`, a new last
+  field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
+  of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
+  more reason bits now that bits 0-29 are nearly all used.
 - `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
   restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
   restarts within one solve added up against `maxsteps`, so long dosing

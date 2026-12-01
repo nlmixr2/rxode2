@@ -35,6 +35,14 @@
 #define rxErrSolverFail       134217728
 #define rxSolverFail(ind) do { if ((ind)->err == 0) (ind)->err = rxErrSolverFail; } while (0)
 #define rxErrVvNotPairs       268435456
+// (2^29 is the last free bit of err)
+// the reason is in ind->errExt (a second word of reasons, rxExtErr*): set
+// both with rxErrSetExt().  A new reason takes an rxExtErr* bit, so the bits
+// above keep their values.
+#define rxErrExt              1073741824
+#define rxErrSetExt(ind, code) do { (ind)->err |= rxErrExt; (ind)->errExt |= (code); } while (0)
+
+// Extended reasons, bits of ind->errExt (none assigned yet)
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
