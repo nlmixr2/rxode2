@@ -45,6 +45,14 @@
   the tangents at each event and carries the infusion windows' forcing, and
   `.rxAdjointExpand(vjp = TRUE, hvp = )` emits the event-derivative block it
   reads (`rx__adjEv_*`).  Solves without such parameters are unchanged.
+- The seeded sweep now makes steady-state doses (`ss = 1` bolus, infusion and
+  continuous, and `ss = 2`) of the explicit methods exact: the steady state is
+  the fixed point (to round-off) of the frozen period map, so the initial
+  condition derivative is the exact `(I - M)^-1 B` of the computed state, and the
+  slice-direction pair terms run through the steady-state period.  An `f()`,
+  `alag()`, `rate()` or `dur()` reading a pair direction at a steady-state dose,
+  and several `ss = 1` regimens in one subject, are still refused.  Solves
+  without the adjoint are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

@@ -273,11 +273,17 @@ rxTest({
     expect_equal(.rF$ok, 1L)
     # (an F reading a direction is covered by the S-jump terms: the pairs are exact there)
     expect_true(all(is.finite(.rF$pair)))
-    # steady state
+    # steady state: an exact ss is covered (test-adjoint-ss-exact.R); two ss = 1 regimens
+    # (no exact IC for the second) are not
     .evSs <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
     .rS <- do.call(.rxAdjointSeeded, c(list(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, pairs = .pairs(B, TRUE)), .so))
     expect_equal(.rS$ok, 1L)
-    expect_true(all(is.nan(.rS$pair)))
+    expect_true(all(is.finite(.rS$pair)))
+    .evS2 <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(amt = 160, cmt = "depot", ii = 12, ss = 1, time = 12) |>
+      et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    .rS2 <- do.call(.rxAdjointSeeded, c(list(B$m, .prm, .evS2, .cC, B$x$np, vjp = B$v, pairs = .pairs(B, TRUE)), .so))
+    expect_equal(.rS2$ok, 1L)
+    expect_true(all(is.nan(.rS2$pair)))
     # with pairs the gradient is the same
     .rp <- .seeded(B, .cC, pairs = .pairs(B, TRUE))
     expect_identical(as.vector(.rp$grad), as.vector(.g0$grad))

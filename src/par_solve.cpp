@@ -4733,7 +4733,7 @@ void handleSS(int *neq,
         // driver adds lambda^T dY_ss_new/dp (via -J^{-1} df/dp) at the ss2 event.
         if (op->adjoint) {
           _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]);
-          _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
+          _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSinfRate = rateOn;
           if (isModeled) _adjSSinfModeled = -1;   // modeled full-interval ss2: not yet supported
         }
         // Add at the end
@@ -4744,7 +4744,7 @@ void handleSS(int *neq,
       // steady state (f(Y_ss)+R.e = 0), so dY_ss/dp = -J^{-1} df/dp (a linear
       // solve, no monodromy).  kind 2 tells the rk4s driver to take that path.
       if (op->adjoint && !doSS2) {
-        _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt;
+        _adjSSinfKind = 2; _adjSSinfCmt = ind->cmt; _adjSSinfRate = rateOn;
         // A MODELED rate/dur full-interval/continuous ss needs dR/dp in the linear
         // solve (not yet done); flag it so the driver errors instead of returning
         // silently-wrong sensitivities.
