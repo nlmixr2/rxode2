@@ -8740,10 +8740,8 @@ struct rk4sRosPre {
     rec = &r; s = T.s; n = nBase; np = nP; nfx = n * n; nfp = n * np; njp = nfx * np; njy = nfx * n;
     const size_t nStep = r.nStep();
     const int jpOff = op->adjJpOff, jyOff = op->adjJyOff;
-    Wf.resize(nStep * nfx); pivf.resize(nStep * n);
-    FX.resize(nStep * s * nfx); FP.resize(nStep * s * nfp);
-    if (jpOff >= 0) Jp.resize(nStep * njp);
-    if (jyOff >= 0) Jy.resize(nStep * njy);
+    Wf.resize(nStep * nfx); pivf.resize(nStep * n); FX.resize(nStep * s * nfx); FP.resize(nStep * s * nfp);
+    if (jpOff >= 0) Jp.resize(nStep * njp); if (jyOff >= 0) Jy.resize(nStep * njy);
     for (size_t st = 0; st < nStep; ++st) {
       factorW(st, T.gamma);
       for (int i = 0; i < s; ++i) {
@@ -8885,8 +8883,7 @@ struct rksStepPre { int method, s, rosen; double h; size_t aOff;
   }
   void copyJ(rx_solving_options_ind *ind, int jpOff, int jyOff, int njp, int njy) {
     if (jpOff < 0) return;
-    Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp);
-    if (jyOff >= 0) Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
+    Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff >= 0) Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
   }
   void factorW(const rk4s_rec &rec, size_t nn, int n, double gamma) {
     double invhg = 1.0/(h*gamma); const double *Jn = &rec.J[rec.JOff[nn]];
