@@ -2203,7 +2203,7 @@ bool rkContModeOn(void);
 bool rkContSeeded(void);
 bool rkContRecOn(void);
 int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, int kind);
+bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model);
 bool rkContNative(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
@@ -2212,6 +2212,8 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
+void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
+void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
@@ -6091,7 +6093,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContBegin(op, 2);   // continuous adjoint: record the Nordsieck history
+  const bool _contRec = rkContBegin(op, ind, 2, neq[1], dydt);   // continuous adjoint: record the Nordsieck history
   if (_contRec && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
@@ -6183,6 +6185,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6208,6 +6211,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
+      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -7866,7 +7870,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContBegin(op, 0);   // continuous adjoint: record the history
+  const bool _contRec = rkContBegin(op, ind, 0, neq[1], c_dydt);   // continuous adjoint: record the history
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -7990,6 +7994,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
+      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
@@ -8000,6 +8005,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         }
         xp = xout;
       }
+      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {

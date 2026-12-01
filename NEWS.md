@@ -39,6 +39,14 @@
   event terms of the pair rows, and the `rx__adjEv_*` event derivative block of
   `.rxAdjointExpand(vjp = TRUE, hvp = )`.  No solve uses them yet; default solves are
   unchanged.
+- Continuous seeded adjoint, events (`.rxContAdj(1)`): the forward's events are recorded
+  by a hook around every record of the dop853 and liblsoda event loops and crossed by the
+  continuous backward at their knots through the discrete sweep's own jump maps:
+  bolus with modeled `f()` and `alag()`, modeled and data `rate()` / `dur()` infusions
+  (also overlapping ones), several doses at one time, replace / multiply (EVID 5 / 6),
+  reset with an observation at its time, and an eta in any of them (the jump of the
+  sensitivity states, with the second-order event terms of the pair rows).  Steady-state
+  doses and `mtime()` still decline with one message.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
