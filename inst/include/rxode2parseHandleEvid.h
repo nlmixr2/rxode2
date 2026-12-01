@@ -1339,16 +1339,30 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
 //
 // `pre` is the `_esInfusionDydtPre()` snapshot taken before the event changed
 // anything.  `a` is A/r (data rate; 0 when the stop does not move with f()),
-// A/d (data duration) or A (modeled); `af` = F*A for the modeled kinds.  The
-// q derivatives of first order come from the p tables through the calcSens2
+// A/d (data duration) or A (modeled); `af` = F*A for the modeled kinds.  `tF`
+// is the time f() was read for this window (the data kinds read it once, at
+// the start).  The q derivatives of first order come from the p tables through the calcSens2
 // -> calcSens index map.
+// Lagged start of the data-duration infusion the current stop record ends
+// (xout minus its raw duration), where its start read f(); xout when unpaired.
+static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
+  if (!_rxEsActive || _rxEsNParam2 <= 0 || ind->idx < 0) return xout;
+  int rec = ind->ix[ind->idx], st = -1, en = -1;
+  double amt = getDose(ind, rec);
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  handleInfusionGetStartOfInfusionIndex(&st, &en, &amt, &rec, rx, op, ind);
+  if (st < 0 || st >= ind->ndoses || en < 0 || en >= ind->ndoses) return xout;
+  return xout - (getAllTimes(ind, ind->idose[en]) - getAllTimes(ind, ind->idose[st]));
+}
+
 #define _ES_WIN_DRATE 1
 #define _ES_WIN_DDUR 2
 #define _ES_WIN_MRATE 3
 #define _ES_WIN_MDUR 4
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
-                              double a, double af, double *pre) {
+                              double a, double af, double *pre, double tF) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
       ns * (1 + np) + ns * np * np2 > neq || dLagJacEs == NULL) return;
@@ -1366,9 +1380,9 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  if (dF != NULL) dF(id, xout, yp, Fp);
+  if (dF != NULL) dF(id, tF, yp, Fp);
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
-  if (d2FEs != NULL) d2FEs(id, xout, yp, Fpq);
+  if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
   if (kind == _ES_WIN_MRATE) {
     if (dRateEs != NULL) dRateEs(id, xout, yp, Qp);
@@ -1695,7 +1709,7 @@ static inline int handle_evid(int evid, int neq,
           double _esA1 = getDoseIndex(ind, ind->idx);
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
-                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1);
+                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, xout);
           free(_esDydtPreB1);
         }
       }
@@ -1792,7 +1806,7 @@ static inline int handle_evid(int evid, int neq,
         double _esA2 = ind->curDoseS[cmt];
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
-                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2);
+                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout);
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
       }
@@ -1869,7 +1883,8 @@ static inline int handle_evid(int evid, int neq,
         }
         // second order at the switch (alag, and f() scaling the rate)
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
-                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB);
+                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
+                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : xout);
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -1889,7 +1904,12 @@ static inline int handle_evid(int evid, int neq,
       // }
       {
       double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq);
-      double _esD0 = 0.0; // raw duration when f() moves the stop
+      double _esWinA = 0.0; // `a` of _esWindow2(): raw duration when f() moves the stop
+      double _esTF = xout; // when f() was read (the raw start, for that stop)
+      // a steady-state modeled rate()/dur() stop re-expressed as this record
+      // closes its window as that kind (removing its second-order forcing)
+      int _esWinK = _ES_WIN_DRATE;
+      double _esWinAf = 0.0;
       // A fixed-rate extra stop ending a steady-state fixed-duration infusion
       // removes the rate, and the f() sensitivity forcing, that infusion's
       // start added (rxode2#1568).
@@ -1943,7 +1963,8 @@ static inline int handle_evid(int evid, int neq,
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double _esT0 = getAllTimes(ind, ind->idose[_esStart]);
           double _esDur = getAllTimes(ind, ind->idose[_esStop]) - _esT0;
-          _esD0 = _esDur;
+          _esWinA = _esDur;
+          _esTF = _esT0;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
             dF(id, _esT0, yp, _esFB);
@@ -1983,6 +2004,9 @@ static inline int handle_evid(int evid, int neq,
           if (_esB != NULL) free(_esB);
           if (_esFB != NULL) free(_esFB);
         }
+        _esWinK = _ES_WIN_MDUR;
+        _esWinA = _esAmt;
+        _esWinAf = getAmt(ind, id, cmt, _esAmt, xout, yp);
         _esSSDurOffCmt = -1;   // fired once for this ss observation infusion
       }
       // Same fix for a modeled RATE() ss infusion re-expressed as fixed-rate: run
@@ -2008,11 +2032,14 @@ static inline int handle_evid(int evid, int neq,
         }
         if (_esB != NULL) free(_esB);
         if (_esFB != NULL) free(_esFB);
+        _esWinK = _ES_WIN_MRATE;
+        _esWinA = _amt0;
+        _esWinAf = _amtEff;
         _esSSRateOffCmt = -1;
       }
       // second order at the switch (alag, and f() moving the stop)
-      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DRATE, tmp < 0.0,
-                 fabs(tmp), _esD0, 0.0, _esDydtPreB);
+      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
+                 fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF);
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;

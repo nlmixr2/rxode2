@@ -371,7 +371,9 @@
   at zero or got only part of their terms.  One switch rule now covers every
   window start and stop.  The forward analytic FOCEi gradient
   (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
-  percent for such fits.
+  percent for such fits.  A data-rate or data-duration infusion's stop reads
+  the `f()` its start used, and the steady-state stop of a modeled `rate()`
+  or `dur()` infusion removes the window's second-order forcing.
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
