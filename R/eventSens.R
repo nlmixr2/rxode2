@@ -1440,9 +1440,9 @@
   if (is.null(.map2) || nrow(.map2) == 0L) {
     return(invisible(NULL))
   }
-  ## full grid: every state carries length(unique(p)) * length(unique(q)) rows
-  .full <- length(unique(.map2$p)) * length(unique(.map2$q))
-  if (all(table(.map2$state) == .full)) {
+  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror
+  .key <- paste(.map2$state, .map2$p, .map2$q)
+  if (all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
     return(invisible(NULL))
   }
   .what <- NULL
