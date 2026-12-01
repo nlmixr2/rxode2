@@ -11,6 +11,7 @@
 #include <vector>
 #include <cmath>
 #include <type_traits>
+#include "odeinter.h"   // rxCalcJacEff
 #include "ode/ode_rodas5p.h"
 
 extern "C" int rxModelTimeDep;
@@ -46,6 +47,7 @@ class RxImplicit : public OdeSolver {
     t_dydt                  dydt_;
     t_calc_jac              calc_jac_;
     int                    *full_neq_;
+    int                     nAll_;       // op->neq: the count calc_jac() is compiled for
     rx_solving_options_ind *ind_;
     long unsigned           max_steps_;
     std::vector<double>     jac_flat_;
@@ -56,9 +58,9 @@ class RxImplicit : public OdeSolver {
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
-               rx_solving_options_ind *ind, double *yp, long unsigned max_steps)
+               rx_solving_options_ind *ind, double *yp, long unsigned max_steps, int nAll)
         : OdeSolver((unsigned long)neqOde),
-          dydt_(dydt), calc_jac_(jac), full_neq_(full_neq), ind_(ind),
+          dydt_(dydt), calc_jac_(jac), full_neq_(full_neq), nAll_(nAll), ind_(ind),
           max_steps_(max_steps),
           jac_flat_((size_t)neqOde * (size_t)neqOde, 0.0),
           ode_eval_time_(0.0), jac_eval_time_(0.0),
@@ -111,8 +113,8 @@ protected:
         double eval_time = has_jac_eval_time_ ? jac_eval_time_ :
             (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         std::fill(jac_flat_.begin(), jac_flat_.end(), 0.0);
-        unsigned int nrowpd = (unsigned int)this->neq_;
-        calc_jac_(full_neq_, eval_time, solin, jac_flat_.data(), nrowpd);
+        // a pred-mode override solves fewer states than calc_jac() is compiled for
+        rxCalcJacEff(calc_jac_, full_neq_, eval_time, solin, jac_flat_.data(), (int)this->neq_, nAll_);
         for (unsigned long r = 0; r < this->neq_; r++)
             for (unsigned long c = 0; c < this->neq_; c++)
                 Jout[r][c] = jac_flat_[r * this->neq_ + c];
@@ -162,7 +164,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
 
     int neqOde = neq[0] - op->numLin - op->numLinSens - op->numLinCarry;
 
-    RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
+    RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep, op->neq);
     solver.set_quiet(true);
     solver.set_t(xp);
     solver.prime_dt(std::fabs(dt));

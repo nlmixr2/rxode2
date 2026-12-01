@@ -15,6 +15,10 @@
   packages reach the same sweep through the C entries `rxode2AdjSeedSet()`,
   `rxode2AdjLayout()` and `rxode2AdjLayoutSwap()`.  Solves without a seed
   are unchanged.
+- The fixed-step stiff discrete-adjoint methods (`ros4s`, `radauiia5s`) now
+  include the exact discrete lag term in the seeded backward sweep, so
+  `.rxAdjointSeeded()` gradients of models with lag times match finite
+  differences of the same fixed-step map.  Plain solves are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

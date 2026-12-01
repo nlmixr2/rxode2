@@ -9,6 +9,24 @@
 #include <algorithm>
 #include <stdexcept>
 
+// calc_jac() for a solver sized for the EFFECTIVE state count (a pred-mode neqOverride,
+// rxode2.h rxEffNeq: neq[0] < op->neq).  The generated body is the one compiled for op->neq
+// states: it writes every df/dy entry the model declares at [i*nrowpd + j], keyed by the
+// compiled state index -- the sensitivity-state rows .rxJacStateModel() emits included --
+// and reads the states those entries need.  So it gets a zero-padded full-size state and
+// Jacobian, and the leading nOde block is copied out (as expm.cpp's indLinCalcJac: the
+// dropped trailing states do not feed the leading block).  Without an override the body
+// writes the caller's buffer directly, as before.
+static inline void rxCalcJacEff(t_calc_jac fn, int *neq, double t, double *y, double *jac,
+                                int nOde, int nAll) {
+  if (neq[0] >= nAll || nOde <= 0) { fn(neq, t, y, jac, (unsigned int)nOde); return; }
+  std::vector<double> yF((size_t)nAll, 0.0), jF((size_t)nAll * (size_t)nAll, 0.0);
+  std::copy(y, y + nOde, yF.begin());
+  fn(neq, t, yF.data(), jF.data(), (unsigned int)nAll);
+  for (int i = 0; i < nOde; ++i)
+    std::copy(jF.begin() + (size_t)i * nAll, jF.begin() + (size_t)i * nAll + nOde, jac + (size_t)i * nOde);
+}
+
 struct zero_copy_state {
     double* data_;
     size_t size_;
@@ -155,19 +173,20 @@ struct rxode2_system_jac_second {
   int *neq;
   int neqOde;
   int nRowPd;
+  int nAll;
 
   // neqOde_in is the number of ODE states, the size of the stepper's state and
   // Jacobian; neq_in[0] also counts linCmt() states, which those leave out.
-  // With no calc_jac the Jacobian is a finite difference of dydt.
+  // With no calc_jac the Jacobian is a finite difference of dydt.  nAll_in =
+  // op->neq, the count calc_jac() is compiled for (rxCalcJacEff)
   rxode2_system_jac_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
-                           int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+                           int *neq_in, int neqOde_in, int nAll_in) :
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in), nAll(nAll_in) {
     nRowPd = neqOde; 
   }
 
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
-    unsigned int nrowpd = neqOde;
     // Same rationale as rxode2_system_ros4_second: calc_jac writes only the
     // structurally nonzero df/dy entries (a SPARSE analytic Jacobian, as the
     // adjoint / forward-sensitivity expansions emit).  Boost reuses this matrix
@@ -175,7 +194,7 @@ struct rxode2_system_jac_second {
     // omitted entries from carrying stale values into the implicit solve.
     std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
     if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
+      rxCalcJacEff(calc_jac, neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], neqOde, nAll);
     } else if (dydt != NULL) {
       rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     }
@@ -188,16 +207,16 @@ struct rxode2_system_ros4_second {
   t_dydt dydt;
   int *neq;
   int neqOde;
+  int nAll;
   
-  // neqOde_in and dydt_in as for rxode2_system_jac_second
+  // neqOde_in, dydt_in and nAll_in as for rxode2_system_jac_second
   rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
-                            int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+                            int *neq_in, int neqOde_in, int nAll_in) :
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in), nAll(nAll_in) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t, DfdtType& dfdt) const {
-    unsigned int nrowpd = neqOde;
     // rxode2's calc_jac writes ONLY the nonzero df/dy entries (a sparse analytic
     // Jacobian -- e.g. the adjoint / forward-sensitivity expansions emit just the
     // structurally nonzero block and leave the rest implicitly zero).  Boost's
@@ -207,7 +226,7 @@ struct rxode2_system_ros4_second {
     // Zero it first so the omitted entries are a true 0.
     std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
     if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
+      rxCalcJacEff(calc_jac, neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], neqOde, nAll);
     } else if (dydt != NULL) {
       rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     }
@@ -221,10 +240,10 @@ struct rxode2_system_ros4_second {
 
 inline std::pair<rxode2_system, rxode2_system_ros4_second>
 make_rxode2_system_ros4(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq,
-                        int neqOde) {
+                        int neqOde, int nAll) {
     return std::make_pair(
         rxode2_system(calc_dydt, neq, ind),
-        rxode2_system_ros4_second(ind, calc_jac, calc_dydt, neq, neqOde)
+        rxode2_system_ros4_second(ind, calc_jac, calc_dydt, neq, neqOde, nAll)
     );
 }
 
@@ -232,10 +251,10 @@ make_rxode2_system_ros4(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_ja
 // rxode2_system_jac_second already has this signature.
 inline std::pair<rxode2_system, rxode2_system_jac_second>
 make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq,
-                       int neqOde) {
+                       int neqOde, int nAll) {
     return std::make_pair(
         rxode2_system(calc_dydt, neq, ind),
-        rxode2_system_jac_second(ind, calc_jac, calc_dydt, neq, neqOde)
+        rxode2_system_jac_second(ind, calc_jac, calc_dydt, neq, neqOde, nAll)
     );
 }
 
