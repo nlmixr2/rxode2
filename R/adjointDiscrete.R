@@ -2027,17 +2027,24 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' a reset time decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
 #'
+#' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+#' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+#' step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
+#'
 #' @param mode `1` on, `0` off, `NULL` keep
 #' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
 #' @param quadErr `1` includes the parameter quadrature in the backward step-size
 #'   control, `0` leaves it out; `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`
+#' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
+#'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
+#'   forward tolerance); `NA` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_) {
+.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
   .Call(`_rxode2_rxContAdj`, if (is.null(mode)) NULL else as.integer(mode), as.double(tolFac),
-        as.integer(quadErr), PACKAGE = "rxode2")
+        as.integer(quadErr), as.double(decTol), PACKAGE = "rxode2")
 }
 
 #' Forward-map id of a compiled model (the keep / replay key of the continuous adjoint)

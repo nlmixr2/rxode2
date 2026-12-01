@@ -211,6 +211,37 @@ rxTest({
     .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
     expect_equal(.kp(2L)[2], 16)
+
+  # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward
+  # marches the BDF runs with the linearly implicit step
+  .stiff <- list(
+    txt = paste0("d/dt(central) = -exp(lcl - lv)*central\n",
+                 "d/dt(eff) = exp(lke0)*(central/exp(lv) - eff)\n",
+                 "d/dt(res) = exp(lkr)*eff - exp(lkd)*res"),
+    cs = c("lcl", "lv", "lke0", "lkr", "lkd"),
+    prm = c(lcl = log(3), lv = log(30), lke0 = log(2000), lkr = log(0.5), lkd = log(0.3)),
+    dose = "central", amt = 300, obs = c(0.5, 1, 2, 4, 8, 12, 24)
+  )
+  test_that("continuous adjoint: a stiff liblsoda forward is reversed by the implicit step", {
+    .pp <- .prep(.stiff)
+    .r <- .seeded(.stiff, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.stiff, .pp, "liblsoda", 1e-9)), 1e-4)
+    expect_lt(.rel(.r$grad, .fdGrad(.stiff, .pp)), 1e-5)
+    .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
+    .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
+    expect_identical(.g1, .g4)
+  })
+
+  test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
+    .pp <- .prep(.stiff)
+    .cf <- .cfg$liblsoda
+    on.exit(.kp(0L), add = TRUE)
+    .cf$tol <- 1e-9
+    .ref <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 3L)$grad
+    .r <- .keepRun(.stiff, .pp, .pp$mod, .cf, 3L)
+    expect_equal(.kp(2L)[2:3], c(3, 0))
+    expect_identical(.r$grad, .ref)
   })
 
   test_that("continuous adjoint: a decline gives one message and no gradient", {
