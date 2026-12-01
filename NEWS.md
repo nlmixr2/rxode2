@@ -449,9 +449,9 @@
   100,000-subject solve of a one-state model is about twice as fast (#1745).
 
 - `rxSolve()` now leaves `indOwnAlloc` to the model by default (`NA`, as
-  `rxControl()` documents): only a model that pushes events (`evid_()`,
-  `bolus()`, ...) gets per-subject arrays, so other models skip a per-subject
-  allocation and free (#1745).
+  `rxControl()` documents): only a model that uses `evid_()`, `bolus()`,
+  `tte()` or another event-pushing function gets per-subject arrays, so other
+  models skip a per-subject allocation and free (#1745).
 
 ## Bug fixes
 
