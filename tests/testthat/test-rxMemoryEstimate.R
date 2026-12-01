@@ -902,6 +902,23 @@ rxTest({
     ## with no RAM to spare, one subject at a time
     .free <- 1
     expect_equal(.rxOomChunkSize(.m, .ev, .ctl), 1L)
+    ## each subject of nsim = 4 is 4 solves, so 4 slots
+    .ctl4 <- .ctl
+    .ctl4$nsim <- 4L
+    .need4 <- function(n) {
+      .c <- .ctl4
+      .c$gpuBatch <- 4L * n
+      .e <- rxMemoryEstimate(.ev, model = .m, control = .c)
+      .fixed <- .fixedOf(.e)
+      .fixed + n * (as.numeric(.e$total) - .fixed) / .e$effectiveSubs
+    }
+    .free <- as.numeric(.est$gpuHostWork)
+    expect_equal(attr(rxMemoryEstimate(.ev, model = .m, control = .ctl4), "gpuSolves"), 8000)
+    .n4 <- .rxOomChunkSize(.m, .ev, .ctl4)
+    expect_gt(.n4, 1L)
+    expect_lt(.n4, 128L)
+    expect_lte(.need4(.n4), 0.8 * .free)
+    expect_gt(.need4(.n4 + 1L), 0.8 * .free)
     ## at or above gpuBatch the slot buffers stay fixed at gpuBatch slots
     .free <- 1e12
     .fixed <- .fixedOf(.est)
