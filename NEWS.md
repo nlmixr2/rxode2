@@ -2,6 +2,13 @@
 
 ## New features
 
+- Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
+  a model compiled between the internal `.rxCompileAsyncBegin()` and
+  `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
+  `options(rxode2.compile.jobs=)` at once) while R continues.  The library is
+  joined at its first load or bind, when the model is compiled again, and at the end
+  of the scope; a failed build errors there as a synchronous build does.  Off by
+  default; nothing changes unless a caller opens a scope.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much
@@ -15,7 +22,6 @@
   handler acts on, instead of running every handler on each of them; large
   generated models normalize about a third faster.  The parsed model is
   unchanged.
-
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
@@ -401,6 +407,46 @@
   sensitivities were off by 1e-2 at `rtol = 1e-6` and by many orders of
   magnitude at tighter tolerances, without a warning (`dop5s` and `ck54s` on
   a feedback turnover model: 1e14 and 1e22 at `rtol = 1e-8`).
+- Second-order event ("jump") sensitivities of infusions are now exact when
+  `f()`, `alag()`, `rate()` or `dur()` depend on the sensitivity parameters,
+  for data-rate, data-duration, modeled-rate and modeled-duration infusions.
+  Before, pairs involving a parameter in `f()`, `rate()` or `dur()` were left
+  at zero or got only part of their terms.  One switch rule now covers every
+  window start and stop.  The forward analytic FOCEi gradient
+  (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
+  percent for such fits.  A data-rate or data-duration infusion's stop reads
+  the `f()` its start used, and the steady-state stop of a modeled `rate()`
+  or `dur()` infusion removes the window's second-order forcing.
+- `ind_solve()` now uses the caller's model for steady-state doses.  The
+  steady-state path (`dop853`, `lsoda` and the `rk4` solvers) called the
+  right-hand side that `rxUpdateFuns()` last installed instead of the
+  `c_dydt` passed to `ind_solve()`, so a solve pool running a different
+  (often narrower) model got a silently wrong steady state or, with a wider
+  installed model, a heap corruption abort in `dop853`.  This stopped
+  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.
+- In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
+  evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
+  `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
+  real draw, reproducible from the seed, and the output shows the same draw
+  the dynamics used (#1812).  Draws inside `d/dt()` are still 0.
+- Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
+  side switches at a modeled time that moves with a sensitivity parameter
+  (`mtime(tsw) <- exp(ltsw)` with `t >= tsw` or `if (t >= tsw)`) are exact:
+  the sensitivities jump at the switch by `(f(tsw-) - f(tsw+)) d(tsw)/dp`,
+  with the matching second-order terms.  The sensitivity model also keeps the
+  `mtime()` declaration, which it used to drop (the solve then asked for `tsw`
+  as a parameter).  A comparison of time with an expression of such a variable
+  (`t >= tsw + 1`), third-order sensitivities and `matExp()`/`indLin()` models
+  are refused.
+  With dense output (`dense = TRUE`, and every `delay()` model) the `mtime()`
+  record is a stopping point of the integration, so the jump is applied there
+  too.  A modeled time with a fractional power (`sqrt()`) compiles at second
+  order.
+- A subject's failed-solve reason now has a second word (`errExt`, a new last
+  field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
+  of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
+  more reason bits now that bits 0-29 are nearly all used.
+  The moving-`mtime()` reason is its first extended reason.
 - `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
   restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
   restarts within one solve added up against `maxsteps`, so long dosing
@@ -422,7 +468,6 @@
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
   it.
-
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
@@ -655,6 +700,12 @@
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
 
 ### Solving
+
+- A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
+  the record is a stopping point, as it is without `dense`.  With the
+  Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
+  mtime` ignored the switch (the other dense methods only found it by step
+  rejection).
 
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak
