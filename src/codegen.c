@@ -64,6 +64,7 @@ char *_es_dFQCode = NULL;
 char *_es_dLagJacCode = NULL;
 char *_es_dLagQCode = NULL;
 char *_es_dDurQCode = NULL;
+char *_es_dMtCode = NULL;
 
 static void _es_freeCode(void) {
   if (_es_dLagCode != NULL) { free(_es_dLagCode); _es_dLagCode = NULL; }
@@ -79,6 +80,7 @@ static void _es_freeCode(void) {
   if (_es_dLagJacCode != NULL) { free(_es_dLagJacCode); _es_dLagJacCode = NULL; }
   if (_es_dLagQCode != NULL) { free(_es_dLagQCode); _es_dLagQCode = NULL; }
   if (_es_dDurQCode != NULL) { free(_es_dDurQCode); _es_dDurQCode = NULL; }
+  if (_es_dMtCode != NULL) { free(_es_dMtCode); _es_dMtCode = NULL; }
 }
 
 // Persistent copy of an R string (malloc, not R_alloc: must survive past the
@@ -381,6 +383,12 @@ static int rxgDevSkipLine(int lType) {
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
     sAppend(&sbOut, "  double _rxgPP[RXG_NPAR1];\n  const double *_PP = rxg_par(_rxg, __t, _rxgPP);\n  (void)_PP;\n");
+    return;
+  }
+  if (show_ode == ode_dMt) {
+    // the record's covariates, or those at __t when _esMtJump() flags an
+    // evaluation beside the moving time (_dMtSave[-1])
+    sAppend(&sbOut, "  _update_par_ptr(_dMtSave[-1] != 0.0 ? __t : NA_REAL, _cSub, _solveData, _idx);\n");
     return;
   }
   if (ode_is_es_dcode(show_ode)) show_ode = ode_lag;
@@ -754,7 +762,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "d3(F)/dp/dq/dr" :
         (show_ode == ode_dFQ)  ? "d(F)/dq" :
         (show_ode == ode_dLagJac) ? "d(f_k)/dq" :
-        (show_ode == ode_dLagQ) ? "d(alag)/dq" : "d(dur)/dq";
+        (show_ode == ode_dLagQ) ? "d(alag)/dq" :
+        (show_ode == ode_dMt) ? "moving mtime()" : "d(dur)/dq";
       const char *_esFun =
         (show_ode == ode_dLag) ? "dLag" :
         (show_ode == ode_dF)   ? "dF" :
@@ -767,7 +776,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "d3F" :
         (show_ode == ode_dFQ)  ? "dFQ" :
         (show_ode == ode_dLagJac) ? "dLagJac" :
-        (show_ode == ode_dLagQ) ? "dLagQ" : "dDurQ";
+        (show_ode == ode_dLagQ) ? "dLagQ" :
+        (show_ode == ode_dMt) ? "dMt" : "dDurQ";
       const char *_esBuf =
         (show_ode == ode_dLag) ? "_dLagSave" :
         (show_ode == ode_dF)   ? "_dFSave" :
@@ -780,7 +790,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "_d3FSave" :
         (show_ode == ode_dFQ)  ? "_dFQSave" :
         (show_ode == ode_dLagJac) ? "_dLagJacSave" :
-        (show_ode == ode_dLagQ) ? "_dLagQSave" : "_dDurQSave";
+        (show_ode == ode_dLagQ) ? "_dLagQSave" :
+        (show_ode == ode_dMt) ? "_dMtSave" : "_dDurQSave";
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
@@ -1114,6 +1125,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           sAppend(&sbOut, "\n%s\n", _es_dDurQCode);
         }
         break;
+      case ode_dMt:
+        // Event-sensitivity moving mtime() lines (may be empty)
+        if (_es_dMtCode != NULL && _es_dMtCode[0] != '\0') {
+          sAppend(&sbOut, "\n%s\n", _es_dMtCode);
+        }
+        break;
       }
     }
     if (rxgDevClose(show_ode)) {
@@ -1241,6 +1258,7 @@ void writeSb(sbuf *sbb, FILE *fp){
 }
 
 extern SEXP _goodFuns;
+void rxGoodFunsBuild(void);
 
 static inline int rxgIsIdChar(char c) {
   return isalnum((unsigned char)c) || c == '_' || c == '.';
@@ -1362,7 +1380,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode) {
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
   _rxgDev = 0; // host code, even after an error left the device mode set
   _rxgPreMode = 0;
   _rxgHoist = NULL;
@@ -1386,7 +1404,9 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   _es_dLagJacCode = _es_dup(esDLagJacCode);
   _es_dLagQCode = _es_dup(esDLagQCode);
   _es_dDurQCode = _es_dup(esDDurQCode);
+  _es_dMtCode = _es_dup(esDMtCode);
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
   cslReset();
   if (!sbPm.o || !sbNrm.o){
     _rxode2parse_unprotect();
@@ -1607,6 +1627,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(ode_dLagJac);// event-sensitivity d(f_k)/dq (Phase H1 dtau/lag row)
   gCode(ode_dLagQ);  // event-sensitivity d(alag)/dq (Phase H1 dtau/lag row guard)
   gCode(ode_dDurQ);  // event-sensitivity d(dur)/dq (modeled-DUR continuous-forcing 2nd order)
+  gCode(ode_dMt);    // event-sensitivity moving mtime() tables
   gCode(4); // Registration
   scCgFree();
   writeFooter(); // undef
