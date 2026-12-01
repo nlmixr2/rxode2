@@ -103,17 +103,26 @@ rxTest({
     .code <- .tswModel(.sw)
     .m0 <- rxode2(.code)
     .m1 <- rxode2(.code, calcSens = .ps)
-    # first order only: the second-order model of a sqrt() switch time writes a
-    # fractional power (x^1.5) in the moving time's derivative that the generated
-    # C does not yet turn into Rx_pow()
+    .m2 <- rxode2(.code, calcSens = .ps, calcSens2 = .ps)
     for (.meth in c("liblsoda", "dop853")) {
       test_that(paste("coincident switches jump once:", .meth, .sw), {
         expect_equal(rxModelVars(.m1)$nMtime, 2L)
         .s1 <- .slvM(.m1, .th, .meth)
+        .s2 <- .slvM(.m2, .th, .meth)
         for (.p in .ps) {
           .f <- .rich(function(x) .slvM(.m0, x, .meth)$center, .p)
           .col <- paste0("rx__sens_center_BY_", .p, "__")
           expect_lt(.rel(.s1[[.col]], .f), 1e-6)
+          expect_lt(.rel(.s2[[.col]], .f), 1e-6)
+          # second order: Richardson differences of the first-order sensitivities
+          for (.q in .ps) {
+            .col2 <- paste0("rx__sens_center_BY_", .p, "_BY_", .q, "__")
+            if (!.col2 %in% names(.s2)) {
+              next
+            }
+            .f2 <- .rich(function(x) .slvM(.m1, x, .meth)[[.col]], .q)
+            expect_lt(.rel(.s2[[.col2]], .f2), 1e-5, label = paste(.p, .q))
+          }
         }
       })
     }
