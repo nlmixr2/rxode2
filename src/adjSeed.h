@@ -41,6 +41,8 @@ struct rk4sAdjSt {
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   std::vector<int> pairTan, pairPar, pairNObs;
   std::vector<size_t> pairOff;
+  // the pair set's compiled sandwich programs (rk4sSandBuild), shared by the subjects of a thread: the inputs they were built from, and them
+  mutable std::vector<int> sandKey, sandProg[2];
   std::vector<double> pairOut, pairSeed, pairPOut, pairJdot;
   bool on = false;      // slot copy in use
   bool layOn = false;   // slot copy only: lay replaces the op's layout for the subject solve
@@ -306,6 +308,7 @@ struct rk4sVjp {
   std::vector<int> onv, onK;
   // buffers of the n-wide call; onv from ind->on below lim
   void alloc(int lim) {
+    sKw = -2;
     rxMemAssign(adjointSweep, buf, n, 0.0); rxMemAssign(adjointSweep, dbuf, n, 0.0);
     rxMemAssign(adjointSweep, ir, n, 0.0); rxMemAssign(adjointSweep, onv, n, 1);
     for (int i = 0; i < lim; ++i) onv[i] = ind->on[i];
@@ -365,6 +368,42 @@ struct rk4sVjp {
     int neqC[2] = {useLean ? nLean : n, cSub};
     (useLean ? fnLean : fn)(neqC, t, buf.data(), dbuf.data());
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
+  }
+  // the reverse stages of one step (a plug-in's): stepBegin() before the first; the kernel, its constant parameters and its
+  // context are then resolved once and each stage only calls the kernel (no per-stage prep or thread lookup)
+  int sKw = -2; bool sCst = false; const rk4sKern *sK = NULL; void *sCtx = NULL;
+  void stepBegin() { sKw = -2; }
+  void callS(double t) {
+    if (sKw == -2) {
+      const int key = (int)px | ((int)lean << 1);
+      if (key != kKey) { kKey = key; kw = pick(); }
+      sKw = kw; sCst = false; sK = kw >= 0 ? &rk4sAdj().kern[kw] : NULL;
+    }
+    if (sKw < 0) { call(t); return; }
+    if (!sCst) {
+      rk4sKernPrep(sKw, ind, cSub, t, onv.data()); sCst = rk4sKst(sKw).cst;
+      sCtx = sK->kcallc != NULL ? sK->kctx() : NULL;
+    }
+    if (sCtx != NULL) sK->kcallc(sCtx, t, buf.data(), dbuf.data());
+    else sK->kcall(t, buf.data(), dbuf.data());
+  }
+  // eval of a step's stage (stepBegin first): the costate is v, or already in place (v == buf + nBase); the kernel's
+  // structurally zero quadratures are not added
+  void evalS(double t, const double *Y, const double *v, double *outP) {
+    double *b = buf.data();
+    std::memcpy(b, Y, sizeof(double) * nBase);
+    if (v != b + nBase) std::memcpy(b + nBase, v, sizeof(double) * nBase);
+    callS(t);
+    const double *__restrict__ qd = dbuf.data() + 2 * nBase;
+    double *__restrict__ o = outP;
+    if (sKw >= 0 && !sK->quadAll && sK->quadLo >= 0) {
+      const int hi = sK->quadHi < np ? sK->quadHi : np;
+      for (int p = sK->quadLo; p < hi; ++p) o[p] += qd[p];
+    } else if (sKw >= 0 && !sK->quadAll) {
+      for (int p : sK->quad) if (p < np) o[p] += qd[p];
+    } else {
+      for (int p = 0; p < np; ++p) o[p] += qd[p];
+    }
   }
   // outY (NULL: left in dbuf at nBase) = J(Y)^T v ; outP (+=) F_p(Y)^T v
   void eval(double t, const double *Y, const double *v, double *outY, double *outP) {

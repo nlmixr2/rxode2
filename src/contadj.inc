@@ -897,8 +897,15 @@ struct rkContPair {
     std::vector<char> z0(nzH, 0), z1 = z0;
     if (A.kern[1].kcall != NULL && A.kern[1].n == px.n)
       for (int h : A.kern[1].hz) if (h >= 0 && h < nzH) z1[h] = 1;
-    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, prog[0]);
-    rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, prog[1]);
+    std::vector<int> key = {hbU, pv.nh, nDir};   // everything the programs are built from; the thread's subjects share them
+    for (const std::vector<int> *v : std::initializer_list<const std::vector<int> *>{&spOff, &spC, &spT, &A.pairPar}) key.insert(key.end(), v->begin(), v->end());
+    key.insert(key.end(), z1.begin(), z1.end());
+    if (A.sandKey != key) {
+      rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z0, A.sandProg[0]);
+      rk4sSandBuild(A, hbU, pv.nh, spOff, spC, spT, z1, A.sandProg[1]);
+      A.sandKey.swap(key);
+    }
+    prog[0] = A.sandProg[0]; prog[1] = A.sandProg[1];
     rxMemResize(adjointSweep, px.dbuf, (size_t)px.hO + zs + 1, 0.0);   // room for the program's rows
     pxOn = true;
   }

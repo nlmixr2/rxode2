@@ -16,15 +16,13 @@
 // J^T kbar and F_p^T kbar at a recorded stage state are one VJP companion call.  The backward is the exact adjoint of
 // the computed forward steps, so it agrees with the discrete adjoint to roundoff and with the generic walk to tolerance.
 
-#define RK_RETRACE_MAXNX 128   // nonzero entries a_li of a tableau: the step's column pointers live on the stack
-
 // explicit Runge-Kutta forwards (not composites): the plain method code + 200 names the tableau.  rksGetTableau
 // answers classical RK4 for a code without a tableau (bs, ab, ...): those forwards take the generic walk.
 static int rkRetraceWidth(int kind, const rx_solving_options *op, int nb, bool, int *tab, rkContTabCache &tc) {
   if (kind != 0 || nb <= 0 || op->stiff < 0 || op->stiff >= 130 || op->stiff2 > 0) return 0;
   const rkContTabView &V = tc.get(200 + op->stiff);
   const rksTableau &T = V.T;
-  if (T.s < 2 || T.rosenbrock || T.implicitRK || V.off[V.s] > RK_RETRACE_MAXNX) return 0;
+  if (T.s < 2 || T.rosenbrock || T.implicitRK) return 0;
   if (op->stiff != 6) {
     const rksTableau &rk4 = tc.get(206).T;
     if (T.s == rk4.s && std::memcmp(T.A, rk4.A, sizeof(T.A)) == 0 && std::memcmp(T.b, rk4.b, sizeof(T.b)) == 0) return 0;
@@ -46,46 +44,61 @@ static bool rkRetraceAvail(const rkContBwd &B, double ta, double tb) {
   return true;
 }
 
-// the interval's stage maps are the plain lean VJP (no window forcing, no pair rows): J^T kbar read in place from its buffer
-static bool rkRetraceLean(const rkContBwd &B) {
+// the interval's stage maps are the plain VJP (no window forcing): J^T kbar is read in place from the companion's buffer,
+// mu and the pair row accumulate in z.  Mode 0 is the lean VJP; mode 3 the x-only companion plus the compiled sandwich.
+static bool rkRetraceDirect(const rkContBwd &B) {
   const bool forced = B.infM != NULL && !B.infM->fAny.empty() && B.infM->fAny[B.kCur];
-  return B.mode == 0 && !forced && (B.winCur == NULL || B.winCur->empty());
+  return (B.mode == 0 || B.mode == 3) && !forced && (B.winCur == NULL || B.winCur->empty());
+}
+
+// kbar_i = h (b_i lambda1 + sum_x a_x abar_(l_x)) over the later stages l_x feeding stage i; nA entries, a constant (unrolled,
+// accumulated in registers) when NA > 0
+template <int NA> static inline void rkRetraceKbar(double *__restrict__ kb, const double *lam1, double h, double bi, const double *ax,
+                                                   const int *lx, int nl, const double *abar, int nA) {
+  const int n = NA > 0 ? NA : nA;
+  double loc[NA > 0 ? NA : 1];
+  double *v = NA > 0 ? loc : kb;
+#pragma omp simd
+  for (int e = 0; e < n; ++e) v[e] = bi * lam1[e];
+  for (int x = 0; x < nl; ++x) {
+    const double a = ax[x], *r = abar + (size_t)lx[x] * n;
+#pragma omp simd
+    for (int e = 0; e < n; ++e) v[e] += a * r[e];
+  }
+#pragma omp simd
+  for (int e = 0; e < n; ++e) kb[e] = h * v[e];
 }
 
 // the backward step of every recorded step of the interval, last to first.  The stage map kbar -> (abar, mu, pair rows) is
-// the core's right-hand side at the recorded stage state (rkContRhsAt), linear in kbar: the lean VJP in place when that is
-// all the interval has, else the core's mode (pair companion, x-only kernel and sandwich, window forcing) unchanged.
-static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
+// the core's right-hand side at the recorded stage state (rkContRhsAt), linear in kbar: the VJP in place when that is all
+// the interval has, else the core's mode (pair companion, window forcing) unchanged.  NA > 0: nA is a compile-time constant.
+template <int NA> static void rkRetraceStepN(rkContBwd &B, double *z) {
   const rkContHist &H = *B.H;
   const rkContTabView &C = B.tc->get(H.xtab);
   const rksTableau &T = C.T;
-  const int s = C.s, nA = B.nA, nz = B.nz, nb = H.nb, nx = C.off[s];
-  const bool lean = rkRetraceLean(B);
-  // work: abar (one row per stage), the stage costate kbar, the step's start costate, h a_li, the general stage map's output
-  rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nA + (size_t)nx + (size_t)nz);
-  double *abar = B.K.data(), *kb = abar + (size_t)s * nA, *lam1 = kb + nA, *hl = lam1 + nA, *fs = hl + nx;
-  const double *lp[RK_RETRACE_MAXNX];
-  for (int x = 0; x < nx; ++x) lp[x] = abar + (size_t)C.l[x] * nA;   // the later stages' abar rows, by column entry
-  double *mu = z + nA;
+  const int s = C.s, nA = NA > 0 ? NA : B.nA, nz = B.nz, nb = H.nb;
+  const bool direct = rkRetraceDirect(B), pairs = B.mode == 3;
+  rk4sVjp &V = pairs ? B.pr->px : *B.vjp;
+  // work: abar (one row per stage), the step's start costate, the general stage map's output, its kbar
+  rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nA + (size_t)nz);
+  double *abar = B.K.data(), *lam1 = abar + (size_t)s * nA, *fs = lam1 + nA, *kg = fs + nz;
+  double *mu = z + nA, *row = mu + B.np;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
     const double *Y0 = &H.c[H.off[j]], *Ys = &H.ex[j * (size_t)H.xw];
-    std::copy(z, z + nA, lam1);
-    for (int x = 0; x < nx; ++x) hl[x] = h * C.a[x];
+    V.stepBegin();
+    for (int e = 0; e < nA; ++e) lam1[e] = z[e];
     for (int i = s - 1; i >= 0; --i) {
-      const double hbi = h * T.b[i];
+      if (T.b[i] == 0.0 && !C.cany[i]) continue;   // dead stage (kbar = 0: no contribution, and its VJP need not be evaluated)
       const int x0 = C.off[i], nl = C.off[i + 1] - x0;
-      const double *const *lq = lp + x0, *hx = hl + x0;
-      for (int e = 0; e < nA; ++e) {
-        double v = hbi * lam1[e];
-        for (int x = 0; x < nl; ++x) v += hx[x] * lq[x][e];
-        kb[e] = v;
-      }
+      double *kb = direct ? V.buf.data() + V.nBase : kg;   // direct: kbar is built where the companion reads it
+      rkRetraceKbar<NA>(kb, lam1, h, T.b[i], C.a.data() + x0, C.l.data() + x0, nl, abar, nA);
       const double *Yi = i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb, ti = t0 + T.c[i] * h;
       const double *ab;
-      if (lean) {
-        B.vjp->eval(ti, Yi, kb, NULL, mu);   // J^T kbar stays in the companion's buffer
-        ab = B.vjp->dbuf.data() + nA;
+      if (direct) {
+        V.evalS(ti, Yi, kb, mu);   // J^T kbar stays in the companion's buffer
+        ab = V.dbuf.data() + nA;
+        if (pairs) B.pr->sandwich(V, Yi, row);
       } else {
         B.Yp = Yi; rkContRhsAt(B, ti, kb, fs); B.Yp = NULL;
         if (B.bad) return;
@@ -93,8 +106,23 @@ static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
         ab = fs;
       }
       if (C.cany[i]) std::copy(ab, ab + nA, abar + (size_t)i * nA);
+#pragma omp simd
       for (int e = 0; e < nA; ++e) z[e] += ab[e];
     }
+  }
+}
+
+static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
+  switch (B.nA) {
+  case 1: rkRetraceStepN<1>(B, z); break;
+  case 2: rkRetraceStepN<2>(B, z); break;
+  case 3: rkRetraceStepN<3>(B, z); break;
+  case 4: rkRetraceStepN<4>(B, z); break;
+  case 5: rkRetraceStepN<5>(B, z); break;
+  case 6: rkRetraceStepN<6>(B, z); break;
+  case 7: rkRetraceStepN<7>(B, z); break;
+  case 8: rkRetraceStepN<8>(B, z); break;
+  default: rkRetraceStepN<0>(B, z);
   }
 }
 
