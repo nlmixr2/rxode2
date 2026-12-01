@@ -22,6 +22,10 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
   `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
   the full companion or, when the directions' states are the leading ones, through the
