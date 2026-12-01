@@ -401,6 +401,21 @@
 
 ## Bug fixes
 
+- With `eventSens = "jump"`, the second-order jump at a dose whose modeled
+  `alag()` moves with the parameter now takes the time derivative of the
+  saltation exactly (Jacobian-vector products from the sensitivity rows plus
+  the right-hand side's explicit time partial) instead of a central
+  difference in time, whose step grew with the event time.  The Jacobian
+  column fallback also uses the sensitivity rows instead of a central
+  difference of `dydt`.  The time derivative includes a covariate's
+  interpolation slope (`covsInterpolation = "linear"`, `"spline"` or
+  `"pchip"`, also for a covariate listed in `calcSens`) when the right-hand
+  side reads the covariate, an `if`/`else` condition counts as locally
+  constant (derivative 0, not the smoothed step), `tad()`, `tlast()`,
+  `podo()` and `transit()` terms map to their C helpers, and every power is
+  written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
+  A right-hand side with `delay()` is refused there (the instantaneous
+  Jacobian has no delayed-state term).
 - Third-order sensitivities (`calcSens3`) now stop with an error when a
   modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter
   (unless `eventSens = "fd"`, which injects no event jumps).
