@@ -387,7 +387,9 @@ rxTest({
   test_that("ifelse() has an exact derivative (#2002)", {
     expect_equal(rxFromSE("Derivative(ifelse(c, a, b), a)"), "ifelse(c,1,0)")
     expect_equal(rxFromSE("Derivative(ifelse(c, a, b), b)"), "ifelse(c,0,1)")
-    expect_equal(rxFromSE("Derivative(ifelse(c, a, b), c)"), "(a-b)")
+    expect_equal(rxFromSE("Derivative(ifelse(c, a, b), c)"), "((a)-(b))")
+    expect_equal(rxFromSE("Derivative(ifelse(c, 1, a + b), c)"), "((1)-(a+b))")
+    expect_equal(rxFromSE("Derivative(ifelse(c, 1, -a), c)"), "((1)-(-a))")
     .s <- rxS("b <- ifelse(x > 1, eta*2, eta^2)")
     .d <- eval(parse(text = 'assign("rxTmpD", with(.s, D(b, eta)), envir=.s)'))
     .d <- rxFromSE(.d)

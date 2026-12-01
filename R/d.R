@@ -445,11 +445,11 @@
   }
 )
 
-## ifelse(cond, yes, no) differentiates like cond*yes + (1-cond)*no, but
-## selects so a NA/Inf value in the branch not taken stays out
+## ifelse(cond, yes, no) differentiates like cond*yes + (1-cond)*no; the
+## chain rule still multiplies each branch's own derivative
 .rxD$ifelse <- list(
   function(cond, yes, no) {
-    paste0("(", yes, "-", no, ")")
+    paste0("((", yes, ")-(", no, "))")
   },
   function(cond, yes, no) {
     paste0("ifelse(", cond, ",1,0)")
