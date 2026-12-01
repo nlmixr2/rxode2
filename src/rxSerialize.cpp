@@ -743,7 +743,7 @@ void rxLinCmtScaleWarn(void) {
 }
 
 static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint32_t fmt) {
-  double *scale = (double *)calloc(RX_LINCMT_SCALE_N, sizeof(double));
+  double *scale = (double *)rxMemCalloc(fixed, RX_LINCMT_SCALE_N, sizeof(double));
   if (scale == NULL) {
     if (kept != NULL) free(kept);
     (Rf_error)("rxRestoreState: out of memory for linCmtScale");
@@ -806,7 +806,7 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
   rx.linCmtOral0 = Rf_asInteger(oralS);
   rx.ndiff = Rf_asInteger(ndiffS);
   R_xlen_t n = Rf_xlength(keptS);
-  double *kept = n > 0 ? (double *)malloc((size_t)n * sizeof(double)) : NULL;
+  double *kept = n > 0 ? (double *)rxMemMalloc(fixed, (size_t)n * sizeof(double)) : NULL;
   if (n > 0) memcpy(kept, REAL(keptS), (size_t)n * sizeof(double));
   rxLinCmtScaleWarnMsg[0] = '\0';
   double *scale = rxLinCmtScaleUpgrade(kept, (uint64_t)n, &rx, (uint32_t)Rf_asInteger(fmtS));
