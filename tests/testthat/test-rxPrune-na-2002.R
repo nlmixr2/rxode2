@@ -61,6 +61,7 @@ rxTest({
     )
     # a non-logical naSafe means FALSE in both walkers
     expect_identical(rxPrune("if (a == 1) x <- 2", naSafe = 1), "x=(a==1)*(2)")
+    expect_identical(.rxPruneR("if (a == 1) x <- 2", naSafe = 1), "x=(a==1)*(2)")
   })
 
   test_that("the ifelse() pruned model has the indicator model's derivatives (#2002)", {
@@ -76,10 +77,12 @@ rxTest({
       v <- ifelse(SEX == 1, exp(tv + eta.cl), exp(tv))
       f <- cl * ka / v
     })
-    .d <- function(naSafe) {
+    .d <- function(naSafe, wrt) {
       .s <- rxS(rxPrune(.m, naSafe = naSafe))
-      .b <- eval(parse(text = 'assign("rxTmpD", with(.s, D(f, eta.cl)), envir=.s)'))
+      .b <- eval(parse(text = paste0('assign("rxTmpD", with(.s, D(f, ', wrt, ')), envir=.s)')))
       .t <- rxFromSE(.b)
+      # exact, not a finite difference
+      expect_false(grepl("e-06", .t, fixed = TRUE))
       .f <- function(WT, SEX, tka, eta.ka, tcl, eta.cl, tv) {
         Rx_pow_di <- function(a, b) a^b
         eval(parse(text = .t))
@@ -87,9 +90,14 @@ rxTest({
       c(
         .f(80, 0, 0.1, 0.2, 0.3, 0.4, 1),
         .f(60, 1, 0.1, 0.2, 0.3, 0.4, 1),
-        .f(60, 0, 0.1, 0.2, 0.3, 0.4, 1)
+        .f(60, 0, 0.1, 0.2, 0.3, 0.4, 1),
+        .f(70.05, 1, 0.1, 0.2, 0.3, 0.4, 1)
       )
     }
-    expect_equal(.d(TRUE), .d(FALSE))
+    expect_equal(.d(TRUE, "eta.cl"), .d(FALSE, "eta.cl"))
+    # WT is in a condition, so this also checks the condition's derivative
+    .wt <- .d(TRUE, "WT")
+    expect_equal(.wt, .d(FALSE, "WT"))
+    expect_true(abs(.wt[4]) > 1)
   })
 })
