@@ -1067,7 +1067,7 @@
   } else {
     0L
   }
-  .hs <- vector("list", .nv * .nv) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  .hs <- vector("list", if (.hb > 0L) .nv * .nv else 0L) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
   .second <- function(.e, .wt, .rec = FALSE) {
     .jv <- character(0)
