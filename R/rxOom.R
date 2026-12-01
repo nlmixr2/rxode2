@@ -216,30 +216,58 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       error = function(e) NULL
     ))
   }
-  if (is.null(.bytes) || length(.bytes) != .size) {
-    # unreadable: appending at least checks it is writable, without truncating
-    return(suppressWarnings(tryCatch(
+  # appending checks it is writable without truncating, but misses chattr +a
+  .appendOk <- function() {
+    suppressWarnings(tryCatch(
       {
         close(file(manifest, open = "ab"))
         TRUE
       },
       error = function(e) FALSE
-    )))
+    ))
+  }
+  if (is.null(.bytes) || length(.bytes) != .size) {
+    return(.appendOk())
+  }
+  # kept until the bytes are back, so a failed write-back loses nothing
+  .backup <- tempfile("manifest", tmpdir = dirname(manifest), fileext = ".bak")
+  if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
+    .backup <- tempfile("manifest", fileext = ".bak")
+    if (!isTRUE(suppressWarnings(file.copy(manifest, .backup)))) {
+      unlink(.backup, expand = FALSE)
+      return(.appendOk())
+    }
   }
   .con <- suppressWarnings(tryCatch(
     file(manifest, open = "wb"),
     error = function(e) NULL
   ))
   if (is.null(.con)) {
+    unlink(.backup, expand = FALSE)
     return(FALSE)
   }
-  on.exit(close(.con))
-  tryCatch(
+  .ok <- suppressWarnings(tryCatch(
     {
       writeBin(.bytes, .con)
+      close(.con)
       TRUE
     },
-    error = function(e) FALSE
+    error = function(e) {
+      try(close(.con), silent = TRUE)
+      FALSE
+    }
+  ))
+  if (.ok && identical(unname(file.size(manifest)), .size)) {
+    unlink(.backup, expand = FALSE)
+    return(TRUE)
+  }
+  stop(
+    "the chunked solve's check of the manifest '",
+    manifest,
+    "' could not restore it; its previous contents are in '",
+    .backup,
+    "'",
+    call. = FALSE
   )
 }
 

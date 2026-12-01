@@ -254,6 +254,11 @@ test_that("the manifest check opens an existing manifest as it is written, uncha
   file.create(paste0(.empty, "_manifest.rds"))
   .rxOomPrefixDir(.empty)
   expect_identical(file.size(paste0(.empty, "_manifest.rds")), 0)
+  # the backup taken during the check is removed again
+  expect_identical(
+    sort(list.files(.root)),
+    c("empty_manifest.rds", "pk_manifest.rds")
+  )
 
   skip_on_os("windows")
   # writable but unreadable: checked by appending, still unchanged
