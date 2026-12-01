@@ -1401,7 +1401,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     std::copy(mu.begin(), mu.begin() + np, z.begin() + B.nA);
     std::fill(z.begin() + B.nA + np, z.begin() + B.nz, 0.0);
     rkContDoseSet(ind, ncmt, dsAt(ta));
-    bwd(B, ta, tb, z.data());
+    rkContBwdFor(*Hp)(B, ta, tb, z.data());   // the history's own stepper (a steady-state period is dop853's, whatever the main history is)
     rkContDoseSet(ind, ncmt, dsEnd.data());
     if (B.bad || !std::isfinite(z[0])) { fail(lam); return false; }
     std::copy(z.begin(), z.begin() + B.nA, lam.begin());
