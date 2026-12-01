@@ -15,7 +15,8 @@
   pairs = NULL,
   passes = NULL,
   vjpLean = NULL,
-  vjpPairX = NULL
+  vjpPairX = NULL,
+  rosHp = NULL
 )
 }
 \arguments{
@@ -66,6 +67,10 @@ used for the sets without pairs.}
 \item{vjpPairX}{companion from \code{pairXText} (x-only VJP plus scalar
 Hessian over the leading \code{hess} states): the pair set's stages whose
 costate is zero beyond those states use it.}
+
+\item{rosHp}{with \code{vjp} on a VJP-only expansion solved by \code{ros4s} or
+\code{ros43s}: each swept parameter's 0-based index among the companion's hvp
+parameters (the matrix-free Rosenbrock fill differentiates W through its HVP block)}
 }
 \value{
 list with \code{grad} (subjects x \code{np}), \code{ok} (1 for a subject the

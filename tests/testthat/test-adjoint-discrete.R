@@ -1,4 +1,5 @@
 rxTest({
+  .adjFz <- function(m, n = 2L) invisible(.Call(`_rxode2_rxAutoFreeze`, as.integer(m), as.integer(n), PACKAGE = "rxode2"))
   # Keep the ODE adjoint/sensitivity path under test: disable the automatic
   # ODE -> linCmt() translation, which would otherwise collapse these linear PK
   # models onto the analytic linCmt() solver and bypass the discrete-adjoint /
@@ -1242,8 +1243,12 @@ rxTest({
     expect_true(ex$stiff)
     expect_gt(ex$jpOff, 0)
     madj <- rxode2::rxode2(ex$text)
+    # ros4s steps adaptively: the differences replay the recorded steps
+    .adjFz(1L, 1L)
+    on.exit(.adjFz(0L), add = TRUE)
     sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = p, method = "ros4s", hmin = 0.01, cores = 1))
     solveB <- function(pp) {
+      .adjFz(2L)
       as.matrix(as.data.frame(rxode2::rxSolve(
         madj,
         ev,
@@ -1277,8 +1282,11 @@ rxTest({
     ex <- rxode2::.rxAdjointExpand(nlText, ncs, stiff = TRUE)
     expect_gt(ex$jyOff, ex$jpOff)
     madj <- rxode2::rxode2(ex$text)
+    .adjFz(1L, 1L)
+    on.exit(.adjFz(0L), add = TRUE)
     sd <- as.data.frame(rxode2::rxSolve(madj, ev, params = np9, method = "ros4s", hmin = 0.005, cores = 1))
     solveB <- function(pp) {
+      .adjFz(2L)
       as.matrix(as.data.frame(rxode2::rxSolve(
         madj,
         ev,

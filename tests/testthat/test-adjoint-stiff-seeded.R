@@ -69,21 +69,22 @@ rxTest({
     mm = list(.mm, .pMm, .evMm, names(.pMm))
   )
 
-  test_that("the seeded gradient of ros4s / radauiia5s is the derivative of their own fixed-step map", {
+  # (ros4s steps adaptively as ros4: its frozen-step checks are in test-adjoint-adaptive-stiff.R)
+  test_that("the seeded gradient of radauiia5s is the derivative of its own fixed-step map", {
     for (.n in names(.cases)) {
       .c <- .cases[[.n]]
-      for (.m in c("ros4s", "radauiia5s")) {
+      for (.m in c("radauiia5s")) {
         .r <- .pair(.c[[1]], .c[[2]], .c[[3]], .c[[4]], .m, hmin = 0.05)
         expect_lt(.rel(.r$got, .r$fd), 1e-7, label = paste(.n, .m))
       }
     }
   })
 
-  test_that("a modeled lag moves the fixed steps: ros4s / radauiia5s match at every step size", {
+  test_that("a modeled lag moves the fixed steps: radauiia5s matches at every step size", {
     # the continuous f(x-) - f(x+) lag term is right only up to the discretization error
     # (it fell as h^p); the discrete step weights are exact at any h
     .c <- .cases$stiff
-    for (.m in c("ros4s", "radauiia5s")) {
+    for (.m in c("radauiia5s")) {
       for (.h in c(0.1, 0.05, 0.0125)) {
         .r <- .pair(.c[[1]], .c[[2]], .c[[3]], .c[[4]], .m, hmin = .h)
         expect_lt(.rel(.r$got, .r$fd), 1e-7, label = paste(.m, "h =", .h))

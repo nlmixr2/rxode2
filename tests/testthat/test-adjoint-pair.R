@@ -135,9 +135,11 @@ rxTest({
   test_that("an expansion without the dense lhs runs only on the explicit rk4s fills", {
     skip_if_not_installed("symengine")
     B <- .build()
-    for (.m in c("liblsodaadj", "ros4s", "radauiia5s")) {
+    for (.m in c("liblsodaadj", "radauiia5s")) {
       expect_error(rxSolve(B$m, .prm, .ev, method = .m), "cannot solve")
     }
+    # ros4s declines too, with no HVP block registered (its solve fails)
+    expect_error(rxSolve(B$m, .prm, .ev, method = "ros4s"))
     expect_error(rxSolve(B$m, .prm, .ev, method = "dop853s+ros4s"), "cannot solve")
     .p <- as.data.frame(rxSolve(B$m, .prm, .ev, method = "dop853s", atol = 1e-10, rtol = 1e-10))
     .q <- as.data.frame(rxSolve(rxode2(.txt), .prm, .ev, method = "dop853s", atol = 1e-10, rtol = 1e-10))

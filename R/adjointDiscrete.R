@@ -1439,6 +1439,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @param vjpPairX companion from `pairXText` (x-only VJP plus scalar
 #'   Hessian over the leading `hess` states): the pair set's stages whose
 #'   costate is zero beyond those states use it.
+#' @param rosHp with `vjp` on a VJP-only expansion solved by `ros4s` or `ros43s`: each swept
+#'   parameter's 0-based index among the companion's hvp parameters (the matrix-free
+#'   Rosenbrock fill differentiates W through its HVP block)
 #' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
 #'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
@@ -1473,12 +1476,19 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   pairs = NULL,
   passes = NULL,
   vjpLean = NULL,
-  vjpPairX = NULL
+  vjpPairX = NULL,
+  rosHp = NULL
 ) {
   # a stiff method needs the stiff adjoint expansion's Jacobian derivatives,
-  # without which its transpose silently drops terms
+  # without which its transpose silently drops terms; the matrix-free Rosenbrock fill
+  # (ros4s, ros43s on a jac = FALSE expansion with the companion) differentiates W through
+  # the companion's HVP block instead
+  .rosMf <- !is.null(vjp) && !is.null(rosHp) &&
+    isTRUE(list(...)$method %in% c("ros4s", "ros43s")) &&
+    !any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
   if (
     .rxAdjointMethodStiff(list(...)$method) &&
+      !.rosMf &&
       !any(rxModelVars(object)$lhs == "rx__adjJp_0_0_0__")
   ) {
     stop(
@@ -1509,6 +1519,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
+  }
+  if (!is.null(rosHp)) {
+    # the matrix-free Rosenbrock fill's map: each swept parameter's 0-based hvp index
+    .vs0 <- rxModelVars(vjp)$state
+    .Call(
+      `_rxode2_rxAdjRosHvpSetR`,
+      as.integer(rosHp),
+      sum(startsWith(.vs0, "rx__hvpWp_")),
+      sum(startsWith(.vs0, "rx__ojvO_")),
+      PACKAGE = "rxode2"
+    )
+    on.exit(.Call(`_rxode2_rxAdjRosHvpSetR`, NULL, 0L, 0L, PACKAGE = "rxode2"), add = TRUE)
   }
   if (!is.null(vjpPairX)) {
     .pxs <- rxModelVars(vjpPairX)$state

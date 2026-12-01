@@ -4432,9 +4432,15 @@ rxSolve.default <- function(
   # geng5/sdirk43 (31-38).  Solvers that build their own Jacobian internally
   # (lsoda, liblsoda, cvode, bdf) are not flagged and need no generation here.
   .ddeNoJac <- .hasDelay && .ctl$method == 0L && (is.null(.ctl$stiff2) || isTRUE(.ctl$stiff2 == 0L))
+  # a plain ros4s solve steps as ros4 (rk4s.cpp ros4_adapt_steps), with the model's own
+  # Jacobian: the generated one, as ros4 has it.  Not on an adjoint expansion or any model
+  # with internal (rx__) states: their solves take J from the expansion (or are reversed
+  # through it), and generating its Jacobian would only cost time
+  .ros4sJac <- isTRUE(.ctl$method %in% c(213L, 231L)) && !.hasDelay &&
+    !any(startsWith(rxModelVars(object)$state, "rx__"))
   if (
     !.ddeNoJac &&
-      (rxIsImplicit(.ctl$method) ||
+      (rxIsImplicit(.ctl$method) || .ros4sJac ||
         (!is.null(.ctl$stiff2) && isTRUE(.ctl$stiff2 > 0L) && rxIsImplicit(.ctl$stiff2)))
   ) {
     # A pure dop853 delay model (method 0, no stiff secondary) does not use a
@@ -4473,6 +4479,8 @@ rxSolve.default <- function(
         }
         # Model md5 unchanged: Jacobian equations were already present; calc_jac is now
         # loaded with the real Jacobian function. Fall through to solve directly.
+      } else if (.ros4sJac) {
+        # (ros4s steps with a difference-quotient Jacobian then, as before)
       } else {
         .jacDetail <- if (!is.null(.jacEnv$errMsg)) {
           .jacEnv$errMsg

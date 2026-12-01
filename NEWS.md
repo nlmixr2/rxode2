@@ -25,6 +25,21 @@
   from `.rxAdjointSeeded()` is the exact derivative of the step sequence the
   solve took, switch points included.  Plain (unexpanded) models solve with it
   too.  Steady-state dosing is declined in the adjoint.
+- The discrete-adjoint methods `sdirk43s`, `ros4s` and `ros43s` now step adaptively
+  as `sdirk43`, `ros4` and `ros43` do (libode's embedded-error controller, Boost
+  odeint's `rosenbrock4` controller, libode's GRK4A), where they took fixed
+  steps of `hmin`.  Plain solves take the accepted steps of the method they are
+  named after (identical results for `ros4s` / `ros43s`), and the seeded
+  backward sweep transposes the steps taken.  `ros4s` and `ros43s` reverse
+  matrix-free on a vector-Jacobian-product expansion
+  (`.rxAdjointExpand(vjp = TRUE, jac = FALSE, hvp = )`): one companion VJP per
+  stage and the companion's Hessian-vector block for the dependence of the
+  stage matrix on the states and parameters, registered through
+  `.rxAdjointSeeded(rosHp = )` / `rxode2AdjRosHvpSet()`.  Plain `ros4s` /
+  `ros43s` solves of a model without `df/dy` lines use the generated Jacobian,
+  as `ros4` / `ros43` do.  `sdirk43s` and the other implicit Runge-Kutta
+  methods solve a plain model on all its states and keep the iteration matrix
+  across steps.
 - The adaptive explicit `s` methods (`dop853s`, `dop5s`, `ck54s`, ...) carry their step
   size across output times instead of restarting from a hundredth of the interval at every
   observation, and `dop853s` uses DOP853's error estimate and step control, so it takes about as

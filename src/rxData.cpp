@@ -9788,7 +9788,8 @@ static void rxAdjBlockOffsets(CharacterVector &lhs, int *off) {
 // may run forward-only (1) on the explicit/multistep adjoint variants; the
 // implicit/Rosenbrock/CVODES ones size their factorization from the expansion (2).
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
-  const bool stiffAdj = method == 213 || method == 221 || (method >= 231 && method <= 238);
+  // (ros4s 213, ros43s 231 and the implicit-RK s methods step a plain model on every state)
+  const bool stiffAdj = method == 221 || method == 232;
   if (nSens <= 0 && nBase > 0 && !stiffAdj) return 1;
   if (why) *why = nBase <= 0 ? 1 : (nSens > 0 ? 2 : 3);
   return 2;
@@ -9821,7 +9822,9 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
   return -1;
 }
 static bool rxAdjDenseOnly(int method) {
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
+  // (ros4s 213 and ros43s 231: the matrix-free Rosenbrock fill reverses through the companion's
+  // VJP and HVP blocks, rxode2AdjRosHvpSet)
+  return method == 221 || method == 232 || (method >= 233 && method <= 238) || method == 202 || method == 208;
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).

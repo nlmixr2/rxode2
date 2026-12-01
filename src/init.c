@@ -311,6 +311,7 @@ SEXP _rxode2_rxAdjSeedFixedGet(void);
 SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjOpLay(void);
 SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
+SEXP _rxode2_rxAdjRosHvpSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpLeanSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -589,6 +590,7 @@ SEXP _rxTestThreadIdSlots(SEXP ptrs);
 SEXP _rxTestDfWalkSlots(SEXP ptrs, SEXP doDose);
 SEXP _rxTestDfKeepSlots(SEXP ptrs, SEXP doDose, SEXP lvlName);
 SEXP _rxTestDfRefusedSlot(SEXP ptrs);
+void rxode2AdjRosHvpSet(const int *hp, int np, int nh, int nOut);
 SEXP _rxode2_rxode2Ptr(void) {
   rxProtectGuard;
   // Create an external pointer for _lotriLstToMat
@@ -732,8 +734,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjPairSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjPairSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjVjpLeanSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpLeanSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjVjpPairXSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpPairXSet, R_NilValue, R_NilValue));
+  SEXP rxode2AdjRosHvpSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjRosHvpSet, R_NilValue, R_NilValue));
 
-#define nVec 129
+#define nVec 130
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -864,6 +867,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 126, rxode2AdjPairSetPtr);
   SET_VECTOR_ELT(ret, 127, rxode2AdjVjpLeanSetPtr);
   SET_VECTOR_ELT(ret, 128, rxode2AdjVjpPairXSetPtr);
+  SET_VECTOR_ELT(ret, 129, rxode2AdjRosHvpSetPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1003,6 +1007,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 126, Rf_mkChar("rxode2AdjPairSet"));
   SET_STRING_ELT(retN, 127, Rf_mkChar("rxode2AdjVjpLeanSet"));
   SET_STRING_ELT(retN, 128, Rf_mkChar("rxode2AdjVjpPairXSet"));
+  SET_STRING_ELT(retN, 129, Rf_mkChar("rxode2AdjRosHvpSet"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1220,6 +1225,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 4},
     {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
     {"_rxode2_rxAdjVjpSetModel", (DL_FUNC) &_rxode2_rxAdjVjpSetModel, 2},
+    {"_rxode2_rxAdjRosHvpSetR", (DL_FUNC) &_rxode2_rxAdjRosHvpSetR, 3},
     {"_rxode2_rxAdjVjpLeanSetModel", (DL_FUNC) &_rxode2_rxAdjVjpLeanSetModel, 2},
     {"_rxode2_rxAdjVjpPairXSetModel", (DL_FUNC) &_rxode2_rxAdjVjpPairXSetModel, 3},
     {"_rxode2_rxAdjSeedKFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedSet, 6},
