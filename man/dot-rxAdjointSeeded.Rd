@@ -4,7 +4,19 @@
 \alias{.rxAdjointSeeded}
 \title{Seeded scalar discrete adjoint (one reverse sweep per subject)}
 \usage{
-.rxAdjointSeeded(object, params, events, cover, np, ...)
+.rxAdjointSeeded(
+  object,
+  params,
+  events,
+  cover,
+  np,
+  ...,
+  vjp = NULL,
+  pairs = NULL,
+  passes = NULL,
+  vjpLean = NULL,
+  vjpPairX = NULL
+)
 }
 \arguments{
 \item{object}{adjoint-expanded rxode2 model.}
@@ -20,12 +32,48 @@ observation records (\code{evid = 0}) in time order.}
 \item{np}{number of sensitivity parameters of the expansion.}
 
 \item{...}{passed to \code{\link[=rxSolve]{rxSolve()}} (for example \code{method = "dop853s"}).}
+
+\item{vjp}{optional companion from \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}} of the
+expansion's \code{vjpText}: the explicit Runge-Kutta reverse stages then use
+its matrix-free products (needed for an expansion built with
+\code{jac = FALSE}).}
+
+\item{pairs}{optional pair quadratures (needs a \code{vjp} companion from
+\code{.rxAdjointExpand(hvp = )} and an explicit method):
+\code{list(tan, par, outSeed, hess, set)}.  Per direction \code{d}, \code{tan[d, ]} (an
+integer matrix, directions x base states) gives the 0-based base state
+that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
+\code{par[d]} its 0-based \code{hvp} parameter (\code{-1} none).  Returns \code{pair}
+(subjects x pairs \code{a <= b}, row-major upper triangle), the sum over
+reverse stages of \verb{W_a' H W_b}, with \code{H} the \verb{(y, hvp)} Hessian of the
+stage costate times the right-hand side and \code{W_d} the tangent along \code{d};
+with companion outputs also \code{pairJdot} and, given \code{outSeed} (per subject
+\verb{nObs x nOut}), \code{pairOut}.  A subject whose pairs need event,
+initial-condition, steady-state or \code{delay()} terms (a dosing modifier or
+initial value reading an \code{hvp} parameter) gets \code{NaN}.  \code{hess = TRUE} takes
+the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
+Hessian (one call per stage).}
+
+\item{passes}{optional K-set route: a list of backward passes over ONE
+forward solve, each a list of cover sets (each as \code{cover});
+\code{pairs$set = c(pass, set)} (0-based, default \code{c(0, 0)}) runs the pairs on
+that set.  \code{grad} is then a list (pass) of lists (set) of subjects x \code{np}
+matrices.}
+
+\item{vjpLean}{with \code{passes}: a VJP-only companion of the same expansion,
+used for the sets without pairs.}
+
+\item{vjpPairX}{companion from \code{pairXText} (x-only VJP plus scalar
+Hessian over the leading \code{hess} states): the pair set's stages whose
+costate is zero beyond those states use it.}
 }
 \value{
 list with \code{grad} (subjects x \code{np}), \code{ok} (1 for a subject the
 sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and \code{nObs}
-(observations the engine passed to the seed callback, \code{-1} if none).
+(observations the engine passed to the seed callback, \code{-1} if none);
+with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
+\code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}.
 }
 \description{
 Solves an adjoint-expanded model (built by \code{\link[=.rxAdjointExpand]{.rxAdjointExpand()}}, usually
