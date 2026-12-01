@@ -144,4 +144,20 @@ rxTest({
     expect_equal(.d(TRUE), "exp(eta.cl+tcl)*ifelse((!(dosed)), 1, 0)")
     expect_equal(.d(FALSE), "exp(eta.cl+tcl)*(!(dosed))")
   })
+
+  test_that("second derivatives of a pruned ifelse() match the indicator form (#2002)", {
+    .m <- "if (WT > 70) {\n  cl <- exp(tcl + eta.cl)*WT\n} else {\n  cl <- exp(tcl + 2*eta.cl)\n}"
+    .d2 <- function(naSafe, wrt2) {
+      .s <- rxS(rxPrune(.m, naSafe = naSafe))
+      .t <- .rxFromSEv(paste0('assign("rxTmpD", with(.s, D(D(cl, eta.cl), ', wrt2, ')), envir = .s)'), .s)
+      expect_false(grepl("e-06", .t, fixed = TRUE))
+      .f <- function(WT, tcl, eta.cl) {
+        Rx_pow_di <- function(a, b) a^b
+        eval(parse(text = .t))
+      }
+      c(.f(80, 0.1, 0.2), .f(60, 0.1, 0.2), .f(70.05, 0.1, 0.2))
+    }
+    expect_equal(.d2(TRUE, "eta.cl"), .d2(FALSE, "eta.cl"))
+    expect_equal(.d2(TRUE, "WT"), .d2(FALSE, "WT"))
+  })
 })
