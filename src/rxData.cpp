@@ -2148,28 +2148,12 @@ static inline std::string rxSsHoldCmt(const std::string &cur,
   return best;
 }
 
-// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
-// error message, or "" when ssCmt is fine
-static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
-                                 rx_solving_options *op) {
-  _rxSsHold.clear();
-  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
-      mv.size() <= RxMv_state) {
-    return "";
-  }
-  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
-  CharacterVector state = mv[RxMv_state];
-  int nState = min2((int)state.size(), op->neq);
-  std::vector<std::string> base;
-  std::unordered_set<std::string> all;
-  for (int k = 0; k < nState; ++k) {
-    std::string cur = (std::string)state[k];
-    all.insert(cur);
-    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
-  }
-  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
-  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
-  std::vector<std::string> named;
+// Check the compartments ssCmt names and collect them in `named`; returns an
+// error message, or "" when they are fine
+static std::string rxSsHoldNamed(const CharacterVector &ssCmt,
+                                 const CharacterVector &state, int nState,
+                                 bool neg, int linB, int linE,
+                                 std::vector<std::string> &named) {
   for (int j = 0; j < ssCmt.size(); ++j) {
     std::string cur = (std::string)ssCmt[j];
     if (neg) cur = cur.substr(1);
@@ -2186,6 +2170,51 @@ static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
     }
     named.push_back(cur);
   }
+  return "";
+}
+
+// The model's states (`all`) and those that are not sensitivities (`base`)
+static void rxSsHoldStates(const CharacterVector &state, int nState,
+                           std::vector<std::string> &base,
+                           std::unordered_set<std::string> &all) {
+  for (int k = 0; k < nState; ++k) {
+    std::string cur = (std::string)state[k];
+    all.insert(cur);
+    if (cur.compare(0, 9, "rx__sens_") != 0) base.push_back(cur);
+  }
+}
+
+// Whether state `cur` (not in the linCmt() block) is held during steady state
+static inline bool rxSsHoldState(const std::string &cur, bool neg, bool isNamed) {
+  // the positive form leaves out only the model's own compartments and their
+  // sensitivities
+  if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
+      cur.compare(0, 9, "rx__sens_") != 0) {
+    return false;
+  }
+  return neg ? isNamed : !isNamed;
+}
+
+// Build _rxSsHold from rxControl(ssCmt=) and the model's states; returns an
+// error message, or "" when ssCmt is fine
+static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
+                                 rx_solving_options *op) {
+  _rxSsHold.clear();
+  if (Rf_length(rxControl) <= Rxc_ssCmt || Rf_isNull(rxControl[Rxc_ssCmt]) ||
+      mv.size() <= RxMv_state) {
+    return "";
+  }
+  CharacterVector ssCmt = rxControl[Rxc_ssCmt];
+  CharacterVector state = mv[RxMv_state];
+  int nState = min2((int)state.size(), op->neq);
+  std::vector<std::string> base;
+  std::unordered_set<std::string> all;
+  rxSsHoldStates(state, nState, base, all);
+  int linB = op->linOffset, linE = op->linOffset + op->numLin + op->numLinSens;
+  bool neg = ssCmt.size() > 0 && ((std::string)ssCmt[0]).compare(0, 1, "-") == 0;
+  std::vector<std::string> named;
+  std::string err = rxSsHoldNamed(ssCmt, state, nState, neg, linB, linE, named);
+  if (!err.empty()) return err;
   std::vector<int> hold(op->neq, 0);
   bool any = false;
   for (int k = 0; k < nState; ++k) {
@@ -2199,13 +2228,7 @@ static std::string rxSsHoldSetup(const List &rxControl, const List &mv,
       }
       continue;
     }
-    // the positive form leaves out only the model's own compartments and
-    // their sensitivities
-    if (!neg && !isNamed && cur.compare(0, 4, "rx__") == 0 &&
-        cur.compare(0, 9, "rx__sens_") != 0) {
-      continue;
-    }
-    hold[k] = neg ? isNamed : !isNamed;
+    hold[k] = rxSsHoldState(cur, neg, isNamed);
     any = any || hold[k];
   }
   if (any) _rxSsHold.swap(hold);
@@ -7218,6 +7241,83 @@ static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
 static int _rxSolveCallN = 0;
 
 // Restore serialized state then run integration + build output data frame.
+// rxSolveFromRaw_(): the model-derived masks and ssCmt hold, which the saved
+// state does not carry
+static void rxRawRestoreModel(const List &mvRaw, const List &rxControl,
+                              rx_solving_options* op) {
+  // Which linCmt() compartments carry a modeled alag() is a property of the
+  // MODEL, so take it from the model rather than the stream: a stream
+  // written before format 6 does not carry it at all, and would otherwise
+  // leave the mask at 0 and let linCmtB(which1 = -3) answer a mixed-delay
+  // regimen it should refuse (nlmixr2/rxode2#1119).  Only when the model
+  // describes the layout that was just restored, though -- otherwise the
+  // stream's own value (format 6 and later) is the better answer.
+  if (mvRaw.size() > RxMv_state) {
+    CharacterVector mvState = mvRaw[RxMv_state];
+    if (mvState.size() == op->neq) {
+      op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
+      op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
+    }
+    // rxRestoreState_() frees the globals, so this has to be rebuilt here
+    // exactly as linCmtLagMask above is
+    rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
+    // rxSolve(ssCmt=) is set by the solve, not the saved state
+    std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
+    if (!_ssCmtErr.empty()) {
+      rxSolveFree();
+      stop(_ssCmtErr.c_str());
+    }
+    if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
+    if (_globals.gssAtolThread != NULL) {
+      for (int _core = 0; _core < op->cores; _core++) {
+        rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
+      }
+    }
+  }
+}
+
+// rxSolveFromRaw_(): the per-thread pools, which are not serialized
+static void rxRawEnsurePools(rx_solving_options* op) {
+  seedEng((int)(op->cores));
+  _p_ensureLinCmtA((int)op->cores);
+  _p_ensureLinCmtB((int)op->cores);
+  ensureLsodaCtxPool((int)op->cores);
+  ensureIndLinExpCache((int)op->cores);
+  ensureExtraDosing((int)op->cores);
+  int _bneq = (int)op->neq;
+  int _lrw, _liw;
+  if (op->stiff == 107) {
+    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
+    _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
+    _liw = 30 + _bneq;
+  } else if (op->stiff == 106) {
+    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
+     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
+    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
+    _liw = 30 + _bneq;
+  } else {
+    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
+    _liw = 20 + _bneq;
+  }
+  ensureRworkPool((int)op->cores, _lrw, _liw);
+}
+
+// rxSolveFromRaw_(): claim the GPU setup R installed for this model
+static void rxRawGpuClaim(const List &mvRaw, rx_solving_options* op) {
+  if (op->stiff >= 110 && op->stiff <= 114) {
+    // a restored GPU solve runs on the setup R installed for this model just
+    // before, with the restored per-thread pools as its slots
+    CharacterVector _trans = mvRaw[RxMv_trans];
+    std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" +
+      std::to_string(op->stiff);
+    if (!rxGpuSolveClaim(_key.c_str())) {
+      (Rf_errorcall)(R_NilValue, _("the GPU solve of the restored state is not set up"));
+    }
+    if (op->cores <= 1) rxGpuSolveOneThread();
+    rxGpuSolveWorkers(op->cores);
+  }
+}
+
 // [[Rcpp::export]]
 SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
                               const RObject &solveState,
@@ -7272,69 +7372,9 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rx_solve* rx = getRxSolve_();
     rx_solving_options* op = rx->op;
     if (op->cores == 0) op->cores = 1;
-    // Which linCmt() compartments carry a modeled alag() is a property of the
-    // MODEL, so take it from the model rather than the stream: a stream
-    // written before format 6 does not carry it at all, and would otherwise
-    // leave the mask at 0 and let linCmtB(which1 = -3) answer a mixed-delay
-    // regimen it should refuse (nlmixr2/rxode2#1119).  Only when the model
-    // describes the layout that was just restored, though -- otherwise the
-    // stream's own value (format 6 and later) is the better answer.
-    if (mvRaw.size() > RxMv_state) {
-      CharacterVector mvState = mvRaw[RxMv_state];
-      if (mvState.size() == op->neq) {
-        op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
-        op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
-      }
-      // rxRestoreState_() frees the globals, so this has to be rebuilt here
-      // exactly as linCmtLagMask above is
-      rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
-      // rxSolve(ssCmt=) is set by the solve, not the saved state
-      std::string _ssCmtErr = rxSsHoldSetup(rxControl, mvRaw, op);
-      if (!_ssCmtErr.empty()) {
-        rxSolveFree();
-        stop(_ssCmtErr.c_str());
-      }
-      if (_globals.gssAtol != NULL) rxSsHoldAtol(_globals.gssAtol, op->neq);
-      if (_globals.gssAtolThread != NULL) {
-        for (int _core = 0; _core < op->cores; _core++) {
-          rxSsHoldAtol(_globals.gssAtolThread + _core * op->neq, op->neq);
-        }
-      }
-    }
-    seedEng((int)(op->cores));
-    _p_ensureLinCmtA((int)op->cores);
-    _p_ensureLinCmtB((int)op->cores);
-    ensureLsodaCtxPool((int)op->cores);
-    ensureIndLinExpCache((int)op->cores);
-    ensureExtraDosing((int)op->cores);
-    int _bneq = (int)op->neq;
-    int _lrw, _liw;
-    if (op->stiff == 107) {
-      /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
-      _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
-      _liw = 30 + _bneq;
-    } else if (op->stiff == 106) {
-      /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
-       * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 30 + _bneq;
-    } else {
-      _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-      _liw = 20 + _bneq;
-    }
-    ensureRworkPool((int)op->cores, _lrw, _liw);
-    if (op->stiff >= 110 && op->stiff <= 114) {
-      // a restored GPU solve runs on the setup R installed for this model just
-      // before, with the restored per-thread pools as its slots
-      CharacterVector _trans = mvRaw[RxMv_trans];
-      std::string _key = as<std::string>(_trans[RxMvTrans_model_vars]) + ":" +
-        std::to_string(op->stiff);
-      if (!rxGpuSolveClaim(_key.c_str())) {
-        (Rf_errorcall)(R_NilValue, _("the GPU solve of the restored state is not set up"));
-      }
-      if (op->cores <= 1) rxGpuSolveOneThread();
-      rxGpuSolveWorkers(op->cores);
-    }
+    rxRawRestoreModel(mvRaw, rxControl, op);
+    rxRawEnsurePools(op);
+    rxRawGpuClaim(mvRaw, op);
   }
 
   return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
