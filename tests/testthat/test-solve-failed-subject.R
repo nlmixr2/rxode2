@@ -263,11 +263,20 @@ rxTest({
     # (the lines are sorted)
     .rxErrExt <- bitwShiftL(1L, 30L)
     .mtext <- paste0(
-      "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the ",
-      "right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a ",
+      "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated ",
+      "covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled ",
+      "time that changes within the subject, a covariate in the right-hand side that changes at the switch, a ",
+      "calcSens2 parameter not in calcSens, or a ",
       "modeled time that does not match"
     )
     expect_identical(.errPush(c(.rxErrExt, 1L)), paste0("[solve error: ", .mtext, "]: 1 warning(s)"))
+    expect_identical(
+      .errPush(c(.rxErrExt, 2L)),
+      paste0(
+        "[solve error: forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "do not support steady-state doses]: 1 warning(s)"
+      )
+    )
     expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 8L)),
