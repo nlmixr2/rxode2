@@ -7,9 +7,9 @@ rxTest({
   }
   test_that("a bolus moves the tangents by amt F_a and the lag transversality", {
     # two base states (indices 0, 1), two directions; S_{k,a} at y[2 + 2 a + k]
-    tan <- matrix(c(2L, 4L, 3L, 5L), 2L, 2L)   # row a, column k
-    fa <- matrix(c(0.3, -0.1, 0, 0), 2L, 2L)    # dF_c/dh_a at c = 0
-    la <- matrix(c(0.2, 0.5, 0, 0), 2L, 2L)     # dlag_c/dh_a
+    tan <- matrix(c(2L, 4L, 3L, 5L), 2L, 2L) # row a, column k
+    fa <- matrix(c(0.3, -0.1, 0, 0), 2L, 2L) # dF_c/dh_a at c = 0
+    la <- matrix(c(0.2, 0.5, 0, 0), 2L, 2L) # dlag_c/dh_a
     fm <- c(-1.5, 0.75)
     fp <- c(-0.5, 0.25)
     y0 <- c(7, 8, 1, 2, 3, 4)

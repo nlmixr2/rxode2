@@ -2043,6 +2043,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @export
 #' @keywords internal
 .rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
-  .Call(`_rxode2_rxContAdj`, if (is.null(mode)) NULL else as.integer(mode), as.double(tolFac),
-        as.integer(quadErr), as.double(decTol), PACKAGE = "rxode2")
+  .Call(
+    `_rxode2_rxContAdj`,
+    if (is.null(mode)) NULL else as.integer(mode),
+    as.double(tolFac),
+    as.integer(quadErr),
+    as.double(decTol),
+    PACKAGE = "rxode2"
+  )
 }
