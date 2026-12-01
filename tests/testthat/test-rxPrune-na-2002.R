@@ -49,6 +49,18 @@ rxTest({
       .rxPrune(.e, envir = new.env(), naSafe = TRUE),
       "td<-tad()\ntd<-ifelse((dosed==0),0,td)"
     )
+    # the choice is per call, never left behind in a reused environment
+    .env <- new.env()
+    expect_identical(
+      .rxPrune(.e, envir = .env, naSafe = TRUE),
+      "td<-tad()\ntd<-ifelse((dosed==0),0,td)"
+    )
+    expect_identical(
+      .rxPrune(.e, envir = .env),
+      "td<-tad()\ntd<-(dosed==0)*(0)+(1-((dosed==0)))*(td)"
+    )
+    # a non-logical naSafe means FALSE in both walkers
+    expect_identical(rxPrune("if (a == 1) x <- 2", naSafe = 1), "x=(a==1)*(2)")
   })
 
   test_that("the ifelse() pruned model has the indicator model's derivatives (#2002)", {

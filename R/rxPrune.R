@@ -69,9 +69,7 @@
 #' @keywords internal
 #' @export
 .rxPrune <- function(x, envir = parent.frame(), strAssign = list(), naSafe = FALSE) {
-  if (isTRUE(naSafe)) {
-    envir$.naSafe <- TRUE
-  }
+  naSafe <- isTRUE(naSafe)
   if (is.name(x) || is.atomic(x)) {
     if (is.character(x)) {
       return(deparse1(x))
@@ -80,29 +78,29 @@
   } else if (is.call(x)) {
     if (identical(x[[1]], quote(`if`))) {
       .if <- envir$.if
-      .if[length(.if) + 1] <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+      .if[length(.if) + 1] <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
       envir$.if <- .if
       .x2 <- x[-(1:2)]
       if (length(.x2) == 2) {
-        .ret1 <- .rxPrune(.x2[[1]], envir = envir, strAssign = strAssign)
+        .ret1 <- .rxPrune(.x2[[1]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         .if[length(.if)] <- paste0("1-(", .if[length(.if)], ")")
         envir$.if <- .if
         .else <- envir$.else
         envir$.else <- unique(c(findLhs(eval(parse(text = paste0("quote({", .ret1, "})"))))))
-        .ret2 <- .rxPrune(.x2[[2]], envir = envir, strAssign = strAssign)
+        .ret2 <- .rxPrune(.x2[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         envir$.else <- .else
         .ret <- paste0(.ret1, "\n", .ret2)
       } else if (length(.x2) == 1) {
-        .ret <- .rxPrune(.x2[[1]], envir = envir, strAssign = strAssign)
+        .ret <- .rxPrune(.x2[[1]], envir = envir, strAssign = strAssign, naSafe = naSafe)
       }
       .if <- .if[-length(.if)]
       envir$.if <- .if
       return(.ret)
     } else if (identical(x[[1]], quote(`(`))) {
-      return(paste0("(", .rxPrune(x[[2]], envir = envir, strAssign = strAssign), ")"))
+      return(paste0("(", .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe), ")"))
     } else if (identical(x[[1]], quote(`{`))) {
       .x2 <- x[-1]
-      return(paste0(lapply(.x2, .rxPrune, envir = envir, strAssign = strAssign), collapse = "\n"))
+      return(paste0(lapply(.x2, .rxPrune, envir = envir, strAssign = strAssign, naSafe = naSafe), collapse = "\n"))
     } else if (
       identical(x[[1]], quote(`==`)) ||
         identical(x[[1]], quote(`!=`))
@@ -114,9 +112,9 @@
       x[[2]] <- .rxPruneStrAssign(.x3, x[[2]], strAssign = strAssign)
       x[[3]] <- .rxPruneStrAssign(.x2, x[[3]], strAssign = strAssign)
       .ret <- paste0(
-        .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
+        .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe),
         as.character(x[[1]]),
-        .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+        .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe)
       )
       return(.ret)
     } else if (
@@ -130,9 +128,9 @@
         identical(x[[1]], quote(`|`))
     ) {
       .ret <- paste0(
-        .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
+        .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe),
         as.character(x[[1]]),
-        .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+        .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe)
       )
       return(.ret)
     } else if (
@@ -143,9 +141,9 @@
       .lhs <- deparse1(x[[2]])
       x[[3]] <- .rxPruneStrAssign(.lhs, x[[3]], strAssign = strAssign)
       if (length(envir$.if > 0)) {
-        .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+        .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         .if <- paste0(paste0("(", envir$.if, ")"), collapse = "*")
-        if (isTRUE(envir$.naSafe)) {
+        if (naSafe) {
           # R checks `.def1` before pruning the rhs
           .no <- if (any(envir$.def1 == .f2) || any(envir$.else == .f2)) .f2 else "0"
           .ret <- paste0(
@@ -154,7 +152,7 @@
             "ifelse(",
             .if,
             ",",
-            .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
+            .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe),
             ",",
             .no,
             ")"
@@ -165,7 +163,7 @@
             as.character(x[[1]]),
             .if,
             "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign),
+            .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe),
             ")+(1-(",
             .if,
             "))*(",
@@ -178,7 +176,7 @@
             as.character(x[[1]]),
             .if,
             "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
+            .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe),
             ")",
             ifelse(any(envir$.else == .f2), paste0("+", .f2), "")
           )
@@ -186,19 +184,19 @@
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
         return(.ret)
       } else {
-        .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+        .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
         return(paste0(
           .f2,
           as.character(x[[1]]),
-          .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+          .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         ))
       }
     } else if (identical(x[[1]], quote(`%%`))) {
       return(paste0(
-        .rxModOperand(.rxPrune(x[[2]], envir = envir, strAssign = strAssign)),
+        .rxModOperand(.rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)),
         "%%",
-        .rxModOperand(.rxPrune(x[[3]], envir = envir, strAssign = strAssign))
+        .rxModOperand(.rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe))
       ))
     } else if (
       identical(x[[1]], quote(`*`)) ||
@@ -209,22 +207,22 @@
     ) {
       if (length(x) == 3) {
         return(paste0(
-          .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
+          .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe),
           as.character(x[[1]]),
-          .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+          .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         ))
       } else {
         ## Unary Operators
         paste0(
           as.character(x[[1]]),
-          .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+          .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
         )
       }
     } else if (identical(x[[1]], quote(`ifelse`))) {
-      .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
-      .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-      .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign)
-      if (isTRUE(envir$.naSafe)) {
+      .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign, naSafe = naSafe)
+      .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign, naSafe = naSafe)
+      .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign, naSafe = naSafe)
+      if (naSafe) {
         return(paste0("ifelse(", .f2, ",", .f3, ",", .f4, ")"))
       }
       return(paste0("((", .f2, ")*(", .f3, ")+(1-(", .f2, "))*(", .f4, "))"))
@@ -255,7 +253,7 @@
       )
       return(paste0(.var, " <- ", .cond))
     } else {
-      .ret0 <- lapply(x, .rxPrune, envir = envir, strAssign = strAssign)
+      .ret0 <- lapply(x, .rxPrune, envir = envir, strAssign = strAssign, naSafe = naSafe)
       .ret <- paste0(.ret0[[1]], "(")
       .ret0 <- .ret0[-1]
       .ret <- paste0(.ret, paste0(unlist(.ret0), collapse = ", "), ")")
@@ -280,12 +278,11 @@
 #' @author Matthew L. Fidler
 .rxPruneWalkR <- function(expr, strAssign, naSafe = TRUE) {
   .env <- new.env(parent = emptyenv())
-  .env$.naSafe <- naSafe
   .env$.if <- NULL
   .env$.def1 <- NULL
   .env$..captureN <- 0L
   .env$..capturedEvid <- list()
-  .ret <- .rxPrune(expr, envir = .env, strAssign = strAssign)
+  .ret <- .rxPrune(expr, envir = .env, strAssign = strAssign, naSafe = naSafe)
   if (length(.env$..capturedEvid) > 0L) {
     attr(.ret, "capturedEvid") <- .env$..capturedEvid
   }
@@ -334,6 +331,7 @@
 #' @keywords internal
 #' @export
 rxPrune <- function(x, naSafe = TRUE) {
+  naSafe <- isTRUE(naSafe)
   .p <- .rxPruneParse(x)
   .ret <- .Call(`_rxode2_rxPruneC`, .p$expr, .p$strAssign, TRUE, naSafe)
   if (is.null(.ret)) {
