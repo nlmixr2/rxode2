@@ -126,6 +126,9 @@ static void rkContDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_optio
                       (double)op->is_locf, (double)op->instant_backward, (double)op->keep_interp};
   d.insert(d.end(), h, h + sizeof(h) / sizeof(double));
   for (int k = 0; k < nc; ++k) d.push_back(op->par_cov != NULL ? (double)op->par_cov[k] : -1.0);
+  const double sh[] = {(double)rx->nMtime, (double)rx->safeZero, (double)rx->safeLog, (double)rx->safePow, (double)rx->useStdPow};
+  d.insert(d.end(), sh, sh + sizeof(sh) / sizeof(double));
+  for (int k = 0; k < rx->nMtime && ind->mtime0 != NULL; ++k) d.push_back(ind->mtime0[k]);
   for (int i = 0; i < n; ++i) {
     d.push_back((double)ind->evid[i]); d.push_back(ind->ii[i]); d.push_back(ind->all_times[i]); d.push_back(ind->dose[i]);
   }
@@ -134,13 +137,28 @@ static void rkContDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_optio
 // the solver and its tolerances
 static void rkContKeyPut(rx_solving_options *op, rx_solving_options_ind *ind, int eff, std::vector<double> &k) {
   k.clear();
-  const double h[] = {(double)op->stiff, (double)op->stiff2, op->H0, ind->HMAX, op->HMIN, (double)op->mxstep, ind->tolFactor};
+  const double h[] = {(double)op->stiff, (double)op->stiff2, op->H0, ind->HMAX, op->HMIN, (double)op->mxstep, ind->tolFactor,
+                      (double)op->MXORDN, (double)op->MXORDS, (double)op->minSS, (double)op->maxSS, (double)op->strictSS,
+                      op->infSSstep, (double)op->mxhnil, op->hmxi, (double)op->extraCmt, (double)eff};
   k.insert(k.end(), h, h + sizeof(h) / sizeof(double));
+  for (int i = 0; i < eff; ++i) {   // initial values (inits=) and the steady-state tolerances
+    k.push_back(op->inits != NULL ? op->inits[i] : 0.0);
+    k.push_back(op->ssRtol != NULL ? op->ssRtol[i] : op->RTOL); k.push_back(op->ssAtol != NULL ? op->ssAtol[i] : op->ATOL);
+  }
   const double *rt = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at = ind->atol2 != NULL ? ind->atol2 : op->atol2;
   for (int i = 0; i < eff; ++i) { k.push_back(rt != NULL ? rt[i] : op->RTOL); k.push_back(at != NULL ? at[i] : op->ATOL); }
 }
 static bool rkContSame(const std::vector<double> &a, const std::vector<double> &b) {
   return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), sizeof(double) * a.size()) == 0);
+}
+// the parameters match, the covariate slots excepted (the covariates are in the data identity)
+static bool rkContParSame(const std::vector<double> &par, const rx_solving_options *op, const double *p) {
+  for (size_t i = 0; i < par.size(); ++i) {
+    bool cv = false;
+    for (int k = 0; k < op->ncov && !cv; ++k) cv = op->par_cov != NULL && op->par_cov[k] == (int)i + 1;
+    if (!cv && memcmp(&par[i], &p[i], sizeof(double)) != 0) return false;
+  }
+  return true;
 }
 // the kept solve of subject sid when it answers this solve (same forward map, parameters, data, solver)
 static const rkContKept *rkContKeptFor(int sid, t_dydt model, int nb, int kind, bool nat, rx_solve *rx,
@@ -149,7 +167,7 @@ static const rkContKept *rkContKeptFor(int sid, t_dydt model, int nb, int kind, 
   const rkContKept &K = _rkKeep[(size_t)sid];
   if (!K.ok || K.nb != nb || K.kind != kind || K.nat != nat || K.par.size() != (size_t)rx->npars) return NULL;
   if (K.model != model && (rkContFid(K.model) == 0 || rkContFid(K.model) != rkContFid(model))) return NULL;
-  if (memcmp(K.par.data(), ind->par_ptr, sizeof(double) * K.par.size()) != 0) return NULL;
+  if (!rkContParSame(K.par, op, ind->par_ptr)) return NULL;
   std::vector<double> key, dat;
   rkContKeyPut(op, ind, rxEffNeq(ind, op), key);
   rkContDataPut(rx, op, ind, dat);

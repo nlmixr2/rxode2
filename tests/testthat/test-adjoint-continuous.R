@@ -175,10 +175,19 @@ rxTest({
   .fwdOnly <- function(pp) rxode2(paste(grep("^rx__adj", pp$x$text, value = TRUE, invert = TRUE), collapse = "\n"))
   .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L) {
     .kp(1L, keepModel, nsub)
-    if (id > 0L) { .kp(10L, keepModel, id); .kp(10L, pp$mod, id) }
+    if (id > 0L) {
+      .kp(10L, keepModel, id)
+      .kp(10L, pp$mod, id)
+    }
     .kp(2L)
     .rxContAdj(1)
-    do.call(rxSolve, c(list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L), .extra(cf)))
+    do.call(
+      rxSolve,
+      c(
+        list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L),
+        .extra(cf)
+      )
+    )
     .rxContAdj(0)
     do.call(.seeded, c(list(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores), .extra(cf)))
   }
@@ -219,6 +228,34 @@ rxTest({
       expect_equal(.kp(2L)[1], 0)
     })
   }
+  test_that("continuous adjoint: a kept solve under other inits= or solver options is not replayed", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda")) {
+      .cf <- .cfg[[.cn]]
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))$grad
+      for (.o in list(list(inits = c(depot = 0, central = 50)), list(maxSS = 7L))) {
+        .kp(1L, .pp$mod, 2L)
+        .kp(2L)
+        .rxContAdj(1)
+        do.call(
+          rxSolve,
+          c(
+            list(.pp$mod, .m$prm, .evOf(.m, 2L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf),
+            .o
+          )
+        )
+        .rxContAdj(0)
+        .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))
+        expect_equal(.kp(2L)[2:3], c(0, 2))
+        expect_identical(.r$grad, .ref)
+        .kp(0L)
+      }
+    }
+  })
+
   test_that("continuous adjoint: a plain solve is identical with the keep store armed", {
     .m <- .models$tr
     .plain <- rxode2(.m$txt)
@@ -226,11 +263,17 @@ rxTest({
     for (.cn in c("dop853", "liblsoda", "rk4")) {
       .cf <- .cfg[[.cn]]
       .solve <- function() {
-        as.data.frame(do.call(rxSolve, c(list(.plain, .m$prm, .evOf(.m, 3L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol,
-                                              cores = 1L), .extra(.cf))))
+        as.data.frame(do.call(
+          rxSolve,
+          c(
+            list(.plain, .m$prm, .evOf(.m, 3L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf)
+          )
+        ))
       }
       .a <- .solve()
-      .kp(1L, .plain, 3L); .kp(2L)
+      .kp(1L, .plain, 3L)
+      .kp(2L)
       .rxContAdj(1)
       .b <- .solve()
       .rxContAdj(0)

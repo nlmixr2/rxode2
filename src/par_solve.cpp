@@ -7783,7 +7783,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           double h0, double *hNext) {
   if (!rkContRecOn() || ind->delayHistOn)
     return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  if (rkContReplay(neq, xp, xout, yp)) return 1;
+  if (rkContReplay(neq, xp, xout, yp)) { *hNext = 0.0; return 1; }
   rkContSegBegin(neq, c_dydt, xp, yp);
   const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
   rkContSegEnd(xout, yp);

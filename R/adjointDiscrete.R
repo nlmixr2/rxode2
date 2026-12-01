@@ -2078,18 +2078,26 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 .rxAdjointFwdId <- function(object, nLead = NULL) {
   .mv <- rxModelVars(object)
   .key <- tryCatch(.mv$md5[["parsed_md5"]], error = function(e) NULL)
-  if (!is.null(.key) && !is.null(nLead)) .key <- paste0(.key, ":", as.integer(nLead))
+  if (!is.null(.key) && !is.null(nLead)) {
+    .key <- paste0(.key, ":", as.integer(nLead))
+  }
   .hit <- if (!is.null(.key)) get0(.key, envir = .rxAdjointFwdIdCache, inherits = FALSE)
-  if (!is.null(.hit)) return(.hit)
+  if (!is.null(.hit)) {
+    return(.hit)
+  }
   .id <- tryCatch(.rxAdjointFwdId0(.mv, nLead), error = function(e) 0L)
-  if (!is.null(.key)) assign(.key, .id, envir = .rxAdjointFwdIdCache)
+  if (!is.null(.key)) {
+    assign(.key, .id, envir = .rxAdjointFwdIdCache)
+  }
   .id
 }
 .rxAdjointFwdIdCache <- new.env(parent = emptyenv())
 .rxAdjointFwdId0 <- function(mv, nLead = NULL) {
   .ln <- trimws(sub(";[[:space:]]*$", "", strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]))
   .ln <- .ln[nzchar(.ln)]
-  if (any(grepl("^(if|else)\\b|^[{}]", .ln))) return(0L)
+  if (any(grepl("^(if|else)\\b|^[{}]", .ln))) {
+    return(0L)
+  }
   .st <- mv$state
   .nS <- length(.st)
   if (!is.null(nLead)) {
@@ -2098,13 +2106,19 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .par <- mv$params
   .m <- regmatches(.ln, regexec("^([^=~]*[^=~[:space:]])[[:space:]]*(=|~)(.*)$", .ln))
-  .def <- new.env(parent = emptyenv())   # plain assignments: their right-hand side
+  .def <- new.env(parent = emptyenv()) # plain assignments: their right-hand side
   .early <- new.env(parent = emptyenv()) # names read before their assignment
   .twice <- character(0)
   .root <- list()
-  .read <- function(.e) for (.v in all.vars(.e)) if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
+  .read <- function(.e) {
+    for (.v in all.vars(.e)) {
+      if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
+    }
+  }
   for (.x in .m) {
-    if (length(.x) != 4L) next
+    if (length(.x) != 4L) {
+      next
+    }
     .lhs <- gsub("[[:space:]]", "", .x[2])
     .e <- str2lang(.x[4])
     .r <- regmatches(.lhs, regexec("^(d/dt|f|F|alag|lag|rate|dur)[(]([^()]+)[)]$|^([^()]+)[(]0[)]$", .lhs))[[1]]
@@ -2113,23 +2127,40 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       # Jacobian entry df(i)/dy(j), j a state or a parameter: one integer index per entry
       .ji <- match(.j[2], .st)
       .jj <- match(.j[3], c(.st, .par))
-      if (is.na(.ji) || is.na(.jj)) return(0L)
-      if (.ji > .nS) next   # a trailing state's row
-      if (.jj > .nS && .jj <= length(.st)) return(0L)   # a leading row reads a trailing state
+      if (is.na(.ji) || is.na(.jj)) {
+        return(0L)
+      }
+      if (.ji > .nS) {
+        next
+      } # a trailing state's row
+      if (.jj > .nS && .jj <= length(.st)) {
+        return(0L)
+      } # a leading row reads a trailing state
       .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
-      if (!is.null(.root[[.k]])) return(0L)
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
       .read(.e)
       .root[[.k]] <- .e
     } else if (length(.r)) {
       .si <- match(if (nzchar(.r[4])) .r[4] else .r[3], .st)
-      if (!is.na(.si) && .si > .nS) next   # a trailing state's line
-      .k <- if (nzchar(.r[4])) paste0("ini:", match(.r[4], .st)) else
+      if (!is.na(.si) && .si > .nS) {
+        next
+      } # a trailing state's line
+      .k <- if (nzchar(.r[4])) {
+        paste0("ini:", match(.r[4], .st))
+      } else {
         paste0(sub("^lag$", "alag", tolower(.r[2])), ":", match(.r[3], .st))
-      if (!is.null(.root[[.k]])) return(0L)
+      }
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
       .read(.e)
       .root[[.k]] <- .e
     } else if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", .lhs)) {
-      if (!is.null(.def[[.lhs]])) .twice <- c(.twice, .lhs)
+      if (!is.null(.def[[.lhs]])) {
+        .twice <- c(.twice, .lhs)
+      }
       .read(.e)
       assign(.lhs, list(.e), envir = .def)
     }
@@ -2149,19 +2180,29 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .nm <- function(n) {
     .p <- match(n, .par)
-    if (!is.na(.p)) return(paste0("p", .p))
+    if (!is.na(.p)) {
+      return(paste0("p", .p))
+    }
     .s <- match(n, .st)
-    if (!is.na(.s) && .s > .nS) stop("a leading line reads a trailing state")
-    if (!is.na(.s)) return(paste0("s", .s))
+    if (!is.na(.s) && .s > .nS) {
+      stop("a leading line reads a trailing state")
+    }
+    if (!is.na(.s)) {
+      return(paste0("s", .s))
+    }
     paste0("v", n)
   }
   .canon <- function(e) {
     if (is.symbol(e)) {
       .n <- as.character(e)
       .d <- .def[[.n]]
-      if (is.null(.d)) return(.intern(.nm(.n)))
+      if (is.null(.d)) {
+        return(.intern(.nm(.n)))
+      }
       # a parameter with an in-model default: its value is the supplied one or the line's
-      if (.n %in% .twice || isTRUE(.early[[.n]]) || .n %in% .par) stop("not a fixed forward map")
+      if (.n %in% .twice || isTRUE(.early[[.n]]) || .n %in% .par) {
+        stop("not a fixed forward map")
+      }
       .h <- .memo[[.n]]
       if (is.null(.h)) {
         .h <- .canon(.d[[1]])
@@ -2169,20 +2210,32 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       }
       return(.h)
     }
-    if (is.numeric(e) || is.logical(e)) return(.intern(paste0("n", deparse(e, control = "digits17"))))
-    if (is.character(e)) return(.intern(paste0("c", e)))
-    if (!is.call(e)) stop("not a fixed forward map")
+    if (is.numeric(e) || is.logical(e)) {
+      return(.intern(paste0("n", deparse(e, control = "digits17"))))
+    }
+    if (is.character(e)) {
+      return(.intern(paste0("c", e)))
+    }
+    if (!is.call(e)) {
+      stop("not a fixed forward map")
+    }
     .f <- deparse(e[[1]])
-    if (.f == "(") return(.canon(e[[2]]))
-    if (.f == "[") return(.intern(.nm(deparse(e))))
+    if (.f == "(") {
+      return(.canon(e[[2]]))
+    }
+    if (.f == "[") {
+      return(.intern(.nm(deparse(e))))
+    }
     .a <- vapply(as.list(e)[-1], .canon, integer(1))
     .intern(paste0(.f, "(", paste(.a, collapse = ","), ")"))
   }
   .ix <- suppressWarnings(as.integer(sub("^.*:", "", names(.root))))
-  if (anyNA(.ix)) return(0L)
+  if (anyNA(.ix)) {
+    return(0L)
+  }
   .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
   .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
   .h <- digest::digest(list(.nS, .ord, unname(.r), .keys), algo = "md5")
-  strtoi(substr(.h, 1L, 7L), 16L) + 1L
+  # 31 bits (R integers); 0 means no id
+  max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }
-
