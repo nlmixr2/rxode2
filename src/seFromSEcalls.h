@@ -896,8 +896,9 @@ static const char *seCallSEeq(seCtx *ctx, const seCall *c, int eqN) {
 static int seIfelseToR(const char **a, int n) {
   static const char *const cnst[] = {"pi", "Inf", "NaN", "TRUE", "FALSE"};
   static const char *const bad[] = {"NA", "NULL", "if", "else", "for", "while",
-                                    "repeat", "function", "break", "next",
-                                    "NA_real_", "NA_integer_", "NA_character_"};
+                                    "repeat", "function", "break", "next", "in",
+                                    "NA_real_", "NA_integer_", "NA_character_",
+                                    "NA_complex_"};
   int k, hasVar = 0;
   for (k = 0; k < n; k++) {
     const char *p = a[k];
@@ -912,7 +913,8 @@ static int seIfelseToR(const char **a, int n) {
         }
         continue;
       }
-      if (isalpha(ch) || ch == '_') {
+      if (ch == '_') return 1; /* not an R name */
+      if (isalpha(ch)) {
         const char *st = p;
         size_t len;
         int j, isCnst = 0;

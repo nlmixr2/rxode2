@@ -8,7 +8,12 @@ rxTest({
   # function called ifelse in the caller's environment is never consulted.
 
   test_that("rxToSE() translates ifelse() in C as the R walker does", {
-    .in <- c("ifelse(a > 1, b, c)", "ifelse((a==1)*(1-(b>2)), x^2, -y)", "exp(ifelse(a, b + 1, 2))")
+    .in <- c(
+      "ifelse(a > 1, b, c)",
+      "ifelse((a==1)*(1-(b>2)), x^2, -y)",
+      "exp(ifelse(a, b + 1, 2))",
+      "ifelse(THETA[1] > 1, ETA[2], THETA[3])"
+    )
     .c <- .rxToSEC(.in)
     expect_false(anyNA(.c))
     .r <- vapply(.in, function(.x) .rxToSE(str2lang(.x)), character(1), USE.NAMES = FALSE)
@@ -51,7 +56,17 @@ rxTest({
       "a + ifelse(rxGt(2, 1), 3, Inf)",
       "ifelse(rxGt(2, 1), 3, NaN) + 1",
       "ifelse(a, b, NA)",
-      "ifelse(a, b, NULL)"
+      "ifelse(a, b, NULL)",
+      "ifelse(a, b, NA_complex_)",
+      "ifelse(a, b, NA_real_)",
+      "a + ifelse(rxGt(2, 1), 3, rx_f_NA_complex__)",
+      "ifelse(a, b, in)",
+      "ifelse(_x, 1, 2)",
+      "ifelse(a, b, rxQ__Yes__rxQ)",
+      "ifelse(a, b)",
+      "Derivative(ifelse(c, a, b), a)",
+      "Derivative(ifelse(c, a^2, b), c)",
+      "Derivative(ifelse(c, a^2, b), a, a)"
     )
     .c <- .rxFromSEC(.in)
     .rr <- vapply(.in, .r, character(1), USE.NAMES = FALSE)
