@@ -137,7 +137,7 @@ rxTest({
     set.seed(3)
     matrix(rnorm(sum(as.data.frame(k$ev)$evid == 0) * nb), ncol = nb)
   }
-  .seeded <- function(k, pp, method, tol, cover = .cover(k, length(pp$states)), cores = 1L) {
+  .seeded <- function(k, pp, method, tol, cover = .cover(k, length(pp$states)), cores = 1L, ...) {
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     .rxAdjointSeeded(
@@ -150,7 +150,8 @@ rxTest({
       vjp = pp$vjp,
       atol = tol,
       rtol = tol,
-      cores = cores
+      cores = cores,
+      ...
     )
   }
   # gradient of sum cover . z(t_o) from the forward sensitivity states
@@ -271,5 +272,113 @@ rxTest({
     .msgs <- c(.msgs, .o1, .o2)
     expect_equal(.r$ok, 0L)
     expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
+  })
+
+  # the retrace backward carries events (jumps, windows, forcing) exactly like the generic walk
+  .bw <- list(dop853 = list(tol = 1e-10, ex = list()), rk4 = list(tol = 1e-8, ex = list(hmin = 0.005)))
+  test_that("continuous adjoint events: the retrace backward equals the generic walk (dop853, rk4)", {
+    skip_if_not_installed("symengine")
+    on.exit(.rxContAdj(backward = "retrace"))
+    for (.meth in names(.bw)) {
+      for (.nm in names(.cases)) {
+        .k <- .cases[[.nm]]
+        .pp <- .prep(.k)
+        .g <- lapply(c("generic", "retrace"), function(b) {
+          .rxContAdj(backward = b)
+          suppressWarnings(do.call(.seeded, c(list(.k, .pp, .meth, .bw[[.meth]]$tol), .bw[[.meth]]$ex)))
+        })
+        expect_equal(c(.g[[1]]$ok, .g[[2]]$ok), c(1L, 1L), label = paste(.meth, .nm, "ok"))
+        expect_lt(
+          .rel(as.vector(.g[[2]]$grad), as.vector(.g[[1]]$grad)),
+          1e-6,
+          label = paste(.meth, .nm, "retrace vs generic")
+        )
+      }
+    }
+  })
+
+  test_that("continuous adjoint events: retrace gradients are identical for 1 and 4 threads", {
+    skip_if_not_installed("symengine")
+    .k <- .cases$infAndBolus
+    .pp <- .prep(.k)
+    .ev8 <- do.call(
+      rbind,
+      lapply(1:8, function(i) {
+        .d <- as.data.frame(
+          et(amt = 100 * (1 + 0.1 * i), cmt = "central", rate = -2) |> et(amt = 50, cmt = "depot", time = 1) |> et(.obs)
+        )
+        .d$id <- i
+        .d
+      })
+    )
+    .cv <- lapply(1:8, function(i) {
+      set.seed(i)
+      matrix(rnorm(length(.obs) * 2), length(.obs), 2)
+    })
+    .run <- function(cores, method) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(
+        .pp$mod,
+        .p0[.k$cs],
+        .ev8,
+        .cv,
+        .pp$x$np,
+        method = method,
+        vjp = .pp$vjp,
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = cores
+      )
+    }
+    for (.meth in c("dop853", "rk4")) {
+      .r1 <- .run(1L, .meth)
+      .r4 <- .run(4L, .meth)
+      expect_equal(.r1$ok, rep(1L, 8L))
+      expect_identical(.r1$grad, .r4$grad)
+    }
+  })
+
+  # a stiff liblsoda forward with events: the backward mirrors LSODA (the ROS3P march over the BDF runs)
+  test_that("continuous adjoint events: a stiff liblsoda forward takes the mirror and matches finite differences", {
+    skip_if_not_installed("symengine")
+    .k <- .mk("d/dt(eff) <- 2000 * (central / v - eff)", .cs3, .e1)
+    .pp <- .prep(.k)
+    .r <- suppressWarnings(.seeded(.k, .pp, "liblsoda", 1e-9))
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(as.vector(.r$grad), suppressWarnings(.fdGrad(.k, .pp))), 1e-4)
+  })
+
+  # a seeded solve that replays a kept plain solve of the same inputs gives the identical gradient
+  .kp <- function(what, m = NULL, n = 0L) {
+    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
+  }
+  test_that("continuous adjoint events: a replayed seeded solve is identical to a solved one", {
+    skip_if_not_installed("symengine")
+    on.exit({
+      .kp(0L)
+      .rxContAdj(0)
+    })
+    for (.meth in c("dop853", "rk4", "liblsoda")) {
+      .ex <- if (.meth == "rk4") list(hmin = 0.005) else list()
+      .tol <- if (.meth == "rk4") 1e-8 else 1e-10
+      for (.nm in c("bolusF", "addl", "rate", "dataRateF", "infAndBolus", "resetIC", "sameTime")) {
+        .k <- .cases[[.nm]]
+        .pp <- .prep(.k)
+        .ref <- suppressWarnings(do.call(.seeded, c(list(.k, .pp, .meth, .tol), .ex)))
+        .kp(1L, .pp$mod, 1L)
+        .kp(2L)
+        .rxContAdj(1)
+        suppressWarnings(do.call(
+          rxSolve,
+          c(list(.pp$mod, .p0[.k$cs], .k$ev, method = .meth, atol = .tol, rtol = .tol, cores = 1L), .ex)
+        ))
+        .rxContAdj(0)
+        .r <- suppressWarnings(do.call(.seeded, c(list(.k, .pp, .meth, .tol), .ex)))
+        expect_equal(.kp(2L)[2:3], c(1, 0), label = paste(.meth, .nm, "replayed"))
+        expect_identical(.r$grad, .ref$grad, label = paste(.meth, .nm, "replay identical"))
+        .kp(0L)
+      }
+    }
   })
 })

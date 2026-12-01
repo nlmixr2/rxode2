@@ -100,6 +100,29 @@ rxTest({
     })
   }
 
+  # the retrace backward carries the pair rows (full companion, x-only kernel and sandwich) like the generic walk
+  for (.meth in c("dop853", "rk4")) {
+    test_that(paste0("continuous pair quadratures: retrace equals the generic walk on ", .meth), {
+      skip_if_not_installed("symengine")
+      .tol <- if (.meth == "dop853") 1e-11 else 1e-8
+      .ex <- if (.meth == "rk4") list(hmin = 0.005) else list()
+      for (.h in list(TRUE, 2L)) {
+        B <- .build(hess = .h)
+        .run <- function(bw) {
+          .rxContAdj(backward = bw)
+          on.exit(.rxContAdj(backward = "retrace"))
+          do.call(.seeded, c(list(B, .cC, .meth, .tol, pairs = .pairs(B, TRUE), vjpPairX = B$px), .ex))
+        }
+        .g <- .run("generic")
+        .t <- .run("retrace")
+        expect_equal(c(.g$ok, .t$ok), c(1L, 1L))
+        expect_false(anyNA(.t$pair))
+        expect_lt(.rel(as.vector(.t$pair), as.vector(.g$pair)), 1e-6)
+        expect_lt(.rel(as.vector(.t$grad), as.vector(.g$grad)), 1e-6)
+      }
+    })
+  }
+
   test_that("continuous pair quadratures: K-set passes equal their own seeded solves", {
     skip_if_not_installed("symengine")
     B <- .build(hess = 2L)

@@ -165,7 +165,7 @@ rxTest({
       .gg <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
       .rxContAdj(backward = "retrace")
       .st <- .rxContAdj()
-      expect_equal(.st[4], 2)
+      expect_equal(.st[5], 2)
       .gr <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
       expect_lt(.rel(.gr, .gg), 100 * .cf$tol)
     }

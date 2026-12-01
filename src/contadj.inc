@@ -21,6 +21,8 @@
 // linearly implicit ROS3P march over BDF runs (rkContMarchMirror); with backward = "retrace" and a forward that
 // recorded its stage data, the retrace plug-in of that forward (adjRetraceRK.inc).
 
+#include <map>
+
 static std::atomic<int> _rkContModeA(0);
 static double _rkContTolFac = 1.0;
 static int _rkContQuadErr = 1;
@@ -95,17 +97,28 @@ struct rkContHist {
   }
 };
 
-// the tableau of a method code (rksGetTableau), cached per thread: the plug-ins read it once per interval.  A
-// reference stays valid until two other codes are fetched on the same thread.
-static const rksTableau &rksTableauCached(int method) {
-  static thread_local std::unique_ptr<rksTableau> tab[2];
-  static thread_local int code[2] = {INT_MIN, INT_MIN}, next = 0;
-  for (int i = 0; i < 2; ++i) if (code[i] == method) return *tab[i];
-  const int i = next; next ^= 1;
-  if (!tab[i]) tab[i].reset(new rksTableau);
-  *tab[i] = rksGetTableau(method); code[i] = method;
-  return *tab[i];
-}
+// the tableau of a method code (rksGetTableau) with, per stage i, the later stages l (descending) whose a_li is nonzero
+// and the stages that feed an earlier one: read by the plug-ins once per interval.  The cache belongs to the thread's
+// recording (rkContSink) and the backward that reads it, so it is freed with them (no thread-local storage).
+struct rkContTabView {
+  rksTableau T;
+  int s = 0;
+  std::vector<int> off, l;
+  std::vector<double> a;
+  std::vector<char> cany;
+  explicit rkContTabView(int code) : T(rksGetTableau(code)), s(T.s) {
+    off.assign(s + 1, 0); cany.assign(s, 0);
+    for (int i = 0; i < s; ++i) {
+      off[i] = (int)l.size();
+      for (int q = s - 1; q > i; --q) if (T.A[q * s + i] != 0.0) { l.push_back(q); a.push_back(T.A[q * s + i]); cany[q] = 1; }
+    }
+    off[s] = (int)l.size();
+  }
+};
+struct rkContTabCache {
+  std::map<int, rkContTabView> v;   // node based: references stay valid
+  const rkContTabView &get(int code) { return v.emplace(code, rkContTabView(code)).first->second; }
+};
 
 // ---- the backward-step plug-ins: one registration point ----
 // The core (adjoint ODE, seeds, jumps, declines) is written once; the backward step of one interval between
@@ -118,8 +131,9 @@ struct rkContPlug {
   const char *name;
   // per-step record width (doubles) of the forward (kind, op, nb leading states; native: the solver records itself)
   // that this plug-in walks, 0 if it does not; *tab = its table id
-  int (*recWidth)(int kind, const rx_solving_options *op, int nb, bool native, int *tab);
-  // can the plug-in walk the interval [ta, tb]?  (false declines the subject: there is no fallback)
+  int (*recWidth)(int kind, const rx_solving_options *op, int nb, bool native, int *tab, rkContTabCache &tc);
+  // can the plug-in walk the interval [ta, tb] (the recorded steps cover it and carry valid stage data)?  Asked
+  // only for the intervals the backward visits; false fails the subject, there is no other method for a record
   bool (*avail)(const rkContBwd &B, double ta, double tb);
   void (*step)(rkContBwd &B, double ta, double tb, double *z);
 };
@@ -175,7 +189,7 @@ struct rkContKept {
   rkContHist H;
   std::vector<double> par, key, dat, endY;
   std::vector<rkContIv> iv;
-  long long doubles() const { return (long long)(par.size() + key.size() + dat.size() + endY.size() + H.c.size() + 5 * H.lo.size() + 4 * iv.size()); }
+  long long doubles() const { return (long long)(par.size() + key.size() + dat.size() + endY.size() + H.c.size() + H.ex.size() + 5 * H.lo.size() + 4 * iv.size()); }
 };
 #define RK_KEEP_CAP ((long long)1 << 24)       // doubles of one kept solve (128 MB)
 #define RK_KEEP_BUDGET ((long long)1 << 25)    // doubles in all slots (256 MB)
@@ -257,6 +271,7 @@ static void rkContAppendSteps(rkContHist &D, const rkContHist &K, size_t i0, siz
     const size_t o = D.c.size();
     D.add(K.lo[a], K.hi[a], K.t0[a], K.h[a], K.nq[a], nd, K.bdf[a] != 0);
     std::copy(K.c.begin() + K.off[a], K.c.begin() + K.off[a] + nd, D.c.begin() + o);
+    if (K.xw > 0) D.ex.insert(D.ex.end(), K.ex.begin() + a * (size_t)K.xw, K.ex.begin() + (a + 1) * (size_t)K.xw);   // plug-in stage record
   }
 }
 
@@ -287,6 +302,7 @@ struct rkContSink {
   int neq[2] = {0, 0}; int nOde = 0;
   t_dydt fn = NULL;
   std::vector<double> xbuf, yPrev;            // plug-in record: the solver's stage buffer (native), the last step's end state
+  rkContTabCache tc;                          // tableau views of the plug-ins
   bool rec = false;                           // plug-in record rebuilt from the step points (explicit RK that is not dop853)
   bool keep = false;                          // a plain solve of the keep model: committed to the store at the end
   int sid = -1; t_dydt model = NULL;
@@ -390,7 +406,7 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
   if (_rkContBwdMode.load() == 2)   // the backward plug-in that walks this forward's own steps (fixed by the configuration and the method)
     for (int i = 0; i < 4 && _rkContPlugs[i] != NULL && S.H.plug == NULL; ++i) {
-      const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab);
+      const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab, S.tc);
       if (w > 0) { S.H.xw = w; S.H.plug = _rkContPlugs[i]; S.xbuf.assign((size_t)w, 0.0); S.rec = kind == 0 && !S.nat; }
     }
   if (seeded) {
@@ -482,9 +498,9 @@ static void rkContMaterialize(rkContSink &S) {
 }
 // the step points (tt, yy) of an explicit Runge-Kutta forward as plug-in-only steps (type -4: the start state) with
 // their record: the stage arguments Y_1 .. Y_{s-1} of the method's own tableau, rebuilt from the step's start state
-// and length (s - 1 right-hand sides per step).  The step end is checked against the recorded one; a step the
-// tableau does not reproduce (a solver step that is not one tableau step) gets a NaN record and the subject is
-// declined by the plug-in's avail.
+// and length (s - 1 right-hand sides per step).  The step end is checked against the recorded one to roundoff; a step
+// the tableau does not reproduce (a solver step that is not one tableau step) gets a NaN record, which the plug-in's
+// avail reports if the backward visits the step.
 static void rkContMaterializeStages(rkContSink &S, const rksTableau &T) {
   const int nb = S.nb, n = std::max(S.nOde, nb), s = T.s;
   std::vector<double> yf((size_t)n + 2, 0.0), ff(yf.size(), 0.0), k((size_t)s * nb), Y((size_t)s * nb), y1((size_t)nb);
@@ -511,7 +527,7 @@ static void rkContMaterializeStages(rkContSink &S, const rksTableau &T) {
       double v = 0.0;
       for (int i = 0; i < s; ++i) v += T.b[i] * k[(size_t)i * nb + e];
       const double ye = S.yy[j * nb + e];
-      ok = ok && std::fabs(y0[e] + h * v - ye) <= 1e-8 * (std::fabs(ye) + std::fabs(y0[e])) + 1e-13;
+      ok = ok && std::fabs(y0[e] + h * v - ye) <= 1e-12 * (std::fabs(ye) + std::fabs(y0[e])) + 1e-14;   // roundoff: another method of the same order fails it
     }
     const size_t o = H.c.size();
     H.add(t0, S.tt[j], t0, h, -4, (size_t)nb);
@@ -528,7 +544,7 @@ void rkContSegEnd(double xout, const double *yp) {
   rkContAcc(xout, yp);
   S->gen = false;
   if (S->natN == 0) {
-    if (S->rec) rkContMaterializeStages(*S, rksTableauCached(S->H.xtab));
+    if (S->rec) rkContMaterializeStages(*S, S->tc.get(S->H.xtab).T);
     else rkContMaterialize(*S);
   }
   S->natN = 0;
@@ -903,6 +919,8 @@ struct rkContBwd {
   int nB = 0, np = 0, nz = 0, nA = 0, nP = 0, mode = 0;
   rk4sVjp *vjp = NULL;
   rkContPair *pr = NULL;
+  rkContTabCache *tc = NULL;                          // the recording's tableau views (plug-ins)
+  const double *Yp = NULL;                            // a plug-in's recorded stage state, in place of the history's evaluation
   bool bad = false;
   bool dec = false; double sc = 1.0, tf = 1.0;        // decoupled march: error on the costate rows only, atol scaled by sc; tolerance factor tf
   double hgI = 0.0;                                   // implicit march: step size carried
@@ -920,6 +938,44 @@ struct rkContBwd {
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
 // s = -t:  d lambda/ds = J^T lambda,  d mu/ds = F_p^T lambda,  d P/ds = W' H(lambda) W; linear in z, the primal from the history
+// the right-hand side at the state B.Yp (a plug-in's recorded stage) or, when that is NULL, B.Y (the history at t);
+// linear in z, so it is also the stage map kbar -> (abar, mu, pair increments) of a plug-in: every mode, the window
+// forcing and the pair rows of the core work for it unchanged
+static void rkContRhsAt(rkContBwd &B, double t, const double *z, double *f) {
+  const double *Yv = B.Yp != NULL ? B.Yp : B.Y.data();
+  const int nA = B.nA, np = B.np;
+  switch (B.mode) {
+  case 0:
+    std::fill(f + nA, f + nA + np, 0.0);
+    B.vjp->eval(t, Yv, z, f, f + nA);
+    break;
+  case 2: {
+    std::fill(f + nA + np, f + B.nz, 0.0);
+    B.pr->stage(t, Yv, z, f + nA + np);
+    if (B.pr->bad) { B.bad = true; std::fill(f, f + B.nz, 0.0); return; }
+    const double *d = B.pr->pv.dbuf.data();
+    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
+    for (int p = 0; p < np; ++p) f[nA + p] = d[2 * nA + p];
+    break;
+  }
+  default: {   // 3
+    rk4sVjp &v = B.pr->px;
+    std::fill(f + nA, f + nA + np, 0.0);
+    v.eval(t, Yv, z, NULL, f + nA);
+    const double *d = v.dbuf.data();
+    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
+    double *row = f + nA + np;
+    std::fill(row, row + B.nP, 0.0);
+    B.pr->sandwich(v, Yv, row);
+  }
+  }
+  if (B.infM != NULL) B.infM->forcing(B.kCur, z, nA, f + nA);   // modeled rate / dur / F in a window
+  if (B.winCur != NULL && !B.winCur->empty()) {   // S-jump windows: mu += lambda[c] R_p + lambda[S_ca] R_ap (and the pair row)
+    const double *kb = z;
+    if (nA < B.nB) { std::copy(z, z + nA, B.kbP.begin()); std::fill(B.kbP.begin() + nA, B.kbP.end(), 0.0); kb = B.kbP.data(); }
+    for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
+  }
+}
 static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   if (t != B.lastT) {
     const rkContHist &H = *B.H;
@@ -930,38 +986,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
     H.eval(a, t, B.Y.data(), B.nB);
     B.lastT = t;
   }
-  const int nA = B.nA, np = B.np;
-  switch (B.mode) {
-  case 0:
-    std::fill(f + nA, f + nA + np, 0.0);
-    B.vjp->eval(t, B.Y.data(), z, f, f + nA);
-    break;
-  case 2: {
-    std::fill(f + nA + np, f + B.nz, 0.0);
-    B.pr->stage(t, B.Y.data(), z, f + nA + np);
-    if (B.pr->bad) { B.bad = true; std::fill(f, f + B.nz, 0.0); return; }
-    const double *d = B.pr->pv.dbuf.data();
-    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
-    for (int p = 0; p < np; ++p) f[nA + p] = d[2 * nA + p];
-    break;
-  }
-  default: {   // 3
-    rk4sVjp &v = B.pr->px;
-    std::fill(f + nA, f + nA + np, 0.0);
-    v.eval(t, B.Y.data(), z, NULL, f + nA);
-    const double *d = v.dbuf.data();
-    for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
-    double *row = f + nA + np;
-    std::fill(row, row + B.nP, 0.0);
-    B.pr->sandwich(v, B.Y.data(), row);
-  }
-  }
-  if (B.infM != NULL) B.infM->forcing(B.kCur, z, nA, f + nA);   // modeled rate / dur / F in a window
-  if (B.winCur != NULL && !B.winCur->empty()) {   // S-jump windows: mu += lambda[c] R_p + lambda[S_ca] R_ap (and the pair row)
-    const double *kb = z;
-    if (nA < B.nB) { std::copy(z, z + nA, B.kbP.begin()); std::fill(B.kbP.begin() + nA, B.kbP.end(), 0.0); kb = B.kbP.data(); }
-    for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
-  }
+  rkContRhsAt(B, t, z, f);
 }
 
 // the Dormand-Prince coefficients are dop853's own (one copy)
@@ -1380,7 +1405,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const int nPr = pr.on ? rk4sPairN(pr.nDir) : 0;
 
   rkContBwd B;
-  B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp; B.pr = &pr;
+  B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp; B.pr = &pr; B.tc = &S->tc;
   B.infM = &infM; B.sjW = winOn ? sjB : NULL; rxMemAssign(adjointSweep, B.kbP, (size_t)nBase, 0.0);
   rxMemAssign(adjointSweep, B.Y, (size_t)nBase, 0.0);
   const int nzMax = nBase + np + nPr;

@@ -16,34 +16,17 @@
 // J^T kbar and F_p^T kbar at a recorded stage state are one VJP companion call.  The backward is the exact adjoint of
 // the computed forward steps, so it agrees with the discrete adjoint to roundoff and with the generic walk to tolerance.
 
-struct rkRetraceCols {   // per tableau: for stage i, the later stages l (descending) with a_li != 0
-  int s = 0, code = INT_MIN;
-  std::vector<int> off, l;
-  std::vector<double> a;
-  std::vector<char> cany;   // stage i feeds an earlier stage (its abar is needed later)
-};
-
-static const rkRetraceCols &rkRetraceColsFor(int code) {
-  static thread_local rkRetraceCols C;
-  if (C.code == code) return C;
-  const rksTableau &T = rksTableauCached(code);
-  C.code = code; C.s = T.s; C.off.assign(T.s + 1, 0); C.l.clear(); C.a.clear(); C.cany.assign(T.s, 0);
-  for (int i = 0; i < T.s; ++i) {
-    C.off[i] = (int)C.l.size();
-    for (int l = T.s - 1; l > i; --l) if (T.A[l * T.s + i] != 0.0) { C.l.push_back(l); C.a.push_back(T.A[l * T.s + i]); C.cany[l] = 1; }
-  }
-  C.off[T.s] = (int)C.l.size();
-  return C;
-}
+#define RK_RETRACE_MAXNX 128   // nonzero entries a_li of a tableau: the step's column pointers live on the stack
 
 // explicit Runge-Kutta forwards (not composites): the plain method code + 200 names the tableau.  rksGetTableau
 // answers classical RK4 for a code without a tableau (bs, ab, ...): those forwards take the generic walk.
-static int rkRetraceWidth(int kind, const rx_solving_options *op, int nb, bool, int *tab) {
+static int rkRetraceWidth(int kind, const rx_solving_options *op, int nb, bool, int *tab, rkContTabCache &tc) {
   if (kind != 0 || nb <= 0 || op->stiff < 0 || op->stiff >= 130 || op->stiff2 > 0) return 0;
-  const rksTableau &T = rksTableauCached(200 + op->stiff);
-  if (T.s < 2 || T.rosenbrock || T.implicitRK) return 0;
+  const rkContTabView &V = tc.get(200 + op->stiff);
+  const rksTableau &T = V.T;
+  if (T.s < 2 || T.rosenbrock || T.implicitRK || V.off[V.s] > RK_RETRACE_MAXNX) return 0;
   if (op->stiff != 6) {
-    static const rksTableau rk4 = rksGetTableau(206);
+    const rksTableau &rk4 = tc.get(206).T;
     if (T.s == rk4.s && std::memcmp(T.A, rk4.A, sizeof(T.A)) == 0 && std::memcmp(T.b, rk4.b, sizeof(T.b)) == 0) return 0;
   }
   *tab = 200 + op->stiff;
@@ -53,7 +36,7 @@ static int rkRetraceWidth(int kind, const rx_solving_options *op, int nb, bool, 
 static bool rkRetraceAvail(const rkContBwd &B, double ta, double tb) {
   const rkContHist &H = *B.H;
   if (H.xw <= 0 || H.xtab < 0 || B.i1 <= B.i0 || H.ex.size() != H.nStep() * (size_t)H.xw) return false;
-  if ((rksTableauCached(H.xtab).s - 1) * H.nb != H.xw) return false;
+  if ((B.tc->get(H.xtab).s - 1) * H.nb != H.xw) return false;
   // every step is one the plug-in can walk (a step the tableau does not reproduce has a NaN record)
   for (size_t j = B.i0; j < B.i1; ++j) if (H.nq[j] != -4 || !std::isfinite(H.ex[j * (size_t)H.xw])) return false;
   // the interval is exactly covered by the recorded steps
@@ -63,37 +46,54 @@ static bool rkRetraceAvail(const rkContBwd &B, double ta, double tb) {
   return true;
 }
 
+// the interval's stage maps are the plain lean VJP (no window forcing, no pair rows): J^T kbar read in place from its buffer
+static bool rkRetraceLean(const rkContBwd &B) {
+  const bool forced = B.infM != NULL && !B.infM->fAny.empty() && B.infM->fAny[B.kCur];
+  return B.mode == 0 && !forced && (B.winCur == NULL || B.winCur->empty());
+}
+
+// the backward step of every recorded step of the interval, last to first.  The stage map kbar -> (abar, mu, pair rows) is
+// the core's right-hand side at the recorded stage state (rkContRhsAt), linear in kbar: the lean VJP in place when that is
+// all the interval has, else the core's mode (pair companion, x-only kernel and sandwich, window forcing) unchanged.
 static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
   const rkContHist &H = *B.H;
-  const rksTableau &T = rksTableauCached(H.xtab);
-  const rkRetraceCols &C = rkRetraceColsFor(H.xtab);
-  const int s = T.s, nB = B.nB, nb = H.nb, nx = C.off[s];
-  // work: abar (one row per stage that feeds an earlier one), the stage costate kbar, the step's start costate, h a_li
-  rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nB + (size_t)nx);
-  double *abar = B.K.data(), *kb = abar + (size_t)s * nB, *lam1 = kb + nB, *hl = lam1 + nB;
-  static thread_local std::vector<const double *> lpv;
-  if ((int)lpv.size() < nx) lpv.resize(nx);
-  const double **lp = lpv.data();
-  for (int x = 0; x < nx; ++x) lp[x] = abar + (size_t)C.l[x] * nB;   // the later stages' abar rows, by column entry
-  double *mu = z + nB;
+  const rkContTabView &C = B.tc->get(H.xtab);
+  const rksTableau &T = C.T;
+  const int s = C.s, nA = B.nA, nz = B.nz, nb = H.nb, nx = C.off[s];
+  const bool lean = rkRetraceLean(B);
+  // work: abar (one row per stage), the stage costate kbar, the step's start costate, h a_li, the general stage map's output
+  rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nA + (size_t)nx + (size_t)nz);
+  double *abar = B.K.data(), *kb = abar + (size_t)s * nA, *lam1 = kb + nA, *hl = lam1 + nA, *fs = hl + nx;
+  const double *lp[RK_RETRACE_MAXNX];
+  for (int x = 0; x < nx; ++x) lp[x] = abar + (size_t)C.l[x] * nA;   // the later stages' abar rows, by column entry
+  double *mu = z + nA;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
     const double *Y0 = &H.c[H.off[j]], *Ys = &H.ex[j * (size_t)H.xw];
-    std::copy(z, z + nB, lam1);
+    std::copy(z, z + nA, lam1);
     for (int x = 0; x < nx; ++x) hl[x] = h * C.a[x];
     for (int i = s - 1; i >= 0; --i) {
       const double hbi = h * T.b[i];
       const int x0 = C.off[i], nl = C.off[i + 1] - x0;
       const double *const *lq = lp + x0, *hx = hl + x0;
-      for (int e = 0; e < nB; ++e) {
+      for (int e = 0; e < nA; ++e) {
         double v = hbi * lam1[e];
         for (int x = 0; x < nl; ++x) v += hx[x] * lq[x][e];
         kb[e] = v;
       }
-      B.vjp->eval(t0 + T.c[i] * h, i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb, kb, NULL, mu);   // J^T kbar stays in the companion's buffer
-      const double *ab = B.vjp->dbuf.data() + nB;
-      if (C.cany[i]) std::copy(ab, ab + nB, abar + (size_t)i * nB);
-      for (int e = 0; e < nB; ++e) z[e] += ab[e];
+      const double *Yi = i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb, ti = t0 + T.c[i] * h;
+      const double *ab;
+      if (lean) {
+        B.vjp->eval(ti, Yi, kb, NULL, mu);   // J^T kbar stays in the companion's buffer
+        ab = B.vjp->dbuf.data() + nA;
+      } else {
+        B.Yp = Yi; rkContRhsAt(B, ti, kb, fs); B.Yp = NULL;
+        if (B.bad) return;
+        for (int q = nA; q < nz; ++q) z[q] += fs[q];   // mu and the pair rows
+        ab = fs;
+      }
+      if (C.cany[i]) std::copy(ab, ab + nA, abar + (size_t)i * nA);
+      for (int e = 0; e < nA; ++e) z[e] += ab[e];
     }
   }
 }
