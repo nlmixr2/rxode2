@@ -1183,7 +1183,7 @@ rxSymInvCholEnvCalculate <- function(obj, what, theta = NULL) {
 #'   The \code{linCmtB(which1 = -3)} rate history is charged at
 #'   \code{numLin} wide, which is the width \code{linCmtBRateSlot()} uses.
 #' @param stiff     The solving method (\code{op$stiff}); only 3
-#'   (\code{"indLin"}) allocates anything extra here.
+#'   (\code{"indLin"}) and 13 (\code{"ros4"}) allocate anything extra here.
 #' @param doIndLin  Which matrix-exponential driver runs: 0 not a
 #'   \code{matExp()} model, 1 pure matrix exponential, 2 plus a state-free
 #'   \code{indLin()} forcing, 3/4 true inductive linearization (the adaptive,

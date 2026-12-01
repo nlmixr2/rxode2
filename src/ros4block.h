@@ -110,13 +110,13 @@ public:
 
   template <class System>
   void do_step(System system, const state_type &x, time_type t, state_type &xout, time_type dt) {
-    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+    if (m_x_err.size() != x.size()) rxMemResize(ros4Work, m_x_err, x.size(), false);
     do_step(system, x, t, xout, dt, m_x_err);
   }
 
   template <class System>
   void do_step(System system, state_type &x, time_type t, time_type dt) {
-    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+    if (m_x_err.size() != x.size()) rxMemResize(ros4Work, m_x_err, x.size(), false);
     do_step(system, x, t, dt, m_x_err);
   }
 
@@ -141,20 +141,20 @@ public:
   template <class StateType>
   void adjust_size(const StateType &x) {
     resize(x.size());
-    if (m_x_err.size() != x.size()) rxMemResize(fixed, m_x_err, x.size(), false);
+    if (m_x_err.size() != x.size()) rxMemResize(ros4Work, m_x_err, x.size(), false);
   }
 
 private:
   void resize(size_t n) {
     if (m_n == n) return;
     m_n = n;
-    rxMemResize(fixed, m_dxdt, n, false); rxMemResize(fixed, m_dfdt, n, false); rxMemResize(fixed, m_dxdtnew, n, false);
-    rxMemResize(fixed, m_xtmp, n, false);
-    rxMemResize(fixed, m_g1, n, false); rxMemResize(fixed, m_g2, n, false); rxMemResize(fixed, m_g3, n, false);
-    rxMemResize(fixed, m_g4, n, false); rxMemResize(fixed, m_g5, n, false);
-    rxMemResize(fixed, m_cont3, n, false); rxMemResize(fixed, m_cont4, n, false);
-    rxMemResize(fixed, m_jac, n, n, false);
-    rxMemResize(fixed, m_pm, n, false);
+    rxMemResize(ros4Work, m_dxdt, n, false); rxMemResize(ros4Work, m_dfdt, n, false); rxMemResize(ros4Work, m_dxdtnew, n, false);
+    rxMemResize(ros4Work, m_xtmp, n, false);
+    rxMemResize(ros4Work, m_g1, n, false); rxMemResize(ros4Work, m_g2, n, false); rxMemResize(ros4Work, m_g3, n, false);
+    rxMemResize(ros4Work, m_g4, n, false); rxMemResize(ros4Work, m_g5, n, false);
+    rxMemResize(ros4Work, m_cont3, n, false); rxMemResize(ros4Work, m_cont4, n, false);
+    rxMemResize(ros4Work, m_jac, n, n, false);
+    rxMemResize(ros4Work, m_pm, n, false);
   }
 
   // Block layout: N = bn (1 + K), 1 <= K < blkMax, J zero above the diagonal
@@ -180,8 +180,8 @@ private:
 
   // M = I/(gamma dt) - J[0:bn, 0:bn], LU-factored in place with partial pivoting
   void blockFactor(const double *J, size_t N, size_t bn, double dt) {
-    rxMemResize(fixed, m_M, bn * bn);
-    rxMemResize(fixed, m_piv, bn);
+    rxMemResize(ros4Work, m_M, bn * bn);
+    rxMemResize(ros4Work, m_piv, bn);
     double cg = 1.0 / m_coef.gamma / dt;
     for (size_t r = 0; r < bn; ++r)
       for (size_t c = 0; c < bn; ++c)
@@ -209,9 +209,15 @@ private:
 
   // keep the nonzero entries left of each row's diagonal block
   void blockCollectLow(const double *J, size_t N, size_t bn) {
-    rxMemAssign(fixed, m_lowStart, N - bn + 1, 0);
+    rxMemAssign(ros4Work, m_lowStart, N - bn + 1, 0);
     m_lowCol.clear();
     m_lowVal.clear();
+    // the most entries left of the diagonal blocks, so push_back never grows
+    const size_t lowMax = (N - bn) * N / 2;
+    if (m_lowVal.capacity() < lowMax) {
+      rxMemTag(ros4Work, m_lowCol.reserve(lowMax));
+      rxMemTag(ros4Work, m_lowVal.reserve(lowMax));
+    }
     for (size_t r = bn; r < N; ++r) {
       size_t b0 = (r / bn) * bn;
       const double *Jr = J + r * N;
@@ -237,8 +243,11 @@ private:
   // v <- M^{-1} v on bn entries starting at v
   void blockLu(double *v) const {
     const size_t bn = m_bn;
-    for (size_t k = 0; k < bn; ++k) {
+    // the factorization swaps whole rows (multipliers included), so every
+    // swap is applied before the forward substitution
+    for (size_t k = 0; k < bn; ++k)
       if (m_piv[k] != k) std::swap(v[k], v[m_piv[k]]);
+    for (size_t k = 0; k < bn; ++k) {
       double s = v[k];
       for (size_t r = k + 1; r < bn; ++r) v[r] -= m_M[r * bn + k] * s;
     }

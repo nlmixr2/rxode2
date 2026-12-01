@@ -61,4 +61,36 @@ cp <- center/v"
     .b <- rxSolve(.f, .ev2, params = .p1, method = "ros4", cores = 2)
     expect_identical(as.data.frame(.a), as.data.frame(.b))
   })
+
+  test_that("ros4 sensitivities are accurate when the state LU pivots", {
+    # strong coupling into a later state: the n x n LU swaps rows past the
+    # first column, so the block solve must apply every swap before the
+    # forward substitution
+    .m3 <- "ka <- exp(lka)\nk2 <- exp(lk2)
+d/dt(a) <- -ka*a
+d/dt(b) <- 0.5*ka*a - 0.1*b
+d/dt(c) <- 2*ka*a + 50*b - k2*c"
+    .p3 <- c(lka = log(0.1), lk2 = 0)
+    .ev3 <- et(amt = 10, cmt = "a") |> et(c(1, 5, 10, 20, 50, 100, 200))
+    .f <- rxode2(.m3, calcSens = names(.p3))
+    .s <- function(method, tol) {
+      as.matrix(as.data.frame(rxSolve(.f, .ev3, params = .p3, method = method, atol = tol, rtol = tol, cores = 1))[,
+        -1
+      ])
+    }
+    .r <- .s("ros4", 1e-6)
+    .d <- .s("dop853", 1e-12)
+    expect_lt(max(abs(.r - .d) / pmax(1, abs(.d))), 2e-5)
+  })
+
+  test_that("the ros4 stepper scratch is a per-thread memory component", {
+    .ev1 <- et(amt = 320, cmt = "depot") |> et(c(1, 2, 4))
+    .f <- rxode2(.m1, calcSens = names(.p1))
+    .w <- function(method, cores) {
+      as.numeric(rxMemoryEstimate(.ev1, model = .f, control = rxControl(method = method, cores = cores))$ros4Work)
+    }
+    expect_gt(.w("ros4", 1L), 0)
+    expect_equal(.w("ros4", 4L), 4 * .w("ros4", 1L))
+    expect_equal(.w("dop853", 1L), 0)
+  })
 })

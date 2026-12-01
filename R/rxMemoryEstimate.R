@@ -853,6 +853,7 @@ rxMemoryEstimate <- function(
   .fixedNames <- c(
     "indLinExpCache",
     "indLinWork",
+    "ros4Work",
     "extraDosing",
     "gpuHostWork",
     "gpuHostState",
@@ -929,6 +930,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
     indLinWork = "indLinWork (per-thread indLin scratch)",
+    ros4Work = "ros4Work (per-thread ros4 stepper scratch)",
     indOwnAlloc = "indOwnAlloc (per-individual event/solve arrays)",
     gSampleCov = "gSampleCov (resampled covariate index)",
     gEtaPre = "gEtaPre (pre-generated eta draws)",
