@@ -124,6 +124,8 @@ rxTest({
       .txt <- .txt[!.isS2 | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
       .sym <- rxode2(paste(.txt, collapse = "\n"))
       expect_error(rxSolve(.sym, .pp, .c[[3]], returnType = "data.frame"), "symmetric", info = .c[[1]])
+      ## no dense jump layout is installed for the symmetric 2nd-order states
+      expect_null(.sym$eventSensInfo, info = .c[[1]])
       expect_error(rxSolve(.full, .pp, .c[[3]], returnType = "data.frame"), NA, info = .c[[1]])
     }
   })

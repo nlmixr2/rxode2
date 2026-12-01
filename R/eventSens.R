@@ -447,10 +447,10 @@
     if (!.rxEventSensLayoutOk(map$states, map$sensParams, map$map)) {
       return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
     }
-    ## a symmetric 2nd/3rd-order build: the per-state jump list covers every order
+    ## a symmetric 2nd/3rd-order build: the per-state jump list covers every
+    ## order; without it the dense 2nd/3rd-order addressing would be wrong
     if (!.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)) {
-      .pr <- .rxEventSensPrunedMap(.mv, map, .mv$normal.state)
-      if (!is.null(.pr)) return(.pr)
+      return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
     }
     return(map)
   }
@@ -507,8 +507,7 @@
     if (nrow(.map3) == 0L) .map3 <- NULL
   }
   if (!.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)) {
-    .pr <- .rxEventSensPrunedMap(.mv, map, .odeStates)
-    if (!is.null(.pr)) return(.pr)
+    return(.rxEventSensPrunedMap(.mv, map, .odeStates))
   }
   list(
     states = .odeStates,
