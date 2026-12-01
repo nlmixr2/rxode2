@@ -185,13 +185,14 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
       continue;
     }
     if (st->have && rxCrossTransition(st->gLast, g1, dir[k - 1])) {
-      st->crossed = 1;
+      // located before it is marked crossed, so the probes see g before it
       if (g1 == 0.0 || !(xout > xs)) {
         st->tau = xout;
       } else {
         st->tau = rxCrossRoot(ind, subj, k, neq, xs, ys, xout, st->gLast, g1, integ);
         used = 1;
       }
+      st->crossed = 1;
     }
     st->gLast = g1;
     st->have = 1;

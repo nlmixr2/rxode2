@@ -8189,6 +8189,12 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->numLinCarry = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_linCmtCarry) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_linCmtCarry] : 0;
     op->linOffset = op->neq - numLin - numLinSens - op->numLinCarry;
+    if (rxCrossN() > 0 && op->linOffset <= 0) {
+      // crossings are located in the ODE record loops, which a model without
+      // ODEs (or only linCmt()) does not use
+      rxSolveFree();
+      stop(_("crossTime()/crossValue() need a model with at least one ODE ('d/dt()')"));
+    }
     op->linCmtLagMask = rxLinCmtLagMask(rxSolveDat->mv, op->linOffset, numLin);
     op->linCmtOriginMask = rxLinCmtOriginMask(rxSolveDat->mv, op->linOffset, numLin);
     rxLoadAlagCmt(rxSolveDat->mv, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));

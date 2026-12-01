@@ -143,6 +143,20 @@ rxTest({
     expect_equal(.s$b[3], 2, tolerance = 1e-6)
   })
 
+  test_that("locating a crossing leaves a delay() solution unchanged", {
+    .m <- function(cross) {
+      rxode2(paste0(
+        "d/dt(x) = 1 - 0.5 * delay(x, 1); x(0) = 0;",
+        if (cross) " tc = crossTime(x - 0.8, 1);" else ""
+      ))
+    }
+    .e <- et(seq(0, 10, by = 2))
+    .a <- rxSolve(.m(FALSE), .e, atol = 1e-10, rtol = 1e-10)
+    .b <- rxSolve(.m(TRUE), .e, atol = 1e-10, rtol = 1e-10)
+    expect_equal(.b$x, .a$x, tolerance = 1e-7)
+    expect_equal(.b$tc[6], 0.8, tolerance = 1e-6)
+  })
+
   test_that("crossTime() is an ordinary prediction of a ui endpoint", {
     f <- function() {
       ini({
@@ -176,6 +190,10 @@ rxTest({
     expect_error(
       rxSolve(.bolus(), et(amt = 100) |> et(c(1, 30)), method = "rk4s"),
       "adjoint"
+    )
+    expect_error(
+      rxSolve(rxode2("cp = 10 * exp(-0.1 * t); tc = crossTime(cp - 2)"), et(c(1, 30))),
+      "ODE"
     )
   })
 })

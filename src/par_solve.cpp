@@ -6427,7 +6427,13 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
   ind->solvedIdx = 0;
   rxTteHook _tte(rx, ind, neq[0], (DL_FUNC)dydt_liblsoda);
-  rxTteInteg _tteInteg = rxTteLsodaInteg(ctx, op, ind, neq);
+  rxTteInteg _tteLsoda = rxTteLsodaInteg(ctx, op, ind, neq);
+  // a re-integration from the interval start replaces the delay() history
+  // recorded after it
+  rxTteInteg _tteInteg = [&](double *y, double t0, double t1) {
+    _tte.rewindHistory();
+    _tteLsoda(y, t0, t1);
+  };
   for(i=0; i< ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
