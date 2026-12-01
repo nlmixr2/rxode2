@@ -2127,3 +2127,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .Call(`_rxode2_rxContAdj`, if (is.null(mode)) NULL else as.integer(mode), as.double(tolFac),
         as.integer(quadErr), PACKAGE = "rxode2")
 }
+
+#' What the continuous seeded adjoint covers, for callers that route on it
+#'
+#' @return character: `"events"` (bolus F / lag, modeled and data rate / dur, replace /
+#'   multiply, resets, eta in a dosing modifier or initial value) and `"ss"` (`ss = 1` /
+#'   `2`); a subject it still cannot reverse is declined with one message
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdjCovers <- function() c("events", "ss")
