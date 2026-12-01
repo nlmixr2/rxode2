@@ -618,6 +618,17 @@ struct rx_solving_options_ind_s {
   // on (_setIndPointersByThread()), 0 = none: code called per record (eg
   // linCmt()) can index its per-thread pools without a thread-local read.
   int     solveThread;
+  // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
+  // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
+  int    errExt;
+  // In-model random draws (rxnorm() ...) made while solving, kept so the
+  // output pass reuses them (rxode2#1812).  drawTape is opaque (C++ state in
+  // src/rxthreefry.cpp), freed in rxFreeInd(); drawKey names the record and
+  // context being evaluated (0 = none, see src/rxDrawTape.h) and drawPos the
+  // next draw within it.
+  void   *drawTape;
+  int    drawKey;
+  int    drawPos;
 };
 
 typedef struct rx_solve_s {
