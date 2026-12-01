@@ -807,10 +807,6 @@ static inline int rxParPtrIdx(rx_solving_options_ind *ind, rx_solving_options *o
   int idx = idxIn;
   // handle extra dose, and out of bounds idx values
   if (idx < 0 && ind->extraDoseN[0] > 0) {
-    if (-1-idx >= ind->extraDoseN[0]) {
-      // Get the last dose index for the extra doses
-      idx = -1-ind->extraDoseTimeIdx[ind->extraDoseN[0]-1];
-    }
     // extra dose time, find the closest index
     double v = (ind->fns ? ind->fns->gettime(idxIn, ind) : getTime(idxIn, ind));
     int i, j, ij, n = ind->n_all_times;
@@ -870,56 +866,8 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
   } else {
     t = tt;
   }
-  int idx = idxIn;
   RxSaveWh _saveWh(ind);
-  // handle extra dose, and out of bounds idx values
-  if (idx < 0 && ind->extraDoseN[0] > 0) {
-    if (-1-idx >= ind->extraDoseN[0]) {
-      // Get the last dose index for the extra doses
-      idx = -1-ind->extraDoseTimeIdx[ind->extraDoseN[0]-1];
-    }
-    // extra dose time, find the closest index
-    double v = (ind->fns ? ind->fns->gettime(idxIn, ind) : getTime(idxIn, ind));
-    int i, j, ij, n = ind->n_all_times;
-    i = 0;
-    j = n - 1;
-    if (v < rxRecMatchTime(ind, i)) {
-      idx = i;
-    } else if (v > rxRecMatchTime(ind, j)) {
-      idx = j;
-    } else {
-      /* find the correct interval by bisection */
-      while(i < j - 1) { /* T(i) <= v <= T(j) */
-        ij = (i + j)/2; /* i+1 <= ij <= j-1 */
-        if (v < rxRecMatchTime(ind, ij)) {
-          j = ij;
-        } else  {
-          i = ij;
-        }
-      }
-      // Pick best match
-      if (isSameTimeOp(v, rxRecMatchTime(ind, j))) {
-        idx = j;
-      } else if (isSameTimeOp(v, rxRecMatchTime(ind, i))) {
-        idx = i;
-      } else if (op->instant_backward == 0) {
-        // use instant_backward to change the idx too; it does not
-        // change based on covariate
-        // backward=0=locf
-        // backward=1=nocb
-        // nocb
-        idx = j;
-      }  else {
-        // locf
-        idx = i;
-      }
-    }
-  }
-  if (idx >= ind->n_all_times) {
-    idx = ind->n_all_times-1;
-  } else if (idx < 0) {
-    idx = 0;
-  }
+  int idx = rxParPtrIdx(ind, op, idxIn);
   ind->_update_par_ptr_in = 1;
   if (ISNA(t)) {
     // functional lag, rate, duration, mtime
