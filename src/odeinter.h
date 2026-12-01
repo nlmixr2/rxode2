@@ -273,6 +273,7 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
   return count;
 }
 
+bool rkContModeOn(void);
 void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.inc)
 struct error_checker {
     rx_solving_options_ind *ind_;
@@ -289,7 +290,7 @@ struct error_checker {
     template <class State>
     void operator()(const State& x, const double t) {
         steps_++;
-        rkContAccN(t, &x[0], (int)std::distance(x.begin(), x.end()));
+        if (rkContModeOn()) rkContAccN(t, &x[0], (int)std::distance(x.begin(), x.end()));
         bool finite = true;
         for (auto it = x.begin(); it != x.end(); ++it) {
             if (!std::isfinite(*it)) {

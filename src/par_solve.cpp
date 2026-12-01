@@ -2222,8 +2222,15 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
+<<<<<<< HEAD
 void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
+=======
+void rkContDrop(void);
+void rkContDoseState(rx_solving_options_ind *ind, double t);
+// frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
+struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
+>>>>>>> cont/G5a
 
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
@@ -6117,7 +6124,13 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
+<<<<<<< HEAD
   const bool _contRec = rkContBegin(op, ind, 2, neq[1], dydt, rx);   // continuous adjoint: record the Nordsieck history
+=======
+  const bool _contRec = rkContBegin(op, ind, 2, neq[1], rxDydtSource(dydt), rx);   // continuous adjoint: record the Nordsieck history
+  rkContScope _contScope{_contRec};
+  if (_contRec) rkContDoseState(ind, -INFINITY);   // dose history before the first record
+>>>>>>> cont/G5a
   if (_contRec && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
@@ -6255,6 +6268,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
+    if (_contRec) rkContDoseState(ind, xout);
   }
   _tte.finish(ind);
   if (_contRec) rkContEnd(rx, op, ind, neq[1], localBadSolve != 0);
@@ -7895,7 +7909,13 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
+<<<<<<< HEAD
   const bool _contRec = rkContBegin(op, ind, 0, neq[1], c_dydt, rx);   // continuous adjoint: record the history
+=======
+  const bool _contRec = rkContBegin(op, ind, 0, neq[1], rxDydtSource(c_dydt), rx);   // continuous adjoint: record the history
+  rkContScope _contScope{_contRec};
+  if (_contRec) rkContDoseState(ind, -INFINITY);   // dose history before the first record
+>>>>>>> cont/G5a
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8050,6 +8070,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
+    if (_contRec) rkContDoseState(ind, xout);
   }
   _tte.finish(ind);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
