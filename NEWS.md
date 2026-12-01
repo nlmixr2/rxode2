@@ -2,6 +2,12 @@
 
 ## New features
 
+- The parser's tree walk passes straight through the operator-precedence
+  nodes (`logical_or_expression` ... `primary_expression`) that no statement
+  handler acts on, instead of running every handler on each of them; large
+  generated models normalize about a third faster.  The parsed model is
+  unchanged.
+
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
@@ -54,6 +60,12 @@
   the second-order and eta-space carry reads); a `linCmtB()` call that
   changes the kernel's state is never shared, and no read is shared across one, so a FOCEi gradient model of a `linCmt()`
   fit makes far fewer `linCmtB()` calls per record.
+- Models can now write one-dimensional partial differential equations by the
+  method of lines: `grid(x, from, to, n)` declares a grid, `d/dt(C[x])`
+  declares a gridded state expanded into ODE states `C_1, ..., C_n`, with the
+  difference operators `d2x()`/`dx()`, the boundary conditions `value()` and
+  `flux()`, `integrate()` and point values `C[x = value]` (see `?rxPde`,
+  #1759).
 - The model-building piping functions moved here from 'nlmixr2lib':
   absorption (`addDepot()`, `addTransit()`, `addWeibullAbs()`,
   `addZeroOrderAbs()`, `addSecondAbsorption()`, `convertTransitMtt()` and
@@ -625,11 +637,14 @@
   rows, and any other number of rows (such as several simulations per
   subject) is refused
   (#1520).
+- A solve that failed during setup (for example a missing parameter) left
+  the model locked, so `rxUnload()` refused to unload it, and could leak
+  per-subject and split-bolus buffers; `rxSolveFree()` now releases them
+  (#1761).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
   string-`lhs` tables where the solve that saved them did (#1760).
-
 - An implicit method (`ros4`, `iem`, `ros43`, ...) in a solve set up from C,
   as `nlmixr2` estimation does, now uses the model's analytic Jacobian, as
   `rxSolve()` does; before, it read an empty Jacobian, so stiff fits ran
