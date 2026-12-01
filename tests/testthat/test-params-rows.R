@@ -348,4 +348,77 @@ rxTest({
     .want <- .paramsRowsPerId(m, d, c(k = 0.5, v = 2))
     expect_identical(as.data.frame(rxSolve(m, d, params = data.frame(id = 5, k = 0.5, v = 2)))$cp, .want)
   })
+
+  test_that("a multi-row params id column out of data order is warned about (#1520)", {
+    m <- .paramsRowsModel()
+    d <- .paramsRowsData(ids = c(11, 12, 13, 14))
+    .p <- data.frame(id = c(11, 12, 13, 14), k = c(1, 2, 3, 4) / 10, v = 2)
+    .want <- as.data.frame(rxSolve(m, d, params = .p))$cp
+    # ids in data order, as numbers, characters or a factor, give no warning
+    expect_no_warning(rxSolve(m, d, params = .p))
+    expect_no_warning(rxSolve(m, d, params = transform(.p, id = as.character(id))))
+    expect_no_warning(rxSolve(m, d, params = transform(.p, id = factor(id))))
+    expect_no_warning(rxSolve(m, d, params = as.matrix(.p)))
+    expect_no_warning(rxSolve(m, d, params = .p[, -1]))
+    # numeric ids compare by value
+    .d5 <- .paramsRowsData(ids = c(1e5, 2e5))
+    expect_no_warning(rxSolve(m, .d5, params = data.frame(id = c(1e5, 2e5), k = 0.5, v = 2)))
+    expect_warning(rxSolve(m, .d5, params = data.frame(id = c(2e5, 1e5), k = 0.5, v = 2)), "row 1 has id 200000")
+    # repeated per simulation
+    expect_no_warning(rxSolve(m, d, params = rbind(.p, .p)))
+    # out of order: warned, and still used by position
+    .o <- .p
+    .o$id <- c(13, 11, 14, 12)
+    expect_warning(.s <- rxSolve(m, d, params = .o), "row 1 has id 13 but is used for subject 11")
+    expect_identical(as.data.frame(.s)$cp, .want)
+    expect_warning(rxSolve(m, d, params = as.matrix(.o)), "does not match the data's subjects")
+    expect_warning(rxSolve(m, d, params = transform(.p, ID = id + 80, id = NULL)), "row 1 has id 91")
+    expect_warning(rxSolve(m, d, params = rbind(.p, .o)), "row 5 has id 13")
+    # warnIdSort = FALSE silences it
+    expect_no_warning(.s <- rxSolve(m, d, params = .o, warnIdSort = FALSE))
+    expect_identical(as.data.frame(.s)$cp, .want)
+    # one-subject data is a population simulation, and is exempt
+    expect_no_warning(rxSolve(m, .paramsRowsData(ids = 11), params = .o))
+  })
+
+  test_that("a chunked solve warns about a params id order once", {
+    m <- .paramsRowsModel()
+    d <- .paramsRowsData(ids = c(11, 12, 13, 14))
+    .o <- data.frame(id = c(13, 11, 14, 12), k = c(1, 2, 3, 4) / 10, v = 2)
+    .n <- 0L
+    withCallingHandlers(
+      rxSolve(m, d, params = .o, file = tempfile("pr"), chunkSize = 2),
+      warning = function(w) {
+        if (grepl("does not match the data's subjects", conditionMessage(w))) {
+          .n <<- .n + 1L
+        }
+        invokeRestart("muffleWarning")
+      }
+    )
+    expect_identical(.n, 1L)
+    expect_no_warning(rxSolve(m, d, params = .o, file = tempfile("pr"), chunkSize = 2, warnIdSort = FALSE))
+  })
+
+  test_that("a chunked solve gives each chunk its subjects' rows of a multi-row params", {
+    m <- .paramsRowsModel()
+    .old <- options(rxode2.oom.backend = "rds")
+    on.exit(options(.old), add = TRUE)
+    for (.nid in 3:4) {
+      d <- .paramsRowsData(ids = 10 + seq_len(.nid))
+      .p <- data.frame(k = seq_len(.nid) / 10, v = 2)
+      .want <- as.data.frame(rxSolve(m, d, params = .p))
+      for (.cs in 1:3) {
+        .s <- as.data.frame(rxSolve(m, d, params = .p, file = tempfile("pr"), chunkSize = .cs))
+        expect_identical(.s$cp, .want$cp, label = paste(.nid, .cs))
+        expect_identical(as.character(.s$id), as.character(.want$id), label = paste(.nid, .cs))
+      }
+      # other row counts (several simulations per subject) are refused
+      for (.pp in list(rbind(.p, .p), .p[1:2, ])) {
+        expect_error(
+          rxSolve(m, d, params = .pp, file = tempfile("pr"), chunkSize = 2),
+          "one row per subject \\(\\d+\\), not \\d+"
+        )
+      }
+    }
+  })
 })
