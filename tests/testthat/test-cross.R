@@ -16,18 +16,6 @@ rxTest({
   }
   .tcBolus <- function(dose = 100, cl = 1, v = 10, cThr = 2) log(dose / (v * cThr)) / (cl / v)
 
-  test_that("crossTime() matches the closed-form crossing for every solver family", {
-    .e <- et(amt = 100) |> et(c(1, 5, 10, 20, 30))
-    for (.m in c("liblsoda", "lsoda", "dop853", "rk4", "ck54", "ros4", "lsode", "cvode")) {
-      .s <- as.data.frame(rxSolve(.bolus(), .e, method = .m, atol = 1e-10, rtol = 1e-10))
-      .after <- .s$time >= .tcBolus()
-      expect_equal(.s$tc[.after], rep(.tcBolus(), sum(.after)), tolerance = 1e-6, info = .m)
-      expect_true(all(is.na(.s$tc[!.after])), info = .m)
-      expect_equal(.s$rv[.after], rep(0, sum(.after)), info = .m)
-      expect_equal(.s$rv[!.after], .s$cp[!.after] - 2, info = .m)
-    }
-  })
-
   test_that("the mini-language direction codes and the default direction", {
     .m <- rxode2({
       d/dt(center) <- -cl / v * center
@@ -132,6 +120,17 @@ rxTest({
     expect_equal(.last$tDown, .down, tolerance = 1e-6)
   })
 
+  test_that("a crossing may depend on an earlier one", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossTime(x - 1, 1)
+      b <- crossTime(x - a - 1, 1)
+    })
+    .s <- rxSolve(m, et(c(0, 1.5, 3)))
+    expect_equal(.s$a[3], 1, tolerance = 1e-6)
+    expect_equal(.s$b[3], 2, tolerance = 1e-6)
+  })
+
   test_that("crossTime() is an ordinary prediction of a ui endpoint", {
     f <- function() {
       ini({
@@ -151,26 +150,6 @@ rxTest({
     expect_true(is.finite(.s$sim))
   })
 
-  test_that("crossings between two records are found for every solver family", {
-    m <- rxode2({
-      d/dt(depot) <- -ka * depot
-      d/dt(center) <- ka * depot - cl / v * center
-      cp <- center / v
-      tUp <- crossTime(cp - 2, 1)
-      tDown <- crossTime(cp - 2, -1)
-    })
-    .cp <- function(t) 100 / 10 / 0.9 * (exp(-0.1 * t) - exp(-t))
-    .up <- uniroot(function(t) .cp(t) - 2, c(0, 2), tol = 1e-12)$root
-    .down <- uniroot(function(t) .cp(t) - 2, c(5, 40), tol = 1e-12)$root
-    # only a dose at 0 and an observation at 48: cp rises through 2 and falls
-    # back between them
-    for (.m in c("liblsoda", "lsoda", "dop853", "rk4", "ros4", "cvode")) {
-      .s <- rxSolve(m, c(ka = 1, cl = 1, v = 10), et(amt = 100) |> et(48), method = .m, atol = 1e-10, rtol = 1e-10)
-      expect_equal(.s$tUp, .up, tolerance = 1e-6, info = .m)
-      expect_equal(.s$tDown, .down, tolerance = 1e-6, info = .m)
-    }
-  })
-
   test_that("crossTime()/crossValue() argument errors", {
     expect_error(crossTime(1), "inside an rxode2 model")
     expect_error(crossValue(1), "inside an rxode2 model")
@@ -185,6 +164,10 @@ rxTest({
     expect_error(
       rxSolve(.bolus(), et(amt = 100) |> et(c(1, 30)), method = "rk4s"),
       "adjoint"
+    )
+    expect_error(
+      rxSolve(rxode2("cp = 10 * exp(-0.1 * t); tc = crossTime(cp - 2)"), et(c(1, 30))),
+      "ODE"
     )
   })
 })

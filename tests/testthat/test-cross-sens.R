@@ -80,6 +80,16 @@ rxTest({
     expect_equal(unlist(s[3, paste0("drv_", .p)], use.names = FALSE), c(0, 0, 0))
   })
 
+  test_that("a crossing that depends on an earlier one differentiates through it", {
+    txt <- "d/dt(x) = k; a = crossTime(x - 1, 1); b = crossTime(x - a - 1, 1)"
+    m <- .crossSensModel(txt, "b", "k")
+    ev <- et(c(0, 5))
+    s <- as.data.frame(rxSolve(m, c(k = 1), ev, atol = 1e-12, rtol = 1e-12))
+    # a = 1/k, b = 1/k + ... : x = k t crosses a + 1 at t = (1/k + 1)/k
+    expect_equal(s$b[2], 2, tolerance = 1e-6)
+    expect_equal(s$db_k[2], unname(.fd(m, c(k = 1), ev, "k", "b", 2)), tolerance = 1e-5)
+  })
+
   test_that("a crossing at a dose has a fixed time", {
     txt <- "d/dt(center) = -cl/v*center; cp = center/v; tc = crossTime(cp - 5, 1)"
     m <- .crossSensModel(txt, "tc", c("cl", "v"))

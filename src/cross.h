@@ -9,8 +9,9 @@
 extern "C" int rxCrossN(void);
 extern "C" void rxCrossSetN(int n);
 void rxCrossSubjectInit(int subj);
+extern "C" int rxCrossProbing(void);
 void rxCrossWatch(int subj);
-void rxCrossStart(rx_solving_options_ind *ind, int subj, double xs, double *ys);
+void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys);
 int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
                  const double *ys, double xout, double *yout,
                  const rxTteInteg &integ);

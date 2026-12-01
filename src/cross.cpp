@@ -27,6 +27,9 @@
 // The model probed is the one the record loop solves (crossModel.cpp); its
 // call sites are counted by the probes.
 
+// While probing, _rxCross() records into this instead of returning a value
+static thread_local rxCrossProbeVal *_rxCrossProbe = NULL;
+
 static int _rxCrossN = 0;
 static std::vector<std::vector<rxCrossState> > _rxCrossSt;
 
@@ -37,6 +40,8 @@ extern "C" int rxCrossN(void) {
 
 // Set by rxSolve() from rxModelVars()$flags["nCross"]
 extern "C" void rxCrossSetN(int n) {
+  // an R error out of a probe skips its cleanup
+  _rxCrossProbe = NULL;
   _rxCrossN = n < 0 ? 0 : n;
   _rxCrossSt.clear();
   rxCrossModelReset();
@@ -81,7 +86,13 @@ void rxCrossWatch(int subj) {
 // A solver evaluation of g at t (in time order): the first crossing between
 // two of them is a candidate
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
-  if (st->crossed || ISNAN(g) || ISNA(st->tRun) || t < st->tRun) return;
+  if (st->crossed || ISNAN(g) || ISNA(st->tRun)) return;
+  if (t < st->tRun) {
+    // the solver went back (a rejected step): continue from here
+    st->gRun = g;
+    st->tRun = t;
+    return;
+  }
   // an earlier candidate wins (one past the record may predate a dose there)
   if ((ISNA(st->cB) || t < st->cB) && rxCrossTransition(st->gRun, g, dir)) {
     st->cA = st->tRun;
@@ -91,19 +102,24 @@ static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) 
   st->tRun = t;
 }
 
-// While probing, _rxCross() records into this instead of returning a value
-static thread_local rxCrossProbeVal *_rxCrossProbe = NULL;
 
 // what & 15: 0 crossTime, 1 crossValue, 2 crossDot (dg/dt at the crossing),
 // 3 crossBefore (1 until the crossing, then 0); what >> 4: frozen-state group
+// No in-model event is pushed while probing (see _rxPushDose())
+extern "C" int rxCrossProbing(void) {
+  return _rxCrossProbe != NULL;
+}
+
+// The value at t, given the crossings located so far (also while probing, so
+// one crossing may depend on another)
 extern "C" double _rxCross(int cSub, double t, int what, int k, double g, double dir) {
   int w = what & 15;
+  rxCrossState *st = rxCrossGet(cSub, k);
   if (_rxCrossProbe != NULL) {
     _rxCrossProbe->record(k, g, dir, what >> 4);
-    return w == 1 ? g : NA_REAL;
+  } else if (st != NULL && cSub == _rxCrossWatchSubj) {
+    rxCrossSee(st, t, g, dir);
   }
-  rxCrossState *st = rxCrossGet(cSub, k);
-  if (st != NULL && cSub == _rxCrossWatchSubj) rxCrossSee(st, t, g, dir);
   bool after = st != NULL && st->crossed && t >= st->tau;
   switch (w) {
   case 0: return after ? st->tau : NA_REAL;
@@ -122,12 +138,23 @@ void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
   rxMemResize(fixed, lhs, mod.nlhs > 0 ? (size_t)mod.nlhs : 1);
   p.n = 0;
   p.v.clear();
-  int inLhs = ind->inLhs;
-  ind->inLhs = 0;
-  _rxCrossProbe = &p;
-  mod.lhs(subj, t, y, lhs.data());
-  _rxCrossProbe = NULL;
-  ind->inLhs = inLhs;
+  {
+    // restores the state on any exit, a C++ exception from calc_lhs() included
+    struct rxCrossProbeScope {
+      rx_solving_options_ind *ind;
+      int inLhs;
+      rxCrossProbeScope(rx_solving_options_ind *i, rxCrossProbeVal *pv)
+        : ind(i), inLhs(i->inLhs) {
+        ind->inLhs = 0;
+        _rxCrossProbe = pv;
+      }
+      ~rxCrossProbeScope() {
+        _rxCrossProbe = NULL;
+        ind->inLhs = inLhs;
+      }
+    } scope(ind, &p);
+    mod.lhs(subj, t, y, lhs.data());
+  }
   rxCrossEnsure(subj, p.n);
 }
 

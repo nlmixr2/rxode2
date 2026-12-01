@@ -6236,7 +6236,7 @@ struct rxTteHook {
     std::copy(yp, yp + ys.size(), ys.begin());
     hist = ind->delayHistN;
     if (nc > 0) {
-      rxCrossStart(ind, subj, xp, yp);
+      rxCrossStart(ind, subj, (int)ys.size(), xp, yp);
       rxCrossWatch(subj);
     }
   }
