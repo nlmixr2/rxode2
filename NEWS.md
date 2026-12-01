@@ -442,6 +442,11 @@
   out, with its sensitivities, is not tested for convergence and keeps its
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
+- `rxSolve()` spends less time per subject outside integration: each
+  subject's solve is timed with a monotonic clock read in user space instead
+  of `clock()`, a system call, and a solve reuses the previous solve's subject
+  array when the subject count is similar.  A 100,000-subject solve of a
+  one-state model is about 40% faster (#1745).
 
 ## Bug fixes
 
