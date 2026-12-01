@@ -385,12 +385,12 @@
   window start and stop.  The forward analytic FOCEi gradient
   (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
   percent for such fits.
-- Third-order sensitivities (`calcSens3`) now stop with an error when a
-  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter.
-  Only the fixed-time bioavailability (`f()`) event jump is implemented at
-  third order, so the third-order sensitivity states were silently wrong for a
-  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
-  are unchanged.
+- Third-order event sensitivities (`calcSens3`) now jump exactly at every
+  modeled `f()`, `alag()`, `rate()` and `dur()` event, for boluses and
+  infusions, including a moving dose time or infusion end, with no finite
+  difference in the jump.  Before, only a fixed-time `f()` bolus jumped and a
+  modeled `alag()`, `rate()` or `dur()` depending on a sensitivity parameter
+  was refused.
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus

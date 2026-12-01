@@ -1384,6 +1384,349 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
   free(_esMap);
 }
 
+// ---- ev3: third-order event jumps, any third-order layout ----
+// An event at tau(p) (fixed, or moving with alag/rate/dur) maps the totals
+// u_A = D_A[x(tau(p))] = x_A + T_A by a fixed-time map z = G(u) (bolus z_c =
+// u_c + amt*F, replace amt*F, multiply amt*F*u_c, window switch z = u), and
+// x+_A = z_A - T+_A.  T_A = sum over B < A and the set partitions P of A\B of
+// X(|P|, B) * prod tau_P with X(n, B) = d^n/dt^n d_B x on that side (Faa di
+// Bruno).  A, B: bit masks over a slot's three indices.  X(1, B) are rows of
+// the full right-hand side; X(2, B) and X(3, 0) are rows with a helper
+// direction c0 (c1 for a = c0) in time's place (a sensitivity row is affine in
+// the states carrying one direction).  Tables and the slot trailer come from
+// d3FEs (.rxEventSensEv3Tab()); _rxEsNParam3 = number of slots.
+#define _ES_EV3_ADD 0
+#define _ES_EV3_REPL 1
+#define _ES_EV3_MULT 2
+#define _ES_EV3_NONE 3
+typedef struct {
+  double *buf, *bufL;     // d3FEs output (bufL: read as alag is read)
+  const double *hc, *sl;  // helper compartments (a, c0), (c0, a); slots
+  int ns, np, np2, n3, flag, c0, c1;
+} _esEv3Tr;
+
+typedef struct {
+  double *E0, *X2, *X3, *Xa; // full RHS, x_tt, x_ttt, x_tta (a*ns + k)
+} _esEv3Side;
+
+static inline int _esEv3On(void) {
+  return _rxEsActive && _rxEsNParam3 > 0 && _rxEsNParam2 > 0 && _rxEsNParam > 0 &&
+    d3FEs != NULL && !_rxEsUseCalcJac && dydtEs != NULL;
+}
+
+static inline size_t _esEv3Size(int ns, int np, int n3) {
+  return 4 * (size_t)ns * n3 + 3 + 2 * (size_t)ns * np + (size_t)n3 * (6 + 4 * (size_t)ns);
+}
+
+static inline const double *_esEv3Sl(const _esEv3Tr *tr, int s) {
+  return tr->sl + (size_t)s * (6 + 4 * tr->ns);
+}
+
+// compartment of mask m (0 the state, 1/2/4 first order, 3/5/6 pairs, 7 the slot)
+static inline int _esEv3C(const _esEv3Tr *tr, const double *sl, int m, int k) {
+  int ns = tr->ns;
+  switch (m) {
+  case 1: return ns + (int) sl[0] * ns + k;
+  case 2: return ns + (int) sl[1] * ns + k;
+  case 4: return ns + (int) sl[2] * ns + k;
+  case 3: return (int) sl[6 + k];
+  case 5: return (int) sl[6 + ns + k];
+  case 6: return (int) sl[6 + 2 * ns + k];
+  case 7: return (int) sl[6 + 3 * ns + k];
+  }
+  return k;
+}
+
+static inline void _esEv3Free(_esEv3Tr *tr) {
+  if (tr->buf != NULL) free(tr->buf);
+  if (tr->bufL != NULL) free(tr->bufL);
+  tr->buf = tr->bufL = NULL;
+}
+
+// 1 when the model carries ev3 tables (bounds checked against neq)
+static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
+  tr->buf = tr->bufL = NULL;
+  if (!_esEv3On() || _rxEsNState * (1 + _rxEsNParam) > neq) return 0;
+  int ns = _rxEsNState, np = _rxEsNParam, n3 = _rxEsNParam3;
+  size_t n = _esEv3Size(ns, np, n3);
+  tr->buf = (double*) calloc(n, sizeof(double));
+  if (tr->buf == NULL) return 0;
+  d3FEs(id, xout, y, tr->buf);
+  const double *h = tr->buf + 4 * (size_t)ns * n3;
+  tr->flag = (int) h[0];
+  tr->ns = ns; tr->np = np; tr->np2 = _rxEsNParam2; tr->n3 = n3;
+  tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
+  tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
+  int ok = (tr->flag & 1) && ns * (1 + np) <= neq;
+  for (size_t i = 0; ok && i < 2 * (size_t)ns * np; i++) ok = tr->hc[i] < neq;
+  for (int s = 0; ok && s < n3; s++) {
+    const double *sl = _esEv3Sl(tr, s);
+    for (int j = 0; ok && j < 3; j++) ok = sl[j] >= 0 && sl[j] < np;
+    for (int j = 6; ok && j < 6 + 4 * ns; j++) ok = sl[j] >= 0 && sl[j] < neq;
+  }
+  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < 0 || tr->c1 >= np)) tr->flag &= 1;
+  if (!ok) {
+    _esEv3Free(tr);
+    return 0;
+  }
+  if (dLagEs != NULL) {
+    tr->bufL = (double*) calloc(n, sizeof(double));
+    if (tr->bufL != NULL) rxEsLag((t_dLag) d3FEs, id, xout, y, tr->bufL);
+  }
+  return 1;
+}
+
+// derivatives over masks 1..7 of an event quantity of compartment c: first
+// order d1 (c*np + a), second d2 (c*np*np2 + i2), third kind K of b; v[0] is
+// the caller's
+static inline void _esEv3Q(const _esEv3Tr *tr, const double *sl, int s, int c,
+                           const double *d1, const double *d2, const double *b,
+                           int K, double *v) {
+  int np = tr->np, np2 = tr->np2;
+  for (int m = 1; m < 8; m++) v[m] = 0.0;
+  if (d1 != NULL) {
+    v[1] = d1[c * np + (int) sl[0]];
+    v[2] = d1[c * np + (int) sl[1]];
+    v[4] = d1[c * np + (int) sl[2]];
+  }
+  if (d2 != NULL) {
+    size_t o = (size_t)c * np * np2;
+    v[3] = d2[o + (int) sl[3]];
+    v[5] = d2[o + (int) sl[4]];
+    v[6] = d2[o + (int) sl[5]];
+  }
+  if (b != NULL) v[7] = b[(size_t)K * tr->ns * tr->n3 + (size_t)c * tr->n3 + s];
+}
+
+// write v into the helper states of direction d (first order ns + d*ns + k,
+// with the pair compartments h (two blocks of ns, -1 absent))
+static inline void _esEv3Put(double *w, const double *h, int ns, const double *v) {
+  for (int k = 0; k < ns; k++) {
+    double x = (v == NULL) ? 0.0 : v[k];
+    if (h[k] >= 0) w[(int) h[k]] = x;
+    if (h[ns + k] >= 0) w[(int) h[ns + k]] = x;
+  }
+}
+
+static inline int _esEv3Hc(const double *h, int ns, int k) {
+  return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
+}
+
+// time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
+// IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
+// scratch.
+static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                                 double *y, double *IR, const double *ir, int neq, int mv,
+                                 double *w, double *e, rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, c0 = tr->c0, c1 = tr->c1, ok;
+  double *save = NULL;
+  if (ir != NULL) {
+    save = (double*) malloc((size_t)neq * sizeof(double));
+    if (save == NULL) return 0;
+    memcpy(save, IR, (size_t)neq * sizeof(double));
+    memcpy(IR, ir, (size_t)neq * sizeof(double));
+  }
+  ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
+  if (ok && mv) {
+    const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
+    // x_tt and x_tta, a != c0: c0 in time's place
+    for (int z = 0; z < 2 && ok; z++) {
+      memcpy(w, y, (size_t)neq * sizeof(double));
+      for (int k = 0; k < ns; k++) w[ns + c0 * ns + k] = z ? 0.0 : sd->E0[k];
+      for (int a = 0; a < np; a++) {
+        if (a == c0) continue;
+        _esEv3Put(w, tr->hc + (size_t)a * 2 * ns, ns, z ? NULL : sd->E0 + ns + a * ns);
+      }
+      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
+    }
+    if (ok) {
+      for (int k = 0; k < ns; k++) sd->X2[k] = e[ns + c0 * ns + k] - e[neq + ns + c0 * ns + k];
+      for (int a = 0; a < np; a++) {
+        if (a == c0) continue;
+        const double *h = tr->hc + (size_t)a * 2 * ns;
+        for (int k = 0; k < ns; k++) {
+          int c = _esEv3Hc(h, ns, k);
+          sd->Xa[a * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
+        }
+      }
+    }
+    // x_tta, a = c0: c1 in time's place
+    for (int z = 0; z < 2 && ok; z++) {
+      memcpy(w, y, (size_t)neq * sizeof(double));
+      for (int k = 0; k < ns; k++) w[ns + c1 * ns + k] = z ? 0.0 : sd->E0[k];
+      _esEv3Put(w, hb, ns, z ? NULL : sd->E0 + ns + c0 * ns);
+      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
+    }
+    if (ok) {
+      for (int k = 0; k < ns; k++) {
+        int c = _esEv3Hc(hb, ns, k);
+        sd->Xa[c0 * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
+      }
+    }
+    // x_ttt = E(x_t, x_t, x_tt) - E(x_t, 0, 0) - E(0, x_t, 0) + E(0, 0, 0),
+    // E(a, b, v) the (c0, c1) row at S_c0 = a, S_c1 = b, S_c0c1 = v
+    for (int z = 0; z < 4 && ok; z++) {
+      memcpy(w, y, (size_t)neq * sizeof(double));
+      for (int k = 0; k < ns; k++) {
+        w[ns + c0 * ns + k] = (z < 2) ? sd->E0[k] : 0.0;
+        w[ns + c1 * ns + k] = (z == 0 || z == 2) ? sd->E0[k] : 0.0;
+      }
+      _esEv3Put(w, hb, ns, z ? NULL : sd->X2);
+      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
+    }
+    if (ok) {
+      for (int k = 0; k < ns; k++) {
+        int c = _esEv3Hc(hb, ns, k);
+        sd->X3[k] = (c >= 0) ? e[c] - e[neq + c] - e[2 * neq + c] + e[3 * neq + c] : 0.0;
+      }
+    }
+  }
+  if (save != NULL) {
+    memcpy(IR, save, (size_t)neq * sizeof(double));
+    free(save);
+  }
+  return ok;
+}
+
+// sum over the set partitions of R of xn[blocks] * prod tau[block]
+static double _esEv3P(int R, int nb, double pr, const double *tau, const double *xn) {
+  if (R == 0) return pr * xn[nb];
+  int b = R & -R, rest = R ^ b;
+  double s = 0.0;
+  for (int sub = rest;; sub = (sub - 1) & rest) {
+    int P = b | sub;
+    if (tau[P] != 0.0) s += _esEv3P(R ^ P, nb + 1, pr * tau[P], tau, xn);
+    if (sub == 0) break;
+  }
+  return s;
+}
+
+// T[m] of state k on one side
+static inline double _esEv3T(const _esEv3Tr *tr, const _esEv3Side *sd, const double *sl,
+                             int m, int k, const double *tau) {
+  int ns = tr->ns;
+  double t = 0.0, xn[4];
+  for (int B = 0; B < m; B++) {
+    if ((B & m) != B) continue;
+    int nb = (B & 1) + ((B >> 1) & 1) + ((B >> 2) & 1);
+    xn[0] = 0.0;
+    xn[1] = sd->E0[_esEv3C(tr, sl, B, k)];
+    xn[2] = xn[3] = 0.0;
+    if (nb == 0) {
+      xn[2] = sd->X2[k];
+      xn[3] = sd->X3[k];
+    } else if (nb == 1) {
+      xn[2] = sd->Xa[(int) sl[B == 1 ? 0 : (B == 2 ? 1 : 2)] * ns + k];
+    }
+    t += _esEv3P(m ^ B, 0, 1.0, tau, xn);
+  }
+  return t;
+}
+
+// The ev3 jump of every slot into yp.  y0: pre-event hierarchy, ir0 its
+// infusion rates (NULL: IR); y1: post (orders 1, 2 and the state jumped).
+// kind: the fixed-time map on compartment c; tauS (8 per slot) event-time and
+// gS (8 per slot) amt*F derivatives (mask 0: alpha for multiply).
+static void _esEv3Jump(const _esEv3Tr *tr, int id, double xout, double *yp, double *y0,
+                       const double *ir0, double *y1, double *IR, int neq, int c,
+                       int kind, const double *tauS, const double *gS,
+                       rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, n3 = tr->n3, mv = 0;
+  if (tr->flag & 2) {
+    for (int i = 0; i < 8 * n3 && !mv; i++) mv = (i % 8) != 0 && tauS[i] != 0.0;
+  }
+  _esEv3Side sd[2];
+  double *sb = NULL;
+  if (mv) {
+    size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
+    sb = (double*) calloc(2 * n1 + 5 * (size_t)neq, sizeof(double));
+    if (sb == NULL) {
+      mv = 0;
+    } else {
+      for (int j = 0; j < 2; j++) {
+        sd[j].E0 = sb + j * n1; sd[j].X2 = sd[j].E0 + neq;
+        sd[j].X3 = sd[j].X2 + ns; sd[j].Xa = sd[j].X3 + ns;
+      }
+      double *w = sb + 2 * n1, *e = w + neq;
+      mv = _esEv3SideEval(tr, sd, id, xout, y0, IR, ir0, neq, 1, w, e, ind) &&
+        _esEv3SideEval(tr, sd + 1, id, xout, y1, IR, NULL, neq, 1, w, e, ind);
+    }
+  }
+  for (int s = 0; s < n3; s++) {
+    const double *sl = _esEv3Sl(tr, s), *tau = tauS + 8 * s, *g = gS + 8 * s;
+    for (int k = 0; k < ns; k++) {
+      if (k != c && !mv) continue;
+      int c7 = _esEv3C(tr, sl, 7, k);
+      double z = y0[c7] + (mv ? _esEv3T(tr, sd, sl, 7, k, tau) : 0.0);
+      if (k == c) {
+        if (kind == _ES_EV3_ADD) {
+          z += g[7];
+        } else if (kind == _ES_EV3_REPL) {
+          z = g[7];
+        } else if (kind == _ES_EV3_MULT) {
+          double u[8];
+          u[7] = z;
+          for (int m = 0; m < 7; m++) {
+            u[m] = y0[_esEv3C(tr, sl, m, k)] + ((mv && m) ? _esEv3T(tr, sd, sl, m, k, tau) : 0.0);
+          }
+          z = 0.0;
+          for (int q = 0; q < 8; q++) z += g[q] * u[7 ^ q];
+        }
+      }
+      yp[c7] = z - (mv ? _esEv3T(tr, sd + 1, sl, 7, k, tau) : 0.0);
+    }
+  }
+  if (sb != NULL) free(sb);
+}
+
+// a copy of yp plus the deferred first-order jumps (the true state)
+static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int neq) {
+  double *y = (double*) malloc((size_t)neq * sizeof(double));
+  if (y == NULL) return NULL;
+  memcpy(y, yp, (size_t)neq * sizeof(double));
+  if (ind->esHasPending && ind->esPendingJump != NULL) {
+    int n = _rxEsNState * (1 + _rxEsNParam);
+    for (int i = _rxEsNState; i < n && i < neq; i++) y[i] += ind->esPendingJump[i];
+  }
+  return y;
+}
+
+// ev3 at a bolus / replace / multiply into c: y0 the pre-event copy
+// (_esEv3Copy before any jump), the post state x_c = xcPost, g0 = alpha for
+// multiply.  yp's orders 1 and 2 are already jumped.
+static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, double *IR,
+                               int neq, int c, int kind, double rawAmt, double g0,
+                               double xcPost, rx_solving_options_ind *ind) {
+  _esEv3Tr tr;
+  if (y0 == NULL || !_esEv3Load(&tr, id, xout, y0, neq)) return;
+  int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  size_t n1 = (size_t)ns * np, n2 = n1 * np2;
+  double *b = (double*) calloc(2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
+  double *y1 = _esEv3Copy(ind, yp, neq);
+  if (b != NULL && y1 != NULL) {
+    double *L1 = b, *F1 = L1 + n1, *L2 = F1 + n1, *F2 = L2 + n2;
+    double *tauS = F2 + n2, *gS = tauS + 8 * (size_t)n3;
+    if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
+    if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+    if (dF != NULL) dF(id, xout, y0, F1);
+    if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+    for (int s = 0; s < n3; s++) {
+      const double *sl = _esEv3Sl(&tr, s);
+      double *tau = tauS + 8 * s, *g = gS + 8 * s;
+      _esEv3Q(&tr, sl, s, c, L1, L2, tr.bufL, 1, tau);
+      tau[0] = 0.0;
+      _esEv3Q(&tr, sl, s, c, F1, F2, tr.buf, 0, g);
+      for (int m = 1; m < 8; m++) g[m] *= rawAmt;
+      g[0] = g0;
+    }
+    y1[c] = xcPost;
+    _esEv3Jump(&tr, id, xout, yp, y0, NULL, y1, IR, neq, c, kind, tauS, gS, ind);
+  }
+  if (b != NULL) free(b);
+  if (y1 != NULL) free(y1);
+  _esEv3Free(&tr);
+}
+
 // Second-order event sensitivities at an infusion window switch.
 //
 // A window into compartment c has rate R over [t1, t2), t1 = t0 + alag.  With
@@ -1411,9 +1754,90 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
 #define _ES_WIN_DDUR 2
 #define _ES_WIN_MRATE 3
 #define _ES_WIN_MDUR 4
+// ev3 at a window switch (see _esWindow2 for kind / a / af / R): the state is
+// continuous (z = u); tau = t0 + alag (+ the duration at the stop), the
+// forcing R; its third derivatives are added to the slots' forcing.  `pre`
+// holds the pre-event RHS, hierarchy and infusion rates (_esInfusionDydtPre).
+static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cmt,
+                             int neq, int kind, int stop, double R, double a,
+                             double af, double Q, const double *pre,
+                             rx_solving_options_ind *ind) {
+  _esEv3Tr tr;
+  double *y0 = (double*) pre + neq;
+  if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
+  int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  size_t n1 = (size_t)ns * np, n2 = n1 * np2;
+  double *b = (double*) calloc(3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
+  double *y1 = _esEv3Copy(ind, yp, neq);
+  int K = (kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1);
+  if (b != NULL && y1 != NULL) {
+    double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
+    double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
+    if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
+    if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+    if (dF != NULL) dF(id, xout, y0, F1);
+    if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+    if (K == 2) {
+      if (dRateEs != NULL) dRateEs(id, xout, y0, Q1);
+      if (d2RateEs != NULL) d2RateEs(id, xout, y0, Q2);
+    } else if (K == 3) {
+      if (dDurEs != NULL) dDurEs(id, xout, y0, Q1);
+      if (d2DurEs != NULL) d2DurEs(id, xout, y0, Q2);
+    }
+    double sgn = stop ? -1.0 : 1.0;
+    for (int s = 0; s < n3; s++) {
+      const double *sl = _esEv3Sl(&tr, s);
+      double *tau = tauS + 8 * s, *g = gS + 8 * s, F[8], Qv[8], h[8], r[8];
+      _esEv3Q(&tr, sl, s, cmt, L1, L2, tr.bufL, 1, tau);
+      tau[0] = 0.0;
+      _esEv3Q(&tr, sl, s, cmt, F1, F2, tr.buf, 0, F);
+      for (int m = 0; m < 8; m++) Qv[m] = h[m] = r[m] = 0.0;
+      if (K >= 0) {
+        // h = F/Q (modeled kinds), from F = h*Q
+        _esEv3Q(&tr, sl, s, cmt, Q1, Q2, tr.buf, K, Qv);
+        Qv[0] = Q;
+        F[0] = (a != 0.0) ? af / a : 0.0;
+        for (int m = 0; m < 8; m++) {
+          double acc = F[m];
+          for (int q = 0; q < m; q++) if ((q & m) == q) acc -= h[q] * Qv[m ^ q];
+          h[m] = (Q != 0.0) ? acc / Q : 0.0;
+        }
+      }
+      for (int m = 1; m < 8; m++) {
+        switch (kind) {
+        case _ES_WIN_DRATE:
+          if (stop) tau[m] += a * F[m];
+          break;
+        case _ES_WIN_DDUR:
+          r[m] = a * F[m];
+          break;
+        case _ES_WIN_MRATE:
+          r[m] = Qv[m];
+          if (stop) tau[m] += a * h[m];
+          break;
+        case _ES_WIN_MDUR:
+          r[m] = a * h[m];
+          if (stop) tau[m] += Qv[m];
+          break;
+        }
+        g[m] = 0.0;
+      }
+      g[0] = 0.0;
+      for (int k = 0; k < ns; k++) if (k == cmt) IR[_esEv3C(&tr, sl, 7, k)] += sgn * r[7];
+    }
+    _esEv3Jump(&tr, id, xout, yp, y0, pre + 2 * neq, y1, IR, neq, cmt, _ES_EV3_NONE,
+               tauS, gS, ind);
+  }
+  if (b != NULL) free(b);
+  if (y1 != NULL) free(y1);
+  _esEv3Free(&tr);
+  (void) R;
+}
+
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
-                              double a, double af, double *pre) {
+                              double a, double af, double *pre,
+                              rx_solving_options_ind *ind) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
       ns * (1 + np) + ns * np * np2 > neq || dLagJacEs == NULL) return;
@@ -1528,6 +1952,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   }
   free(buf);
   free(map);
+  if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, ind);
 }
 
 // Captures the state needed for `_esWindow2()`'s Leibniz
@@ -1535,7 +1960,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
 // models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
 // stub), the pre-jump 1st-order sensitivity BLOCK itself (same "constant
 // Jacobian" trick as the additive-bolus dtau row's own matExp fix).
-static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int neq) {
+static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int neq,
+                                         double *InfusionRate) {
   // SAFETY GUARD (found by git-bisecting a real C stack overflow crash,
   // 2026-07-01): every call site invokes this UNCONDITIONALLY, before any
   // `_rxEsActive` check, so it ran even for models with eventSens entirely
@@ -1567,10 +1993,16 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
     return _pre;
   }
   if (dydtEs == NULL) return NULL;
-  double *_pre = (double*) calloc((size_t)neq, sizeof(double));
+  // ev3: also the pre-event hierarchy and infusion rates
+  int _ev3 = _esEv3On();
+  double *_pre = (double*) calloc((size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
     dydtEs(_esNj, xout, yp, _pre);
+    if (_ev3) {
+      memcpy(_pre + neq, yp, (size_t)neq * sizeof(double));
+      memcpy(_pre + 2 * neq, InfusionRate, (size_t)neq * sizeof(double));
+    }
   }
   return _pre;
 }
@@ -1945,7 +2377,7 @@ static inline int handle_evid(int evid, int neq,
           yp[cmt] += getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);
           break;
         }
-        double *_esDydtPreB1 = _esInfusionDydtPre(id, xout, yp, neq);
+        double *_esDydtPreB1 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         InfusionRate[cmt] -= tmp;
         // Modeled rate/duration infusion moving boundary from a modeled lag.  The
         // start time tau1 = t0 + alag shifts by d(alag)/dp; the forcing change
@@ -2012,7 +2444,7 @@ static inline int handle_evid(int evid, int neq,
           double _esA1 = getDoseIndex(ind, ind->idx);
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
-                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1);
+                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, ind);
           free(_esDydtPreB1);
         }
       }
@@ -2026,7 +2458,7 @@ static inline int handle_evid(int evid, int neq,
       tmp = getDoseIndex(ind, ind->idx);
       if (tmp == 0.0) break;
       {
-      double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq);
+      double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       InfusionRate[cmt] += tmp;
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
@@ -2109,7 +2541,7 @@ static inline int handle_evid(int evid, int neq,
         double _esA2 = ind->curDoseS[cmt];
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
-                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2);
+                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, ind);
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
       }
@@ -2126,7 +2558,7 @@ static inline int handle_evid(int evid, int neq,
       }
       {
         // before this event changes any forcing (second-order Leibniz term)
-        double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq);
+        double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         double _esRawD = tmp; // raw rate amt/dur
         // Event ("jump") sensitivities -- the rate F*amt/dur is a solver-applied
         // forcing, so the sensitivity ODE misses d(rate)/dp = (amt/dur)*dF/dp
@@ -2186,7 +2618,7 @@ static inline int handle_evid(int evid, int neq,
         }
         // second order at the switch (alag, and f() scaling the rate)
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
-                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB);
+                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB, ind);
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -2205,7 +2637,7 @@ static inline int handle_evid(int evid, int neq,
       //            cmt, xout, tmp, ind->ixds);
       // }
       {
-      double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq);
+      double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       double _esD0 = 0.0; // raw duration when f() moves the stop
       // A fixed-rate extra stop ending a steady-state fixed-duration infusion
       // removes the rate, and the f() sensitivity forcing, that infusion's
@@ -2329,7 +2761,7 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the switch (alag, and f() moving the stop)
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DRATE, tmp < 0.0,
-                 fabs(tmp), _esD0, 0.0, _esDydtPreB);
+                 fabs(tmp), _esD0, 0.0, _esDydtPreB, ind);
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -2347,6 +2779,7 @@ static inline int handle_evid(int evid, int neq,
         double _esRawAmt = getDoseIndex(ind, ind->idx);
         double *_esYPre = (double*) malloc((size_t)neq * sizeof(double));
         if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
+        double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
         double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
         for (int _p = 0; _p < _np; _p++) {
@@ -2366,21 +2799,6 @@ static inline int handle_evid(int evid, int neq,
             for (int _i3 = 0; _i3 < _np2; _i3++) {
               int _c2 = _ns * (1 + _np) + cmt + _ns * (_i2 + _i3 * _np);
               yp[_c2] = 0.0;
-            }
-          }
-          // Third-order (Phase H1): same reasoning, one level deeper -- zero
-          // the 3rd-order compartment for the replaced state too.
-          if (d3FEs != NULL && _rxEsNParam3 > 0 &&
-              _ns * (1 + _np) + _ns * _np * _np2 + _ns * _np * _np2 * _rxEsNParam3 <= neq) {
-            int _np3 = _rxEsNParam3;
-            for (int _i2 = 0; _i2 < _np; _i2++) {
-              for (int _i3 = 0; _i3 < _np2; _i3++) {
-                for (int _i4 = 0; _i4 < _np3; _i4++) {
-                  int _c3 = _ns * (1 + _np) + _ns * _np * _np2 + cmt +
-                    _ns * (_i2 + _np * _i3 + _np * _np2 * _i4);
-                  yp[_c3] = 0.0;
-                }
-              }
             }
           }
         }
@@ -2423,6 +2841,12 @@ static inline int handle_evid(int evid, int neq,
           free(_esYPre);
         }
         if (_esRow != NULL) free(_esRow);
+        // 3rd order (ev3)
+        if (_esY3 != NULL) {
+          _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
+                      0.0, _esXi, ind);
+          free(_esY3);
+        }
       }
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);     //dosing before obs
       break;
@@ -2441,6 +2865,7 @@ static inline int handle_evid(int evid, int neq,
           double _esRawAmt = getDoseIndex(ind, ind->idx);
           double *_esYPre = (double*) malloc((size_t)neq * sizeof(double));
           if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
+          double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // alpha = F*amt: S^p_c+ = alpha*S^p_c- + x1*amt*dF/dp
           double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
           if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
@@ -2463,21 +2888,6 @@ static inline int handle_evid(int evid, int neq,
               for (int _i3 = 0; _i3 < _np2; _i3++) {
                 int _c2 = _ns * (1 + _np) + cmt + _ns * (_i2 + _i3 * _np);
                 yp[_c2] *= _esAlpha;
-              }
-            }
-            // Third-order (Phase H1): same reasoning, one level deeper -- scale
-            // the 3rd-order compartment for the multiplied state too.
-            if (d3FEs != NULL && _rxEsNParam3 > 0 &&
-                _ns * (1 + _np) + _ns * _np * _np2 + _ns * _np * _np2 * _rxEsNParam3 <= neq) {
-              int _np3 = _rxEsNParam3;
-              for (int _i2 = 0; _i2 < _np; _i2++) {
-                for (int _i3 = 0; _i3 < _np2; _i3++) {
-                  for (int _i4 = 0; _i4 < _np3; _i4++) {
-                    int _c3 = _ns * (1 + _np) + _ns * _np * _np2 + cmt +
-                      _ns * (_i2 + _np * _i3 + _np * _np2 * _i4);
-                    yp[_c3] *= _esAlpha;
-                  }
-                }
               }
             }
           }
@@ -2517,6 +2927,12 @@ static inline int handle_evid(int evid, int neq,
             free(_esYPre);
           }
           if (_esRow != NULL) free(_esRow);
+          // 3rd order (ev3)
+          if (_esY3 != NULL) {
+            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_MULT, _esRawAmt,
+                        _esAlpha, _esAlpha * _esX1, ind);
+            free(_esY3);
+          }
         }
         yp[cmt] *= _esAlpha;     //dosing before obs
       }
@@ -2576,6 +2992,7 @@ static inline int handle_evid(int evid, int neq,
             _esGPre = _esRhsQ(id, xout, yp, _ns, _rxEsNParam2);
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
+          double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // ddelta row (bioavailability)
           if (dF != NULL) {
             double *_dFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -2626,38 +3043,6 @@ static inline int handle_evid(int evid, int neq,
                 }
               }
               free(_d2FB);
-            }
-          }
-          // Third-order ddelta row (Phase H1): the third-order sensitivity
-          // S^{pqr} of the dosed compartment jumps by amt*d3F[p][q][r].
-          // Additive-bolus F row only (H1 scope).  3rd-order compartment for
-          // (cmt, p=i2, q=i3, r=i4) follows the rxExpandSens3_ layout:
-          // nState*(1+np) + nState*np*np2 + cmt + nState*(i2 + np*i3 + np*np2*i4),
-          // after the states, first-order, and second-order sens blocks --
-          // ODE models. matExp's own layout is p-outer/q-middle/r-inner
-          // (i2*(np2*np3) + i3*np3 + i4), same subset-vs-equal caveat as the
-          // 2nd-order fix above (rxSensMatExp() declares 3rd-order `cmt()`s
-          // nested `for p { for q { for r { for state ... } } }`).
-          if (d3FEs != NULL && _rxEsNParam3 > 0 && d2FEs != NULL && _rxEsNParam2 > 0 &&
-              _ns * (1 + _np) + _ns * _np * _rxEsNParam2 + _ns * _np * _rxEsNParam2 * _rxEsNParam3 <= neq) {
-            int _np2 = _rxEsNParam2, _np3 = _rxEsNParam3;
-            double *_d3FB = (double*) calloc((size_t)_ns * _np * _np2 * _np3, sizeof(double));
-            if (_d3FB != NULL) {
-              d3FEs(id, xout, yp, _d3FB);
-              for (int _i2 = 0; _i2 < _np; _i2++) {
-                for (int _i3 = 0; _i3 < _np2; _i3++) {
-                  for (int _i4 = 0; _i4 < _np3; _i4++) {
-                    int _c3 = _rxEsUseCalcJac ?
-                      (_ns * (1 + _np) + _ns * _np * _np2 + cmt +
-                       _ns * (_i2 * (_np2 * _np3) + _i3 * _np3 + _i4)) :
-                      (_ns * (1 + _np) + _ns * _np * _np2 + cmt +
-                       _ns * (_i2 + _np * _i3 + _np * _np2 * _i4));
-                    yp[_c3] += _esRawAmt * _d3FB[cmt * (_np * _np2 * _np3) +
-                                                  _i2 * (_np2 * _np3) + _i3 * _np3 + _i4];
-                  }
-                }
-              }
-              free(_d3FB);
             }
           }
           // dtau row (lag time), only if the lag is modeled.  Jacobian column
@@ -2901,6 +3286,12 @@ static inline int handle_evid(int evid, int neq,
             if (_esDLagQB != NULL) free(_esDLagQB);
             if (_esJcolL != NULL) free(_esJcolL);
             if (_esDFQL != NULL) free(_esDFQL);
+          }
+          // 3rd order (ev3), before the 1st-order deferral below
+          if (_esY3 != NULL) {
+            _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_ADD, _esRawAmt,
+                        0.0, yp[cmt] + _esDelta, ind);
+            free(_esY3);
           }
           // Now that the 2nd/3rd-order rows have read yp's post-jump 1st-order
           // block, defer the non-dosed 1st-order jump (coincident-time fix).
