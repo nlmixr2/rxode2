@@ -12,7 +12,7 @@ rxTest({
     dir.create(.dir)
     withr::defer(unlink(.dir, recursive = TRUE), envir = env)
     .c <- file.path(.dir, "indss.c")
-    writeLines(c(
+    .src <- c(
       "#include <rxode2.h>",
       "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
       "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
@@ -41,12 +41,18 @@ rxTest({
       "  UNPROTECT(1);",
       "  return ret;",
       "}"
-    ), .c)
+    )
+    writeLines(.src, .c)
     .old <- setwd(.dir)
     on.exit(setwd(.old), add = TRUE)
     .r <- file.path(R.home("bin"), "R")
-    .out <- suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"),
-      env = paste0("PKG_CPPFLAGS=-I", shQuote(.inc)), stdout = TRUE, stderr = TRUE))
+    .out <- suppressWarnings(system2(
+      .r,
+      c("CMD", "SHLIB", "indss.c"),
+      env = paste0("PKG_CPPFLAGS=-I", shQuote(.inc)),
+      stdout = TRUE,
+      stderr = TRUE
+    ))
     .so <- file.path(.dir, paste0("indss", .Platform$dynlib.ext))
     if (!file.exists(.so)) return(NULL)
     .dll <- dyn.load(.so)

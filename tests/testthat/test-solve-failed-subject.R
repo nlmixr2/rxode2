@@ -100,7 +100,7 @@ rxTest({
       .n[[.kind]] <- .n[[.kind]] + 1L
     }
     # a method added to rxSolve() needs these counts raised
-    expect_identical(.n, c(plain = 169L, adjoint = 10L))
+    expect_identical(.n, c(plain = 170L, adjoint = 10L))
   })
 
   test_that("each failed subject's reason names it, whichever thread solved it", {
