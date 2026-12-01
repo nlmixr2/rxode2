@@ -1023,8 +1023,20 @@
   .cols <- seq_len(nCol) - 1L
   c(
     sprintf("d/dt(%s)=0", st),
-    unlist(lapply(.cols, function(.c) vapply(seq_len(.ns), function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)), character(1)))),
-    unlist(lapply(.cols, function(.c) vapply(seq_len(ncol(fpE)), function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)), character(1))))
+    unlist(lapply(.cols, function(.c) {
+      vapply(
+        seq_len(.ns),
+        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
+        character(1)
+      )
+    })),
+    unlist(lapply(.cols, function(.c) {
+      vapply(
+        seq_len(ncol(fpE)),
+        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
+        character(1)
+      )
+    }))
   )
 }
 
