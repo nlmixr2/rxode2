@@ -419,7 +419,8 @@ static inline int _esDense(int neq) {
   return _rxEsPrOff == NULL && _rxEsNState * (1 + _rxEsNParam) <= neq;
 }
 
-// kind 0: replace, 1: multiply by a, 2: off (S(0), forcing stopped)
+// kind 0: replace, 1: multiply by a, 2: off (S(0), forcing stopped).  neq
+// bounds yp/inits: the solved states, never the extra (non-ODE) compartments.
 static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
                                  int cmt, int neq, int kind, double a) {
   if (!_rxEsActive || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
@@ -1640,7 +1641,7 @@ static inline int handle_evid(int evid, int neq,
           InfusionRate[_k] = 0;
         }
       }
-      _esPrunedJump(yp, InfusionRate, op->inits, cmt, neq, 2, 0.0);
+      _esPrunedJump(yp, InfusionRate, op->inits, cmt, (neq < op->neq) ? neq : op->neq, 2, 0.0);
       ind->cacheME=0;
       ind->on[cmt] = 0;
       return 1;
@@ -2356,7 +2357,7 @@ static inline int handle_evid(int evid, int neq,
       break;
     case EVIDF_REPLACE: // replace
       ind->on[cmt] = 1;
-      _esPrunedJump(yp, InfusionRate, NULL, cmt, neq, 0, 0.0);
+      _esPrunedJump(yp, InfusionRate, NULL, cmt, (neq < op->neq) ? neq : op->neq, 0, 0.0);
       // Event ("jump") sensitivities -- replacement (plan Section 0, Table 1).
       // The replaced state is set to xi = F*amt, so its sensitivity wrt p is
       // reset to amt*dF/dp (0 without a modeled F).  Done BEFORE the physical
@@ -2451,7 +2452,7 @@ static inline int handle_evid(int evid, int neq,
       ind->on[cmt] = 1;
       {
         double _esAlpha = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);
-        _esPrunedJump(yp, InfusionRate, NULL, cmt, neq, 1, _esAlpha);
+        _esPrunedJump(yp, InfusionRate, NULL, cmt, (neq < op->neq) ? neq : op->neq, 1, _esAlpha);
         // Event ("jump") sensitivities -- multiplicative (plan Section 0,
         // Table 3).  The state is scaled by alpha, so each of its parameter
         // sensitivities is scaled by the same alpha.  Done BEFORE the physical

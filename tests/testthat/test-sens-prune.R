@@ -193,6 +193,59 @@ rxTest({
     .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.cl = 0)
     expect_error(rxSolve(.fd, .d, params = .p), "pruned")
     expect_error(rxSolve(.fd, .p, .d), "pruned")
+    expect_error(rxSolve(.fd, .d, .p), "pruned")
+  })
+
+  test_that("pruned detector: equal counts but different second-order pairs", {
+    .mv <- list(
+      state = c(
+        "a",
+        "b",
+        .sn("a", c("e1", "e2")),
+        .sn("b", c("e1", "e2")),
+        .sn("a", c("e1", "e1", "e2"), c("e1", "e2", "e1")),
+        .sn("b", c("e1", "e2", "e2"), c("e2", "e1", "e2"))
+      )
+    )
+    .mv$sens <- grep("^rx__sens_", .mv$state, value = TRUE)
+    local_mocked_bindings(.rxLinCmt = function(mv) character(0))
+    expect_true(.rxSensLooksPruned(.mv))
+    .mv$state <- c(.mv$state, "rx__carry_central__")
+    expect_true(.rxSensLooksPruned(.mv))
+    .full <- list(state = c("a", "b", .sn(c("a", "b"), "e1"), "rx__carry_central__"))
+    expect_false(.rxSensLooksPruned(.full))
+  })
+
+  test_that("mixed ODE + linCmt(): a fully pruned ODE state keeps the jump list", {
+    .txt <- "
+    ka <- exp(tka); cl <- exp(tcl); v <- exp(tv); k1 <- exp(tk1); ke <- exp(tke + eta.ke)
+    cp <- linCmt()
+    d/dt(a) <- -k1 * a
+    d/dt(eff) <- k1 * a + cp - ke * eff"
+    .pr <- .build(.txt, "eta.ke", TRUE)
+    expect_false(.rxSensLooksPruned(rxModelVars(.build(.txt, "eta.ke", FALSE))))
+    expect_true(.rxSensLooksPruned(rxModelVars(.pr)))
+    expect_false(is.null(.pr$eventSensInfo$map$pruned))
+  })
+
+  test_that("a modeled linCmt() dose property disables pruning", {
+    .txt <- "
+    ka <- exp(tka); cl <- exp(tcl); v <- exp(tv); kout <- exp(tkout + eta.k); kaux <- exp(tkaux)
+    f(depot) <- 1
+    cp <- linCmt()
+    d/dt(eff) <- cp - kout * eff
+    d/dt(aux) <- -kaux * aux"
+    .m <- .build(.txt, "eta.k", TRUE)
+    expect_true(.sn("aux", "eta.k") %in% .sens(.m))
+  })
+
+  test_that("indLin second order keeps its jump map", {
+    .txt <- "ka <- exp(tka + e1); cl <- exp(tcl + e2); v <- exp(tv)
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - cl / v * center"
+    .m <- rxode2(.txt, calcSens = c("e1", "e2"), calcSens2 = c("e1", "e2"), indLin = TRUE)
+    expect_false(is.null(.m$eventSensInfo))
+    expect_null(.m$eventSensInfo$map$pruned)
   })
 
   test_that("modeled dose parameters disable pruning", {

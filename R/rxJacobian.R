@@ -276,7 +276,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # models, mtime() (its parameter acts only through the runtime switch jump) and
 # modeled alag/F/rate/dur (dose jumps, fixed sens layout).
 .rxSensCanPrune <- function(model, state) {
-  if (length(model$..delayedStates) > 0L || length(model$..mtimeOrd) > 0L) {
+  if (
+    length(model$..delayedStates) > 0L ||
+      length(model$..mtimeOrd) > 0L ||
+      length(model$..mtimeVars) > 0L ||
+      length(model$..eventVars) > 0L
+  ) {
     return(FALSE)
   }
   .dose <- paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_")

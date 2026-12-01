@@ -448,8 +448,12 @@
       return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
     }
     ## a symmetric 2nd/3rd-order build: the per-state jump list covers every
-    ## order; without it the dense 2nd/3rd-order addressing would be wrong
-    if (!.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)) {
+    ## order; without it the dense 2nd/3rd-order addressing would be wrong.
+    ## indLin/matExp models use their own (calcJac) 2nd/3rd-order layout.
+    if (
+      length(.mv$indLin) == 0L &&
+        !.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)
+    ) {
       return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
     }
     return(map)
@@ -469,8 +473,9 @@
   .stateCmt <- unname(map$stateCmt[.odeStates])
   ## The jump runtime assumes ODE states are the leading contiguous block
   ## [1..nState]. If not, keep behavior safe by disabling jump for this model.
+  ## A fully pruned ODE state has no entry; the per-state jump list covers it.
   if (anyNA(.stateCmt) || !identical(.stateCmt, seq_along(.stateCmt))) {
-    return(NULL)
+    return(.rxEventSensPrunedMap(.mv, map, .odeStates))
   }
   .map1 <- map$map[map$map$state %in% .odeStates, , drop = FALSE]
   if (nrow(.map1) == 0L) {
@@ -506,7 +511,10 @@
     ]
     if (nrow(.map3) == 0L) .map3 <- NULL
   }
-  if (!.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)) {
+  if (
+    length(.mv$indLin) == 0L &&
+      !.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)
+  ) {
     return(.rxEventSensPrunedMap(.mv, map, .odeStates))
   }
   list(
@@ -2027,6 +2035,8 @@
   .all <- grep("^rx__sens_.*_BY_.*__$", .st, value = TRUE)
   .sn <- setdiff(.all, .lin)
   .base <- setdiff(.st[!(.st %in% .all)], .lin)
+  ## internal states (linCmt carry, adjoint costates) carry no sensitivities
+  .base <- .base[!startsWith(.base, "rx__")]
   if (length(.sn) == 0L || length(.base) == 0L) {
     return(FALSE)
   }
@@ -2046,11 +2056,21 @@
   .suf <- substring(.sn, nchar(.own) + 14L)
   .ord <- lengths(regmatches(.suf, gregexpr("_BY_", .suf, fixed = TRUE))) + 1L
   for (.o in unique(.ord)) {
-    .n <- tabulate(match(.own[.ord == .o], .base), nbins = length(.base))
+    .w <- .ord == .o
+    .n <- tabulate(match(.own[.w], .base), nbins = length(.base))
     if (any(.n != .n[1])) {
       return(TRUE)
     }
-    if (.o == 1L && .n[1] < length(unique(.suf[.ord == 1L]))) {
+    if (.o == 1L && .n[1] < length(unique(.suf[.w]))) {
+      return(TRUE)
+    }
+    ## every state keeps the same parameter tuples unless pruned
+    .key <- vapply(
+      split(.suf[.w], factor(.own[.w], levels = .base)),
+      function(.x) paste(sort(.x), collapse = " "),
+      character(1)
+    )
+    if (any(.key != .key[1])) {
       return(TRUE)
     }
   }

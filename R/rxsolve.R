@@ -5070,7 +5070,11 @@ rxSolve.default <- function(
     ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
     ## jumps.  No-op (active=0) for fd / models without jump info.
     ## rxSolve(model, events) passes the events as `params`
-    .guardEv <- if (is.null(.eventsForSolve) && inherits(params, "data.frame")) params else .eventsForSolve
+    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
+      .eventsForSolve
+    } else if (inherits(params, "data.frame")) {
+      params
+    }
     .rxSensPruneGuard(object, .guardEv)
     .rxSensSymmetricGuard(object, .guardEv)
     .rxSetEventSensDims(object)

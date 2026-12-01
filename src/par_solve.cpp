@@ -980,7 +980,9 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
   int n = Rf_length(off) - 1;
   int *o = INTEGER(off), *c = INTEGER(cmt);
   int nc = Rf_length(cmt);
-  if (n < 1 || o[0] != 0 || o[n] != nc) {
+  bool ok = n >= 1 && o[0] == 0 && o[n] == nc;
+  for (int k = 0; ok && k < n; k++) ok = o[k] <= o[k + 1];
+  if (!ok) {
     (Rf_error)("[eventSensSetPruned]: bad layout");
   }
   if (e == NULL || e->n != n || e->off != std::vector<int>(o, o + n + 1) ||
