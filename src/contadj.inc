@@ -1139,6 +1139,15 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rk4sBuildInfusMaps(op, ind, cSub, recT0, winOn ? infusKeep : infus, nBase, np, (size_t)nKnot, Ascr, infM);
   }
   if (!rkContDoseBlocksAt(op, ind, cSub, E.recT, doses, nBase * np, db, infM)) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag, rate or duration that varies between dose records"); return; }
+  {   // an observation at the stop of an infusion whose end moves with the parameters (modeled rate / duration, or a
+      // modeled lag): the derivative there is one-sided
+    std::vector<char> obsK((size_t)std::max(nKnot, 1), 0);
+    for (int i = 0; i < nT; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsK[boundary[i]] = 1;
+    for (const rk4s_infus &f : infus)
+      if (f.offStep < obsK.size() && obsK[f.offStep] && (!f.fixed || db.haveLag)) {
+        rkContDeclined(op, ind, nBase, np, "continuous adjoint: an observation at the stop of a moving infusion"); return;
+      }
+  }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
   rkContPair pr;

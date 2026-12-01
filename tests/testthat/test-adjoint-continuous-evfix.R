@@ -94,4 +94,51 @@ rxTest({
     expect_equal(.r$ok, 0L)
     expect_equal(.one(.r), 1L)
   })
+
+  # an observation at the stop of an infusion whose end moves: the derivative there is one-sided
+  test_that("continuous adjoint: an observation at a moving infusion stop declines once", {
+    .cases <- list(
+      rate = list(
+        extra = "rate(central) <- exp(lR)",
+        par = c(lR = log(40)),
+        t = 2.5,
+        ev = et(amt = 100, cmt = "central", rate = -1)
+      ),
+      dur = list(
+        extra = "dur(central) <- exp(lD)",
+        par = c(lD = log(2.5)),
+        t = 2.5,
+        ev = et(amt = 100, cmt = "central", rate = -2)
+      )
+    )
+    for (.k in .cases) {
+      .e <- as.data.frame(.k$ev |> et(c(0.5, 1, 2, .k$t, 4, 8)))
+      .e$id <- 1L
+      for (.m in c("dop853", "liblsoda")) {
+        .r <- .run(
+          paste(.oral("exp(lcl)"), .k$extra, sep = "\n"),
+          c(names(.p0), names(.k$par)),
+          c(.p0, .k$par),
+          .e,
+          .m,
+          1e-9
+        )
+        expect_equal(.r$ok, 0L)
+        expect_equal(.one(.r), 1L)
+      }
+      # the same infusion with the observation off its stop stays on the engine
+      .e2 <- as.data.frame(.k$ev |> et(c(0.5, 1, 2, 4, 8)))
+      .e2$id <- 1L
+      .r <- .run(
+        paste(.oral("exp(lcl)"), .k$extra, sep = "\n"),
+        c(names(.p0), names(.k$par)),
+        c(.p0, .k$par),
+        .e2,
+        "dop853",
+        1e-9
+      )
+      expect_equal(.r$ok, 1L)
+      expect_lt(.r$rel, 1e-6)
+    }
+  })
 })
