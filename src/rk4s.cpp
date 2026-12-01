@@ -34,13 +34,18 @@
 
 // A recorded forward state-jump event, tagged with the cumulative step index it
 // precedes.  type: 0 = additive bolus (amt = raw dose; F-jump quadrature), 3 =
-// reset (state -> inits), 5 = replace (cmt -> value), 6 = multiply (cmt *= amt).
+// reset (state -> inits), 5 = replace (cmt -> value), 6 = multiply (cmt *= amt),
+// 11 / 12 = an S-jump infusion window's start / stop (rk4sSJump windows; ev: its
+// event record).
 // amtF = F*amt, the amount that actually lands (type 0), which a moving dose
 // time carries; the dF dual uses the raw amt.
 // raw: raw amount of a replace (x_c := F raw) / multiply (x_c *= F raw = amt); xm: x_c before a multiply.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
 // first record, else 2).
-struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0, raw = 0.0, xm = 0.0; int ni = 2; };
+struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0, raw = 0.0, xm = 0.0; int ni = 2;
+                   int ev = -1; };
+#define RK4S_DOSE_WIN_ON 11
+#define RK4S_DOSE_WIN_OFF 12
 
 // dF/dtheta and dlag/dtheta blocks (c*np + p) for the dose-parameter jumps.  dF
 // is read with newind = 2 and, when a dose came from the subject's first record,
@@ -162,6 +167,267 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
   F.offStep = step;
   if (!F.isDur && f != 0.0) F.dfW = -dR * (t - F.tOn) / f;
 }
+
+// One event recorded by the forward pass (S-jump layout): base states and the model f
+// (with the infusion rates of that time) just before and after it.  kind 0: bolus;
+// 1/2: infusion window start/stop with rate change dR, tau_j = d tau/dp_j, the S jump's
+// p-derivative dSp (nA x np) and, for the pair terms, tau_a, tau_ab, dR_a.
+struct rk4sEvRec {
+  double t = 0.0, dR = 0.0;
+  int kind = 0, cmt = -1;
+  std::vector<double> zm, zp, fm, fp, tauP, dSp, tauA, tauAB, dRa;
+};
+// An infusion window into a state with f()/alag()/rate()/dur() (S-jump layout): rate R
+// over steps [on, off); R1/R2 its first (nA dirs, then np) and second (a x (dirs, np))
+// derivatives; R1[a] is the forcing of the S_{c,a} state (its infusion rate).
+struct rk4sWin {
+  size_t on = 0, off = (size_t)-1;
+  int cmt = -1, whI = 0, key = -1;   // key: the infusion's start key (rk4sInfusionStartKey)
+  double R = 0.0, t1 = 0.0;
+  std::vector<double> R1, R2;
+};
+
+// Engine jump of base-state tangents (S-jump): with slice pair directions whose tangents
+// are base states (S_a = dx/dh_a, the slice layout), a bolus into c with F(h) and
+// lag(h) moves them by  S_a += amt F_a e_c + (f(x-) - f(x+)) L_a  (first order,
+// E_x = I, E_t = 0, f_t = 0), F_a = dF_c/dh_a, L_a = dlag_c/dh_a.  The transpose
+// adds  mu += amt lS_a[c] dF_a/dp + (lS_a'(f- - f+)) dL_a/dp + v'(f_p- - f_p+)
+// - (v'J+)_c amt dF_c/dp  and  lambda_x += v'(J- - J+),  v = sum_a L_a lS_a (x rows);
+// the lag transversality reads the jumped f- (rk4s lagDf, folded E_z f-).
+// Infusion windows (win): a start at t1 = t + lag and a stop at t2 = t1 + D move S by
+// -R L_a e_c and +R t2_a e_c, and S_{c,a} gets the forcing R_a inside (an infusion rate
+// of that state); F scales the duration (data rate, rate()) or the rate (data duration,
+// dur()).  The transpose: mu += lambda'(F_z- - F_z+) tau_p + lS_a[c] dS_a/dp at the
+// switches, and the in-window quadrature of kbar[c] R_p + kbar_Sa[c] R_ap.
+struct rk4sSJump {
+  bool on = false, bad = false, win = false, dep = false;   // dep: a direction moves S
+  int nb = 0, np = 0, nA = 0, nh = 0, S1 = 0, S3 = 0;
+  std::vector<int> tan, xs, pa, dir;     // nA x nb base index of S_{k,a} (-1 none); x rows; hvp, pair dir of a
+  std::vector<double> Fa, La, FaP, LaP;  // nA x nb; nA x nb x np
+  std::vector<double> pv;                // event block (rk4sPairEv layout): F, F_m, F_mn, L_m, L_mn per state
+  std::vector<int> wk;                   // per state: row in wb (window block), -1 none
+  std::vector<char> wdep;                // per state: a window quantity reads a direction
+  std::vector<double> wb, dlag;          // window block rows (S3 each); dlag/dp (nb x np)
+  std::vector<rk4sEvRec> recs;           // forward event records
+  std::vector<rk4sWin> wins;
+  struct Ev { std::vector<double> Jm, Jp, Pm, Pp, df; };   // rows over xs (lagged doses)
+  std::vector<int> evIdx;                // per recorded dose: index into ev, -1 none
+  std::vector<Ev> ev;
+  int T(int a, int k) const { return tan[(size_t)a * nb + k]; }
+  bool lagAt(int c) const {
+    if (!on || c < 0 || c >= nb) return false;
+    for (int a = 0; a < nA; ++a) {
+      if (La[(size_t)a * nb + c] != 0.0) return true;
+      for (int j = 0; j < np; ++j) if (LaP[((size_t)a * nb + c) * np + j] != 0.0) return true;
+    }
+    return false;
+  }
+  bool at(int c) const {
+    if (!on || c < 0 || c >= nb) return false;
+    if (lagAt(c)) return true;
+    for (int a = 0; a < nA; ++a) {
+      if (Fa[(size_t)a * nb + c] != 0.0) return true;
+      for (int j = 0; j < np; ++j) if (FaP[((size_t)a * nb + c) * np + j] != 0.0) return true;
+    }
+    return false;
+  }
+  // a dose time into c moves with a parameter
+  bool moves(int c) const {
+    if (lagAt(c)) return true;
+    for (int j = 0; !dlag.empty() && j < np; ++j) if (dlag[(size_t)c * np + j] != 0.0) return true;
+    return false;
+  }
+  bool winAt(int c) const { return on && win && c >= 0 && c < nb && wk[c] >= 0; }
+  bool dirAt(int c) const { return at(c) || (winAt(c) && wdep[c]); }
+  // window block accessors (state c with wk[c] >= 0)
+  const double *W(int c) const { return &wb[(size_t)wk[c] * S3]; }
+  int kindQ(int c) const { return (int)W(c)[0]; }
+  // first (v < nA: direction, else parameter v - nA) and second (a, v) derivatives of
+  // F, lag and Q (rate or dur) of state c
+  void derivs(int c, std::vector<double> &F1, std::vector<double> &L1, std::vector<double> &Q1,
+              std::vector<double> &F2, std::vector<double> &L2, std::vector<double> &Q2) const {
+    const int nV = nA + np;
+    const double *w = W(c);
+    const double *Fp = w + 3, *Lp = Fp + np, *Qp = Lp + np, *Qm = Qp + np, *Qmn = Qm + nh, *Qmj = Qmn + nh * nh;
+    const double *pc = &pv[(size_t)c * S1];
+    rxMemAssign(adjointSweep, F1, nV, 0.0); L1 = F1; Q1 = F1;
+    rxMemAssign(adjointSweep, F2, (size_t)nA * nV, 0.0); L2 = F2; Q2 = F2;
+    for (int a = 0; a < nA; ++a) {
+      const int m = pa[a];
+      F1[a] = pc[1 + m]; L1[a] = pc[1 + nh + nh * nh + m]; Q1[a] = Qm[m];
+      for (int b = 0; b < nA; ++b) {
+        const int n = pa[b];
+        F2[(size_t)a * nV + b] = pc[1 + nh + m * nh + n];
+        L2[(size_t)a * nV + b] = pc[1 + 2 * nh + nh * nh + m * nh + n];
+        Q2[(size_t)a * nV + b] = Qmn[m * nh + n];
+      }
+      for (int j = 0; j < np; ++j) {
+        F2[(size_t)a * nV + nA + j] = FaP[((size_t)a * nb + c) * np + j];
+        L2[(size_t)a * nV + nA + j] = LaP[((size_t)a * nb + c) * np + j];
+        Q2[(size_t)a * nV + nA + j] = Qmj[m * np + j];
+      }
+    }
+    for (int j = 0; j < np; ++j) { F1[nA + j] = Fp[j]; L1[nA + j] = Lp[j]; Q1[nA + j] = Qp[j]; }
+  }
+  // G = k F (Q NULL) or G = k F / Q: first and second derivatives from F's and Q's
+  void ratio(double k, double F, const double *Q, const std::vector<double> &F1, const std::vector<double> &F2,
+             const std::vector<double> &Q1, const std::vector<double> &Q2, std::vector<double> &G1,
+             std::vector<double> &G2) const {
+    const int nV = nA + np;
+    rxMemAssign(adjointSweep, G1, nV, 0.0); rxMemAssign(adjointSweep, G2, (size_t)nA * nV, 0.0);
+    if (Q == NULL) {
+      for (int v = 0; v < nV; ++v) G1[v] = k * F1[v];
+      for (size_t i = 0; i < G2.size(); ++i) G2[i] = k * F2[i];
+      return;
+    }
+    const double q = *Q, q2 = q * q, q3 = q2 * q;
+    for (int v = 0; v < nV; ++v) G1[v] = k * (F1[v] / q - F * Q1[v] / q2);
+    for (int a = 0; a < nA; ++a)
+      for (int v = 0; v < nV; ++v) {
+        const size_t i = (size_t)a * nV + v;
+        G2[i] = k * (F2[i] / q - (F1[a] * Q1[v] + F1[v] * Q1[a]) / q2 - F * Q2[i] / q2 +
+                     2.0 * F * Q1[a] * Q1[v] / q3);
+      }
+  }
+  // forward: S rows of y after the bolus (x- = y with x_c - amtF), fm/fp = f(x-), f(x+)
+  void jump(int c, double amt, const double *fm, const double *fp, double *y) const {
+    for (int a = 0; a < nA; ++a) {
+      double fa = Fa[(size_t)a * nb + c], la = La[(size_t)a * nb + c];
+      for (int k : xs) {
+        int t = T(a, k);
+        if (t < 0) continue;
+        double v = k == c ? amt * fa : 0.0;
+        if (la != 0.0 && fm) v += (fm[k] - fp[k]) * la;
+        y[t] += v;
+      }
+    }
+  }
+  // forward window start (dR > 0) or stop at time t into c: the window's R and its
+  // derivatives (start), the S jumps and S forcing, and the event record's p terms;
+  // false when it cannot be paired.  key: the record's infusion start key (-1 unknown);
+  // a stop closes the open window with its key
+  bool winEvent(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
+                int key = -1) {
+    const int nV = nA + np;
+    std::vector<double> F1, L1, Q1, F2, L2, Q2;
+    derivs(c, F1, L1, Q1, F2, L2, Q2);
+    const double F = W(c)[1], Qv = W(c)[2];
+    r.kind = dR > 0.0 ? 1 : 2; r.cmt = c; r.t = t; r.dR = dR;
+    rxMemAssign(adjointSweep, r.tauP, np, 0.0); rxMemAssign(adjointSweep, r.dSp, (size_t)nA * np, 0.0);
+    rxMemAssign(adjointSweep, r.tauA, nA, 0.0); rxMemAssign(adjointSweep, r.tauAB, (size_t)nA * nA, 0.0); rxMemAssign(adjointSweep, r.dRa, nA, 0.0);
+    std::vector<double> D1(nV, 0.0), D2((size_t)nA * nV, 0.0);
+    rk4sWin *w = NULL;
+    if (dR > 0.0) {
+      rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
+      if (whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
+      else if (whI == EVIDF_INF_DUR) {                     // R = F R0
+        if (F == 0.0) return false;
+        ratio(dR / F, F, NULL, F1, F2, Q1, Q2, nw.R1, nw.R2);
+      } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = Q1; nw.R2 = Q2; }
+      else if (whI == EVIDF_MODEL_DUR_ON) {                // R = F A / Q
+        if (F == 0.0 || Qv == 0.0) return false;
+        ratio(dR * Qv / F, F, &Qv, F1, F2, Q1, Q2, nw.R1, nw.R2);
+      } else return false;
+      wins.push_back(nw);
+      w = &wins.back();
+      for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j];
+      for (int a = 0; a < nA; ++a) {
+        r.tauA[a] = L1[a]; r.dRa[a] = w->R1[a];
+        for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b];
+        for (int j = 0; j < np; ++j)
+          r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * L1[a] + dR * L2[(size_t)a * nV + nA + j]);
+        const int tc = T(a, c);
+        if (tc >= 0) { y[tc] += -dR * L1[a]; rate[tc] += w->R1[a]; }
+      }
+      return true;
+    }
+    const double R = -dR;
+    if (key >= 0)                                          // the window this stop's start opened
+      for (rk4sWin &q : wins)
+        if (q.cmt == c && q.off == (size_t)-1 && q.key == key) {
+          if (fabs(q.R - R) > 1e-10 * fabs(R)) return false;
+          w = &q;
+          break;
+        }
+    if (w == NULL)
+      for (rk4sWin &q : wins)                              // else the earliest open window of rate R
+        if (q.cmt == c && q.off == (size_t)-1 && fabs(q.R - R) <= 1e-10 * fabs(R)) {
+          if (w == NULL) { w = &q; continue; }
+          // two open windows of rate R that differ: the stop's own start is unknown
+          if (q.t1 != w->t1 || q.whI != w->whI) return false;
+        }
+    if (w == NULL) return false;
+    w->off = step;
+    const double D = t - w->t1;                            // D = t2 - t1
+    if (w->whI == EVIDF_INF_RATE) {                        // D = F D0
+      if (F == 0.0) return false;
+      ratio(D / F, F, NULL, F1, F2, Q1, Q2, D1, D2);
+    } else if (w->whI == EVIDF_MODEL_RATE_ON) {            // D = F A / Q, Q = R
+      if (F == 0.0 || Qv == 0.0) return false;
+      ratio(D * Qv / F, F, &Qv, F1, F2, Q1, Q2, D1, D2);
+    } else if (w->whI == EVIDF_MODEL_DUR_ON) { D1 = Q1; D2 = Q2; }
+    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j] + D1[nA + j];
+    for (int a = 0; a < nA; ++a) {
+      const double ta = L1[a] + D1[a];
+      r.tauA[a] = ta; r.dRa[a] = -w->R1[a];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b] + D2[(size_t)a * nV + b];
+      for (int j = 0; j < np; ++j)
+        r.dSp[(size_t)a * np + j] = w->R1[nA + j] * ta + R * (L2[(size_t)a * nV + nA + j] + D2[(size_t)a * nV + nA + j]);
+      const int tc = T(a, c);
+      if (tc >= 0) { y[tc] += R * ta; rate[tc] -= w->R1[a]; }
+    }
+    return true;
+  }
+  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                 const double *dFdp) const {
+    const int c = d.cmt;
+    if (!at(c)) return;
+    for (int a = 0; a < nA; ++a) {
+      int t = T(a, c);
+      double lc = t >= 0 ? lamR[t] : 0.0;
+      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
+    }
+    if (di >= evIdx.size() || evIdx[di] < 0) return;
+    const Ev &E = ev[evIdx[di]];
+    const int nx = (int)xs.size();
+    std::vector<double> v(nx, 0.0);
+    for (int a = 0; a < nA; ++a) {
+      double la = La[(size_t)a * nb + c], s = 0.0;
+      for (int i = 0; i < nx; ++i) {
+        int t = T(a, xs[i]);
+        double l = t >= 0 ? lamR[t] : 0.0;
+        v[i] += la * l;
+        s += l * E.df[i];
+      }
+      if (s != 0.0) for (int j = 0; j < np; ++j) muR[j] += s * LaP[((size_t)a * nb + c) * np + j];
+    }
+    std::vector<double> g(nb, 0.0);
+    double gpc = 0.0;
+    for (int i = 0; i < nx; ++i) {
+      if (v[i] == 0.0) continue;
+      for (int m = 0; m < nb; ++m) g[m] += v[i] * (E.Jm[(size_t)i * nb + m] - E.Jp[(size_t)i * nb + m]);
+      gpc += v[i] * E.Jp[(size_t)i * nb + c];
+      for (int j = 0; j < np; ++j) muR[j] += v[i] * (E.Pm[(size_t)i * np + j] - E.Pp[(size_t)i * np + j]);
+    }
+    if (dFdp && gpc != 0.0) for (int j = 0; j < np; ++j) muR[j] -= gpc * d.amt * dFdp[c * np + j];
+    for (int m = 0; m < nb; ++m) lamR[m] += g[m];
+  }
+  // window start/stop: mu += lambda'(F_z- - F_z+) tau_p + sum_a lambda[S_{c,a}] dS_a/dp
+  void winTranspose(const rk4s_dose &d, const std::vector<double> &lamR, std::vector<double> &muR) const {
+    if (d.ev < 0 || d.ev >= (int)recs.size()) return;
+    const rk4sEvRec &r = recs[d.ev];
+    double sc = 0.0;
+    for (int k = 0; k < nb; ++k) sc += lamR[k] * (r.fm[k] - r.fp[k]);
+    for (int j = 0; j < np; ++j) muR[j] += sc * r.tauP[j];
+    for (int a = 0; a < nA; ++a) {
+      const int t = T(a, d.cmt);
+      const double l = t >= 0 ? lamR[t] : 0.0;
+      if (l != 0.0) for (int j = 0; j < np; ++j) muR[j] += l * r.dSp[(size_t)a * np + j];
+    }
+  }
+};
+// this subject solve's S-jump (set by ind_rk4s_0 around the forward and backward passes)
+static thread_local rk4sSJump *_rxAdjSJ = NULL;
 
 // Model initial conditions y(0) = g(theta): the d g/dtheta block
 // (rx__adjDx0_k_p__, k*np+p) evaluated at the subject's first time t0, or empty
@@ -310,7 +576,8 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
     const double *fx0, const double *dx0,
-    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL) {
+    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL,
+    const rk4sSJump *sj = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
   const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
@@ -320,6 +587,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     case 0: {
       rk4sAddDfJump(muR, d.amt, db, d, np, lamR[d.cmt]);
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
+      if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
       break;
     }
     case 3:
@@ -334,13 +602,18 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       rk4sAddDfJump(muR, d.xm * d.raw, db, d, np, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
-    case 9:
-      if (dlag) for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamR[d.cmt];
+    case 9:   // an S-jump window carries the lagged rate change of its state itself
+      if (dlag && !(sj && sj->winAt(d.cmt)))
+        for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamR[d.cmt];
       break;
     case 8:
       return;
     case 10:
       if (S2) for (int p = 0; p < np; ++p) { double v = 0.0; for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p]; muR[p] += v; }
+      break;
+    case RK4S_DOSE_WIN_ON:
+    case RK4S_DOSE_WIN_OFF:
+      if (sj) sj->winTranspose(d, lamR, muR);
       break;
     }
   }
@@ -9425,8 +9698,20 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
-// f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): x+ the
-// stage-0 state of its step (the step's only event), x- = x+ - F*amt e_c
+// the same with its own scratch (the S-jump records)
+static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, double t, const double *z,
+                       double *out) {
+  static thread_local std::vector<double> y, dy;
+  rxMemAssign(adjointSweep, y, eff, 0.0); rxMemAssign(adjointSweep, dy, eff, 0.0);
+  for (int c = 0; c < nb; ++c) y[c] = z[c];
+  int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
+  _rxAdjLagDydt(neqA, t, y.data(), dy.data());
+  ind->_atEventTime = evSave;
+  for (int c = 0; c < nb; ++c) out[c] = dy[c];
+}
+// f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
+// boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
+// recorded order), x- = x+ - F amt e_c
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -9434,25 +9719,345 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec r;
   if (dlag == NULL || _rxAdjLagDydt == NULL || doses.empty()) return r;
   rxAdjAssign(r, doses.size() * (size_t)nBase, R_NaN);
-  rxAdjVec zm(nBase), fp(nBase), fm(nBase), y, dy;
+  rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
     if (d.type != 0 || d.step >= nStep) continue;
     bool mv = false;
     for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    int nAt = 0;
-    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-    if (!mv || nAt > 1) continue;
-    const double *zp = stage0(d.step);
-    for (int c = 0; c < nBase; ++c) zm[c] = zp[c];
+    if (!mv) continue;
+    bool bol = true;
+    if (_rxAdjSJ == NULL) {                        // plain sweep: a lone event at its step
+      int nAt = 0;
+      for (const rk4s_dose &e : doses) nAt += e.step == d.step;
+      bol = nAt == 1;
+    } else {                                       // several boluses at one step (an S-jump one after it also moves S)
+      for (size_t dj = 0; dj < doses.size(); ++dj)
+        bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
+    }
+    if (!bol) continue;
+    const double *z0 = stage0(d.step);
+    for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
+    for (size_t dj = di + 1; dj < doses.size(); ++dj)
+      if (doses[dj].step == d.step) zq[doses[dj].cmt] -= doses[dj].amtF;
+    for (int c = 0; c < nBase; ++c) zm[c] = zq[c];
     zm[d.cmt] -= d.amtF;
-    rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zp, fp.data(), y, dy);
+    rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zq.data(), fp.data(), y, dy);
     rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zm.data(), fm.data(), y, dy);
     for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
   }
   return r;
 }
-
+// one event's S-jump state (the rk4s forward): its record
+// kind k (1 a bolus that moves or jumps S, 2 an infusion window switch) with z-, f(z-) and
+// the rate before it; a pending bolus jump of state bol (x- and its amount)
+struct rk4sSJEv {
+  int k = 0, c = -1, whI = 0, bol = -1, key = -1;   // key: a window switch's infusion start key
+  double ir = 0.0, amt = 0.0;
+  std::vector<double> zm, fm, xm, f1, f2;
+  static bool inf(int whI) {
+    return whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR || whI == EVIDF_MODEL_RATE_ON ||
+      whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
+  }
+  static bool ssLike(int wh0) {
+    return wh0 == EVID0_SS0 || wh0 == EVID0_SS || wh0 == EVID0_SS20 || wh0 == EVID0_SS2 ||
+      wh0 == EVID0_SSINF || wh0 == EVID0_PHANTOM || wh0 == EVID0_OFF || wh0 == EVID0_RATEADJ;
+  }
+  // the record kind of an event into state c (an infusion no window block covers: S bad)
+  void pre(rk4sSJump &sj, rx_solving_options_ind *ind, int sub, int eff, int nb, int nRec, double t, int c,
+           int whI, bool dose, const double *yp, int idx) {
+    const bool in = inf(whI);
+    key = -1;
+    if (whI == 0 && dose && (sj.at(c) || sj.moves(c))) k = 1;
+    else if (in && sj.winAt(c)) k = 2;
+    else if (in && sj.dirAt(c)) { sj.bad = true; return; }
+    if (!k) return;
+    if (k == 2) key = rk4sInfusionStartKey(ind, idx);   // (pairs the stop with its own start)
+    this->c = c; this->whI = whI; ir = ind->InfusionRate[c];
+    rxMemAssign(adjointSweep, zm, yp, yp + nRec); rxMemResize(adjointSweep, fm, nb);
+    rk4sModelF(ind, sub, eff, nb, t, zm.data(), fm.data());
+  }
+  // a dose into state c the S-jump covers: false (S bad) for an ss-like or non-bolus dose a
+  // direction reaches; a bolus into a jump state is pending (jump)
+  bool dose(const rk4sSJump &sj, rx_solving_options_ind *ind, int i, int c, int whI, int wh0, int eff,
+            const double *yp) {
+    if ((ssLike(wh0) || (whI != 0 && !(inf(whI) && sj.winAt(c)))) && sj.dirAt(c)) return false;
+    if (whI == 0 && sj.at(c)) { bol = c; amt = getDose(ind, ind->ix[i]); rxMemAssign(adjointSweep, xm, yp, yp + eff); }
+    return true;
+  }
+  // the pending bolus is in yp: jump S
+  void jump(rk4sSJump &sj, rx_solving_options_ind *ind, int sub, int eff, int nb, double t, double *yp) {
+    if (bol < 0) return;
+    const bool lg = sj.lagAt(bol);
+    if (lg) {
+      rxMemResize(adjointSweep, f1, nb); rxMemResize(adjointSweep, f2, nb);
+      rk4sModelF(ind, sub, eff, nb, t, xm.data(), f1.data());
+      rk4sModelF(ind, sub, eff, nb, t, yp, f2.data());
+    }
+    sj.jump(bol, amt, lg ? f1.data() : NULL, lg ? f2.data() : NULL, yp);
+    bol = -1;
+  }
+  // a window switch (k 2) with rate change dR into r (false: unpaired)
+  bool win(rk4sSJump &sj, double dR, double t, size_t step, double *yp, double *rate, rk4sEvRec &r) const {
+    const int wI = whI == EVIDF_MODEL_RATE_OFF ? EVIDF_MODEL_RATE_ON : whI == EVIDF_MODEL_DUR_OFF ? EVIDF_MODEL_DUR_ON : whI;
+    return sj.winEvent(c, wI, dR, t, step, yp, rate, r, key);
+  }
+  // the record r at t (z+ = yp, f(z+))
+  void fin(rk4sEvRec &r, rx_solving_options_ind *ind, int sub, int eff, int nb, int nRec, double t, const double *yp) {
+    r.t = t; r.cmt = c;
+    r.zm.swap(zm); r.fm.swap(fm);
+    rxMemAssign(adjointSweep, r.zp, yp, yp + nRec); rxMemResize(adjointSweep, r.fp, nb);
+    rk4sModelF(ind, sub, eff, nb, t, r.zp.data(), r.fp.data());
+  }
+};
+// a lagged bolus's event block (S-jump, record r into state c): the dense x rows of J and
+// F_p at z-+ and f- - f+ on them; the folded E_z f- into its lag row (+= L_a (J- - J+) f(x-))
+static void rk4sSJEvBuild(const rk4sSJump &sj, rk4sVjp &vjp, const rk4sEvRec &r, int c, int nBase, int np,
+                          std::vector<double> &ek, double *row, rk4sSJump::Ev &E) {
+  const int nx = (int)sj.xs.size();
+  rxMemAssign(adjointSweep, E.Jm, (size_t)nx * nBase, 0.0); E.Jp = E.Jm;
+  rxMemAssign(adjointSweep, E.Pm, (size_t)nx * np, 0.0); E.Pp = E.Pm; rxMemAssign(adjointSweep, E.df, nx, 0.0);
+  for (int i = 0; i < nx; ++i) {
+    const int k = sj.xs[i];
+    ek[k] = 1.0;
+    vjp.eval(r.t, r.zm.data(), ek.data(), &E.Jm[(size_t)i * nBase], &E.Pm[(size_t)i * np]);
+    vjp.eval(r.t, r.zp.data(), ek.data(), &E.Jp[(size_t)i * nBase], &E.Pp[(size_t)i * np]);
+    ek[k] = 0.0;
+    E.df[i] = r.fm[k] - r.fp[k];
+  }
+  for (int a = 0; a < sj.nA; ++a) {
+    const double la = sj.La[(size_t)a * nBase + c];
+    if (la == 0.0) continue;
+    for (int i = 0; i < nx; ++i) {
+      const int tk = sj.T(a, sj.xs[i]);
+      if (tk < 0) continue;
+      double v = 0.0;
+      for (int m = 0; m < nBase; ++m) v += (E.Jm[(size_t)i * nBase + m] - E.Jp[(size_t)i * nBase + m]) * r.fm[m];
+      row[tk] += la * v;
+    }
+  }
+}
+static bool rk4sAnyInfusion(rx_solving_options_ind *ind) {
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    int ev = getEvid(ind, ind->ix[i]);
+    if (!isDose(ev)) continue;
+    int wh, c, wh100, whI, wh0;
+    getWh(ev, &wh, &c, &wh100, &whI, &wh0);
+    if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR || whI == EVIDF_MODEL_RATE_ON ||
+        whI == EVIDF_MODEL_DUR_ON) return true;
+  }
+  return false;
+}
+// Second-order event data of the pair sweep: the rx__adjEv_ lhs block right after the
+// last adjoint lhs block (marker -(1000 nBase + nh) - 0.5), per base state k: F, F_m,
+// F_mn, lag_m, lag_mn, x0_m, x0_mn (m, n over hvp), then per hvp a rate()/dur() flag.
+struct rk4sPairEv {
+  bool on = false, lagDir = false;
+  int nh = 0, nb = 0, S = 0, eff = 0, cSub = 0, end = -1;   // end: lhs offset after the block
+  rx_solving_options_ind *ind = NULL;
+  std::vector<double> v, zm;
+  bool load(rx_solving_options *op, rx_solving_options_ind *ind_, int cSub_, double t0, int eff_,
+            int nBase, int np, int nh_) {
+    int e = -1;
+    auto blk = [&](int off, int len) { if (off >= 0 && off + len > e) e = off + len; };
+    const int ns = nBase;
+    blk(op->adjFxOff, ns * ns); blk(op->adjFpOff, ns * np); blk(op->adjDfOff, ns * np);
+    blk(op->adjJpOff, ns * ns * np); blk(op->adjJyOff, ns * ns * ns);
+    blk(op->adjFxdOff, ns * ns); blk(op->adjTauOff, ns * ns); blk(op->adjDtauOff, ns * ns * np);
+    blk(op->adjDlagOff, ns * np); blk(op->adjDrateOff, ns * np); blk(op->adjDx0Off, ns * np);
+    nh = nh_; nb = nBase; S = 1 + 3 * (nh + nh * nh); eff = eff_; cSub = cSub_; ind = ind_;
+    const int len = 1 + nBase * S + nh;
+    if (e < 0 || e + len > op->nlhs) return false;
+    std::vector<double> a(eff, 0.0);
+    calc_lhs(cSub, t0, a.data(), ind->lhs);
+    if (ind->lhs[e] != -(1000.0 * nBase + nh) - 0.5) return false;
+    rxMemAssign(adjointSweep, v, ind->lhs + e + 1, ind->lhs + e + len);
+    end = e + len;
+    return on = true;
+  }
+  double F(int c) const { return v[c * S]; }
+  double Fd(int c, int m) const { return v[c * S + 1 + m]; }
+  double Fdd(int c, int m, int n) const { return v[c * S + 1 + nh + m * nh + n]; }
+  double Ld(int c, int m) const { return v[c * S + 1 + nh + nh * nh + m]; }
+  double Ldd(int c, int m, int n) const { return v[c * S + 1 + 2 * nh + nh * nh + m * nh + n]; }
+  double Xd(int c, int m) const { return v[c * S + 1 + 2 * (nh + nh * nh) + m]; }
+  double Xdd(int c, int m, int n) const { return v[c * S + 1 + 3 * nh + 2 * nh * nh + m * nh + n]; }
+  bool rd(int m) const { return v[nb * S + m] != 0.0; }
+  int par(int d) const { int p = rk4sAdj().pairPar[d]; return (p >= 0 && p < nh) ? p : -1; }
+  // does a direction move a dose time into cmt c?
+  bool lagAny(int c, int nDir) const {
+    if (!on || c < 0 || c >= nb) return false;
+    for (int a = 0; a < nDir; ++a) {
+      int pa = par(a);
+      if (pa < 0) continue;
+      if (Ld(c, pa) != 0.0) return true;
+      for (int b = 0; b < nDir; ++b) if (par(b) >= 0 && Ldd(c, pa, par(b)) != 0.0) return true;
+    }
+    return false;
+  }
+  bool lagDep(const std::vector<rk4s_dose> &doses, int nDir) const {
+    for (const rk4s_dose &d : doses) if (d.type == 0 && lagAny(d.cmt, nDir)) return true;
+    return false;
+  }
+  // f+ at the post-event base state zp and f- at zm = zp - amt F e_c (base rows; the
+  // model dydt, infusion-free subjects only)
+  void fPair(const double *zp, const rk4s_dose &d, double t, std::vector<double> &fp,
+             std::vector<double> &fm) {
+    rxMemAssign(adjointSweep, zm, zp, zp + nb);
+    zm[d.cmt] -= d.amt * F(d.cmt);
+    rxMemResize(adjointSweep, fp, nb); rxMemResize(adjointSweep, fm, nb);
+    f(t, zp, fp.data()); f(t, zm.data(), fm.data());
+  }
+  void f(double t, const double *z, double *out) { rk4sModelF(ind, cSub, eff, nb, t, z, out); }
+  // pair event terms, row += per pair (a, b):
+  // bolus / replace amt F_ab nu_c; initial value nu' x0_ab; a moving bolus time into c
+  // G_a tau_b + G_b tau_a + q tau_a tau_b + df tau_ab (G_a = nu'(Sd-_a - Sd+_a))
+  void addF2(int c, double amt, double lc, int nDir, double *row) const {
+    for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
+      int pa = par(a), pb = par(b);
+      if (pa >= 0 && pb >= 0) row[rk4sPairK(a, b, nDir)] += amt * Fdd(c, pa, pb) * lc;
+    }
+  }
+  void addX2(const double *l, int nDir, double *row) const {
+    for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
+      int pa = par(a), pb = par(b);
+      if (pa < 0 || pb < 0) continue;
+      double v = 0.0;
+      for (int c = 0; c < nb; ++c) v += l[c] * Xdd(c, pa, pb);
+      row[rk4sPairK(a, b, nDir)] += v;
+    }
+  }
+  void lagPair(int c0, int nDir, const double *G, double q, double df, double *row) const {
+    for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
+      int pa = par(a), pb = par(b);
+      double ta = pa >= 0 ? Ld(c0, pa) : 0.0, tb = pb >= 0 ? Ld(c0, pb) : 0.0;
+      double tab = (pa >= 0 && pb >= 0) ? Ldd(c0, pa, pb) : 0.0;
+      row[rk4sPairK(a, b, nDir)] += G[a] * tb + G[b] * ta + q * ta * tb + df * tab;
+    }
+  }
+};
+// window forcing of one quadrature node (costate kb incl. its weight; rows < nRows):
+// mu += kb[c] R_p + kb[S_{c,a}] R_ap; pair row pr (NULL: none) += kb[c] R_ab
+static inline void rk4sWinForce(const rk4sSJump &sj, const rk4sWin &W, const double *kb, int nRows,
+                                double *mu, double *pr, int nDir) {
+  const int c = W.cmt, nV = sj.nA + sj.np, np = sj.np;
+  for (int p = 0; p < np; ++p) mu[p] += kb[c] * W.R1[sj.nA + p];
+  for (int a = 0; a < sj.nA; ++a) {
+    const int t = sj.T(a, c);
+    if (t >= 0 && t < nRows && kb[t] != 0.0)
+      for (int p = 0; p < np; ++p) mu[p] += kb[t] * W.R2[(size_t)a * nV + sj.nA + p];
+  }
+  if (pr != NULL && kb[c] != 0.0)
+    for (int a = 0; a < sj.nA; ++a) for (int b = a; b < sj.nA; ++b) {
+      const int da = sj.dir[a], db = sj.dir[b];
+      pr[rk4sPairK(std::min(da, db), std::max(da, db), nDir)] += kb[c] * W.R2[(size_t)a * nV + b];
+    }
+}
+// window switch pair term (x continuous, rate change dR into c), jc = (J'nu)_c at z+,
+// lc = nu_c: nu'R_ab = jc dR ta tb - lc (dR_a tb + dR_b ta + dR tab)
+static inline void rk4sWinPair(const rk4sSJump &sj, const rk4sEvRec &r, double jc, double lc, int nDir,
+                               double *row) {
+  const int nA = sj.nA;
+  for (int a = 0; a < nA; ++a) for (int b = a; b < nA; ++b) {
+    const double ta = r.tauA[a], tb = r.tauA[b];
+    const double v = jc * r.dR * ta * tb - lc * (r.dRa[a] * tb + r.dRa[b] * ta + r.dR * r.tauAB[(size_t)a * nA + b]);
+    const int da = sj.dir[a], db = sj.dir[b];
+    row[rk4sPairK(std::min(da, db), std::max(da, db), nDir)] += v;
+  }
+}
+// Load the S-jump of a subject solve (rx__adjEv_ block with its cross-derivative part):
+// slice pair directions whose tangents are base states; off when no F/lag reads them
+static void rk4sSJumpLoad(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t0,
+                          int eff, int nBase, int np, rk4sSJump &sj) {
+  sj = rk4sSJump();
+  if (rk4sAdj().pairNDir <= 0 || rk4sAdj().pairNBase != nBase || op->adjDfOff < 0) return;
+  std::vector<int> dirs;
+  for (int d = 0; d < rk4sAdj().pairNDir; ++d) {
+    int pd = rk4sAdj().pairPar[d];
+    if (pd < 0 || pd >= rk4sAdj().pairNh) continue;
+    for (int k = 0; k < nBase; ++k) {
+      int t = rk4sAdj().pairTan[(size_t)d * nBase + k];
+      if (t >= 0 && t < nBase) { dirs.push_back(d); break; }
+    }
+  }
+  if (dirs.empty()) return;
+  rk4sPairEv pev;
+  if (!pev.load(op, ind, cSub, t0, eff, nBase, np, rk4sAdj().pairNh)) return;
+  const int nh = rk4sAdj().pairNh, e = pev.end;
+  // cross-derivative block: marker, K, K states, per state nh x np (F) and nh x np (lag)
+  if (e + 2 > op->nlhs || ind->lhs[e] != -(1000.0 * nBase + nh) - 0.25) return;
+  const int K = (int)ind->lhs[e + 1];
+  if (K < 0 || e + 2 + K + K * 2 * nh * np > op->nlhs) return;
+  sj.nb = nBase; sj.np = np; sj.nA = (int)dirs.size();
+  rxMemAssign(adjointSweep, sj.tan, (size_t)sj.nA * nBase, -1);
+  rxMemAssign(adjointSweep, sj.Fa, (size_t)sj.nA * nBase, 0.0); sj.La = sj.Fa;
+  rxMemAssign(adjointSweep, sj.FaP, (size_t)sj.nA * nBase * np, 0.0); sj.LaP = sj.FaP;
+  std::vector<char> isX(nBase, 0);
+  for (int a = 0; a < sj.nA; ++a) {
+    int d = dirs[a], pa = rk4sAdj().pairPar[d];
+    for (int k = 0; k < nBase; ++k) {
+      int t = rk4sAdj().pairTan[(size_t)d * nBase + k];
+      if (t >= 0 && t < nBase) { sj.tan[(size_t)a * nBase + k] = t; isX[k] = 1; }
+      sj.Fa[(size_t)a * nBase + k] = pev.Fd(k, pa);
+      sj.La[(size_t)a * nBase + k] = pev.Ld(k, pa);
+    }
+    for (int q = 0; q < K; ++q) {
+      int k = (int)ind->lhs[e + 2 + q];
+      if (k < 0 || k >= nBase) return;
+      const double *b = ind->lhs + e + 2 + K + (size_t)q * 2 * nh * np;
+      for (int j = 0; j < np; ++j) {
+        sj.FaP[((size_t)a * nBase + k) * np + j] = b[pa * np + j];
+        sj.LaP[((size_t)a * nBase + k) * np + j] = b[nh * np + pa * np + j];
+      }
+    }
+  }
+  for (int k = 0; k < nBase; ++k) if (isX[k]) sj.xs.push_back(k);
+  sj.nh = nh; sj.S1 = pev.S; sj.pv = pev.v;
+  for (int a = 0; a < sj.nA; ++a) { sj.dir.push_back(dirs[a]); sj.pa.push_back(rk4sAdj().pairPar[dirs[a]]); }
+  if (op->adjDlagOff >= 0) rxMemAssign(adjointSweep, sj.dlag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + (size_t)nBase * np);
+  // window block (infusion windows of states with f/alag/rate/dur): marker, K2, states, rows
+  const int e3 = e + 2 + K + K * 2 * nh * np;
+  sj.S3 = 3 + 3 * np + nh + nh * nh + nh * np;
+  rxMemAssign(adjointSweep, sj.wk, nBase, -1);
+  if (e3 + 2 <= op->nlhs && ind->lhs[e3] == -(1000.0 * nBase + nh) - 0.125) {
+    const int K2 = (int)ind->lhs[e3 + 1];
+    if (K2 >= 0 && e3 + 2 + K2 + (size_t)K2 * sj.S3 <= (size_t)op->nlhs) {
+      bool okW = true;
+      for (int q = 0; q < K2; ++q) {
+        int k = (int)ind->lhs[e3 + 2 + q];
+        if (k < 0 || k >= nBase) { okW = false; break; }
+        sj.wk[k] = q;
+      }
+      if (okW) {
+        rxMemAssign(adjointSweep, sj.wb, ind->lhs + e3 + 2 + K2, ind->lhs + e3 + 2 + K2 + (size_t)K2 * sj.S3);
+        sj.win = true;
+      } else rxMemAssign(adjointSweep, sj.wk, nBase, -1);
+    }
+  }
+  sj.on = true;
+  bool any = false;
+  for (int c = 0; c < nBase; ++c) any = any || sj.at(c);
+  // a window state's F, lag or rate/dur that reads a direction also needs the S terms
+  // (dep); one that reads only other parameters still takes the window and record path
+  // (exact moving infusion boundaries, several events per step)
+  bool anyP = false;
+  rxMemAssign(adjointSweep, sj.wdep, nBase, 0);
+  for (int c = 0; sj.win && c < nBase; ++c) {
+    if (sj.wk[c] < 0) continue;
+    std::vector<double> F1, L1, Q1, F2, L2, Q2;
+    sj.derivs(c, F1, L1, Q1, F2, L2, Q2);
+    bool dc = false;
+    for (int v = 0; v < sj.nA + np; ++v) {
+      const bool nz = F1[v] != 0.0 || L1[v] != 0.0 || Q1[v] != 0.0;
+      if (v < sj.nA) dc = dc || nz; else anyP = anyP || nz;
+    }
+    for (size_t i = 0; i < F2.size(); ++i) dc = dc || F2[i] != 0.0 || L2[i] != 0.0 || Q2[i] != 0.0;
+    sj.wdep[c] = dc;
+    any = any || dc;
+  }
+  sj.dep = any;
+  sj.on = any || anyP;
+}
 static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                                int fxOff, int fpOff, int dfOff, int sensOff,
@@ -9555,6 +10160,40 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   };
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db.lag(), nStep, rec.t0,
                               [&](size_t n) { return &rec.a[(n * sN) * nBase]; });
+  // S-jump (rk4sSJump): the moving-time doses' lag rows f(z-) - f(z+) from the forward's
+  // event records (z-+ around each event, so several events in one step, infusion rates
+  // and a dose after the last step are exact), the folded E_z f-, and the dense x rows of
+  // J and F_p at z-+ of the lagged ones
+  const rk4sSJump *sjB = NULL;
+  if (_rxAdjSJ != NULL && _rxAdjSJ->on) {
+    rk4sSJump &sj = *_rxAdjSJ;
+    rxMemAssign(adjointSweep, sj.evIdx, doses.size(), -1); sj.ev.clear();
+    std::vector<double> ek(nBase, 0.0);
+    const double *dlagP = db.lag();
+    for (size_t di = 0; di < doses.size(); ++di) {
+      const rk4s_dose &d = doses[di];
+      const int c = d.cmt;
+      if (d.type != 0 || !(sj.at(c) || sj.moves(c))) continue;
+      bool mv = sj.lagAt(c);
+      for (int p = 0; dlagP && p < np; ++p) mv = mv || dlagP[c * np + p] != 0.0;
+      if (!mv) continue;
+      if (d.ev < 0 || d.ev >= (int)sj.recs.size()) {
+        if (sj.dirAt(c)) return;
+        continue;                                          // rk4sLagDf's row
+      }
+      const rk4sEvRec &r = sj.recs[d.ev];
+      if (lagDfV.empty()) rxAdjAssign(lagDfV, doses.size() * (size_t)nBase, R_NaN);
+      double *row = &lagDfV[di * nBase];
+      for (int k = 0; k < nBase; ++k) row[k] = r.fm[k] - r.fp[k];
+      if (!sj.lagAt(c)) continue;
+      if (!vjp.on) return;
+      rk4sSJump::Ev E;
+      rk4sSJEvBuild(sj, vjp, r, c, nBase, np, ek, row, E);
+      sj.evIdx[di] = (int)sj.ev.size();
+      sj.ev.push_back(E);
+    }
+    sjB = &sj;
+  }
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
   rxAdjVec dx0V;                                          // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
@@ -9562,7 +10201,20 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // Infusion duals: the in-window forcing quadrature and the off-boundary
   // (moving-boundary) transversality, per step and compartment.
   rk4sInfusMaps infM;
-  rk4sBuildInfusMaps(op, ind, cSub, rec, infus, nBase, np, nStep, Ascratch, infM);
+  // infusion windows of window states (rk4sSJump wins) replace the modeled-rate maps there
+  std::vector<std::vector<int> > winAt;
+  std::vector<rk4s_infus> infusKeep;
+  const bool winOn = sjB != NULL && sjB->win;
+  if (winOn) {
+    for (const rk4s_infus &f : infus) if (!sjB->winAt(f.cmt)) infusKeep.push_back(f);
+    rxMemAssign(adjointSweep, winAt, nStep, std::vector<int>());
+    for (size_t w = 0; w < sjB->wins.size(); ++w) {
+      const rk4sWin &W = sjB->wins[w];
+      const size_t off = W.off == (size_t)-1 ? nStep : std::min(W.off, nStep);
+      for (size_t n = W.on; n < off; ++n) winAt[n].push_back((int)w);
+    }
+  }
+  rk4sBuildInfusMaps(op, ind, cSub, rec, winOn ? infusKeep : infus, nBase, np, nStep, Ascratch, infM);
 
   // DDE anticipating term (delayed Jacobian) -- shared helper, no-op unless the
   // model has delay().  Step start state for method T is stage 0 (c_0 = 0).
@@ -9574,15 +10226,42 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // Pair quadratures (rxode2AdjPairSet) of the seeded sweep: explicit stages through the
   // companion's second-order block.  Not covered (the pair row is NaN): delay(), steady
   // state, and a dosing modifier or initial value that reads a direction's parameter
-  // (event terms).
+  // without the second-order event block (rx__adjEv_).
   const rk4sAdjSt &A = rk4sAdj();
   const bool ssAny = ssRec || ssContY || ss2Rec || ss2ContY || (ss1Steps && !ss1Steps->empty());
   bool pairOn = vjp.hvp && A.pairNRec == nBase && !dde.active && !ssAny;
+  // second-order event terms (rx__adjEv_ block): bolus F(p), lag(p), x0(p); a direction
+  // whose parameter a modifier or IC reads without that block is declined; a rate()/dur()
+  // reading one is carried by the S-jump windows only
+  rk4sPairEv pev;
   if (pairOn) {
     vjp.evalW(rec.t0[0], &rec.a[0], NULL, NULL, -1);
-    for (int d = 0; pairOn && d < A.pairNDir; ++d) {
+    std::vector<char> dep(vjp.nh, 0);
+    bool any = false;
+    for (int d = 0; d < A.pairNDir; ++d) {
       int pd = A.pairPar[d];
-      if (pd >= 0 && pd < vjp.nh && vjp.dbuf[vjp.dO + pd] != 0.0) pairOn = false;
+      if (pd >= 0 && pd < vjp.nh && vjp.dbuf[vjp.dO + pd] != 0.0) dep[pd] = any = true;
+    }
+    if (any && !pev.load(op, ind, cSub, rec.t0[0], eff, nBase, np, vjp.nh)) pairOn = false;
+    const bool winPair = winOn && sjB->dep;
+    for (int m = 0; pairOn && any && m < vjp.nh; ++m) if (dep[m] && pev.rd(m) && !winPair) pairOn = false;
+    if (pairOn && pev.on) pev.lagDir = pev.lagDep(doses, A.pairNDir);
+    // a multiply into a state whose F reads a direction (its D2E needs the pre-event
+    // tangent) is declined
+    for (size_t di = 0; pairOn && pev.on && di < doses.size(); ++di) {
+      const rk4s_dose &d = doses[di];
+      if (d.type != 6 || d.cmt < 0 || d.cmt >= nBase) continue;
+      for (int a = 0; a < A.pairNDir; ++a) if (pev.par(a) >= 0 && pev.Fd(d.cmt, pev.par(a)) != 0.0) pairOn = false;
+    }
+    // a moving event time without an event record needs its own step (stage 0 after it)
+    // and the model dydt
+    for (size_t di = 0; pairOn && pev.lagDir && di < doses.size(); ++di) {
+      const rk4s_dose &d = doses[di];
+      if (d.type != 0 || !pev.lagAny(d.cmt, A.pairNDir)) continue;
+      if (sjB != NULL && d.ev >= 0) continue;
+      int nAt = 0;
+      for (const rk4s_dose &e : doses) nAt += e.step == d.step;
+      if (d.step >= nStep || nAt > 1 || _rxAdjLagDydt == NULL || rk4sAnyInfusion(ind)) pairOn = false;
     }
   }
   const int nDir = pairOn ? A.pairNDir : 0;
@@ -9637,6 +10316,94 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     rk4sPairNode(hv, A, xz ? &hv.dbuf[hv.hO] : NULL, tS, stg, kb, pW.data(), nBase, nzI, nzV, nzOff, pc.row);
   };
 
+  // Event terms of the pair set at step n: mu+' R_ab of each base event
+  // there (doses before maxIdx, latest first, on a copy of the post-event costate):
+  //   bolus: amt F_ab e_c + (Sd-_a - Sd+_a) tau_b + (a <-> b) + (xdd- - xdd+) tau_a tau_b
+  //          + (f- - f+) tau_ab, Sd = f_x W + f_pa, xdd = f_x f (f_t = 0), E_x = I;
+  //   reset: x0_ab, then mu = 0.  W+ is the stage-0 tangent, W- = W+ - amt F_a e_c - (f- - f+) tau_a.
+  std::vector<double> evL(pairOn ? nBase : 0), evW(pairOn ? (size_t)nDir * nBase : 0), evG(nDir), evWm(nBase), evFp, evFm, evMu;
+  auto jvpDot = [&](double t, const double *z, const double *w, int pk) {
+    vjp.evalW(t, z, NULL, w, pk);
+    double v = 0.0;
+    for (int c = 0; c < nBase; ++c) v += evL[c] * vjp.dbuf[vjp.jO + c];
+    return v;
+  };
+  auto evPairs = [&](size_t n, const std::vector<double> &lamR, size_t maxIdx) {
+    if (!pairOn || !pev.on || pc.row == NULL) return;
+    for (int c = 0; c < nBase; ++c) evL[c] = lamR[c];
+    for (size_t di = std::min(doses.size(), maxIdx); di-- > 0;) {
+      const rk4s_dose &d = doses[di];
+      if (d.step != n) continue;
+      if (d.type == 5) {                                   // x_c := F raw: raw F_ab nu_c
+        pev.addF2(d.cmt, d.raw, evL[d.cmt], nDir, pc.row);
+        evL[d.cmt] = 0.0;
+        continue;
+      }
+      if (d.type == 6) { evL[d.cmt] *= d.amt; continue; }
+      if (d.type == 3) {
+        pev.addX2(evL.data(), nDir, pc.row);
+        std::fill(evL.begin(), evL.end(), 0.0);
+        continue;
+      }
+      if (d.type == RK4S_DOSE_WIN_ON || d.type == RK4S_DOSE_WIN_OFF) {
+        // window switch (x continuous, rate change dR into c):
+        // nu'R_ab = (J'nu)_c dR ta tb - nu_c (dR_a tb + dR_b ta + dR tab)
+        if (sjB == NULL || d.ev < 0) continue;
+        const rk4sEvRec &r = sjB->recs[d.ev];
+        const int c0 = d.cmt;
+        std::fill(evWm.begin(), evWm.end(), 0.0);
+        evWm[c0] = 1.0;
+        const double jc = jvpDot(r.t, r.zp.data(), evWm.data(), -1), lc = evL[c0];
+        rk4sWinPair(*sjB, r, jc, lc, nDir, pc.row);
+        continue;
+      }
+      if (d.type != 0) continue;
+      const int c0 = d.cmt;
+      pev.addF2(c0, d.amt, evL[c0], nDir, pc.row);
+      if (pev.lagAny(c0, nDir)) {
+        // z-+ and f(z-+) from the event record (else stage 0 of its own step)
+        const rk4sEvRec *r = (sjB != NULL && d.ev >= 0) ? &sjB->recs[d.ev] : NULL;
+        double t;
+        const double *zp, *zm;
+        if (r) {
+          t = r->t; zp = r->zp.data(); zm = r->zm.data(); evFp = r->fp; evFm = r->fm;
+        } else {
+          t = rec.t0[n]; zp = &rec.a[(n * sN) * nBase];
+          pev.fPair(zp, d, t, evFp, evFm);
+          zm = pev.zm.data();
+        }
+        double df = 0.0;
+        for (int c = 0; c < nBase; ++c) df += evL[c] * (evFm[c] - evFp[c]);
+        const double q = jvpDot(t, zm, evFm.data(), -1) - jvpDot(t, zp, evFp.data(), -1);
+        rk4sFillW(evW.data(), A, nBase, zp, nBase);
+        for (int a = 0; a < nDir; ++a) {
+          int pa = pev.par(a);
+          double ta = pa >= 0 ? pev.Ld(c0, pa) : 0.0;
+          if (r) {                                         // W- from the recorded z-
+            for (int c = 0; c < nBase; ++c) {
+              int ti = A.pairTan[a * nBase + c];
+              evWm[c] = (ti >= 0 && ti < (int)r->zm.size()) ? zm[ti] : 0.0;
+            }
+          } else {
+            const double fa = pa >= 0 ? pev.Fd(c0, pa) : 0.0;
+            const double *wa = &evW[(size_t)a * nBase];
+            for (int c = 0; c < nBase; ++c) evWm[c] = wa[c] - (evFm[c] - evFp[c]) * ta;
+            evWm[c0] -= d.amt * fa;
+          }
+          evG[a] = jvpDot(t, zm, evWm.data(), pa) - jvpDot(t, zp, &evW[(size_t)a * nBase], pa);
+        }
+        pev.lagPair(c0, nDir, evG.data(), q, df, pc.row);
+      }
+      // the S-jump's costate update (lambda_x += v'(J- - J+)) before the earlier events
+      if (sjB != NULL) { rxMemAssign(adjointSweep, evMu, np, 0.0); sjB->transpose(di, d, evL, evMu, NULL); }
+    }
+  };
+  // window start: lambda(t0)' x0_ab
+  auto evIni = [&](const std::vector<double> &l) {
+    if (!pairOn || !pev.on || pc.row == NULL) return;
+    pev.addX2(l.data(), nDir, pc.row);
+  };
+
   // The shared table-driven explicit-RK reverse-mode transpose (DRY): reverse of
   // one forward step under tableau T.  Given the incoming costate lamR
   // (= adjoint of y_{n+1}), produces the outgoing costate (= adjoint of y_n) and
@@ -9662,6 +10429,10 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       }
       // infusion forcing: in-window steps add F_p[ci] += dR/dtheta to the quadrature.
       infM.forcing(n, kb, muR);   // and the bioavailability forcing
+      // window forcing (x: R, S_{c,a}: R_a): mu += kbar[c] R_p + kbar[S_{c,a}] R_ap; the pair
+      // sweep's second-order forcing kbar[c] R_ab
+      if (winOn) for (int w : winAt[n])
+        rk4sWinForce(*sjB, sjB->wins[w], kb, nBase, muR.data(), pairOn ? pc.row : NULL, nDir);
       for (int j = 0; j < nBase; ++j) Ybar[j] += abar[j];
       for (int jstage = 0; jstage < i; ++jstage) {
         double aij = T.A[i * sN + jstage];
@@ -9671,9 +10442,12 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     for (int j = 0; j < nBase; ++j) lamR[j] = Ybar[j];   // additive bolus: dD/dX = I
     // infusion off-boundary transversality (lamR = lambda at the off-step here):
     infM.offBoundary(n, lamR.data(), muR);   // and the bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np,
-                                            fx0At(n), dx0P, (size_t)-1, lagDf,
-                                            S2.empty() ? NULL : S2.data());
+    if (!doses.empty()) {
+      evPairs(n, lamR, (size_t)-1);
+      rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np,
+                          fx0At(n), dx0P, (size_t)-1, lagDf,
+                          S2.empty() ? NULL : S2.data(), sjB);
+    }
   };
 
   // Steady-state IC term: the window starts from the converged trough yp*, whose
@@ -9796,9 +10570,11 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // sensitivity).
   rk4sSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose,
     [&](int i, size_t fromStep, std::vector<double> &lamS, std::vector<double> &muS) {
-      if (!doses.empty())
+      if (!doses.empty()) {
+        evPairs(fromStep, lamS, boundaryDose[i]);
         rk4sApplyEventJumps(fromStep, lamS, muS, doses, db, nBase, np,
-                            fx0At(fromStep), dx0P, boundaryDose[i], lagDf, S2.empty() ? NULL : S2.data());
+                            fx0At(fromStep), dx0P, boundaryDose[i], lagDf, S2.empty() ? NULL : S2.data(), sjB);
+      }
       ssInt.seedBoundary(fromStep, i, lamS, muS);
     },
     [&](size_t nn, std::vector<double> &lamS, std::vector<double> &muS) {
@@ -9822,6 +10598,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
         luSolveT(FXc.data(), nBase, ssPiv.data(), w.data());
         for (int p = 0; p < np; ++p) { double s = 0; for (int j = 0; j < nBase; ++j) s += w[j] * ssFP[j * np + p]; muS[p] -= s; }
       } else {                             // window starts from the model initial conditions
+        evIni(lamS);
         rk4sAddIni(dx0P, lamS.data(), muS.data(), nBase, np);
       }
     }, &pc);
@@ -9873,6 +10650,17 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
   double *yp;
 
   rksTableau T = rksGetTableau(op->stiff);    // tableau for this method (primary if composite)
+  // S-jump of base-state tangents at boluses and windows (see rk4sSJump); a pending bolus
+  // keeps x-.  Only the explicit seeded pair sweep (slice tangents are base states).
+  rk4sSJump sjF;
+  if (adj && rk4sSeedActive() && rk4sAdj().pairNDir > 0 && nRec == rk4sAdj().pairNRec &&
+      op->stiff2 <= 0 && !T.rosenbrock && !T.implicitRK)
+    rk4sSJumpLoad(op, ind, neq[1], xp, eff, op->adjNbase, op->adjNp, sjF);
+  _rxAdjSJ = sjF.on ? &sjF : NULL;
+  if (sjF.on) _rxAdjLagDydt = c_dydt;
+  // event records (rk4sEvRec): a bolus whose time moves or that jumps S, an infusion
+  // window switch of a window state; z-, f(z-) and the rate before it, taken here
+  rk4sSJEv sjE;
   // Steady-state period recording tableau: record (and later transpose) the ss
   // monodromy period with THIS method's OWN tableau.  For a pure stiff method
   // that records a Rosenbrock/implicit-RK period (rec.J/rec.k), which rk4sSsIc
@@ -9978,6 +10766,11 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
               int idx = ind->idx;
               int ixds = ind->ixds;
               int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
+              if (sjF.on) {                                // not recorded: no S-jump either
+                int _wh, _c, _w1, _wI, _w0;
+                getWh(ind->extraDoseEvid[trueIdx], &_wh, &_c, &_w1, &_wI, &_w0);
+                if (sjF.dirAt(_c)) sjF.bad = true;
+              }
               ind->idx = -1-trueIdx;
               // a pushed fixed infusion stop (an ss = 1 infusion's OFF) closes its window
               int _xWh, _xCmt, _xWh100, _xWhI, _xWh0;
@@ -10012,6 +10805,16 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
     }
     if (!localBadSolve){
       ind->idx = i;
+      sjE.bol = -1; sjE.k = 0;
+      if (adj && sjF.on) {
+        int _ev = getEvid(ind, ind->ix[i]);
+        if (!isObs(_ev) && _ev != 3) {
+          int _wh, _c, _w1, _wI, _w0;
+          getWh(_ev, &_wh, &_c, &_w1, &_wI, &_w0);
+          if (_c >= 0 && _c < op->adjNbase)
+            sjE.pre(sjF, ind, neq[1], eff, op->adjNbase, nRec, xout, _c, _wI, isDose(_ev), yp, ind->ix[i]);
+        }
+      }
       // Record forward state-jump events for the adjoint transpose jumps, tagged
       // with the cumulative step count (the jump precedes the next RK step, whose
       // 0-based index == rec.nStep() at this point).
@@ -10038,6 +10841,9 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
             doseRec.push_back(_d);
           }
           if (_cmtD >= 0 && _cmtD < op->adjNbase) {
+            // S-jump: boluses, windows (a state no direction reaches keeps the plain path)
+            if ((sjF.at(_cmtD) || sjF.moves(_cmtD) || sjF.winAt(_cmtD)) &&
+                !sjE.dose(sjF, ind, i, _cmtD, _whI, _wh0, eff, yp)) sjF.bad = true;
             if (_whI == 0) {                                // additive bolus (F-jump)
               // A superposition (ss==2) dose is NOT applied to the window state
               // (its effect is the added Y_ss_new), so do not record it as a
@@ -10106,6 +10912,7 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
         }
       }
       if (getEvid(ind, ind->ix[i]) == 3) {
+        sjE.bol = -1;
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
@@ -10115,6 +10922,28 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
         }
         if (rx->istateReset) istate = 1;
         xp = xout;
+        sjE.jump(sjF, ind, neq[1], eff, op->adjNbase, xout, yp);   // the bolus is in yp: jump S
+        if (sjE.k) {                                      // the event record (+ window switch)
+          rk4sEvRec r;
+          const int evC = sjE.c;
+          const double dR = ind->InfusionRate[evC] - sjE.ir;
+          bool keep = sjE.k == 1 && !doseRec.empty() && doseRec.back().step == rec.nStep() &&
+            doseRec.back().type == 0 && doseRec.back().cmt == evC && doseRec.back().ev < 0;
+          if (sjE.k == 2 && dR != 0.0) {
+            if (!sjE.win(sjF, dR, xout, rec.nStep(), yp, ind->InfusionRate, r)) sjF.bad = true;   // unpaired
+            else {
+              rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = evC; _d.amt = 0.0; _d.type = r.kind == 1 ? RK4S_DOSE_WIN_ON : RK4S_DOSE_WIN_OFF;
+              doseRec.push_back(_d);
+              keep = true;
+            }
+          } else if (sjE.k == 1 && !keep && sjF.dirAt(evC)) sjF.bad = true;
+          if (keep) {
+            sjE.fin(r, ind, neq[1], eff, op->adjNbase, nRec, xout, yp);
+            doseRec.back().ev = (int)sjF.recs.size();
+            sjF.recs.push_back(r);
+          }
+          sjE.k = 0;
+        }
         // ss=1 bolus just converged: yp is the trough yp*.  Record it (one ss
         // regimen supported; a later ss dose overwrites -- the last-in-window
         // trough is the one whose IC the sweep reaches).
@@ -10340,7 +11169,8 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
   }
 
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
-  if (adj && !localBadSolve && ind->err == 0) {
+  // (an S-jump this solve could not apply: refused, the caller's ok stays 0)
+  if (adj && !localBadSolve && ind->err == 0 && !sjF.bad) {
     _rxAdjLagDydt = c_dydt;
     rk4s_backward_fill(rx, op, ind, neq[1], rec, T, op->adjNbase, op->adjNp,
                        op->adjFxOff, op->adjFpOff, op->adjDfOff, op->adjSensOff,
@@ -10349,8 +11179,8 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
                        ss2Active ? &ss2Rec : NULL, &ss2Steps, &boundarySs2, &ss1Steps, &boundarySs1,
                        (ss2Active && ss2Cont) ? ss2ContY.data() : NULL,
                        &ss1Evs);
-    _rxAdjLagDydt = NULL;
   }
+  _rxAdjLagDydt = NULL; _rxAdjSJ = NULL;
 
   ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
 }

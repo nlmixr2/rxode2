@@ -38,6 +38,13 @@
   `rxode2AdjVjpSet()`, `rxode2AdjSeedKSet()`, `rxode2AdjPairSet()`,
   `rxode2AdjVjpLeanSet()` and `rxode2AdjVjpPairXSet()`.  Solves without them
   are unchanged.
+- The seeded sweep (and its pair quadratures) now covers event parameters that
+  move the slice tangents, instead of refusing them: an eta in `f()`, `alag()`,
+  `rate()` or `dur()` (boluses, data-rate and data-duration infusions, modeled
+  rate and duration infusions, several doses at one time).  The engine jumps
+  the tangents at each event and carries the infusion windows' forcing, and
+  `.rxAdjointExpand(vjp = TRUE, hvp = )` emits the event-derivative block it
+  reads (`rx__adjEv_*`).  Solves without such parameters are unchanged.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

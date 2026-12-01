@@ -271,7 +271,8 @@ rxTest({
     BF <- .build(hess = TRUE, txt = .txtF)
     .rF <- .seeded(BF, .cC, pairs = .pairs(BF, TRUE))
     expect_equal(.rF$ok, 1L)
-    expect_true(all(is.nan(.rF$pair)))
+    # (an F reading a direction is covered by the S-jump terms: the pairs are exact there)
+    expect_true(all(is.finite(.rF$pair)))
     # steady state
     .evSs <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
     .rS <- do.call(.rxAdjointSeeded, c(list(B$m, .prm, .evSs, .cC, B$x$np, vjp = B$v, pairs = .pairs(B, TRUE)), .so))
@@ -298,5 +299,245 @@ rxTest({
         "rxode2AdjVjpPairXSet"
       )
     )
+  })
+
+  # S-jump engine: the seeded sweep with the slice tangents as base states
+  .sjEngines <- list(list(m = "dop853s", lab = "dop853s", tol = 1e-8))
+  .sjSeed <- function(e, ...) suppressWarnings(.rxAdjointSeeded(..., method = e$m))
+  .num <- function(e, p) eval(parse(text = as.character(e)), as.list(p))
+  # S-jump: base-state tangents S_a = dx/dh_a (slice pair directions) jumped by the
+  # engine at F(h)/lag(h) boluses; the seeded gradient of sum_o cover_o . (x, S)(t_o)
+  # against Richardson central differences of the same functional, its reference S
+  # jumped by hand (amt F_a at tau, (f(x-) - f(x+)) L_a with x(tau-) from a solve)
+  test_that("S-jump: base tangents at F(h) and lag(h) boluses (nonlinear f)", {
+    skip_if_not_installed("symengine")
+    .S <- symengine::S
+    .D <- symengine::D
+    .dirs <- c("eF", "eL", "ecl")
+    list2env(.adjSj(.dirs, c("tka", "tcl", "km", "tlag", "tf")), environment())
+    .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, eF = 0.15, eL = 0.1, ecl = 0.05)
+    .obs <- c(0.5, 1, 2, 4, 6, 8, 12, 24)
+    .doses <- data.frame(time = c(0, 5), amt = c(100, 50))
+    .ev <- et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 5) |> et(.obs)
+    list2env(.adjSjBuild(environment(), .dirs, length(.obs)), environment())
+    expect_equal(.x$st, .base)
+    # reference: x doses at tau without alag(), S jumps as doses at tau
+    .mr <- rxode2(paste(c(.par, .ode, sprintf("f(depot) = %s", .Fe)), collapse = "\n"))
+    .fx <- function(x, p) vapply(.st, function(i) .num(.rhs[[i]], c(p, x)), 0)
+    .sol <- function(p, d, tt) {
+      d$id <- 1L
+      d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, evid = 0L, id = 1L))
+      d <- d[order(d$time, -d$evid), ]
+      as.data.frame(rxSolve(.mr, p, d, method = "dop853", atol = 1e-13, rtol = 1e-13,
+        returnType = "data.frame", addDosing = FALSE))
+    }
+    .J <- function(p) {
+      d <- data.frame(time = numeric(0), cmt = character(0), amt = numeric(0), evid = integer(0))
+      Fv <- .num(.Fe, p)
+      tau <- .num(.Le, p)
+      Fa <- vapply(.dirs, function(a) .num(.D(.S(.Fe), .S(a)), p), 0)
+      La <- vapply(.dirs, function(a) .num(.D(.S(.Le), .S(a)), p), 0)
+      for (k in seq_len(nrow(.doses))) {
+        tk <- .doses$time[k] + tau
+        A <- .doses$amt[k]
+        xm <- if (nrow(d)) unlist(.sol(p, d, tk)[1, .st]) else setNames(c(0, 0), .st)
+        xp <- xm
+        xp["depot"] <- xp["depot"] + A * Fv
+        df <- .fx(xm, p) - .fx(xp, p)
+        d <- rbind(d, data.frame(time = tk, cmt = "depot", amt = A, evid = 1L))
+        for (a in .dirs) for (i in .st) {
+          j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
+          if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .sa(i, a), amt = j, evid = 1L))
+        }
+      }
+      s <- .sol(p, d, .obs)
+      sum(.cov * as.matrix(s[, .base]))
+    }
+    .fr <- .adjCd(.J, .prm, .cs)
+    for (.e in .sjEngines) {
+      .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      expect_equal(.g$ok, 1L)
+      .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
+      message("S-jump seeded gradient (", .e$lab, ") vs extrapolated central differences: ", format(.rel, digits = 3))
+      expect_lt(.rel, .e$tol)
+    }
+  })
+
+
+  # S-jump at infusion windows (modeled dur()/rate(), data rate/duration) into a state with
+  # F(h), lag(h) and rate/dur(h), and at two boluses in one step: the seeded gradient of
+  # sum_o cover_o . (x, S)(t_o) against Richardson central differences of a reference whose
+  # S = sc + sum_w R_a,w u_w (u_w' = 1 inside window w) jumps by -R L_a at t1 and R t2_a at t2
+  test_that("S-jump: infusion windows and same-step boluses (dur, rate, data rate, data duration)", {
+    skip_if_not_installed("symengine")
+    .S <- symengine::S
+    .D <- symengine::D
+    .dirs <- c("eF", "eL", "eQ", "ecl")
+    .th <- c("tka", "tcl", "km", "tlag", "tf", "tq")
+    list2env(.adjSj(.dirs, .th), environment())
+    .scn <- function(i, a) sprintf("sc_%s_%s", i, a)
+    .obs <- c(0.5, 1, 2, 3, 4, 6, 8, 12, 12.2, 14, 24)
+    .inf <- data.frame(t0 = c(0, 6), A = c(100, 50), r = c(60, 40), d = c(2, 1.5))
+    .bol <- data.frame(t0 = c(12, 12), A = c(30, 20))
+    .nw <- nrow(.inf)
+    .Sx <- function(j, a) {
+      if (j != "depot") return(.scn(j, a))
+      sprintf("(%s + %s)", .scn(j, a), paste(sprintf("r_%d_%s*u_%d", seq_len(.nw), a, seq_len(.nw)), collapse = " + "))
+    }
+    .rpar <- as.vector(outer(seq_len(.nw), .dirs, function(w, a) sprintf("r_%d_%s", w, a)))
+    .mr <- rxode2(paste(c(sprintf("param(%s)", paste(c(.th, .dirs, .rpar), collapse = ", ")),
+      sprintf("d/dt(%s) = %s", .st, unlist(.rhs)), .sens(.scn, .Sx), sprintf("d/dt(u_%d) = 0", seq_len(.nw))),
+      collapse = "\n"))
+    .dn <- function(e, a, p) .num(.D(.S(e), .S(a)), p)
+    .fx <- function(x, p) vapply(.st, function(i) .num(.rhs[[i]], c(p, x)), 0)
+    .sol <- function(p, d, tt) {
+      d$id <- 1L
+      d <- rbind(d, data.frame(time = tt, cmt = "depot", amt = 0, rate = 0, evid = 0L, id = 1L))
+      d <- d[order(d$time, -d$evid), ]
+      as.data.frame(rxSolve(.mr, p, d, method = "dop853", atol = 1e-13, rtol = 1e-13, returnType = "data.frame",
+        addDosing = FALSE))
+    }
+    for (kind in c("dur", "rate", "drate", "ddur")) {
+      .Qe <- switch(kind, dur = "exp(tq+eQ)*(1+0.3*eF)", rate = "exp(tq+eQ+0.2*eL)", "exp(tq+eQ)")
+      .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, tq = switch(kind, dur = log(1.5), rate = log(60), 0),
+        eF = 0.15, eL = 0.1, eQ = 0.12, ecl = 0.05)
+      .ev <- switch(kind,
+        dur = et(amt = 100, rate = -2, cmt = "depot") |> et(amt = 50, rate = -2, cmt = "depot", time = 6),
+        rate = et(amt = 100, rate = -1, cmt = "depot") |> et(amt = 50, rate = -1, cmt = "depot", time = 6),
+        drate = et(amt = 100, rate = 60, cmt = "depot") |> et(amt = 50, rate = 40, cmt = "depot", time = 6),
+        ddur = et(amt = 100, dur = 2, cmt = "depot") |> et(amt = 50, dur = 1.5, cmt = "depot", time = 6))
+      .ev <- .ev |> et(amt = 30, cmt = "depot", time = 12) |> et(amt = 20, cmt = "depot", time = 12) |> et(.obs)
+      .txtK <- paste(c(.txt, if (kind == "dur") sprintf("dur(depot) = %s", .Qe),
+        if (kind == "rate") sprintf("rate(depot) = %s", .Qe)), collapse = "\n")
+      list2env(.adjSjBuild(environment(), .dirs, length(.obs), .txtK), environment())
+      expect_equal(.x$st, .base)
+      .J <- function(p) {
+        Fv <- .num(.Fe, p)
+        L <- .num(.Le, p)
+        Fa <- vapply(.dirs, function(a) .dn(.Fe, a, p), 0)
+        La <- vapply(.dirs, function(a) .dn(.Le, a, p), 0)
+        Q <- if (kind %in% c("dur", "rate")) .num(.Qe, p) else 1
+        Qa <- if (kind %in% c("dur", "rate")) vapply(.dirs, function(a) .dn(.Qe, a, p), 0) else 0 * Fa
+        d <- data.frame(time = numeric(0), cmt = character(0), amt = numeric(0), rate = numeric(0), evid = integer(0))
+        rp <- setNames(numeric(length(.rpar)), .rpar)
+        for (w in seq_len(.nw)) {
+          A <- .inf$A[w]
+          t1 <- .inf$t0[w] + L
+          if (kind == "dur") { R <- Fv * A / Q; Dl <- Q; Ra <- A * (Fa / Q - Fv * Qa / Q^2); Da <- Qa }
+          if (kind == "rate") { R <- Q; Dl <- Fv * A / Q; Ra <- Qa; Da <- A * (Fa / Q - Fv * Qa / Q^2) }
+          if (kind == "drate") { R <- .inf$r[w]; Dl <- Fv * A / R; Ra <- 0 * Fa; Da <- Fa * A / R }
+          if (kind == "ddur") { Dl <- .inf$d[w]; R <- Fv * A / Dl; Ra <- Fa * A / Dl; Da <- 0 * Fa }
+          d <- rbind(d, data.frame(time = t1, cmt = "depot", amt = R * Dl, rate = R, evid = 1L),
+            data.frame(time = t1, cmt = sprintf("u_%d", w), amt = Dl, rate = 1, evid = 1L))
+          for (a in .dirs) {
+            rp[sprintf("r_%d_%s", w, a)] <- Ra[[a]]
+            d <- rbind(d, data.frame(time = c(t1, t1 + Dl), cmt = .scn("depot", a),
+              amt = c(-R * La[[a]], R * (La[[a]] + Da[[a]])), rate = 0, evid = 1L))
+          }
+        }
+        p2 <- c(p, rp)
+        xprev <- NULL
+        for (k in seq_len(nrow(.bol))) {
+          tk <- .bol$t0[k] + L
+          A <- .bol$A[k]
+          xm <- if (k > 1 && .bol$t0[k] == .bol$t0[k - 1]) xprev else unlist(.sol(p2, d, tk)[1, .st])
+          xp <- xm
+          xp["depot"] <- xp["depot"] + A * Fv
+          df <- .fx(xm, p) - .fx(xp, p)
+          d <- rbind(d, data.frame(time = tk, cmt = "depot", amt = A * Fv, rate = 0, evid = 1L))
+          for (a in .dirs) for (i in .st) {
+            j <- (if (i == "depot") A * Fa[[a]] else 0) + df[[i]] * La[[a]]
+            if (j != 0) d <- rbind(d, data.frame(time = tk, cmt = .scn(i, a), amt = j, rate = 0, evid = 1L))
+          }
+          xprev <- xp
+        }
+        s <- .sol(p2, d, .obs)
+        Sm <- as.matrix(s[, .st])
+        for (a in .dirs) for (i in .st) {
+          v <- s[[.scn(i, a)]]
+          if (i == "depot") for (w in seq_len(.nw)) v <- v + rp[[sprintf("r_%d_%s", w, a)]] * s[[sprintf("u_%d", w)]]
+          Sm <- cbind(Sm, v)
+        }
+        if (isTRUE(retS)) return(Sm)
+        sum(.cov * Sm)
+      }
+      retS <- FALSE
+      .fr <- .adjCd(.J, .prm, .cs)
+      # second-order event terms (pairs): cover on x only, pair_ab = sum_o cov_x . x_ab(t_o)
+      # against central differences over h_b of the reference sum_o cov_x . S_a(t_o)
+      .covX <- .cov
+      .covX[, -seq_along(.st)] <- 0
+      .G <- function(p) {
+        retS <<- TRUE
+        on.exit(retS <<- FALSE)
+        Sm <- .J(p)
+        vapply(seq_len(.nd), function(a) sum(.cov[, seq_along(.st)] * Sm[, 2 + (a - 1) * 2 + seq_along(.st)]), 0)
+      }
+      .pf <- function(h) unlist(lapply(seq_len(.nd), function(a) vapply(a:.nd, function(b) {
+        .pp <- .prm; .pm <- .prm; .pp[.dirs[b]] <- .pp[.dirs[b]] + h; .pm[.dirs[b]] <- .pm[.dirs[b]] - h
+        (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
+      }, 0)))
+      .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
+      for (.e in .sjEngines) {
+        .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+        .g2 <- .sjSeed(.e, .m, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+        expect_equal(.g$ok, 1L)
+        expect_equal(.g2$ok, 1L)
+        .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
+        .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
+        message("S-jump windows (", kind, ", ", .e$lab, ") gradient / pair terms vs extrapolated central differences: ",
+          format(.rel, digits = 3), " / ", format(.relP, digits = 3))
+        expect_lt(.rel, .e$tol)
+        expect_lt(.relP, .e$tol)
+      }
+    }
+  })
+
+  # S-jump layout with an eta in the initial condition (center(0) = exp(eic)): the tangent
+  # along eic starts at dx0/deic (its own initial condition), so the sweep needs the x0_ab
+  # pair term at the window start.  Reference: Richardson central differences of the plain
+  # solve of the same model (the S states are ordinary states there).
+  test_that("S-jump layout: an eta in the initial condition (gradient and pair terms)", {
+    skip_if_not_installed("symengine")
+    .dirs <- c("eic", "ecl")
+    .th <- c("tka", "tcl", "km", "tlag", "tf")
+    list2env(.adjSj(.dirs, .th), environment())
+    .txtI <- paste(c(.par, .ode, "center(0) = exp(eic)", "s_center_eic(0) = exp(eic)"), collapse = "\n")
+    .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, eic = 0.15, ecl = 0.05)
+    .obs <- c(0.5, 1, 2, 4, 6, 8, 12, 24)
+    .ev <- et(amt = 100, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 5) |> et(.obs)
+    list2env(.adjSjBuild(environment(), .dirs, length(.obs), .txtI), environment())
+    expect_equal(.x$st, .base)
+    .mr <- rxode2(.txtI)
+    .Sm <- function(p) {
+      s <- as.data.frame(rxSolve(.mr, p, .ev, method = "dop853", atol = 1e-13, rtol = 1e-13,
+        returnType = "data.frame", addDosing = FALSE))
+      as.matrix(s[s$time %in% .obs, .base])
+    }
+    .J <- function(p) sum(.cov * .Sm(p))
+    .fr <- .adjCd(.J, .prm, .cs)
+    .covX <- .cov
+    .covX[, -seq_along(.st)] <- 0
+    .G <- function(p) {
+      Sm <- .Sm(p)
+      vapply(seq_len(.nd), function(a) sum(.cov[, seq_along(.st)] * Sm[, 2 + (a - 1) * 2 + seq_along(.st)]), 0)
+    }
+    .pf <- function(h) unlist(lapply(seq_len(.nd), function(a) vapply(a:.nd, function(b) {
+      .pp <- .prm; .pm <- .prm; .pp[.dirs[b]] <- .pp[.dirs[b]] + h; .pm[.dirs[b]] <- .pm[.dirs[b]] - h
+      (.G(.pp)[a] - .G(.pm)[a]) / (2 * h)
+    }, 0)))
+    .pr <- (4 * .pf(5e-4) - .pf(1e-3)) / 3
+    for (.e in .sjEngines) {
+      .g <- .sjSeed(.e, .m, .prm, .ev, .cov, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      .g2 <- .sjSeed(.e, .m, .prm, .ev, .covX, .x$np, atol = 1e-12, rtol = 1e-12, vjp = .v, pairs = .pk)
+      expect_equal(.g$ok, 1L)
+      expect_equal(.g2$ok, 1L)
+      .rel <- max(abs(as.vector(.g$grad) - .fr)) / max(abs(.fr))
+      .relP <- max(abs(as.vector(.g2$pair) - .pr)) / max(abs(.pr))
+      message("S-jump IC eta (", .e$lab, ") gradient / pair terms vs extrapolated central differences: ",
+        format(.rel, digits = 3), " / ", format(.relP, digits = 3))
+      expect_lt(.rel, .e$tol)
+      expect_lt(.relP, .e$tol)
+    }
   })
 })

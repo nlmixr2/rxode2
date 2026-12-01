@@ -230,4 +230,78 @@ rxTest({
     expect_gte(length(.n), 123L)
     expect_identical(.n[122:123], c("rxode2AdjTlsBegin", "rxode2AdjTlsEnd"))
   })
+
+  # S-jump subjects (eta in f(), alag() and rate(): moving boluses and infusion windows):
+  # each thread keeps its own S-jump records, so 1 and 4 threads give identical results,
+  # also identical to the global route subject by subject
+  test_that("per-thread S-jump solves: 1 vs 4 threads identical, equal to the global route", {
+    skip_if_not_installed("symengine")
+    .dirs <- c("eF", "eL", "eQ", "ecl")
+    .th <- c("tka", "tcl", "km", "tlag", "tf", "tq")
+    list2env(.adjSj(.dirs, .th), environment())
+    .txtQ <- paste(c(.txt, "rate(depot) = exp(tq+eQ+0.2*eL)"), collapse = "\n")
+    .prm <- c(tka = 0.3, tcl = 1.5, km = 20, tlag = -0.4, tf = 0.2, tq = log(60), eF = 0.15, eL = 0.1,
+      eQ = 0.12, ecl = 0.05)
+    .tObs <- c(0.5, 1, 2, 4, 6, 8, 12, 12.2, 14, 24)
+    .nsub <- 8L
+    .ev1 <- function(i) {
+      # subjects alternate modeled-rate infusions (rate = -1) and boluses; two doses at 12
+      .e <- if (i %% 2L == 0L) {
+        et(amt = 100 + 10 * i, rate = -1, cmt = "depot") |> et(amt = 50, rate = -1, cmt = "depot", time = 6)
+      } else {
+        et(amt = 100 + 10 * i, cmt = "depot") |> et(amt = 50, cmt = "depot", time = 6)
+      }
+      .d <- as.data.frame(.e |> et(amt = 30 + i, cmt = "depot", time = 12) |>
+        et(amt = 20, cmt = "depot", time = 12) |> et(.tObs))
+      if (is.null(.d$rate)) .d$rate <- 0
+      .d$id <- i
+      .d[, c("id", "time", "amt", "rate", "cmt", "evid")]
+    }
+    .ev <- do.call(rbind, lapply(seq_len(.nsub), .ev1))
+    set.seed(7)
+    .nb <- length(.base)
+    .covs <- lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.tObs) * .nb), length(.tObs), .nb))
+    .B <- .adjSjBuild(environment(), .dirs, length(.tObs), .txtQ)
+    .x <- .B$.x
+    .m <- .B$.m
+    .vh <- .B$.v
+    .opts <- list(atol = 1e-10, rtol = 1e-10)
+    .pk <- list(tan = .B$.tan, par = seq_len(.B$.nd) - 1L, hess = FALSE, nRec = .nb, kind = integer(.B$.nd))
+    .glob <- function(i) {
+      suppressWarnings(do.call(.rxAdjointSeeded, c(list(.m, .prm, .ev1(i), NULL, .x$np, method = "dop853s",
+        vjp = .vh, pairs = c(.pk, list(set = c(0L, 0L))), passes = list(list(.covs[[i]]))), .opts)))
+    }
+    .ref <- lapply(seq_len(.nsub), .glob)
+    suppressWarnings(do.call(rxSolve, c(list(.m, .prm, .ev, method = "dop853s", cores = 4L, .setupOnly = 1L), .opts)))
+    .lay <- .Call(`_rxode2_rxAdjOpLay`, PACKAGE = "rxode2")
+    .spec <- lapply(seq_len(.nsub), function(i) {
+      list(
+        cover = as.double(as.vector(t(.covs[[i]]))),
+        k = 1L,
+        pairSet = 0L,
+        seed = NULL,
+        nBase = as.integer(.nb),
+        pair = list(tan = as.integer(t(.B$.tan)), par = as.integer(seq_len(.B$.nd) - 1L),
+          dim = as.integer(c(.nb, .x$nh, 0L, 0L))),
+        lay = .lay
+      )
+    })
+    .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(.vh)$trans, length(rxModelVars(.vh)$state), PACKAGE = "rxode2")
+    .drive <- function(nt) .Call(`_rxode2_rxAdjTlsDrive`, .spec, nt, 1L, c(0L, .lay[-1L]), PACKAGE = "rxode2")
+    .par <- .drive(4L)
+    .ser <- .drive(1L)
+    .par2 <- .drive(4L)
+    .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
+    .noTid <- function(r) r[names(r) != "tid"]
+    expect_identical(.noTid(.par), .noTid(.ser))
+    expect_identical(.noTid(.par), .noTid(.par2))
+    expect_gt(length(unique(.par$tid)), 1L)
+    for (i in seq_len(.nsub)) {
+      expect_equal(.par$ok[i], 1L)
+      .g <- matrix(.par$grad[[i]], ncol = .x$np, byrow = TRUE)
+      expect_identical(.g[1, ], as.vector(.ref[[i]]$grad[[1]][[1]]))
+      expect_true(all(is.finite(.par$pair[[i]])))
+      expect_identical(.par$pair[[i]], as.vector(.ref[[i]]$pair))
+    }
+  })
 })
