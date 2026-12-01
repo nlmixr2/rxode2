@@ -401,6 +401,13 @@
 
 ## Bug fixes
 
+- Third-order sensitivities (`calcSens3`) now stop with an error when a
+  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter
+  (unless `eventSens = "fd"`, which injects no event jumps).
+  Only the fixed-time bioavailability (`f()`) event jump is implemented at
+  third order, so the third-order sensitivity states were silently wrong for a
+  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
+  are unchanged.
 - An adaptive explicit RK solve (`dop853s` and the `rk4s` family) whose step
   keeps failing the error test down to `dop853`'s minimum step size now fails
   that subject's solve (NA values and the usual warning), as `dop853` does,
