@@ -121,14 +121,30 @@ rxTest({
     )
     .x <- .rxAdjointExpand(.td, .csOral, stiff = .rxAdjointMethodStiff("radauiia5s"))
     .st <- c("depot", "central")
-    .ref <- as.data.frame(rxSolve(rxode2(.td), .pOral, .evOral, method = "liblsoda", atol = 1e-12, rtol = 1e-12,
-                                  returnType = "data.frame", addDosing = FALSE))
+    .ref <- as.data.frame(rxSolve(
+      rxode2(.td),
+      .pOral,
+      .evOral,
+      method = "liblsoda",
+      atol = 1e-12,
+      rtol = 1e-12,
+      returnType = "data.frame",
+      addDosing = FALSE
+    ))
     for (.m in c("radauiia5s", "sdirk43s")) {
       .old <- .rxSetErrNeq(.x$ns)
-      .got <- as.data.frame(rxSolve(rxode2(.x$text), .pOral, .evOral, method = .m, hmin = 0.05,
-                                    returnType = "data.frame", addDosing = FALSE))
+      .got <- as.data.frame(rxSolve(
+        rxode2(.x$text),
+        .pOral,
+        .evOral,
+        method = .m,
+        hmin = 0.05,
+        returnType = "data.frame",
+        addDosing = FALSE
+      ))
       .rxSetErrNeq(.old)
-      expect_lt(.rel(as.matrix(.got[, .st]), as.matrix(.ref[, .st])), if (.m == "radauiia5s") 1e-6 else 1e-4, label = .m)
+      .tol <- if (.m == "radauiia5s") 1e-6 else 1e-4
+      expect_lt(.rel(as.matrix(.got[, .st]), as.matrix(.ref[, .st])), .tol, label = .m)
       .r <- .seedPair(.td, .pOral, .evOral, .csOral, .m, hmin = 0.05)
       expect_lt(.rel(.r$got, .r$traj), 1e-10, label = paste(.m, "vs trajectory"))
       .fd <- .fdWant(.td, .pOral, .evOral, .csOral, .r$cover, .r$st)
