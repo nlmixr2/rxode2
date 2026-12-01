@@ -240,6 +240,7 @@ struct rkContBwd {
   const rkContHist *H = NULL;
   size_t i0 = 0, i1 = 0, step = 0; double hg = 0.0;   // steps of the current interval, the step being marched, the step size carried
   int nB = 0, np = 0, nz = 0;                         // base states, parameters, backward state (lambda, mu)
+  int e0 = 0, e1 = 0;                                 // rows of z that drive the step size
   rk4sVjp *vjp = NULL;
   bool bad = false;
   double lastT = NAN;                                 // time of the history evaluation in Y
@@ -265,7 +266,9 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
 // the Dormand-Prince coefficients are dop853's own (one copy)
 #include "dop853Tab.h"
 
-// One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate).
+// One step of size h from time t (s = -t) into zn; returns the scaled error (dop853's embedded estimate) of the
+// rows e0..e1 (the quadrature: the gradient is what must meet the tolerance, and the costate where the primal
+// is negligible is far more demanding than anything it feeds into the gradient).
 // Only the costate block (the first nB entries) feeds the stages; the quadratures (mu) just accumulate the
 // stage values, so their stage vectors are never formed.
 static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
@@ -291,12 +294,13 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
+    if (e < B.e0 || e >= B.e1) continue;
     const double sk = B.at[e] + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e]));
     const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * nz);
+  return std::fabs(h) * e5 / std::sqrt(den * (B.e1 - B.e0));
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the
@@ -443,8 +447,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   for (int i = 0; i < B.nz; ++i) {   // lambda from its state's tolerances, the quadratures from state 0
     const int si = i < nBase ? i : 0;
     B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
-    if (i >= nBase && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
   }
+  B.e0 = _rkContQuadErr ? nBase : 0; B.e1 = _rkContQuadErr ? B.nz : nBase;
   std::vector<double> z((size_t)B.nz);
   bool failedBwd = false;
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
