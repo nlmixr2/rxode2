@@ -100,6 +100,57 @@ rxTest({
     })
   }
 
+  # a stiff liblsoda forward (fast elimination: LSODA runs BDF) with pair rows: the mirror's ROS3P march carries the pair
+  # quadratures (costate rows only in its error norm) and matches finite differences of the slice tangents
+  test_that("continuous pair quadratures: a stiff liblsoda forward (mirror march) carries the pair rows", {
+    skip_if_not_installed("symengine")
+    .ps <- .prm
+    .ps[["tcl"]] <- log(2000 * 20)
+    B <- .build(hess = TRUE)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .r <- .rxAdjointSeeded(
+      B$m,
+      .ps,
+      .ev,
+      .cC,
+      B$x$np,
+      vjp = B$v,
+      method = "liblsoda",
+      atol = 1e-10,
+      rtol = 1e-10,
+      pairs = .pairs(B, TRUE)
+    )
+    .rg <- .rxAdjointSeeded(
+      B$m,
+      .ps,
+      .ev,
+      .cC,
+      B$x$np,
+      vjp = B$v,
+      method = "dop853",
+      atol = 1e-10,
+      rtol = 1e-10,
+      pairs = .pairs(B, TRUE)
+    )
+    .fs <- .adjFd(.txt, .ev, .ps, .eta)
+    .want <- vapply(
+      list(c(1, 1), c(1, 2), c(2, 2)),
+      function(ab) {
+        sum(vapply(
+          1:2,
+          function(c) sum(.cC[, c] * .fs[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+          0
+        ))
+      },
+      0
+    )
+    expect_equal(.r$ok, 1L)
+    expect_false(anyNA(.r$pair))
+    expect_lt(.rel(as.vector(.r$pair), .want), 1e-4)
+    expect_lt(.rel(as.vector(.r$grad), as.vector(.rg$grad)), 1e-4)
+  })
+
   test_that("continuous pair quadratures: K-set passes equal their own seeded solves", {
     skip_if_not_installed("symengine")
     B <- .build(hess = 2L)
