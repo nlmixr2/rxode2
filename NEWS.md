@@ -576,8 +576,8 @@
   fits take tiny steps (about 40 times slower than `liblsoda`).
   `rxode2(calcJac = TRUE)` also no longer drops the states that follow an
   `rx__sens_*` state.
-- Symbolic derivatives of `ifelse(cond, yes, no)` are now exact (the derivative
-  of the selected branch) instead of a finite difference (#2002).
+- Symbolic derivatives of `ifelse(cond, yes, no)` are now exact (those of
+  `cond*yes + (1-cond)*no`) instead of a finite difference (#2002).
 
 ### Expression optimization
 - `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated
