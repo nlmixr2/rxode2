@@ -394,6 +394,16 @@
 
 ## Bug fixes
 
+- Second-order event ("jump") sensitivities of infusions are now exact when
+  `f()`, `alag()`, `rate()` or `dur()` depend on the sensitivity parameters,
+  for data-rate, data-duration, modeled-rate and modeled-duration infusions.
+  Before, pairs involving a parameter in `f()`, `rate()` or `dur()` were left
+  at zero or got only part of their terms.  One switch rule now covers every
+  window start and stop.  The forward analytic FOCEi gradient
+  (`fast = TRUE`) reads these sensitivities, so it was off by up to a few
+  percent for such fits.  A data-rate or data-duration infusion's stop reads
+  the `f()` its start used, and the steady-state stop of a modeled `rate()`
+  or `dur()` infusion removes the window's second-order forcing.
 - `ind_solve()` now uses the caller's model for steady-state doses.  The
   steady-state path (`dop853`, `lsoda` and the `rk4` solvers) called the
   right-hand side that `rxUpdateFuns()` last installed instead of the
@@ -445,7 +455,6 @@
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
   it.
-
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
