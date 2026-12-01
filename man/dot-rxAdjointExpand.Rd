@@ -4,7 +4,16 @@
 \alias{.rxAdjointExpand}
 \title{Build the adjoint-expansion model text for an in-engine discrete-adjoint solve}
 \usage{
-.rxAdjointExpand(object, calcSens, stiff = FALSE, slots = TRUE)
+.rxAdjointExpand(
+  object,
+  calcSens,
+  stiff = FALSE,
+  slots = TRUE,
+  vjp = FALSE,
+  hvp = character(0),
+  outputs = character(0),
+  hess = FALSE
+)
 }
 \arguments{
 \item{object}{model definition accepted by \code{\link[=rxode2]{rxode2()}}.}
@@ -14,11 +23,27 @@
 \item{slots}{emit the \verb{rx__sens_*} output-slot states the full-trajectory
 solve writes; \code{FALSE} for the seeded scalar adjoint
 (\code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}), which needs none.}
+
+\item{vjp}{also return \code{vjpText}, the vector-Jacobian-product companion
+(see \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}}); \code{NULL} for delay models.}
+
+\item{hvp}{parameter names (need not be in \code{calcSens}) for the second-order
+(Hessian-, Jacobian-vector-product) block of the \code{vjp} companion.}
+
+\item{outputs}{named character vector of output expressions in the base
+states and parameters (needs \code{hvp}); adds their directional derivatives and
+Hessian-vector products to the companion.}
+
+\item{hess}{with \code{hvp}, also the scalar Hessian of \eqn{L^T F} over (base states,
+\code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle).  An
+integer keeps only the leading \code{hess} base states and also returns
+\code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
 \code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
-\code{dx0Off} (the initial-condition derivative block, -1 if none).
+\code{dx0Off} (the initial-condition derivative block, -1 if none), \code{vjpText},
+\code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
 }
 \description{
 Exposes the state Jacobian \code{F_X = dF/dy} and parameter forcing
