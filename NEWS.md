@@ -387,6 +387,19 @@
 
 ## Bug fixes
 
+- The adaptive explicit `rk4s` solvers (`dop853s` and the other adaptive
+  explicit "s" methods) now cap the step so that `h * lambda` stays inside
+  the method's stability region, `lambda` the dominant eigenvalue of the
+  right-hand side's Jacobian (a power iteration with a 2-d Ritz step, so a
+  complex pair is estimated correctly) and the bound taken along its
+  direction (oscillatory and feedback models have complex eigenvalues, where
+  most regions are much smaller than on the real axis).  On stiff models the
+  error control alone accepted steps outside the region; the solution stayed
+  accurate through feedback, but the frozen-step map, and so its exact
+  discrete adjoint, was unstable: `rxSolveAdjointRk4(method = "dop853s")`
+  sensitivities were off by 1e-2 at `rtol = 1e-6` and by many orders of
+  magnitude at tighter tolerances, without a warning (`dop5s` and `ck54s` on
+  a feedback turnover model: 1e14 and 1e22 at `rtol = 1e-8`).
 - Recompiling a deleted model (`rxDelete()` then a solve) under a different
   `rxode2.fullOpt` no longer swaps in the other variant's md5, which crashed the
   solve once the model cache was warm.
