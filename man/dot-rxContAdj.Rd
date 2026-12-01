@@ -4,7 +4,7 @@
 \alias{.rxContAdj}
 \title{Continuous seeded adjoint: switch, tolerance and backward method}
 \usage{
-.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, backward = NULL)
+.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_, backward = NULL)
 }
 \arguments{
 \item{mode}{\code{1} on, \code{0} off, \code{NULL} keep}
@@ -13,9 +13,15 @@
 
 \item{quadErr}{\code{1} includes the parameter quadrature in the backward step-size
 control, \code{0} leaves it out; \code{NA} keeps}
+
+\item{decTol}{extra tolerance factor (default 30) of the decoupled march over the Adams
+steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
+forward tolerance); \code{NA} keeps}
+
+\item{backward}{\code{"retrace"} or \code{"generic"}; \code{NULL} keeps}
 }
 \value{
-the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{backward}
+the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{decTol}, \code{backward}
 (\code{2} retrace, \code{1} generic)
 }
 \description{
@@ -38,6 +44,10 @@ adjoint of the computed steps: it equals the generic walk to the tolerance, in l
 time); every other forward takes the generic
 walk.  \code{backward = "generic"} always takes the generic walk.  A forward whose steps
 the retrace cannot walk declines the subject with one message.
+
+An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
 }
 \author{
 Matthew L. Fidler

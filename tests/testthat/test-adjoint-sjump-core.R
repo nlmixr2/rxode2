@@ -30,4 +30,23 @@ rxTest({
     expect_equal(y1[tan[2, 2] + 1L], y0[tan[2, 2] + 1L])
     expect_error(.probe(tan, fa, la[, 1, drop = FALSE], 0:1L, 0L, 10, fm, fp, y0), "dimensions")
   })
+
+  test_that("the event derivative block is emitted when a dosing modifier reads an hvp parameter", {
+    skip_if_not_installed("symengine")
+    .m <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - k*central\nka = exp(lka)\nk = exp(lk + etae)"
+    .e <- function(extra) {
+      .rxAdjointExpand(
+        paste(.m, extra, sep = "\n"),
+        c("etae", "lka"),
+        slots = FALSE,
+        vjp = TRUE,
+        jac = FALSE,
+        hvp = "etae"
+      )$text
+    }
+    # marker -(1000 ns + nh) - 0.5 = -2001.5 (ns = 2 states, nh = 1)
+    .t <- .e("f(depot) = exp(lF + etae)")
+    expect_true(any(grepl("rx__adjEv_0__=-2001.5", gsub(" ", "", .t), fixed = TRUE)))
+    expect_false(any(grepl("rx__adjEv_", .e(""), fixed = TRUE)))
+  })
 })

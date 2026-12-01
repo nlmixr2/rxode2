@@ -22,6 +22,14 @@
   other solver) with the continuous adjoint, one explicit backward march per interval;
   the gradient equals the forward sensitivities to the solve's tolerance.  Off by default;
   default solves are unchanged.
+- Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
+  a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
+  steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
+  takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
+  the same forward map).  Bounded to 256 MB; off unless armed.
+- The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
+  the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
+  stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
 - Continuous adjoint retrace plug-in for explicit Runge-Kutta forwards (`.rxContAdj(backward = "retrace")`,
   the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
   their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
@@ -30,6 +38,36 @@
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
   (`rk4sSJump`); no solve applies them yet.
+- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
+  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
+  the full companion or, when the directions' states are the leading ones, through the
+  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
+  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
+  without a tangent gives NaN pair rows and keeps the gradient.
+- Seeded adjoint core, event transposes: the transposed tangent jumps of a bolus, a replace
+  or multiply and an infusion window (`rk4sSJump::transpose`, `transposeRM`,
+  `winTranspose`), called by `rk4sApplyEventJumps()`, the forward S-jump state of one event
+  (`rk4sSJEv`), the lagged-bolus event blocks, the window forcing and the second-order
+  event terms of the pair rows, and the `rx__adjEv_*` event derivative block of
+  `.rxAdjointExpand(vjp = TRUE, hvp = )`.  No solve uses them yet; default solves are
+  unchanged.
+- Continuous seeded adjoint, events (`.rxContAdj(1)`): the forward's events are recorded
+  by a hook around every record of the dop853 and liblsoda event loops and crossed by the
+  continuous backward at their knots through the discrete sweep's own jump maps:
+  bolus with modeled `f()` and `alag()`, modeled and data `rate()` / `dur()` infusions
+  (also overlapping ones), several doses at one time, replace / multiply (EVID 5 / 6),
+  reset with an observation at its time, and an eta in any of them (the jump of the
+  sensitivity states, with the second-order event terms of the pair rows).  `mtime()` and
+  compartment on / off records still decline with one message.
+- Continuous seeded adjoint, steady state (`.rxContAdj(1)`): `ss = 1` / `ss = 2` bolus and
+  infusion doses, an infusion that fills the interval and a continuous infusion.  The ss
+  pre-solve is not recorded; the period it closes is re-solved once from the converged
+  state, the costate at the dose is mapped through `(I - M^T)^-1` (the period's own
+  backward march per state, the solver's `luFactor()`) and the parameter gradient (and the
+  pair rows) gain the period's backward quadrature from it.  The gradient carries the
+  tolerance of the steady-state solve.  A steady state with a lag time, a modeled
+  `rate()` / `dur()` or a modeled `f()` / `alag()` that depends on a parameter declines
+  with one message.
 - The C common-subexpression pass of `rxOptExpr()` takes calls and
   `param()` statements with more than 32 arguments.  It declined them, so a
   large model (a `param()` list of many parameters) fell back to the much

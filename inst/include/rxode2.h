@@ -245,6 +245,9 @@ typedef void (*rxAdjKSet_t)(const double *par, const int *on, double curShift);
 typedef void (*rxAdjKCall_t)(double t, double *y, double *dy);
 void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
                            rxAdjKCall_t pcall, int npar, int nh, int nComp);
+// continuous adjoint keep / replay store: what 0 free, 1 keep plain solves of `model` for n subjects, 2 replay
+// on, 3 replay off, 10 forward-map id n of `model`
+void rxode2AdjKeep(int what, t_dydt model, int n);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
