@@ -57,7 +57,7 @@ using namespace Rcpp;
 //'   The \code{linCmtB(which1 = -3)} rate history is charged at
 //'   \code{numLin} wide, which is the width \code{linCmtBRateSlot()} uses.
 //' @param stiff     The solving method (\code{op$stiff}); only 3
-//'   (\code{"indLin"}) and 13 (\code{"ros4"}) allocate anything extra here.
+//'   (\code{"indLin"}) allocates anything extra here.
 //' @param doIndLin  Which matrix-exponential driver runs: 0 not a
 //'   \code{matExp()} model, 1 pure matrix exponential, 2 plus a state-free
 //'   \code{indLin()} forcing, 3/4 true inductive linearization (the adaptive,
@@ -208,24 +208,6 @@ NumericVector rxMemoryComponents_(
     b_indLinWork = (double)cores * (sq + vec) * sizeof(double);
   }
 
-  /* -- method="ros4" (rxRosenbrock4, src/ros4block.h) -----------------------
-   *
-   * Per thread, two live steppers (the controller's and the copy the adaptive
-   * driver or the dense stepper holds), each with the neq x neq Jacobian, 13
-   * neq-vectors and the permutation; the block solve adds its bn x bn LU
-   * (bn <= neq/2) and the entries left of the diagonal blocks (at most
-   * neq^2/2, a double and an index each).
-   */
-  double b_ros4Work = 0.0;
-  if (stiff == 13) {
-    const double dneq = (double) neq;
-    const double perStepper = dneq * dneq * sizeof(double) +
-      13.0 * dneq * sizeof(double) + dneq * sizeof(size_t) +
-      0.25 * dneq * dneq * sizeof(double) + 2.0 * dneq * sizeof(size_t) +
-      0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
-    b_ros4Work = (double)cores * 2.0 * perStepper;
-  }
-
   /* -- op->indOwnAlloc (rxAllocInd() in src/rxData.cpp) ----------------------
    *
    * Each individual gets its own event and solve arrays; gsolve is still
@@ -276,7 +258,6 @@ NumericVector rxMemoryComponents_(
     Named("inds_global")   = b_inds,
     Named("indLinExpCache")= b_indLinCache,
     Named("indLinWork")    = b_indLinWork,
-    Named("ros4Work")      = b_ros4Work,
     Named("indOwnAlloc")   = b_indOwn,
     Named("gSampleCov")    = b_gSampleCov,
     Named("extraDosing")   = b_extraDosing,
@@ -318,6 +299,31 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
                                Named("adjointSsState") = nc * (double)neq * sizeof(double));
+}
+
+//' Report the bytes of ros4's per-thread stepper scratch
+//'
+//' \code{rxRosenbrock4} (\code{src/ros4block.h}), used when ros4 is the method
+//' or the stiff secondary of a composite (\code{"dop853+ros4"}): per thread,
+//' two live steppers (the controller's and the copy the adaptive driver or the
+//' dense stepper holds), each with the neq x neq Jacobian, 13 neq-vectors and
+//' the permutation, plus the block solve's bn x bn LU (bn <= neq/2) and the
+//' entries left of the diagonal blocks (at most neq^2/2, a double and an index
+//' each).
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{ros4Work} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryRos4Components_(int neq, int cores) {
+  const double dneq = (double) neq;
+  const double perStepper = dneq * dneq * sizeof(double) +
+    13.0 * dneq * sizeof(double) + dneq * sizeof(size_t) +
+    0.25 * dneq * dneq * sizeof(double) + 2.0 * dneq * sizeof(size_t) +
+    0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers

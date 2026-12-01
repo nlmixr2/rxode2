@@ -1183,7 +1183,7 @@ rxSymInvCholEnvCalculate <- function(obj, what, theta = NULL) {
 #'   The \code{linCmtB(which1 = -3)} rate history is charged at
 #'   \code{numLin} wide, which is the width \code{linCmtBRateSlot()} uses.
 #' @param stiff     The solving method (\code{op$stiff}); only 3
-#'   (\code{"indLin"}) and 13 (\code{"ros4"}) allocate anything extra here.
+#'   (\code{"indLin"}) allocates anything extra here.
 #' @param doIndLin  Which matrix-exponential driver runs: 0 not a
 #'   \code{matExp()} model, 1 pure matrix exponential, 2 plus a state-free
 #'   \code{indLin()} forcing, 3/4 true inductive linearization (the adaptive,
@@ -1223,6 +1223,24 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' @noRd
 rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
+}
+
+#' Report the bytes of ros4's per-thread stepper scratch
+#'
+#' \code{rxRosenbrock4} (\code{src/ros4block.h}), used when ros4 is the method
+#' or the stiff secondary of a composite (\code{"dop853+ros4"}): per thread,
+#' two live steppers (the controller's and the copy the adaptive driver or the
+#' dense stepper holds), each with the neq x neq Jacobian, 13 neq-vectors and
+#' the permutation, plus the block solve's bn x bn LU (bn <= neq/2) and the
+#' entries left of the diagonal blocks (at most neq^2/2, a double and an index
+#' each).
+#'
+#' @param neq Number of ODE states, sensitivities included.
+#' @param cores Number of parallel OMP threads.
+#' @return Named numeric vector with \code{ros4Work} bytes.
+#' @noRd
+rxMemoryRos4Components_ <- function(neq, cores) {
+    .Call(`_rxode2_rxMemoryRos4Components_`, neq, cores)
 }
 
 #' Report the byte sizes of the spline/pchip covariate knot buffers

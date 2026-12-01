@@ -310,6 +310,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   .nSub <- if (is.null(ctrl$nSub)) 1L else as.integer(ctrl$nSub)
   .nStud <- if (is.null(ctrl$nStud)) 1L else as.integer(ctrl$nStud)
   .stiff <- if (is.null(ctrl$method)) NA_integer_ else as.integer(ctrl$method)
+  # the stiff secondary of a composite ("dop853+ros4"), 0 for none
+  .stiff2 <- if (is.null(ctrl$stiff2)) 0L else as.integer(ctrl$stiff2)
   # rxControl() stores -1 for "not set"; rxSolve() then takes the model's flag
   .indOwn <- if (is.null(ctrl[["indOwnAlloc"]])) NA_integer_ else as.integer(ctrl[["indOwnAlloc"]])
   if (!is.na(.indOwn) && .indOwn < 0L) {
@@ -325,7 +327,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     nLlikAlloc = ctrl$nLlikAlloc,
     nSub = .nSub,
     nStud = .nStud,
-    stiff = .stiff
+    stiff = .stiff,
+    stiff2 = .stiff2
   )
 }
 #' Detect total physical RAM in bytes
@@ -513,7 +516,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #'   linCmt).
 #' @param numLin Number of linear compartment terms (FOCEi + linCmt).
 #' @param stiff Solving method as an integer (\code{\link{odeMethodToInt}});
-#'   only \code{3} (\code{"indLin"}) allocates anything extra.  Taken from
+#'   only \code{3} (\code{"indLin"}) and \code{13} (\code{"ros4"}, also as
+#'   the stiff secondary \code{control} gives) allocate anything extra.  Taken from
 #'   \code{control} when given, and overridden to \code{3} for any
 #'   \code{matExp()} model, since \code{rxSolve()} force-selects that method
 #'   for one whatever the control says.
@@ -774,6 +778,11 @@ rxMemoryEstimate <- function(
         as.double(.solveMaxAllTimes)
       )
     )
+  }
+  # ros4's per-thread stepper scratch, as the method or a composite's stiff
+  # secondary ("dop853+ros4")
+  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+    .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
   }
   # spline/pchip covariate knot buffers (src/approx.cpp)
   .covInterp <- if (is.null(control)) NULL else control$covsInterpolation

@@ -87,10 +87,14 @@ d/dt(c) <- 2*ka*a + 50*b - k2*c"
     .ev1 <- et(amt = 320, cmt = "depot") |> et(c(1, 2, 4))
     .f <- rxode2(.m1, calcSens = names(.p1))
     .w <- function(method, cores) {
-      as.numeric(rxMemoryEstimate(.ev1, model = .f, control = rxControl(method = method, cores = cores))$ros4Work)
+      .e <- rxMemoryEstimate(.ev1, model = .f, control = rxControl(method = method, cores = cores))
+      if (is.null(.e$ros4Work)) 0 else as.numeric(.e$ros4Work)
     }
     expect_gt(.w("ros4", 1L), 0)
     expect_equal(.w("ros4", 4L), 4 * .w("ros4", 1L))
+    # ros4 as the stiff secondary of a composite
+    expect_equal(.w("dop853+ros4", 4L), .w("ros4", 4L))
     expect_equal(.w("dop853", 1L), 0)
+    expect_equal(.w("liblsoda", 1L), 0)
   })
 })
