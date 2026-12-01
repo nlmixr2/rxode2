@@ -119,4 +119,46 @@ rxTest({
       atol = 1e-6, rtol = 1e-6))
     expect_equal(.g$ok, 0L)
   })
+  test_that("autos declines a modeled alag() in the adjoint (the lag term is not exact on adaptive steps)", {
+    .tl <- paste(.txt, "alag(depot) = tlag", sep = "\n")
+    .xl <- .rxAdjointExpand(rxode2(.tl), c(.cs, "tlag"), slots = FALSE)
+    .ml <- rxode2(.xl$text)
+    .pl <- cbind(.prmS[1, ], tlag = 0.7)
+    .cl <- list(matrix(1, length(.tobs), 3))
+    .e1 <- cbind(as.data.frame(.ev1), id = 1L)
+    .g <- suppressWarnings(.rxAdjointSeeded(.ml, .pl, .e1, .cl, .xl$np, method = "autos", atol = 1e-6, rtol = 1e-6))
+    expect_equal(.g$ok, 0L)
+    # the same model without a lag-moving parameter still solves in plain mode
+    expect_equal(nrow(rxSolve(rxode2(.tl), .pl, .e1, method = "autos")), length(.tobs))
+  })
+
+  test_that("autos gradient with a locf/nocb step covariate in d/dt = frozen-step Richardson differences", {
+    on.exit(.fz(0L), add = TRUE)
+    .tc <- paste("d/dt(depot) = -exp(lka)*depot",
+      "d/dt(center) = exp(lka)*depot - wt*exp(lk)*center", sep = "\n")
+    .csc <- c("lka", "lk")
+    .xc <- .rxAdjointExpand(rxode2(.tc), .csc, slots = FALSE)
+    .mc <- rxode2(.xc$text)
+    .to <- c(0.5, 1, 2, 4, 6, 8)
+    .e <- as.data.frame(et(amt = 100, cmt = "depot") |> et(.to))
+    .e$id <- 1L
+    .e$wt <- c(1, 1, 1.5, 1.5, 2.5, 2.5, 3)
+    .pc <- data.frame(lka = 0.3, lk = -1)
+    .cvc <- list(matrix(c(1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3)[1:12], 6, 2))
+    for (.int in c("locf", "nocb")) {
+      .obj <- function(p) {
+        .fz(2L)
+        .d <- as.data.frame(rxSolve(.mc, p, .e, method = "autos", atol = 1e-6, rtol = 1e-6, returnType = "data.frame",
+          addDosing = FALSE, covsInterpolation = .int))
+        sum(.cvc[[1]] * as.matrix(.d[, c("depot", "center")]))
+      }
+      .fz(1L)
+      .g1 <- .rxAdjointSeeded(.mc, .pc, .e, .cvc, .xc$np, method = "autos", atol = 1e-6, rtol = 1e-6, covsInterpolation = .int)
+      .fz(2L)
+      .g <- .rxAdjointSeeded(.mc, .pc, .e, .cvc, .xc$np, method = "autos", atol = 1e-6, rtol = 1e-6, covsInterpolation = .int)
+      expect_equal(.g$ok, 1L)
+      .r <- vapply(.csc, function(j) .rich(.obj, .pc, j), 0)
+      expect_lt(max(abs(colSums(.g$grad) - .r)) / max(abs(.r)), 1e-7)
+    }
+  })
 })
