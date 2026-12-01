@@ -90,5 +90,27 @@ rxTest({
         expect_equal(.got[1:2], unname(.ref), tolerance = 1e-6, info = paste(.meth, .case))
       }
     }
+    # an installed model with an analytic Jacobian (jt = 1): the implicit steady-state stepper
+    # takes the Jacobian of the model it integrates, not the installed one's
+    .wideJ <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - 3 * cl / v * center
+      d/dt(x3) <- -x3
+      d/dt(x4) <- x3 - x4
+      df(depot)/dy(depot) <- -ka
+      df(center)/dy(depot) <- ka
+      df(center)/dy(center) <- -3 * cl / v
+      df(x3)/dy(x3) <- -1
+      df(x4)/dy(x3) <- 1
+      df(x4)/dy(x4) <- -1
+    })
+    for (.meth in c("ros4", "ros6", "backwardEuler")) {
+      .ref <- rxSolve(.narrow, .p, .ev, method = .meth, returnType = "data.frame")
+      .ref <- unlist(.ref[nrow(.ref), c("depot", "center")])
+      rxSolve(.wideJ, .p, .ev, method = .meth, .setupOnly = 1L)
+      .got <- .Call(.dll$indss, rxModelVars(.narrow)$trans, 2L, 1L)
+      rxSolveFree()
+      expect_equal(.got[1:2], unname(.ref), tolerance = 1e-6, info = paste(.meth, "analytic jacobian"))
+    }
   })
 })

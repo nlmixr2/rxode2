@@ -1475,10 +1475,14 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
 // calc_jac belongs to the model rxSolve_() set up, so a peer solved in its
 // pool (nlmixr2est's odeSwapSolveInd) must not use it, and without df()/dy()
-// lines it is an empty stub.
+// lines it is an empty stub.  The by-name `dydt` is the installed model only
+// while no ind_solve() swap routes it to a peer.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
-  if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
+  if (c_dydt == dydt) {
+    return (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) ? NULL : calc_jac;
+  }
+  if (c_dydt == rxJacSrcDydt) return calc_jac;
   return NULL;
 }
 
