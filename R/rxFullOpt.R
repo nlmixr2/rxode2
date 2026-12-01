@@ -100,6 +100,8 @@
   "_rxTte",
   "_rxCross",
   "_rxCross1",
+  "_rxCross3",
+  "_rxCross4",
   "_rxPushDose",
   "Rprintf",
   "REprintf",

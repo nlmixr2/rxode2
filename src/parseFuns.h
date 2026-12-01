@@ -574,16 +574,21 @@ static inline int handleFunctionTte(transFunctions *tf) {
 #include "parseFunsNa.h"
 #include "parseFunsLinCmt.h"
 
-// Threshold crossings: every crossTime()/crossValue() call site is crossing k
-// (1-based), dispatched through _rxCross(_cSub, t, what, k, g, dir)
-// (src/cross.cpp); the one-argument form is _rxCross1(), dir = 0
+// Threshold crossings: every crossTime()/crossValue()/crossDot()/crossBefore()
+// call site is crossing k (1-based), dispatched through
+// _rxCross(_cSub, t, what, k, g, dir) (src/cross.cpp); _rxCross1() is the
+// one-argument form (dir = 0), _rxCross3()/_rxCross4() add the frozen-state
+// group and g on the frozen states that rxS() gives crossTime()
 static inline int handleFunctionCross(transFunctions *tf) {
   int what = -1;
   if (!strcmp("crossTime", tf->v)) what = 0;
   else if (!strcmp("crossValue", tf->v)) what = 1;
+  else if (!strcmp("crossDot", tf->v)) what = 2;
+  else if (!strcmp("crossBefore", tf->v)) what = 3;
   if (what < 0) return 0;
   int ii = getFunctionNargs(tf, 3);
-  if (ii != 1 && ii != 2) {
+  int mx = what == 0 ? 4 : 2;
+  if (ii < 1 || ii > mx) {
     updateSyntaxCol();
     sPrint(&_gbuf, _("'%s' takes 1-2 arguments %s(expr, direction)"), tf->v, tf->v);
     trans_syntax_error_report_fn(_gbuf.s);
@@ -595,7 +600,7 @@ static inline int handleFunctionCross(transFunctions *tf) {
     trans_syntax_error_report_fn(_gbuf.s);
   }
   tb.nCross++;
-  const char *fn = ii == 1 ? "_rxCross1" : "_rxCross";
+  const char *fn = ii == 1 ? "_rxCross1" : (ii == 2 ? "_rxCross" : (ii == 3 ? "_rxCross3" : "_rxCross4"));
   sAppend(&sb, "%s(_cSub, t, %d, %d, (double) ", fn, what, tb.nCross);
   sAppend(&sbDt, "%s(_cSub, t, %d, %d, (double) ", fn, what, tb.nCross);
   sAppend(&sbt, "%s(", tf->v);

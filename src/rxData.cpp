@@ -60,6 +60,8 @@ extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
 extern "C" void rxCrossSetN(int n);
+extern "C" void rxCrossSetCopies(SEXP state);
+extern "C" void rxCrossAlloc(int nSize);
 extern "C" int rxCrossN(void);
 extern "C" void rxCrossAlloc(int nSize);
 extern "C" void rxTteSsAtol(double *ssAtol, int neq);
@@ -7841,6 +7843,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // crossTime()/crossValue() call sites (none in models parsed before them)
     rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
                 INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
+    rxCrossSetCopies(rxSolveDat->mv[RxMv_state]);
     // Build the delay-history column map: record dense history only for the ODE
     // states that delay() actually looks back on (propDelay bit in stateProp).
     // delayState[col] = ODE state index for history column `col`; delayCol[state]

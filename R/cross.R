@@ -4,11 +4,12 @@
 #' reaches 0 (so `crossTime(cp - 2)` is the time `cp` first reaches 2), `NA`
 #' at times before it; `crossValue(expr, direction)` is 0 once `expr` has
 #' crossed and `expr` until then, a companion value for subjects that never
-#' cross. The solver checks for a crossing between consecutive records (doses
-#' and observations) and locates it by root finding on the re-integrated
-#' solution, so the time is exact rather than rounded to a record; a crossing
-#' that goes back between two records is not seen (add sampling times when
-#' `expr` can cross and return between them). A crossing needs `expr` to move
+#' cross. The solver watches `expr` while it integrates, confirms a crossing
+#' on the re-integrated solution and locates it by root finding, so the time
+#' is exact rather than rounded to a record, also when `expr` crosses and
+#' returns between two records. Sensitivities (as `nlmixr2` uses them) follow
+#' the implicit-function rule `dtc/dp = -(dg/dp)/(dg/dt)` at the crossing,
+#' for an `expr` of the model's ODE states. A crossing needs `expr` to move
 #' from one side of 0 to the other, so being on the crossed side at the
 #' subject's first record is not one (reaching 0 from the other side is); a
 #' dose (or another crossing) that moves `expr` across crosses at that time.
@@ -103,4 +104,91 @@ rxUdfUi.crossTime <- function(fun) {
 #' @rdname rxUdfUi
 rxUdfUi.crossValue <- function(fun) {
   .rxUdfUiCross(fun)
+}
+
+#' ODE states a crossing model freezes for its sensitivities
+#'
+#' @param mv model variables
+#' @return state names (no sensitivity or frozen states)
+#' @author Matthew L. Fidler
+#' @noRd
+.rxCrossStates <- function(mv) {
+  .s <- rxStateOde(mv)
+  .s[!startsWith(.s, "rx__sens_") & !startsWith(.s, "rx_crossW")]
+}
+
+#' Give a crossing model the frozen states its sensitivities need
+#'
+#' Each `crossTime(g, dir)` call is numbered `m` (`crossTime(g, dir, m)`)
+#' and gets a frozen copy `rx_crossW<m>_<state>` (`d/dt = 0`) of every ODE
+#' state; the solver sets the copies, and their sensitivities, to the source
+#' values at the crossing (`src/cross.cpp`).
+#'
+#' @param mv model variables
+#' @return model variables of the augmented model, or `NULL` when there is
+#'   nothing to add
+#' @author Matthew L. Fidler
+#' @noRd
+.rxCrossAugment <- function(mv) {
+  .n <- mv$flags["nCross"]
+  if (is.na(.n) || .n == 0L || any(startsWith(rxState(mv), "rx_crossW"))) {
+    return(NULL)
+  }
+  .m <- 0L
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    e <- as.call(lapply(as.list(e), .walk))
+    if (identical(e[[1]], quote(crossTime)) && length(e) %in% 2:3) {
+      .m <<- .m + 1L
+      if (length(e) == 2L) {
+        e[[3]] <- 0
+      }
+      e[[4]] <- as.numeric(.m)
+    }
+    e
+  }
+  .expr <- .walk(eval(parse(text = paste0("quote({", rxNorm(mv), "})"))))
+  if (.m == 0L) {
+    return(NULL)
+  }
+  .state <- .rxCrossStates(mv)
+  .w <- unlist(lapply(seq_len(.m), function(.i) {
+    paste0("d/dt(rx_crossW", .i, "_", .state, ")=0")
+  }))
+  rxModelVars(paste(c(vapply(as.list(.expr)[-1], deparse1, character(1)), .w), collapse = "\n"))
+}
+
+#' The symengine crossTime() of a crossing model
+#'
+#' `crossTime(g, dir, m)` becomes `crossTime(g, dir, m, gW)`, gW being g on
+#' the frozen states of group `m` with time at the crossing; its derivative
+#' rule (`.rxD$crossTime`) gives the implicit-function sensitivity.
+#'
+#' @param states the model's ODE states
+#' @return function building the symengine expression
+#' @author Matthew L. Fidler
+#' @noRd
+.rxCrossSE <- function(states) {
+  force(states)
+  function(...) {
+    .args <- list(...)
+    if (length(.args) != 3L) {
+      return(symengine::FunctionSymbol("crossTime", unlist(.args)))
+    }
+    .ct <- symengine::FunctionSymbol("crossTime", unlist(.args))
+    .m <- as.numeric(.args[[3]])
+    .gw <- .args[[1]]
+    if (!inherits(.gw, "Basic")) {
+      .gw <- symengine::S(as.character(.gw))
+    }
+    for (.s in states) {
+      .gw <- symengine::subs(.gw, symengine::Symbol(.s), symengine::Symbol(paste0("rx_crossW", .m, "_", .s)))
+    }
+    for (.t in c("t", "time")) {
+      .gw <- symengine::subs(.gw, symengine::Symbol(.t), .ct)
+    }
+    symengine::FunctionSymbol("crossTime", c(unlist(.args), .gw))
+  }
 }
