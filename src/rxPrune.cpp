@@ -485,7 +485,9 @@ extern "C" SEXP _rxode2_rxPruneC(SEXP expr, SEXP strAssign, SEXP capture,
     return R_NilValue;
   }
   st.capture = Rf_asLogical(capture) == 1;
-  st.naSafe = Rf_asLogical(naSafe) == 1;
+  // isTRUE(), as the R walker reads it
+  st.naSafe = TYPEOF(naSafe) == LGLSXP && Rf_length(naSafe) == 1 &&
+              LOGICAL(naSafe)[0] == 1;
   st.els = nullptr;
   std::string out;
   if (!rxPruneRun(st, expr, out)) return R_NilValue;
