@@ -1061,13 +1061,14 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
-    if (B.dec ? e >= B.nA : (e < B.e0 || e >= B.e1)) continue;   // decoupled march: the costate rows only; else per quadErr
-    const double sk = B.tf * (B.at[e] * (B.dec ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
+    const bool cost = e < B.nA;   // the decoupled march tests the costate rows (atol scaled by its size) and the quadrature rows quadErr selects
+    if (!(B.dec ? (cost || (e >= B.e0 && e < B.e1)) : (e >= B.e0 && e < B.e1))) continue;
+    const double sk = (B.dec && !cost ? 1.0 : B.tf) * (B.at[e] * (B.dec && cost ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
     const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
   double den = e5 + 0.01 * e3; if (den <= 0.0) den = 1.0;
-  return std::fabs(h) * e5 / std::sqrt(den * (B.dec ? B.nA : B.e1 - B.e0));
+  return std::fabs(h) * e5 / std::sqrt(den * (B.dec ? B.nA + (B.e1 > B.nA ? B.e1 - B.nA : 0) : B.e1 - B.e0));
 }
 
 // z (lambda, mu) from time tb down to ta: dop853 steps that never cross a forward step boundary (the
