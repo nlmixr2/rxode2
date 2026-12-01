@@ -5620,7 +5620,8 @@ extern "C" int  lsAdjIsActive(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
-extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op);
+extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind);
+extern "C" void lsAdjPlainReset(void);   // plain liblsoda: no recording left from an error
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -5683,6 +5684,22 @@ static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
     ctx->state = 1;
     lsoda(ctx, yp, t, tout);
   }
+}
+
+// keep / replay of liblsodaadj solves (lsoda_adjoint.cpp).  lsKeepMode: 0 off, 1 record this
+// solve's lsoda calls, 2 replay a kept solve, 3 an aborted replay, 4 an extend replay
+static thread_local int lsKeepMode = 0;
+// a split liblsodaadj solve (lsoda_adjoint.cpp lsSplitMaybe): LSODA on the leading block, the
+// trailing states integrated along its steps after each lsoda call
+static thread_local bool lsSplitOn = false;
+static void lsKeepBegin(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int solveid,
+                        struct lsoda_context_t *ctx);
+static void lsKeepTo0(struct lsoda_context_t *ctx, double *yp, double *t, double tout, double tcrit,
+                      rx_solving_options_ind *ind);
+static inline void lsKeepTo(struct lsoda_context_t *ctx, double *yp, double *t,
+                            double tout, double tcrit, rx_solving_options_ind *ind) {
+  if (lsKeepMode == 0 && !lsSplitOn) rxLsodaTo(ctx, yp, t, tout, tcrit, ind);
+  else lsKeepTo0(ctx, yp, t, tout, tcrit, ind);
 }
 
 // The stop time (tcrit, with itask 4) an lsoda-family solver integrates
@@ -6004,7 +6021,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   // init hooks when the adjoint driver has flagged this thread active; set
   // unconditionally so a pooled ctx never carries a stale hook onto a following
   // non-adjoint subject.
-  lsAdjCtxSetup(ctx, op);
+  lsAdjCtxSetup(ctx, op, ind);
   // delay() history, as in ind_dop0_dense(): each lsoda call stops at its
   // target and every step is recorded, with the step capped at the smallest
   // delay (learned from one RHS evaluation).
@@ -6029,6 +6046,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->solvedIdx = 0;
   rxTteHook _tte(rx, ind, neq[0]);
   rxTteInteg _tteInteg = rxTteLsodaInteg(ctx, op, ind, neq);
+  lsKeepBegin(rx, op, ind, neq[1], ctx);
   for(i=0; i< ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
@@ -6068,7 +6086,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
                                &(ctx->state), op, ind, u_inis, ctx)) {
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
-            rxLsodaTo(ctx, yp, &xp, ind->extraDoseNewXout, ind->extraDoseNewXout, ind);
+            lsKeepTo(ctx, yp, &xp, ind->extraDoseNewXout, ind->extraDoseNewXout, ind);
             copyLinCmt(neq, ind, op, yp);
             postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
             if (*rc < 0) localBadSolve = 1;
@@ -6091,9 +6109,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         }
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
-          rxLsodaTo(ctx, yp, &xp, xout,
-                    ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) :
-                    lsStop.at(ind, i, xp, xout), ind);
+          lsKeepTo(ctx, yp, &xp, xout,
+                   ind->delayHistOn ? rxLsodaTcrit(ind, i, xp, xout) :
+                   lsStop.at(ind, i, xp, xout), ind);
           copyLinCmt(neq, ind, op, yp);
           postSolve(neq, &(ctx->state), rc, &i, yp, err_msg_ls, 7, false, ind, op, rx);
           if (*rc < 0) localBadSolve = 1;
@@ -6182,6 +6200,7 @@ extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
   opt.hmxi = op->hmxi;
+  lsAdjPlainReset();
   ind_liblsoda0(rx, op, opt, solveid, dydt, u_inis);
 }
 
@@ -6319,6 +6338,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
         // loop counts positions; the drivers take subject ids.
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
+        lsAdjPlainReset();
         ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
         if (displayProgress && thread == 0) {
 #pragma omp critical
@@ -6408,6 +6428,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
+      lsAdjPlainReset();
       ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
       if (displayProgress){
 #pragma omp critical

@@ -215,7 +215,15 @@ void rxode2AdjTlsEnd(void);
 // plain solves of `model`, for n subjects; 2 replay on; 3 replay off; 5 this thread's class n
 // (0 inner slots, 1 slot 2, -1 none, -2 the global one); 6 the global class n; 7 seeded
 // solves keep (n != 0); 8 stats site n; 10 forward-map id n of `model` (models with the same
-// nonzero id replay each other's solves); 11 verify mode n.  Not thread safe: serial calls.
+// nonzero id replay each other's solves); 11 verify mode n.  liblsodaadj (src/lsoda_adjoint.cpp)
+// runs on the same store: class >= 2 keeps into node slot class - 2; 9 its verify mode n;
+// 12 / 13 the extend replay of a kept recording of leading states into a wider solve (this
+// thread's / the global mode n: 0 off, 1 replay, 2 the trailing states are zero); 14 mask par
+// index n out of an extend key (-1 clears); 15 / 16 the leading-state forward-map id n / width n
+// of `model`; 17 split solves: `model` runs LSODA on its leading n states (0 clears); 18 / 24 its
+// trailing states are zero (this thread / every thread); 19 x-only and block backward n (0 the
+// full backward); 20 slaved corrector iteration cap n (< 0: no Newton fallback); 21 trial
+// solves of liblsodaadj run as plain liblsoda.  Not thread safe: serial calls.
 void rxode2AdjKeep(int what, t_dydt model, int n);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,

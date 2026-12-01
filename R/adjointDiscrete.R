@@ -1143,21 +1143,32 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #'   S blocks to `q`; later states get their own finite-difference block.  Used
 #'   only when the block matrix costs at most half the function evaluations of the
 #'   full one.  The polish still converges to the same corrector root.
+#' @param blockMap the backward's layout of a pruned `(x, S_1, ..., S_q)` adjoint
+#'   base (the forward-sensitivity pruning drops the structurally zero rows of
+#'   each `S_k`): one integer per base state, `b * nx + i` for block `b` (0 is
+#'   `x`) and `x` row `i` of `x`, zero-based; the first `nx` states are `x` itself.
+#'   A map that does not fit the base (another length, a repeated entry, `-1`)
+#'   leaves the whole-blocks layout.  `NULL` keeps the setting; an empty vector
+#'   (`integer(0)`) clears it.
 #' @return a named numeric vector: the previous `polish`, `sched`, `check` and
 #'   `blocks`, then the counters since the last call: polishes run
 #'   (`polishSteps`), their function evaluations (`polishF`), polishes not at
 #'   roundoff (`polishBad`), polishes stopped at the rounding floor of the model
 #'   function (`polishFloor`), error-failure restarts, replay mismatches, the
 #'   self-check's relative adjoint and primal replay errors, steps, method
-#'   switches and the maximum order.
+#'   switches and the maximum order, then the backward's x-only steps
+#'   (`xOnly`) and the steps of a sweep with an x size that were not x-only
+#'   (`xOnlyDense`), and the split solves' counters (`splitMis`, `tailF`,
+#'   `tailBad`, `tailP`, `tailRedo`, `tailFix`), then the block backward's steps
+#'   (`blockSteps`).
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
 .rxLsodaAdjOpt <- function(polish = NA_integer_, sched = NA_integer_, check = NA_integer_,
-                           blocks = NA_integer_) {
+                           blocks = NA_integer_, blockMap = NULL) {
   checkmate::assertIntegerish(polish, len = 1)
   .Call(`_rxode2_rxLsodaAdjOpt`, as.integer(polish), as.integer(sched), as.integer(check),
-        as.integer(blocks))
+        as.integer(blocks), if (is.null(blockMap)) NULL else as.integer(blockMap))
 }
 
 #' Seeded scalar discrete adjoint (one reverse sweep per subject)

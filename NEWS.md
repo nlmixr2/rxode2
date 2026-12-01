@@ -19,6 +19,12 @@
   objective.  `.rxLsodaAdjOpt(sched =, check =)` replays a recorded step
   schedule and checks the transpose against forward sensitivities.  Plain
   `liblsoda` solves are unchanged.
+- `method = "liblsodaadj"` can keep a plain solve and replay it as the forward
+  of a later solve (`rxode2AdjKeep()`; the seeded gradient is identical to the
+  one without replay), run LSODA on the leading block of a wider model and
+  integrate the trailing states along its steps, and transpose a
+  forward-sensitivity base `(x, S_1, ..., S_q)` with x-only and block-by-block
+  steps (`.rxLsodaAdjOpt(blocks =, blockMap =)`).  Off unless a caller asks.
 - `.rxAdjointSeeded()` returns the gradient of a scalar objective of the
   base states at the observations (one covector per observation) from one
   backward sweep per subject of the discrete-adjoint (`s`) methods, instead

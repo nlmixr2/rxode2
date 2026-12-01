@@ -1,5 +1,6 @@
-// The keep store's machinery (rk4s.cpp's, which includes this header).  Per subject P::nSlot
-// slots (0-1: class 0, the inner solves); per thread two scratch slots that stay hot
+// The keep stores' shared machinery: rk4s.cpp's and lsoda_adjoint.cpp's (both in
+// par_solve.cpp's unit).  Per subject P::nSlot slots (0-1: class 0, the inner solves) and AGQ
+// node slots nd (class c >= 2 keeps into nd[c - 2]); per thread two scratch slots that stay hot
 // while the thread solves one subject, the finished subject's record going to its slot once
 // (commit).  own: the thread whose scratch holds the subject (-1 none); lk guards that commit
 // (by its thread moving on, or by the next thread solving the subject).
@@ -8,9 +9,10 @@
 #ifndef ADJKEEP_H
 #define ADJKEEP_H
 #define ADJ_KEEP_THR 256
+#define ADJ_KEEP_NODES 4096   // node slots per subject
 template <class P> struct adjKeepStore {
   typedef typename P::Slot Slot;
-  struct Sub { Slot s[P::nSlot]; std::atomic<int> own{-1}, lk{0}; };
+  struct Sub { Slot s[P::nSlot]; std::vector<Slot> nd; std::atomic<int> own{-1}, lk{0}; };
   struct Thr {
     Slot s[2]; std::atomic<int> sub[2];
     Thr() { sub[0] = -1; sub[1] = -1; }
@@ -100,9 +102,25 @@ template <class P> struct adjKeepStore {
     sub[(size_t)s].own.store(tn, std::memory_order_release);
     return T.s[i];
   }
-  // f(slot) on K's slots (a replay's candidates)
+  // node slot c of K (grown on demand); NULL past ADJ_KEEP_NODES
+  static Slot *node(Sub &K, int c) {
+    if (c >= ADJ_KEEP_NODES) return NULL;
+    if (K.nd.size() <= (size_t)c) rxMemResize(adjointSweep, K.nd, (size_t)c + 1);
+    return &K.nd[(size_t)c];
+  }
+  // f(slot) on K's slots, then its node slots (a same-width replay's candidates)
   template <class F> static void eachSub(const Sub &K, F f) {
     for (const Slot &x : K.s) f(x);
+    for (const Slot &x : K.nd) f(x);
+  }
+  // f(slot) on K's slots, its node slots (a node's narrow solve), then thread tn's scratch
+  // of subject s (an extend replay's candidates)
+  template <class F> void eachX(const Sub &K, int tn, int s, F f) const {
+    for (const Slot &x : K.s) f(x);
+    for (const Slot &x : K.nd) f(x);
+    if (tn < 0) return;
+    const Thr &T = thr[(size_t)tn];
+    for (int i = 0; i < 2; ++i) if (T.sub[i] == s) f(T.s[i]);
   }
   // f(slot) on every slot
   template <class F> void each(F f) const {

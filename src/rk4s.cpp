@@ -9394,6 +9394,7 @@ struct rk4sKeptSlot {
   uint64_t gen = 0;
   long long acc = 0;          // subject slots: its share of _rxKeepAcc
   bool ok = false;
+  bool node = false;          // a node slot (adjKeep.h; slots 0-3: classes 0, 1, seeded)
 };
 #define RK4S_KEEP_SITES 16
 #define RK4S_KEEP_CAP ((size_t)1 << 20)   // doubles of stages per kept solve (8 MB)
@@ -9415,6 +9416,34 @@ static inline int rk4sFid(t_dydt m) {
   return 0;
 }
 static thread_local rk4sKeptSlot _rxKeepVerV;   // verify mode: the fresh solve's recording
+// a new node slot (class >= 2): recorded here, moved to node slot _rxKeepNdC of subject
+// _rxKeepNdSub by rk4sKeepEnd only once the record passed the budget
+static thread_local rk4sKeptSlot _rxKeepNdTmp;
+static thread_local int _rxKeepNdSub = -1;
+static thread_local size_t _rxKeepNdC = 0;
+// liblsoda's keep store (lsoda_adjoint.cpp, in par_solve.cpp's unit): n subjects (-1 frees),
+// verify mode, its bytes and counters
+extern "C" void lsKeepReset(int n);
+extern "C" void lsKeepVerify(int on);
+extern "C" void lsKeepCommitAll(void);
+extern "C" double lsKeepBytes(void);
+extern "C" void lsKeepStats(double *r, int reset);
+extern "C" void lsSplitSet(int what, t_dydt m, int n);
+extern "C" void lsPlainSet(int on);
+extern "C" void lsAdjXoSet(int on);
+#define LS_KEEP_NSTAT 16
+// extend replay [what 12 / 13]: a kept recording of the LEADING states replays into a wider
+// solve whose trailing states never feed them (liblsoda's split solves; the trailing states
+// are integrated along the kept steps, or are zero: mode 2, the caller's guarantee).
+// Thread value -1: the global one.  Another model's recording extends only when this
+// model's leading-state forward-map id [what 15 / 16] equals the recording model's id.
+// Mask [what 14]: par indices only the trailing states read (left out of the key of an
+// extend replay and of commits).
+static int _rxKeepXg = 0;
+static thread_local int _rxKeepXt = -1;
+static std::vector<int> _rxKeepMask;
+static t_dydt _rxKeepFidXM[RK4S_KEEP_FID];
+static int _rxKeepFidX[RK4S_KEEP_FID], _rxKeepFidXn[RK4S_KEEP_FID];
 static bool _rxReplayOn = false;
 static bool _rxKeepSeed = false;        // seeded solves keep into slot 3 [what 7]
 static int _rxKeepCls = 0;              // class of plain recordings [what 6]: -1 none
@@ -9437,6 +9466,29 @@ static inline void rk4sSiteCnt(int what) {
 static inline bool rk4sBitEq(const double *a, const double *b, size_t n) {
   return memcmp(a, b, sizeof(double) * n) == 0;
 }
+// par equal but at the masked indices and (op given) the covariate entries: the solve sets
+// those from the subject's data (in the key's data identity) before every use, so their
+// value at t0 is history
+static inline bool rk4sParEqM(const double *a, const double *b, size_t n,
+                              const rx_solving_options *op = NULL) {
+  if (rk4sBitEq(a, b, n)) return true;
+  if (_rxKeepMask.empty() && op == NULL) return false;
+  for (size_t i = 0; i < n; ++i) {
+    if (rk4sBitEq(a + i, b + i, 1)) continue;
+    if (std::binary_search(_rxKeepMask.begin(), _rxKeepMask.end(), (int)i)) continue;
+    bool cov = false;
+    if (op != NULL && op->do_par_cov)
+      for (int k = 0; k < op->ncov && !cov; ++k) cov = op->par_cov[k] - 1 == (int)i;
+    if (!cov) return false;
+  }
+  return true;
+}
+// the leading-state id of model m for a recording of nk states (0: none)
+static inline int rk4sFidX(t_dydt m, int nk) {
+  for (int i = 0; i < RK4S_KEEP_FID; ++i)
+    if (_rxKeepFidXM[i] == m && m != NULL) return _rxKeepFidXn[i] == nk ? _rxKeepFidX[i] : 0;
+  return 0;
+}
 // the store's budget: a slot holding acc doubles takes n; false (nothing changes) past it
 static inline bool rk4sKeepAccN(long long &acc, long long n) {
   long long cur = _rxKeepAcc.load();
@@ -9458,7 +9510,7 @@ static inline long long rk4sKeepDoubles(const rk4sKeptSlot &k) {
 struct rk4sKeepPol {
   typedef rk4sKeptSlot Slot;
   enum { nSlot = 4 };
-  static bool parEq(const double *a, const double *b, size_t n) { return rk4sBitEq(a, b, n); }
+  static bool parEq(const double *a, const double *b, size_t n) { return rk4sParEqM(a, b, n); }
   static void move(Slot &S, const Slot &T) {
     if (S.ok && S.gen > T.gen) return;
     const long long nd = rk4sKeepDoubles(T);
@@ -9513,20 +9565,29 @@ static thread_local std::vector<double> _rxKeepDatT;   // this solve's data iden
 // first), 7 seeded solves keep (n != 0) into slot 3, 8 stats site n, 10 forward-map id n of
 // `model` (0 clears; reset by 0 and 1), 11 verify mode n (tests).  Other values do nothing.
 extern "C" void rxode2AdjKeep(int what, t_dydt model, int n) {
+  // liblsoda's: 17 / 18 / 20 / 24 split solves, 19 x-only backward, 21 trial solves
+  if (what == 17 || what == 18 || what == 20 || what == 24) { lsSplitSet(what, model, n); return; }
+  if (what == 19) { lsAdjXoSet(n); return; }
+  if (what == 21) { lsPlainSet(n); return; }
   if (what <= 2) _rxReplaySkip = false;   // left set by a solve that did not return
-  if (what == 0 || what == 1)
+  if (what == 0 || what == 1) {
     for (int i = 0; i < RK4S_KEEP_FID; ++i) { _rxKeepFidM[i] = NULL; _rxKeepFid[i] = 0; }
+    for (int i = 0; i < RK4S_KEEP_FID; ++i) { _rxKeepFidXM[i] = NULL; _rxKeepFidX[i] = 0; _rxKeepFidXn[i] = 0; }
+    _rxKeepXg = 0; _rxKeepMask.clear();
+  }
   if (what == 0) {
     _rxKeepModel = NULL; _rxReplayOn = false; _rxKeepSeed = false; _rxKeepCls = 0; _rxKeepSite = 0;
     std::vector<rk4sKeptSub>().swap(_rxKs.sub);
     std::vector<adjKeepStore<rk4sKeepPol>::Thr>().swap(_rxKs.thr);
     _rxKeepAcc = 0;
+    lsKeepReset(-1);
   } else if (what == 1) {
     _rxKeepModel = model;
     _rxKeepSeed = false; _rxKeepCls = 0;
     if ((int)_rxKs.sub.size() != n) std::vector<rk4sKeptSub>(n < 0 ? 0 : (size_t)n).swap(_rxKs.sub);
     for (rk4sKeptSub &k : _rxKs.sub) {
       for (rk4sKeptSlot &s : k.s) { s.ok = false; s.acc = 0; }
+      for (rk4sKeptSlot &s : k.nd) { s.ok = false; s.acc = 0; }
       k.own = -1;
     }
     _rxKeepAcc = 0;
@@ -9535,20 +9596,25 @@ extern "C" void rxode2AdjKeep(int what, t_dydt model, int n) {
       t.sub[0] = t.sub[1] = -1;
       for (rk4sKeptSlot &s : t.s) { s.ok = false; s.acc = 0; }
     }
+    lsKeepReset(n);
   } else if (what == 2) {
     _rxReplayOn = _rxKeepModel != NULL;
     _rxKs.commitAll();
+    lsKeepCommitAll();
   } else if (what == 3) {
     _rxReplayOn = false;
   } else if (what == 5) {
     _rxKeepTcls = n;
   } else if (what == 6) {
     _rxKs.commitAll();
+    lsKeepCommitAll();
     _rxKeepCls = n;
   } else if (what == 7) {
     _rxKeepSeed = n != 0 && _rxKeepModel != NULL;
   } else if (what == 8) {
     _rxKeepSite = n;
+  } else if (what == 9) {
+    lsKeepVerify(n);
   } else if (what == 11) {
     _rxKeepVer = n != 0;
   } else if (what == 10 && model != NULL) {
@@ -9558,6 +9624,25 @@ extern "C" void rxode2AdjKeep(int what, t_dydt model, int n) {
       if (j < 0 && _rxKeepFidM[i] == NULL) j = i;
     }
     if (j >= 0) { _rxKeepFidM[j] = n != 0 ? model : NULL; _rxKeepFid[j] = n; }
+  } else if (what == 12) {
+    _rxKeepXt = n < -1 || n > 2 ? -1 : n;
+  } else if (what == 13) {
+    _rxKeepXg = n == 1 || n == 2 ? n : 0;
+  } else if (what == 14) {
+    if (n < 0) _rxKeepMask.clear();
+    else if (std::find(_rxKeepMask.begin(), _rxKeepMask.end(), n) == _rxKeepMask.end()) {
+      _rxKeepMask.push_back(n);
+      std::sort(_rxKeepMask.begin(), _rxKeepMask.end());
+    }
+  } else if ((what == 15 || what == 16) && model != NULL) {
+    int j = -1;
+    for (int i = 0; i < RK4S_KEEP_FID; ++i) {
+      if (_rxKeepFidXM[i] == model) { j = i; break; }
+      if (j < 0 && _rxKeepFidXM[i] == NULL) j = i;
+    }
+    if (j < 0) return;
+    if (what == 15) { _rxKeepFidXM[j] = n != 0 ? model : NULL; _rxKeepFidX[j] = n; _rxKeepFidXn[j] = 0; }
+    else if (_rxKeepFidXM[j] == model) _rxKeepFidXn[j] = n;
   }
 }
 // .Call (tests): rxode2AdjKeep with the model given by its trans
@@ -9578,9 +9663,11 @@ extern "C" SEXP _rxode2_rxAdjKeepVerStats(SEXP reset) {
 }
 // .Call: kept, replayed, missed, aborted, plain solve s / count, seeded solve s / count, the
 // store's bytes, (index 9 unused), largest recording bytes, then per site (replayed, missed,
-// aborted); reset = TRUE zeroes the counters
+// aborted), then liblsoda's LS_KEEP_NSTAT counters (kept, replayed, missed, aborted, verified
+// equal, verified different, extend replays, split solves, then slaved-corrector and x-only
+// counters); reset = TRUE zeroes the counters
 extern "C" SEXP _rxode2_rxAdjKeepStats(SEXP reset) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 11 + 3 * RK4S_KEEP_SITES));
+  SEXP r = PROTECT(Rf_allocVector(REALSXP, 11 + 3 * RK4S_KEEP_SITES + LS_KEEP_NSTAT));
   for (int i = 0; i < 8; ++i) REAL(r)[i] = (double)_rxKeepCnt[i].load();
   REAL(r)[9] = (double)_rxKeepCnt[8].load(); REAL(r)[10] = (double)_rxKeepCnt[9].load();
   REAL(r)[4] *= 1e-9; REAL(r)[6] *= 1e-9;
@@ -9591,7 +9678,10 @@ extern "C" SEXP _rxode2_rxAdjKeepStats(SEXP reset) {
                 s.ivN.capacity() + s.ivY.capacity() + s.ivY0.capacity() + s.rows.capacity() +
                 s.par.capacity());
   });
-  REAL(r)[8] = b;
+  for (const rk4sKeptSub &k : _rxKs.sub)
+    b += (double)(k.nd.capacity() * sizeof(rk4sKeptSlot));   // node slot headers
+  REAL(r)[8] = b + lsKeepBytes();
+  lsKeepStats(REAL(r) + 11 + 3 * RK4S_KEEP_SITES, Rf_asLogical(reset) == 1);
   if (Rf_asLogical(reset) == 1) {
     for (int i = 0; i < 10; ++i) _rxKeepCnt[i] = 0;
     for (int i = 0; i < 3 * RK4S_KEEP_SITES; ++i) _rxKeepSiteCnt[i] = 0;
@@ -9642,6 +9732,29 @@ static bool rk4sKeyEq(const rk4sKeptSlot &k, rx_solve *rx, rx_solving_options *o
 static inline bool rk4sKeepIsModel(t_dydt m) { return m != NULL && m == _rxKeepModel; }
 static inline int rk4sKeepCls() { return _rxKeepTcls >= -1 ? _rxKeepTcls : _rxKeepCls; }
 static inline bool rk4sKeepReplayOn() { return _rxReplayOn && !_rxReplaySkip; }
+static inline int rk4sKeepXMode() { return _rxKeepXt >= 0 ? _rxKeepXt : _rxKeepXg; }
+// liblsoda keep / replay (lsoda_adjoint.cpp) runs on this store's control and counters.
+// Returns bit 1: keep this plain solve of `model` (class *cls: 0 slots 0-1, 1 slot 2, >= 2 node
+// c - 2: the subject's node slots, not the thread scratch, which holds the eta-hat record),
+// bit 2: replay on (this thread's extend mode, what 12, else the global replay);
+// *xMode: the extend mode (what 12 / 13); 0 when the subject is out of the store's range
+static int rk4sKeepCtlLs(t_dydt model, int adj, int solveid, int *cls, int *xMode) {
+  *xMode = rk4sKeepXMode();
+  if (solveid < 0 || solveid >= (int)_rxKs.sub.size()) return 0;
+  const int c = rk4sKeepCls();
+  *cls = c;
+  const bool replay = (_rxKeepXt >= 0 ? _rxKeepXt >= 1 : _rxReplayOn) && !_rxReplaySkip;
+  return ((!adj && rk4sKeepIsModel(model) && c >= 0) ? 1 : 0) | (replay ? 2 : 0);
+}
+// what: 0 kept, 1 replayed, 2 missed, 3 aborted (1-3 also count at the stats site)
+static void rk4sKeepCntLs(int what) {
+  _rxKeepCnt[what]++;
+  if (what >= 1) rk4sSiteCnt(what - 1);
+}
+static void rk4sKeepTimeLs(int adj, long long ns) {
+  _rxKeepCnt[adj ? 6 : 4] += ns;
+  _rxKeepCnt[adj ? 7 : 5]++;
+}
 // a slot's recording memory released (not kept)
 static inline void rk4sKeepFree(rk4sKeptSlot &k) {
   k.ok = false;
@@ -9667,7 +9780,7 @@ static __attribute__((noinline)) void rk4sKeepBegin(rx_solve *rx, rx_solving_opt
                                                     bool &keepA, const rk4sKeptSlot *&repS, rk4s_rec &rec) {
   const bool replay = rk4sKeepReplayOn();
   const int cls = rk4sKeepCls();
-  const bool kPlain = !adj && rk4sKeepIsModel(model) && (cls == 0 || cls == 1), kSeed = adj && _rxKeepSeed;
+  const bool kPlain = !adj && rk4sKeepIsModel(model) && cls >= 0, kSeed = adj && _rxKeepSeed;
   if (!(replay || kPlain || kSeed)) return;
   if (solveid < 0 || solveid >= (int)_rxKs.sub.size() || op->stiff2 > 0 || T.rosenbrock ||
       T.implicitRK || nAll != nRec || nAll != eff || !rk4sKeepEvOk(rx, op, ind)) {
@@ -9708,6 +9821,15 @@ static __attribute__((noinline)) void rk4sKeepBegin(rx_solve *rx, rx_solving_opt
     keepS = &K.s[3]; keepA = true;
   } else if (kPlain && cls == 1) {
     keepS = &K.s[2];
+  } else if (kPlain && cls >= 2) {
+    if (cls - 2 >= ADJ_KEEP_NODES) return;
+    if (K.nd.size() > (size_t)(cls - 2)) {
+      keepS = &K.nd[(size_t)(cls - 2)];
+    } else {   // a new node slot: recorded on the stand-in, created once the budget passed
+      keepS = &_rxKeepNdTmp;
+      _rxKeepNdSub = solveid; _rxKeepNdC = (size_t)(cls - 2);
+    }
+    keepS->node = true;
   } else if (kPlain) {
     if (tn >= 0) {
       keepS = &_rxKs.scratch(rx, solveid, tn);
@@ -9794,9 +9916,11 @@ static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_sol
   long long b = 8LL * (long long)kr.a.size();
   _rxKeepCnt[8] += b;
   for (long long m = _rxKeepCnt[9].load(); b > m && !_rxKeepCnt[9].compare_exchange_weak(m, b);) {}
-  // a subject slot (class 1, seeded) that keeps nothing is freed (below); the thread
+  // a subject slot (class 1, seeded, node) that keeps nothing is freed (below): a node slot
+  // per subject and node would otherwise hold its recording past the budget; the thread
   // scratches keep their capacity (hot by design)
-  const bool sub = !_rxKs.sub.empty() && keepS >= &_rxKs.sub.front().s[0] && keepS <= &_rxKs.sub.back().s[3];
+  const bool sub = keepS->node ||
+    (!_rxKs.sub.empty() && keepS >= &_rxKs.sub.front().s[0] && keepS <= &_rxKs.sub.back().s[3]);
   if (solveOk && ind->n_all_times == keepS->nTimes && keepS->ivN.size() * 2 == keepS->iv.size()) {
     rxMemResize(adjointKeep, keepS->rows, (size_t)ind->n_all_times * nRec);
     for (int k = 0; k < ind->n_all_times; ++k)
@@ -9810,6 +9934,13 @@ static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_sol
     const bool ver = keepS == &_rxKeepVerV;
     if ((keepA || nd <= (long long)(RK4S_KEEP_CAP + keepS->rows.size())) &&
         (ver || rk4sKeepAcc(*keepS, nd))) {
+      if (keepS == &_rxKeepNdTmp) {   // a new node slot: created now, with the share just taken
+        rk4sKeptSlot &D = *_rxKs.node(_rxKs.sub[(size_t)_rxKeepNdSub], (int)_rxKeepNdC);
+        rk4sKeepAcc(D, 0);   // (a slot made meanwhile: its share returns)
+        std::swap(D, _rxKeepNdTmp);
+        rk4sKeepFree(_rxKeepNdTmp);
+        keepS = &D;
+      }
       keepS->gen = ++_rxKeepGen;
       keepS->ok = !keepA;
       keepFin = keepA;

@@ -162,6 +162,7 @@ tam@wri.com
 	if (itask == 4 || itask == 5) \
 		if (ihit) \
 			*t = tcrit; \
+	_rxC(retYh) = 1; \
 	ctx->state = 2; \
 	return ctx->state; \
 }
@@ -182,6 +183,7 @@ tam@wri.com
 		return ctx->state; \
 	} \
 	*t = tout; \
+	_rxC(retYh) = 0; \
 	ctx->state = 2; \
 	return ctx->state; \
 }

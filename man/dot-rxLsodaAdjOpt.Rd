@@ -8,7 +8,8 @@
   polish = NA_integer_,
   sched = NA_integer_,
   check = NA_integer_,
-  blocks = NA_integer_
+  blocks = NA_integer_,
+  blockMap = NULL
 )
 }
 \arguments{
@@ -34,6 +35,14 @@ as \code{x} in \code{liblsodaadj} solves, \code{0} off (full Jacobian).  \code{c
 S blocks to \code{q}; later states get their own finite-difference block.  Used
 only when the block matrix costs at most half the function evaluations of the
 full one.  The polish still converges to the same corrector root.}
+
+\item{blockMap}{the backward's layout of a pruned \verb{(x, S_1, ..., S_q)} adjoint
+base (the forward-sensitivity pruning drops the structurally zero rows of
+each \code{S_k}): one integer per base state, \code{b * nx + i} for block \code{b} (0 is
+\code{x}) and \code{x} row \code{i} of \code{x}, zero-based; the first \code{nx} states are \code{x} itself.
+A map that does not fit the base (another length, a repeated entry, \code{-1})
+leaves the whole-blocks layout.  \code{NULL} keeps the setting; an empty vector
+(\code{integer(0)}) clears it.}
 }
 \value{
 a named numeric vector: the previous \code{polish}, \code{sched}, \code{check} and
@@ -42,7 +51,11 @@ a named numeric vector: the previous \code{polish}, \code{sched}, \code{check} a
 roundoff (\code{polishBad}), polishes stopped at the rounding floor of the model
 function (\code{polishFloor}), error-failure restarts, replay mismatches, the
 self-check's relative adjoint and primal replay errors, steps, method
-switches and the maximum order.
+switches and the maximum order, then the backward's x-only steps
+(\code{xOnly}) and the steps of a sweep with an x size that were not x-only
+(\code{xOnlyDense}), and the split solves' counters (\code{splitMis}, \code{tailF},
+\code{tailBad}, \code{tailP}, \code{tailRedo}, \code{tailFix}), then the block backward's steps
+(\code{blockSteps}).
 }
 \description{
 Options of the polished liblsoda corrector and the liblsodaadj recorder

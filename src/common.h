@@ -45,6 +45,7 @@ struct lsoda_common_t {
 	   wm[lead+i][1..nt], identity on the zero states.  blkWm: wm holds this form;
 	   blkFull: the next prja is full (a fresh block P failed LSODA's corrector). */
 	int      blkNx, blkQ, blkZ, blkWm, blkFull;
+	int      retYh;    /* the last return of lsoda(): 1 y = yh[1] (at tn / tcrit), 0 intdy at tout */
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
 	void * memory;
