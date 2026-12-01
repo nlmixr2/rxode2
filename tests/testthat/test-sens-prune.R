@@ -243,6 +243,20 @@ rxTest({
     expect_true(.sn("aux", "eta.k") %in% .sens(.m))
   })
 
+  test_that("the per-state jump list uses compartment numbers", {
+    .m <- rxode2("
+    d/dt(depot)  <- -ka * depot
+    d/dt(center) <-  ka * depot - ke * center
+    rx__sens_center_BY_ka__(0) <- 0
+    d/dt(rx__sens_depot_BY_ka__)  <- -depot - ka * rx__sens_depot_BY_ka__
+    d/dt(rx__sens_center_BY_ka__) <-  depot + ka * rx__sens_depot_BY_ka__ - ke * rx__sens_center_BY_ka__
+    ")
+    .pm <- .m$eventSensInfo$map$pruned
+    expect_false(is.null(.pm))
+    .st <- rxModelVars(.m)$state
+    expect_equal(.st[.pm$cmt + 1L], c("rx__sens_depot_BY_ka__", "rx__sens_center_BY_ka__"))
+  })
+
   test_that("indLin second order keeps its jump map", {
     .txt <- "ka <- exp(tka + e1); cl <- exp(tcl + e2); v <- exp(tv)
     d/dt(depot) <- -ka * depot

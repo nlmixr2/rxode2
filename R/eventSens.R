@@ -358,6 +358,20 @@
   TRUE
 }
 
+#' Is a 2nd-order map a symmetric (unordered pair) build?
+#'
+#' @param map2 2nd-order map rows, or `NULL`.
+#' @param ns number of states.
+#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set.
+#' @noRd
+.rxEventSensSymmetric2 <- function(map2, ns) {
+  if (is.null(map2) || nrow(map2) == 0L) {
+    return(FALSE)
+  }
+  .q <- unique(map2$q)
+  setequal(unique(map2$p), .q) && nrow(map2) == ns * length(.q) * (length(.q) + 1L) %/% 2L
+}
+
 #' Jump map for a pruned sensitivity layout
 #'
 #' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the
@@ -375,7 +389,8 @@
 #'   state, 0-based compartments, every order), or `NULL` when not addressable.
 #' @noRd
 .rxEventSensPrunedMap <- function(mv, map, states) {
-  .ord <- mv$stateOrd
+  ## compartment numbers: mv$state is in compartment order (stateOrd is not)
+  .ord <- stats::setNames(seq_along(mv$state), mv$state)
   .ns <- length(states)
   if (.ns == 0L || anyNA(.ord[states]) || !identical(unname(.ord[states]), seq_len(.ns))) {
     return(NULL)
@@ -455,7 +470,10 @@
       length(.mv$indLin) == 0L &&
         !.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)
     ) {
-      return(.rxEventSensPrunedMap(.mv, map, .mv$normal.state))
+      .pr <- .rxEventSensPrunedMap(.mv, map, .mv$normal.state)
+      if (!is.null(.pr) || .rxEventSensSymmetric2(map$map2, map$nState)) {
+        return(.pr)
+      }
     }
     return(map)
   }
@@ -516,7 +534,10 @@
     length(.mv$indLin) == 0L &&
       !.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)
   ) {
-    return(.rxEventSensPrunedMap(.mv, map, .odeStates))
+    .pr <- .rxEventSensPrunedMap(.mv, map, .odeStates)
+    if (!is.null(.pr) || .rxEventSensSymmetric2(.map2, length(.odeStates))) {
+      return(.pr)
+    }
   }
   list(
     states = .odeStates,
