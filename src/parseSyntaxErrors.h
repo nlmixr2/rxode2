@@ -197,7 +197,7 @@ static inline void printErrorLineHighlight1(Parser *p, char *buf, char *after, i
 }
 
 static inline int printErrorLineHighligt2afterCol(Parser *p, char *buf, char *after, int len, int col) {
-  if (!col || col == len) return 0;
+  if (col < 0) return 0;
   for (int i = 0; i < col; i++){
     sAppend(&sbErr1, " ");
     if (firstErrD == 0) {
@@ -228,9 +228,12 @@ static inline int printErrorLineHighligt2afterCol(Parser *p, char *buf, char *af
 }
 
 static inline void printErrorLineHighligt2after(Parser *p, char *buf, char *after, int len) {
-  int col = 0, lenv = strlen(after);
-  while (col != len && strncmp(buf + col, after, lenv) != 0) col++;
-  if (col == len) col = 0;
+  /* the last occurrence that ends at or before the error column, so an
+     earlier copy of the same text on the line is not underlined; -1 if none */
+  int col = -1, lenv = strlen(after);
+  for (int c = 0; c + lenv <= p->user.loc.col && c + lenv <= len; c++) {
+    if (strncmp(buf + c, after, lenv) == 0) col = c;
+  }
   if (!printErrorLineHighligt2afterCol(p, buf, after, len, col)) {
     for (int i = 0; i < p->user.loc.col; i++){
       sAppend(&sbErr1, " ");

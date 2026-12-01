@@ -35,3 +35,13 @@ test_that("a syntax error names the text it follows and underlines it with ~", {
                fixed = TRUE)
   expect_match(conditionMessage(.r$err), "~~~^", fixed = TRUE)
 })
+
+test_that("the ~ underline starts at the text just before the error", {
+  ## an earlier copy of the same text on the line is not underlined
+  .r <- .syntaxErrorReport("d = baz + bar baz")
+  expect_match(conditionMessage(.r$err), "\n                    ~~~^", fixed = TRUE)
+  ## text at column 0 is found too
+  .r <- .syntaxErrorReport("x = 1\nx = x x")
+  expect_match(conditionMessage(.r$err), "rxode2 syntax error after 'x'",
+               fixed = TRUE)
+})
