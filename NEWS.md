@@ -448,6 +448,11 @@
   and reused by the next solve of the same size.  A
   100,000-subject solve of a one-state model is about twice as fast (#1745).
 
+- `rxSolve()` now leaves `indOwnAlloc` to the model by default (`NA`, as
+  `rxControl()` documents): only a model that pushes events (`evid_()`,
+  `bolus()`, ...) gets per-subject arrays, so other models skip a per-subject
+  allocation and free (#1745).
+
 ## Bug fixes
 
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,

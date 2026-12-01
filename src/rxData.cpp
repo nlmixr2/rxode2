@@ -7881,8 +7881,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // closed.  A model that pushes its own events cannot work that way: the
     // event it decides on at an observation has to be applied before the solver
     // moves past that observation (rxode2#1214).
-    // Keyed on the PARSER flag, not op->indOwnAlloc: rxSolve.default() defaults
-    // indOwnAlloc to TRUE, so that would disable dense output for every model
+    // Keyed on the PARSER flag, not op->indOwnAlloc: a caller can ask for
+    // indOwnAlloc = TRUE, which would then disable dense output for any model
     // -- including the delay() models whose history needs it.
     //
     // delay() needs that dense output (a non-dense method records no history

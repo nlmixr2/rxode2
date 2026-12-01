@@ -36,4 +36,19 @@ rxTest({
     .rref <- rxSolve(.m, .p, .e, indOwnAlloc = FALSE)
     expect_equal(.r$cp, .rref$cp, tolerance = 1e-8)
   })
+
+  test_that("rxSolve() lets the model decide indOwnAlloc by default (#1745)", {
+    expect_true(is.na(formals(rxSolve.default)$indOwnAlloc))
+    .r <- rxSolve(.m, .p, .e)
+    .rref <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
+    expect_equal(.r$cp, .rref$cp, tolerance = 1e-8)
+    # a model that pushes doses still gets its own arrays
+    .mp <- rxode2({
+      d/dt(central) <- -kel * central
+      if (t >= 1 && t < 1.5) bolus(10, 1, 0, 0, 0)
+    })
+    .ep <- et(seq(0, 4, by = 1))
+    .dflt <- rxSolve(.mp, c(kel = 0.1), .ep, inits = c(central = 0))
+    expect_gt(.dflt$central[.dflt$time == 4], 0)
+  })
 })
