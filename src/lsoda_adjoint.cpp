@@ -341,21 +341,10 @@ extern "C" void lsAdjEvPost(rx_solving_options_ind *ind, rx_solving_options *op,
   lsSJRecI.push_back(lsSJI);
 }
 
-extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind) {
-  const bool rec = lsAdjActive;
-  if (rec && lsSJWant) lsSJLoad(op, ind);
-  struct lsoda_common_t *c = ctx->common;
-  c->adjInit = rec ? lsAdjInitStep : NULL;
-  c->adjPush = rec ? lsAdjPushStep : NULL;
-  c->adjRestart = rec ? lsAdjRestartStep : NULL;
-  c->adjForce = (rec && _lsAdjSchedMode == 2) ? lsAdjForce : NULL;
-  c->polish = (_lsAdjPolishMode == 1 || (_lsAdjPolishMode < 0 && rec)) ? 1 : 0;
-  c->nErr = op->errNeq;
-  c->polHl0 = 0.0;
-  // block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
-  // a slotted expansion's trailing rx__sens_* slots have zero derivative
+// block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
+// a slotted expansion's trailing rx__sens_* slots have zero derivative
+static void lsAdjBlockLayout(struct lsoda_common_t *c, const int neq, rx_solving_options *op) {
   c->blkNx = c->blkQ = c->blkZ = c->blkWm = c->blkFull = 0;
-  const int neq = ctx->neq;
   const bool adj = op->adjoint && op->adjNbase > 0 && op->adjNbase <= neq;
   const int lead = adj ? op->adjNbase : neq;
   const int nx = _lsAdjBlockNx > 0 ? _lsAdjBlockNx : (_lsAdjBlockNx < 0 && adj ? lead : 0);
@@ -370,6 +359,20 @@ extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *o
     const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
     if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
   }
+}
+
+extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind) {
+  const bool rec = lsAdjActive;
+  if (rec && lsSJWant) lsSJLoad(op, ind);
+  struct lsoda_common_t *c = ctx->common;
+  c->adjInit = rec ? lsAdjInitStep : NULL;
+  c->adjPush = rec ? lsAdjPushStep : NULL;
+  c->adjRestart = rec ? lsAdjRestartStep : NULL;
+  c->adjForce = (rec && _lsAdjSchedMode == 2) ? lsAdjForce : NULL;
+  c->polish = (_lsAdjPolishMode == 1 || (_lsAdjPolishMode < 0 && rec)) ? 1 : 0;
+  c->nErr = op->errNeq;
+  c->polHl0 = 0.0;
+  lsAdjBlockLayout(c, ctx->neq, op);
 }
 
 extern "C" SEXP _rxode2_rxLsodaAdjOpt(SEXP polishS, SEXP schedS, SEXP checkS, SEXP blocksS) {
