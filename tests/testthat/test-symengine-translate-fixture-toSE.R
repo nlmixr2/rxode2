@@ -94,10 +94,14 @@ rxTest({
       "exp(_a)"
     )
     expect_true(all(is.na(.rxToSEC(.declined))))
+    .pub <- function(x) {
+      tryCatch(rxToSE(x), error = function(e) "error")
+    }
     for (.x in .declined) {
-      .r <- withr::with_options(list(rxode2.symengineC = TRUE), .rToSE(.x))
-      .w <- withr::with_options(list(rxode2.symengineC = FALSE), .rToSE(.x))
+      .r <- withr::with_options(list(rxode2.symengineC = TRUE), .pub(.x))
+      .w <- withr::with_options(list(rxode2.symengineC = FALSE), .pub(.x))
       expect_identical(.r, .w, info = .x)
+      expect_false(is.na(.r), info = .x)
     }
     ## what both parse the same way is still translated in C, identically
     .kept <- c(
