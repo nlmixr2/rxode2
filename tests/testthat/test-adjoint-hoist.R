@@ -1,5 +1,5 @@
 test_that("kernel lines: parameter-only subexpressions left inline are hoisted, same trees", {
-  .h <- rxode2:::.rxAdjointHoistInline
+  .h <- utils::getFromNamespace(".rxAdjointHoistInline", "rxode2")
   ln <- c("rx_expr_17=(rx_expr_10)*rx__vjpL_8__",
     "d/dt(x)=(-rx_expr_29-exp(rx_expr_30-(rx_expr_27)))*L1+(rx_expr_29*rx_expr_14+exp(rx_expr_30-(rx_expr_27))*rx_expr_14)*center",
     "d/dt(z)=(-4+rx_expr_0)*y+rnorm()*y", "d/dt(w)=0", "d/dt(v)=(-rx_expr_0)*y")
@@ -83,7 +83,7 @@ rxTest({
     # several subjects with their own parameters, one and two threads
     ev3 <- et(amt = 320, cmt = "depot") |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24)) |> et(id = 1:3)
     pm <- data.frame(id = 1:3, tka = c(0.3, 0.1, 0.5), tcl = c(1, 1.2, 0.8), tv = 3, etacl = c(0.1, -0.1, 0), etav = -0.05)
-    cv <- list(.cA, .cA * 0.5, .cA[nrow(.cA):1, ])
+    cv <- list(.cA, .cA * 0.5, .cA[rev(seq_len(nrow(.cA))), ])
     r3 <- function(kern, cores) {
       if (kern) {
         .un <- .rxAdjointRegister(kernels = list(lean = kl))
