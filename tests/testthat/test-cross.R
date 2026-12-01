@@ -132,6 +132,17 @@ rxTest({
     expect_equal(.last$tDown, .down, tolerance = 1e-6)
   })
 
+  test_that("a crossing may depend on an earlier one", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossTime(x - 1, 1)
+      b <- crossTime(x - a - 1, 1)
+    })
+    .s <- rxSolve(m, et(c(0, 1.5, 3)))
+    expect_equal(.s$a[3], 1, tolerance = 1e-6)
+    expect_equal(.s$b[3], 2, tolerance = 1e-6)
+  })
+
   test_that("crossTime() is an ordinary prediction of a ui endpoint", {
     f <- function() {
       ini({

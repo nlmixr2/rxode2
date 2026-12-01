@@ -1970,6 +1970,7 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
   int _isDurFlag = _isDur & 1;
 
   if (!_ind->indOwnAlloc) return 0; // safety: only works with owned arrays
+  if (rxCrossProbing()) return 0; // a crossing probe is not a model evaluation
 
   rx_solve *rx = &rx_global;
 
@@ -6219,8 +6220,11 @@ struct rxTteHook {
   rx_solving_options_ind *ind;
   int hist;
   int hit; // an event ended the record before its extra dose
-  rxTteHook(rx_solve *rx, rx_solving_options_ind *ind0, int neq)
-    : n(rxTteN()), nc(rxCrossN()), subj((int)(ind0 - rx->subjects)), xs(0.0),
+  // f: the dydt() (or dydt_liblsoda()) being solved; crossings are only probed
+  // for the model the solve was set up with, whose calc_lhs() is rxode2's
+  rxTteHook(rx_solve *rx, rx_solving_options_ind *ind0, int neq, DL_FUNC f)
+    : n(rxTteN()),
+      nc(f == (DL_FUNC)dydt || f == (DL_FUNC)dydt_liblsoda ? rxCrossN() : 0), subj((int)(ind0 - rx->subjects)), xs(0.0),
       ys(n + nc > 0 ? neq : 0), ind(ind0), hist(0), hit(0) {
     if (n > 0) rxTteSubjectInit(ind, subj);
     if (nc > 0) rxCrossSubjectInit(subj);
@@ -6422,7 +6426,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   }
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
   ind->solvedIdx = 0;
-  rxTteHook _tte(rx, ind, neq[0]);
+  rxTteHook _tte(rx, ind, neq[0], (DL_FUNC)dydt_liblsoda);
   rxTteInteg _tteInteg = rxTteLsodaInteg(ctx, op, ind, neq);
   for(i=0; i< ind->n_all_times; i++) {
     ind->idx=i;
@@ -8193,7 +8197,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     rxSolverFail(ind);
     return;
   }
-  rxTteHook _tte(rx, ind, eff);
+  rxTteHook _tte(rx, ind, eff, (DL_FUNC)c_dydt);
   rxTteInteg _tteInteg = [&](double *y, double t0, double t1) {
     _tte.rewindHistory();
     if (isSameTimeDop(t0, t1)) return;

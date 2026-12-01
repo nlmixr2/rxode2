@@ -61,6 +61,7 @@ extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
 extern "C" void rxCrossSetN(int n);
 extern "C" int rxCrossN(void);
+extern "C" void rxCrossAlloc(int nSize);
 extern "C" void rxTteSsAtol(double *ssAtol, int neq);
 
 // rxSolve(ssCmt=): 1 for each state the steady-state advance leaves out; empty
@@ -8423,6 +8424,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       }
       rxSolveDat->nSize = (uint32_t)nSizeLong;
     }
+    // crossTime()/crossValue() state of every subject and simulation
+    rxCrossAlloc((int)rxSolveDat->nSize);
     if (rx->input_mixnum && rx->nsim > 1) {
       rxSolveFree();
       stop(_("with mixnum or mixunif specified, cannot simulate %u simulations"),

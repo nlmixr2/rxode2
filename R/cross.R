@@ -10,8 +10,10 @@
 #' that goes back between two records is not seen (add sampling times when
 #' `expr` can cross and return between them). A crossing needs `expr` to move
 #' from one side of 0 to the other, so being on the crossed side at the
-#' subject's first record is not one; a dose that moves `expr` across crosses
-#' at the dose time.
+#' subject's first record is not one (reaching 0 from the other side is); a
+#' dose that moves `expr` across crosses at the dose time. The values are meant
+#' for model outputs: inside `d/dt()` they change at the record after the
+#' crossing, not at the crossing itself.
 #'
 #' @param expr expression in the model's variables; its crossing of 0 is
 #'   located.

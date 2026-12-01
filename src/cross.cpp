@@ -26,7 +26,6 @@ struct rxCrossState {
 
 static int _rxCrossN = 0;
 static std::vector<rxCrossState> _rxCrossSt;
-static uint32_t _rxCrossNsub = 0;
 
 extern "C" int rxCrossN(void) {
   return _rxCrossN;
@@ -36,7 +35,6 @@ extern "C" int rxCrossN(void) {
 extern "C" void rxCrossSetN(int n) {
   _rxCrossN = n < 0 ? 0 : n;
   _rxCrossSt.clear();
-  _rxCrossNsub = 0;
 }
 
 static rxCrossState *rxCrossGet(int subj, int k) {
@@ -45,20 +43,14 @@ static rxCrossState *rxCrossGet(int subj, int k) {
   return &_rxCrossSt[i];
 }
 
-// The subject count is fixed for the whole solve, so this resizes once
-static void rxCrossAlloc(rx_solve *rx) {
-  uint32_t n = rx->nsub * rx->nsim;
-  if (n == 0) n = rx->nsub;
-  if (_rxCrossNsub == n && _rxCrossSt.size() == (size_t)n * (size_t)_rxCrossN) return;
-  _rxCrossSt.assign((size_t)n * (size_t)_rxCrossN, rxCrossState());
-  _rxCrossNsub = n;
+// Sized once per rxSolve() setup, before any thread solves a subject
+extern "C" void rxCrossAlloc(int nSize) {
+  if (_rxCrossN == 0) return;
+  _rxCrossSt.assign((size_t)(nSize > 0 ? nSize : 0) * (size_t)_rxCrossN, rxCrossState());
 }
 
 void rxCrossSubjectInit(int subj) {
   if (_rxCrossN == 0) return;
-  rx_solve *rx = getRxSolve2_();
-#pragma omp critical(rxCrossAllocCrit)
-  rxCrossAlloc(rx);
   for (int k = 1; k <= _rxCrossN; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     if (st == NULL) continue;
@@ -73,13 +65,17 @@ void rxCrossSubjectInit(int subj) {
 static thread_local double *_rxCrossProbeG = NULL;
 static thread_local double *_rxCrossProbeD = NULL;
 
+// No in-model event is pushed while probing (see _rxPushDose())
+extern "C" int rxCrossProbing(void) {
+  return _rxCrossProbeG != NULL;
+}
+
+// The value at t, given the crossings located so far (also while probing, so
+// one crossing may depend on another)
 extern "C" double _rxCross(int cSub, double t, int what, int k, double g, double dir) {
-  if (_rxCrossProbeG != NULL) {
-    if (k >= 1 && k <= _rxCrossN) {
-      _rxCrossProbeG[k - 1] = g;
-      _rxCrossProbeD[k - 1] = dir;
-    }
-    return what == 0 ? NA_REAL : g;
+  if (_rxCrossProbeG != NULL && k >= 1 && k <= _rxCrossN) {
+    _rxCrossProbeG[k - 1] = g;
+    _rxCrossProbeD[k - 1] = dir;
   }
   rxCrossState *st = rxCrossGet(cSub, k);
   if (st == NULL || !st->crossed || t < st->tau) return what == 0 ? NA_REAL : g;
@@ -131,7 +127,12 @@ void rxCrossStart(rx_solving_options_ind *ind, int subj, double xs, double *ys) 
   for (int k = 1; k <= _rxCrossN; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     double gk = g[k - 1];
-    if (st == NULL || st->crossed || ISNAN(gk)) continue;
+    if (st == NULL || st->crossed) continue;
+    if (ISNAN(gk)) {
+      // a missing value breaks the trajectory: the next one starts afresh
+      st->have = 0;
+      continue;
+    }
     if (st->have && rxCrossTransition(st->gLast, gk, dir[k - 1])) {
       st->crossed = 1;
       st->tau = xs;
@@ -178,7 +179,11 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
   for (int k = 1; k <= _rxCrossN; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     double g1 = g[k - 1];
-    if (st == NULL || st->crossed || ISNAN(g1)) continue;
+    if (st == NULL || st->crossed) continue;
+    if (ISNAN(g1)) {
+      st->have = 0;
+      continue;
+    }
     if (st->have && rxCrossTransition(st->gLast, g1, dir[k - 1])) {
       st->crossed = 1;
       if (g1 == 0.0 || !(xout > xs)) {
