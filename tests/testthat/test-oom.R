@@ -1237,3 +1237,30 @@ rxTest({
     expect_equal(.par$thetaMat, .ser$thetaMat)
   })
 })
+
+test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1988)", {
+  rxTest({
+    .m <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    .ev <- et(seq(0, 24, by = 4)) |> et(amt = 100) |> et(id = 1:6)
+    .nsolve <- numeric(0)
+    .cores <- numeric(0)
+    .install <- .rxGpuSolveInstall
+    local_mocked_bindings(.rxGpuSolveInstall = function(object, ctl, nsolve, ...) {
+      .nsolve <<- c(.nsolve, nsolve)
+      .cores <<- c(.cores, ctl$cores)
+      .install(object, ctl, nsolve, ...)
+    })
+    .solve <- function(...) {
+      suppressMessages(rxSolve(.m, c(k = 0.1), .ev, method = "gpuT54", gpuBackend = "cpu", cores = 1L, ...))
+    }
+    .chunk <- .solve(file = tempfile("rxGpuChunk"), chunkSize = 2)
+    ## each chunk sized for its own 2 subjects, with the caller's cores
+    expect_equal(.nsolve, c(2, 2, 2))
+    expect_equal(.cores, c(1, 1, 1))
+    .full <- .solve()
+    .d <- as.data.frame(.chunk)
+    expect_equal(.d$A, .full$A, tolerance = 1e-8)
+  })
+})

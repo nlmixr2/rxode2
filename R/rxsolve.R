@@ -4395,8 +4395,11 @@ rxSolve.default <- function(
       ))
     }
     # serves this solve's setup (and its ind_solve() re-solves); a solve set up
-    # without it, from C or for another model, uses the host counterpart
-    .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+    # without it, from C or for another model, uses the host counterpart.  A
+    # chunked solve (file=) installs per chunk, for that chunk's subjects
+    if (is.null(.ctl$file)) {
+      .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+    }
   }
   # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
   # carried through a steady-state dose (the solver also fails such a subject,
