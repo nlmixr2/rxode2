@@ -313,6 +313,7 @@ SEXP _rxode2_rxAdjOpLay(void);
 SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpLeanSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
 SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -384,6 +385,9 @@ void rxOptionsIni(void);
 /* void rxOptionsIniFocei(void); */
 
 void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
+void rxode2AdjKernDydt0(int *neq, double t, double *y, double *dy);
+void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy);
+void rxode2AdjKernNoop(void);
 double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 double _rxDoseTime(double t, unsigned int id, rx_solve *rx);
 double _rxLagTime(double t, unsigned int id, rx_solve *rx);
@@ -730,8 +734,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjPairSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjPairSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjVjpLeanSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpLeanSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjVjpPairXSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpPairXSet, R_NilValue, R_NilValue));
+  SEXP rxode2AdjVjpKernelSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpKernelSet, R_NilValue, R_NilValue));
 
-#define nVec 129
+#define nVec 130
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -862,6 +867,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 126, rxode2AdjPairSetPtr);
   SET_VECTOR_ELT(ret, 127, rxode2AdjVjpLeanSetPtr);
   SET_VECTOR_ELT(ret, 128, rxode2AdjVjpPairXSetPtr);
+  SET_VECTOR_ELT(ret, 129, rxode2AdjVjpKernelSetPtr);   // unused downstream (set through .Call)
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1001,6 +1007,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 126, Rf_mkChar("rxode2AdjPairSet"));
   SET_STRING_ELT(retN, 127, Rf_mkChar("rxode2AdjVjpLeanSet"));
   SET_STRING_ELT(retN, 128, Rf_mkChar("rxode2AdjVjpPairXSet"));
+  SET_STRING_ELT(retN, 129, Rf_mkChar("rxode2AdjVjpKernelSet"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1220,6 +1227,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjVjpSetModel", (DL_FUNC) &_rxode2_rxAdjVjpSetModel, 2},
     {"_rxode2_rxAdjVjpLeanSetModel", (DL_FUNC) &_rxode2_rxAdjVjpLeanSetModel, 2},
     {"_rxode2_rxAdjVjpPairXSetModel", (DL_FUNC) &_rxode2_rxAdjVjpPairXSetModel, 3},
+    {"_rxode2_rxAdjVjpKernelSetR", (DL_FUNC) &_rxode2_rxAdjVjpKernelSetR, 3},
     {"_rxode2_rxAdjSeedKFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedSet, 6},
     {"_rxode2_rxAdjSeedKFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedGet, 0},
     {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 6},
@@ -1516,6 +1524,10 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "setIndTolFactor", (DL_FUNC) &setIndTolFactor);
   R_RegisterCCallable("rxode2", "getIndNeqOverride", (DL_FUNC) &getIndNeqOverride);
   R_RegisterCCallable("rxode2", "setIndNeqOverride", (DL_FUNC) &setIndNeqOverride);
+  // kernel-backed adjoint companions (.rxAdjointKernelTrans())
+  R_RegisterCCallable("rxode2", "rxode2AdjKernDydt0", (DL_FUNC) &rxode2AdjKernDydt0);
+  R_RegisterCCallable("rxode2", "rxode2AdjKernDydt1", (DL_FUNC) &rxode2AdjKernDydt1);
+  R_RegisterCCallable("rxode2", "rxode2AdjKernNoop", (DL_FUNC) &rxode2AdjKernNoop);
   // log likelihoods used in calculations
   static const R_CMethodDef cMethods[] = {
     {"rxode2_sum",               (DL_FUNC) &rxode2_sum, 2, rxode2_Sum_t},

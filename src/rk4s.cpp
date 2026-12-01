@@ -5,6 +5,7 @@
 #include <vector>
 #include <atomic>
 #include <functional>
+#include <algorithm>
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
@@ -8022,6 +8023,24 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // ss1 IC terms.  All ss-period Jacobians are transposed with the tableau Tss used
 // to RECORD the ss period (for a composite solve that is the primary explicit
 // tableau, e.g. dop853 -- a stiff/implicit primary never reaches this fill).
+// plain adjoint kernel registration (rxode2AdjVjpKernelSet, below)
+struct rk4sKern {
+  rxAdjKSet_t kset = NULL, pset = NULL; rxAdjKCall_t kcall = NULL, pcall = NULL;
+  // optional: the calling thread's kernel context and a call on it (kcall without its
+  // thread-local lookup)
+  void *(*kctx)(void) = NULL; void (*kcallc)(void *c, double t, double *y, double *dy) = NULL;
+  int npar = 0, nh = 0, n = 0;
+  bool quadAll = true; std::vector<int> quad;   // else only these quadratures are nonzero
+  int quadLo = -1, quadHi = -1;                 // quad as the range [quadLo, quadHi) (-1: not one)
+  std::vector<int> hz;   // structurally zero packed H^ entries (pair kernel)
+  // the model parameters it (and its pre kernel) reads (else all): rk4sCovConst looks at
+  // their covariates only
+  bool useOn = false; std::vector<int> use;
+  // role 2 only: a compact layout, map[k] = the full companion state of kernel state k,
+  // of a full companion with mapN states (a solve on another companion must not read it
+  // through this map)
+  std::vector<int> map; int mapN = -1;
+};
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
 // states; the backward fill writes sum_o cover_o . dY(t_o)/dp to out[cSub*np]
@@ -8035,6 +8054,8 @@ struct rk4sAdjSt {
   // VJP companions: full (with the second-order block), VJP-only (lean) and x-only pair
   t_dydt vjpFn = NULL, vjpFnLean = NULL, vjpFnPx = NULL;
   int vjpN = 0, vjpNLean = 0, vjpNPx = 0, pxHb = 0;
+  // plain kernels by role: 0 VJP-only (lean), 1 x-only pair, 2 the full companion's output block
+  rk4sKern kern[3];
   // pair quadratures (rxode2AdjPairSet); the fixed-seed route's rows (rxAdjPairFixedSet)
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   std::vector<int> pairTan, pairPar, pairNObs;
@@ -8066,6 +8087,7 @@ static inline rk4sAdjSt *rk4sAdjMine() {
   return (s != NULL && s->on) ? s : NULL;
 }
 static inline rk4sAdjSt &rk4sAdj() { rk4sAdjSt *s = rk4sAdjMine(); return s != NULL ? *s : _rxAdjG; }
+#define _rxAdjKern (rk4sAdj().kern)
 extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
   rk4sAdjSt &A = rk4sAdj();
   A.seedFn = fn; A.seedCtx = ctx; A.seedOut = out; A.seedOk = ok;
@@ -8111,6 +8133,127 @@ extern "C" void rxode2AdjVjpPairXSet(t_dydt fn, int nComp, int hb) {
   rk4sAdjSt &A = rk4sAdj();
   A.vjpFnPx = fn; A.vjpNPx = (fn == NULL) ? 0 : nComp; A.pxHb = (fn == NULL) ? 0 : hb;
 }
+// plain adjoint kernels (device code as host C): which 0 replaces the VJP-only
+// companion, 1 the x-only pair companion, 2 the output block of the full companion.
+// Parameter-only terms are hoisted into a pre kernel whose derivatives are the hoisted
+// values; the kernel's parameters are the model's followed by them.  Per stage the
+// parameters are updated at t as the generated dydt does, and the pre kernel reruns only
+// when they change.
+extern "C" void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
+                                      rxAdjKCall_t pcall, int npar, int nh, int nComp) {
+  if (which < 0 || which > 2) return;
+  rk4sKern &k = _rxAdjKern[which];
+  k.kset = kset; k.kcall = kcall; k.pset = pset; k.pcall = pcall;
+  k.npar = kset == NULL ? 0 : npar; k.nh = nh; k.n = kset == NULL ? 0 : nComp;
+  k.quadAll = true; k.quad.clear(); k.quadLo = k.quadHi = -1; k.hz.clear(); k.kctx = NULL; k.kcallc = NULL;
+  k.use.clear(); k.useOn = false; k.map.clear(); k.mapN = -1;
+}
+extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
+  // fns: list(kset, kcall, pset, pcall, NULL, kctx, kcallc) native symbol pointers or NULL;
+  // dims: npar, nh, nComp, then the optional segments below
+  int w = Rf_asInteger(whichS);
+  if (Rf_isNull(fns) || Rf_length(fns) < 4) { rxode2AdjVjpKernelSet(w, NULL, NULL, NULL, NULL, 0, 0, 0); return R_NilValue; }
+  DL_FUNC f[4];
+  for (int i = 0; i < 4; ++i) f[i] = R_ExternalPtrAddrFn(VECTOR_ELT(fns, i));
+  rxode2AdjVjpKernelSet(w, (rxAdjKSet_t)f[0], (rxAdjKCall_t)f[1], (rxAdjKSet_t)f[2], (rxAdjKCall_t)f[3],
+                        INTEGER(dims)[0], INTEGER(dims)[1], INTEGER(dims)[2]);
+  if (w < 0 || w > 2) return R_NilValue;
+  rk4sKern &kk = _rxAdjKern[w];
+  // dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based)
+  const int nd = Rf_length(dims), *di = INTEGER(dims);
+  if (nd > 3 && di[3] >= 0 && nd >= 4 + di[3]) {
+    kk.quadAll = false;
+    rxMemAssign(adjointSweep, kk.quad, di + 4, di + 4 + di[3]);
+    std::vector<int> &q = kk.quad;
+    bool rng = !q.empty() && q[0] >= 0;
+    for (size_t i = 1; rng && i < q.size(); ++i) rng = q[i] == q[0] + (int)i;
+    kk.quadLo = rng ? q[0] : -1;
+    kk.quadHi = rng ? q[0] + (int)q.size() : -1;
+  }
+  // then optionally c(nz, the structurally zero packed H^ entries)
+  const int hp = 4 + (nd > 3 && di[3] > 0 ? di[3] : 0);
+  if (nd > hp && di[hp] > 0 && nd >= hp + 1 + di[hp])
+    rxMemAssign(adjointSweep, kk.hz, di + hp + 1, di + hp + 1 + di[hp]);
+  // then optionally c(nu, the model parameters the kernel reads, 0-based)
+  const int up = hp + 1 + (nd > hp && di[hp] > 0 ? di[hp] : 0);
+  if (nd > up && di[up] >= 0 && nd >= up + 1 + di[up]) {
+    rxMemAssign(adjointSweep, kk.use, di + up + 1, di + up + 1 + di[up]);
+    kk.useOn = true;
+  }
+  // then optionally (role 2) c(n, the full companion state of each kernel state, the full
+  // companion's state count)
+  const int mp = up + 1 + (nd > up && di[up] > 0 ? di[up] : 0);
+  if (w == 2 && nd > mp && di[mp] == kk.n && nd >= mp + 2 + di[mp]) {
+    rxMemAssign(adjointSweep, kk.map, di + mp + 1, di + mp + 1 + di[mp]);
+    kk.mapN = di[mp + 1 + di[mp]];
+  }
+  if (Rf_length(fns) >= 7 && !Rf_isNull(VECTOR_ELT(fns, 5)) && !Rf_isNull(VECTOR_ELT(fns, 6))) {
+    kk.kctx = (void *(*)(void))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 5));
+    kk.kcallc = (void (*)(void *, double, double *, double *))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 6));
+  }
+  return R_NilValue;
+}
+extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn);
+// per-thread kernel state: the parameters the contexts were set for
+struct rk4sKernState { std::vector<double> par, kpar, z, hz; int which = -1; const void *ind = NULL, *kf = NULL; double shift = 0.0; bool cst = false; };
+// one per role: the roles a sweep alternates between (VJP and pair companions in one step)
+// keep their parameters (each kernel has its own per-thread context)
+static thread_local rk4sKernState _rxAdjKSv[3];
+// the subject's covariates among the parameters kernel kk reads are the same at every
+// record: its parameters cannot move
+static bool rk4sCovConst(rx_solving_options_ind *ind, rx_solve *rx, const rk4sKern &kk) {
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return true;
+  if (rx->sample) return false;
+  const int n = ind->n_all_times_orig;
+  for (int k = 0; k < op->ncov; ++k) {
+    const int pc = op->par_cov[k] - 1;
+    if (!op->par_cov[k] || pc >= kk.npar ||
+        (kk.useOn && std::find(kk.use.begin(), kk.use.end(), pc) == kk.use.end())) continue;
+    const double *y = ind->cov_ptr + (size_t)n * k;
+    for (int i = 1; i < n; ++i) if (!(y[i] == y[0])) return false;
+  }
+  return true;
+}
+static inline void rk4sKernPrep(int which, rx_solving_options_ind *ind, int cSub, double t, const int *on) {
+  const rk4sKern &k = _rxAdjKern[which];
+  rk4sKernState &S = _rxAdjKSv[which];
+  // constant parameters within this subject solve (the cache resets per solve)
+  if (S.cst && S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift) return;
+  _update_par_ptr(t, (unsigned int)cSub, getRxSolve_(), ind->idx);
+  const double *pp = ind->par_ptr;
+  if (S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift &&
+      (int)S.par.size() == k.npar && std::equal(pp, pp + k.npar, S.par.begin())) return;
+  S.which = which; S.ind = ind; S.kf = (const void *)k.kcall; S.shift = ind->curShift;
+  S.cst = rk4sCovConst(ind, getRxSolve_(), k);
+  rxMemAssign(adjointSweep, S.par, pp, pp + k.npar);
+  rxMemAssign(adjointSweep, S.kpar, pp, pp + k.npar);
+  if (k.nh > 0) {
+    std::vector<int> on1(k.nh, 1);
+    rxMemAssign(adjointSweep, S.z, k.nh, 0.0); rxMemAssign(adjointSweep, S.hz, k.nh, 0.0);
+    k.pset(pp, on1.data(), ind->curShift);
+    k.pcall(t, S.z.data(), S.hz.data());
+    S.kpar.insert(S.kpar.end(), S.hz.begin(), S.hz.end());
+  }
+  k.kset(S.kpar.data(), on, ind->curShift);
+}
+// a companion's dydt through its registered plain kernel (role 0: VJP-only, 1: x-only
+// pair), so that companion needs no compiled model; NaN when that role is unset
+static inline void rk4sKernCompDydt(int w, int *neq, double t, double *y, double *dy) {
+  const rk4sKern &k = _rxAdjKern[w];
+  rx_solve *rx = getRxSolve_();
+  if (k.kcall == NULL || rx == NULL) {
+    for (int i = 0; i < neq[0]; ++i) dy[i] = R_NaN;
+    return;
+  }
+  int cSub = neq[1];
+  rx_solving_options_ind *ind = &(rx->subjects[cSub]);
+  rk4sKernPrep(w, ind, cSub, t, ind->on);
+  k.kcall(t, y, dy);
+}
+extern "C" void rxode2AdjKernDydt0(int *neq, double t, double *y, double *dy) { rk4sKernCompDydt(0, neq, t, y, dy); }
+extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { rk4sKernCompDydt(1, neq, t, y, dy); }
+extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0;
   A.pairOut.clear(); A.pairSeed.clear(); A.pairPOut.clear(); A.pairJdot.clear();
@@ -8156,11 +8299,14 @@ static inline bool rk4sCompOk(int n, int nBase, int np, int nh, int nOut) {
 // of L' F along (Wy, Wp), the JVP and the output block.  The companion's functions are
 // taken from the adjoint state once, at init.
 struct rk4sVjp {
-  bool on = false, hvp = false, hess = false, lean = false;
+  bool on = false, hvp = false, hess = false, lean = false, px = false;
   int nBase = 0, np = 0, n = 0, cSub = 0, nh = 0, nOut = 0, nLean = 0;
   int wO = 0, oO = 0, jO = 0, dO = 0, gO = 0, hO = 0, hb = 0;   // offsets; hb Hessian states
   t_dydt fn = NULL, fnLean = NULL;
   rx_solving_options_ind *ind = NULL;
+  // plain kernel of the current role (-1: the compiled companion); fixRole >= 0 pins one
+  // (kKey: the state it was resolved for, -1 to resolve again)
+  int kKey = -1, kw = -1, fixRole = -1;
   std::vector<double> buf, dbuf, ir;
   std::vector<int> onv;
   // buffers of the n-wide call; onv from ind->on below lim
@@ -8193,13 +8339,30 @@ struct rk4sVjp {
   bool bindPx(rx_solving_options_ind *ind_, int cSub_, int hb_, int np_, int nh_, int mainNeq) {
     const rk4sAdjSt &A = rk4sAdj();
     if (A.vjpFnPx == NULL || A.pxHb != hb_ || A.vjpNPx != 2 * hb_ + np_ + rk4sHessN(hb_, nh_)) return false;
-    on = true; fn = A.vjpFnPx; n = A.vjpNPx; fnLean = NULL; nLean = 0;
+    on = true; px = true; fn = A.vjpFnPx; n = A.vjpNPx; fnLean = NULL; nLean = 0;
     ind = ind_; cSub = cSub_; nBase = hb_; np = np_; nh = nh_; nOut = 0;
     hb = hb_; hO = 2 * hb_ + np_;
     alloc(std::min(hb, mainNeq));
     return true;
   }
+  int pick() const {
+    if (fixRole >= 0) return fixRole;
+    const rk4sAdjSt &A = rk4sAdj();
+    if (px) return (A.kern[1].kcall != NULL && A.kern[1].n == n) ? 1 : -1;
+    if (lean && nLean <= n) {
+      if (A.kern[0].kcall != NULL && A.kern[0].n == nLean) return 0;
+      if (fnLean != NULL) return -1;
+    }
+    return (A.kern[0].kcall != NULL && A.kern[0].n == n) ? 0 : -1;
+  }
   void call(double t) {
+    const int key = (int)px | ((int)lean << 1);
+    if (key != kKey) { kKey = key; kw = pick(); }
+    if (kw >= 0) {   // kernels read their own context, not ind->on / InfusionRate
+      rk4sKernPrep(kw, ind, cSub, t, onv.data());
+      rk4sAdj().kern[kw].kcall(t, buf.data(), dbuf.data());
+      return;
+    }
     // the dydt indexes on/InfusionRate by its own states and resets _atEventTime
     int *onSave = ind->on; double *irSave = ind->InfusionRate; int evSave = ind->_atEventTime;
     ind->on = onv.data(); ind->InfusionRate = ir.data();
@@ -8237,7 +8400,7 @@ static bool rk4sCompEval(rk4sVjp &c, int cSub, int nBase, int np, int nh, int nO
   if (A.vjpFn == NULL || !rk4sCompOk(A.vjpN, nBase, np, nh, nOut)) return false;
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || cSub < 0 || cSub >= rx->nsub * rx->nsim) return false;
-  c.on = true; c.fn = A.vjpFn; c.n = A.vjpN; c.lean = false;
+  c.on = true; c.fn = A.vjpFn; c.n = A.vjpN; c.lean = false; c.px = false; c.kKey = -1;
   c.bind(&(rx->subjects[cSub]), cSub, nBase, np, nh, nOut);
   if ((int)c.buf.size() != c.n) c.alloc(0);
   c.evalW(t, y, v, wy, -1, wp);
@@ -8841,6 +9004,47 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
                          const std::vector<int> &obsP, int nBase, const double *seed, double *po, double *jd) {
   const int nOut = pv.nOut, nh = pv.nh, nDir = A.pairNDir;
   std::vector<double> W((size_t)nDir * nBase);
+  // the companion's output block only: its plain kernel (role 2, the same layout with the
+  // other blocks 0) when registered, else the full companion
+  struct OutRole {
+    rk4sVjp &p; const int f0;
+    OutRole(rk4sVjp &p_) : p(p_), f0(p_.fixRole) {
+      if (f0 < 0 && !p.px && _rxAdjKern[2].kcall != NULL && _rxAdjKern[2].n == p.n) { p.fixRole = 2; p.kKey = -1; }
+    }
+    ~OutRole() { if (p.fixRole != f0) { p.fixRole = f0; p.kKey = -1; } }
+  } outRole(pv);
+  // a compact out kernel (map: its states' full companion positions): only the states its
+  // output lines read and the output block itself are loaded / stored per call; the
+  // inputs are the full layout's (as evalW sets them), the g block is read back by map
+  const rk4sKern &ko = _rxAdjKern[2];
+  const int gL = nOut * (1 + nBase + nh);
+  // (only on the companion the map was made for: the same state count)
+  bool cmp = pv.fixRole < 0 && !pv.px && ko.kcall != NULL && !ko.map.empty() && (int)ko.map.size() == ko.n &&
+    ko.mapN == pv.n;
+  for (int k = 0; cmp && k < ko.n; ++k) cmp = ko.map[k] >= 0 && ko.map[k] < pv.n;
+  std::vector<double> cb, cdb;
+  std::vector<int> onC, gIdx, srcK, srcI;   // per kernel state: 0 constant, 1 Y, 2 Wy, 3 Wp
+  if (cmp) {
+    rxMemAssign(adjointSweep, cb, ko.n, 0.0); rxMemAssign(adjointSweep, cdb, ko.n, 0.0);
+    rxMemAssign(adjointSweep, onC, ko.n, 1); rxMemAssign(adjointSweep, gIdx, gL, -1);
+    rxMemAssign(adjointSweep, srcK, ko.n, 0); rxMemAssign(adjointSweep, srcI, ko.n, 0);
+    for (int k = 0; k < ko.n; ++k) {
+      const int f = ko.map[k];
+      onC[k] = pv.onv[f];
+      const int r = f - pv.gO;
+      if (r >= 0 && r < gL) gIdx[r] = k;
+      // evalW's inputs by position; any other state keeps the companion buffer's value
+      if (f < nBase) { srcK[k] = 1; srcI[k] = f; }
+      else if (f < 2 * nBase) cb[k] = 0.0;
+      else if (f >= pv.wO && f < pv.wO + nBase) { srcK[k] = 2; srcI[k] = f - pv.wO; }
+      else if (f >= pv.wO + nBase && f < pv.wO + nBase + nh) { srcK[k] = 3; srcI[k] = f - pv.wO - nBase; }
+      else cb[k] = pv.buf[f];
+    }
+  }
+  // the g block's entry r: the compact kernel's output (structurally absent: 0) or the
+  // full companion's
+  const double *gF = NULL;
+  auto G = [&](int r) -> double { return gF != NULL ? gF[r] : (gIdx[r] >= 0 ? cdb[gIdx[r]] : 0.0); };
   const int idx0 = ind->idx;
   for (size_t o = 0; o < obsP.size(); ++o) {
     const int i = obsP[o];
@@ -8849,9 +9053,24 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
     rk4sFillW(W.data(), A, nBase, sv, nBase);
     ind->idx = i;   // the record's own covariates (same-time records differ)
     for (int b = 0; b < nDir; ++b) {
-      pv.evalW(tO, sv, NULL, &W[b * nBase], A.pairPar[b]);
-      const double *G = &pv.dbuf[pv.gO];
-      if (jd) for (int k = 0; k < nOut; ++k) jd[(o * nDir + b) * nOut + k] = G[k];
+      if (cmp) {
+        // evalW's inputs (by position), then the compact kernel on the states it reads
+        const double *wy = &W[b * nBase];
+        const int pk = A.pairPar[b];
+        for (int k = 0; k < ko.n; ++k) {
+          const int sk = srcK[k];
+          if (sk == 1) cb[k] = sv[srcI[k]];
+          else if (sk == 2) cb[k] = wy[srcI[k]];
+          else if (sk == 3) cb[k] = srcI[k] == pk ? 1.0 : 0.0;
+        }
+        rk4sKernPrep(2, ind, pv.cSub, tO, onC.data());
+        ko.kcall(tO, cb.data(), cdb.data());
+        gF = NULL;
+      } else {
+        pv.evalW(tO, sv, NULL, &W[b * nBase], A.pairPar[b]);
+        gF = &pv.dbuf[pv.gO];
+      }
+      if (jd) for (int k = 0; k < nOut; ++k) jd[(o * nDir + b) * nOut + k] = G(k);
       if (!po) continue;
       const double *sk = seed + o * nOut;
       for (int a = 0; a <= b; ++a) {
@@ -8861,8 +9080,8 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
         for (int k = 0; k < nOut; ++k) {
           if (sk[k] == 0.0) continue;
           double d = 0.0;
-          for (int c = 0; c < nBase; ++c) d += wa[c] * G[nOut + k * nBase + c];
-          if (pa >= 0 && pa < nh) d += G[nOut + nOut * nBase + k * nh + pa];
+          for (int c = 0; c < nBase; ++c) d += wa[c] * G(nOut + k * nBase + c);
+          if (pa >= 0 && pa < nh) d += G(nOut + nOut * nBase + k * nh + pa);
           v += sk[k] * d;
         }
         po[rk4sPairK(a, b, nDir)] += v;
@@ -9836,6 +10055,7 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
 
   neq[1] = solveid; // subject id, not an rx->ordId position
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  for (rk4sKernState &k : _rxAdjKSv) k.which = -1;   // kernel contexts are per subject solve (new parameters)
   int eff = rxEffNeq(ind, op);
   neq[0] = eff;
 

@@ -400,6 +400,13 @@ extern "C" {
   extern rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet;
   typedef void (*rxode2AdjVjpPairXSet_t)(t_dydt fn, int nComp, int hb);
   extern rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet;
+  // plain adjoint kernels (which 0 VJP-only, 1 x-only pair, 2 output block) with a hoisting pre kernel
+  typedef void (*rxAdjKSetP_t)(const double *par, const int *on, double curShift);
+  typedef void (*rxAdjKCallP_t)(double t, double *y, double *dy);
+  typedef void (*rxode2AdjVjpKernelSet_t)(int which, rxAdjKSetP_t kset, rxAdjKCallP_t kcall,
+                                          rxAdjKSetP_t pset, rxAdjKCallP_t pcall, int npar, int nh,
+                                          int nComp);
+  extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -607,13 +614,14 @@ extern "C" {
         rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
         rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
       }
-      if (Rf_length(p) > 128) {
+      if (Rf_length(p) > 129) {
         rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
         rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
         rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
         rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
         rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
         rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
       }
     }
     return R_NilValue;
@@ -749,6 +757,7 @@ extern "C" {
   rxode2AdjPairSet_t rxode2AdjPairSet = NULL;           \
   rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet = NULL;     \
   rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
+  rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

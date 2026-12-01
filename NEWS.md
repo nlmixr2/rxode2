@@ -38,6 +38,17 @@
   `rxode2AdjVjpSet()`, `rxode2AdjSeedKSet()`, `rxode2AdjPairSet()`,
   `rxode2AdjVjpLeanSet()` and `rxode2AdjVjpPairXSet()`.  Solves without them
   are unchanged.
+- Plain adjoint kernels: an adjoint companion text (`vjpText`, `pairXText`, or
+  the output block of the full companion) can be built as host C from its
+  device code and registered for the explicit `s` methods' reverse stages
+  (`.rxAdjointKernels()`, `.rxAdjointRegister()`, `rxode2AdjVjpKernelSet()`),
+  so a companion needs no compiled model.  Parameter-only subexpressions,
+  including those the optimizer leaves inline (e.g. `exp(lcl - lv)` repeated in
+  every sensitivity term), are computed once per subject instead of once per
+  stage call, and the pair sweep's output terms (one call per observation and
+  direction) run the output kernel instead of the whole companion.  Results
+  agree with the compiled companions to roundoff; nothing runs unless a kernel
+  is registered.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate

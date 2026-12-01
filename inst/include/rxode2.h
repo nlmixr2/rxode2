@@ -236,6 +236,14 @@ void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir,
 void rxode2AdjVjpLeanSet(t_dydt fn, int nComp);
 // x-only pair companion (VJP over the leading hb states plus their scalar Hessian); NULL unsets
 void rxode2AdjVjpPairXSet(t_dydt fn, int nComp, int hb);
+// plain adjoint kernels (device code compiled as host C, parameter-only terms hoisted
+// into a pre kernel): which 0 replaces the VJP-only companion, 1 the x-only pair
+// companion, 2 the full companion's output block; kset(par, on, shift) once per
+// parameter change, kcall per stage; NULL unsets
+typedef void (*rxAdjKSet_t)(const double *par, const int *on, double curShift);
+typedef void (*rxAdjKCall_t)(double t, double *y, double *dy);
+void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
+                           rxAdjKCall_t pcall, int npar, int nh, int nComp);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
