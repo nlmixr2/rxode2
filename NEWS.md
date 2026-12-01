@@ -701,6 +701,13 @@
 
 ### Solving
 
+- A chunked solve (`file=`/`chunkSize=`) with a multi-row `params` data
+  frame or matrix gave every chunk the whole table, so chunks were solved as
+  extra simulations or failed with "number of parameters ... needs to be a
+  multiple of the number of subjects"; each chunk now gets its own subjects'
+  rows, and any other number of rows (such as several simulations per
+  subject) is refused
+  (#1520).
 - A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
   the record is a stopping point, as it is without `dense`.  With the
   Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
