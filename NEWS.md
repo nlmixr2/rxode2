@@ -19,6 +19,12 @@
   include the exact discrete lag term in the seeded backward sweep, so
   `.rxAdjointSeeded()` gradients of models with lag times match finite
   differences of the same fixed-step map.  Plain solves are unchanged.
+- The adaptive explicit `s` methods (`dop853s`, `dop5s`, `ck54s`, ...) carry their step
+  size across output times instead of restarting from a hundredth of the interval at every
+  observation, and `dop853s` uses DOP853's error estimate and step control, so it takes about as
+  many model calls as `dop853` (it took 2-3.5 times as many) and matches its solution to the
+  tolerance.  The stage sums of `rk4s`' adaptive step are accumulated in registers
+  (same operations, same results) and its tableau is no longer copied per interval.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
