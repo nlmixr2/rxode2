@@ -1,12 +1,12 @@
 rxTest({
   # adjoint sensitivities against finite differences for a model whose f() (and
   # modeled infusion duration) read newind: 1 at the first dose, 2 after it;
-  # .dd = TRUE reads dur() at the dose only (durAtDoseTime), as the adjoint
+  # .durAtDoseTime = TRUE reads dur() at the dose only (durAtDoseTime), as the adjoint
   # does; the default re-reads dur() at each later record
-  .newindAdj <- function(.m, .cs, .p, .ev, .methods, .dd = FALSE) {
+  .newindAdj <- function(.m, .cs, .p, .ev, .methods, .durAtDoseTime = FALSE) {
     .mf <- rxode2(.m)
     .center <- function(p) {
-      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12, durAtDoseTime = .dd))$center
+      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12, durAtDoseTime = .durAtDoseTime))$center
     }
     .base <- .center(.p)
     .fd <- vapply(
@@ -28,7 +28,7 @@ rxTest({
         cores = 1,
         atol = 1e-10,
         rtol = 1e-10,
-        durAtDoseTime = .dd
+        durAtDoseTime = .durAtDoseTime
       ))
       for (.pn in .cs) {
         expect_equal(
@@ -61,7 +61,7 @@ rxTest({
       c(ka = 1.2, cl = 3.5, v = 25, F1 = 0.7, F2 = 0.4, D1 = 1.5, D2 = 2.5),
       et(et(amt = 100, cmt = "depot", ii = 6, addl = 2, rate = -2), c(1, 3, 7, 13)),
       c("rk4s", "dop853s", "radauiia5s"),
-      .dd = TRUE
+      .durAtDoseTime = TRUE
     )
   })
 
