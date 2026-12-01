@@ -398,6 +398,11 @@
   keeps failing the error test down to `dop853`'s minimum step size now fails
   that subject's solve (NA values and the usual warning), as `dop853` does,
   instead of force-accepting the step.
+- A model with an R user function that is loaded from the model cache in a new
+  R session solves again; it used to stop with "environment were user
+  functions were defined is no longer present", or with "user function not
+  found" when the function lives in a calling function's frame.  The cached
+  model now takes the user-function record of the current parse.
 - The adaptive explicit `rk4s` solvers (`dop853s` and the other adaptive
   explicit "s" methods) now cap the step so that `h * lambda` stays inside
   the method's stability region, `lambda` the dominant eigenvalue of the
@@ -705,6 +710,20 @@
 
 ### Solving
 
+- The reversible adjoint methods (`rk4s`, `dop853s`, `dop5s`, `ros4s`,
+  `radauiia5s`, ...) now read a `locf` or `nocb` covariate at the ends of an
+  interval with the value it has inside it, as the base methods do, in the
+  solve and in the backward sweep.  The step landing on a record where the
+  covariate changed used the record's own value, so `rk4s` (and `rk4` on an
+  adjoint-expanded model) differed from `rk4` by the step size times the jump.
+  Resampled covariates keep the record's own value there.
+- A chunked solve (`file=`/`chunkSize=`) with a multi-row `params` data
+  frame or matrix gave every chunk the whole table, so chunks were solved as
+  extra simulations or failed with "number of parameters ... needs to be a
+  multiple of the number of subjects"; each chunk now gets its own subjects'
+  rows, and any other number of rows (such as several simulations per
+  subject) is refused
+  (#1520).
 - A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
   the record is a stopping point, as it is without `dense`.  With the
   Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
@@ -762,8 +781,8 @@
   stops on, including next to a lagged dose or a record pushed by `evid_()`.
   Resampled covariates (`resample = TRUE`) follow the same rule; outputs at a
   record still report the record's value, and `linear` and `midpoint`
-  interpolation and the adjoint methods (`rk4s`, `dop853s`, ...) are
-  unchanged.
+  interpolation and the `liblsodaadj`, `cvodesadj` and `abs` adjoint methods
+  are unchanged.
 - The libode-based methods (`"t54"`, `"vern76"`, `"dop54"`, the implicit
   methods and the rest of that family) now integrate with the subject's
   tolerances, so a per-subject `tolFactor` loosens them as it does for the
