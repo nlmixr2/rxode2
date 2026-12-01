@@ -388,6 +388,11 @@
 
 ## Bug fixes
 
+- In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
+  evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
+  `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
+  real draw, reproducible from the seed, and the output shows the same draw
+  the dynamics used (#1812).  Draws inside `d/dt()` are still 0.
 - Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
   side switches at a modeled time that moves with a sensitivity parameter
   (`mtime(tsw) <- exp(ltsw)` with `t >= tsw` or `if (t >= tsw)`) are exact:
