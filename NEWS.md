@@ -388,6 +388,12 @@
 
 ## Bug fixes
 
+- Forward sensitivities of a modeled `rate()` with two infusions running at
+  once in the same compartment now use each infusion's own amount at its stop.
+  The stop of the earlier-starting infusion used the amount of the latest
+  start, so the sensitivity after it was off (about 30% in the reproducer).
+  The plain solve is unchanged.
+
 - Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
   side switches at a modeled time that moves with a sensitivity parameter
   (`mtime(tsw) <- exp(ltsw)` with `t >= tsw` or `if (t >= tsw)`) are exact:
