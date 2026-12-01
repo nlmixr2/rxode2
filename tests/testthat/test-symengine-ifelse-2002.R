@@ -34,17 +34,34 @@ rxTest({
   })
 
   test_that("a constant ifelse() folds the same in C and R", {
+    .r <- function(x) {
+      tryCatch(.rxFromSE(str2lang(x)), error = function(e) NA_character_)
+    }
+    # R folds or rejects these; C must decline them or agree
     .in <- c(
       "a + ifelse(rxGt(2, 1), 3, 4)",
       "2*ifelse(rxGt(2, 1), 1, 0)",
       "a + ifelse(1 - rxEq(1, 1), 2, 0)",
       "ifelse(rxEq(1, 1), 2, 3) + 1",
-      "a*ifelse(rxGt(2, 1), 1e-06, 2)"
+      "a*ifelse(rxGt(2, 1), 1e-06, 2)",
+      "a + ifelse(rxGt(pi, 1), 2, 3)",
+      "a + ifelse(rxGt(2, 1), pi, 0)",
+      "a + ifelse(rxGt(2, 1), exp(2), 0)",
+      "a*ifelse(rxGt(2, 1), exp(0), 0)",
+      "a + ifelse(rxGt(2, 1), 3, Inf)",
+      "ifelse(rxGt(2, 1), 3, NaN) + 1",
+      "ifelse(a, b, NA)",
+      "ifelse(a, b, NULL)"
     )
-    .r <- vapply(.in, function(.x) .rxFromSE(str2lang(.x)), character(1), USE.NAMES = FALSE)
     .c <- .rxFromSEC(.in)
-    .ok <- !is.na(.c)
-    expect_identical(.c[.ok], .r[.ok])
+    .rr <- vapply(.in, .r, character(1), USE.NAMES = FALSE)
+    .bad <- which(!is.na(.c) & (is.na(.rr) | .c != .rr))
+    expect_equal(length(.bad), 0L, info = paste(.in[.bad], .c[.bad], .rr[.bad], collapse = "\n"))
+    # with a variable there is nothing for R to fold: C takes it
+    .in2 <- c("a + ifelse(rxGt(x, 1), 3, Inf)", "2*ifelse(x, 1, 0)", "ifelse(rxGt(x, pi), exp(2), NaN)")
+    .c2 <- .rxFromSEC(.in2)
+    expect_false(anyNA(.c2))
+    expect_identical(.c2, vapply(.in2, .r, character(1), USE.NAMES = FALSE))
     expect_identical(rxFromSE("a + ifelse(rxGt(2, 1), 3, 4)"), "a+3")
   })
 

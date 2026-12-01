@@ -889,20 +889,49 @@ static const char *seCallSEeq(seCtx *ctx, const seCall *c, int eqN) {
                                ")", NULL, NULL));
 }
 
-/* a name in converted text (as all.vars() would see one): a letter or '_'
-   that does not continue a number, as the 'e' of 1e-06 does */
-static int seHasSymbol(const char *s) {
-  const char *p;
-  for (p = s; *p; p++) {
-    unsigned char ch = (unsigned char)*p;
-    if (!(isalpha(ch) || ch == '_')) continue;
-    if (p > s && (isdigit((unsigned char)p[-1]) || p[-1] == '.') &&
-        (ch == 'e' || ch == 'E')) {
-      continue;
+/* ifelse() text the R walker could treat differently: it constant-folds a
+   call whose only variable is pi (.rxSEfoldValue()), and rejects NA, NULL,
+   keywords and strings.  1 when any argument has one of those or no
+   argument names a variable (an identifier not followed by '(') */
+static int seIfelseToR(const char **a, int n) {
+  static const char *const cnst[] = {"pi", "Inf", "NaN", "TRUE", "FALSE"};
+  static const char *const bad[] = {"NA", "NULL", "if", "else", "for", "while",
+                                    "repeat", "function", "break", "next",
+                                    "NA_real_", "NA_integer_", "NA_character_"};
+  int k, hasVar = 0;
+  for (k = 0; k < n; k++) {
+    const char *p = a[k];
+    while (*p) {
+      unsigned char ch = (unsigned char)*p;
+      if (ch == '"' || ch == '\'' || ch == '`') return 1;
+      if (isdigit(ch) || ch == '.') {
+        /* a number, exponent included */
+        while (isalnum((unsigned char)*p) || *p == '.' ||
+               ((*p == '-' || *p == '+') && (p[-1] == 'e' || p[-1] == 'E'))) {
+          p++;
+        }
+        continue;
+      }
+      if (isalpha(ch) || ch == '_') {
+        const char *st = p;
+        size_t len;
+        int j, isCnst = 0;
+        while (isalnum((unsigned char)*p) || *p == '_' || *p == '.') p++;
+        len = (size_t)(p - st);
+        for (j = 0; j < (int)(sizeof(bad) / sizeof(bad[0])); j++) {
+          if (strlen(bad[j]) == len && strncmp(st, bad[j], len) == 0) return 1;
+        }
+        if (*p == '(') continue;
+        for (j = 0; j < (int)(sizeof(cnst) / sizeof(cnst[0])); j++) {
+          if (strlen(cnst[j]) == len && strncmp(st, cnst[j], len) == 0) isCnst = 1;
+        }
+        if (!isCnst) hasVar = 1;
+        continue;
+      }
+      p++;
     }
-    return 1;
   }
-  return 0;
+  return !hasVar;
 }
 
 /* 5. the branches after .SEeq; anything else is an R user function (or an
@@ -921,11 +950,7 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
     return seFailWhy(ctx, SE_WHY_ARITY);
   case SE_K_IFELSE:
     if (c->nargs != 3) return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
-    /* without a symbol R's .rxSEfoldValue() evaluates it; leave that to R */
-    if (!seHasSymbol(c->ret0[0]) && !seHasSymbol(c->ret0[1]) &&
-        !seHasSymbol(c->ret0[2])) {
-      return seFailWhy(ctx, SE_WHY_OTHER);
-    }
+    if (seIfelseToR(c->ret0, 3)) return seFailWhy(ctx, SE_WHY_OTHER);
     return seCat(ctx, "ifelse(", seJoin(ctx, c->ret0, 3, ", "), ")", NULL, NULL, NULL);
   default:
     return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
