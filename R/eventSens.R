@@ -1307,6 +1307,7 @@
   .q2 <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
   .rhs <- lapply(.vars, function(.v) get(paste0("rx__mtimeRhs_", .v, "__"), envir = model))
   .d1 <- .d2 <- .val <- NULL
+  .mtUsed <- character(0)
   for (.k in seq_along(.vars)) {
     .sym <- .rhs[[.k]]
     .val <- rbind(.val, data.frame(k = .k - 1L, expr = rxFromSE(.sym), stringsAsFactors = FALSE))
@@ -1326,6 +1327,18 @@
           call. = FALSE
         )
       }
+      # the switch of a time that moves with t is not at tau_p
+      if ("t" %in% .fv || grepl("\\b(tad|tafd|tlast|tfirst|dose|podo)0?\\(", rxFromSE(.sym), perl = TRUE)) {
+        stop(
+          "event sensitivities: mtime(",
+          .vars[.k],
+          ") depends on time and on the sensitivity parameter '",
+          .p,
+          "'; the moving-time jump is not supported",
+          call. = FALSE
+        )
+      }
+      .mtUsed <- unique(c(.mtUsed, .fv))
       .d1 <- rbind(.d1, data.frame(k = .k - 1L, param = .p, expr = .e, stringsAsFactors = FALSE))
     }
     for (.p in .params) {
@@ -1360,13 +1373,22 @@
       call. = FALSE
     )
   }
-  .ft <- .par <- NULL
-  if (length(.q2) > 0L) {
-    .mp <- .mv$params
-    .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
-    # a covariate stays flagged even when it is a sensitivity parameter
-    .skip <- .rxSEres(.states)
-    .used <- character(0)
+  .ft <- NULL
+  .mp <- .mv$params
+  .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
+  # a covariate stays flagged even when it is a sensitivity parameter
+  .skip <- .rxSEres(.states)
+  .used <- character(0)
+  .flag <- function(u) which(.mpSE %in% setdiff(u, .skip) & !grepl("^(THETA|ETA)_[0-9]+_$", .mpSE)) - 1L
+  if (length(.q2) == 0L) {
+    # the parameters the right-hand side reads (a covariate step at tau)
+    for (.st in .states) {
+      .fn <- paste0("rx__d_dt_", .st, "__")
+      if (exists(.fn, envir = model)) {
+        .used <- unique(c(.used, .rxEventSensFreeSyms(get(.fn, envir = model))))
+      }
+    }
+  } else {
     for (.j in seq_along(.states)) {
       .fn <- paste0("rx__d_dt_", .states[.j], "__")
       if (!exists(.fn, envir = model)) {
@@ -1400,9 +1422,17 @@
         .ft <- rbind(.ft, data.frame(j = .j - 1L, expr = .x, stringsAsFactors = FALSE))
       }
     }
-    .par <- which(.mpSE %in% setdiff(.used, .skip) & !grepl("^(THETA|ETA)_[0-9]+_$", .mpSE)) - 1L
   }
-  list(n = .n, d1 = .d1, d2 = .d2, val = .val, ft = .ft, par = .par, npar = length(.mv$params))
+  list(
+    n = .n,
+    d1 = .d1,
+    d2 = .d2,
+    val = .val,
+    ft = .ft,
+    par = .flag(.used),
+    mtPar = .flag(.mtUsed),
+    npar = length(.mv$params)
+  )
 }
 
 #' Refuse a time comparison with an expression of a moving mtime() variable
@@ -1723,7 +1753,8 @@
   ## d2(tau_k)/dp/dq, the partial time derivative of each physical right-hand
   ## side (ns), the calcSens2 -> calcSens map (np2), the values tau_k, a flag,
   ## the 0-based state of S^pq_k at (p*np2 + q)*ns + k (-1 when the model has
-  ## none) and one slot per model parameter (1 when the right-hand side reads it)
+  ## none), one slot per model parameter (1 when the right-hand side reads it)
+  ## and one per model parameter (1 when a moving modeled time reads it)
   .linesMt <- character(0)
   .mt <- info$derivs$mt
   if (!is.null(.mt)) {
@@ -1755,7 +1786,10 @@
           as.integer(.m2$sensCmt) - 1L
         )
       },
-      if (length(.mt$par) > 0L) sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$par)
+      if (length(.mt$par) > 0L) sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$par),
+      if (length(.mt$mtPar) > 0L) {
+        sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$npar + .mt$mtPar)
+      }
     )
   }
   list(

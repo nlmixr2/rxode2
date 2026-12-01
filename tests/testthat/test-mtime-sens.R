@@ -319,4 +319,26 @@ rxTest({
       second = TRUE
     )
   })
+
+  test_that("a moving mtime() is refused where its jump is not tau_p times the switch", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    # a modeled time that moves with t
+    expect_error(
+      rxode2("mtime(tsw) <- p - 0.5 * t * (t - 2)\nd/dt(x) <- ifelse(t >= tsw, 2, 1)", calcSens = "p"),
+      "depends on time"
+    )
+    # a covariate in the modeled time that changes within the subject (any interpolation)
+    .mw <- rxode2("mtime(tsw) <- p * w\nd/dt(x) <- ifelse(t >= tsw, 2, 1)", calcSens = "p")
+    .evl <- data.frame(id = 1, time = c(0, 1, 3), evid = 0, amt = 0, w = c(1, 2, 0))
+    expect_error(rxSolve(.mw, c(p = 2), .evl, covsInterpolation = "linear"), "could not solve")
+    # a right-hand-side covariate stepping exactly at tau; a step elsewhere is fine
+    .ms <- rxode2("mtime(tsw) <- p\nd/dt(x) <- w + (t >= tsw)", calcSens = "p")
+    .evs <- data.frame(id = 1, time = c(0, 2, 4), evid = 0, amt = 0, w = c(1, 10, 10))
+    expect_error(rxSolve(.ms, c(p = 2), .evs), "could not solve")
+    expect_equal(.at(as.data.frame(rxSolve(.ms, c(p = 2.5), .evs)), 4, "rx__sens_x_BY_p__"), -1, tolerance = 1e-8)
+    # a refusal at the subject's last record (tau after the last observation)
+    .m2 <- rxode2("mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * t * (t >= tsw) * x", calcSens = "p", calcSens2 = "p")
+    .ev2 <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(10, 0, 0), w = c(1, 5, 5))
+    expect_error(rxSolve(.m2, c(p = 6), .ev2, covsInterpolation = "linear"), "could not solve")
+  })
 })

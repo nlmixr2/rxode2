@@ -2911,6 +2911,17 @@ static inline int handle_evid(int evid, int neq,
   return 0;
 }
 
+// Refuse the jump.  The solver acts on ind->err at the next record; at the
+// subject's last record there is none, so the rows become NA and the solve
+// is marked bad here, as badSolveExit() does.
+static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
+  rxErrSetExt(ind, rxExtErrMtimeSens);
+  if (ind->idx < ind->n_all_times - 1) return;
+  for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
+#pragma omp atomic write
+  op->badSolve = 1;
+}
+
 // Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
 // the sensitivities there.  With D = f(tau-) - f(tau+) and R_p(S; -/+) the
 // first-order rows of the full right-hand side on either side,
@@ -2928,13 +2939,15 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   int npar = rx->npars;
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
-    nb = o8 + npar;
+    o9 = o8 + npar, nb = o9 + npar;
+  rx_solving_options *op = rx->op;
+  int ncov = op->do_par_cov ? op->ncov : 0;
   // each buffer has a leading slot read by dMt as _dMtSave[-1]: 0 at the
   // record (its own covariates), 1 beside tau (the covariates at __t)
-  double *b0 = (double*) rxMemCalloc(fixed, 3 * (nb + 1) + 6 * (size_t)neq, sizeof(double));
+  double *b0 = (double*) rxMemCalloc(fixed, 3 * (nb + 1) + 6 * (size_t)neq + ncov, sizeof(double));
   if (b0 == NULL) return;
   double *b = b0 + 1, *bM = b + nb + 1, *bP = bM + nb + 1, *rM = bP + nb, *rP = rM + neq,
-    *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq;
+    *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq, *cM = a0 + neq;
   for (int q = 0; q < np2; q++) b[o4 + q] = -1.0;
   for (size_t r = o7; r < o8; r++) b[r] = -1.0;
   dMtEs(id, xout, yp, b);
@@ -2946,9 +2959,25 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
     any |= (b[r] != 0.0);
   }
   if (b[o6] != 1.0 || !any) { free(b0); return; }
+  // a covariate in a moving modeled time must be constant within the subject:
+  // otherwise tau and its derivatives depend on where they are read
+  for (int c = 0; c < ncov && ind->cov_ptr != NULL; c++) {
+    int pj = op->par_cov[c] - 1;
+    if (pj < 0 || pj >= npar || b[o9 + pj] == 0.0) continue;
+    double *y = ind->cov_ptr + (size_t)ind->n_all_times_orig * c, v0 = NA_REAL;
+    for (int r = 0; r < ind->n_all_times_orig; r++) {
+      if (ISNAN(y[r])) continue;
+      if (ISNAN(v0)) v0 = y[r];
+      else if (y[r] != v0) {
+        _esMtRefuse(ind, op);
+        free(b0);
+        return;
+      }
+    }
+  }
   double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
   if (!(fabs(tau - xout) <= 1e-10 * atau)) {
-    rxErrSetExt(ind, rxExtErrMtimeSens);
+    _esMtRefuse(ind, op);
     free(b0);
     return;
   }
@@ -2958,11 +2987,20 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   bM[-1] = bP[-1] = 1.0;
   for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
   dMtEs(id, tm, yp, bM);
+  for (int c = 0; c < ncov; c++) cM[c] = ind->par_ptr[op->par_cov[c] - 1];
   dMtEs(id, tp, yp, bP);
-  // tau read with the covariates just before it must be the record's tau
-  // (a covariate in the modeled time that changes before the switch)
-  if (!(fabs(bM[o5 + k] - tau) <= 1e-10 * atau)) {
-    rxErrSetExt(ind, rxExtErrMtimeSens);
+  // a right-hand-side covariate that steps at tau would add its own jump
+  for (int c = 0; c < ncov; c++) {
+    int pj = op->par_cov[c] - 1;
+    if (pj >= 0 && pj < npar && b[o8 + pj] != 0.0 && !(cM[c] == ind->par_ptr[pj])) {
+      _esMtRefuse(ind, op);
+      free(b0);
+      return;
+    }
+  }
+  // tau read beside the switch must be the record's tau
+  if (!(fabs(bM[o5 + k] - tau) <= 1e-10 * atau) || !(fabs(bP[o5 + k] - tau) <= 1e-10 * atau)) {
+    _esMtRefuse(ind, op);
     free(b0);
     return;
   }
@@ -2986,7 +3024,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   for (int q = 0; q < np2; q++) {
     int qp = (int) b[o4 + q];
     if (qp < 0 || qp >= np) {
-      rxErrSetExt(ind, rxExtErrMtimeSens);
+      _esMtRefuse(ind, op);
       free(b0);
       return;
     }
@@ -2994,13 +3032,12 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   }
   double *dDdt = a1; // reused below once J f- is known
   if (needDt) {
-    rx_solving_options *op = rx->op;
     for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
       int pj = op->par_cov[c] - 1;
       int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
       // linear, spline and pchip vary between records (dc/dt is not in f_t)
       if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && b[o8 + pj] != 0.0) {
-        rxErrSetExt(ind, rxExtErrMtimeSens);
+        _esMtRefuse(ind, op);
         free(b0);
         return;
       }
