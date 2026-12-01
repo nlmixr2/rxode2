@@ -539,7 +539,13 @@ extern int tieOrderData_global;
 extern rx_globals _globals;
 
 rx_solving_options_ind *inds_global = NULL;
-static int inds_globalN = 0; // entries in inds_global
+// Number of entries allocated in `inds_global`
+static int inds_globalN = 0;
+// The subject array and its allocated size (0 when not allocated)
+extern "C" rx_solving_options_ind *rxIndsGlobal(int *n) {
+  *n = inds_global == NULL ? 0 : inds_globalN;
+  return inds_global;
+}
 // Draw tapes (C++ state) left on the subjects, before inds_global goes.
 static void rxFreeIndsDrawTapes(void) {
   if (inds_global == NULL) return;
@@ -782,6 +788,7 @@ extern "C" { size_t rxIndSize = sizeof(rx_solving_options_ind); }
 extern "C" void rxOptionsIniEnsure(int mx, int cores) {
   rxFreeIndsDrawTapes();
   R_Free(inds_global);
+  inds_globalN = 0;
   R_Free(inds_thread);
   // Set from the same expression the allocation immediately below uses, so
   // the published stride cannot drift from the real one.
@@ -6546,7 +6553,6 @@ extern "C" void rxFreeLast(){
   freeExtraDosingC();
   rxFreeIndsDrawTapes();
   R_Free(inds_global);
-  inds_globalN = 0;
   R_Free(inds_thread);
   R_Free(inds_threadCur);
   inds_threadCurN = 0;
@@ -6555,6 +6561,7 @@ extern "C" void rxFreeLast(){
   inds_thread = NULL;
   inds_threadCur = NULL;
   inds_global=NULL;
+  inds_globalN = 0;
 }
 
 extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq, double *rwork, int lrw, int *iwork, int liw, int jt,
