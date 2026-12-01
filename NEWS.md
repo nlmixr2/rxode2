@@ -388,6 +388,24 @@
 
 ## Bug fixes
 
+- Forward sensitivities (`calcSens`, `calcSens2`) of a model whose right-hand
+  side switches at a modeled time that moves with a sensitivity parameter
+  (`mtime(tsw) <- exp(ltsw)` with `t >= tsw` or `if (t >= tsw)`) are exact:
+  the sensitivities jump at the switch by `(f(tsw-) - f(tsw+)) d(tsw)/dp`,
+  with the matching second-order terms.  The sensitivity model also keeps the
+  `mtime()` declaration, which it used to drop (the solve then asked for `tsw`
+  as a parameter).  A comparison of time with an expression of such a variable
+  (`t >= tsw + 1`), third-order sensitivities and `matExp()`/`indLin()` models
+  are refused.
+  With dense output (`dense = TRUE`, and every `delay()` model) the `mtime()`
+  record is a stopping point of the integration, so the jump is applied there
+  too.  A modeled time with a fractional power (`sqrt()`) compiles at second
+  order.
+- A subject's failed-solve reason now has a second word (`errExt`, a new last
+  field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
+  of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
+  more reason bits now that bits 0-29 are nearly all used.
+  The moving-`mtime()` reason is its first extended reason.
 - `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
   restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
   restarts within one solve added up against `maxsteps`, so long dosing
@@ -646,6 +664,12 @@
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
 
 ### Solving
+
+- A dense solve (`dense = TRUE`) no longer steps across an `mtime()` record:
+  the record is a stopping point, as it is without `dense`.  With the
+  Bulirsch-Stoer (`"bs"`) method a right-hand side that switches at `t >=
+  mtime` ignored the switch (the other dense methods only found it by step
+  rejection).
 
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak

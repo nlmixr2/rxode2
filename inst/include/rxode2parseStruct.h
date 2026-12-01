@@ -613,6 +613,9 @@ struct rx_solving_options_ind_s {
   // on (_setIndPointersByThread()), 0 = none: code called per record (eg
   // linCmt()) can index its per-thread pools without a thread-local read.
   int     solveThread;
+  // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
+  // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
+  int    errExt;
 };
 
 typedef struct rx_solve_s {
