@@ -9976,8 +9976,12 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
-    } else if (rxTteN() + rxCrossN() > 0) {
-      // tte() simulation and threshold crossings: see par_solve()
+    } else if (rxTteN() > 0 ||
+               (rxCrossN() > 0 && (dydt_lls == dydt_liblsoda || c_dydt == dydt ||
+                                   rxBaseMethod(op) == 2))) {
+      // tte() simulation and threshold crossings: see par_solve().  A caller's
+      // other model takes the crossing loops only with liblsoda, the one that
+      // integrates the functions it is handed
       if (rxBaseMethod(op) == 2) {
         ind_liblsoda(rx, cid, dydt_lls, u_inis);
       } else {

@@ -7491,6 +7491,13 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rx_solving_options* op = rx->op;
     if (op->cores == 0) op->cores = 1;
     rxRawRestoreModel(mvRaw, rxControl, op);
+    // crossTime()/crossValue() state, as rxSolve_() sets it up
+    {
+      SEXP _fl = mvRaw.size() > RxMv_flags ? VECTOR_ELT(mvRaw, RxMv_flags) : R_NilValue;
+      rxCrossSetN((TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_nCross) ?
+                  INTEGER(_fl)[RxMvFlag_nCross] : 0);
+      rxCrossAlloc((int)rxSolveDat.nSize);
+    }
     rxRawEnsurePools(op);
     rxRawGpuClaim(mvRaw, op);
   }
@@ -7993,6 +8000,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // crossTime()/crossValue() run in the record loops' hook, which the
     // adjoint methods do not use (only models with crossings reach this)
     if (rxCrossN() > 0 && (method >= 200 || method == 4)) {
+      rxCrossSetN(0);
       (Rf_error)("crossTime()/crossValue() are not supported with the adjoint sensitivity methods");
     }
 
@@ -8192,6 +8200,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     if (rxCrossN() > 0 && op->linOffset <= 0) {
       // crossings are located in the ODE record loops, which a model without
       // ODEs (or only linCmt()) does not use
+      rxCrossSetN(0);
       rxSolveFree();
       stop(_("crossTime()/crossValue() need a model with at least one ODE ('d/dt()')"));
     }

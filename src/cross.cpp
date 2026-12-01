@@ -24,6 +24,11 @@ struct rxCrossState {
   int have;      // gLast holds a probe
 };
 
+// While probing, _rxCross() records each call site's g and direction instead
+// of returning a value
+static thread_local double *_rxCrossProbeG = NULL;
+static thread_local double *_rxCrossProbeD = NULL;
+
 static int _rxCrossN = 0;
 static std::vector<rxCrossState> _rxCrossSt;
 
@@ -33,6 +38,9 @@ extern "C" int rxCrossN(void) {
 
 // Set by rxSolve() from rxModelVars()$flags["nCross"]
 extern "C" void rxCrossSetN(int n) {
+  // an R error out of a probe skips its cleanup
+  _rxCrossProbeG = NULL;
+  _rxCrossProbeD = NULL;
   _rxCrossN = n < 0 ? 0 : n;
   _rxCrossSt.clear();
 }
@@ -60,10 +68,6 @@ void rxCrossSubjectInit(int subj) {
   }
 }
 
-// While probing, _rxCross() records each call site's g and direction instead
-// of returning a value
-static thread_local double *_rxCrossProbeG = NULL;
-static thread_local double *_rxCrossProbeD = NULL;
 
 // No in-model event is pushed while probing (see _rxPushDose())
 extern "C" int rxCrossProbing(void) {
@@ -93,14 +97,23 @@ static void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
     g[k] = R_NaN;
     dir[k] = 0.0;
   }
-  int inLhs = ind->inLhs;
-  ind->inLhs = 0;
-  _rxCrossProbeG = g;
-  _rxCrossProbeD = dir;
+  // restores the state on any exit, a C++ exception from calc_lhs() included
+  struct rxCrossProbeScope {
+    rx_solving_options_ind *ind;
+    int inLhs;
+    rxCrossProbeScope(rx_solving_options_ind *i, double *g, double *dir)
+      : ind(i), inLhs(i->inLhs) {
+      ind->inLhs = 0;
+      _rxCrossProbeG = g;
+      _rxCrossProbeD = dir;
+    }
+    ~rxCrossProbeScope() {
+      _rxCrossProbeG = NULL;
+      _rxCrossProbeD = NULL;
+      ind->inLhs = inLhs;
+    }
+  } scope(ind, g, dir);
   calc_lhs(subj, t, y, lhs.data());
-  _rxCrossProbeG = NULL;
-  _rxCrossProbeD = NULL;
-  ind->inLhs = inLhs;
 }
 
 // g0 -> g1 crosses 0 in the direction dir
