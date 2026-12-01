@@ -8761,7 +8761,7 @@ static std::vector<double> rk4sLagStepW(const std::vector<rk4s_dose> &doses, con
     size_t nb = (size_t)-1;
     for (size_t b : boundary) if (b > d.step && b < nb) nb = b;
     if (nb == (size_t)-1 || nb > nStep) continue;
-    if (w.empty()) rxMemAssign(adjointSweep, w, nStep * (size_t)np, 0.0);
+    if (w.empty()) rxMemAssign(fixed, w, nStep * (size_t)np, 0.0);
     for (int p = 0; p < np; ++p) {
       w[(d.step - 1) * np + p] += dlag[d.cmt * np + p];
       w[(nb - 1) * np + p] -= dlag[d.cmt * np + p];
