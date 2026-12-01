@@ -1074,7 +1074,8 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
 static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
   const rkContHist &H = *B.H;
   const int nz = B.nz;
-  if ((int)B.K.size() < 12 * nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
+  // (a retrace step has sized K on its own: the stage buffers are checked each)
+  if ((int)B.K.size() < 12 * nz || (int)B.zn.size() < nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
   double t = tb;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double te = j == B.i0 ? ta : std::max(H.lo[j], ta);
@@ -1111,7 +1112,7 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
 // dop853 resolves at its tolerance).  The step size guess is carried (B.hg).
 static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   const int nz = B.nz;
-  if ((int)B.K.size() < 12 * nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
+  if ((int)B.K.size() < 12 * nz || (int)B.zn.size() < nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
   double m = 0.0;
   for (int j = 0; j < B.nA; ++j) m = std::max(m, std::fabs(z[j]));
   B.dec = true; B.tf = _rkContDecTol; B.sc = m > 0.0 ? m : 1.0; B.step = B.i1 - 1;
