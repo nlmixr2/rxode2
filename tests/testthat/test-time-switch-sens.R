@@ -32,7 +32,9 @@ rxTest({
     "kx <- 0.3 * (t >= exp(ltsw + 0.2 * lka))",
     "tsw <- exp(ltsw + 0.2 * lka)\nif (t > tsw) {kx <- 0.3 + 0.01 * cl} else {kx <- 0.05 * exp(-0.1 * t)}",
     "tb <- exp(ltsw); dr <- exp(lka)\nkx <- 0.3 * (t >= tb) * (t < tb + dr) + 0.1 * (exp(ltsw) < time) * ka",
-    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * (t >= tsw + 0.3)"
+    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * (t >= tsw + 0.3)",
+    "kx <- 0.3 * ((t) >= exp(ltsw + 0.2 * lka))",
+    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * ((t) >= (tsw))"
   )) {
     .code <- .tswModel(.sw)
     .m0 <- rxode2(.code)

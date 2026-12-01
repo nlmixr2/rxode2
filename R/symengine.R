@@ -1623,6 +1623,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   # ..mtimeOrd holds symengine names (e -> rx_SymPy_Res_e)
   .se <- function(n) ifelse(n %in% names(.rxSEreserved), paste0("rx_SymPy_Res_", n), n)
+  ## (t) >= (tsw) is t >= tsw
+  for (.i in 2:3) {
+    while (is.call(x[[.i]]) && identical(x[[.i]][[1]], quote(`(`))) {
+      x[[.i]] <- x[[.i]][[2]]
+    }
+  }
   .isT <- function(a) is.name(a) && as.character(a) %in% c("t", "time", "rx_time_pk")
   .isV <- function(a) is.name(a) && .se(as.character(a)) %in% .mt
   .frz <- function(a) {
