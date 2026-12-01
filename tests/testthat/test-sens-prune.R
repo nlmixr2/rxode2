@@ -193,6 +193,12 @@ rxTest({
     expect_error(rxSolve(.fd, .d, params = .p), "pruned")
     expect_error(rxSolve(.fd, .p, .d), "pruned")
     expect_error(rxSolve(.fd, .d, .p), "pruned")
+    .d$evid <- rxEvid(.d$evid)
+    expect_error(rxSolve(.fd, .p, .d), "pruned")
+    .e <- et(amt = 100, cmt = "depot") |>
+      et(time = 2, amt = 1, evid = 5, cmt = "center") |>
+      et(c(1, 4))
+    expect_error(rxSolve(.fd, .e, .p), "pruned")
   })
 
   test_that("pruned detector: equal counts but different second-order pairs", {
@@ -244,6 +250,9 @@ rxTest({
     .m <- rxode2(.txt, calcSens = c("e1", "e2"), calcSens2 = c("e1", "e2"), indLin = TRUE)
     expect_false(is.null(.m$eventSensInfo))
     expect_null(.m$eventSensInfo$map$pruned)
+    ## not taken for a pruned model by the rxSolve() guard
+    .d <- data.frame(time = c(0, 2, 4), evid = c(1, 5, 0), cmt = c(1, 2, 2), amt = c(100, 10, 0))
+    expect_error(rxSolve(.m, c(tka = 0.4, tcl = -2, tv = 2, e1 = 0, e2 = 0), .d), NA)
   })
 
   test_that("modeled dose parameters disable pruning", {

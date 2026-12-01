@@ -969,29 +969,49 @@ static void _rxEsPrInstall(const rxEsPrEntry *e) {
 // Register (and install) a model's pruned layout; off = NULL means dense.  A
 // changed layout for a known prefix gets a new entry, the old one is kept.
 extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
+  if (TYPEOF(prefix) != STRSXP || Rf_length(prefix) < 1 ||
+      (!Rf_isNull(off) && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
+    (Rf_error)("[eventSensSetPruned]: bad arguments");
+  }
   const char *p = CHAR(STRING_ELT(prefix, 0));
   rxEsPrEntry *e = _rxEsPrFind(p);
-  auto add = [&](int n) { e = new rxEsPrEntry(); e->prefix = p; e->n = n; _rxEsPrReg.push_back(e); };
   if (Rf_isNull(off)) {
-    if (e != NULL && e->n > 0) add(0);
     _rxEsPrInstall(NULL);
-    return R_NilValue;
+    if (e == NULL || e->n == 0) return R_NilValue;
   }
-  int n = Rf_length(off) - 1;
-  int *o = INTEGER(off), *c = INTEGER(cmt);
-  int nc = Rf_length(cmt);
-  bool ok = n >= 1 && o[0] == 0 && o[n] == nc;
+  int n = Rf_isNull(off) ? 0 : Rf_length(off) - 1;
+  int *o = Rf_isNull(off) ? NULL : INTEGER(off), *c = Rf_isNull(off) ? NULL : INTEGER(cmt);
+  int nc = Rf_isNull(off) ? 0 : Rf_length(cmt);
+  bool ok = Rf_isNull(off) || (n >= 1 && o[0] == 0 && o[n] == nc);
   for (int k = 0; ok && k < n; k++) ok = o[k] <= o[k + 1];
   if (!ok) {
     (Rf_error)("[eventSensSetPruned]: bad layout");
   }
-  if (e == NULL || e->n != n || e->off != std::vector<int>(o, o + n + 1) ||
-      e->cmt != std::vector<int>(c, c + nc)) {
-    add(n);
-    rxMemAssign(fixed, e->off, o, o + n + 1);
-    rxMemAssign(fixed, e->cmt, c, c + nc);
+  bool fail = false;
+  if (n > 0 && e != NULL && e->n == n && e->off == std::vector<int>(o, o + n + 1) &&
+      e->cmt == std::vector<int>(c, c + nc)) {
+    _rxEsPrInstall(e);
+    return R_NilValue;
   }
-  _rxEsPrInstall(e);
+  // a changed layout for a known prefix gets a new entry; the old one is kept
+  // (saved shapes may point at it).  Built fully before it is published.
+  try {
+    rxEsPrEntry *ne = new rxEsPrEntry();
+    ne->prefix = p;
+    ne->n = n;
+    if (n > 0) {
+      rxMemAssign(fixed, ne->off, o, o + n + 1);
+      rxMemAssign(fixed, ne->cmt, c, c + nc);
+    }
+    _rxEsPrReg.push_back(ne);
+    e = ne;
+  } catch (...) {
+    fail = true;
+  }
+  if (fail) {
+    (Rf_error)("[eventSensSetPruned]: out of memory");
+  }
+  _rxEsPrInstall(n > 0 ? e : NULL);
   return R_NilValue;
 }
 
@@ -1275,8 +1295,9 @@ extern "C" void rxode2EventSensSetDims(int active, int nState, int nParam,
 }
 
 // Turn the jump injection off and zero the dims (C equivalent of R's
-// rxEventSensDeactivate()).  Function pointers are preserved, so a later
-// rxode2EventSensSetDims() can turn the same model back on.
+// rxEventSensDeactivate()).  Function pointers and the pruned jump layout are
+// preserved, so a later rxode2EventSensSetDims() can turn the same model back
+// on; installing another model goes through rxode2EventSensLoad().
 extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsActive = 0;
   _rxEsNState = 0;
@@ -1284,7 +1305,6 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsNParam2 = 0;
   _rxEsNParam3 = 0;
   _rxEsUseCalcJac = 0;
-  _rxEsPrInstall(NULL);
 }
 
 // R .Call wrappers around the entry points above, so the R side

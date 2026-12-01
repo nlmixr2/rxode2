@@ -380,8 +380,9 @@
   if (.ns == 0L || anyNA(.ord[states]) || !identical(unname(.ord[states]), seq_len(.ns))) {
     return(NULL)
   }
-  # (state, param) jumps (modeled alag/F/rate/dur) need the dense layout
-  if (length(unlist(.rxEventSensProp(mv)))) {
+  # (state, param) jumps (modeled alag/F/rate/dur, an mtime() switch) need
+  # the dense layout
+  if (length(unlist(.rxEventSensProp(mv))) || isTRUE(as.integer(mv$nMtime) > 0L)) {
     return(NULL)
   }
   .lin <- .rxLinCmt(mv)
@@ -2080,6 +2081,22 @@
   FALSE
 }
 
+#' Integer evid codes of an event column (numeric, `rxEvid`, or text)
+#'
+#' @param ev evid column or `NULL`.
+#' @return integer vector (`NA` where not a code).
+#' @noRd
+.rxSensGuardEvid <- function(ev) {
+  if (is.null(ev)) {
+    return(integer(0))
+  }
+  .u <- unclass(ev)
+  if (is.numeric(.u)) {
+    return(as.integer(.u))
+  }
+  suppressWarnings(as.integer(as.character(ev)))
+}
+
 #' Refuse pruned sensitivity models for events that need jump sensitivities
 #'
 #' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
@@ -2102,7 +2119,7 @@
   .nm <- tolower(names(events))
   .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
   .cmt <- if ("cmt" %in% .nm) events[[which(.nm == "cmt")[1L]]] else NULL
-  .bad <- any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L)) ||
+  .bad <- any(.rxSensGuardEvid(.ev) %in% c(5L, 6L)) ||
     (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
     (!is.numeric(.cmt) && any(startsWith(as.character(.cmt), "-"), na.rm = TRUE))
   if (.bad) {
@@ -2153,7 +2170,7 @@
   } else if (inherits(events, "data.frame") && !.rxEventSensHasPrunedJumps(object)) {
     .nm <- tolower(names(events))
     .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
-    if (any(suppressWarnings(as.integer(as.character(.ev))) %in% c(5L, 6L))) {
+    if (any(.rxSensGuardEvid(.ev) %in% c(5L, 6L))) {
       .what <- "replace/multiply (evid 5/6) records"
     }
   }
