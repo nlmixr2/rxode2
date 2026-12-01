@@ -64,6 +64,19 @@ rxTest({
     expect_true(any(grepl("_update_par_ptr(__t", .f, fixed = TRUE)))
   })
 
+  test_that("dydt reading CMT through _CMT keeps CMT in the read mask", {
+    .m <- rxode2({
+      d/dt(x) <- CMT * wt
+      a <- age
+    })
+    .f <- .dydt(.m)
+    .rd <- grep("_rxRd\\[", .f, value = TRUE)[1]
+    expect_false(is.na(.rd))
+    .rd <- as.integer(strsplit(sub(".*\\{(.*)\\}.*", "\\1", .rd), ",")[[1]])
+    .p <- which(rxModelVars(.m)$params == "CMT")
+    expect_identical(.rd[.p], 1L)
+  })
+
   .d <- .dat()
   for (.interp in c("locf", "nocb", "linear", "midpoint")) {
     for (.meth in c("liblsoda", "lsoda", "dop853")) {

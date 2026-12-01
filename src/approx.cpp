@@ -1022,8 +1022,11 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
   _update_par_ptr(tt, id, rx, idxIn, NULL, INT_MAX);
 }
 
+extern "C" int rxDydtForceN(void);
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,
                                    const unsigned char *rd, int nrd) {
+  // a registered dydt forcing hook may read any covariate
+  if (rxDydtForceN() > 0) { rd = NULL; nrd = INT_MAX; }
   _update_par_ptr(tt, id, rx, idxIn, rd, nrd);
 }
 

@@ -430,8 +430,10 @@ static void rdMark(const char *s, int a, int b, const char **nm, const int *nl, 
     }
     int e = k;
     while (e < b && rdIdChar(s[e])) e++;
+    // the _CMT macro reads CMT
+    int k0 = (e - k == 4 && !strncmp(s + k, "_CMT", 4)) ? k + 1 : k;
     for (int i = 0; i < n; ++i) {
-      if (nl[i] == e - k && !strncmp(nm[i], s + k, nl[i])) rd[i] = 1;
+      if (nl[i] == e - k0 && !strncmp(nm[i], s + k0, nl[i])) rd[i] = 1;
     }
     k = e;
   }
