@@ -22,17 +22,21 @@ rxTest({
     .d0 <- .f(params)
     .cov <- .cover(nrow(.d0), .x$ns, seed)
     .obj <- function(p) sum(.cov * as.matrix(.f(p)[, .x$st]))
-    .fd <- vapply(cs, function(.p) {
-      .D <- function(h) {
-        .pu <- params
-        .pd <- params
-        .pu[.p] <- .pu[.p] + h
-        .pd[.p] <- .pd[.p] - h
-        (.obj(.pu) - .obj(.pd)) / (2 * h)
-      }
-      .h <- 5e-3 * max(abs(params[[.p]]), 1)
-      (4 * .D(.h / 2) - .D(.h)) / 3
-    }, numeric(1))
+    .fd <- vapply(
+      cs,
+      function(.p) {
+        .D <- function(h) {
+          .pu <- params
+          .pd <- params
+          .pu[.p] <- .pu[.p] + h
+          .pd[.p] <- .pd[.p] - h
+          (.obj(.pu) - .obj(.pd)) / (2 * h)
+        }
+        .h <- 5e-3 * max(abs(params[[.p]]), 1)
+        (4 * .D(.h / 2) - .D(.h)) / 3
+      },
+      numeric(1)
+    )
     .xs <- .rxAdjointExpand(txt, cs, stiff = .rxAdjointMethodStiff(method), slots = FALSE)
     .g <- .rxAdjointSeeded(rxode2(.xs$text), params, ev, .cov, .xs$np, method = method, hmin = hmin)
     expect_equal(.g$ok, 1L)
@@ -100,8 +104,10 @@ rxTest({
       et(id = seq_len(.ns))
     set.seed(11)
     .par <- data.frame(
-      lk12 = log(40) + rnorm(.ns, 0, 0.1), lk21 = log(20) + rnorm(.ns, 0, 0.1),
-      lke = log(0.3) + rnorm(.ns, 0, 0.1), llag = log(0.33) + rnorm(.ns, 0, 0.02),
+      lk12 = log(40) + rnorm(.ns, 0, 0.1),
+      lk21 = log(20) + rnorm(.ns, 0, 0.1),
+      lke = log(0.3) + rnorm(.ns, 0, 0.1),
+      llag = log(0.33) + rnorm(.ns, 0, 0.02),
       lf = 0.4 + rnorm(.ns, 0, 0.1)
     )
     .cov <- lapply(seq_len(.ns), function(i) .cover(7L, 2L, 100L + i))

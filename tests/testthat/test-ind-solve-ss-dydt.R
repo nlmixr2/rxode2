@@ -12,41 +12,49 @@ rxTest({
     dir.create(.dir)
     withr::defer(unlink(.dir, recursive = TRUE), envir = env)
     .c <- file.path(.dir, "indss.c")
-    writeLines(c(
-      "#include <rxode2.h>",
-      "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
-      "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
-      "typedef rx_solve *(*t_getRx)(void);",
-      "typedef void (*t_setOv)(rx_solving_options_ind *, int);",
-      "SEXP indss(SEXP trans, SEXP neqOv, SEXP jtS) {",
-      "  const char *lib = CHAR(STRING_ELT(trans, 0));",
-      "  t_dydt f = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));",
-      "  t_update_inis u = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));",
-      "  t_dydt_lsoda_dum fl = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));",
-      "  t_jdum_lsoda jd = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));",
-      "  t_dydt_liblsoda fll = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));",
-      "  t_ind_solve is = (t_ind_solve) R_GetCCallable(\"rxode2\", \"ind_solve\");",
-      "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
-      "  t_setOv so = (t_setOv) R_GetCCallable(\"rxode2\", \"setIndNeqOverride\");",
-      "  rx_solve *rx = gr();",
-      "  rx_solving_options_ind *ind = &(rx->subjects[0]);",
-      "  int ov = INTEGER(neqOv)[0];",
-      "  if (ov > 0) so(ind, ov);",
-      "  is(rx, 0, fll, fl, jd, f, u, INTEGER(jtS)[0]);",
-      "  int n = ov > 0 ? ov : rx->op->neq;",
-      "  SEXP ret = PROTECT(Rf_allocVector(REALSXP, n));",
-      "  double *last = ind->solve + (size_t)n * (ind->n_all_times - 1);",
-      "  for (int k = 0; k < n; k++) REAL(ret)[k] = last[k];",
-      "  if (ov > 0) so(ind, -1);",
-      "  UNPROTECT(1);",
-      "  return ret;",
-      "}"
-    ), .c)
+    writeLines(
+      c(
+        "#include <rxode2.h>",
+        "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
+        "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
+        "typedef rx_solve *(*t_getRx)(void);",
+        "typedef void (*t_setOv)(rx_solving_options_ind *, int);",
+        "SEXP indss(SEXP trans, SEXP neqOv, SEXP jtS) {",
+        "  const char *lib = CHAR(STRING_ELT(trans, 0));",
+        "  t_dydt f = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));",
+        "  t_update_inis u = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));",
+        "  t_dydt_lsoda_dum fl = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));",
+        "  t_jdum_lsoda jd = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));",
+        "  t_dydt_liblsoda fll = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));",
+        "  t_ind_solve is = (t_ind_solve) R_GetCCallable(\"rxode2\", \"ind_solve\");",
+        "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
+        "  t_setOv so = (t_setOv) R_GetCCallable(\"rxode2\", \"setIndNeqOverride\");",
+        "  rx_solve *rx = gr();",
+        "  rx_solving_options_ind *ind = &(rx->subjects[0]);",
+        "  int ov = INTEGER(neqOv)[0];",
+        "  if (ov > 0) so(ind, ov);",
+        "  is(rx, 0, fll, fl, jd, f, u, INTEGER(jtS)[0]);",
+        "  int n = ov > 0 ? ov : rx->op->neq;",
+        "  SEXP ret = PROTECT(Rf_allocVector(REALSXP, n));",
+        "  double *last = ind->solve + (size_t)n * (ind->n_all_times - 1);",
+        "  for (int k = 0; k < n; k++) REAL(ret)[k] = last[k];",
+        "  if (ov > 0) so(ind, -1);",
+        "  UNPROTECT(1);",
+        "  return ret;",
+        "}"
+      ),
+      .c
+    )
     .old <- setwd(.dir)
     on.exit(setwd(.old), add = TRUE)
     .r <- file.path(R.home("bin"), "R")
-    .out <- suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"),
-      env = paste0("PKG_CPPFLAGS=-I", shQuote(.inc)), stdout = TRUE, stderr = TRUE))
+    .out <- suppressWarnings(system2(
+      .r,
+      c("CMD", "SHLIB", "indss.c"),
+      env = paste0("PKG_CPPFLAGS=-I", shQuote(.inc)),
+      stdout = TRUE,
+      stderr = TRUE
+    ))
     .so <- file.path(.dir, paste0("indss", .Platform$dynlib.ext))
     if (!file.exists(.so)) return(NULL)
     .dll <- dyn.load(.so)
