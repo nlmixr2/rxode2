@@ -2,6 +2,12 @@
 
 ## New features
 
+- The parser's tree walk passes straight through the operator-precedence
+  nodes (`logical_or_expression` ... `primary_expression`) that no statement
+  handler acts on, instead of running every handler on each of them; large
+  generated models normalize about a third faster.  The parsed model is
+  unchanged.
+
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
