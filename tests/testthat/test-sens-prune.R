@@ -162,6 +162,39 @@ rxTest({
     expect_equal(rxSolve(.m, .p, .ev)$cp, rxSolve(rxode2(.txt), .p, .ev)$cp)
   })
 
+  test_that("mtime() disables pruning", {
+    .txt <- "
+    ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv); tsw <- exp(ttsw + eta.sw)
+    mtime(tswt) <- tsw
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center*(1 + (t >= tswt))
+    cp <- center/v"
+    .m <- .build(.txt, c("eta.sw", "eta.cl"), TRUE)
+    expect_length(.sens(.m), 4L)
+  })
+
+  test_that("pruned layouts are recognized, including a fully pruned state", {
+    expect_false(.rxSensLooksPruned(rxModelVars(.build(.warf, .warfE, FALSE))))
+    expect_true(.rxSensLooksPruned(rxModelVars(.build(.warf, .warfE, TRUE))))
+    ## depot keeps no sensitivity at all; center keeps all of them
+    .txt <- "
+    ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    cp <- center/v"
+    .pr <- .build(.txt, "eta.cl", TRUE)
+    expect_equal(.sens(.pr), .sn("center", "eta.cl"))
+    expect_true(.rxSensLooksPruned(rxModelVars(.pr)))
+    expect_false(.rxSensLooksPruned(rxModelVars(.build(.txt, "eta.cl", FALSE))))
+    ## without event-jump sensitivities, evid 5 is refused, also when the
+    ## events are the second argument
+    .fd <- withr::with_options(list(rxode2.eventSens = "fd"), .build(.txt, "eta.cl", TRUE))
+    .d <- data.frame(time = c(0, 2, 4), evid = c(1, 5, 0), cmt = c(1, 2, 2), amt = c(100, 1, 0))
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.cl = 0)
+    expect_error(rxSolve(.fd, .d, params = .p), "pruned")
+    expect_error(rxSolve(.fd, .p, .d), "pruned")
+  })
+
   test_that("modeled dose parameters disable pruning", {
     .m <- .build(paste0(.warf, "\n  f(depot) <- 1"), .warfE, TRUE)
     expect_length(.sens(.m), 9L)

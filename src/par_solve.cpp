@@ -973,7 +973,7 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
   rxEsPrEntry *e = _rxEsPrFind(p);
   auto add = [&](int n) { e = new rxEsPrEntry(); e->prefix = p; e->n = n; _rxEsPrReg.push_back(e); };
   if (Rf_isNull(off)) {
-    if (e != NULL) add(0);
+    if (e != NULL && e->n > 0) add(0);
     _rxEsPrInstall(NULL);
     return R_NilValue;
   }
@@ -988,7 +988,6 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
     add(n);
     rxMemAssign(fixed, e->off, o, o + n + 1);
     rxMemAssign(fixed, e->cmt, c, c + nc);
-    if (nc == 0) e->cmt.push_back(-1); // non-NULL data()
   }
   _rxEsPrInstall(e);
   return R_NilValue;
@@ -1283,6 +1282,7 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsNParam2 = 0;
   _rxEsNParam3 = 0;
   _rxEsUseCalcJac = 0;
+  _rxEsPrInstall(NULL);
 }
 
 // R .Call wrappers around the entry points above, so the R side

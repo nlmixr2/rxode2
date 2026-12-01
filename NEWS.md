@@ -6,8 +6,9 @@
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
   no direct parameter term, and depending only on other zero states.  The
-  remaining states are unchanged.  Off by default; delay models and models
-  with modeled `f()`/`alag()`/`rate()`/`dur()` are never pruned.  Replace and
+  remaining states are unchanged.  Off by default; delay models, `mtime()`
+  models and models with modeled `f()`/`alag()`/`rate()`/`dur()` are never
+  pruned.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off (negative `cmt`) act
   on the kept sensitivity states of the event's compartment, so a pruned model
   gives the same sensitivities as the full layout there.  When every state

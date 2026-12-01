@@ -27,7 +27,7 @@ condition, no direct parameter term, depending only on other zero states);
 their symbols are bound to 0 in \code{model} and their names are added to
 \code{model$..sensZero} (also the \code{"sensZero"} attribute of the result).
 Default \code{getOption("rxode2.sensPrune", FALSE)}.  Skipped for delay models
-and models with modeled alag/F/rate/dur.}
+and models with mtime() or modeled alag/F/rate/dur.}
 
 \item{symmetric}{for 2nd order with \code{vars2 == vars}, only build each
 unordered pair once (\code{p} before \code{q} in \code{vars}).  The second-order

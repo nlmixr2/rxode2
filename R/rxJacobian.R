@@ -273,9 +273,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
-# models and modeled alag/F/rate/dur (dose jumps, fixed sens layout).
+# models, mtime() (its parameter acts only through the runtime switch jump) and
+# modeled alag/F/rate/dur (dose jumps, fixed sens layout).
 .rxSensCanPrune <- function(model, state) {
-  if (length(model$..delayedStates) > 0L) {
+  if (length(model$..delayedStates) > 0L || length(model$..mtimeOrd) > 0L) {
     return(FALSE)
   }
   .dose <- paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_")
@@ -360,7 +361,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   their symbols are bound to 0 in `model` and their names are added to
 #'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
 #'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
-#'   and models with modeled alag/F/rate/dur.
+#'   and models with mtime() or modeled alag/F/rate/dur.
 #' @param symmetric for 2nd order with `vars2 == vars`, only build each
 #'   unordered pair once (`p` before `q` in `vars`).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are

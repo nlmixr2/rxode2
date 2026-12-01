@@ -423,6 +423,9 @@ static inline int _esDense(int neq) {
 static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
                                  int cmt, int neq, int kind, double a) {
   if (!_rxEsActive || _rxEsPrOff == NULL || cmt < 0 || cmt >= _rxEsPrN) return;
+  // a smaller model (no room for the states plus every kept sensitivity) is
+  // left alone, as the dense check does
+  if (_rxEsPrN + _rxEsPrOff[_rxEsPrN] > neq) return;
   for (int j = _rxEsPrOff[cmt]; j < _rxEsPrOff[cmt + 1]; j++) {
     int c = _rxEsPrCmt[j];
     if (c < 0 || c >= neq) continue;
@@ -1637,7 +1640,7 @@ static inline int handle_evid(int evid, int neq,
           InfusionRate[_k] = 0;
         }
       }
-      _esPrunedJump(yp, InfusionRate, op->inits, cmt, op->neq, 2, 0.0);
+      _esPrunedJump(yp, InfusionRate, op->inits, cmt, neq, 2, 0.0);
       ind->cacheME=0;
       ind->on[cmt] = 0;
       return 1;

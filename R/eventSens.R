@@ -2013,6 +2013,51 @@
   !is.null(.i) && !identical(.i$mode, "fd") && !is.null(.i$map$pruned)
 }
 
+#' Is this sensitivity layout missing some (state, parameter) states?
+#'
+#' `.rxSens()` builds the full grid over the ODE states, so a pruned model has,
+#' for some order, ODE states with differing sensitivity counts, or fewer
+#' first-order sensitivities than first-order parameters.
+#'
+#' @param mv model variables.
+#' @return `TRUE` when the ODE sensitivity states are not the full grid.
+#' @noRd
+.rxSensLooksPruned <- function(mv) {
+  .lin <- .rxLinCmt(mv)
+  .st <- mv$state
+  .all <- grep("^rx__sens_.*_BY_.*__$", .st, value = TRUE)
+  .sn <- setdiff(.all, .lin)
+  .base <- setdiff(.st[!(.st %in% .all)], .lin)
+  if (length(.sn) == 0L || length(.base) == 0L) {
+    return(FALSE)
+  }
+  .long <- .base[order(nchar(.base), decreasing = TRUE)]
+  .own <- vapply(
+    .sn,
+    function(.s) {
+      .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
+      if (length(.h)) .h[1] else NA_character_
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .ok <- !is.na(.own)
+  .sn <- .sn[.ok]
+  .own <- .own[.ok]
+  .suf <- substring(.sn, nchar(.own) + 14L)
+  .ord <- lengths(regmatches(.suf, gregexpr("_BY_", .suf, fixed = TRUE))) + 1L
+  for (.o in unique(.ord)) {
+    .n <- tabulate(match(.own[.ord == .o], .base), nbins = length(.base))
+    if (any(.n != .n[1])) {
+      return(TRUE)
+    }
+    if (.o == 1L && .n[1] < length(unique(.suf[.ord == 1L]))) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
 #' Refuse pruned sensitivity models for events that need jump sensitivities
 #'
 #' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
@@ -2028,14 +2073,8 @@
   if (is.null(events) || !is.data.frame(events) || .rxEventSensHasPrunedJumps(object)) {
     return(invisible(NULL))
   }
-  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
-  .sn <- grep("^rx__sens_.*_BY_.*__$", .st, value = TRUE)
-  if (length(.sn) == 0L) {
-    return(invisible(NULL))
-  }
-  .base <- .st[!(.st %in% .sn)]
-  .have <- vapply(.base, function(b) sum(startsWith(.sn, paste0("rx__sens_", b, "_BY_"))), 1L)
-  if (all(.have[.have > 0L] >= max(.have))) {
+  .mv <- tryCatch(rxModelVars(object), error = function(e) NULL)
+  if (is.null(.mv) || !.rxSensLooksPruned(.mv)) {
     return(invisible(NULL))
   }
   .nm <- tolower(names(events))
