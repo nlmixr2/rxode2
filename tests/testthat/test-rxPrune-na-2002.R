@@ -9,6 +9,11 @@ rxTest({
         a <- log(-1)
       }
       b <- ifelse(dosed == 0, 1, Inf * 0)
+      if (dosed == 0) {
+        cc <- 0
+      } else {
+        cc <- Inf
+      }
       d/dt(depot) <- -depot
     })
     .p <- rxPrune(.m)
@@ -29,6 +34,8 @@ rxTest({
     expect_equal(.s2$td, .s1$td)
     expect_equal(.s2$a, .s1$a)
     expect_equal(.s2$b, .s1$b)
+    expect_equal(.s2$cc, .s1$cc)
+    expect_equal(.s2$cc[.s2$time < 2], c(0, 0))
     # the indicator form is still available, and still gives NA
     .pa <- rxPrune(.m, naSafe = FALSE)
     expect_true(grepl("+(1-(", .pa, fixed = TRUE))
