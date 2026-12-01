@@ -374,17 +374,13 @@ static void rxSyntaxError(struct D_Parser *ap) {
     printSyntaxErrorHeader();
     Parser *p = (Parser *)ap;
     printPriorLines(p);
-    char *after = 0;
-    ZNode *z = p->snode_hash.last_all ? p->snode_hash.last_all->zns.v[0] : 0;
-    while (z && z->pn->parse_node.start_loc.s == z->pn->parse_node.end)
-      z = (z->sns.v && z->sns.v[0]->zns.v) ? z->sns.v[0]->zns.v[0] : 0;
-    if (_rxode2_reallyHasAfter==1 && z && z->pn->parse_node.start_loc.s != z->pn->parse_node.end)
-      after = rc_dup_str(z->pn->parse_node.start_loc.s, z->pn->parse_node.end);
+    /* read only p->user here: dparser's internal nodes (PNode, SNode) change
+       layout with the flags dparser is built with (TRACK_PNODES) */
     sClear(&sbErr1);
     sClear(&sbErr2);
     _rxode2_reallyHasAfter = 0;
-    printErrorLineHiglightRegion(p, after);
-    printErrorInfo(p, 0, after, 0);
+    printErrorLineHiglightRegion(p, NULL);
+    printErrorInfo(p, 0, NULL, 0);
     RSprintf("%s", sbErr1.s);
     if (firstErrD == 0) {
       firstErrD = 1;
