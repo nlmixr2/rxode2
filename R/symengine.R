@@ -2955,6 +2955,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     } else {
       .fun <- paste(.ret0[[1]])
       .ret0 <- .ret0[-1]
+      if (.fun == "ifelse" && length(.ret0) == 3L) {
+        # a selection (#2002), never an R user function
+        if (is.environment(envir)) {
+          assign(.fun, .rxFunction(.fun), envir = envir)
+        }
+        return(paste0("ifelse(", paste(unlist(.ret0), collapse = ", "), ")"))
+      }
       if (.fun == "linCmt") {
         return(paste0("linCmt(", paste(unlist(.ret0), collapse = ", "), ")"))
       }
@@ -4474,6 +4481,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           }
         }
         stop(paste0(.ret0[[1]], "() takes 0-1 arguments"))
+      } else if (identical(paste(.ret0[[1]]), "ifelse") && length(.ret0) == 4L) {
+        # a selection (#2002), never an R user function
+        return(paste0("ifelse(", paste(unlist(.ret0[-1]), collapse = ", "), ")"))
       } else {
         .fun <- paste(.ret0[[1]])
         .g <- try(get(.fun, envir = .rxFromSE.envir$parent, mode = "function"), silent = TRUE)

@@ -38,7 +38,8 @@ enum {
   SE_K_DERIVATIVE,
   SE_K_SUBS,
   SE_K_MAXMIN,
-  SE_K_DOSE          /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0 */
+  SE_K_DOSE,         /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0 */
+  SE_K_IFELSE        /* ifelse(cond, yes, no) */
 };
 
 /* properties that cut across the branches */
@@ -107,6 +108,7 @@ static const seFnInfo seFnTab[] = {
   {"first0",    SE_K_DOSE, 0, NULL, NULL, NULL, NULL},
   {"dose0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"podo0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  {"ifelse",    SE_K_IFELSE, 0, NULL, NULL, NULL, NULL},
   /* the rest of .rxToSEDualVarFunction */
   {"tad",       SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tad0",      SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
@@ -900,6 +902,9 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
     if (c->nargs == 0) return seCat(ctx, c->name, "()", NULL, NULL, NULL, NULL);
     if (c->nargs == 1) return seCat(ctx, c->name, "(", c->ret0[0], ")", NULL, NULL);
     return seFailWhy(ctx, SE_WHY_ARITY);
+  case SE_K_IFELSE:
+    if (c->nargs != 3) return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
+    return seCat(ctx, "ifelse(", seJoin(ctx, c->ret0, 3, ", "), ")", NULL, NULL, NULL);
   default:
     return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
   }

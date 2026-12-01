@@ -307,6 +307,20 @@ static const char *rtCallPass(seCtx *ctx, const char *name,
   return NULL;
 }
 
+/* ifelse(cond, yes, no): .rxToSECall()'s ifelse branch */
+static const char *rtCallIfelse(seCtx *ctx, D_ParseNode **args) {
+  const char *a[3];
+  int j;
+  if (!rtPush(ctx, "ifelse")) return "";
+  for (j = 0; j < 3; j++) {
+    a[j] = rtEmit(ctx, args[j]);
+    if (ctx->failed) { rtPop(ctx, "ifelse"); return ""; }
+  }
+  rtPop(ctx, "ifelse");
+  return seCat(ctx, "ifelse(", a[0], ", ", a[1], ", ",
+               seCat(ctx, a[2], ")", NULL, NULL, NULL, NULL));
+}
+
 static const char *rtCall(seCtx *ctx, D_ParseNode *pn) {
   const char *name = rtNodeText(ctx, d_get_child(pn, 0));
   const char *got;
@@ -328,6 +342,7 @@ static const char *rtCall(seCtx *ctx, D_ParseNode *pn) {
     got = rtCall2(ctx, name, args);
     if (got != NULL) return got;
   }
+  if (nargs == 3 && strcmp(name, "ifelse") == 0) return rtCallIfelse(ctx, args);
   got = rtCallPass(ctx, name, args, nargs);
   if (got != NULL) return got;
   /* user function, linCmt, llik, ...: the R walker's answer can depend on R

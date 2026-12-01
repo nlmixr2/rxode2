@@ -584,6 +584,8 @@
   pruned model `NA` where the unpruned one is not.  `.rxPrune(naSafe = TRUE)`
   gives the same form to callers that prune directly; its default and
   `rxPrune(naSafe = FALSE)` keep the 0/1 indicator arithmetic (#2002).
+- `rxToSE()`/`rxFromSE()` translate `ifelse()` in C, and never look it up
+  as an R user function (#2002).
 
 ### Expression optimization
 - `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated
