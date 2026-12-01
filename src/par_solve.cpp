@@ -566,8 +566,8 @@ extern int tieOrderData_global;
 extern rx_globals _globals;
 
 rx_solving_options_ind *inds_global = NULL;
-// Subjects `inds_global` holds room for; reused by the next solve of a similar
-// size so the array is zeroed in place instead of page-faulted afresh (#1745).
+// Subjects `inds_global` holds; the next solve of the same size zeroes it in
+// place instead of page-faulting a fresh array (#1745).
 static int inds_globalN = 0;
 // The subject array and its allocated size (0 when not allocated)
 extern "C" rx_solving_options_ind *rxIndsGlobal(int *n) {
@@ -824,7 +824,7 @@ extern "C" void rxOptionsIniEnsure(int mx, int cores) {
   // Set from the same expression the allocation immediately below uses, so
   // the published stride cannot drift from the real one.
   rxIndSize = sizeof(rx_solving_options_ind);
-  if (inds_global != NULL && mx > 0 && mx <= inds_globalN && mx >= inds_globalN / 2) {
+  if (inds_global != NULL && mx > 0 && mx == inds_globalN) {
     memset(inds_global, 0, (size_t)mx * sizeof(rx_solving_options_ind));
   } else {
     R_Free(inds_global);
