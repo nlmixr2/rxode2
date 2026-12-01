@@ -533,8 +533,9 @@ struct rkContPair {
       for (int c = r; c < pm; ++c) Hd[(size_t)r * pm + c] = Hd[(size_t)c * pm + r] = H[rk4sPairK(r, c, pm)];
   }
   // the costate must be zero where the tangents are not known (x-only: past the leading hbU states)
+  bool rowOk(int c) const { return hbU < nBase ? c < hbU : X[c] != 0; }   // a costate row the pair companion takes
   bool xOnly(const double *r) {
-    for (int c = 0; c < nBase; ++c) if ((hbU < nBase ? c >= hbU : !X[c]) && r[c] != 0.0) bad = true;
+    for (int c = 0; c < nBase; ++c) if (!rowOk(c) && r[c] != 0.0) bad = true;
     return !bad;
   }
   // dense direction vectors over (z, hvp): out_a[c] = st[tan_a[c]] (+ e_pa)
@@ -764,7 +765,12 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
     std::fill(ze, ze + nz, 0.0);
-    for (int j = 0; j < nA; ++j) { ze[j] = 1.0; rhs(s, ze, J + (size_t)j * nz); ze[j] = 0.0; }
+    for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
+      double *Jj = J + (size_t)j * nz;
+      if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
+      ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
+      if (B.bad) return false;
+    }
     for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
     const double d = 1e-3 * h;   // f_s by a forward difference in s
     rhs(s + d, z, ft);
