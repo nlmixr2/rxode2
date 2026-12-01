@@ -704,7 +704,7 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
 // rows are solved by substitution.  Integrates z over [sa, sb]; false when the step count or the step
 // control runs out.
 static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
-  const int nz = B.nz, nA = B.nA, nT = B.nA + B.np;
+  const int nz = B.nz, nA = B.nA;
   const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
   rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
@@ -747,15 +747,14 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     Jmul(k1, h * G31); Jmul(k2, h * G32);
     solveK(k3, h);
     double err = 0.0;
-    for (int i = 0; i < nz; ++i) {   // the pair quadratures (beyond nT) are not error controlled
+    for (int i = 0; i < nz; ++i) {   // all rows are error tested: ROS3P is not stiffly accurate, so a quadrature row can drift
       const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
       zt[i] = zn;
-      if (i >= nT) continue;
       const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
       const double e = (k1[i] - k2[i]) / (3.0 * sk);
       err += e * e;
     }
-    err = std::sqrt(err / nT);
+    err = std::sqrt(err / nz);
     if (!std::isfinite(err)) { h *= 0.1; ++nrej; continue; }
     const double fac = std::min(5.0, std::max(0.2, 0.9 * std::pow(std::max(err, 1e-10), -1.0 / 3.0)));
     if (err <= 1.0) { s += h; std::copy(zt, zt + nz, z); nrej = 0; h = std::max(hq, h * fac); }
@@ -907,8 +906,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const rkContStepFn bwd = rkContBwdFor(H);
   const double fac = _rkContTolFac;
   const double *rt2 = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at2 = ind->atol2 != NULL ? ind->atol2 : op->atol2;
-  auto setTol = [&]() {   // lambda from its state's tolerances, mu from state 0 (the pair quadratures are not tested)
-    for (int i = 0; i < B.nA + np; ++i) {
+  auto setTol = [&]() {   // lambda from its state's tolerances, mu and the pair rows from state 0
+    for (int i = 0; i < B.nz; ++i) {   // (the explicit march tests rows < nA + np only; ROS3P, not stiffly accurate, all of them)
       const int si = i < B.nA ? i : 0;
       B.rt[i] = fac * (rt2 != NULL ? rt2[si] : op->RTOL); B.at[i] = fac * (at2 != NULL ? at2[si] : op->ATOL);
       if (i >= B.nA && !_rkContQuadErr) B.rt[i] = B.at[i] = 1e30;
