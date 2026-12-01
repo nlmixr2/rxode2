@@ -11,10 +11,8 @@
 #' the implicit-function rule `dtc/dp = -(dg/dp)/(dg/dt)` at the crossing,
 #' for an `expr` of the model's ODE states. A crossing needs `expr` to move
 #' from one side of 0 to the other, so being on the crossed side at the
-#' subject's first record is not one (reaching 0 from the other side is); a
-#' dose (or another crossing) that moves `expr` across crosses at that time.
-#' The values are model outputs: they cannot be used inside `d/dt()` (assign
-#' them to a variable first) and need a model with at least one ODE.
+#' subject's first record is not one; a dose that moves `expr` across crosses
+#' at the dose time.
 #'
 #' @param expr expression in the model's variables; its crossing of 0 is
 #'   located.

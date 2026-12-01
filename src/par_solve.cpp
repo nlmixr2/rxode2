@@ -50,6 +50,7 @@ extern "C" {
 #include "par_solve.h"
 #include "tte.h"
 #include "cross.h"
+#include "crossModel.h"
 #include "cvode_solver.h"
 #include "ssAnderson.h"
 #define max2( a , b )  ( (a) > (b) ? (a) : (b) )
@@ -6235,7 +6236,7 @@ struct rxTteHook {
     std::copy(yp, yp + ys.size(), ys.begin());
     hist = ind->delayHistN;
     if (nc > 0) {
-      rxCrossStart(ind, subj, (int)ys.size(), xp, yp);
+      rxCrossStart(ind, subj, xp, yp);
       rxCrossWatch(subj);
     }
   }
