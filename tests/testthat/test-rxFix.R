@@ -292,4 +292,43 @@ rxTest({
     expect_equal(.res$lstExpr[[1]], quote(a <- 0.3))
     expect_equal(.res$lstExpr[[2]], quote(eff <- exp(th + eta) + a))
   })
+
+  test_that("rxFixPop keeps negative fixed values as valid operands", {
+    f <- function() {
+      ini({
+        tcl <- 1
+        lsd <- fixed(-0.35)
+        k <- fixed(-0.5)
+        add.sd <- 0.1
+        eta.cl ~ 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        a <- -lsd
+        b <- -k^2
+        c1 <- 3^k
+        cp <- cl
+        cp ~ add(add.sd)
+      })
+    }
+    expect_error(.res <- rxFixPop(f), NA)
+    expect_equal(deparse1(.res$lstExpr[[2]]), "a <- -(-0.35)")
+    expect_equal(deparse1(.res$lstExpr[[3]]), "b <- -(-0.5)^2")
+    expect_equal(deparse1(.res$lstExpr[[4]]), "c1 <- 3^(-0.5)")
+    expect_equal(eval(.res$lstExpr[[3]][[3]]), -0.25)
+
+    g <- function() {
+      ini({
+        lsd <- fixed(-0.35)
+        tcl <- 1
+        eta.cl ~ 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        sd <- exp(lsd)
+        ll(err) ~ -lsd - 0.5 * log(2 * pi) - 0.5 * ((DV - cl) / sd)^2
+      })
+    }
+    expect_error(rxFixPop(g), NA)
+  })
 })
