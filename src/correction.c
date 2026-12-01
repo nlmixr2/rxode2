@@ -8,6 +8,7 @@
 #include "blas.h"
 #include "lsoda_internal.h"
 #include "lsoda_rows.h"
+#include "../inst/include/rxMemAlloc.h"
 #include <stdlib.h>
 
 void lsPolishStat(int nf, int conv);
@@ -19,7 +20,7 @@ static int lsodaPolishP(struct lsoda_context_t * ctx, double *y, int miter0, int
 {
 	const int neq = ctx->neq, blk = _rxC(blkNx);
 	double *ac = _rxC(acor);
-	double *keep = (double *) malloc((neq + 1) * sizeof(double));
+	double *keep = (double *) rxMemMalloc(fixed, (neq + 1) * sizeof(double));
 	if (keep == NULL) return -1;
 	for (int i = 1; i <= neq; i++) keep[i] = ac[i];
 	_rxC(miter) = 2;
