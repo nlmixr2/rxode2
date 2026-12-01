@@ -89,12 +89,17 @@ struct rkContSink {
   int neq[2] = {0, 0}; int nOde = 0;
   t_dydt fn = NULL;
 };
-static thread_local rkContSink *_rkSink = NULL;
+// one recording per thread slot (the shared core's slot table: no thread-local storage)
+static rkContSink *_rkSinkSlot[RXADJ_SLOTS] = {NULL};
+static inline rkContSink *&rkContSinkRef() {
+  const int t = rk4sAdjTid();
+  return _rkSinkSlot[t >= 0 && t < RXADJ_SLOTS ? t : 0];
+}
 
-bool rkContRecOn(void) { return _rkSink != NULL; }
-int rkContNrd(void) { return _rkSink != NULL ? _rkSink->nb : 0; }
+bool rkContRecOn(void) { return rkContSinkRef() != NULL; }
+int rkContNrd(void) { return rkContSinkRef() != NULL ? rkContSinkRef()->nb : 0; }
 // the solver's own dense output is the source (plain dop853)
-bool rkContNative(void) { return _rkSink != NULL && _rkSink->nat; }
+bool rkContNative(void) { return rkContSinkRef() != NULL && rkContSinkRef()->nat; }
 
 // the op a thread with its own adjoint layout solves on (rk4sOnLay)
 struct rkContOp {
@@ -108,12 +113,12 @@ struct rkContOp {
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda); false: nothing to
 // record (the mode is off or this is not a seeded solve)
 bool rkContBegin(rx_solving_options *op0, int kind) {
-  if (_rkSink != NULL) { delete _rkSink; _rkSink = NULL; }
+  if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   if (!rkContModeOn() || !rk4sSeedActive()) return false;
   rkContOp O(op0); rx_solving_options *op = O.p;
   if (op->adjNbase <= 0) return false;
-  _rkSink = new rkContSink();
-  rkContSink &S = *_rkSink;
+  rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
+  rkContSink &S = *rkContSinkRef();
   S.nb = op->adjNbase; S.H.nb = S.nb; S.kind = kind;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
   return true;
@@ -122,7 +127,7 @@ bool rkContBegin(rx_solving_options *op0, int kind) {
 // ---- the generic producer ----
 // start of one interval's solve (rxSegmentSolve): the model context and the first point
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || S->kind != 0) return;
   S->gen = true;
   S->neq[0] = neq[0]; S->neq[1] = neq[1]; S->nOde = neq[0]; S->fn = fn;
@@ -134,7 +139,7 @@ void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
 // an accepted step boundary (t, y) of any solver; a time not past the last point is a rewound
 // (composite) solve: its later points are dropped
 void rkContAcc(double t, const double *y) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !S->gen) return;
   const double tol = 1e-13 * (1.0 + fabs(t));
   size_t n = S->tt.size();
@@ -185,7 +190,7 @@ static void rkContMaterialize(rkContSink &S) {
 }
 // end of one interval's solve: the end point; the points become steps unless the solver pushed its own
 void rkContSegEnd(double xout, const double *yp) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !S->gen) return;
   if (S->nAcc == 0 && S->natN == 0 && xout > S->tt[0]) S->coarse = true;
   rkContAcc(xout, yp);
@@ -202,7 +207,7 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 // dop853's dense output (rcont1..8), the native source
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn) {
   (void)nr; (void)y; (void)nptr; (void)ud; (void)irtrn;
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL || !(x != xold)) return;   // the interval's start point
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
@@ -213,7 +218,7 @@ void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop8
 }
 // yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq)
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh) {
-  rkContSink *S = _rkSink;
+  rkContSink *S = rkContSinkRef();
   if (S == NULL) return;
   rkContHist &H = S->H; const int nb = H.nb;
   const size_t o = H.c.size();
@@ -329,8 +334,8 @@ static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, 
 
 // end of the subject's forward: the backward over its history and the seeds
 void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *ind, int cSub, bool failed) {
-  std::unique_ptr<rkContSink> S(_rkSink);
-  _rkSink = NULL;
+  std::unique_ptr<rkContSink> S(rkContSinkRef());
+  rkContSinkRef() = NULL;
   if (!S || failed) return;
   rkContOp O(op0); rx_solving_options *op = O.p;
   rxAdjArenaScope _arena(op->cores);
