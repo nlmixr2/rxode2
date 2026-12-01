@@ -1579,6 +1579,20 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
   *h = o;
 }
 
+// A dose whose time is not tracked (eg into a compartment past the
+// sensitivity states) becomes the last dose into any state: zero the
+// any-state slots it now owns (and tfirst()'s, when it was the first).
+static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  for (int j = 0; j < 1 + firstAny; j++) {
+    int k = j == 0 ? ns : 2 * ns + 1;
+    memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
+    memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+  }
+}
+
 // One dose's dose-time sensitivity work: dims, the alag() derivatives of
 // the event (tau_p = L, tau_q = LQ, tau_pq = L2), the full right-hand side
 // before it and the dose history before it.
@@ -1732,7 +1746,9 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
     }
   }
   if (s.L == NULL) {
+    int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
     handleTlastInline(&xout, ind);
+    if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
     return;
   }
   s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;

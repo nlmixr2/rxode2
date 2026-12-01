@@ -2212,6 +2212,56 @@ rxTest({
     expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
   })
 
+  test_that("a temporary reading a dose-time slot is not cached as subject-level", {
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
+    .txt <- rxNorm(m1)
+    # hoist the slot into a temporary, as rxOptExpr() may
+    .txt2 <- sub(
+      "d/dt(rx__sens_central_BY_eta_lag__)=0.02*central*rx__tls_1__",
+      "rx_tmp_=0.02*rx__tls_1__;\nd/dt(rx__sens_central_BY_eta_lag__)=central*rx_tmp_",
+      .txt,
+      fixed = TRUE
+    )
+    expect_false(identical(.txt, .txt2))
+    m2 <- rxode2(.txt2)
+    e <- et(amt = 100, cmt = "depot") |> et(seq(1, 12, by = 1))
+    expect_equal(
+      rxSolve(m2, e, pars)$rx__sens_central_BY_eta_lag__,
+      rxSolve(m1, e, pars)$rx__sens_central_BY_eta_lag__
+    )
+  })
+
+  test_that("a dose into a compartment without dose-time tracking resets the any-state slot", {
+    # the linCmt() dose at t = 6 becomes tlast(); its time does not move with eta_lag
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(gut) <- exp(tlag + eta_lag)
+      cp <- linCmt(cl, v)
+      d/dt(gut) <- -ka * gut
+      d/dt(eff) <-  ka * gut - 0.3 * eff - 0.02 * tad0() * eff"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0, cl = 1, v = 10)
+    m1 <- rxode2(.ode, calcSens = "eta_lag", eventSens = "jump")
+    e <- et(amt = 100, cmt = "gut") |>
+      et(amt = 100, time = 6, cmt = "central") |>
+      et(seq(1, 12, by = 1))
+    .sol <- function(p) rxSolve(m1, e, p, atol = 1e-12, rtol = 1e-12)
+    .h <- 1e-4
+    .pp <- .pm <- pars
+    .pp["eta_lag"] <- .h
+    .pm["eta_lag"] <- -.h
+    expect_equal(
+      .sol(pars)$rx__sens_eff_BY_eta_lag__,
+      (.sol(.pp)$eff - .sol(.pm)$eff) / (2 * .h),
+      tolerance = 1e-6
+    )
+  })
+
   test_that("compartment off (EVID 2, CMT < 0): the off state's sensitivities stay frozen", {
     # While `center` is off it stays at its initial value whatever the parameters, so
     # every sensitivity of it (first and second order) is zero until the re-dose turns
