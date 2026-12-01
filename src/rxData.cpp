@@ -59,6 +59,8 @@ extern "C" void seedEng(int ncores);
 extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
+extern "C" void rxCrossSetN(int n);
+extern "C" int rxCrossN(void);
 extern "C" void rxTteSsAtol(double *ssAtol, int neq);
 
 // rxSolve(ssCmt=): 1 for each state the steady-state advance leaves out; empty
@@ -7827,6 +7829,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
+    // crossTime()/crossValue() call sites (none in models parsed before them)
+    rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
+                INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
     // Build the delay-history column map: record dense history only for the ODE
     // states that delay() actually looks back on (propDelay bit in stateProp).
     // delayState[col] = ODE state index for history column `col`; delayCol[state]
@@ -7984,6 +7989,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       op->useDense = 0;
     }
     op->stiff = method;
+    // crossTime()/crossValue() run in the record loops' hook, which the
+    // adjoint methods do not use (only models with crossings reach this)
+    if (rxCrossN() > 0 && (method >= 200 || method == 4)) {
+      (Rf_error)("crossTime()/crossValue() are not supported with the adjoint sensitivity methods");
+    }
 
     if (rxAdjLayoutMethod(method)) {
       // discrete-adjoint explicit-RK methods: rk4s (206), eulers (239),

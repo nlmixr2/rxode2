@@ -237,6 +237,8 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "diff0" = 1,
   "tteTime" = 1,
   "tteCount" = 1,
+  "crossTime" = NA,
+  "crossValue" = NA,
   "rxTteSim" = 1,
   "rxTteH0" = 1,
   "is.nan" = 1,

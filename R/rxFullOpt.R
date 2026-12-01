@@ -98,6 +98,8 @@
   "_mix",
   "_obs",
   "_rxTte",
+  "_rxCross",
+  "_rxCross1",
   "_rxPushDose",
   "Rprintf",
   "REprintf",
