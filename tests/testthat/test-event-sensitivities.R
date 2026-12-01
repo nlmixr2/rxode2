@@ -2202,6 +2202,13 @@ rxTest({
     m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
     e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
     expect_error(rxSolve(m1, e, pars), "do not support steady-state doses")
+    # an event data frame in the params position (parameters from the model)
+    m1d <- rxode2(
+      paste("tka <- log(1.1); tlag <- log(0.4); eta_ka <- 0; eta_lag <- 0", .ode, sep = "\n"),
+      calcSens = c("eta_ka", "eta_lag"),
+      eventSens = "jump"
+    )
+    expect_error(rxSolve(m1d, as.data.frame(e)), "do not support steady-state doses")
     # without the dose-time terms a steady-state dose still solves
     m0 <- rxode2(sub(" - 0.02 * (t - tlast0(depot)) * central", "", .ode, fixed = TRUE),
       calcSens = c("eta_ka", "eta_lag"), eventSens = "jump"

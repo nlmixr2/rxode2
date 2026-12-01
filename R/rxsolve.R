@@ -4342,11 +4342,13 @@ rxSolve.default <- function(
   # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
   # carried through a steady-state dose (the solver also fails such a subject,
   # for callers that do not come through here)
+  # an event data frame given as params is swapped into events later
+  .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
   if (
-    !is.null(events) &&
+    !is.null(.tlEv) &&
       any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
       any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
-      .rxEventsHaveSs(events)
+      .rxEventsHaveSs(.tlEv)
   ) {
     stop(
       "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
