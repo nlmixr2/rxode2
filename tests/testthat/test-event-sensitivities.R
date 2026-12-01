@@ -1582,6 +1582,15 @@ rxTest({
     # the same models without calcSens3 are unaffected
     expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
                            calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+    # eventSens = "fd" injects no jump at any order, so it is not refused
+    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
+                           calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
+                           eventSens = "fd"))
+    # a model whose text already carries the third-order states is refused too
+    .pre <- rxNorm(rxGetModel(paste0("alag(depot) <- exp(tp)\n", .body),
+                              calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
+                              collapseModel = FALSE))
+    expect_error(rxode2(.pre, eventSens = "jump"), "calcSens3.*alag\\(\\)")
   })
 
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {

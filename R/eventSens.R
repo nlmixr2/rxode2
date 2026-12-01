@@ -257,8 +257,8 @@
       paste(.bad, collapse = "/"),
       " that depends on a sensitivity parameter: the third-order event jump ",
       "is implemented for F (bioavailability) only, so the third-order ",
-      "sensitivities would be wrong; use calcSens/calcSens2 only, or fix the ",
-      "alag()/rate()/dur() to constants",
+      "sensitivities would be wrong; use calcSens/calcSens2 only, fix the ",
+      "alag()/rate()/dur() to constants, or use eventSens = \"fd\"",
       call. = FALSE
     )
   }
