@@ -3429,6 +3429,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' @rdname rxToSE
 #' @export
 rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), parent = parent.frame()) {
+  # a symengine literal 0 (most derivatives) is "0": skip the setup below; the name is
+  # looked up where the general path looks first
+  .sx <- substitute(x)
+  if (is.name(.sx)) {
+    .v0 <- get0(as.character(.sx), envir = parent.frame(), inherits = TRUE)
+    if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) return("0")
+  }
   rxReq("symengine")
   .udfEnvLocal(parent)
   .rxFromSE.envir$parent <- parent
