@@ -143,7 +143,7 @@ rxTest({
     .rxContAdj(1)
     do.call(rxSolve, c(list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L), .extra(cf)))
     .rxContAdj(0)
-    .seeded(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores)
+    do.call(.seeded, c(list(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores), .extra(cf)))
   }
   test_that("continuous adjoint: a forward-map id ignores output lines and names", {
     .pp <- .prep(.models$tr)
@@ -160,7 +160,7 @@ rxTest({
       .pp <- .prep(.m)
       .cf <- .cfg[[.cn]]
       on.exit(.kp(0L), add = TRUE)
-      .ref <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 4L)$grad
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))$grad
       # the plain solve of the seeded model itself: its history is the seeded solve's, replayed bitwise
       .r <- .keepRun(.m, .pp, .pp$mod, .cf, 4L)
       .st <- .kp(2L)
@@ -175,13 +175,33 @@ rxTest({
       # another parameter vector does not match the kept solve: solved, not replayed
       .m2 <- .m
       .m2$prm[1] <- .m2$prm[1] + 0.01
-      .r2 <- .seeded(.m2, .pp, .cf$method, .cf$tol, nsub = 4L)
+      .r2 <- do.call(.seeded, c(list(.m2, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))
       expect_true(all(.r2$ok == 1L))
       expect_equal(.kp(2L)[2:3], c(4, 4))
       .kp(0L)
       expect_equal(.kp(2L)[1], 0)
     })
   }
+  test_that("continuous adjoint: a plain solve is identical with the keep store armed", {
+    .m <- .models$tr
+    .plain <- rxode2(.m$txt)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda", "rk4")) {
+      .cf <- .cfg[[.cn]]
+      .solve <- function() {
+        as.data.frame(do.call(rxSolve, c(list(.plain, .m$prm, .evOf(.m, 3L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol,
+                                              cores = 1L), .extra(.cf))))
+      }
+      .a <- .solve()
+      .kp(1L, .plain, 3L); .kp(2L)
+      .rxContAdj(1)
+      .b <- .solve()
+      .rxContAdj(0)
+      .kp(0L)
+      expect_identical(.a, .b)
+    }
+  })
+
   test_that("continuous adjoint: replayed gradients are identical for 1 and 4 threads", {
     .m <- .models$tr
     .pp <- .prep(.m)
