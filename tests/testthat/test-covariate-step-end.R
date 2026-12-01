@@ -416,6 +416,62 @@ rxTest({
     }
   })
 
+  test_that("an adjoint method's sensitivities stay exact with a resampled step covariate", {
+    # the donor's data times (1, 2.5) fall inside the recipient's interval
+    # [0, 4]; forward and backward must read the same value there
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .mText <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl*wt/v)*center\nwt0=wt"
+    .cs <- c("ka", "cl", "v")
+    .p <- c(ka = 1.2, cl = 3.5, v = 25)
+    .ex <- .rxAdjointExpand(.mText, .cs)
+    .madj <- rxode2(.ex$text)
+    .d <- rbind(
+      data.frame(id = 1, time = c(0, 4, 8, 12), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), cmt = "depot", wt = 1),
+      data.frame(
+        id = 2,
+        time = c(0, 1, 2.5, 4, 8, 12),
+        evid = c(1, 0, 0, 0, 0, 0),
+        amt = c(100, 0, 0, 0, 0, 0),
+        cmt = "depot",
+        wt = c(1, 3, 0.5, 2, 2, 2)
+      )
+    )
+    .solve <- function(pp, interp) {
+      rxWithSeed(
+        1,
+        as.data.frame(rxSolve(
+          .madj,
+          .d,
+          params = pp,
+          method = "rk4s",
+          cores = 1,
+          covsInterpolation = interp,
+          resample = TRUE
+        ))
+      )
+    }
+    for (.interp in c("locf", "nocb")) {
+      .sd <- .solve(.p, .interp)
+      # subject 1 takes subject 2's wt
+      expect_equal(.sd$wt0[.sd$id == 1], c(2, 2, 2), label = .interp)
+      .err <- 0
+      for (.pn in .cs) {
+        .h <- .p[[.pn]] * 1e-5
+        .pp <- .p
+        .pm <- .p
+        .pp[.pn] <- .pp[.pn] + .h
+        .pm[.pn] <- .pm[.pn] - .h
+        .fd <- (as.matrix(.solve(.pp, .interp)[, c("depot", "center")]) -
+          as.matrix(.solve(.pm, .interp)[, c("depot", "center")])) /
+          (2 * .h)
+        for (.k in seq_along(.ex$st)) {
+          .err <- max(.err, abs(.sd[[sprintf("rx__sens_%s_BY_%s__", .ex$st[.k], .pn)]] - .fd[, .k]))
+        }
+      }
+      expect_lt(.err, 1e-7, label = .interp)
+    }
+  })
+
   test_that("an adjoint method integrates a step covariate as its base method does", {
     # an expanded model solved with rk4 runs rk4s; at a record where the
     # covariate steps it must give rk4's trajectory, and dop853s/rk4s are exact

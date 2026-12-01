@@ -411,7 +411,8 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
 }
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
-  if ((is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 || !ISNA(ind->ssTime)) return t;
+  if (op->stiff < 200 || (is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 ||
+      !ISNA(ind->ssTime)) return t;
   if (isSameTimeOp(t, rxAdjStepT0) || isSameTimeOp(t, rxAdjStepT1)) {
     return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
   }
@@ -938,16 +939,17 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
                            rxCovSampleInd(ind, rx, k) : ind);
             continue;
           }
-          double tc = rxAdjStepCovTime(t, is_locf, ind, op);
           if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
             // Get or sample id from overall ids
             indSample = rxCovSampleInd(ind, rx, k);
             // Use the same methodology as approxfun.  Don't need to reset ME
-            // because solver doesn't use the times in-between.
-            int side = rxStepCovSide(tc, is_locf, idx, ind, op);
+            // because solver doesn't use the times in-between.  The donor's
+            // data times can fall inside an interval, so an adjoint method
+            // keeps reading at t (not rxAdjStepCovTime()).
+            int side = rxStepCovSide(t, is_locf, idx, ind, op);
             ind->par_ptr[op->par_cov[k]-1] = (side == 0) ?
-              rxApproxCovData(tc, k, is_locf, op, indSample) :
-              rxApproxCovDataSide(tc, k, is_locf, side, op, indSample);
+              rxApproxCovData(t, k, is_locf, op, indSample) :
+              rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
             continue;
           } else {
             indSample = ind;
@@ -968,6 +970,7 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
           }
           // integrating toward the record, a step covariate at an end of the
           // interval takes the value it has inside it
+          double tc = rxAdjStepCovTime(t, is_locf, ind, op);
           int side = rxStepCovSide(tc, is_locf, idxSample, ind, op);
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data

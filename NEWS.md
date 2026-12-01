@@ -620,6 +620,7 @@
   solve and in the backward sweep.  The step landing on a record where the
   covariate changed used the record's own value, so `rk4s` (and `rk4` on an
   adjoint-expanded model) differed from `rk4` by the step size times the jump.
+  Resampled covariates keep the record's own value there.
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and

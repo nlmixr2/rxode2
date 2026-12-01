@@ -9040,6 +9040,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+  rxAdjCovStep(0.0, 0.0, NULL);  // drop a step left by an earlier solve that errored out
   clock_t t0 = clock();
   int i;
   int istate = 1;
