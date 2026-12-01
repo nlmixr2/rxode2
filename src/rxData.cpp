@@ -3699,7 +3699,7 @@ static void rxLinCmtScaleSet(rx_solve *rx, SEXP scale) {
   rxLinCmtScaleFree(rx);
   R_xlen_t n = Rf_xlength(scale);
   if (n == 0) return;
-  rx->linCmtScale = (double*)malloc((size_t)n * sizeof(double));
+  rx->linCmtScale = (double*)rxMemMalloc(fixed, (size_t)n * sizeof(double));
   if (rx->linCmtScale == NULL) {
     rxSolveFree();
     stop(_("memory for 'linCmtScale' could not be allocated"));
