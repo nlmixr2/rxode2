@@ -1108,7 +1108,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @author Matthew L. Fidler
 .rxAdjointRereadKinds <- function(mv, evDf, kinds) {
   .exprs <- tryCatch(
-    as.list(str2lang(paste0("{\n", mv$model["normModel"], "\n}")))[-1L],
+    as.list(str2lang(paste0("{\n", mv$model[["normModel"]], "\n}")))[-1L],
     error = function(e) NULL
   )
   if (is.null(.exprs)) {
@@ -1154,7 +1154,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .idCol <- which(tolower(names(evDf)) == "id")[1L]
   .ids <- if (is.na(.idCol)) rep(1L, nrow(evDf)) else evDf[[.idCol]]
   .oneVal <- function(.x) all(vapply(split(.x, .ids), function(.v) length(unique(.v)) <= 1L, logical(1)))
-  .cols <- names(evDf)[!vapply(evDf, .oneVal, logical(1))]
+  # only the columns the dur()/rate() definitions can read
+  .used <- intersect(names(evDf), c(unlist(as.list(.def), use.names = FALSE), unlist(.roots, use.names = FALSE)))
+  .cols <- .used[!vapply(evDf[.used], .oneVal, logical(1))]
   .par <- setdiff(mv$params, .cols)
   .seen <- character(0)
   .changes <- function(.vars) {

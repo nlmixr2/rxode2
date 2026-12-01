@@ -100,7 +100,7 @@ rxTest({
     .d <- as.data.frame(.evDur)
     .d$WT <- 1
     expect_error(.adj(.md, c("ka", "D1"), .d), NA)
-    .d$WT <- c(1, 1.1, 1.2, 1.3, 1.4)[seq_len(nrow(.d))]
+    .d$WT <- 1 + 0.1 * seq_len(nrow(.d))
     expect_error(.adj(.md, c("ka", "D1"), .d), "modeled dur\\(\\) that can change")
   })
 })
