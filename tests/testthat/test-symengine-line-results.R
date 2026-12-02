@@ -5,7 +5,13 @@ rxTest({
     .mod <- paste(
       c(
         sprintf("k%d <- exp(tk%d)", .i, .i),
-        sprintf("d/dt(A%d) = -k%d*A%d%s", .i, .i, .i, c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))),
+        sprintf(
+          "d/dt(A%d) = -k%d*A%d%s",
+          .i,
+          .i,
+          .i,
+          c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))
+        ),
         sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
       ),
       collapse = "\n"
