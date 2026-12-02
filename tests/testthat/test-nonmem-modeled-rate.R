@@ -86,6 +86,18 @@ rxTest({
         expect_equal(.s$cp, .nm, tolerance = 1e-8, info = paste(.meth, .cov))
       }
     }
+    .s <- rxSolve(
+      .m,
+      .d,
+      nonmem = TRUE,
+      method = "dop853",
+      dense = TRUE,
+      addDosing = FALSE,
+      atol = 1e-12,
+      rtol = 1e-12,
+      returnType = "data.frame"
+    )
+    expect_equal(.s$cp, .nm, tolerance = 1e-8, info = "dop853 dense")
   })
 
   test_that("by default the rate read at a record holds until the next one", {
@@ -112,6 +124,70 @@ rxTest({
         )
         expect_equal(.s$cp, .locf, tolerance = 1e-8, info = paste(.meth, .cov))
       }
+    }
+    .s <- rxSolve(
+      .m,
+      .d,
+      method = "dop853",
+      dense = TRUE,
+      addDosing = FALSE,
+      atol = 1e-12,
+      rtol = 1e-12,
+      returnType = "data.frame"
+    )
+    expect_equal(.s$cp, .locf, tolerance = 1e-8, info = "dop853 dense")
+  })
+
+  test_that("dense dop853 passes through observations while no modeled infusion runs", {
+    # only a running modeled infusion is read again, so a bolus-only solve of a
+    # model with rate() closes no dense segment at its observations
+    .db <- data.frame(
+      ID = 1,
+      TIME = c(0, seq(0.5, 12, by = 0.5)),
+      EVID = c(1, rep(0, 24)),
+      AMT = c(100, rep(0, 24)),
+      RATE = 0,
+      X = c(4, rep(c(2, 1), 12))
+    )
+    .dense <- function(...) {
+      rxSolve(
+        .m,
+        .db,
+        method = "dop853",
+        dense = TRUE,
+        addDosing = FALSE,
+        checkModeledRateDur = FALSE,
+        returnType = "data.frame",
+        ...
+      )$cp
+    }
+    expect_identical(.dense(), .dense(rateAtDoseTime = TRUE))
+  })
+
+  test_that("a delay() model reads a modeled rate again at each data record", {
+    # dop853, dop5, bs, ros4 and liblsoda solve a delay() model with dense output
+    .md <- rxode2({
+      cl <- 0.5
+      v <- 10
+      rate(central) <- 50 / X
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+      cd <- delay(central, 0.5)
+    })
+    .a1 <- .step(0, 1, 12.5)
+    .a2 <- .step(.a1, 1, 25)
+    .locf <- c(.a1, .a2, .step(.step(.a2, 1.25, 50), 2.75, 0)) / 10
+    for (.meth in c("dop853", "dop5", "bs", "ros4", "liblsoda")) {
+      .s <- rxSolve(
+        .md,
+        .d,
+        method = .meth,
+        addDosing = FALSE,
+        atol = 1e-12,
+        rtol = 1e-12,
+        returnType = "data.frame"
+      )
+      expect_equal(.s$cp, .locf, tolerance = 1e-8, info = .meth)
     }
   })
 
@@ -278,6 +354,7 @@ rxTest({
     for (.meth in c("liblsoda", "lsoda", "dop853")) {
       expect_equal(.durSolve(.dd, method = .meth), .ref, tolerance = 1e-8, info = .meth)
     }
+    expect_equal(.durSolve(.dd, method = "dop853", dense = TRUE), .ref, tolerance = 1e-8, info = "dop853 dense")
   })
 
   test_that("a modeled duration re-read into the past delivers no more", {
