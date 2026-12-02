@@ -393,6 +393,12 @@
 
 ## Bug fixes
 
+- `"ros4"` keeps its order 4 when the right-hand side depends on time,
+  through `t` in `d/dt()` or an interpolated covariate.  It was first order
+  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
+  that term's `d4` coefficient wrong.  The term is a forward difference in
+  time, taken only when `d/dt()` can depend on time, so autonomous models
+  give the same results as before.
 - `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
   restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
   restarts within one solve added up against `maxsteps`, so long dosing

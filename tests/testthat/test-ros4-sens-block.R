@@ -83,6 +83,16 @@ d/dt(c) <- 2*ka*a + 50*b - k2*c"
     expect_lt(max(abs(.r - .d) / pmax(1, abs(.d))), 2e-5)
   })
 
+  test_that("ros4 forward sensitivities match dop853 when d/dt() reads time", {
+    # the df/dt term rides along with the block solve
+    .m4 <- "ka <- exp(lka)\ncl <- exp(lcl)\nv <- exp(lv)
+d/dt(depot) <- -ka*depot
+d/dt(center) <- ka*depot - cl*(1 + 0.5*sin(t))/v*center"
+    .r <- .sens(.m4, .p1, "ros4")
+    .d <- .sens(.m4, .p1, "dop853")
+    expect_equal(.r, .d, tolerance = 1e-6)
+  })
+
   test_that("the ros4 stepper scratch is a per-thread memory component", {
     .ev1 <- et(amt = 320, cmt = "depot") |> et(c(1, 2, 4))
     .f <- rxode2(.m1, calcSens = names(.p1))

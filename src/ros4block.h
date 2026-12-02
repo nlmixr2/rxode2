@@ -2,9 +2,10 @@
 //
 // Adapted from boost/numeric/odeint/stepper/rosenbrock4.hpp
 // (Copyright 2011-2013 Karsten Ahnert, 2011-2012 Mario Mulansky, 2012
-// Christoph Koke; Boost Software License, Version 1.0).  Same coefficients,
-// stages, error estimate and dense output; it plugs into Boost's
-// rosenbrock4_controller and rosenbrock4_dense_output.
+// Christoph Koke; Boost Software License, Version 1.0).  Same coefficients
+// (but d4, see rxRosenbrock4Coefficients), stages, error estimate and dense
+// output; it plugs into Boost's rosenbrock4_controller and
+// rosenbrock4_dense_output.
 //
 // The Jacobian of a forward-sensitivity system [y, s_1, ..., s_K] (each s_k
 // with the n states of y, in y's order) is block lower triangular with df/dy
@@ -25,6 +26,19 @@
 #include <cmath>
 #include "../inst/include/rxMemAlloc.h"
 
+// Boost's rosenbrock4 coefficients (Hairer & Wanner's RODAS4, rodas.f
+// METH=1) with d4, the stage-4 weight of the df/dt term, as Hairer & Wanner
+// give it, -0.0362: Boost has +0.0362, which only matters once df/dt is
+// nonzero (a model reading t or an interpolated covariate) and then cuts the
+// method to first order.
+template <class Value>
+struct rxRosenbrock4Coefficients
+  : boost::numeric::odeint::default_rosenbrock_coefficients<Value> {
+  typedef Value value_type;
+  rxRosenbrock4Coefficients() : d4(static_cast<value_type>(-0.3620000000000023e-01)) {}
+  const value_type d4;
+};
+
 class rxRosenbrock4 {
 public:
   typedef double value_type;
@@ -34,7 +48,7 @@ public:
   typedef boost::numeric::ublas::matrix<double> matrix_type;
   typedef boost::numeric::ublas::permutation_matrix<size_t> pmatrix_type;
   typedef boost::numeric::odeint::initially_resizer resizer_type;
-  typedef boost::numeric::odeint::default_rosenbrock_coefficients<double> rosenbrock_coefficients;
+  typedef rxRosenbrock4Coefficients<double> rosenbrock_coefficients;
   typedef boost::numeric::odeint::stepper_tag stepper_category;
   typedef unsigned short order_type;
   typedef boost::numeric::odeint::state_wrapper<state_type> wrapped_state_type;

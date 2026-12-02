@@ -3,6 +3,7 @@
 #undef max
 #include "odeinter.h"
 #include "odeintDense.h"
+#include "ode_nonautonomous.h"
 #include "ros4block.h"
 
 #include <boost/numeric/odeint/stepper/rosenbrock4.hpp>
@@ -118,6 +119,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                   if (ind->extraDoseNewXout < xp) dt = -dt;
                   sys.first.xout_ = ind->extraDoseNewXout;
                   sys.first.sign_ = (dt > 0) ? 1 : -1;
+                  sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, ind->extraDoseNewXout);
                   try {
                       std::copy(yp, yp + neqOde, state.begin());
                       rxIntegrateAdaptive(
@@ -166,6 +168,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (xout < xp) dt = -dt;
               sys.first.xout_ = xout;
               sys.first.sign_ = (dt > 0) ? 1 : -1;
+              sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, xout);
               try {
                   if (op->useDense && isPassObs(getEvid(ind, ind->ix[i]))) {
                     keep.reset();
@@ -315,6 +318,7 @@ extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
       if (xout < *xp) dt = -dt;
       sys.first.xout_ = xout;
       sys.first.sign_ = (dt > 0) ? 1 : -1;
+      sys.second.nonAuto = implicit_nonautonomous(ind, op, *xp, xout);
       try {
           std::copy(yp, yp + neqOde, state.begin());
           boost::numeric::odeint::integrate_adaptive(
@@ -359,6 +363,7 @@ int rxRos4DenseSegment(rx_solve *rx, rx_solving_options *op, rx_solving_options_
   double dt = (ind->autoHcur > 0.0) ? ind->autoHcur : (op->HMIN > 0.0 ? op->HMIN : 1e-4);
   sys.first.xout_ = xout;
   sys.first.sign_ = (xout >= xp) ? 1 : -1;
+  sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, xout);
   // no step limit, as before the segment was shared
   return rxOdeintDenseSegment<dense_stepper_type, decltype(sys), state_type>(
     dense_stepper, sys, op, ind, neqOde, xp, xout, dt, yp, obs_first, obs_last, solveid,
