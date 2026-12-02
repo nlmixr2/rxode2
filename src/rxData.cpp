@@ -7740,7 +7740,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx->needSort = as<int>(rxSolveDat->mv[RxMv_needSort]);
     rx->nMtime = as<int>(rxSolveDat->mv[RxMv_nMtime]);
     rx->add_cov = (int)(addCov);
-    rx->istateReset = asInt(rxControl[Rxc_istateReset], "istateReset");
+    rx->istateReset = 1; // deprecated rxControl slot, kept so the indices stay put
     rx->safeZero = asInt(rxControl[Rxc_safeZero], "safeZero");
     rx->safePow = asInt(rxControl[Rxc_safePow], "safePow");
     rx->safeLog = asInt(rxControl[Rxc_safeLog], "safeLog");
