@@ -1225,6 +1225,38 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   return ret;
 }
 // ---- Euler test engine ----
+// Euler step grid: m equal substeps per interval from t0 to each observation time;
+// boundary[i] is the step count reached at observation record i.
+static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
+                          double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
+                          std::vector<size_t> &boundary) {
+  const int nObs = (int)obsI.size();
+  ts = std::vector<double>(1, t0);
+  hs.clear();
+  boundary = std::vector<size_t>(ind->n_all_times, 0);
+  for (int o = 0; o < nObs; ++o) {
+    const double h = (tObs[o] - ts.back()) / m;
+    for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
+    boundary[obsI[o]] = hs.size();
+  }
+}
+// forward Euler states at the nodes: f from the solved model's own right-hand side
+static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int eff, const double *z0,
+                           const std::vector<double> &ts, const std::vector<double> &hs,
+                           std::vector<double> &Z) {
+  const size_t nStep = hs.size();
+  std::vector<double> y(eff, 0.0), dy(eff, 0.0);
+  Z = std::vector<double>((nStep + 1) * nBase, 0.0);
+  std::copy(z0, z0 + nBase, Z.begin());
+  for (size_t n = 0; n < nStep; ++n) {
+    std::fill(y.begin(), y.end(), 0.0);
+    std::copy(Z.begin() + n * nBase, Z.begin() + (n + 1) * nBase, y.begin());
+    int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
+    dydt(neqA, ts[n], y.data(), dy.data());
+    ind->_atEventTime = evSave;
+    for (int j = 0; j < nBase; ++j) Z[(n + 1) * nBase + j] = Z[n * nBase + j] + hs[n] * dy[j];
+  }
+}
 // An exact discrete adjoint of the explicit Euler scheme, written against the shared
 // core only (the VJP companion, the sweep driver, the K-set protocol).  It exists so the
 // core is exercised end to end in this tree: forward Euler with m substeps per interval
@@ -1240,29 +1272,15 @@ static void rk4sEulerEngine(rx_solving_options *op, rx_solving_options_ind *ind,
   std::vector<int> obsI;
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
-  const int nObs = (int)obsI.size();
-  std::vector<double> ts(1, t0), hs;
-  std::vector<size_t> boundary(ind->n_all_times, 0);
-  for (int o = 0; o < nObs; ++o) {
-    const double h = (tObs[o] - ts.back()) / m;
-    for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
-    boundary[obsI[o]] = hs.size();
-  }
+  std::vector<double> ts, hs;
+  std::vector<size_t> boundary;
+  rk4sEulerGrid(ind, obsI, tObs, t0, m, ts, hs, boundary);
   const size_t nStep = hs.size();
   rk4sVjp vjp;
   vjp.init(ind, cSub, nBase, np, eff);
   if (!vjp.on) return;
-  // forward Euler states at the nodes: f from the solved model's own right-hand side
-  std::vector<double> Z((nStep + 1) * nBase), y(eff, 0.0), dy(eff, 0.0);
-  std::copy(z0, z0 + nBase, Z.begin());
-  for (size_t n = 0; n < nStep; ++n) {
-    std::fill(y.begin(), y.end(), 0.0);
-    std::copy(Z.begin() + n * nBase, Z.begin() + (n + 1) * nBase, y.begin());
-    int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-    dydt(neqA, ts[n], y.data(), dy.data());
-    ind->_atEventTime = evSave;
-    for (int j = 0; j < nBase; ++j) Z[(n + 1) * nBase + j] = Z[n * nBase + j] + hs[n] * dy[j];
-  }
+  std::vector<double> Z;
+  rk4sEulerNodes(ind, cSub, nBase, eff, z0, ts, hs, Z);
   rk4sPairCtx pc;
   pc.done = pairRows && rk4sAdj().pairNDir > 0;
   const int npr = pc.done ? rk4sPairN(rk4sAdj().pairNDir) : 0;
