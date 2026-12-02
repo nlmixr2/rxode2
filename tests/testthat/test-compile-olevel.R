@@ -27,9 +27,20 @@ rxTest({
       expect_true(!is.na(.cf))
       # exactly the requested level, and no leftover -O to override it
       expect_equal(regmatches(.cf, gregexpr("-O[0-9a-zA-Z]+", .cf))[[1]], "-O3")
-      # R's other flags survive -- only the -O is swapped
-      .kept <- setdiff(strsplit(trimws(.rcf), " +")[[1]], c("-O0", "-O1", "-O2", "-O3", "-Os", "-Og"))
+      # R's other flags survive -- only the -O is swapped and -g dropped
+      .kept <- setdiff(strsplit(trimws(.rcf), " +")[[1]], c("-O0", "-O1", "-O2", "-O3", "-Os", "-Og", "-g"))
       expect_true(all(vapply(.kept, function(.k) grepl(.k, .cf, fixed = TRUE), logical(1))))
+      expect_false(grepl("(^| )-g( |$)", .cf))
+    })
+  })
+
+  test_that("rxode2.compile.debug keeps R's -g", {
+    skip_if(!grepl("(^| )-g( |$)", .rxRConfigCflags()), "R's CFLAGS has no -g")
+    withr::with_options(list(rxode2.compile.O = "1", rxode2.compile.debug = TRUE), {
+      .f <- .rxCompileOMakevars()
+      skip_if(is.null(.f))
+      on.exit(unlink(.f), add = TRUE)
+      expect_match(grep("^CFLAGS = ", readLines(.f, warn = FALSE), value = TRUE)[1], "(^| )-g( |$)")
     })
   })
 

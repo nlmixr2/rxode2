@@ -2,6 +2,7 @@
 
 ## New features
 
+- Generated models compile without `-g`: debug info of generated model code is never read and doubles gcc's time on long straight-line functions.  `options(rxode2.compile.debug = TRUE)` keeps R's `CFLAGS` `-g`.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid

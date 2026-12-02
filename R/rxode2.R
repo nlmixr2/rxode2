@@ -2349,8 +2349,8 @@ rxNumLoaded <- function() {
 #' preserves their settings at all, since pointing `R_MAKEVARS_USER` elsewhere
 #' stops R from reading their file.  `R CMD config CFLAGS` already reflects it,
 #' so their flags survive in both lines and the later one -- theirs -- wins.)  Everything else in
-#' R's `CFLAGS` (hardening, `-g`, prefix maps) is carried over untouched -- only
-#' the `-O` is swapped.
+#' R's `CFLAGS` (hardening, prefix maps) is carried over untouched -- only
+#' the `-O` is swapped and `-g` dropped (`options(rxode2.compile.debug = TRUE)` keeps it).
 #'
 #' @return path to the temporary Makevars, or `NULL` when nothing needs changing
 #' @noRd
@@ -2367,9 +2367,15 @@ rxNumLoaded <- function() {
   if (.cflags == "") {
     return(NULL)
   }
+  # debug info of generated model code is never read and doubles gcc's time on the long
+  # straight-line functions of the adjoint companions; `rxode2.compile.debug = TRUE` keeps it
+  .g <- !isTRUE(getOption("rxode2.compile.debug", FALSE)) && grepl("(^| )-g[0-9a-z]*( |$)", .cflags)
   # already what was asked for, so leave the environment alone
-  if (grepl(paste0("(^| )-O", .o, "( |$)"), .cflags)) {
+  if (!.g && grepl(paste0("(^| )-O", .o, "( |$)"), .cflags)) {
     return(NULL)
+  }
+  if (.g) {
+    .cflags <- gsub("(^| )-g[0-9a-z]*( |$)", " ", .cflags)
   }
   .new <- paste0(gsub("(^| )-O[0-9a-zA-Z]+", " ", .cflags), " -O", .o)
   .user <- Sys.getenv("R_MAKEVARS_USER")
