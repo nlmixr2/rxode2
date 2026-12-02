@@ -2438,7 +2438,7 @@ rxTest({
     skip_on_cran()
     .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
     .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
-    .ev <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) %>% et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    .ev <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
     for (.lka in c(log(2000), log(1.2))) {
       .p <- c(lka = .lka, lcl = log(3), lv = log(30))
       .fd <- .adjFd(.txt, .ev, .p)
