@@ -470,6 +470,8 @@ rxTest({
     rxSolve(m7, m7Par, m7Ev, serializeFile = m7File)
 
     test_that("more parameters than event-table columns saves and replays (#1760)", {
+      # the serializeFile= solve frees its setup, so restore one to save
+      expect_true(rxLoadState(m7File))
       expect_true(is.raw(rxSaveState_()))
       expect_equal(
         as.data.frame(cStateSolve(m7, .rxReadStateBundle(m7File), params = m7Par)),
