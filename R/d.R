@@ -669,6 +669,10 @@
 
 .rxD$tlast0 <- .rxD$tlast
 .rxD$tfirst0 <- .rxD$tfirst
+# tad0()/tafd0() stay calls in symengine: t - tlast0() would differ from
+# tad0() = 0 before the first dose
+.rxD$tad0 <- .rxD$tlast
+.rxD$tafd0 <- .rxD$tfirst
 
 .rxD$first <- list(function(a) {
   return("0")
