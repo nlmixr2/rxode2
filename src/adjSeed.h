@@ -135,6 +135,46 @@ extern "C" void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t 
   k.quadAll = true; k.quad.clear(); k.quadLo = k.quadHi = -1; k.hz.clear(); k.kctx = NULL; k.kcallc = NULL;
   k.use.clear(); k.useOn = false; k.map.clear(); k.mapN = -1;
 }
+// dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based); returns the
+// position after that segment
+static int rk4sKernQuadDims(rk4sKern &kk, const int *di, int nd) {
+  if (nd > 3 && di[3] >= 0 && nd >= 4 + di[3]) {
+    kk.quadAll = false;
+    rxMemAssign(adjointSweep, kk.quad, di + 4, di + 4 + di[3]);
+    const std::vector<int> &q = kk.quad;
+    bool rng = !q.empty() && q[0] >= 0;
+    for (size_t i = 1; rng && i < q.size(); ++i) rng = q[i] == q[0] + (int)i;
+    kk.quadLo = rng ? q[0] : -1;
+    kk.quadHi = rng ? q[0] + (int)q.size() : -1;
+  }
+  return 4 + (nd > 3 && di[3] > 0 ? di[3] : 0);
+}
+// position after an optional c(n, n entries) segment at pos
+static inline int rk4sKernSegEnd(const int *di, int nd, int pos) {
+  return pos + 1 + (nd > pos && di[pos] > 0 ? di[pos] : 0);
+}
+// (role 2) c(n, the full companion state of each kernel state, the full companion's state
+// count) at mp
+static void rk4sKernMapDims(rk4sKern &kk, const int *di, int nd, int mp) {
+  if (nd > mp && di[mp] == kk.n && nd >= mp + 2 + di[mp]) {
+    rxMemAssign(adjointSweep, kk.map, di + mp + 1, di + mp + 1 + di[mp]);
+    kk.mapN = di[mp + 1 + di[mp]];
+  }
+}
+// the optional dims segments after npar, nh, nComp
+static void rk4sKernDims(rk4sKern &kk, int w, const int *di, int nd) {
+  // c(nz, the structurally zero packed H^ entries)
+  const int hp = rk4sKernQuadDims(kk, di, nd);
+  if (nd > hp && di[hp] > 0 && nd >= hp + 1 + di[hp])
+    rxMemAssign(adjointSweep, kk.hz, di + hp + 1, di + hp + 1 + di[hp]);
+  // c(nu, the model parameters the kernel reads, 0-based)
+  const int up = rk4sKernSegEnd(di, nd, hp);
+  if (nd > up && di[up] >= 0 && nd >= up + 1 + di[up]) {
+    rxMemAssign(adjointSweep, kk.use, di + up + 1, di + up + 1 + di[up]);
+    kk.useOn = true;
+  }
+  if (w == 2) rk4sKernMapDims(kk, di, nd, rk4sKernSegEnd(di, nd, up));
+}
 extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
   // fns: list(kset, kcall, pset, pcall, NULL, kctx, kcallc) native symbol pointers or NULL;
   // dims: npar, nh, nComp, then the optional segments below
@@ -146,34 +186,7 @@ extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
                         INTEGER(dims)[0], INTEGER(dims)[1], INTEGER(dims)[2]);
   if (w < 0 || w >= RXADJ_KROLES) return R_NilValue;
   rk4sKern &kk = _rxAdjKern[w];
-  // dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based)
-  const int nd = Rf_length(dims), *di = INTEGER(dims);
-  if (nd > 3 && di[3] >= 0 && nd >= 4 + di[3]) {
-    kk.quadAll = false;
-    rxMemAssign(adjointSweep, kk.quad, di + 4, di + 4 + di[3]);
-    std::vector<int> &q = kk.quad;
-    bool rng = !q.empty() && q[0] >= 0;
-    for (size_t i = 1; rng && i < q.size(); ++i) rng = q[i] == q[0] + (int)i;
-    kk.quadLo = rng ? q[0] : -1;
-    kk.quadHi = rng ? q[0] + (int)q.size() : -1;
-  }
-  // then optionally c(nz, the structurally zero packed H^ entries)
-  const int hp = 4 + (nd > 3 && di[3] > 0 ? di[3] : 0);
-  if (nd > hp && di[hp] > 0 && nd >= hp + 1 + di[hp])
-    rxMemAssign(adjointSweep, kk.hz, di + hp + 1, di + hp + 1 + di[hp]);
-  // then optionally c(nu, the model parameters the kernel reads, 0-based)
-  const int up = hp + 1 + (nd > hp && di[hp] > 0 ? di[hp] : 0);
-  if (nd > up && di[up] >= 0 && nd >= up + 1 + di[up]) {
-    rxMemAssign(adjointSweep, kk.use, di + up + 1, di + up + 1 + di[up]);
-    kk.useOn = true;
-  }
-  // then optionally (role 2) c(n, the full companion state of each kernel state, the full
-  // companion's state count)
-  const int mp = up + 1 + (nd > up && di[up] > 0 ? di[up] : 0);
-  if (w == 2 && nd > mp && di[mp] == kk.n && nd >= mp + 2 + di[mp]) {
-    rxMemAssign(adjointSweep, kk.map, di + mp + 1, di + mp + 1 + di[mp]);
-    kk.mapN = di[mp + 1 + di[mp]];
-  }
+  rk4sKernDims(kk, w, INTEGER(dims), Rf_length(dims));
   if (Rf_length(fns) >= 7 && !Rf_isNull(VECTOR_ELT(fns, 5)) && !Rf_isNull(VECTOR_ELT(fns, 6))) {
     kk.kctx = (void *(*)(void))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 5));
     kk.kcallc = (void (*)(void *, double, double *, double *))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 6));
@@ -1433,6 +1446,38 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   return ret;
 }
 // ---- Euler test engine ----
+// Euler step grid: m equal substeps per interval from t0 to each observation time;
+// boundary[i] is the step count reached at observation record i.
+static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
+                          double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
+                          std::vector<size_t> &boundary) {
+  const int nObs = (int)obsI.size();
+  ts = std::vector<double>(1, t0);
+  hs.clear();
+  boundary = std::vector<size_t>(ind->n_all_times, 0);
+  for (int o = 0; o < nObs; ++o) {
+    const double h = (tObs[o] - ts.back()) / m;
+    for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
+    boundary[obsI[o]] = hs.size();
+  }
+}
+// forward Euler states at the nodes: f from the solved model's own right-hand side
+static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int eff, const double *z0,
+                           const std::vector<double> &ts, const std::vector<double> &hs,
+                           std::vector<double> &Z) {
+  const size_t nStep = hs.size();
+  std::vector<double> y(eff, 0.0), dy(eff, 0.0);
+  Z = std::vector<double>((nStep + 1) * nBase, 0.0);
+  std::copy(z0, z0 + nBase, Z.begin());
+  for (size_t n = 0; n < nStep; ++n) {
+    std::fill(y.begin(), y.end(), 0.0);
+    std::copy(Z.begin() + n * nBase, Z.begin() + (n + 1) * nBase, y.begin());
+    int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
+    dydt(neqA, ts[n], y.data(), dy.data());
+    ind->_atEventTime = evSave;
+    for (int j = 0; j < nBase; ++j) Z[(n + 1) * nBase + j] = Z[n * nBase + j] + hs[n] * dy[j];
+  }
+}
 // An exact discrete adjoint of the explicit Euler scheme, written against the shared
 // core only (the VJP companion, the sweep driver, the K-set protocol).  It exists so the
 // core is exercised end to end in this tree: forward Euler with m substeps per interval
@@ -1448,29 +1493,15 @@ static void rk4sEulerEngine(rx_solving_options *op, rx_solving_options_ind *ind,
   std::vector<int> obsI;
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
-  const int nObs = (int)obsI.size();
-  std::vector<double> ts(1, t0), hs;
-  std::vector<size_t> boundary(ind->n_all_times, 0);
-  for (int o = 0; o < nObs; ++o) {
-    const double h = (tObs[o] - ts.back()) / m;
-    for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
-    boundary[obsI[o]] = hs.size();
-  }
+  std::vector<double> ts, hs;
+  std::vector<size_t> boundary;
+  rk4sEulerGrid(ind, obsI, tObs, t0, m, ts, hs, boundary);
   const size_t nStep = hs.size();
   rk4sVjp vjp;
   vjp.init(ind, cSub, nBase, np, eff);
   if (!vjp.on) return;
-  // forward Euler states at the nodes: f from the solved model's own right-hand side
-  std::vector<double> Z((nStep + 1) * nBase), y(eff, 0.0), dy(eff, 0.0);
-  std::copy(z0, z0 + nBase, Z.begin());
-  for (size_t n = 0; n < nStep; ++n) {
-    std::fill(y.begin(), y.end(), 0.0);
-    std::copy(Z.begin() + n * nBase, Z.begin() + (n + 1) * nBase, y.begin());
-    int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-    dydt(neqA, ts[n], y.data(), dy.data());
-    ind->_atEventTime = evSave;
-    for (int j = 0; j < nBase; ++j) Z[(n + 1) * nBase + j] = Z[n * nBase + j] + hs[n] * dy[j];
-  }
+  std::vector<double> Z;
+  rk4sEulerNodes(ind, cSub, nBase, eff, z0, ts, hs, Z);
   rk4sPairCtx pc;
   pc.done = pairRows && rk4sAdj().pairNDir > 0;
   const int npr = pc.done ? rk4sPairN(rk4sAdj().pairNDir) : 0;
