@@ -3335,11 +3335,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
         lagCmt = lagged && rowHasCovData((int)i);
         // not a stop (a replacement or multiplication may set 0 or less),
-        // and not an infusion whose stop is timed apart from its start: a
-        // fixed-duration or modeled rate()/dur() infusion
+        // and not a modeled rate()/dur() infusion, whose stop is timed apart
+        // from its start; a fixed-rate or fixed-duration stop moves with its
+        // start
         lagState = lagged && stateLag &&
           (camt > 0 || whI == EVIDF_REPLACE || whI == EVIDF_MULT) &&
-          whI != EVIDF_INF_DUR &&
           whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON &&
           whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF;
       } else if (flg != 30) {
@@ -3350,10 +3350,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             lagCmt = (cmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]);
           }
         }
-        // a bolus, a fixed-rate infusion, a replacement or a multiplication:
-        // a fixed-duration (2) or modeled rate()/dur() (9, 8) infusion times
-        // its stop apart from its start
-        lagState = lagCmt && stateLag && rateI != 2 && rateI != 8 && rateI != 9;
+        // a bolus, a fixed-rate or fixed-duration infusion, a replacement or
+        // a multiplication: a modeled rate()/dur() (9, 8) infusion times its
+        // stop apart from its start
+        lagState = lagCmt && stateLag && rateI != 8 && rateI != 9;
       }
       int nOcc = _rxAddlCount(cii, caddl);
       int addlParent = (int)evid.size();

@@ -2130,14 +2130,13 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
 
 // Moves the stop of the infusion that record startRaw starts with its start:
 // a fixed-rate stop's lagged time is its start's plus F*duration
-// (handleInfusionItem()), alag() reading yp; a fixed-duration stop shifts by
-// the start's move, shift, so the infusion keeps its duration and amount.
-// Looks at sorted positions from `from` on; the wh fields and ind->idx are
-// left as the stop's.
+// (handleInfusionItem()), alag() reading yp; a fixed-duration stop's is its
+// start's plus the data duration, so the infusion keeps its duration and
+// amount.  Looks at sorted positions from `from` on; the wh fields and
+// ind->idx are left as the stop's.
 static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
                                        rx_solving_options_ind *ind, int startRaw,
-                                       int startWhI, double shift, int from,
-                                       double *yp) {
+                                       int startWhI, int from, double *yp) {
   for (int k = from; k < ind->n_all_times; k++) {
     int raw = ind->ix[k];
     int evid = getEvid(ind, raw);
@@ -2150,7 +2149,8 @@ static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
     int infBidx = getInfusionStartDose(raw, rx, op, ind);
     if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
     if (whI == EVIDF_INF_DUR) {
-      ind->timeThread[raw] += shift;
+      ind->timeThread[raw] = ind->timeThread[startRaw] + getAllTimes(ind, raw) -
+        getAllTimes(ind, startRaw);
       return;
     }
     double t = handleInfusionItem(raw, rx, op, ind, yp);
@@ -2215,11 +2215,10 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       getLag(ind, ind->id, cmt, rawTime, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
-      double shift = newTime - time[raw];
       time[raw] = newTime;
       changed = 1;
       if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
-        refreshInfusionStop(rx, op, ind, raw, whI, shift, j + 1, yp);
+        refreshInfusionStop(rx, op, ind, raw, whI, j + 1, yp);
       }
     }
   }
