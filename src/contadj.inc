@@ -851,12 +851,15 @@ struct rkContPair {
   bool on = false, bad = false, pxOn = false;
   int nDir = 0, nBase = 0, pm = 0, hbU = 0, pmx = 0;
   std::vector<char> X;
+  std::vector<int> blkOff, blkIdx;   // the costate rows by block: the x rows, then each direction's tangent rows (blkOk: they cover every row once)
+  bool blkOk = false;
   std::vector<double> Hd, Wu, Hv;
   std::vector<int> obsP, prog[2];   // observation records; sandwich programs (all / without the role-1 structural zeros)
   rk4sPairCtx pc;
   bool setup(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase_, int np, int eff, double t0, const double *a0,
              const std::vector<rk4s_dose> &doses, const rk4sSJump *sjB) {
     const rk4sAdjSt &A = rk4sAdj();
+    blkOk = false;
     nBase = nBase_; nDir = rk4sSeedActive() ? A.pairNDir : 0;
     if (nDir == 0 || A.pairNBase != nBase || A.pairNRec > nBase) return on = false;
     pv.init(ind, cSub, nBase, np, eff, false);
@@ -881,6 +884,16 @@ struct rkContPair {
       }
     }
     if (!on) return false;
+    blkIdx.clear(); blkOff.assign(1, 0);   // d lambda/ds = J^T lambda + coupling, d mu_a/ds = J^T mu_a: block upper triangular
+    for (int c = 0; c < hbU; ++c) blkIdx.push_back(c);
+    blkOff.push_back(hbU);
+    for (int a = 0; a < nDir; ++a) {
+      const size_t b0 = blkIdx.size();
+      for (int c = 0; c < hbU; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0) blkIdx.push_back(ti); }
+      if (blkIdx.size() > b0) blkOff.push_back((int)blkIdx.size());
+    }
+    blkOk = hbU < nBase && (int)blkIdx.size() == nBase;
+    if (blkOk) { std::vector<char> seen((size_t)nBase, 0); for (int i : blkIdx) { blkOk = blkOk && !seen[i]; seen[i] = 1; } }
     if (pev.on) evQ.init(&pev, &pv, sjB, nDir, nBase);
     pm = hbU + pv.nh;
     rxMemAssign(adjointSweep, Hd, (size_t)pm * pm, 0.0); rxMemAssign(adjointSweep, Wu, (size_t)nDir * pm, 0.0);
@@ -1002,6 +1015,8 @@ struct rkContBwd {
   size_t kCur = 0;
   std::vector<double> Y, K, ys, zn, rt, at, kbP;      // primal, march stages, tolerances, costate padded to nB rows
   std::vector<double> W, Jc, ros;                     // implicit march: stage matrix, costate-column Jacobian, work vectors
+  std::vector<double> bLu, bV;                        // implicit march: the stage matrix's block LUs (rkContPair::blkIdx), a block's work vector
+  std::vector<int> bPiv, bOwn;                        // their pivots; the block of each costate row
   std::vector<int> piv;
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
@@ -1184,6 +1199,49 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
   double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
   double *J = B.Jc.data(), *W = B.W.data();
+  // The stage matrix I - g h J_lam of the lean system is block upper triangular (rkContPair::blkIdx): a direction's tangent rows
+  // depend on that direction's rows only, so it is factored per block (x rows, then each direction) instead of as one nA x nA matrix.
+  const rkContPair *P = B.pr;
+  const bool blkOn = P != NULL && P->blkOk && nA == B.nB && B.nC == 1;
+  const int nBlk = blkOn ? (int)P->blkOff.size() - 1 : 0;
+  if (blkOn) {
+    size_t nl = 0; int mx = 0;
+    for (int b = 0; b < nBlk; ++b) { const int sz = P->blkOff[b + 1] - P->blkOff[b]; nl += (size_t)sz * sz; mx = std::max(mx, sz); }
+    rxMemResize(adjointSweep, B.bLu, nl); rxMemResize(adjointSweep, B.bV, (size_t)mx);
+    rxMemResize(adjointSweep, B.bPiv, (size_t)nA); rxMemResize(adjointSweep, B.bOwn, (size_t)nA);
+    for (int b = 0; b < nBlk; ++b) for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o) B.bOwn[P->blkIdx[o]] = b;
+  }
+  bool blkStep = false;
+  auto blkStruct = [&]() {   // the zero blocks are exact zeros of the companion's output (else the dense LU)
+    for (int b = 1; b < nBlk; ++b)
+      for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
+        for (int j = 0; j < nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
+    return true;
+  };
+  auto blkLuOff = [&](int b) { size_t off = 0; for (int c = 0; c < b; ++c) { const size_t sz = (size_t)(P->blkOff[c + 1] - P->blkOff[c]); off += sz * sz; } return off; };
+  auto blkFactor = [&](double h) {
+    size_t off = 0;
+    for (int b = 0; b < nBlk; ++b) {
+      const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
+      double *M = B.bLu.data() + off;
+      for (int r = 0; r < sz; ++r) for (int c = 0; c < sz; ++c) M[(size_t)r * sz + c] = (r == c) - g * h * J[(size_t)P->blkIdx[o0 + c] * nz + P->blkIdx[o0 + r]];
+      if (!luFactor(M, sz, B.bPiv.data() + o0)) return false;
+      off += (size_t)sz * sz;
+    }
+    return true;
+  };
+  auto blkSolve = [&](double *k, double hh) {   // k = W^-1 k: the tangent blocks, then the x rows with the coupling moved to the right
+    auto solveBlock = [&](int b) {
+      const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
+      double *v = B.bV.data();
+      for (int r = 0; r < sz; ++r) v[r] = k[P->blkIdx[o0 + r]];
+      luSolve(B.bLu.data() + blkLuOff(b), sz, B.bPiv.data() + o0, v);
+      for (int r = 0; r < sz; ++r) k[P->blkIdx[o0 + r]] = v[r];
+    };
+    for (int b = 1; b < nBlk; ++b) solveBlock(b);
+    for (int i = 0; i < P->blkOff[1]; ++i) { double a = 0.0; for (int j = P->blkOff[1]; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] += g * hh * a; }
+    solveBlock(0);
+  };
   auto rhs = [&](double s, const double *zz, double *ff) { rkContRhs(B, -s, zz, ff); };
   double s = sa, h = B.hgI > 0.0 ? B.hgI : sb - sa;
   if (h > sb - sa) h = sb - sa;
@@ -1194,7 +1252,7 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   };
   auto solveK = [&](double *k, double hh) {   // k = (I - g hh J)^-1 r: lambda rows by the LU, the quadrature rows by substitution
     std::copy(r, r + nz, k);
-    luSolve(W, nA, B.piv.data(), k);
+    if (blkStep) blkSolve(k, hh); else luSolve(W, nA, B.piv.data(), k);
     for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
   };
   const long mx = 100000;
@@ -1213,8 +1271,12 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     const double d = 1e-3 * h;   // f_s by a forward difference in s
     rhs(s + d, z, ft);
     for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
-    for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
-    if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
+    blkStep = blkOn && blkStruct();
+    if (blkStep) { if (!blkFactor(h)) { h *= 0.25; ++nrej; continue; } }
+    else {
+      for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
+      if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
+    }
     for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
     solveK(k1, h);
     for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];

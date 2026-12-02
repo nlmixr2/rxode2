@@ -463,14 +463,43 @@ struct rksTableau { int s; int adaptive; int errOrder;
 //    ROW-major, so LAPACK's column-major view is W^T: hence solving W x = b uses
 //    trans 'T' and solving W^T x = b uses trans 'N'.  Factor once, reuse across
 //    the many backward solves.  piv holds LAPACK's pivots. --------------------
+// Small systems (n <= luSmallN, the rows of a tangent block or of a few states) take LAPACK's unblocked algorithm (dgetf2 / dgetrs
+// operation order) inline: dgetrf's call overhead is several times the arithmetic there.
+static const int luSmallN = 32;
 static inline bool luFactor(double *W, int n, int *piv) {
+  if (n <= luSmallN) {   // A = W^T, column-major: A(i, j) = W[i + j n]
+    bool ok = true;
+    for (int j = 0; j < n; ++j) {
+      int p = j; double mx = std::fabs(W[j + j * n]);
+      for (int i = j + 1; i < n; ++i) { const double v = std::fabs(W[i + j * n]); if (v > mx) { mx = v; p = i; } }
+      piv[j] = p + 1;
+      if (W[p + j * n] == 0.0) { ok = false; continue; }
+      if (p != j) for (int k = 0; k < n; ++k) std::swap(W[j + k * n], W[p + k * n]);
+      const double r = 1.0 / W[j + j * n];
+      for (int i = j + 1; i < n; ++i) W[i + j * n] *= r;
+      for (int k = j + 1; k < n; ++k) { const double u = W[j + k * n]; if (u != 0.0) for (int i = j + 1; i < n; ++i) W[i + k * n] -= W[i + j * n] * u; }
+    }
+    return ok;
+  }
   int info = 0; F77_CALL(dgetrf)(&n, &n, W, &n, piv, &info); return info == 0;
 }
 static inline void luSolve(const double *W, int n, const int *piv, double *b) {  // W x = b
+  if (n <= luSmallN) {   // A^T x = b: U^T, L^T, then the row swaps backwards
+    for (int i = 0; i < n; ++i) { double a = b[i]; for (int k = 0; k < i; ++k) a -= W[k + i * n] * b[k]; b[i] = a / W[i + i * n]; }
+    for (int i = n - 1; i >= 0; --i) { double a = b[i]; for (int k = i + 1; k < n; ++k) a -= W[k + i * n] * b[k]; b[i] = a; }
+    for (int i = n - 1; i >= 0; --i) std::swap(b[i], b[piv[i] - 1]);
+    return;
+  }
   int info = 0, one = 1; char tr = 'T';
   F77_CALL(dgetrs)(&tr, &n, &one, (double*)W, &n, (int*)piv, b, &n, &info FCONE);
 }
 static inline void luSolveT(const double *W, int n, const int *piv, double *b) { // W^T x = b
+  if (n <= luSmallN) {   // A x = b: the row swaps, L, U
+    for (int i = 0; i < n; ++i) std::swap(b[i], b[piv[i] - 1]);
+    for (int j = 0; j < n; ++j) { const double u = b[j]; if (u != 0.0) for (int i = j + 1; i < n; ++i) b[i] -= u * W[i + j * n]; }
+    for (int j = n - 1; j >= 0; --j) { if (b[j] != 0.0) { b[j] /= W[j + j * n]; const double u = b[j]; for (int i = 0; i < j; ++i) b[i] -= u * W[i + j * n]; } }
+    return;
+  }
   int info = 0, one = 1; char tr = 'N';
   F77_CALL(dgetrs)(&tr, &n, &one, (double*)W, &n, (int*)piv, b, &n, &info FCONE);
 }
