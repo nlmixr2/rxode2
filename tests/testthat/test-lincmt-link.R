@@ -26,6 +26,15 @@ rxTest({
     expect_identical(.off[2:3], c(8L, 4L))
   })
 
+  test_that("the linCmt() carry accessors are pointer-table slots 118-120", {
+    .p <- .rxode2ptrs()
+    expect_identical(
+      names(.p)[119:121],
+      c("rxode2IndNAllTimes", "rxode2OpNumLinCarry", "rxode2IndLinCmtCarryRow")
+    )
+    expect_true(all(vapply(.p[119:121], typeof, "") == "externalptr"))
+  })
+
   test_that("the rxode2lincmt re-link hook is installed once and relinks", {
     .event <- packageEvent("rxode2lincmt", "onLoad")
     .rxode2lincmtRelinkHook()
