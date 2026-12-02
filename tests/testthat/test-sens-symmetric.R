@@ -132,4 +132,27 @@ rxTest({
       expect_error(rxSolve(.full, .pp, .c[[3]], returnType = "data.frame"), NA, info = .c[[1]])
     }
   })
+  test_that("symmetric guard flags only layouts missing a (q, p) mirror", {
+    .st <- c("x", "y", "rx__sens_x_BY_p_BY_p__", "rx__sens_y_BY_q_BY_q__")
+    .m2 <- function(state, p, q) list(map2 = data.frame(state = state, p = p, q = q), fCmt = 1L)
+    local_mocked_bindings(rxModelVars = function(...) list(state = .st))
+    ## different diagonal parameters per state: not the symmetric layout
+    local_mocked_bindings(.rxEventSensMap = function(...) .m2(c("x", "y"), c("p", "q"), c("p", "q")))
+    expect_null(.rxSensSymmetricGuard(NULL, NULL))
+    ## an off-diagonal pair without its mirror is the symmetric layout
+    local_mocked_bindings(.rxEventSensMap = function(...) .m2(c("x", "x", "x"), c("p", "p", "q"), c("p", "q", "q")))
+    expect_error(.rxSensSymmetricGuard(NULL, NULL), "symmetric")
+    ## an mtime() switch jump addresses the full grid too
+    local_mocked_bindings(rxModelVars = function(...) list(state = .st, nMtime = 1L))
+    local_mocked_bindings(.rxEventSensMap = function(...) {
+      .m <- .m2(c("x", "x", "x"), c("p", "p", "q"), c("p", "q", "q"))
+      .m$fCmt <- NULL
+      .m
+    })
+    expect_error(.rxSensSymmetricGuard(NULL, NULL), "mtime")
+    ## rxEvid columns are read as their codes
+    local_mocked_bindings(rxModelVars = function(...) list(state = .st))
+    .d <- data.frame(time = 0:1, evid = rxEvid(c(1, 5)), cmt = 1, amt = 1)
+    expect_error(.rxSensSymmetricGuard(NULL, .d), "evid 5/6")
+  })
 })

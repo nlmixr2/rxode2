@@ -510,6 +510,11 @@ rxode2 <- # nolint
     ## rather than silently return the single-delay answer for a model that
     ## lags its linCmt() compartments differently (nlmixr2/rxode2#1237).
     .rxLinCmtDoseTimeSensCheck(.env$.mv)
+    ## Keyed on the parsed third-order states, not `calcSens3`, so a
+    ## pre-expanded model is checked too; "fd" injects no jumps at any order.
+    if (!(.eventSensMode %in% c("fd", "fdAll"))) {
+      .rxEventSens3MovingCheck(.env$.mv)
+    }
     .indLinSens <- length(.env$.mv$indLin) > 0L &&
       length(.env$.mv$sens) > 0L
     if (.indLinSens) {
@@ -900,6 +905,8 @@ rxGetModel <- function(
   calcSens2 = NULL,
   calcSens3 = NULL
 ) {
+  # start queued background builds whose slot came free (R/compileAsync.R)
+  .rxCompileAsyncPump()
   if (is(substitute(model), "call")) {
     model <- model
   }
@@ -986,11 +993,15 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      # third order keeps the smoothed step at a moving mtime() (.rxMtimeThirdWarn())
+      # third order has no exact jump at a moving switch: keep the smoothed step
+      # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
-      .s <- tryCatch(.rxLoadPrune(.ret, FALSE, pkTime = TRUE), finally = {
-        .rxSEstate$mtimeSmooth <- FALSE
-      })
+      .s <- tryCatch(
+        .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = if (is.null(calcSens3)) TRUE else "check"),
+        finally = {
+          .rxSEstate$mtimeSmooth <- FALSE
+        }
+      )
       .s$..stateInfo <- .stateInfo
       if (rxIs(calcSens, "logical") && calcSens) {
         calcSens <- .rxParams(model, TRUE)
@@ -1004,9 +1015,8 @@ rxGetModel <- function(
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      if (!is.null(calcSens3)) {
-        .rxMtimeThirdWarn(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      }
+      .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## base ODE states, captured BEFORE .rxSens splices in the rx__sens_*
@@ -1070,6 +1080,7 @@ rxGetModel <- function(
           c(
             .s$..stateInfo["state"],
             .s$..mtimeLines,
+            .tswLines,
             .s$..lhs0,
             .s$..ddt,
             .s$..sens,
@@ -1945,6 +1956,20 @@ rxDllLoaded <- rxIsLoaded
 #' @param ... Other arguments sent to the [rxTrans()]
 #'     function.
 #'
+#' @details
+#' Background compiles are off by default.  With
+#' `options(rxode2.compile.async = TRUE)`, a caller can open a scope with the
+#' internal `.rxCompileAsyncBegin()` and close it with `.rxCompileAsyncEnd()`;
+#' inside it a model that needs a C compile is generated as usual but
+#' `R CMD SHLIB` runs in the background and `rxCompile()` returns at once.  The
+#' library is joined (waited for, loaded, and checked against the model variables
+#' that were returned) at its first load or bind (a solve, [rxDynLoad()],
+#' [rxAssignPtr()]), when the same model is compiled again, and at the end of
+#' the scope.  `options(rxode2.compile.jobs = n)` sets how many builds run at
+#' once (default `min(4, getRxThreads())`); later ones queue.  The libraries are the
+#' same files a synchronous build writes.  A failed background build raises the
+#' same error and messages as a synchronous one, when it is joined.
+#'
 #' @return An rxDll object that has the following components
 #'
 #' * `dll` DLL path
@@ -2416,6 +2441,12 @@ rxCompile.rxModelVars <- function(
   .cDllFile <- file.path(.dir, sprintf("%s%s", substr(prefix, 0, nchar(prefix) - 1), .Platform$dynlib.ext))
   .allModVars <- NULL
   .needCompile <- TRUE
+  # a background build of this very library (.rxCompileAsyncBegin()) is joined first
+  .async <- FALSE
+  if (!is.null(.rxCompileAsyncEnv$pend[[.cDllFile]])) {
+    .rxCompileJoin(.cDllFile)
+  }
+  .rxCompileAsyncPump()
   # .out is filled in by the compilation below; the load/model-variable
   # failures are reachable without compiling, so .badBuild is defined here
   # (and tolerates a NULL .out) rather than inside the compilation branch.
@@ -2522,7 +2553,8 @@ rxCompile.rxModelVars <- function(
     } else {
       on.exit(
         {
-          unlink(.lock, recursive = TRUE)
+          # a background build keeps the lock until it is joined
+          if (!.async) unlink(.lock, recursive = TRUE)
         },
         add = TRUE
       )
@@ -2740,7 +2772,7 @@ rxCompile.rxModelVars <- function(
               } else {
                 Sys.setenv("R_MAKEVARS_USER" = .oldMkO)
               }
-              unlink(.mkO)
+              if (!.async) unlink(.mkO)
             },
             add = TRUE
           )
@@ -2750,46 +2782,81 @@ rxCompile.rxModelVars <- function(
         # into the session (rstan::stan_model does, with a forced C++
         # -include), which otherwise makes this C compile die with
         # "compilation terminated"
-        .rxWithCleanCompileEnv(.rxWithWd(.dir, {
-          .out <- sys::exec_internal(cmd = .cmd, args = .args, error = FALSE)
-        }))
-        .stderr <- rawToChar(.out$stderr)
-        .rxCompileEnv$lst <- list()
-        if (!(all(.stderr == "") && length(.stderr) == 1)) {
-          .rxCompileEnv$lst[["stderr"]] <- paste(.stderr, collapse = "\n")
-        }
-        .rxCompileEnv$success <- TRUE
-        .tmpDll <- file.path(.dir, .tmpDll)
-        if (.out$status == 0 && file.exists(.tmpDll)) {
-          file.rename(.tmpDll, .cDllFile)
-        }
-        unlink(.tmpDll)
-        if (!(.out$status == 0 && file.exists(.cDllFile))) {
-          .badBuild("error building model")
+        if (is.null(package) && is.null(dir) && getOption("rxode2.tempfiles", TRUE) && .rxCompileAsyncOn()) {
+          # inside .rxCompileAsyncBegin(): build in the background (queued while the
+          # build slots are busy); the library is loaded when it is joined (its first
+          # load, or .rxCompileAsyncEnd()).  Only in the model's own directory: a
+          # shared one has one Makevars/extraC.h that the next model rewrites.
+          # The model variables the library returns: a copy still registered for
+          # this prefix, as a synchronous build returns, else the list codegen
+          # serialized (rxQs) into its model_vars(), which hands back its rxQr()
+          .allModVars <- get0(sprintf("%smodel_vars", prefix), envir = rxModels_(), inherits = FALSE)
+          if (is.null(.allModVars) || !isTRUE(tryCatch(rxIsCurrent(.allModVars), error = function(e) FALSE))) {
+            .allModVars <- rxQr(rxQs(.rxModelVarsLast))
+          }
+          .rxCompileAsyncAdd(list(
+            dll = .cDllFile,
+            tmp = file.path(.dir, .tmpDll),
+            c = .cFile,
+            lock = .lock,
+            mk = .mkO,
+            prefix = prefix,
+            mv = .allModVars,
+            run = list(
+              cmd = .cmd,
+              args = .args,
+              dir = .dir,
+              env = Sys.getenv(c("R_MAKEVARS_USER", "BINPREF"), unset = NA_character_)
+            )
+          ))
+          # registered: the lock and Makevars now belong to the pending build
+          .async <- TRUE
+          .rxCompileEnv$lst <- list()
+          .rxCompileEnv$success <- TRUE
+        } else {
+          .rxWithCleanCompileEnv(.rxWithWd(.dir, {
+            .out <- sys::exec_internal(cmd = .cmd, args = .args, error = FALSE)
+          }))
+          .stderr <- rawToChar(.out$stderr)
+          .rxCompileEnv$lst <- list()
+          if (!(all(.stderr == "") && length(.stderr) == 1)) {
+            .rxCompileEnv$lst[["stderr"]] <- paste(.stderr, collapse = "\n")
+          }
+          .rxCompileEnv$success <- TRUE
+          .tmpDll <- file.path(.dir, .tmpDll)
+          if (.out$status == 0 && file.exists(.tmpDll)) {
+            file.rename(.tmpDll, .cDllFile)
+          }
+          unlink(.tmpDll)
+          if (!(.out$status == 0 && file.exists(.cDllFile))) {
+            .badBuild("error building model")
+          }
         }
       }
     }
-    .tmp <- try(dynLoad(.cDllFile), silent = FALSE)
-    if (inherits(.tmp, "try-error")) {
-      ## Try unloading rxode2 dlls now...
-      rxUnloadAll()
-      .tmp <- try(dynLoad(.cDllFile), silent = TRUE)
+    if (!.async) {
+      .tmp <- try(dynLoad(.cDllFile), silent = FALSE)
       if (inherits(.tmp, "try-error")) {
-        .badBuild(
-          "Error loading model (though dll exists)",
-          cSrc = FALSE,
-          kind = "load",
-          detail = conditionMessage(attr(.tmp, "condition"))
-        )
-      } else {
-        warning("unloaded all rxode2 dlls before loading the current DLL", call. = FALSE)
+        ## Try unloading rxode2 dlls now...
+        rxUnloadAll()
+        .tmp <- try(dynLoad(.cDllFile), silent = TRUE)
+        if (inherits(.tmp, "try-error")) {
+          .badBuild(
+            "Error loading model (though dll exists)",
+            cSrc = FALSE,
+            kind = "load",
+            detail = conditionMessage(attr(.tmp, "condition"))
+          )
+        } else {
+          warning("unloaded all rxode2 dlls before loading the current DLL", call. = FALSE)
+        }
       }
-    }
-    .modVars <- sprintf("%smodel_vars", prefix)
-    if (is.loaded(.modVars)) {
-      .allModVars <- eval(parse(text = sprintf(".Call(\"%s\")", .modVars)), envir = .GlobalEnv)
-    } else {
-      .badBuild("Error, model doesn't have correct model variables.", kind = "modelVars")
+      .modVars <- sprintf("%smodel_vars", prefix)
+      if (is.loaded(.modVars)) {
+        .allModVars <- eval(parse(text = sprintf(".Call(\"%s\")", .modVars)), envir = .GlobalEnv)
+      } else {
+        .badBuild("Error, model doesn't have correct model variables.", kind = "modelVars")
+      }
     }
   }
   ## removeSource() so this generated closure does not carry a srcref back to
@@ -2809,6 +2876,13 @@ rxCompile.rxModelVars <- function(
   )
   if (is.null(.allModVars)) {
     stop("something went wrong in compilation")
+  }
+  # a cached DLL keeps the user-function record of the session that built it,
+  # naming an environment that is gone; this session's parse has the live one
+  .udfAddr <- as.character(names(.allModVars$udf)[is.na(.allModVars$udf)])
+  .udfAddr <- .udfAddr[!startsWith(.udfAddr, "model:")]
+  if (length(.udfAddr) > 0L && length(model$udf) > 0L && !is.environment(.udfEnv$envList[[.udfAddr[1]]])) {
+    .allModVars$udf <- model$udf
   }
   assign(.cDllFile, 0L, envir = .rxModels) ## Loaded model.
   ret <- suppressWarnings({
