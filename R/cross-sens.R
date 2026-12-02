@@ -93,7 +93,8 @@
       }
     }
     for (.s in states) {
-      .gw <- symengine::subs(.gw, symengine::Symbol(.s), symengine::Symbol(paste0("rx_crossW", .m, "_", .s)))
+      # a reserved name (E, I, ...) is bound as rx_SymPy_Res_<name>
+      .gw <- symengine::subs(.gw, symengine::Symbol(.rxSEres(.s)), symengine::Symbol(paste0("rx_crossW", .m, "_", .s)))
     }
     for (.t in c("t", "time")) {
       .gw <- symengine::subs(.gw, symengine::Symbol(.t), .ct)

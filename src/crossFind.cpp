@@ -89,8 +89,9 @@ static int rxCrossConfirm(rx_solving_options_ind *ind, int subj, int k, int neq,
                           double t0, double xout, double dir, double *a, double *ga,
                           double *b, double *gb, const rxTteInteg &integ, int *used) {
   std::vector<std::pair<double, double> > c;
+  // one that straddles xout is tried up to xout (and kept for after it)
   for (const std::pair<double, double> &x : st->cand) {
-    if (x.second > t0 && x.second <= xout) c.push_back(x);
+    if (x.second > t0 && x.first < xout) c.push_back(x);
   }
   std::sort(c.begin(), c.end(), [](const std::pair<double, double> &x,
                                    const std::pair<double, double> &y) {
@@ -98,7 +99,7 @@ static int rxCrossConfirm(rx_solving_options_ind *ind, int subj, int k, int neq,
   });
   for (const std::pair<double, double> &x : c) {
     *a = x.first > t0 ? x.first : t0;
-    *b = x.second;
+    *b = x.second < xout ? x.second : xout;
     *used = 1;
     *ga = *a > t0 ? rxCrossGAt(ind, subj, k, neq, xs, ys, *a, integ) : st->gLast;
     *gb = rxCrossGAt(ind, subj, k, neq, xs, ys, *b, integ);

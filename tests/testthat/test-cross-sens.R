@@ -12,7 +12,7 @@ rxTest({
           ", ",
           .p,
           ")",
-          paste0("+rx__sens_", st, "_BY_", .p, "__*D(", .l, ",", st, ")", collapse = ""),
+          paste0("+rx__sens_", st, "_BY_", .p, "__*D(", .l, ",", .rxSEres(st), ")", collapse = ""),
           "), envir=s)"
         ))
       })
@@ -88,6 +88,12 @@ rxTest({
     # a = 1/k, b = 1/k + ... : x = k t crosses a + 1 at t = (1/k + 1)/k
     expect_equal(s$b[2], 2, tolerance = 1e-6)
     expect_equal(s$db_k[2], unname(.fd(m, c(k = 1), ev, "k", "b", 2)), tolerance = 1e-5)
+  })
+
+  test_that("a state with a reserved symengine name is frozen too", {
+    s <- rxS("d/dt(E) = -k*E; E(0) = 10; tc = crossTime(E - 2, -1)")
+    .tc <- s$tc
+    expect_match(rxFromSE(.tc), "crossTime(-2+E,-1,1,-2+rx_crossW1_E)", fixed = TRUE)
   })
 
   test_that("a crossing at a dose has a fixed time", {

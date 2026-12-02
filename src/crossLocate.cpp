@@ -112,14 +112,16 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
     if (pass > 0) rxCrossProbe(ind, subj, xout, yout, p1);
     double best = rxCrossFindAll(ind, subj, neq, xs, ys, t0, xout, p1, integ, tau, &used);
     if (!R_FINITE(best)) break;
-    double tol = 1e-9 * std::max(1.0, fabs(best));
+    double tol = 1e-9 * std::max(1.0, fabs(best)), last = best;
     for (int k = 1; k <= p1.n; k++) {
       if (ISNA(tau[k - 1]) || tau[k - 1] > best + tol) continue;
       rxCrossCommit(ind, subj, k, neq, rxCrossGet(subj, k), tau[k - 1], p1.m(k), xs, ys,
                     xout, yout, integ);
+      if (tau[k - 1] > last) last = tau[k - 1];
     }
     used = 1;
-    // the others start again at the crossing
+    // the others start again after the crossing (the last of a tied group)
+    best = last;
     t0 = best;
     std::copy(ys, ys + neq, y0.begin());
     if (best > xs) integ(y0.data(), xs, best);
