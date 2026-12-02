@@ -2345,47 +2345,151 @@ rxTest({
       et(amt = 100, cmt = "depot") |>
       et(amt = 100, time = 6, cmt = "depot") |>
       et(seq(0.9, 12, by = 0.7))
-    # the *0 forms read 0 (not NA) before the lagged first dose lands
-    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "tad()")) {
+    # the *0 forms read 0 (not NA) before the lagged first dose lands; the lag
+    # moves the dose time tlast()/tfirst() read, so eta_lag is checked too.
+    # References are finite differences of the sensitivity model's own states
+    # (its right-hand side reads tad0(x) as t - tlast0(x), which differs from
+    # tad0(x) before the first dose into x).
+    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "(t-tlast0(depot))^2", "tad()", "tafd0(depot)")) {
       .ode <- sprintf(
         "
         ka <- exp(tka + eta_ka)
         cl <- exp(tcl)
         v  <- exp(tv)
         alag(depot) <- exp(tlag + eta_lag)
-        d/dt(depot)   <- -ka * depot
+        d/dt(depot)   <- -ka * depot * (1 + 0.1 * %s)
         d/dt(central) <-  ka * depot - cl / v * central - 0.02 * %s * central",
+        .h,
         .h
       )
       .p <- c("eta_ka", "eta_lag")
       m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
       m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
-      mf <- rxode2(.ode, eventSens = "fd")
       .sol <- function(m, p) rxSolve(m, e, p, atol = 1e-12, rtol = 1e-12)
       s2 <- .sol(m2, pars)
       s1 <- .sol(m1, pars)
       expect_equal(s1$central, s2$central)
-      .fd <- function(m, nm, a, h = 1e-5) {
-        pp <- pm <- pars
-        pp[a] <- pp[a] + h
-        pm[a] <- pm[a] - h
-        (.sol(m, pp)[[nm]] - .sol(m, pm)[[nm]]) / (2 * h)
+      # Richardson central difference
+      .fd <- function(m, nm, a, h = 1e-3) {
+        .d <- function(h) {
+          pp <- pm <- pars
+          pp[a] <- pp[a] + h
+          pm[a] <- pm[a] - h
+          (.sol(m, pp)[[nm]] - .sol(m, pm)[[nm]]) / (2 * h)
+        }
+        (4 * .d(h / 2) - .d(h)) / 3
       }
-      # compared for eta_ka only: d(tad)/d(lag) (tlast moves with the lag) is not
-      # tracked by the sensitivities; eta_lag is carried so the dLagJac code is built
-      for (.a in "eta_ka") {
+      for (.a in .p) {
         .nm <- paste0("rx__sens_central_BY_", .a, "__")
-        expect_equal(s1[[.nm]], .fd(mf, "central", .a), tolerance = 1e-5, label = paste(.h, .a))
-        for (.b in "eta_ka") {
+        expect_equal(s1[[.nm]], .fd(m1, "central", .a), tolerance = 1e-6, label = paste(.h, .a))
+        for (.b in .p) {
           expect_equal(
             s2[[paste0("rx__sens_central_BY_", .a, "_BY_", .b, "__")]],
             .fd(m1, .nm, .b),
-            tolerance = 1e-4,
+            tolerance = 1e-5,
             label = paste(.h, .a, .b)
           )
         }
       }
     }
+  })
+
+  test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
+    e <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) |> et(seq(1, 12, by = 1))
+    expect_error(rxSolve(m1, e, pars), "do not support steady-state doses")
+    # an event data frame in the params position (parameters from the model)
+    m1d <- rxode2(
+      paste("tka <- log(1.1); tlag <- log(0.4); eta_ka <- 0; eta_lag <- 0", .ode, sep = "\n"),
+      calcSens = c("eta_ka", "eta_lag"),
+      eventSens = "jump"
+    )
+    expect_error(rxSolve(m1d, as.data.frame(e)), "do not support steady-state doses")
+    # without the dose-time terms a steady-state dose still solves
+    m0 <- rxode2(sub(" - 0.02 * (t - tlast0(depot)) * central", "", .ode, fixed = TRUE),
+      calcSens = c("eta_ka", "eta_lag"), eventSens = "jump"
+    )
+    expect_false(any(is.na(rxSolve(m0, e, pars)$rx__sens_central_BY_eta_lag__)))
+    # the solver's own check, for callers that do not come through rxSolve()
+    local_mocked_bindings(.rxEventsHaveSs = function(events) FALSE, .package = "rxode2")
+    expect_output(expect_error(rxSolve(m1, e, pars)), "do not support steady-state doses")
+  })
+
+  test_that("a temporary reading a dose-time slot is not cached as subject-level", {
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(depot) <- exp(tlag + eta_lag)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0)
+    m1 <- rxode2(.ode, calcSens = c("eta_ka", "eta_lag"), eventSens = "jump")
+    .txt <- rxNorm(m1)
+    # hoist the slot into a temporary, as rxOptExpr() may
+    .txt2 <- sub(
+      "d/dt(rx__sens_central_BY_eta_lag__)=0.02*central*rx__tls_1__",
+      "rx_tmp_=0.02*rx__tls_1__;\nd/dt(rx__sens_central_BY_eta_lag__)=central*rx_tmp_",
+      .txt,
+      fixed = TRUE
+    )
+    expect_false(identical(.txt, .txt2))
+    m2 <- rxode2(.txt2)
+    e <- et(amt = 100, cmt = "depot") |> et(seq(1, 12, by = 1))
+    expect_equal(
+      rxSolve(m2, e, pars)$rx__sens_central_BY_eta_lag__,
+      rxSolve(m1, e, pars)$rx__sens_central_BY_eta_lag__
+    )
+  })
+
+  test_that("an alag() parameter named like a symengine constant still moves the dose time", {
+    .ode <- "
+      ka <- exp(tka)
+      alag(depot) <- exp(tlag + E)
+      d/dt(depot)   <- -ka * depot
+      d/dt(central) <-  ka * depot - 0.2 * central - 0.02 * (t - tlast0(depot)) * central"
+    pars <- c(tka = log(1.1), tlag = log(0.4), E = 0)
+    m1 <- rxode2(.ode, calcSens = "E", eventSens = "jump")
+    e <- et(amt = 100, cmt = "depot") |> et(seq(1, 12, by = 1))
+    .sol <- function(p) rxSolve(m1, e, p, atol = 1e-12, rtol = 1e-12)
+    .h <- 1e-4
+    .pp <- .pm <- pars
+    .pp["E"] <- .h
+    .pm["E"] <- -.h
+    expect_equal(
+      .sol(pars)$rx__sens_central_BY_E__,
+      (.sol(.pp)$central - .sol(.pm)$central) / (2 * .h),
+      tolerance = 1e-6
+    )
+  })
+
+  test_that("a dose into a compartment without dose-time tracking resets the any-state slot", {
+    # the linCmt() dose at t = 6 becomes tlast(); its time does not move with eta_lag
+    .ode <- "
+      ka <- exp(tka + eta_ka)
+      alag(gut) <- exp(tlag + eta_lag)
+      cp <- linCmt(cl, v)
+      d/dt(gut) <- -ka * gut
+      d/dt(eff) <-  ka * gut - 0.3 * eff - 0.02 * tad0() * eff"
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0, cl = 1, v = 10)
+    m1 <- rxode2(.ode, calcSens = "eta_lag", eventSens = "jump")
+    e <- et(amt = 100, cmt = "gut") |>
+      et(amt = 100, time = 6, cmt = "central") |>
+      et(seq(1, 12, by = 1))
+    .sol <- function(p) rxSolve(m1, e, p, atol = 1e-12, rtol = 1e-12)
+    .h <- 1e-4
+    .pp <- .pm <- pars
+    .pp["eta_lag"] <- .h
+    .pm["eta_lag"] <- -.h
+    expect_equal(
+      .sol(pars)$rx__sens_eff_BY_eta_lag__,
+      (.sol(.pp)$eff - .sol(.pm)$eff) / (2 * .h),
+      tolerance = 1e-6
+    )
   })
 
   test_that("infusion windows with f(), alag(), rate() and dur() on the parameters: first and second order match FD", {
