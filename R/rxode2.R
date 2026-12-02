@@ -1966,8 +1966,9 @@ rxDllLoaded <- rxIsLoaded
 #' that were returned) at its first load or bind (a solve, [rxDynLoad()],
 #' [rxAssignPtr()]), when the same model is compiled again, and at the end of
 #' the scope.  `options(rxode2.compile.jobs = n)` sets how many builds run at
-#' once (default `min(3, MC_CORES, getRxThreads())`, `MC_CORES` taken as 2 when unset); later ones queue.  The libraries are the
-#' same files a synchronous build writes.  A failed background build raises the
+#' once (default `min(3, MC_CORES, getRxThreads())`, `MC_CORES` taken as 2 when
+#' unset); later ones queue.  The libraries are the same files a synchronous
+#' build writes.  A failed background build raises the
 #' same error and messages as a synchronous one, when it is joined.
 #'
 #' @return An rxDll object that has the following components
