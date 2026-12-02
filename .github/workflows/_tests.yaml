@@ -79,6 +79,21 @@ jobs:
             stop_on_failure = TRUE
           )
 
+      # The bench scripts that check their results and exit non-zero when
+      # one is wrong, once per run.  Run from outside the checkout, their
+      # loaders use the rxode2 installed above instead of loading the tree.
+      - name: Smoke-run bench scripts
+        if: matrix.shard.index == 1 && matrix.shard.os == 'ubuntu-latest'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -e
+          for f in lincmt_sensitivity_carry_phase3b2 lincmt_dual_valid lincmt_phi_analytic_valid; do
+            echo "::group::bench/$f.R"
+            Rscript "$GITHUB_WORKSPACE/bench/$f.R"
+            echo "::endgroup::"
+          done
+
       - name: Upload JUnit timings
         if: always()
         uses: actions/upload-artifact@v4
