@@ -7258,9 +7258,11 @@ static inline void rxLoadAlagCmt(List mv, int neq, bool ssAtDoseTime) {
 }
 
 // Compartments whose DOSE the model moves or scales -- a modeled alag()
-// (propAlag, bit 4) or f() (propF, bit 2) -- for op->linCmtOriginMask.
+// (propAlag, bit 4) or f() (propF, bit 2) -- or whose initial amount it sets
+// (cmt(0), prop0, bit 1: linCmtB which1 = -11 reads it off the per-origin
+// decomposition) -- for op->linCmtOriginMask.
 static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
-  return rxLinCmtPropMask(mv, linOffset, numLin, 2 | 4);
+  return rxLinCmtPropMask(mv, linOffset, numLin, 1 | 2 | 4);
 }
 
 // LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states

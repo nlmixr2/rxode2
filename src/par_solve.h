@@ -350,6 +350,17 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
       }
 		}
+    // The linCmt() initial amounts, as evaluated for this subject (cmt(0) may
+    // depend on its parameters); kept for the lhs pass, which does not
+    // re-run u_inis().
+    if (inLhs == 0 && op->numLin > 0) {
+      const double *_ini = (u_inis != NULL || (rx->nMtime && op->neq > 0)) ?
+        ind->solve : op->inits;
+      for (int j = 0; j < RX_LINCMT_ORIGIN_MAX; ++j) {
+        ind->linCmtIni[j] = (j < op->numLin && _ini != NULL) ?
+          _ini[op->linOffset + j] : 0.0;
+      }
+    }
     // delay() pre-history is the evaluated x(0), not the literal op->inits
     // (rxode2#1441); slot 0 holds it now, before handle_evid adds any dose.
     if (inLhs == 0) {

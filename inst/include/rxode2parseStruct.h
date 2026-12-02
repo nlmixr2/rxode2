@@ -579,6 +579,11 @@ struct rx_solving_options_ind_s {
   // linCmtB which1 = -5), -1 before any; reset in iniSubject().  The carry
   // itself is in ind->solve (op->numLinCarry).
   int     linCmtCarryRow;
+  // The subject's evaluated linCmt() initial amounts (cmt(0), per subject),
+  // ind->solve[op->linOffset + j] right after u_inis() and before any dose;
+  // set in iniSubject()'s solve pass.  rxode2lincmt keeps them out of the
+  // per-origin decomposition (linCmtB which1 = -9/-10/-11).
+  double  linCmtIni[RX_LINCMT_ORIGIN_MAX];
   // For an addl repeat that does not keep its covariates (addlKeepsCov =
   // FALSE), the offset from the repeat to the record of the dose it repeats
   // (negative), recorded by etTrans(); 0 for every other record, NULL when

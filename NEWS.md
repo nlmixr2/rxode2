@@ -2,6 +2,12 @@
 
 ## New features
 
+- `linCmt()` models take initial amounts on the depot, central and peripheral
+  compartments (`cmt(0)`), fixed (`central(0) <- 50`) or depending on the
+  parameters (`central(0) <- c0*v`), and match their ODE twins (#1843).  Each
+  subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
+  them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
+  gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
