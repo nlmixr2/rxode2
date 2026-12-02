@@ -705,46 +705,73 @@ static void rk4sFixedOut(const std::vector<int> &obsP, int cSub, OutT outT) {
 // of L'F on the leading hb states plus nh parameter rows (m = hb + nh): spOff/spC/spT list each
 // direction's (row, tangent index) entries, zH marks structurally zero H^ entries.  The program
 // is five groups of integer records, run by rk4sSandRun against the stage vector stg.
+// rk4sSandBuild's inputs and its five record groups
+struct rk4sSandCtx {
+  const rk4sAdjSt &A;
+  int hbv, nhv, nDir, m, nz, zs;
+  const std::vector<int> &spOff, &spC, &spT;
+  const std::vector<char> &zH;
+  std::vector<std::vector<int> > r1, rG, p0, p1, pG;
+  int pk(int r, int c) const { return r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m); }
+  bool nzH(int h) const { return h >= 0 && !zH[h]; }
+  int parRow(int p) const { return (p >= 0 && p < nhv) ? hbv + p : -1; }
+};
+// record o + t: one term into one, several (count first) into grp
+static inline void rk4sSandPush(std::vector<int> o, const std::vector<int> &t, std::vector<std::vector<int> > &one,
+                                std::vector<std::vector<int> > &grp) {
+  if (t.size() != 2) o.push_back((int)t.size() / 2);
+  o.insert(o.end(), t.begin(), t.end());
+  (t.size() == 2 ? one : grp).push_back(o);
+}
+// the rows (H^ W_b) direction b's pairs read: need (m) marks them
+static void rk4sSandNeed(const rk4sSandCtx &c, int b, std::vector<int> &need) {
+  std::fill(need.begin(), need.end(), 0);
+  for (int a = 0; a <= b; ++a) {
+    for (int x = c.spOff[a]; x < c.spOff[a + 1]; ++x) need[c.spC[x]] = 1;
+    const int pv = c.parRow(c.A.pairPar[a]);
+    if (pv >= 0) need[pv] = 1;
+  }
+}
+// direction b's row records; sb (m): each row's slot in V (-1: the row is +0)
+static void rk4sSandRows(rk4sSandCtx &c, int b, const std::vector<int> &need, int *sb) {
+  const int pbv = c.parRow(c.A.pairPar[b]);
+  for (int r = 0; r < c.m; ++r) {
+    sb[r] = -1;
+    if (!need[r]) continue;
+    const int h0 = pbv >= 0 && c.nzH(c.pk(r, pbv)) ? c.pk(r, pbv) : -1;
+    std::vector<int> t;
+    for (int x = c.spOff[b]; x < c.spOff[b + 1]; ++x)
+      if (c.nzH(c.pk(r, c.spC[x]))) { t.push_back(c.pk(r, c.spC[x])); t.push_back(c.spT[x]); }
+    if (t.empty()) { sb[r] = h0; continue; }
+    sb[r] = c.nz + b * c.m + r;
+    rk4sSandPush({sb[r], h0 >= 0 ? h0 : c.zs}, t, c.r1, c.rG);
+  }
+}
+// the pair records (a, b), a <= b, from direction b's row slots sb
+static void rk4sSandPairs(rk4sSandCtx &c, int b, const int *sb) {
+  for (int a = 0; a <= b; ++a) {
+    const int pv = c.parRow(c.A.pairPar[a]), sl = pv >= 0 ? sb[pv] : -1;
+    std::vector<int> t;
+    for (int x = c.spOff[a]; x < c.spOff[a + 1]; ++x)
+      if (sb[c.spC[x]] >= 0) { t.push_back(c.spT[x]); t.push_back(sb[c.spC[x]]); }
+    std::vector<int> o = {rk4sPairK(a, b, c.nDir), sl >= 0 ? sl : c.zs};
+    if (t.empty()) c.p0.push_back(o);
+    else rk4sSandPush(o, t, c.p1, c.pG);
+  }
+}
 static void rk4sSandBuild(const rk4sAdjSt &A, int hbv, int nhv, const std::vector<int> &spOff,
                           const std::vector<int> &spC, const std::vector<int> &spT, const std::vector<char> &zH,
                           std::vector<int> &pg) {
-  const int nDir = A.pairNDir, m = hbv + nhv, nz = rk4sHessN(hbv, nhv), zs = nz + nDir * m;
-  auto pk = [&](int r, int c) { return r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m); };
+  const int nDir = A.pairNDir, m = hbv + nhv, nz = rk4sHessN(hbv, nhv);
+  rk4sSandCtx c{A, hbv, nhv, nDir, m, nz, nz + nDir * m, spOff, spC, spT, zH, {}, {}, {}, {}, {}};
   std::vector<int> slot((size_t)nDir * m), need(m);
-  std::vector<std::vector<int> > r1, rG, p0, p1, pG;
-  auto nzH = [&](int h) { return h >= 0 && !zH[h]; };
   for (int b = 0; b < nDir; ++b) {
-    const int pb = A.pairPar[b], pbv = (pb >= 0 && pb < nhv) ? hbv + pb : -1;
     int *sb = &slot[(size_t)b * m];
-    std::fill(need.begin(), need.end(), 0);
-    for (int a = 0; a <= b; ++a) {
-      for (int x = spOff[a]; x < spOff[a + 1]; ++x) need[spC[x]] = 1;
-      const int pa = A.pairPar[a];
-      if (pa >= 0 && pa < nhv) need[hbv + pa] = 1;
-    }
-    for (int r = 0; r < m; ++r) {
-      sb[r] = -1;   // -1: the row is +0
-      if (!need[r]) continue;
-      const int h0 = pbv >= 0 && nzH(pk(r, pbv)) ? pk(r, pbv) : -1;
-      std::vector<int> t;
-      for (int x = spOff[b]; x < spOff[b + 1]; ++x)
-        if (nzH(pk(r, spC[x]))) { t.push_back(pk(r, spC[x])); t.push_back(spT[x]); }
-      if (t.empty()) { sb[r] = h0; continue; }
-      sb[r] = nz + b * m + r;
-      std::vector<int> o = {sb[r], h0 >= 0 ? h0 : zs};
-      if (t.size() == 2) { o.insert(o.end(), t.begin(), t.end()); r1.push_back(o); }
-      else { o.push_back((int)t.size() / 2); o.insert(o.end(), t.begin(), t.end()); rG.push_back(o); }
-    }
-    for (int a = 0; a <= b; ++a) {
-      const int pa = A.pairPar[a], sl = (pa >= 0 && pa < nhv) ? sb[hbv + pa] : -1;
-      std::vector<int> t;
-      for (int x = spOff[a]; x < spOff[a + 1]; ++x) if (sb[spC[x]] >= 0) { t.push_back(spT[x]); t.push_back(sb[spC[x]]); }
-      std::vector<int> o = {rk4sPairK(a, b, nDir), sl >= 0 ? sl : zs};
-      if (t.empty()) p0.push_back(o);
-      else if (t.size() == 2) { o.insert(o.end(), t.begin(), t.end()); p1.push_back(o); }
-      else { o.push_back((int)t.size() / 2); o.insert(o.end(), t.begin(), t.end()); pG.push_back(o); }
-    }
+    rk4sSandNeed(c, b, need);
+    rk4sSandRows(c, b, need, sb);
+    rk4sSandPairs(c, b, sb);
   }
+  std::vector<std::vector<int> > &r1 = c.r1, &rG = c.rG, &p0 = c.p0, &p1 = c.p1, &pG = c.pG;
   pg.clear();
   for (auto *g : {&r1, &rG, &p0, &p1, &pG}) {
     pg.push_back((int)g->size());

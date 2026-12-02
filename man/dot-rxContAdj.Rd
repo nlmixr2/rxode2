@@ -29,7 +29,7 @@ While on, a seeded solve (\code{.rxAdjointSeeded()}) of an adjoint expansion run
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 \verb{lambda' = -J(y)^T lambda}, \verb{mu' = -F_p(y)^T lambda}: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver) and one explicit
+interpolation of the accepted step points of every other solver; ros6, iiic6 and radauiia5 take steps too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
 solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
 reversed (\code{.rxContAdjCovers()}); delay, \code{mtime()}, \code{linCmt()} and the other cases it

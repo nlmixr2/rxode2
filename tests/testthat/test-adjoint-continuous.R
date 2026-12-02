@@ -400,8 +400,9 @@ rxTest({
     .pp <- .prep(.m)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half
-    for (.meth in c("ab", "sem", "sb3a")) {
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6, iiic6
+    # and radauiia5 take steps too long for the Hermite history of a stiff rate
+    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6", "radauiia5")) {
       .msgs <- character(0)
       .out2 <- capture.output(
         .out <- capture.output(
@@ -496,4 +497,99 @@ rxTest({
       }
     )
   }
+
+  test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
+    skip_on_cran()
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .nb <- length(.pp$states)
+    .ns <- 3L
+    .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+    .run <- function(passes, cores = 1L) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(
+        .pp$mod,
+        .m$prm,
+        .evOf(.m, .ns),
+        NULL,
+        .pp$x$np,
+        method = "dop853",
+        vjp = .pp$vjp,
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = cores,
+        passes = passes
+      )$grad[[1]]
+    }
+    .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+    .all <- .run(list(.sets))
+    # one set alone is the single march; three share one march and its step control: the march's tolerance
+    for (.k in 1:3) {
+      expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-7, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .all)
+    # the kernel of the three-column text (one call per stage) is the same companion
+    .xk <- .rxAdjointExpand(.m$txt, .m$cs, slots = FALSE, vjp = TRUE, jac = FALSE, vjpCols = 3L)
+    skip_if_not_installed("symengine")
+    .kk <- .rxAdjointKernels(.pp$mod, list(leanK = list(text = .xk$vjpKText)))$leanK
+    skip_if(is.null(.kk), "no kernel library")
+    .un <- .rxAdjointRegister(kernels = list(leanK = .kk))
+    on.exit(.un())
+    .allK <- .run(list(.sets))
+    for (.k in 1:3) {
+      expect_equal(.allK[[.k]], .all[[.k]], tolerance = 1e-10, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .allK)
+  })
+
+  test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
+    # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
+    # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
+    .mods <- c(
+      "d/dt(a) = -a\nd/dt(b) = a - b\nd/dt(c) = b - 0.5*c",
+      "d/dt(a) = -2*a\nd/dt(b) = 2*a - 1*b\nd/dt(c) = 1*b - 0.5*c",
+      "d/dt(a) = -a*a\nd/dt(b) = a*b - b/(1+a)\nd/dt(c) = b - 0.5*c",
+      "d/dt(a) = -a/(1+a)\nd/dt(b) = a/(1+a) - 0.3*b\nd/dt(c) = 0.3*b - c",
+      "d/dt(a) = (b - a)/2\nd/dt(b) = (a - b)/3 - 0.1*b\nd/dt(c) = b",
+      "d/dt(a) = -1*a + 1*b\nd/dt(b) = -1*b + 1*a*0.5\nd/dt(c) = (1)*a",
+      "d/dt(a) = -a^2 + b\nd/dt(b) = -0.5*b + 1*a\nd/dt(c) = a*b",
+      "d/dt(a) = b\nd/dt(b) = -9*a - 0.05*b\nd/dt(c) = a"
+    )
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    for (.i in seq_along(.mods)) {
+      .txt <- paste0("f(a) = exp(lF)\n", .mods[.i])
+      .st <- rxStateOde(rxode2(.txt))
+      .prm <- c(lF = log(0.8))
+      .ev <- as.data.frame(et(amt = 1, cmt = "a") |> et(amt = 0.5, cmt = "a", time = 5) |> et(seq(1, 20, by = 1.7)))
+      .ev$id <- 1L
+      .x <- .rxAdjointExpand(.txt, "lF", slots = FALSE, vjp = TRUE, jac = FALSE)
+      .mod <- rxode2(.x$text)
+      set.seed(3)
+      .cv <- matrix(rnorm(sum(.ev$evid == 0) * length(.st)), ncol = length(.st))
+      .fd <- .adjFd(.txt, .ev, .prm, "lF")
+      .ref <- sum(vapply(
+        seq_along(.st),
+        function(j) sum(.cv[, j] * .fd[[paste0("rx__sens_", .st[j], "_BY_lF__")]][seq_len(nrow(.cv))]),
+        0
+      ))
+      for (.opt in c(TRUE, FALSE)) {
+        .vj <- .rxAdjointVjpModel(.mod, .x$vjpText, optExpression = .opt)
+        .r <- .rxAdjointSeeded(
+          .mod,
+          .prm,
+          .ev,
+          list(.cv),
+          .x$np,
+          method = "dop853",
+          vjp = .vj,
+          atol = 1e-10,
+          rtol = 1e-10
+        )
+        expect_equal(.r$ok, 1L, info = paste(.i, .opt))
+        expect_equal(as.numeric(.r$grad), .ref, tolerance = 1e-6, info = paste(.i, .opt))
+      }
+    }
+  })
 })
