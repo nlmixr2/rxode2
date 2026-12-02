@@ -92,6 +92,54 @@ rxTest({
     }
   })
 
+  test_that("GPU methods match their host methods with subject-level if/else units (#1901)", {
+    .m <- function() {
+      ini({
+        tka <- 0.45
+        tcl <- 1
+        tv <- 3.45
+        eta.ka ~ 0.6
+        eta.cl ~ 0.3
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl1 <- exp(tcl + eta.cl)
+        if (sex == 1) {
+          cl0 <- cl1 * 1.2
+        } else {
+          cl0 <- cl1
+        }
+        cl <- cl0 * (wt / 70)^0.75
+        v <- exp(tv) * (1 + 0 * ka)
+        d/dt(depot) <- -ka * depot
+        d/dt(center) <- ka * depot - cl / v * center
+        cp <- center / v
+      })
+    }
+    .ev <- et(amt = 300, ii = 12, addl = 3, id = 1:4) |>
+      et(seq(0, 48, by = 2), id = 1:4) |>
+      as.data.frame()
+    .ev$wt <- 60 + 10 * (.ev$id - 1) + 0.5 * .ev$time
+    .ev$sex <- as.integer(.ev$id %% 2 == 0 | .ev$time > 24)
+    for (.ci in c("linear", "locf", "nocb", "midpoint")) {
+      .ref <- suppressMessages(rxSolve(
+        .m,
+        .ev,
+        method = "dop853",
+        atol = 1e-11,
+        rtol = 1e-11,
+        seed = 3,
+        covsInterpolation = .ci
+      ))
+      for (.be in .backends()) {
+        for (.meth in c("gpuVern76", "gpuT54+gpuRos54p")) {
+          .r <- .solve(.m, .ev, .meth, .be, atol = 1e-11, rtol = 1e-11, seed = 3, covsInterpolation = .ci)
+          expect_equal(.r$cp, .ref$cp, tolerance = 1e-6, label = paste(.be, .meth, .ci))
+        }
+      }
+    }
+  })
+
   test_that("GPU methods solve infusions, steady state and lag times", {
     .m <- rxode2({
       ka <- 1.2
