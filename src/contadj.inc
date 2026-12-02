@@ -739,7 +739,7 @@ void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, do
   }
   if (whI == EVIDF_MULT) {      // x_c *= F raw
     rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.type = 6;
-    d.raw = getDoseIndex(ind, ind->idx); d.xm = yp[cmt]; d.amt = getAmt(ind, ind->id, cmt, d.raw, xout, yp);
+    d.raw = getDoseIndex(ind, ind->idx); d.pre = yp[cmt]; d.amt = getAmt(ind, ind->id, cmt, d.raw, xout, yp);
     push(d); E.pDose = (int)E.doses.size() - 1;
     if (rmEv) E.pRMz.assign(yp, yp + nb);
     return;
@@ -771,7 +771,7 @@ void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op0, int i, d
   (void)i;
   if (E.sj.rm && E.pDose >= 0 && !E.pRMz.empty()) {   // replace / multiply: the tangent rows jump too (record: z-)
     rk4s_dose &d = E.doses[E.pDose];
-    E.sj.jumpRM(d.type, d.cmt, d.raw, d.amt, d.xm, yp);
+    E.sj.jumpRM(d.type, d.cmt, d.raw, d.amt, d.pre, yp);
     rk4sEvRec r; r.kind = 3; r.cmt = d.cmt; r.t = xout; r.zm.swap(E.pRMz);
     d.ev = (int)E.sj.recs.size();
     E.sj.recs.push_back(r);
