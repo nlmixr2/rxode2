@@ -60,8 +60,10 @@ rxTest({
   }
 
   for (.interp in c("locf", "linear")) {
-    for (.m in c("dop853", "liblsoda")) {
-      .g <- .fwdGrad(.m, .interp)
+    for (.m in c("dop853", "liblsoda", "sdirk43")) {
+      # sdirk43's own forward sensitivities of a linearly interpolated covariate are 1e-4 off (the states are not): its
+      # gradients are compared with dop853's
+      .g <- .fwdGrad(if (.m == "sdirk43") "dop853" else .m, .interp)
       for (.bw in c("generic", "retrace")) {
         test_that(paste("continuous adjoint: time-varying covariate,", .interp, .m, .bw), {
           .r <- .adj(.m, .interp, .bw)

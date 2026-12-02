@@ -29,8 +29,8 @@ While on, a seeded solve (\code{.rxAdjointSeeded()}) of an adjoint expansion run
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 \verb{lambda' = -J(y)^T lambda}, \verb{mu' = -F_p(y)^T lambda}: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver; ros6, iiic6 and
-radauiia5 take steps too long for it and decline) and one explicit
+interpolation of the accepted step points of every other solver; ros6 and iiic6 take steps
+too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
 solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
 reversed (\code{.rxContAdjCovers()}); delay, \code{mtime()}, \code{linCmt()}, a modeled \code{alag()} with
@@ -43,7 +43,9 @@ chosen while solving.  With \code{backward = "retrace"} (the default) a forward 
 explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
 records the stage arguments of its steps and the backward retraces them (the exact
 adjoint of the computed steps: it equals the generic walk to the tolerance, in less
-time); every other forward takes the generic
+time); an implicit Runge-Kutta forward (sdirk43, radauiia5) records the converged stage states
+in its own step routine and the backward solves the transposed stage system at them (exact whatever
+Newton iteration found the stages; radauiia5 has no generic walk); every other forward takes the generic
 walk.  \code{backward = "generic"} always takes the generic walk.  A forward whose steps
 the retrace cannot walk declines the subject with one message.
 

@@ -67,7 +67,7 @@ rxTest({
   .ev$id <- 1L
 
   for (.cl in c("exp(lcl)*(1+0.1*tad(depot))", "exp(lcl)*(1+0.05*(t-tlast(depot)))", "exp(lcl)*(1+0.02*tafd(depot))")) {
-    for (.m in c("dop853", "liblsoda", "rk4")) {
+    for (.m in c("dop853", "liblsoda", "rk4", "sdirk43")) {
       test_that(paste("continuous adjoint: dose-history model", .cl, "on", .m), {
         .r <- .run(.oral(.cl), names(.p0), .p0, .ev, .m, 1e-9)
         expect_equal(.r$ok, 1L)
@@ -95,7 +95,7 @@ rxTest({
     .evC <- .ev
     .evC$FC <- ifelse(.evC$time < 12, 0, 1)
     .prm <- c(.p0, lF = log(0.8))
-    for (.m in c("dop853", "liblsoda")) {
+    for (.m in c("dop853", "liblsoda", "sdirk43")) {
       .r <- .run(.txt, c(names(.p0), "lF"), .prm, .evC, .m, 1e-9)
       if (isTRUE(.r$ok == 1L)) {
         expect_lt(.r$rel, 1e-6)

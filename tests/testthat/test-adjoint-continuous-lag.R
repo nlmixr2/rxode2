@@ -14,7 +14,7 @@ rxTest({
   .prm <- c(lka = log(1.2), lcl = log(3), lv = log(30), llag = log(0.7))
   .obs <- c(0.5, 1, 2, 4, 6, 8, 11, 13, 16, 24)
   .ev <- et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "depot", time = 9) |> et(.obs)
-  for (.meth in c("dop853", "liblsoda", "rk4")) {
+  for (.meth in c("dop853", "liblsoda", "rk4", "sdirk43")) {
     test_that(paste("continuous adjoint: a modeled lag alone is exact,", .meth), {
       .r <- .adjSeededVsFd(.lagModel("exp(lcl)"), .cs, .prm, .ev, .meth)
       expect_equal(.r$ok, 1L)
@@ -40,7 +40,7 @@ rxTest({
     multiply = et(amt = 100, cmt = "depot") |> et(amt = 0.5, cmt = "depot", evid = 6, time = 6) |> et(.rmObs)
   )
   for (.n in names(.rmEvs)) {
-    for (.meth in c("dop853", "liblsoda")) {
+    for (.meth in c("dop853", "liblsoda", "sdirk43")) {
       test_that(paste("continuous adjoint: evid 5 / 6 into a lagged compartment declines once,", .n, .meth), {
         .r <- .adjSeededVsFd(.rmTxt, .rmCs, .rmPrm, .rmEvs[[.n]], .meth, fd = FALSE)
         expect_equal(.r$ok, 0L)

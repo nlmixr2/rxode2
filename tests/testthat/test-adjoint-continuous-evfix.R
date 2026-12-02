@@ -71,7 +71,7 @@ rxTest({
   .one <- function(r) sum(grepl("continuous adjoint", r$msgs))
 
   # F that depends on a covariate that differs between dose records: each dose takes the F its own record saw
-  for (.m in c("dop853", "liblsoda")) {
+  for (.m in c("dop853", "liblsoda", "sdirk43")) {
     test_that(paste("continuous adjoint: F read from a covariate that changes between doses on", .m), {
       .r <- .run(paste0(.oral("exp(lcl)"), "\nf(depot) <- exp(lF)*FC"), .cs, .prm, .ev, .m, 1e-9)
       expect_equal(.r$ok, 1L)
@@ -114,7 +114,7 @@ rxTest({
     for (.k in .cases) {
       .e <- as.data.frame(.k$ev |> et(c(0.5, 1, 2, .k$t, 4, 8)))
       .e$id <- 1L
-      for (.m in c("dop853", "liblsoda")) {
+      for (.m in c("dop853", "liblsoda", "sdirk43")) {
         .r <- .run(
           paste(.oral("exp(lcl)"), .k$extra, sep = "\n"),
           c(names(.p0), names(.k$par)),

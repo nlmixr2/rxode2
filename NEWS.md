@@ -43,6 +43,12 @@
   parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
   `rk4s` code runs inline for `n <= 32`.  Same gradient, 15-45 % faster on stiff liblsoda and `ros4`
   gradients.
+- Continuous adjoint retrace plug-in for implicit Runge-Kutta forwards (`sdirk43`, `radauiia5`): the
+  solver's own step routine records the converged stage states (nothing is recorded unless the adjoint
+  is armed) and the backward solves the transposed stage system at them with one small factorization
+  per stage, for all cover sets at once; exact whatever Newton iteration found the stages.  `radauiia5`
+  is now reversed (the generic march declined it).  The stage systems are factored by the same small
+  dense LU as the implicit march.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window

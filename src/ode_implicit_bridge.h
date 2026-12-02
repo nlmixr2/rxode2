@@ -12,7 +12,11 @@
 #include <cmath>
 #include <type_traits>
 #include "ode/ode_rodas5p.h"
+#include "ode/ode_sdirk_43.h"
+#include "ode/ode_radau_iia_5.h"
 
+bool rkContStgOn(void);   // the continuous adjoint's stage record of a stiff-family stepper (contadj.inc)
+void rkContStgU(double h, const double *x0, double *const *k);
 extern "C" int rxModelTimeDep;
 extern "C" int rxDydtForceN(void);
 extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
@@ -53,6 +57,10 @@ class RxImplicit : public OdeSolver {
     double                  jac_eval_time_;
     bool                    has_ode_eval_time_;
     bool                    has_jac_eval_time_;
+    // an implicit RK whose stage states the continuous adjoint's retrace walks: the converged stage slopes of each step attempt
+    static constexpr bool   stgSolver = std::is_same<OdeSolver, ode::OdeSDIRK43>::value || std::is_same<OdeSolver, ode::OdeRadauIIA5>::value;
+    bool                    stg_ = false;
+    std::vector<double>     x0_;
 
 public:
     RxImplicit(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -67,6 +75,7 @@ public:
         // Use copy semantics: Newton-based IRK methods cache sol_ at
         // construction time, so set_sol_external would leave stale pointers.
         this->set_sol(yp);
+        if constexpr (stgSolver) { stg_ = rkContStgOn(); if (stg_) x0_.resize((size_t)neqOde); }
     }
 
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
@@ -82,7 +91,13 @@ public:
     // concrete solver's step logic runs with dt_ correctly primed.
     void step_(double dt) override {
         this->dt_ = dt;
-        OdeSolver::step_(dt);
+        if constexpr (stgSolver) {
+            if (stg_) std::copy(this->sol_, this->sol_ + this->neq_, x0_.begin());
+            OdeSolver::step_(dt);
+            if (stg_) rkContStgU(dt, x0_.data(), this->k_);
+        } else {
+            OdeSolver::step_(dt);
+        }
     }
 
 protected:

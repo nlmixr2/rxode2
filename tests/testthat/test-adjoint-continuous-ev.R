@@ -185,7 +185,7 @@ rxTest({
       0
     )
   }
-  for (.meth in c("dop853", "liblsoda")) {
+  for (.meth in c("dop853", "liblsoda", "sdirk43")) {
     test_that(
       paste0("continuous adjoint events on ", .meth, ": gradients match forward sensitivities and finite differences"),
       {
@@ -241,7 +241,7 @@ rxTest({
         cores = cores
       )
     }
-    for (.meth in c("dop853", "liblsoda")) {
+    for (.meth in c("dop853", "liblsoda", "sdirk43")) {
       .r1 <- .run(1L, .meth)
       .r4 <- .run(4L, .meth)
       expect_equal(.r1$ok, rep(1L, 8L))

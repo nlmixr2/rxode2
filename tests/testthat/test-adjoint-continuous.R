@@ -129,6 +129,8 @@ rxTest({
     dop54 = list(method = "dop54", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
     vern65 = list(method = "vern65", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
     ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8),
+    sdirk43 = list(method = "sdirk43", tol = 1e-10, fwd = 1e-6, fd = 1e-8),
+    radauiia5 = list(method = "radauiia5", tol = 1e-10, fwd = 1e-8, fd = 1e-8),
     lsoda = list(method = "lsoda", tol = 1e-9, fwd = 1e-6, fd = 1e-7),
     cvode = list(method = "cvode", tol = 1e-9, fwd = 1e-6, fd = 1e-7)
   )
@@ -183,7 +185,7 @@ rxTest({
   test_that("continuous adjoint: 1 and 4 threads give identical gradients", {
     .m <- .models$tr
     .pp <- .prep(.m)
-    for (.cn in c("dop853", "rk4", "dop54", "liblsoda", "ros4")) {
+    for (.cn in c("dop853", "rk4", "dop54", "liblsoda", "ros4", "sdirk43", "radauiia5")) {
       .cf <- .cfg[[.cn]]
       .g1 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 1L)$grad
       .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
@@ -400,9 +402,9 @@ rxTest({
     .pp <- .prep(.m)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6, iiic6
-    # and radauiia5 take steps too long for the Hermite history of a stiff rate
-    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6", "radauiia5")) {
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6 and iiic6
+    # take steps too long for the Hermite history of a stiff rate (radauiia5 has its own retrace record)
+    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6")) {
       .msgs <- character(0)
       .out2 <- capture.output(
         .out <- capture.output(
@@ -542,6 +544,41 @@ rxTest({
     }
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
+
+  # the implicit-RK retrace records its stage states in the forward's own step routine and takes every cover set of a pass
+  # through the same stage matrices: the sets of one pass agree with their own sweeps to roundoff, 1 and 4 threads are identical
+  for (.meth in c("sdirk43", "radauiia5")) {
+    test_that(paste0("retrace: the cover sets of one pass on ", .meth, " agree with their own sweeps"), {
+      .m <- .models$mm
+      .pp <- .prep(.m)
+      .nb <- length(.pp$states)
+      .ns <- 3L
+      .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+      .run <- function(passes, cores = 1L) {
+        .rxContAdj(1)
+        on.exit(.rxContAdj(0))
+        .rxAdjointSeeded(
+          .pp$mod,
+          .m$prm,
+          .evOf(.m, .ns),
+          NULL,
+          .pp$x$np,
+          method = .meth,
+          vjp = .pp$vjp,
+          atol = 1e-10,
+          rtol = 1e-10,
+          cores = cores,
+          passes = passes
+        )$grad[[1]]
+      }
+      .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+      .all <- .run(list(.sets))
+      for (.k in 1:3) {
+        expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-10, info = .k)
+      }
+      expect_identical(.run(list(.sets), cores = 4L), .all)
+    })
+  }
 
   test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
     # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which

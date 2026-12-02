@@ -74,7 +74,7 @@ rxTest({
     0
   )
 
-  for (.meth in c("dop853", "liblsoda")) {
+  for (.meth in c("dop853", "liblsoda", "sdirk43", "radauiia5")) {
     test_that(paste0("continuous pair quadratures on ", .meth, " match finite differences of the slice tangents"), {
       skip_if_not_installed("symengine")
       .tol <- if (.meth == "dop853") 1e-11 else 1e-10

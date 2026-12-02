@@ -125,7 +125,7 @@ struct rkContTabCache {
 // records is the generic walk (rkContMarch) or the plug-in of a forward that recorded its own stage data.  A
 // plug-in knows nothing about seeds, events or the history's interpolants: it gets one interval [ta, tb]
 // (steps [i0, i1) of the history) and the packed costate z = (lambda, mu), and returns z at ta.  Each plug-in
-// file registers itself once with rkContPlugAdd (adjRetraceRK.inc is the only one so far).
+// file registers itself once with rkContPlugAdd (adjRetraceRK.inc for explicit Runge-Kutta, adjRetraceStiff.inc for implicit RK).
 struct rkContBwd;
 struct rkContPlug {
   const char *name;
@@ -136,6 +136,7 @@ struct rkContPlug {
   // only for the intervals the backward visits; false fails the subject, there is no other method for a record
   bool (*avail)(const rkContBwd &B, double ta, double tb);
   void (*step)(rkContBwd &B, double ta, double tb, double *z);
+  bool stg = false;   // the forward's own stepper writes the record (rkContStg*); the core appends each step's end state
 };
 static const rkContPlug *_rkContPlugs[4] = {NULL, NULL, NULL, NULL};
 static void rkContPlugAdd(const rkContPlug *p) { for (int i = 0; i < 4; ++i) if (_rkContPlugs[i] == NULL) { _rkContPlugs[i] = p; return; } }
@@ -311,6 +312,9 @@ struct rkContSink {
   std::vector<double> xbuf, yPrev;            // plug-in record: the solver's stage buffer (native), the last step's end state
   rkContTabCache tc;                          // tableau views of the plug-ins
   bool rec = false;                           // plug-in record rebuilt from the step points (explicit RK that is not dop853)
+  bool stg = false;                           // plug-in record written by the stepper itself (stiff families): xbuf is its attempt
+  bool xOk = false;                           // stg: the last step attempt left a complete record
+  std::vector<double> recs; std::vector<char> recOk;   // stg: per accepted point of the segment, its record (xw) and its validity
   bool keep = false;                          // a plain solve of the keep model: committed to the store at the end
   int sid = -1; t_dydt model = NULL;
   std::vector<rkContIv> iv;                   // keep: one record per solver call
@@ -450,7 +454,10 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   if (_rkContBwdMode.load() == 2)   // the backward plug-in that walks this forward's own steps (fixed by the configuration and the method)
     for (int i = 0; i < 4 && _rkContPlugs[i] != NULL && S.H.plug == NULL; ++i) {
       const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab, S.tc);
-      if (w > 0) { S.H.xw = w; S.H.plug = _rkContPlugs[i]; S.xbuf.assign((size_t)w, 0.0); S.rec = kind == 0 && !S.nat; }
+      if (w > 0) {
+        S.stg = _rkContPlugs[i]->stg;
+        S.H.xw = S.stg ? w + nb : w; S.H.plug = _rkContPlugs[i]; S.xbuf.assign((size_t)w, 0.0); S.rec = kind == 0 && !S.nat && !S.stg;
+      }
     }
   if (seeded) {
     rkContEv &E = S.ev;
@@ -465,7 +472,7 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   S.O = std::move(O);
   { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108);
     // ros6 (32), iiic6 (35), radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
-    if (kind == 0 && (m == 32 || m == 35 || m == 36)) S.coarse = true; }
+    if (kind == 0 && (m == 32 || m == 35 || m == 36) && !S.stg) S.coarse = true; }
   return true;
 }
 
@@ -478,7 +485,7 @@ void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
   S->neq[0] = neq[0]; S->neq[1] = neq[1]; S->nOde = neq[0]; S->fn = fn;
   S->nAcc = 0;
   S->hs0 = S->H.nStep();
-  S->tt.clear(); S->yy.clear();
+  S->tt.clear(); S->yy.clear(); S->recs.clear(); S->recOk.clear(); S->xOk = false;
   S->tt.push_back(xp);
   S->yy.insert(S->yy.end(), yp, yp + S->nb);
 }
@@ -492,10 +499,17 @@ void rkContAcc(double t, const double *y) {
   if (n > 1 && fabs(S->tt[n - 1] - t) <= tol) return;
   while (n > 1 && S->tt[n - 1] > t) { --n; }
   S->tt.resize(n); S->yy.resize(n * (size_t)S->nb);
+  if (S->stg) { S->recs.resize((n - 1) * (size_t)S->H.xw); S->recOk.resize(n - 1); }
   if (S->tt[n - 1] >= t) return;
   S->tt.push_back(t);
   S->yy.insert(S->yy.end(), y, y + S->nb);
   S->nAcc++;
+  if (S->stg) {   // the accepted attempt's record, then the step's end state
+    S->recs.insert(S->recs.end(), S->xbuf.begin(), S->xbuf.end());
+    S->recs.insert(S->recs.end(), y, y + S->nb);
+    S->recOk.push_back(S->xOk);
+    S->xOk = false;
+  }
 }
 // the same for a solver that hands over only n states of its state (the symplectic family reports its
 // coordinate half): no history of the base states
@@ -584,6 +598,22 @@ static void rkContMaterializeStages(rkContSink &S, const rksTableau &T) {
     if (ok) std::copy(Y.begin() + nb, Y.begin() + (size_t)s * nb, H.ex.end() - H.xw);
   }
 }
+// the step points (tt, yy) of a stiff-family forward as plug-in-only steps (type -4: the start state) with the record its own
+// stepper wrote for each accepted step (rkContStg*); a step whose attempt left no complete record gets a NaN one, which the
+// plug-in's avail reports if the backward visits it
+static void rkContMaterializeRec(rkContSink &S) {
+  const int nb = S.nb, xw = S.H.xw;
+  rkContHist &H = S.H;
+  for (size_t j = 1; j < S.tt.size(); ++j) {
+    const double t0 = S.tt[j - 1], t1 = S.tt[j];
+    if (!(t1 > t0) || j > S.recOk.size()) continue;
+    const size_t o = H.c.size();
+    H.add(t0, t1, t0, t1 - t0, -4, (size_t)nb);
+    std::copy(&S.yy[(j - 1) * nb], &S.yy[(j - 1) * nb] + nb, &H.c[o]);
+    H.ex.resize(H.ex.size() + (size_t)xw, NAN);
+    if (S.recOk[j - 1]) std::copy(&S.recs[(j - 1) * (size_t)xw], &S.recs[j * (size_t)xw], H.ex.end() - xw);
+  }
+}
 // end of one interval's solve: the end point; the points become steps unless the solver pushed its own
 void rkContSegEnd(double xout, const double *yp) {
   rkContSink *S = rkContSinkRef();
@@ -593,6 +623,7 @@ void rkContSegEnd(double xout, const double *yp) {
   S->gen = false;
   if (S->natN == 0) {
     if (S->rec) rkContMaterializeStages(*S, S->tc.get(S->H.xtab).T);
+    else if (S->stg) rkContMaterializeRec(*S);
     else rkContMaterialize(*S);
   }
   S->natN = 0;
@@ -677,6 +708,30 @@ extern "C" double *rkContStgBuf(void *solout, int n, int *nbOut) {
   if (S == NULL || S->H.xw <= 0 || !S->nat || (void *)solout != (void *)&rkContDopOut || n < S->nb) return NULL;
   *nbOut = S->nb;
   return S->xbuf.data();
+}
+// the stage record of an implicit-RK stepper (the plug-in's forward writes it itself; nothing runs unless the sink is armed, i.e.
+// inside a recorded segment of a forward whose plug-in has stg set): rkContStgU turns the converged stage slopes k_i of a step
+// attempt (start state x0, size h) into the stage states U_i = x0 + h sum_j A_ij k_j.  A rejected attempt is overwritten by the
+// next one; rkContAcc keeps the accepted one with the step's end state.
+bool rkContStgOn(void) {
+  if (!rkContModeOn()) return false;   // the mode test first: a plain solve never looks up its slot
+  const rkContSink *S = rkContSinkRef();
+  return S != NULL && S->stg && S->gen;
+}
+void rkContStgU(double h, const double *x0, double *const *k) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL || !S->stg || !S->gen) return;
+  const int nb = S->nb;
+  const rksTableau &T = S->tc.get(S->H.xtab).T;
+  const int s = T.s;
+  double *b = S->xbuf.data();
+  for (int i = 0; i < s; ++i)
+    for (int e = 0; e < nb; ++e) {
+      double v = 0.0;
+      for (int j = 0; j < s; ++j) v += T.A[i * s + j] * k[j][e];
+      b[(size_t)i * nb + e] = x0[e] + h * v;
+    }
+  S->xOk = true;
 }
 // yh: 1-based Nordsieck array of the last accepted step (yh[j][i], j = 1..nq+1, i = 1..neq); meth: 1 Adams, 2 BDF
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth) {
@@ -1018,6 +1073,7 @@ struct rkContBwd {
   std::vector<double> bLu, bV;                        // implicit march: the stage matrix's block LUs (rkContPair::blkIdx), a block's work vector
   std::vector<int> bPiv, bOwn;                        // their pivots; the block of each costate row
   std::vector<int> piv;
+  std::vector<double> sjc; std::vector<char> sjh; int sjn = 0;   // stiff plug-in: stage Jacobians / F_p rows per step, shared by the walks of one subject
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
@@ -1151,6 +1207,7 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
 
 // the retrace plug-ins: one file each, one registration point (rkContPlugAdd)
 #include "adjRetraceRK.inc"
+#include "adjRetraceStiff.inc"
 
 // ---- LSODA histories: the backward mirrors the forward's recorded method ----
 // Decoupled march over an Adams run: adaptive dop853 over the whole run, free of the forward's step boundaries
@@ -1330,7 +1387,8 @@ static void rkContMarchMirror(rkContBwd &B, double ta, double tb, double *z) {
 //   forward                                           backward = "retrace" (default)   backward = "generic"
 //   explicit Runge-Kutta with a tableau (dop853, ...) retrace-RK                       generic walk
 //   LSODA (liblsoda)                                  the mirror of its recorded steps  the mirror
-//   Rosenbrock / implicit RK (ros4, radau, sdirk)     the mirror (linearly implicit march) the mirror
+//   implicit RK (sdirk43, radauiia5)                  retrace-stiff                      the mirror (radauiia5: declines)
+//   Rosenbrock (ros4, ros43) and other implicit       the mirror (linearly implicit march) the mirror
 //   every other forward                               generic walk                     generic walk
 // The retrace record is made (or not) when the forward starts (rkContBegin), so a history either has the stage
 // data of every step or is walked by the generic table row; steps that cannot be retraced are reported, not walked.
@@ -1789,8 +1847,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     // an interval with infusion-window forcing (modeled rate / dur / F, S-jump windows) is per set too: the forcing is
     // written for one costate
     const bool forced = (!infM.fAny.empty() && infM.fAny[k]) || (winOn && k < winL.size() && !winL[k].empty());
-    // a history that records stage data for the retrace plug-in walks each set with it (the plug-in steps one costate)
-    if (nc == 1 || pr.pc.row != NULL || gap[k] || bdf || forced || H.plug != NULL) { for (int c = 0; c < nc; ++c) stepT(k, L[c], M[c]); return; }
+    // an explicit-RK retrace walks each set on its own; the stiff-family plug-in takes all sets wide
+    if (nc == 1 || pr.pc.row != NULL || gap[k] || bdf || forced || (H.plug != NULL && !H.plug->stg)) { for (int c = 0; c < nc; ++c) stepT(k, L[c], M[c]); return; }
     const double tb = knots[k + 1], ta = knots[k];
     if (!(tb > ta) || failedBwd) return;
     bool allZero = true;

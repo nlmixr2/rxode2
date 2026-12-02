@@ -31,7 +31,7 @@ class NewtonRadauIIA5 : public OdeNewtonIRK<OdeRadauIIA5> {
 /*!
     + Hairer, E. & Wanner, G. Solving Ordinary Differential Equations II: Stiff and Differential-Algebraic Problems. (Springer, 1996)
 */
-class OdeRadauIIA5 : public OdeAdaptive, private OdeIRK {
+class OdeRadauIIA5 : public OdeAdaptive, protected OdeIRK {
     //friends!
     friend class OdeNewtonBridge<OdeRadauIIA5>;
     friend class OdeNewtonIRK<OdeRadauIIA5>;
