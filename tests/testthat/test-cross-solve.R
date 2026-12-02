@@ -55,6 +55,18 @@ rxTest({
     expect_equal(c(.s$b[2], .s$c[2], .s$d[2], .s$e[2]), c(2, 3, 4, 2), tolerance = 1e-6)
   })
 
+  test_that("a crossing that moves another one across 0 crosses it at once", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossTime(x - 1, 1)
+      g <- -1
+      if (!is.na(a)) g <- 1
+      b <- crossTime(g, 1)
+    })
+    .s <- rxSolve(m, et(c(0, 5)))
+    expect_equal(.s$b[2], 1, tolerance = 1e-6)
+  })
+
   test_that("a crossing at a dose starts a chained one", {
     m <- rxode2({
       d/dt(center) <- -cl / v * center

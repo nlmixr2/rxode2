@@ -47,25 +47,33 @@ static void rxCrossBaseline(int subj, const rxCrossVals &p) {
   }
 }
 
-// At the start of an interval (after any dose at xs): a dose that moved g
-// across crosses at xs.  The first probe of a subject only records g.
+// At t (state y): a call site whose g is now across 0 from its start crosses
+// at t (a dose moved it, or another crossing at t changed it, possibly in
+// turn); then the others start from t.  The first probe of a subject only
+// records g.
+static void rxCrossAt(rx_solving_options_ind *ind, int subj, double t, double *y,
+                      rxCrossVals &p) {
+  for (int pass = 0; pass <= rxCrossN(); pass++) {
+    p.probe(ind, subj, t, y);
+    int any = 0;
+    for (int k = 1; k <= rxCrossN(); k++) {
+      rxCrossState *st = rxCrossGet(subj, k);
+      if (st == NULL || st->crossed || !st->have || ISNA(p.g(k)) ||
+          !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) continue;
+      st->crossed = 1;
+      st->tau = t;
+      any = 1;
+    }
+    if (!any) break;
+  }
+  rxCrossBaseline(subj, p);
+}
+
+// At the start of an interval (after any dose at xs)
 void rxCrossStart(rx_solving_options_ind *ind, int subj, double xs, double *ys) {
   if (rxCrossN() == 0) return;
   rxCrossVals p;
-  p.probe(ind, subj, xs, ys);
-  int any = 0;
-  for (int k = 1; k <= rxCrossN(); k++) {
-    rxCrossState *st = rxCrossGet(subj, k);
-    if (st == NULL || st->crossed || !st->have || ISNA(p.g(k))) continue;
-    if (rxCrossTransition(st->gLast, p.g(k), p.dir(k))) {
-      st->crossed = 1;
-      st->tau = xs;
-      any = 1;
-    }
-  }
-  // a crossing here may give another call site its g
-  if (any) p.probe(ind, subj, xs, ys);
-  rxCrossBaseline(subj, p);
+  rxCrossAt(ind, subj, xs, ys, p);
 }
 
 // Time in (lo, hi] where crossing k's g reaches 0 (glo at lo, ghi at hi), from
@@ -172,8 +180,7 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
       integ(y0.data(), xs, t);
       used = 1;
     }
-    p0.probe(ind, subj, t, y0.data());
-    rxCrossBaseline(subj, p0);
+    rxCrossAt(ind, subj, t, y0.data(), p0);
   }
   rxCrossBaseline(subj, p1);
   if (used && ind->delayHistOn) {
