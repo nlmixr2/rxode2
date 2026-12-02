@@ -2,8 +2,8 @@ rxTest({
   # The lsoda family continues from its integrator history across records;
   # after an event that changes the state (a dose, a reset, a replace, a
   # multiply) or the right-hand side (an infusion start or stop) it must
-  # restart, or the change is ignored.  istateReset = FALSE only lets it keep
-  # the history across mtime() records.  Closed forms for y' = -0.3 y.
+  # restart, or the change is ignored.  istateReset is deprecated and ignored.
+  # Closed forms for y' = -0.3 y.
   isrMod <- rxode2({
     d / dt(central) <- -0.3 * central
   })
@@ -77,7 +77,7 @@ rxTest({
       }
     )
   )
-  isrSolve <- function(ev, method, reset, mod = NULL, ...) {
+  isrSolve <- function(ev, method, mod = NULL, ...) {
     if (is.null(mod)) {
       mod <- isrMod
     }
@@ -85,7 +85,6 @@ rxTest({
       mod,
       ev,
       method = method,
-      istateReset = reset,
       atol = 1e-10,
       rtol = 1e-10,
       returnType = "data.frame",
@@ -95,19 +94,17 @@ rxTest({
   }
 
   for (.m in c("liblsoda", "lsoda", "lsode", "bdf")) {
-    test_that(paste(.m, "restarts after a state change with istateReset = FALSE"), {
+    test_that(paste(.m, "restarts after a state change"), {
       for (.c in names(isrCases)) {
-        .s <- isrSolve(isrCases[[.c]]$ev, .m, FALSE, isrCases[[.c]]$mod)
+        .s <- isrSolve(isrCases[[.c]]$ev, .m, isrCases[[.c]]$mod)
         .exact <- isrCases[[.c]]$f(.s$time)
         expect_identical(.s$time, as.numeric(isrTimes))
         expect_lt(max(abs(.s$central - .exact) / pmax(abs(.exact), 1)), 1e-8)
-        # with no mtime() record the two settings now take the same steps
-        expect_identical(.s$central, isrSolve(isrCases[[.c]]$ev, .m, TRUE, isrCases[[.c]]$mod)$central)
       }
     })
   }
 
-  test_that("liblsoda restarts after a dose for each subject on two cores with istateReset = FALSE", {
+  test_that("liblsoda restarts after a dose for each subject on two cores", {
     .ev <- rbind(
       as.data.frame(
         et(amt = 100, cmt = "central") |> et(amt = 50, time = 2.5, cmt = "central") |> et(isrTimes) |> et(id = 1)
@@ -120,7 +117,6 @@ rxTest({
       isrMod,
       .ev,
       method = "liblsoda",
-      istateReset = FALSE,
       cores = 2L,
       atol = 1e-10,
       rtol = 1e-10,
@@ -135,23 +131,27 @@ rxTest({
     expect_lt(max(abs(.s$central - .exact) / pmax(abs(.exact), 1)), 1e-8)
   })
 
-  # istateReset = FALSE carries the integrator's step size and order across an
-  # mtime() record, while TRUE restarts there, so the two take different steps:
-  # both match the closed form, but not each other bit for bit
+  # istateReset = FALSE warns and solves exactly as the default, mtime() included
   isrMtimeMod <- rxode2({
     mtime(t1) <- 2.3
     d / dt(central) <- -0.3 * central
   })
   for (.m in c("liblsoda", "lsoda", "lsode", "bdf")) {
-    test_that(paste(.m, "with istateReset = FALSE still keeps its history across an mtime() record"), {
+    test_that(paste(.m, "ignores the deprecated istateReset = FALSE"), {
+      for (.c in c("dose", "reset")) {
+        expect_warning(
+          .false <- isrSolve(isrCases[[.c]]$ev, .m, istateReset = FALSE),
+          "istateReset"
+        )
+        expect_identical(.false$central, isrSolve(isrCases[[.c]]$ev, .m)$central)
+      }
       .ev <- et(amt = 100, cmt = "central") |> et(isrTimes)
-      .false <- isrSolve(.ev, .m, FALSE, isrMtimeMod)
-      .true <- isrSolve(.ev, .m, TRUE, isrMtimeMod)
+      expect_warning(.false <- isrSolve(.ev, .m, isrMtimeMod, istateReset = FALSE), "istateReset")
+      .true <- isrSolve(.ev, .m, isrMtimeMod)
       .exact <- 100 * exp(-isrK * .true$time)
-      expect_identical(.true$time, as.numeric(isrTimes))
       expect_lt(max(abs(.true$central - .exact) / .exact), 1e-8)
-      expect_lt(max(abs(.false$central - .exact) / .exact), 1e-8)
-      expect_false(identical(.false$central, .true$central))
+      expect_identical(.false$central, .true$central)
+      expect_silent(isrSolve(.ev, .m, isrMtimeMod, istateReset = TRUE))
     })
   }
 })

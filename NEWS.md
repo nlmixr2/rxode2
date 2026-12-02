@@ -445,16 +445,12 @@
 
 ## Bug fixes
 
-- `rxSolve(istateReset = FALSE)` with the lsoda family (`liblsoda`,
-  `lsoda`, `lsode`, `bdf`) lost doses, resets, replaces and multiplies: the
-  integrator continued from its history across the event, so after a bolus,
-  an `evid = 3` reset or an `evid = 5`/`6` replace or multiply the solution
-  carried on as if the event had not happened (off by half the amount or
-  more in a one-compartment example).  rxode2 5.1.8 has the same code.
-  The lsoda family now always restarts after an event that changes the
-  state or the right-hand side; `istateReset` controls only whether it
-  restarts at an `mtime()` record.  Other methods restart at every record
-  and are unchanged.
+- `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
+  multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
+  the integrator continued from its history across the event (off by half
+  the amount or more in a one-compartment example).  rxode2 5.1.8 has the
+  same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
+  every solver always restarts after an event and at an `mtime()` record.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
@@ -966,9 +962,7 @@
   do at a dose.  A time window in the model that started at an `mtime()`
   record was stepped over: an input switched on for 0.05 time units there
   was missed entirely.  It is now caught at the default tolerances and at
-  tight ones.  With `istateReset = FALSE` the solver does not restart at an
-  `mtime()` record (it still restarts after a dose), and such a window can
-  still be missed.
+  tight ones.
   Plain observation records are still stepped past and interpolated;
   results at doses move within the tolerances.
 - With `rxSolve(..., nonmem = TRUE)`, `f()`, `rate()` and `dur()` of an

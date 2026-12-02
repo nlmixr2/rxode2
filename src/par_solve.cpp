@@ -4789,7 +4789,7 @@ void handleSS(int *neq,
     rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
     u_inis(neq[1], yp); // Update initial conditions @ current time
     rxDrawKeyClear(ind);
-    // the state was reset: restart whatever istateReset says
+    // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
     double xp2, xout2;
@@ -5594,7 +5594,7 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
         if (ind->wh0 == 30){
           yp[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) idid = 1;
+        idid = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -6232,10 +6232,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
           yp[ind->cmt] = op->inits[ind->cmt];
         }
         // the event changed the state or the right-hand side, so the integrator
-        // restarts here; istateReset decides only the restart at an mtime() record
+        // restarts here
         ctx->state = 1;
         xp = xout;
-      } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
+      } else if (getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {
         // the solver stopped at this mtime() record (rxLsodaStop) and restarts
         // there, as at a dose: its next step then starts from the right-hand
@@ -6783,10 +6783,10 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
           yp[ind->cmt] = op->inits[ind->cmt];
         }
         // the event changed the state or the right-hand side, so the integrator
-        // restarts here; istateReset decides only the restart at an mtime() record
+        // restarts here
         istate = 1;
         xp = xout;
-      } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
+      } else if (getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {
         // the solver stopped at this mtime() record (rxLsodaStop) and restarts
         // there, as at a dose: its next step then starts from the right-hand
@@ -7009,10 +7009,10 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, update_inis, ctx);
         if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
         // the event changed the state or the right-hand side, so the integrator
-        // restarts here; istateReset decides only the restart at an mtime() record
+        // restarts here
         istate = 1;
         xp = xout;
-      } else if (rx->istateReset && getEvid(ind, ind->ix[i]) >= 10 &&
+      } else if (getEvid(ind, ind->ix[i]) >= 10 &&
                  getEvid(ind, ind->ix[i]) <= 99) {
         // the solver stopped at this mtime() record (rxLsodaStop) and restarts
         // there, as at a dose: its next step then starts from the right-hand

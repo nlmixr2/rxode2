@@ -508,7 +508,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     u_inis(neq[1], yp);
     rxDrawKeyClear(ind);
     ind->_update_par_ptr_in = 0;
-    // the state was reset: restart whatever istateReset says
+    // the state was reset, so the integrator restarts
     *idid = 1;
     *xout -= rx->maxShift;
     *xp = *xout;
