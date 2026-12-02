@@ -2443,11 +2443,17 @@ rxTest({
       .p <- c(lka = .lka, lcl = log(3), lv = log(30))
       .fd <- .adjFd(.txt, .ev, .p)
       for (.tol in c(1e-6, 1e-8)) {
-        .solve <- function(m) as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
+        .solve <- function(m) {
+          as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
+        }
         .a <- .solve("liblsodaadj")
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
-          expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4), 1e3 * .tol, label = paste(.lka, .tol, .cn))
+          expect_lt(
+            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4),
+            1e3 * .tol,
+            label = paste(.lka, .tol, .cn)
+          )
         }
         .sens <- grep("rx__sens", names(.a), value = TRUE)
         # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
