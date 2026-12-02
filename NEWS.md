@@ -445,6 +445,12 @@
 
 ## Bug fixes
 
+- The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
+  also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
+  and differentiates a steady-state period with the covariates of its dose record,
+  as the steady-state solve does.  It read them at the period's own times, so a
+  covariate that changes inside the period gave wrong sensitivities after an
+  `ss = 1` (or `ss = 2`) dose.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
