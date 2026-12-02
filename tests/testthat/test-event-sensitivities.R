@@ -2677,12 +2677,15 @@ rxTest({
     # use the amount of the infusion it ends, not the last dose into the
     # compartment.
     .mk <- function(line) {
-      sprintf("
+      sprintf(
+        "
         ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
         %s
         d/dt(depot)   <- -ka * depot
         d/dt(central) <-  ka * depot - cl / v * central
-      ", line)
+      ",
+        line
+      )
     }
     .pars <- c("eta_ka", "eta_r")
     .cases <- list(
@@ -2711,7 +2714,9 @@ rxTest({
           .n1 <- paste0("rx__sens_central_BY_", .r, "__")
           .fd <- (.f1[[.n1]] - .f2[[.n1]]) / 2e-5
           .n2 <- paste0("rx__sens_central_BY_", .r, "_BY_", .q, "__")
-          if (is.null(.s[[.n2]])) .n2 <- paste0("rx__sens_central_BY_", .q, "_BY_", .r, "__")
+          if (is.null(.s[[.n2]])) {
+            .n2 <- paste0("rx__sens_central_BY_", .q, "_BY_", .r, "__")
+          }
           expect_equal(.s[[.n2]], .fd, tolerance = 1e-6, info = paste(.nm, .r, .q))
         }
       }
