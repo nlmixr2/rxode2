@@ -3,8 +3,10 @@ rxTest({
   # modeled infusion duration) read newind: 1 at the first dose, 2 after it
   .newindAdj <- function(.m, .cs, .p, .ev, .methods) {
     .mf <- rxode2(.m)
+    # the adjoint methods read a modeled duration only at its dose, so the
+    # reference does as well
     .center <- function(p) {
-      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12))$center
+      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12, durAtDoseTime = TRUE))$center
     }
     .base <- .center(.p)
     .fd <- vapply(
