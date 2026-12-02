@@ -214,7 +214,7 @@ struct rk4sSJump {
     }
     return true;
   }
-  // replace (type 5: x_c := F raw) / multiply (type 6: x_c *= amt = F raw, xm = x_c-): S_{c,a} := raw F_a /
+  // replace (type 5: x_c := F raw) / multiply (type 6: x_c *= amt = F raw, pre = x_c-): S_{c,a} := raw F_a /
   // S_{c,a} amt + xm raw F_a on y (the S rows still hold S-)
   void jumpRM(int type, int c, double raw, double amt, double xm, double *y) const {
     for (int a = 0; a < nA; ++a) {
@@ -240,7 +240,7 @@ struct rk4sSJump {
       } else {
         const double sm = (d.ev >= 0 && d.ev < (int)recs.size()) ? recs[d.ev].zm[t] : 0.0;
         for (int j = 0; j < np; ++j)
-          muR[j] += l * ((dFdp ? sm * d.raw * dFdp[c * np + j] : 0.0) + (fap ? d.xm * d.raw * fap[j] : 0.0));
+          muR[j] += l * ((dFdp ? sm * d.raw * dFdp[c * np + j] : 0.0) + (fap ? d.pre * d.raw * fap[j] : 0.0));
         if (on) lamR[c] += l * d.raw * Fa[(size_t)a * nb + c];
         lamR[t] = l * d.amt;
       }

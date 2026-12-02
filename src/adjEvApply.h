@@ -453,7 +453,7 @@ inline void rk4sEvPairS::run(const std::vector<rk4s_dose> &doses, size_t n, cons
         const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
         const double sa = r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
         const double sb = r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
-        row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (d.xm * pev->Fdd(c0, pa, pb) + sa * pev->Fd(c0, pb) + sb * pev->Fd(c0, pa));
+        row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (d.pre * pev->Fdd(c0, pa, pb) + sa * pev->Fd(c0, pb) + sb * pev->Fd(c0, pa));
       }
       L[c0] *= d.amt;
       transposeRM(d);
