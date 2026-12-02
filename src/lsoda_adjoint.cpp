@@ -308,6 +308,7 @@ extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
 // records, the polish and the error-norm states
 static void lsSplitMaybe(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind);
 static void lsAdjCtxCommon(struct lsoda_context_t *ctx, rx_solving_options *op);
+static void lsAdjBlockLayout(struct lsoda_common_t *c, rx_solving_options *op, const int neq);
 extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *op, rx_solving_options_ind *ind) {
   lsSplitOn = false;
   lsAdjCtxCommon(ctx, op);
@@ -323,10 +324,13 @@ static void lsAdjCtxCommon(struct lsoda_context_t *ctx, rx_solving_options *op) 
   c->polish = (!(!rec && lsPlainOn()) && (_lsAdjPolishMode == 1 || (_lsAdjPolishMode < 0 && rec))) ? 1 : 0;
   c->nErr = op->errNeq;
   c->polHl0 = 0.0;
-  // block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
-  // a slotted expansion's trailing rx__sens_* slots have zero derivative
+  lsAdjBlockLayout(c, op, ctx->neq);
+  lsAdjBlkNx = c->blkNx;
+}
+// block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
+// a slotted expansion's trailing rx__sens_* slots have zero derivative
+static void lsAdjBlockLayout(struct lsoda_common_t *c, rx_solving_options *op, const int neq) {
   c->blkNx = c->blkQ = c->blkZ = c->blkWm = c->blkFull = 0;
-  const int neq = ctx->neq;
   const bool adj = op->adjoint && op->adjNbase > 0 && op->adjNbase <= neq;
   const int lead = adj ? op->adjNbase : neq;
   const int nx = _lsAdjBlockNx > 0 ? _lsAdjBlockNx : (_lsAdjBlockNx < 0 && adj ? lead : 0);
@@ -341,7 +345,6 @@ static void lsAdjCtxCommon(struct lsoda_context_t *ctx, rx_solving_options *op) 
     const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
     if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
   }
-  lsAdjBlkNx = c->blkNx;
 }
 
 extern "C" SEXP _rxode2_rxLsodaAdjOpt(SEXP polishS, SEXP schedS, SEXP checkS, SEXP blocksS, SEXP mapS) {

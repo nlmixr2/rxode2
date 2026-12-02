@@ -10209,6 +10209,26 @@ static void rk4sKeepCommit(rk4sKeptSlot *keepS, bool keepA, bool &keepFin) {
   keepFin = keepA;
   _rxKeepCnt[0]++;
 }
+// store the solved rows in the slot and commit it when the budget allows; false = not kept
+static bool rk4sKeepStore(rx_solving_options *op, rx_solving_options_ind *ind, rk4sKeptSlot *keepS, bool keepA, int nRec,
+                          const rk4s_rec &rec, bool &keepFin) {
+  rxMemResize(adjointKeep, keepS->rows, (size_t)ind->n_all_times * nRec);
+  for (int k = 0; k < ind->n_all_times; ++k)
+    std::copy(getSolve(k), getSolve(k) + nRec, keepS->rows.begin() + (size_t)k * nRec);
+  // all its doubles: at most the per-solve cap (plus the rows); every slot (subject or
+  // thread scratch) counts against the store budget
+  // (the verify-mode scratch is not counted: what 1 zeroes the budget but cannot reach the
+  // other threads' thread_local scratch, so its share would drift the budget)
+  const long long nd = rk4sKeepDoubles(*keepS) +
+    (keepA ? (long long)(rec.a.size() + rec.h.size() + rec.t0.size()) : 0);
+  const bool ver = keepS == &_rxKeepVerV;
+  if ((keepA || nd <= (long long)(RK4S_KEEP_CAP + keepS->rows.size())) &&
+      (ver || rk4sKeepAcc(*keepS, nd))) {
+    rk4sKeepCommit(keepS, keepA, keepFin);
+    return true;
+  }
+  return false;
+}
 static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_solving_options_ind *ind,
                                                   rk4sKeptSlot *keepS, bool keepA, const rk4sKeptSlot *repS,
                                                   bool repOk, bool solveOk, int nRec, const rk4s_rec &rec,
@@ -10221,23 +10241,9 @@ static __attribute__((noinline)) bool rk4sKeepEnd(rx_solving_options *op, rx_sol
   // scratches keep their capacity (hot by design)
   const bool sub = keepS->node ||
     (!_rxKs.sub.empty() && keepS >= &_rxKs.sub.front().s[0] && keepS <= &_rxKs.sub.back().s[3]);
-  if (solveOk && ind->n_all_times == keepS->nTimes && keepS->ivN.size() * 2 == keepS->iv.size()) {
-    rxMemResize(adjointKeep, keepS->rows, (size_t)ind->n_all_times * nRec);
-    for (int k = 0; k < ind->n_all_times; ++k)
-      std::copy(getSolve(k), getSolve(k) + nRec, keepS->rows.begin() + (size_t)k * nRec);
-    // all its doubles: at most the per-solve cap (plus the rows); every slot (subject or
-    // thread scratch) counts against the store budget
-    // (the verify-mode scratch is not counted: what 1 zeroes the budget but cannot reach the
-    // other threads' thread_local scratch, so its share would drift the budget)
-    const long long nd = rk4sKeepDoubles(*keepS) +
-      (keepA ? (long long)(rec.a.size() + rec.h.size() + rec.t0.size()) : 0);
-    const bool ver = keepS == &_rxKeepVerV;
-    if ((keepA || nd <= (long long)(RK4S_KEEP_CAP + keepS->rows.size())) &&
-        (ver || rk4sKeepAcc(*keepS, nd))) {
-      rk4sKeepCommit(keepS, keepA, keepFin);
-      return true;
-    }
-  }
+  if (solveOk && ind->n_all_times == keepS->nTimes && keepS->ivN.size() * 2 == keepS->iv.size() &&
+      rk4sKeepStore(op, ind, keepS, keepA, nRec, rec, keepFin))
+    return true;
   // not kept (budget refused, over the per-solve cap, failed solve)
   if (sub) rk4sKeepFree(*keepS);
   return true;
