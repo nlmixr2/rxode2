@@ -15,10 +15,11 @@ test_that("options(rxode2.cache.directory=) set after loading moves the cache; a
     ),
     .script
   )
+  .rscript <- file.path(R.home("bin"), "Rscript")
   .run <- function() {
     withr::with_envvar(
       c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep), rxTempDir = "", MC_CORES = "1"),
-      suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), args = c("--vanilla", shQuote(.script)), stdout = TRUE, stderr = TRUE))
+      suppressWarnings(system2(.rscript, args = c("--vanilla", shQuote(.script)), stdout = TRUE, stderr = TRUE))
     )
   }
   .dlls <- function() {
