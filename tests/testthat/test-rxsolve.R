@@ -53,6 +53,19 @@ test_that(".rxEvCol() reads an event column whatever its case", {
   )
 }
 
+# rxSolve() of `ev`, given as `params` and as `events`, stops with the no-rows
+# error and no warning, with and without an occasion eta
+.expectNoRowsError <- function(ev, label) {
+  .models <- list(noIov = .emptyEvNoIov, iov = .emptyEvIov)
+  for (.nm in names(.models)) {
+    .lab <- paste(label, .nm)
+    .e <- expect_no_warning(expect_error(rxSolve(.models[[.nm]], ev)))
+    expect_identical(conditionMessage(.e), "no rows in event table or input data", label = .lab)
+    .e <- expect_no_warning(expect_error(rxSolve(.models[[.nm]], events = ev)))
+    expect_identical(conditionMessage(.e), "no rows in event table or input data", label = .lab)
+  }
+}
+
 rxTest({
   test_that("an event table with no rows stops with the no-rows error and no warning", {
     # with an occasion eta the empty table must not reach the nesting
@@ -60,18 +73,43 @@ rxTest({
     .ev <- .emptyEvData()
     expect_identical(nrow(rxSolve(.emptyEvIov, .ev, returnType = "data.frame")), 2L)
     .ev <- .ev[0, ]
-    .models <- list(noIov = .emptyEvNoIov, iov = .emptyEvIov)
-    for (.nm in names(.models)) {
-      .e <- expect_no_warning(expect_error(rxSolve(.models[[.nm]], .ev)))
-      expect_identical(conditionMessage(.e), "no rows in event table or input data", label = .nm)
-      .e <- expect_no_warning(expect_error(rxSolve(.models[[.nm]], events = .ev)))
-      expect_identical(conditionMessage(.e), "no rows in event table or input data", label = .nm)
-    }
+    .expectNoRowsError(.ev, "data.frame")
+    .expectNoRowsError(data.table::as.data.table(.ev), "data.table")
     .e <- expect_no_warning(expect_error(rxSolve(.emptyEvNoIov, et())))
     expect_identical(conditionMessage(.e), "no rows in event table or input data")
     # a compiled model given the nested omega, with the table as `params`
     .ui <- .emptyEvIov()
     .e <- expect_no_warning(expect_error(rxSolve(.ui$simulationModel, .ev, .ui$theta, omega = .ui$omega)))
     expect_identical(conditionMessage(.e), "no rows in event table or input data")
+  })
+
+  test_that("a tibble with no rows stops with the no-rows error", {
+    skip_if_not_installed("tibble")
+    .expectNoRowsError(tibble::as_tibble(.emptyEvData())[0, ], "tibble")
+  })
+
+  test_that("event tables with rows pass the no-rows check", {
+    # an et() with more than 1000 records, as `params` and as `events`
+    .big <- et(et(amt = 100, cmt = "central"), seq(0.5, 600, by = 0.5))
+    expect_identical(nrow(rxSolve(.emptyEvNoIov, .big, returnType = "data.frame")), 1200L)
+    expect_identical(nrow(rxSolve(.emptyEvNoIov, events = .big, returnType = "data.frame")), 1200L)
+    # one observation row, as a data.frame, a data.table and a tibble
+    .ev1 <- .emptyEvData()[2, ]
+    expect_identical(nrow(rxSolve(.emptyEvNoIov, .ev1, returnType = "data.frame")), 1L)
+    expect_identical(nrow(rxSolve(.emptyEvNoIov, data.table::as.data.table(.ev1), returnType = "data.frame")), 1L)
+    skip_if_not_installed("tibble")
+    expect_identical(nrow(rxSolve(.emptyEvNoIov, tibble::as_tibble(.ev1), returnType = "data.frame")), 1L)
+  })
+
+  test_that("a chunked solve (file=) of an empty table returns an empty result", {
+    # the chunked solve returns before the no-rows check
+    .dir <- withr::local_tempdir()
+    .ev <- .emptyEvData()[0, ]
+    .models <- list(noIov = .emptyEvNoIov, iov = .emptyEvIov)
+    for (.nm in names(.models)) {
+      .out <- suppressWarnings(rxSolve(.models[[.nm]], .ev, file = file.path(.dir, .nm)))
+      expect_s3_class(.out, "rxSolveOom")
+      expect_identical(nrow(.out), 0L, label = .nm)
+    }
   })
 })

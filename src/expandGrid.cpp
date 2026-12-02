@@ -449,7 +449,7 @@ void rxExpandNestingRep(CharacterVector &thetaNest,
     int nnest = as<int>(above[curNest]);
     // with no levels, `curPar=` below would get no terms and no ';'
     if (nnest < 1) {
-      Rcpp::stop(_("nesting variable '%s' has no levels in the data"),
+      Rcpp::stop(_("nesting variable '%s' has no levels in the data (no rows, or NA in every row)"),
                  curNest.c_str());
     }
     // This is the base theta count

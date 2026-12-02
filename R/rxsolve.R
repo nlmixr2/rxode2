@@ -3909,12 +3909,13 @@ rxSolveCacheEnv$.order <- character()
 # Stops a solve whose event table has no rows, with the error the event
 # translation gives, before the memory estimate (the max() of no subjects) and
 # the nesting expansion (a model with no levels for an occasion) read it.
-# `events` is the prepared event table; `params` is the event table instead
-# when it is one, as `rxSolve_()` takes it.  An `et()` is skipped: its data
-# frame shell has no rows when it holds many records.
+# `events` is the prepared event table, never an `et()`; `params` is read
+# instead when it holds the event table, as `rxSolve_()` takes it.  An `et()`
+# is left in `params` only when `events` is an event table too (a lone one is
+# moved into `events`), and then `events` is checked.
 .rxSolveStopEmptyEvents <- function(params, events) {
   .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
-  if (!is.rxEt(.ev) && (is.data.frame(.ev) || is.matrix(.ev)) && NROW(.ev) == 0L) {
+  if ((is.data.frame(.ev) || is.matrix(.ev)) && NROW(.ev) == 0L) {
     stop("no rows in event table or input data", call. = FALSE)
   }
   invisible(NULL)
