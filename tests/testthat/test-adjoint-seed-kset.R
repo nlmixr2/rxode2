@@ -274,11 +274,11 @@ rxTest({
     expect_error(.rxAdjointRegister(kernels = list(bogus = kl)), "unknown kernel role")
   })
 
-  test_that("the K-set, companion and kernel entries are pointer-table slots 123-129", {
+  test_that("the K-set, companion and kernel entries are pointer-table slots 126-132", {
     .n <- names(.rxode2ptrs())
-    expect_gte(length(.n), 130L)
+    expect_gte(length(.n), 133L)
     expect_identical(
-      .n[124:130],
+      .n[127:133],
       c(
         "rxode2AdjVjpSetModel",
         "rxode2AdjVjpSet",
