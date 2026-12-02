@@ -530,6 +530,68 @@ static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const dou
       W[d * nBase + c] = (ti >= 0 && ti < lim) ? st[ti] : 0.0;
     }
 }
+// The compact out kernel's per-state inputs: cb/cdb its buffers, onC its on flags, gIdx
+// the g block entry -> kernel state, srcK/srcI the source of each state (0 constant, 1 Y,
+// 2 Wy, 3 Wp) and its index there
+struct rk4sOutCmp {
+  std::vector<double> cb, cdb;
+  std::vector<int> onC, gIdx, srcK, srcI;
+  void setup(const rk4sVjp &pv, const rk4sKern &ko, int nBase, int nh, int gL) {
+    rxMemAssign(adjointSweep, cb, ko.n, 0.0); rxMemAssign(adjointSweep, cdb, ko.n, 0.0);
+    rxMemAssign(adjointSweep, onC, ko.n, 1); rxMemAssign(adjointSweep, gIdx, gL, -1);
+    rxMemAssign(adjointSweep, srcK, ko.n, 0); rxMemAssign(adjointSweep, srcI, ko.n, 0);
+    for (int k = 0; k < ko.n; ++k) {
+      const int f = ko.map[k];
+      onC[k] = pv.onv[f];
+      const int r = f - pv.gO;
+      if (r >= 0 && r < gL) gIdx[r] = k;
+      // evalW's inputs by position; any other state keeps the companion buffer's value
+      if (f < nBase) { srcK[k] = 1; srcI[k] = f; }
+      else if (f < 2 * nBase) cb[k] = 0.0;
+      else if (f >= pv.wO && f < pv.wO + nBase) { srcK[k] = 2; srcI[k] = f - pv.wO; }
+      else if (f >= pv.wO + nBase && f < pv.wO + nBase + nh) { srcK[k] = 3; srcI[k] = f - pv.wO - nBase; }
+      else cb[k] = pv.buf[f];
+    }
+  }
+  // evalW's inputs (by position) for direction (wy, pk)
+  void load(int n, const double *sv, const double *wy, int pk) {
+    for (int k = 0; k < n; ++k) {
+      const int sk = srcK[k];
+      if (sk == 1) cb[k] = sv[srcI[k]];
+      else if (sk == 2) cb[k] = wy[srcI[k]];
+      else if (sk == 3) cb[k] = srcI[k] == pk ? 1.0 : 0.0;
+    }
+  }
+};
+// each direction's nonzero rows of W (x and its own tangent): the pair sums run over these only
+static inline void rk4sWNonzero(const double *W, int nDir, int nBase, std::vector<int> &wNz,
+                                std::vector<int> &wOff) {
+  int nzN = 0;
+  for (int a = 0; a < nDir; ++a) {
+    for (int c = 0; c < nBase; ++c) if (W[(size_t)a * nBase + c] != 0.0) wNz[nzN++] = c;
+    wOff[(size_t)a + 1] = nzN;
+  }
+}
+// po[a, b] += sum_k sk[k] . D2G_k[W_a, W_b] for a <= b, the g block read through G
+template <class GetG>
+static inline void rk4sOutPairAcc(const double *W, const rk4sAdjSt &A, int nBase, int nOut, int nh, int b,
+                                  const double *sk, const std::vector<int> &wNz, const std::vector<int> &wOff,
+                                  GetG &G, double *po) {
+  const int nDir = A.pairNDir;
+  for (int a = 0; a <= b; ++a) {
+    double v = 0.0;
+    const double *wa = &W[a * nBase];
+    const int pa = A.pairPar[a];
+    for (int k = 0; k < nOut; ++k) {
+      if (sk[k] == 0.0) continue;
+      double d = 0.0;
+      for (int x = wOff[a]; x < wOff[a + 1]; ++x) d += wa[wNz[x]] * G(nOut + k * nBase + wNz[x]);
+      if (pa >= 0 && pa < nh) d += G(nOut + nOut * nBase + k * nh + pa);
+      v += sk[k] * d;
+    }
+    po[rk4sPairK(a, b, nDir)] += v;
+  }
+}
 // Pair output terms at the observation records obsP: po (npr) += sum_o seed_o . D2G[W_a,
 // W_b] (seed NULL: none), jd (NULL: none) the outputs' derivatives along each direction
 static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op, rx_solving_options_ind *ind,
@@ -554,29 +616,12 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
   bool cmp = pv.fixRole < 0 && !pv.px && ko.kcall != NULL && !ko.map.empty() && (int)ko.map.size() == ko.n &&
     ko.mapN == pv.n;
   for (int k = 0; cmp && k < ko.n; ++k) cmp = ko.map[k] >= 0 && ko.map[k] < pv.n;
-  std::vector<double> cb, cdb;
-  std::vector<int> onC, gIdx, srcK, srcI;   // per kernel state: 0 constant, 1 Y, 2 Wy, 3 Wp
-  if (cmp) {
-    rxMemAssign(adjointSweep, cb, ko.n, 0.0); rxMemAssign(adjointSweep, cdb, ko.n, 0.0);
-    rxMemAssign(adjointSweep, onC, ko.n, 1); rxMemAssign(adjointSweep, gIdx, gL, -1);
-    rxMemAssign(adjointSweep, srcK, ko.n, 0); rxMemAssign(adjointSweep, srcI, ko.n, 0);
-    for (int k = 0; k < ko.n; ++k) {
-      const int f = ko.map[k];
-      onC[k] = pv.onv[f];
-      const int r = f - pv.gO;
-      if (r >= 0 && r < gL) gIdx[r] = k;
-      // evalW's inputs by position; any other state keeps the companion buffer's value
-      if (f < nBase) { srcK[k] = 1; srcI[k] = f; }
-      else if (f < 2 * nBase) cb[k] = 0.0;
-      else if (f >= pv.wO && f < pv.wO + nBase) { srcK[k] = 2; srcI[k] = f - pv.wO; }
-      else if (f >= pv.wO + nBase && f < pv.wO + nBase + nh) { srcK[k] = 3; srcI[k] = f - pv.wO - nBase; }
-      else cb[k] = pv.buf[f];
-    }
-  }
+  rk4sOutCmp oc;
+  if (cmp) oc.setup(pv, ko, nBase, nh, gL);
   // the g block's entry r: the compact kernel's output (structurally absent: 0) or the
   // full companion's
   const double *gF = NULL;
-  auto G = [&](int r) -> double { return gF != NULL ? gF[r] : (gIdx[r] >= 0 ? cdb[gIdx[r]] : 0.0); };
+  auto G = [&](int r) -> double { return gF != NULL ? gF[r] : (oc.gIdx[r] >= 0 ? oc.cdb[oc.gIdx[r]] : 0.0); };
   const int idx0 = ind->idx;
   std::vector<int> wNz, wOff;
   rxMemResize(adjointSweep, wNz, (size_t)nDir * nBase); rxMemAssign(adjointSweep, wOff, (size_t)nDir + 1, 0);
@@ -585,47 +630,20 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
     const double *sv = getSolve(i);
     const double tO = getTime(ind->ix[i], ind);
     rk4sFillW(W.data(), A, nBase, sv, nBase);
-    // each direction's nonzero rows (x and its own tangent): the pair sums run over these only
-    int nzN = 0;
-    for (int a = 0; a < nDir; ++a) {
-      for (int c = 0; c < nBase; ++c) if (W[(size_t)a * nBase + c] != 0.0) wNz[nzN++] = c;
-      wOff[(size_t)a + 1] = nzN;
-    }
+    rk4sWNonzero(W.data(), nDir, nBase, wNz, wOff);
     ind->idx = i;   // the record's own covariates (same-time records differ)
     for (int b = 0; b < nDir; ++b) {
       if (cmp) {
-        // evalW's inputs (by position), then the compact kernel on the states it reads
-        const double *wy = &W[b * nBase];
-        const int pk = A.pairPar[b];
-        for (int k = 0; k < ko.n; ++k) {
-          const int sk = srcK[k];
-          if (sk == 1) cb[k] = sv[srcI[k]];
-          else if (sk == 2) cb[k] = wy[srcI[k]];
-          else if (sk == 3) cb[k] = srcI[k] == pk ? 1.0 : 0.0;
-        }
-        rk4sKernPrep(2, ind, pv.cSub, tO, onC.data());
-        ko.kcall(tO, cb.data(), cdb.data());
+        oc.load(ko.n, sv, &W[b * nBase], A.pairPar[b]);
+        rk4sKernPrep(2, ind, pv.cSub, tO, oc.onC.data());
+        ko.kcall(tO, oc.cb.data(), oc.cdb.data());
         gF = NULL;
       } else {
         pv.evalW(tO, sv, NULL, &W[b * nBase], A.pairPar[b]);
         gF = &pv.dbuf[pv.gO];
       }
       if (jd) for (int k = 0; k < nOut; ++k) jd[(o * nDir + b) * nOut + k] = G(k);
-      if (!po) continue;
-      const double *sk = seed + o * nOut;
-      for (int a = 0; a <= b; ++a) {
-        double v = 0.0;
-        const double *wa = &W[a * nBase];
-        const int pa = A.pairPar[a];
-        for (int k = 0; k < nOut; ++k) {
-          if (sk[k] == 0.0) continue;
-          double d = 0.0;
-          for (int x = wOff[a]; x < wOff[a + 1]; ++x) d += wa[wNz[x]] * G(nOut + k * nBase + wNz[x]);
-          if (pa >= 0 && pa < nh) d += G(nOut + nOut * nBase + k * nh + pa);
-          v += sk[k] * d;
-        }
-        po[rk4sPairK(a, b, nDir)] += v;
-      }
+      if (po) rk4sOutPairAcc(W.data(), A, nBase, nOut, nh, b, seed + o * nOut, wNz, wOff, G, po);
     }
   }
   ind->idx = idx0;
@@ -659,6 +677,67 @@ static void rk4sSeedMerged(size_t nStep, int nBase, int np, const std::vector<si
     if (st == 0) break;
     stepT(st - 1, lam, mu);
     interior(st - 1, lam, mu);
+  }
+}
+
+// The scalar seed callback's one cover set (rk4sSeededSweep); runSet(obsI, cover, g) sweeps it
+template <class RunSet>
+static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
+                             rk4sAdjSt &A, rk4sPairCtx *pc, bool pairs, bool done, int npr, RunSet &runSet) {
+  std::vector<int> obsI;
+  rxAdjVec cover;
+  if (!rk4sSeedCover(op, ind, cSub, nBase, obsI, cover)) return;
+  // the fixed-seed route's pair row (rxAdjPairFixedSet), NaN when this engine does not
+  // cover the subject's pairs
+  double *row = (pairs && cSub < A.pairNsub && A.pairOut.size() >= (size_t)(cSub + 1) * npr) ?
+    A.pairOut.data() + (size_t)cSub * npr : NULL;
+  if (row != NULL) std::fill(row, row + npr, done ? 0.0 : R_NaN);
+  if (pc != NULL) { pc->row = done ? row : NULL; pc->lean = false; }
+  std::vector<double> g(np, 0.0);
+  runSet(obsI, cover, g);
+  if (pc != NULL) pc->row = NULL;
+  std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
+  if (A.seedOk != NULL) A.seedOk[cSub] = 1;
+}
+
+// K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until the
+// callback stops
+template <class RunSet>
+static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
+                          rk4sAdjSt &A, rk4sPairCtx *pc, bool pairs, bool done, int npr, RunSet &runSet) {
+  std::vector<int> obsI;
+  rxAdjVec tObs, zObs;
+  rk4sObsData(op, ind, obsI, tObs, zObs);
+  const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
+  const int nOut = pairs ? A.pairNOut : 0;
+  rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)nObs * nOut);
+  std::vector<double> grad, g(np), prow(npr), porow(npr);
+  int nPrev = 0;
+  bool havePair = false;
+  for (int pass = 0;; ++pass) {
+    int pairSet = -1;
+    std::fill(cover.begin(), cover.end(), 0.0);
+    int K = A.seedKFn(cSub, pass, nPrev, nPrev ? grad.data() : NULL, havePair ? prow.data() : NULL,
+                      havePair && nOut ? porow.data() : NULL, nObs, tObs.data(), zObs.data(), neq,
+                      nBase, np, cover.data(), nOut ? oseed.data() : NULL, &pairSet, A.seedKCtx);
+    if (K > kMax) K = kMax;
+    if (K <= 0) break;
+    rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
+    havePair = false;
+    for (int k = 0; k < K; ++k) {
+      const bool pk = pairs && k == pairSet && done;
+      if (pk) {
+        std::fill(prow.begin(), prow.end(), 0.0);
+        if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
+      }
+      if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = k != pairSet; }
+      std::copy(cover.begin() + (size_t)k * nObs * nBase, cover.begin() + (size_t)(k + 1) * nObs * nBase, cv.begin());
+      runSet(obsI, cv, g);
+      std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
+      havePair = havePair || pk;
+    }
+    if (pc != NULL) { pc->row = NULL; pc->lean = false; }
+    nPrev = K;
   }
 }
 
@@ -713,56 +792,9 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
     }
   };
   if (A.seedKFn == NULL) {
-    std::vector<int> obsI;
-    rxAdjVec cover;
-    if (!rk4sSeedCover(op, ind, cSub, nBase, obsI, cover)) return;
-    // the fixed-seed route's pair row (rxAdjPairFixedSet), NaN when this engine does not
-    // cover the subject's pairs
-    double *row = (pairs && cSub < A.pairNsub && A.pairOut.size() >= (size_t)(cSub + 1) * npr) ?
-      A.pairOut.data() + (size_t)cSub * npr : NULL;
-    if (row != NULL) std::fill(row, row + npr, done ? 0.0 : R_NaN);
-    if (pc != NULL) { pc->row = done ? row : NULL; pc->lean = false; }
-    std::vector<double> g(np, 0.0);
-    runSet(obsI, cover, g);
-    if (pc != NULL) pc->row = NULL;
-    std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
-    if (A.seedOk != NULL) A.seedOk[cSub] = 1;
-    return;
-  }
-  // K-set driver: passes of cover sets over the one forward solve until the callback stops
-  std::vector<int> obsI;
-  rxAdjVec tObs, zObs;
-  rk4sObsData(op, ind, obsI, tObs, zObs);
-  const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  const int nOut = pairs ? A.pairNOut : 0;
-  rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)nObs * nOut);
-  std::vector<double> grad, g(np), prow(npr), porow(npr);
-  int nPrev = 0;
-  bool havePair = false;
-  for (int pass = 0;; ++pass) {
-    int pairSet = -1;
-    std::fill(cover.begin(), cover.end(), 0.0);
-    int K = A.seedKFn(cSub, pass, nPrev, nPrev ? grad.data() : NULL, havePair ? prow.data() : NULL,
-                      havePair && nOut ? porow.data() : NULL, nObs, tObs.data(), zObs.data(), neq,
-                      nBase, np, cover.data(), nOut ? oseed.data() : NULL, &pairSet, A.seedKCtx);
-    if (K > kMax) K = kMax;
-    if (K <= 0) break;
-    rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
-    havePair = false;
-    for (int k = 0; k < K; ++k) {
-      const bool pk = pairs && k == pairSet && done;
-      if (pk) {
-        std::fill(prow.begin(), prow.end(), 0.0);
-        if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
-      }
-      if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = k != pairSet; }
-      std::copy(cover.begin() + (size_t)k * nObs * nBase, cover.begin() + (size_t)(k + 1) * nObs * nBase, cv.begin());
-      runSet(obsI, cv, g);
-      std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
-      havePair = havePair || pk;
-    }
-    if (pc != NULL) { pc->row = NULL; pc->lean = false; }
-    nPrev = K;
+    rk4sSeedFixedSet(op, ind, cSub, nBase, np, A, pc, pairs, done, npr, runSet);
+  } else {
+    rk4sSeedKSets(op, ind, cSub, nBase, np, A, pc, pairs, done, npr, runSet);
   }
 }
 
