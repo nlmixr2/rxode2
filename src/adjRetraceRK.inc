@@ -48,7 +48,7 @@ static bool rkRetraceAvail(const rkContBwd &B, double ta, double tb) {
 // mu and the pair row accumulate in z.  Mode 0 is the lean VJP; mode 3 the x-only companion plus the compiled sandwich.
 static bool rkRetraceDirect(const rkContBwd &B) {
   const bool forced = B.infM != NULL && !B.infM->fAny.empty() && B.infM->fAny[B.kCur];
-  return (B.mode == 0 || B.mode == 3) && !forced && (B.winCur == NULL || B.winCur->empty());
+  return (B.mode == 0 || B.mode == 3) && B.nC == 1 && !forced && (B.winCur == NULL || B.winCur->empty());
 }
 
 // kbar_i = h (b_i lambda1 + sum_x a_x abar_(l_x)) over the later stages l_x feeding stage i; nA entries, a constant (unrolled,
