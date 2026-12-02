@@ -8,6 +8,7 @@
 //#include "rxThreadData.h"
 #include "rxode2dataErr.h"
 #include "rxMemAlloc.h"
+#include <float.h>
 #include "needSortDefines.h"
 
 #if defined(__cplusplus)
@@ -1084,9 +1085,11 @@ static inline int _esDtauRow(int id, double xout, double *yp, int cmt, int ns,
 // J v from _esJv(); f_t from the dLagJac table (`gPre` at x-, NULL: none):
 // the explicit partial plus, for each covariate the right-hand side reads,
 // df/dc times the covariate's interpolation slope dc/dt (_rxCovSlope(); 0
-// except under linear interpolation).
+// for a step covariate).  Without a complete table (matExp()), f_t is a
+// central difference in time.
 // The 2nd-order dtau rows need it when q also drives the event time.
 static inline double *_esRhsQ(int id, double xout, double *y, int ns, int np2);
+static inline int _esRhsQOk(double *G, int ns, int np2);
 
 // Number of model parameters (the d(f_k)/dp_j block of the dLagJac table).
 static inline int _esNPar(void) {
@@ -1120,13 +1123,24 @@ static inline void _esFtCov(int id, double xout, int ns, const double *gPre,
   }
 }
 
+// Add f_t(y) by a central difference in time into `out`; `w` is 2*ns scratch.
+static inline int _esFtFd(int id, double xout, double *y, int ns, int neq, double *w,
+                          double *out, rx_solving_options_ind *ind) {
+  double _esAt = xout < 0 ? -xout : xout;
+  double _esH = 6e-6 * (_esAt > 1.0 ? _esAt : 1.0);
+  if (!_esRhs(id, xout + _esH, y, ns, neq, w, ind) ||
+      !_esRhs(id, xout - _esH, y, ns, neq, w + ns, ind)) return 0;
+  for (int _k = 0; _k < ns; _k++) out[_k] += (w[_k] - w[ns + _k]) / (2.0 * _esH);
+  return 1;
+}
+
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
                                int neq, double xcPost, double gx, const double *gPre,
                                double *out, rx_solving_options_ind *ind) {
-  double *_esBuf = (double*) calloc((size_t)ns * 4 + (size_t)neq, sizeof(double));
+  double *_esBuf = (double*) calloc((size_t)ns * 6 + (size_t)neq, sizeof(double));
   if (_esBuf == NULL) return 0;
   double *_esFm = _esBuf, *_esJm = _esBuf + ns, *_esV = _esBuf + 2 * ns;
-  double *_esJp = _esBuf + 3 * ns, *_esYp = _esBuf + 4 * ns;
+  double *_esJp = _esBuf + 3 * ns, *_esFt = _esBuf + 4 * ns, *_esYp = _esBuf + 6 * ns;
   int _ok = _esRhs(id, xout, yp, ns, neq, _esFm, ind) &&
     _esJv(id, xout, yp, ns, neq, _esFm, _esJm, NULL, ind);
   if (_ok) {
@@ -1138,7 +1152,11 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
   }
   int np2 = _rxEsNParam2;
   size_t _esTo = (size_t)ns * ns * np2 + np2 + 1;
-  if (_ok && gPre != NULL && gPre[_esTo] == 1.0) {
+  if (_ok && !_esRhsQOk((double *)gPre, ns, np2)) {
+    // no complete symbolic table (matExp())
+    _ok = _esFtFd(id, xout, yp, ns, neq, _esFt, _esJm, ind) &&
+      _esFtFd(id, xout, _esYp, ns, neq, _esFt, _esJp, ind);
+  } else if (_ok && gPre[_esTo] == 1.0) {
     double *_esGp = _esRhsQ(id, xout, _esYp, ns, np2);
     if (_esGp == NULL) {
       _ok = 0;
@@ -1766,9 +1784,23 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
 //
 // `pre` is the `_esInfusionDydtPre()` snapshot taken before the event changed
 // anything.  `a` is A/r (data rate; 0 when the stop does not move with f()),
-// A/d (data duration) or A (modeled); `af` = F*A for the modeled kinds.  The
-// q derivatives of first order come from the p tables through the calcSens2
+// A/d (data duration) or A (modeled); `af` = F*A for the modeled kinds.  `tF`
+// is the time f() was read for this window (the data kinds read it once, at
+// the start).  The q derivatives of first order come from the p tables through the calcSens2
 // -> calcSens index map.
+// Lagged start of the data-duration infusion the current stop record ends
+// (xout minus its raw duration), where its start read f(); xout when unpaired.
+static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
+  if (!_rxEsActive || _rxEsNParam2 <= 0 || ind->idx < 0) return xout;
+  int rec = ind->ix[ind->idx], st = -1, en = -1;
+  double amt = getDose(ind, rec);
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  handleInfusionGetStartOfInfusionIndex(&st, &en, &amt, &rec, rx, op, ind);
+  if (st < 0 || st >= ind->ndoses || en < 0 || en >= ind->ndoses) return xout;
+  return xout - (getAllTimes(ind, ind->idose[en]) - getAllTimes(ind, ind->idose[st]));
+}
+
 #define _ES_WIN_DRATE 1
 #define _ES_WIN_DDUR 2
 #define _ES_WIN_MRATE 3
@@ -1855,7 +1887,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
 
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
-                              double a, double af, double *pre,
+                              double a, double af, double *pre, double tF,
                               rx_solving_options_ind *ind) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
@@ -1874,9 +1906,9 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  if (dF != NULL) dF(id, xout, yp, Fp);
+  if (dF != NULL) dF(id, tF, yp, Fp);
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
-  if (d2FEs != NULL) d2FEs(id, xout, yp, Fpq);
+  if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
   if (kind == _ES_WIN_MRATE) {
     if (dRateEs != NULL) dRateEs(id, xout, yp, Qp);
@@ -2077,6 +2109,20 @@ static inline void _esTlSwap(rx_solving_options_ind *ind, int c, _esTlHist *h) {
   *h = o;
 }
 
+// A dose whose time is not tracked (eg into a compartment past the
+// sensitivity states) becomes the last dose into any state: zero the
+// any-state slots it now owns (and tfirst()'s, when it was the first).
+static inline void _esTlUntracked(rx_solving_options_ind *ind, int neq, int firstAny) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  int np2 = (dLagQEs == NULL || d2LagEs == NULL) ? 0 : _esTlNp2(ns, np, neq);
+  if (ind->esTlS == NULL || np <= 0 || ind->esTlSCap < 2 * (ns + 1) * np * (1 + np2)) return;
+  for (int j = 0; j < 1 + firstAny; j++) {
+    int k = j == 0 ? ns : 2 * ns + 1;
+    memset(ind->esTlS + k * np, 0, (size_t)np * sizeof(double));
+    memset(ind->esTlS + 2 * (ns + 1) * np + k * np * np2, 0, (size_t)np * np2 * sizeof(double));
+  }
+}
+
 // One dose's dose-time sensitivity work: dims, the alag() derivatives of
 // the event (tau_p = L, tau_q = LQ, tau_pq = L2), the full right-hand side
 // before it and the dose history before it.
@@ -2230,7 +2276,9 @@ static inline void _esTlEvent(int id, double xout, double *yp, int neq,
     }
   }
   if (s.L == NULL) {
+    int firstAny = ISNA(ind->tfirst), dn = ind->dosenum;
     handleTlastInline(&xout, ind);
+    if (ind->dosenum != dn && !ind->inLhs) _esTlUntracked(ind, neq, firstAny);
     return;
   }
   s.LQ = s.L + ns * np; s.L2 = s.LQ + ns * s.np2; s.rPre = s.L2 + ns * np * s.np2;
@@ -2267,7 +2315,7 @@ static inline void _esTlSsCheck(double xout, double *yp, int neq, int id,
   ind->esTlUsed = 0;
   dydtEs(nj, xout, yp, f);
   free(f);
-  if (ind->esTlUsed && !(ind->err & rxErrEsTlSs)) ind->err += rxErrEsTlSs;
+  if (ind->esTlUsed) rxErrSetExt(ind, rxExtErrEsTlSs);
 }
 
 // The dose-time part of handle_evid() for a forward-sensitivity solve, run
@@ -2463,7 +2511,8 @@ static inline int handle_evid(int evid, int neq,
           double _esA1 = getDoseIndex(ind, ind->idx);
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
-                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, ind);
+                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, xout,
+                     ind);
           free(_esDydtPreB1);
         }
       }
@@ -2560,7 +2609,8 @@ static inline int handle_evid(int evid, int neq,
         double _esA2 = ind->curDoseS[cmt];
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
-                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, ind);
+                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout,
+                   ind);
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
       }
@@ -2637,7 +2687,8 @@ static inline int handle_evid(int evid, int neq,
         }
         // second order at the switch (alag, and f() scaling the rate)
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
-                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB, ind);
+                   fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
+                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : xout, ind);
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -2657,7 +2708,12 @@ static inline int handle_evid(int evid, int neq,
       // }
       {
       double *_esDydtPreB = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
-      double _esD0 = 0.0; // raw duration when f() moves the stop
+      double _esWinA = 0.0; // `a` of _esWindow2(): raw duration when f() moves the stop
+      double _esTF = xout; // when f() was read (the raw start, for that stop)
+      // a steady-state modeled rate()/dur() stop re-expressed as this record
+      // closes its window as that kind (removing its second-order forcing)
+      int _esWinK = _ES_WIN_DRATE;
+      double _esWinAf = 0.0;
       // A fixed-rate extra stop ending a steady-state fixed-duration infusion
       // removes the rate, and the f() sensitivity forcing, that infusion's
       // start added (rxode2#1568).
@@ -2711,7 +2767,8 @@ static inline int handle_evid(int evid, int neq,
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double _esT0 = getAllTimes(ind, ind->idose[_esStart]);
           double _esDur = getAllTimes(ind, ind->idose[_esStop]) - _esT0;
-          _esD0 = _esDur;
+          _esWinA = _esDur;
+          _esTF = _esT0;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
             dF(id, _esT0, yp, _esFB);
@@ -2751,6 +2808,9 @@ static inline int handle_evid(int evid, int neq,
           if (_esB != NULL) free(_esB);
           if (_esFB != NULL) free(_esFB);
         }
+        _esWinK = _ES_WIN_MDUR;
+        _esWinA = _esAmt;
+        _esWinAf = getAmt(ind, id, cmt, _esAmt, xout, yp);
         _esSSDurOffCmt = -1;   // fired once for this ss observation infusion
       }
       // Same fix for a modeled RATE() ss infusion re-expressed as fixed-rate: run
@@ -2776,11 +2836,14 @@ static inline int handle_evid(int evid, int neq,
         }
         if (_esB != NULL) free(_esB);
         if (_esFB != NULL) free(_esFB);
+        _esWinK = _ES_WIN_MRATE;
+        _esWinA = _amt0;
+        _esWinAf = _amtEff;
         _esSSRateOffCmt = -1;
       }
       // second order at the switch (alag, and f() moving the stop)
-      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DRATE, tmp < 0.0,
-                 fabs(tmp), _esD0, 0.0, _esDydtPreB, ind);
+      _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
+                 fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;
@@ -3332,6 +3395,186 @@ static inline int handle_evid(int evid, int neq,
   return 0;
 }
 
+// Refuse the jump.  The solver acts on ind->err at the next record; at the
+// subject's last record there is none, so the rows become NA and the solve
+// is marked bad here, as badSolveExit() does.
+static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
+  rxErrSetExt(ind, rxExtErrMtimeSens);
+  if (ind->idx < ind->n_all_times - 1) return;
+  for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
+#pragma omp atomic write
+  op->badSolve = 1;
+}
+
+// Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
+// the sensitivities there.  With D = f(tau-) - f(tau+) and R_p(S; -/+) the
+// first-order rows of the full right-hand side on either side,
+//   S^p  += D tau_p
+//   S^pq += tau_q (R_p(S-; -) - R_p(S+; +)) + tau_p (R_q(S-; -) - R_q(S-; +))
+//           + tau_p tau_q dD/dt + D tau_pq,
+// dD/dt = (f_t + J f-)(-) - (f_t + J f-)(+), f_t the time derivative between
+// switches (dMtEs) and J f- a difference of two first-order rows (linear in
+// S).  -/+ evaluate at tau -/+ a few ulps.  Buffer layout: .rxEventSensCLines().
+static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
+                             int neq, double *yp, double xout, int k) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = rx->nMtime;
+  if (!_rxEsActive || dMtEs == NULL || dydtEs == NULL || _rxEsUseCalcJac ||
+      ns <= 0 || np <= 0 || k < 0 || k >= nMt || ns * (1 + np) > neq) return;
+  int npar = rx->npars;
+  size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
+    o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
+    o9 = o8 + npar, nb = o9 + npar;
+  rx_solving_options *op = rx->op;
+  int ncov = op->do_par_cov ? op->ncov : 0;
+  // each buffer has a leading slot read by dMt as _dMtSave[-1]: 0 at the
+  // record (its own covariates), 1 beside tau (the covariates at __t)
+  double *b0 = (double*) rxMemCalloc(fixed, 3 * (nb + 1) + 6 * (size_t)neq + ncov, sizeof(double));
+  if (b0 == NULL) return;
+  double *b = b0 + 1, *bM = b + nb + 1, *bP = bM + nb + 1, *rM = bP + nb, *rP = rM + neq,
+    *rPp = rP + neq, *yPre = rPp + neq, *a1 = yPre + neq, *a0 = a1 + neq, *cM = a0 + neq;
+  for (int q = 0; q < np2; q++) b[o4 + q] = -1.0;
+  for (size_t r = o7; r < o8; r++) b[r] = -1.0;
+  dMtEs(id, xout, yp, b);
+  double tau = b[o5 + k];
+  // tau may be stationary in p (tau_p = 0) and still curve (tau_pq != 0)
+  int any = 0;
+  for (int p = 0; p < np; p++) any |= (b[(size_t)k * np + p] != 0.0);
+  for (size_t r = o2 + (size_t)k * np * np2; r < o2 + (size_t)(k + 1) * np * np2; r++) {
+    any |= (b[r] != 0.0);
+  }
+  if (b[o6] != 1.0 || !any) { free(b0); return; }
+  // a covariate in a moving modeled time must be constant within the subject:
+  // otherwise tau and its derivatives depend on where they are read
+  for (int c = 0; c < ncov && ind->cov_ptr != NULL; c++) {
+    int pj = op->par_cov[c] - 1;
+    if (pj < 0 || pj >= npar || b[o9 + pj] == 0.0) continue;
+    double *y = ind->cov_ptr + (size_t)ind->n_all_times_orig * c, v0 = NA_REAL;
+    for (int r = 0; r < ind->n_all_times_orig; r++) {
+      if (ISNAN(y[r])) continue;
+      if (ISNAN(v0)) v0 = y[r];
+      else if (y[r] != v0) {
+        _esMtRefuse(ind, op);
+        free(b0);
+        return;
+      }
+    }
+  }
+  double atau = fabs(tau) > 1.0 ? fabs(tau) : 1.0;
+  if (!(fabs(tau - xout) <= 1e-10 * atau)) {
+    _esMtRefuse(ind, op);
+    free(b0);
+    return;
+  }
+  // beyond every solver's same-time tolerance (isSameTimeDop), so tau -/+
+  // reads the covariates there and not the record's
+  double dlt = 64.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  bM[-1] = bP[-1] = 1.0;
+  for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
+  dMtEs(id, tm, yp, bM);
+  for (int c = 0; c < ncov; c++) cM[c] = ind->par_ptr[op->par_cov[c] - 1];
+  dMtEs(id, tp, yp, bP);
+  // a right-hand-side covariate that steps at tau would add its own jump
+  for (int c = 0; c < ncov; c++) {
+    int pj = op->par_cov[c] - 1;
+    if (pj >= 0 && pj < npar && b[o8 + pj] != 0.0 && !(cM[c] == ind->par_ptr[pj])) {
+      _esMtRefuse(ind, op);
+      free(b0);
+      return;
+    }
+  }
+  // tau read beside the switch must be the record's tau
+  if (!(fabs(bM[o5 + k] - tau) <= 1e-10 * atau) || !(fabs(bP[o5 + k] - tau) <= 1e-10 * atau)) {
+    _esMtRefuse(ind, op);
+    free(b0);
+    return;
+  }
+  int nj[2]; nj[0] = neq; nj[1] = id;
+  dydtEs(nj, tm, yp, rM);
+  dydtEs(nj, tp, yp, rP);
+  // D = 0 leaves S^p alone, but the second-order rows can still jump
+  int anyD = 0;
+  for (int j = 0; j < ns; j++) anyD |= (rM[j] != rP[j]);
+  if (!anyD && np2 <= 0) { free(b0); return; }
+  memcpy(yPre, yp, (size_t)neq * sizeof(double));
+  for (int p = 0; p < np; p++) {
+    double tp_ = b[(size_t)k * np + p];
+    if (tp_ == 0.0) continue;
+    for (int j = 0; j < ns; j++) yp[ns + p * ns + j] += (rM[j] - rP[j]) * tp_;
+  }
+  if (np2 <= 0) { free(b0); return; }
+  dydtEs(nj, tp, yp, rPp);
+  // dD/dt, needed when some calcSens2 parameter also moves tau
+  int needDt = 0;
+  for (int q = 0; q < np2; q++) {
+    int qp = (int) b[o4 + q];
+    if (qp < 0 || qp >= np) {
+      _esMtRefuse(ind, op);
+      free(b0);
+      return;
+    }
+    needDt |= (b[(size_t)k * np + qp] != 0.0);
+  }
+  double *dDdt = a1; // reused below once J f- is known
+  if (needDt) {
+    for (int c = 0; op->do_par_cov && c < op->ncov; c++) {
+      int pj = op->par_cov[c] - 1;
+      int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
+      // linear, spline and pchip vary between records (dc/dt is not in f_t)
+      if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && b[o8 + pj] != 0.0) {
+        _esMtRefuse(ind, op);
+        free(b0);
+        return;
+      }
+    }
+    double *jmv = (double*) rxMemCalloc(fixed, 2 * (size_t)ns, sizeof(double));
+    if (jmv == NULL) { free(b0); return; }
+    // J f- on either side from the first sensitivity rows: R_0(f-) - R_0(0)
+    for (int side = 0; side < 2; side++) {
+      double ts = side == 0 ? tm : tp;
+      memcpy(a0, yPre, (size_t)neq * sizeof(double));
+      for (int l = 0; l < ns; l++) a0[ns + l] = rM[l];
+      dydtEs(nj, ts, a0, a1);
+      for (int l = 0; l < ns; l++) jmv[side * ns + l] = a1[ns + l];
+      for (int l = 0; l < ns; l++) a0[ns + l] = 0.0;
+      dydtEs(nj, ts, a0, a1);
+      for (int l = 0; l < ns; l++) jmv[side * ns + l] -= a1[ns + l];
+    }
+    for (int j = 0; j < ns; j++) {
+      dDdt[j] = (bM[o3 + j] + jmv[j]) - (bP[o3 + j] + jmv[ns + j]);
+    }
+    free(jmv);
+  }
+  for (int q = 0; q < np2; q++) {
+    int qp = (int) b[o4 + q];
+    double tq_ = b[(size_t)k * np + qp];
+    for (int p = 0; p < np; p++) {
+      double tp_ = b[(size_t)k * np + p];
+      double tpq = b[o2 + (size_t)k * np * np2 + (size_t)p * np2 + q];
+      if (tp_ == 0.0 && tq_ == 0.0 && tpq == 0.0) continue;
+      for (int j = 0; j < ns; j++) {
+        int c2 = (int) b[o7 + ((size_t)p * np2 + q) * ns + j];
+        if (c2 < 0 || c2 >= neq) continue;
+        double v = (rM[j] - rP[j]) * tpq;
+        if (tq_ != 0.0) v += tq_ * (rM[ns + p * ns + j] - rPp[ns + p * ns + j]);
+        if (tp_ != 0.0) v += tp_ * (rM[ns + qp * ns + j] - rP[ns + qp * ns + j]);
+        if (tp_ != 0.0 && tq_ != 0.0) v += tp_ * tq_ * dDdt[j];
+        yp[c2] += v;
+      }
+    }
+  }
+  free(b0);
+}
+
+// An observation record a dense driver may interpolate over.  An mtime()
+// record (EVID 10-99) of an event-sensitivity solve is not one: _esMtJump()
+// must run there (handleEvid1()) and the integration must restart from the
+// jumped sensitivities, so the record is a stopping point like a dose.  The
+// dense drivers and the delay() tcrit use this instead of isPassObs().
+static inline int isPassObsEs(int evid) {
+  return isPassObs(evid) &&
+    !(evid >= 10 && evid <= 99 && _rxEsActive && dMtEs != NULL);
+}
+
 static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double *xout) {
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   rx_solving_options *op = rx->op;
@@ -3352,6 +3595,10 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   if (esTlDefer != NULL) {
     _esMoveDeferredToPending(ind, yp, esTlDefer, _rxEsNState, _rxEsNParam, effectiveXout);
     free(esTlDefer);
+  }
+  int ev = getEvid(ind, ind->ix[ind->idx]);
+  if (ev >= 10 && ev <= 99 && _rxEsActive && dMtEs != NULL && !ind->doSS) {
+    _esMtJump(rx, ind, neq[1], neq[0] + op->extraCmt, yp, *xout, ev - 10);
   }
   if (!ind->doSS &&
       updateModeledRates(rx, ind, *i, yp, ind->InfusionRate)) {

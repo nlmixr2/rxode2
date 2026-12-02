@@ -3801,7 +3801,10 @@ rxSolveCacheEnv$.order <- character()
     }
   }
   .fc <- paste(.fc, collapse = "\n")
-  list(code = .fc, obj = rxode2(.fc))
+  .obj <- rxode2(.fc)
+  # the caller binds it at once (a background build would read as not loaded)
+  .rxCompileAsyncJoinModel(.obj)
+  list(code = .fc, obj = .obj)
 }
 
 #' The cached Jacobian-augmented model of a model
@@ -4393,11 +4396,13 @@ rxSolve.default <- function(
   # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
   # carried through a steady-state dose (the solver also fails such a subject,
   # for callers that do not come through here)
+  # an event data frame given as params is swapped into events later
+  .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
   if (
-    !is.null(events) &&
+    !is.null(.tlEv) &&
       any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
       any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
-      .rxEventsHaveSs(events)
+      .rxEventsHaveSs(.tlEv)
   ) {
     stop(
       "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
@@ -5100,6 +5105,18 @@ rxSolve.default <- function(
     ## Event ("jump") sensitivities: push the model's runtime dims to the solver
     ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
     ## jumps.  No-op (active=0) for fd / models without jump info.
+    ## rxSolve(model, events) passes the events as `params`
+    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
+      .eventsForSolve
+    } else if (is.matrix(.eventsForSolve)) {
+      as.data.frame(.eventsForSolve)
+    } else if (is.rxEt(params)) {
+      as.data.frame(params)
+    } else if (inherits(params, "data.frame")) {
+      params
+    }
+    .rxSensSymmetricGuard(object, .guardEv)
+    .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {

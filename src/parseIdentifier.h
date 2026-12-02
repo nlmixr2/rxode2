@@ -56,8 +56,13 @@ static inline void scTagIdentifier(int symbolIx, const char *value) {
 
 static inline void handleIdentifier(nodeInfo ni, char *name, char *value) {
   // Handles identifiers, add it as a symbol if needed (a dose-time
-  // sensitivity slot is not a symbol).
-  if (isIdentifier(ni, name) && !rxIsTlSlot(value)) {
+  // sensitivity slot is not a symbol; it changes at each dose, so its line is
+  // never subject-level).
+  if (isIdentifier(ni, name) && rxIsTlSlot(value)) {
+    scMarkTime();
+    return;
+  }
+  if (isIdentifier(ni, name)) {
     int symbolIx;
     if (new_or_ith(value)){
       // If it is new, add it
