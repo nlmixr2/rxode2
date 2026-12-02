@@ -40,11 +40,12 @@
 // event record).
 // amtF = F*amt, the amount that actually lands (type 0), which a moving dose
 // time carries; the dF dual uses the raw amt.
-// raw: raw amount of a replace (x_c := F raw) / multiply (x_c *= F raw = amt); xm: x_c before a multiply.
+// raw/pre: a replace's or multiply's raw value and the compartment's pre-event
+// state, for the f() term of its transpose.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
 // first record, else 2).
-struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0, raw = 0.0, xm = 0.0; int ni = 2;
-                   int ev = -1; };
+struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
+                   double raw = 0.0, pre = 0.0; int ni = 2; int ev = -1; };
 #define RK4S_DOSE_WIN_ON 11
 #define RK4S_DOSE_WIN_OFF 12
 
@@ -465,9 +466,23 @@ static inline void rk4sAddIni(const double *dx0, const double *lam, double *mu, 
   }
 }
 
+// A replace of compartment c by raw (rk4sIniOnlyDose): row := raw * dF/dp.
+static inline void rk4sIniOnlyReplace(double *row, const rxAdjVec &dF, int c, int np, double raw) {
+  for (int p = 0; p < np; ++p) row[p] = dF.empty() ? 0.0 : raw * dF[c * np + p];
+}
+
+// A multiply of compartment c by a = F*raw (rk4sIniOnlyDose) with post-event
+// value post: row := a * row + x_c- * raw * dF/dp, x_c- = post / a.
+static inline void rk4sIniOnlyMult(double *row, const rxAdjVec &dF, int c, int np, double raw,
+                                   double a, double post) {
+  double pre = (a != 0.0) ? post / a : 0.0;
+  for (int p = 0; p < np; ++p) row[p] = a * row[p] + (dF.empty() ? 0.0 : pre * raw * dF[c * np + p]);
+}
+
 // Apply dose record i (evid ev, at t0) to the running sensitivity s of
-// rk4sIniOnlyFill: a bolus adds amt * dF/dp to its compartment's row, a
-// replace zeroes the row and a multiply scales it.
+// rk4sIniOnlyFill: a bolus adds amt * dF/dp to its compartment's row, a replace
+// sets the row to raw * dF/dp and a multiply scales it by a = F*raw and adds
+// x_c- * raw * dF/dp, x_c- = x_c+ / a from the record's post-event state.
 static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_ind *ind, int i, int ev, double t0,
                                    const rxAdjVec &dF, rxAdjVec &s,
                                    int nBase, int np) {
@@ -481,10 +496,33 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
     double amt = getDose(ind, ind->ix[i]);
     for (int p = 0; p < np; ++p) row[p] += amt * dF[c * np + p];
   } else if (whI == EVIDF_REPLACE) {
-    for (int p = 0; p < np; ++p) row[p] = 0.0;
+    rk4sIniOnlyReplace(row, dF, c, np, getDoseIndex(ind, i));
   } else if (whI == EVIDF_MULT) {
-    double a = getAmt(ind, ind->id, c, getDoseIndex(ind, i), t0, getSolve(i));
-    for (int p = 0; p < np; ++p) row[p] *= a;
+    double raw = getDoseIndex(ind, i);
+    double a = getAmt(ind, ind->id, c, raw, t0, getSolve(i));
+    rk4sIniOnlyMult(row, dF, c, np, raw, a, (getSolve(i))[c]);
+  }
+}
+
+// The pre-event value x_c- of each multiply's compartment among the events at
+// one time (forward order), walking back from the post-event state yPost: a
+// bolus (type 0) removes its F*amt (amtF), a multiply (type 6) divides by its
+// a = F*raw (factor), a replace (type 5) leaves 0, which only reaches a costate
+// it has zeroed.  A reset (3) or ss = 1 dose (8) ends the walk.
+template <class Ev> static inline void rxAdjJumpPre(std::vector<Ev> &ev, const double *yPost, int nBase) {
+  std::vector<double> x(yPost, yPost + nBase);
+  for (size_t k = ev.size(); k-- > 0;) {
+    Ev &E = ev[k];
+    if (E.type == 3 || E.type == 8) break;
+    if (E.cmt < 0 || E.cmt >= nBase) continue;
+    if (E.type == 0) {
+      x[E.cmt] -= E.amtF;
+    } else if (E.type == 5) {
+      x[E.cmt] = 0.0;
+    } else if (E.type == 6) {
+      x[E.cmt] = (E.factor != 0.0) ? x[E.cmt] / E.factor : 0.0;
+      E.pre = x[E.cmt];
+    }
   }
 }
 
@@ -550,18 +588,19 @@ static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<
   }
 }
 
-// mu += scale * dF/dp[c][.] * lambda+[c] (the modeled-F term of an event on cmt c)
-static inline void rk4sAddDfJump(std::vector<double> &muR, double scale, const rk4s_doseBlocks &db,
-                                 const rk4s_dose &d, int np, double lamC) {
-  if (!db.haveDf) return;
-  const double *dFdp = db.F(d);
-  for (int p = 0; p < np; ++p) muR[p] += scale * dFdp[d.cmt * np + p] * lamC;
+// mu += a * v[p] * b, p < np (one event's term in rk4sApplyEventJumps).
+static inline void rk4sMuAdd(std::vector<double> &muR, const double *v, int np, double a, double b) {
+  for (int p = 0; p < np; ++p) muR[p] += a * v[p] * b;
 }
 
-// mu += -amt * dlag[c][.] * lambda+[c] (a lagged rate change on cmt c)
-static inline void rk4sAddRateLagJump(std::vector<double> &muR, const rk4s_dose &d, double lamC,
-                                      const double *dlag, int np) {
-  for (int p = 0; p < np; ++p) muR[p] += -d.amt * dlag[d.cmt * np + p] * lamC;
+// mu += lambda^T S2 for an ss = 2 dose (rk4sApplyEventJumps).
+static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<double> &lamR,
+                                const double *S2, int nBase, int np) {
+  for (int p = 0; p < np; ++p) {
+    double v = 0.0;
+    for (int q = 0; q < nBase; ++q) v += lamR[q] * S2[(size_t)q * np + p];
+    muR[p] += v;
+  }
 }
 
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
@@ -583,8 +622,8 @@ static inline void rk4sAddRateLagJump(std::vector<double> &muR, const rk4s_dose 
 //   ss = 2   (type 10, at the ss dose's position): the state gains the added
 //            regimen's steady state, mu += lambda^T S2 (S2 = dY_ss_new/dp,
 //            nBase x np, or NULL); lambda passes through.
-// A constant replace/multiply value contributes nothing to mu; a modeled value
-// would add mu += lambda_n+[c] * dvalue/dp (a later addition).
+// A replace or multiply value v = F*raw adds mu += lambda_n+[c] * dv/dp first:
+// raw*dF/dp for a replace, x_c- * raw*dF/dp for a multiply (x_c- = pre).
 // fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
 // or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
 // a modeled lag, the dose time t_d+lag(theta) shifts with theta, adding the
@@ -604,7 +643,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_dose &d = doses[di];
     switch (d.type) {
     case 0: {
-      rk4sAddDfJump(muR, d.amt, db, d, np, lamR[d.cmt]);
+      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
       if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
       break;
@@ -613,21 +652,21 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
-    case 5:                                   // x_c := F raw: mu += raw dF/dp lambda+[c]
-      rk4sAddDfJump(muR, d.raw, db, d, np, lamR[d.cmt]);
+    case 5:
+      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
-    case 6:                                   // x_c *= F raw: mu += x_c- raw dF/dp lambda+[c]
-      rk4sAddDfJump(muR, d.xm * d.raw, db, d, np, lamR[d.cmt]);
+    case 6:
+      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
     case 9:   // an S-jump window carries the lagged rate change of its state itself
-      if (dlag && !(sj && sj->winAt(d.cmt))) rk4sAddRateLagJump(muR, d, lamR[d.cmt], dlag, np);
+      if (dlag && !(sj && sj->winAt(d.cmt))) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
       return;
     case 10:
-      rk4sAddIni(S2, lamR.data(), muR.data(), nBase, np);   // mu += lambda^T S2
+      if (S2) rk4sMuAddSs2(muR, lamR, S2, nBase, np);
       break;
     case RK4S_DOSE_WIN_ON:
     case RK4S_DOSE_WIN_OFF:
@@ -11130,9 +11169,10 @@ static void ind_rk4s_00(rx_solve *rx, rx_solving_options *op, int solveid, int *
               doseRec.push_back(_d);
             } else if (_whI == EVIDF_MULT) {                // multiply -> lambda[c] *= alpha
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
-              _d.raw = getDoseIndex(ind, ind->idx); _d.xm = yp[_cmtD]; _d.ni = ind->_newind;
+              _d.raw = getDoseIndex(ind, ind->idx);
               _d.amt = getAmt(ind, ind->id, _cmtD, _d.raw, xout, yp);
-              _d.type = 6;
+              _d.pre = yp[_cmtD];                           // yp is still the pre-event state
+              _d.type = 6; _d.ni = ind->_newind;
               doseRec.push_back(_d);
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
