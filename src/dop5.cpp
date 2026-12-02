@@ -128,7 +128,7 @@ extern "C" void ind_dop5_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                                      c_dydt, xp, yp);
               if (xout < xp) dt = -dt;
               try {
-                  if (op->useDense && isPassObs(getEvid(ind, ind->ix[i]))) {
+                  if (op->useDense && isPassObsEs(getEvid(ind, ind->ix[i]))) {
                     keep.reset();
                       if (!stepper_initialized) {
                           dense_stepper.initialize(state, xp, dt);
