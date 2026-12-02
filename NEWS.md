@@ -721,6 +721,11 @@
   midpoint (#1654).
 
 ### Sensitivities
+- A sensitivity model (`calcSens`) no longer changes the solution of a model
+  using `tad0()` or `tafd0()` before the first dose: symengine read them as
+  `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
+  stay `tad0()` / `tafd0()` calls (`tafd0()` in a sensitivity model also no
+  longer fails with "'tfirst0' not supported").
 - Forward sensitivities now include the `f()` of a fixed-duration infusion,
   read at its start and removed at its stop, steady-state (`ss = 1`/`ss = 2`)
   infusions shorter than `ii` included.  They were missing, so a parameter
