@@ -598,8 +598,8 @@ rxTest({
   })
 
   test_that("tad0()", {
-    expect_equal(rxToSE("tad0()"), "(t-tlast0())")
-    expect_equal(rxToSE("tad0(matt)"), "(t-tlast0(matt))")
+    expect_equal(rxToSE("tad0()"), "tad0()")
+    expect_equal(rxToSE("tad0(matt)"), "tad0(matt)")
     expect_error(rxToSE("tad0(matt,f)"))
     expect_error(rxToSE("tad0(matt+f)"))
   })
