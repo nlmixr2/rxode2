@@ -188,11 +188,20 @@ struct rxode2_system_ros4_second {
   t_dydt dydt;
   int *neq;
   int neqOde;
+  // forward-sensitivity layout for rxRosenbrock4's block solve: blkN states,
+  // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
+  int blkN;
+  int blkMax;
   
+  // whether d/dt() can depend on t over the interval being integrated
+  // (implicit_nonautonomous()); rxRosenbrock4 evaluates df/dt only then
+  bool nonAuto;
+
   // neqOde_in and dydt_in as for rxode2_system_jac_second
   rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
                             int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in),
+    blkN(0), blkMax(0), nonAuto(true) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>
@@ -212,7 +221,8 @@ struct rxode2_system_ros4_second {
       rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     }
     
-    // Set dfdt to zero because rxode2 doesn't calculate explicit time derivatives
+    // rxode2 has no analytic df/dt: rxRosenbrock4 takes a forward difference
+    // in time when nonAuto is set, reusing the f(t, x) it already has
     for(size_t i=0; i<dfdt.size(); ++i) {
       dfdt[i] = 0.0;
     }
