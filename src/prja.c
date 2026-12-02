@@ -21,6 +21,23 @@ void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
    of the tail columns (tail rows only), nx + nt evaluations instead of neq; the
    couplings are dropped (the chord still converges to the same corrector root, at
    the rate of the diagonal blocks).  pdnorm is the norm of the block-diagonal J. */
+/* weighted max-row-sum norm of the block-diagonal -h el0 J held in wm */
+static double prjaBlkNorm(double **wm, double *ewt, int ne, int nx, int lead, int nz)
+{
+	int i, j;
+	double an = 0.;
+	for (i = 1; i <= ne && i <= nz; i++) {
+		double sum = 0.;
+		if (i <= lead) {
+			const int a = (i - 1) % nx + 1, off = i - a;
+			for (j = 1; j <= nx && off + j <= ne; j++) sum += fabs(wm[a][j]) / ewt[off + j];
+		} else {
+			for (j = lead + 1; j <= nz && j <= ne; j++) sum += fabs(wm[i][j - lead]) / ewt[j];
+		}
+		an = fmax(an, sum * ewt[i]);
+	}
+	return an;
+}
 static int prjaBlk(struct lsoda_context_t * ctx, double *y)
 {
 	const int neq = ctx->neq, nx = _rxC(blkNx), lead = nx * (1 + _rxC(blkQ));
@@ -45,18 +62,7 @@ static int prjaBlk(struct lsoda_context_t * ctx, double *y)
 		y[j] = yj;
 		_rxC(nfe)++;
 	}
-	double an = 0.;
-	for (i = 1; i <= ne && i <= nz; i++) {
-		double sum = 0.;
-		if (i <= lead) {
-			const int a = (i - 1) % nx + 1, off = i - a;
-			for (j = 1; j <= nx && off + j <= ne; j++) sum += fabs(wm[a][j]) / ewt[off + j];
-		} else {
-			for (j = lead + 1; j <= nz && j <= ne; j++) sum += fabs(wm[i][j - lead]) / ewt[j];
-		}
-		an = fmax(an, sum * ewt[i]);
-	}
-	_rxC(pdnorm) = an / fabs(hl0);
+	_rxC(pdnorm) = prjaBlkNorm(wm, ewt, ne, nx, lead, nz) / fabs(hl0);
 	for (i = 1; i <= nx; i++) wm[i][i] += 1.;
 	for (i = 1; i <= nt; i++) wm[lead + i][i] += 1.;
 	_rxC(blkWm) = 1;

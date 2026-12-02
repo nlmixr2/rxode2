@@ -382,19 +382,18 @@ struct rk4sSJump {
     }
     return true;
   }
-  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
-                 const double *dFdp) const {
-    const int c = d.cmt;
-    if (!at(c)) return;
+  // mu += amt dFa/dp lambda+[S_{c,a}] over the directions a
+  void faTranspose(int c, double amt, const std::vector<double> &lamR, std::vector<double> &muR) const {
     for (int a = 0; a < nA; ++a) {
       int t = T(a, c);
       double lc = t >= 0 ? lamR[t] : 0.0;
-      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
+      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += amt * FaP[((size_t)a * nb + c) * np + j] * lc;
     }
-    if (di >= evIdx.size() || evIdx[di] < 0) return;
-    const Ev &E = ev[evIdx[di]];
+  }
+  // v = sum_a La[a,c] lambda+[S_{x,a}] and mu += (lambda+[S_{x,a}]^T df) dLa/dp
+  void laTranspose(const Ev &E, int c, const std::vector<double> &lamR, std::vector<double> &muR,
+                   std::vector<double> &v) const {
     const int nx = (int)xs.size();
-    std::vector<double> v(nx, 0.0);
     for (int a = 0; a < nA; ++a) {
       double la = La[(size_t)a * nb + c], s = 0.0;
       for (int i = 0; i < nx; ++i) {
@@ -405,6 +404,17 @@ struct rk4sSJump {
       }
       if (s != 0.0) for (int j = 0; j < np; ++j) muR[j] += s * LaP[((size_t)a * nb + c) * np + j];
     }
+  }
+  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                 const double *dFdp) const {
+    const int c = d.cmt;
+    if (!at(c)) return;
+    faTranspose(c, d.amt, lamR, muR);
+    if (di >= evIdx.size() || evIdx[di] < 0) return;
+    const Ev &E = ev[evIdx[di]];
+    const int nx = (int)xs.size();
+    std::vector<double> v(nx, 0.0);
+    laTranspose(E, c, lamR, muR, v);
     std::vector<double> g(nb, 0.0);
     double gpc = 0.0;
     for (int i = 0; i < nx; ++i) {

@@ -237,6 +237,29 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
 // Schedule replay (stoda hooks): where 0 before an attempt sets the recorded
 // method/order/step (and a recorded restart), 2 accepts the step, 1 applies the
 // recorded transition after the update.  The cursor is the live recording.
+// where 0: the recorded restart of step k, then its method, order and step
+static void lsAdjForceAttempt(struct lsoda_context_t *ctx, size_t k, const lsAdjStep &r) {
+  size_t g = lsAdjSegs.size();
+  if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
+    const int neq = ctx->neq;
+    (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
+    _rxC(h) = _lsAdjSchedSegs[g].h0;
+    for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
+    _rxC(nq) = 1;
+    lsAdjRestartStep(ctx);
+  }
+  if (_rxC(meth) != r.meth) {
+    _lsStReplayBad.fetch_add(1);
+    _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
+    cfode(ctx, r.meth);
+  }
+  _rxC(nq) = r.nq;
+  for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
+  lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
+  _rxC(h) = r.h;
+  _rxC(rc) = 1.0;
+  _rxC(ipup) = _rxC(miter);
+}
 extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
   if (!lsAdjActive) return 0;
   size_t k = lsAdjSteps.size();
@@ -244,26 +267,7 @@ extern "C" int lsAdjForce(struct lsoda_context_t *ctx, int where) {
   const lsAdjStep &r = _lsAdjSchedSteps[k];
   if (where == 2) return 1;
   if (where == 0) {
-    size_t g = lsAdjSegs.size();
-    if (g < _lsAdjSchedSegs.size() && _lsAdjSchedSegs[g].restart && _lsAdjSchedSegs[g].stepBegin == k) {
-      const int neq = ctx->neq;
-      (*ctx->function)(_rxC(tn), _rxC(yh)[1] + 1, _rxC(savf) + 1, ctx->data);
-      _rxC(h) = _lsAdjSchedSegs[g].h0;
-      for (int i = 1; i <= neq; ++i) _rxC(yh)[2][i] = _rxC(h) * _rxC(savf)[i];
-      _rxC(nq) = 1;
-      lsAdjRestartStep(ctx);
-    }
-    if (_rxC(meth) != r.meth) {
-      _lsStReplayBad.fetch_add(1);
-      _rxC(meth) = r.meth; _rxC(miter) = r.meth == 2 ? 2 : 0;
-      cfode(ctx, r.meth);
-    }
-    _rxC(nq) = r.nq;
-    for (int j = 1; j <= r.nq + 1; ++j) _rxC(el)[j] = _rxC(elco)[r.nq][j];
-    lsAdjScaleRows(ctx, r.nq, r.h / _rxC(h));
-    _rxC(h) = r.h;
-    _rxC(rc) = 1.0;
-    _rxC(ipup) = _rxC(miter);
+    lsAdjForceAttempt(ctx, k, r);
     return 0;
   }
   // where 1: transition
@@ -303,6 +307,13 @@ static void lsSJLoad(rx_solving_options *op, rx_solving_options_ind *ind) {
 }
 // before event i (state yp at xout): z-, f(z-) and the rate of a recorded event; x- of a
 // bolus that jumps S; events the S-jump does not cover mark the subject bad (as rk4s)
+// a dose into c the S-jump covers (or need not cover)
+static bool lsSJDoseOk(rx_solving_options_ind *ind, int i, int ev, int c, int whI, int wh0, int eff,
+                       const double *yp) {
+  if (!isDose(ev)) return true;
+  if (!(lsSJ.at(c) || lsSJ.moves(c) || lsSJ.winAt(c))) return true;
+  return lsSJE.dose(lsSJ, ind, i, c, whI, wh0, eff, yp);
+}
 extern "C" void lsAdjEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout,
                            const double *yp) {
   lsSJE.k = 0; lsSJE.bol = -1;
@@ -313,7 +324,7 @@ extern "C" void lsAdjEvPre(rx_solving_options_ind *ind, rx_solving_options *op, 
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
   const int nb = op->adjNbase, eff = rxEffNeq(ind, op);
   if (c < 0 || c >= nb) return;
-  if (isDose(ev) && (lsSJ.at(c) || lsSJ.moves(c) || lsSJ.winAt(c)) && !lsSJE.dose(lsSJ, ind, i, c, whI, wh0, eff, yp)) {
+  if (!lsSJDoseOk(ind, i, ev, c, whI, wh0, eff, yp)) {
     lsSJ.bad = true;
     return;
   }
