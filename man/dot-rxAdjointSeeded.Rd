@@ -31,15 +31,15 @@ observation records (\code{evid = 0}) in time order.}
 
 \item{np}{number of sensitivity parameters of the expansion.}
 
-\item{...}{passed to \code{\link[=rxSolve]{rxSolve()}} .}
+\item{...}{passed to \code{\link[=rxSolve]{rxSolve()}}.}
 
 \item{vjp}{optional companion from \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}} of the
 expansion's \code{vjpText}: the explicit Runge-Kutta reverse stages then use
 its matrix-free products (needed for an expansion built with
-\code{jac = FALSE}).}
+\code{jac = FALSE}); registered for the solve.}
 
 \item{pairs}{optional pair quadratures (needs a \code{vjp} companion from
-\code{.rxAdjointExpand(hvp = )} and an explicit method):
+\code{.rxAdjointExpand(hvp = )}; an engine that computes pair terms):
 \code{list(tan, par, outSeed, hess, set)}.  Per direction \code{d}, \code{tan[d, ]} (an
 integer matrix, directions x base states) gives the 0-based base state
 that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
@@ -79,7 +79,7 @@ with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), w
 Entry of the seeded adjoint: solves an adjoint-expanded model (built by
 \code{\link[=.rxAdjointExpand]{.rxAdjointExpand()}}, usually with \code{slots = FALSE}) and, instead of
 per-observation \verb{rx__sens_*} columns, returns per subject
-\code{sum_o cover_o . dY(t_o)/dp}, where \code{cover_o} is the caller's covector over
+\verb{sum_o cover_o . dY(t_o)/dp}, where \code{cover_o} is the caller's covector over
 the base states at observation \code{o} (the gradient of a scalar objective of
 the base states at the observations).  The covectors reach the engine
 through the seed callback (\code{rxode2AdjSeedSet()}, or the K-set driver
@@ -97,6 +97,7 @@ pk <- function() {
 }
 x <- .rxAdjointExpand(rxode2(pk), c("ka", "cl", "v"), slots = FALSE)
 ev <- et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 8, 12))
+# gradient of sum(central) at the observations
 # no engine is active: the subject is refused
 .rxAdjointSeeded(rxode2(x$text), c(ka = 1.2, cl = 3.5, v = 25), ev,
                  cbind(0, rep(1, 5)), x$np, method = "dop853")$ok
