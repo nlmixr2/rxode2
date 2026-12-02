@@ -2383,6 +2383,41 @@ RcppExport SEXP _rxode2_rxMemoryAdjointComponents_(SEXP neqSEXP, SEXP nBaseSEXP,
     UNPROTECT(1);
     return rcpp_result_gen;
 }
+// rxMemoryRos4Components_
+NumericVector rxMemoryRos4Components_(int neq, int cores);
+static SEXP _rxode2_rxMemoryRos4Components__try(SEXP neqSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type neq(neqSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryRos4Components_(neq, cores));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryRos4Components_(SEXP neqSEXP, SEXP coresSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryRos4Components__try(neqSEXP, coresSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
 // rxMemorySplineCovComponents_
 NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal);
 static SEXP _rxode2_rxMemorySplineCovComponents__try(SEXP ncovSEXP, SEXP nallTotalSEXP) {
@@ -3426,6 +3461,7 @@ static int _rxode2_RcppExport_validate(const char* sig) {
         signatures.insert("RObject(*rxSymInvCholEnvCalculate)(List,std::string,Nullable<NumericVector>)");
         signatures.insert("NumericVector(*rxMemoryComponents_)(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,double,double,double,int,int,int,int,int)");
         signatures.insert("NumericVector(*rxMemoryAdjointComponents_)(int,int,int,int,double)");
+        signatures.insert("NumericVector(*rxMemoryRos4Components_)(int,int)");
         signatures.insert("NumericVector(*rxMemorySplineCovComponents_)(int,double)");
         signatures.insert("NumericVector(*rxMemoryDrawTapeComponents_)(int,int,double)");
         signatures.insert("NumericVector(*rxMemorySubjConstComponents_)(int,int,int)");
@@ -3501,6 +3537,7 @@ RcppExport SEXP _rxode2_RcppExport_registerCCallable() {
     R_RegisterCCallable("rxode2", "_rxode2_rxSymInvCholEnvCalculate", (DL_FUNC)_rxode2_rxSymInvCholEnvCalculate_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemoryComponents_", (DL_FUNC)_rxode2_rxMemoryComponents__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemoryAdjointComponents_", (DL_FUNC)_rxode2_rxMemoryAdjointComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryRos4Components_", (DL_FUNC)_rxode2_rxMemoryRos4Components__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemorySplineCovComponents_", (DL_FUNC)_rxode2_rxMemorySplineCovComponents__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC)_rxode2_rxMemoryDrawTapeComponents__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemorySubjConstComponents_", (DL_FUNC)_rxode2_rxMemorySubjConstComponents__try);
