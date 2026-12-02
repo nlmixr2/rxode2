@@ -1133,6 +1133,10 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
 // (the history is evaluated by the cursor in rkContRhs); the error is that of the costate rows only, with the
 // atol scaled by the costate's size and the tolerance factor decTol (the forward's own error is far above what
 // dop853 resolves at its tolerance).  The step size guess is carried (B.hg).
+// dop853 stays: the march is at its floor of ~3 steps per run (the Nordsieck history is only C0 at every forward step, so
+// neither decTol (3 .. 3000) nor the quadrature tolerance moves the step count), and the cheaper explicit pairs (Dormand-Prince
+// 5(4), Cash-Karp 5(4), Tsitouras 5(4), Bogacki-Shampine 3(2); 3-6 VJPs per step) need 1.5-30x the instructions at the same
+// gradient agreement with the forward sensitivities (callgrind, theo and qs4).
 static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   const int nz = B.nz;
   if ((int)B.K.size() < 12 * nz || (int)B.zn.size() < nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }

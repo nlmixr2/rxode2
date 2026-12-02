@@ -446,7 +446,7 @@ rxTest({
     expect_equal(.r$ok, 0L)
   })
 
-  test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
+  for (.meth in c("dop853", "liblsoda")) test_that(paste("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps,", .meth), {
     skip_on_cran()
     .m <- .models$tr
     .pp <- .prep(.m)
@@ -462,7 +462,7 @@ rxTest({
         .evOf(.m, .ns),
         NULL,
         .pp$x$np,
-        method = "dop853",
+        method = .meth,
         vjp = .pp$vjp,
         atol = 1e-10,
         rtol = 1e-10,
@@ -473,8 +473,9 @@ rxTest({
     .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
     .all <- .run(list(.sets))
     # one set alone is the single march; three share one march and its step control: the march's tolerance
+    # (liblsoda: the mirror's decoupled march over the Adams run, the costate rows at decTol times the tolerance)
     for (.k in 1:3) {
-      expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-7, info = .k)
+      expect_equal(.all[[.k]], .one[[.k]], tolerance = if (.meth == "liblsoda") 1e-5 else 1e-7, info = .k)
     }
     expect_identical(.run(list(.sets), cores = 4L), .all)
     # the kernel of the three-column text (one call per stage) is the same companion
@@ -486,7 +487,7 @@ rxTest({
     on.exit(.un())
     .allK <- .run(list(.sets))
     for (.k in 1:3) {
-      expect_equal(.allK[[.k]], .all[[.k]], tolerance = 1e-10, info = .k)
+      expect_equal(.allK[[.k]], .all[[.k]], tolerance = if (.meth == "liblsoda") 1e-8 else 1e-10, info = .k)
     }
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
