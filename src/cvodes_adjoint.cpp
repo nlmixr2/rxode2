@@ -616,7 +616,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         if (ind->wh0 == EVID0_OFF) {
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         didEvent = 1;
       }
