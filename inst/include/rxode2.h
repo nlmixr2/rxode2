@@ -767,6 +767,8 @@ static inline double dabs2(double x) {
   extern "C" int _esSSDurOffCmt;
   extern "C" int _esSSRateOffCmt;
   extern "C" int _esSSFOffCmt;
+  extern "C" int _esSSDDurOffCmt;
+  extern "C" double _esSSAmt;
   extern "C" double _esSSFDur;
   extern "C" double _esSSFT0;
   extern "C" int _esSSOffN;
@@ -801,6 +803,8 @@ static inline double dabs2(double x) {
   extern int _esSSDurOffCmt;
   extern int _esSSRateOffCmt;
   extern int _esSSFOffCmt;
+  extern int _esSSDDurOffCmt;
+  extern double _esSSAmt;
   extern double _esSSFDur;
   extern double _esSSFT0;
   extern int _esSSOffN;

@@ -455,6 +455,11 @@
   (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
   modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
   windows carried no sensitivity jump or forcing removal.
+- Forward event sensitivities of a steady-state infusion combined with a
+  modeled `alag()` (lagged pushed start/stop pairs, any `dur` relative to `ii`)
+  are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
+  second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
+  lagged infusion close each window as the kind it is.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
