@@ -30,17 +30,33 @@ rxTest({
     on.exit(.rxContAdj(0, backward = "retrace"))
     suppressWarnings(suppressMessages(capture.output(
       .r <- .rxAdjointSeeded(
-        .mod, .prm, .ev, .cv, .x$np,
-        method = method, vjp = .vjp, atol = .tol, rtol = .tol, covsInterpolation = interp
+        .mod,
+        .prm,
+        .ev,
+        .cv,
+        .x$np,
+        method = method,
+        vjp = .vjp,
+        atol = .tol,
+        rtol = .tol,
+        covsInterpolation = interp
       )
     )))
     .r
   }
   .fwdGrad <- function(method, interp) {
     .s <- as.data.frame(rxSolve(.fwd, .prm, .ev, method = method, atol = .tol, rtol = .tol, covsInterpolation = interp))
-    vapply(.cs, function(p) {
-      sum(vapply(seq_along(.st), function(j) sum(.cv[[1]][, j] * .s[[paste0("rx__sens_", .st[j], "_BY_", p, "__")]]), 0))
-    }, 0)
+    vapply(
+      .cs,
+      function(p) {
+        sum(vapply(
+          seq_along(.st),
+          function(j) sum(.cv[[1]][, j] * .s[[paste0("rx__sens_", .st[j], "_BY_", p, "__")]]),
+          0
+        ))
+      },
+      0
+    )
   }
 
   for (.interp in c("locf", "linear")) {
