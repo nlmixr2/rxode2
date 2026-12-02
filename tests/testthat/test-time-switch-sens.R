@@ -32,7 +32,9 @@ rxTest({
     "kx <- 0.3 * (t >= exp(ltsw + 0.2 * lka))",
     "tsw <- exp(ltsw + 0.2 * lka)\nif (t > tsw) {kx <- 0.3 + 0.01 * cl} else {kx <- 0.05 * exp(-0.1 * t)}",
     "tb <- exp(ltsw); dr <- exp(lka)\nkx <- 0.3 * (t >= tb) * (t < tb + dr) + 0.1 * (exp(ltsw) < time) * ka",
-    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * (t >= tsw + 0.3)"
+    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * (t >= tsw + 0.3)",
+    "kx <- 0.3 * ((t) >= exp(ltsw + 0.2 * lka))",
+    "mtime(tsw) <- exp(ltsw)\nkx <- 0.3 * ((t) >= (tsw))"
   )) {
     .code <- .tswModel(.sw)
     .m0 <- rxode2(.code)
@@ -160,8 +162,9 @@ rxTest({
     }
   })
 
-  test_that("a covariate step at the moving time is not part of the jump", {
-    # the covariate is read at the switch's record on both sides
+  test_that("a covariate step at the moving time is refused, not added to the jump", {
+    # the covariate is read beside the switch: a locf step there fails the
+    # subject; nocb reads the same value on both sides
     .code <- .tswModel("kx <- 0.2 * (t >= exp(ltsw)) + 0.01 * wt")
     .m0 <- rxode2(.code)
     .m <- rxode2(.code, calcSens = .ps)
@@ -173,14 +176,15 @@ rxTest({
       cmt = "depot"
     )
     .d$wt <- ifelse(.d$time < 2, 70, 80)
-    for (.int in c("locf", "nocb")) {
-      .slv <- function(m, p) {
-        .r <- as.data.frame(rxSolve(m, p, .d, method = "dop853", atol = 1e-12, rtol = 1e-12, covsInterpolation = .int))
-        .r[.r$time %in% .obs, ]
-      }
-      .s <- .slv(.m, .th)
+    .slv <- function(m, p, int) {
+      .r <- as.data.frame(rxSolve(m, p, .d, method = "dop853", atol = 1e-12, rtol = 1e-12, covsInterpolation = int))
+      .r[.r$time %in% .obs, ]
+    }
+    expect_error(suppressWarnings(.slv(.m, .th, "locf")), "could not solve")
+    for (.int in "nocb") {
+      .s <- .slv(.m, .th, .int)
       for (.p in .ps) {
-        .f <- .rich(function(x) .slv(.m0, x)$center, .p)
+        .f <- .rich(function(x) .slv(.m0, x, .int)$center, .p)
         expect_lt(.rel(.s[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6, label = paste(.int, .p))
       }
     }

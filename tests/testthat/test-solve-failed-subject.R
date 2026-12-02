@@ -242,9 +242,15 @@ rxTest({
     # the extended reasons: bit k of errExt, pushed with rxErrExt (2^30) in err
     .extTexts <- c(
       paste0(
-        "the sensitivity jump at a moving mtime() is not supported here: a linearly interpolated covariate in the ",
-        "right-hand side at second order (use locf, nocb or midpoint), a calcSens2 parameter not in calcSens, or a ",
+        "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated ",
+        "covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled ",
+        "time that changes within the subject, a covariate in the right-hand side that changes at the switch, a ",
+        "calcSens2 parameter not in calcSens, or a ",
         "modeled time that does not match"
+      ),
+      paste0(
+        "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "do not support steady-state doses"
       ),
       paste0(
         "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
@@ -280,6 +286,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
+    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

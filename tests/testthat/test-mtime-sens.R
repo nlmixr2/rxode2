@@ -182,4 +182,152 @@ rxTest({
       }
     }
   })
+
+  test_that("a moving mtime() jumps at second order when tau_p or the switch size is zero", {
+    # tau = 2 + a^2 at a = 0: tau_a = 0, tau_aa = 2; y = max(0, t - 2 - a^2)
+    .ev0 <- et(c(1, 3, 5))
+    .m <- rxode2("mtime(tsw) <- 2 + a * a\nd/dt(y) <- (t >= tsw)", calcSens = "a", calcSens2 = "a")
+    .s <- as.data.frame(rxSolve(.m, c(a = 0), .ev0, atol = 1e-12, rtol = 1e-12))
+    .s <- .s[.s$time %in% c(1, 3, 5), ]
+    expect_equal(.s$rx__sens_y_BY_a__, c(0, 0, 0), tolerance = 1e-8)
+    expect_equal(.s$rx__sens_y_BY_a_BY_a__, c(0, -2, -2), tolerance = 1e-8)
+    # f is continuous at a = 0 (D = 0); y = a * (t - 2 - a) after the switch
+    .m <- rxode2("mtime(tsw) <- 2 + a\nd/dt(y) <- a * (t >= tsw)", calcSens = "a", calcSens2 = "a")
+    .s <- as.data.frame(rxSolve(.m, c(a = 0), .ev0, atol = 1e-12, rtol = 1e-12))
+    .s <- .s[.s$time %in% c(1, 3, 5), ]
+    expect_equal(.s$rx__sens_y_BY_a__, c(0, 1, 3), tolerance = 1e-8)
+    expect_equal(.s$rx__sens_y_BY_a_BY_a__, c(0, -2, -2), tolerance = 1e-8)
+  })
+
+  test_that("second order at a moving mtime() reads covariates on either side of the switch", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .code <- "mtime(tsw) <- ts\nd/dt(x) <- -(k + cov * t * (t >= tsw)) * x\nx(0) <- 1"
+    .m1 <- rxode2(.code, calcSens = "ts")
+    .m2 <- rxode2(.code, calcSens = "ts", calcSens2 = "ts")
+    .evc <- data.frame(id = 1, time = c(0, 1, 3, 4), amt = 0, evid = 0, cov = c(1, 2, 3, 3.5))
+    .thc <- c(ts = 2, k = 0.2)
+    .col <- "rx__sens_x_BY_ts__"
+    for (.ci in c("locf", "nocb", "midpoint")) {
+      .s <- as.data.frame(rxSolve(.m2, .thc, .evc, covsInterpolation = .ci, atol = 1e-12, rtol = 1e-12))
+      .g <- function(h) {
+        .a <- .thc
+        .b <- .thc
+        .a["ts"] <- .a["ts"] + h
+        .b["ts"] <- .b["ts"] - h
+        .f <- function(p) {
+          .at(as.data.frame(rxSolve(.m1, p, .evc, covsInterpolation = .ci, atol = 1e-12, rtol = 1e-12)), 3, .col)
+        }
+        (.f(.a) - .f(.b)) / (2 * h)
+      }
+      .fd <- (4 * .g(5e-4) - .g(1e-3)) / 3
+      expect_equal(.at(.s, 3, "rx__sens_x_BY_ts_BY_ts__"), .fd, tolerance = 1e-6)
+    }
+    # covariates that change between records are refused at second order,
+    # also when the covariate is itself a sensitivity parameter
+    for (.ci in c("linear", "spline", "pchip")) {
+      expect_error(rxSolve(.m2, .thc, .evc, covsInterpolation = .ci), "could not solve")
+    }
+    .m2c <- rxode2(.code, calcSens = c("ts", "cov"), calcSens2 = "ts")
+    expect_error(rxSolve(.m2c, .thc, .evc, covsInterpolation = "linear"), "could not solve")
+  })
+
+  test_that("a moving mtime() named e keeps its order after a 1e-10 literal", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .code <- paste0(
+      "mtime(t0) <- 1e-10\nmtime(t1) <- p1\nmtime(e) <- p2\n",
+      "d/dt(x) <- -(k + (t >= t0) + 0.3 * (t >= t1) + 0.7 * (t >= e)) * x\nx(0) <- 1"
+    )
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = c("p1", "p2"))
+    .the <- c(p1 = 2, p2 = 3, k = 0.2)
+    .eve <- et(c(1, 2.5, 4))
+    .s <- as.data.frame(rxSolve(.m1, .the, .eve, atol = 1e-12, rtol = 1e-12))
+    for (.p in c("p1", "p2")) {
+      .a <- .the
+      .b <- .the
+      .a[.p] <- .a[.p] + 1e-4
+      .b[.p] <- .b[.p] - 1e-4
+      .f <- function(th) .at(as.data.frame(rxSolve(.m0, th, .eve, atol = 1e-12, rtol = 1e-12)), 4, "x")
+      expect_equal(.at(.s, 4, paste0("rx__sens_x_BY_", .p, "__")), (.f(.a) - .f(.b)) / 2e-4, tolerance = 1e-5)
+    }
+  })
+
+  test_that("a moving mtime() reads covariates beside the switch, not the record's", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    .chk <- function(code, th, ev, second = FALSE, ...) {
+      .m0 <- rxode2(code)
+      .m1 <- rxode2(code, calcSens = "p")
+      .g <- function(m, col, h) {
+        .a <- th
+        .b <- th
+        .a["p"] <- .a["p"] + h
+        .b["p"] <- .b["p"] - h
+        .f <- function(x) .at(as.data.frame(rxSolve(m, x, ev, atol = 1e-12, rtol = 1e-12, ...)), 4, col)
+        (.f(.a) - .f(.b)) / (2 * h)
+      }
+      .fd <- function(m, col) (4 * .g(m, col, 5e-4) - .g(m, col, 1e-3)) / 3
+      .s <- as.data.frame(rxSolve(.m1, th, ev, atol = 1e-12, rtol = 1e-12, ...))
+      expect_equal(.at(.s, 4, "rx__sens_x_BY_p__"), .fd(.m0, "x"), tolerance = 1e-6)
+      if (second) {
+        .m2 <- rxode2(code, calcSens = "p", calcSens2 = "p")
+        .s2 <- as.data.frame(rxSolve(.m2, th, ev, atol = 1e-12, rtol = 1e-12, ...))
+        expect_equal(.at(.s2, 4, "rx__sens_x_BY_p_BY_p__"), .fd(.m1, "rx__sens_x_BY_p__"), tolerance = 1e-6)
+      }
+    }
+    .evw <- data.frame(id = 1, time = c(0, 1, 4), evid = c(1, 0, 0), amt = c(10, 0, 0), w = c(1, 5, 5))
+    # dop853's same-time tolerance used to put tau -/+ on the record
+    for (.ci in c("linear", "nocb", "midpoint")) {
+      .chk(
+        "mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * (t >= tsw) * x",
+        c(p = 2),
+        .evw,
+        method = "dop853",
+        covsInterpolation = .ci
+      )
+    }
+    .chk(
+      "mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * t * (t >= tsw) * x",
+      c(p = 2),
+      .evw,
+      second = TRUE,
+      method = "dop853",
+      covsInterpolation = "locf"
+    )
+    # a covariate constant within the subject may set the modeled time
+    .evc <- .evw
+    .evc$w <- 2
+    .chk("mtime(tsw) <- p * w\nd/dt(x) <- -(1 + (t >= tsw)) * x", c(p = 1.1), .evc, second = TRUE)
+    # one that changes before the switch moves it away from its record: refused
+    .mw <- rxode2("mtime(tsw) <- 2 + (p - 1) * w\nd/dt(x) <- -(1 + (t >= tsw)) * x", calcSens = "p")
+    expect_error(rxSolve(.mw, c(p = 1.1), .evw), "could not solve")
+    # a dotted name in the right-hand side at second order
+    .chk(
+      "mtime(tsw) <- p\nd/dt(x) <- -k.el * (1 + 0.1 * t) * (t >= tsw) * x",
+      c(p = 2, k.el = 0.3),
+      et(amt = 10) |> et(c(1, 4)),
+      second = TRUE
+    )
+  })
+
+  test_that("a moving mtime() is refused where its jump is not tau_p times the switch", {
+    .at <- function(d, tt, col) vapply(tt, function(x) d[[col]][which(d$time == x)[1]], numeric(1))
+    # a modeled time that moves with t
+    expect_error(
+      rxode2("mtime(tsw) <- p - 0.5 * t * (t - 2)\nd/dt(x) <- ifelse(t >= tsw, 2, 1)", calcSens = "p"),
+      "depends on time"
+    )
+    # a covariate in the modeled time that changes within the subject (any interpolation)
+    .mw <- rxode2("mtime(tsw) <- p * w\nd/dt(x) <- ifelse(t >= tsw, 2, 1)", calcSens = "p")
+    .evl <- data.frame(id = 1, time = c(0, 1, 3), evid = 0, amt = 0, w = c(1, 2, 0))
+    expect_error(rxSolve(.mw, c(p = 2), .evl, covsInterpolation = "linear"), "could not solve")
+    # a right-hand-side covariate stepping exactly at tau; a step elsewhere is fine
+    .ms <- rxode2("mtime(tsw) <- p\nd/dt(x) <- w + (t >= tsw)", calcSens = "p")
+    .evs <- data.frame(id = 1, time = c(0, 2, 4), evid = 0, amt = 0, w = c(1, 10, 10))
+    expect_error(rxSolve(.ms, c(p = 2), .evs), "could not solve")
+    expect_equal(.at(as.data.frame(rxSolve(.ms, c(p = 2.5), .evs)), 4, "rx__sens_x_BY_p__"), -1, tolerance = 1e-8)
+    # a refusal at the subject's last record (tau after the last observation)
+    .m2 <- rxode2("mtime(tsw) <- p\nd/dt(x) <- -0.1 * w * t * (t >= tsw) * x", calcSens = "p", calcSens2 = "p")
+    .ev2 <- data.frame(id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), amt = c(10, 0, 0), w = c(1, 5, 5))
+    expect_error(rxSolve(.m2, c(p = 6), .ev2, covsInterpolation = "linear"), "could not solve")
+  })
 })

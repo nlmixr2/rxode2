@@ -616,6 +616,21 @@ struct rx_solving_options_ind_s {
   // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
   // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
   int    errExt;
+  // In-model random draws (rxnorm() ...) made while solving, kept so the
+  // output pass reuses them (rxode2#1812).  drawTape is opaque (C++ state in
+  // src/rxthreefry.cpp), freed in rxFreeInd(); drawKey names the record and
+  // context being evaluated (0 = none, see src/rxDrawTape.h) and drawPos the
+  // next draw within it.
+  void   *drawTape;
+  int    drawKey;
+  int    drawPos;
+  // Event ("jump") sensitivities: the dose-time sensitivities tlast()/tfirst()
+  // (tad()/tafd()) read in the sensitivity right-hand side as _rxTlS(i), set
+  // at each dose (handle_evid) and reset in iniSubject().  Owned by the
+  // subject, freed in rxFreeInd().
+  double *esTlS;
+  int     esTlSCap;    /* allocated doubles in esTlS */
+  int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
 };
 
 typedef struct rx_solve_s {

@@ -19,6 +19,7 @@ extern "C" {
 #include "rxThreadData.h"
 #include "rxode2lincmtLink.h"
 #include "solveDiag.h"
+#include "rxDrawTape.h"
 
 void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
 // rxSolve(resetCancelsPending=) (rxData.cpp)
@@ -271,6 +272,10 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     // interleave with original observations are not silently dropped.
     if (inLhs == 0) ind->n_all_times = ind->n_all_times_orig;
 		ind->id=solveid;
+    // In-model draws are kept from the solve pass to the output pass; a solve
+    // (or an output pass with no solve before it) starts a fresh tape.
+    if (inLhs == 0 || op->neq == 0) rxDrawTapeReset(ind);
+    else rxDrawKeyClear(ind);
     // A solve's failure marks are its own: nothing else clears them between two
     // solves of one subject (nlmixr2est solves a subject again on the same ind)
     if (inLhs == 0 && ind->rc != NULL) {
@@ -306,6 +311,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ind->esPendingJump != NULL) {
       memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
     }
+    if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
 		for (int j = ncmt; j--;) {
@@ -335,7 +341,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // predNeq, so writing op->neq doubles into slot 0 would clobber the
         // start of slot 1 (which sits at offset predNeq, not op->neq).
         if (inLhs == 0) memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
+        rxDrawKeySet(ind, -1, RX_DRAW_INIS);
         u_inis(solveid, ind->solve); // Update initial conditions @ current time
+        rxDrawKeyClear(ind);
         ind->isIni = 0;
       } else if (rx->nMtime && inLhs == 0 && op->neq > 0) {
         // No u_inis but state-dep mtime needs initial values in ind->solve
@@ -399,6 +407,8 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // ODE solve pass (inLhs==0) or LHS-only model (neq==0): initialise mtime.
         // Compute mtime with actual initial state -> mtime_init[k].
         double *_initState = (inLhs == 0 && op->neq > 0) ? ind->solve : op->inits;
+        // every evaluation of mtime() reuses the subject's same draws
+        rxDrawKeySet(ind, -1, RX_DRAW_MTIME);
         if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, ind->mtime, _initState);
 
         // Compute mtime with zero state -> base (state-independent) time mtime_base[k].
@@ -409,6 +419,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // If base > init (e.g. negative initial offset shifts event earlier), keep init
         // so the event fires at the correct earlier time (old behaviour preserved).
         double _baseMtime[90];
+        rxDrawKeySet(ind, -1, RX_DRAW_MTIME); // replay from the first draw
         if (op->neq > 0) {
           double *_zeroState = new double[op->neq]();  // zero-initialised
           if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, _baseMtime, _zeroState);
@@ -416,6 +427,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         } else {
           if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, _baseMtime, _initState);
         }
+        rxDrawKeyClear(ind);
         std::fill_n(ind->mtime0, rx->nMtime, R_NegInf);
         for (int k = 0; k < rx->nMtime; k++) {
           if (_baseMtime[k] <= ind->mtime[k]) {
@@ -492,7 +504,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     // it (rxode2#1587); _inis() would otherwise reload them at t = 0
     _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
     ind->_update_par_ptr_in = 1;
+    rxDrawKeySet(ind, ind->ix[ind->idx], RX_DRAW_INIS);
     u_inis(neq[1], yp);
+    rxDrawKeyClear(ind);
     ind->_update_par_ptr_in = 0;
     if (rx->istateReset) *idid = 1;
     *xout -= rx->maxShift;
@@ -501,6 +515,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     linCmtOriginReset(ind);
     ind->ixds++;
     resetDoseTracking(ind, op);
+    _esTlReset(ind, neq[0]);
   }
 
 #if defined(__cplusplus)
