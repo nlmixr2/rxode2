@@ -61,6 +61,53 @@ rxTest({
     withr::defer(dyn.unload(.so), envir = env)
     .dll
   }
+  # The steady-state cycles (solveWith1Pt -> _rxSolveOneInterval) called the
+  # INSTALLED model's dydt by name instead: wrong steady state, and with the
+  # installed model wider than the override, its dydt wrote past dop853's
+  # k-buffers and aborted in dop853Next's R_Free(ctx.k10) ("free(): invalid next size").
+  test_that("steady state in ind_solve() uses the caller's dydt", {
+    skip_on_cran()
+    .inc <- system.file("include", package = "rxode2")
+    skip_if(!file.exists(file.path(.inc, "rxode2.h")), "rxode2 headers not installed")
+    .dll <- .indssDll()
+    # rxode2 compiles its models with this same toolchain, so a helper that
+    # does not build is a failure, not a skip
+    if (is.null(.dll)) {
+      fail("indss.c did not build")
+    }
+    # installed model: wider, and its first two states eliminate 3x faster
+    .wide <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - 3 * cl / v * center
+      d/dt(x3) <- -x3
+      d/dt(x4) <- x3 - x4
+    })
+    .same <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      d/dt(x3) <- -x3
+      d/dt(x4) <- x3 - x4
+    })
+    .narrow <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+    })
+    .ev <- et(amt = 320, ii = 12, ss = 1) |> et(seq(0, 24, by = 2))
+    .p <- c(ka = 1.5, cl = 2.7, v = 31)
+    .jt <- 2L
+    for (.meth in c("dop853", "lsoda", "liblsoda", "rk4")) {
+      for (.case in c("same", "narrow")) {
+        .m <- if (.case == "same") .same else .narrow
+        .nOv <- if (.case == "same") -1L else 2L
+        .ref <- rxSolve(.m, .p, .ev, method = .meth, returnType = "data.frame")
+        .ref <- unlist(.ref[nrow(.ref), c("depot", "center")])
+        rxSolve(.wide, .p, .ev, method = .meth, .setupOnly = 1L)
+        .got <- .Call(.dll$indss, rxModelVars(.m)$trans, .nOv, .jt)
+        rxSolveFree()
+        expect_equal(.got[1:2], unname(.ref), tolerance = 1e-6, info = paste(.meth, .case))
+      }
+    }
+  })
   # A libode implicit method (radauiia5, sdirk43, ...) under the override: the bound
   # calc_jac() is the installed (wider) model's, compiled for op->neq states, with
   # Jacobian rows for the trailing states (as the sensitivity rows .rxJacStateModel()
