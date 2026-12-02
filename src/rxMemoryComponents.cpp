@@ -9,6 +9,7 @@
 #include "invCdfMemo.h"
 #include "../inst/include/rxMemoryCalc.h" /* rx_mem_layout, rxFillMemLayout()             */
 #include "rx2api.h"                       /* getSolvingOptionsInd(), getIndNallTimes()    */
+#include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
 
 extern "C" rx_solve *getRxSolve_(void);
@@ -315,6 +316,23 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
   return NumericVector::create(Named("splineCov") = static_cast<double>(ncov) * nallTotal *
                                (3.0 * sizeof(double) + sizeof(int)));
+}
+
+//' Report the bytes of the per-subject random-draw tapes
+//'
+//' A model that makes random draws (\code{rxnorm()} ...) keeps each subject's
+//' solve-pass draws for the output pass (rxode2#1812), sized by
+//' \code{rxDrawTapeBytes()} in \code{src/rxthreefry.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nallTotal Records of one simulation.
+//' @return Named numeric vector with \code{drawTape} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) {
+  return NumericVector::create(Named("drawTape") =
+                               rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
 }
 
 //' Report the bytes of the subject-level values region of gsolve
