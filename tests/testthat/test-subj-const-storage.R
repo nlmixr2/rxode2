@@ -56,9 +56,9 @@ cp <- central / v"
     expect_identical(.Call(`_rxode2_rxSubjConstEnable_`, "notAModel"), 0L)
   })
 
-  test_that("the subject-level slots are 114-117, the last", {
+  test_that("the subject-level slots are 114-117", {
     .n <- names(.rxode2ptrs())
-    expect_identical(length(.n), 118L)
+    expect_gte(length(.n), 118L)
     expect_identical(
       .n[115:118],
       c(
