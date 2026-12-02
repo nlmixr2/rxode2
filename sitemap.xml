@@ -85,6 +85,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addIndirect.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addIndirectLin.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addLogEstimates.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/addMetabolite.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addPeriph.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addResErr.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/addSecondAbsorption.html</loc></url>
@@ -199,6 +200,8 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxSensStrippable.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxSetSeed.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxSymInvBlockZeroFreeCallback.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxTimeSwitchCheck.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxTimeSwitchLines.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxTransInfo.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxTransform.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/dot-rxWithOptions.html</loc></url>
@@ -309,6 +312,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/reexports.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeDepot.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeLinesAndInis.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/removeMetabolite.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removePeriph.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeTransit.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/removeTransitAnalytic.html</loc></url>

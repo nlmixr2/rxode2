@@ -134,7 +134,8 @@
 <span>  doConst <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  promoteLinSens <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sys.parent.html" class="external-link">parent.frame</a></span><span class="op">(</span><span class="op">)</span>,</span>
-<span>  pkTime <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  pkTime <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  timeSwitch <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -167,6 +168,15 @@ state is loaded as <code>rx_time_pk</code>, defined by <code>rx_time_pk~t</code>
 so it stays separate from the <code>time</code> in <code>d/dt()</code> after those statements
 are inlined; <code>rxSolve(..., nonmem = TRUE)</code> then reads it as the record
 time.  Only for callers that write <code>..lhs0</code> into the model they build.</p></dd>
+
+
+<dt id="arg-timeswitch">timeSwitch<a class="anchor" aria-label="anchor" href="#arg-timeswitch"></a></dt>
+<dd><p>When <code>TRUE</code>, a comparison of time with an expression of
+the parameters (<code>t &gt;= exp(ltsw)</code>) is loaded as a comparison with an
+internal variable <code>rx_tsw_&lt;k&gt;_</code> holding that expression, so a sensitivity
+model can declare it <code>mtime()</code> and add the exact jump at the switch (see
+<code><a href="dot-rxTimeSwitchLines.html">.rxTimeSwitchLines()</a></code>).  <code>"check"</code> only records such comparisons.  Only
+for callers that write those declarations into the model they build.</p></dd>
 
 </dl></div>
     <div class="section level2">
