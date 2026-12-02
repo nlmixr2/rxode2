@@ -3636,7 +3636,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .sx <- substitute(x)
   if (is.name(.sx)) {
     .v0 <- get0(as.character(.sx), envir = parent, inherits = TRUE)
-    if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) return("0")
+    if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) {
+      return("0")
+    }
   }
   rxReq("symengine")
   .udfEnvLocal(parent)
