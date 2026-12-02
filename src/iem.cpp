@@ -10,7 +10,7 @@
 
 extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -177,7 +177,7 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_iem(rx_solve *rx, int solveid,
