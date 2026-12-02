@@ -97,6 +97,20 @@ static inline bool rxPushedRec(const int *ix, int i, int nOrig) {
 // getValue/rx_approxP index records through ix (NULL = record order, the
 // resampled-covariate case) and report the lh = -2/2 index through *iOut.
 // Records from nOrig on were pushed while solving and have no covariate value.
+// Whether an NA covariate value is looked up backward first (else forward)
+static inline int rxNaBackward(int is_locf, rx_solving_options *op, int lh) {
+  if (is_locf == 1) return 1; // for locf always get the previous value
+  if (is_locf == 2) return 0; // for nocb always get the next value
+  if (is_locf == 0 || is_locf == 3) {
+    // linear & midpoint choose based on direction: the previous value for the
+    // left or centered value, the next value for the right value for approx
+    if (lh == -1 || lh == -2) return 1;
+    if (lh == 0) return op->instant_backward;
+    return 0;
+  }
+  return 1;
+}
+
 static double getValueNA(int idx, double *y, int is_locf, const int *ix, int n,
                           int nOrig, rx_solving_options *op, int lh, int *iOut){
 #define _Y(i) rxCovRec(y, ix == NULL ? (i) : ix[i], nOrig)
@@ -104,24 +118,7 @@ static double getValueNA(int idx, double *y, int is_locf, const int *ix, int n,
   double ret = _Y(idx);
   if (rxIsNA(ret)) {
     // NA handling
-    int backward = 1;
-    if (is_locf == 1) {
-      backward = 1; // for locf always get the previous value
-    } else if (is_locf == 2) {
-      backward = 0; // for nocb always get the previous value
-    } else if (is_locf == 0 || is_locf == 3) {
-      // linear & midpoint choose based on direction
-      if (lh == -1 || lh == -2) {
-        // get previous value for the left or centered value
-        backward = 1;
-      } else if (lh == 0) {
-        backward = op->instant_backward;
-      } else {
-        // get next value for the right value for approx
-        backward = 0;
-      }
-    }
-    if (backward) {
+    if (rxNaBackward(is_locf, op, lh)) {
       // Go backward.
       while (rxIsNA(ret) && i != 0) {
         i--; ret = _Y(i);
@@ -950,6 +947,22 @@ static inline void rxSetSameCov(rx_solving_options_ind *ind, int k, int p, int i
   ind->par_ptr[p] = v;
 }
 
+// The number of covariates read, or -1 when one of them needs a search
+// (spline interpolation, or more than one value in the subject's records)
+static inline int rxSameCovsRead(rx_solving_options_ind *ind, rx_solving_options *op,
+                                 rx_solve *rx, const unsigned char *rd, int nrd) {
+  int nread = 0;
+  for (int k = op->ncov; k--;) {
+    if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
+      int is_locf = op->par_cov_interp[k];
+      if (is_locf == -1) is_locf = op->is_locf;
+      if (rxIsSplineInterp(is_locf) || !rxCovSame(ind, op, rx, k)) return -1;
+      nread++;
+    }
+  }
+  return nread;
+}
+
 // A call that needs no search: no covariate read, or every one read holds one
 // value in the subject's records.  Sets them and returns true; nothing else is
 // touched, so a model whose covariates are constant per subject pays for this
@@ -962,17 +975,10 @@ static inline bool rxUpdateSame(unsigned int id, rx_solve *rx, int idx,
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   if (ind->_update_par_ptr_in) return true;
   if (idx < 0 || idx >= ind->n_all_times) return false;
-  int k, ncov = op->ncov, nread = 0;
-  for (k = ncov; k--;) {
-    if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
-      int is_locf = op->par_cov_interp[k];
-      if (is_locf == -1) is_locf = op->is_locf;
-      if (rxIsSplineInterp(is_locf) || !rxCovSame(ind, op, rx, k)) return false;
-      nread++;
-    }
-  }
+  int nread = rxSameCovsRead(ind, op, rx, rd, nrd);
+  if (nread < 0) return false;
   if (nread == 0) return true;
-  for (k = ncov; k--;) {
+  for (int k = op->ncov; k--;) {
     if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
       rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
     }
