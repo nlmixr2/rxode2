@@ -32,6 +32,7 @@
 // dop853 is same time
 #include "rxProtect.h"
 #include "../inst/include/rxMemAlloc.h"
+#include "rxSolveClock.h"
 #include "rxSbufFormat.h"
 
 extern "C" uint32_t getRxSeed1(int ncores);
@@ -565,7 +566,8 @@ extern int tieOrderData_global;
 extern rx_globals _globals;
 
 rx_solving_options_ind *inds_global = NULL;
-// Number of entries allocated in `inds_global`
+// Subjects `inds_global` holds; the next solve of the same size zeroes it in
+// place instead of page-faulting a fresh array (#1745).
 static int inds_globalN = 0;
 // The subject array and its allocated size (0 when not allocated)
 extern "C" rx_solving_options_ind *rxIndsGlobal(int *n) {
@@ -612,6 +614,9 @@ extern "C" SEXP _rxParProgress(SEXP num){
 }
 
 clock_t _lastT0;
+// When the bar last printed, on the cheap clock: par_progress() runs once per
+// subject and `clock()` is a system call (#1745).
+static double _lastProgT = 0.0;
 
 extern "C" int par_progress(int c, int n, int d, int cores, clock_t t0, int stop){
   if (par_progress__ > 0.0){
@@ -625,7 +630,7 @@ extern "C" int par_progress(int c, int n, int d, int cores, clock_t t0, int stop
       par_progress_1=0;
     }
     if (c <= n && ((!par_progress_1 && progress == 1.0) ||
-                   ((double)(clock() - _lastT0))/CLOCKS_PER_SEC > par_progress__)){
+                   rxSolveClock() - _lastProgT > par_progress__)){
       if (progress == 1.0){
         par_progress_1=1;
       }
@@ -658,6 +663,7 @@ extern "C" int par_progress(int c, int n, int d, int cores, clock_t t0, int stop
             par_progress_0 = 1;
             RSprintf("] ");
             _lastT0 = clock();
+            _lastProgT = rxSolveClock();
             clock_t t = _lastT0 - t0;
             double ts = ((double)t)/CLOCKS_PER_SEC;
             if (ts < 60){
@@ -702,6 +708,7 @@ extern "C" int par_progress(int c, int n, int d, int cores, clock_t t0, int stop
           if (nticks < 50) RSprintf(" ");
           RSprintf("%02.f%%; ",100*progress);
           _lastT0 = clock();
+          _lastProgT = rxSolveClock();
           clock_t t = _lastT0 - t0;
           double ts = ((double)t)/CLOCKS_PER_SEC;
           if (ts < 60){
@@ -813,14 +820,17 @@ extern "C" { size_t rxIndSize = sizeof(rx_solving_options_ind); }
 
 extern "C" void rxOptionsIniEnsure(int mx, int cores) {
   rxFreeIndsDrawTapes();
-  R_Free(inds_global);
-  inds_globalN = 0;
   R_Free(inds_thread);
   // Set from the same expression the allocation immediately below uses, so
   // the published stride cannot drift from the real one.
   rxIndSize = sizeof(rx_solving_options_ind);
-  inds_global = R_Calloc(mx, rx_solving_options_ind);
-  inds_globalN = mx;
+  if (inds_global != NULL && mx > 0 && mx == inds_globalN) {
+    memset(inds_global, 0, (size_t)mx * sizeof(rx_solving_options_ind));
+  } else {
+    R_Free(inds_global);
+    inds_global = R_Calloc(mx, rx_solving_options_ind);
+    inds_globalN = mx;
+  }
   inds_thread = R_Calloc(max2(1, cores), rx_solving_options_ind);
   R_Free(inds_threadCur);
   inds_threadCurN = max2(1, cores);
@@ -2139,23 +2149,51 @@ static inline double refreshedLagTime(rx_solve *rx, rx_solving_options *op,
   return ind->timeThread[start] + rawTime - getAllTimes(ind, start);
 }
 
+// Moves the stop of the fixed-rate infusion that record startRaw starts with
+// its start: the stop's lagged time is its start's plus F*duration
+// (handleInfusionItem()), alag() reading yp.  Looks at sorted positions from
+// `from` on; the wh fields and ind->idx are left as the stop's.
+static inline void refreshRateInfusionStop(rx_solve *rx, rx_solving_options *op,
+                                           rx_solving_options_ind *ind, int startRaw,
+                                           int from, double *yp) {
+  for (int k = from; k < ind->n_all_times; k++) {
+    int raw = ind->ix[k];
+    int evid = getEvid(ind, raw);
+    if (!isCmtDose(evid)) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI != EVIDF_INF_RATE || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
+    ind->idx = k;
+    ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+    int infBidx = getInfusionStartDose(raw, rx, op, ind);
+    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
+    double t = handleInfusionItem(raw, rx, op, ind, yp);
+    if (!ISNA(t)) ind->timeThread[raw] = t;
+    return;
+  }
+}
+
+// Is the time of dose record raw not its own lagged time?  A modeled stop
+// stores an absolute time, a fixed-rate infusion's stop is its start's lagged
+// time plus F*dur, and a rate adjustment keeps its data time.
+static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
+                                     int whI, int wh0) {
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 1;
+  return whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0));
+}
+
 // Whether refreshLagTimesIfNeeded() re-evaluates the lag of record `raw` at
-// xout: a dose (not a reset, an mtime, a modeled stop or a fixed-rate
-// infusion) whose data time is xout.  Only at the dose's data time does yp hold
-// the state the lag is a function of; updating before or after it would use a
-// different state (e.g. pushing a pending dose forward on every observation).
+// xout: a compartment dose (mtime records are retimed by
+// recomputeMtimeIfNeeded()) timed by its own lag (isDoseTimedByOther()) whose
+// data time is xout.  Only at the dose's data time does yp hold the state the
+// lag is a function of; updating before or after it would use a different
+// state (e.g. pushing a pending dose forward on every observation).
 static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xout) {
   int evid = getEvid(ind, raw);
-  if (isObs(evid) || evid == 9) return 0;
-  if (evid == 3) return 0;  // reset event: cmt=-1 would cause _alag[-1] UB in RxLag
-  if (evid >= 10 && evid <= 99) return 0;  // mtime handled by recomputeMtimeIfNeeded
+  if (!isCmtDose(evid)) return 0;
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-  // Stop events store absolute times; lag must not be re-applied
-  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 0;
-  // Fixed-rate infusions (EVIDF_INF_RATE): stop event sort key is lagged_start + f*dur,
-  // not raw_stop + lag. Skip all EVIDF_INF_RATE events to avoid corrupting stop times.
-  if (whI == EVIDF_INF_RATE) return 0;
+  if (isDoseTimedByOther(ind, raw, whI, wh0)) return 0;
   return isSameTime(getAllTimes(ind, raw), xout);
 }
 
@@ -2185,6 +2223,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   ind->curShift = 0.0;
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
+    // a fixed-rate stop moves with its start (refreshRateInfusionStop())
     if (!lagRefreshDue(ind, raw, xout)) continue;
     int wh, cmt, wh100, whI, wh0;
     getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
@@ -2193,10 +2232,12 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     ind->idx = j;
     ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
     double rawTime = getAllTimes(ind, raw);
-    double newTime = refreshedLagTime(rx, op, ind, raw, cmt, rawTime, yp);
+    double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
+      refreshedLagTime(rx, op, ind, raw, cmt, rawTime, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
+      if (whI == EVIDF_INF_RATE) refreshRateInfusionStop(rx, op, ind, raw, j + 1, yp);
     }
   }
   ind->curShift = savedCurShift;
@@ -5499,7 +5540,7 @@ updateSolve(rx_solving_options_ind *ind, rx_solving_options *op, int *neq,
 // it must not run per subject inside the loop -- no other `ind_*` driver does.
 extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
                             t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int neq[2];
   neq[1] = solveid;
@@ -5633,7 +5674,7 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_indLin(rx_solve *rx,
@@ -6025,7 +6066,7 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
 
 extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt, int solveid,
                               t_dydt_liblsoda dydt_liblsoda, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int neq[2];
   // `solveid` is a subject id, not a position in rx->ordId -- the same
@@ -6289,7 +6330,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     lsoda_free(ctx);
     free(ctx);
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
@@ -6654,6 +6695,7 @@ extern "C" void rxFreeLast(){
   freeExtraDosingC();
   rxFreeIndsDrawTapes();
   R_Free(inds_global);
+  inds_globalN = 0;
   R_Free(inds_thread);
   R_Free(inds_threadCur);
   inds_threadCurN = 0;
@@ -6669,7 +6711,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
                            t_dydt_lsoda_dum dydt_lsoda,
                            t_update_inis u_inis,
                            t_jdum_lsoda jdum){
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;
   void *ctx = NULL;
@@ -6826,7 +6868,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_lsoda(rx_solve *rx, int solveid,
@@ -6909,7 +6951,7 @@ extern "C" void par_lsoda(rx_solve *rx) {
 static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
                        int *neq, double *rwork, int lrw, int *iwork, int liw,
                        int mf) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   rx_solving_options_ind *ind;
   double *yp;
   void *ctx = NULL;
@@ -7049,7 +7091,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0)) / CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 /* par_lsode_bdf: serial loop over subjects using DLSODE (mf=10 or 22). */
@@ -7390,7 +7432,7 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
 
 extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, int *_neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   double xout;
   double *yp;
@@ -7517,7 +7559,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_linCmt(rx_solve *rx, int solveid,
@@ -7837,7 +7879,7 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
 extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                          t_dydt c_dydt,
                          t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int itol=1;           //1: rtol/atol are vectors (per-compartment), matching liblsoda
   int idid=0;
   int i;
@@ -8034,7 +8076,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   }
   _tte.finish(ind);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 // --- Delay differential equation (DDE) dense history -------------------------
@@ -8668,7 +8710,7 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
 
 extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid,
                                int *neq, t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int itol=1;
   int idid=0;
   int i;
@@ -8927,7 +8969,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_dop(rx_solve *rx, int solveid,
