@@ -124,14 +124,26 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
   extern double maxAtolRtolFactor;
 
 
+  // The subject's evaluated linCmt() initial amounts (cmt(0) may depend on
+  // its parameters and covariates), from a state x right after u_inis() and
+  // before any dose: rxode2lincmt's per-origin decomposition keeps them out of
+  // the doses (ind->linCmtIni).
+  static inline void linCmtIniSet(rx_solving_options_ind *ind,
+                                  rx_solving_options *op, const double *x) {
+    if (op->numLin <= 0) return;
+    for (int j = 0; j < RX_LINCMT_ORIGIN_MAX; ++j) {
+      ind->linCmtIni[j] = (j < op->numLin && x != NULL) ? x[op->linOffset + j] : 0.0;
+    }
+  }
+
   // Forget every dose the per-origin decomposition of the linCmt() amounts
   // has attributed (linCmtB which1 = -9/-10, src/linCmt.cpp), so the next
   // advance starts from a system nothing has been given yet.  Both callers
   // mean exactly that: a fresh subject, and an EVID 3 reset, which
-  // re-establishes the compartments from op->inits -- initial conditions,
-  // not a dose, and so not something a delay moves.  Clearing `seeded` is
-  // what tells that first advance to subtract op->inits rather than book it
-  // as a phantom dose.
+  // re-establishes the compartments from cmt(0) -- initial conditions, not a
+  // dose, and so not something a delay moves.  Clearing `seeded` is what
+  // tells that first advance to subtract the initial amounts
+  // (ind->linCmtIni) rather than book them as a phantom dose.
   // The subject's solve starts: its subject-level values are recomputed on the
 // model's first call (#1726).
 extern "C" void rxSubjConstClear(rx_solving_options_ind *ind);
@@ -350,16 +362,11 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
       }
 		}
-    // The linCmt() initial amounts, as evaluated for this subject (cmt(0) may
-    // depend on its parameters); kept for the lhs pass, which does not
-    // re-run u_inis().
-    if (inLhs == 0 && op->numLin > 0) {
-      const double *_ini = (u_inis != NULL || (rx->nMtime && op->neq > 0)) ?
-        ind->solve : op->inits;
-      for (int j = 0; j < RX_LINCMT_ORIGIN_MAX; ++j) {
-        ind->linCmtIni[j] = (j < op->numLin && _ini != NULL) ?
-          _ini[op->linOffset + j] : 0.0;
-      }
+    // The linCmt() initial amounts, as evaluated for this subject; kept for
+    // the lhs pass, which does not re-run u_inis().
+    if (inLhs == 0) {
+      linCmtIniSet(ind, op, (u_inis != NULL || (rx->nMtime && op->neq > 0)) ?
+                   ind->solve : op->inits);
     }
     // delay() pre-history is the evaluated x(0), not the literal op->inits
     // (rxode2#1441); slot 0 holds it now, before handle_evid adds any dose.
@@ -523,6 +530,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     *xout -= rx->maxShift;
     *xp = *xout;
     ind->linCmtAlast = yp ;
+    linCmtIniSet(ind, op, yp);
     linCmtOriginReset(ind);
     ind->ixds++;
     resetDoseTracking(ind, op);

@@ -191,4 +191,31 @@ rxTest({
     expect_equal(.d[[1]], .d[[2]])
     expect_equal(.d[[1]], .d[[3]])
   })
+
+  test_that("an EVID 3 reset re-reads the initial amounts with the reset record's covariates", {
+    .b <- .ipLin(1L, 1L)
+    .m <- rxode2(paste(
+      c(
+        .ipHead,
+        "central(0) <- c0*wt",
+        "f(depot) <- 1",
+        sprintf("cp <- %s", .b("-1", "-1")),
+        sprintf("dF1 <- %s", .b("-10", 15))
+      ),
+      collapse = "\n"
+    ))
+    .ode <- .ipOde(1L, 1L, "central(0) <- c0*wt")
+    .d <- data.frame(
+      id = 1L,
+      time = c(0, 1, 2, 4, 8, 12, 12, 13, 14, 18),
+      evid = c(1L, 0L, 0L, 0L, 0L, 3L, 1L, 0L, 0L, 0L),
+      amt = c(100, 0, 0, 0, 0, 0, 100, 0, 0, 0),
+      cmt = "depot",
+      wt = c(70, 70, 70, 70, 70, 90, 90, 90, 90, 90)
+    )
+    .s <- rxSolve(.m, .d, params = .ip)
+    .r <- rxSolve(.ode, .d, params = .ip, atol = 1e-12, rtol = 1e-12)
+    expect_equal(.s$cp, .r$cp, tolerance = 1e-6)
+    expect_equal(.s$dF1, rep(0, nrow(.s)))
+  })
 })
