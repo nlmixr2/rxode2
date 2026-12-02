@@ -1252,12 +1252,10 @@ problems occur is considered the steady state, even though
 either \code{atol}, \code{rtol} or \code{maxSS} have not
 been achieved.}
 
-\item{istateReset}{When \code{TRUE}, reset the \code{ISTATE} variable to 1 for
-lsoda and liblsoda with doses, like \code{deSolve}, and restart the lsoda
-family (\code{liblsoda}, \code{lsoda}, \code{lsode}, \code{bdf}) at an \code{mtime()} record;
-When \code{FALSE}, do not reset the \code{ISTATE} variable with doses or at
-\code{mtime()} records, so a time window that starts at an \code{mtime()}
-record can be stepped over.}
+\item{istateReset}{Deprecated and ignored.  Solvers always restart
+their integrator after a dose, an infusion start or stop, a reset,
+replace or multiply (\code{evid} 3 to 6) and at an \code{mtime()} record, like
+\code{deSolve}; \code{istateReset = FALSE} warns and is treated as \code{TRUE}.}
 
 \item{subsetNonmem}{subset to NONMEM compatible EVIDs only.  By
 default \code{TRUE}.}
