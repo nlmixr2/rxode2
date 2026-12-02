@@ -8065,7 +8065,8 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
 static inline void rksFtJac(int cSub, double t0, const double *y0, int nBase, int np, int fxOff, int fpOff,
                             double *Ascratch, int eff, rx_solving_options_ind *ind, double *ftx, double *ftp) {
   double t1, t2; rksFtTimes(t0, &t1, &t2);
-  std::vector<double> fx2(nBase * nBase), fp2(nBase * np);
+  rxAdjHeapVec fx2, fp2;
+  rxAdjResize(fx2, (size_t)nBase * nBase); rxAdjResize(fp2, (size_t)nBase * np);
   rk4s_eval_jac(cSub, t1, y0, nBase, np, fxOff, fpOff, Ascratch, eff, ind, ftx, ftp);
   rk4s_eval_jac(cSub, t2, y0, nBase, np, fxOff, fpOff, Ascratch, eff, ind, fx2.data(), fp2.data());
   for (int q = 0; q < nBase * nBase; ++q) ftx[q] = (fx2[q] - ftx[q]) / (t2 - t1);
@@ -8362,7 +8363,7 @@ struct rk4sSsIc {
     size_t N = 0; bool rosen = false, implicitRK = false;
     std::vector<double> Wf; std::vector<int> pivf;    // [N][nfx] factored W (+piv) (Rosenbrock)
     std::vector<double> FX, FP;                       // [N][s][nfx]/[nfp]
-    rxAdjVec Ftx, Ftp;                                // [N][nfx]/[nfp] df/dt Jacobians (non-autonomous ros)
+    rxAdjTapeVec Ftx, Ftp;                            // [N][nfx]/[nfp] df/dt Jacobians (non-autonomous ros)
     std::vector<double> Jp, Jy;                        // [N][nfx*np] / [N][nfx*nBase]
     std::vector<double> Mf; std::vector<int> Mpiv;    // [N][(s*n)^2] factored M (+piv) (implicit RK)
     const rk4s_rec *R = NULL;
@@ -8955,7 +8956,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
 // method that ran it; precompute each step's transpose data by its method and
 // dispatch per step in the reset sweep (explicit table-driven OR Rosenbrock).
 struct rksStepPre { int method, s, rosen; double h; size_t aOff;
-                    std::vector<double> FX, FP, Wlu, Jp, Jy, kf; rxAdjVec Ftx, Ftp; std::vector<int> piv; };
+                    std::vector<double> FX, FP, Wlu, Jp, Jy, kf; rxAdjHeapVec Ftx, Ftp; std::vector<int> piv; };
 static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                     int cSub, rk4s_rec &rec, int nBase, int np,
                                     int fxOff, int fpOff, int dfOff, int sensOff,
