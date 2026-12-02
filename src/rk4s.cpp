@@ -10898,11 +10898,16 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   const bool vj = fxOff < 0 || fpOff < 0;
   rk4sVjp vjp, hv;
   if (vj) {
+    // matrix-free needs the recorded J and has no ss / delay terms
     if (ssic || op->hasDelay || rec.J.size() != nStep * (size_t)nBase * nBase) {
-        }
+      rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020;
+      return;
+    }
     vjp.init(ind, cSub, nBase, np, eff);
     if (!vjp.on || !rk4sRosHvpBind(hv, ind, cSub, nBase, np, eff)) {
-        }
+      rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020;
+      return;
+    }
   }
   const std::vector<int> hp = vj ? rk4sAdj().rosHp : std::vector<int>();
   std::vector<double> hvZ(vj ? (size_t)hv.nh : 0, 0.0);
