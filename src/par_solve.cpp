@@ -6281,6 +6281,7 @@ struct rxTteHook {
   // after the last record (and its dose): xp/yp the state there
   void finish(rx_solving_options_ind *ind, double xp, double *yp) {
     if (nc > 0) rxCrossWatch(-1);
+    if (nc > 0 && ind->n_all_times > 0) rxCrossEnd(ind, subj, (int)ys.size(), xp, yp);
     if (n > 0) rxTteSubjectFinish(ind);
   }
 };

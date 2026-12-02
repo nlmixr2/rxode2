@@ -12,9 +12,9 @@
 #' for an `expr` of the model's ODE states. A crossing needs `expr` to move
 #' from one side of 0 to the other, so being on the crossed side at the
 #' subject's first record is not one (reaching 0 from the other side is); a
-#' dose that moves `expr` across crosses at the dose time. The values are meant
-#' for model outputs: inside `d/dt()` they change at the record after the
-#' crossing, not at the crossing itself.
+#' dose (or another crossing) that moves `expr` across crosses at that time.
+#' The values are model outputs: they cannot be used inside `d/dt()` (assign
+#' them to a variable first) and need a model with at least one ODE.
 #'
 #' @param expr expression in the model's variables; its crossing of 0 is
 #'   located.
