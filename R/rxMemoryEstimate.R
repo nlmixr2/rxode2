@@ -220,6 +220,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     # op->indOwnAlloc defaults to this parser flag (src/rxData.cpp), so the
     # MODEL decides it unless the control says otherwise
     indOwnAlloc = as.integer(.flags["evid_"]),
+    # a model calling the random-draw functions (src/parseFunsRandom.h)
+    draws = isTRUE(as.integer(.flags["thread"]) == 2L),
     adjNbase = .adj[1],
     adjNp = .adj[2]
   )
@@ -795,6 +797,13 @@ rxMemoryEstimate <- function(
       rxMemorySubjConstComponents_(.mi$nSubjConst, as.integer(cores), as.integer(.mi$npars))
     )
   }
+  # each subject's solve-pass random draws (#1812)
+  if (!is.null(model) && .mi$draws) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryDrawTapeComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
+    )
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -940,6 +949,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
+    drawTape = "drawTape (per-subject solve-pass random draws)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",
