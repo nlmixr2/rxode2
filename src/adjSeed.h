@@ -563,6 +563,14 @@ struct rk4sOutCmp {
     }
   }
 };
+// whether the compact out kernel ko applies to pv: only on the companion its map was made
+// for (the same state count), every map entry a valid state
+static inline bool rk4sOutCmpOk(const rk4sVjp &pv, const rk4sKern &ko) {
+  bool cmp = pv.fixRole < 0 && !pv.px && ko.kcall != NULL && !ko.map.empty() && (int)ko.map.size() == ko.n &&
+    ko.mapN == pv.n;
+  for (int k = 0; cmp && k < ko.n; ++k) cmp = ko.map[k] >= 0 && ko.map[k] < pv.n;
+  return cmp;
+}
 // each direction's nonzero rows of W (x and its own tangent): the pair sums run over these only
 static inline void rk4sWNonzero(const double *W, int nDir, int nBase, std::vector<int> &wNz,
                                 std::vector<int> &wOff) {
@@ -612,10 +620,7 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
   // inputs are the full layout's (as evalW sets them), the g block is read back by map
   const rk4sKern &ko = _rxAdjKern[2];
   const int gL = nOut * (1 + nBase + nh);
-  // (only on the companion the map was made for: the same state count)
-  bool cmp = pv.fixRole < 0 && !pv.px && ko.kcall != NULL && !ko.map.empty() && (int)ko.map.size() == ko.n &&
-    ko.mapN == pv.n;
-  for (int k = 0; cmp && k < ko.n; ++k) cmp = ko.map[k] >= 0 && ko.map[k] < pv.n;
+  const bool cmp = rk4sOutCmpOk(pv, ko);
   rk4sOutCmp oc;
   if (cmp) oc.setup(pv, ko, nBase, nh, gL);
   // the g block's entry r: the compact kernel's output (structurally absent: 0) or the
