@@ -730,6 +730,8 @@ rxGpuInfo <- function() {
 #'
 #' @inheritParams .rxGpuHostSolve
 #' @param maxAtolRtolFactor cap on a request's loosened tolerances
+#' @param subjConst compute the subject-level lines once per subject
+#'   (`options(rxode2.subjConst)`); `FALSE` computes them at every evaluation
 #' @return list with the doubles `od` and integers `oi` (rxg_round.h)
 #' @noRd
 #' @author Matthew L. Fidler
@@ -748,7 +750,8 @@ rxGpuInfo <- function() {
   autoSwitchSwitchMax = 5L,
   autoSwitchStiffFirst = FALSE,
   histCap = 5000L,
-  maxAtolRtolFactor = Inf
+  maxAtolRtolFactor = Inf,
+  subjConst = getOption("rxode2.subjConst", TRUE)
 ) {
   .n <- max(1L, lib$neq)
   .m <- .rxGpuMethods[match.arg(method, names(.rxGpuMethods))]
@@ -779,7 +782,8 @@ rxGpuInfo <- function() {
       autoSwitchMaxNonstiff,
       autoSwitchSwitchMax,
       autoSwitchStiffFirst,
-      if (lib$hasDelay) histCap else 0L
+      if (lib$hasDelay) histCap else 0L,
+      isTRUE(subjConst)
     ))
   )
 }
