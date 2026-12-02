@@ -270,6 +270,13 @@ rxTest({
       "modeled time that does not match"
     )
     expect_identical(.errPush(c(.rxErrExt, 1L)), paste0("[solve error: ", .mtext, "]: 1 warning(s)"))
+    expect_identical(
+      .errPush(c(.rxErrExt, 2L)),
+      paste0(
+        "[solve error: forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "do not support steady-state doses]: 1 warning(s)"
+      )
+    )
     expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 8L)),
