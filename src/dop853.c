@@ -229,20 +229,20 @@ SEXP _rxode2_dop853PairsMin(SEXP nSEXP) {
     }                                                             \
   } while (0)
 
-static inline void dopStage1(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage1(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1) {
   int i;
   DOP_PAIRS(i, n, yy1[i] = y[i] + h * a1 * k1[i]);
 }
 
-static inline void dopStage2(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage2(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2) {
   int i;
   DOP_PAIRS(i, n, yy1[i] = y[i] + h * (a1*k1[i] + a2*k2[i]));
 }
 
-static inline void dopStage3(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage3(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3) {
@@ -250,7 +250,7 @@ static inline void dopStage3(int n, double *restrict yy1, const double *restrict
   DOP_PAIRS(i, n, yy1[i] = y[i] + h * (a1*k1[i] + a2*k2[i] + a3*k3[i]));
 }
 
-static inline void dopStage4(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage4(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -259,7 +259,7 @@ static inline void dopStage4(int n, double *restrict yy1, const double *restrict
   DOP_PAIRS(i, n, yy1[i] = y[i] + h * (a1*k1[i] + a2*k2[i] + a3*k3[i] + a4*k4[i]));
 }
 
-static inline void dopStage5(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage5(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -270,7 +270,7 @@ static inline void dopStage5(int n, double *restrict yy1, const double *restrict
                                        a5*k5[i]));
 }
 
-static inline void dopStage6(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage6(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -282,7 +282,7 @@ static inline void dopStage6(int n, double *restrict yy1, const double *restrict
                                        a5*k5[i] + a6*k6[i]));
 }
 
-static inline void dopStage7(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage7(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -295,7 +295,7 @@ static inline void dopStage7(int n, double *restrict yy1, const double *restrict
                                        a5*k5[i] + a6*k6[i] + a7*k7[i]));
 }
 
-static inline void dopStage8(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage8(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -309,7 +309,7 @@ static inline void dopStage8(int n, double *restrict yy1, const double *restrict
                                        a5*k5[i] + a6*k6[i] + a7*k7[i] + a8*k8[i]));
 }
 
-static inline void dopStage9(int n, double *restrict yy1, const double *restrict y, double h,
+static inline __attribute__((always_inline)) void dopStage9(int n, double *restrict yy1, const double *restrict y, double h,
                              double a1, const double *restrict k1,
                              double a2, const double *restrict k2,
                              double a3, const double *restrict k3,
@@ -326,7 +326,7 @@ static inline void dopStage9(int n, double *restrict yy1, const double *restrict
 }
 
 /* The 8th-order solution increment (into k4) and the new state (into k5). */
-static inline void dopStageSol(int n, double *restrict k4, double *restrict k5,
+static inline __attribute__((always_inline)) void dopStageSol(int n, double *restrict k4, double *restrict k5,
                                const double *restrict y, double h,
                                double b1, const double *restrict k1,
                                double b6, const double *restrict k6,
@@ -342,13 +342,15 @@ static inline void dopStageSol(int n, double *restrict k4, double *restrict k5,
                    k5[i] = y[i] + h * k4[i]));
 }
 
-/* core integrator */
-static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
+/* core integrator; rec: the continuous adjoint's retrace plug-in records the stage arguments.  Inlined into
+   dopcor() with a constant rec, so a plain solve carries no recording test in its stage sequence */
+static inline __attribute__((always_inline))
+int dopcorImpl (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
                    double hmax, double h, double* rtoler, double* atoler,
                    int itoler, FILE* fileout, SolTrait solout, int iout,
                    long int nmax, double uround, int meth, long int nstiff, double safe,
                    double beta, double fac1, double fac2, int* icont,
-                   dop853_stiff_t *st)
+                   dop853_stiff_t *st, const int rec)
 {
   int n = nptr[0];
   double   facold, expo1, fac, facc1, facc2, fac11, posneg, xph;
@@ -383,8 +385,8 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
   double *yy1 = ctx->yy1, *k1 = ctx->k1, *k2 = ctx->k2, *k3 = ctx->k3;
   double *k4 = ctx->k4, *k5 = ctx->k5, *k6 = ctx->k6, *k7 = ctx->k7;
   int stgN = 0;
-  double *stg = solout != NULL ? rkContStgBuf((void *) solout, n, &stgN) : NULL;
-#define DOP_STG(s) do { if (stg != NULL) memcpy(stg + (size_t)(s) * stgN, yy1, (size_t)stgN * sizeof(double)); } while (0)
+  double *stg = rec ? rkContStgBuf((void *) solout, n, &stgN) : NULL;
+#define DOP_STG(s) do { if (rec && stg != NULL) memcpy(stg + (size_t)(s) * stgN, yy1, (size_t)stgN * sizeof(double)); } while (0)
   double *k8 = ctx->k8, *k9 = ctx->k9, *k10 = ctx->k10;
   double *rcont1 = ctx->rcont1, *rcont2 = ctx->rcont2;
   double *rcont3 = ctx->rcont3, *rcont4 = ctx->rcont4;
@@ -942,7 +944,23 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
       }
     }
 
-} /* dopcor */
+} /* dopcorImpl */
+
+static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
+                   double hmax, double h, double* rtoler, double* atoler,
+                   int itoler, FILE* fileout, SolTrait solout, int iout,
+                   long int nmax, double uround, int meth, long int nstiff, double safe,
+                   double beta, double fac1, double fac2, int* icont,
+                   dop853_stiff_t *st)
+{
+  int stgN = 0;
+  const int rec = solout != NULL && rkContStgBuf((void *) solout, nptr[0], &stgN) != NULL;
+  if (rec)
+    return dopcorImpl (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
+                       nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont, st, 1);
+  return dopcorImpl (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
+                     nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont, st, 0);
+}
 
 #undef DOPCOR_RETURN
 
