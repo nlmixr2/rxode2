@@ -233,6 +233,12 @@ struct rkContSsEv {
   std::vector<double> z0, ref;         // the period's start state; the state it must return to (before a bolus)
   double T() const { return kind == 0 ? ii : dur + dur2; }
 };
+// the forward's ss clock: covariates are read at the dose record (ssTime, idx) while a period is re-solved or marched
+struct rkContSsClock {
+  rx_solving_options_ind *ind; int idx0; double t0;
+  rkContSsClock(rx_solving_options_ind *i, const rkContSsEv &E) : ind(i), idx0(i->idx), t0(i->ssTime) { i->idx = E.rec; i->ssTime = E.t; }
+  ~rkContSsClock() { ind->idx = idx0; ind->ssTime = t0; }
+};
 struct rkContSink {
   rkContHist H;
   rkContEv ev;
@@ -1177,9 +1183,10 @@ static const char *rkContSsPeriod(const rkContSsEv &E, t_dydt fn, rx_solving_opt
   if (nb < n) { ic.resize(nb); for (int q = 0; q < nb; ++q) ic[q] = q; }
   const int nIr = op->neq + op->extraCmt;
   std::vector<double> irSave(ind->InfusionRate, ind->InfusionRate + nIr);
-  const int idxSave = ind->idx, doSsSave = ind->doSS; const double ssTimeSave = ind->ssTime;
+  const int doSsSave = ind->doSS;
+  rkContSsClock ssClock(ind, E);
   for (int q = 0; q < nIr; ++q) ind->InfusionRate[q] = 0.0;
-  ind->idx = E.rec; ind->doSS = 1; ind->ssTime = E.t;
+  ind->doSS = 1;
   const char *err = NULL;
   double t = E.t;
   rkContSinkRef() = &Sk;
@@ -1196,7 +1203,7 @@ static const char *rkContSsPeriod(const rkContSsEv &E, t_dydt fn, rx_solving_opt
   }
   rkContSinkRef() = NULL;
   for (int q = 0; q < nIr; ++q) ind->InfusionRate[q] = irSave[q];
-  ind->idx = idxSave; ind->doSS = doSsSave; ind->ssTime = ssTimeSave;
+  ind->doSS = doSsSave;
   if (err != NULL) return err;
   Hp = std::move(Sk.H); Hp.nb = nb;
   if (Hp.nStep() == 0) return "an empty steady-state period";
@@ -1504,6 +1511,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const double ta = Ev.t, tb = Ev.t + Ev.T();
     const size_t ns = D.H.nStep();
     bool ok = true;
+    rkContSsClock ssClock(ind, Ev);   // covariates at the dose record, as in the forward's ss solve
     // J^T e_k (kind 2) or M^T e_k (a period march) for the unit costates, on the lean VJP over all states (the pair
     // companion takes only costates on rows with a tangent); the first n rows are the matrix column
     auto lean = [&]() { B.mode = 0; B.nA = nBase; B.nP = 0; B.nz = nBase + np; setTol(); };
