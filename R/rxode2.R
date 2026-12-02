@@ -510,6 +510,11 @@ rxode2 <- # nolint
     ## rather than silently return the single-delay answer for a model that
     ## lags its linCmt() compartments differently (nlmixr2/rxode2#1237).
     .rxLinCmtDoseTimeSensCheck(.env$.mv)
+    ## Keyed on the parsed third-order states, not `calcSens3`, so a
+    ## pre-expanded model is checked too; "fd" injects no jumps at any order.
+    if (!(.eventSensMode %in% c("fd", "fdAll"))) {
+      .rxEventSens3MovingCheck(.env$.mv)
+    }
     .indLinSens <- length(.env$.mv$indLin) > 0L &&
       length(.env$.mv$sens) > 0L
     if (.indLinSens) {
@@ -988,11 +993,15 @@ rxGetModel <- function(
         stop("sensitivities do not make sense for models without ODEs", call. = FALSE)
       }
       .stateInfo <- .rxGenFunState(.ret)
-      # third order keeps the smoothed step at a moving mtime() (.rxMtimeThirdWarn())
+      # third order has no exact jump at a moving switch: keep the smoothed step
+      # and let .rxTimeSwitchCheck() warn
       .rxSEstate$mtimeSmooth <- !is.null(calcSens3)
-      .s <- tryCatch(.rxLoadPrune(.ret, FALSE, pkTime = TRUE), finally = {
-        .rxSEstate$mtimeSmooth <- FALSE
-      })
+      .s <- tryCatch(
+        .rxLoadPrune(.ret, FALSE, pkTime = TRUE, timeSwitch = if (is.null(calcSens3)) TRUE else "check"),
+        finally = {
+          .rxSEstate$mtimeSmooth <- FALSE
+        }
+      )
       .s$..stateInfo <- .stateInfo
       if (rxIs(calcSens, "logical") && calcSens) {
         calcSens <- .rxParams(model, TRUE)
@@ -1006,9 +1015,8 @@ rxGetModel <- function(
         calcSens3 <- .rxSensVarNames(calcSens3, .sensPars)
       }
       .rxMtimeCmpCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      if (!is.null(calcSens3)) {
-        .rxMtimeThirdWarn(.s, unique(c(calcSens, calcSens2, calcSens3)))
-      }
+      .rxTimeSwitchCheck(.s, unique(c(calcSens, calcSens2, calcSens3)))
+      .tswLines <- .rxTimeSwitchLines(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## the parameter columns of the Jacobian are exactly the ones differentiated
       .rxJacobian(.s, unique(c(calcSens, calcSens2, calcSens3)))
       ## base ODE states, captured BEFORE .rxSens splices in the rx__sens_*
@@ -1072,6 +1080,7 @@ rxGetModel <- function(
           c(
             .s$..stateInfo["state"],
             .s$..mtimeLines,
+            .tswLines,
             .s$..lhs0,
             .s$..ddt,
             .s$..sens,
@@ -2867,6 +2876,13 @@ rxCompile.rxModelVars <- function(
   )
   if (is.null(.allModVars)) {
     stop("something went wrong in compilation")
+  }
+  # a cached DLL keeps the user-function record of the session that built it,
+  # naming an environment that is gone; this session's parse has the live one
+  .udfAddr <- as.character(names(.allModVars$udf)[is.na(.allModVars$udf)])
+  .udfAddr <- .udfAddr[!startsWith(.udfAddr, "model:")]
+  if (length(.udfAddr) > 0L && length(model$udf) > 0L && !is.environment(.udfEnv$envList[[.udfAddr[1]]])) {
+    .allModVars$udf <- model$udf
   }
   assign(.cDllFile, 0L, envir = .rxModels) ## Loaded model.
   ret <- suppressWarnings({
