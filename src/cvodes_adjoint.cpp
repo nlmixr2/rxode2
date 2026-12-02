@@ -613,7 +613,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         didEvent = 1;
       }
