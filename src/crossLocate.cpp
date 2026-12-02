@@ -58,7 +58,7 @@ static int rxCrossJump(rxCrossState *st, const rxCrossProbeVal &p, int k, int ne
   st->tau = t;
   st->dot = R_PosInf;
   st->m = p.m(k);
-  if (rxCrossHasCopies(st->m)) st->yAt.assign(y, y + neq);
+  if (rxCrossHasCopies(st->m)) rxMemAssign(crossState, st->yAt, y, y + neq);
   if (out != NULL) rxCrossFreeze(st->m, neq, y, out);
   return 1;
 }
@@ -109,7 +109,7 @@ static double rxCrossFindAll(rx_solving_options_ind *ind, int subj, int neq, dou
                              const rxCrossProbeVal &p1, const rxTteInteg &integ,
                              std::vector<double> &tau, int *used) {
   double best = R_PosInf;
-  tau.assign((size_t)p1.n, NA_REAL);
+  rxMemAssign(fixed, tau, (size_t)p1.n, NA_REAL);
   for (int k = 1; k <= p1.n; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     // g missing at xout still leaves a crossing the solver saw
@@ -168,7 +168,7 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
     std::vector<double> tmp(ys, ys + neq);
     integ(tmp.data(), xs, xout);
   }
-  _rxCrossEnd.assign(yout, yout + neq);
+  rxMemAssign(fixed, _rxCrossEnd, yout, yout + neq);
   _rxCrossEndSubj = subj;
   return used;
 }

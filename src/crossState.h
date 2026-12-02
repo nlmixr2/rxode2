@@ -27,7 +27,7 @@ struct rxCrossState {
     for (size_t i = 0; i < cand.size(); i++) {
       if (cand[i].second > t) cand[j++] = cand[i];
     }
-    cand.resize(j);
+    rxMemResize(fixed, cand, j);
   }
 };
 
