@@ -160,6 +160,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @author Matthew L. Fidler
 #' @keywords internal
 .rxFwdSensJacBlock <- function(model, state, params) {
+  if (!is.null(get0("..tlSens", envir = model, inherits = FALSE))) {
+    stop("dose-time terms: use the full Jacobian", call. = FALSE)
+  }
   .ns <- length(state)
   .np <- length(params)
   .fx <- function(i, j) get0(paste0("rx__df_", state[i], "_dy_", state[j], "__"), envir = model, inherits = FALSE)
@@ -169,8 +172,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
   # is bound under rx_SymPy_Res_* (#1359)
   .stateSe <- .rxSEres(state)
   .lines <- character(0)
+  .z <- model$..sensZero
+  .ssym <- function(k, p) if (.sn(k, p) %in% .z) symengine::S("0") else symengine::Symbol(.sn(k, p))
   .emit <- function(lhsSt, rhsSt, e) {
-    if (is.null(e)) {
+    if (is.null(e) || lhsSt %in% .z || rhsSt %in% .z) {
       return(invisible())
     }
     .txt <- rxode2::rxFromSE(e)
@@ -212,7 +217,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
         for (k in seq_along(.dF_X_k)) {
           .d <- .dF_X_k[[k]]
           if (!is.null(.d)) {
-            .term <- .d * symengine::Symbol(.sn(k, p))
+            .term <- .d * .ssym(k, p)
             .acc <- if (is.null(.acc)) .term else .acc + .term
           }
         }
@@ -270,17 +275,243 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .se
 }
 
+# symmetric: keep only d2/(dp dq) with p before q (every kept line references only kept
+# states); delay models keep the full grid for their augmentation.
+.rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
+  if (!isTRUE(symmetric) || !identical(vars, vars2) || length(model$..delayedStates)) {
+    return(grd)
+  }
+  .n1 <- length(state)
+  .n2 <- length(vars)
+  .i <- seq_len(nrow(grd)) - 1L
+  .keep <- (.i %/% .n1) %% .n2 <= .i %/% (.n1 * .n2)
+  grd[.keep, , drop = FALSE] # keeps each row's name in the full grid
+}
+
+# Pruning needs every jump/delay term to be visible in the RHS: refuse delay
+# models, mtime() (its parameter acts only through the runtime switch jump) and
+# modeled alag/F/rate/dur (dose jumps, fixed sens layout).
+.rxSensCanPrune <- function(model, state) {
+  if (
+    length(model$..delayedStates) > 0L ||
+      length(model$..mtimeOrd) > 0L ||
+      length(model$..mtimeVars) > 0L ||
+      length(model$..eventVars) > 0L
+  ) {
+    return(FALSE)
+  }
+  .dose <- paste0("rx_", rep(c("f", "lag", "rate", "dur"), each = length(state)), "_", state, "_")
+  !any(vapply(.dose, exists, logical(1), envir = model, inherits = FALSE))
+}
+
+# Structurally zero rows of a sensitivity grid: zero IC, no term left once this
+# order's sens symbols are 0, and depending only on zero rows (fixed point).
+# Binds each zero state and its d/dt symbol to 0 in model, substitutes them in
+# the kept RHS, records them in model$..sensZero and returns their names.
+.rxSensPrune <- function(model, grd, s0se) {
+  .n <- grd$ddS2
+  .s0 <- symengine::S("0")
+  .rhs <- lapply(grd$ddtS, get, envir = model, inherits = FALSE)
+  .dep <- lapply(.rhs, function(e) intersect(.rxEventSensFreeSyms(e), .n))
+  .sub <- function(e, syms) {
+    for (.d in syms) {
+      e <- symengine::subs(e, symengine::Symbol(.d), .s0)
+    }
+    e
+  }
+  .nz <- !is.na(s0se) |
+    vapply(seq_along(.rhs), function(i) paste(.sub(.rhs[[i]], .dep[[i]])) != "0", logical(1))
+  repeat {
+    .new <- !.nz & vapply(.dep, function(d) any(.nz[match(d, .n)]), logical(1))
+    if (!any(.new)) {
+      break
+    }
+    .nz <- .nz | .new
+  }
+  .zero <- .n[!.nz]
+  for (.i in which(!.nz)) {
+    assign(.n[.i], .s0, envir = model)
+    assign(grd$ddtS[.i], .s0, envir = model)
+  }
+  for (.i in which(.nz)) {
+    .z <- intersect(.dep[[.i]], .zero)
+    if (length(.z) > 0L) assign(grd$ddtS[.i], .sub(.rhs[[.i]], .z), envir = model)
+  }
+  assign("..sensZero", unique(c(model$..sensZero, .zero)), envir = model)
+  .zero
+}
+
+# Prune the structurally zero rows of a sensitivity grid when `prune` is TRUE
+# (see .rxSensPrune()); returns the grid, rhs and initial conditions to keep.
+.rxSensDrop <- function(model, grd, se, s0se, prune) {
+  .zero <- character(0)
+  ## the grid symbols were just rebound, so none of them is zero yet
+  assign("..sensZero", setdiff(model$..sensZero, grd$ddS2), envir = model)
+  if (isTRUE(prune) && .rxSensCanPrune(model, rxStateOde(model))) {
+    .zero <- .rxSensPrune(model, grd, s0se)
+    if (length(.zero) > 0L) {
+      .k <- !(grd$ddS2 %in% .zero)
+      se <- vapply(grd$ddtS[.k], function(x) as.character(get(x, envir = model)), character(1), USE.NAMES = FALSE)
+      grd <- grd[.k, , drop = FALSE]
+      s0se <- s0se[.k]
+    }
+  }
+  list(grd = grd, se = se, s0se = s0se, zero = .zero)
+}
+
+# tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -
+# tfirst()), and tad0()/tafd0() calls if symengine keeps them, in a symengine
+# expression, named by their printed form.
+.rxTlCalls <- function(e, acc = list()) {
+  if (symengine::get_type(e) == "FunctionSymbol") {
+    .nm <- as.character(e)
+    if (sub("\\(.*$", "", .nm) %in% c("tlast", "tlast0", "tfirst", "tfirst0", "tad0", "tafd0")) {
+      acc[[.nm]] <- e
+      return(acc)
+    }
+  }
+  .a <- symengine::get_args(e)
+  for (.i in seq_along(.a)) {
+    acc <- .rxTlCalls(.a[[.i]], acc)
+  }
+  acc
+}
+
+# The tlast()/tfirst() calls of the right-hand side whose dose time moves with
+# a calcSens parameter through a modeled alag().  Their sensitivities are the
+# dose-time slots `rx__tls_<i>__` the solver sets at each dose (_rxTlS() in
+# rxode2parseHandleEvid.h): slot k = 0-based state, ns for the any-state form,
+# plus ns + 1 for tfirst.  NULL when there is none.
+.rxTlSensInfo <- function(model, state, params) {
+  .ns <- length(state)
+  .lagDep <- vapply(
+    state,
+    function(.s) {
+      .l <- get0(paste0("rx_lag_", .s, "_"), envir = model, inherits = FALSE)
+      !is.null(.l) &&
+        any(vapply(
+          params,
+          function(.p) {
+            paste(symengine::D(.l, .rxSEres(.p))) != "0"
+          },
+          logical(1)
+        ))
+    },
+    logical(1)
+  )
+  if (!any(.lagDep)) {
+    return(NULL)
+  }
+  .calls <- list()
+  for (.s in state) {
+    .f <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
+    if (!is.null(.f) && grepl("tlast|tfirst|tad0|tafd0", as.character(.f))) {
+      .calls <- .rxTlCalls(.f, .calls)
+    }
+  }
+  .se <- .rxSEres(state)
+  .ret <- list()
+  for (.nm in names(.calls)) {
+    .arg <- sub("^[^(]*\\((.*)\\)$", "\\1", .nm)
+    .i <- if (.arg == "NaN") .ns + 1L else match(.arg, .se)
+    if (is.na(.i) || (.i <= .ns && !.lagDep[.i]) || (.i > .ns && !any(.lagDep))) {
+      next
+    }
+    # d(tad0)/d(tlast) = -1 once dosed; before, the slot is 0
+    .ret[[length(.ret) + 1L]] <- list(
+      call = .calls[[.nm]],
+      k = .i - 1L + if (startsWith(.nm, "tfirst") || startsWith(.nm, "tafd0")) .ns + 1L else 0L,
+      sgn = if (startsWith(.nm, "tad0") || startsWith(.nm, "tafd0")) -1 else 1
+    )
+  }
+  if (length(.ret) == 0L) {
+    return(NULL)
+  }
+  list(calls = .ret, ns = .ns, params = params)
+}
+
+# d(expr)/d(call) for a tlast()/tfirst() call
+.rxTlD <- function(expr, call) {
+  .z <- symengine::Symbol("rx_tlZ_")
+  symengine::subs(symengine::D(symengine::subs(expr, call, .z), .z), .z, call)
+}
+
+# First-order slot symbol of call `.c` for parameter index p (0-based); with
+# q (calcSens2 index, `np2` of them) the second-order one.
+.rxTlSym <- function(tl, c, p, q = NULL, np2 = 0L) {
+  .np <- length(tl$params)
+  .i <- if (is.null(q)) {
+    c$k * .np + p
+  } else {
+    2L * (tl$ns + 1L) * .np + c$k * .np * np2 + p * np2 + q
+  }
+  symengine::Symbol(sprintf("rx__tls_%d__", as.integer(.i)))
+}
+
+# Add the moving dose time to the sensitivity right-hand sides `.se` (rows of
+# `.grd`, rxExpandSens_() / rxExpandSens2_() order): first order
+# d(f)/d(tlast)*tau_p, second order, for g_q the first-order right-hand side,
+# d(g_q)/d(tlast)*tau_p + d(g_q)/d(tau_q)*tau_pq.
+.rxTlSensAugment <- function(model, grd, se, tl, state, vars, vars2 = NULL) {
+  .ns <- length(state)
+  .np <- length(vars)
+  ## row names hold the full-grid index (a symmetric grid keeps a subset)
+  .full <- as.integer(rownames(grd))
+  for (.i in seq_len(nrow(grd))) {
+    .i0 <- .full[.i] - 1L
+    .s <- state[.i0 %% .ns + 1L]
+    if (is.null(vars2)) {
+      .e <- get(paste0("rx__d_dt_", .s, "__"), envir = model)
+      .p <- .i0 %/% .ns
+    } else {
+      .p <- (.i0 %/% .ns) %% .np
+      .q <- vars2[.i0 %/% (.ns * .np) + 1L]
+      .e <- get(paste0("rx__d_dt_rx__sens_", .s, "_BY_", .q, "____"), envir = model)
+    }
+    .add <- NULL
+    for (.c in tl$calls) {
+      .t <- .rxTlD(.e, .c$call) * .c$sgn * .rxTlSym(tl, .c, .p)
+      if (!is.null(vars2)) {
+        .t <- .t +
+          symengine::D(.e, .rxTlSym(tl, .c, match(.q, vars) - 1L)) *
+            .rxTlSym(tl, .c, .p, match(.q, vars2) - 1L, length(vars2))
+      }
+      if (paste(.t) != "0") .add <- if (is.null(.add)) .t else .add + .t
+    }
+    if (!is.null(.add)) {
+      .v <- grd$ddtS[.i]
+      .new <- get(.v, envir = model) + .add
+      assign(.v, .new, envir = model)
+      se[.i] <- as.character(.new)
+    }
+  }
+  se
+}
+
 ## Assumes .rxJacobian called on model c(state,vars)
 #'  Sensitivity for model
 #'
 #' @param model symengine model environment
 #' @param vars Variables for single sensitivity
 #' @param vars2 if present, 2 parameter sensitivity
+#' @param vars3 if present, 3 parameter sensitivity
+#' @param symmetric for 2nd order with `vars2 == vars`, only build each
+#'   unordered pair once (`p` before `q` in `vars`).  The second-order
+#'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
+#'   duplicates; the kept states keep their names and equations.  Not used for
+#'   delay models.
+#' @param prune drop structurally zero sensitivity states (zero initial
+#'   condition, no direct parameter term, depending only on other zero states);
+#'   their symbols are bound to 0 in `model` and their names are added to
+#'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
+#'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
+#'   and models with mtime() or modeled alag/F/rate/dur.
 #' @return Sensitivity
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3) {
+.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE,
+                    prune = getOption("rxode2.sensPrune", FALSE)) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -306,6 +537,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
       .grd <- rxode2::rxExpandSens3_(.state, vars, vars2, vars3)
     } else if (!missing(vars2)) {
       .grd <- rxode2::rxExpandSens2_(.state, vars, vars2)
+      .grd <- .rxSensSymGrid(model, .grd, .state, vars, vars2, symmetric)
     } else {
       .grd <- rxode2::rxExpandSens_(.state, vars)
     }
@@ -330,7 +562,30 @@ rxExpandGrid <- function(x, y, type = 0L) {
       }
       rxTick()
     }
-    .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+    ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
+    .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
+    if (!is.null(.tl)) {
+      if (!missing(vars3)) {
+        stop(
+          "third-order sensitivities are not supported for a right-hand side using ",
+          "tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
+          call. = FALSE
+        )
+      }
+      .se <- .rxTlSensAugment(model, .grd, .se, .tl, .state, vars, if (missing(vars2)) NULL else vars2)
+    }
+    if (missing(vars2)) {
+      assign("..tlSens", .tl, envir = model)
+    }
+    .dr <- .rxSensDrop(model, .grd, .se, .s0se, prune)
+    .grd <- .dr$grd
+    .se <- .dr$se
+    .s0se <- .dr$s0se
+    ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
+    .ret <- character(0)
+    if (nrow(.grd) > 0L) {
+      .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+    }
     ## apply() named its result from the data frame's row names; keep that so
     ## downstream consumers see exactly what they saw before.
     names(.ret) <- rownames(.grd)
@@ -356,6 +611,9 @@ rxExpandGrid <- function(x, y, type = 0L) {
       ## without delay() terms.
       .ret <- .rxDelaySensAugment2(model, .ret, union(vars, vars2))
       assign("..sens2", .ret, envir = model)
+    }
+    if (isTRUE(prune)) {
+      attr(.ret, "sensZero") <- .dr$zero
     }
     rxProgressStop()
   } else {
@@ -553,7 +811,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
   promoteLinSens = TRUE,
   fullModel = FALSE,
   addProp = c("combined2", "combined1"),
-  pkTime = FALSE
+  pkTime = FALSE,
+  timeSwitch = FALSE
 ) {
   addProp <- match.arg(addProp)
   ## if (fullModel) {
@@ -571,7 +830,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## } else {
   ##   .malert("loading into {.pkg symengine} environment...")
   ## }
-  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime)
+  .newmod <- rxS(.newmod, doConst, promoteLinSens = promoteLinSens, pkTime = pkTime, timeSwitch = timeSwitch)
   if (length(.captures) > 0L) {
     .newmod$..capturedEvid <- .captures
     .newmod$..restoreLines <- .restoreAdaptiveDosing(.captures)
