@@ -1474,7 +1474,8 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // the model a driver's c_dydt integrates, as the caller named it (the keep store's key): rxSolve_() may
 // have replaced it by its Jacobian model
 static inline t_dydt rxDydtSource(t_dydt f) {
-  return f == dydt && rxJacSrcDydt != NULL ? rxJacSrcDydt : f;
+  if (f != dydt) return f;
+  return rxJacSrcDydt != NULL ? rxJacSrcDydt : dydt_global;   // `dydt` dispatches to the installed model
 }
 
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
