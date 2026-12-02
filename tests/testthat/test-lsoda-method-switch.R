@@ -14,7 +14,7 @@ rxTest({
     })
     .ev <- et(c(seq(0, 0.01, by = 1e-4), seq(0.02, 1, by = 0.01), 2:40))
     .s <- function(method) {
-      .o <- as.data.frame(rxSolve(.m, c(), .ev, method = method, atol = 1e-6, rtol = 1e-6, maxsteps = 1e6))
+      .o <- as.data.frame(rxSolve(.m, NULL, .ev, method = method, atol = 1e-6, rtol = 1e-6, maxsteps = 1e6))
       as.matrix(.o[, c("y1", "y2", "y3")])
     }
     .lib <- .s("liblsoda")
