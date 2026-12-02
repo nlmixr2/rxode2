@@ -270,7 +270,7 @@ jobs:
         with:
           # Pinned so CI and local `air format` agree; bump deliberately and
           # reformat in the same PR.
-          version: 0.11.0
+          version: 0.12.0
           check: "true"
 
       # C/C++ use the rxProtect guards, never raw PROTECT/UNPROTECT (CLAUDE.md).
