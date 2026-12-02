@@ -42,7 +42,7 @@ struct lsAdjStep {
   int seg;                    // segment index (a fresh liblsoda init starts a segment)
 };
 // A segment is a maximal run of accepted steps between liblsoda re-initialisations.
-// istateReset (default) resets ctx->state=1 after every interior dose/reset, so the
+// liblsoda resets ctx->state=1 after every interior dose/reset, so the
 // Nordsieck history restarts at order 1 with a fresh (t0,y0,h0) at each event -- the
 // trajectory is a chain of segments joined by state jumps.
 // A state-jump event at a segment start, reconstructed from the event table:
