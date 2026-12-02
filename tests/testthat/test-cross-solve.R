@@ -61,4 +61,11 @@ rxTest({
       expect_equal(.s$tDown, .down, tolerance = 1e-6, info = .m)
     }
   })
+
+  test_that("a crossing seen inside an interval counts when g is missing at its end", {
+    # g is NaN from x < 0.5 on (t > log(4)); it crosses at log(8/3)
+    m <- rxode2("d/dt(x) = -x; x(0) = 2; tc = crossTime(sqrt(x - 0.5) - 0.5, -1)")
+    .s <- suppressWarnings(rxSolve(m, et(c(0, 3)), atol = 1e-10, rtol = 1e-10))
+    expect_equal(.s$tc[2], log(8 / 3), tolerance = 1e-6)
+  })
 })
