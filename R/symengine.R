@@ -2093,11 +2093,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tlast0(", as.character(x[[2]]), "))"))
+    return(paste0("tad0(", as.character(x[[2]]), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
-  return(paste0("(t-tlast0())"))
+  return("tad0()")
 }
 
 .rxToSETad <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -2201,11 +2201,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     if (length(x[[2]]) != 1) {
       stop(as.character(x[[1]]), "() must be used with a state", call. = FALSE)
     }
-    return(paste0("(t-tfirst0(", as.character(x[[2]]), "))"))
+    return(paste0("tafd0(", as.character(x[[2]]), ")"))
   } else {
     stop(as.character(x[[1]]), "() can have 0-1 arguments", call. = FALSE)
   }
-  return(paste0("(t-tfirst0())"))
+  return("tafd0()")
 }
 
 .rxToSETlastOrTfirst <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -4674,7 +4674,13 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         )
         return(.ret)
       } else if (
-        any(paste(.ret0[[1]]) == c("tlast", "tfirst", "dose", "podo", "tlast0", "tfirst0", "first0", "dose0", "podo0"))
+        any(
+          paste(.ret0[[1]]) ==
+            c(
+              "tlast", "tfirst", "dose", "podo", "tlast0", "tfirst0", "first0",
+              "dose0", "podo0", "tad0", "tafd0"
+            )
+        )
       ) {
         if (length(.ret0) == 1L) {
           return(paste0(.ret0[[1]], "()"))
