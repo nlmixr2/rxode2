@@ -5839,7 +5839,7 @@ static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t
 
 // the call of rxLsodaTo0 as the continuous adjoint's history sees it: replayed from the kept solve of the
 // subject, or solved and (a plain keep solve) kept
-static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
+static inline __attribute__((always_inline)) void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                              double tout, double tcrit, rx_solving_options_ind *ind) {
   if (!rkContRec()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
   const int st0 = ctx->state;
@@ -7856,7 +7856,7 @@ static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
 
 // continuous seeded adjoint: the one place every solver's interval passes -- the history's start and end
 // points around it (the accepted steps in between come from the solvers' own step hooks)
-static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
+static inline __attribute__((always_inline)) int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                           double xp, double xout, double *yp,
                           int *istate, int itol, int eff, int *iRec, void *ctx,
