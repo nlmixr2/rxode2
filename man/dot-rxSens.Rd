@@ -9,6 +9,7 @@
   vars,
   vars2,
   vars3,
+  symmetric = FALSE,
   prune = getOption("rxode2.sensPrune", FALSE)
 )
 }
@@ -20,6 +21,12 @@
 \item{vars2}{if present, 2 parameter sensitivity}
 
 \item{vars3}{if present, 3 parameter sensitivity}
+
+\item{symmetric}{for 2nd order with \code{vars2 == vars}, only build each
+unordered pair once (\code{p} before \code{q} in \code{vars}).  The second-order
+sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
+duplicates; the kept states keep their names and equations.  Not used for
+delay models.}
 
 \item{prune}{drop structurally zero sensitivity states (zero initial
 condition, no direct parameter term, depending only on other zero states);

@@ -5115,6 +5115,7 @@ rxSolve.default <- function(
     } else if (inherits(params, "data.frame")) {
       params
     }
+    .rxSensSymmetricGuard(object, .guardEv)
     .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     if (.isSer) {

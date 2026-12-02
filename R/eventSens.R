@@ -2169,6 +2169,61 @@
   .e
 }
 
+#' Refuse symmetric second-order sensitivity models where event jumps need them
+#'
+#' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
+#' sensitivities of the unordered pairs only, so its second-order states are
+#' not the full `(p, q)` grid the event jump code addresses.  That code would
+#' leave the second-order states wrong (silently) for
+#' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
+#' * a modeled `f()`/`alag()`/`rate()`/`dur()` or an `mtime()` (second-order
+#'   jump skipped).
+#' So refuse them.  A compartment turn-off (negative `cmt`) strides over every
+#' state and stays exact.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensSymmetricGuard <- function(object, events) {
+  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
+  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
+    return(invisible(NULL))
+  }
+  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  .map2 <- .map$map2
+  if (is.null(.map2) || nrow(.map2) == 0L) {
+    return(invisible(NULL))
+  }
+  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror
+  .key <- paste(.map2$state, .map2$p, .map2$q)
+  if (all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+    return(invisible(NULL))
+  }
+  .what <- NULL
+  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
+    .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
+    .what <- "mtime()"
+  } else if (inherits(events, "data.frame")) {
+    .nm <- tolower(names(events))
+    .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+    if (any(.rxSensGuardEvid(.ev) %in% c(5L, 6L))) {
+      .what <- "replace/multiply (evid 5/6) records"
+    }
+  }
+  if (is.null(.what)) {
+    return(invisible(NULL))
+  }
+  stop(
+    "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
+    "which are not supported with ",
+    .what,
+    "; rebuild the model with `symmetric = FALSE`",
+    call. = FALSE
+  )
+}
+
 #' Refuse pruned sensitivity models for events that need jump sensitivities
 #'
 #' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
