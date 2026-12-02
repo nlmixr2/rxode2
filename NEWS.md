@@ -2,6 +2,12 @@
 
 ## New features
 
+- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
+  FOCEi inner model) with one LU of the state Jacobian per step instead of
+  the dense LU of the whole state + sensitivity system: the sensitivity
+  Jacobian is block lower triangular with the state Jacobian on its
+  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
+  faster; solves without sensitivities are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
@@ -431,6 +437,12 @@
 
 ## Bug fixes
 
+- `"ros4"` keeps its order 4 when the right-hand side depends on time,
+  through `t` in `d/dt()` or an interpolated covariate.  It was first order
+  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
+  that term's `d4` coefficient wrong.  The term is a forward difference in
+  time, taken only when `d/dt()` can depend on time, so autonomous models
+  give the same results as before.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
