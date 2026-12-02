@@ -591,4 +591,35 @@ rxTest({
       "occasion variable 'occ' must use 'locf' interpolation, not 'midpoint'"
     )
   })
+
+  test_that("a nesting variable with no levels is an error naming it", {
+    # without levels the expansion would emit `iov.cl=` with no terms, which
+    # failed as a model syntax error at the statement after it
+    .ui <- .occNoMutateUi()
+    .om <- lotri(lotri(eta.v ~ 0.1) | id(nu = 100), lotri(iov.cl ~ 0.1) | occ(nu = 100))
+    .d <- .occNoMutateData("integer")
+    .ni <- nestingInfo_(.om, .d[0, ])
+    expect_identical(.ni$above, c(occ = 0L))
+    expect_error(
+      rxExpandNesting(.ui$simulationModel, .ni),
+      "nesting variable 'occ' has no levels in the data",
+      fixed = TRUE
+    )
+    # the same guard on the subject-level (eta) branch
+    .ni <- nestingInfo_(.om, .d)
+    expect_identical(.ni$below, c(occ = 2L))
+    .ni$below[] <- 0L
+    expect_error(
+      rxExpandNesting(.ui$simulationModel, .ni),
+      "nesting variable 'occ' has no levels in the data",
+      fixed = TRUE
+    )
+    # an occasion factor that is NA in every row has no levels
+    .d$occ <- factor(rep(NA_character_, nrow(.d)))
+    expect_error(
+      suppressMessages(rxSolve(.occNoMutateUi, .d)),
+      "nesting variable 'occ' has no levels in the data",
+      fixed = TRUE
+    )
+  })
 })

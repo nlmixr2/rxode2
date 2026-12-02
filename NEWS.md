@@ -978,6 +978,9 @@
   in event table or input data" and no warning; with an occasion eta
   (`| OCC`) it reported a model syntax error.  A chunked solve (`file=`)
   still returns an empty result (#2095).
+- A nesting variable with no levels in the data, such as an occasion factor
+  that is `NA` in every row, is now an error naming it instead of a model
+  syntax error.
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
