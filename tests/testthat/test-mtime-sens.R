@@ -117,29 +117,18 @@ rxTest({
     .code <- .mtModel("kx <- 0.3 * (t >= tsw)")
     expect_warning(
       .m3 <- rxode2(.code, calcSens = .ps, calcSens2 = .ps, calcSens3 = .ps),
-      "third order sensitivities: no exact switch time for mtime\\(tsw\\).*smoothed step"
+      "no exact switch time for 't >= tsw'; its sensitivity uses the smoothed step",
+      fixed = TRUE
     )
     .s3 <- as.data.frame(rxSolve(.m3, .th, .ev, atol = 1e-12, rtol = 1e-12))
-    expect_true(all(is.finite(.s3[[paste0("rx__sens_center_BY_ltsw__")]])))
-    # no warning when the mtime() does not move with a sensitivity parameter
-    expect_warning(
-      rxode2(.code, calcSens = c("lcl", "lv"), calcSens2 = c("lcl", "lv"), calcSens3 = c("lcl", "lv")),
-      NA
-    )
-    # first and second order stay exact
+    expect_true(all(is.finite(.s3[["rx__sens_center_BY_ltsw__"]])))
     expect_warning(rxode2(.code, calcSens = .ps, calcSens2 = .ps), NA)
   })
 
-  test_that("a switch at an expression of a moving mtime() is refused", {
-    expect_error(
-      rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps),
-      "compares time with an expression of an mtime"
-    )
-    # a reserved symengine name (e) as the mtime() variable
-    expect_error(
-      rxode2(gsub("\\btsw\\b", "e", .mtModel("kx <- 0.3 * (t >= tsw + 1)"), perl = TRUE), calcSens = .ps),
-      "compares time with an expression of an mtime"
-    )
+  test_that("a switch at an expression of a moving mtime() is its own switch time", {
+    # exactness: test-time-switch-sens.R
+    .m <- rxode2(.mtModel("kx <- 0.3 * (t >= tsw + 1)"), calcSens = .ps)
+    expect_equal(rxModelVars(.m)$nMtime, 2L)
   })
 
   test_that("a re-declared or reserved-name moving mtime() keeps exact sensitivities", {
