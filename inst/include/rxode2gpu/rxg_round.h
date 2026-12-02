@@ -32,8 +32,15 @@
 #define RXG_INIT_HIST 2 // restart the delay() history at t0 from y
 // ad/ai: the AutoSwitch state per subject; ai[RXG_AI_SEEN] is 1 once the
 // subject has run a round (its states are valid), so a subject's first
-// round starts fresh even without RXG_INIT_* bits
-#define RXG_AD 4
+// round starts fresh even without RXG_INIT_* bits.  A model with rxg_pre()
+// keeps the subject's values after the AutoSwitch state (RXG_AD_PRE): 1 once
+// filled, the RXG_NKEY parameters they were computed from, and the values.
+#define RXG_AD_PRE 4
+#if RXG_NPRE > 0
+#define RXG_AD (RXG_AD_PRE + 1 + RXG_NKEY + RXG_NPRE)
+#else
+#define RXG_AD RXG_AD_PRE
+#endif
 #define RXG_AI_SEEN 7
 #define RXG_AI 8
 // hs: the delay() history header per subject (records in hrec)
@@ -48,7 +55,8 @@
 #define RXG_OI_SWITCHMAX 4
 #define RXG_OI_STIFFFIRST 5
 #define RXG_OI_HCAP 6   // history records per subject
-#define RXG_OI 7
+#define RXG_OI_PRE 7    // 0: every evaluation computes every line (rxg_pre() unused)
+#define RXG_OI 8
 
 RXG_FN void _rxg_autoLoad(rxg_auto *a, RXG_GLOBAL const double *d,
                           RXG_GLOBAL const int *k) {
@@ -155,18 +163,33 @@ RXG_FN void _rxg_roundCtx(rxg_ctx *c, int i, RXG_GLOBAL const double *rd,
     }
     if (same) c->covType = 0;
   }
+}
+
 #if RXG_NPRE > 0
-  // the units whose parameters hold over the interval, computed once here
+// The rxg_pre() values of the units whose parameters hold over the interval:
+// the subject's values (ps, RXG_AD_PRE of its ad) while their parameters are
+// the ones they were computed from, otherwise computed and kept.  fresh: a new
+// subject (or restarted state); on: oi[RXG_OI_PRE]
+RXG_FN void _rxg_preSubj(rxg_ctx *c, RXG_GLOBAL double *ps, int fresh, int on) {
+  if (!on) return;
   rxg_preOk(c);
   int any = 0;
   for (int k = 0; k < RXG_NPREU; k++) any |= c->preOk[k];
-  if (any) {
-    double y0[RXG_NEQ1];
-    for (int j = 0; j < RXG_NEQ1; j++) y0[j] = 0.0;
-    rxg_pre(c->t0, y0, y0, c, c->pre);
+  if (!any) return;
+  RXG_GLOBAL double *key = ps + 1;
+  RXG_GLOBAL double *val = ps + 1 + RXG_NKEY;
+  if (!fresh && ps[0] == 1.0 && rxg_preKeySame(c, key)) {
+    for (int j = 0; j < RXG_NPRE; j++) c->pre[j] = val[j];
+    return;
   }
-#endif
+  double y0[RXG_NEQ1];
+  for (int j = 0; j < RXG_NEQ1; j++) y0[j] = 0.0;
+  rxg_pre(c->t0, y0, y0, c, c->pre);
+  rxg_preKeySave(c, key);
+  for (int j = 0; j < RXG_NPRE; j++) val[j] = c->pre[j];
+  ps[0] = 1.0;
 }
+#endif
 
 RXG_FN void _rxg_roundOpt(rxg_opt *o, RXG_GLOBAL const double *od,
                           RXG_GLOBAL const int *oi, double tolf) {
@@ -217,6 +240,9 @@ RXG_FN void rxg_round1(int i, RXG_GLOBAL double *y, RXG_GLOBAL double *rd,
   } else {
     _rxg_autoLoad(&a, ads, ais);
   }
+#if RXG_NPRE > 0
+  _rxg_preSubj(&c, ads + RXG_AD_PRE, (init & RXG_INIT_AUTO) != 0, oi[RXG_OI_PRE]);
+#endif
 #if RXG_HAS_DELAY
   rxg_hist hist;
   int cap = oi[RXG_OI_HCAP];
