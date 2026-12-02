@@ -1537,13 +1537,79 @@ static inline int _esEv3Hc(const double *h, int ns, int k) {
   return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
 }
 
+// x_tt and x_tta, a != c0: c0 in time's place
+static inline int _esEv3SideXtt(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
+                                double *y, int neq, double *w, double *e,
+                                rx_solving_options_ind *ind) {
+  int ns = tr->ns, np = tr->np, c0 = tr->c0;
+  for (int z = 0; z < 2; z++) {
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int k = 0; k < ns; k++) w[ns + c0 * ns + k] = z ? 0.0 : sd->E0[k];
+    for (int a = 0; a < np; a++) {
+      if (a == c0) continue;
+      _esEv3Put(w, tr->hc + (size_t)a * 2 * ns, ns, z ? NULL : sd->E0 + ns + a * ns);
+    }
+    if (!_esRhsFull(id, xout, w, neq, e + z * neq, ind)) return 0;
+  }
+  for (int k = 0; k < ns; k++) sd->X2[k] = e[ns + c0 * ns + k] - e[neq + ns + c0 * ns + k];
+  for (int a = 0; a < np; a++) {
+    if (a == c0) continue;
+    const double *h = tr->hc + (size_t)a * 2 * ns;
+    for (int k = 0; k < ns; k++) {
+      int c = _esEv3Hc(h, ns, k);
+      sd->Xa[a * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
+    }
+  }
+  return 1;
+}
+
+// x_tta, a = c0: c1 in time's place (hb the (c1, c0), (c0, c1) compartments)
+static inline int _esEv3SideXtaC0(const _esEv3Tr *tr, _esEv3Side *sd, const double *hb,
+                                  int id, double xout, double *y, int neq, double *w,
+                                  double *e, rx_solving_options_ind *ind) {
+  int ns = tr->ns, c0 = tr->c0, c1 = tr->c1;
+  for (int z = 0; z < 2; z++) {
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int k = 0; k < ns; k++) w[ns + c1 * ns + k] = z ? 0.0 : sd->E0[k];
+    _esEv3Put(w, hb, ns, z ? NULL : sd->E0 + ns + c0 * ns);
+    if (!_esRhsFull(id, xout, w, neq, e + z * neq, ind)) return 0;
+  }
+  for (int k = 0; k < ns; k++) {
+    int c = _esEv3Hc(hb, ns, k);
+    sd->Xa[c0 * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
+  }
+  return 1;
+}
+
+// x_ttt = E(x_t, x_t, x_tt) - E(x_t, 0, 0) - E(0, x_t, 0) + E(0, 0, 0),
+// E(a, b, v) the (c0, c1) row at S_c0 = a, S_c1 = b, S_c0c1 = v
+static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const double *hb,
+                                 int id, double xout, double *y, int neq, double *w,
+                                 double *e, rx_solving_options_ind *ind) {
+  int ns = tr->ns, c0 = tr->c0, c1 = tr->c1;
+  for (int z = 0; z < 4; z++) {
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int k = 0; k < ns; k++) {
+      w[ns + c0 * ns + k] = (z < 2) ? sd->E0[k] : 0.0;
+      w[ns + c1 * ns + k] = (z == 0 || z == 2) ? sd->E0[k] : 0.0;
+    }
+    _esEv3Put(w, hb, ns, z ? NULL : sd->X2);
+    if (!_esRhsFull(id, xout, w, neq, e + z * neq, ind)) return 0;
+  }
+  for (int k = 0; k < ns; k++) {
+    int c = _esEv3Hc(hb, ns, k);
+    sd->X3[k] = (c >= 0) ? e[c] - e[neq + c] - e[2 * neq + c] + e[3 * neq + c] : 0.0;
+  }
+  return 1;
+}
+
 // time derivatives of one side: y the hierarchy, ir its infusion rates (NULL:
 // IR as is); mv = 0 stops at the right-hand side.  w (neq) and e (4*neq)
 // scratch.
 static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                                  double *y, double *IR, const double *ir, int neq, int mv,
                                  double *w, double *e, rx_solving_options_ind *ind) {
-  int ns = tr->ns, np = tr->np, c0 = tr->c0, c1 = tr->c1, ok;
+  int ns = tr->ns, c1 = tr->c1, ok;
   double *save = NULL;
   if (ir != NULL) {
     save = (double*) malloc((size_t)neq * sizeof(double));
@@ -1554,57 +1620,9 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
   if (ok && mv) {
     const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
-    // x_tt and x_tta, a != c0: c0 in time's place
-    for (int z = 0; z < 2 && ok; z++) {
-      memcpy(w, y, (size_t)neq * sizeof(double));
-      for (int k = 0; k < ns; k++) w[ns + c0 * ns + k] = z ? 0.0 : sd->E0[k];
-      for (int a = 0; a < np; a++) {
-        if (a == c0) continue;
-        _esEv3Put(w, tr->hc + (size_t)a * 2 * ns, ns, z ? NULL : sd->E0 + ns + a * ns);
-      }
-      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
-    }
-    if (ok) {
-      for (int k = 0; k < ns; k++) sd->X2[k] = e[ns + c0 * ns + k] - e[neq + ns + c0 * ns + k];
-      for (int a = 0; a < np; a++) {
-        if (a == c0) continue;
-        const double *h = tr->hc + (size_t)a * 2 * ns;
-        for (int k = 0; k < ns; k++) {
-          int c = _esEv3Hc(h, ns, k);
-          sd->Xa[a * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
-        }
-      }
-    }
-    // x_tta, a = c0: c1 in time's place
-    for (int z = 0; z < 2 && ok; z++) {
-      memcpy(w, y, (size_t)neq * sizeof(double));
-      for (int k = 0; k < ns; k++) w[ns + c1 * ns + k] = z ? 0.0 : sd->E0[k];
-      _esEv3Put(w, hb, ns, z ? NULL : sd->E0 + ns + c0 * ns);
-      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
-    }
-    if (ok) {
-      for (int k = 0; k < ns; k++) {
-        int c = _esEv3Hc(hb, ns, k);
-        sd->Xa[c0 * ns + k] = (c >= 0) ? e[c] - e[neq + c] : 0.0;
-      }
-    }
-    // x_ttt = E(x_t, x_t, x_tt) - E(x_t, 0, 0) - E(0, x_t, 0) + E(0, 0, 0),
-    // E(a, b, v) the (c0, c1) row at S_c0 = a, S_c1 = b, S_c0c1 = v
-    for (int z = 0; z < 4 && ok; z++) {
-      memcpy(w, y, (size_t)neq * sizeof(double));
-      for (int k = 0; k < ns; k++) {
-        w[ns + c0 * ns + k] = (z < 2) ? sd->E0[k] : 0.0;
-        w[ns + c1 * ns + k] = (z == 0 || z == 2) ? sd->E0[k] : 0.0;
-      }
-      _esEv3Put(w, hb, ns, z ? NULL : sd->X2);
-      ok = _esRhsFull(id, xout, w, neq, e + z * neq, ind);
-    }
-    if (ok) {
-      for (int k = 0; k < ns; k++) {
-        int c = _esEv3Hc(hb, ns, k);
-        sd->X3[k] = (c >= 0) ? e[c] - e[neq + c] - e[2 * neq + c] + e[3 * neq + c] : 0.0;
-      }
-    }
+    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXttt(tr, sd, hb, id, xout, y, neq, w, e, ind);
   }
   if (save != NULL) {
     memcpy(IR, save, (size_t)neq * sizeof(double));
@@ -1805,6 +1823,52 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 #define _ES_WIN_DDUR 2
 #define _ES_WIN_MRATE 3
 #define _ES_WIN_MDUR 4
+// first and second derivatives of the modeled rate() (K = 2) or dur() (K = 3)
+static inline void _esEv3WinQTables(int K, int id, double xout, double *y0,
+                                    double *Q1, double *Q2) {
+  if (K == 2) {
+    if (dRateEs != NULL) dRateEs(id, xout, y0, Q1);
+    if (d2RateEs != NULL) d2RateEs(id, xout, y0, Q2);
+  } else if (K == 3) {
+    if (dDurEs != NULL) dDurEs(id, xout, y0, Q1);
+    if (d2DurEs != NULL) d2DurEs(id, xout, y0, Q2);
+  }
+}
+
+// h = F/Q (modeled kinds), from F = h*Q; sets Qv[0] and F[0]
+static inline void _esEv3WinH(double Q, double a, double af, double *F, double *Qv,
+                              double *h) {
+  Qv[0] = Q;
+  F[0] = (a != 0.0) ? af / a : 0.0;
+  for (int m = 0; m < 8; m++) {
+    double acc = F[m];
+    for (int q = 0; q < m; q++) if ((q & m) == q) acc -= h[q] * Qv[m ^ q];
+    h[m] = (Q != 0.0) ? acc / Q : 0.0;
+  }
+}
+
+// mask m of the window's forcing r and (at the stop) event time tau
+static inline void _esEv3WinKind(int kind, int stop, int m, double a, const double *F,
+                                 const double *Qv, const double *h, double *tau,
+                                 double *r) {
+  switch (kind) {
+  case _ES_WIN_DRATE:
+    if (stop) tau[m] += a * F[m];
+    break;
+  case _ES_WIN_DDUR:
+    r[m] = a * F[m];
+    break;
+  case _ES_WIN_MRATE:
+    r[m] = Qv[m];
+    if (stop) tau[m] += a * h[m];
+    break;
+  case _ES_WIN_MDUR:
+    r[m] = a * h[m];
+    if (stop) tau[m] += Qv[m];
+    break;
+  }
+}
+
 // ev3 at a window switch (see _esWindow2 for kind / a / af / R): the state is
 // continuous (z = u); tau = t0 + alag (+ the duration at the stop), the
 // forcing R; its third derivatives are added to the slots' forcing.  `pre`
@@ -1828,13 +1892,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
     if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
     if (dF != NULL) dF(id, xout, y0, F1);
     if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
-    if (K == 2) {
-      if (dRateEs != NULL) dRateEs(id, xout, y0, Q1);
-      if (d2RateEs != NULL) d2RateEs(id, xout, y0, Q2);
-    } else if (K == 3) {
-      if (dDurEs != NULL) dDurEs(id, xout, y0, Q1);
-      if (d2DurEs != NULL) d2DurEs(id, xout, y0, Q2);
-    }
+    _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
     double sgn = stop ? -1.0 : 1.0;
     for (int s = 0; s < n3; s++) {
       const double *sl = _esEv3Sl(&tr, s);
@@ -1844,33 +1902,11 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
       _esEv3Q(&tr, sl, s, cmt, F1, F2, tr.buf, 0, F);
       for (int m = 0; m < 8; m++) Qv[m] = h[m] = r[m] = 0.0;
       if (K >= 0) {
-        // h = F/Q (modeled kinds), from F = h*Q
         _esEv3Q(&tr, sl, s, cmt, Q1, Q2, tr.buf, K, Qv);
-        Qv[0] = Q;
-        F[0] = (a != 0.0) ? af / a : 0.0;
-        for (int m = 0; m < 8; m++) {
-          double acc = F[m];
-          for (int q = 0; q < m; q++) if ((q & m) == q) acc -= h[q] * Qv[m ^ q];
-          h[m] = (Q != 0.0) ? acc / Q : 0.0;
-        }
+        _esEv3WinH(Q, a, af, F, Qv, h);
       }
       for (int m = 1; m < 8; m++) {
-        switch (kind) {
-        case _ES_WIN_DRATE:
-          if (stop) tau[m] += a * F[m];
-          break;
-        case _ES_WIN_DDUR:
-          r[m] = a * F[m];
-          break;
-        case _ES_WIN_MRATE:
-          r[m] = Qv[m];
-          if (stop) tau[m] += a * h[m];
-          break;
-        case _ES_WIN_MDUR:
-          r[m] = a * h[m];
-          if (stop) tau[m] += Qv[m];
-          break;
-        }
+        _esEv3WinKind(kind, stop, m, a, F, Qv, h, tau, r);
         g[m] = 0.0;
       }
       g[0] = 0.0;
