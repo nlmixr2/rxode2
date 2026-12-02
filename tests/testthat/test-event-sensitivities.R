@@ -2670,4 +2670,51 @@ rxTest({
       }
     }
   })
+
+  test_that("second-order sensitivities of overlapping modeled-duration / modeled-rate infusions match FD", {
+    # Two infusions into the same compartment overlap: the first one stops
+    # after the second one has started.  The stop's second-order window must
+    # use the amount of the infusion it ends, not the last dose into the
+    # compartment.
+    .mk <- function(line) {
+      sprintf("
+        ka <- exp(tka + eta_ka); cl <- exp(tcl); v <- exp(tv)
+        %s
+        d/dt(depot)   <- -ka * depot
+        d/dt(central) <-  ka * depot - cl / v * central
+      ", line)
+    }
+    .pars <- c("eta_ka", "eta_r")
+    .cases <- list(
+      dur = list(.mk("dur(depot) <- exp(tr + eta_r)"), -2),
+      rate = list(.mk("rate(depot) <- exp(tr + eta_r)"), -1)
+    )
+    .tr <- c(dur = 1.4, rate = 3.5)
+    for (.nm in names(.cases)) {
+      .e <- et(amt = 320, cmt = "depot", rate = .cases[[.nm]][[2]]) |>
+        et(amt = 128, time = 1, cmt = "depot", rate = .cases[[.nm]][[2]]) |>
+        et(c(0.5, 2, 3.5, 5, 7, 12, 24))
+      .p <- c(tka = 0.45, tcl = 1, tv = 3.45, tr = .tr[[.nm]], eta_ka = 0.1, eta_r = 0.05)
+      .m <- rxode2(.cases[[.nm]][[1]], calcSens = .pars, calcSens2 = .pars)
+      .f <- function(pp) {
+        as.data.frame(rxSolve(.m, .e, pp, atol = 1e-12, rtol = 1e-12, method = "dop853", returnType = "data.frame"))
+      }
+      .s <- .f(.p)
+      for (.q in .pars) {
+        .p1 <- .p
+        .p1[.q] <- .p1[.q] + 1e-5
+        .p2 <- .p
+        .p2[.q] <- .p2[.q] - 1e-5
+        .f1 <- .f(.p1)
+        .f2 <- .f(.p2)
+        for (.r in .pars) {
+          .n1 <- paste0("rx__sens_central_BY_", .r, "__")
+          .fd <- (.f1[[.n1]] - .f2[[.n1]]) / 2e-5
+          .n2 <- paste0("rx__sens_central_BY_", .r, "_BY_", .q, "__")
+          if (is.null(.s[[.n2]])) .n2 <- paste0("rx__sens_central_BY_", .q, "_BY_", .r, "__")
+          expect_equal(.s[[.n2]], .fd, tolerance = 1e-6, info = paste(.nm, .r, .q))
+        }
+      }
+    }
+  })
 })

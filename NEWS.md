@@ -431,6 +431,10 @@
 
 ## Bug fixes
 
+- Second-order event ("jump") sensitivities of overlapping modeled-rate or
+  modeled-duration infusions into one compartment are exact again: the stop of
+  the earlier infusion used the amount of the later one (the last dose into the
+  compartment) instead of its own.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
