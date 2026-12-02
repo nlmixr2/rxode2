@@ -451,6 +451,10 @@
   exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
   the steady-state infusion, so the sensitivity wrt the `f()` parameter was
   wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
+- Forward event sensitivities of a steady-state infusion longer than `ii`
+  (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
+  modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
+  windows carried no sensitivity jump or forcing removal.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of

@@ -2372,6 +2372,56 @@ rxTest({
     chk(et(amt = 100, dur = 2.5, cmt = "center", ss = 1, ii = 12) |> et(ts)) # fixed duration
   })
 
+  test_that("steady-state infusion longer than ii: forward jump-sensitivities match FD", {
+    # solveSSinfLargeDur superposes overlapping windows and ends them with pushed
+    # fixed-rate stops; each stop needs its window's jump (f() or modeled dur()/rate()
+    # moving the stop) and its share of the sensitivity forcing removed.
+    p0 <- c(cl = 3.5, v = 25, tf = 0.2, tr = 0)
+    .tr <- function(x) {
+      q <- p0
+      q[["tr"]] <- x
+      q
+    }
+    Fv <- 1 / (1 + exp(-0.2))
+    body <- "d/dt(center) <- -cl / v * center"
+    Fth <- "f(center) <- 1 / (1 + exp(-tf))"
+    ts <- c(0.5, 1.7, 3.3, 5, 7.7, 9, 11.5, 13.1, 15.2, 19, 23, 27.3, 31, 37, 45)
+    .sol <- function(m, ev, pp) as.data.frame(suppressWarnings(rxSolve(m, ev, params = pp, atol = 1e-11, rtol = 1e-11)))
+    chk <- function(mt, cs, p, ev) {
+      mb <- rxode2(mt)
+      f <- .sol(rxode2(mt, calcSens = cs, eventSens = "jump"), ev, p)
+      for (pn in cs) {
+        .d <- function(h) {
+          pp <- pm <- p
+          pp[pn] <- pp[pn] + h
+          pm[pn] <- pm[pn] - h
+          (.sol(mb, ev, pp)$center - .sol(mb, ev, pm)$center) / (2 * h)
+        }
+        fd <- (4 * .d(5e-4) - .d(1e-3)) / 3
+        expect_equal(f[[sprintf("rx__sens_center_BY_%s__", pn)]], fd, tolerance = 1e-5, label = pn)
+      }
+    }
+    for (mult in c(1.5, 3.2)) {
+      dur <- mult * 12
+      r <- Fv * 100 / dur
+      ss <- function(...) et(amt = 100, cmt = "center", ss = 1, ii = 12, ...)
+      chk(paste(Fth, body, sep = "\n"), c("tf", "cl"), p0, ss(rate = r) |> et(ts)) # fixed rate
+      chk(paste(Fth, body, sep = "\n"), c("tf", "cl"), p0, ss(dur = dur) |> et(ts)) # fixed duration
+      chk(paste("f(center) <- 0.55", body, sep = "\n"), "cl", p0, ss(rate = 55 / dur) |> et(ts)) # constant F
+      chk(paste(Fth, "dur(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), .tr(log(dur)),
+          ss(rate = -2) |> et(ts))
+      chk(paste(Fth, "rate(center) <- exp(tr)", body, sep = "\n"), c("tf", "tr"), .tr(log(r)),
+          ss(rate = -1) |> et(ts))
+    }
+    # ss = 2, and a later dose while the pushed stops are pending
+    mt <- paste(Fth, body, sep = "\n")
+    r <- Fv * 100 / 18
+    chk(mt, "tf", p0, et(amt = 100, rate = r, cmt = "center", ss = 2, ii = 12) |> et(ts))
+    chk(mt, "tf", p0, et(amt = 100, rate = r, cmt = "center", ss = 1, ii = 12, addl = 1) |> et(ts))
+    chk(mt, "tf", p0, et(amt = 100, rate = r, cmt = "center", ss = 1, ii = 12) |>
+          et(amt = 100, rate = r, time = 7, cmt = "center") |> et(ts))
+  })
+
   test_that("dose-history functions (tad/tlast/tafd/tfirst) with a modeled alag load and match finite differences", {
     pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0, tcl = log(2), tv = log(10))
     e <- et(amt = 50, cmt = "central") |>

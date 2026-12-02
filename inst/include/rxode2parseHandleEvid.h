@@ -474,7 +474,7 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
 // record) and the rate it added, so both can be removed; returns 0 when none
 // were recorded.
 static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
-                                double *rate, double *sens, int ns) {
+                                double *rate, double *sens, int ns, int keep) {
   int w = 2 + ns;
   for (int j = 0; j < ind->infDurOnN; j++) {
     double *e = ind->infDurOn + w*j;
@@ -489,6 +489,7 @@ static inline int popInfDurOnSS(rx_solving_options_ind *ind, int cmt,
     if (c != cmt || whI != EVIDF_INF_DUR) continue;
     *rate = e[1];
     if (sens != NULL) for (int k = 0; k < ns; k++) sens[k] = e[2+k];
+    if (keep) return 1; // the overlapping windows share this start record
     ind->infDurOnN--;
     memcpy(e, ind->infDurOn + w*ind->infDurOnN, w*sizeof(double));
     return 1;
@@ -1443,6 +1444,11 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 #define _ES_WIN_DDUR 2
 #define _ES_WIN_MRATE 3
 #define _ES_WIN_MDUR 4
+// A steady-state infusion re-expressed as pushed fixed-rate stops arms one
+// marker (cmt) for _esSSOffN stops; disarm after the last.
+static inline void _esSSOffDone(int *marker) {
+  if (--_esSSOffN <= 0) *marker = -1;
+}
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
                               double a, double af, double *pre, double tF) {
@@ -2269,7 +2275,9 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _infDurOnNs();
         double _rateOn;
         double *_esB = (_ns > 0) ? (double*) calloc((size_t)_ns, sizeof(double)) : NULL;
-        if (popInfDurOnSS(ind, cmt, &_rateOn, _esB, _ns)) {
+        // overlapping windows (dur > ii) pop one start entry: keep it until the last stop
+        if (popInfDurOnSS(ind, cmt, &_rateOn, _esB, _ns, _esSSOffN > 1)) {
+          if (_esSSOffN > 0) _esSSOffN--;
           tmp = -_rateOn;
           if (_esB != NULL && cmt < _rxEsNState && _rxEsNState * (1 + _ns) <= neq) {
             for (int _p = 0; _p < _ns; _p++) {
@@ -2330,7 +2338,7 @@ static inline int handle_evid(int evid, int neq,
       // Fixed-rate ss infusion re-expressed by solveSSinf: the stop-moved-by-F
       // jump above skips ss (no paired start record), so apply it from the
       // handleSS marker: [S] = rate*D*dF/dp with D = amt/rate read at the start.
-      if (_esSSFOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
+      if (_esSSFOffCmt == cmt && tmp < 0.0 && ind->idx < 0 && _rxEsActive && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dF != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -2343,7 +2351,7 @@ static inline int handle_evid(int evid, int neq,
         }
         _esWinA = _esSSFDur;
         _esTF = _esSSFT0;
-        _esSSFOffCmt = -1;
+        _esSSOffDone(&_esSSFOffCmt);
       }
       // Forward eventSens fix (modeled dur() STEADY STATE): solveSSinf re-expresses
       // a modeled dur ss infusion as this fixed-rate INF_RATE window, so the
@@ -2352,7 +2360,7 @@ static inline int handle_evid(int evid, int neq,
       // sensitivity forcing on and no boundary jump.  When handleSS armed the
       // marker for this cmt (only under _rxEsActive), run that logic here at the
       // OFF (tmp < 0) exactly as EVIDF_MODEL_DUR_OFF would.
-      if (_esSSDurOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
+      if (_esSSDurOffCmt == cmt && tmp < 0.0 && ind->idx < 0 && _rxEsActive && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq &&
           dDurEs != NULL && durEsFn != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
@@ -2377,12 +2385,12 @@ static inline int handle_evid(int evid, int neq,
         _esWinK = _ES_WIN_MDUR;
         _esWinA = _esAmt;
         _esWinAf = getAmt(ind, id, cmt, _esAmt, xout, yp);
-        _esSSDurOffCmt = -1;   // fired once for this ss observation infusion
+        _esSSOffDone(&_esSSDurOffCmt);   // once per re-expressed ss off
       }
       // Same fix for a modeled RATE() ss infusion re-expressed as fixed-rate: run
       // the MODEL_RATE_OFF sens logic (forcing removal + moving-boundary jump
       // [S] = amt*dF - (F*amt/rate)*d(rate)/dp, rate = -tmp) at this OFF.
-      if (_esSSRateOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
+      if (_esSSRateOffCmt == cmt && tmp < 0.0 && ind->idx < 0 && _rxEsActive && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dRateEs != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double _rrate = -tmp;
@@ -2405,7 +2413,7 @@ static inline int handle_evid(int evid, int neq,
         _esWinK = _ES_WIN_MRATE;
         _esWinA = _amt0;
         _esWinAf = _amtEff;
-        _esSSRateOffCmt = -1;
+        _esSSOffDone(&_esSSRateOffCmt);
       }
       // second order at the switch (alag, and f() moving the stop)
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,

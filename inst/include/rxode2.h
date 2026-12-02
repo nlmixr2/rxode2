@@ -769,6 +769,7 @@ static inline double dabs2(double x) {
   extern "C" int _esSSFOffCmt;
   extern "C" double _esSSFDur;
   extern "C" double _esSSFT0;
+  extern "C" int _esSSOffN;
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -802,6 +803,7 @@ static inline double dabs2(double x) {
   extern int _esSSFOffCmt;
   extern double _esSSFDur;
   extern double _esSSFT0;
+  extern int _esSSOffN;
 #endif
 
 
