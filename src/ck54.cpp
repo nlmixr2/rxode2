@@ -133,7 +133,7 @@ extern "C" void ind_ck54_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (ind->wh0 == EVID0_OFF){
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;

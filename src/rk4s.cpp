@@ -9583,7 +9583,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (ind->wh0 == EVID0_OFF){
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         // ss=1 bolus just converged: yp is the trough yp*.  Record it (one ss
         // regimen supported; a later ss dose overwrites -- the last-in-window
