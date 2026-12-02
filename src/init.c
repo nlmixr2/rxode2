@@ -715,13 +715,16 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2rxSetIndCache = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSetIndCache, R_NilValue, R_NilValue));
   SEXP rxode2rxSubjConstClear = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstClear, R_NilValue, R_NilValue));
   SEXP rxode2IndSolveThreadP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveThread, R_NilValue, R_NilValue));
+  SEXP rxode2IndNAllTimesP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndNAllTimes, R_NilValue, R_NilValue));
+  SEXP rxode2OpNumLinCarryP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2OpNumLinCarry, R_NilValue, R_NilValue));
+  SEXP rxode2IndLinCmtCarryRowP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndLinCmtCarryRow, R_NilValue, R_NilValue));
   SEXP rxode2AdjSeedSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjSeedSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayout, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutSwapPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayoutSwap, R_NilValue, R_NilValue));
   SEXP rxode2AdjTlsBeginPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsBegin, R_NilValue, R_NilValue));
   SEXP rxode2AdjTlsEndPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjTlsEnd, R_NilValue, R_NilValue));
 
-#define nVec 123
+#define nVec 126
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -841,11 +844,14 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 115, rxode2rxSetIndCache);
   SET_VECTOR_ELT(ret, 116, rxode2rxSubjConstClear);
   SET_VECTOR_ELT(ret, 117, rxode2IndSolveThreadP);
-  SET_VECTOR_ELT(ret, 118, rxode2AdjSeedSetPtr);
-  SET_VECTOR_ELT(ret, 119, rxode2AdjLayoutPtr);
-  SET_VECTOR_ELT(ret, 120, rxode2AdjLayoutSwapPtr);
-  SET_VECTOR_ELT(ret, 121, rxode2AdjTlsBeginPtr);
-  SET_VECTOR_ELT(ret, 122, rxode2AdjTlsEndPtr);
+  SET_VECTOR_ELT(ret, 118, rxode2IndNAllTimesP);
+  SET_VECTOR_ELT(ret, 119, rxode2OpNumLinCarryP);
+  SET_VECTOR_ELT(ret, 120, rxode2IndLinCmtCarryRowP);
+  SET_VECTOR_ELT(ret, 121, rxode2AdjSeedSetPtr);
+  SET_VECTOR_ELT(ret, 122, rxode2AdjLayoutPtr);
+  SET_VECTOR_ELT(ret, 123, rxode2AdjLayoutSwapPtr);
+  SET_VECTOR_ELT(ret, 124, rxode2AdjTlsBeginPtr);
+  SET_VECTOR_ELT(ret, 125, rxode2AdjTlsEndPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -974,11 +980,14 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 115, Rf_mkChar("rxode2rxSetIndCache"));
   SET_STRING_ELT(retN, 116, Rf_mkChar("rxode2rxSubjConstClear"));
   SET_STRING_ELT(retN, 117, Rf_mkChar("rxode2IndSolveThread"));
-  SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2AdjSeedSet"));
-  SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2AdjLayout"));
-  SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2AdjLayoutSwap"));
-  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2AdjTlsBegin"));
-  SET_STRING_ELT(retN, 122, Rf_mkChar("rxode2AdjTlsEnd"));
+  SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2IndNAllTimes"));
+  SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2OpNumLinCarry"));
+  SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2IndLinCmtCarryRow"));
+  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2AdjSeedSet"));
+  SET_STRING_ELT(retN, 122, Rf_mkChar("rxode2AdjLayout"));
+  SET_STRING_ELT(retN, 123, Rf_mkChar("rxode2AdjLayoutSwap"));
+  SET_STRING_ELT(retN, 124, Rf_mkChar("rxode2AdjTlsBegin"));
+  SET_STRING_ELT(retN, 125, Rf_mkChar("rxode2AdjTlsEnd"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1018,6 +1027,7 @@ SEXP _rxode2_rxMemoryComponents_(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SE
 SEXP _rxode2_rxMemoryGpuComponents_(SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryAdjointComponents_(SEXP,SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
+SEXP _rxode2_rxMemoryRos4Components_(SEXP,SEXP);
 SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
@@ -1306,6 +1316,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryGpuComponents_", (DL_FUNC) &_rxode2_rxMemoryGpuComponents_, 4},
     {"_rxode2_rxMemoryAdjointComponents_", (DL_FUNC) &_rxode2_rxMemoryAdjointComponents_, 5},
     {"_rxode2_rxMemorySplineCovComponents_", (DL_FUNC) &_rxode2_rxMemorySplineCovComponents_, 2},
+    {"_rxode2_rxMemoryRos4Components_", (DL_FUNC) &_rxode2_rxMemoryRos4Components_, 2},
     {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
     {"_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC) &_rxode2_rxMemoryDrawTapeComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
