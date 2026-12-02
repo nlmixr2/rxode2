@@ -370,7 +370,17 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 ## threshold-crossing functions (R/cross.R), passed through with their arguments
 .rxCrossFuns <- c("crossTime", "crossValue", "crossDot", "crossBefore")
 
-.rxSEzeroD <- c("lead", "lag", "delay", "rxDelayD", "rxDelayD2", "rxDelayD3", "crossDot", "crossBefore", .rxSElocallyConstant)
+.rxSEzeroD <- c(
+  "lead",
+  "lag",
+  "delay",
+  "rxDelayD",
+  "rxDelayD2",
+  "rxDelayD3",
+  "crossDot",
+  "crossBefore",
+  .rxSElocallyConstant
+)
 
 ## The comparison / logical functions (if/else conditions).  rxFromSE() gives
 ## their Derivative() rxode2's tanh-smoothed step; with .rxSEstate$stepZeroD
