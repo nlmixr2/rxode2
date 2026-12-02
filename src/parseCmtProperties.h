@@ -8,7 +8,7 @@ static inline int handleCmtPropertyFbio(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_f[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "f(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundF == 0) needSort+=1;// & 1 when F
+    if (foundF == 0) needSort |= 1; // & 1 when F (or mtime())
     foundF=1;
     aType(FBIO);
     return 1;
@@ -26,7 +26,7 @@ static inline int handleCmtPropertyAlag(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_alag[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "alag(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundLag == 0) needSort+=2; // & 2 when alag
+    if (foundLag == 0) needSort |= 2; // & 2 when alag
     foundLag=1;
     aType(ALAG);
     int lagP = tb.id+1;
@@ -56,7 +56,7 @@ static inline int handleCmtPropertyDur(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_dur[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "dur(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundDur == 0) needSort+=4;// & 4 when dur
+    if (foundDur == 0) needSort |= 4; // & 4 when dur
     foundDur=1;
     aType(DUR);
     return 1;
@@ -74,7 +74,7 @@ static inline int handleCmtPropertyRate(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_rate[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "rate(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundRate == 0) needSort+=8;// & 8 when rate
+    if (foundRate == 0) needSort |= 8; // & 8 when rate
     foundRate=1;
     aType(RATE);
     return 1;
@@ -97,7 +97,7 @@ static inline int handleCmtPropertyPast(nodeInfo ni, char *name, char *v, D_Pars
     sAppend(&sbDt, "_past[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "past(%s,%s)=", v, tau);
     tb.curPropN=tb.id;
-    if (foundPast == 0) needSort+=16; // & 16 when past
+    if (foundPast == 0) needSort |= 16; // & 16 when past
     foundPast=1;
     aType(PAST);
     return 1;
