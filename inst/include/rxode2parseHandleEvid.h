@@ -1921,6 +1921,78 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   (void) R;
 }
 
+// first order of a window switch: event time t (from L1) and unsigned rate r
+static inline void _esWin2First(int kind, int stop, double a, double af, double Q,
+                                double F1, double L1, double Q1, double *t, double *r) {
+  *t = L1;
+  *r = 0.0;
+  switch (kind) {
+  case _ES_WIN_DRATE:
+    if (stop) *t += a * F1;
+    break;
+  case _ES_WIN_DDUR:
+    *r = a * F1;
+    break;
+  case _ES_WIN_MRATE:
+    *r = Q1;
+    if (stop) *t += a * F1 / Q - af * Q1 / (Q * Q);
+    break;
+  case _ES_WIN_MDUR:
+    *r = a * F1 / Q - af * Q1 / (Q * Q);
+    if (stop) *t += Q1;
+    break;
+  }
+}
+
+// second order of a window switch: event time tpq (from L2) and rate rpq
+static inline void _esWin2Second(int kind, int stop, double a, double af, double Q,
+                                 double F2, double L2, double Q2, double Fa, double Fb,
+                                 double Qa, double Qb, double *tpq, double *rpq) {
+  // d2(k F/Q)/dp dq with k = A (only used by the modeled kinds)
+  double g2 = 0.0;
+  if (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) {
+    g2 = a * F2 / Q - a * (Fa * Qb + Fb * Qa) / (Q * Q) - af * Q2 / (Q * Q) +
+      2.0 * af * Qa * Qb / (Q * Q * Q);
+  }
+  *tpq = L2;
+  *rpq = 0.0;
+  switch (kind) {
+  case _ES_WIN_DRATE:
+    if (stop) *tpq += a * F2;
+    break;
+  case _ES_WIN_DDUR:
+    *rpq = a * F2;
+    break;
+  case _ES_WIN_MRATE:
+    *rpq = Q2;
+    if (stop) *tpq += g2;
+    break;
+  case _ES_WIN_MDUR:
+    *rpq = g2;
+    if (stop) *tpq += Q2;
+    break;
+  }
+}
+
+// -(g+_k - g-_k)*tq for every state k, added at base
+static inline void _esWin2Leibniz(double *yp, int base, int ns, int p, int cmt,
+                                  double tq, double drp, const double *jac,
+                                  const double *post, const double *pre) {
+  if (tq == 0.0) return;
+  for (int k = 0; k < ns; k++) {
+    double gd;
+    if (_rxEsUseCalcJac) {
+      gd = (k == cmt) ? drp : 0.0;
+      for (int l = 0; l < ns; l++) {
+        gd += jac[k * ns + l] * (yp[ns + p * ns + l] - pre[p * ns + l]);
+      }
+    } else {
+      gd = post[ns + p * ns + k] - pre[ns + p * ns + k];
+    }
+    yp[base + k] += -gd * tq;
+  }
+}
+
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
                               double a, double af, double *pre, double tF,
@@ -1946,13 +2018,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
   if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
-  if (kind == _ES_WIN_MRATE) {
-    if (dRateEs != NULL) dRateEs(id, xout, yp, Qp);
-    if (d2RateEs != NULL) d2RateEs(id, xout, yp, Qpq);
-  } else if (kind == _ES_WIN_MDUR) {
-    if (dDurEs != NULL) dDurEs(id, xout, yp, Qp);
-    if (d2DurEs != NULL) d2DurEs(id, xout, yp, Qpq);
-  }
+  _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
+                   id, xout, yp, Qp, Qpq);
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) ns);
@@ -1964,24 +2031,9 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (kind == _ES_WIN_MDUR) Q = af / R;
   // first order: tau_p and the (unsigned) rate derivative r_p
   for (int p = 0; p < np; p++) {
-    double F1 = Fp[cmt * np + p], L1 = Lp[cmt * np + p], Q1 = Qp[cmt * np + p];
-    double t = L1, r = 0.0;
-    switch (kind) {
-    case _ES_WIN_DRATE:
-      if (stop) t += a * F1;
-      break;
-    case _ES_WIN_DDUR:
-      r = a * F1;
-      break;
-    case _ES_WIN_MRATE:
-      r = Q1;
-      if (stop) t += a * F1 / Q - af * Q1 / (Q * Q);
-      break;
-    case _ES_WIN_MDUR:
-      r = a * F1 / Q - af * Q1 / (Q * Q);
-      if (stop) t += Q1;
-      break;
-    }
+    double t, r;
+    _esWin2First(kind, stop, a, af, Q, Fp[cmt * np + p], Lp[cmt * np + p],
+                 Qp[cmt * np + p], &t, &r);
     tau[p] = t;
     dr[p] = sgn * r;
   }
@@ -1990,49 +2042,13 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
       int qp = _esQToP(map, ns, np, np2, q);
       if (qp < 0) continue;
       size_t i2 = (size_t)cmt * np * np2 + (size_t)p * np2 + q;
-      double F2 = Fpq[i2], L2 = Lpq[i2], Q2 = Qpq[i2];
-      double Fa = Fp[cmt * np + p], Fb = Fp[cmt * np + qp];
-      double Qa = Qp[cmt * np + p], Qb = Qp[cmt * np + qp];
-      // d2(k F/Q)/dp dq with k = A (only used by the modeled kinds)
-      double g2 = 0.0;
-      if (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) {
-        g2 = a * F2 / Q - a * (Fa * Qb + Fb * Qa) / (Q * Q) - af * Q2 / (Q * Q) +
-          2.0 * af * Qa * Qb / (Q * Q * Q);
-      }
-      double tpq = L2, rpq = 0.0;
-      switch (kind) {
-      case _ES_WIN_DRATE:
-        if (stop) tpq += a * F2;
-        break;
-      case _ES_WIN_DDUR:
-        rpq = a * F2;
-        break;
-      case _ES_WIN_MRATE:
-        rpq = Q2;
-        if (stop) tpq += g2;
-        break;
-      case _ES_WIN_MDUR:
-        rpq = g2;
-        if (stop) tpq += Q2;
-        break;
-      }
-      double tq = tau[qp];
+      double tpq, rpq;
+      _esWin2Second(kind, stop, a, af, Q, Fpq[i2], Lpq[i2], Qpq[i2],
+                    Fp[cmt * np + p], Fp[cmt * np + qp], Qp[cmt * np + p],
+                    Qp[cmt * np + qp], &tpq, &rpq);
       int base = _rxEsUseCalcJac ? (ns * (1 + np) + ns * (p * np2 + q)) :
         (ns * (1 + np) + ns * (p + q * np));
-      if (tq != 0.0) {
-        for (int k = 0; k < ns; k++) {
-          double gd;
-          if (_rxEsUseCalcJac) {
-            gd = (k == cmt) ? dr[p] : 0.0;
-            for (int l = 0; l < ns; l++) {
-              gd += jac[k * ns + l] * (yp[ns + p * ns + l] - pre[p * ns + l]);
-            }
-          } else {
-            gd = post[ns + p * ns + k] - pre[ns + p * ns + k];
-          }
-          yp[base + k] += -gd * tq;
-        }
-      }
+      _esWin2Leibniz(yp, base, ns, p, cmt, tau[qp], dr[p], jac, post, pre);
       yp[base + cmt] += -(dr[qp] * tau[p] + sgn * R * tpq);
       InfusionRate[base + cmt] += sgn * rpq;
     }
