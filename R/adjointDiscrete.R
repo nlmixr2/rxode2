@@ -2344,7 +2344,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_, backward = NULL) {
+.rxContAdj <- function(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+) {
   .bw <- if (is.null(backward)) NULL else c(generic = 1L, retrace = 2L)[[match.arg(backward, c("retrace", "generic"))]]
   .Call(
     `_rxode2_rxContAdj`,
