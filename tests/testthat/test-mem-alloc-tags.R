@@ -104,8 +104,9 @@
   .adj <- rxMemoryAdjointComponents_(1L, 1L, 1L, 1L, 1)
   .spl <- rxMemorySplineCovComponents_(1L, 1)
   .ros4 <- rxMemoryRos4Components_(1L, 1L)
+  .tape <- rxMemoryDrawTapeComponents_(1L, 1L, 1)
   setdiff(
-    c(names(.cpu), names(.gpu), names(.adj), names(.spl), names(.ros4), "fixed"),
+    c(names(.cpu), names(.gpu), names(.adj), names(.spl), names(.ros4), names(.tape), "fixed"),
     c("sizeofInd", "rxLlikSaveSize")
   )
 }

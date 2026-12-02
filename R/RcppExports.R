@@ -1257,6 +1257,21 @@ rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
     .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
 }
 
+#' Report the bytes of the per-subject random-draw tapes
+#'
+#' A model that makes random draws (\code{rxnorm()} ...) keeps each subject's
+#' solve-pass draws for the output pass (rxode2#1812), sized by
+#' \code{rxDrawTapeBytes()} in \code{src/rxthreefry.cpp}.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nallTotal Records of one simulation.
+#' @return Named numeric vector with \code{drawTape} bytes.
+#' @noRd
+rxMemoryDrawTapeComponents_ <- function(nsub, nsim, nallTotal) {
+    .Call(`_rxode2_rxMemoryDrawTapeComponents_`, nsub, nsim, nallTotal)
+}
+
 #' Report the bytes of the subject-level values region of gsolve
 #'
 #' The values of the model lines computed once per subject (#1726) take

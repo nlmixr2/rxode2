@@ -37,6 +37,7 @@
 #include "../inst/include/rxode2random_fillVec.h"
 #include "rxomp.h"
 #include "rxode2lincmtLink.h"
+#include "rxDrawTape.h"
 #include "rxMemAvail.h"
 #include "solveWarn.h"
 #include "solveDiag.h"
@@ -2413,11 +2414,15 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->infDurOn = NULL;
   ind->infDurOnCap = 0;
   ind->infDurOnN = 0;
+  free(ind->esTlS);
+  ind->esTlS = NULL;
+  ind->esTlSCap = 0;
   // linCmtB()'s rate / per-origin histories (kept after the solve like
   // delayHist above) and its per-individual carried state are allocated in
   // rxode2lincmt, so they are freed there too.
   _p_linCmtFreeInd(ind);
   _p_linCmtBindFree(ind);
+  rxDrawTapeFree(ind);
 }
 
 extern "C" void gFree(){
@@ -4688,6 +4693,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->doSS   = 0;
   ind->dosenum    = 0;
   ind->err    = 0;
+  ind->errExt = 0;
   ind->idx    = 0;
   ind->ixds   = 0;
   ind->lambda   = 1.0;
@@ -7257,6 +7263,23 @@ static inline int rxLinCmtOriginMask(List mv, int linOffset, int numLin) {
   return rxLinCmtPropMask(mv, linOffset, numLin, 2 | 4);
 }
 
+// LRW/LIW of the restored solve's work arrays for ODE method `stiff` with `neq` states
+static inline void rxRworkSizes(int stiff, int neq, int &lrw, int &liw) {
+  if (stiff == 107) {
+    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
+    lrw = 22 + 9 * neq + 2 * neq * neq;
+    liw = 30 + neq;
+  } else if (stiff == 106) {
+    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
+     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 30 + neq;
+  } else {
+    lrw = 22 + neq * std::max(16, neq + 9);
+    liw = 20 + neq;
+  }
+}
+
 static int _rxSolveCallN = 0;
 
 // Restore serialized state then run integration + build output data frame.
@@ -7305,19 +7328,7 @@ static void rxRawEnsurePools(rx_solving_options* op) {
   ensureExtraDosing((int)op->cores);
   int _bneq = (int)op->neq;
   int _lrw, _liw;
-  if (op->stiff == 107) {
-    /* bdf: DVODE BDF (MF=22): LRW = 22+9*NEQ+2*NEQ^2, LIW = 30+NEQ */
-    _lrw = 22 + 9 * _bneq + 2 * _bneq * _bneq;
-    _liw = 30 + _bneq;
-  } else if (op->stiff == 106) {
-    /* lsode: DVODE Adams (MF=10): LRW = 20+16*NEQ, LIW = 30.
-     * Standard LSODA sizing covers LRW; use 30+NEQ for LIW. */
-    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-    _liw = 30 + _bneq;
-  } else {
-    _lrw = 22 + _bneq * std::max(16, _bneq + 9);
-    _liw = 20 + _bneq;
-  }
+  rxRworkSizes(op->stiff, _bneq, _lrw, _liw);
   ensureRworkPool((int)op->cores, _lrw, _liw);
 }
 
@@ -7425,11 +7436,15 @@ static inline bool rxImplicitMethod(int m) {
   return m == 13 || m == 14 || (m >= 31 && m <= 38) || m == 108;
 }
 
+static inline void rxCompileJoinPending(SEXP trans); // R/compileAsync.R hooks, below
+
 // Swap in the model with its analytic Jacobian (see rxSolve_()); true when
 // swapped
 static bool rxJacSwapModel(RObject &object, rxSolve_t *rxSolveDat) {
   CharacterVector _tr = rxSolveDat->mv[RxMv_trans];
   if (as<std::string>(_tr[RxMvTrans_jac]) == "fulluser") return false;
+  // a pending background build is joined first, so the source dydt is bound below
+  rxCompileJoinPending(as<SEXP>(_tr));
   Function _jm = getRxFn(".rxJacSolveModelC");
   RObject _jo = _jm(object);
   if (Rf_isNull(_jo)) return false;
@@ -9278,6 +9293,50 @@ static void rxRos4SensLayout(CharacterVector state) {
   rxRos4BlkMax = nb;
 }
 
+// background model compiles still pending (R/compileAsync.R): loading or binding a
+// model first joins its build, so its library is in place
+static int _rxCompilePendingN = 0;
+extern "C" SEXP _rxode2_rxCompilePendingSet(SEXP n) {
+  _rxCompilePendingN = Rf_asInteger(n);
+  return R_NilValue;
+}
+// join the build of the library `trans` describes (Rcpp callers: an R error is
+// an Rcpp exception their BEGIN_RCPP/END_RCPP turns back into an R error)
+static inline void rxCompileJoinPending(SEXP trans) {
+  if (_rxCompilePendingN > 0 && TYPEOF(trans) == STRSXP && Rf_length(trans) > 2) {
+    Function join = getRxFn(".rxCompileJoinPrefix");
+    CharacterVector pre = CharacterVector::create(STRING_ELT(trans, 2));
+    join(pre);
+  }
+}
+// The same for C entries that bind a model's functions by name from its trans and
+// have no BEGIN_RCPP/END_RCPP: .rxCompileJoinPrefixMsg() catches the R error itself
+// and returns its message (no C++ exception or R error crosses this frame), and
+// R_tryEval() contains anything else (an interrupt); the failure is raised as a
+// plain R error once nothing is protected.
+extern "C" void rxCompileJoinPendingC(SEXP trans) {
+  if (_rxCompilePendingN <= 0 || TYPEOF(trans) != STRSXP || Rf_length(trans) <= 2) return;
+  static char msg[1024];
+  bool bad = false;
+  {
+    rxProtect rx_protect;
+    SEXP ns = rx_protect.protect(R_FindNamespace(Rf_mkString("rxode2")));
+    SEXP pre = rx_protect.protect(Rf_ScalarString(STRING_ELT(trans, 2)));
+    SEXP call = rx_protect.protect(Rf_lang2(Rf_install(".rxCompileJoinPrefixMsg"), pre));
+    int err = 0;
+    SEXP res = rx_protect.protect(R_tryEval(call, ns, &err));
+    if (err) {
+      bad = true;
+      snprintf(msg, sizeof(msg), "error building model");
+    } else if (TYPEOF(res) == STRSXP && Rf_length(res) == 1 &&
+               STRING_ELT(res, 0) != NA_STRING && CHAR(STRING_ELT(res, 0))[0] != 0) {
+      bad = true;
+      snprintf(msg, sizeof(msg), "%s", CHAR(STRING_ELT(res, 0)));
+    }
+  }
+  if (bad) (Rf_error)("%s", msg);
+}
+
 //' Assign pointer based on model variables
 //' @param object rxode2 family of objects
 //' @return nothing, called for side effects
@@ -9287,6 +9346,7 @@ static void rxRos4SensLayout(CharacterVector state) {
 void rxAssignPtr(SEXP object = R_NilValue){
   List mv=rxModelVars(as<RObject>(object));
   CharacterVector trans = mv[RxMv_trans];
+  rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
   rxRos4SensLayout(mv[RxMv_state]);
@@ -9462,6 +9522,10 @@ bool rxIsLoaded(RObject obj) {
 //' @export
 //[[Rcpp::export]]
 bool rxDynLoad(RObject obj){
+  if (_rxCompilePendingN > 0 && !obj.isNULL()) {
+    List mv = rxModelVars(obj);
+    rxCompileJoinPending(as<SEXP>(mv[RxMv_trans]));
+  }
   if (!rxIsLoaded(obj)){
     std::string file = rxDll(obj);
     if (fileExists(file)){
@@ -9472,6 +9536,11 @@ bool rxDynLoad(RObject obj){
         Environment e = asEnv(e1, "e1");
         Function compile = as<Function>(e["compile"]);
         compile();
+        // inside a background-compile scope the rebuild is pending: join it now
+        if (_rxCompilePendingN > 0) {
+          List mv = rxModelVars(obj);
+          rxCompileJoinPending(as<SEXP>(mv[RxMv_trans]));
+        }
       }
     }
   }
@@ -9709,6 +9778,11 @@ bool rxDelete(RObject obj){
     }
   }
   std::string file = rxDll(obj);
+  if (_rxCompilePendingN > 0) {
+    // a pending background build of it is dropped, not joined (R/compileAsync.R)
+    Function discard = getRxFn(".rxCompileAsyncDiscard");
+    discard(CharacterVector::create(file));
+  }
   if (rxDynUnload(obj)){
     CharacterVector cfileV = rxC(obj);
     std::string cfile = asStr(cfileV[0], "cfileV[0]");
