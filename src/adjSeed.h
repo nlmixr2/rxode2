@@ -1282,8 +1282,8 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
                           double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
                           std::vector<size_t> &boundary) {
-  ts.assign(1, t0); hs.clear();
-  boundary.assign(ind->n_all_times, 0);
+  rxMemAssign(adjointSweep, ts, 1, t0); hs.clear();
+  rxMemAssign(adjointSweep, boundary, ind->n_all_times, 0);
   for (size_t o = 0; o < obsI.size(); ++o) {
     const double h = (tObs[o] - ts.back()) / m;
     for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
@@ -1296,7 +1296,7 @@ static void rk4sEulerForward(rx_solving_options_ind *ind, int cSub, int nBase, i
                              std::vector<double> &Z) {
   const size_t nStep = hs.size();
   std::vector<double> y(eff, 0.0), dy(eff, 0.0);
-  Z.assign((nStep + 1) * nBase, 0.0);
+  rxMemAssign(adjointSweep, Z, (nStep + 1) * nBase, 0.0);
   std::copy(z0, z0 + nBase, Z.begin());
   for (size_t n = 0; n < nStep; ++n) {
     std::fill(y.begin(), y.end(), 0.0);
