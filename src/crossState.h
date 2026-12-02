@@ -4,6 +4,7 @@
 #ifndef __RXODE2_CROSS_STATE_H__
 #define __RXODE2_CROSS_STATE_H__
 
+#include <utility>
 #include <vector>
 #include "../inst/include/rxMemAlloc.h"
 
@@ -17,8 +18,17 @@ struct rxCrossState {
   int pending = 0;         // freeze at the end of this interval
   double gRun = NA_REAL;   // the last g the solver was seen to evaluate, at tRun
   double tRun = NA_REAL;
-  double cA = NA_REAL;     // the first crossing the solver was seen to step
-  double cB = NA_REAL;     // over: g before it at cA, after it at cB
+  // crossings the solver was seen to step over: g before one at .first and
+  // after it at .second (trial steps give false ones; each is confirmed)
+  std::vector<std::pair<double, double> > cand;
+  // forget the candidates up to t
+  void dropUpTo(double t) {
+    size_t j = 0;
+    for (size_t i = 0; i < cand.size(); i++) {
+      if (cand[i].second > t) cand[j++] = cand[i];
+    }
+    cand.resize(j);
+  }
 };
 
 // One probe of the model: g, direction and frozen-state group of each call

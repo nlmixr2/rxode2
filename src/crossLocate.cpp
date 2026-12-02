@@ -28,8 +28,8 @@ static void rxCrossBaseline(int subj, const rxCrossProbeVal &p, double t) {
     double g = p.g(k);
     st->have = !ISNAN(g);
     st->gLast = g;
-    if (ISNA(st->cB) || !(st->cB > t)) {
-      st->cA = st->cB = NA_REAL;
+    st->dropUpTo(t);
+    if (st->cand.empty()) {
       st->gRun = st->have ? g : NA_REAL;
       st->tRun = st->have ? t : NA_REAL;
     }
@@ -48,7 +48,7 @@ void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, dou
   for (int k = 1; k <= p.n; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     if (st == NULL || st->crossed) continue;
-    if (changed) st->cA = st->cB = NA_REAL;
+    if (changed) st->cand.clear();
     if (!st->have || ISNAN(p.g(k)) || !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) continue;
     st->crossed = 1;
     st->tau = xs;

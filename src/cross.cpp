@@ -87,18 +87,10 @@ void rxCrossWatch(int subj) {
 // two of them is a candidate
 static inline void rxCrossSee(rxCrossState *st, double t, double g, double dir) {
   if (st->crossed || ISNAN(g) || ISNA(st->tRun)) return;
-  if (t < st->tRun) {
-    // the solver went back (a rejected step): continue from here, without a
-    // candidate the rejected step gave
-    if (!ISNA(st->cB) && t < st->cB) st->cA = st->cB = NA_REAL;
-    st->gRun = g;
-    st->tRun = t;
-    return;
-  }
-  // an earlier candidate wins (one past the record may predate a dose there)
-  if ((ISNA(st->cB) || t < st->cB) && rxCrossTransition(st->gRun, g, dir)) {
-    st->cA = st->tRun;
-    st->cB = t;
+  // the solver went back (a rejected step, or stages out of time order):
+  // continue from here
+  if (t >= st->tRun && st->cand.size() < 8 && rxCrossTransition(st->gRun, g, dir)) {
+    st->cand.push_back(std::make_pair(st->tRun, t));
   }
   st->gRun = g;
   st->tRun = t;

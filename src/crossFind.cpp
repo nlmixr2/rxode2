@@ -82,19 +82,29 @@ static double rxCrossGAt(rx_solving_options_ind *ind, int subj, int k, int neq,
   return p.g(k);
 }
 
-// The crossing the solver was seen to step over, when it lies in (t0, xout]
-// and the re-integrated trajectory confirms it: *a/*ga and *b/*gb bracket it
+// The earliest crossing the solver was seen to step over in (t0, xout] that
+// the re-integrated trajectory confirms: *a/*ga and *b/*gb bracket it
 static int rxCrossConfirm(rx_solving_options_ind *ind, int subj, int k, int neq,
                           const rxCrossState *st, double xs, const double *ys,
                           double t0, double xout, double dir, double *a, double *ga,
                           double *b, double *gb, const rxTteInteg &integ, int *used) {
-  if (ISNA(st->cB) || !(st->cB > t0) || st->cB > xout) return 0;
-  *a = st->cA > t0 ? st->cA : t0;
-  *b = st->cB;
-  *used = 1;
-  *ga = *a > t0 ? rxCrossGAt(ind, subj, k, neq, xs, ys, *a, integ) : st->gLast;
-  *gb = rxCrossGAt(ind, subj, k, neq, xs, ys, *b, integ);
-  return !ISNAN(*ga) && !ISNAN(*gb) && rxCrossTransition(*ga, *gb, dir);
+  std::vector<std::pair<double, double> > c;
+  for (const std::pair<double, double> &x : st->cand) {
+    if (x.second > t0 && x.second <= xout) c.push_back(x);
+  }
+  std::sort(c.begin(), c.end(), [](const std::pair<double, double> &x,
+                                   const std::pair<double, double> &y) {
+    return x.second < y.second;
+  });
+  for (const std::pair<double, double> &x : c) {
+    *a = x.first > t0 ? x.first : t0;
+    *b = x.second;
+    *used = 1;
+    *ga = *a > t0 ? rxCrossGAt(ind, subj, k, neq, xs, ys, *a, integ) : st->gLast;
+    *gb = rxCrossGAt(ind, subj, k, neq, xs, ys, *b, integ);
+    if (!ISNAN(*ga) && !ISNAN(*gb) && rxCrossTransition(*ga, *gb, dir)) return 1;
+  }
+  return 0;
 }
 
 // The first crossing in (t0, xout] of call site k, g at t0 its start and g1 at
@@ -131,7 +141,7 @@ void rxCrossCommit(rx_solving_options_ind *ind, int subj, int k, int neq,
   st->tau = tau;
   st->crossed = 1;
   st->m = m;
-  st->cA = st->cB = NA_REAL;
+  st->cand.clear();
   st->dot = rxCrossDot(ind, subj, k, neq, tau, yStar.data());
   if (!R_FINITE(st->dot) || st->dot == 0.0) st->dot = R_PosInf;
   rxCrossFreeze(m, neq, yStar.data(), yout);
