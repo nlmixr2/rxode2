@@ -455,6 +455,12 @@
 
 ## Bug fixes
 
+- `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
+  multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
+  the integrator continued from its history across the event (off by half
+  the amount or more in a one-compartment example).  rxode2 5.1.8 has the
+  same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
+  every solver always restarts after an event and at an `mtime()` record.
 - The Rosenbrock methods `"ros4"`, `"ros43"` and `"ros6"` keep their order
   (4, 4 and 6) when the right-hand side depends on time, through `t` in
   `d/dt()` or an interpolated covariate.  They were first order there:
@@ -970,8 +976,7 @@
   do at a dose.  A time window in the model that started at an `mtime()`
   record was stepped over: an input switched on for 0.05 time units there
   was missed entirely.  It is now caught at the default tolerances and at
-  tight ones.  With `istateReset = FALSE` the solver restarts neither at a
-  dose nor at an `mtime()` record, and such a window can still be missed.
+  tight ones.
   Plain observation records are still stepped past and interpolated;
   results at doses move within the tolerances.
 - With `rxSolve(..., nonmem = TRUE)`, `f()`, `rate()` and `dur()` of an
