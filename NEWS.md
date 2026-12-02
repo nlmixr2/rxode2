@@ -442,6 +442,16 @@
   out, with its sensitivities, is not tested for convergence and keeps its
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
+- `rxSolve()` spends less time per subject outside integration: each
+  subject's solve is timed with a monotonic clock read in user space instead
+  of `clock()`, a system call, and the subject array is zeroed once per solve
+  and reused by the next solve of the same size.  A
+  100,000-subject solve of a one-state model is about twice as fast (#1745).
+
+- `rxSolve()` now leaves `indOwnAlloc` to the model by default (`NA`, as
+  `rxControl()` documents): only a model that uses `evid_()`, `bolus()`,
+  `tte()` or another event-pushing function gets per-subject arrays, so other
+  models skip a per-subject allocation and free (#1745).
 
 ## Bug fixes
 
@@ -975,6 +985,10 @@
   5.1.8, a state-dependent `alag()` was not evaluated again at its dose's
   data time and a state-dependent `dur()` or `rate()` was not computed again
   at its dose: both kept the value from the initial state.
+- A state-dependent `alag()` on a fixed-rate infusion (a positive `rate` in
+  the data) is now evaluated at the dose's data time with the state there, as
+  for a bolus, and the infusion's stop moves with its start.  It read the
+  initial state, so the infusion ran where the initial state put it.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such
