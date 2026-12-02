@@ -6274,7 +6274,9 @@ struct rxTteHook {
                    int bad, int *restart) {
     if (!bad && !hit && after(rx, op, ind, i, xp, xout, yp, integ)) *restart = 1;
   }
-  void finish(rx_solving_options_ind *ind) {
+  // after the last record (and its dose): xp/yp the state there
+  void finish(rx_solving_options_ind *ind, double xp, double *yp) {
+    if (nc > 0 && ind->n_all_times > 0) rxCrossStart(ind, subj, xp, yp);
     if (n > 0) rxTteSubjectFinish(ind);
   }
 };
@@ -6555,7 +6557,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     ind->solvedIdx = i;
     rkContDoseStateIf(_contRec, ind, xout);
   }
-  _tte.finish(ind);
+  _tte.finish(ind, xp, yp);
   rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
@@ -8340,7 +8342,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     ind->solvedIdx = i;
     rkContDoseStateIf(_contRec, ind, xout);
   }
-  _tte.finish(ind);
+  _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
   rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;

@@ -134,15 +134,18 @@ static double rxCrossFind(rx_solving_options_ind *ind, int subj, int neq,
 }
 
 // Mark the call sites crossing at the earliest time best (the same crossing
-// written twice crosses at the same time)
-static void rxCrossMark(int subj, const std::vector<double> &tau, double best) {
-  double tol = 1e-9 * std::max(1.0, fabs(best));
+// written twice crosses at the same time); returns the last of them, where
+// the others start again
+static double rxCrossMark(int subj, const std::vector<double> &tau, double best) {
+  double tol = 1e-9 * std::max(1.0, fabs(best)), last = best;
   for (int j = 1; j <= rxCrossN(); j++) {
     if (ISNA(tau[j - 1]) || tau[j - 1] > best + tol) continue;
     rxCrossState *st = rxCrossGet(subj, j);
     st->tau = tau[j - 1];
     st->crossed = 1;
+    if (st->tau > last) last = st->tau;
   }
+  return last;
 }
 
 // After the interval (xs, xout] is solved: locate its crossings in time
@@ -161,7 +164,7 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
     p1.probe(ind, subj, xout, yout);
     double t = rxCrossFind(ind, subj, neq, xs, ys, t0, xout, p1, integ, tau, &used);
     if (!R_FINITE(t)) break;
-    rxCrossMark(subj, tau, t);
+    t = rxCrossMark(subj, tau, t);
     // the others start again at the crossing
     t0 = t;
     std::copy(ys, ys + neq, y0.begin());

@@ -75,6 +75,9 @@ rxTest({
     .e <- et(amt = 10) |> et(time = 4, amt = 100) |> et(c(1, 8))
     .s <- as.data.frame(rxSolve(f(), .e))
     expect_equal(.s$tc[.s$time == 8], 4)
+    # the same dose as the last record
+    .s <- as.data.frame(rxSolve(f(), et(amt = 10) |> et(time = 4, amt = 100), addDosing = TRUE))
+    expect_equal(.s$tc[.s$time == 4], 4)
   })
 
   test_that("being on the crossed side at the first record is not a crossing", {
@@ -150,6 +153,7 @@ rxTest({
     }
     expect_error(f(), "direction")
     expect_error(suppressMessages(rxode2("d/dt(x) = -x; tc = crossTime(x, 1, 2)")), "syntax")
+    expect_error(suppressMessages(rxode2("d/dt(x) = 1; d/dt(y) = crossValue(x - 1, 1)")), "syntax")
     expect_error(
       rxSolve(.bolus(), et(amt = 100) |> et(c(1, 30)), method = "rk4s"),
       "adjoint"

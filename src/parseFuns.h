@@ -588,6 +588,12 @@ static inline int handleFunctionCross(transFunctions *tf) {
     sPrint(&_gbuf, _("'%s' takes 1-2 arguments %s(expr, direction)"), tf->v, tf->v);
     trans_syntax_error_report_fn(_gbuf.s);
   }
+  if (sbt.o >= 5 && !strncmp(sbt.s, "d/dt(", 5)) {
+    // the solver probes crossings through the model's lhs, which d/dt() is not
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("'%s' cannot be used inside 'd/dt()'; assign it to a variable first"), tf->v);
+    trans_syntax_error_report_fn(_gbuf.s);
+  }
   tb.nCross++;
   const char *fn = ii == 1 ? "_rxCross1" : "_rxCross";
   sAppend(&sb, "%s(_cSub, t, %d, %d, (double) ", fn, what, tb.nCross);
