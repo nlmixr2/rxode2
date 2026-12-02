@@ -604,6 +604,28 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
   }
 }
 
+// mu += a * dF/dp[c] * lam when the dF blocks are present
+static inline void rk4sMuAddDf(std::vector<double> &muR, const rk4s_doseBlocks &db, const rk4s_dose &d, int np,
+                               double a, double lam) {
+  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, a, lam);
+}
+
+// One bolus's transpose terms (rk4sApplyEventJumps type 0)
+static inline void rk4sBolusJump(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
+                                 std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np,
+                                 const double *fx0, const double *dlag, const double *lagDf, const rk4sSJump *sj) {
+  rk4sMuAddDf(muR, db, d, np, d.amt, lamR[d.cmt]);
+  if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
+  if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
+}
+
+// A lagged rate change (rk4sApplyEventJumps type 9); an S-jump window carries
+// the lagged rate change of its state itself
+static inline void rk4sRateLagJump(const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                                   int np, const double *dlag, const rk4sSJump *sj) {
+  if (dlag && !(sj && sj->winAt(d.cmt))) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -643,26 +665,23 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     if (doses[di].step != n) continue;
     const rk4s_dose &d = doses[di];
     switch (d.type) {
-    case 0: {
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
-      if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
+    case 0:
+      rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, dlag, lagDf, sj);
       break;
-    }
     case 3:
       rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
-      for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
+      std::fill(lamR.begin(), lamR.begin() + nBase, 0.0);
       break;
     case 5:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.raw, lamR[d.cmt]);
+      rk4sMuAddDf(muR, db, d, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
     case 6:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
+      rk4sMuAddDf(muR, db, d, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
-    case 9:   // an S-jump window carries the lagged rate change of its state itself
-      if (dlag && !(sj && sj->winAt(d.cmt))) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
+    case 9:
+      rk4sRateLagJump(d, lamR, muR, np, dlag, sj);
       break;
     case 8:
       return;
@@ -9342,6 +9361,34 @@ static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const dou
       W[d * nBase + c] = (ti >= 0 && ti < lim) ? st[ti] : 0.0;
     }
 }
+// rk4sPairNode with the packed Hessian H: the sparse direction supports, then W_a' H W_b
+static void rk4sPairNodeH(const rk4sVjp &pv, const rk4sAdjSt &A, const double *H, const double *W, int nBase,
+                          std::vector<int> &nzI, std::vector<double> &nzV, std::vector<int> &nzOff, double *row) {
+  const int nDir = A.pairNDir, hb = pv.hb, m = hb + pv.nh;
+  nzI.clear(); nzV.clear();
+  for (int d = 0; d < nDir; ++d) {
+    nzOff[d] = (int)nzI.size();
+    const double *wd = &W[d * nBase];
+    for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
+    int pd = A.pairPar[d];
+    if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
+  }
+  nzOff[nDir] = (int)nzI.size();
+  for (int b = 0; b < nDir; ++b)
+    for (int a = 0; a <= b; ++a) {
+      double v = 0.0;
+      for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
+        const int r = nzI[x];
+        double hv = 0.0;
+        for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
+          const int c = nzI[u];
+          hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
+        }
+        v += nzV[x] * hv;
+      }
+      row[rk4sPairK(a, b, nDir)] += v;
+    }
+}
 // row (npr) += the pair terms of one stage with direction tangents W: H != NULL (the
 // packed scalar Hessian over (pv.hb states, hvp)): W_a' H W_b over each direction's
 // nonzero support; else from pv.evalW(t, y, kb) per direction (overwrites pv.dbuf)
@@ -9350,30 +9397,7 @@ static void rk4sPairNode(rk4sVjp &pv, const rk4sAdjSt &A, const double *H, doubl
                          std::vector<double> &nzV, std::vector<int> &nzOff, double *row) {
   const int nDir = A.pairNDir;
   if (H) {
-    const int hb = pv.hb, m = hb + pv.nh;
-    nzI.clear(); nzV.clear();
-    for (int d = 0; d < nDir; ++d) {
-      nzOff[d] = (int)nzI.size();
-      const double *wd = &W[d * nBase];
-      for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
-      int pd = A.pairPar[d];
-      if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
-    }
-    nzOff[nDir] = (int)nzI.size();
-    for (int b = 0; b < nDir; ++b)
-      for (int a = 0; a <= b; ++a) {
-        double v = 0.0;
-        for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
-          const int r = nzI[x];
-          double hv = 0.0;
-          for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
-            const int c = nzI[u];
-            hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
-          }
-          v += nzV[x] * hv;
-        }
-        row[rk4sPairK(a, b, nDir)] += v;
-      }
+    rk4sPairNodeH(pv, A, H, W, nBase, nzI, nzV, nzOff, row);
     return;
   }
   for (int b = 0; b < nDir; ++b) {
@@ -11153,6 +11177,41 @@ static bool rk4sSsQ(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt 
   if (P.cmt >= 0) ind->InfusionRate[P.cmt] = savedR;
   return ok;
 }
+// y += a * x (n entries); nothing when a == 0
+static inline void rk4sAxpy(double *y, double a, const double *x, size_t n) {
+  if (a == 0.0) return;
+  for (size_t z = 0; z < n; ++z) y[z] += a * x[z];
+}
+// out = A B (n x n, row-major); out must not alias A or B
+static inline void rk4sMatMul(const double *A, const double *B, double *out, int n) {
+  for (int r = 0; r < n; ++r) for (int c = 0; c < n; ++c) {
+    double v = 0.0; for (int k = 0; k < n; ++k) v += A[(size_t)r * n + k] * B[(size_t)k * n + c];
+    out[(size_t)r * n + c] = v; }
+}
+// Newton stop rule: 1 converged (e <= tol, or stalled at e <= tolSlow), -1 stalled, 0 iterate
+static inline int rk4sNewtonStop(double e, double ePrev, int it, double tol, double tolSlow) {
+  const bool slow = it > 0 && e > 0.25 * ePrev;
+  if (e <= tol || (slow && e <= tolSlow)) return 1;
+  return slow ? -1 : 0;
+}
+// r := (I - M)^-1 r (nB x nB, row-major; A, piv scratch); false when I - M is singular
+static inline bool rk4sSsNewtonSolve(const std::vector<double> &M, std::vector<double> &A, std::vector<int> &piv,
+                                     std::vector<double> &r, int nB) {
+  for (int a = 0; a < nB; ++a) for (int b = 0; b < nB; ++b) A[(size_t)a * nB + b] = (a == b ? 1.0 : 0.0) - M[(size_t)a * nB + b];
+  if (!luFactor(A.data(), nB, piv.data())) return false;
+  luSolve(A.data(), nB, piv.data(), r.data());
+  return true;
+}
+// yk += r on the first nB states; returns the largest relative step (Inf, stopping, at a non-finite one)
+static inline double rk4sNewtonUpdate(std::vector<double> &yk, const std::vector<double> &r, int nB) {
+  double e = 0.0;
+  for (int m = 0; m < nB; ++m) {
+    if (!std::isfinite(r[m])) return R_PosInf;
+    if (r[m] != 0.0) e = fmax(e, fabs(r[m]) / fmax(fabs(yk[m]), 1e-300));
+    yk[m] += r[m];
+  }
+  return e;
+}
 // dense period Jacobian M = dQ/dy (nB x nB, row-major) of the recorded steps
 static void rk4sSsDenseM(int cSub, rx_solving_options_ind *ind, const rksTableau &T, const rk4s_rec &rec,
                          int nB, int np, int fxOff, int fpOff, int eff, std::vector<double> &M) {
@@ -11165,20 +11224,13 @@ static void rk4sSsDenseM(int cSub, rx_solving_options_ind *ind, const rksTableau
     const double h = rec.h[n];
     for (int i = 0; i < s; ++i) {
       eye(Y);
-      for (int j = 0; j < i; ++j) { double a = h * T.A[i * s + j]; if (a == 0.0) continue;
-        const double *Kj = &K[(size_t)j * nn]; for (size_t z = 0; z < nn; ++z) Y[z] += a * Kj[z]; }
+      for (int j = 0; j < i; ++j) rk4sAxpy(Y.data(), h * T.A[i * s + j], &K[(size_t)j * nn], nn);
       rk4s_eval_jac(cSub, rec.t0[n] + T.c[i] * h, &rec.a[(n * s + i) * q], nB, np, fxOff, fpOff, As.data(), eff, ind, FX.data(), FP.data());
-      double *Ki = &K[(size_t)i * nn];
-      for (int r = 0; r < nB; ++r) for (int c = 0; c < nB; ++c) {
-        double v = 0.0; for (int k = 0; k < nB; ++k) v += FX[(size_t)r * nB + k] * Y[(size_t)k * nB + c];
-        Ki[(size_t)r * nB + c] = v; }
+      rk4sMatMul(FX.data(), Y.data(), &K[(size_t)i * nn], nB);
     }
     eye(Ms);
-    for (int i = 0; i < s; ++i) { double b = h * T.b[i]; if (b == 0.0) continue;
-      const double *Ki = &K[(size_t)i * nn]; for (size_t z = 0; z < nn; ++z) Ms[z] += b * Ki[z]; }
-    for (int r = 0; r < nB; ++r) for (int c = 0; c < nB; ++c) {
-      double v = 0.0; for (int k = 0; k < nB; ++k) v += Ms[(size_t)r * nB + k] * M[(size_t)k * nB + c];
-      tmp[(size_t)r * nB + c] = v; }
+    for (int i = 0; i < s; ++i) rk4sAxpy(Ms.data(), h * T.b[i], &K[(size_t)i * nn], nn);
+    rk4sMatMul(Ms.data(), M.data(), tmp.data(), nB);
     M.swap(tmp);
   }
 }
@@ -11213,13 +11265,11 @@ static bool rk4sSsPolish(rx_solving_options_ind *ind, rx_solving_options *op, in
     if (!rk4sSsQ(ind, op, dydt, neq, T, nAll, nRec, P, yOut.data(), &rec, scratch)) break;
     for (int m = 0; m < nAll && m < (int)P.d.size(); ++m) yOut[m] += P.d[m];
     const double e = rk4sSsResidual(yk, yOut, rec, nB, nRec, r);
-    if (e <= 1e-14 || (it > 0 && e > 0.25 * ePrev && e <= 1e-11)) { ok = true; break; }
-    if (it > 0 && e > 0.25 * ePrev) break;
+    const int stop = rk4sNewtonStop(e, ePrev, it, 1e-14, 1e-11);
+    if (stop != 0) { ok = stop > 0; break; }
     ePrev = e;
     rk4sSsDenseM(cSub, ind, T, rec, nB, op->adjNp, op->adjFxOff, op->adjFpOff, eff, M);
-    for (int a = 0; a < nB; ++a) for (int b = 0; b < nB; ++b) A[(size_t)a * nB + b] = (a == b ? 1.0 : 0.0) - M[(size_t)a * nB + b];
-    if (!luFactor(A.data(), nB, piv.data())) break;
-    luSolve(A.data(), nB, piv.data(), r.data());
+    if (!rk4sSsNewtonSolve(M, A, piv, r, nB)) break;
     for (int m = 0; m < nB; ++m) yk[m] += r[m];
     for (int m = nB; m < nAll; ++m) yk[m] = yOut[m];
   }
@@ -11244,14 +11294,9 @@ static bool rk4sSsPolishCont(rx_solving_options_ind *ind, rx_solving_options *op
     if (!luFactor(FX.data(), nB, piv.data())) break;
     for (int m = 0; m < nB; ++m) r[m] = -f[m];
     luSolve(FX.data(), nB, piv.data(), r.data());
-    double e = 0.0;
-    for (int m = 0; m < nB; ++m) {
-      if (!std::isfinite(r[m])) { e = R_PosInf; break; }
-      if (r[m] != 0.0) e = fmax(e, fabs(r[m]) / fmax(fabs(yk[m]), 1e-300));
-      yk[m] += r[m];
-    }
-    if (e <= 4e-16 || (it > 0 && e > 0.25 * ePrev && e <= 1e-12)) { ok = true; break; }
-    if (it > 0 && e > 0.25 * ePrev) break;
+    const double e = rk4sNewtonUpdate(yk, r, nB);
+    const int stop = rk4sNewtonStop(e, ePrev, it, 4e-16, 1e-12);
+    if (stop != 0) { ok = stop > 0; break; }
     ePrev = e;
   }
   ind->ssTime = ssT;
@@ -12136,6 +12181,16 @@ extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {
 static std::vector<double> _rxAdjKFixCov, _rxAdjKFixSeed, _rxAdjKFixGrad, _rxAdjKFixPair, _rxAdjKFixPairOut;
 static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk;
 static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr = 0;
+// keep subject cSub's results of pass p0 (gradients, pair and pair-output terms)
+static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
+                           const double *pairOut, int np, int nsub) {
+  for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
+              _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
+  if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
+  if (pairOut && _rxAdjKFixNpr)
+    std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -12148,13 +12203,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
-                _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
-    if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
-    if (pairOut && _rxAdjKFixNpr)
-      std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+    rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
   }
   if (pass >= nPass) return 0;
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
@@ -12342,6 +12391,15 @@ static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs,
   std::copy(S.cov, S.cov + S.nCov, cover);
   return 0;
 }
+// keep the results of pass p0 (gradients, pair and pair-output terms) in S
+static void rk4sTlsStore(rk4sTlsSub &S, int p0, int nPrev, const double *grad, const double *pair,
+                         const double *pairOut, int np) {
+  for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
+  const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
+  if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
+  if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+}
 static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nObs, const double *tObs, const double *zObs,
                       int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -12355,12 +12413,7 @@ static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const d
     S.nObs = nObs; S.ok = 1;
     rxMemAssign(adjointSweep, S.grad, (size_t)S.nSet * np, R_NaN);
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
-    const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
-    if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
-    if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+    rk4sTlsStore(S, pass - 1, nPrev, grad, pair, pairOut, np);
   }
   if (pass >= nPass) return 0;
   const int K = S.k[pass];

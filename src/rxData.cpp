@@ -9968,6 +9968,13 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
 static bool rxAdjDenseOnly(int method) {
   return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
 }
+// The VJP-companion layout cannot run this method or state set: 2 (why as in
+// rxode2AdjLayout0), else 0
+static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
+  if (!rxAdjDenseOnly(method) && nBase > 0 && nSens == 0) return 0;
+  if (why) *why = nBase <= 0 ? 1 : (nSens != 0 ? 2 : 3);
+  return 2;
+}
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
 // lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
@@ -9985,10 +9992,7 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
   const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
-  if (_npVjp >= 0 && (rxAdjDenseOnly(method) || _nBase <= 0 || _nSens != 0)) {
-    if (why) *why = _nBase <= 0 ? 1 : (_nSens != 0 ? 2 : 3);
-    return 2;
-  }
+  if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
   if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
   const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
   if (_np < 0) return 2;
