@@ -279,4 +279,54 @@ rxTest({
     )
     expect_equal(.r$ok, 0L)
   })
+
+  test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
+    # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
+    # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
+    .mods <- c(
+      "d/dt(a) = -a\nd/dt(b) = a - b\nd/dt(c) = b - 0.5*c",
+      "d/dt(a) = -2*a\nd/dt(b) = 2*a - 1*b\nd/dt(c) = 1*b - 0.5*c",
+      "d/dt(a) = -a*a\nd/dt(b) = a*b - b/(1+a)\nd/dt(c) = b - 0.5*c",
+      "d/dt(a) = -a/(1+a)\nd/dt(b) = a/(1+a) - 0.3*b\nd/dt(c) = 0.3*b - c",
+      "d/dt(a) = (b - a)/2\nd/dt(b) = (a - b)/3 - 0.1*b\nd/dt(c) = b",
+      "d/dt(a) = -1*a + 1*b\nd/dt(b) = -1*b + 1*a*0.5\nd/dt(c) = (1)*a",
+      "d/dt(a) = -a^2 + b\nd/dt(b) = -0.5*b + 1*a\nd/dt(c) = a*b",
+      "d/dt(a) = b\nd/dt(b) = -9*a - 0.05*b\nd/dt(c) = a"
+    )
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    for (.i in seq_along(.mods)) {
+      .txt <- paste0("f(a) = exp(lF)\n", .mods[.i])
+      .st <- rxStateOde(rxode2(.txt))
+      .prm <- c(lF = log(0.8))
+      .ev <- as.data.frame(et(amt = 1, cmt = "a") |> et(amt = 0.5, cmt = "a", time = 5) |> et(seq(1, 20, by = 1.7)))
+      .ev$id <- 1L
+      .x <- .rxAdjointExpand(.txt, "lF", slots = FALSE, vjp = TRUE, jac = FALSE)
+      .mod <- rxode2(.x$text)
+      set.seed(3)
+      .cv <- matrix(rnorm(sum(.ev$evid == 0) * length(.st)), ncol = length(.st))
+      .fd <- .adjFd(.txt, .ev, .prm, "lF")
+      .ref <- sum(vapply(
+        seq_along(.st),
+        function(j) sum(.cv[, j] * .fd[[paste0("rx__sens_", .st[j], "_BY_lF__")]][seq_len(nrow(.cv))]),
+        0
+      ))
+      for (.opt in c(TRUE, FALSE)) {
+        .vj <- .rxAdjointVjpModel(.mod, .x$vjpText, optExpression = .opt)
+        .r <- .rxAdjointSeeded(
+          .mod,
+          .prm,
+          .ev,
+          list(.cv),
+          .x$np,
+          method = "dop853",
+          vjp = .vj,
+          atol = 1e-10,
+          rtol = 1e-10
+        )
+        expect_equal(.r$ok, 1L, info = paste(.i, .opt))
+        expect_equal(as.numeric(.r$grad), .ref, tolerance = 1e-6, info = paste(.i, .opt))
+      }
+    }
+  })
 })
