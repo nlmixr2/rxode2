@@ -496,10 +496,11 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
   # 1. Load model into symengine environment (or reuse a pre-loaded one)
   .mv <- rxModelVars(model)
   if (is.null(env)) {
-    .env <- .rxLoadPrune(model, doConst = doConst)
+    .env <- .rxLoadPrune(model, doConst = doConst, timeSwitch = "check")
   } else {
     .env <- env
   }
+  .rxTimeSwitchCheck(.env, unique(c(calcSens, calcSens2, calcSens3)), "matExp sensitivities")
   # Materialize d/dt(<state>) from matExp k_from_to constants (and any indLin()
   # forcing); a no-op for d/dt() input, which already carries rx__d_dt_<state>__.
   .rxInjectMatExpOdes(.env)
@@ -530,6 +531,12 @@ rxSensMatExp <- function(model, calcSens, calcSens2 = NULL, calcSens3 = NULL, do
   # still moves within the step and still has to take the iterating driver.
   .cmtSe <- c(.statesSe, vapply(.rxLinCmt(.mv), .toSe, character(1), USE.NAMES = FALSE))
   .parSe <- vapply(unique(c(calcSens, calcSens2, calcSens3)), .toSe, character(1))
+  if (!is.null(.rxTlSensInfo(.env, .states, .parSe[calcSens]))) {
+    stop(
+      "matrix-exponential sensitivities do not support tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag()",
+      call. = FALSE
+    )
+  }
 
   # 2. Split the system the way indLin() does: dX/dt = A.X + F(X), with A
   #    CONSTANT IN THE STATES.  That is the premise of the matrix exponential
