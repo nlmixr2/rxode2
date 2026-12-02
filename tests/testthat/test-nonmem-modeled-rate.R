@@ -150,7 +150,16 @@ rxTest({
       X = c(4, rep(c(2, 1), 12))
     )
     .dense <- function(...) {
-      rxSolve(.m, .db, method = "dop853", dense = TRUE, addDosing = FALSE, returnType = "data.frame", ...)$cp
+      rxSolve(
+        .m,
+        .db,
+        method = "dop853",
+        dense = TRUE,
+        addDosing = FALSE,
+        checkModeledRateDur = FALSE,
+        returnType = "data.frame",
+        ...
+      )$cp
     }
     expect_identical(.dense(), .dense(rateAtDoseTime = TRUE))
   })
