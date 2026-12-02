@@ -1914,7 +1914,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out, 3 leanK (a lean text with several costate columns)
+    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
+    # 3 leanK (a lean text with several costate columns)
     .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
@@ -2177,7 +2178,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' solver the user chose, unchanged, and reverses it with the continuous adjoint
 #' `lambda' = -J(y)^T lambda`, `mu' = -F_p(y)^T lambda`: the solver's accepted steps are
 #' recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-#' interpolation of the accepted step points of every other solver; ros6, iiic6 and radauiia5 take steps too long for it and decline) and one explicit
+#' interpolation of the accepted step points of every other solver; ros6, iiic6 and
+#' radauiia5 take steps too long for it and decline) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
 #' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
 #' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at

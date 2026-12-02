@@ -327,6 +327,15 @@ static void rk4sSJumpLoad(rx_solving_options *op, rx_solving_options_ind *ind, i
 // The lagged boluses' S-jump event blocks (sj.evIdx / sj.ev: dense x rows of J and F_p at z-+) and lag rows
 // f(z-) - f(z+) (lagDfV, doses x nBase, created NaN when empty) from the forward's event records (d.ev).
 // false: a moving bolus without a record that a direction reaches, or no VJP companion (the subject is declined).
+// whether compartment c's lag moves (an S-jump lag row, or a nonzero dlag/dp)
+static inline bool rk4sSJLagMoves(const rk4sSJump &sj, const double *dlagP, int c, int np) {
+  if (sj.lagAt(c)) return true;
+  if (!dlagP) return false;
+  for (int p = 0; p < np; ++p) {
+    if (dlagP[c * np + p] != 0.0) return true;
+  }
+  return false;
+}
 static bool rk4sSJBuildEv(rk4sSJump &sj, rk4sVjp &vjp, const std::vector<rk4s_dose> &doses, const double *dlagP,
                           std::vector<double> &lagDfV, int nBase, int np) {
   rxMemAssign(adjointSweep, sj.evIdx, doses.size(), -1); sj.ev.clear();
@@ -335,9 +344,7 @@ static bool rk4sSJBuildEv(rk4sSJump &sj, rk4sVjp &vjp, const std::vector<rk4s_do
     const rk4s_dose &d = doses[di];
     const int c = d.cmt;
     if (d.type != 0 || !(sj.at(c) || sj.moves(c))) continue;
-    bool mv = sj.lagAt(c);
-    for (int p = 0; dlagP && p < np; ++p) mv = mv || dlagP[c * np + p] != 0.0;
-    if (!mv) continue;
+    if (!rk4sSJLagMoves(sj, dlagP, c, np)) continue;
     if (d.ev < 0 || d.ev >= (int)sj.recs.size()) {
       if (sj.dirAt(c)) return false;
       continue;                                          // rk4sLagDf's row
