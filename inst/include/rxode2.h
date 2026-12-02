@@ -21,6 +21,8 @@
 
 
 #define isDose(evid) ((evid) == 3 || (evid) >= 100)
+// a dose into a compartment: a dose record other than a reset (evid 3)
+#define isCmtDose(evid) (isDose(evid) && (evid) != 3)
 // evid 8: hidden covariate knot at a lagged dose's data time (#1584)
 #define isObs(evid) ((evid) == 0 || (evid) == 2 || ((evid) >= 8 && (evid) <= 99))
 #define isHiddenEvid(evid) ((evid) == 8 || (evid) == 9)
