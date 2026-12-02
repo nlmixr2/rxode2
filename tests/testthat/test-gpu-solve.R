@@ -140,6 +140,24 @@ rxTest({
     }
   })
 
+  test_that("options(rxode2.subjConst = FALSE) gives the same GPU results (#1901)", {
+    .m <- .pk()
+    .ev <- et(amt = 300, ii = 12, addl = 3, id = 1:4) |>
+      et(seq(0, 48, by = 2), id = 1:4) |>
+      as.data.frame()
+    .ev$wt <- 60 + 10 * (.ev$id - 1) + 0.5 * (.ev$time > 24)
+    for (.ci in c("linear", "locf")) {
+      for (.meth in c("gpuVern76", "gpuT54+gpuRos54p")) {
+        .on <- .solve(.m, .ev, .meth, "cpu", seed = 3, covsInterpolation = .ci)
+        .off <- withr::with_options(
+          list(rxode2.subjConst = FALSE),
+          .solve(.m, .ev, .meth, "cpu", seed = 3, covsInterpolation = .ci)
+        )
+        expect_identical(.on$cp, .off$cp, label = paste(.meth, .ci))
+      }
+    }
+  })
+
   test_that("GPU methods solve infusions, steady state and lag times", {
     .m <- rxode2({
       ka <- 1.2
