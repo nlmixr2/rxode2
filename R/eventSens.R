@@ -1499,7 +1499,7 @@
     )
   }
   if (!is.null(map$map3)) {
-    # third order: the comparison keeps the smoothed step derivative (.rxMtimeThirdWarn())
+    # third order: the comparison keeps the smoothed step derivative (one warning, .rxTimeSwitchCheck())
     return(NULL)
   }
   if (length(.mv$indLin) > 0L) {
@@ -1601,38 +1601,77 @@
   invisible(TRUE)
 }
 
-#' Warn about a moving mtime() at third order
+#' Declarations of the time switches of a sensitivity model
 #'
-#' Third order has no exact jump at a moving mtime(): a comparison with the
-#' variable keeps the smoothed step derivative (as on main), so the
-#' sensitivities there are approximate.  One warning names the mtime()
-#' variables that move with the sensitivity parameters.
+#' `rxS(timeSwitch = TRUE)` loads `t >= g` (g an expression of the parameters)
+#' as `t >= rx_tsw_<k>_`.  A switch that moves with a sensitivity parameter is
+#' declared `mtime(rx_tsw_<k>_)~g`, so the solver stops there and the
+#' moving-time jump applies; any other is a plain `rx_tsw_<k>_~g`, the same
+#' value the comparison read before.
 #'
 #' @param model symengine environment
 #' @param params sensitivity parameters
-#' @return the names of the approximate mtime() variables, invisibly
-#' @noRd
-.rxMtimeThirdWarn <- function(model, params) {
+#' @return character vector of model lines
+#' @keywords internal
+#' @export
+.rxTimeSwitchLines <- function(model, params) {
+  .v <- model$..tswOrd
+  if (length(.v) == 0L) {
+    return(character(0))
+  }
   .p <- .rxSEres(params)
-  .hit <- vapply(
-    model$..mtimeOrd,
-    function(.v) {
-      .e <- get(paste0("rx__mtimeRhs_", .v, "__"), envir = model)
-      any(.rxEventSensFreeSyms(.e) %in% .p)
+  vapply(
+    seq_along(.v),
+    function(.i) {
+      .e <- model$..tswVal[[.i]]
+      .txt <- rxFromSE(.e)
+      if (any(.rxEventSensFreeSyms(.e) %in% .p)) {
+        paste0("mtime(", .v[.i], ")~", .txt)
+      } else {
+        paste0(.v[.i], "~", .txt)
+      }
     },
+    character(1)
+  )
+}
+
+#' Warn about a switch at a moving time that has no exact sensitivity
+#'
+#' Checks the comparisons `rxS(timeSwitch = )` recorded (`..tswRefuse`) against
+#' the sensitivity parameters: a comparison reading time in another shape than
+#' `t >= g` (`t - tb >= 0`, `tad() >= tlag`), a switch time reading a state,
+#' or, with `timeSwitch = "check"` (matExp), any moving switch.  These keep the
+#' smoothed step derivative (as before `timeSwitch`); one warning names them.
+#'
+#' @param model symengine environment
+#' @param params sensitivity parameters
+#' @param what what is approximate, for the message
+#' @return the approximate comparisons, invisibly
+#' @keywords internal
+#' @export
+.rxTimeSwitchCheck <- function(model, params, what = "sensitivities") {
+  .r <- model$..tswRefuse
+  if (is.null(.r) || nrow(.r) == 0L) {
+    return(invisible(character(0)))
+  }
+  .dep <- c(.rxSEres(params), .rxSEres(rxState(model$..mv)))
+  .hit <- vapply(
+    strsplit(.r$deps, ",", fixed = TRUE),
+    function(.d) any(.d %in% .dep),
     logical(1)
   )
-  .v <- as.character(model$..mtimeOrd[.hit])
-  if (length(.v) > 0L) {
+  .e <- unique(.r$expr[.hit])
+  if (length(.e) > 0L) {
     warning(
-      "third order sensitivities: no exact switch time for mtime(",
-      paste0(.v, collapse = "), mtime("),
-      "); its sensitivity uses the smoothed step and is approximate ",
-      "(first and second order are exact)",
+      what,
+      ": no exact switch time for ",
+      paste0("'", .e, "'", collapse = ", "),
+      "; its sensitivity uses the smoothed step and is approximate ",
+      "(exact: a comparison of time with an expression of the parameters, as `t >= exp(ltsw)`)",
       call. = FALSE
     )
   }
-  invisible(.v)
+  invisible(.e)
 }
 
 #' Inline the mtime() variables in event-sensitivity expressions
@@ -2048,6 +2087,176 @@
 #' @noRd
 .rxEventSensUseCalcJac <- function(object) {
   length(rxModelVars(object)$indLin) > 0L
+}
+
+#' Is this sensitivity layout missing some (state, parameter) states?
+#'
+#' `.rxSens()` builds the full grid over the ODE states, so a pruned model has,
+#' for some order, states with differing parameter tuples, or fewer first-order
+#' sensitivities than first-order parameters.  Only states keeping at least one
+#' sensitivity are compared (a state with none, such as the `matExp()` output
+#' accumulator, cannot be told from a fully pruned one).
+#'
+#' @param mv model variables.
+#' @return `TRUE` when the ODE sensitivity states are not the full grid.
+#' @noRd
+.rxSensLooksPruned <- function(mv) {
+  .lin <- .rxLinCmt(mv)
+  .st <- mv$state
+  .all <- grep("^rx__sens_.*_BY_.*__$", .st, value = TRUE)
+  .sn <- setdiff(.all, .lin)
+  .base <- setdiff(.st[!(.st %in% .all)], .lin)
+  ## internal states (linCmt carry, adjoint costates) carry no sensitivities
+  .base <- .base[!startsWith(.base, "rx__")]
+  if (length(.sn) == 0L || length(.base) == 0L) {
+    return(FALSE)
+  }
+  .long <- .base[order(nchar(.base), decreasing = TRUE)]
+  .own <- vapply(
+    .sn,
+    function(.s) {
+      .h <- .long[startsWith(.s, paste0("rx__sens_", .long, "_BY_"))]
+      if (length(.h)) .h[1] else NA_character_
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  .ok <- !is.na(.own)
+  .sn <- .sn[.ok]
+  .own <- .own[.ok]
+  .base <- .base[.base %in% .own]
+  .suf <- substring(.sn, nchar(.own) + 14L)
+  .ord <- lengths(regmatches(.suf, gregexpr("_BY_", .suf, fixed = TRUE))) + 1L
+  for (.o in unique(.ord)) {
+    .w <- .ord == .o
+    .n <- tabulate(match(.own[.w], .base), nbins = length(.base))
+    if (any(.n != .n[1])) {
+      return(TRUE)
+    }
+    if (.o == 1L && .n[1] < length(unique(.suf[.w]))) {
+      return(TRUE)
+    }
+    ## every state keeps the same parameter tuples unless pruned
+    .key <- vapply(
+      split(.suf[.w], factor(.own[.w], levels = .base)),
+      function(.x) paste(sort(.x), collapse = " "),
+      character(1)
+    )
+    if (any(.key != .key[1])) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
+#' Integer evid codes of an event column (numeric, `rxEvid`, or text)
+#'
+#' Classic (internal, `>= 100`) codes are read too: a replace/multiply record
+#' gives 5/6 and a compartment turn-off gives -2.
+#'
+#' @param ev evid column or `NULL`.
+#' @return integer vector (`NA` where not a code).
+#' @noRd
+.rxSensGuardEvid <- function(ev) {
+  if (is.null(ev)) {
+    return(integer(0))
+  }
+  .u <- unclass(ev)
+  .e <- if (is.numeric(.u)) as.integer(.u) else suppressWarnings(as.integer(as.character(ev)))
+  .cl <- !is.na(.e) & .e >= 100L
+  .rateI <- (.e[.cl] %/% 10000L) %% 10L
+  .e[.cl] <- ifelse(.rateI == 4L, 5L, ifelse(.rateI == 5L, 6L, ifelse(.e[.cl] %% 100L == 30L, -2L, 1L)))
+  .e
+}
+
+#' Refuse symmetric second-order sensitivity models where event jumps need them
+#'
+#' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
+#' sensitivities of the unordered pairs only, so its second-order states are
+#' not the full `(p, q)` grid the event jump code addresses.  That code would
+#' leave the second-order states wrong (silently) for
+#' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
+#' * a modeled `f()`/`alag()`/`rate()`/`dur()` or an `mtime()` (second-order
+#'   jump skipped).
+#' So refuse them.  A compartment turn-off (negative `cmt`) strides over every
+#' state and stays exact.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensSymmetricGuard <- function(object, events) {
+  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
+  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
+    return(invisible(NULL))
+  }
+  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  .map2 <- .map$map2
+  if (is.null(.map2) || nrow(.map2) == 0L) {
+    return(invisible(NULL))
+  }
+  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror
+  .key <- paste(.map2$state, .map2$p, .map2$q)
+  if (all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+    return(invisible(NULL))
+  }
+  .what <- NULL
+  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
+    .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
+    .what <- "mtime()"
+  } else if (inherits(events, "data.frame")) {
+    .nm <- tolower(names(events))
+    .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+    if (any(.rxSensGuardEvid(.ev) %in% c(5L, 6L))) {
+      .what <- "replace/multiply (evid 5/6) records"
+    }
+  }
+  if (is.null(.what)) {
+    return(invisible(NULL))
+  }
+  stop(
+    "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
+    "which are not supported with ",
+    .what,
+    "; rebuild the model with `symmetric = FALSE`",
+    call. = FALSE
+  )
+}
+
+#' Refuse pruned sensitivity models for events that need jump sensitivities
+#'
+#' A model built with `.rxSens(prune = TRUE)` (`options(rxode2.sensPrune = TRUE)`)
+#' has no event-jump sensitivities, so replace/multiply events (`evid` 5/6) or a
+#' compartment turn-off (negative `cmt`) would give wrong sensitivities.
+#'
+#' @param object solve target.
+#' @param events event data (data frame or event table) or `NULL`.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensPruneGuard <- function(object, events) {
+  if (is.null(events) || !is.data.frame(events)) {
+    return(invisible(NULL))
+  }
+  .mv <- tryCatch(rxModelVars(object), error = function(e) NULL)
+  if (is.null(.mv) || !.rxSensLooksPruned(.mv)) {
+    return(invisible(NULL))
+  }
+  .nm <- tolower(names(events))
+  .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
+  .cmt <- if ("cmt" %in% .nm) events[[which(.nm == "cmt")[1L]]] else NULL
+  .bad <- any(.rxSensGuardEvid(.ev) %in% c(5L, 6L, -2L)) ||
+    (is.numeric(.cmt) && any(.cmt < 0, na.rm = TRUE)) ||
+    (!is.numeric(.cmt) && any(startsWith(as.character(.cmt), "-"), na.rm = TRUE))
+  if (.bad) {
+    stop(
+      "the model was built with pruned sensitivities (option 'rxode2.sensPrune' / `.rxSens(prune = TRUE)`), ",
+      "which have no event-jump sensitivities for evid 5/6 or compartment turn-off (negative cmt) records; ",
+      "rebuild the model with options(rxode2.sensPrune = FALSE)",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
 }
 
 #' Push the event-sensitivity runtime dims to the solver before a solve
