@@ -282,6 +282,40 @@ static void rxgPreOkFn(sbuf *out) {
   sAppendN(out, "}\n\n", 3);
 }
 
+// The leaf parameters of the hoisted units: the key of a subject's rxg_pre()
+// values (rxg_round.h).  Writes RXG_NKEY, rxg_preKeySame() and
+// rxg_preKeySave(); a NaN key never matches, so its values are recomputed.
+static void rxgPreKeyFns(sbuf *hdr, sbuf *out) {
+  int npar = 0;
+  for (int k = 0; k < NV; ++k) {
+    if (scInfo.parIdx[k] >= 0) npar++;
+  }
+  char *isKey = (char*)rxMemRalloc(fixed, npar + 1, sizeof(char));
+  memset(isKey, 0, npar + 1);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_rxgUnitK[u] < 0) continue;
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) isKey[scInfo.leafPar[scInfo.uLeaf0[u] + j]] = 1;
+  }
+  sbuf same, save;
+  sNull(&same); sIni(&same);
+  sNull(&save); sIni(&save);
+  int nKey = 0;
+  for (int p = 0; p < npar; ++p) {
+    if (!isKey[p]) continue;
+    sAppend(&same, " && c->p0[%d] == k[%d]", p, nKey);
+    sAppend(&save, "  k[%d] = c->p0[%d];\n", nKey, p);
+    nKey++;
+  }
+  sAppend(hdr, "#define RXG_NKEY %d\n", nKey);
+  sAppend(out, "// the parameters a subject's rxg_pre() values were computed from\n"
+          "RXG_FN int rxg_preKeySame(const rxg_ctx *c, RXG_GLOBAL const double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n  return 1%s;\n}\n\n"
+          "RXG_FN void rxg_preKeySave(const rxg_ctx *c, RXG_GLOBAL double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n%s}\n\n", same.s, save.s);
+  sFree(&same);
+  sFree(&save);
+}
+
 // Lines that read `time` as the record time (see pkTime.h); NULL when
 // the function being generated never does.
 static int *_pkLine = NULL;
@@ -1459,8 +1493,10 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
   sbuf body; sNull(&body); sIni(&body);
   _rxgDev = 1;
   rxgPreClassify();
+  sbuf keyHdr; sNull(&keyHdr); sIni(&keyHdr);
   if (_rxgNPre > 0) {
     rxgPreOkFn(&body);
+    rxgPreKeyFns(&keyHdr, &body);
     _rxgPreMode = 1;
     sbOut.s[0] = '\0'; sbOut.o = 0;
     codegen(ode_dydt, prefix, libname, pMd5, libname2);
@@ -1485,7 +1521,8 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
           nState > 0 ? nState : 1, nLhs > 0 ? nLhs : 1, nPar > 0 ? nPar : 1);
   sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (found_jac == 1 && good_jac == 1) ? 1 : 0);
   sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
-  sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n", nPre, nPreU);
+  sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
+  sFree(&keyHdr);
   // delay() reads the history at t - T: time dependent too
   sAppend(&sbOut, "#define RXG_TIME %d\n", (tb.hasDelay || rxgUsesTime(sbNrm.s)) ? 1 : 0);
   if (tb.hasDelay) {
