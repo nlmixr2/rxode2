@@ -2,6 +2,12 @@
 
 ## New features
 
+- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
+  FOCEi inner model) with one LU of the state Jacobian per step instead of
+  the dense LU of the whole state + sensitivity system: the sensitivity
+  Jacobian is block lower triangular with the state Jacobian on its
+  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
+  faster; solves without sensitivities are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
@@ -287,8 +293,14 @@
   rounding when several doses into one compartment share a time).
 - The GPU methods' device code computes the statements that depend only on
   parameters (such as `ka <- exp(tka + eta.ka)`) once per integration
-  interval instead of at every derivative evaluation, when the parameters
-  are constant over the interval.
+  interval instead of at every derivative evaluation.  It uses the same
+  subject-level classification as the host code, so an `if`/`else` block
+  with a subject-level condition and lines computed from earlier
+  subject-level lines qualify too, and only the statements reading a
+  covariate that changes within the interval are computed per evaluation.
+  Their values are kept per subject and computed again only when a
+  parameter they read changes; `options(rxode2.subjConst = FALSE)` computes
+  them at every evaluation instead (#1901).
 - OpenCL launches size their work groups from the device so every compute
   unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
   driver.
@@ -387,6 +399,12 @@
   record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
   without that read (#1726, #1896).
 
+- `rxode2IndNAllTimes()`, `rxode2OpNumLinCarry()` and
+  `rxode2IndLinCmtCarryRow()` (function-pointer slots 118-120) give
+  rxode2lincmt the `linCmt()` carry fields, which it had read through
+  host-table rows that the released rxode2 cannot compile against
+  (nlmixr2/rxode2lincmt#37).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather
@@ -427,6 +445,12 @@
 
 ## Bug fixes
 
+- `"ros4"` keeps its order 4 when the right-hand side depends on time,
+  through `t` in `d/dt()` or an interpolated covariate.  It was first order
+  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
+  that term's `d4` coefficient wrong.  The term is a forward difference in
+  time, taken only when `d/dt()` can depend on time, so autonomous models
+  give the same results as before.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
@@ -728,6 +752,11 @@
   midpoint (#1654).
 
 ### Sensitivities
+- A sensitivity model (`calcSens`) no longer changes the solution of a model
+  using `tad0()` or `tafd0()` before the first dose: symengine read them as
+  `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
+  stay `tad0()` / `tafd0()` calls (`tafd0()` in a sensitivity model also no
+  longer fails with "'tfirst0' not supported").
 - Forward sensitivities now include the `f()` of a fixed-duration infusion,
   read at its start and removed at its stop, steady-state (`ss = 1`/`ss = 2`)
   infusions shorter than `ii` included.  They were missing, so a parameter
@@ -737,6 +766,12 @@
   include its parameter-dependent `f()`, which moves the infusion's stop.  The
   sensitivity with respect to a parameter reaching only `f()` used to stay 0
   (#1676).
+- The adjoint sensitivities (`rk4s` and the other explicit and implicit
+  discrete adjoints, `liblsodaadj`, `cvodesadj` and `abs`) now include the
+  `f()` that bioavailability applies to a replace (`evid = 5`) or multiply
+  (`evid = 6`) value, alone or with other events at the same time; the
+  sensitivities with respect to the `f()` parameters were wrong, and a
+  multiply was scaled by its raw value in `liblsodaadj` and `abs` (#1871).
 - `rxSolveAdjoint()` now accepts a model function, as `rxSolve()` does; it
   used to fail with an rxode2 syntax error on the `ini({})` block (#1504).
 - `rxSolveAdjoint()` and the adjoint builds now send a dose without a `cmt`

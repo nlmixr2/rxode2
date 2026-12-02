@@ -277,6 +277,47 @@ rxTest({
     expect_equal(.o$y, .c$y, tolerance = 1e-3)
   })
 
+  test_that("a subject's rxg_pre() values are kept once per subject (#1901)", {
+    skip_on_cran()
+    .m <- rxode2({
+      ka <- exp(tka)
+      if (wt > 70) {
+        cl <- exp(tcl) * 1.2
+      } else {
+        cl <- exp(tcl)
+      }
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl * center
+    })
+    .run <- .rxGpuRun(.m, "rkt54", 2L, backend = "cpu")
+    .lay <- .run$lib$layout
+    ## AutoSwitch state, filled flag, key (tka, tcl, wt), values (ka, cl)
+    expect_equal(.lay[["ad"]], 4L + 1L + 3L + 2L)
+    .p <- .pmat(.m, 2, tka = log(1.5), tcl = log(0.3), wt = 80)
+    .p[2, rxModelVars(.m)$params == "wt"] <- 60
+    .y <- matrix(c(100, 0), 2, 2, byrow = TRUE)
+    .ad <- function() matrix(.run$state$ad, ncol = .lay[["ad"]], byrow = TRUE)
+    .q <- .rxGpuRequests(.run, 1:2, 0, 1, .y, .p, init = TRUE)
+    .r1 <- .rxGpuRound(.run, .q)
+    .a <- .ad()
+    expect_equal(.a[, 5], c(1, 1))
+    expect_equal(.a[1, 9:10], c(1.5, 0.3 * 1.2))
+    expect_equal(.a[2, 9:10], c(1.5, 0.3))
+    ## a changed parameter recomputes them
+    .p2 <- .p
+    .p2[, rxModelVars(.m)$params == "tka"] <- log(2)
+    .q <- .rxGpuRequests(.run, 1:2, 1, 2, .r1$y, .p2, h = .r1$h)
+    .r2 <- .rxGpuRound(.run, .q)
+    expect_equal(.ad()[, 9], c(2, 2))
+    ## the same results as computing every line at every evaluation
+    .off <- .rxGpuRun(.m, "rkt54", 2L, backend = "cpu", subjConst = FALSE)
+    .o1 <- .rxGpuRound(.off, .rxGpuRequests(.off, 1:2, 0, 1, .y, .p, init = TRUE))
+    .o2 <- .rxGpuRound(.off, .rxGpuRequests(.off, 1:2, 1, 2, .o1$y, .p2, h = .o1$h))
+    expect_identical(.r1$y, .o1$y)
+    expect_identical(.r2$y, .o2$y)
+    expect_true(all(matrix(.off$state$ad, ncol = .lay[["ad"]], byrow = TRUE)[, 5] == 0))
+  })
+
   test_that("OpenCL runs check their input", {
     skip_on_cran()
     skip_if_not_installed("OpenCL")
