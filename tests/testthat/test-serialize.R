@@ -753,7 +753,7 @@ rxTest({
       dka <- linCmtB(rx__PTR__, t, 2, 1, 1, -2, 2, 1, cl, v, 0, 0, 0, 0, ka)
     })
     lcsKaMsg <- paste0(
-      "linCmtScale entries ka were not saved in this older state (format 13); ",
+      "linCmtScale entries ka were not saved in this older state (format 14); ",
       "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
       "Re-save the state to keep all seven."
     )
@@ -791,7 +791,7 @@ rxTest({
       cp <- linCmtB(rx__PTR__, t, 1, 1, 1, -1, -1, 1, cl, v, 0, 0, 0, 0, ka)
     })
     lcsV1KaMsg <- paste0(
-      "linCmtScale entries v1, ka were not saved in this older state (format 13); ",
+      "linCmtScale entries v1, ka were not saved in this older state (format 14); ",
       "using p1's value 0.111, which is right when linCmtScale was a single value or logical. ",
       "Re-save the state to keep all seven."
     )
