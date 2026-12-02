@@ -17,8 +17,7 @@
 # Central finite difference of rxSolve() for each parameter in `cs` at a relative
 # step h0, named like the adjoint output (rx__sens_<state>_BY_<param>__): dop853
 # (or `method`) with tight solver and steady-state tolerances; `...` goes to
-# rxSolve().  dop853 misplaces the state after a pushed infusion stop that falls
-# between two records, so those tests use liblsoda.
+# rxSolve().
 .adjFdStep <- function(m, ev, p, cs, h0, method = "dop853", ...) {
   .ret <- list()
   for (.pn in cs) {
