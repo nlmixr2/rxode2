@@ -116,6 +116,16 @@ static inline int nodePtr(char *value) {
   return 0;
 }
 
+// rx__tls_<n>__: dose-time sensitivity slot n
+static inline int nodeTlS(char *value) {
+  int n = rxIsTlSlot(value);
+  if (n == 0) return 0;
+  sAppend(&sb, "_rxTlS(%.*s)", n, value + 8);
+  sAppend(&sbDt, "_rxTlS(%.*s)", n, value + 8);
+  sAppend(&sbt, "%s", value);
+  return 1;
+}
+
 // rx__isObs__: 1 on an observation record (internal evid 0), else 0
 static inline int nodeIsObs(char *value) {
   if (!strcmp("rx__isObs__",value)){
