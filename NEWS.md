@@ -287,8 +287,12 @@
   rounding when several doses into one compartment share a time).
 - The GPU methods' device code computes the statements that depend only on
   parameters (such as `ka <- exp(tka + eta.ka)`) once per integration
-  interval instead of at every derivative evaluation, when the parameters
-  are constant over the interval.
+  interval instead of at every derivative evaluation.  It uses the same
+  subject-level classification as the host code, so an `if`/`else` block
+  with a subject-level condition and lines computed from earlier
+  subject-level lines qualify too, and only the statements reading a
+  covariate that changes within the interval are computed per evaluation
+  (#1901).
 - OpenCL launches size their work groups from the device so every compute
   unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
   driver.
@@ -731,6 +735,11 @@
   midpoint (#1654).
 
 ### Sensitivities
+- A sensitivity model (`calcSens`) no longer changes the solution of a model
+  using `tad0()` or `tafd0()` before the first dose: symengine read them as
+  `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
+  stay `tad0()` / `tafd0()` calls (`tafd0()` in a sensitivity model also no
+  longer fails with "'tfirst0' not supported").
 - Forward sensitivities now include the `f()` of a fixed-duration infusion,
   read at its start and removed at its stop, steady-state (`ss = 1`/`ss = 2`)
   infusions shorter than `ii` included.  They were missing, so a parameter
@@ -740,6 +749,12 @@
   include its parameter-dependent `f()`, which moves the infusion's stop.  The
   sensitivity with respect to a parameter reaching only `f()` used to stay 0
   (#1676).
+- The adjoint sensitivities (`rk4s` and the other explicit and implicit
+  discrete adjoints, `liblsodaadj`, `cvodesadj` and `abs`) now include the
+  `f()` that bioavailability applies to a replace (`evid = 5`) or multiply
+  (`evid = 6`) value, alone or with other events at the same time; the
+  sensitivities with respect to the `f()` parameters were wrong, and a
+  multiply was scaled by its raw value in `liblsodaadj` and `abs` (#1871).
 - `rxSolveAdjoint()` now accepts a model function, as `rxSolve()` does; it
   used to fail with an rxode2 syntax error on the `ini({})` block (#1504).
 - `rxSolveAdjoint()` and the adjoint builds now send a dose without a `cmt`
