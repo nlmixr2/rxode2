@@ -2,6 +2,7 @@
 
 ## New features
 
+- `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid

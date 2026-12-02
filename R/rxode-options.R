@@ -251,6 +251,12 @@
 .cacheDefault <- NULL
 #' Get the rxode2 temporary directory
 #'
+#' Compiled models are kept in this directory and are found again, by the
+#' md5 of the model, by any later R session that uses the same directory.  It
+#' is `Sys.getenv("rxTempDir")` when set, else `options(rxode2.cache.directory=)`
+#' (also when set after rxode2 was loaded), else the user cache directory made by
+#' [rxCreateCache()], else a per-session temporary directory.
+#'
 #' @return rxode2 temporary directory.
 #' @export
 #' @family Utilities
@@ -283,6 +289,15 @@ rxTempDir <- function() {
     return(.tmp)
   } else {
     .tmp <- getFromNamespace(".rxTempDir0", "rxode2")
+    .opt <- getOption("rxode2.cache.directory", .tmp)
+    if (is.character(.opt) && length(.opt) == 1L && !is.na(.opt) && !(.opt %in% c("", ".")) && !identical(.opt, .tmp)) {
+      # options(rxode2.cache.directory=) set after rxode2 was loaded moves the cache
+      assignInMyNamespace(".cacheIsTemp", FALSE)
+      .mkCache(.opt)
+      .tmp <- .normalizePath(.opt)
+      Sys.setenv(rxTempDir = .tmp)
+      utils::assignInMyNamespace(".rxTempDir0", .tmp)
+    }
     .mkCache(.tmp)
     options(rxode2.cache.directory = .tmp)
     return(.tmp)
