@@ -1017,37 +1017,26 @@ static void _rxEsPrInstall(const rxEsPrEntry *e) {
   _rxEsPrCmt = (e == NULL) ? NULL : e->cmt.data();
 }
 
-// Register (and install) a model's pruned layout; off = NULL means dense.  A
-// changed layout for a known prefix gets a new entry, the old one is kept.
-extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
-  if (TYPEOF(prefix) != STRSXP || Rf_length(prefix) < 1 ||
-      (!Rf_isNull(off) && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
-    (Rf_error)("[eventSensSetPruned]: bad arguments");
+// off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
+static bool _rxEsPrValid(const int *o, int n, int nc) {
+  if (n < 1 || o[0] != 0 || o[n] != nc) return false;
+  for (int k = 0; k < n; k++) {
+    if (o[k] > o[k + 1]) return false;
   }
-  const char *p = CHAR(STRING_ELT(prefix, 0));
-  rxEsPrEntry *e = _rxEsPrFind(p);
-  if (Rf_isNull(off)) {
-    _rxEsPrInstall(NULL);
-    if (e == NULL || e->n == 0) return R_NilValue;
-  }
-  int n = Rf_isNull(off) ? 0 : Rf_length(off) - 1;
-  int *o = Rf_isNull(off) ? NULL : INTEGER(off), *c = Rf_isNull(off) ? NULL : INTEGER(cmt);
-  int nc = Rf_isNull(off) ? 0 : Rf_length(cmt);
-  bool ok = Rf_isNull(off) || (n >= 1 && o[0] == 0 && o[n] == nc);
-  for (int k = 0; ok && k < n; k++) ok = o[k] <= o[k + 1];
-  if (!ok) {
-    (Rf_error)("[eventSensSetPruned]: bad layout");
-  }
-  bool fail = false;
-  if (n > 0 && e != NULL && e->n == n && e->off == std::vector<int>(o, o + n + 1) &&
-      e->cmt == std::vector<int>(c, c + nc)) {
-    _rxEsPrInstall(e);
-    return R_NilValue;
-  }
-  // a changed layout for a known prefix gets a new entry; the old one is kept
-  // (saved shapes may point at it).  Built fully before it is published.
+  return true;
+}
+
+static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc) {
+  return e != NULL && e->n == n && e->off == std::vector<int>(o, o + n + 1) &&
+    e->cmt == std::vector<int>(c, c + nc);
+}
+
+// Append a new registry entry (n = 0 is dense), built fully before it is
+// published; NULL when out of memory.
+static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc) {
+  rxEsPrEntry *ne = NULL;
   try {
-    rxEsPrEntry *ne = new rxEsPrEntry();
+    ne = new rxEsPrEntry();
     ne->prefix = p;
     ne->n = n;
     if (n > 0) {
@@ -1055,14 +1044,43 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
       rxMemAssign(fixed, ne->cmt, c, c + nc);
     }
     _rxEsPrReg.push_back(ne);
-    e = ne;
   } catch (...) {
-    fail = true;
+    return NULL;
   }
-  if (fail) {
-    (Rf_error)("[eventSensSetPruned]: out of memory");
+  return ne;
+}
+
+// Register (and install) a model's pruned layout; off = NULL means dense.  A
+// changed layout for a known prefix gets a new entry, the old one is kept
+// (saved shapes may point at it).
+extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
+  bool dense = Rf_isNull(off);
+  if (TYPEOF(prefix) != STRSXP || Rf_length(prefix) < 1 ||
+      (!dense && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
+    (Rf_error)("[eventSensSetPruned]: bad arguments");
   }
-  _rxEsPrInstall(n > 0 ? e : NULL);
+  const char *p = CHAR(STRING_ELT(prefix, 0));
+  rxEsPrEntry *e = _rxEsPrFind(p);
+  if (dense) {
+    _rxEsPrInstall(NULL);
+    // a known pruned prefix gets a dense entry so later lookups see it dense
+    if (e != NULL && e->n != 0 && _rxEsPrAdd(p, NULL, 0, NULL, 0) == NULL) {
+      (Rf_error)("[eventSensSetPruned]: out of memory");
+    }
+    return R_NilValue;
+  }
+  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
+  const int *o = INTEGER(off), *c = INTEGER(cmt);
+  if (!_rxEsPrValid(o, n, nc)) {
+    (Rf_error)("[eventSensSetPruned]: bad layout");
+  }
+  if (!_rxEsPrSame(e, o, n, c, nc)) {
+    e = _rxEsPrAdd(p, o, n, c, nc);
+    if (e == NULL) {
+      (Rf_error)("[eventSensSetPruned]: out of memory");
+    }
+  }
+  _rxEsPrInstall(e);
   return R_NilValue;
 }
 
