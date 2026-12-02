@@ -2339,6 +2339,39 @@ rxTest({
     chk(mt, et(amt = 100, rate = -1, cmt = "central", ss = 1, ii = 24) |> et(c(4, 8, 12, 16, 24, 30)), TRUE) # ss
   })
 
+  test_that("steady-state fixed-rate infusion with a modeled F: forward jump-sensitivities match FD", {
+    # f() moves the infusion stop (t0 + F*amt/rate), so d(stop)/dp = (amt/rate)*dF/dp
+    # must jump the sensitivity at the off.  solveSSinf re-expresses the ss infusion
+    # as a bare fixed-rate window with no paired start record, so that jump was
+    # skipped and every sensitivity wrt an F parameter was wrong after the stop.
+    mt <- "
+      f(center) <- 1 / (1 + exp(-tf))
+      d/dt(center) <- -cl / v * center"
+    cs <- c("tf", "cl")
+    p <- c(cl = 3.5, v = 25, tf = 0.2)
+    mb <- rxode2(mt)
+    mj <- rxode2(mt, calcSens = cs, eventSens = "jump")
+    ts <- c(0.5, 2, 3, 4, 6, 8, 12, 13, 16, 24)
+    .sol <- function(m, ev, pp) as.data.frame(suppressWarnings(rxSolve(m, ev, params = pp, atol = 1e-11, rtol = 1e-11)))
+    chk <- function(ev) {
+      f <- .sol(mj, ev, p)
+      for (pn in cs) {
+        .d <- function(h) {
+          pp <- pm <- p
+          pp[pn] <- pp[pn] + h
+          pm[pn] <- pm[pn] - h
+          (.sol(mb, ev, pp)$center - .sol(mb, ev, pm)$center) / (2 * h)
+        }
+        fd <- (4 * .d(5e-4) - .d(1e-3)) / 3
+        expect_equal(f[[sprintf("rx__sens_center_BY_%s__", pn)]], fd, tolerance = 1e-5, label = pn)
+      }
+    }
+    chk(et(amt = 100, rate = 40, cmt = "center", ss = 1, ii = 12) |> et(ts)) # ss, F moves the stop
+    chk(et(amt = 100, rate = 40, cmt = "center", ss = 1, ii = 12, addl = 1) |> et(ts))
+    chk(et(amt = 100, rate = 40, cmt = "center") |> et(ts)) # non-ss
+    chk(et(amt = 100, dur = 2.5, cmt = "center", ss = 1, ii = 12) |> et(ts)) # fixed duration
+  })
+
   test_that("dose-history functions (tad/tlast/tafd/tfirst) with a modeled alag load and match finite differences", {
     pars <- c(tka = log(1.1), tlag = log(0.4), eta_ka = 0, eta_lag = 0, tcl = log(2), tv = log(10))
     e <- et(amt = 50, cmt = "central") |>
