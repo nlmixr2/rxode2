@@ -9057,35 +9057,44 @@ static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const dou
 // row (npr) += the pair terms of one stage with direction tangents W: H != NULL (the
 // packed scalar Hessian over (pv.hb states, hvp)): W_a' H W_b over each direction's
 // nonzero support; else from pv.evalW(t, y, kb) per direction (overwrites pv.dbuf)
+// nonzero support (nzI, nzV; direction d spans nzOff[d]..nzOff[d + 1]) of the directions
+static void rk4sPairSupport(const rk4sVjp &pv, const rk4sAdjSt &A, const double *W, int nBase,
+                            std::vector<int> &nzI, std::vector<double> &nzV, std::vector<int> &nzOff) {
+  const int nDir = A.pairNDir, hb = pv.hb;
+  nzI.clear(); nzV.clear();
+  for (int d = 0; d < nDir; ++d) {
+    nzOff[d] = (int)nzI.size();
+    const double *wd = &W[d * nBase];
+    for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
+    int pd = A.pairPar[d];
+    if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
+  }
+  nzOff[nDir] = (int)nzI.size();
+}
+// W_a' H W_b over the supports of directions a and b (H packed, dimension m)
+static double rk4sPairHessAB(const double *H, int m, int a, int b, const std::vector<int> &nzI,
+                             const std::vector<double> &nzV, const std::vector<int> &nzOff) {
+  double v = 0.0;
+  for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
+    const int r = nzI[x];
+    double hv = 0.0;
+    for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
+      const int c = nzI[u];
+      hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
+    }
+    v += nzV[x] * hv;
+  }
+  return v;
+}
 static void rk4sPairNode(rk4sVjp &pv, const rk4sAdjSt &A, const double *H, double t, const double *y,
                          const double *kb, const double *W, int nBase, std::vector<int> &nzI,
                          std::vector<double> &nzV, std::vector<int> &nzOff, double *row) {
   const int nDir = A.pairNDir;
   if (H) {
-    const int hb = pv.hb, m = hb + pv.nh;
-    nzI.clear(); nzV.clear();
-    for (int d = 0; d < nDir; ++d) {
-      nzOff[d] = (int)nzI.size();
-      const double *wd = &W[d * nBase];
-      for (int c = 0; c < hb; ++c) if (wd[c] != 0.0) { nzI.push_back(c); nzV.push_back(wd[c]); }
-      int pd = A.pairPar[d];
-      if (pd >= 0 && pd < pv.nh) { nzI.push_back(hb + pd); nzV.push_back(1.0); }
-    }
-    nzOff[nDir] = (int)nzI.size();
+    const int m = pv.hb + pv.nh;
+    rk4sPairSupport(pv, A, W, nBase, nzI, nzV, nzOff);
     for (int b = 0; b < nDir; ++b)
-      for (int a = 0; a <= b; ++a) {
-        double v = 0.0;
-        for (int x = nzOff[a]; x < nzOff[a + 1]; ++x) {
-          const int r = nzI[x];
-          double hv = 0.0;
-          for (int u = nzOff[b]; u < nzOff[b + 1]; ++u) {
-            const int c = nzI[u];
-            hv += H[r <= c ? rk4sPairK(r, c, m) : rk4sPairK(c, r, m)] * nzV[u];
-          }
-          v += nzV[x] * hv;
-        }
-        row[rk4sPairK(a, b, nDir)] += v;
-      }
+      for (int a = 0; a <= b; ++a) row[rk4sPairK(a, b, nDir)] += rk4sPairHessAB(H, m, a, b, nzI, nzV, nzOff);
     return;
   }
   for (int b = 0; b < nDir; ++b) {
@@ -10803,6 +10812,16 @@ extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {
 static std::vector<double> _rxAdjKFixCov, _rxAdjKFixSeed, _rxAdjKFixGrad, _rxAdjKFixPair, _rxAdjKFixPairOut;
 static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk;
 static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr = 0;
+// store subject cSub's results of pass p0 (gradients, pair terms)
+static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
+                           const double *pairOut, int np, int nsub) {
+  for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
+              _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
+  if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
+  if (pairOut && _rxAdjKFixNpr)
+    std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -10815,13 +10834,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < _rxAdjKFixK[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np,
-                _rxAdjKFixGrad.begin() + ((size_t)(_rxAdjKFixKoff[p0] + k) * nsub + cSub) * np);
-    if (pair && _rxAdjKFixNpr) std::copy(pair, pair + _rxAdjKFixNpr, _rxAdjKFixPair.begin() + (size_t)cSub * _rxAdjKFixNpr);
-    if (pairOut && _rxAdjKFixNpr)
-      std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
+    rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
   }
   if (pass >= nPass) return 0;
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
@@ -11009,6 +11022,15 @@ static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs,
   std::copy(S.cov, S.cov + S.nCov, cover);
   return 0;
 }
+// store the results of pass p0 (gradients, pair terms) in S
+static void rk4sTlsStore(rk4sTlsSub &S, int p0, int nPrev, const double *grad, const double *pair,
+                         const double *pairOut, int np) {
+  for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
+  const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
+  if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
+  if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+}
 static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                       const double *pairOut, int nObs, const double *tObs, const double *zObs,
                       int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -11022,12 +11044,7 @@ static int rk4sTlsKCb(int cSub, int pass, int nPrev, const double *grad, const d
     S.nObs = nObs; S.ok = 1;
     rxMemAssign(adjointSweep, S.grad, (size_t)S.nSet * np, R_NaN);
   } else {
-    const int p0 = pass - 1;
-    for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
-    const int npr = S.pairOn ? rk4sPairN((int)S.par.size()) : 0;
-    if (pair && npr) rxMemAssign(adjointSweep, S.pair, pair, pair + npr);
-    if (pairOut && npr) rxMemAssign(adjointSweep, S.pairOut, pairOut, pairOut + npr);
+    rk4sTlsStore(S, pass - 1, nPrev, grad, pair, pairOut, np);
   }
   if (pass >= nPass) return 0;
   const int K = S.k[pass];
