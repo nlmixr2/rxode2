@@ -27,11 +27,7 @@ rxTest({
           .ev$WT <- .wt[[.wn]](.ev$time)
           .ref <- .adjFd(.txt, .ev, .p, covsInterpolation = .ip)
           .sc <- max(abs(unlist(.ref)))
-          # (the stiff drivers are checked with locf: with a linearly interpolated, changing
-          # covariate they are 4e-4 off even without a steady state, a separate issue)
-          .ms <- c("dop853s", "liblsodaadj", "rk4s")
-          if (.ip == "locf") .ms <- c(.ms, "ros4s", "radauiia5s")
-          for (.m in .ms) {
+          for (.m in c("dop853s", "liblsodaadj", "rk4s", "ros4s", "radauiia5s")) {
             .a <- rxSolveAdjointRk4(
               .txt,
               .ev,

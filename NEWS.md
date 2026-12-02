@@ -445,6 +445,13 @@
 
 ## Bug fixes
 
+- The implicit and Rosenbrock drivers of the discrete adjoint (`radauiia5s`,
+  `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`) evaluate
+  each stage at its own time, and `ros4s` adds the df/dt term as `ros4` does.
+  They read every stage at the step start, so with a linearly interpolated
+  covariate or a model reading `t` the solution and its sensitivities were
+  first order in time.  The `dop853s+ros4s` backward also reads its explicit
+  steps' stages at their own times now.
 - The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
   also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
   and differentiates a steady-state period with the covariates of its dose record,
