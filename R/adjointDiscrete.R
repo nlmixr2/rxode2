@@ -2180,7 +2180,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' interpolation of the accepted step points of every other solver; ros6, iiic6 and radauiia5 take steps too long for it and decline) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
 #' solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
-#' reversed (`.rxContAdjCovers()`); delay, `mtime()`, `linCmt()` and the other cases it
+#' reversed (`.rxContAdjCovers()`); delay, `mtime()`, `linCmt()`, a modeled `alag()` with `tad()` / `tlast()` / `dose()` or with replace / multiply (`evid` 5 / 6), and the other cases it
 #' does not list decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
 #'
