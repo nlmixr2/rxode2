@@ -90,7 +90,7 @@ template <int NA> static void rkRetraceStepN(rkContBwd &B, double *z) {
     V.stepBegin();
     for (int e = 0; e < nA; ++e) lam1[e] = z[e];
     for (int i = s - 1; i >= 0; --i) {
-      if (T.b[i] == 0.0 && !C.cany[i]) continue;   // dead stage (kbar = 0: no contribution, and its VJP need not be evaluated)
+      if (T.b[i] == 0.0 && C.off[i + 1] == C.off[i]) continue;   // dead stage (kbar = 0: b_i = 0 and no later stage reads k_i)
       const int x0 = C.off[i], nl = C.off[i + 1] - x0;
       double *kb = direct ? V.buf.data() + V.nBase : kg;   // direct: kbar is built where the companion reads it
       rkRetraceKbar<NA>(kb, lam1, h, T.b[i], C.a.data() + x0, C.l.data() + x0, nl, abar, nA);
