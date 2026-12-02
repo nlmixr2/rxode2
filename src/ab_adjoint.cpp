@@ -43,8 +43,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // ---- reconstruct the events at each call's start from the event table, in the
   // order the forward solve applied them: 0 bolus (dPhi/dy=I; its modeled F and
   // alag duals, raw amt in factor and F*amt in amtF) | 3 reset (->0) | 5
-  // replace[c] (->0) | 6 multiply[c] (*=factor).
-  struct abJump { int type, cmt; double factor, amtF = 0.0; };
+  // replace[c] (->0) | 6 multiply[c] (*=factor = F*raw).  A replace or multiply
+  // keeps its raw value in raw and a multiply its pre-event y[c] in pre.
+  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; };
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
@@ -57,9 +58,16 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
-      if (_whI == EVIDF_REPLACE) ev.push_back({5, _cmt, 0.0});
-      else if (_whI == EVIDF_MULT) ev.push_back({6, _cmt, getDose(ind, ind->ix[i])});
-      else if (_whI == 0 && _wh0 == EVID0_REGULAR && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
+      if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
+        abJump _j = {_whI == EVIDF_REPLACE ? 5 : 6, _cmt, 0.0};
+        _j.raw = getDose(ind, ind->ix[i]);
+        if (_j.type == 6) {
+          std::vector<double> _y(eff, 0.0);
+          for (int b = 0; b < nBase; ++b) _y[b] = yPost[b];
+          _j.factor = getAmt(ind, ind->id, _cmt, _j.raw, t, _y.data());
+        }
+        ev.push_back(_j);
+      } else if (_whI == 0 && _wh0 == EVID0_REGULAR && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
         double _amt = getDose(ind, ind->ix[i]);
         std::vector<double> _y(eff, 0.0);
         for (int b = 0; b < nBase; ++b) _y[b] = yPost[b];
@@ -68,6 +76,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         ev.push_back(_j);
       }
     }
+    rxAdjJumpPre(ev, yPost, nBase);
     return ev;
   };
   size_t nCalls = abAdjCalls.size();
@@ -159,10 +168,17 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       else if (E.type == 3) {
         rk4sAddIni(dx0P, cost, muP, nBase, np);
         for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
-      } else if (E.type == 5) {
-        cost[E.cmt] = 0.0;
-      } else if (E.type == 6) {
-        cost[E.cmt] *= E.factor;
+      } else if (E.type == 5 || E.type == 6) {
+        // value v = F*raw: mu += cost[c] * dv/dp (raw*dF/dp, times y[c]- for a multiply)
+        if (op->adjDfOff >= 0) {
+          std::vector<double> _y(yPost, yPost + nBase);
+          const double *fx, *fp; abEval(t, _y.data(), &fx, &fp);
+          const double *dF = &lhs[op->adjDfOff];
+          double sc = (E.type == 6 ? E.pre : 1.0) * E.raw * cost[E.cmt];
+          for (int p = 0; p < np; ++p) muP[p] += sc * dF[E.cmt * np + p];
+        }
+        if (E.type == 5) cost[E.cmt] = 0.0;
+        else cost[E.cmt] *= E.factor;
       }
     }
   };
