@@ -299,7 +299,9 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
     S.rep = rkContKeptFor(solveid, model, nb, kind, S.nat || kind == 2, rx, op, ind);
     if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
   }
-  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108); }
+  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108);
+    // ros6 (32), iiic6 (35), radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
+    if (kind == 0 && (m == 32 || m == 35 || m == 36)) S.coarse = true; }
   return true;
 }
 
@@ -713,7 +715,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const rkContHist &H = S->H;
   if (ind->err != 0 || ind->rc[0] < 0) return;
   // ---- declines ----
-  if (S->coarse) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: the solver records no step history"); return; }
+  if (S->coarse) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: the solver records no step history (or, for ros6, iiic6 and radauiia5, one too coarse for a stiff rate)"); return; }
   if (op->hasDelay) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: delay()"); return; }
   if (ind->extraDoseN != NULL && ind->extraDoseN[0] > 0) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: extra (lagged / repeated) doses"); return; }
   if (rx->nMtime > 0) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: mtime()"); return; }
