@@ -303,4 +303,48 @@ rxTest({
     .s <- rxSolve(.m, .mk(0, 2), addlKeepsCov = TRUE, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
     expect_equal(.s$a[length(.obs)], 20, tolerance = 1e-10)
   })
+
+  test_that("a fixed-duration infusion's stop moves with its state-dependent alag() start", {
+    # s decays from 4, so s(2) = 4 * exp(-1); the infusion into b runs 2 at rate 5
+    .m <- rxode2({
+      s(0) <- 4
+      d/dt(s) <- -0.5 * s
+      d/dt(a) <- 0
+      d/dt(b) <- 0
+      alag(a) <- s
+      alag(b) <- s
+    })
+    .obs <- c(1, 3, 4, 5, 6, 7, 8, 20)
+    .inf <- data.frame(id = 1, time = 2, evid = 1, cmt = "b", amt = 10, dur = 2)
+    .bol <- data.frame(id = 1, time = 2, evid = 1, cmt = "a", amt = 10, dur = 0)
+    .at2 <- data.frame(id = 1, time = 2, evid = 0, cmt = "a", amt = 0, dur = 0)
+    .o <- data.frame(id = 1, time = .obs, evid = 0, cmt = "a", amt = 0, dur = 0)
+    .cases <- list(
+      "infusion" = rbind(.o, .inf),
+      "infusion and bolus" = rbind(.o, .inf, .bol),
+      "infusion and record" = rbind(.o, .inf, .at2)
+    )
+    for (.cn in names(.cases)) {
+      for (.keep in c(FALSE, TRUE)) {
+        for (.dar in c(FALSE, TRUE)) {
+          .lab <- paste(.cn, "addlKeepsCov", .keep, "doseAtRecord", .dar)
+          .s <- rxSolve(
+            .m,
+            .cases[[.cn]],
+            addlKeepsCov = .keep,
+            doseAtRecord = .dar,
+            atol = 1e-10,
+            rtol = 1e-10,
+            returnType = "data.frame"
+          )
+          .s <- .s[.s$time %in% .obs, ]
+          # a stop at time 2 reads s(2); without one the lag is s(0)
+          .stop2 <- !(.cn == "infusion" && .keep)
+          .start <- 2 + if (.stop2) 4 * exp(-1) else 4
+          # the infusion keeps its duration, so it delivers its whole amount
+          expect_equal(.s$b, pmin(pmax(.obs - .start, 0) * 5, 10), tolerance = 1e-7, label = .lab)
+        }
+      }
+    }
+  })
 })

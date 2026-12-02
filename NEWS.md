@@ -990,10 +990,12 @@
   it already did for a data record's dose with `addlKeepsCov = FALSE`.  Such
   a dose took its lag from the initial state unless a record sat at its data
   time.  Fixed-duration and modeled `rate()`/`dur()` infusions do not get the
-  new stop: their stop is timed apart from their start, so moving the start
-  alone would change the amount they deliver.  `rxModelVars()$needSort`
-  marks these models with bit 32; a model saved before that mark keeps the
-  earlier stops.
+  new stop.  `rxModelVars()$needSort` marks these models with bit 32; a model
+  saved before that mark keeps the earlier stops.
+- A fixed-duration infusion whose state-dependent `alag()` is read again at
+  its data time (when a record or a stop sits there) now moves its stop with
+  its start.  It moved only the start, so the infusion ran longer or shorter
+  than its duration and delivered the wrong amount.
 - An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
   longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
   after an `mtime()` no longer reads as an `alag()`; the marks now do not
