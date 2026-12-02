@@ -201,8 +201,11 @@ rxTest({
   }
   # the same forward map without the adjoint output lines: a model another solve can replay from
   .fwdOnly <- function(pp) rxode2(paste(grep("^rx__adj", pp$x$text, value = TRUE, invert = TRUE), collapse = "\n"))
-  .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L) {
+  .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L, skip = integer(0)) {
     .kp(1L, keepModel, nsub)
+    for (.s in skip) {
+      .kp(11L, NULL, .s)
+    }
     if (id > 0L) {
       .kp(10L, keepModel, id)
       .kp(10L, pp$mod, id)
@@ -319,6 +322,24 @@ rxTest({
     .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
     expect_equal(.kp(2L)[2], 16)
+  })
+
+  test_that("continuous adjoint: a parameter slot declared seed-only is left out of the replay key", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .cf <- .cfg$dop853
+    on.exit(.kp(0L), add = TRUE)
+    .m2 <- .m
+    .m2$prm[1] <- .m2$prm[1] + 0.01
+    # without the declaration another value of the slot misses (see the keep / replay test above)
+    .keepRun(.m, .pp, .pp$mod, .cf, 2L)
+    do.call(.seeded, c(list(.m2, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))
+    expect_equal(.kp(2L)[2:3], c(2, 2))
+    # declared, the key ignores it: the kept solve is found
+    .kp(0L)
+    .keepRun(.m, .pp, .pp$mod, .cf, 2L, skip = 0L)
+    do.call(.seeded, c(list(.m2, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))
+    expect_equal(.kp(2L)[2:3], c(4, 0))
   })
 
   # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward

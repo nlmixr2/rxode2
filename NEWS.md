@@ -38,6 +38,12 @@
   the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
   their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
   solution, in less time than the generic march; `backward = "generic"` keeps the generic march.
+- The keep store keeps one recording slot per subject: a plain keep solve records into it without
+  allocating (the history is swapped in at commit instead of copied) and skips the dose-history snapshots
+  only the seeded backward reads.  Replay works on a model whose tangent layout is loaded (it declined every
+  subject before; only a subject with a replace / multiply record still declines), and the keep model also
+  matches by forward-map id.  `rxode2AdjKeep(11, , n)` leaves a parameter slot that only the seeds read out of
+  the replay key.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
