@@ -381,19 +381,19 @@ struct rk4sSJump {
     }
     return true;
   }
-  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
-                 const double *dFdp) const {
+  // mu += amt lambda[S_{c,a}] dFa/dp (the dose's f() term)
+  void transposeF(const rk4s_dose &d, const std::vector<double> &lamR, std::vector<double> &muR) const {
     const int c = d.cmt;
-    if (!at(c)) return;
     for (int a = 0; a < nA; ++a) {
       int t = T(a, c);
       double lc = t >= 0 ? lamR[t] : 0.0;
       if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
     }
-    if (di >= evIdx.size() || evIdx[di] < 0) return;
-    const Ev &E = ev[evIdx[di]];
+  }
+  // the lag term's weights v (per xs) and its mu += lambda' df dLa/dp
+  void transposeLagV(const Ev &E, int c, const std::vector<double> &lamR, std::vector<double> &muR,
+                     std::vector<double> &v) const {
     const int nx = (int)xs.size();
-    std::vector<double> v(nx, 0.0);
     for (int a = 0; a < nA; ++a) {
       double la = La[(size_t)a * nb + c], s = 0.0;
       for (int i = 0; i < nx; ++i) {
@@ -404,6 +404,17 @@ struct rk4sSJump {
       }
       if (s != 0.0) for (int j = 0; j < np; ++j) muR[j] += s * LaP[((size_t)a * nb + c) * np + j];
     }
+  }
+  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                 const double *dFdp) const {
+    const int c = d.cmt;
+    if (!at(c)) return;
+    transposeF(d, lamR, muR);
+    if (di >= evIdx.size() || evIdx[di] < 0) return;
+    const Ev &E = ev[evIdx[di]];
+    const int nx = (int)xs.size();
+    std::vector<double> v(nx, 0.0);
+    transposeLagV(E, c, lamR, muR, v);
     std::vector<double> g(nb, 0.0);
     double gpc = 0.0;
     for (int i = 0; i < nx; ++i) {
@@ -9944,6 +9955,25 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
 // boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
 // recorded order), x- = x+ - F amt e_c
+// whether lagged bolus di has a usable f(x-) - f(x+): its lag moves with p and the events
+// at its step allow it
+static bool rk4sLagDfApplies(const std::vector<rk4s_dose> &doses, size_t di, const double *dlag,
+                             int np, size_t nStep) {
+  const rk4s_dose &d = doses[di];
+  if (d.type != 0 || d.step >= nStep) return false;
+  bool mv = false;
+  for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
+  if (!mv) return false;
+  if (_rxAdjSJ == NULL) {                          // plain sweep: a lone event at its step
+    int nAt = 0;
+    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
+    return nAt == 1;
+  }
+  bool bol = true;                                 // several boluses at one step (an S-jump one after it also moves S)
+  for (size_t dj = 0; dj < doses.size(); ++dj)
+    bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
+  return bol;
+}
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -9953,21 +9983,8 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjAssign(r, doses.size() * (size_t)nBase, R_NaN);
   rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
+    if (!rk4sLagDfApplies(doses, di, dlag, np, nStep)) continue;
     const rk4s_dose &d = doses[di];
-    if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    if (!mv) continue;
-    bool bol = true;
-    if (_rxAdjSJ == NULL) {                        // plain sweep: a lone event at its step
-      int nAt = 0;
-      for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-      bol = nAt == 1;
-    } else {                                       // several boluses at one step (an S-jump one after it also moves S)
-      for (size_t dj = 0; dj < doses.size(); ++dj)
-        bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
-    }
-    if (!bol) continue;
     const double *z0 = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
     for (size_t dj = di + 1; dj < doses.size(); ++dj)
@@ -11121,6 +11138,18 @@ static void rk4sSsDenseM(int cSub, rx_solving_options_ind *ind, const rksTableau
     M.swap(tmp);
   }
 }
+// r = P(y) - y; returns its largest entry scaled by the largest magnitude each state takes over the period
+static double rk4sSsResidual(const std::vector<double> &yk, const std::vector<double> &yOut, const rk4s_rec &rec,
+                             int nB, int nRec, std::vector<double> &r) {
+  double e = 0.0;
+  for (int m = 0; m < nB; ++m) {
+    double sc = fmax(fabs(yk[m]), fabs(yOut[m]));
+    for (size_t z = m; z < rec.a.size(); z += nRec) sc = fmax(sc, fabs(rec.a[z]));
+    r[m] = yOut[m] - yk[m];
+    if (sc > 0.0) e = fmax(e, fabs(r[m]) / sc);
+  }
+  return e;
+}
 // Newton to the fixed point of P: y in = start, out = y_L; yOut = P(y_L); rec = Q at y_L.
 // Returns false (y untouched) without a fixed point.
 static bool rk4sSsPolish(rx_solving_options_ind *ind, rx_solving_options *op, int cSub, t_dydt dydt,
@@ -11139,14 +11168,7 @@ static bool rk4sSsPolish(rx_solving_options_ind *ind, rx_solving_options *op, in
     std::copy(yk.begin(), yk.end(), yOut.begin());
     if (!rk4sSsQ(ind, op, dydt, neq, T, nAll, nRec, P, yOut.data(), &rec, scratch)) break;
     for (int m = 0; m < nAll && m < (int)P.d.size(); ++m) yOut[m] += P.d[m];
-    // residual scaled by the largest magnitude each state takes over the period
-    double e = 0.0;
-    for (int m = 0; m < nB; ++m) {
-      double sc = fmax(fabs(yk[m]), fabs(yOut[m]));
-      for (size_t z = m; z < rec.a.size(); z += nRec) sc = fmax(sc, fabs(rec.a[z]));
-      r[m] = yOut[m] - yk[m];
-      if (sc > 0.0) e = fmax(e, fabs(r[m]) / sc);
-    }
+    const double e = rk4sSsResidual(yk, yOut, rec, nB, nRec, r);
     if (e <= 1e-14 || (it > 0 && e > 0.25 * ePrev && e <= 1e-11)) { ok = true; break; }
     if (it > 0 && e > 0.25 * ePrev) break;
     ePrev = e;
