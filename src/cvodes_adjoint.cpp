@@ -621,7 +621,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         didEvent = 1;
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
-      if (recJumps && didEvent && _evNow != 3 && isDose(_evNow) && !rxDelayIsSSDose(ind)) {
+      if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
         int _wh, _cmt, _wh100, _whI, _wh0;
         getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         for (int c = 0; c < nBase; ++c)

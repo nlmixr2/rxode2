@@ -73,7 +73,7 @@ struct rk4s_doseBlocks {
 // (or, with ss, also an ss = 1 infusion start, which opens the window after its
 // steady state), or -1.
 static inline int rk4sInfusionEventCmt(int evid, int nBase, bool ss = false) {
-  if (isObs(evid) || evid == 3) return -1;
+  if (!isCmtDose(evid)) return -1;
   int _wh, _cmt, _wh100, _whI, _wh0;
   getWh(evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
   if (!(_wh0 == EVID0_REGULAR || (ss && _wh0 == EVID0_SS)) || _cmt < 0 || _cmt >= nBase) return -1;
