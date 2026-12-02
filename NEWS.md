@@ -974,6 +974,10 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- `rxSolve()` with an event table that has no rows now stops with "no rows
+  in event table or input data" and no warning; with an occasion eta
+  (`| OCC`) it reported a model syntax error.  A chunked solve (`file=`)
+  still returns an empty result (#2095).
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
