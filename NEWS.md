@@ -455,6 +455,14 @@
 
 ## Bug fixes
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is interpolated across, as a record pushed while solving is: at the
+  repeat's exact time a linear covariate read the previous record's value
+  (locf fill of the repeat's NA), so `addl` dosing solved differently from the
+  same doses given as data records (rk4 1.2e-4 in the state, dop853 2e-8;
+  forward and adjoint sensitivities alike).  The dose, `f()` and `alag()` at
+  the repeat still read it as `addlCovAtTime` says.
+
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half

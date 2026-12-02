@@ -160,8 +160,14 @@ static inline const double *rxTteDvs(rx_solving_options_ind *ind) {
 }
 
 static inline bool rxNoValueRec(const double *y, const double *dv, const int *ix, int i,
-                                int nOrig) {
+                                int nOrig, const int *addl = NULL) {
   if (rxPushedRec(ix, i, nOrig)) return true;
+  // an addl repeat (addl: ind->addlParent) whose covariates were not given has
+  // no value of its own either: between records it is interpolated across
+  if (addl != NULL) {
+    int raw = ix == NULL ? i : ix[i];
+    if (addl[raw] != 0 && ISNA(y[raw])) return true;
+  }
   if (dv == NULL) return false;
   int raw = ix == NULL ? i : ix[i], k;
   int role = rxTteRole(dv[raw], &k);
@@ -171,8 +177,8 @@ static inline bool rxNoValueRec(const double *y, const double *dv, const int *ix
 // v is at record i's time; a record without a value of its own (pushed) is
 // interpolated across instead
 static inline bool rxAtDataRec(double v, double ti, const double *y, const double *dv,
-                               const int *ix, int i, int nOrig) {
-  return isSameTime(v, ti) && !rxNoValueRec(y, dv, ix, i, nOrig);
+                               const int *ix, int i, int nOrig, const int *addl) {
+  return isSameTime(v, ti) && !rxNoValueRec(y, dv, ix, i, nOrig, addl);
 }
 
 // The data record whose covariates a record-based read of sorted record `pos`
@@ -266,7 +272,7 @@ static inline double rxApproxLinear(double v, int i, int j, double *y, int n, in
 template <typename TimeFn>
 static inline double rx_approxP(double v, double *y, int is_locf, int n, int nOrig,
                                 const int *ix, const double *dv,
-                                rx_solving_options *Meth, TimeFn T){
+                                rx_solving_options *Meth, TimeFn T, const int *addl = NULL){
   /* Approximate  y(v),  given (x,y)[i], i = 0,..,n-1 */
   int i, j, ij;
   if(!n) return R_NaN;
@@ -289,8 +295,8 @@ static inline double rx_approxP(double v, double *y, int is_locf, int n, int nOr
 
   double tj = T(j);
   double ti = T(i);
-  if(rxAtDataRec(v, tj, y, dv, ix, j, nOrig)) return V(j, 1);
-  if(rxAtDataRec(v, ti, y, dv, ix, i, nOrig)) return V(i, -1);
+  if(rxAtDataRec(v, tj, y, dv, ix, j, nOrig, addl)) return V(j, 1);
+  if(rxAtDataRec(v, ti, y, dv, ix, i, nOrig, addl)) return V(i, -1);
   /* impossible: if(T(j) == T(i)) return V(i); */
 
   switch (is_locf) {
@@ -334,12 +340,13 @@ static inline double rxRecMatchTime(rx_solving_options_ind *ind, int i) {
 // getTime() is 0 for an internal evid 9 record; the tte() records made evid 9
 // after solving keep their own time.
 static inline double rxApproxCov(double t, double *y, int is_locf,
-                                 rx_solving_options *op, rx_solving_options_ind *id) {
+                                 rx_solving_options *op, rx_solving_options_ind *id,
+                                 const int *addl = NULL) {
   return rx_approxP(t, y, is_locf, id->n_all_times, id->n_all_times_orig, id->ix, rxTteDvs(id), op,
                      [id](int i) {
     if (_rxNaCovNoValue && getEvid(id, id->ix[i]) == 9) return getAllTimes(id, id->ix[i]);
     return rxRecMatchTime(id, i);
-  });
+  }, addl);
 }
 
 // Covariate k of a subject at time t from its data records in record order and
@@ -418,6 +425,15 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
     return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
   }
   return t;
+}
+
+// The addl repeats (ind->addlParent) that have no covariate values of their own
+// while the model is evaluated inside a step: the solver integrating toward a
+// record, or an adjoint method's step (both passes).  At the record itself,
+// f(), alag() and the dose read a repeat as addlCovAtTime says (NULL).
+static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_options *op) {
+  bool inStep = rxIntegratingToRecord(ind) || (op->stiff >= 200 && rxAdjStepT0 != rxAdjStepT1);
+  return inStep ? ind->addlParent : NULL;
 }
 
 // Covariate k of a sampled subject just before (side < 0) or just after
@@ -1032,7 +1048,11 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             }
           }
           // a pushed record has no value of its own; interpolate across it
-          bool pushed = rxNoValueRec(y, rxTteDvs(ind), ind->ix, idxSample, ind->n_all_times_orig);
+          // inside a step an addl repeat without values of its own is
+          // interpolated across too
+          const int *addlI = rxAddlNoValue(ind, op);
+          bool pushed = rxNoValueRec(y, rxTteDvs(ind), ind->ix, idxSample, ind->n_all_times_orig,
+                                     addlI);
           if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
               (pushed || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
@@ -1062,7 +1082,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             }
           } else {
             // Use the same methodology as approxfun.
-            par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample);
+            par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI);
             // Don't need to reset ME because solver doesn't use the
             // times in-between.
           }
@@ -1116,7 +1136,8 @@ static inline double rxCovSlopeOwn(double tc, int k, int idx, rx_solve *rx,
   double *y = ind->cov_ptr + nOrig*k;
   // a given record's covariates
   if (ind->recCovPos > 0 && rxRecCovRow(ind, ind->recCovPos - 1) >= 0) return 0.0;
-  bool pushed = rxNoValueRec(y, rxTteDvs(ind), ind->ix, idx, nOrig);
+  bool pushed = rxNoValueRec(y, rxTteDvs(ind), ind->ix, idx, nOrig,
+                             rxAddlNoValue(ind, op));
   bool atRec = idx < ind->n_all_times && isSameTimeOp(tc, rxRecMatchTime(ind, idx));
   if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
       (pushed || !atRec || !isSameTimeOp(tc, getAllTimes(ind, ind->ix[idx])) ||
