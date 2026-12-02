@@ -2,6 +2,12 @@
 
 ## New features
 
+- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
+  FOCEi inner model) with one LU of the state Jacobian per step instead of
+  the dense LU of the whole state + sensitivity system: the sensitivity
+  Jacobian is block lower triangular with the state Jacobian on its
+  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
+  faster; solves without sensitivities are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
@@ -291,8 +297,10 @@
   subject-level classification as the host code, so an `if`/`else` block
   with a subject-level condition and lines computed from earlier
   subject-level lines qualify too, and only the statements reading a
-  covariate that changes within the interval are computed per evaluation
-  (#1901).
+  covariate that changes within the interval are computed per evaluation.
+  Their values are kept per subject and computed again only when a
+  parameter they read changes; `options(rxode2.subjConst = FALSE)` computes
+  them at every evaluation instead (#1901).
 - OpenCL launches size their work groups from the device so every compute
   unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
   driver.
@@ -391,6 +399,12 @@
   record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
   without that read (#1726, #1896).
 
+- `rxode2IndNAllTimes()`, `rxode2OpNumLinCarry()` and
+  `rxode2IndLinCmtCarryRow()` (function-pointer slots 118-120) give
+  rxode2lincmt the `linCmt()` carry fields, which it had read through
+  host-table rows that the released rxode2 cannot compile against
+  (nlmixr2/rxode2lincmt#37).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather
@@ -431,6 +445,12 @@
 
 ## Bug fixes
 
+- `"ros4"` keeps its order 4 when the right-hand side depends on time,
+  through `t` in `d/dt()` or an interpolated covariate.  It was first order
+  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
+  that term's `d4` coefficient wrong.  The term is a forward difference in
+  time, taken only when `d/dt()` can depend on time, so autonomous models
+  give the same results as before.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
