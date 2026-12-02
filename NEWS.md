@@ -429,6 +429,14 @@
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
 
+- Covariate updates are cheaper, with identical results.  A covariate that
+  holds one value (and no `NA`) in every record of a subject is set from
+  that value without a search (spline interpolation excepted), and the
+  interval search for a time between records starts at the interval of the
+  record being integrated toward.  Models that read a time-varying
+  covariate in the ODE and fits whose subjects carry constant covariates
+  spend less per right-hand-side call.
+
 ## Bug fixes
 
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
