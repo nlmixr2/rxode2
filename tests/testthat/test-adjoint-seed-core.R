@@ -160,11 +160,11 @@ rxTest({
     expect_equal(.g$nObs, rep(-1L, .nsub))
   })
 
-  test_that("the per-thread entries are pointer-table slots 118-122", {
+  test_that("the per-thread entries are pointer-table slots 121-125", {
     .n <- names(.rxode2ptrs())
-    expect_gte(length(.n), 123L)
+    expect_gte(length(.n), 126L)
     expect_identical(
-      .n[119:123],
+      .n[122:126],
       c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap", "rxode2AdjTlsBegin", "rxode2AdjTlsEnd")
     )
   })

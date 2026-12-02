@@ -360,7 +360,15 @@ extern "C" {
   // 1 + the thread slot the individual was last set up on, 0 = none
   typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
   extern rxode2IndSolveThread_t rxode2IndSolveThread;
-  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 118-120): after each subject's forward
+  // the linCmt() carry fields: ind->n_all_times, op->numLinCarry and
+  // &ind->linCmtCarryRow
+  typedef int (*rxode2IndNAllTimes_t)(rx_solving_options_ind *ind);
+  extern rxode2IndNAllTimes_t rxode2IndNAllTimes;
+  typedef int (*rxode2OpNumLinCarry_t)(rx_solving_options *op);
+  extern rxode2OpNumLinCarry_t rxode2OpNumLinCarry;
+  typedef int *(*rxode2IndLinCmtCarryRow_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 121-123): after each subject's forward
   // solve the callback returns one covector per observation over the base
   // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
   // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
@@ -407,7 +415,6 @@ extern "C" {
                                           rxAdjKSetP_t pset, rxAdjKCallP_t pcall, int npar, int nh,
                                           int nComp);
   extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
-
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -606,23 +613,26 @@ extern "C" {
       rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
       rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
       rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
-      if (Rf_length(p) > 120) {
-        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
-        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
-        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      rxode2IndNAllTimes = (rxode2IndNAllTimes_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
+      rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
+      rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      if (Rf_length(p) > 123) {
+        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
+        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
       }
-      if (Rf_length(p) > 122) {
-        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
-        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+      if (Rf_length(p) > 125) {
+        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
+        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
       }
-      if (Rf_length(p) > 129) {
-        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
-        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
-        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
-        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
-        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
-        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
-        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+      if (Rf_length(p) > 132) {
+        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
+        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
+        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
       }
     }
     return R_NilValue;
@@ -747,6 +757,9 @@ extern "C" {
   rxSetIndCache_t rxSetIndCache = NULL;                 \
   rxSubjConstClear_t rxSubjConstClear = NULL;           \
   rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
+  rxode2IndNAllTimes_t rxode2IndNAllTimes = NULL;       \
+  rxode2OpNumLinCarry_t rxode2OpNumLinCarry = NULL;     \
+  rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
