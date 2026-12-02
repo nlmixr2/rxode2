@@ -86,6 +86,7 @@ template <int NA> static void rkRetraceStepN(rkContBwd &B, double *z) {
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
     const double *Y0 = &H.c[H.off[j]], *Ys = &H.ex[j * (size_t)H.xw];
+    rxAdjCovStepScope covStep(t0, h);   // a locf / nocb covariate at the step's end is the step's own value, as in the forward
     V.stepBegin();
     for (int e = 0; e < nA; ++e) lam1[e] = z[e];
     for (int i = s - 1; i >= 0; --i) {

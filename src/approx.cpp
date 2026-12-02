@@ -398,7 +398,8 @@ static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options
 }
 
 // The step [t0, t1] an adjoint method (code >= 200) is evaluating, set by its
-// forward stepper and by its backward sweep around each step's stages (0, 0:
+// forward stepper and by its backward sweep around each step's stages, and by
+// the continuous adjoint's backward over each recorded forward step (0, 0:
 // none).  At an end of the step a locf or nocb covariate is read at the step's
 // middle, the value it has inside the step, so both passes see the same value.
 static thread_local double rxAdjStepT0 = 0.0, rxAdjStepT1 = 0.0;
@@ -412,7 +413,7 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
 }
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
-  if (op->stiff < 200 || (is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 ||
+  if ((is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 ||
       !ISNA(ind->ssTime)) return t;
   if (isSameTimeOp(t, rxAdjStepT0) || isSameTimeOp(t, rxAdjStepT1)) {
     return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
