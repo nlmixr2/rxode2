@@ -1175,6 +1175,27 @@ namespace rxode2 {
         return Rcpp::as<NumericVector >(rcpp_result_gen);
     }
 
+    inline NumericVector rxMemoryRos4Components_(int neq, int cores) {
+        typedef SEXP(*Ptr_rxMemoryRos4Components_)(SEXP,SEXP);
+        static Ptr_rxMemoryRos4Components_ p_rxMemoryRos4Components_ = NULL;
+        if (p_rxMemoryRos4Components_ == NULL) {
+            validateSignature("NumericVector(*rxMemoryRos4Components_)(int,int)");
+            p_rxMemoryRos4Components_ = (Ptr_rxMemoryRos4Components_)R_GetCCallable("rxode2", "_rxode2_rxMemoryRos4Components_");
+        }
+        RObject rcpp_result_gen;
+        {
+            RNGScope RCPP_rngScope_gen;
+            rcpp_result_gen = p_rxMemoryRos4Components_(Shield<SEXP>(Rcpp::wrap(neq)), Shield<SEXP>(Rcpp::wrap(cores)));
+        }
+        if (rcpp_result_gen.inherits("interrupted-error"))
+            throw Rcpp::internal::InterruptedException();
+        if (Rcpp::internal::isLongjumpSentinel(rcpp_result_gen))
+            throw Rcpp::LongjumpException(rcpp_result_gen);
+        if (rcpp_result_gen.inherits("try-error"))
+            throw Rcpp::exception(Rcpp::as<std::string>(rcpp_result_gen).c_str());
+        return Rcpp::as<NumericVector >(rcpp_result_gen);
+    }
+
     inline NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
         typedef SEXP(*Ptr_rxMemorySplineCovComponents_)(SEXP,SEXP);
         static Ptr_rxMemorySplineCovComponents_ p_rxMemorySplineCovComponents_ = NULL;
