@@ -10648,6 +10648,17 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
+// a bolus whose alag() depends on the parameters and that is the only event of its step
+static bool rk4sLagMovesAlone(const std::vector<rk4s_dose> &doses, const rk4s_dose &d,
+                              const double *dlag, int np, size_t nStep) {
+  if (d.type != 0 || d.step >= nStep) return false;
+  bool mv = false;
+  for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
+  if (!mv) return false;
+  int nAt = 0;
+  for (const rk4s_dose &e : doses) nAt += e.step == d.step;
+  return nAt == 1;
+}
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): x+ the
 // stage-0 state of its step (the step's only event), x- = x+ - F*amt e_c
 template <class Stage0>
@@ -10660,12 +10671,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec zm(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
-    if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    int nAt = 0;
-    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-    if (!mv || nAt > 1) continue;
+    if (!rk4sLagMovesAlone(doses, d, dlag, np, nStep)) continue;
     const double *zp = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zm[c] = zp[c];
     zm[d.cmt] -= d.amtF;
