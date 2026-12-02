@@ -2130,7 +2130,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .g <- array(.r$grad, c(as.integer(np), .nsub, sum(lengths(passes))))
     .ko <- cumsum(c(0L, lengths(passes)))
     .r$grad <- lapply(seq_along(passes), function(.p) {
-      lapply(seq_along(passes[[.p]]), function(.k) t(matrix(.g[,, .ko[.p] + .k], as.integer(np), .nsub)))
+      lapply(seq_along(passes[[.p]]), function(.k) {
+        t(matrix(.g[seq_len(as.integer(np)), seq_len(.nsub), .ko[.p] + .k], as.integer(np), .nsub))
+      })
     })
     if (!is.null(vjp)) {
       .r$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
