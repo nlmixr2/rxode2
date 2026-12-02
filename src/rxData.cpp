@@ -7890,8 +7890,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     // closed.  A model that pushes its own events cannot work that way: the
     // event it decides on at an observation has to be applied before the solver
     // moves past that observation (rxode2#1214).
-    // Keyed on the PARSER flag, not op->indOwnAlloc: rxSolve.default() defaults
-    // indOwnAlloc to TRUE, so that would disable dense output for every model
+    // Keyed on the PARSER flag, not op->indOwnAlloc: a caller can ask for
+    // indOwnAlloc = TRUE, which would then disable dense output for any model
     // -- including the delay() models whose history needs it.
     //
     // delay() needs that dense output (a non-dense method records no history
@@ -8290,7 +8290,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     RSprintf("Time9: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
 #endif// rxSolveT
-    rxOptionsIniEnsure(rxSolveDat->nPopPar, op->cores); // 1 simulation per parameter specification
+    // 1 simulation per parameter specification; event data sizes the subject
+    // array itself in rxSolve_datSetupHmax(), so zeroing it here too is wasted
+    if (!rxIs(ev1, "event.data.frame") && !rxIs(ev1, "event.matrix")) {
+      rxOptionsIniEnsure(rxSolveDat->nPopPar, op->cores);
+    }
 
     // Setup some data-based parameters like hmax
     rxSolve_datSetupHmax(object, rxControl, specParams, extraArgs,
