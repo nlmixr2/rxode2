@@ -32,8 +32,10 @@ solution, so the time is exact rather than rounded to a record; a crossing
 that goes back between two records is not seen (add sampling times when
 \code{expr} can cross and return between them). A crossing needs \code{expr} to move
 from one side of 0 to the other, so being on the crossed side at the
-subject's first record is not one; a dose that moves \code{expr} across crosses
-at the dose time.
+subject's first record is not one (reaching 0 from the other side is); a
+dose (or another crossing) that moves \code{expr} across crosses at that time.
+The values are model outputs: they cannot be used inside \code{d/dt()} (assign
+them to a variable first) and need a model with at least one ODE.
 }
 \examples{
 \donttest{
