@@ -399,6 +399,12 @@
   record, such as `linCmt()` in rxode2lincmt, can index its per-thread pools
   without that read (#1726, #1896).
 
+- `rxode2IndNAllTimes()`, `rxode2OpNumLinCarry()` and
+  `rxode2IndLinCmtCarryRow()` (function-pointer slots 118-120) give
+  rxode2lincmt the `linCmt()` carry fields, which it had read through
+  host-table rows that the released rxode2 cannot compile against
+  (nlmixr2/rxode2lincmt#37).
+
 - `rxDfSolveRefused()` (slot 113) tells a downstream package whether
   `rxSolve()` would refuse the current solve (a `NA` event time, a model
   `method = "vv"` cannot integrate, a single subject that failed, ...) rather

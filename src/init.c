@@ -709,8 +709,11 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2rxSetIndCache = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSetIndCache, R_NilValue, R_NilValue));
   SEXP rxode2rxSubjConstClear = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxSubjConstClear, R_NilValue, R_NilValue));
   SEXP rxode2IndSolveThreadP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndSolveThread, R_NilValue, R_NilValue));
+  SEXP rxode2IndNAllTimesP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndNAllTimes, R_NilValue, R_NilValue));
+  SEXP rxode2OpNumLinCarryP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2OpNumLinCarry, R_NilValue, R_NilValue));
+  SEXP rxode2IndLinCmtCarryRowP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndLinCmtCarryRow, R_NilValue, R_NilValue));
 
-#define nVec 118
+#define nVec 121
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -830,6 +833,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 115, rxode2rxSetIndCache);
   SET_VECTOR_ELT(ret, 116, rxode2rxSubjConstClear);
   SET_VECTOR_ELT(ret, 117, rxode2IndSolveThreadP);
+  SET_VECTOR_ELT(ret, 118, rxode2IndNAllTimesP);
+  SET_VECTOR_ELT(ret, 119, rxode2OpNumLinCarryP);
+  SET_VECTOR_ELT(ret, 120, rxode2IndLinCmtCarryRowP);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -958,6 +964,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 115, Rf_mkChar("rxode2rxSetIndCache"));
   SET_STRING_ELT(retN, 116, Rf_mkChar("rxode2rxSubjConstClear"));
   SET_STRING_ELT(retN, 117, Rf_mkChar("rxode2IndSolveThread"));
+  SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2IndNAllTimes"));
+  SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2OpNumLinCarry"));
+  SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2IndLinCmtCarryRow"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
