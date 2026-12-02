@@ -2263,6 +2263,8 @@ extern "C" void solout(long int nr, double t_old, double t, double *y, int *nptr
 bool rkContModeOn(void);
 bool rkContSeeded(void);
 bool rkContRecOn(void);
+extern std::atomic<int> _rkContModeA;   // the mode flag, tested inline: a plain solve never calls into the hooks
+static inline bool rkContRec(void) { return _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContRecOn(); }
 int rkContNrd(void);
 bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx);
 bool rkContKeepArmed(void);
@@ -2592,7 +2594,7 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 // per call (itask 5, tcrit = xout) so that every step end is a history point
 template <class F>
 static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork, int itask) {
-  if (!rkContRecOn()) { call(&itask); return; }
+  if (!rkContRec()) { call(&itask); return; }
   int itk = 5;
   do {
     rwork[0] = xout;
@@ -5835,7 +5837,7 @@ static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t
 // subject, or solved and (a plain keep solve) kept
 static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                              double tout, double tcrit, rx_solving_options_ind *ind) {
-  if (!rkContRecOn()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
+  if (!rkContRec()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
   const int st0 = ctx->state;
   int st1 = st0;
   const int r = rkContLsReplay(st0, yp, t, tout, tcrit, ctx->neq, &st1);
@@ -7746,12 +7748,12 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
   *hNext = 0.0;
   // Non-composite: plain dop853.
   if (op->stiff2 <= 0) {
-    if (rkContRecOn() && !rkContNative())   // continuous adjoint: every accepted step end (solver-agnostic history)
+    if (rkContRec() && !rkContNative())   // continuous adjoint: every accepted step end (solver-agnostic history)
       return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
                         rkContDopPt, 1, NULL, DBL_EPSILON, 0, 0, 0, 0,
                         ind->HMAX, h0, op->mxstep, 1, -1,
                         0, NULL, 0, NULL, ind->id, NULL, hNext);
-    if (rkContRecOn()) {   // continuous adjoint: dense output of every accepted step (native source)
+    if (rkContRec()) {   // continuous adjoint: dense output of every accepted step (native source)
       const int nrd = rkContNrd();
       std::vector<int> ic;
       if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
@@ -7784,7 +7786,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
     dop853_stiff_t st;
     rxStiffLoad(&st, op, ind);
     idid = dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContRecOn() ? rkContDopPt : solout, rkContRecOn() ? 1 : 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      rkContRec() ? rkContDopPt : solout, rkContRec() ? 1 : 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
                       ind->HMAX, h0, op->mxstep, 1, RX_AUTOSWITCH_NSTIFF,
                       0, NULL, 0, NULL, ind->id, &st, hNext);
     rxStiffSave(&st, ind);
@@ -7853,7 +7855,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           double xp, double xout, double *yp,
                           int *istate, int itol, int eff, int *iRec, void *ctx,
                           double h0, double *hNext) {
-  if (!rkContRecOn() || ind->delayHistOn)
+  if (!rkContRec() || ind->delayHistOn)
     return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
   if (rkContReplay(neq, xp, xout, yp)) { *hNext = 0.0; return 1; }
   rkContSegBegin(neq, c_dydt, xp, yp);
@@ -7876,7 +7878,7 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 // loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
 // loop (Nordsieck history)
 static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContModeOn() && (rkContSeeded() || rkContKeepArmed());
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)

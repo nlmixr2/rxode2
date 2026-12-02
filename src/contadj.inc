@@ -20,7 +20,7 @@
 // backward mirrors the forward's recorded method per step: a decoupled explicit march over Adams runs, a
 // linearly implicit ROS3P march over BDF runs (rkContMarchMirror).
 
-static std::atomic<int> _rkContModeA(0);
+std::atomic<int> _rkContModeA(0);
 static double _rkContTolFac = 1.0;
 static int _rkContQuadErr = 1;
 static double _rkContDecTol = 30.0;   // tolerance factor of the decoupled (LSODA Adams) march, on top of tolFac
@@ -253,7 +253,7 @@ static inline rkContSink *&rkContSinkRef() {
   return _rkSinkSlot[t >= 0 && t < RXADJ_SLOTS ? t : 0];
 }
 
-bool rkContRecOn(void) { return rkContSinkRef() != NULL; }
+bool rkContRecOn(void) { return rkContModeOn() && rkContSinkRef() != NULL; }   // the mode test first: a plain solve never looks up its slot
 void rkContDrop(void) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
 
 // the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS
@@ -313,8 +313,8 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
 // of the armed keep model).  A seeded solve looks up the kept solve of its subject; the S-jump of the tangent states
 // is loaded before the solve, as the discrete fill does.
 bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx) {
-  if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   if (!rkContModeOn()) return false;
+  if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   const bool seeded = rk4sSeedActive();
   const t_dydt src = rxDydtSource(model);   // the keep store's key: the model as the caller named it
   const bool keep = !seeded && _rkKeepModel != NULL && src == _rkKeepModel && solveid >= 0 &&
@@ -338,7 +338,9 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
     if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
   }
   S.O = std::move(O);
-  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108); }
+  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108);
+    // ros6 (32), iiic6 (35), radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
+    if (kind == 0 && (m == 32 || m == 35 || m == 36)) S.coarse = true; }
   return true;
 }
 
@@ -1116,7 +1118,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   if (ind->err != 0 || ind->rc[0] < 0) return;
   // ---- declines ----
   rkContEv &E = S->ev;
-  if (S->coarse) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: the solver records no step history"); return; }
+  if (S->coarse) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: the solver records no step history (or, for ros6, iiic6 and radauiia5, one too coarse for a stiff rate)"); return; }
   if (E.bad) { rkContDeclined(op, ind, nBase, np, E.why != NULL ? E.why : "continuous adjoint: unsupported event"); return; }
   if (op->hasDelay) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: delay()"); return; }
   if (ind->extraDoseN != NULL && ind->extraDoseN[0] > 0) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: extra (pushed) doses"); return; }
