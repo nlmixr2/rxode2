@@ -10,7 +10,24 @@
 # engages it is also a direct check on the closed-form algebra itself.
 #
 # Usage: Rscript bench/lincmt_phi_analytic_valid.R
-suppressMessages(devtools::load_all(".", compile = FALSE, quiet = TRUE))
+
+# From an rxode2 source tree load it; otherwise use the installed package
+if (
+  requireNamespace("pkgload", quietly = TRUE) &&
+    file.exists("DESCRIPTION") &&
+    identical(unname(read.dcf("DESCRIPTION", fields = "Package")[1, 1]), "rxode2")
+) {
+  pkgload::load_all(".", quiet = TRUE)
+  message("testing the rxode2 source tree at ", normalizePath("."))
+} else {
+  library(rxode2)
+  message(
+    "testing the installed rxode2 ",
+    format(utils::packageVersion("rxode2")),
+    " at ",
+    dirname(find.package("rxode2"))
+  )
+}
 rxode2::setRxThreads(1L)
 
 .gradModel <- function(ncmt, oral0, dirs) {
