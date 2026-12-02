@@ -310,30 +310,36 @@ static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs,
   std::copy(S.cov.begin(), S.cov.end(), cover);
   return 0;
 }
+// Reads one subject's spec (cover, np, optional lay) for _rxode2_rxAdjTlsDrive
+static void rk4sTlsReadSpec(SEXP e, int i, int nsolve, rk4sTlsSub &s) {
+  SEXP v;
+  s.id = i;
+  v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
+  s.np = Rf_asInteger(rk4sTlsEl(e, "np"));
+  v = rk4sTlsEl(e, "lay");
+  if (!Rf_isNull(v)) {
+    if (Rf_length(v) != RXADJ_LAY_N) Rf_error("lay length");
+    s.layOn = true; std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
+    s.nBase = s.lay[1];
+  }
+  rxMemAssign(adjointSweep, s.grad, (size_t)nsolve * s.np, 0.0);
+}
+// Thread count for _rxode2_rxAdjTlsDrive: at least 1, at most op->cores
+static int rk4sTlsThreads(SEXP nThreadsS, rx_solving_options *op) {
+  int nt = Rf_asInteger(nThreadsS);
+  if (nt < 1) nt = 1;
+  if (op->cores > 0 && nt > op->cores) nt = op->cores;
+  return nt;
+}
 extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS) {
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
   rx_solving_options *op = rx->op;
   const int nsolve = (int)(rx->nsim * rx->nsub);
   if (Rf_length(specs) != nsolve) Rf_error("one spec per subject");
-  int nt = Rf_asInteger(nThreadsS), inherit = Rf_asInteger(inheritS);
-  if (nt < 1) nt = 1;
-  if (op->cores > 0 && nt > op->cores) nt = op->cores;
+  const int nt = rk4sTlsThreads(nThreadsS, op), inherit = Rf_asInteger(inheritS);
   std::vector<rk4sTlsSub> S(nsolve);
-  for (int i = 0; i < nsolve; ++i) {
-    SEXP e = VECTOR_ELT(specs, i), v;
-    rk4sTlsSub &s = S[i];
-    s.id = i;
-    v = rk4sTlsEl(e, "cover"); rxMemAssign(adjointSweep, s.cov, REAL(v), REAL(v) + Rf_length(v));
-    s.np = Rf_asInteger(rk4sTlsEl(e, "np"));
-    v = rk4sTlsEl(e, "lay");
-    if (!Rf_isNull(v)) {
-      if (Rf_length(v) != RXADJ_LAY_N) Rf_error("lay length");
-      s.layOn = true; std::copy(INTEGER(v), INTEGER(v) + RXADJ_LAY_N, s.lay);
-      s.nBase = s.lay[1];
-    }
-    rxMemAssign(adjointSweep, s.grad, (size_t)nsolve * s.np, 0.0);
-  }
+  for (int i = 0; i < nsolve; ++i) rk4sTlsReadSpec(VECTOR_ELT(specs, i), i, nsolve, S[i]);
   std::vector<int> okv(nsolve, 0);
   assignFuns();
 #ifdef _OPENMP
@@ -388,8 +394,8 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 extern "C" SEXP _rxode2_rxAdjOpLay(void) {
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || rx->op == NULL) return R_NilValue;
-  SEXP r = PROTECT(Rf_allocVector(INTSXP, RXADJ_LAY_N));
+  rxProtect pr;
+  SEXP r = pr.protect(Rf_allocVector(INTSXP, RXADJ_LAY_N));
   rxAdjLayGet(rx->op, INTEGER(r));
-  UNPROTECT(1);
   return r;
 }
