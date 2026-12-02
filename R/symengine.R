@@ -4672,8 +4672,17 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         any(
           paste(.ret0[[1]]) ==
             c(
-              "tlast", "tfirst", "dose", "podo", "tlast0", "tfirst0", "first0",
-              "dose0", "podo0", "tad0", "tafd0"
+              "tlast",
+              "tfirst",
+              "dose",
+              "podo",
+              "tlast0",
+              "tfirst0",
+              "first0",
+              "dose0",
+              "podo0",
+              "tad0",
+              "tafd0"
             )
         )
       ) {
