@@ -332,6 +332,26 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
   }
 }
 
+// Bolus di's term in rk4sApplyEventJumps: dF, modeled lag, then its S-jump (updates lamR).
+static inline void rk4sBolusJump(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const double *fx0,
+    const double *lagDf, const rk4sSJump *sj) {
+  const double *dlag = db.lag();
+  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
+  if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
+  if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
+}
+
+// A replace (type 5) or multiply (type 6) term in rk4sApplyEventJumps, then its S-jump tangent rows.
+static inline void rk4sReplaceMultJump(const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int np, const rk4sSJump *sj) {
+  const bool mult = d.type == 6;
+  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, mult ? d.pre * d.raw : d.raw, lamR[d.cmt]);
+  if (mult) lamR[d.cmt] *= d.amt;
+  else lamR[d.cmt] = 0.0;
+  if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // its tangent rows
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -371,25 +391,16 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     if (doses[di].step != n) continue;
     const rk4s_dose &d = doses[di];
     switch (d.type) {
-    case 0: {
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
-      if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
+    case 0:
+      rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, lagDf, sj);
       break;
-    }
     case 3:
       rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.raw, lamR[d.cmt]);
-      lamR[d.cmt] = 0.0;
-      if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // its tangent rows
-      break;
     case 6:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
-      lamR[d.cmt] *= d.amt;
-      if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);
+      rk4sReplaceMultJump(d, lamR, muR, db, np, sj);
       break;
     case 9:   // an S-jump window carries the lagged rate change of its state itself
       if (dlag && !(sj && sj->winAt(d.cmt))) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
@@ -8992,6 +9003,18 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
+// whether the lag of compartment c depends on a parameter (dlag block c*np+p)
+static inline bool rk4sLagMoves(const double *dlag, int c, int np) {
+  for (int p = 0; p < np; ++p) if (dlag[c * np + p] != 0.0) return true;
+  return false;
+}
+// whether dose di's step holds only boluses (the later ones without an S-jump record), for rk4sLagDf
+static inline bool rk4sOnlyBolusAt(const std::vector<rk4s_dose> &doses, size_t di) {
+  const size_t st = doses[di].step;
+  for (size_t dj = 0; dj < doses.size(); ++dj)
+    if (doses[dj].step == st && !(doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0))) return false;
+  return true;
+}
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
 // boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
 // recorded order), x- = x+ - F amt e_c (a bolus with an S-jump record after it also moves S)
@@ -9006,13 +9029,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
     if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    if (!mv) continue;
-    bool bol = true;
-    for (size_t dj = 0; dj < doses.size(); ++dj)
-      bol = bol && (doses[dj].step != d.step || (doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0)));
-    if (!bol) continue;
+    if (!rk4sLagMoves(dlag, d.cmt, np) || !rk4sOnlyBolusAt(doses, di)) continue;
     const double *z0 = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
     for (size_t dj = di + 1; dj < doses.size(); ++dj)

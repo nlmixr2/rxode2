@@ -256,7 +256,12 @@ struct rk4sSJump {
       if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
     }
     if (di >= evIdx.size() || evIdx[di] < 0) return;
-    const Ev &E = ev[evIdx[di]];
+    transposeEv(ev[evIdx[di]], d, lamR, muR, dFdp);
+  }
+  // the event block E's part of transpose (a lagged bolus with an S-jump record)
+  void transposeEv(const Ev &E, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                   const double *dFdp) const {
+    const int c = d.cmt;
     const int nx = (int)xs.size();
     std::vector<double> v(nx, 0.0);
     for (int a = 0; a < nA; ++a) {
