@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "cross.h"
 #include "crossState.h"
 
@@ -46,7 +47,8 @@ rxCrossState *rxCrossGet(int subj, int k) {
 // Sized once per rxSolve() setup, before any thread solves a subject
 extern "C" void rxCrossAlloc(int nSize) {
   if (_rxCrossN == 0) return;
-  _rxCrossSt.assign((size_t)(nSize > 0 ? nSize : 0) * (size_t)_rxCrossN, rxCrossState());
+  rxMemAssign(crossState, _rxCrossSt, (size_t)(nSize > 0 ? nSize : 0) * (size_t)_rxCrossN,
+              rxCrossState());
 }
 
 void rxCrossSubjectInit(int subj) {
@@ -84,7 +86,7 @@ void rxCrossProbe(rx_solving_options_ind *ind, int subj, double t,
                          double *y, double *g, double *dir) {
   rx_solve *rx = getRxSolve2_();
   static thread_local std::vector<double> lhs;
-  lhs.resize(rx->op->nlhs > 0 ? rx->op->nlhs : 1);
+  rxMemResize(fixed, lhs, rx->op->nlhs > 0 ? rx->op->nlhs : 1);
   for (int k = 0; k < _rxCrossN; k++) {
     g[k] = R_NaN;
     dir[k] = 0.0;

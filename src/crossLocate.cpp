@@ -7,6 +7,7 @@
 #include <vector>
 #include <boost/math/tools/roots.hpp>
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "cross.h"
 #include "crossState.h"
 
@@ -124,7 +125,7 @@ static double rxCrossFind(rx_solving_options_ind *ind, int subj, int neq,
                           const rxCrossVals &p1, const rxTteInteg &integ,
                           std::vector<double> &tau, int *used) {
   double best = R_PosInf;
-  tau.assign((size_t)rxCrossN(), NA_REAL);
+  rxMemAssign(fixed, tau, (size_t)rxCrossN(), NA_REAL);
   for (int j = 1; j <= rxCrossN(); j++) {
     rxCrossState *st = rxCrossGet(subj, j);
     double g1 = p1.g(j);
