@@ -227,6 +227,7 @@ struct rkContSink {
   std::unique_ptr<rkContOp> O;                // the solve options of this thread's layout (the hooks read them)
   int nb = 0, kind = 0;                       // kind: 0 generic record loop / dop853, 2 liblsoda
   bool gen = false, nat = false;              // gen: inside a segment solve; nat: dop853's own dense output is the source
+  bool stiffFwd = false;                      // a Rosenbrock / implicit-RK forward: its steps take the linearly implicit march (like LSODA's BDF steps)
   std::vector<double> tt, yy;                 // this segment's accepted step points
   long long nAcc = 0, natN = 0;               // step hooks fired (points / native steps) in this segment
   bool coarse = false;                        // a segment no step hook saw: no usable history
@@ -337,6 +338,7 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
     if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
   }
   S.O = std::move(O);
+  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108); }
   return true;
 }
 
@@ -407,7 +409,7 @@ static void rkContMaterialize(rkContSink &S) {
     const double a = S.tt[k - 1], b = S.tt[k];
     if (b > a) {
       const size_t o = H.c.size();
-      H.add(a, b, a, b - a, -3, 6 * (size_t)nb);
+      H.add(a, b, a, b - a, -3, 6 * (size_t)nb, S.stiffFwd);
       double *c = &H.c[o];
       const double *y0 = S.yy.data() + (k - 1) * nb, *y1 = S.yy.data() + k * nb;
       for (int i = 0; i < nb; ++i) { c[i] = y0[i]; c[nb + i] = pf[i]; c[2 * nb + i] = pd[i]; c[3 * nb + i] = y1[i]; c[4 * nb + i] = cf[i]; c[5 * nb + i] = cd[i]; }
@@ -1054,9 +1056,9 @@ static void rkContMarchMirror(rkContBwd &B, double ta, double tb, double *z) {
 }
 
 // the static backward-method table: the stepper of a history.  A property of the configuration, never of the
-// problem being solved: the forward's own mesh for dop853 and the Hermite histories, the mirror for LSODA.
+// problem being solved: the forward's own mesh for dop853 and the other explicit histories, the mirror for LSODA and for the stiff families (ros4, implicit RK).
 static rkContStepFn rkContBwdFor(const rkContHist &H) {
-  return H.nStep() > 0 && H.nq[0] >= 0 ? rkContMarchMirror : rkContMarch;
+  return H.nStep() > 0 && (H.nq[0] >= 0 || H.bdf[0] != 0) ? rkContMarchMirror : rkContMarch;
 }
 
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
