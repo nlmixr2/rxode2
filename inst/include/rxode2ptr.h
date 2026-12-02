@@ -360,6 +360,14 @@ extern "C" {
   // 1 + the thread slot the individual was last set up on, 0 = none
   typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
   extern rxode2IndSolveThread_t rxode2IndSolveThread;
+  // the linCmt() carry fields: ind->n_all_times, op->numLinCarry and
+  // &ind->linCmtCarryRow
+  typedef int (*rxode2IndNAllTimes_t)(rx_solving_options_ind *ind);
+  extern rxode2IndNAllTimes_t rxode2IndNAllTimes;
+  typedef int (*rxode2OpNumLinCarry_t)(rx_solving_options *op);
+  extern rxode2OpNumLinCarry_t rxode2OpNumLinCarry;
+  typedef int *(*rxode2IndLinCmtCarryRow_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -578,6 +586,9 @@ extern "C" {
       rxSetIndCache = (rxSetIndCache_t) rxode2PtrSlot(p, n, 115);
       rxSubjConstClear = (rxSubjConstClear_t) rxode2PtrSlot(p, n, 116);
       rxode2IndSolveThread = (rxode2IndSolveThread_t) rxode2PtrSlot(p, n, 117);
+      rxode2IndNAllTimes = (rxode2IndNAllTimes_t) rxode2PtrSlot(p, n, 118);
+      rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) rxode2PtrSlot(p, n, 119);
+      rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) rxode2PtrSlot(p, n, 120);
     }
     return R_NilValue;
   }
@@ -701,6 +712,9 @@ extern "C" {
   rxSetIndCache_t rxSetIndCache = NULL;                 \
   rxSubjConstClear_t rxSubjConstClear = NULL;           \
   rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
+  rxode2IndNAllTimes_t rxode2IndNAllTimes = NULL;       \
+  rxode2OpNumLinCarry_t rxode2OpNumLinCarry = NULL;     \
+  rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
   int rxode2PtrCount = 0;                               \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
