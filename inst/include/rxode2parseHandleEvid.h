@@ -1869,6 +1869,38 @@ static inline void _esEv3WinKind(int kind, int stop, int m, double a, const doub
   }
 }
 
+// the first and second derivative tables of alag(), f() and (K) rate()/dur()
+static inline void _esEv3WinTables(int K, int id, double xout, double *y0, double *L1,
+                                   double *F1, double *Q1, double *L2, double *F2,
+                                   double *Q2) {
+  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
+  if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+  if (dF != NULL) dF(id, xout, y0, F1);
+  if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+  _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
+}
+
+// one ev3 slot s of a window switch: its event time tau, zero jump g and the
+// forcing added to IR
+static inline void _esEv3WinSlot(const _esEv3Tr *tr, int s, int cmt, int kind, int stop,
+                                 int K, double a, double af, double Q,
+                                 const double *L1, const double *L2, const double *F1,
+                                 const double *F2, const double *Q1, const double *Q2,
+                                 double *tau, double *g, double *IR) {
+  const double *sl = _esEv3Sl(tr, s);
+  double F[8], Qv[8], h[8], r[8];
+  _esEv3Q(tr, sl, s, cmt, L1, L2, tr->bufL, 1, tau);
+  tau[0] = 0.0;
+  _esEv3Q(tr, sl, s, cmt, F1, F2, tr->buf, 0, F);
+  for (int m = 0; m < 8; m++) Qv[m] = h[m] = r[m] = g[m] = 0.0;
+  if (K >= 0) {
+    _esEv3Q(tr, sl, s, cmt, Q1, Q2, tr->buf, K, Qv);
+    _esEv3WinH(Q, a, af, F, Qv, h);
+  }
+  for (int m = 1; m < 8; m++) _esEv3WinKind(kind, stop, m, a, F, Qv, h, tau, r);
+  IR[_esEv3C(tr, sl, 7, cmt)] += (stop ? -1.0 : 1.0) * r[7];
+}
+
 // ev3 at a window switch (see _esWindow2 for kind / a / af / R): the state is
 // continuous (z = u); tau = t0 + alag (+ the duration at the stop), the
 // forcing R; its third derivatives are added to the slots' forcing.  `pre`
@@ -1888,29 +1920,10 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
-    if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
-    if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
-    if (dF != NULL) dF(id, xout, y0, F1);
-    if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
-    _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
-    double sgn = stop ? -1.0 : 1.0;
+    _esEv3WinTables(K, id, xout, y0, L1, F1, Q1, L2, F2, Q2);
     for (int s = 0; s < n3; s++) {
-      const double *sl = _esEv3Sl(&tr, s);
-      double *tau = tauS + 8 * s, *g = gS + 8 * s, F[8], Qv[8], h[8], r[8];
-      _esEv3Q(&tr, sl, s, cmt, L1, L2, tr.bufL, 1, tau);
-      tau[0] = 0.0;
-      _esEv3Q(&tr, sl, s, cmt, F1, F2, tr.buf, 0, F);
-      for (int m = 0; m < 8; m++) Qv[m] = h[m] = r[m] = 0.0;
-      if (K >= 0) {
-        _esEv3Q(&tr, sl, s, cmt, Q1, Q2, tr.buf, K, Qv);
-        _esEv3WinH(Q, a, af, F, Qv, h);
-      }
-      for (int m = 1; m < 8; m++) {
-        _esEv3WinKind(kind, stop, m, a, F, Qv, h, tau, r);
-        g[m] = 0.0;
-      }
-      g[0] = 0.0;
-      for (int k = 0; k < ns; k++) if (k == cmt) IR[_esEv3C(&tr, sl, 7, k)] += sgn * r[7];
+      _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
+                    tauS + 8 * s, gS + 8 * s, IR);
     }
     _esEv3Jump(&tr, id, xout, yp, y0, pre + 2 * neq, y1, IR, neq, cmt, _ES_EV3_NONE,
                tauS, gS, ind);
@@ -1993,16 +2006,43 @@ static inline void _esWin2Leibniz(double *yp, int base, int ns, int p, int cmt,
   }
 }
 
+// the window's f() (read at tF), alag() and rate()/dur() tables, plus the
+// post-event Jacobian (calc_jac) or RHS (dydtEs)
+static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int kind,
+                                 double tF, double *Fp, double *Lp, double *Qp,
+                                 double *Fpq, double *Lpq, double *Qpq, double *post,
+                                 double *jac) {
+  if (dF != NULL) dF(id, tF, yp, Fp);
+  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
+  if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
+  if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
+  _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
+                   id, xout, yp, Qp, Qpq);
+  int nj[2]; nj[0] = neq; nj[1] = id;
+  if (_rxEsUseCalcJac) {
+    calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
+  } else {
+    dydtEs(nj, xout, yp, post);
+  }
+}
+
+// whether _esWindow2 applies (second-order sensitivities on, valid cmt, RHS
+// available, and a nonzero modeled rate)
+static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
+                               double *pre) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
+      ns * (1 + np) + ns * np * np2 > neq || dLagJacEs == NULL) return 0;
+  if (_rxEsUseCalcJac ? (calc_jac == NULL) : (dydtEs == NULL)) return 0;
+  return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
+}
+
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
                               double a, double af, double *pre, double tF,
                               rx_solving_options_ind *ind) {
+  if (!_esWindow2On(cmt, neq, kind, R, af, pre)) return;
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
-      ns * (1 + np) + ns * np * np2 > neq || dLagJacEs == NULL) return;
-  if (!_rxEsUseCalcJac && dydtEs == NULL) return;
-  if (_rxEsUseCalcJac && calc_jac == NULL) return;
-  if ((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0)) return;
   size_t n1 = (size_t)ns * np, n2 = (size_t)ns * np * np2;
   double *buf = (double*) calloc(3 * n1 + 3 * n2 + (size_t)np * 2 + (size_t)neq + (size_t)ns * ns,
                                  sizeof(double));
@@ -2014,18 +2054,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  if (dF != NULL) dF(id, tF, yp, Fp);
-  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
-  if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
-  if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
-  _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
-                   id, xout, yp, Qp, Qpq);
-  int nj[2]; nj[0] = neq; nj[1] = id;
-  if (_rxEsUseCalcJac) {
-    calc_jac(nj, xout, yp, jac, (unsigned int) ns);
-  } else {
-    dydtEs(nj, xout, yp, post);
-  }
+  _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac);
   double sgn = stop ? -1.0 : 1.0, Q = 0.0;
   if (kind == _ES_WIN_MRATE) Q = R;
   if (kind == _ES_WIN_MDUR) Q = af / R;
