@@ -415,6 +415,46 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   return op;
 }
 
+// the solving options when updateModeledRates() reads running modeled
+// infusions again after the record at sorted position i, with *dataRec set as
+// rereadDataRecord() gives it; NULL when it reads none there
+static inline rx_solving_options *modeledRereadStart(rx_solve *rx, rx_solving_options_ind *ind,
+                                                     int i, int *dataRec) {
+  rx_solving_options *op = modeledRereadOp(rx, ind, i);
+  if (op == NULL) return NULL;
+  *dataRec = rereadDataRecord(ind, ind->ix[i]);
+  if (!*dataRec && !rx->nonmem) return NULL;
+  return op;
+}
+
+// the rate of the modeled infusion started by dose d when updateModeledRates()
+// reads it again after the record at sorted position i, setting its start
+// record, kind and compartment; 0 when it does not
+static inline double modeledRereadRunning(rx_solve *rx, rx_solving_options_ind *ind, int i,
+                                          int d, int dataRec, int ncmt,
+                                          int *on, int *kind, int *cmt) {
+  int raw = ind->ix[i];
+  *on = ind->idose[d];
+  *cmt = -1;
+  if (!dataRec && *on != raw) return 0.0;
+  *kind = modeledInfusionKind(ind, *on, cmt);
+  if (!modeledRereadKind(rx, *kind)) return 0.0;
+  return modeledRunningRate(ind, i, *on, ind->timeThread[raw], ncmt, *cmt);
+}
+
+// whether updateModeledRates() reads a running modeled infusion again after
+// the record at sorted position i
+static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind, int i) {
+  int dataRec = 0;
+  rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
+  if (op == NULL) return 0;
+  int ncmt = op->neq + op->extraCmt, on = -1, kind = 0, cmt = -1;
+  for (int d = 0; d < ind->ndoses; ++d) {
+    if (modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt) != 0.0) return 1;
+  }
+  return 0;
+}
+
 // rxode2#1586: a modeled rate or duration is re-read at each data record
 // until its amount is delivered; a new rate moves the end, a new duration
 // moves the end to start + duration.  Called after the record at sorted
@@ -427,20 +467,15 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
 // the rate of the dose, which their d(rate)/dp forcing assumes.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
-  rx_solving_options *op = modeledRereadOp(rx, ind, i);
+  int dataRec = 0;
+  rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
   if (op == NULL) return 0;
-  int raw = ind->ix[i];
-  double tNow = ind->timeThread[raw];
-  int dataRec = rereadDataRecord(ind, raw);
-  if (!dataRec && !rx->nonmem) return 0;
+  double tNow = ind->timeThread[ind->ix[i]];
   int ncmt = op->neq + op->extraCmt;
   int j = -2, ret = 0;
   for (int d = 0; d < ind->ndoses; ++d) {
-    int on = ind->idose[d], cmt = -1;
-    if (!dataRec && on != raw) continue;
-    int kind = modeledInfusionKind(ind, on, &cmt);
-    if (!modeledRereadKind(rx, kind)) continue;
-    double rOld = modeledRunningRate(ind, i, on, tNow, ncmt, cmt);
+    int on = -1, kind = 0, cmt = -1;
+    double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
     if (rOld == 0.0) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
