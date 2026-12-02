@@ -234,8 +234,9 @@ rxTest({
     .pp <- .prep(.m)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half
-    for (.meth in c("ab", "sem", "sb3a")) {
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6, iiic6
+    # and radauiia5 take steps too long for the Hermite history of a stiff rate
+    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6", "radauiia5")) {
       .msgs <- character(0)
       .out2 <- capture.output(
         .out <- capture.output(
