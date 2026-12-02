@@ -347,4 +347,27 @@ rxTest({
       }
     }
   })
+
+  test_that("a state-dependent alag() stops at a replacement or multiplication to 0 or less", {
+    .m <- rxode2({
+      s(0) <- 4
+      d/dt(s) <- -0.5 * s
+      d/dt(a) <- 0
+      alag(a) <- s
+    })
+    .mv <- rxModelVars(.m)
+    .o <- data.frame(id = 1, time = c(1, 20), evid = 0, cmt = "a", amt = 0)
+    for (.ev in c(5, 6)) {
+      for (.amt in c(0, -2)) {
+        .lab <- paste("evid", .ev, "amt", .amt)
+        .d <- rbind(.o, data.frame(id = 1, time = 2, evid = .ev, cmt = "a", amt = .amt))
+        .t <- etTrans(.d, .mv, addlKeepsCov = TRUE)
+        expect_identical(.t$TIME[.t$EVID == 8L], 2, label = .lab)
+        # the same dose written with an rxode2 evid code, without the stop
+        .t <- as.data.frame(.t)
+        .t <- etTrans(.t[.t$EVID != 8L, ], .mv, addlKeepsCov = TRUE)
+        expect_identical(.t$TIME[.t$EVID == 8L], 2, label = paste(.lab, "rxode2 evid"))
+      }
+    }
+  })
 })

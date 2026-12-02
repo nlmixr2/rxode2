@@ -3334,9 +3334,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           }
         }
         lagCmt = lagged && rowHasCovData((int)i);
-        // not a stop, and not an infusion whose stop is timed apart from
-        // its start: a fixed-duration or modeled rate()/dur() infusion
-        lagState = lagged && stateLag && camt > 0 && whI != EVIDF_INF_DUR &&
+        // not a stop (a replacement or multiplication may set 0 or less),
+        // and not an infusion whose stop is timed apart from its start: a
+        // fixed-duration or modeled rate()/dur() infusion
+        lagState = lagged && stateLag &&
+          (camt > 0 || whI == EVIDF_REPLACE || whI == EVIDF_MULT) &&
+          whI != EVIDF_INF_DUR &&
           whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON &&
           whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF;
       } else if (flg != 30) {
