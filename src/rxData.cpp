@@ -1930,6 +1930,21 @@ extern "C" int rxode2IndSolveThread(rx_solving_options_ind *ind) {
   return ind->solveThread;
 }
 
+// The linCmt() carry fields rxode2lincmt reads (pointer-table slots
+// 118-120), as accessors rather than host-table rows so a released rxode2
+// still compiles against rxode2lincmt's headers
+extern "C" int rxode2IndNAllTimes(rx_solving_options_ind *ind) {
+  return ind->n_all_times;
+}
+
+extern "C" int rxode2OpNumLinCarry(rx_solving_options *op) {
+  return op->numLinCarry;
+}
+
+extern "C" int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind) {
+  return &ind->linCmtCarryRow;
+}
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
@@ -9265,6 +9280,36 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+extern int rxRos4BlkN;
+extern int rxRos4BlkMax;
+
+// The leading states that are not sensitivities, then whole blocks of their
+// sensitivities rx__sens_<state>_BY_<p>__ (same <p> within a block)
+static void rxRos4SensLayout(CharacterVector state) {
+  rxRos4BlkN = rxRos4BlkMax = 0;
+  int ns = state.size(), n = 0;
+  while (n < ns && std::string(state[n]).rfind("rx__sens_", 0) != 0) n++;
+  if (n == 0 || n == ns) return;
+  int nb = 1;
+  for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
+    std::string suf;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      std::string pre = "rx__sens_" + std::string(state[i]) + "_BY_";
+      std::string s = std::string(state[b0 + i]);
+      ok = s.rfind(pre, 0) == 0;
+      if (ok) {
+        if (i == 0) suf = s.substr(pre.size());
+        else ok = s.substr(pre.size()) == suf;
+      }
+    }
+    if (!ok) break;
+  }
+  if (nb < 2) return;
+  rxRos4BlkN = n;
+  rxRos4BlkMax = nb;
+}
+
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
 static int _rxCompilePendingN = 0;
@@ -9321,6 +9366,7 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxCompileJoinPending(trans);
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
+  rxRos4SensLayout(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
   getRxModels();
