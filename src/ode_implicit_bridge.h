@@ -11,6 +11,7 @@
 #include <vector>
 #include <cmath>
 #include <type_traits>
+#include "../inst/include/rxMemAlloc.h"
 #include "ode/ode_rodas5p.h"
 #include "ode/ode_sdirk_43.h"
 #include "ode/ode_radau_iia_5.h"
@@ -49,7 +50,7 @@ public:
         // Use copy semantics: Newton-based IRK methods cache sol_ at
         // construction time, so set_sol_external would leave stale pointers.
         this->set_sol(yp);
-        if constexpr (stgSolver) { stg_ = rkContStgOn(); if (stg_) x0_.resize((size_t)neqOde); }
+        if constexpr (stgSolver) { stg_ = rkContStgOn(); if (stg_) rxMemResize(adjointSweep, x0_, (size_t)neqOde); }
     }
 
     // Prime dt_ before the first step so Newton functions see a nonzero dt.
