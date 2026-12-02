@@ -3802,7 +3802,10 @@ rxSolveCacheEnv$.order <- character()
     }
   }
   .fc <- paste(.fc, collapse = "\n")
-  list(code = .fc, obj = rxode2(.fc))
+  .obj <- rxode2(.fc)
+  # the caller binds it at once (a background build would read as not loaded)
+  .rxCompileAsyncJoinModel(.obj)
+  list(code = .fc, obj = .obj)
 }
 
 #' The cached Jacobian-augmented model of a model
@@ -3886,6 +3889,22 @@ rxSolveCacheEnv$.order <- character()
     return(FALSE)
   }
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
+}
+
+# Does an event table have a steady-state dose (an ss column, or a classic
+# rxode2 EVID whose last two digits code one)?
+.rxEventsHaveSs <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) .d[[match("ss", .n)]]
+  if (!is.null(.ss) && any(suppressWarnings(as.numeric(.ss)) != 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
 }
 
 #' @rdname rxSolve
@@ -4374,6 +4393,23 @@ rxSolve.default <- function(
     # serves this solve's setup (and its ind_solve() re-solves); a solve set up
     # without it, from C or for another model, uses the host counterpart
     .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+  }
+  # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
+  # carried through a steady-state dose (the solver also fails such a subject,
+  # for callers that do not come through here)
+  # an event data frame given as params is swapped into events later
+  .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
+  if (
+    !is.null(.tlEv) &&
+      any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
+      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      .rxEventsHaveSs(.tlEv)
+  ) {
+    stop(
+      "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "do not support steady-state doses",
+      call. = FALSE
+    )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   if (.hasDelay) {
@@ -5070,6 +5106,18 @@ rxSolve.default <- function(
     ## Event ("jump") sensitivities: push the model's runtime dims to the solver
     ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
     ## jumps.  No-op (active=0) for fd / models without jump info.
+    ## rxSolve(model, events) passes the events as `params`
+    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
+      .eventsForSolve
+    } else if (is.matrix(.eventsForSolve)) {
+      as.data.frame(.eventsForSolve)
+    } else if (is.rxEt(params)) {
+      as.data.frame(params)
+    } else if (inherits(params, "data.frame")) {
+      params
+    }
+    .rxSensSymmetricGuard(object, .guardEv)
+    .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {

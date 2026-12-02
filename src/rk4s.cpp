@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "odeinter.h"
+#include <cfloat>
 #include <vector>
 #include <cstring>
 #include <climits>
@@ -107,10 +108,12 @@ static inline int rk4sInfusionStartKey(rx_solving_options_ind *ind, int idx) {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
     // the pairing branches on ind->wh0 (EVID0_INFRM, a same-time removal), so it
     // reads this record's own wh0
-    int startIdx = -1, endIdx = -1, err = ind->err, wh0Cur = ind->wh0, i = idx;
+    int startIdx = -1, endIdx = -1, err = ind->err, errExt = ind->errExt, wh0Cur = ind->wh0,
+        i = idx;
     ind->wh0 = wh0;
     handleInfusionGetStartOfInfusionIndex(&startIdx, &endIdx, &amt, &i, rx, op, ind);
     ind->wh0 = wh0Cur;
+    ind->errExt = errExt;
     ind->err = err;   // an unmatched stop falls back to the most recent window
     return startIdx;
   }
@@ -7860,6 +7863,8 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   dt = rk4s_hist_cap(ind, dt, sign);   // DDE: keep steps within delayMinT
   double dtWant = dt; bool cut = false;   // the controller's step before the cut to xout
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
+    // after a rejection, dop853's minimum-step test: fail where dop853 reports "step size too small"
+    if (nrej > 0 && 0.1 * fabs(dt) <= fabs(t) * DBL_EPSILON) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
     double err;
     try {
       if (hcap > 0.0) {
@@ -7885,7 +7890,7 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     catch (const std::exception &e) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
     double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : FACMAX;
     if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
-    if (err <= 1.0 || fabs(dt) <= 1e-13 * span) {
+    if (err <= 1.0) {
       if (T.err3 && nrej > 0 && fac > 1.0) fac = 1.0;   // DOP853: no growth after a rejection
       if (rec) {
         for (int i = 0; i < s; ++i) rec->a.insert(rec->a.end(), stages + i * nAll, stages + i * nAll + nRec);
@@ -10202,6 +10207,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
+  rxAdjCovStep(0.0, 0.0, NULL);  // drop a step left by an earlier solve that errored out
   clock_t t0 = clock();
   int i;
   int istate = 1;
