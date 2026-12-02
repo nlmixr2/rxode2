@@ -2,12 +2,13 @@
 # (linCmtSensType = "ADm", sensType 32) against the shipped per-direction
 # forward mode (sensType 3) and reverse mode (sensType 31).
 #
-# The claim being tested is BITWISE identity with sensType 3, not agreement
-# to round-off: dualN reproduces the operation order of every stan/math/fwd
-# rule it replaces and drives the identical templated kernels, so slot si of
-# the single pass must compute exactly what the fvar pass for that direction
-# computes.  Any difference is a defect in a dualN rule, not a summation
-# order choice.
+# dualN reproduces the operation order of every stan/math/fwd rule it
+# replaces and drives the identical templated kernels, so slot si of the
+# single pass computes what the fvar pass for that direction computes.  They
+# are different template instantiations, though, and a compiler may contract
+# a*b+c into an FMA in one and not the other, so they agree to round-off
+# (adTol, relative to each record's largest entry), not bitwise; NA/NaN
+# patterns must still match.
 #
 # Sweeps ncmt x oral x trans x steady-state type x dt x requested-direction
 # mask, so every kernel in linCmt.h is exercised -- including the
@@ -15,8 +16,25 @@
 # are served by the full dual evaluator rather than the window path.
 #
 # Usage: Rscript bench/lincmt_dual_valid.R
+
+# From an rxode2 source tree load it; otherwise use the installed package
+if (
+  requireNamespace("pkgload", quietly = TRUE) &&
+    file.exists("DESCRIPTION") &&
+    identical(unname(read.dcf("DESCRIPTION", fields = "Package")[1, 1]), "rxode2")
+) {
+  pkgload::load_all(".", quiet = TRUE)
+  message("testing the rxode2 source tree at ", normalizePath("."))
+} else {
+  library(rxode2)
+  message(
+    "testing the installed rxode2 ",
+    format(utils::packageVersion("rxode2")),
+    " at ",
+    dirname(find.package("rxode2"))
+  )
+}
 .linCmtModelDouble <- utils::getFromNamespace("linCmtModelDouble", "rxode2")
-suppressMessages(devtools::load_all(".", compile = FALSE, quiet = TRUE))
 rxode2::setRxThreads(1L)
 
 diffKa <- 1L
@@ -167,7 +185,13 @@ diffP5 <- 64L
 nCase <- 0L
 nSkip <- 0L
 bad <- list()
+badRev <- list()
 worstRev <- 0
+# AD vs ADm: round-off (FMA contraction), as in test-lincmt-dual.R
+adTol <- 1e-10
+# reverse mode is an independent code path, so it agrees with AD to
+# round-off, not bitwise (about 2e-9 at worst over these cases)
+revTol <- 1e-6
 for (cfg in .configs()) {
   for (dt in c(0.25, 1.0, 4.0)) {
     for (nd in .masks(cfg$ncmt, cfg$oral0)) {
@@ -182,9 +206,18 @@ for (cfg in .configs()) {
         next
       }
       nCase <- nCase + 1L
-      # identical() on the raw doubles: NA/NaN patterns must match too.
-      if (!identical(ref, cand)) {
-        w <- which(!(ref == cand | (is.na(ref) & is.na(cand))))
+      # NA/NaN patterns must match; finite entries agree to adTol of the record
+      if (length(ref) != length(cand)) {
+        bad[[length(bad) + 1L]] <-
+          sprintf("%s dt=%g nd=%d: ADm length differs", cfg$name, dt, nd)
+        next
+      }
+      # relative to the record's largest entry: a cancellation that is zero
+      # up to round-off moves by round-off of the operands, not of itself
+      scAd <- suppressWarnings(max(abs(ref[is.finite(ref)])))
+      relAd <- abs(ref - cand) / max(scAd, 1e-8)
+      w <- which(is.na(ref) != is.na(cand) | (!is.na(relAd) & !(relAd < adTol)))
+      if (length(w)) {
         bad[[length(bad) + 1L]] <-
           sprintf(
             "%s dt=%g nd=%d: %d/%d entries differ, worst |d| = %.3e",
@@ -197,7 +230,9 @@ for (cfg in .configs()) {
           )
       }
       rev <- try(.record(cfg, dt, 31L, nd), silent = TRUE)
-      if (!inherits(rev, "try-error")) {
+      if (inherits(rev, "try-error")) {
+        badRev[[length(badRev) + 1L]] <- sprintf("%s dt=%g nd=%d: ADr errored", cfg$name, dt, nd)
+      } else {
         ok <- is.finite(ref) & is.finite(rev)
         if (any(ok)) {
           rd <- abs(ref[ok] - rev[ok]) / pmax(abs(ref[ok]), 1e-8)
@@ -214,7 +249,19 @@ if (length(bad)) {
     message("  ", b)
   }
 } else {
-  message("  all bitwise identical")
+  message(sprintf("  all agree to %.0e relative", adTol))
 }
-message(sprintf("== AD (3) vs ADr (31) worst relative difference: %.3e", worstRev))
+message(sprintf(
+  "== AD (3) vs ADr (31) worst relative difference: %.3e (tolerance %.0e)",
+  worstRev,
+  revTol
+))
+if (worstRev >= revTol) {
+  badRev[[length(badRev) + 1L]] <-
+    sprintf("AD vs ADr worst relative difference %.3e is not below %.0e", worstRev, revTol)
+}
+for (b in utils::head(badRev, 20)) {
+  message("  ", b)
+}
+bad <- c(bad, badRev)
 quit(status = if (length(bad)) 1L else 0L)
