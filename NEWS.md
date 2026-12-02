@@ -43,6 +43,9 @@
   parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
   `rk4s` code runs inline for `n <= 32`.  Same gradient, 15-45 % faster on stiff liblsoda and `ros4`
   gradients.
+- The continuous backward's implicit march builds the lean costate system's dense Jacobian with one
+  compiled kernel call (kernel role `jac`, `rxode2AdjVjpKernelSet()`) instead of one vector-Jacobian
+  product per costate row.  Same gradient; stiff liblsoda and `ros4` gradients are 15-35 % faster.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window

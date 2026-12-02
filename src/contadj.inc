@@ -1016,7 +1016,7 @@ struct rkContBwd {
   std::vector<double> Y, K, ys, zn, rt, at, kbP;      // primal, march stages, tolerances, costate padded to nB rows
   std::vector<double> W, Jc, ros;                     // implicit march: stage matrix, costate-column Jacobian, work vectors
   std::vector<double> bLu, bV;                        // implicit march: the stage matrix's block LUs (rkContPair::blkIdx), a block's work vector
-  std::vector<int> bPiv, bOwn;                        // their pivots; the block of each costate row
+  std::vector<int> bPiv, bOwn, bPivOff, jxs, jqs; std::vector<size_t> bLuOff;                        // their pivots; the block of each costate row
   std::vector<int> piv;
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
@@ -1060,17 +1060,35 @@ static void rkContRhsAt(rkContBwd &B, double t, const double *z, double *f) {
     for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
   }
 }
+static void rkContHistAt(rkContBwd &B, double t) {   // B.Y = the history at t
+  if (t == B.lastT) return;
+  const rkContHist &H = *B.H;
+  size_t a = B.step;
+  while (a > B.i0 && t < H.lo[a]) --a;
+  while (a + 1 < B.i1 && t > H.hi[a]) ++a;
+  B.step = a;
+  H.eval(a, t, B.Y.data(), B.nB);
+  B.lastT = t;
+}
 static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
-  if (t != B.lastT) {
-    const rkContHist &H = *B.H;
-    size_t a = B.step;
-    while (a > B.i0 && t < H.lo[a]) --a;
-    while (a + 1 < B.i1 && t > H.hi[a]) ++a;
-    B.step = a;
-    H.eval(a, t, B.Y.data(), B.nB);
-    B.lastT = t;
-  }
+  rkContHistAt(B, t);
   rkContRhsAt(B, t, z, f);
+}
+// The costate system's matrix A(t) (nz x nA, column-major in J) in one call of the compiled dense Jacobian (rk4sVjp::jac), in place of
+// nA unit-vector calls of the right-hand side.  Mode 0 without window / infusion forcing (which the unit calls would include) only;
+// NULL when that does not hold.  *vals: the kernel's output (valid until the next call), indexed by the kernel's jcs / jrow / jk.
+static const rk4sKern *rkContJacKern(const rkContBwd &B) {
+  if (B.mode != 0 || B.nC != 1 || B.nA != B.nB || B.Yp != NULL || B.vjp == NULL) return NULL;
+  if ((B.winCur != NULL && !B.winCur->empty()) || (B.infM != NULL && B.infM->active(B.kCur))) return NULL;
+  return B.vjp->jacKern();
+}
+static const double *rkContJacAt(rkContBwd &B, double t, double *J) {
+  rkContHistAt(B, t);
+  const rk4sKern &k = rk4sAdj().kern[4];
+  const double *o = B.vjp->jac(t, B.Y.data());
+  std::fill(J, J + (size_t)B.nz * B.nA, 0.0);
+  for (int c = 0; c < B.nA; ++c) for (int e = k.jcs[c]; e < k.jcs[c + 1]; ++e) J[(size_t)c * B.nz + k.jrow[e]] = o[k.jk[e]];
+  return o;
 }
 
 // the Dormand-Prince coefficients are dop853's own (one copy)
@@ -1195,9 +1213,9 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
 static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   const int nz = B.nz, nA = B.nA;
   const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
-  rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
+  rxMemResize(adjointSweep, B.ros, 10 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
-  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
+  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz, *ra = ze + nz;
   double *J = B.Jc.data(), *W = B.W.data();
   // The stage matrix I - g h J_lam of the lean system is block upper triangular (rkContPair::blkIdx): a direction's tangent rows
   // depend on that direction's rows only, so it is factored per block (x rows, then each direction) instead of as one nA x nA matrix.
@@ -1209,23 +1227,64 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     for (int b = 0; b < nBlk; ++b) { const int sz = P->blkOff[b + 1] - P->blkOff[b]; nl += (size_t)sz * sz; mx = std::max(mx, sz); }
     rxMemResize(adjointSweep, B.bLu, nl); rxMemResize(adjointSweep, B.bV, (size_t)mx);
     rxMemResize(adjointSweep, B.bPiv, (size_t)nA); rxMemResize(adjointSweep, B.bOwn, (size_t)nA);
+    rxMemResize(adjointSweep, B.bLuOff, (size_t)nBlk); rxMemResize(adjointSweep, B.bPivOff, (size_t)nBlk);
     for (int b = 0; b < nBlk; ++b) for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o) B.bOwn[P->blkIdx[o]] = b;
   }
   bool blkStep = false;
+  // the compiled dense Jacobian (one kernel call per step) when there is one: its structural zeros are fixed, so the products run over
+  // the nonzero entries (the kernel's jcs / jrow / jk; per column the rows < hbU, then < nA, then the quadrature rows) and the block
+  // structure is checked once
+  const rk4sKern *jk = rkContJacKern(B);
+  const double *jv = NULL;
+  bool jkBlk = false;
+  if (jk != NULL) {
+    rxMemResize(adjointSweep, B.jxs, (size_t)nA); rxMemResize(adjointSweep, B.jqs, (size_t)nA);
+    const int hx = blkOn ? P->blkOff[1] : 0;
+    for (int c = 0; c < nA; ++c) {
+      int e = jk->jcs[c];
+      while (e < jk->jcs[c + 1] && jk->jrow[e] < hx) ++e;
+      B.jxs[c] = e;
+      while (e < jk->jcs[c + 1] && jk->jrow[e] < nA) ++e;
+      B.jqs[c] = e;
+    }
+    jkBlk = blkOn;
+    for (int c = 0; jkBlk && c < nA; ++c)
+      for (int e = B.jxs[c]; jkBlk && e < B.jqs[c]; ++e) jkBlk = B.bOwn[jk->jrow[e]] == B.bOwn[c];
+  }
   auto blkStruct = [&]() {   // the zero blocks are exact zeros of the companion's output (else the dense LU)
+    if (jk != NULL) return jkBlk;
     for (int b = 1; b < nBlk; ++b)
       for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
         for (int j = 0; j < nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
     return true;
   };
-  auto blkLuOff = [&](int b) { size_t off = 0; for (int c = 0; c < b; ++c) { const size_t sz = (size_t)(P->blkOff[c + 1] - P->blkOff[c]); off += sz * sz; } return off; };
+  // y[row] += c A x over the entries of the rows of columns [j0, nA) in [lo(j), hi(j)): the nonzero entries of the compiled Jacobian
+  auto spMul = [&](const double *x, double c, double *y, const int *lo, const int *hi, int j0) {
+    for (int j = j0; j < nA; ++j) {
+      const double a = c * x[j];
+      if (a == 0.0) continue;
+      for (int e = lo != NULL ? lo[j] : jk->jcs[j], e1 = hi != NULL ? hi[j] : jk->jcs[j + 1]; e < e1; ++e) y[jk->jrow[e]] += a * jv[jk->jk[e]];
+    }
+  };
+  // block b's matrix equals an earlier block's (the tangent blocks repeat J_x): its LU is shared
+  auto blkSame = [&](int b, int c) {
+    const int ob = P->blkOff[b], oc = P->blkOff[c], sz = P->blkOff[b + 1] - ob;
+    if (P->blkOff[c + 1] - oc != sz) return false;
+    for (int j = 0; j < sz; ++j) for (int i = 0; i < sz; ++i)
+      if (J[(size_t)P->blkIdx[ob + j] * nz + P->blkIdx[ob + i]] != J[(size_t)P->blkIdx[oc + j] * nz + P->blkIdx[oc + i]]) return false;
+    return true;
+  };
   auto blkFactor = [&](double h) {
     size_t off = 0;
     for (int b = 0; b < nBlk; ++b) {
       const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
+      int rep = -1;
+      for (int c = 0; c < b && rep < 0; ++c) if (B.bPivOff[c] == P->blkOff[c] && blkSame(b, c)) rep = c;
+      if (rep >= 0) { B.bLuOff[b] = B.bLuOff[rep]; B.bPivOff[b] = B.bPivOff[rep]; continue; }
       double *M = B.bLu.data() + off;
       for (int r = 0; r < sz; ++r) for (int c = 0; c < sz; ++c) M[(size_t)r * sz + c] = (r == c) - g * h * J[(size_t)P->blkIdx[o0 + c] * nz + P->blkIdx[o0 + r]];
       if (!luFactor(M, sz, B.bPiv.data() + o0)) return false;
+      B.bLuOff[b] = off; B.bPivOff[b] = o0;
       off += (size_t)sz * sz;
     }
     return true;
@@ -1235,11 +1294,12 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
       const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
       double *v = B.bV.data();
       for (int r = 0; r < sz; ++r) v[r] = k[P->blkIdx[o0 + r]];
-      luSolve(B.bLu.data() + blkLuOff(b), sz, B.bPiv.data() + o0, v);
+      luSolve(B.bLu.data() + B.bLuOff[b], sz, B.bPiv.data() + B.bPivOff[b], v);
       for (int r = 0; r < sz; ++r) k[P->blkIdx[o0 + r]] = v[r];
     };
     for (int b = 1; b < nBlk; ++b) solveBlock(b);
-    for (int i = 0; i < P->blkOff[1]; ++i) { double a = 0.0; for (int j = P->blkOff[1]; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] += g * hh * a; }
+    if (jk != NULL) spMul(k, g * hh, k, jk->jcs.data(), B.jxs.data(), P->blkOff[1]);
+    else for (int i = 0; i < P->blkOff[1]; ++i) { double a = 0.0; for (int j = P->blkOff[1]; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] += g * hh * a; }
     solveBlock(0);
   };
   auto rhs = [&](double s, const double *zz, double *ff) { rkContRhs(B, -s, zz, ff); };
@@ -1247,12 +1307,10 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   if (h > sb - sa) h = sb - sa;
   const double eps = 16.0 * DBL_EPSILON * (1.0 + std::fabs(sb));
   int nrej = 0;
-  auto Jmul = [&](const double *kv, double c) {   // r += c J kv
-    for (int j = 0; j < nA; ++j) { const double a = c * kv[j]; if (a != 0.0) for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i]; }
-  };
   auto solveK = [&](double *k, double hh) {   // k = (I - g hh J)^-1 r: lambda rows by the LU, the quadrature rows by substitution
     std::copy(r, r + nz, k);
     if (blkStep) blkSolve(k, hh); else luSolve(W, nA, B.piv.data(), k);
+    if (jk != NULL) { std::copy(r + nA, r + nz, k + nA); spMul(k, g * hh, k, B.jqs.data(), NULL, 0); return; }
     for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
   };
   const long mx = 100000;
@@ -1260,14 +1318,20 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     if (it >= mx || nrej > 60) return false;
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
-    std::fill(ze, ze + nz, 0.0);
-    for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
-      double *Jj = J + (size_t)j * nz;
-      if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
-      ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
-      if (B.bad) return false;
+    if (jk != NULL) {
+      jv = rkContJacAt(B, -s, J);
+      std::fill(f0, f0 + nz, 0.0);
+      spMul(z, 1.0, f0, NULL, NULL, 0);
+    } else {
+      std::fill(ze, ze + nz, 0.0);
+      for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
+        double *Jj = J + (size_t)j * nz;
+        if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
+        ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
+        if (B.bad) return false;
+      }
+      for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
     }
-    for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
     const double d = 1e-3 * h;   // f_s by a forward difference in s
     rhs(s + d, z, ft);
     for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
@@ -1277,15 +1341,16 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
       for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
       if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
     }
-    for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
+    // The stage k_i solves k_i = r_i + g h J k_i, so J k_i = (k_i - r_i) / (g h): the later right-hand sides take it from the
+    // solves (k and r are kept) instead of multiplying by J; the rounding is that of k_i itself (it is multiplied by h again)
+    for (int i = 0; i < nz; ++i) ra[i] = r[i] = h * f0[i] + g * h * h * ft[i];
     solveK(k1, h);
     for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
     rhs(s + h, zt, f1);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
-    Jmul(k1, h * G21);
+    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i] + (G21 / g) * (k1[i] - ra[i]);
+    for (int i = 0; i < nz; ++i) f0[i] = r[i];   // (f0 is free: r_2)
     solveK(k2, h);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
-    Jmul(k1, h * G31); Jmul(k2, h * G32);
+    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i] + (G31 / g) * (k1[i] - ra[i]) + (G32 / g) * (k2[i] - f0[i]);
     solveK(k3, h);
     double err = 0.0;
     for (int i = 0; i < nz; ++i) {   // all rows are error tested: ROS3P is not stiffly accurate, so a quadrature row can drift

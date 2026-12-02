@@ -987,6 +987,8 @@
         .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE)
       )
     },
+    # the dense costate Jacobian of the lean system (kernel role jac): one call in place of `ns` unit-vector VJP calls
+    jacText = if (.vjpOn) .rxAdjointJacText(.st, .fxE, .fpE),
     jac = .jac,
     hvp = as.character(hvp),
     nh = length(hvp),
@@ -1039,6 +1041,35 @@
       )
     }))
   )
+}
+
+#' Dense costate Jacobian of the VJP companion, as a plain-kernel text (role `jac`)
+#'
+#' The linear costate system `z' = A z`, `A = [fxE^T; fpE^T]` (rows: the `ns` costates, then the `np`
+#' quadratures; columns: the costates), is what `ns` unit-vector calls of the VJP companion build
+#' column by column.  This text gives its nonzero entries in one call: kernel state
+#' `rx__jacJ_<i>_<j>__` has `d/dt = fxE[i + 1, j + 1]` (j < ns) or `fpE[i + 1, j - ns + 1]`, so the
+#' entry is the flat index `i * (ns + np) + j` of the column-major `(ns + np) x ns` matrix.
+#' @param st base states
+#' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
+#' @return model lines (the entry names are `.rxAdjointJacNames()`)
+#' @noRd
+.rxAdjointJacText <- function(st, fxE, fpE) {
+  .ns <- length(st)
+  .np <- ncol(fpE)
+  .e <- cbind(fxE, fpE)
+  .ij <- which(matrix(!(.e %in% c("0", "0.0", "")), .ns), arr.ind = TRUE)
+  .ij <- .ij[order(.ij[, 1L], .ij[, 2L]), , drop = FALSE]
+  c(
+    sprintf("d/dt(%s)=0", st),
+    sprintf("d/dt(rx__jacJ_%d_%d__)=%s", .ij[, 1L] - 1L, .ij[, 2L] - 1L, .e[.ij])
+  )
+}
+
+#' Names of the dense Jacobian's entries (flat index `i * (ns + np) + j`, `i` the costate column)
+#' @noRd
+.rxAdjointJacNames <- function(ns, np) {
+  sprintf("rx__jacJ_%d_%d__", rep(seq_len(ns) - 1L, each = ns + np), rep(seq_len(ns + np) - 1L, ns))
 }
 
 #' Second-order event block of the pair sweep (lhs after the d(IC)/dp block)
@@ -1602,7 +1633,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       nh = length(.hn),
       hz = .hz,
       use = .use,
-      full = .sp$full
+      full = .sp$full,
+      ld = .sp$ld
     )
   }
   .sp <- lapply(specs, .split)
@@ -1691,7 +1723,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .b <- list(
     dll = .dll,
     u = .u,
-    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
+    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full", "ld")]),
     qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad))
   )
   assign(.key, .b, envir = .rxAdjointKernelCache)
@@ -1864,7 +1896,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         hz = .s$hz,
         use = .s$use,
         map = .mp,
-        nFull = if (!is.null(.mp)) length(.s$full)
+        nFull = if (!is.null(.mp)) length(.s$full),
+        ld = .s$ld
       )
     },
     b$u,
@@ -1915,8 +1948,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       next
     }
     # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
-    # 3 leanK (a lean text with several costate columns)
-    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
+    # 3 leanK (a lean text with several costate columns), 4 jac (the lean costate system's
+    # dense Jacobian)
+    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK", "jac")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
     }
@@ -1928,7 +1962,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     # then optionally (role out) the compact layout: the full companion state of each kernel
     # state, 0-based, and the full companion's state count (a use segment of -1 when none
     # precedes it); without the count the map is not used
-    .mp <- if (!is.null(.kk$map) && !is.null(.kk$nFull)) c(if (is.null(.us)) -1L, length(.kk$map), .kk$map, .kk$nFull)
+    .mp <- if (!is.null(.kk$map) && !is.null(.kk$nFull)) {
+      c(if (is.null(.us)) -1L, length(.kk$map), .kk$map, .kk$nFull, .kk$ld)
+    }
     .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
     .ws <- c(.ws, .wi)
   }

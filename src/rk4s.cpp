@@ -8201,6 +8201,7 @@ struct rk4sInfusMaps {
       }
     }
   }
+  bool active(size_t n) const { return !fAny.empty() && fAny[n]; }   // forcing() adds terms at interval n
   void forcing(size_t n, const double *w, std::vector<double> &mu) const { forcing(n, w, nBase, mu.data()); }
   // mu += sum_k sum_c (oFac dR_c + oDf dF_c) * lam[c] at an off-boundary step
   void offBoundary(size_t n, const double *lam, std::vector<double> &mu) const {

@@ -543,6 +543,45 @@ rxTest({
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
 
+  test_that("continuous adjoint: the dense Jacobian kernel (one call) gives the unit-vector VJP march's gradient, liblsoda", {
+    skip_on_cran()
+    skip_if_not_installed("symengine")
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .nb <- length(.pp$states)
+    .ns <- 2L
+    .run <- function(cores = 1L) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(
+        .pp$mod,
+        .m$prm,
+        .evOf(.m, .ns),
+        .cover(.m, .nb, .ns),
+        .pp$x$np,
+        method = "liblsoda",
+        vjp = .pp$vjp,
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = cores
+      )$grad
+    }
+    .ref <- .run()
+    .full <- c(.pp$x$st, .rxAdjointJacNames(length(.pp$x$st), .pp$x$np))
+    .kk <- .rxAdjointKernels(
+      .pp$mod,
+      list(jac = list(text = paste(.pp$x$jacText, collapse = "\n"), full = .full, ld = length(.pp$x$st) + .pp$x$np))
+    )$jac
+    skip_if(is.null(.kk), "no kernel library")
+    .un <- .rxAdjointRegister(kernels = list(jac = .kk))
+    on.exit(.un())
+    .jac <- .run()
+    for (.k in seq_along(.ref)) {
+      expect_equal(.jac[[.k]], .ref[[.k]], tolerance = 1e-8, info = .k)
+    }
+    expect_identical(.run(cores = 4L), .jac)
+  })
+
   test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
     # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
     # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
