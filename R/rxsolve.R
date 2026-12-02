@@ -107,7 +107,8 @@
 #'     parameter identifiers used in the ODE specification.  A data
 #'     frame or matrix gives one row per subject (or per subject and
 #'     simulation), matched to the subjects by position in data order;
-#'     an `id` column is not used to match them.  A one-row data frame
+#'     an `id` column is not used to match them, but one out of data
+#'     order is warned about (see `warnIdSort`).  A one-row data frame
 #'     or matrix is used for every subject, unless it has an `id`
 #'     column and the data has more than one subject, which is an
 #'     error;
@@ -924,9 +925,10 @@
 #'     is the amount to increment for the observations between `from`
 #'     and `to`.
 #'
-#' @param warnIdSort Warn if the ID is not present and rxode2 assumes
-#'     the order of the parameters/iCov are the same as the order of
-#'     the parameters in the input dataset.
+#' @param warnIdSort Warn when a multi-row `params` data frame or
+#'     matrix has an `id` column that does not list the data's
+#'     subjects in data order (rows are used by position, not by
+#'     `id`).  Data with one subject is exempt.
 #'
 #' @param warnDrop Warn if column(s) were supposed to be dropped, but
 #'     were not present.
@@ -3122,6 +3124,55 @@ rxSolve.function <- function(
   )
 }
 
+#' The warning for a multi-row `params` whose id column is out of data order
+#'
+#' A multi-row data frame or matrix is matched to the subjects by position, so
+#' an id column that does not list the data's subjects in data order (repeated
+#' per simulation) is ignored.  One-subject data is exempt (a population
+#' simulation from one event table).
+#'
+#' @param params the `params` given to `rxSolve()`
+#' @param subjects the data's subject labels, in data order
+#' @return the message, or `NULL` when the ids line up
+#' @noRd
+.rxParamsIdOrderMsg <- function(params, subjects) {
+  .n <- length(subjects)
+  if (!(is.data.frame(params) || is.matrix(params)) || NROW(params) <= 1L || .n <= 1L) {
+    return(NULL)
+  }
+  .w <- which(tolower(colnames(params)) == "id")
+  if (length(.w) == 0L) {
+    return(NULL)
+  }
+  .id <- if (is.data.frame(params)) params[[.w[1]]] else params[, .w[1]]
+  .want <- rep_len(as.character(subjects), length(.id))
+  # numeric ids compare by value (1e5 is the label "100000")
+  .wantN <- if (is.numeric(.id)) suppressWarnings(as.numeric(.want)) else NA_real_
+  if (is.numeric(.id) && !anyNA(.wantN)) {
+    .bad <- which(is.na(.id) | .id != .wantN)
+    .id <- format(.id, scientific = FALSE, trim = TRUE, digits = 15)
+  } else {
+    .id <- as.character(.id)
+    .bad <- which(is.na(.id) | .id != .want)
+  }
+  if (length(.bad) == 0L) {
+    return(NULL)
+  }
+  .b <- .bad[1]
+  paste0(
+    "the 'params' id column does not match the data's subjects in order; ",
+    "rows are used by position, not by id\n",
+    "row ",
+    .b,
+    " has id ",
+    .id[.b],
+    " but is used for subject ",
+    .want[.b],
+    "\n",
+    "reorder 'params' to the data's subjects, or use 'warnIdSort=FALSE' to silence this"
+  )
+}
+
 #' Names of the omega/sigma items `simeta(n)`/`simeps(n)` index
 #'
 #' @param simNames the names already recorded (`list(eta, eps)`) or `NULL`
@@ -3750,7 +3801,10 @@ rxSolveCacheEnv$.order <- character()
     }
   }
   .fc <- paste(.fc, collapse = "\n")
-  list(code = .fc, obj = rxode2(.fc))
+  .obj <- rxode2(.fc)
+  # the caller binds it at once (a background build would read as not loaded)
+  .rxCompileAsyncJoinModel(.obj)
+  list(code = .fc, obj = .obj)
 }
 
 #' The cached Jacobian-augmented model of a model
@@ -3834,6 +3888,22 @@ rxSolveCacheEnv$.order <- character()
     return(FALSE)
   }
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
+}
+
+# Does an event table have a steady-state dose (an ss column, or a classic
+# rxode2 EVID whose last two digits code one)?
+.rxEventsHaveSs <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) .d[[match("ss", .n)]]
+  if (!is.null(.ss) && any(suppressWarnings(as.numeric(.ss)) != 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
 }
 
 #' @rdname rxSolve
@@ -4322,6 +4392,23 @@ rxSolve.default <- function(
     # serves this solve's setup (and its ind_solve() re-solves); a solve set up
     # without it, from C or for another model, uses the host counterpart
     .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+  }
+  # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
+  # carried through a steady-state dose (the solver also fails such a subject,
+  # for callers that do not come through here)
+  # an event data frame given as params is swapped into events later
+  .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
+  if (
+    !is.null(.tlEv) &&
+      any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
+      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      .rxEventsHaveSs(.tlEv)
+  ) {
+    stop(
+      "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "do not support steady-state doses",
+      call. = FALSE
+    )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   if (.hasDelay) {
@@ -5018,6 +5105,18 @@ rxSolve.default <- function(
     ## Event ("jump") sensitivities: push the model's runtime dims to the solver
     ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
     ## jumps.  No-op (active=0) for fd / models without jump info.
+    ## rxSolve(model, events) passes the events as `params`
+    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
+      .eventsForSolve
+    } else if (is.matrix(.eventsForSolve)) {
+      as.data.frame(.eventsForSolve)
+    } else if (is.rxEt(params)) {
+      as.data.frame(params)
+    } else if (inherits(params, "data.frame")) {
+      params
+    }
+    .rxSensSymmetricGuard(object, .guardEv)
+    .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {
@@ -5088,7 +5187,8 @@ rxSolve.default <- function(
     .rxAssertSerializeFileWritable(file)
     .saveCtl <- .ctl
     .saveCtl$serializeFile <- file
-    on.exit(rxUnlock(object), add = TRUE)
+    # releases the lock the setup-only solve took
+    on.exit(rxSolveFree(), add = TRUE)
     .collectWarnings(
       rxSolveSEXP(object, .saveCtl, .nms, .xtra, params, .eventsForSolve, inits, setupOnlyS = 1L)
     )

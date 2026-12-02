@@ -220,6 +220,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     # op->indOwnAlloc defaults to this parser flag (src/rxData.cpp), so the
     # MODEL decides it unless the control says otherwise
     indOwnAlloc = as.integer(.flags["evid_"]),
+    # a model calling the random-draw functions (src/parseFunsRandom.h)
+    draws = isTRUE(as.integer(.flags["thread"]) == 2L),
     adjNbase = .adj[1],
     adjNp = .adj[2]
   )
@@ -310,6 +312,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   .nSub <- if (is.null(ctrl$nSub)) 1L else as.integer(ctrl$nSub)
   .nStud <- if (is.null(ctrl$nStud)) 1L else as.integer(ctrl$nStud)
   .stiff <- if (is.null(ctrl$method)) NA_integer_ else as.integer(ctrl$method)
+  # the stiff secondary of a composite ("dop853+ros4"), 0 for none
+  .stiff2 <- if (is.null(ctrl$stiff2)) 0L else as.integer(ctrl$stiff2)
   # rxControl() stores -1 for "not set"; rxSolve() then takes the model's flag
   .indOwn <- if (is.null(ctrl[["indOwnAlloc"]])) NA_integer_ else as.integer(ctrl[["indOwnAlloc"]])
   if (!is.na(.indOwn) && .indOwn < 0L) {
@@ -325,7 +329,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     nLlikAlloc = ctrl$nLlikAlloc,
     nSub = .nSub,
     nStud = .nStud,
-    stiff = .stiff
+    stiff = .stiff,
+    stiff2 = .stiff2
   )
 }
 #' Detect total physical RAM in bytes
@@ -513,7 +518,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #'   linCmt).
 #' @param numLin Number of linear compartment terms (FOCEi + linCmt).
 #' @param stiff Solving method as an integer (\code{\link{odeMethodToInt}});
-#'   only \code{3} (\code{"indLin"}) allocates anything extra.  Taken from
+#'   only \code{3} (\code{"indLin"}) and \code{13} (\code{"ros4"}, also as
+#'   the stiff secondary \code{control} gives) allocate anything extra.  Taken from
 #'   \code{control} when given, and overridden to \code{3} for any
 #'   \code{matExp()} model, since \code{rxSolve()} force-selects that method
 #'   for one whatever the control says.
@@ -775,6 +781,11 @@ rxMemoryEstimate <- function(
       )
     )
   }
+  # ros4's per-thread stepper scratch, as the method or a composite's stiff
+  # secondary ("dop853+ros4")
+  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+    .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
+  }
   # spline/pchip covariate knot buffers (src/approx.cpp)
   .covInterp <- if (is.null(control)) NULL else control$covsInterpolation
   if (
@@ -793,6 +804,13 @@ rxMemoryEstimate <- function(
     .sizes <- c(
       .sizes,
       rxMemorySubjConstComponents_(.mi$nSubjConst, as.integer(cores), as.integer(.mi$npars))
+    )
+  }
+  # each subject's solve-pass random draws (#1812)
+  if (!is.null(model) && .mi$draws) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryDrawTapeComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
     )
   }
   .outputData <- .rxMemEstimateOutputData(
@@ -853,6 +871,7 @@ rxMemoryEstimate <- function(
   .fixedNames <- c(
     "indLinExpCache",
     "indLinWork",
+    "ros4Work",
     "extraDosing",
     "gpuHostWork",
     "gpuHostState",
@@ -929,6 +948,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
     indLinWork = "indLinWork (per-thread indLin scratch)",
+    ros4Work = "ros4Work (per-thread ros4 stepper scratch)",
     indOwnAlloc = "indOwnAlloc (per-individual event/solve arrays)",
     gSampleCov = "gSampleCov (resampled covariate index)",
     gEtaPre = "gEtaPre (pre-generated eta draws)",
@@ -940,6 +960,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
+    drawTape = "drawTape (per-subject solve-pass random draws)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",
