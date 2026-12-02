@@ -46,6 +46,35 @@ rxTest({
     expect_false(any(is.na(s$central)))
   })
 
+  test_that("state-dep alag: a dose's lag reads the state at the dose's data time, dense dop853 too", {
+    # the first dose (t = 0) fires at 0.5; the second (t = 2) at 2.5 + 0.01 * central(2)
+    mod <- rxode2({
+      alag(depot) <- 0.5 + 0.01 * central
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - k * central
+    })
+    .cen <- function(t, tf) ifelse(t >= tf, 100 / 0.9 * (exp(-0.1 * (t - tf)) - exp(-(t - tf))), 0)
+    .obs <- c(1, 2, 3, 4, 6)
+    .exact <- .cen(.obs, 0.5) + .cen(.obs, 2.5 + 0.01 * .cen(2, 0.5))
+    .ev <- et(amt = 100, time = 0, cmt = "depot") |> et(amt = 100, time = 2, cmt = "depot") |> et(.obs)
+    for (.keep in c(FALSE, TRUE)) {
+      for (.dense in c(FALSE, TRUE)) {
+        s <- rxSolve(
+          mod,
+          .ev,
+          c(ka = 1, k = 0.1),
+          method = "dop853",
+          dense = .dense,
+          addlKeepsCov = .keep,
+          atol = 1e-10,
+          rtol = 1e-10,
+          returnType = "data.frame"
+        )
+        expect_equal(s$central, .exact, tolerance = 1e-7, label = paste("addlKeepsCov", .keep, "dense", .dense))
+      }
+    }
+  })
+
   test_that("state-dep alag: dose fires at dosing_time + state_value (constant lag, numeric)", {
     # Use d/dt(state_val)=0 so lag = state_val stays constant -> analytically verifiable.
     # With ka=0.5 (mono-exp depot), depot(t) after a dose at t_fire = 100*exp(-0.5*(t-t_fire)).
