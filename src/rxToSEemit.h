@@ -238,19 +238,10 @@ static int rtNotRName(const char *raw) {
   return 0;
 }
 
-static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
-  const char *raw = rtNodeText(ctx, pn);
+/* the symengine text of a valid R name: a dual, a C constant, a reserved
+   name, or the name itself */
+static const char *rtSymbolName(seCtx *ctx, const char *raw) {
   int i;
-  if (ctx->collect) {
-    if (!seGrow(ctx, (void**) &ctx->syms, &ctx->nsyms, &ctx->msyms, sizeof(char*))) {
-      return rtFail(ctx);
-    }
-    ctx->syms[ctx->nsyms++] = raw;
-  }
-  /* NA and dosenum0 raise in rxToSE(); let the R walker produce the message */
-  if (strcmp(raw, "NA") == 0 || strcmp(raw, "dosenum0") == 0) return rtFail(ctx);
-  /* R keywords (NULL, if, NA_real_, ...) and names R does not parse */
-  if (rtNotRName(raw)) return rtFail(ctx);
   /* a bare dual variable/function name means the call */
   for (i = 0; i < rtNduals; i++) {
     if (raw[0] != rtDuals[i].name[0]) continue;
@@ -268,6 +259,21 @@ static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
     }
   }
   return raw;
+}
+
+static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
+  const char *raw = rtNodeText(ctx, pn);
+  if (ctx->collect) {
+    if (!seGrow(ctx, (void**) &ctx->syms, &ctx->nsyms, &ctx->msyms, sizeof(char*))) {
+      return rtFail(ctx);
+    }
+    ctx->syms[ctx->nsyms++] = raw;
+  }
+  /* NA and dosenum0 raise in rxToSE(); let the R walker produce the message */
+  if (strcmp(raw, "NA") == 0 || strcmp(raw, "dosenum0") == 0) return rtFail(ctx);
+  /* R keywords (NULL, if, NA_real_, ...) and names R does not parse */
+  if (rtNotRName(raw)) return rtFail(ctx);
+  return rtSymbolName(ctx, raw);
 }
 
 /* the one-argument rewrites; NULL when `name` is not one */
