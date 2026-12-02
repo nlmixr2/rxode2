@@ -10847,8 +10847,14 @@ struct rk4sRosPre {
     rec = &r; s = T.s; n = nBase; np = nP; nfx = n * n; nfp = n * np; njp = nfx * np; njy = nfx * n;
     const size_t nStep = r.nStep();
     const int jpOff = op->adjJpOff, jyOff = op->adjJyOff;
-    Wf.resize(nStep * nfx); pivf.resize(nStep * n); if (!vj) { FX.resize(nStep * s * nfx); FP.resize(nStep * s * nfp); }
-    if (!vj && jpOff >= 0) Jp.resize(nStep * njp); if (!vj && jyOff >= 0) Jy.resize(nStep * njy);
+    Wf.resize(nStep * nfx);
+    pivf.resize(nStep * n);
+    if (!vj) {
+      FX.resize(nStep * s * nfx);
+      FP.resize(nStep * s * nfp);
+      if (jpOff >= 0) Jp.resize(nStep * njp);
+      if (jyOff >= 0) Jy.resize(nStep * njy);
+    }
     for (size_t st = 0; st < nStep; ++st) {
       factorW(st, T.gamma);
       if (vj) continue;

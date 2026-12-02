@@ -15,8 +15,10 @@ rxTest({
         "alag(depot) = exp(llag)", "f(depot) = 1/(1+exp(-lf))", sep = "\n"),
       cs = c("lka", "lvm", "lkm", "lk12", "lk21", "llag", "lf"),
       pr = c(lka = 0.2, lvm = 2, lkm = 1.5, lk12 = log(40), lk21 = log(20), llag = log(0.33), lf = 0.4),
-      ev = et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "depot", time = 5) |>
-        et(c(0.5, 1, 2, 4, 6, 8, 12, 24))),
+      ev = et(amt = 100, cmt = "depot") |>
+        et(amt = 60, cmt = "depot", time = 5) |>
+        et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    ),
     # a bolus, then a fixed-rate infusion into the central compartment
     inf = list(
       txt = paste("d/dt(depot) = -exp(lka)*depot",
@@ -24,8 +26,10 @@ rxTest({
         "d/dt(periph) = exp(lk12)*center - exp(lk21)*periph", sep = "\n"),
       cs = c("lka", "lvm", "lkm", "lk12", "lk21"),
       pr = c(lka = 0.3, lvm = 1.5, lkm = 1, lk12 = log(2), lk21 = log(1)),
-      ev = et(amt = 100, cmt = "depot") |> et(amt = 50, rate = 20, cmt = "center", time = 6) |>
-        et(c(0.5, 1, 2, 4, 6, 7, 8.5, 12, 24))),
+      ev = et(amt = 100, cmt = "depot") |>
+        et(amt = 50, rate = 20, cmt = "center", time = 6) |>
+        et(c(0.5, 1, 2, 4, 6, 7, 8.5, 12, 24))
+    ),
     # quasi-equilibrium target-mediated disposition: a fast binding step
     tmdd = list(
       txt = paste("d/dt(L) = -exp(lkon)*L*R + exp(lkoff)*C - exp(lkel)*L",

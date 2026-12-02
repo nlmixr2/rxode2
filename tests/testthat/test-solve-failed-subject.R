@@ -100,7 +100,7 @@ rxTest({
       .n[[.kind]] <- .n[[.kind]] + 1L
     }
     # a method added to rxSolve() needs these counts raised
-    expect_identical(.n, c(plain = 169L, adjoint = 10L))
+    expect_identical(.n, c(plain = 178L, adjoint = 2L))
   })
 
   test_that("each failed subject's reason names it, whichever thread solved it", {
@@ -177,10 +177,10 @@ rxTest({
   test_that("an adjoint method rxSolve() cannot run is named, with the reason", {
     .d <- data.frame(ID = 1, TIME = c(0, 0, 1), EVID = c(1, 0, 0), AMT = c(1, 0, 0), CMT = "y")
     .build <- "; build it with calcSens or rxode2::.rxAdjointExpand()"
-    # the stiff adjoint methods (and cvodesadj) size their factorization from
-    # the expanded system, so they cannot solve a plain model forward-only
+    # ros6s and cvodesadj size their factorization from the expanded system, so
+    # they cannot solve a plain model forward-only
     .m <- rxode2("d/dt(y) <- -k * y")
-    for (.meth in c(.rxAdjointStiffMethods, "cvodesadj")) {
+    for (.meth in c("ros6s", "cvodesadj")) {
       expect_identical(
         .nfSolve(.m, .d, c(k = 1), .meth),
         paste0("method='", .meth, "' cannot solve a model without the adjoint expansion", .build),
@@ -188,7 +188,9 @@ rxTest({
       )
     }
     # the other adjoint methods solve it forward-only
-    expect_true(is.list(.nfSolve(.m, .d, c(k = 1), "rk4s")))
+    for (.meth in c(setdiff(.rxAdjointStiffMethods, "ros6s"), "rk4s")) {
+      expect_true(is.list(.nfSolve(.m, .d, c(k = 1), .meth)), label = .meth)
+    }
     # sensitivity states without the expansion's Jacobian lhs
     .ms <- rxode2("d/dt(y) <- -k * y\nd/dt(rx__sens_y_BY_k__) <- -k * rx__sens_y_BY_k__ - y")
     expect_identical(

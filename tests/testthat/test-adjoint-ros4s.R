@@ -34,7 +34,8 @@ rxTest({
       f(depot) <- 0.8
     })
     pm <- c(ka = 1.2, vm = 5, km = 2, q = 0.4, q2 = 0.2)
-    dm <- et(amt = 100, cmt = "depot") |> et(amt = 50, rate = 20, cmt = "center", time = 6) |>
+    dm <- et(amt = 100, cmt = "depot") |>
+      et(amt = 50, rate = 20, cmt = "center", time = 6) |>
       et(c(0.5, 1, 2, 4, 6, 7, 8.5, 12, 24))
     a <- as.data.frame(rxSolve(mm, pm, dm, method = "ros4", cores = 1L))
     b <- as.data.frame(rxSolve(mm, pm, dm, method = "ros4s", cores = 1L))
