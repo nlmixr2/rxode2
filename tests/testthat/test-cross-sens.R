@@ -90,6 +90,15 @@ rxTest({
     expect_equal(s$db_k[2], unname(.fd(m, c(k = 1), ev, "k", "b", 2)), tolerance = 1e-5)
   })
 
+  test_that("a chain of three crossings differentiates through each", {
+    txt <- "d/dt(x) = k; a = crossTime(x - 1, 1); b = crossTime(x - a - 1, 1); c = crossTime(x - b - 1, 1)"
+    m <- .crossSensModel(txt, "c", "k")
+    ev <- et(c(0, 5))
+    s <- as.data.frame(rxSolve(m, c(k = 1), ev, atol = 1e-12, rtol = 1e-12))
+    expect_equal(s$c[2], 3, tolerance = 1e-6)
+    expect_equal(s$dc_k[2], unname(.fd(m, c(k = 1), ev, "k", "c", 2)), tolerance = 1e-5)
+  })
+
   test_that("a state with a reserved symengine name is frozen too", {
     s <- rxS("d/dt(E) = -k*E; E(0) = 10; tc = crossTime(E - 2, -1)")
     .tc <- s$tc

@@ -111,11 +111,16 @@ int rxCrossBind(DL_FUNC f, int neq) {
 }
 
 // Frozen states of group m take their source values from y
-void rxCrossFreeze(int m, int neq, const double *y, double *out) {
-  if (m <= 0 || _rxCrossCur->nState != neq) return;
+// returns 1 when any changed
+int rxCrossFreeze(int m, int neq, const double *y, double *out) {
+  if (m <= 0 || _rxCrossCur->nState != neq) return 0;
+  int changed = 0;
   for (const rxCrossCopy &c : _rxCrossCur->copies) {
-    if (c.m == m && c.dst < neq && c.src < neq) out[c.dst] = y[c.src];
+    if (c.m != m || c.dst >= neq || c.src >= neq || out[c.dst] == y[c.src]) continue;
+    out[c.dst] = y[c.src];
+    changed = 1;
   }
+  return changed;
 }
 
 bool rxCrossHasCopies(int m) {

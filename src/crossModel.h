@@ -28,7 +28,7 @@ extern "C" int rxCrossN(void);
 void rxCrossModelReset(void);
 int rxCrossBind(DL_FUNC f, int neq);
 const rxCrossModel *rxCrossCurrent(void);
-void rxCrossFreeze(int m, int neq, const double *y, double *out);
+int rxCrossFreeze(int m, int neq, const double *y, double *out);
 bool rxCrossHasCopies(int m);
 
 #endif

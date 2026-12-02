@@ -145,5 +145,6 @@ void rxCrossCommit(rx_solving_options_ind *ind, int subj, int k, int neq,
   st->cand.clear();
   st->dot = rxCrossDot(ind, subj, k, neq, tau, yStar.data());
   if (!R_FINITE(st->dot) || st->dot == 0.0) st->dot = R_PosInf;
+  if (rxCrossHasCopies(m)) st->yAt = yStar;
   rxCrossFreeze(m, neq, yStar.data(), yout);
 }

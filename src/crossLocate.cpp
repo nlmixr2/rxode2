@@ -36,6 +36,19 @@ static void rxCrossBaseline(int subj, const rxCrossProbeVal &p, double t) {
   }
 }
 
+// The frozen states in out take the values at their crossing again (an event
+// such as a reset may have changed them, or the solver may not have restarted
+// when they were set); 1 when any changed
+static int rxCrossRefreeze(int subj, int n, int neq, double *out) {
+  int changed = 0;
+  for (int k = 1; k <= n; k++) {
+    rxCrossState *st = rxCrossGet(subj, k);
+    if (st == NULL || !st->crossed || (int)st->yAt.size() != neq) continue;
+    changed |= rxCrossFreeze(st->m, neq, st->yAt.data(), out);
+  }
+  return changed;
+}
+
 // Call site k (probe p at t, state y) crosses at t when g is across 0 from
 // its start; 1 when it did
 static int rxCrossJump(rxCrossState *st, const rxCrossProbeVal &p, int k, int neq,
@@ -45,19 +58,15 @@ static int rxCrossJump(rxCrossState *st, const rxCrossProbeVal &p, int k, int ne
   st->tau = t;
   st->dot = R_PosInf;
   st->m = p.m(k);
-  if (out != NULL) {
-    rxCrossFreeze(st->m, neq, y, out);
-  } else {
-    st->pending = rxCrossHasCopies(st->m);
-  }
+  if (rxCrossHasCopies(st->m)) st->yAt.assign(y, y + neq);
+  if (out != NULL) rxCrossFreeze(st->m, neq, y, out);
   return 1;
 }
 
 // At t (state y): a call site whose g is now across 0 from its start crosses
 // at t, a fixed time (a dose moved it, or another crossing at t changed it,
 // possibly in turn); then the others start from t.  The frozen states go into
-// out, or with out NULL at the end of the interval (the solver may not
-// restart at t).  clear drops the candidates the solver saw (an event changed
+// out (when not NULL).  clear drops the candidates the solver saw (an event changed
 // the state).  The first probe of a subject only records g.
 static void rxCrossAt(rx_solving_options_ind *ind, int subj, int neq, double t,
                       double *y, double *out, bool clear, rxCrossProbeVal &p) {
@@ -81,6 +90,7 @@ void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, dou
     !std::equal(ys, ys + neq, _rxCrossEnd.begin());
   static thread_local rxCrossProbeVal p;
   rxCrossAt(ind, subj, neq, xs, ys, NULL, changed, p);
+  rxCrossRefreeze(subj, p.n, neq, ys);
 }
 
 // After the last record (and its dose), whose state yp has no interval after
@@ -88,21 +98,9 @@ void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, dou
 void rxCrossEnd(rx_solving_options_ind *ind, int subj, int neq, double xp, double *yp) {
   rxCrossProbeVal p;
   rxCrossAt(ind, subj, neq, xp, yp, yp, false, p);
+  rxCrossRefreeze(subj, p.n, neq, yp);
 }
 
-// A dose crossed at xs: the frozen states take the values there; 1 when any
-// changed
-static int rxCrossFreezePending(int subj, int n, int neq, const double *ys, double *yout) {
-  int used = 0;
-  for (int k = 1; k <= n; k++) {
-    rxCrossState *st = rxCrossGet(subj, k);
-    if (st == NULL || !st->pending) continue;
-    rxCrossFreeze(st->m, neq, ys, yout);
-    st->pending = 0;
-    used = 1;
-  }
-  return used;
-}
 
 // The crossing of each call site in (t0, xout] (NA for none), g1 at xout from
 // p1; returns the earliest
@@ -149,7 +147,7 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
                  const rxTteInteg &integ) {
   rxCrossProbeVal p1, p0;
   rxCrossProbe(ind, subj, xout, yout, p1);
-  int used = rxCrossFreezePending(subj, p1.n, neq, ys, yout);
+  int used = rxCrossRefreeze(subj, p1.n, neq, yout);
   std::vector<double> tau, y0(neq);
   double t0 = xs;
   for (int pass = 0; pass <= p1.n; pass++) {

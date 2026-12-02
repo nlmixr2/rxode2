@@ -15,7 +15,7 @@ struct rxCrossState {
   int crossed = 0;
   int have = 0;            // gLast holds a probe
   int m = 0;               // frozen-state group of the call site (0: none)
-  int pending = 0;         // freeze at the end of this interval
+  std::vector<double> yAt; // the state at the crossing, the frozen states' source
   double gRun = NA_REAL;   // the last g the solver was seen to evaluate, at tRun
   double tRun = NA_REAL;
   // crossings the solver was seen to step over: g before one at .first and

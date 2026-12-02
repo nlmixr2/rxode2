@@ -85,7 +85,16 @@
     # in .fns each time: a list of Basics cannot be built)
     .fns <- tryCatch(symengine::function_symbols(.gw), error = function(e) NULL)
     .w <- integer(0)
-    for (.i in seq_along(.fns)) {
+    # outermost first: one holding another is the longer
+    .len <- vapply(
+      seq_along(.fns),
+      function(.i) {
+        .fn <- .fns[[.i]]
+        nchar(rxFromSE(.fn))
+      },
+      integer(1)
+    )
+    for (.i in order(.len, decreasing = TRUE)) {
       .fn <- .fns[[.i]]
       if (any(startsWith(rxFromSE(.fn), paste0(.rxCrossFuns, "(")))) {
         .w <- c(.w, .i)
