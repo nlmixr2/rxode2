@@ -287,8 +287,12 @@
   rounding when several doses into one compartment share a time).
 - The GPU methods' device code computes the statements that depend only on
   parameters (such as `ka <- exp(tka + eta.ka)`) once per integration
-  interval instead of at every derivative evaluation, when the parameters
-  are constant over the interval.
+  interval instead of at every derivative evaluation.  It uses the same
+  subject-level classification as the host code, so an `if`/`else` block
+  with a subject-level condition and lines computed from earlier
+  subject-level lines qualify too, and only the statements reading a
+  covariate that changes within the interval are computed per evaluation
+  (#1901).
 - OpenCL launches size their work groups from the device so every compute
   unit gets work; `options(rxode2.gpuLocalSize = 0)` leaves the size to the
   driver.
