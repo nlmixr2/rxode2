@@ -26,7 +26,7 @@ rxTest({
         .txt <- .cases[[.cn]]
         .ref <- .adjFd(.txt, .ev, .p, covsInterpolation = .ip)
         .sc <- max(abs(unlist(.ref)))
-        for (.m in c("ros4s", "radauiia5s", "sdirk43s", "dop853s+ros4s")) {
+        for (.m in c("ros4s", "ros43s", "ros6s", "radauiia5s", "sdirk43s", "dop853s+ros4s")) {
           .a <- rxSolveAdjointRk4(
             .txt,
             .ev,

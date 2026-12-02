@@ -736,6 +736,10 @@ static void rksTableauGrk4a(rksTableau &T) {
   G[2*s+0]=1.05558868604935; G[2*s+1]=3.35181726766864;
   G[3*s+0]=3.84686900704732; G[3*s+1]=3.42710924127013; G[3*s+2]=-2.16240884875501;
   T.b[0]=1.84568324040826; T.b[1]=0.136979689436354; T.b[2]=0.712909778329511; T.b[3]=0.632911392405063;
+  // non-autonomous: stage times alpha_i = sum_j alp_ij and df/dt weights gamma_i = sum_{j<=i} gam_ij of
+  // the ROW form (Kaps & Rentrop), i.e. the row sums of A*Gamma and Gamma, Gamma = (I/gamma - gam)^-1
+  T.c[1]=0.438; T.c[2]=0.87; T.c[3]=0.87;
+  T.rd[0]=0.395; T.rd[1]=-0.372672395484; T.rd[2]=0.066291965446; T.rd[3]=0.4340946962561;
 }
 
 // ROW6A, 6-stage, order 6 Rosenbrock -- rxode2's "ros6" (src/ode/ode_row_6a.h /
@@ -758,6 +762,11 @@ static void rksTableauRos6(rksTableau &T) {
   G[5*s+0]=-6.7357785372199458*ig;  G[5*s+1]=-0.53593889506199845*ig;  G[5*s+2]=0.38622517020810987*ig;  G[5*s+3]=0.21066472713931598*ig;  G[5*s+4]=-0.053546655670373728*ig;
   T.b[0]=11.358660043232931*ig; T.b[1]=-6.9896898855829058*ig; T.b[2]=-4.5967580421042947*ig;
   T.b[3]=-3.7220984696531517*ig; T.b[4]=0.96012685868421520*ig; T.b[5]=12.953396234292936*ig;
+  // non-autonomous: stage times and df/dt weights of the equivalent ROW form, the row sums of A*Gamma
+  // and Gamma with Gamma = (I/gamma - gam)^-1 (the same map gives ros4's c and d)
+  T.c[1]=0.6682847341361009; T.c[2]=0.82; T.c[3]=0.2196362507579256; T.c[4]=0.9; T.c[5]=0.6658576329319497;
+  T.rd[0]=0.33414236706805045; T.rd[1]=-1.6142026313021618; T.rd[2]=-1.7180730123585803;
+  T.rd[3]=0.7624947534199344; T.rd[4]=1.2420861346966916; T.rd[5]=-1.6208944937998733;
 }
 
 // Jim Verner's "most efficient" 9(8) pair, 16 stages (rxode2 "vern98", from

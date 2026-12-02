@@ -446,8 +446,9 @@
 ## Bug fixes
 
 - The implicit and Rosenbrock drivers of the discrete adjoint (`radauiia5s`,
-  `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`) evaluate
-  each stage at its own time, and `ros4s` adds the df/dt term as `ros4` does.
+  `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`, `ros43s`,
+  `ros6s`) evaluate each stage at its own time, and the Rosenbrock ones add the
+  df/dt term (`ros4s` as `ros4` does).
   They read every stage at the step start, so with a linearly interpolated
   covariate or a model reading `t` the solution and its sensitivities were
   first order in time.  The `dop853s+ros4s` backward also reads its explicit
