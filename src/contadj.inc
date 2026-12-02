@@ -1063,6 +1063,24 @@ static rkContStepFn rkContBwdFor(const rkContHist &H) {
   return H.nStep() > 0 && (H.nq[0] >= 0 || H.bdf[0] != 0) ? rkContMarchMirror : rkContMarch;
 }
 
+// whether the model reads the dose-history state (tad, tlast, tfirst, dose, podo ...): its right-hand side at an
+// occupied state changes when that state is shifted
+static bool rkContReadsDoseHist(rkContSink &S, rx_solving_options_ind *ind, double t) {
+  rkContEv &E = S.ev;
+  const int nb = S.nb, ncmt = getRxSolve_()->op->neq + getRxSolve_()->op->extraCmt;
+  if (E.sjE.fn == NULL || ind->tlastS == NULL) return false;
+  std::vector<double> y((size_t)nb, 0.0), f0((size_t)nb), f1((size_t)nb), keep(3 + 3 * (size_t)ncmt), mod;
+  for (int i = 0; i < nb; ++i) y[i] = 1.0 + 0.37 * i;   // a state with every compartment occupied
+  rkContDoseGet(ind, ncmt, keep.data());
+  mod = keep;
+  for (double &v : mod) if (!ISNAN(v)) v = 1.37 * v + 0.37;
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f0.data());
+  rkContDoseSet(ind, ncmt, mod.data());
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f1.data());
+  rkContDoseSet(ind, ncmt, keep.data());
+  for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
+  return false;
+}
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
@@ -1203,14 +1221,26 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rk4sBuildInfusMaps(op, ind, cSub, recT0, winOn ? infusKeep : infus, nBase, np, (size_t)nKnot, Ascr, infM);
   }
   if (!rkContDoseBlocksAt(op, ind, cSub, E.recT, doses, nBase * np, db, infM)) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag, rate or duration that varies between dose records"); return; }
-  {   // an observation at the stop of an infusion whose end moves with the parameters (modeled rate / duration, or a
-      // modeled lag): the derivative there is one-sided
+  {   // an observation at the stop of an infusion whose end moves with the parameters (modeled rate / duration, a
+      // data rate with a modeled F, or a modeled lag): the derivative there is one-sided
     std::vector<char> obsK((size_t)std::max(nKnot, 1), 0);
     for (int i = 0; i < nT; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsK[boundary[i]] = 1;
     for (const rk4s_infus &f : infus)
-      if (f.offStep < obsK.size() && obsK[f.offStep] && (!f.fixed || db.haveLag)) {
+      if (f.offStep < obsK.size() && obsK[f.offStep] && (!f.fixed || db.haveLag || (!f.isDur && op->adjDfOff >= 0))) {
         rkContDeclined(op, ind, nBase, np, "continuous adjoint: an observation at the stop of a moving infusion"); return;
       }
+  }
+  {   // a modeled alag(): a replace / multiply into its compartment carries no lag transversality, and tad() / tlast() /
+      // dose() read a dose time the forward moves (d tad / d lag is not in F_p)
+    bool moved = false, rm = false;
+    for (const rk4s_dose &d : doses) {
+      if (d.type != 0 && d.type != 5 && d.type != 6) continue;
+      const bool mv = db.lag() != NULL && rk4sLagMoves(db.lag(), d.cmt, np);
+      moved = moved || mv; rm = rm || (mv && d.type != 0);
+    }
+    if (rm || (moved && rkContReadsDoseHist(*S, ind, tEv0))) {
+      rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()"); return;
+    }
   }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
