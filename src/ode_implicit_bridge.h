@@ -8,6 +8,7 @@
 // autonomous APIs so time-dependent models remain correct.
 
 #include <stdexcept>
+#include "rxSolveClock.h"
 #include <vector>
 #include <cmath>
 #include <type_traits>
@@ -160,7 +161,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
 template <class OdeSolver>
 static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                              t_dydt c_dydt, t_update_inis u_inis, const char *err_msg) {
-    clock_t t0 = clock();
+    double t0 = rxSolveClock();
     int i;
     int istate = 1;
     void* ctx = NULL;
@@ -276,7 +277,7 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
-    ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+    ind->solveTime += rxSolveClock() - t0;
 }
 
 #endif // ODE_IMPLICIT_BRIDGE_H_
