@@ -2,6 +2,12 @@
 
 ## New features
 
+- `method = "ros4"` factors and solves its stage matrix with a small
+  in-place LU in place of ublas' expression-template LU, for every model
+  (the same operations in the same order, so solutions are bitwise
+  unchanged).  A plain tmdd solve at tolerance 1e-10 runs about 1.6x
+  faster.
+
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
