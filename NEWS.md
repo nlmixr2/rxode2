@@ -442,6 +442,16 @@
   out, with its sensitivities, is not tested for convergence and keeps its
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
+- `rxSolve()` spends less time per subject outside integration: each
+  subject's solve is timed with a monotonic clock read in user space instead
+  of `clock()`, a system call, and the subject array is zeroed once per solve
+  and reused by the next solve of the same size.  A
+  100,000-subject solve of a one-state model is about twice as fast (#1745).
+
+- `rxSolve()` now leaves `indOwnAlloc` to the model by default (`NA`, as
+  `rxControl()` documents): only a model that uses `evid_()`, `bolus()`,
+  `tte()` or another event-pushing function gets per-subject arrays, so other
+  models skip a per-subject allocation and free (#1745).
 
 ## Bug fixes
 
@@ -459,6 +469,12 @@
   as the steady-state solve does.  It read them at the period's own times, so a
   covariate that changes inside the period gave wrong sensitivities after an
   `ss = 1` (or `ss = 2`) dose.
+- `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
+  multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
+  the integrator continued from its history across the event (off by half
+  the amount or more in a one-compartment example).  rxode2 5.1.8 has the
+  same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
+  every solver always restarts after an event and at an `mtime()` record.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
@@ -970,8 +986,7 @@
   do at a dose.  A time window in the model that started at an `mtime()`
   record was stepped over: an input switched on for 0.05 time units there
   was missed entirely.  It is now caught at the default tolerances and at
-  tight ones.  With `istateReset = FALSE` the solver restarts neither at a
-  dose nor at an `mtime()` record, and such a window can still be missed.
+  tight ones.
   Plain observation records are still stepped past and interpolated;
   results at doses move within the tolerances.
 - With `rxSolve(..., nonmem = TRUE)`, `f()`, `rate()` and `dur()` of an
@@ -982,6 +997,17 @@
   `time` as the time of the dose record it repeats, as NONMEM evaluates
   `ALAG1`; by default it still reads the actual time of the `addl` dose
   (#1583).
+- An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
+  longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
+  after an `mtime()` no longer reads as an `alag()`; the marks now do not
+  depend on the order of the statements.  With the marks cleared, as in
+  5.1.8, a state-dependent `alag()` was not evaluated again at its dose's
+  data time and a state-dependent `dur()` or `rate()` was not computed again
+  at its dose: both kept the value from the initial state.
+- A state-dependent `alag()` on a fixed-rate infusion (a positive `rate` in
+  the data) is now evaluated at the dose's data time with the state there, as
+  for a bolus, and the infusion's stop moves with its start.  It read the
+  initial state, so the infusion ran where the initial state put it.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such

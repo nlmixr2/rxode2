@@ -616,12 +616,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         if (ind->wh0 == EVID0_OFF) {
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         didEvent = 1;
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
-      if (recJumps && didEvent && _evNow != 3 && isDose(_evNow) && !rxDelayIsSSDose(ind)) {
+      if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
         int _wh, _cmt, _wh100, _whI, _wh0;
         getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         for (int c = 0; c < nBase; ++c)
@@ -1020,7 +1020,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
 extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solveid,
                                 int *neq, t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
-  clock_t tclk = clock();
+  double tclk = rxSolveClock();
   neq[1] = solveid; // subject id, not an rx->ordId position
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   neq[0] = rxEffNeq(ind, op);
@@ -1040,7 +1040,7 @@ extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solvei
     int _i = 0; badSolveExit(_i); (void)_i;
   }
   SUNContext_Free(&sunctx);
-  ind->solveTime += ((double)(clock() - tclk)) / CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - tclk;
 }
 
 extern "C" void ind_cvodesadj(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis) {
