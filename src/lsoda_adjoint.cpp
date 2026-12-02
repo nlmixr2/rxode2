@@ -283,6 +283,19 @@ extern "C" void lsAdjCtxSetup(struct lsoda_context_t *ctx, rx_solving_options *o
   lsAdjBlockSetup(ctx, op);
 }
 
+// block size of the x block: the option, else the adjoint base (-1), else none
+static int lsAdjBlockNxFor(bool adj, int lead) {
+  if (_lsAdjBlockNx > 0) return _lsAdjBlockNx;
+  return (_lsAdjBlockNx < 0 && adj) ? lead : 0;
+}
+
+// number of S blocks: lead / nx - 1, capped by an explicit block option
+static int lsAdjBlockQFor(int lead, int nx) {
+  const int q = lead / nx - 1;
+  if (_lsAdjBlockNx > 0 && _lsAdjBlockQ >= 0 && _lsAdjBlockQ < q) return _lsAdjBlockQ;
+  return q;
+}
+
 // block layout: lead = the adjoint base (else all states) split as (x, S_1..S_q);
 // a slotted expansion's trailing rx__sens_* slots have zero derivative
 static void lsAdjBlockSetup(struct lsoda_context_t *ctx, rx_solving_options *op) {
@@ -291,18 +304,16 @@ static void lsAdjBlockSetup(struct lsoda_context_t *ctx, rx_solving_options *op)
   const int neq = ctx->neq;
   const bool adj = op->adjoint && op->adjNbase > 0 && op->adjNbase <= neq;
   const int lead = adj ? op->adjNbase : neq;
-  const int nx = _lsAdjBlockNx > 0 ? _lsAdjBlockNx : (_lsAdjBlockNx < 0 && adj ? lead : 0);
-  if (c->polish && nx > 0 && nx <= lead) {
-    c->blkNx = nx;
-    c->blkQ = lead / nx - 1;
-    if (_lsAdjBlockNx > 0 && _lsAdjBlockQ >= 0 && _lsAdjBlockQ < c->blkQ) c->blkQ = _lsAdjBlockQ;
-    const int nz = op->adjNbase * op->adjNp;
-    if (adj && op->adjSensOff >= lead && op->adjSensOff + nz == neq) c->blkZ = nz;
-    // off unless the block P costs at most half the full one's f calls: a large
-    // general tail (e.g. higher-order forward states) gains nothing and loses couplings
-    const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
-    if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
-  }
+  const int nx = lsAdjBlockNxFor(adj, lead);
+  if (!c->polish || nx <= 0 || nx > lead) return;
+  c->blkNx = nx;
+  c->blkQ = lsAdjBlockQFor(lead, nx);
+  const int nz = op->adjNbase * op->adjNp;
+  if (adj && op->adjSensOff >= lead && op->adjSensOff + nz == neq) c->blkZ = nz;
+  // off unless the block P costs at most half the full one's f calls: a large
+  // general tail (e.g. higher-order forward states) gains nothing and loses couplings
+  const int nt = neq - c->blkZ - nx * (1 + c->blkQ);
+  if (2 * (nx + nt) > neq) c->blkNx = c->blkQ = c->blkZ = 0;
 }
 
 extern "C" SEXP _rxode2_rxLsodaAdjOpt(SEXP polishS, SEXP schedS, SEXP checkS, SEXP blocksS) {
