@@ -74,10 +74,22 @@ rxTest({
     openDurF = list(txt = .txtF, p = .pF, ev = et(amt = 100, dur = 15, cmt = "depot") |> et(c(0.25, 3, 8, 11)))
   )
 
+  test_that("dop853 places the state right after a pushed infusion stop between records (#1870)", {
+    for (.nm in names(.scen)) {
+      .k <- .scen[[.nm]]
+      .m <- rxode2(.k$txt)
+      .d <- .adjFdSolve(.m, .k$ev, .k$p, "dop853", maxsteps = 1e6)
+      .l <- .adjFdSolve(.m, .k$ev, .k$p, "liblsoda", maxsteps = 1e6)
+      for (.s in rxStateOde(.m)) {
+        expect_equal(.d[[.s]], .l[[.s]], tolerance = 1e-9, label = paste(.nm, .s))
+      }
+    }
+  })
+
   test_that("long ss = 1 infusions give the right sensitivities in every driver", {
     for (.nm in names(.scen)) {
       .k <- .scen[[.nm]]
-      .ref <- .adjFd(.k$txt, .k$ev, .k$p, method = "liblsoda", maxsteps = 1e6)
+      .ref <- .adjFd(.k$txt, .k$ev, .k$p, maxsteps = 1e6)
       for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s", "liblsodaadj")) {
         .a <- rxSolveAdjointRk4(
           .k$txt,
@@ -109,7 +121,6 @@ rxTest({
       durDur = .ss24(amt = 100, dur = 2.5) |> et(time = 1, amt = 100, dur = 3, cmt = "depot") |> et(.o)
     )
     for (.nm in names(.short)) {
-      # a short ss infusion's stop is a record, so dop853 is a valid reference
       .ref <- .adjFd(.txtF, .short[[.nm]], .pF)
       for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s", "liblsodaadj")) {
         .a <- rxSolveAdjointRk4(
@@ -144,7 +155,7 @@ rxTest({
         et(c(1, 4, 6, 8, 11, 16, 18, 23, 28))
     )
     for (.nm in names(.mult)) {
-      .ref <- .adjFd(.txtF, .mult[[.nm]], .pM, method = "liblsoda", maxsteps = 1e6)
+      .ref <- .adjFd(.txtF, .mult[[.nm]], .pM, maxsteps = 1e6)
       for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")) {
         .a <- rxSolveAdjointRk4(
           .txtF,

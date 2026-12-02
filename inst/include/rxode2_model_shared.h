@@ -322,6 +322,8 @@ static inline double _clamp(double x, double lo, double hi) {
 #define _tlast1(x) _ind->tlastS[x]
 #define _tlast00() (ISNA(_ind->tlast) ? 0 : _ind->tlast)
 #define _tlast01(x) (ISNA(_ind->tlastS[x]) ? 0 : _ind->tlastS[x])
+// dose-time sensitivity slot i of tlast()/tfirst() (rxode2parseHandleEvid.h)
+#define _rxTlS(i) (_ind->esTlUsed = 1, (_ind->esTlS != NULL && (i) < _ind->esTlSCap) ? _ind->esTlS[i] : 0.0)
 #define _tfirst0()  _ind->tfirst
 #define _tfirst00()  (ISNA(_ind->tfirst) ? 0 : _ind->tfirst)
 #define _tfirst1(x) _ind->tfirstS[x]
@@ -430,6 +432,9 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double ka);
 
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
+// covariates only at the parameter positions p < nrd with rd[p] != 0
+typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
+                                     const unsigned char *rd, int nrd);
 // record time PK-type statements read under nocb (rxode2#1429)
 typedef double (*_rxPkTime_p)(double t, unsigned int id, rx_solve *rx);
 // time f()/rate()/dur() read with nonmem = TRUE (rxode2#1583)
