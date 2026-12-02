@@ -59,7 +59,7 @@ SEXP _rxode2_rxGpuSolveSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxGpuSolveStats(SEXP);
 SEXP _rxode2_rxDydtForceN(void);
 
-SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname, SEXP pMd5, SEXP lastMv, SEXP goodFuns, SEXP esDLagCode, SEXP esDFCode, SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode, SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode, SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode, SEXP esDLagQCode, SEXP esDDurQCode);
+SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname, SEXP pMd5, SEXP lastMv, SEXP goodFuns, SEXP esDLagCode, SEXP esDFCode, SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode, SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode, SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode, SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode);
 SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2);
 SEXP _rxode2_setEventSensUseCalcJac(SEXP useCalcJac);
 SEXP _rxode2_setEventSensNParam3(SEXP nParam3);
@@ -388,6 +388,8 @@ void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
 void rxode2AdjKernDydt0(int *neq, double t, double *y, double *dy);
 void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy);
 void rxode2AdjKernNoop(void);
+void _update_par_ptr_rd(double t, unsigned int id, rx_solve *rx, int idx,
+                        const unsigned char *rd, int nrd);
 double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 double _rxDoseTime(double t, unsigned int id, rx_solve *rx);
 double _rxLagTime(double t, unsigned int id, rx_solve *rx);
@@ -506,6 +508,7 @@ double _rxode2_evalUdf(const char *fun, int n, const double *args);
 
 SEXP _rxode2_rxode2parseSetRstudio(SEXP isRstudioSEXP);
 SEXP _rxode2_rxQr(SEXP);
+SEXP _rxode2_rxCompilePendingSet(SEXP);
 
 SEXP _rxode2_parse_strncmpci(void);
 
@@ -1048,6 +1051,7 @@ SEXP _rxode2_rxMemoryGpuComponents_(SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryAdjointComponents_(SEXP,SEXP,SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
 SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
@@ -1115,6 +1119,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxode2parseSetRstudio", (DL_FUNC) &_rxode2_rxode2parseSetRstudio, 1},
     {"_rxode2_rxQs", (DL_FUNC) &_rxode2_rxQs, 1},
     {"_rxode2_rxQr", (DL_FUNC) &_rxode2_rxQr, 1},
+    {"_rxode2_rxCompilePendingSet", (DL_FUNC) &_rxode2_rxCompilePendingSet, 1},
     {"_rxode2_getClassicEvid", (DL_FUNC) &_rxode2_getClassicEvid, 7},
     {"_rxode2_parseFreeSexp", (DL_FUNC) &_rxode2_parseFreeSexp, 1},
     {"_rxode2_getWh", (DL_FUNC) &_rxode2_getWh, 1},
@@ -1144,7 +1149,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxProgressStop", (DL_FUNC) &_rxProgressStop, 1},
     {"_rxProgressAbort", (DL_FUNC) &_rxProgressAbort, 1},
     {"_rxode2_trans", (DL_FUNC) &_rxode2_trans, 8},
-    {"_rxode2_codegen", (DL_FUNC) &_rxode2_codegen, 19},
+    {"_rxode2_codegen", (DL_FUNC) &_rxode2_codegen, 20},
     {"_rxode2_setEventSensDims", (DL_FUNC) &_rxode2_setEventSensDims, 4},
     {"_rxode2_setEventSensUseCalcJac", (DL_FUNC) &_rxode2_setEventSensUseCalcJac, 1},
     {"_rxode2_setEventSensNParam3", (DL_FUNC) &_rxode2_setEventSensNParam3, 1},
@@ -1342,6 +1347,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryAdjointComponents_", (DL_FUNC) &_rxode2_rxMemoryAdjointComponents_, 5},
     {"_rxode2_rxMemorySplineCovComponents_", (DL_FUNC) &_rxode2_rxMemorySplineCovComponents_, 2},
     {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
+    {"_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC) &_rxode2_rxMemoryDrawTapeComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},
@@ -1426,6 +1432,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "ind_solve", (DL_FUNC) &ind_solve);
   R_RegisterCCallable("rxode2", "par_solve", (DL_FUNC) &par_solve);
   R_RegisterCCallable("rxode2", "_update_par_ptr", (DL_FUNC) &_update_par_ptr);
+  R_RegisterCCallable("rxode2", "_update_par_ptr_rd", (DL_FUNC) &_update_par_ptr_rd);
   R_RegisterCCallable("rxode2", "_rxPkTime", (DL_FUNC) &_rxPkTime);
   R_RegisterCCallable("rxode2", "_rxDoseTime", (DL_FUNC) &_rxDoseTime);
   R_RegisterCCallable("rxode2", "_rxLagTime", (DL_FUNC) &_rxLagTime);

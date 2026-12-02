@@ -28,8 +28,9 @@
 // evid 8: hidden covariate knot at a lagged dose's data time (#1584)
 #define isObs(evid) ((evid) == 0 || (evid) == 2 || ((evid) >= 8 && (evid) <= 99))
 #define isHiddenEvid(evid) ((evid) == 8 || (evid) == 9)
-// an observation-like record an integrator may step past (a knot is a stop)
-#define isPassObs(evid) (isObs(evid) && (evid) != 8)
+// an observation-like record an integrator may step past (a lagged-dose knot
+// and an mtime() record are stops: the RHS can switch there)
+#define isPassObs(evid) (isObs(evid) && (evid) != 8 && ((evid) < 10 || (evid) > 99))
 
 #include "rxode2_control.h"
 #include "rxode2prior.h"
@@ -805,6 +806,7 @@ static inline double dabs2(double x) {
   extern "C" t_dLag dLagJacEs;
   extern "C" t_dLag dLagQEs;
   extern "C" t_dDur dDurQEs;
+  extern "C" t_dLag dMtEs;
   extern "C" t_DUR durEsFn;
   extern "C" t_dydt dydtEs;
   // matExp()/indLin() models have no functional dydt() (the primal system is
@@ -841,6 +843,7 @@ static inline double dabs2(double x) {
   extern t_dLag dLagJacEs;
   extern t_dLag dLagQEs;
   extern t_dDur dDurQEs;
+  extern t_dLag dMtEs;
   extern t_DUR durEsFn;
   extern t_dydt dydtEs;
   extern t_calc_jac calc_jac;
