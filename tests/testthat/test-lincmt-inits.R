@@ -4,7 +4,16 @@ rxTest({
   # central(0) <- c0*v), checked against the ODE twin; the per-origin reads
   # keep them out of the doses (-9/-10) and give their sensitivity (-11).
 
-  .ip <- c(tcl = log(4), tv = log(20), tka = log(1.1), tq = log(2), tv2 = log(50), tq2 = log(1), tv3 = log(80), tc0 = log(2.5))
+  .ip <- c(
+    tcl = log(4),
+    tv = log(20),
+    tka = log(1.1),
+    tq = log(2),
+    tv2 = log(50),
+    tq2 = log(1),
+    tv3 = log(80),
+    tc0 = log(2.5)
+  )
 
   .ipLin <- function(ncmt, oral0) {
     .pars <- c("cl, v, 0, 0, 0, 0", "cl, v, qq, v2, 0, 0", "cl, v, qq, v2, q2, v3")[ncmt]
@@ -26,7 +35,11 @@ rxTest({
       sprintf(
         "d/dt(central) <- %s - cl/v*central%s",
         if (oral0) "ka*depot" else "0",
-        c("", " - qq/v*central + qq/v2*peripheral1", " - qq/v*central + qq/v2*peripheral1 - q2/v*central + q2/v3*peripheral2")[ncmt]
+        c(
+          "",
+          " - qq/v*central + qq/v2*peripheral1",
+          " - qq/v*central + qq/v2*peripheral1 - q2/v*central + q2/v3*peripheral2"
+        )[ncmt]
       ),
       if (ncmt >= 2) "d/dt(peripheral1) <- qq/v*central - qq/v2*peripheral1",
       if (ncmt >= 3) "d/dt(peripheral2) <- q2/v*central - q2/v3*peripheral2"
