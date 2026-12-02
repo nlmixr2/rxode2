@@ -2163,7 +2163,7 @@ rxTest({
   test_that("in-engine liblsodaadj (P5) interior event jumps: multi-dose / reset / replace / multiply", {
     skip_on_cran()
 
-    # Interior events reset liblsoda's integrator (istateReset), so the trajectory
+    # Interior events always restart liblsoda's integrator, so the trajectory
     # is a chain of Nordsieck segments joined by a state jump.  The segment re-init
     # yh0=[y0,h0*f(y0)] couples the Nordsieck rows through f, so the costate handed to
     # the previous segment is lam0[1] + h0*J(y0)^T*lam0[2], then the event's dPhi/dy^T
