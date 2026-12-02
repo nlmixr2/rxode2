@@ -268,12 +268,10 @@
 #'     not take effect until the next change of `H` is considered.
 #'     This option is only considered with `method="liblsoda"`.
 #'
-#' @param istateReset When `TRUE`, reset the `ISTATE` variable to 1 for
-#'     lsoda and liblsoda with doses, like `deSolve`, and restart the lsoda
-#'     family (`liblsoda`, `lsoda`, `lsode`, `bdf`) at an `mtime()` record;
-#'     When `FALSE`, do not reset the `ISTATE` variable with doses or at
-#'     `mtime()` records, so a time window that starts at an `mtime()`
-#'     record can be stepped over.
+#' @param istateReset Deprecated and ignored.  Solvers always restart
+#'     their integrator after a dose, an infusion start or stop, a reset,
+#'     replace or multiply (`evid` 3 to 6) and at an `mtime()` record, like
+#'     `deSolve`; `istateReset = FALSE` warns and is treated as `TRUE`.
 #'
 #' @param indLinMatExpType This is them matrix exponential type that
 #'     is use for rxode2.  Currently the following are supported:
@@ -2337,6 +2335,10 @@ rxSolve <- function(
     mxhnil <- as.integer(mxhnil)
     checkmate::assertIntegerish(hmxi, lower = 0, any.missing = FALSE, len = 1)
     checkmate::assertLogical(istateReset, any.missing = TRUE, len = 1)
+    if (isFALSE(istateReset)) {
+      warning("'istateReset' is deprecated and ignored; the solver always restarts after an event", call. = FALSE)
+    }
+    istateReset <- TRUE
     checkmate::assertLogical(simVariability, len = 1)
     ## `usePrior=NA` is "auto" (use the priors when the model has them and
     ## variability is being simulated); the string spelling is accepted so
