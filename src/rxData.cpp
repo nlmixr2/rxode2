@@ -8335,7 +8335,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     RSprintf("Time9: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
     _lastT0 = clock();
 #endif// rxSolveT
-    rxOptionsIniEnsure(rxSolveDat->nPopPar, op->cores); // 1 simulation per parameter specification
+    // 1 simulation per parameter specification; event data sizes the subject
+    // array itself in rxSolve_datSetupHmax(), so zeroing it here too is wasted
+    if (!rxIs(ev1, "event.data.frame") && !rxIs(ev1, "event.matrix")) {
+      rxOptionsIniEnsure(rxSolveDat->nPopPar, op->cores);
+    }
 
     // Setup some data-based parameters like hmax
     rxSolve_datSetupHmax(object, rxControl, specParams, extraArgs,
