@@ -187,6 +187,9 @@ rxSubjConstEnableFn_t rxSubjConstEnable(SEXP trans);
 void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
 void rxSubjConstClear(rx_solving_options_ind *ind);
 int rxode2IndSolveThread(rx_solving_options_ind *ind);
+int rxode2IndNAllTimes(rx_solving_options_ind *ind);
+int rxode2OpNumLinCarry(rx_solving_options *op);
+int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then

@@ -510,8 +510,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE,
-                    prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE, prune = getOption("rxode2.sensPrune", FALSE)) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
