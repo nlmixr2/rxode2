@@ -55,6 +55,19 @@ rxTest({
     })
   })
 
+  test_that("background compiles are on by default; jobs follow MC_CORES and the thread count", {
+    .jobs <- .rxi(".rxCompileAsyncJobs")
+    withr::with_options(list(rxode2.compile.async = NULL, rxode2.compile.jobs = NULL), {
+      withr::with_envvar(c(MC_CORES = "8"), {
+        expect_identical(.jobs(), min(3L, getRxThreads()))
+      })
+      withr::with_envvar(c(MC_CORES = "1"), expect_identical(.jobs(), 1L))
+      withr::with_envvar(c(MC_CORES = NA), expect_identical(.jobs(), min(2L, getRxThreads())))
+      withr::with_options(list(rxode2.compile.async = FALSE), expect_identical(.jobs(), 0L))
+      withr::with_options(list(rxode2.compile.jobs = 0L), expect_identical(.jobs(), 0L))
+    })
+  })
+
   test_that("an ended scope leaves `keep` pending; a later end is a no-op", {
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L), {
       .f <- function() {
@@ -98,18 +111,15 @@ rxTest({
 
   test_that("compiles are synchronous outside a scope or when off", {
     expect_false(.rxi(".rxCompileAsyncOn")())
-    # off by default: a scope alone does not start background builds
-    expect_identical(.rxi(".rxCompileAsyncJobs")(), 0L)
-    .tok0 <- .rxi(".rxCompileAsyncBegin")()
-    expect_false(.rxi(".rxCompileAsyncOn")())
-    .m0 <- suppressMessages(rxode2(sprintf("a = 0.4130; d/dt(x) = -a*x + 0*%s", .nonce())))
-    expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
-    expect_true(file.exists(rxDll(.m0)))
-    .rxi(".rxCompileAsyncEnd")(.tok0)
     withr::with_options(list(rxode2.compile.async = FALSE), {
-      .tok <- .rxi(".rxCompileAsyncBegin")()
+      expect_identical(.rxi(".rxCompileAsyncJobs")(), 0L)
+      # off: a scope alone does not start background builds
+      .tok0 <- .rxi(".rxCompileAsyncBegin")()
       expect_false(.rxi(".rxCompileAsyncOn")())
-      .rxi(".rxCompileAsyncEnd")(.tok)
+      .m0 <- suppressMessages(rxode2(sprintf("a = 0.4130; d/dt(x) = -a*x + 0*%s", .nonce())))
+      expect_length(.rxi(".rxCompileAsyncEnv")$pend, 0L)
+      expect_true(file.exists(rxDll(.m0)))
+      .rxi(".rxCompileAsyncEnd")(.tok0)
     })
   })
 })
