@@ -3,8 +3,8 @@ rxTest({
   # need not be the model rxSolve() installed -- nlmixr2est's solve pools run a
   # narrower pred model this way, under setIndNeqOverride().
 
-  # the ind_solve() caller, compiled in a temporary directory (NULL when that fails);
-  # cleaned up when `env` exits
+  # the ind_solve() caller, compiled in a temporary directory (NULL, with the
+  # build output as its "out" attribute, when that fails); cleaned up when `env` exits
   .indssDll <- function(env = parent.frame()) {
     .inc <- system.file("include", package = "rxode2")
     if (!file.exists(file.path(.inc, "rxode2.h"))) return(NULL)
@@ -48,11 +48,59 @@ rxTest({
     .out <- suppressWarnings(system2(.r, c("CMD", "SHLIB", "indss.c"),
       env = paste0("PKG_CPPFLAGS=-I", shQuote(.inc)), stdout = TRUE, stderr = TRUE))
     .so <- file.path(.dir, paste0("indss", .Platform$dynlib.ext))
-    if (!file.exists(.so)) return(NULL)
+    if (!file.exists(.so)) return(structure(list(), out = .out))
     .dll <- dyn.load(.so)
     withr::defer(dyn.unload(.so), envir = env)
     .dll
   }
+
+  # The steady-state cycles (solveWith1Pt -> _rxSolveOneInterval) called the
+  # INSTALLED model's dydt by name instead: wrong steady state, and with the
+  # installed model wider than the override, its dydt wrote past dop853's
+  # k-buffers and aborted in dop853Next's R_Free(ctx.k10) ("free(): invalid next size").
+  test_that("steady state in ind_solve() uses the caller's dydt", {
+    skip_on_cran()
+    .dll <- .indssDll()
+    skip_if(is.null(.dll), "rxode2 headers not installed")
+    # rxode2 compiles its models with this same toolchain, so a helper that
+    # does not build is a failure, not a skip
+    if (!inherits(.dll, "DLLInfo")) {
+      fail(paste(c("indss.c did not build:", attr(.dll, "out")), collapse = "\n"))
+    }
+    # installed model: wider, and its first two states eliminate 3x faster
+    .wide <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - 3 * cl / v * center
+      d/dt(x3) <- -x3
+      d/dt(x4) <- x3 - x4
+    })
+    .same <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      d/dt(x3) <- -x3
+      d/dt(x4) <- x3 - x4
+    })
+    .narrow <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+    })
+    .ev <- et(amt = 320, ii = 12, ss = 1) |> et(seq(0, 24, by = 2))
+    .p <- c(ka = 1.5, cl = 2.7, v = 31)
+    .jt <- 2L
+    for (.meth in c("dop853", "lsoda", "liblsoda", "rk4")) {
+      for (.case in c("same", "narrow")) {
+        .m <- if (.case == "same") .same else .narrow
+        .nOv <- if (.case == "same") -1L else 2L
+        .ref <- rxSolve(.m, .p, .ev, method = .meth, returnType = "data.frame")
+        .ref <- unlist(.ref[nrow(.ref), c("depot", "center")])
+        rxSolve(.wide, .p, .ev, method = .meth, .setupOnly = 1L)
+        .got <- .Call(.dll$indss, rxModelVars(.m)$trans, .nOv, .jt)
+        rxSolveFree()
+        expect_equal(.got[1:2], unname(.ref), tolerance = 1e-6, info = paste(.meth, .case))
+      }
+    }
+  })
+
   # A libode implicit method (radauiia5, sdirk43, ...) under the override: the bound
   # calc_jac() is the installed (wider) model's, compiled for op->neq states, with
   # Jacobian rows for the trailing states (as the sensitivity rows .rxJacStateModel()
@@ -61,7 +109,7 @@ rxTest({
   test_that("an implicit method under a narrower override pads calc_jac()", {
     skip_on_cran()
     .dll <- .indssDll()
-    skip_if(is.null(.dll), "could not compile the ind_solve() caller")
+    skip_if(!inherits(.dll, "DLLInfo"), "could not compile the ind_solve() caller")
     .tr <- paste(sprintf("d/dt(x%d) <- center - 0.1 * %d * x%d", 3:14, 3:14, 3:14), collapse = "\n")
     .wide <- rxode2(paste("d/dt(depot) <- -ka * depot",
       "d/dt(center) <- ka * depot - cl / v * center", .tr, sep = "\n"))

@@ -25,7 +25,7 @@ rxCompile(
   force = FALSE,
   modName = NULL,
   package = NULL,
-  eventSensCode = rep("", 13L),
+  eventSensCode = rep("", 14L),
   ...
 )
 
@@ -36,7 +36,7 @@ rxCompile(
   force = FALSE,
   modName = NULL,
   package = NULL,
-  eventSensCode = rep("", 13L),
+  eventSensCode = rep("", 14L),
   ...
 )
 
@@ -91,16 +91,31 @@ simple ASCII alphanumeric characters starting with a letter.}
 \item{...}{Other arguments sent to the \code{\link[=rxTrans]{rxTrans()}}
 function.}
 
-\item{eventSensCode}{character vector of length 13 giving the C body
+\item{eventSensCode}{character vector of length 14 giving the C body
 lines for the event ("jump") sensitivity helper functions
 \code{dLag}/\code{dF}/\code{dRate}/\code{dDur}/\code{d2F}/\code{d2Lag}/\code{d2Rate}/\code{d2Dur}/\code{d3F}/\code{dFQ}/
-\code{dLagJac}/\code{dLagQ}/\code{dDurQ} (in that order).  These are the per-model
+\code{dLagJac}/\code{dLagQ}/\code{dDurQ}/\code{dMt} (in that order).  These are the per-model
 dosing-parameter total-derivative assignments produced by the
 event-sensitivity code generator and are emitted verbatim into the
-corresponding generated functions.  The default of thirteen empty
+corresponding generated functions.  The default of fourteen empty
 strings produces trivial (no-op) helpers, which is what
 non-sensitivity models and \code{eventSens = "fd"} models use.}
 }
+\details{
+Background compiles are off by default.  With
+\code{options(rxode2.compile.async = TRUE)}, a caller can open a scope with the
+internal \code{.rxCompileAsyncBegin()} and close it with \code{.rxCompileAsyncEnd()};
+inside it a model that needs a C compile is generated as usual but
+\verb{R CMD SHLIB} runs in the background and \code{rxCompile()} returns at once.  The
+library is joined (waited for, loaded, and checked against the model variables
+that were returned) at its first load or bind (a solve, \code{\link[=rxDynLoad]{rxDynLoad()}},
+\code{\link[=rxAssignPtr]{rxAssignPtr()}}), when the same model is compiled again, and at the end of
+the scope.  \code{options(rxode2.compile.jobs = n)} sets how many builds run at
+once (default \code{min(4, getRxThreads())}); later ones queue.  The libraries are the
+same files a synchronous build writes.  A failed background build raises the
+same error and messages as a synchronous one, when it is joined.
+}
+
 \value{
 An rxDll object that has the following components
 \itemize{
@@ -140,6 +155,7 @@ Other Model definition:
 \code{\link[=rxDelete]{rxDelete()}},
 \code{\link[=rxLastCompile]{rxLastCompile()}},
 \code{\link[=rxNorm]{rxNorm()}},
+\code{\link[=rxPde]{rxPde()}},
 \code{\link{rxReservedKeywords}},
 \code{\link[=rxSupportedFuns]{rxSupportedFuns()}},
 \code{\link{rxSyntaxFunctions}},
