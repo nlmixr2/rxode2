@@ -436,11 +436,43 @@ struct rk4sEvPairS {
     rxMemAssign(adjointSweep, Mu, sj->np, 0.0);
     sj->transposeRM(d, L, Mu, NULL);
   }
+  // multiply pair terms: x_c- raw F_ab + S_{c,a}- raw F_b + S_{c,b}- raw F_a
+  void multiplyPair(const rk4s_dose &d, double *row) {
+    const rk4sAdjSt &A = rk4sAdj();
+    const int c0 = d.cmt;
+    const rk4sEvRec *r = (sj != NULL && d.ev >= 0) ? &sj->recs[d.ev] : NULL;
+    for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
+      const int pa = pev->par(a), pb = pev->par(b);
+      if (pa < 0 || pb < 0) continue;
+      const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
+      const double sa = r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
+      const double sb = r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
+      row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (d.pre * pev->Fdd(c0, pa, pb) + sa * pev->Fd(c0, pb) + sb * pev->Fd(c0, pa));
+    }
+  }
+  // lagged bolus pair terms; z-+ and f(z-+) from the event record
+  void lagBolusPair(const rk4s_dose &d, double *row) {
+    const rk4sAdjSt &A = rk4sAdj();
+    const rk4sEvRec &r = sj->recs[d.ev];
+    const double *zp = r.zp.data(), *zm = r.zm.data();
+    double df = 0.0;
+    for (int c = 0; c < nBase; ++c) df += L[c] * (r.fm[c] - r.fp[c]);
+    const double q = jvpDot(r.t, zm, r.fm.data(), -1) - jvpDot(r.t, zp, r.fp.data(), -1);
+    rk4sFillW(W.data(), A, nBase, zp, (int)r.zp.size());
+    for (int a = 0; a < nDir; ++a) {
+      const int pa = pev->par(a);
+      for (int c = 0; c < nBase; ++c) {                  // slice: W- from the recorded z-
+        const int ti = A.pairTan[a * nBase + c];
+        Wm[c] = (ti >= 0 && ti < (int)r.zm.size()) ? zm[ti] : 0.0;
+      }
+      G[a] = jvpDot(r.t, zm, Wm.data(), pa) - jvpDot(r.t, zp, &W[(size_t)a * nBase], pa);
+    }
+    pev->lagPair(d.cmt, nDir, G.data(), q, df, row);
+  }
   void run(const std::vector<rk4s_dose> &doses, size_t n, const std::vector<double> &lamR, size_t maxIdx, double *row);
 };
 inline void rk4sEvPairS::run(const std::vector<rk4s_dose> &doses, size_t n, const std::vector<double> &lamR, size_t maxIdx,
                       double *row) {
-  const rk4sAdjSt &A = rk4sAdj();
   for (int c = 0; c < nBase; ++c) L[c] = lamR[c];
   for (size_t di = std::min(doses.size(), maxIdx); di-- > 0;) {
     const rk4s_dose &d = doses[di];
@@ -453,15 +485,7 @@ inline void rk4sEvPairS::run(const std::vector<rk4s_dose> &doses, size_t n, cons
       continue;
     }
     if (d.type == 6) {
-      const rk4sEvRec *r = (sj != NULL && d.ev >= 0) ? &sj->recs[d.ev] : NULL;
-      for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
-        const int pa = pev->par(a), pb = pev->par(b);
-        if (pa < 0 || pb < 0) continue;
-        const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
-        const double sa = r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
-        const double sb = r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
-        row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (d.pre * pev->Fdd(c0, pa, pb) + sa * pev->Fd(c0, pb) + sb * pev->Fd(c0, pa));
-      }
+      multiplyPair(d, row);
       L[c0] *= d.amt;
       transposeRM(d);
       continue;
@@ -482,23 +506,7 @@ inline void rk4sEvPairS::run(const std::vector<rk4s_dose> &doses, size_t n, cons
     }
     if (d.type != 0) continue;
     pev->addF2(c0, d.amt, L[c0], nDir, row);
-    if (pev->lagAny(c0, nDir)) {                         // z-+ and f(z-+) from the event record
-      const rk4sEvRec &r = sj->recs[d.ev];
-      const double *zp = r.zp.data(), *zm = r.zm.data();
-      double df = 0.0;
-      for (int c = 0; c < nBase; ++c) df += L[c] * (r.fm[c] - r.fp[c]);
-      const double q = jvpDot(r.t, zm, r.fm.data(), -1) - jvpDot(r.t, zp, r.fp.data(), -1);
-      rk4sFillW(W.data(), A, nBase, zp, (int)r.zp.size());
-      for (int a = 0; a < nDir; ++a) {
-        const int pa = pev->par(a);
-        for (int c = 0; c < nBase; ++c) {                // slice: W- from the recorded z-
-          const int ti = A.pairTan[a * nBase + c];
-          Wm[c] = (ti >= 0 && ti < (int)r.zm.size()) ? zm[ti] : 0.0;
-        }
-        G[a] = jvpDot(r.t, zm, Wm.data(), pa) - jvpDot(r.t, zp, &W[(size_t)a * nBase], pa);
-      }
-      pev->lagPair(c0, nDir, G.data(), q, df, row);
-    }
+    if (pev->lagAny(c0, nDir)) lagBolusPair(d, row);
     // the S-jump's costate update (lambda_x += v'(J- - J+)) before the earlier events
     if (sj != NULL) { rxMemAssign(adjointSweep, Mu, sj->np, 0.0); sj->transpose(di, d, L, Mu, NULL); }
   }
