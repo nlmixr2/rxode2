@@ -1101,6 +1101,7 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
   for (size_t j = B.i1; j-- > B.i0;) {
     const double te = j == B.i0 ? ta : std::max(H.lo[j], ta);
     B.step = j;
+    rxAdjCovStepScope covStep(H.lo[j], H.hi[j] - H.lo[j]);   // a locf / nocb covariate at the step's end is the step's own value, as in the forward
     // equal substeps of at most the guess (or one step): no tiny remainder step
     auto equal = [&](double hg) { const double rem = t - te; return rem / std::max(1.0, std::ceil(rem / hg - 1e-9)); };
     double h = equal(B.hg > 0.0 ? B.hg : 1e300);
