@@ -17,6 +17,7 @@
 
 #include <cfloat>
 #include "ode/ode_util.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "ode/ode_io.h"
 #include "ode/ode_base.h"
 #include "ode/ode_adaptive.h"
@@ -1344,60 +1345,68 @@ OdeROW6A::OdeROW6A (unsigned long neq) :
     c61 = -6.7357785372199458; c62 = -0.53593889506199845; c63 = 0.38622517020810987; c64 = 0.21066472713931598; c65 = -0.053546655670373728;
 
     m1 = 11.358660043232931; m2 = -6.9896898855829058; m3 = -4.5967580421042947; m4 = -3.7220984696531517; m5 = 0.96012685868421520; m6 = 12.953396234292936;
+
+    // stage times alpha_i and df/dt weights gamma_i of the ROW form this direct form is a
+    // transformation of: row sums of A*Gamma and Gamma, Gamma = (I - C)^-1 gam (k = gam*u);
+    // the stage-wise sums a_i1 + ... + a_i,i-1 are not the stage times of the direct form
+    const double al[6] = {0.0, 0.6682847341361009, 0.82, 0.2196362507579256, 0.9, 0.6658576329319497};
+    const double d[6] = {0.33414236706805045, -1.6142026313021618, -1.7180730123585803,
+                         0.7624947534199344, 1.2420861346966916, -1.6208944937998733};
+    for (int s = 0; s < 6; s++) { al_[s] = al[s]; d_[s] = d[s]; }
+    dT_ = rxMemTag(ros4Work, new double[neq]());
+    nonAuto_ = false;
+}
+
+OdeROW6A::~OdeROW6A () {
+    delete [] dT_;
 }
 
 void OdeROW6A::step_ (double dt) {
     unsigned long i;
     double t0 = t_;
+    double *k[6] = {k_[0], k_[1], k_[2], k_[3], k_[4], k_[5]};
+    const double a[15] = {a21, a31, a32, a41, a42, a43, a51, a52, a53, a54, a61, a62, a63, a64, a65};
+    const double c[15] = {c21, c31, c32, c41, c42, c43, c51, c52, c53, c54, c61, c62, c63, c64, c65};
 
     set_jac_eval_time(t0);
     ode_jac_(sol_, Jac_);
     clear_jac_eval_time();
     prep_jac(Jac_, neq_, dt, p_);
 
-    set_ode_eval_time(t0);
-    ode_fun_(sol_, k_[0]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
-
-    for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a21*k_[0][i];
-    set_ode_eval_time(t0 + dt*a21);
-    ode_fun_(soltemp_, k_[1]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + c21*k_[0][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
-
-    for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a31*k_[0][i] + a32*k_[1][i];
-    set_ode_eval_time(t0 + dt*(a31 + a32));
-    ode_fun_(soltemp_, k_[2]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + c31*k_[0][i] + c32*k_[1][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
-
-    for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a41*k_[0][i] + a42*k_[1][i] + a43*k_[2][i];
-    set_ode_eval_time(t0 + dt*(a41 + a42 + a43));
-    ode_fun_(soltemp_, k_[3]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + c41*k_[0][i] + c42*k_[1][i] + c43*k_[2][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
-
-    for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a51*k_[0][i] + a52*k_[1][i] + a53*k_[2][i] + a54*k_[3][i];
-    set_ode_eval_time(t0 + dt*(a51 + a52 + a53 + a54));
-    ode_fun_(soltemp_, k_[4]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[4][i] + c51*k_[0][i] + c52*k_[1][i] + c53*k_[2][i] + c54*k_[3][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[4]);
-
-    for (i=0; i<neq_; i++) soltemp_[i] = sol_[i] + a61*k_[0][i] + a62*k_[1][i] + a63*k_[2][i] + a64*k_[3][i] + a65*k_[4][i];
-    set_ode_eval_time(t0 + dt*(a61 + a62 + a63 + a64 + a65));
-    ode_fun_(soltemp_, k_[5]);
-    clear_ode_eval_time();
-    for (i=0; i<neq_; i++) rhs_[i] = dt*k_[5][i] + c61*k_[0][i] + c62*k_[1][i] + c63*k_[2][i] + c64*k_[3][i] + c65*k_[4][i];
-    ode_solve_LU(Jac_, p_, rhs_, neq_, k_[5]);
+    // stage s: Jac k_s = dt f(t0 + al_s dt, sol + sum_j a_sj k_j) + sum_j c_sj k_j + dt^2 d_s df/dt
+    int ia = 0;
+    for (int s = 0; s < 6; s++) {
+        for (i=0; i<neq_; i++) {
+            double v = sol_[i];   // summed left to right, as the unrolled stages were
+            for (int j = 0; j < s; j++) v += a[ia + j]*k[j][i];
+            soltemp_[i] = v;
+        }
+        set_ode_eval_time(t0 + al_[s]*dt);
+        ode_fun_(soltemp_, k[s]);
+        clear_ode_eval_time();
+        if (s == 0) {
+            // df/dt by a forward difference in time at the step start, as RODAS5P
+            if (nonAuto_) {
+                volatile double t1 = t0 + std::sqrt(DBL_EPSILON)*ode_max2(std::fabs(t0), 1.0);
+                double dtd = t1 - t0;
+                set_ode_eval_time(t1);
+                ode_fun_(sol_, rhs_);
+                clear_ode_eval_time();
+                for (i=0; i<neq_; i++) dT_[i] = (rhs_[i] - k[0][i])/dtd;
+            }
+        }
+        for (i=0; i<neq_; i++) {
+            double v = dt*k[s][i];
+            for (int j = 0; j < s; j++) v += c[ia + j]*k[j][i];
+            if (nonAuto_) v += dt*dt*d_[s]*dT_[i];
+            rhs_[i] = v;
+        }
+        ode_solve_LU(Jac_, p_, rhs_, neq_, k[s]);
+        ia += s;
+    }
 
     for (i=0; i<neq_; i++)
-        sol_[i] = sol_[i] + (m1*k_[0][i] + m2*k_[1][i] + m3*k_[2][i] + m4*k_[3][i] + m5*k_[4][i] + m6*k_[5][i]);
+        sol_[i] = sol_[i] + (m1*k[0][i] + m2*k[1][i] + m3*k[2][i] + m4*k[3][i] + m5*k[4][i] + m6*k[5][i]);
 }
 
 // -- OdeRODAS5P ----------------------------------------------------------------

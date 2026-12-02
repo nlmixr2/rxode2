@@ -42,7 +42,7 @@ rxTest({
     log2(.err[1] / .err[2]) / 2
   }
 
-  for (.m in "ros4") {
+  for (.m in c("ros4", "ros43", "ros6")) {
     test_that(paste(.m, "matches the closed forms when the right-hand side depends on time"), {
       .cos <- rxSolve(
         rosCos,
@@ -102,7 +102,9 @@ rxTest({
     })
   }
 
-  test_that("ros4 keeps its order when the right-hand side depends on time", {
+  test_that("ros4, ros43 and ros6 keep their order when the right-hand side depends on time", {
     expect_lt(abs(rosOrder("ros4", 0.05) - 4), 0.25)
+    expect_lt(abs(rosOrder("ros43", 0.05) - 4), 0.25)
+    expect_lt(abs(rosOrder("ros6", 0.2) - 6), 0.35)
   })
 })

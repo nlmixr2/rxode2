@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "ode_grk4a_bridge.h"
+#include "ode_nonautonomous.h"
 
 static inline void grk4a_do_steps(RxGRK4A *solver, rx_solving_options_ind *ind, rx_solving_options *op,
                                     t_dydt c_dydt, t_calc_jac c_jac, int *neq, double *yp,
@@ -17,6 +18,7 @@ static inline void grk4a_do_steps(RxGRK4A *solver, rx_solving_options_ind *ind, 
   solver->reset_counters();
   solver->set_sol_external(yp);
   solver->set_t(xp);
+  solver->set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
 try {
     solver->solve_adaptive(std::fabs(tint), std::fabs(dt), true);
   } catch (...) {

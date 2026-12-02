@@ -455,6 +455,12 @@
 
 ## Bug fixes
 
+- `"ros43"` and `"ros6"` keep their order when the right-hand side changes
+  with time (a model reading `t` or a changing linearly interpolated
+  covariate): both add the `h^2 gamma_i df/dt` term, as `"ros4"` and `"rodas5p"`
+  do, and `"ros6"` evaluates its stages at the stage times of the ROW method its
+  direct form transforms.  They were first order there (`"ros6"` 2e-2 off);
+  autonomous models give bitwise the same results.
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half

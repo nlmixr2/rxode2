@@ -7,6 +7,10 @@
 // When calc_jac_ is NULL the base class finite-difference Jacobian is used.
 
 #include "ode/ode_grk4a.h"
+#include <cfloat>
+#include <cmath>
+#include <vector>
+#include "../inst/include/rxMemAlloc.h"
 
 class RxGRK4A : public ode::OdeGRK4A {
     t_dydt                  dydt_;
@@ -15,6 +19,9 @@ class RxGRK4A : public ode::OdeGRK4A {
     rx_solving_options_ind *ind_;
     double                  t_cur_;
     long unsigned           max_steps_;
+    // df/dt term of a non-autonomous step: Kaps & Rentrop's gamma_i (sum_{j<=i} gamma_ij)
+    bool                    nonAuto_ = false;
+    std::vector<double>     dT_;
 
 public:
     RxGRK4A(t_dydt dydt, t_calc_jac jac, int *full_neq, int neqOde,
@@ -24,7 +31,11 @@ public:
           t_cur_(0.0), max_steps_(max_steps)
     {
         set_sol_external(yp);
+        rxMemResize(ros4Work, dT_, (size_t)neqOde, 0.0);
     }
+
+    //! whether f can change with t over the next solve (adds the h^2 gamma_i df/dt term)
+    void set_nonautonomous(bool b) { nonAuto_ = b; }
 
 protected:
     void ode_fun(double * __restrict__ solin, double * __restrict__ fout) override {
@@ -69,7 +80,18 @@ protected:
 
         // Stage 1
         ode_fun_(sol_, k_[0]);
+        // df/dt by a forward difference in time at the step start, as RODAS5P
+        const double gi[4] = {0.395, -0.372672395484, 0.066291965446, 0.4340946962561};
+        if (nonAuto_) {
+            volatile double t1 = t_ + std::sqrt(DBL_EPSILON)*(std::fabs(t_) > 1.0 ? std::fabs(t_) : 1.0);
+            double dtd = t1 - t_;
+            t_cur_ = t1;
+            ode_fun_(sol_, soltemp_);
+            t_cur_ = t_;
+            for (i=0; i<neq_; i++) dT_[i] = (soltemp_[i] - k_[0][i])/dtd;
+        }
         for (i=0; i<neq_; i++) rhs_[i] = dt*k_[0][i];
+        if (nonAuto_) for (i=0; i<neq_; i++) rhs_[i] += dt*dt*gi[0]*dT_[i];
         ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[0]);
 
         // Stage 2
@@ -77,6 +99,7 @@ protected:
         t_cur_ = t_ + alp21*dt;
         ode_fun_(soltemp_, k_[1]);
         for (i=0; i<neq_; i++) rhs_[i] = dt*k_[1][i] + g21*k_[0][i];
+        if (nonAuto_) for (i=0; i<neq_; i++) rhs_[i] += dt*dt*gi[1]*dT_[i];
         ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[1]);
         for (i=0; i<neq_; i++) k_[1][i] -= g21*k_[0][i];
 
@@ -85,6 +108,7 @@ protected:
         t_cur_ = t_ + (alp31 + alp32)*dt;
         ode_fun_(soltemp_, k_[2]);
         for (i=0; i<neq_; i++) rhs_[i] = dt*k_[2][i] + g31*k_[0][i] + g32*k_[1][i];
+        if (nonAuto_) for (i=0; i<neq_; i++) rhs_[i] += dt*dt*gi[2]*dT_[i];
         ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[2]);
         for (i=0; i<neq_; i++) k_[2][i] -= g31*k_[0][i] + g32*k_[1][i];
 
@@ -93,6 +117,7 @@ protected:
         // t_cur_ unchanged: f evaluated at same point as stage 3
         ode_fun_(soltemp_, k_[3]);
         for (i=0; i<neq_; i++) rhs_[i] = dt*k_[3][i] + g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
+        if (nonAuto_) for (i=0; i<neq_; i++) rhs_[i] += dt*dt*gi[3]*dT_[i];
         ode::ode_solve_LU(Jac_, p_, rhs_, neq_, k_[3]);
         for (i=0; i<neq_; i++) k_[3][i] -= g41*k_[0][i] + g42*k_[1][i] + g43*k_[2][i];
 
