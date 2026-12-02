@@ -12,6 +12,7 @@ void rxCrossSubjectInit(int subj);
 extern "C" int rxCrossProbing(void);
 void rxCrossWatch(int subj);
 void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys);
+void rxCrossEnd(rx_solving_options_ind *ind, int subj, int neq, double xp, double *yp);
 int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
                  const double *ys, double xout, double *yout,
                  const rxTteInteg &integ);

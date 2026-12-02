@@ -42,6 +42,54 @@ rxTest({
     expect_equal(.b$tc[6], 0.8, tolerance = 1e-6)
   })
 
+  test_that("chained crossings are located in time order within an interval", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossValue(x - 1, 1)
+      b <- crossTime(x - 2 - a, 1)
+      c <- crossTime(x - 3, 1)
+      d <- crossTime(x - c - 1, 1)
+      e <- crossTime(log(x) - log(2), 1)
+    })
+    .s <- rxSolve(m, et(c(0, 5)), atol = 1e-10, rtol = 1e-10)
+    expect_equal(c(.s$b[2], .s$c[2], .s$d[2], .s$e[2]), c(2, 3, 4, 2), tolerance = 1e-6)
+  })
+
+  test_that("a crossing that moves another one across 0 crosses it at once", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossTime(x - 1, 1)
+      g <- -1
+      if (!is.na(a)) g <- 1
+      b <- crossTime(g, 1)
+    })
+    .s <- rxSolve(m, et(c(0, 5)))
+    expect_equal(.s$b[2], 1, tolerance = 1e-6)
+  })
+
+  test_that("a crossing at a dose starts a chained one", {
+    m <- rxode2({
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+      a <- crossTime(cp - 5, 1)
+      b <- crossTime(t - a - 1, 1)
+    })
+    .e <- et(amt = 10) |> et(time = 4, amt = 100) |> et(c(1, 8))
+    .s <- rxSolve(m, c(cl = 1, v = 10), .e)
+    expect_equal(.s$b[.s$time == 8], 5, tolerance = 1e-6)
+  })
+
+  test_that("a crossing may depend on an earlier one", {
+    m <- rxode2({
+      d/dt(x) <- 1
+      a <- crossTime(x - 1, 1)
+      b <- crossTime(x - a - 1, 1)
+    })
+    .s <- rxSolve(m, et(c(0, 1.5, 3)))
+    expect_equal(.s$a[3], 1, tolerance = 1e-6)
+    expect_equal(.s$b[3], 2, tolerance = 1e-6)
+  })
+
   test_that("crossings between two records are found for every solver family", {
     m <- rxode2({
       d/dt(depot) <- -ka * depot

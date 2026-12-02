@@ -118,7 +118,7 @@ double rxCrossFindSite(rx_solving_options_ind *ind, int subj, int k, int neq,
   double a = t0, ga = st->gLast, b = xout, gb = g1;
   if (!rxCrossConfirm(ind, subj, k, neq, st, xs, ys, t0, xout, dir, &a, &ga, &b, &gb,
                       integ, used)) {
-    if (!rxCrossTransition(st->gLast, g1, dir)) return NA_REAL;
+    if (ISNAN(g1) || !rxCrossTransition(st->gLast, g1, dir)) return NA_REAL;
     a = t0;
     ga = st->gLast;
     b = xout;

@@ -75,6 +75,9 @@ rxTest({
     .e <- et(amt = 10) |> et(time = 4, amt = 100) |> et(c(1, 8))
     .s <- as.data.frame(rxSolve(f(), .e))
     expect_equal(.s$tc[.s$time == 8], 4)
+    # the same dose as the last record
+    .s <- as.data.frame(rxSolve(f(), et(amt = 10) |> et(time = 4, amt = 100), addDosing = TRUE))
+    expect_equal(.s$tc[.s$time == 4], 4)
   })
 
   test_that("being on the crossed side at the first record is not a crossing", {
@@ -120,17 +123,6 @@ rxTest({
     expect_equal(.last$tDown, .down, tolerance = 1e-6)
   })
 
-  test_that("a crossing may depend on an earlier one", {
-    m <- rxode2({
-      d/dt(x) <- 1
-      a <- crossTime(x - 1, 1)
-      b <- crossTime(x - a - 1, 1)
-    })
-    .s <- rxSolve(m, et(c(0, 1.5, 3)))
-    expect_equal(.s$a[3], 1, tolerance = 1e-6)
-    expect_equal(.s$b[3], 2, tolerance = 1e-6)
-  })
-
   test_that("crossTime() is an ordinary prediction of a ui endpoint", {
     f <- function() {
       ini({
@@ -161,6 +153,7 @@ rxTest({
     }
     expect_error(f(), "direction")
     expect_error(suppressMessages(rxode2("d/dt(x) = -x; tc = crossTime(x, 1, 2, 3, 4)")), "syntax")
+    expect_error(suppressMessages(rxode2("d/dt(x) = 1; d/dt(y) = crossValue(x - 1, 1)")), "syntax")
     expect_error(
       rxSolve(.bolus(), et(amt = 100) |> et(c(1, 30)), method = "rk4s"),
       "adjoint"

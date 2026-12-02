@@ -36,31 +36,58 @@ static void rxCrossBaseline(int subj, const rxCrossProbeVal &p, double t) {
   }
 }
 
-// At the start of an interval (after any dose at xs): a dose that moved g
-// across crosses at xs, a fixed time.  The first probe of a subject only
-// records g.
+// Call site k (probe p at t, state y) crosses at t when g is across 0 from
+// its start; 1 when it did
+static int rxCrossJump(rxCrossState *st, const rxCrossProbeVal &p, int k, int neq,
+                       double t, double *y, double *out) {
+  if (!st->have || ISNAN(p.g(k)) || !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) return 0;
+  st->crossed = 1;
+  st->tau = t;
+  st->dot = R_PosInf;
+  st->m = p.m(k);
+  if (out != NULL) {
+    rxCrossFreeze(st->m, neq, y, out);
+  } else {
+    st->pending = rxCrossHasCopies(st->m);
+  }
+  return 1;
+}
+
+// At t (state y): a call site whose g is now across 0 from its start crosses
+// at t, a fixed time (a dose moved it, or another crossing at t changed it,
+// possibly in turn); then the others start from t.  The frozen states go into
+// out, or with out NULL at the end of the interval (the solver may not
+// restart at t).  clear drops the candidates the solver saw (an event changed
+// the state).  The first probe of a subject only records g.
+static void rxCrossAt(rx_solving_options_ind *ind, int subj, int neq, double t,
+                      double *y, double *out, bool clear, rxCrossProbeVal &p) {
+  for (int pass = 0; pass < 100; pass++) {
+    rxCrossProbe(ind, subj, t, y, p);
+    int any = 0;
+    for (int k = 1; k <= p.n; k++) {
+      rxCrossState *st = rxCrossGet(subj, k);
+      if (st == NULL || st->crossed) continue;
+      if (clear) st->cand.clear();
+      any |= rxCrossJump(st, p, k, neq, t, y, out);
+    }
+    if (!any) break;
+  }
+  rxCrossBaseline(subj, p, t);
+}
+
+// At the start of an interval (after any dose at xs)
 void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys) {
   bool changed = _rxCrossEndSubj != subj || (int)_rxCrossEnd.size() != neq ||
     !std::equal(ys, ys + neq, _rxCrossEnd.begin());
   static thread_local rxCrossProbeVal p;
-  rxCrossProbe(ind, subj, xs, ys, p);
-  int any = 0;
-  for (int k = 1; k <= p.n; k++) {
-    rxCrossState *st = rxCrossGet(subj, k);
-    if (st == NULL || st->crossed) continue;
-    if (changed) st->cand.clear();
-    if (!st->have || ISNAN(p.g(k)) || !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) continue;
-    st->crossed = 1;
-    st->tau = xs;
-    st->dot = R_PosInf;
-    st->m = p.m(k);
-    // the solver may not restart here: freeze at the end of the interval
-    st->pending = rxCrossHasCopies(st->m);
-    any = 1;
-  }
-  // a crossing here may give another call site its g
-  if (any) rxCrossProbe(ind, subj, xs, ys, p);
-  rxCrossBaseline(subj, p, xs);
+  rxCrossAt(ind, subj, neq, xs, ys, NULL, changed, p);
+}
+
+// After the last record (and its dose), whose state yp has no interval after
+// it: the frozen states go straight into it
+void rxCrossEnd(rx_solving_options_ind *ind, int subj, int neq, double xp, double *yp) {
+  rxCrossProbeVal p;
+  rxCrossAt(ind, subj, neq, xp, yp, yp, false, p);
 }
 
 // A dose crossed at xs: the frozen states take the values there; 1 when any
@@ -87,7 +114,8 @@ static double rxCrossFindAll(rx_solving_options_ind *ind, int subj, int neq, dou
   tau.assign((size_t)p1.n, NA_REAL);
   for (int k = 1; k <= p1.n; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
-    if (st == NULL || st->crossed || !st->have || ISNAN(p1.g(k))) continue;
+    // g missing at xout still leaves a crossing the solver saw
+    if (st == NULL || st->crossed || !st->have) continue;
     double t = rxCrossFindSite(ind, subj, k, neq, st, xs, ys, t0, xout, p1.g(k),
                                p1.dir(k), integ, used);
     tau[k - 1] = t;
@@ -134,8 +162,7 @@ int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
     t0 = best;
     std::copy(ys, ys + neq, y0.begin());
     if (best > xs) integ(y0.data(), xs, best);
-    rxCrossProbe(ind, subj, best, y0.data(), p0);
-    rxCrossBaseline(subj, p0, best);
+    rxCrossAt(ind, subj, neq, best, y0.data(), yout, false, p0);
   }
   rxCrossBaseline(subj, p1, xout);
   if (used && ind->delayHistOn) {

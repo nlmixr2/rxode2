@@ -81,13 +81,13 @@
     if (!inherits(.gw, "Basic")) {
       .gw <- symengine::S(as.character(.gw))
     }
-    # an earlier crossTime() inside g keeps its own states and time (indexed
+    # an earlier crossing inside g keeps its own states and time (indexed
     # in .fns each time: a list of Basics cannot be built)
     .fns <- tryCatch(symengine::function_symbols(.gw), error = function(e) NULL)
     .w <- integer(0)
     for (.i in seq_along(.fns)) {
       .fn <- .fns[[.i]]
-      if (startsWith(rxFromSE(.fn), "crossTime(")) {
+      if (any(startsWith(rxFromSE(.fn), paste0(.rxCrossFuns, "(")))) {
         .w <- c(.w, .i)
         .gw <- symengine::subs(.gw, .fns[[.i]], symengine::Symbol(paste0("rxCrossNestTmp", .i)))
       }
