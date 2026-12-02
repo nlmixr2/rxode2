@@ -1000,6 +1000,94 @@
 #' @noRd
 .rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
 
+#' One costate row of a VJP companion as a factored sum
+#'
+#' The row is `sum_i e[i] * L_i` (`e` the Jacobian column, `L_i` the costates).  It is expanded
+#' and regrouped as `o * (k1 * (L_a - L_b + ..) + k2 * (..))`: `o`, `k` a monomial of the states
+#' or a product of parameter-only factors `c` (the outer one is the one with fewer distinct
+#' values), `L_i` signed.  The same value up to
+#' floating-point reassociation, with each parameter-only factor a single subtree for the
+#' kernels' hoisting, equal costate differences shared and every `c * M` product computed once.
+#' @param e character vector, the entries `df_i/dy_j` or `df_i/dp` (by costate `i`)
+#' @param st base states
+#' @return list of `list(o, items)`, `items` a list of `list(k, i, sign)` (`i` 1-based costate
+#'   indices, `sign` +-1 each; `o`, `k` the outer and inner factors' texts); `NULL` if the row is not
+#'   representable (the caller then writes it unfactored)
+#' @noRd
+.rxAdjointVjpRow <- function(e, st) {
+  .nz <- which(!(e %in% c("0", "0.0", "")))
+  if (length(.nz) == 0L) {
+    return(list())
+  }
+  .ln <- sprintf("rx__vjpL_%d__", .nz - 1L)
+  # THETA[1] is not a symbol for symengine: THETA__rxbr1__ inside, back in the texts
+  .enc <- function(.x) gsub("([A-Za-z_.][A-Za-z0-9_.]*)\\[([0-9]+)\\]", "\\1__rxbr\\2__", .x)
+  .dec <- function(.x) gsub("([A-Za-z_.][A-Za-z0-9_.]*?)__rxbr([0-9]+)__", "\\1[\\2]", .x, perl = TRUE)
+  .tot <- tryCatch(
+    symengine::expand(base::Reduce(`+`, Map(function(.x, .l) symengine::S(.enc(.x)) * symengine::S(.l), e[.nz], .ln))),
+    error = function(err) NULL
+  )
+  if (is.null(.tot)) {
+    return(NULL)
+  }
+  .a <- if (identical(symengine::get_type(.tot), "Add")) symengine::get_args(.tot) else list(.tot)
+  if (length(.a) > 512L) {
+    return(NULL)
+  }
+  .isNum <- function(.x) symengine::get_type(.x) %in% c("Integer", "RealDouble", "Rational")
+  .txt <- function(.f) {
+    if (!length(.f)) {
+      return("")
+    }
+    .p <- base::Reduce(`*`, .f) # (rxFromSE() reads its argument's name)
+    .dec(rxode2::rxFromSE(.p))
+  }
+  .rows <- vector("list", length(.a))
+  for (.k in seq_along(.a)) {
+    .t <- .a[[.k]]
+    .f <- if (identical(symengine::get_type(.t), "Mul")) symengine::get_args(.t) else list(.t)
+    .f <- lapply(seq_along(.f), function(.i) .f[[.i]])
+    .isL <- vapply(
+      .f,
+      function(.x) identical(symengine::get_type(.x), "Symbol") && as.character(.x) %in% .ln,
+      logical(1)
+    )
+    if (sum(.isL) != 1L) {
+      return(NULL)
+    }
+    .num <- vapply(.f, .isNum, logical(1))
+    .k0 <- if (any(.num)) base::Reduce(`*`, .f[.num]) else symengine::S(1)
+    .sg <- if (startsWith(as.character(.k0), "-")) -1L else 1L
+    .mag <- if (.sg < 0L) -.k0 else .k0
+    .rest <- .f[!.isL & !.num]
+    .st <- vapply(.rest, function(.x) any(as.character(symengine::free_symbols(.x)) %in% st), logical(1))
+    .rows[[.k]] <- list(
+      l = match(as.character(.f[.isL][[1L]]), .ln),
+      sg = .sg,
+      m = .txt(.rest[.st]),
+      c = .txt(c(if (as.character(.mag) != "1") list(.mag), .rest[!.st]))
+    )
+  }
+  .mk <- vapply(.rows, function(.r) .r$m, "")
+  .ck <- vapply(.rows, function(.r) .r$c, "")
+  # the outer factor is the one with fewer distinct values (one product each); ties: the parameters
+  .out <- if (length(unique(.ck)) <= length(unique(.mk))) .ck else .mk
+  .inn <- if (identical(.out, .ck)) .mk else .ck
+  lapply(unique(.out), function(.o) {
+    .w <- which(.out == .o)
+    list(
+      o = .o,
+      items = lapply(unique(.inn[.w]), function(.k) {
+        .g <- .rows[.w[.inn[.w] == .k]]
+        .i <- .nz[vapply(.g, function(.r) .r$l, 1L)]
+        .s <- vapply(.g, function(.r) .r$sg, 1L)[order(.i)]
+        # canonical sums (costates ascending, the first one positive): equal sums are shared
+        list(k = .k, i = sort(.i), sign = if (.s[1L] < 0L) -.s else .s, neg = .s[1L] < 0L)
+      })
+    )
+  })
+}
+
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
 #'
 #' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
@@ -1017,24 +1105,65 @@
 .rxAdjointVjpText <- function(st, fxE, fpE, nCol = 1L) {
   .ns <- length(st)
   .nm <- function(.c, .k) if (.c == 0L) sprintf("rx__vjp%s_", .k) else sprintf("rx__vjp%s%d_", .k, .c)
+  # the unfactored sum (a row the factoring cannot represent)
   .sum <- function(.e, .c) {
     .nz <- which(!(.e %in% c("0", "0.0", "")))
     if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*", .nm(.c, "L"), .nz - 1L, "__", collapse = "+")
   }
+  # the factored row (.rxAdjointVjpRow()) for costate column .c
+  .fac <- function(.r, .c) {
+    if (!length(.r)) {
+      return("0")
+    }
+    .ls <- function(.g) {
+      .l <- sprintf("%s%s%d__", ifelse(.g$sign < 0L, "-", "+"), .nm(.c, "L"), .g$i - 1L)
+      .l <- paste(.l, collapse = "")
+      sub("^[+]", "", .l)
+    }
+    .grp <- function(.x) {
+      .p <- if (.x$neg) "-" else ""
+      if (nzchar(.x$k)) sprintf("%s(%s)*(%s)", .p, .x$k, .ls(.x)) else sprintf("%s(%s)", .p, .ls(.x))
+    }
+    # the terms joined with +, a leading - kept as the operator
+    .join <- function(.g) {
+      .j <- .g[1L]
+      for (.k in seq_along(.g)[-1L]) {
+        .j <- paste0(.j, if (startsWith(.g[.k], "-")) "" else "+", .g[.k])
+      }
+      .j
+    }
+    .t <- vapply(
+      .r,
+      function(.m) {
+        .g <- vapply(.m$items, .grp, "")
+        if (!nzchar(.m$o)) {
+          return(.join(.g))
+        }
+        .i <- if (length(.g) == 1L && !startsWith(.g, "-")) .g else paste0("(", .join(.g), ")")
+        sprintf("(%s)*%s", .m$o, .i)
+      },
+      ""
+    )
+    .join(.t)
+  }
+  .row <- function(.e) tryCatch(.rxAdjointVjpRow(.e, st), error = function(err) NULL)
   .cols <- seq_len(nCol) - 1L
+  .rx <- lapply(seq_len(.ns), function(j) .row(fxE[, j]))
+  .rp <- lapply(seq_len(ncol(fpE)), function(p) .row(fpE[, p]))
+  .line <- function(.r, .e, .c) if (is.null(.r)) .sum(.e, .c) else .fac(.r, .c)
   c(
     sprintf("d/dt(%s)=0", st),
     unlist(lapply(.cols, function(.c) {
       vapply(
         seq_len(.ns),
-        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
+        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .line(.rx[[j]], fxE[, j], .c)),
         character(1)
       )
     })),
     unlist(lapply(.cols, function(.c) {
       vapply(
         seq_len(ncol(fpE)),
-        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
+        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .line(.rp[[p]], fpE[, p], .c)),
         character(1)
       )
     }))
@@ -1627,13 +1756,15 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       pre = .p,
       src = c(
         .rxGpuDefines(),
+        # the on/off flags as doubles: the generated dydt multiplies the states by them
+        "#define RXG_ON_DOUBLE 1",
         sprintf("#include \"%s\"", normalizePath(paste0(.c, "l"), winslash = "/")),
         "#include <string.h>",
         "static _Thread_local rxg_ctx _rxkc;",
         sprintf("void %skset(const double *par, const int *on, double sh) {", .p),
         "  memset(&_rxkc, 0, sizeof(_rxkc));",
         "  memcpy(_rxkc.p0, par, sizeof(double)*RXG_NPAR); memcpy(_rxkc.p1, par, sizeof(double)*RXG_NPAR);",
-        "  memcpy(_rxkc.on, on, sizeof(int)*RXG_NEQ); _rxkc.curShift = sh;",
+        "  for (int i = 0; i < RXG_NEQ; i++) _rxkc.on[i] = on[i]; _rxkc.curShift = sh;",
         "}",
         sprintf("void %skcall(double t, double *y, double *dy) { rxg_dydt(t, y, dy, &_rxkc); }", .p),
         # this thread's context, then calls on it (no thread-local lookup per call)

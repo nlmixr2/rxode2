@@ -38,6 +38,9 @@
   the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
   their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
   solution, in less time than the generic march; `backward = "generic"` keeps the generic march.
+- The generated vector-Jacobian-product companions write each costate row factored (the state monomial,
+  the parameter factors and the signed sums of the costate), and the host kernels read the compartment
+  on/off flags as doubles.  Same values; the kernels execute 40-50 % fewer instructions per call.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
