@@ -700,6 +700,17 @@ static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind
   if (A.seedOk != NULL) A.seedOk[cSub] = 1;
 }
 
+// Point the pair state at one K set: pk zeroes and carries its pair rows, lean marks a set
+// without pairs
+static inline void rk4sSeedKSetPairs(rk4sPairCtx *pc, bool pk, bool lean, int nOut, rxAdjVec &oseed,
+                                     std::vector<double> &prow, std::vector<double> &porow) {
+  if (pk) {
+    std::fill(prow.begin(), prow.end(), 0.0);
+    if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
+  }
+  if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
+}
+
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until the
 // callback stops
 template <class RunSet>
@@ -726,11 +737,7 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     havePair = false;
     for (int k = 0; k < K; ++k) {
       const bool pk = pairs && k == pairSet && done;
-      if (pk) {
-        std::fill(prow.begin(), prow.end(), 0.0);
-        if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
-      }
-      if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = k != pairSet; }
+      rk4sSeedKSetPairs(pc, pk, k != pairSet, nOut, oseed, prow, porow);
       std::copy(cover.begin() + (size_t)k * nObs * nBase, cover.begin() + (size_t)(k + 1) * nObs * nBase, cv.begin());
       runSet(obsI, cv, g);
       std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
