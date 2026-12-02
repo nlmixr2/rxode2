@@ -1782,7 +1782,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out, 3 leanK (a lean text with several costate columns)
+    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
+    # 3 leanK (a lean text with several costate columns)
     .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
