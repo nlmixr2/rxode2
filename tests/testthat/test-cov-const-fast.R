@@ -9,8 +9,10 @@ rxTest({
   .ev <- function(wt, age) {
     .t <- c(0.5, 1, 2, 4, 8, 12, 24)
     do.call(rbind, lapply(seq_along(wt), function(i) {
-      rbind(data.frame(id = i, time = 0, evid = 1, amt = 100, cmt = "depot", WT = wt[i], AGE = age[i]),
-            data.frame(id = i, time = .t, evid = 0, amt = 0, cmt = NA, WT = wt[i], AGE = age[i]))
+      rbind(
+        data.frame(id = i, time = 0, evid = 1, amt = 100, cmt = "depot", WT = wt[i], AGE = age[i]),
+        data.frame(id = i, time = .t, evid = 0, amt = 0, cmt = NA, WT = wt[i], AGE = age[i])
+      )
     }))
   }
 
@@ -18,9 +20,14 @@ rxTest({
     test_that(paste("constant covariates in the data equal subject covariates,", .int), {
       .d <- .ev(c(60, 75, 90), c(30, 40, 50))
       .a <- rxSolve(.mod, .d, params = c(ka = 1), covsInterpolation = .int, returnType = "data.frame")
-      .b <- rxSolve(.mod, .d[, c("id", "time", "evid", "amt", "cmt")], params = c(ka = 1),
-                    iCov = data.frame(id = 1:3, WT = c(60, 75, 90), AGE = c(30, 40, 50)),
-                    covsInterpolation = .int, returnType = "data.frame")
+      .b <- rxSolve(
+        .mod,
+        .d[, c("id", "time", "evid", "amt", "cmt")],
+        params = c(ka = 1),
+        iCov = data.frame(id = 1:3, WT = c(60, 75, 90), AGE = c(30, 40, 50)),
+        covsInterpolation = .int,
+        returnType = "data.frame"
+      )
       expect_identical(.a$cp, .b$cp)
     })
   }
@@ -29,9 +36,14 @@ rxTest({
     .d <- .ev(c(60, 75), c(30, 40))
     .d$AGE <- .d$AGE + 0.5 * .d$time
     .a <- rxSolve(.mod, .d, params = c(ka = 1), covsInterpolation = "linear", returnType = "data.frame")
-    .b <- rxSolve(.mod, .d[, c("id", "time", "evid", "amt", "cmt", "AGE")], params = c(ka = 1),
-                  iCov = data.frame(id = 1:2, WT = c(60, 75)), covsInterpolation = "linear",
-                  returnType = "data.frame")
+    .b <- rxSolve(
+      .mod,
+      .d[, c("id", "time", "evid", "amt", "cmt", "AGE")],
+      params = c(ka = 1),
+      iCov = data.frame(id = 1:2, WT = c(60, 75)),
+      covsInterpolation = "linear",
+      returnType = "data.frame"
+    )
     expect_equal(.a$cp, .b$cp, tolerance = 1e-8)
   })
 
