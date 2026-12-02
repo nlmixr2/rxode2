@@ -1480,7 +1480,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   if (!_esEv3On() || _rxEsNState * (1 + _rxEsNParam) > neq) return 0;
   int ns = _rxEsNState, np = _rxEsNParam, n3 = _rxEsNParam3;
   size_t n = _esEv3Size(ns, np, n3);
-  tr->buf = (double*) calloc(n, sizeof(double));
+  tr->buf = (double*) rxMemCalloc(fixed, n, sizeof(double));
   if (tr->buf == NULL) return 0;
   d3FEs(id, xout, y, tr->buf);
   const double *h = tr->buf + 4 * (size_t)ns * n3;
@@ -1495,7 +1495,7 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
     return 0;
   }
   if (dLagEs != NULL) {
-    tr->bufL = (double*) calloc(n, sizeof(double));
+    tr->bufL = (double*) rxMemCalloc(fixed, n, sizeof(double));
     if (tr->bufL != NULL) rxEsLag((t_dLag) d3FEs, id, xout, y, tr->bufL);
   }
   return 1;
@@ -1612,7 +1612,7 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
   int ns = tr->ns, c1 = tr->c1, ok;
   double *save = NULL;
   if (ir != NULL) {
-    save = (double*) malloc((size_t)neq * sizeof(double));
+    save = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
     if (save == NULL) return 0;
     memcpy(save, IR, (size_t)neq * sizeof(double));
     memcpy(IR, ir, (size_t)neq * sizeof(double));
@@ -1683,7 +1683,7 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
   }
   if (!mv) return 0;
   size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
-  double *sb = (double*) calloc(2 * n1 + 5 * (size_t)neq, sizeof(double));
+  double *sb = (double*) rxMemCalloc(fixed, 2 * n1 + 5 * (size_t)neq, sizeof(double));
   if (sb == NULL) return 0;
   *sbp = sb;
   for (int j = 0; j < 2; j++) {
@@ -1736,7 +1736,7 @@ static void _esEv3Jump(const _esEv3Tr *tr, int id, double xout, double *yp, doub
 
 // a copy of yp plus the deferred first-order jumps (the true state)
 static inline double *_esEv3Copy(rx_solving_options_ind *ind, double *yp, int neq) {
-  double *y = (double*) malloc((size_t)neq * sizeof(double));
+  double *y = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
   if (y == NULL) return NULL;
   memcpy(y, yp, (size_t)neq * sizeof(double));
   if (ind->esHasPending && ind->esPendingJump != NULL) {
@@ -1756,7 +1756,7 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
   if (y0 == NULL || !_esEv3Load(&tr, id, xout, y0, neq)) return;
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
-  double *b = (double*) calloc(2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
+  double *b = (double*) rxMemCalloc(fixed, 2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *L2 = F1 + n1, *F2 = L2 + n2;
@@ -1882,7 +1882,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
-  double *b = (double*) calloc(3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
+  double *b = (double*) rxMemCalloc(fixed, 3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
   int K = (kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1);
   if (b != NULL && y1 != NULL) {
@@ -2098,7 +2098,7 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
   if (dydtEs == NULL) return NULL;
   // ev3: also the pre-event hierarchy and infusion rates
   int _ev3 = _esEv3On();
-  double *_pre = (double*) calloc((size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
+  double *_pre = (double*) rxMemCalloc(fixed, (size_t)neq * (_ev3 ? 3 : 1), sizeof(double));
   if (_pre != NULL) {
     int _esNj[2]; _esNj[0] = neq; _esNj[1] = id;
     dydtEs(_esNj, xout, yp, _pre);
