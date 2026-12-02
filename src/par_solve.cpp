@@ -2189,6 +2189,31 @@ static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
   return whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0));
 }
 
+// Whether refreshLagTimesIfNeeded() re-evaluates the lag of record `raw` at
+// xout: a compartment dose (mtime records are retimed by
+// recomputeMtimeIfNeeded()) timed by its own lag (isDoseTimedByOther()) whose
+// data time is xout.  Only at the dose's data time does yp hold the state the
+// lag is a function of; updating before or after it would use a different
+// state (e.g. pushing a pending dose forward on every observation).
+static inline int lagRefreshDue(rx_solving_options_ind *ind, int raw, double xout) {
+  int evid = getEvid(ind, raw);
+  if (!isCmtDose(evid)) return 0;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (isDoseTimedByOther(ind, raw, whI, wh0)) return 0;
+  return isSameTime(getAllTimes(ind, raw), xout);
+}
+
+// Whether refreshLagTimesIfNeeded() would re-evaluate any lag at xout
+static inline int lagRefreshPending(rx_solve *rx, rx_solving_options_ind *ind,
+                                    int nextI, double xout) {
+  if (!(rx->needSort & needSortAlag)) return 0;
+  for (int j = nextI; j < ind->n_all_times; j++) {
+    if (lagRefreshDue(ind, ind->ix[j], xout)) return 1;
+  }
+  return 0;
+}
+
 static inline int refreshLagTimesIfNeeded(rx_solve *rx,
                                           rx_solving_options_ind *ind,
                                           double *yp, int nextI,
@@ -2205,24 +2230,15 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   ind->curShift = 0.0;
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    int evid = getEvid(ind, raw);
-    // only compartment doses have an alag(); mtime records are retimed by
-    // recomputeMtimeIfNeeded()
-    if (!isCmtDose(evid)) continue;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
     // a fixed-rate stop moves with its start (refreshRateInfusionStop())
-    if (isDoseTimedByOther(ind, raw, whI, wh0)) continue;
+    if (!lagRefreshDue(ind, raw, xout)) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
     // Set ind->idx to j (ix[] position) so _update_par_ptr reads covariates at the
     // correct event position (getValue uses y[ind->ix[ind->idx]] = y[raw]).
     ind->idx = j;
     ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
     double rawTime = getAllTimes(ind, raw);
-    // Only recompute a dose's lag when the solver is exactly at the dose's original
-    // (raw) time. At that moment yp holds the state at rawTime, giving the correct
-    // lag = f(state at dosing time). Updating before or after the raw time would use
-    // a different state (e.g. pushing a pending dose forward on every observation).
-    if (!isSameTime(rawTime, xout)) continue;
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
       refreshedLagTime(rx, op, ind, raw, cmt, rawTime, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
@@ -8903,8 +8919,13 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     // the subject's first record (newind == 1) closes a segment too, so the
     // integration after it sees newind == 2
     bool is_first = is_obs && ind->_newind == 1;
-    // a lagged dose's knot (evid 8) closes one too, where its covariates start
-    bool need_seg = is_obs && (is_last || is_first || !isPassObsEs(this_evid));
+    // A lagged dose's knot (evid 8) closes one too, where its covariates start.
+    // So does an observation where handleEvid1() reads a running modeled rate or
+    // duration again, or where a dose's alag() is evaluated again, so that both
+    // run there as they do in ind_dop0.
+    bool refresh = is_obs && (modeledRereadPending(rx, ind, i) ||
+                              lagRefreshPending(rx, ind, i + 1, xout));
+    bool need_seg = is_obs && (is_last || is_first || refresh || !isPassObsEs(this_evid));
 
     if (is_obs && !need_seg) {
       // Pure observation interior to a segment.
