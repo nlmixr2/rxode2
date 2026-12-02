@@ -2428,6 +2428,35 @@ rxTest({
     }
   })
 
+  # A fast absorption (ka = 2000): the depot falls below atol and liblsoda keeps taking Adams steps with
+  # h ka ~ 10, outside the Adams stability interval (its error and stiffness tests weigh the depot by
+  # atol).  Their exact transpose amplifies the depot's costate without bound (d central / d lka 21.65
+  # instead of -0.0136 at tol 1e-8), so liblsodaadj solves that subject with dop853s; the sensitivities
+  # then match finite differences (at 1e-6 the growth stays small and liblsodaadj is kept and right).
+  # At ka = 1.2 the subject keeps liblsodaadj (not dop853s's numbers).
+  test_that("liblsodaadj: Adams steps outside their stability interval fall back to dop853s", {
+    skip_on_cran()
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
+    .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
+    .ev <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) %>% et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    for (.lka in c(log(2000), log(1.2))) {
+      .p <- c(lka = .lka, lcl = log(3), lv = log(30))
+      .fd <- .adjFd(.txt, .ev, .p)
+      for (.tol in c(1e-6, 1e-8)) {
+        .solve <- function(m) as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
+        .a <- .solve("liblsodaadj")
+        .d <- .solve("dop853s")
+        for (.cn in names(.fd)) {
+          expect_lt(max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4), 1e3 * .tol, label = paste(.lka, .tol, .cn))
+        }
+        .sens <- grep("rx__sens", names(.a), value = TRUE)
+        # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
+        if (.lka > 1 && .tol < 1e-7) expect_identical(.a[, .sens], .d[, .sens])
+        if (.lka < 1) expect_false(identical(.a[, .sens], .d[, .sens]))
+      }
+    }
+  })
+
   test_that("in-engine dop54s / dp54s / vern98s (explicit-RK tableau additions)", {
     skip_on_cran()
 
