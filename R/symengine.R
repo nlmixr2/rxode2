@@ -3632,10 +3632,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' @export
 rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), parent = parent.frame()) {
   # a symengine literal 0 (most derivatives) is "0": skip the setup below; the name is
-  # looked up where the general path looks first
+  # looked up where the general path looks first (the caller's frame, not `parent`)
   .sx <- substitute(x)
   if (is.name(.sx)) {
-    .v0 <- get0(as.character(.sx), envir = parent, inherits = TRUE)
+    .v0 <- get0(as.character(.sx), envir = parent.frame(), inherits = TRUE)
     if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) {
       return("0")
     }
