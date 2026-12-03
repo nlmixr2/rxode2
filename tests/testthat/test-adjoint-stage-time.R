@@ -20,7 +20,9 @@ rxTest({
   )
   for (.cn in names(.cases)) {
     for (.ip in c("locf", "linear")) {
-      if (.cn == "time" && .ip == "locf") next
+      if (.cn == "time" && .ip == "locf") {
+        next
+      }
       test_that(paste("discrete adjoint: stiff stages read their own time,", .cn, .ip), {
         skip_on_cran()
         .txt <- .cases[[.cn]]
