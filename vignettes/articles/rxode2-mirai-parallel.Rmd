@@ -208,6 +208,7 @@ tasks <- lapply(seq_along(reps), function(i) {
 | Guideline | Reasoning |
 |-----------|-----------|
 | Chunk size ~ total_subjects / (2 x ndaemons) | Keeps daemons busy without under-utilizing them |
+| Omit `chunkSize` to size chunks from free RAM | The automatic size shares the free RAM among the `parallel` daemons, each also paying for its own R session |
 | Start with `parallel = 4` for 4-core machines | Match physical cores; OpenMP within each chunk uses 1 thread by default in daemon processes |
 | Avoid `chunkSize = 1` | Per-chunk mirai overhead outweighs any parallelism gain |
 | Profile before tuning | `system.time(rxSolve(...))` is the fastest way to find the sweet spot |
