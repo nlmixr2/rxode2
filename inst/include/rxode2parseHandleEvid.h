@@ -1451,8 +1451,8 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,
                               double xout, double *yp, double *IR, double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam;
-  double *B = (double*) calloc((size_t)ns * np, sizeof(double));
-  double *FB = (double*) calloc((size_t)ns * np, sizeof(double));
+  double *B = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  double *FB = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (B != NULL && FB != NULL) {
     if (dF != NULL) dF(id, xout, yp, FB);
     if (_esSSDDurOffCmt == cmt) {
@@ -2398,7 +2398,7 @@ static inline int handle_evid(int evid, int neq,
       if (_esSSFOffCmt == cmt && tmp < 0.0 && ind->idx < 0 && _rxEsActive && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dF != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
-        double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
+        double *_esFB = (double*) rxMemCalloc(fixed, (size_t)_ns * _np, sizeof(double));
         if (_esFB != NULL) {
           dF(id, _esSSFT0, yp, _esFB);
           for (int _p = 0; _p < _np; _p++) {
