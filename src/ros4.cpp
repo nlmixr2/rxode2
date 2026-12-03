@@ -34,7 +34,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
     return;
   }
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -229,7 +229,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (ind->wh0 == EVID0_OFF){
           ind->solve[ind->cmt] = op->inits[ind->cmt];
         }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         stepper_initialized = false;
       }
@@ -256,7 +256,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_ros4(rx_solve *rx, int solveid,

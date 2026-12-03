@@ -442,9 +442,25 @@
   out, with its sensitivities, is not tested for convergence and keeps its
   value from just before the steady-state dose, so an AUC compartment no
   longer runs the advance to `maxSS` (#1797).
+- `rxSolve()` spends less time per subject outside integration: each
+  subject's solve is timed with a monotonic clock read in user space instead
+  of `clock()`, a system call, and the subject array is zeroed once per solve
+  and reused by the next solve of the same size.  A
+  100,000-subject solve of a one-state model is about twice as fast (#1745).
+
+- `rxSolve()` now leaves `indOwnAlloc` to the model by default (`NA`, as
+  `rxControl()` documents): only a model that uses `evid_()`, `bolus()`,
+  `tte()` or another event-pushing function gets per-subject arrays, so other
+  models skip a per-subject allocation and free (#1745).
 
 ## Bug fixes
 
+- `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
+  multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
+  the integrator continued from its history across the event (off by half
+  the amount or more in a one-compartment example).  rxode2 5.1.8 has the
+  same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
+  every solver always restarts after an event and at an `mtime()` record.
 - `"ros4"` keeps its order 4 when the right-hand side depends on time,
   through `t` in `d/dt()` or an interpolated covariate.  It was first order
   there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
@@ -956,8 +972,7 @@
   do at a dose.  A time window in the model that started at an `mtime()`
   record was stepped over: an input switched on for 0.05 time units there
   was missed entirely.  It is now caught at the default tolerances and at
-  tight ones.  With `istateReset = FALSE` the solver restarts neither at a
-  dose nor at an `mtime()` record, and such a window can still be missed.
+  tight ones.
   Plain observation records are still stepped past and interpolated;
   results at doses move within the tolerances.
 - With `rxSolve(..., nonmem = TRUE)`, `f()`, `rate()` and `dur()` of an
@@ -968,6 +983,17 @@
   `time` as the time of the dose record it repeats, as NONMEM evaluates
   `ALAG1`; by default it still reads the actual time of the `addl` dose
   (#1583).
+- An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
+  longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
+  after an `mtime()` no longer reads as an `alag()`; the marks now do not
+  depend on the order of the statements.  With the marks cleared, as in
+  5.1.8, a state-dependent `alag()` was not evaluated again at its dose's
+  data time and a state-dependent `dur()` or `rate()` was not computed again
+  at its dose: both kept the value from the initial state.
+- A state-dependent `alag()` on a fixed-rate infusion (a positive `rate` in
+  the data) is now evaluated at the dose's data time with the state there, as
+  for a bolus, and the infusion's stop moves with its start.  It read the
+  initial state, so the infusion ran where the initial state put it.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such
@@ -981,6 +1007,13 @@
 - A nesting variable with no levels in the data, such as an occasion factor
   that is `NA` in every row, is now an error naming it instead of a model
   syntax error.
+- `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
+  every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
+  `delay()` default, now re-evaluate a state-dependent `alag()` at an
+  observation, and read modeled rates and durations again at each data
+  record, as the other methods do.  They integrated through observations
+  without handling them, so a lag that reads the state at its dose's data
+  time could read the state of an earlier record.
 
 ### Steady state
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
@@ -1461,6 +1494,11 @@
   inter-occasion variability goes through it.
 ### Symbolic derivatives
 
+- `rxS()` evaluates a comparison or logical operator whose operands are
+  all numbers (`5 > 1` is 1), and an `ifelse()` whose condition is a number
+  is its branch.  A constant branch (`ifelse(kbase > 1, 3, 4)` with
+  `kbase <- 5`) simplifies to its value (`3`) instead of staying as
+  `4*(1-(5>1))+3*(5>1)` in every model and derivative built from it.
 - The C translator behind `rxFromSE()`/`rxToSE()` now writes numbers as R
   does (`1e+05`, `1e-04`) and no longer answers for text the R translator
   constant-folds differently, so both give the same output.

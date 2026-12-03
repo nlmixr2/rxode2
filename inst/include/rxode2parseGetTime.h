@@ -415,6 +415,46 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   return op;
 }
 
+// the solving options when updateModeledRates() reads running modeled
+// infusions again after the record at sorted position i, with *dataRec set as
+// rereadDataRecord() gives it; NULL when it reads none there
+static inline rx_solving_options *modeledRereadStart(rx_solve *rx, rx_solving_options_ind *ind,
+                                                     int i, int *dataRec) {
+  rx_solving_options *op = modeledRereadOp(rx, ind, i);
+  if (op == NULL) return NULL;
+  *dataRec = rereadDataRecord(ind, ind->ix[i]);
+  if (!*dataRec && !rx->nonmem) return NULL;
+  return op;
+}
+
+// the rate of the modeled infusion started by dose d when updateModeledRates()
+// reads it again after the record at sorted position i, setting its start
+// record, kind and compartment; 0 when it does not
+static inline double modeledRereadRunning(rx_solve *rx, rx_solving_options_ind *ind, int i,
+                                          int d, int dataRec, int ncmt,
+                                          int *on, int *kind, int *cmt) {
+  int raw = ind->ix[i];
+  *on = ind->idose[d];
+  *cmt = -1;
+  if (!dataRec && *on != raw) return 0.0;
+  *kind = modeledInfusionKind(ind, *on, cmt);
+  if (!modeledRereadKind(rx, *kind)) return 0.0;
+  return modeledRunningRate(ind, i, *on, ind->timeThread[raw], ncmt, *cmt);
+}
+
+// whether updateModeledRates() reads a running modeled infusion again after
+// the record at sorted position i
+static inline int modeledRereadPending(rx_solve *rx, rx_solving_options_ind *ind, int i) {
+  int dataRec = 0;
+  rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
+  if (op == NULL) return 0;
+  int ncmt = op->neq + op->extraCmt, on = -1, kind = 0, cmt = -1;
+  for (int d = 0; d < ind->ndoses; ++d) {
+    if (modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt) != 0.0) return 1;
+  }
+  return 0;
+}
+
 // rxode2#1586: a modeled rate or duration is re-read at each data record
 // until its amount is delivered; a new rate moves the end, a new duration
 // moves the end to start + duration.  Called after the record at sorted
@@ -427,20 +467,15 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
 // the rate of the dose, which their d(rate)/dp forcing assumes.
 static inline int updateModeledRates(rx_solve *rx, rx_solving_options_ind *ind,
                                            int i, double *yp, double *InfusionRate) {
-  rx_solving_options *op = modeledRereadOp(rx, ind, i);
+  int dataRec = 0;
+  rx_solving_options *op = modeledRereadStart(rx, ind, i, &dataRec);
   if (op == NULL) return 0;
-  int raw = ind->ix[i];
-  double tNow = ind->timeThread[raw];
-  int dataRec = rereadDataRecord(ind, raw);
-  if (!dataRec && !rx->nonmem) return 0;
+  double tNow = ind->timeThread[ind->ix[i]];
   int ncmt = op->neq + op->extraCmt;
   int j = -2, ret = 0;
   for (int d = 0; d < ind->ndoses; ++d) {
-    int on = ind->idose[d], cmt = -1;
-    if (!dataRec && on != raw) continue;
-    int kind = modeledInfusionKind(ind, on, &cmt);
-    if (!modeledRereadKind(rx, kind)) continue;
-    double rOld = modeledRunningRate(ind, i, on, tNow, ncmt, cmt);
+    int on = -1, kind = 0, cmt = -1;
+    double rOld = modeledRereadRunning(rx, ind, i, d, dataRec, ncmt, &on, &kind, &cmt);
     if (rOld == 0.0) continue;
     if (j == -2) j = rx->nonmem ? rereadNextRecord(ind, i) : i;
     int moved = modeledReread(ind, kind, j, on, cmt, rOld, tNow, yp, InfusionRate);
@@ -611,19 +646,26 @@ static inline void handleInfusionGetStartOfInfusionIndex(int *startIdx, int *end
     handleInfusionStartDefault(startIdx, endIdx, amt, idx, rx, op, ind);
 }
 
+// The state alag() reads while the timeline is sorted, before the solve: the
+// subject's first solve row, which holds its initial state, or NA without ODE
+// states
+static inline double *sortLagState(rx_solve *rx, rx_solving_options *op,
+                                   rx_solving_options_ind *ind) {
+  return (op->neq > 0) ? ind->solve : rx->ypNA;
+}
+
 // The lagged start time of the infusion that starts at dose number infBidx,
 // alag() read at its record with doseAtRecord, otherwise with the covariates
-// of the record being timed
+// of the record being timed, and with the state yp
 static inline double getInfusionStartLag(int infBidx, rx_solve *rx, rx_solving_options *op,
-                                         rx_solving_options_ind *ind) {
+                                         rx_solving_options_ind *ind, double *yp) {
   int oIdx = ind->idx;
   if (rx->doseAtRecord) ind->idx = getSortedPosition(ind, ind->idose[infBidx]);
   // To the correct lag time, we need to make sure the steady state flags are not set...
   int wh0 = ind->wh0;
   int wh, cmt, wh100, whI;
   getWh(getEvid(ind, ind->idose[infBidx]), &wh, &cmt, &wh100, &whI, &(ind->wh0));
-  double tB = getLag(ind, ind->id, ind->cmt, getAllTimes(ind, ind->idose[infBidx]),
-                     (op->neq > 0) ? ind->solve : rx->ypNA);
+  double tB = getLag(ind, ind->id, ind->cmt, getAllTimes(ind, ind->idose[infBidx]), yp);
   ind->wh0 = wh0;
   ind->idx = oIdx;
   return tB;
@@ -653,11 +695,10 @@ static inline double getInfusionDurTime(int idx, rx_solve *rx, rx_solving_option
                                         rx_solving_options_ind *ind) {
   int infBidx = rx->doseAtRecord ? getInfusionStartDose(idx, rx, op, ind) : -1;
   if (infBidx != -1) {
-    return getInfusionStartLag(infBidx, rx, op, ind) +
+    return getInfusionStartLag(infBidx, rx, op, ind, sortLagState(rx, op, ind)) +
       getAllTimes(ind, idx) - getAllTimes(ind, ind->idose[infBidx]);
   }
-  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx),
-                (op->neq > 0) ? ind->solve : rx->ypNA);
+  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx), sortLagState(rx, op, ind));
 }
 
 // F*amt of the fixed-duration infusion record at ind->idx, whose F scales the
@@ -682,14 +723,16 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
   return getAmt(ind, id, cmt, amt, xout, yp);
 }
 
-static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind) {
+// The lagged time of fixed-rate infusion record idx, alag() reading the state
+// yp: a start's own lag, a stop its start's lagged time plus F*duration
+static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_options *op,
+                                        rx_solving_options_ind *ind, double *yp) {
   if (ind->wh0 == EVID0_RATEADJ) {
     return getAllTimes(ind, idx);
   }
   double amt = getDose(ind, idx);
   if (amt > 0) {
-    return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx),
-                  (op->neq > 0) ? ind->solve : rx->ypNA);
+    return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx), yp);
   } else if (amt < 0) {
     int infEidx = getDoseNumberFromIndex(ind, idx);
     if (infEidx == -1){
@@ -705,7 +748,7 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     rx_solve *rxp = (ind->rx ? ind->rx : &rx_global);
     // the stop is the start's lagged time plus F*duration, with f() read at
     // the start's record, and alag() too with doseAtRecord
-    double tB = getInfusionStartLag(infBidx, rx, op, ind);
+    double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
     int oIdx = ind->idx;
     ind->idx = getDoseRecordIdx(ind, ind->idose[infBidx]);
     double f = getAmtAtRecord(ind, ind->idose[infBidx], 1.0, rxp->ypNA);
@@ -747,14 +790,13 @@ static inline double getTimeCalculateInfusionTimes(int idx, rx_solve *rx, rx_sol
     handleTurnOnModeledRate(idx, rx, op, ind);
     break;
   case EVIDF_INF_RATE:
-    return handleInfusionItem(idx, rx, op, ind);
+    return handleInfusionItem(idx, rx, op, ind, sortLagState(rx, op, ind));
     break;
   case EVIDF_INF_DUR:
     return getInfusionDurTime(idx, rx, op, ind);
   }
   // Sort-time lag for start/bolus events: use per-subject initial state
-  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind,idx),
-                (op->neq > 0) ? ind->solve : rx->ypNA);
+  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind,idx), sortLagState(rx, op, ind));
 }
 
 static inline double getTime__(int idx, rx_solving_options_ind *ind, int update) {
@@ -777,7 +819,7 @@ static inline double getTime__(int idx, rx_solving_options_ind *ind, int update)
     //
     if (update == 0) {
       if (ind->whI == EVIDF_INF_RATE) {
-        return handleInfusionItem(idx, rx, op, ind);
+        return handleInfusionItem(idx, rx, op, ind, sortLagState(rx, op, ind));
       }
       if (ind->whI == EVIDF_INF_DUR) {
         return getInfusionDurTime(idx, rx, op, ind);
@@ -790,8 +832,7 @@ static inline double getTime__(int idx, rx_solving_options_ind *ind, int update)
     }
   }
   // Use per-subject initial state for sort-time lag; runtime uses timeThread[] directly
-  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx),
-                (op->neq > 0) ? ind->solve : rx->ypNA);
+  return getLag(ind, ind->id, ind->cmt, getAllTimes(ind, idx), sortLagState(rx, op, ind));
 }
 
 static inline double getTime_(int idx, rx_solving_options_ind *ind) {
