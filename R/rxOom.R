@@ -305,7 +305,6 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   )
   .outFiles <- character(.nChunks)
   .paramFiles <- character(.nChunks)
-  .cumSub <- 0L
 
   # Control args forwarded to each chunk rxSolve call (strip OOM-specific fields)
   .fwdCtlArgs <- as.list(.ctl)
@@ -609,48 +608,6 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
-  # Normalize: ensure id column is always present so chunks can be rbind'd.
-  # Single-subject solves drop the id column; stamp it back from .chunkIds.
-  .normalizeResult <- function(.result, .chunkIds) {
-    .df <- as.data.frame(.result)
-    if (!("id" %in% names(.df))) {
-      .nPerSub <- nrow(.df) %/% max(length(.chunkIds), 1L)
-      .df <- cbind(id = rep(.chunkIds, each = .nPerSub), .df)
-    }
-    .df
-  }
-
-  .writeResult <- function(.result, .chunkIds) {
-    .df <- .normalizeResult(.result, .chunkIds)
-    if (.rxOomHasArrow()) {
-      .f <- tempfile(fileext = ".parquet")
-      arrow::write_parquet(.df, .f)
-    } else {
-      .f <- tempfile(fileext = ".rds")
-      saveRDS(.df, .f)
-    }
-    .f
-  }
-
-  # Persist the per-subject parameter table (res$params) for one chunk. The id
-  # column is stamped from .chunkIds so the chunk param tables concatenate
-  # cleanly (single-subject solves drop the id column).
-  .writeParams <- function(.result, .chunkIds) {
-    .pars <- tryCatch(as.data.frame(.result$params), error = function(e) NULL)
-    if (is.null(.pars) || nrow(.pars) == 0L) {
-      return(NA_character_)
-    }
-    .pars <- .rxOomParamsIds(.pars, .chunkIds)
-    if (.rxOomHasArrow()) {
-      .f <- tempfile(fileext = ".parquet")
-      arrow::write_parquet(.pars, .f)
-    } else {
-      .f <- tempfile(fileext = ".rds")
-      saveRDS(.pars, .f)
-    }
-    .f
-  }
-
   .extractChunkEvents <- function(.chunkIds) {
     if (inherits(events, "rxEtFile")) {
       .rxEtFileReadChunk(events, .chunkIds)
@@ -665,126 +622,85 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     }
   }
 
+  # One chunk's subjects, events, parameter rows and residual draws.
+  .offsets <- c(0L, cumsum(lengths(.chunkList)))
+  .chunkInputs <- function(.i) {
+    .ids <- .chunkList[[.i]]
+    .first <- .offsets[.i] + 1L
+    .n <- length(.ids)
+    list(
+      ids = .ids,
+      first = .first,
+      events = .extractChunkEvents(.ids),
+      params = if (!is.null(.preDrawnParams)) {
+        .preDrawnParams[.preDrawnSlice(.first, .n), , drop = FALSE]
+      } else {
+        .paramsSlice(.first, .n)
+      },
+      sigma = if (!is.null(.preDrawnSigma)) {
+        .preDrawnSigma[.sigmaSlice(.first, .n), , drop = FALSE]
+      }
+    )
+  }
+
   if (.useMirai) {
-    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
-    mirai::daemons(.nDaemons)
-    on.exit(mirai::daemons(0), add = TRUE)
     # Resolve the backend in the parent (where the rxode2.oom.backend option
     # lives) and forward it to the daemons: the option for faithful propagation,
-    # and the already-resolved write decision because a daemon's rxode2 may
-    # predate the .rxOomHasArrow() helper.
-    .backendOpt <- .rxOomBackendOpt()
-    .useArrowWrite <- .rxOomHasArrow()
-    .mainTmp <- tempdir()
-    .droppedCtl <- character(0)
-    .daemonVer <- character(0)
-    .collect <- function(.i, .r) {
-      if (inherits(.r, "miraiError") || inherits(.r, "errorValue") || is.null(.r$file)) {
-        stop(
-          sprintf(
-            "parallel chunk %d failed in a mirai daemon: %s",
-            .i,
-            tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
-          ),
-          call. = FALSE
-        )
-      }
-      .outFiles[.i] <<- .r$file
-      .paramFiles[.i] <<- if (is.null(.r$paramFile)) NA_character_ else .r$paramFile
-      .manifest$nrows[.i] <<- .r$nrows
-      .droppedCtl <<- unique(c(.droppedCtl, .r$dropped))
-      if (!is.null(.r$rxVersion)) {
-        .daemonVer <<- unique(c(.daemonVer, .r$rxVersion))
-      }
-      if (is.null(.manifest$inits) && !is.null(.r$inits)) {
-        .manifest$inits <<- .r$inits
-      }
-    }
-    # Each task is sent only its own chunk, and at most 2 tasks per daemon are
-    # in flight, so neither a daemon nor the parent holds every chunk's inputs.
-    .window <- 2L * .nDaemons
-    .tasks <- vector("list", .nChunks)
-    .next <- 1L
-    for (.i in seq_len(.nChunks)) {
-      .nThis <- length(.chunkList[[.i]])
-      .tasks[[.i]] <- .rxOomMiraiSubmit(list(
-        .modelObj = .modelObj,
-        .chunkEv = .extractChunkEvents(.chunkList[[.i]]),
-        .chunkIds = .chunkList[[.i]],
-        .chunkParams = if (!is.null(.preDrawnParams)) {
-          .preDrawnParams[.preDrawnSlice(.cumSub + 1L, .nThis), , drop = FALSE]
-        } else {
-          .paramsSlice(.cumSub + 1L, .nThis)
-        },
-        .chunkSigma = if (!is.null(.preDrawnSigma)) {
-          .preDrawnSigma[.sigmaSlice(.cumSub + 1L, .nThis), , drop = FALSE]
-        },
-        .inits = inits,
-        .fwdCtlArgs = .fwdCtlArgs,
-        .mainTmp = .mainTmp,
-        .backendOpt = .backendOpt,
-        .useArrowWrite = .useArrowWrite,
-        .paramsIds = .rxOomParamsIds
-      ))
-      .cumSub <- .cumSub + .nThis
-      while (.i - .next + 1L >= .window) {
-        .collect(.next, .tasks[[.next]][])
-        .tasks[.next] <- list(NULL)
-        .next <- .next + 1L
-      }
-    }
-    while (.next <= .nChunks) {
-      .collect(.next, .tasks[[.next]][])
-      .tasks[.next] <- list(NULL)
-      .next <- .next + 1L
-    }
-    .cumSub <- 0L
-    # Never silent: the chunks were solved under different settings than were
-    # asked for, and which ones is not something a user could work out from the
-    # result.
-    if (length(.droppedCtl) > 0L) {
-      warning(
-        sprintf(
-          "parallel chunks ignored %s: the rxode2 the mirai daemons loaded (%s) does not have %s",
-          paste0("'", .droppedCtl, "'", collapse = ", "),
-          paste(.daemonVer, collapse = ", "),
-          if (length(.droppedCtl) == 1L) "it" else "them"
-        ),
-        call. = FALSE
+    # and the already-resolved write decision.
+    .common <- list(
+      .modelObj = if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object),
+      .inits = inits,
+      .fwdCtlArgs = .fwdCtlArgs,
+      .mainTmp = tempdir(),
+      .backendOpt = .rxOomBackendOpt(),
+      .useArrowWrite = .rxOomHasArrow(),
+      .h = .rxOomDaemonHelpers()
+    )
+    .res <- .rxOomMiraiRun(.nChunks, .nDaemons, function(.i) {
+      .in <- .chunkInputs(.i)
+      c(
+        .common,
+        list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
       )
-    }
+    })
+    .outFiles <- vapply(.res, function(.r) .r$file, character(1))
+    .paramFiles <- vapply(
+      .res,
+      function(.r) if (is.null(.r$paramFile)) NA_character_ else .r$paramFile,
+      character(1)
+    )
+    .manifest$nrows <- vapply(.res, function(.r) as.integer(.r$nrows), integer(1))
+    .manifest$inits <- .rxOomFirstInits(.res)
+    .rxOomWarnDropped(.res)
   } else {
+    .useArrow <- .rxOomHasArrow()
     for (.i in seq_len(.nChunks)) {
-      .chunkIds <- .chunkList[[.i]]
-      .nThis <- length(.chunkIds)
-      .chunkEvents <- .extractChunkEvents(.chunkIds)
-      .chunkParams <- if (!is.null(.preDrawnParams)) {
-        .preDrawnParams[.preDrawnSlice(.cumSub + 1L, .nThis), , drop = FALSE]
-      } else {
+      .in <- .chunkInputs(.i)
+      if (is.null(.preDrawnParams)) {
         rxSetSeed(as.integer(
-          (as.double(.baseSeed) + as.double(.cumSub)) %% .Machine$integer.max
+          (as.double(.baseSeed) + as.double(.in$first - 1L)) %% .Machine$integer.max
         ))
-        .paramsSlice(.cumSub + 1L, .nThis)
       }
-      if (!is.null(.preDrawnSigma)) {
-        .rxOomSetDrawnSigma(
-          .preDrawnSigma[.sigmaSlice(.cumSub + 1L, .nThis), , drop = FALSE]
-        )
+      if (!is.null(.in$sigma)) {
+        .rxOomSetDrawnSigma(.in$sigma)
       }
       .result <- do.call(
         rxSolve,
         c(
-          list(object = object, params = .chunkParams, events = .chunkEvents, inits = inits, envir = .envir),
+          list(object = object, params = .in$params, events = .in$events, inits = inits, envir = .envir),
           .fwdCtlArgs
         )
       )
-      .outFiles[.i] <- .writeResult(.result, .chunkIds)
-      .paramFiles[.i] <- .writeParams(.result, .chunkIds)
+      .outFiles[.i] <- .rxOomWriteChunk(.rxOomChunkDf(.result, .in$ids), .useArrow, tempdir())
+      .paramFiles[.i] <- .rxOomWriteChunk(
+        .rxOomChunkParams(.result, .in$ids, .rxOomParamsIds),
+        .useArrow,
+        tempdir()
+      )
       .manifest$nrows[.i] <- nrow(.result)
       if (is.null(.manifest$inits)) {
         .manifest$inits <- tryCatch(.result$inits, error = function(e) NULL)
       }
-      .cumSub <- .cumSub + .nThis
     }
   }
 
@@ -875,10 +791,17 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   DBI::dbGetQuery(con, gsub("{tbl}", .tbl, sql, fixed = TRUE))
 }
 
-# One parallel chunk, run in a mirai daemon.  Defined at the top level so its
-# environment is the rxode2 namespace, which serializes by name: a closure made
-# inside .rxSolveOom() would carry that frame (the whole event table) to every
-# daemon.
+# -- parallel (mirai) chunks ---------------------------------------------------
+#
+# A daemon is a separate R process that loads its OWN rxode2, which need not be
+# the parent's build (a source checkout under pkgload::load_all(), a library
+# updated underneath a long-lived pool).  So the task and every helper it uses
+# are top-level functions -- their environment is the rxode2 namespace, which
+# serializes by name, where a closure made inside .rxSolveOom() would carry its
+# frame (the whole event table) to every daemon -- and the helpers travel with
+# the task in `.h` rather than being looked up in the daemon's rxode2.
+
+# One parallel chunk, run in a mirai daemon.
 .rxOomMiraiTask <- function(
   .modelObj,
   .chunkEv,
@@ -890,103 +813,110 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .mainTmp,
   .backendOpt,
   .useArrowWrite,
-  .paramsIds
+  .h
 ) {
-  # the function's environment is the rxode2 namespace, which unserializing it
-  # loads; attach it too, as user code in the model may expect it on the path
+  # attach rxode2 too, as user code in the model may expect it on the path
   if (!("package:rxode2" %in% search())) {
     suppressPackageStartupMessages(library(rxode2))
   }
   options(rxode2.oom.backend = .backendOpt)
-  # The parent drew the residuals for the whole solve; hand this daemon
-  # the slice its subjects own.  `rxModels_()` is the same environment
-  # `rxSolve()` reads `.sigma` out of, so assigning it here is what stops
-  # the daemon drawing its own.
   if (!is.null(.chunkSigma)) {
-    assign(".sigma", .chunkSigma, envir = rxModels_())
-    # a daemon outlives one chunk, and `rxSolve()` is what removes this
-    # again -- so a chunk that errors would leave its residuals for the
-    # next chunk scheduled here
-    on.exit(
-      {
-        .me <- rxModels_()
-        if (exists(".sigma", envir = .me, inherits = FALSE)) {
-          rm(list = ".sigma", envir = .me)
-        }
-      },
-      add = TRUE
-    )
+    .h$setSigma(.chunkSigma)
+    on.exit(.h$clearSigma(), add = TRUE)
   }
-  # A daemon is a separate R process that loads its OWN rxode2, which need
-  # not be the build the parent is running: a source checkout under
-  # pkgload::load_all(), a library updated underneath a long-lived pool, or
-  # simply a parent newer than the library the daemons find.  rxSolve()
-  # rejects a control argument it has no formal for ("unused argument"),
-  # which loses the whole chunk over a setting that version had no notion
-  # of.  Drop those and report them back rather than fail.
-  #
-  # What the daemon accepts is asked OF THE DAEMON -- its own formals plus
-  # whatever its own rxControl() produces, which is by construction a set
-  # of names it round-trips.  Reimplementing rxSolve's acceptance rule here
-  # would drift, and the failure mode of drift is the bad one: dropping an
-  # argument a matching version would have honoured, and silently solving
-  # a chunk under different settings than were asked for.
-  .accept <- union(names(formals(rxSolve)), names(rxControl()))
-  .dropped <- setdiff(names(.fwdCtlArgs), .accept)
-  if (length(.dropped) > 0L) {
-    .fwdCtlArgs <- .fwdCtlArgs[!(names(.fwdCtlArgs) %in% .dropped)]
-  }
+  .ctl <- .h$daemonCtl(.fwdCtlArgs)
   .result <- do.call(
     rxSolve,
-    c(
-      list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits),
-      .fwdCtlArgs
-    )
+    c(list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits), .ctl$args)
   )
-  .df <- as.data.frame(.result)
-  if (!("id" %in% names(.df))) {
-    .ids <- .chunkIds
-    .nPerSub <- nrow(.df) %/% max(length(.ids), 1L)
-    .df <- cbind(id = rep(.ids, each = .nPerSub), .df)
-  }
-  # Write to the parent process's tempdir (shared filesystem). A daemon's
-  # own session tempdir is removed when the daemon shuts down, which would
-  # leave the manifest pointing at deleted chunk files.
-  # Per-subject parameter table; stamp id so chunks concatenate cleanly.
-  .pars <- tryCatch(as.data.frame(.result$params), error = function(e) NULL)
-  .ids <- .chunkIds
-  if (!is.null(.pars) && nrow(.pars) > 0L) {
-    .pars <- .paramsIds(.pars, .ids)
-  }
-  if (.useArrowWrite) {
-    .f <- tempfile(fileext = ".parquet", tmpdir = .mainTmp)
-    arrow::write_parquet(.df, .f)
-    .pf <- if (!is.null(.pars) && nrow(.pars) > 0L) {
-      .p <- tempfile(fileext = ".parquet", tmpdir = .mainTmp)
-      arrow::write_parquet(.pars, .p)
-      .p
-    } else {
-      NA_character_
-    }
-  } else {
-    .f <- tempfile(fileext = ".rds", tmpdir = .mainTmp)
-    saveRDS(.df, .f)
-    .pf <- if (!is.null(.pars) && nrow(.pars) > 0L) {
-      .p <- tempfile(fileext = ".rds", tmpdir = .mainTmp)
-      saveRDS(.pars, .p)
-      .p
-    } else {
-      NA_character_
-    }
-  }
+  .df <- .h$chunkDf(.result, .chunkIds)
+  # written to the parent's tempdir: a daemon's own is removed when it shuts down
   list(
-    file = .f,
+    file = .h$write(.df, .useArrowWrite, .mainTmp),
     nrows = nrow(.df),
-    paramFile = .pf,
-    dropped = .dropped,
+    paramFile = .h$write(.h$chunkParams(.result, .chunkIds, .h$paramsIds), .useArrowWrite, .mainTmp),
+    dropped = .ctl$dropped,
     rxVersion = as.character(utils::packageVersion("rxode2")),
     inits = tryCatch(.result$inits, error = function(e) NULL)
   )
+}
+
+# The helpers a daemon task uses, sent along with it.
+.rxOomDaemonHelpers <- function() {
+  list(
+    setSigma = .rxOomDaemonSetSigma,
+    clearSigma = .rxOomDaemonClearSigma,
+    daemonCtl = .rxOomDaemonCtl,
+    chunkDf = .rxOomChunkDf,
+    chunkParams = .rxOomChunkParams,
+    paramsIds = .rxOomParamsIds,
+    write = .rxOomWriteChunk
+  )
+}
+
+# The parent drew the residuals for the whole solve; hand a daemon its chunk's
+# slice.  `rxModels_()` is where `rxSolve()` reads `.sigma`, so assigning it
+# stops the daemon drawing its own.
+.rxOomDaemonSetSigma <- function(x) {
+  assign(".sigma", x, envir = rxModels_())
+}
+
+# A daemon outlives one chunk and `rxSolve()` is what removes `.sigma`, so a
+# chunk that errors would leave its residuals for the next chunk run there.
+.rxOomDaemonClearSigma <- function() {
+  .me <- rxModels_()
+  if (exists(".sigma", envir = .me, inherits = FALSE)) {
+    rm(list = ".sigma", envir = .me)
+  }
+}
+
+# The forwarded controls the daemon's rxode2 accepts, and those it does not.
+# rxSolve() rejects a control it has no formal for, which would lose the chunk
+# over a setting an older daemon has no notion of, so those are dropped and
+# reported.  The accepted set is asked of the daemon itself (its formals and its
+# own rxControl() names) rather than reimplemented, which could drift into
+# dropping a setting it would have honored.
+.rxOomDaemonCtl <- function(fwdCtlArgs) {
+  .accept <- union(names(formals(rxSolve)), names(rxControl()))
+  .dropped <- setdiff(names(fwdCtlArgs), .accept)
+  list(args = fwdCtlArgs[!(names(fwdCtlArgs) %in% .dropped)], dropped = .dropped)
+}
+
+# A chunk's solved rows; a single-subject solve drops the id column, so it is
+# stamped back so the chunks concatenate.
+.rxOomChunkDf <- function(result, ids) {
+  .df <- as.data.frame(result)
+  if (!("id" %in% names(.df))) {
+    .nPerSub <- nrow(.df) %/% max(length(ids), 1L)
+    .df <- cbind(id = rep(ids, each = .nPerSub), .df)
+  }
+  .df
+}
+
+# A chunk's per-subject parameter table (res$params) stamped with its ids, or
+# NULL when the solve has none.
+.rxOomChunkParams <- function(result, ids, paramsIds) {
+  .pars <- tryCatch(as.data.frame(result$params), error = function(e) NULL)
+  if (is.null(.pars) || nrow(.pars) == 0L) {
+    return(NULL)
+  }
+  paramsIds(.pars, ids)
+}
+
+# Write one chunk table to a temporary parquet (or rds) file under `tmpdir`;
+# NA for no table.
+.rxOomWriteChunk <- function(x, useArrow, tmpdir) {
+  if (is.null(x)) {
+    return(NA_character_)
+  }
+  if (useArrow) {
+    .f <- tempfile(fileext = ".parquet", tmpdir = tmpdir)
+    arrow::write_parquet(x, .f)
+  } else {
+    .f <- tempfile(fileext = ".rds", tmpdir = tmpdir)
+    saveRDS(x, .f)
+  }
+  .f
 }
 
 # Submit one chunk to the mirai daemons; `.args` holds only that chunk's inputs.
@@ -995,6 +925,75 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   # also keeps R CMD check from seeing `.f`/`.a` as undefined globals
   .expr <- quote(do.call(.f, .a, quote = TRUE))
   mirai::mirai(.expr, .args = list(.f = .rxOomMiraiTask, .a = .args))
+}
+
+# Wait for chunk `i`'s task and return its result, or stop with the daemon's
+# error.
+.rxOomMiraiValue <- function(i, task) {
+  .r <- task[]
+  if (inherits(.r, "miraiError") || inherits(.r, "errorValue") || is.null(.r$file)) {
+    stop(
+      sprintf(
+        "parallel chunk %d failed in a mirai daemon: %s",
+        i,
+        tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+      ),
+      call. = FALSE
+    )
+  }
+  .r
+}
+
+# Solve `nChunks` chunks on `nDaemons` mirai daemons and return their results in
+# chunk order.  `chunkArgs(i)` builds chunk i's task arguments when it is
+# submitted, and at most two tasks per daemon are in flight, so neither a daemon
+# nor the parent holds every chunk's inputs.
+.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs) {
+  mirai::daemons(nDaemons)
+  on.exit(mirai::daemons(0), add = TRUE)
+  .window <- 2L * nDaemons
+  .tasks <- vector("list", nChunks)
+  .results <- vector("list", nChunks)
+  .next <- 1L
+  for (.i in seq_len(nChunks)) {
+    .tasks[[.i]] <- .rxOomMiraiSubmit(chunkArgs(.i))
+    .last <- if (.i == nChunks) nChunks else .i - .window + 1L
+    while (.next <= .last) {
+      .results[[.next]] <- .rxOomMiraiValue(.next, .tasks[[.next]])
+      .tasks[.next] <- list(NULL)
+      .next <- .next + 1L
+    }
+  }
+  .results
+}
+
+# The first chunk's initial conditions, as the manifest reports.
+.rxOomFirstInits <- function(results) {
+  for (.r in results) {
+    if (!is.null(.r$inits)) {
+      return(.r$inits)
+    }
+  }
+  NULL
+}
+
+# Never silent: chunks solved under different settings than were asked for
+# cannot be told apart in the result.
+.rxOomWarnDropped <- function(results) {
+  .dropped <- unique(unlist(lapply(results, `[[`, "dropped")))
+  if (length(.dropped) == 0L) {
+    return(invisible())
+  }
+  .ver <- unique(unlist(lapply(results, `[[`, "rxVersion")))
+  warning(
+    sprintf(
+      "parallel chunks ignored %s: the rxode2 the mirai daemons loaded (%s) does not have %s",
+      paste0("'", .dropped, "'", collapse = ", "),
+      paste(.ver, collapse = ", "),
+      if (length(.dropped) == 1L) "it" else "them"
+    ),
+    call. = FALSE
+  )
 }
 
 # Stamp a chunk's parameter table with its subject ids so the chunk tables
