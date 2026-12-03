@@ -449,6 +449,105 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
   })
 })
 
+test_that("each mirai task is sent only its own chunk (#1987)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # a closure made inside .rxSolveOom() would carry its frame (the whole
+    # event table) to every daemon; the namespace serializes by name
+    expect_identical(environment(.rxOomMiraiTask), asNamespace("rxode2"))
+    withr::local_options(rxode2.oom.backend = getOption("rxode2.oom.backend"))
+    mod <- rxode2({
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$sent <- list()
+    local_mocked_bindings(
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        do.call(.rxOomMiraiTask, .args, quote = TRUE)
+      }
+    )
+    .res <- rxSolve(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      e,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      file = tempfile("rxOwnChunk"),
+      chunkSize = 2,
+      parallel = 2
+    )
+    expect_equal(sort(unique(as.data.frame(.res)$id)), 1:6)
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_length(.a$.chunkIds, 2L)
+      expect_setequal(unique(.a$.chunkEv$id), .a$.chunkIds)
+      expect_equal(nrow(.a$.chunkParams), 2L)
+    }
+  })
+})
+
+test_that(".rxOomMiraiRun keeps at most two tasks per daemon in flight", {
+  .st <- new.env()
+  .st$submitted <- 0L
+  .st$inFlight <- integer(0)
+  local_mocked_bindings(daemons = function(...) invisible(NULL), .package = "mirai")
+  local_mocked_bindings(
+    .rxOomMiraiSubmit = function(.args) {
+      .st$submitted <- .st$submitted + 1L
+      .args
+    },
+    .rxOomMiraiValue = function(i, task) {
+      .st$inFlight <- c(.st$inFlight, .st$submitted - i + 1L)
+      list(file = task$i)
+    }
+  )
+  .res <- .rxOomMiraiRun(7L, 2L, function(.i) list(i = .i))
+  expect_equal(vapply(.res, `[[`, integer(1), "file"), 1:7)
+  expect_equal(max(.st$inFlight), 4L)
+  expect_identical(.rxOomMiraiRun(1L, 3L, function(.i) list(i = .i))[[1]]$file, 1L)
+})
+
+test_that("the daemon helpers filter controls and report the dropped ones", {
+  .ctl <- .rxOomDaemonCtl(list(atol = 1e-6, notAControl = 1))
+  expect_identical(names(.ctl$args), "atol")
+  expect_identical(.ctl$dropped, "notAControl")
+  .res <- list(
+    list(dropped = character(0), rxVersion = "1.0"),
+    list(dropped = c("a", "b"), rxVersion = "1.0")
+  )
+  expect_warning(.rxOomWarnDropped(.res), "ignored 'a', 'b'.*\\(1.0\\) does not have them")
+  expect_silent(.rxOomWarnDropped(.res[1]))
+  expect_identical(.rxOomFirstInits(list(list(inits = NULL), list(inits = c(a = 1)))), c(a = 1))
+  expect_identical(.rxOomWriteChunk(NULL, FALSE, tempdir()), NA_character_)
+})
+
+test_that("an automatic chunk size is sized for the parallel daemons (#1970)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    skip_if_not_installed("arrow")
+    mod <- rxode2({
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+    })
+    et_pop <- et(amt = 100) |> et(seq(0, 24, by = 4)) |> et(id = 1:4)
+    pars <- c(cl = 4, v = 70)
+    .seen <- integer(0)
+    local_mocked_bindings(.rxOomChunkSize = function(model, summary, control, nDaemons = 0L, ...) {
+      .seen <<- c(.seen, as.integer(nDaemons))
+      2L
+    })
+    ser <- rxSolve(mod, pars, et_pop, file = tempfile("rxSer"))
+    # daemons may load an older installed rxode2, which warns about controls
+    par <- suppressWarnings(rxSolve(mod, pars, et_pop, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(.seen, c(0L, 2L))
+    expect_equal(nrow(as.data.frame(par)), nrow(as.data.frame(ser)))
+  })
+})
+
 test_that("a control the daemons accept still reaches them", {
   rxTest({
     skip_if_not_installed("mirai")
@@ -1440,5 +1539,32 @@ rxTest({
 
     expect_equal(.key(as.data.frame(.par))$cp, .key(as.data.frame(.ser))$cp, tolerance = 1e-8)
     expect_equal(.par$thetaMat, .ser$thetaMat)
+  })
+})
+
+test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1988)", {
+  rxTest({
+    .m <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    .ev <- et(seq(0, 24, by = 4)) |> et(amt = 100) |> et(id = 1:6)
+    .nsolve <- numeric(0)
+    .cores <- numeric(0)
+    .install <- .rxGpuSolveInstall
+    local_mocked_bindings(.rxGpuSolveInstall = function(object, ctl, nsolve, ...) {
+      .nsolve <<- c(.nsolve, nsolve)
+      .cores <<- c(.cores, ctl$cores)
+      .install(object, ctl, nsolve, ...)
+    })
+    .solve <- function(...) {
+      suppressMessages(rxSolve(.m, c(k = 0.1), .ev, method = "gpuT54", gpuBackend = "cpu", cores = 1L, ...))
+    }
+    .chunk <- .solve(file = tempfile("rxGpuChunk"), chunkSize = 2)
+    ## each chunk sized for its own 2 subjects, with the caller's cores
+    expect_equal(.nsolve, c(2, 2, 2))
+    expect_equal(.cores, c(1, 1, 1))
+    .full <- .solve()
+    .d <- as.data.frame(.chunk)
+    expect_equal(.d$A, .full$A, tolerance = 1e-8)
   })
 })

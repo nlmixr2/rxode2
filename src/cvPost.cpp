@@ -38,6 +38,7 @@ List rxExpandNesting(const RObject& obj, List& nestingInfo,
                      bool compile=false);
 
 List rxModelVars_(const RObject &obj);
+bool rxEtTranForModel(SEXP inData, const RObject &obj);
 
 extern "C" int get_sexp_uniqueL( SEXP s );
 
@@ -1026,10 +1027,10 @@ SEXP expandPars_(SEXP objectS, SEXP paramsS, SEXP eventsS, SEXP controlS) {
                                rxControlResetCancelsPending(control),
                                rxControlCheckModeledRateDur(control)));
       rxModelsAssign(".nestEvents", events);
-    } else if (!Rf_inherits(events, "rxEtTrans")){
-      // No class is "rxEtTrans" (a translated table is "rxEtTran"), so this
-      // always holds; etTrans() re-translates a table made for another model
-      // and returns one made for this model as it is
+    } else if (!rxEtTranForModel(events, nestObj)) {
+      // events not yet translated for nestObj: the nesting data, or a table
+      // translated for another model, whose columns and covariate positions
+      // follow that model
       events = rx_protect.protect(etTrans(as<List>(events), nestObj,
                                (INTEGER(mv[RxMv_flags])[RxMvFlag_hasCmt] == 1),
                                false, false, true, R_NilValue,

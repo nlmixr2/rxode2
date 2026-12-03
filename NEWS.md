@@ -13,23 +13,23 @@
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
   carries each state twice; with `q` parameters this is `q(q+1)/2` instead
   of `q^2` states per base state.  The kept states keep their names and
-  equations.  Off by default; delay models keep the full grid.  The
-  replace/multiply (`evid` 5/6), modeled `f()`/`alag()`/`rate()`/`dur()` and
-  `mtime()` event jumps address the full second-order grid, so a model with
-  symmetric second-order states solved with such records or modifiers stops
-  with an error instead of returning wrong second-order sensitivities (compartment
-  turn-off and ordinary doses are exact).
+  equations.  Off by default; delay models keep the full grid.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off act on the kept
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
+  `mtime()` addresses the full second-order grid, so a model with symmetric
+  second-order states solved with one stops with an error instead of returning
+  wrong second-order sensitivities.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
   no direct parameter term, and depending only on other zero states.  The
   remaining states are unchanged.  Off by default; delay models, `mtime()`
   models and models with modeled `f()`/`alag()`/`rate()`/`dur()` are never
-  pruned.  A pruned
-  model has no event-jump sensitivities, so solving it with `evid` 5/6 or
-  compartment turn-off (negative `cmt`) records stops with an error naming
-  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
-  state prunes, `.rxSens()` returns no lines.
+  pruned.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off (negative `cmt`) act
+  on the kept sensitivity states of the event's compartment, so a pruned model
+  gives the same sensitivities as the full layout there.  When every state
+  prunes, `.rxSens()` returns no lines.
 - Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
   a model compiled between the internal `.rxCompileAsyncBegin()` and
   `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
@@ -465,6 +465,9 @@
 
 ## Bug fixes
 
+- `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
+  precedence (`-0.5^2`) when a fixed parameter with a negative value is the
+  operand of an arithmetic operator; the value is now parenthesized.
 - A saved solver state from a model with `mtime()` can be restored again.
   `rxLoadState()` and the C-state replay (`rxSolveFromRaw_()`) refused it with
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
@@ -887,6 +890,10 @@
 
 ### Solving
 
+- `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
+  events, parameters and residual draws, and keeps at most two chunks per
+  daemon in flight, instead of sending every task (and the task function's
+  enclosing frame) the inputs of the whole solve (#1987).
 - The reversible adjoint methods (`rk4s`, `dop853s`, `dop5s`, `ros4s`,
   `radauiia5s`, ...) now read a `locf` or `nocb` covariate at the ends of an
   interval with the value it has inside it, as the base methods do, in the
@@ -907,10 +914,21 @@
   mtime` ignored the switch (the other dense methods only found it by step
   rejection).
 
+- A chunked GPU solve (`rxSolve(file =)` with a GPU method) now sizes each
+  chunk's GPU batch and thread count for that chunk's subjects; before, every
+  chunk ran with the slots and `cores` of the whole dataset (#1988).
+- The automatic chunk size of a GPU solve (`rxSolve(file =)` without
+  `chunkSize =`) now sizes the GPU slot buffers for the chunk below
+  `gpuBatch` subjects; before, it charged the whole dataset's `gpuBatch` slots
+  as fixed, so a large dataset could fall to one subject per chunk (#1988).
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
   (#1761).
+- A chunked `rxSolve(file =, parallel = n)` with no `chunkSize` now shares the
+  free RAM among the `n` mirai daemons (less a per-daemon session overhead)
+  when it sizes the chunks; before, each daemon got a chunk sized for 80% of
+  the free RAM, so a parallel solve could ask for `n` times that (#1970).
 - A chunked solve (`rxSolve(file=)`) now creates the directory of its `file=`
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
