@@ -890,6 +890,10 @@
 
 ### Solving
 
+- `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
+  events, parameters and residual draws, and keeps at most two chunks per
+  daemon in flight, instead of sending every task (and the task function's
+  enclosing frame) the inputs of the whole solve (#1987).
 - The reversible adjoint methods (`rk4s`, `dop853s`, `dop5s`, `ros4s`,
   `radauiia5s`, ...) now read a `locf` or `nocb` covariate at the ends of an
   interval with the value it has inside it, as the base methods do, in the
