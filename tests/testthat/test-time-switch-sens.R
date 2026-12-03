@@ -135,6 +135,8 @@ rxTest({
     for (.sw in c(
       "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t >= 2)",
       "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t >= exp(2 * ltsw - log(2)))",
+      "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t - 2 >= 0)",
+      "kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (4 <= 2 * t)",
       "mtime(tsw) <- exp(ltsw)\nmtime(tsx) <- 2\nkx <- 0.2 * (t >= tsw) + 0.1 * (t >= tsx)"
     )) {
       for (.o in 1:2) {
@@ -160,6 +162,37 @@ rxTest({
         expect_false(anyNA(.s$rx__sens_center_BY_ltsw__[.s$id == 2]), label = .sw)
       }
     }
+  })
+
+  test_that("switches chained within the window jump once as one group", {
+    # each record is within the window of the next but not of the first
+    .u <- 2^-51
+    .code <- .tswModel(sprintf(
+      "mtime(t1) <- exp(ltsw)\nmtime(t2) <- exp(ltsw) + %.17g\nmtime(t3) <- exp(ltsw) + %.17g\nkx <- 0.1 * (t >= t1) + 0.1 * (t >= t2) + 0.1 * (t >= t3)",
+      96 * .u,
+      192 * .u
+    ))
+    .m0 <- rxode2(.code)
+    .m1 <- rxode2(.code, calcSens = .ps)
+    .s1 <- .slvM(.m1, .th, "dop853")
+    for (.p in .ps) {
+      .f <- .rich(function(x) .slvM(.m0, x, "dop853")$center, .p)
+      expect_lt(.rel(.s1[[paste0("rx__sens_center_BY_", .p, "__")]], .f), 1e-6, label = .p)
+    }
+  })
+
+  test_that("a coinciding switch at the subject's last record fails the subject", {
+    .m <- rxode2(.tswModel("kx <- 0.2 * (t >= exp(ltsw)) + 0.1 * (t >= 2)"), calcSens = .ps)
+    # every observation is before the switch: its record is the last one
+    .d <- as.data.frame(et(amt = 320, cmt = "depot") |> et(c(0.5, 1, 1.9)))
+    .d <- rbind(cbind(id = 1L, .d), cbind(id = 2L, .d))
+    .p <- data.frame(lka = .th[["lka"]], lcl = .th[["lcl"]], lv = .th[["lv"]], ltsw = c(log(2), log(2.1)))
+    .out <- capture.output(
+      expect_warning(.s <- as.data.frame(rxSolve(.m, .p, .d, method = "dop853")), "could not solve")
+    )
+    expect_true(any(grepl("falls at the same time and does not move with it.*subject\\(s\\): 1$", .out)))
+    expect_true(all(is.na(.s$rx__sens_center_BY_ltsw__[.s$id == 1])))
+    expect_false(anyNA(.s$rx__sens_center_BY_ltsw__[.s$id == 2]))
   })
 
   test_that("a covariate step at the moving time is refused, not added to the jump", {

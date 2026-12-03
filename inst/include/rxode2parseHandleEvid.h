@@ -3022,12 +3022,16 @@ static inline int handle_evid(int evid, int neq,
 // Refuse the jump.  The solver acts on ind->err at the next record; at the
 // subject's last record there is none, so the rows become NA and the solve
 // is marked bad here, as badSolveExit() does.
-static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
-  rxErrSetExt(ind, rxExtErrMtimeSens);
+static inline void _esMtRefuseBit(rx_solving_options_ind *ind, rx_solving_options *op, int bit) {
+  rxErrSetExt(ind, bit);
   if (ind->idx < ind->n_all_times - 1) return;
   for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
 #pragma omp atomic write
   op->badSolve = 1;
+}
+
+static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
+  _esMtRefuseBit(ind, op, rxExtErrMtimeSens);
 }
 
 // Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
@@ -3108,13 +3112,27 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   // reads the covariates there and not the record's
   double dlt = 64.0 * DBL_EPSILON * atau, gLo = tau, gHi = tau;
   if (b[o10 + k] != 0.0) {
-    rxErrSetExt(ind, rxExtErrMtimeSame);
+    _esMtRefuseBit(ind, op, rxExtErrMtimeSame);
     free(b0);
     return;
   }
+  // the group is every record chained to tau_k by gaps within 2 dlt, so all
+  // its members find the same group and its lowest index jumps for all
+  for (int grow = 1; grow;) {
+    grow = 0;
+    for (int j = 0; j < nMt; j++) {
+      double tj = b[o5 + j];
+      if (j == k || (tj >= gLo && tj <= gHi) ||
+          !(tj >= gLo - 2.0 * dlt && tj <= gHi + 2.0 * dlt)) continue;
+      if (tj < gLo) gLo = tj;
+      if (tj > gHi) gHi = tj;
+      grow = 1;
+    }
+  }
+  int first = k;
   for (int j = 0; j < nMt; j++) {
     double tj = b[o5 + j];
-    if (j == k || !(fabs(tj - tau) <= 2.0 * dlt)) continue;
+    if (j == k || !(tj >= gLo && tj <= gHi)) continue;
     int same = 1;
     for (int p = 0; p < np && same; p++) {
       same = _esMtSameD(b[(size_t)k * np + p], b[(size_t)j * np + p]);
@@ -3124,14 +3142,13 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
       }
     }
     if (!same) {
-      rxErrSetExt(ind, rxExtErrMtimeSame);
+      _esMtRefuseBit(ind, op, rxExtErrMtimeSame);
       free(b0);
       return;
     }
-    if (j < k) { free(b0); return; } // record j jumps for both
-    if (tj < gLo) gLo = tj;
-    if (tj > gHi) gHi = tj;
+    if (j < first) first = j;
   }
+  if (first < k) { free(b0); return; } // record first jumps for the group
   double tm = gLo - dlt, tp = gHi + dlt;
   bM[-1] = bP[-1] = 1.0;
   for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }

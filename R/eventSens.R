@@ -1737,10 +1737,12 @@
 #'
 #' `_esMtJump()` takes the jump of the whole right-hand side across a moving
 #' tau_k, so a second switch at the same time (`t >= 2` with tau_k = 2) would
-#' add its own jump to tau_k's.  These are the other switch times, `g` of every
-#' comparison of time with a time-free expression `g` that is not an mtime()
-#' variable (those are records, checked at run time against each other); the
-#' solve fails when one of them falls on a moving tau_k.
+#' add its own jump to tau_k's.  These are the other switch times: for every
+#' comparison `a op b` whose difference `d = a - b` is linear in time, the
+#' time-free root `g = t - d / (dd/dt)` (`t >= 2`, `t - 2 >= 0`, `2 * t >= 4`),
+#' unless `g` is an mtime() variable (those are records, checked at run time
+#' against each other); the solve fails when one of them falls on a moving
+#' tau_k.
 #'
 #' @param model symengine environment
 #' @param states state names
@@ -1749,26 +1751,44 @@
 #' @noRd
 .rxEventSensFixedSwitch <- function(model, states, mtVars) {
   .cmp <- c("rxGeq", "rxGt", "rxLeq", "rxLt")
-  .skip <- c("t", "time", "rx_time_pk", .rxSEres(states))
+  .time <- c("t", "time", "rx_time_pk")
+  .skip <- c(.time, .rxSEres(states))
   .out <- character(0)
+  .root <- function(a, b) {
+    .tv <- intersect(c(all.vars(a), all.vars(b)), .time)
+    if (length(.tv) != 1L) {
+      return(NULL)
+    }
+    tryCatch(
+      {
+        .d <- symengine::S(paste0(
+          "(",
+          paste(deparse(a), collapse = ""),
+          ") - (",
+          paste(deparse(b), collapse = ""),
+          ")"
+        ))
+        .c <- symengine::D(.d, symengine::S(.tv))
+        .g <- symengine::expand(symengine::S(.tv) - .d / .c)
+        .gc <- str2lang(as.character(.g))
+        if (any(all.vars(str2lang(as.character(.c))) %in% .skip) || any(all.vars(.gc) %in% .skip)) {
+          return(NULL)
+        }
+        if (is.name(.gc) && as.character(.gc) %in% mtVars) {
+          return(NULL)
+        }
+        paste(deparse(.gc), collapse = "")
+      },
+      error = function(e) NULL
+    )
+  }
   .walk <- function(x) {
     if (!is.call(x)) {
       return(invisible())
     }
     .fn <- as.character(x[[1]])
     if (length(.fn) == 1L && .fn %in% .cmp && length(x) == 3L) {
-      for (.s in 2:3) {
-        .a <- x[[.s]]
-        .o <- x[[5L - .s]]
-        if (
-          is.name(.a) &&
-            as.character(.a) %in% c("t", "time", "rx_time_pk") &&
-            !(is.name(.o) && as.character(.o) %in% mtVars) &&
-            !any(all.vars(.o) %in% .skip)
-        ) {
-          .out <<- c(.out, paste(deparse(.o), collapse = ""))
-        }
-      }
+      .out <<- c(.out, .root(x[[2]], x[[3]]))
     }
     for (.i in seq_along(x)[-1L]) {
       .walk(x[[.i]])
