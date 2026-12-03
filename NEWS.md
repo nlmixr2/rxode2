@@ -19,23 +19,23 @@
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
   carries each state twice; with `q` parameters this is `q(q+1)/2` instead
   of `q^2` states per base state.  The kept states keep their names and
-  equations.  Off by default; delay models keep the full grid.  The
-  replace/multiply (`evid` 5/6), modeled `f()`/`alag()`/`rate()`/`dur()` and
-  `mtime()` event jumps address the full second-order grid, so a model with
-  symmetric second-order states solved with such records or modifiers stops
-  with an error instead of returning wrong second-order sensitivities (compartment
-  turn-off and ordinary doses are exact).
+  equations.  Off by default; delay models keep the full grid.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off act on the kept
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
+  `mtime()` addresses the full second-order grid, so a model with symmetric
+  second-order states solved with one stops with an error instead of returning
+  wrong second-order sensitivities.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
   no direct parameter term, and depending only on other zero states.  The
   remaining states are unchanged.  Off by default; delay models, `mtime()`
   models and models with modeled `f()`/`alag()`/`rate()`/`dur()` are never
-  pruned.  A pruned
-  model has no event-jump sensitivities, so solving it with `evid` 5/6 or
-  compartment turn-off (negative `cmt`) records stops with an error naming
-  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
-  state prunes, `.rxSens()` returns no lines.
+  pruned.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off (negative `cmt`) act
+  on the kept sensitivity states of the event's compartment, so a pruned model
+  gives the same sensitivities as the full layout there.  When every state
+  prunes, `.rxSens()` returns no lines.
 - Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
   a model compiled between the internal `.rxCompileAsyncBegin()` and
   `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
@@ -471,6 +471,17 @@
 
 ## Bug fixes
 
+- `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
+  precedence (`-0.5^2`) when a fixed parameter with a negative value is the
+  operand of an arithmetic operator; the value is now parenthesized.
+- A saved solver state from a model with `mtime()` can be restored again.
+  `rxLoadState()` and the C-state replay (`rxSolveFromRaw_()`) refused it with
+  "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
+  state leaves the per-thread `mtime0` empty, as the solve refills it before
+  use, and the reader now accepts that.
+- `rxSaveState()` stops with an error when no solve is set up (before any
+  solve, or after `rxSolveFree()`).  It wrote a state from the released
+  arrays and stale counts, which the restore then refused.
 - `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
   product branch did not check that the left factor is a unary minus, so a
   parenthesized positive literal lost its sign.
@@ -480,12 +491,16 @@
   the amount or more in a one-compartment example).  rxode2 5.1.8 has the
   same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
   every solver always restarts after an event and at an `mtime()` record.
-- `"ros4"` keeps its order 4 when the right-hand side depends on time,
-  through `t` in `d/dt()` or an interpolated covariate.  It was first order
-  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
-  that term's `d4` coefficient wrong.  The term is a forward difference in
-  time, taken only when `d/dt()` can depend on time, so autonomous models
-  give the same results as before.
+- The Rosenbrock methods `"ros4"`, `"ros43"` and `"ros6"` keep their order
+  (4, 4 and 6) when the right-hand side depends on time, through `t` in
+  `d/dt()` or an interpolated covariate.  They were first order there:
+  `"ros6"` evaluated four of its stages at the wrong times (one 2.37 steps
+  past the step's start, one 0.83 steps before it), and none of the three
+  added the method's df/dt term.  That term is a forward difference in time,
+  taken only when `d/dt()` can depend on time, so autonomous models give the
+  same results as before.  `"ros4"` also corrects the sign of one
+  coefficient of the term (`d4` of RODAS4), which Boost's `rosenbrock4` has
+  wrong.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
@@ -617,12 +632,32 @@
   modeled `f()` term of a replace (EVID 5) and a multiply (EVID 6) record: the
   gradient with respect to a parameter of `f()` on that compartment was missing
   it.
+- `rxLoadState()` and a replay from a serialization file no longer abort R
+  with "free(): invalid pointer" after a solve that was refused once it had
+  read `linCmtScale` (for example with `rxControl(stiff2 = 1)`).  The solve
+  now keeps its own copy of `linCmtScale` instead of a pointer into the
+  control list, and a restored copy is freed instead of leaked.
+- A saved solver state (`rxControl(serializeFile=)`, `rxSaveState()`)
+  keeps all seven `linCmtScale` entries instead of only the first one to
+  three, so a restored state has the finite-difference scales of every
+  `linCmt()` parameter.  A state saved by a development build since format
+  14 still loads (states from released versions, such as 5.1.8's format 9,
+  are already refused by the struct-size check):
+  the missing entries take the saved value when the saved entries agree
+  (with a warning naming those a finite-difference `linCmt()` sensitivity
+  reads), or the default 0 otherwise, and only a state whose
+  finite-difference `linCmt()` sensitivities need a missing entry that
+  cannot be rebuilt is refused.
 - The explicit Runge-Kutta discrete adjoint (`rk4s`, `dop853s` and the other
   explicit `*s` methods) gives the exact gradient for a parameter-dependent
   `alag()` when the right-hand side is nonlinear.  The lag-time term was exact
   only for a linear right-hand side; it is now
   `dlag/dp * lambda' (f(x-) - f(x+))` from the model's own `f`.  The Rosenbrock,
   Radau, composite, CVODES and LSODA adjoints keep the old approximation.
+
+- Restoring a saved solver state (`rxLoadState()`, or the C-state replay
+  `rxSolveFromRaw_()`) no longer leaks the subjects' observation, censoring,
+  covariate and parameter arrays and the factor levels on each restore.
 
 - The `rk4s` family of solvers now steps only the states of a narrowed solve
   (a per-individual `neqOverride`, as nlmixr2est sets when it pools models),
@@ -861,6 +896,10 @@
 
 ### Solving
 
+- `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
+  events, parameters and residual draws, and keeps at most two chunks per
+  daemon in flight, instead of sending every task (and the task function's
+  enclosing frame) the inputs of the whole solve (#1987).
 - The reversible adjoint methods (`rk4s`, `dop853s`, `dop5s`, `ros4s`,
   `radauiia5s`, ...) now read a `locf` or `nocb` covariate at the ends of an
   interval with the value it has inside it, as the base methods do, in the
@@ -881,10 +920,25 @@
   mtime` ignored the switch (the other dense methods only found it by step
   rejection).
 
+- A chunked GPU solve (`rxSolve(file =)` with a GPU method) now sizes each
+  chunk's GPU batch and thread count for that chunk's subjects; before, every
+  chunk ran with the slots and `cores` of the whole dataset (#1988).
+- The automatic chunk size of a GPU solve (`rxSolve(file =)` without
+  `chunkSize =`) now sizes the GPU slot buffers for the chunk below
+  `gpuBatch` subjects; before, it charged the whole dataset's `gpuBatch` slots
+  as fixed, so a large dataset could fall to one subject per chunk (#1988).
 - A solve that failed during setup (for example a missing parameter) left
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
   (#1761).
+- A chunked `rxSolve(file =, parallel = n)` with no `chunkSize` now shares the
+  free RAM among the `n` mirai daemons (less a per-daemon session overhead)
+  when it sizes the chunks; before, each daemon got a chunk sized for 80% of
+  the free RAM, so a parallel solve could ask for `n` times that (#1970).
+- A chunked solve (`rxSolve(file=)`) now creates the directory of its `file=`
+  prefix when it does not exist, and stops before solving any chunk when that
+  directory cannot be created or written to; before, it failed writing the
+  manifest after every chunk had been solved (#1969).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
@@ -998,6 +1052,13 @@
   `addl` repeat now read `time` as the first data record at or after the
   repeat, as NONMEM evaluates `F1`, `R1` and `D1`; by default they still
   read the actual time of the `addl` dose (#1583).
+- A modeled `rate()` or `dur()` infusion on a data record (an `addl` repeat
+  included) whose `alag()` reads a state now ends one duration after where
+  its start ran.  The stop was timed by reading `alag()` again with the
+  state at the start, not the state its lag was read with, so it came early
+  or before the start, and a single dose could deliver part of its amount or
+  a negative one.  A dose pushed while solving, such as a steady state's
+  extra dose, still reads `alag()` with the state at its start.
 - With `rxSolve(..., nonmem = TRUE)`, `alag()` of an `addl` repeat now reads
   `time` as the time of the dose record it repeats, as NONMEM evaluates
   `ALAG1`; by default it still reads the actual time of the `addl` dose
@@ -1039,6 +1100,21 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
+  decay through the subnormal range (below about `2e-308`) to zero, such as
+  a long washout observed to its end or a long gap between a nonzero initial
+  condition and the first dose.  The subject failed with "could not solve
+  the system" (`dop853`: "step size is not finite"); before a non-finite
+  state failed the subject, `liblsoda` returned `NaN` here with no warning.
+  The finite-difference Jacobian of `liblsoda` and `lsoda` divided by an
+  increment that had underflowed, and the `dop853` error norm overflowed.
+  `bdf` and `cvode` now guard the same Jacobian increment (#1681).
+- A compartment turn-off (`evid = 2` with a negative `cmt`) no longer
+  overwrites that compartment in the subject's first output row with its
+  initial value.  Every method except `lsoda`, `liblsoda`, `liblsodaadj`,
+  `dop853` and `indLin` did (for example `rk4`, `lsode`, `cvode`, `ros4` and
+  the fixed-step methods), so with `addDosing = TRUE` a dose at the first
+  record showed 0 in the dosed compartment.
 - `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
   every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
   `delay()` default, now re-evaluate a state-dependent `alag()` at an
