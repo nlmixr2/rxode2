@@ -54,6 +54,191 @@ test_that("rxSolve with file returns rxSolveOom and manifest is written", {
   })
 })
 
+test_that("rxSolve with file creates a missing prefix directory (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oomdir"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    expect_false(dir.exists(.dir))
+    .prefix <- file.path(.dir, "pk")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(paste0(.prefix, "_manifest.rds")))
+    expect_equal(nrow(as.data.frame(out)), 10L * 25L)
+  })
+})
+
+test_that("rxSolve with file creates a prefix directory given with a trailing slash (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oomslash"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    .prefix <- paste0(.dir, "/")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(file.path(.dir, "_manifest.rds")))
+  })
+})
+
+test_that("rxSolve with file refuses an unwritable manifest before solving any chunk (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    # chunks are written to tempdir(); none may appear when the solve is refused
+    .refused <- function(prefix, msg) {
+      .before <- list.files(tempdir())
+      expect_error(
+        rxSolve(mod, c(k = 0.1), et_pop, file = prefix, chunkSize = 5L),
+        msg
+      )
+      expect_identical(setdiff(list.files(tempdir()), .before), character(0))
+    }
+
+    # a regular file where the directory should be cannot become a directory
+    .notDir <- tempfile("oomfile")
+    writeLines("x", .notDir)
+    on.exit(unlink(.notDir), add = TRUE)
+    .refused(file.path(.notDir, "sub", "pk"), "cannot create the directory")
+
+    # a directory sitting at the manifest path
+    .dirManifest <- tempfile("oomdm")
+    dir.create(paste0(.dirManifest, "_manifest.rds"))
+    on.exit(unlink(paste0(.dirManifest, "_manifest.rds"), recursive = TRUE), add = TRUE)
+    .refused(.dirManifest, "is a directory")
+
+    skip_on_os("windows")
+    .ro <- tempfile("oomro")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    # an existing read-only manifest in a writable directory
+    .roManifest <- file.path(.ro, "old")
+    writeLines("x", paste0(.roManifest, "_manifest.rds"))
+    Sys.chmod(paste0(.roManifest, "_manifest.rds"), "0444")
+    skip_if(
+      file.access(paste0(.roManifest, "_manifest.rds"), 2L) == 0L,
+      "file still writable (running as root)"
+    )
+    .refused(.roManifest, "cannot write the manifest")
+    # not truncated by the check
+    expect_identical(readLines(paste0(.roManifest, "_manifest.rds")), "x")
+
+    Sys.chmod(.ro, "0555")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+    expect_identical(list.files(.ro), "old_manifest.rds")
+
+    # write bit but no search bit: file.access(dir, 2) alone passes this
+    Sys.chmod(.ro, "0600")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+  })
+})
+
+test_that("rxSolve with file overwrites a writable manifest in a read-only directory (#1969)", {
+  skip_on_os("windows")
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .ro <- tempfile("oomrom")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    .prefix <- file.path(.ro, "pk")
+    saveRDS(list(), paste0(.prefix, "_manifest.rds"))
+    Sys.chmod(.ro, "0555")
+    skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_identical(list.files(.ro), "pk_manifest.rds")
+    expect_equal(readRDS(paste0(.prefix, "_manifest.rds"))$prefix, .prefix)
+  })
+})
+
+test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
+  .root <- tempfile("oomprobe")
+  dir.create(.root)
+  on.exit(unlink(.root, recursive = TRUE), add = TRUE)
+
+  # a new manifest is created to probe and removed again; a bracketed
+  # directory is not globbed
+  for (.dir in file.path(.root, c("plain", "study[1]"))) {
+    .rxOomPrefixDir(file.path(.dir, "pk"))
+    expect_true(dir.exists(.dir))
+    expect_identical(list.files(.dir), character(0))
+  }
+
+  # an existing manifest is checked without truncating it
+  .old <- file.path(.root, "plain", "old")
+  writeLines("x", paste0(.old, "_manifest.rds"))
+  .rxOomPrefixDir(.old)
+  expect_identical(readLines(paste0(.old, "_manifest.rds")), "x")
+
+  # nor is a manifest left behind when the solve stops after the check
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .prefix <- file.path(.root, "nsub", "pk")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L, nSub = 20L),
+      "nSub"
+    )
+    expect_true(dir.exists(dirname(.prefix)))
+    expect_identical(list.files(dirname(.prefix)), character(0))
+  })
+
+  # a failed check removes the directories it created
+  .long <- file.path(.root, "made", "nested")
+  expect_error(
+    .rxOomPrefixDir(file.path(.long, strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_false(dir.exists(file.path(.root, "made")))
+
+  # a symlink with no target (dangling, chained, looped) is refused untouched
+  skip_on_os("windows")
+  .link <- file.path(.root, "link")
+  dir.create(.link)
+  file.symlink("target.rds", file.path(.link, "pk_manifest.rds"))
+  file.symlink("hop.rds", file.path(.link, "chain_manifest.rds"))
+  file.symlink("target2.rds", file.path(.link, "hop.rds"))
+  file.symlink("loop_manifest.rds", file.path(.link, "loop_manifest.rds"))
+  .links <- sort(list.files(.link))
+  for (.p in c("pk", "chain", "loop")) {
+    expect_error(.rxOomPrefixDir(file.path(.link, .p)), "symlink with no target")
+  }
+  expect_identical(sort(list.files(.link)), .links)
+  expect_identical(Sys.readlink(file.path(.link, "hop.rds")), "target2.rds")
+  # one whose target exists is written through
+  writeLines("x", file.path(.link, "target3.rds"))
+  file.symlink("target3.rds", file.path(.link, "ok_manifest.rds"))
+  .rxOomPrefixDir(file.path(.link, "ok"))
+  expect_identical(readLines(file.path(.link, "target3.rds")), "x")
+})
+
 test_that("$.rxSolveOom extracts a column across all chunks", {
   rxTest({
     mod <- rxode2({
@@ -241,6 +426,105 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
     expect_equal(sort(unique(par_df$id)), 1:6)
     # parallel chunking must not change the eta draws -> identical solve
     expect_equal(par_df$cp, ser_df$cp, tolerance = 1e-8)
+  })
+})
+
+test_that("each mirai task is sent only its own chunk (#1987)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # a closure made inside .rxSolveOom() would carry its frame (the whole
+    # event table) to every daemon; the namespace serializes by name
+    expect_identical(environment(.rxOomMiraiTask), asNamespace("rxode2"))
+    withr::local_options(rxode2.oom.backend = getOption("rxode2.oom.backend"))
+    mod <- rxode2({
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$sent <- list()
+    local_mocked_bindings(
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        do.call(.rxOomMiraiTask, .args, quote = TRUE)
+      }
+    )
+    .res <- rxSolve(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      e,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      file = tempfile("rxOwnChunk"),
+      chunkSize = 2,
+      parallel = 2
+    )
+    expect_equal(sort(unique(as.data.frame(.res)$id)), 1:6)
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_length(.a$.chunkIds, 2L)
+      expect_setequal(unique(.a$.chunkEv$id), .a$.chunkIds)
+      expect_equal(nrow(.a$.chunkParams), 2L)
+    }
+  })
+})
+
+test_that(".rxOomMiraiRun keeps at most two tasks per daemon in flight", {
+  .st <- new.env()
+  .st$submitted <- 0L
+  .st$inFlight <- integer(0)
+  local_mocked_bindings(daemons = function(...) invisible(NULL), .package = "mirai")
+  local_mocked_bindings(
+    .rxOomMiraiSubmit = function(.args) {
+      .st$submitted <- .st$submitted + 1L
+      .args
+    },
+    .rxOomMiraiValue = function(i, task) {
+      .st$inFlight <- c(.st$inFlight, .st$submitted - i + 1L)
+      list(file = task$i)
+    }
+  )
+  .res <- .rxOomMiraiRun(7L, 2L, function(.i) list(i = .i))
+  expect_equal(vapply(.res, `[[`, integer(1), "file"), 1:7)
+  expect_equal(max(.st$inFlight), 4L)
+  expect_identical(.rxOomMiraiRun(1L, 3L, function(.i) list(i = .i))[[1]]$file, 1L)
+})
+
+test_that("the daemon helpers filter controls and report the dropped ones", {
+  .ctl <- .rxOomDaemonCtl(list(atol = 1e-6, notAControl = 1))
+  expect_identical(names(.ctl$args), "atol")
+  expect_identical(.ctl$dropped, "notAControl")
+  .res <- list(
+    list(dropped = character(0), rxVersion = "1.0"),
+    list(dropped = c("a", "b"), rxVersion = "1.0")
+  )
+  expect_warning(.rxOomWarnDropped(.res), "ignored 'a', 'b'.*\\(1.0\\) does not have them")
+  expect_silent(.rxOomWarnDropped(.res[1]))
+  expect_identical(.rxOomFirstInits(list(list(inits = NULL), list(inits = c(a = 1)))), c(a = 1))
+  expect_identical(.rxOomWriteChunk(NULL, FALSE, tempdir()), NA_character_)
+})
+
+test_that("an automatic chunk size is sized for the parallel daemons (#1970)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    skip_if_not_installed("arrow")
+    mod <- rxode2({
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+    })
+    et_pop <- et(amt = 100) |> et(seq(0, 24, by = 4)) |> et(id = 1:4)
+    pars <- c(cl = 4, v = 70)
+    .seen <- integer(0)
+    local_mocked_bindings(.rxOomChunkSize = function(model, summary, control, nDaemons = 0L, ...) {
+      .seen <<- c(.seen, as.integer(nDaemons))
+      2L
+    })
+    ser <- rxSolve(mod, pars, et_pop, file = tempfile("rxSer"))
+    # daemons may load an older installed rxode2, which warns about controls
+    par <- suppressWarnings(rxSolve(mod, pars, et_pop, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(.seen, c(0L, 2L))
+    expect_equal(nrow(as.data.frame(par)), nrow(as.data.frame(ser)))
   })
 })
 
@@ -1235,5 +1519,32 @@ rxTest({
 
     expect_equal(.key(as.data.frame(.par))$cp, .key(as.data.frame(.ser))$cp, tolerance = 1e-8)
     expect_equal(.par$thetaMat, .ser$thetaMat)
+  })
+})
+
+test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1988)", {
+  rxTest({
+    .m <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    .ev <- et(seq(0, 24, by = 4)) |> et(amt = 100) |> et(id = 1:6)
+    .nsolve <- numeric(0)
+    .cores <- numeric(0)
+    .install <- .rxGpuSolveInstall
+    local_mocked_bindings(.rxGpuSolveInstall = function(object, ctl, nsolve, ...) {
+      .nsolve <<- c(.nsolve, nsolve)
+      .cores <<- c(.cores, ctl$cores)
+      .install(object, ctl, nsolve, ...)
+    })
+    .solve <- function(...) {
+      suppressMessages(rxSolve(.m, c(k = 0.1), .ev, method = "gpuT54", gpuBackend = "cpu", cores = 1L, ...))
+    }
+    .chunk <- .solve(file = tempfile("rxGpuChunk"), chunkSize = 2)
+    ## each chunk sized for its own 2 subjects, with the caller's cores
+    expect_equal(.nsolve, c(2, 2, 2))
+    expect_equal(.cores, c(1, 1, 1))
+    .full <- .solve()
+    .d <- as.data.frame(.chunk)
+    expect_equal(.d$A, .full$A, tolerance = 1e-8)
   })
 })
