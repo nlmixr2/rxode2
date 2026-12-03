@@ -1609,7 +1609,7 @@
     }))
     .keep <- !grepl("^(THETA|ETA)\\[[0-9]+\\]$", .mp)
     # an lhs that lag() keeps as a symbol, or its snapshot, may carry any covariate
-    if (any(.fv %in% .rxSEres(.mv$lhs) | grepl("^rx_(lag|diff)v[0-9]+_", .fv))) {
+    if (any(.fv %in% .rxSEres(.mv$lhs) | grepl("^rx_(lag|lead|diff)0?v[0-9]+_", .fv))) {
       return(.mp[.keep])
     }
     .mp[.mpSE %in% setdiff(.fv, c(.rxSEres(.states), "t")) & .keep]
@@ -2586,11 +2586,19 @@
 #' @param interp Its interpolation code (0 linear, 4 spline, 5 pchip).
 #' @param doseCmt,doseKind 1-based compartment and infusion kind (`EVIDF_*`,
 #'   0 for a bolus) of those subjects' dose records.
+#' @param mv The solved model's variables: a model not yet registered (a
+#'   swapped Jacobian model) is registered from them.
 #' @return The error message, or `""`.
 #' @noRd
-.rxEventSens3CovCheck <- function(prefix, cov, interp, doseCmt, doseKind) {
+.rxEventSens3CovCheck <- function(prefix, cov, interp, doseCmt, doseKind, mv) {
+  if (!exists(prefix, envir = .rxEventSensCov3, inherits = FALSE)) {
+    .rxEventSensSetCov3(mv, tryCatch(.rxEventSensInfo(mv, "jump"), error = function(e) NULL))
+    if (!exists(prefix, envir = .rxEventSensCov3, inherits = FALSE)) {
+      assign(prefix, list(), envir = .rxEventSensCov3)
+    }
+  }
   .i <- .rxEventSensCov3[[prefix]]
-  if (is.null(.i) || !(cov %in% .i$rhsPar)) {
+  if (!(cov %in% .i$rhsPar)) {
     return("")
   }
   .in <- function(cmts, kinds) any(doseCmt %in% cmts & (is.null(kinds) | doseKind %in% kinds))
@@ -2615,7 +2623,8 @@
 #' Register a model's third-order moving-jump covariate information
 #'
 #' Keyed by the model prefix (which names one model), so the covariate setup
-#' checks the model it solves; registered at build, load and solve.
+#' checks the model it solves; registered at load and solve, and by the check
+#' itself for a model it has not seen.
 #'
 #' @param object Model carrying `eventSensInfo`.
 #' @param info Its `eventSensInfo`, or `NULL`.

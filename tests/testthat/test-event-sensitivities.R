@@ -1757,13 +1757,23 @@ rxTest({
     # an alag() on a compartment no dose enters moves nothing
     expect_no_error(rxSolve(m3, transform(.ev, cmt = "central"), .p, covsInterpolation = "linear"))
     # the varying covariate and the moving dose must be in the same subject
-    expect_no_error(
+    .evAB <- rbind(transform(.ev, cmt = "central"), transform(.ev, id = 2L, wt = 2))
+    expect_no_error(rxSolve(m3, .evAB, .p, covsInterpolation = "linear"))
+    # ... unless the covariate is resampled across subjects
+    expect_error(rxSolve(m3, .evAB, .p, covsInterpolation = "linear", resample = "wt"), "calcSens3.*'wt'")
+    # a model the check has not seen (a swapped Jacobian model) is registered from its variables
+    .pre <- rxModelVars(m3)$trans[[3]]
+    rm(list = .pre, envir = .rxEventSensCov3)
+    expect_match(.rxEventSens3CovCheck(.pre, "wt", 0L, 1L, 0L, rxModelVars(m3)), "calcSens3")
+    # a phantom modeled-rate infusion still moves its stop
+    expect_error(
       rxSolve(
-        m3,
-        rbind(transform(.ev, cmt = "central"), transform(.ev, id = 2L, wt = 2)),
+        m3r,
+        transform(.ev, evid = ifelse(evid == 1L, 7L, 0L), rate = ifelse(evid == 1L, -1, 0)),
         .p,
         covsInterpolation = "linear"
-      )
+      ),
+      "calcSens3.*'wt'"
     )
   })
 

@@ -5195,6 +5195,10 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         hasSens3 = nBy >= 3;
       }
     }
+    // a resampled covariate can move to any subject's doses
+    SEXP rs3 = rxControl[Rxc_resample];
+    bool resample3 = !Rf_isNull(rs3) &&
+      !(TYPEOF(rs3) == LGLSXP && Rf_length(rs3) == 1 && LOGICAL(rs3)[0] == FALSE);
     for (int ic = 0; hasSens3 && ic < ncov; ic++) {
       int curInterp = _globals.gpar_covInterp[ic];
       if (curInterp == -1) curInterp = op->is_locf;
@@ -5217,29 +5221,32 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       }
       if (varyIds.empty()) continue;
       // 1-based compartment and kind (EVIDF_*) of the doses of those subjects;
-      // a constant steady-state infusion, a turn-off, a phantom or an
+      // a constant steady-state infusion, a turn-off, a phantom bolus or an
       // on-dose record moves nothing
       std::vector<int> doseCmt, doseKind;
       std::unordered_set<int> seen;
       for (int ir = 0; ir < evid.size(); ir++) {
         int e = evid[ir];
-        if (e == NA_INTEGER || e < 100 || varyIds.count(id[ir]) == 0) continue;
+        if (e == NA_INTEGER || e < 100 || (!resample3 && varyIds.count(id[ir]) == 0)) continue;
         int wh, dCmt, wh100, whI, wh0;
         getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
-        if (wh0 == EVID0_SSINF || wh0 == EVID0_OFF || wh0 == EVID0_PHANTOM ||
-            wh0 == EVID0_ONDOSE) continue;
+        if (wh0 == EVID0_SSINF || wh0 == EVID0_OFF || wh0 == EVID0_ONDOSE ||
+            (wh0 == EVID0_PHANTOM && whI == 0)) continue;
         if (!seen.insert((dCmt + 1) * 10 + whI).second) continue;
         doseCmt.push_back(dCmt + 1);
         doseKind.push_back(whI);
       }
       if (doseCmt.empty()) continue;
       CharacterVector trans3 = rxSolveDat->mv[RxMv_trans];
+      CharacterVector prefix3 = CharacterVector::create(trans3[RxMvTrans_prefix]);
+      CharacterVector cov3 = CharacterVector::create(pars[_globals.gpar_cov[ic] - 1]);
+      IntegerVector interp3 = IntegerVector::create(curInterp);
+      IntegerVector doseCmt3(doseCmt.begin(), doseCmt.end());
+      IntegerVector doseKind3(doseKind.begin(), doseKind.end());
       Environment rxode2ns = Environment::namespace_env("rxode2");
       Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
       std::string msg = as<std::string>(
-        cov3Check(as<std::string>(trans3[RxMvTrans_prefix]),
-                  as<std::string>(pars[_globals.gpar_cov[ic] - 1]),
-                  curInterp, wrap(doseCmt), wrap(doseKind)));
+        cov3Check(prefix3, cov3, interp3, doseCmt3, doseKind3, rxSolveDat->mv));
       if (!msg.empty()) {
         rxSolveFree();
         stop("%s", msg.c_str());
