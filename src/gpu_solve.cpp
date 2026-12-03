@@ -548,9 +548,6 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
     handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, s->yp,
              s->xout, s->xp, ind->id, &(s->i), ind->n_all_times,
              &(s->istate), op, ind, update_inis, NULL);
-    if (ind->wh0 == EVID0_OFF) {
-      ind->solve[ind->cmt] = op->inits[ind->cmt];
-    }
     // the event changed the state or the right-hand side, so the integrator
     // restarts here
     s->istate = 1;
