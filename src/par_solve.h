@@ -277,6 +277,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 			ind->llikSave[i] = 0.0;
 		}
 		ind->ixds = ind->idx = ind->_update_par_ptr_in = 0; // reset dosing
+    ind->covSeen = ind->covSame = 0; // constant-covariate scan
     ind->nPushedExtra = 0; // reset per-solve evid_() push counter
     // Reset n_all_times to the original event-table size for the ODE solve
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output

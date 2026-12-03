@@ -191,4 +191,26 @@ rxTest({
       expect_lt(.relMax(a$Jg, b$Jg), 1e-10)
     }
   })
+
+  # .linCmtTestEvDoseThenObs() has irregular gaps, so linCmtSensPhi = 1
+  # builds no reusable matrix there; this design makes its rows hit it
+  test_that("ADm and AD agree on linCmtSensPhi = 1 transition-matrix hits", {
+    ev <- .linCmtTestEvUniform()
+    for (cfg in list(c(1L, 0L), c(1L, 1L), c(2L, 0L), c(2L, 1L), c(3L, 0L), c(3L, 1L))) {
+      ncmt <- cfg[1]
+      oral0 <- cfg[2]
+      m <- .linCmtTestModel(ncmt, oral0, seq_len(2L * ncmt + oral0) - 1L)
+      ref <- .solve(m, ncmt, oral0, ev, linCmtSensType = "ADr")
+      off <- .solve(m, ncmt, oral0, ev, linCmtSensType = "AD", phi = 0L)
+      for (st in c("AD", "ADm")) {
+        invisible(.linCmtTestStats())
+        on <- .solve(m, ncmt, oral0, ev, linCmtSensType = st, phi = 1L)
+        s <- .linCmtTestStats()
+        expect_true(s[["phiBuild"]] >= 1L)
+        expect_true(s[["phiRows"]] > 0.9 * s[["seqTailRows"]])
+        expect_true(.relDiff(on, off) < 1e-9)
+        expect_true(.relDiff(on, ref) < 1e-6)
+      }
+    }
+  })
 })
