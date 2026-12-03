@@ -13,7 +13,6 @@
 #include <cmath>
 #include <type_traits>
 #include "ode/ode_rodas5p.h"
-#include "ode/ode_row6a.h"
 
 #include "ode_nonautonomous.h"
 
@@ -144,7 +143,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     solver.prime_dt(std::fabs(dt));
     solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
     solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
-    if constexpr (std::is_same<OdeSolver, ode::OdeRODAS5P>::value || std::is_same<OdeSolver, ode::OdeROW6A>::value) {
+    if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
         solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
     }
     try {
@@ -258,7 +257,6 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
                 handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                             xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-                if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
                 istate = 1;
                 xp = xout;
             }

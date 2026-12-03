@@ -21,9 +21,7 @@ class OdeROW6A : public OdeAdaptive, protected OdeRosenbrock {
         \param[in] neq size of ODE sytem
         */
         OdeROW6A (unsigned long neq);
-        ~OdeROW6A ();
-        //!whether f can change with t over the next solve (adds the df/dt term)
-        void set_nonautonomous (bool b) { nonAuto_ = b; }
+        using OdeRosenbrock::set_nonautonomous;
 
     protected:
         //function for taking a single step
@@ -40,9 +38,9 @@ class OdeROW6A : public OdeAdaptive, protected OdeRosenbrock {
                c51, c52, c53, c54,
                c61, c62, c63, c64, c65;
         double m1, m2, m3, m4, m5, m6;
-        //stage times and df/dt weights of the equivalent ROW form, df/dt
-        double al_[6], d_[6], *dT_;
-        bool nonAuto_;
+        //stage times and df/dt weights of the non-autonomous form, derived
+        //from the coefficients above in the constructor
+        double alpha_[6], gsum_[6];
 
 };
 
