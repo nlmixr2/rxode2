@@ -3,30 +3,7 @@ rxTest({
   # parameter, written without mtime() (`t >= exp(ltsw)`): the sensitivity
   # model declares the switch time mtime(), so the sensitivities get the exact
   # jump there instead of a smoothed step derivative.
-  .tswModel <- function(sw) {
-    paste0(
-      "ka <- exp(lka); cl <- exp(lcl); v <- exp(lv)\n",
-      sw,
-      "\n",
-      "d/dt(depot) <- -ka * depot\n",
-      "d/dt(center) <- ka * depot - (cl / v + kx) * center\n"
-    )
-  }
-  .th <- c(lka = 0.45, lcl = 1, lv = 3.45, ltsw = log(2))
-  .obs <- c(0.5, 1, 1.9, 2.5, 4, 8, 12)
-  .ev <- et(amt = 320, cmt = "depot") |> et(.obs)
-  .ps <- c("lka", "lcl", "ltsw")
-  .rich <- function(f, nm, h = 1e-3) {
-    .g <- function(h) {
-      .a <- .th
-      .b <- .th
-      .a[nm] <- .a[nm] + h
-      .b[nm] <- .b[nm] - h
-      (f(.a) - f(.b)) / (2 * h)
-    }
-    (4 * .g(h / 2) - .g(h)) / 3
-  }
-  .rel <- function(a, f) max(abs(a - f) / pmax(abs(f), 1e-6))
+  list2env(.tswSetup(), environment())
 
   for (.sw in c(
     "kx <- 0.3 * (t >= exp(ltsw + 0.2 * lka))",
