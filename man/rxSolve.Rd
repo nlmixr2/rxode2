@@ -1906,11 +1906,13 @@ event table has.}
 
 \item{chunkSize}{Integer; number of subjects per chunk when \code{file} is
 set. If \code{NULL} (default), the chunk size is auto-computed from available
-free RAM using \code{rxMemoryEstimate()}.}
+free RAM using \code{rxMemoryEstimate()}; with \code{parallel = n} that RAM is
+shared among the \code{n} daemons, less a per-daemon session overhead.}
 
 \item{parallel}{Integer; number of \code{mirai} daemons to use for parallel
 chunk solving when \code{file} is set. \code{0L} (default) uses serial solving.
-Requires the \code{mirai} package.}
+Requires the \code{mirai} package.  Each daemon holds a chunk at once, so an
+automatic \code{chunkSize} is sized for \code{1/n} of the free RAM.}
 
 \item{zeroVarParamHandle}{Determines what happens when \code{params}
 supplies a value for an omega/sigma item whose variance is zero
