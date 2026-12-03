@@ -13,7 +13,7 @@
 #include "dop853Tab.h"
 
 /* stage-argument buffer of the continuous adjoint's retrace plug-in (contadj.inc): NULL unless the forward records */
-double *rkContStgBuf(void *solout, int n, int *nbOut);
+double *rkContStgBuf(void (*solout)(void), int n, int *nbOut);
 #include <R.h>
 #include <Rinternals.h>
 
@@ -385,7 +385,7 @@ int dopcorImpl (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y
   double *yy1 = ctx->yy1, *k1 = ctx->k1, *k2 = ctx->k2, *k3 = ctx->k3;
   double *k4 = ctx->k4, *k5 = ctx->k5, *k6 = ctx->k6, *k7 = ctx->k7;
   int stgN = 0;
-  double *stg = rec ? rkContStgBuf((void *) solout, n, &stgN) : NULL;
+  double *stg = rec ? rkContStgBuf((void (*)(void)) solout, n, &stgN) : NULL;
 #define DOP_STG(s) do { if (rec && stg != NULL) memcpy(stg + (size_t)(s) * stgN, yy1, (size_t)stgN * sizeof(double)); } while (0)
   double *k8 = ctx->k8, *k9 = ctx->k9, *k10 = ctx->k10;
   double *rcont1 = ctx->rcont1, *rcont2 = ctx->rcont2;
@@ -954,7 +954,7 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
                    dop853_stiff_t *st)
 {
   int stgN = 0;
-  const int rec = solout != NULL && rkContStgBuf((void *) solout, nptr[0], &stgN) != NULL;
+  const int rec = solout != NULL && rkContStgBuf((void (*)(void)) solout, nptr[0], &stgN) != NULL;
   if (rec)
     return dopcorImpl (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
                        nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont, st, 1);

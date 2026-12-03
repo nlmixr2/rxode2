@@ -672,9 +672,9 @@ void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop8
 }
 // dop853's stage-argument buffer for the plug-in record (NULL: not recording); dop853.c copies the 11 stage
 // arguments Y_2..Y_12 (nb leading states each) of every step into it, rkContDopOut keeps the accepted step's copy
-extern "C" double *rkContStgBuf(void *solout, int n, int *nbOut) {
+extern "C" double *rkContStgBuf(void (*solout)(void), int n, int *nbOut) {
   rkContSink *S = rkContSinkRef();
-  if (S == NULL || S->H.xw <= 0 || !S->nat || (void *)solout != (void *)&rkContDopOut || n < S->nb) return NULL;
+  if (S == NULL || S->H.xw <= 0 || !S->nat || solout != reinterpret_cast<void (*)(void)>(&rkContDopOut) || n < S->nb) return NULL;
   *nbOut = S->nb;
   return S->xbuf.data();
 }

@@ -471,7 +471,7 @@ static bool rk4sCompEval(rk4sVjp &c, int cSub, int nBase, int np, int nh, int nO
   const rk4sAdjSt &A = rk4sAdj();
   if (A.vjpFn == NULL || !rk4sCompOk(A.vjpN, nBase, np, nh, nOut)) return false;
   rx_solve *rx = getRxSolve_();
-  if (rx == NULL || cSub < 0 || cSub >= rx->nsub * rx->nsim) return false;
+  if (rx == NULL || cSub < 0 || cSub >= (int)(rx->nsub * rx->nsim)) return false;
   c.on = true; c.fn = A.vjpFn; c.n = A.vjpN; c.lean = false; c.px = false; c.kKey = -1;
   c.bind(&(rx->subjects[cSub]), cSub, nBase, np, nh, nOut);
   if ((int)c.buf.size() != c.n) c.alloc(0);
