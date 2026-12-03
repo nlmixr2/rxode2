@@ -53,14 +53,17 @@ rxTest({
       .k <- .scen[[.nm]]
       .ref <- .adjFd(.k$txt, .k$ev, .k$p)
       for (.m in .meths) {
+        # cvodesadj reads the forward solution from a cubic-Hermite
+        # interpolant of the forward steps, so its error follows their size
+        .tol <- if (.m == "cvodesadj") 1e-12 else 1e-10
         .a <- rxSolveAdjointRk4(
           .k$txt,
           .k$ev,
           params = .k$p,
           calcSens = names(.k$p),
           method = .m,
-          atol = 1e-10,
-          rtol = 1e-10,
+          atol = .tol,
+          rtol = .tol,
           hmin = if (.m == "rk4s") 0.001 else 0
         )
         expect_equal(nrow(.a), length(.ref[[1]]), label = paste(.nm, .m, "rows"))
