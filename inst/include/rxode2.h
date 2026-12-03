@@ -831,6 +831,9 @@ static inline double dabs2(double x) {
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;
   extern "C" int _rxEsNParam3;
+  extern "C" int _rxEsPrN;
+  extern "C" const int *_rxEsPrOff;
+  extern "C" const int *_rxEsPrCmt;
   extern "C" int _esSSDurOffCmt;
   extern "C" int _esSSRateOffCmt;
 #else
@@ -861,6 +864,9 @@ static inline double dabs2(double x) {
   extern int _rxEsNParam;
   extern int _rxEsNParam2;
   extern int _rxEsNParam3;
+  extern int _rxEsPrN;
+  extern const int *_rxEsPrOff;
+  extern const int *_rxEsPrCmt;
   extern int _esSSDurOffCmt;
   extern int _esSSRateOffCmt;
 #endif
