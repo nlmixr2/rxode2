@@ -81,6 +81,12 @@
   one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
   `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
   marched as before (identical results); several agree with their own sweeps to the march's tolerance.
+- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
+  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
+  its second-order block (Hessian- and Jacobian-vector products of the
+  right-hand side and of output expressions), compiled by the new
+  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
+  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
@@ -129,13 +135,6 @@
   handler acts on, instead of running every handler on each of them; large
   generated models normalize about a third faster.  The parsed model is
   unchanged.
-
-- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
-  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
-  its second-order block (Hessian- and Jacobian-vector products of the
-  right-hand side and of output expressions), compiled by the new
-  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
-  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - Translating event data now warns when bolus doses go into a compartment
   with a modeled `rate()`/`dur()` (data `rate` is not `-1`/`-2`, so the
   model value is silently ignored), and when doses request a modeled rate
@@ -549,8 +548,21 @@
   `tte()` or another event-pushing function gets per-subject arrays, so other
   models skip a per-subject allocation and free (#1745).
 
+- Covariate updates are cheaper, with identical results.  A covariate that
+  holds one value (and no `NA`) in every record of a subject is set from
+  that value without a search (spline interpolation excepted), and the
+  interval search for a time between records starts at the interval of the
+  record being integrated toward.  Models that read a time-varying
+  covariate in the ODE and fits whose subjects carry constant covariates
+  spend less per right-hand-side call.
+
 ## Bug fixes
 
+- Loading a model into symengine (`rxS()`) no longer builds text that grows
+  with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
+  and lhs lines returned the whole list accumulated so far, which was pasted
+  per line.  The load is faster and the 80-state third-order case no
+  longer overflows `paste()`.
 - An adjoint solve (`rk4s`, `dop853s`, `liblsodaadj`, ...) of a model with a
   modeled `dur()`/`rate()` that can change during an infusion (it reads time,
   `newind`, a covariate or a statement that does) now stops with a message
@@ -602,6 +614,19 @@
   sensitivities of such a model are refused, and so is a steady-state dose in
   such a solve (the subject fails with a solve error).  `tafd0()`/`tfirst0()`
   in a sensitivity model also translate back from symengine.
+- Third-order event sensitivities (`calcSens3`) now jump exactly at every
+  modeled `f()`, `alag()`, `rate()` and `dur()` event, for boluses and
+  infusions, including a moving dose time or infusion end, with no finite
+  difference in the jump.  Before, only a fixed-time `f()` bolus jumped and a
+  modeled `alag()`, `rate()` or `dur()` depending on a sensitivity parameter
+  was refused.  A single sensitivity parameter is enough.
+  `matExp()`/`indLin()` models keep the fixed-time `f()` jump at a bolus,
+  replace or multiply.
+- Event sensitivities of an `f()` that reads the time at a dose moved by a
+  modeled `alag()` now include the chain rule through the arrival time, at
+  every order (the first-order jump was wrong before).
+- A modeled `dur()` of 0 now gets the bolus event-sensitivity jumps at every
+  order; before, the dose landed without any.
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus
@@ -617,13 +642,6 @@
   written as `Rx_pow()` (a derivative template's `^` was C's XOR operator).
   A right-hand side with `delay()` is refused there (the instantaneous
   Jacobian has no delayed-state term).
-- Third-order sensitivities (`calcSens3`) now stop with an error when a
-  modeled `alag()`, `rate()` or `dur()` depends on a sensitivity parameter
-  (unless `eventSens = "fd"`, which injects no event jumps).
-  Only the fixed-time bioavailability (`f()`) event jump is implemented at
-  third order, so the third-order sensitivity states were silently wrong for a
-  moving event.  Models with `f()` only, a constant `alag()`, or no modifier
-  are unchanged.
 - An adaptive explicit RK solve (`dop853s` and the `rk4s` family) whose step
   keeps failing the error test down to `dop853`'s minimum step size now fails
   that subject's solve (NA values and the usual warning), as `dop853` does,
@@ -694,11 +712,19 @@
   derivative, with one warning naming them (the sensitivity there is
   approximate).  Models without sensitivities are unchanged.
 
+- Two switches at the same moving time are no longer counted twice.  The same
+  time written two ways (`t >= exp(ltsw)` and `t >= sqrt(exp(2 * ltsw))`, or an
+  `mtime()` and a separate `t >= g`) jumps once.  When another switch falls at
+  the moving time but does not move with it (a fixed `t >= 2` or `t - 2 >= 0`, a
+  time that moves differently), the solve fails with a reason instead of adding
+  both jumps.
+
 - A subject's failed-solve reason now has a second word (`errExt`, a new last
   field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
   of `err` (`rxErrExt`) marks that the reason is in `errExt`, which frees 31
   more reason bits now that bits 0-29 are nearly all used.
   The moving-`mtime()` reason is its first extended reason.
+
 - `liblsoda` resets its maxsteps ("too much work", IDID -1) counter at every
   restart (`istate = 1`), as ODEPACK does.  Before, the steps of all dose
   restarts within one solve added up against `maxsteps`, so long dosing
