@@ -911,6 +911,10 @@
   the model locked, so `rxUnload()` refused to unload it, and could leak
   per-subject and split-bolus buffers; `rxSolveFree()` now releases them
   (#1761).
+- A chunked solve (`rxSolve(file=)`) now creates the directory of its `file=`
+  prefix when it does not exist, and stops before solving any chunk when that
+  directory cannot be created or written to; before, it failed writing the
+  manifest after every chunk had been solved (#1969).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
