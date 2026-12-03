@@ -1830,66 +1830,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   FALSE
 }
 
-## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R
-.rxSEfoldBlendAdd <- function(e) {
-  .a <- symengine::get_args(e)
-  .n <- length(.a)
-  .used <- logical(.n)
-  .ret <- symengine::S(0L)
-  .changed <- FALSE
-  for (.i in seq_len(.n)) {
-    if (.used[.i]) {
-      next
-    }
-    .t <- .a[[.i]]
-    if (symengine::get_type(.t) != "Mul") {
-      next
-    }
-    .fs <- symengine::get_args(.t)
-    for (.k in seq_along(.fs)) {
-      .f <- .fs[[.k]]
-      if (symengine::get_type(.f) != "Add") {
-        next
-      }
-      .fa <- symengine::get_args(.f)
-      if (length(.fa) != 2L) {
-        next
-      }
-      .one <- vapply(
-        1:2,
-        function(.j) identical(.rxSEconstNum(list(.fa[[.j]])), 1),
-        logical(1)
-      )
-      if (sum(.one) != 1L) {
-        next
-      }
-      .c <- -.fa[[which(!.one)]]
-      .r <- .t / .f
-      .target <- .c * .r
-      .found <- FALSE
-      for (.j in seq_len(.n)) {
-        if (.j != .i && !.used[.j] && isTRUE(.a[[.j]] == .target)) {
-          .used[c(.i, .j)] <- TRUE
-          .ret <- .ret + .r
-          .changed <- TRUE
-          .found <- TRUE
-          break
-        }
-      }
-      if (.found) {
-        break
-      }
-    }
-  }
-  if (!.changed) {
-    return(e)
-  }
-  for (.i in which(!.used)) {
-    .ret <- .ret + .a[[.i]]
-  }
-  .ret
-}
-
 .rxSEindicatorFuns <- c("rxGt", "rxGeq", "rxLt", "rxLeq", "rxEq", "rxNeq", "rxAnd", "rxOr", "rxNot")
 
 ## TRUE when a symengine expression can only be 0 or 1: a comparison or logical
@@ -1923,7 +1863,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   -.a[[which(!.one)]]
 }
 
-## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R
+## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R, for
+## an indicator c
 .rxSEfoldBlendAdd <- function(e) {
   .a <- symengine::get_args(e)
   .n <- length(.a)
@@ -1942,7 +1883,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     for (.k in seq_along(.fs)) {
       .f <- .fs[[.k]]
       .c <- .rxSEcomplement(.f)
-      if (is.null(.c)) {
+      # only a 0/1 condition: x*A+(1-x)*A differs from A at x = Inf or NaN
+      if (is.null(.c) || !.rxSEisIndicator(.c)) {
         next
       }
       .r <- .t / .f
