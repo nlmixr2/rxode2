@@ -462,7 +462,9 @@
   same doses given as data records (rk4 1.2e-4 in the state, dop853 2e-8;
   forward and adjoint sensitivities alike).  The dose, `f()` and `alag()` at
   the repeat still read it as `addlCovAtTime` says.
-
+- `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
+  product branch did not check that the left factor is a unary minus, so a
+  parenthesized positive literal lost its sign.
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half
