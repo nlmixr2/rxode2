@@ -1002,6 +1002,104 @@ int _rxEsNParam3 = 0;
 // alongside the dims from R (`.rxSetEventSensDims()`/`rxEventSensLoadModel()`)
 // based on the model's `mv$indLin`.
 int _rxEsUseCalcJac = 0;
+// Pruned sensitivity layout of the installed model (see _esDense() in
+// rxode2parseHandleEvid.h): per physical state k < _rxEsPrN, its kept
+// sensitivity compartments _rxEsPrCmt[_rxEsPrOff[k] .. _rxEsPrOff[k + 1]).
+// NULL = the dense nState + p*nState + k layout.  The arrays live in a
+// registry keyed by the model prefix (never freed, so saved shapes stay valid);
+// R registers them before an install, and rxode2EventSensLoad() looks the
+// model up, so C-side installs (nlmixr2est's swaps) get the right layout.
+int _rxEsPrN = 0;
+const int *_rxEsPrOff = NULL;
+const int *_rxEsPrCmt = NULL;
+
+typedef struct rxEsPrEntry {
+  std::string prefix;
+  int n;
+  std::vector<int> off, cmt;
+} rxEsPrEntry;
+static std::vector<rxEsPrEntry*> _rxEsPrReg;
+
+static rxEsPrEntry *_rxEsPrFind(const char *prefix) {
+  for (size_t i = _rxEsPrReg.size(); i--;) {
+    if (_rxEsPrReg[i]->prefix == prefix) return _rxEsPrReg[i];
+  }
+  return NULL;
+}
+
+static void _rxEsPrInstall(const rxEsPrEntry *e) {
+  _rxEsPrN = (e == NULL) ? 0 : e->n;
+  _rxEsPrOff = (e == NULL) ? NULL : e->off.data();
+  _rxEsPrCmt = (e == NULL) ? NULL : e->cmt.data();
+}
+
+// off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
+static bool _rxEsPrValid(const int *o, int n, int nc) {
+  if (n < 1 || o[0] != 0 || o[n] != nc) return false;
+  for (int k = 0; k < n; k++) {
+    if (o[k] > o[k + 1]) return false;
+  }
+  return true;
+}
+
+static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc) {
+  return e != NULL && e->n == n && e->off == std::vector<int>(o, o + n + 1) &&
+    e->cmt == std::vector<int>(c, c + nc);
+}
+
+// Append a new registry entry (n = 0 is dense), built fully before it is
+// published; NULL when out of memory.
+static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc) {
+  rxEsPrEntry *ne = NULL;
+  try {
+    ne = new rxEsPrEntry();
+    ne->prefix = p;
+    ne->n = n;
+    if (n > 0) {
+      rxMemAssign(fixed, ne->off, o, o + n + 1);
+      rxMemAssign(fixed, ne->cmt, c, c + nc);
+    }
+    _rxEsPrReg.push_back(ne);
+  } catch (...) {
+    return NULL;
+  }
+  return ne;
+}
+
+// Register (and install) a model's pruned layout; off = NULL means dense.  A
+// changed layout for a known prefix gets a new entry, the old one is kept
+// (saved shapes may point at it).
+extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt) {
+  bool dense = Rf_isNull(off);
+  if (TYPEOF(prefix) != STRSXP || Rf_length(prefix) < 1 ||
+      (!dense && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
+    (Rf_error)("[eventSensSetPruned]: bad arguments");
+  }
+  const char *p = CHAR(STRING_ELT(prefix, 0));
+  rxEsPrEntry *e = _rxEsPrFind(p);
+  if (dense) {
+    _rxEsPrInstall(NULL);
+    // a known pruned prefix gets a dense entry so later lookups see it dense
+    if (e != NULL && e->n != 0 && _rxEsPrAdd(p, NULL, 0, NULL, 0) == NULL) {
+      (Rf_error)("[eventSensSetPruned]: out of memory");
+    }
+    return R_NilValue;
+  }
+  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
+  const int *o = INTEGER(off), *c = INTEGER(cmt);
+  if (!_rxEsPrValid(o, n, nc)) {
+    (Rf_error)("[eventSensSetPruned]: bad layout");
+  }
+  if (!_rxEsPrSame(e, o, n, c, nc)) {
+    e = _rxEsPrAdd(p, o, n, c, nc);
+    if (e == NULL) {
+      (Rf_error)("[eventSensSetPruned]: out of memory");
+    }
+  }
+  _rxEsPrInstall(e);
+  return R_NilValue;
+}
+
 // Aliases exposed to handle_evid (extern in rxode2.h).  Distinct names from the
 // local `dydt`/`dLag` globals so the widely-used `dydt` identifier is not shadowed
 // in the many TUs that include handle_evid.  Point at the model functions in
@@ -1086,6 +1184,9 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   _rxEsNState = nState;
   _rxEsNParam = nParam;
   _rxEsNParam2 = nParam2;
+  // the pruned jump layout registered for this model, if any
+  rxEsPrEntry *e = _rxEsPrFind(prefix);
+  _rxEsPrInstall((e != NULL && e->n > 0) ? e : NULL);
 }
 
 // Toggle only the active flag (cheap; for bracketing or for turning the jumps
@@ -1138,6 +1239,9 @@ typedef struct rxEsShape {
   int nParam2;
   int nParam3;
   int useCalcJac;
+  int prN;
+  const int *prOff;
+  const int *prCmt;
   t_dydt dydtEs;
   t_DUR durEsFn;
   t_dLag dLagEs;
@@ -1176,6 +1280,9 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.nParam2 = _rxEsNParam2;
   s.nParam3 = _rxEsNParam3;
   s.useCalcJac = _rxEsUseCalcJac;
+  s.prN = _rxEsPrN;
+  s.prOff = _rxEsPrOff;
+  s.prCmt = _rxEsPrCmt;
   s.dydtEs = dydtEs;
   s.durEsFn = durEsFn;
   s.dLagEs = dLagEs;
@@ -1215,6 +1322,9 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   _rxEsNParam2 = s.nParam2;
   _rxEsNParam3 = s.nParam3;
   _rxEsUseCalcJac = s.useCalcJac;
+  _rxEsPrN = s.prN;
+  _rxEsPrOff = s.prOff;
+  _rxEsPrCmt = s.prCmt;
   dydtEs = s.dydtEs;
   durEsFn = s.durEsFn;
   dLagEs = s.dLagEs;
@@ -1272,8 +1382,9 @@ extern "C" void rxode2EventSensSetDims(int active, int nState, int nParam,
 }
 
 // Turn the jump injection off and zero the dims (C equivalent of R's
-// rxEventSensDeactivate()).  Function pointers are preserved, so a later
-// rxode2EventSensSetDims() can turn the same model back on.
+// rxEventSensDeactivate()).  Function pointers and the pruned jump layout are
+// preserved, so a later rxode2EventSensSetDims() can turn the same model back
+// on; installing another model goes through rxode2EventSensLoad().
 extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsActive = 0;
   _rxEsNState = 0;
@@ -1646,6 +1757,11 @@ void rxUpdateFuns(SEXP trans){
     dDurQEs = (t_dDur) R_GetCCallable(lib, s_dDurQ);
     dMtEs = (t_dLag) R_GetCCallable(lib, s_dMt);
     dydtEs = dydt_global;
+    // the pruned jump layout follows a registered bound model; an unregistered
+    // one (e.g. the Jacobian variant an implicit method swaps in) keeps the
+    // layout installed for the solve
+    rxEsPrEntry *e = _rxEsPrFind(s_prefix);
+    if (e != NULL) _rxEsPrInstall(e->n > 0 ? e : NULL);
   }
   update_inis =(t_update_inis) R_GetCCallable(lib, s_inis);
   dydt_lsoda_dum_global =(t_dydt_lsoda_dum) R_GetCCallable(lib, s_dydt_lsoda_dum);
@@ -5648,9 +5764,6 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &idid, op, ind, u_inis, NULL);
-        if (ind->wh0 == 30){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         idid = 1;
         xp = xout;
       }
@@ -6285,9 +6398,6 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, yp, neq[0]); }
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;
@@ -6837,9 +6947,6 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         istate = 1;
@@ -7065,7 +7172,6 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, update_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         istate = 1;
@@ -7176,7 +7282,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
   double *x;
   int *BadDose;
   double *InfusionRate;
-  double *inits;
   int *rc;
   void *ctx = NULL;
   int idid=1;
@@ -7199,7 +7304,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return NA_REAL;
 
   nx = ind->n_all_times;
-  inits = op->inits;
   BadDose = ind->BadDose;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
@@ -7279,9 +7383,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, BadDose, InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -7534,9 +7635,6 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -7905,7 +8003,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rx_solving_options_ind *ind;
   double *x;
   double *InfusionRate;
-  double *inits;
   int *rc;
   int nx;
   neq[1] = solveid;
@@ -7919,7 +8016,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   neq[0] = eff;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
-  inits = op->inits;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
   rc= ind->rc;
@@ -8053,9 +8149,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       keep.record(getEvid(ind, ind->ix[i]));
@@ -8736,7 +8829,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   rx_solving_options_ind *ind;
   double *x;
   double *InfusionRate;
-  double *inits;
   int *rc;
   int nx;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
@@ -8746,7 +8838,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   neq[0] = eff;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
-  inits = op->inits;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
   rc = ind->rc;
@@ -8937,9 +9028,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) {
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
