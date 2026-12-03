@@ -1504,6 +1504,7 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
       ind->subjConstUserI = NULL;
       ind->subjConstEpoch = 0;
       ind->solveThread = 0;
+      ind->covSeen = ind->covSame = 0;
       _globals.gSubjConst = NULL;
       _globals.gSubjConstI = NULL;
 
