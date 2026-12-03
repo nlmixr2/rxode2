@@ -852,6 +852,8 @@ rxMemoryEstimate <- function(
   # device memory, not host RAM: an attribute, so the list keeps its shape
   if (!is.null(.gpuMem)) {
     attr(.ret, "gpuDeviceBytes") <- .gpuMem[["gpuDevice"]]
+    attr(.ret, "gpuBatch") <- attr(.gpuMem, "batch")
+    attr(.ret, "gpuSolves") <- .gpuN
   }
   attr(.ret, "summary") <- .summary
   .ret
@@ -877,7 +879,7 @@ rxMemoryEstimate <- function(
   # Dividing them by the subject count would understate the chunk, and would
   # keep understating it however small the chunks got.  Take them off the top.
   # A GPU method's per-slot buffers stop growing at gpuBatch slots, so they
-  # are fixed too.
+  # are fixed for a chunk of at least gpuBatch subjects.
   .fixedNames <- c(
     "indLinExpCache",
     "indLinWork",
@@ -890,15 +892,44 @@ rxMemoryEstimate <- function(
     # per thread, not per subject
     "subjConst"
   )
-  .fixed <- sum(vapply(.est[intersect(names(.est), .fixedNames)], as.numeric, numeric(1)))
-  .memPerSub <- (as.numeric(.est$total) - .fixed) / max(1L, .est$effectiveSubs)
   .nProc <- max(1L, as.integer(nDaemons))
   .overhead <- if (nDaemons > 0L) daemonOverhead else 0
-  .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
-  if (.memPerSub <= 0 || .avail <= 0) {
-    return(1L)
+  # subjects that fit beside the fixed buffers of an estimate
+  .fit <- function(.e) {
+    .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1L, .e$effectiveSubs)
+    .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
+    if (.memPerSub <= 0 || .avail <= 0) {
+      return(0)
+    }
+    floor(.avail / .memPerSub)
   }
-  as.integer(max(1, min(floor(.avail / .memPerSub), .Machine$integer.max)))
+  .n <- .fit(.est)
+  # A chunk below gpuBatch allocates only its own slots (and threads), so the
+  # slot buffers scale with it there: find the largest such chunk that fits
+  # with its buffers sized for it.  Each subject is `.r` solves (nsim).
+  .batch <- attr(.est, "gpuBatch")
+  if (!is.null(.batch)) {
+    .r <- max(1, attr(.est, "gpuSolves") / .est$effectiveSubs)
+    .slots <- function(.k) min(.batch, ceiling(.k * .r))
+    if (.slots(.n) < .batch) {
+      # .hi needs the full batch, which is known not to fit
+      .lo <- 0
+      .hi <- ceiling(.batch / .r)
+      while (.hi - .lo > 1) {
+        .mid <- (.lo + .hi) %/% 2
+        .ctl <- control
+        .ctl$gpuBatch <- .slots(.mid)
+        if (.fit(rxMemoryEstimate(summary, model = model, control = .ctl)) >= .mid) {
+          .lo <- .mid
+        } else {
+          .hi <- .mid
+        }
+      }
+      .n <- .lo
+    }
+  }
+  max(1L, as.integer(min(.n, .Machine$integer.max)))
 }
 
 #' @export
