@@ -1507,6 +1507,11 @@
   inter-occasion variability goes through it.
 ### Symbolic derivatives
 
+- `rxS()` evaluates a comparison or logical operator whose operands are
+  all numbers (`5 > 1` is 1), and an `ifelse()` whose condition is a number
+  is its branch.  A constant branch (`ifelse(kbase > 1, 3, 4)` with
+  `kbase <- 5`) simplifies to its value (`3`) instead of staying as
+  `4*(1-(5>1))+3*(5>1)` in every model and derivative built from it.
 - The C translator behind `rxFromSE()`/`rxToSE()` now writes numbers as R
   does (`1e+05`, `1e-04`) and no longer answers for text the R translator
   constant-folds differently, so both give the same output.
