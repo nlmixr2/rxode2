@@ -1843,8 +1843,10 @@ delivered: the rate read at a record holds until the next one, or with
 <code>nonmem = TRUE</code> the rate read with a record applies to the interval it
 ends.  A re-read rate changes the rate and moves the end of the infusion
 so the dose amount is kept.  Steady-state doses, doses added while
-solving, event sensitivities and the adjoint always keep the rate of the
-dose.</p></dd>
+solving and event sensitivities always keep the rate of the dose.  The
+adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+rate can change (it reads time, a state, <code>newind</code>, a covariate or a statement
+that does) and the data request a modeled rate, unless <code>rateAtDoseTime = TRUE</code>.</p></dd>
 
 
 <dt id="arg-duratdosetime">durAtDoseTime<a class="anchor" aria-label="anchor" href="#arg-duratdosetime"></a></dt>
