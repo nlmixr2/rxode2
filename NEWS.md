@@ -465,6 +465,9 @@
 
 ## Bug fixes
 
+- `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
+  precedence (`-0.5^2`) when a fixed parameter with a negative value is the
+  operand of an arithmetic operator; the value is now parenthesized.
 - A saved solver state from a model with `mtime()` can be restored again.
   `rxLoadState()` and the C-state replay (`rxSolveFromRaw_()`) refused it with
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
