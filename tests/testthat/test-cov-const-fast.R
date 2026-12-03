@@ -8,12 +8,15 @@ rxTest({
   })
   .ev <- function(wt, age) {
     .t <- c(0.5, 1, 2, 4, 8, 12, 24)
-    do.call(rbind, lapply(seq_along(wt), function(i) {
-      rbind(
-        data.frame(id = i, time = 0, evid = 1, amt = 100, cmt = "depot", WT = wt[i], AGE = age[i]),
-        data.frame(id = i, time = .t, evid = 0, amt = 0, cmt = NA, WT = wt[i], AGE = age[i])
-      )
-    }))
+    do.call(
+      rbind,
+      lapply(seq_along(wt), function(i) {
+        rbind(
+          data.frame(id = i, time = 0, evid = 1, amt = 100, cmt = "depot", WT = wt[i], AGE = age[i]),
+          data.frame(id = i, time = .t, evid = 0, amt = 0, cmt = NA, WT = wt[i], AGE = age[i])
+        )
+      })
+    )
   }
 
   for (.int in c("locf", "nocb", "linear", "midpoint")) {
