@@ -2213,8 +2213,10 @@
   ## some (state, p, q) row lacks its (state, q, p) mirror; calcSens2 on a
   ## subset of calcSens is a rectangular grid, not a symmetric one
   .key <- paste(.map2$state, .map2$p, .map2$q)
-  if (!setequal(.map2$p, .map2$q) ||
-        all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+  if (
+    !setequal(.map2$p, .map2$q) ||
+      all(paste(.map2$state, .map2$q, .map2$p) %in% .key)
+  ) {
     return(invisible(NULL))
   }
   .what <- NULL
