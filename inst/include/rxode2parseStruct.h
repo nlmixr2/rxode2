@@ -613,6 +613,11 @@ struct rx_solving_options_ind_s {
   // on (_setIndPointersByThread()), 0 = none: code called per record (eg
   // linCmt()) can index its per-thread pools without a thread-local read.
   int     solveThread;
+  // Covariates (the first 64) found to hold one value in every record of this
+  // subject, scanned on first use by _update_par_ptr() and cleared by every
+  // subject initialization: covSeen = scanned, covSame = constant.
+  unsigned long long covSeen;
+  unsigned long long covSame;
   // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
   // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
   int    errExt;
