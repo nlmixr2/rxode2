@@ -575,9 +575,34 @@ rxTest({
     rxSolve(m7, m7Par, m7Ev, serializeFile = m7File)
 
     test_that("more parameters than event-table columns saves and replays (#1760)", {
+      # the serializeFile= solve frees its setup, so restore one to save
+      expect_true(rxLoadState(m7File))
       expect_true(is.raw(rxSaveState_()))
       expect_equal(
         as.data.frame(cStateSolve(m7, .rxReadStateBundle(m7File), params = m7Par)),
+        as.data.frame(m7Ref)
+      )
+    })
+
+    test_that("rxSaveState() refuses when no solve is set up", {
+      .msg <- paste0(
+        "rxSaveState: no solve is set up (none has run, or rxSolveFree() ",
+        "released it), so there is no state to save"
+      )
+      expect_true(rxSolveFree())
+      expect_identical(tryCatch(rxSaveState_(), error = conditionMessage), .msg)
+      .f <- tempfile(fileext = ".rxbin")
+      expect_identical(tryCatch(rxSaveState(.f), error = conditionMessage), .msg)
+      expect_false(file.exists(.f))
+      # with a solve set up again, a save round-trips: the restored state's
+      # stream replays to the direct solve (not byte-identical: a restored
+      # subject owns its arrays, so indOwnAlloc and its counts differ)
+      expect_true(rxLoadState(m7File))
+      expect_true(rxSaveState(.f))
+      .b <- .rxReadStateBundle(m7File)
+      .b$cState <- .rxReadStateBundle(.f)$cState
+      expect_equal(
+        as.data.frame(cStateSolve(m7, .b, params = m7Par)),
         as.data.frame(m7Ref)
       )
     })

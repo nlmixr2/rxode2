@@ -107,7 +107,17 @@
   declares a gridded state expanded into ODE states `C_1, ..., C_n`, with the
   difference operators `d2x()`/`dx()`, the boundary conditions `value()` and
   `flux()`, `integrate()` and point values `C[x = value]` (see `?rxPde`,
-  #1759).
+  #1759).  Piping a `grid()` line replaces the grid of that name, and
+  `.rxPrune()` expands the grids first, so forward sensitivities and nlmixr2
+  (FOCEi) estimation of these models work.
+  The new article "Partial differential equations" walks through them.
+- A `grid()` size may be a fixed `ini()` value (`nx <- fix(50)`,
+  `grid(x, 0, 1, n = nx)`), and `ini(nx = 100)` then refines the grid
+  (#1759).
+- `rxSolve(method = "cvode", cvodeLinSolver = "band")` now uses a banded
+  linear solver, with the bandwidth taken from which states each `d/dt()`
+  depends on; it was an alias of `"dense"` before.  This speeds up large
+  method-of-lines PDE grids (#1759).
 - The model-building piping functions moved here from 'nlmixr2lib':
   absorption (`addDepot()`, `addTransit()`, `addWeibullAbs()`,
   `addZeroOrderAbs()`, `addSecondAbsorption()`, `convertTransitMtt()` and
@@ -460,6 +470,9 @@
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
   state leaves the per-thread `mtime0` empty, as the solve refills it before
   use, and the reader now accepts that.
+- `rxSaveState()` stops with an error when no solve is set up (before any
+  solve, or after `rxSolveFree()`).  It wrote a state from the released
+  arrays and stale counts, which the restore then refused.
 - `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
   product branch did not check that the left factor is a unary minus, so a
   parenthesized positive literal lost its sign.
@@ -469,12 +482,16 @@
   the amount or more in a one-compartment example).  rxode2 5.1.8 has the
   same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
   every solver always restarts after an event and at an `mtime()` record.
-- `"ros4"` keeps its order 4 when the right-hand side depends on time,
-  through `t` in `d/dt()` or an interpolated covariate.  It was first order
-  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
-  that term's `d4` coefficient wrong.  The term is a forward difference in
-  time, taken only when `d/dt()` can depend on time, so autonomous models
-  give the same results as before.
+- The Rosenbrock methods `"ros4"`, `"ros43"` and `"ros6"` keep their order
+  (4, 4 and 6) when the right-hand side depends on time, through `t` in
+  `d/dt()` or an interpolated covariate.  They were first order there:
+  `"ros6"` evaluated four of its stages at the wrong times (one 2.37 steps
+  past the step's start, one 0.83 steps before it), and none of the three
+  added the method's df/dt term.  That term is a forward difference in time,
+  taken only when `d/dt()` can depend on time, so autonomous models give the
+  same results as before.  `"ros4"` also corrects the sign of one
+  coefficient of the term (`d4` of RODAS4), which Boost's `rosenbrock4` has
+  wrong.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
@@ -1002,12 +1019,38 @@
   the data) is now evaluated at the dose's data time with the state there, as
   for a bolus, and the infusion's stop moves with its start.  It read the
   initial state, so the infusion ran where the initial state put it.
+- An `alag()` that reads a state (directly, through another variable, or
+  possibly through `linCmt()`, a random draw or another impure call) is now
+  read at the data time of every bolus, fixed-rate or fixed-duration
+  infusion, replacement or multiplication it lags: the solve stops there for
+  `addl` repeats, with `addlKeepsCov = TRUE`, and for doses written with
+  rxode2 `evid` codes, as it already did for a data record's dose with
+  `addlKeepsCov = FALSE`.  Such a dose took its lag from the initial state
+  unless a record sat at its data time.  A fixed-duration infusion now stops
+  at its lagged start plus its data duration; a record at its data time
+  moved only its start, so it ran longer or shorter and delivered the wrong
+  amount.  Modeled `rate()`/`dur()` infusions do not get the new stop.
+  `rxModelVars()$needSort` marks these models with bit 32; a model saved
+  before that mark keeps the earlier stops.
+- An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
+  longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
+  after an `mtime()` no longer reads as an `alag()`; the marks now do not
+  depend on the order of the statements.  With the marks cleared, as in
+  5.1.8, a state-dependent `alag()` was not evaluated again at its dose's
+  data time and a state-dependent `dur()` or `rate()` was not computed again
+  at its dose: both kept the value from the initial state.
 - `method = "cvode"` now re-initialises from the last accepted step and
   carries on when a step fails its error or convergence test, instead of
   failing the solve.  A stiff model carried across a dose-free stretch, such
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- A compartment turn-off (`evid = 2` with a negative `cmt`) no longer
+  overwrites that compartment in the subject's first output row with its
+  initial value.  Every method except `lsoda`, `liblsoda`, `liblsodaadj`,
+  `dop853` and `indLin` did (for example `rk4`, `lsode`, `cvode`, `ros4` and
+  the fixed-step methods), so with `addDosing = TRUE` a dose at the first
+  record showed 0 in the dosed compartment.
 - `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
   every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
   `delay()` default, now re-evaluate a state-dependent `alag()` at an
