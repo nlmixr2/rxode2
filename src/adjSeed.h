@@ -331,7 +331,48 @@ static int rk4sTlsThreads(SEXP nThreadsS, rx_solving_options *op) {
   if (op->cores > 0 && nt > op->cores) nt = op->cores;
   return nt;
 }
-extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS) {
+// Solves one subject of _rxode2_rxAdjTlsDrive under its own seed and layout
+static void rk4sTlsSolveOne(rx_solve *rx, rx_solving_options *op, rk4sTlsSub &s, int id,
+                            int inherit, int *okv) {
+#ifdef _OPENMP
+  s.tid = omp_get_thread_num();
+#endif
+  // a thread past the slots would set the global seed to this call's buffers
+  if (!rxode2AdjTlsBegin(inherit)) return;
+  rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv);
+  int lay[RXADJ_LAY_N];
+  if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
+  ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
+  rk4sOnLay(op, [&](rx_solving_options *o) {
+    std::copy(&o->adjoint, &o->adjoint + 1, s.seen);
+    s.seen[1] = o->adjNbase; s.seen[2] = o->adjNp;
+    // s.grad holds np per subject: a layout with another np is not probed
+    if (o->adjNp == s.np) rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
+  });
+  if (s.layOn) rxode2AdjLayoutSwap(op, lay);
+  rxode2AdjTlsEnd();
+}
+// Per-subject result list of _rxode2_rxAdjTlsDrive
+static SEXP rk4sTlsResult(std::vector<rk4sTlsSub> &S, const std::vector<int> &okv) {
+  const int nsolve = (int)S.size();
+  rxProtect pr;
+  SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
+  for (int i = 0; i < nsolve; ++i) {
+    rk4sTlsSub &s = S[i];
+    SEXP x[5];
+    x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
+    std::copy(s.grad.begin() + (size_t)i * s.np, s.grad.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
+    x[1] = pr.protect(Rf_ScalarInteger(okv[i]));
+    x[2] = pr.protect(Rf_ScalarInteger(s.nObs));
+    x[3] = pr.protect(Rf_ScalarInteger(s.tid));
+    x[4] = pr.protect(Rf_allocVector(INTSXP, 3));
+    std::copy(s.seen, s.seen + 3, INTEGER(x[4]));
+    const char *nm[5] = {"grad", "ok", "nObs", "tid", "seen"};
+    SET_VECTOR_ELT(ret, i, rk4sNamedList(pr, 5, nm, x));
+  }
+  return ret;
+}
+extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs,SEXP nThreadsS, SEXP inheritS) {
   rx_solve *rx = getRxSolve_();
   if (rx == NULL || rx->subjects == NULL || rx->op == NULL || rxSolveIsSetup() == 0) Rf_error("no set-up solve");
   rx_solving_options *op = rx->op;
@@ -352,45 +393,13 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 #endif
     for (int pos = 0; pos < nsolve; ++pos) {
       const int id = rxDriveTeamId(rx, pos);
-      rk4sTlsSub &s = S[id];
-#ifdef _OPENMP
-      s.tid = omp_get_thread_num();
-#endif
-      // a thread past the slots would set the global seed to this call's buffers
-      if (!rxode2AdjTlsBegin(inherit)) continue;
-      rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv.data());
-      int lay[RXADJ_LAY_N];
-      if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
-      ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
-      rk4sOnLay(op, [&](rx_solving_options *o) {
-        std::copy(&o->adjoint, &o->adjoint + 1, s.seen);
-        s.seen[1] = o->adjNbase; s.seen[2] = o->adjNp;
-        // s.grad holds np per subject: a layout with another np is not probed
-        if (o->adjNp == s.np) rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
-      });
-      if (s.layOn) rxode2AdjLayoutSwap(op, lay);
-      rxode2AdjTlsEnd();
+      rk4sTlsSolveOne(rx, op, S[id], id, inherit, okv.data());
     }
 #ifdef _OPENMP
     setRxThreadId(-1);
 #endif
   }
-  rxProtect pr;
-  SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) {
-    rk4sTlsSub &s = S[i];
-    SEXP x[5];
-    x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
-    std::copy(s.grad.begin() + (size_t)i * s.np, s.grad.begin() + (size_t)(i + 1) * s.np, REAL(x[0]));
-    x[1] = pr.protect(Rf_ScalarInteger(okv[i]));
-    x[2] = pr.protect(Rf_ScalarInteger(s.nObs));
-    x[3] = pr.protect(Rf_ScalarInteger(s.tid));
-    x[4] = pr.protect(Rf_allocVector(INTSXP, 3));
-    std::copy(s.seen, s.seen + 3, INTEGER(x[4]));
-    const char *nm[5] = {"grad", "ok", "nObs", "tid", "seen"};
-    SET_VECTOR_ELT(ret, i, rk4sNamedList(pr, 5, nm, x));
-  }
-  return ret;
+  return rk4sTlsResult(S, okv);
 }
 // Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
 extern "C" SEXP _rxode2_rxAdjOpLay(void) {
