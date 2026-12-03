@@ -302,6 +302,45 @@ rxTest({
     }
   })
 
+  # the cover sets of one pass share one march; an interior ss dose marches its period history in between, and the
+  # shared march over the earlier intervals walks the forward history again
+  test_that("continuous adjoint steady state: cover sets sharing one march equal their own sweeps", {
+    skip_if_not_installed("symengine")
+    on.exit(.rxContAdj(backward = "retrace"))
+    .rxContAdj(backward = "generic")
+    for (.nm in c("ss2bolus", "ss2inf", "ss1late")) {
+      .ev <- .cases[[.nm]][[2]]
+      .mn <- .cases[[.nm]][[1]]
+      .pp <- .prep(.mn)
+      .nb <- length(.pp$states)
+      .sets <- lapply(1:3, function(k) {
+        set.seed(20 + k)
+        matrix(rnorm(sum(as.data.frame(.ev)$evid == 0) * .nb), ncol = .nb)
+      })
+      .run <- function(passes) {
+        .rxContAdj(1)
+        on.exit(.rxContAdj(0))
+        suppressWarnings(.rxAdjointSeeded(
+          .pp$mod,
+          .models[[.mn]]$prm,
+          .ev,
+          NULL,
+          .pp$x$np,
+          method = "dop853",
+          vjp = .pp$vjp,
+          atol = 1e-10,
+          rtol = 1e-10,
+          passes = passes
+        ))$grad[[1]]
+      }
+      .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+      .all <- .run(list(.sets))
+      for (.k in 1:3) {
+        expect_lt(.rel(as.vector(.all[[.k]]), as.vector(.one[[.k]])), 1e-6, label = paste(.nm, "set", .k))
+      }
+    }
+  })
+
   # a stiff liblsoda forward with steady-state doses: the mirror march
   test_that("continuous adjoint steady state: a stiff liblsoda forward matches finite differences", {
     skip_if_not_installed("symengine")

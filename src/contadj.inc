@@ -1731,7 +1731,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     // J^T e_k (kind 2) or M^T e_k (a period march) for the unit costates, on the lean VJP over all states (the pair
     // companion takes only costates on rows with a tangent); the first n rows are the matrix column
     auto lean = [&]() { B.mode = 0; B.nA = nBase; B.nP = 0; B.nz = nBase + np; setTol(); };
-    std::vector<double> zz((size_t)B.nz, 0.0), ff((size_t)B.nz, 0.0);
+    // sized for the widest mode (lean() widens B.nz past the x-only pair mode's)
+    std::vector<double> zz((size_t)(nBase + np + nPr), 0.0), ff((size_t)(nBase + np + nPr), 0.0);
     auto rhs = [&](const std::vector<double> &v) {   // the constant state's march right-hand side (J^T v, F_p^T v)
       B.H = &D.H; B.i0 = 0; B.i1 = ns; B.bad = false; B.lastT = NAN; B.step = 0;
       std::fill(zz.begin(), zz.end(), 0.0);
@@ -1796,7 +1797,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     bool allZero = true;
     for (int c = 0; allZero && c < nc; ++c) for (int j = 0; allZero && j < nBase; ++j) allZero = L[c][j] == 0.0;
     if (allZero) return;
-    B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = NULL;
+    B.H = &H; B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = NULL;   // an ss event may have left B.H on its period
     B.mode = 0; B.nP = 0; B.nC = nc; B.nA = nc * nBase; B.np = nc * np; B.nz = B.nA + B.np;
     setTol();
     if ((int)z.size() < B.nz) z.resize((size_t)B.nz);

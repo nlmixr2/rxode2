@@ -41,8 +41,7 @@
 - The continuous backward's linearly implicit march (the ROS3P march over liblsoda BDF runs and
   `ros4`-type forwards) factors the lean costate system's stage matrix by blocks (the state rows, then each
   parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
-  `rk4s` code runs inline for `n <= 32`.  Same gradient, 15-45 % faster on stiff liblsoda and `ros4`
-  gradients.
+  `rk4s` code runs inline for `n <= 32`.  The gradient is unchanged.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window

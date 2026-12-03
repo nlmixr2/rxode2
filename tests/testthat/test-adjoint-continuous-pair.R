@@ -363,4 +363,37 @@ rxTest({
       expect_lt(.rel(as.vector(.r$pair), .wantS), 1e-5, label = paste(.nm, "pair rows"))
     }
   })
+
+  # a continuous steady-state infusion through the x-only pair companion: its constant-state matrix is built on
+  # the lean companion, wider than the x-only mode's state
+  test_that("continuous pair quadratures: a continuous ss infusion through the x-only companion", {
+    skip_if_not_installed("symengine")
+    .evSs <- et(amt = 0, rate = 20, ii = 0, ss = 1, cmt = "center") |>
+      et(amt = 100, cmt = "depot", time = 2) |>
+      et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    .run <- function(B, ...) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      suppressWarnings(.rxAdjointSeeded(
+        B$m,
+        .prm,
+        .evSs,
+        .cC,
+        B$x$np,
+        vjp = B$v,
+        method = "dop853",
+        atol = 1e-11,
+        rtol = 1e-11,
+        pairs = .pairs(B, TRUE),
+        ...
+      ))
+    }
+    B <- .build(hess = TRUE)
+    Bx <- .build(hess = 2L)
+    .r <- .run(B)
+    .rx <- .run(Bx, vjpPairX = Bx$px)
+    expect_equal(c(.r$ok, .rx$ok), c(1L, 1L))
+    expect_lt(.rel(as.vector(.rx$pair), as.vector(.r$pair)), 1e-6)
+    expect_lt(.rel(as.vector(.rx$grad), as.vector(.r$grad)), 1e-6)
+  })
 })
