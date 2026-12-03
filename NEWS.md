@@ -620,7 +620,7 @@
   keeps all seven `linCmtScale` entries instead of only the first one to
   three, so a restored state has the finite-difference scales of every
   `linCmt()` parameter.  A state saved by a development build since format
-  13 still loads (states from released versions, such as 5.1.8's format 9,
+  14 still loads (states from released versions, such as 5.1.8's format 9,
   are already refused by the struct-size check):
   the missing entries take the saved value when the saved entries agree
   (with a warning naming those a finite-difference `linCmt()` sensitivity
