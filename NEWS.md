@@ -2,6 +2,12 @@
 
 ## New features
 
+- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
+  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
+  its second-order block (Hessian- and Jacobian-vector products of the
+  right-hand side and of output expressions), compiled by the new
+  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
+  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
