@@ -1595,11 +1595,6 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   free(map);
 }
 
-// Captures the state needed for `_esWindow2()`'s Leibniz
-// term, BEFORE an infusion-boundary event mutates InfusionRate/yp: for ODE
-// models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
-// stub), the pre-jump 1st-order sensitivity BLOCK itself (same "constant
-// Jacobian" trick as the additive-bolus dtau row's own matExp fix).
 // Raw amount of the modeled rate()/dur() infusion the current stop record ends.
 // updateRate()/updateDur() put the stop right after its start (setDoseP1()), so
 // the start's amount is the previous raw record's.  curDoseS[cmt] is the
@@ -1613,6 +1608,11 @@ static inline double _esModelStopAmt(rx_solving_options_ind *ind, int cmt) {
   return ind->curDoseS[cmt];
 }
 
+// Captures the state needed for `_esWindow2()`'s Leibniz
+// term, BEFORE an infusion-boundary event mutates InfusionRate/yp: for ODE
+// models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
+// stub), the pre-jump 1st-order sensitivity BLOCK itself (same "constant
+// Jacobian" trick as the additive-bolus dtau row's own matExp fix).
 static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int neq) {
   // SAFETY GUARD (found by git-bisecting a real C stack overflow crash,
   // 2026-07-01): every call site invokes this UNCONDITIONALLY, before any
