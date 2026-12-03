@@ -1,7 +1,7 @@
 rxTest({
   # A Rosenbrock step on a right-hand side that depends on time needs its
   # stages at the method's stage times and the df/dt term (Hairer & Wanner
-  # II, IV.7); without them ros4 is first order there.
+  # II, IV.7); without either, ros4, ros43 and ros6 are first order there.
   # Closed forms: y' = cos(t) gives sin(t); y' = t - y with y(0) = 0 gives
   # t - 1 + exp(-t), whether t is read directly or from a linearly
   # interpolated covariate, and a bolus A at td adds A*exp(-(t - td)).
@@ -42,7 +42,7 @@ rxTest({
     log2(.err[1] / .err[2]) / 2
   }
 
-  for (.m in "ros4") {
+  for (.m in c("ros4", "ros43", "ros6", "ros54p")) {
     test_that(paste(.m, "matches the closed forms when the right-hand side depends on time"), {
       .cos <- rxSolve(
         rosCos,
@@ -102,7 +102,9 @@ rxTest({
     })
   }
 
-  test_that("ros4 keeps its order when the right-hand side depends on time", {
+  test_that("ros4, ros43 and ros6 keep their order when the right-hand side depends on time", {
     expect_lt(abs(rosOrder("ros4", 0.05) - 4), 0.25)
+    expect_lt(abs(rosOrder("ros43", 0.05) - 4), 0.25)
+    expect_lt(abs(rosOrder("ros6", 0.2) - 6), 0.25)
   })
 })
