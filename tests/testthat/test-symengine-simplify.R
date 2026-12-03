@@ -146,5 +146,52 @@ rxTest({
     .jac <- .rxJacobian(.s)
     expect_false(any(grepl("ifelse", .jac)))
     expect_equal(.jac[grepl("dy\\(x\\)", .jac)], "df(c)/dy(x)=0")
+    .sens <- .rxSens(.s, "a")
+    expect_false(any(grepl("ifelse", .sens)))
+  })
+
+  test_that("ifelse() folds branches only when they are exactly equal (#2110)", {
+    .s <- rxS(
+      paste(
+        "k0 <- a - a",
+        "m1 <- ifelse(x > 1, k0, 0)",
+        "m2 <- ifelse(x > 1, 0, k0)",
+        "m3 <- ifelse(x > 1, a, 0)",
+        "m4 <- ifelse(x > 1, 0, a)",
+        "n1 <- ifelse(x > 1, -2.5, -2.5)",
+        "n2 <- ifelse(x > 1, ifelse(z > 1, a, a), a)",
+        sep = "\n"
+      ),
+      TRUE
+    )
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("m1"), "0")
+    expect_equal(.v("m2"), "0")
+    expect_equal(.v("m3"), "ifelse((x>1), a, 0)")
+    expect_equal(.v("m4"), "ifelse((x>1), 0, a)")
+    expect_equal(.v("n1"), "-2.5")
+    expect_equal(.v("n2"), "a")
+    # numbers that differ but round to the same double stay unfolded
+    .ifelse <- .rxFunction("ifelse")
+    .cond <- symengine::S("rxGt(x, 1)")
+    expect_equal(
+      symengine::get_type(.ifelse(
+        .cond,
+        symengine::S("100000000000000000001"),
+        symengine::S("100000000000000000000")
+      )),
+      "FunctionSymbol"
+    )
+    expect_equal(
+      symengine::get_type(.ifelse(.cond, symengine::S("1/3"), 1 / 3)),
+      "FunctionSymbol"
+    )
+    expect_equal(
+      as.character(.ifelse(.cond, symengine::S("1/3"), symengine::S("1/3"))),
+      "1/3"
+    )
   })
 })

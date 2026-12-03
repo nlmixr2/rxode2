@@ -4818,6 +4818,17 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret
 }
 
+## An argument as a symengine Basic (an R number converted exactly), or NULL
+.rxSEexactBasic <- function(x) {
+  if (inherits(x, "Basic")) {
+    return(x)
+  }
+  if (is.numeric(x) && length(x) == 1L && !is.na(x)) {
+    return(symengine::S(x))
+  }
+  NULL
+}
+
 ## Every opaque FunctionSymbol closure shares one body, written once here and
 ## byte-compiled when the package is built (the factory is compiled explicitly
 ## because a closure made by an interpreted factory keeps an interpreted body).
@@ -4845,14 +4856,11 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
       }
       ## Identical branches: the condition cannot change the result (#2110)
-      .b <- .args[[2L]]
-      .c <- .args[[3L]]
-      .num <- .rxSEconstNum(list(.b, .c))
-      if (!is.null(.num)) {
-        if (.num[1L] == .num[2L]) {
-          return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
-        }
-      } else if (inherits(.b, "Basic") && inherits(.c, "Basic") && isTRUE(.b == .c)) {
+      ## Compare exactly in symengine; a double comparison would equate
+      ## distinct large integers or a rational and its rounded value
+      .b <- .rxSEexactBasic(.args[[2L]])
+      .c <- .rxSEexactBasic(.args[[3L]])
+      if (!is.null(.b) && !is.null(.c) && isTRUE(.b == .c)) {
         return(.b)
       }
     }
