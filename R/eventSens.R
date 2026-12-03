@@ -1899,8 +1899,90 @@
     ft = .ft,
     par = .flag(.used),
     mtPar = .flag(.mtUsed),
-    npar = length(.mv$params)
+    npar = length(.mv$params),
+    fix = .rxEventSensFixedSwitch(model, .states, .vars)
   )
+}
+
+#' Times of the right-hand side's switches that are not mtime() records
+#'
+#' `_esMtJump()` takes the jump of the whole right-hand side across a moving
+#' tau_k, so a second switch at the same time (`t >= 2` with tau_k = 2) would
+#' add its own jump to tau_k's.  These are the other switch times: for every
+#' comparison `a op b` whose difference `d = a - b` is linear in time, the
+#' time-free root `g = t - d / (dd/dt)` (`t >= 2`, `t - 2 >= 0`, `2 * t >= 4`),
+#' unless `g` is an mtime() variable (those are records, checked at run time
+#' against each other); the solve fails when one of them falls on a moving
+#' tau_k.
+#'
+#' @param model symengine environment
+#' @param states state names
+#' @param mtVars mtime() variable names
+#' @return data frame `(expr)` of switch-time expressions, `NULL` when none
+#' @noRd
+.rxEventSensFixedSwitch <- function(model, states, mtVars) {
+  .cmp <- c("rxGeq", "rxGt", "rxLeq", "rxLt")
+  .time <- c("t", "time", "rx_time_pk")
+  .skip <- c(.time, .rxSEres(states))
+  .out <- character(0)
+  .root <- function(a, b) {
+    .tv <- intersect(c(all.vars(a), all.vars(b)), .time)
+    if (length(.tv) != 1L) {
+      return(NULL)
+    }
+    tryCatch(
+      {
+        .d <- symengine::S(paste0(
+          "(",
+          paste(deparse(a), collapse = ""),
+          ") - (",
+          paste(deparse(b), collapse = ""),
+          ")"
+        ))
+        .c <- symengine::D(.d, symengine::S(.tv))
+        .g <- symengine::expand(symengine::S(.tv) - .d / .c)
+        .gc <- str2lang(as.character(.g))
+        if (any(all.vars(str2lang(as.character(.c))) %in% .skip) || any(all.vars(.gc) %in% .skip)) {
+          return(NULL)
+        }
+        if (is.name(.gc) && as.character(.gc) %in% mtVars) {
+          return(NULL)
+        }
+        paste(deparse(.gc), collapse = "")
+      },
+      error = function(e) NULL
+    )
+  }
+  .walk <- function(x) {
+    if (!is.call(x)) {
+      return(invisible())
+    }
+    .fn <- as.character(x[[1]])
+    if (length(.fn) == 1L && .fn %in% .cmp && length(x) == 3L) {
+      .out <<- c(.out, .root(x[[2]], x[[3]]))
+    }
+    for (.i in seq_along(x)[-1L]) {
+      .walk(x[[.i]])
+    }
+    invisible()
+  }
+  for (.st in states) {
+    .fn <- paste0("rx__d_dt_", .st, "__")
+    if (!exists(.fn, envir = model)) {
+      next
+    }
+    .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
+    .walk(.e)
+  }
+  .out <- unique(.out)
+  if (length(.out) == 0L) {
+    return(NULL)
+  }
+  .se <- function(.x) {
+    .s <- symengine::S(.x)
+    rxFromSE(.s)
+  }
+  data.frame(expr = vapply(.out, .se, character(1), USE.NAMES = FALSE), stringsAsFactors = FALSE)
 }
 
 #' Refuse a time comparison with an expression of a moving mtime() variable
@@ -2303,6 +2385,25 @@
   ## none), one slot per model parameter (1 when the right-hand side reads it)
   ## and one per model parameter (1 when a moving modeled time reads it)
   .linesMt <- character(0)
+  ## then one flag per mtime() (1 when a switch that is not a record, from
+  ## .rxEventSensFixedSwitch(), falls within 128 ulps of the moving tau_k)
+  .linesMtFix <- function(mt, o9) {
+    if (is.null(mt$fix) || nrow(mt$fix) == 0L) {
+      return(character(0))
+    }
+    .k <- unique(mt$d1$k)
+    .tau <- .rxEventSensCExpr(mt$val$expr[match(.k, mt$val$k)], .pp)
+    .g <- .rxEventSensCExpr(mt$fix$expr, .pp)
+    unlist(lapply(seq_along(.k), function(.i) {
+      sprintf(
+        "  if (fabs((%s) - (%s)) <= 128.0 * DBL_EPSILON * fmax(1.0, fabs(%s))) _dMtSave[%d] = 1;",
+        .g,
+        .tau[.i],
+        .tau[.i],
+        as.integer(o9 + .k[.i])
+      )
+    }))
+  }
   .mt <- info$derivs$mt
   if (!is.null(.mt)) {
     .n <- .mt$n
@@ -2336,7 +2437,8 @@
       if (length(.mt$par) > 0L) sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$par),
       if (length(.mt$mtPar) > 0L) {
         sprintf("  _dMtSave[%d] = 1;", .o6 + 1L + .np * .np2 * .ns + .mt$npar + .mt$mtPar)
-      }
+      },
+      .linesMtFix(.mt, .o6 + 1L + .np * .np2 * .ns + 2L * .mt$npar)
     )
   }
   list(
