@@ -810,11 +810,12 @@
 
 ### Symbolic translation
 
-- The C translator from rxode2 to symengine text now declines (falling back to
-  the R walker) expressions R parses differently -- `!a == 1`, `2 * a %% 3`,
-  chained comparisons -- and R keywords such as `NULL`, so the result no longer
+- The C translator from rxode2 to symengine text now follows R's precedence
+  for `!` (looser than comparisons and arithmetic, so `!a == 1` is
+  `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
+  (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
-  binds the expression's symbols in `e` (#2038).
+  binds the expression's symbols in `e` while still translating in C (#2038).
 
 ### Sensitivities
 - A sensitivity model (`calcSens`) no longer changes the solution of a model

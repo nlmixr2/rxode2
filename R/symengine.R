@@ -920,10 +920,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (is(substitute(x), "character")) {
     force(x)
     ## The C emitter only accepts self-contained expressions -- no user
-    ## functions, no linCmt() -- and makes none of the R walker's `envir`
-    ## bindings, so it runs only without an `envir`; when it declines it
-    ## returns NA and the R walker below runs exactly as before.
-    if (length(x) == 1L && is.null(envir) && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
+    ## functions, no linCmt(); when it declines it returns NA and the R walker
+    ## below runs exactly as before.  With an `envir`, .rxToSEenvRhs() runs it
+    ## and makes the R walker's bindings.
+    if (length(x) == 1L && !is.null(envir) && !is.na(x)) {
+      .e <- .rxToSEenvExpr(x)
+      if (!is.null(.e)) {
+        return(.rxToSEenvRhs(.e, envir))
+      }
+    } else if (length(x) == 1L && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
       .c <- .rxToSEC(x)
       if (!is.na(.c)) {
         return(.c)
@@ -1528,6 +1533,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## Anything whose walk has wider effects -- a lagged-variable snapshot, a
 ## dose-history name (whose expansion resets the translation state), linCmt(),
 ## a pending ..curCall -- or that C declines goes to the R walker as before.
+## The single call a string parses to, or NULL for a statement, a symbol,
+## several expressions or a parse error (which take the R walker).
+.rxToSEenvExpr <- function(x) {
+  .p <- tryCatch(str2expression(x), error = function(e) NULL)
+  if (length(.p) != 1L || !is.call(.p[[1]])) {
+    return(NULL)
+  }
+  .e <- .p[[1]]
+  if (identical(.e[[1]], quote(`{`)) || as.character(.e[[1]])[1] %in% c("=", "<-", "~")) {
+    return(NULL)
+  }
+  .e
+}
+
 .rxToSEenvRhs <- function(x, envir) {
   if (!is.call(x) || !.rxFromSEuseC() || !is.null(.rxToSElinCmt$linCmt)) {
     return(.rxToSE(x, envir = envir))
