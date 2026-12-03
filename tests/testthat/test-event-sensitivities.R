@@ -686,6 +686,14 @@ rxTest({
     expect_true("params" %in% names(m$eventSensInfo))
   })
 
+  test_that(".rxEventSensCExpr matches a dotted state name literally", {
+    # `a.b` must not match `aXb` (the state name is not a regex)
+    expect_equal(
+      .rxEventSensCExpr(c("tlast(aXb)", "tlast(a.b)"), stateCmt = c(a.b = 1L, aXb = 2L)),
+      c("_tlast1(1)", "_tlast1(0)")
+    )
+  })
+
   test_that(".rxEventSensCExpr translates every element of a vector (#1196)", {
     # expr is one entry per emitted assignment line; indices appearing only in a
     # later line must be translated too, otherwise raw ETA[n]/THETA[n] leaks into
@@ -1564,33 +1572,189 @@ rxTest({
     }
   })
 
-  test_that("third-order sensitivities refuse a parameter-dependent alag/rate/dur", {
-    .body <- "
-      d/dt(depot)   = -ka * depot
-      d/dt(central) =  ka * depot - cl/v * central
+  test_that("third-order sensitivities of a moving event are refused where the exact jump is unavailable", {
+    # a right-hand side reading the time: the moving-time rows need x_t from it
+    .m <- "
+      alag(depot) <- exp(tp)
+      d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
+      d/dt(central) =  0.7 * depot - 0.2 * central
     "
-    .build3 <- function(.hdr) {
-      rxode2(paste0(.hdr, .body), calcSens = "tp", calcSens2 = "tp",
-             calcSens3 = "tp", eventSens = "jump")
+    expect_error(
+      rxode2(.m, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump"),
+      "calcSens3.*alag\\(\\)"
+    )
+    # the same model without calcSens3 builds
+    expect_no_error(rxode2(.m, calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
+  })
+
+  test_that("third-order jumps at moving alag / rate / dur events match differences of the second order (ev3)", {
+    # ev3: every third-order slot jumps at a moving event time (alag; the modeled
+    # rate()/dur() infusion end; f() moving a data-rate stop), with a nonlinear
+    # right-hand side (x_tt, x_tta, x_ttt enter); reference: Richardson differences
+    # of the jump-correct second-order sensitivities
+    .ode <- "
+      ka <- exp(tka); cl <- exp(tcl); v <- exp(tv)
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central - central * central / 100
+    "
+    .cases <- list(
+      lag = list(
+        m = "alag(depot) <- exp(tlag + eta)\nf(depot) <- 0.8",
+        p = c(tlag = -0.5),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")
+      ),
+      rate = list(m = "rate(depot) <- exp(trate + eta)", p = c(trate = 4), e = et(amt = 100, cmt = "depot", rate = -1)),
+      dur = list(
+        m = "dur(depot) <- exp(tdur + eta)\nf(depot) <- exp(tdur / 4)",
+        p = c(tdur = 0.4),
+        e = et(amt = 100, cmt = "depot", rate = -2)
+      ),
+      drate = list(
+        m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", rate = 40)
+      ),
+      ddur = list(
+        m = "f(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", dur = 2.5) |> et(amt = 60, time = 7, cmt = "depot", dur = 1.5)
+      ),
+      lagrate = list(
+        m = "alag(depot) <- exp(tlag + eta)\nrate(depot) <- exp(trate)",
+        p = c(tlag = -0.5, trate = 3.5),
+        e = et(amt = 100, cmt = "depot", rate = -1) |> et(amt = 50, time = 6, cmt = "depot", rate = -1)
+      ),
+      fbolus = list(
+        m = "f(depot) <- exp(tf + eta)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")
+      ),
+      # f() reading the time at a moving arrival (chain rule through alag)
+      ftime = list(
+        m = "alag(depot) <- exp(tlag + eta)\nf(depot) <- exp(0.3 * t + tlag)",
+        p = c(tlag = -0.5),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 60, time = 6, cmt = "depot", dur = 2.5)
+      ),
+      # a zero modeled duration is a bolus
+      dur0 = list(
+        m = "dur(depot) <- 0\nf(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", rate = -2) |> et(amt = 50, time = 6, cmt = "depot", rate = -2)
+      )
+    )
+    .tl <- 1e-13
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .mod <- paste(.c$m, .ode, sep = "\n")
+      .s <- c("eta", names(.c$p))
+      .pars <- c(tka = 0.45, tcl = 0.1, tv = 1.2, .c$p, eta = 0.1)
+      .e <- .c$e |> et(seq(0.37, 12, by = 0.5))
+      m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+      m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = .tl, rtol = .tl, method = "dop853"))
+      s3 <- .sol(m3, .pars)
+      for (.r in .s) {
+        .h <- 2e-3
+        .d <- function(h) {
+          pp <- .pars
+          pm <- .pars
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          list(.sol(m2, pp), .sol(m2, pm))
+        }
+        .A <- .d(.h)
+        .B <- .d(.h / 2)
+        for (.p in .s) {
+          for (.q in .s) {
+            for (.st in c("depot", "central")) {
+              c2 <- sprintf("rx__sens_%s_BY_%s_BY_%s__", .st, .p, .q)
+              c3 <- sprintf("rx__sens_%s_BY_%s_BY_%s_BY_%s__", .st, .p, .q, .r)
+              fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+              expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+            }
+          }
+        }
+      }
     }
-    expect_error(.build3("alag(depot) <- exp(tp)\n"), "calcSens3.*alag\\(\\)")
-    expect_error(.build3("rate(depot) <- exp(tp)*10\n"), "calcSens3.*rate\\(\\)")
-    expect_error(.build3("dur(depot) <- exp(tp)*3\n"), "calcSens3.*dur\\(\\)")
-    # a constant alag, F-only and no-modifier models still build
-    expect_no_error(.build3("alag(depot) <- 0.5\nf(depot) <- expit(tp)\n"))
-    expect_no_error(.build3("f(depot) <- expit(tp)\n"))
-    # the same models without calcSens3 are unaffected
-    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
-                           calcSens = "tp", calcSens2 = "tp", eventSens = "jump"))
-    # eventSens = "fd" injects no jump at any order, so it is not refused
-    expect_no_error(rxode2(paste0("alag(depot) <- exp(tp)\n", .body),
-                           calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
-                           eventSens = "fd"))
-    # a model whose text already carries the third-order states is refused too
-    .pre <- rxNorm(rxGetModel(paste0("alag(depot) <- exp(tp)\n", .body),
-                              calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp",
-                              collapseModel = FALSE))
-    expect_error(rxode2(.pre, eventSens = "jump"), "calcSens3.*alag\\(\\)")
+  })
+
+  test_that("third-order moving-event jumps with one sensitivity parameter (the (p, p) row)", {
+    .ode <- "
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - 0.2 * central - central * central / 100
+    "
+    .cases <- list(
+      lag = list(m = "alag(depot) <- exp(tp)", p = -0.5, e = et(amt = 100, cmt = "depot")),
+      rate = list(m = "rate(depot) <- exp(tp)", p = 4, e = et(amt = 100, cmt = "depot", rate = -1)),
+      dur = list(m = "dur(depot) <- exp(tp)", p = 0.4, e = et(amt = 100, cmt = "depot", rate = -2)),
+      # f() moving a data-rate stop
+      drate = list(m = "f(depot) <- exp(tp)", p = -0.2, e = et(amt = 100, cmt = "depot", rate = 40))
+    )
+    .tl <- 1e-13
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .mod <- paste(.c$m, .ode, sep = "\n")
+      .pars <- c(tp = .c$p)
+      .e <- .c$e |> et(seq(0.37, 12, by = 0.5))
+      m2 <- rxode2(.mod, calcSens = "tp", calcSens2 = "tp", eventSens = "jump")
+      m3 <- rxode2(.mod, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump")
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = .tl, rtol = .tl, method = "dop853"))
+      s3 <- .sol(m3, .pars)
+      .d <- function(h) list(.sol(m2, .pars + h), .sol(m2, .pars - h))
+      .h <- 2e-3
+      .A <- .d(.h)
+      .B <- .d(.h / 2)
+      for (.st in c("depot", "central")) {
+        c2 <- sprintf("rx__sens_%s_BY_tp_BY_tp__", .st)
+        c3 <- sprintf("rx__sens_%s_BY_tp_BY_tp_BY_tp__", .st)
+        fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+        expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+      }
+    }
+  })
+
+  test_that("first-order jump of a time-reading f() at a moving alag() matches finite differences", {
+    .m <- "
+      alag(depot) <- exp(tl)
+      f(depot) <- exp(0.3 * t + tf)
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - 0.2 * central
+    "
+    .p <- c(tl = 0, tf = -0.2)
+    m0 <- rxode2(.m)
+    m1 <- rxode2(.m, calcSens = names(.p), eventSens = "jump")
+    .e <- et(amt = 100, cmt = "depot") |> et(c(2, 4, 6))
+    .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = 1e-12, rtol = 1e-12))
+    s1 <- .sol(m1, .p)
+    for (.r in names(.p)) {
+      .pp <- .p
+      .pm <- .p
+      .pp[.r] <- .p[.r] + 1e-5
+      .pm[.r] <- .p[.r] - 1e-5
+      fd <- (.sol(m0, .pp)$central - .sol(m0, .pm)$central) / 2e-5
+      expect_equal(s1[[paste0("rx__sens_central_BY_", .r, "__")]], fd, tolerance = 1e-6, label = .r)
+    }
+  })
+
+  test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {
+    .ode <- "
+      f(depot) <- exp(tf)
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - exp(tcl) * central
+    "
+    .s <- c("tf", "tcl")
+    .od <- rxode2(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    .mx <- rxode2(rxSensMatExp(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s), eventSens = "jump")
+    expect_equal(bitwAnd(.mx$eventSensInfo$ev3$flag, 4L), 4L)
+    .e <- et(amt = 100, cmt = "depot") |> et(amt = 50, time = 3, cmt = "depot") |> et(seq(0.5, 8, by = 0.5))
+    .p <- c(tf = -0.2, tcl = -1)
+    .a <- as.data.frame(rxSolve(.od, .e, .p, atol = 1e-12, rtol = 1e-12))
+    .b <- as.data.frame(rxSolve(.mx, .e, .p, atol = 1e-12, rtol = 1e-12))
+    .c3 <- intersect(grep("_BY_.*_BY_.*_BY_", names(.a), value = TRUE), names(.b))
+    expect_true(length(.c3) > 0L)
+    for (.c in .c3) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
+    }
   })
 
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {
