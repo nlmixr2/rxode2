@@ -229,6 +229,35 @@ rxTest({
     expect_equal(.rxAdjointFwdId(.fo), .id)
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # an assignment the id does not read (mtime()) gives no id: its value would not count
+    expect_equal(.rxAdjointFwdId(rxode2("mtime(t1) = 5\nd/dt(a) = -ka * a * (1 + (t >= t1))")), 0L)
+    # Jacobian rows of the leading states number their columns as a model of those states alone
+    .lead <- paste(
+      "d/dt(depot) = -ka * depot",
+      "d/dt(central) = ka * depot - cl * central",
+      "df(central)/dy(depot) = ka",
+      "df(central)/dy(cl) = -central",
+      sep = "\n"
+    )
+    .id2 <- .rxAdjointFwdId(rxode2(.lead))
+    expect_true(.id2 > 0L)
+    expect_equal(.rxAdjointFwdId(rxode2(paste0(.lead, "\nd/dt(peri) = central - peri")), nLead = 2L), .id2)
+  })
+  test_that("continuous adjoint: an armed keep store leaves a linCmt() model's plain solve alone", {
+    .lm <- rxode2("cl = 1; v = 10; ka = 1; d/dt(eff) = linCmt() - eff")
+    .lev <- et(amt = 100) |> et(seq(0.5, 12, by = 0.5))
+    .r0 <- rxSolve(.lm, .lev, method = "dop853")
+    on.exit(
+      {
+        .rxContAdj(0)
+        .kp(0L)
+      },
+      add = TRUE
+    )
+    .kp(1L, .lm, 1L)
+    .rxContAdj(1)
+    .r1 <- rxSolve(.lm, .lev, method = "dop853")
+    expect_equal(.r1$eff, .r0$eff)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {

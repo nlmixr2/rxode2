@@ -2299,19 +2299,23 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .r <- regmatches(.lhs, regexec("^(d/dt|f|F|alag|lag|rate|dur)[(]([^()]+)[)]$|^([^()]+)[(]0[)]$", .lhs))[[1]]
     .j <- regmatches(.lhs, regexec("^df[(]([^()]+)[)]/dy[(]([^()]+)[)]$", .lhs))[[1]]
     if (length(.j)) {
-      # Jacobian entry df(i)/dy(j), j a state or a parameter: one integer index per entry
+      # Jacobian entry df(i)/dy(j), j a state or a parameter: one integer index per entry,
+      # numbered over the nS leading states and the parameters (as in a model of nS states)
       .ji <- match(.j[2], .st)
-      .jj <- match(.j[3], c(.st, .par))
+      .jj <- match(.j[3], .st)
+      if (is.na(.jj)) {
+        .jj <- .nS + match(.j[3], .par)
+      }
       if (is.na(.ji) || is.na(.jj)) {
         return(0L)
       }
       if (.ji > .nS) {
         next
       } # a trailing state's row
-      if (.jj > .nS && .jj <= length(.st)) {
+      if (.jj > .nS && .j[3] %in% .st) {
         return(0L)
       } # a leading row reads a trailing state
-      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      .k <- paste0("jac:", (.ji - 1L) * (.nS + length(.par)) + .jj)
       if (!is.null(.root[[.k]])) {
         return(0L)
       }
@@ -2338,7 +2342,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       }
       .read(.e)
       assign(.lhs, list(.e), envir = .def)
-    }
+    } else {
+      return(0L)
+    } # another assignment (mtime(), ...): its value is not part of the id
   }
   # expression nodes interned in first-visit order from the roots
   .tab <- new.env(parent = emptyenv())
