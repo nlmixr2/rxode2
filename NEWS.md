@@ -568,9 +568,10 @@
   `c_dydt` passed to `ind_solve()`, so a solve pool running a different
   (often narrower) model got a silently wrong steady state or, with a wider
   installed model, a heap corruption abort in `dop853`.  This stopped
-  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.  The implicit
-  steady-state steppers (`ros4`, `ros6`, `backwardEuler`, ...) also no longer take the installed
-  model's analytic Jacobian for such a pool model; they use a finite difference of its right-hand side.
+  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.  The
+  steady-state steppers (`lsoda`, `ros4`, `ros6`, `backwardEuler`, ...) also
+  no longer take the installed model's analytic Jacobian for such a pool
+  model; they use a finite difference of its right-hand side.
 - In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
   evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
   `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
