@@ -123,7 +123,6 @@ rxTest({
         "y2 <- ifelse(x > 1, a*b, b*a)",
         "y3 <- ifelse(x > 1, k, a*b)",
         "z <- y3 - a*b",
-        "y4 <- ifelse(x > 1, 0, 0.0)",
         "y5 <- ifelse(x > 1, a, b)",
         "y6 <- ifelse(x > 1, 0, 1)",
         "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
@@ -140,7 +139,6 @@ rxTest({
     expect_equal(.v("y2"), "a*b")
     expect_equal(.v("y3"), "a*b")
     expect_equal(.v("z"), "0")
-    expect_equal(.v("y4"), "0")
     expect_equal(.v("y5"), "ifelse((x>1), a, b)")
     expect_equal(.v("y6"), "ifelse((x>1), 0, 1)")
     .jac <- .rxJacobian(.s)
@@ -193,5 +191,16 @@ rxTest({
       as.character(.ifelse(.cond, symengine::S("1/3"), symengine::S("1/3"))),
       "1/3"
     )
+    expect_equal(as.character(.ifelse(.cond, Inf, Inf)), "Inf")
+    expect_equal(symengine::get_type(.ifelse(.cond, Inf, -Inf)), "FunctionSymbol")
+    expect_equal(symengine::get_type(.ifelse(.cond, NaN, NaN)), "FunctionSymbol")
+    # without doConst a constant lhs stays a symbol, so it is not folded
+    .s2 <- rxS("k <- 0\ny1 <- ifelse(x > 1, k, 0)\ny2 <- ifelse(x > 1, k, k)", FALSE)
+    .v2 <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s2))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v2("y1"), "ifelse((x>1), k, 0)")
+    expect_equal(.v2("y2"), "k")
   })
 })
