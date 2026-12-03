@@ -1033,6 +1033,12 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- A compartment turn-off (`evid = 2` with a negative `cmt`) no longer
+  overwrites that compartment in the subject's first output row with its
+  initial value.  Every method except `lsoda`, `liblsoda`, `liblsodaadj`,
+  `dop853` and `indLin` did (for example `rk4`, `lsode`, `cvode`, `ros4` and
+  the fixed-step methods), so with `addDosing = TRUE` a dose at the first
+  record showed 0 in the dosed compartment.
 - `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
   every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
   `delay()` default, now re-evaluate a state-dependent `alag()` at an
