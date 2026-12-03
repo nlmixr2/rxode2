@@ -574,6 +574,7 @@ rxode2 <- # nolint
     ## Phase-A event-sensitivity metadata (index map + dosing-parameter total
     ## derivatives); NULL for mode "fd" or models without sensitivities.
     .env$eventSensInfo <- if (.eventSensActive) .rxEventSensInfo(.env$.mv, .eventSensEffectiveMode) else NULL
+    .rxEventSensSetCov3(.env$.mv, .env$eventSensInfo)
     .env$collapseModel <- collapseModel
 
     .env$wd <- wd

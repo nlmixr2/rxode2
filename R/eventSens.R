@@ -1608,9 +1608,8 @@
       if (exists(.n, envir = .model)) .rxEventSensFreeSyms(get(.n, envir = .model))
     }))
     .keep <- !grepl("^(THETA|ETA)\\[[0-9]+\\]$", .mp)
-    # a symbol that is no parameter (an lhs that lag() keeps, or its snapshot)
-    # may carry any covariate
-    if (length(setdiff(.fv, c(.mpSE, .rxSEres(.states), "t"))) > 0L) {
+    # an lhs that lag() keeps as a symbol, or its snapshot, may carry any covariate
+    if (any(.fv %in% .rxSEres(.mv$lhs) | grepl("^rx_(lag|diff)v[0-9]+_", .fv))) {
       return(.mp[.keep])
     }
     .mp[.mpSE %in% setdiff(.fv, c(.rxSEres(.states), "t")) & .keep]
@@ -2582,31 +2581,29 @@
 #' setup of `rxSolve()` for a solve with third-order jumps.
 #'
 #' @param prefix The solved model's prefix.
-#' @param cov Covariates that vary within a subject under linear, spline or
-#'   pchip interpolation (parameter names).
-#' @param interp Their interpolation codes (0 linear, 4 spline, 5 pchip).
+#' @param cov A covariate that varies within a subject under linear, spline or
+#'   pchip interpolation (parameter name).
+#' @param interp Its interpolation code (0 linear, 4 spline, 5 pchip).
 #' @param doseCmt,doseKind 1-based compartment and infusion kind (`EVIDF_*`,
-#'   0 for a bolus or a constant steady-state infusion) of the dose records.
+#'   0 for a bolus) of those subjects' dose records.
 #' @return The error message, or `""`.
 #' @noRd
 .rxEventSens3CovCheck <- function(prefix, cov, interp, doseCmt, doseKind) {
   .i <- .rxEventSensCov3[[prefix]]
-  if (is.null(.i)) {
+  if (is.null(.i) || !(cov %in% .i$rhsPar)) {
     return("")
   }
   .in <- function(cmts, kinds) any(doseCmt %in% cmts & (is.null(kinds) | doseKind %in% kinds))
   # alag() moves any dose; a modeled rate()/dur() its own infusions (9, 8);
   # f() the stop of a fixed or modeled rate infusion (1, 9)
-  .moves <- .in(.i$lag, NULL) || .in(.i$rate, 9L) || .in(.i$dur, 8L) || .in(.i$f, c(1L, 9L))
-  .w <- which(cov %in% .i$rhsPar)
-  if (!.moves || length(.w) == 0L) {
+  if (!(.in(.i$lag, NULL) || .in(.i$rate, 9L) || .in(.i$dur, 8L) || .in(.i$f, c(1L, 9L)))) {
     return("")
   }
-  .nm <- c("linear", "", "", "", "spline", "pchip")[interp[.w[1L]] + 1L]
+  .nm <- c("linear", "", "", "", "spline", "pchip")[interp + 1L]
   paste0(
     "third-order sensitivities (calcSens3) at an event moved by a modeled alag(), rate(), dur() or f() ",
     "do not support the time-varying covariate '",
-    cov[.w[1L]],
+    cov,
     "' in the right-hand side with '",
     .nm,
     "' interpolation; use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\""
@@ -2617,34 +2614,33 @@
 
 #' Register a model's third-order moving-jump covariate information
 #'
-#' Keyed by the model prefix, so the covariate setup checks the model it
-#' solves.
+#' Keyed by the model prefix (which names one model), so the covariate setup
+#' checks the model it solves; registered at build, load and solve.
 #'
 #' @param object Model carrying `eventSensInfo`.
 #' @param info Its `eventSensInfo`, or `NULL`.
 #' @return invisibly `NULL`.
 #' @noRd
 .rxEventSensSetCov3 <- function(object, info) {
+  if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
+    return(invisible(NULL))
+  }
   .p <- tryCatch(rxModelVars(object)$trans[[3]], error = function(e) NULL)
   if (is.null(.p)) {
     return(invisible(NULL))
   }
   .d <- info$derivs
-  if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
-    if (exists(.p, envir = .rxEventSensCov3, inherits = FALSE)) rm(list = .p, envir = .rxEventSensCov3)
-  } else {
-    assign(
-      .p,
-      list(
-        rhsPar = .d$rhsPar,
-        lag = unique(.d$lag$cmt),
-        rate = unique(.d$rate$cmt),
-        dur = unique(.d$dur$cmt),
-        f = unique(.d$f$cmt)
-      ),
-      envir = .rxEventSensCov3
-    )
-  }
+  assign(
+    .p,
+    list(
+      rhsPar = .d$rhsPar,
+      lag = unique(.d$lag$cmt),
+      rate = unique(.d$rate$cmt),
+      dur = unique(.d$dur$cmt),
+      f = unique(.d$f$cmt)
+    ),
+    envir = .rxEventSensCov3
+  )
   invisible(NULL)
 }
 
@@ -2662,7 +2658,6 @@
 .rxSetEventSensDims <- function(object) {
   .info <- tryCatch(object$eventSensInfo, error = function(e) NULL)
   if (is.null(.info) || identical(.info$mode, "fd")) {
-    .rxEventSensSetCov3(object, NULL)
     return(invisible(.Call(`_rxode2_eventSensDeactivate`)))
   }
   .rxEventSensSetCov3(object, .info)
@@ -2763,6 +2758,7 @@ rxEventSensLoadModel <- function(model) {
   .trans <- rxModelVars(model)$trans
   # registered first: the load looks the layout up by the model prefix
   .rxEventSensSetPruned(model, .info)
+  .rxEventSensSetCov3(model, .info)
   .nState <- .info$map$nState
   .nParam <- length(.info$map$sensParams)
   .nParam2 <- if (is.null(.info$map$map2)) 0L else length(unique(.info$map$map2$q))

@@ -5178,61 +5178,71 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       }
     }
     // A calcSens3 jump at a moving event takes the time derivatives from the
-    // right-hand side without a covariate's interpolation slope (#2117):
-    // .rxEventSens3CovCheck() refuses a covariate it reads that varies within
-    // a subject under linear, spline or pchip interpolation.
-    if (_rxEsActive && _rxEsNParam3 > 0) {
-      CharacterVector varyNm;
-      IntegerVector varyInterp;
-      for (int ic = 0; ic < ncov; ic++) {
-        int curInterp = _globals.gpar_covInterp[ic];
-        if (curInterp == -1) curInterp = op->is_locf;
-        if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
-        NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
-        int lastId = NA_INTEGER;
-        double firstVal = NA_REAL;
-        bool varies = false;
-        for (int ir = 0; ir < curCov.size() && !varies; ir++) {
-          if (id[ir] != lastId) {
-            lastId = id[ir];
-            firstVal = NA_REAL;
-          }
-          if (ISNAN(curCov[ir])) continue;
-          if (ISNAN(firstVal)) {
-            firstVal = curCov[ir];
-          } else {
-            varies = curCov[ir] != firstVal;
-          }
-        }
-        if (!varies) continue;
-        varyNm.push_back(pars[_globals.gpar_cov[ic] - 1]);
-        varyInterp.push_back(curInterp);
+    // right-hand side without a covariate's interpolation slope (#2117).  For
+    // each covariate that varies within a subject under linear, spline or
+    // pchip interpolation, .rxEventSens3CovCheck() is given the compartment
+    // and infusion kind of those subjects' doses and refuses the solve when
+    // the model's right-hand side reads it and a dose moves.
+    // only a model with third-order sensitivity states (rx__sens_*_BY_*_BY_*_BY_*__)
+    bool hasSens3 = false;
+    {
+      CharacterVector st3 = rxSolveDat->mv[RxMv_state];
+      for (int is = 0; is < st3.size() && !hasSens3; is++) {
+        std::string sn = as<std::string>(st3[is]);
+        if (sn.compare(0, 9, "rx__sens_") != 0) continue;
+        int nBy = 0;
+        for (size_t pos = sn.find("_BY_"); pos != std::string::npos; pos = sn.find("_BY_", pos + 4)) nBy++;
+        hasSens3 = nBy >= 3;
       }
-      if (varyNm.size() > 0) {
-        // the 1-based compartment and infusion kind (EVIDF_*) of each dose
-        // record; a constant steady-state infusion (EVID0_SSINF) never stops
-        std::vector<int> doseCmt, doseKind;
-        std::unordered_set<int> seen;
-        for (int ir = 0; ir < evid.size(); ir++) {
-          int e = evid[ir];
-          if (e == NA_INTEGER || e < 100) continue;
-          int wh, dCmt, wh100, whI, wh0;
-          getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
-          if (wh0 == EVID0_SSINF) whI = 0;
-          int key = (dCmt + 1) * 10 + whI;
-          if (!seen.insert(key).second) continue;
-          doseCmt.push_back(dCmt + 1);
-          doseKind.push_back(whI);
+    }
+    for (int ic = 0; hasSens3 && ic < ncov; ic++) {
+      int curInterp = _globals.gpar_covInterp[ic];
+      if (curInterp == -1) curInterp = op->is_locf;
+      if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
+      NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
+      std::unordered_set<int> varyIds;
+      int lastId = NA_INTEGER;
+      double firstVal = NA_REAL;
+      for (int ir = 0; ir < curCov.size(); ir++) {
+        if (id[ir] != lastId) {
+          lastId = id[ir];
+          firstVal = NA_REAL;
         }
-        CharacterVector trans3 = rxSolveDat->mv[RxMv_trans];
-        Environment rxode2ns = Environment::namespace_env("rxode2");
-        Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
-        std::string msg = as<std::string>(cov3Check(as<std::string>(trans3[RxMvTrans_prefix]), varyNm, varyInterp,
-                                                    wrap(doseCmt), wrap(doseKind)));
-        if (!msg.empty()) {
-          rxSolveFree();
-          stop("%s", msg.c_str());
+        if (ISNAN(curCov[ir])) continue;
+        if (ISNAN(firstVal)) {
+          firstVal = curCov[ir];
+        } else if (curCov[ir] != firstVal) {
+          varyIds.insert(id[ir]);
         }
+      }
+      if (varyIds.empty()) continue;
+      // 1-based compartment and kind (EVIDF_*) of the doses of those subjects;
+      // a constant steady-state infusion, a turn-off, a phantom or an
+      // on-dose record moves nothing
+      std::vector<int> doseCmt, doseKind;
+      std::unordered_set<int> seen;
+      for (int ir = 0; ir < evid.size(); ir++) {
+        int e = evid[ir];
+        if (e == NA_INTEGER || e < 100 || varyIds.count(id[ir]) == 0) continue;
+        int wh, dCmt, wh100, whI, wh0;
+        getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
+        if (wh0 == EVID0_SSINF || wh0 == EVID0_OFF || wh0 == EVID0_PHANTOM ||
+            wh0 == EVID0_ONDOSE) continue;
+        if (!seen.insert((dCmt + 1) * 10 + whI).second) continue;
+        doseCmt.push_back(dCmt + 1);
+        doseKind.push_back(whI);
+      }
+      if (doseCmt.empty()) continue;
+      CharacterVector trans3 = rxSolveDat->mv[RxMv_trans];
+      Environment rxode2ns = Environment::namespace_env("rxode2");
+      Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
+      std::string msg = as<std::string>(
+        cov3Check(as<std::string>(trans3[RxMvTrans_prefix]),
+                  as<std::string>(pars[_globals.gpar_cov[ic] - 1]),
+                  curInterp, wrap(doseCmt), wrap(doseKind)));
+      if (!msg.empty()) {
+        rxSolveFree();
+        stop("%s", msg.c_str());
       }
     }
     // Make sure the covariates are a #ncov * all times size

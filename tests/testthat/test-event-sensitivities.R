@@ -1756,6 +1756,15 @@ rxTest({
     )
     # an alag() on a compartment no dose enters moves nothing
     expect_no_error(rxSolve(m3, transform(.ev, cmt = "central"), .p, covsInterpolation = "linear"))
+    # the varying covariate and the moving dose must be in the same subject
+    expect_no_error(
+      rxSolve(
+        m3,
+        rbind(transform(.ev, cmt = "central"), transform(.ev, id = 2L, wt = 2)),
+        .p,
+        covsInterpolation = "linear"
+      )
+    )
   })
 
   test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {
