@@ -465,6 +465,9 @@
 
 ## Bug fixes
 
+- `rxSaveState()` stops with an error when no solve is set up (before any
+  solve, or after `rxSolveFree()`).  It wrote a state from the released
+  arrays and stale counts, which the restore then refused.
 - `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
   product branch did not check that the left factor is a unary minus, so a
   parenthesized positive literal lost its sign.

@@ -21,6 +21,7 @@ using namespace Rcpp;
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
+extern "C" int rxSolveIsSetup(void);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
@@ -142,6 +143,13 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
 //' @noRd
 // [[Rcpp::export]]
 SEXP rxSaveState_() {
+  // rxSolveFree() releases the subjects' arrays and the global slabs but
+  // leaves rx->nsub and the counts, so a save then would write a stream the
+  // restore refuses.  Checked before anything with a destructor is live.
+  if (!rxSolveIsSetup()) {
+    (Rf_error)("rxSaveState: no solve is set up (none has run, or rxSolveFree() "
+               "released it), so there is no state to save");
+  }
   std::vector<uint8_t> vec;
   std::vector<uint8_t> *f = &vec;
 
