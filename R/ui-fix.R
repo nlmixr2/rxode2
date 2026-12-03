@@ -1,3 +1,24 @@
+#' Parenthesize negative literals that are operands of an arithmetic operator
+#'
+#' A negative number substituted for a variable deparses without parentheses
+#' (`-lsd` becomes `--0.3`, `-k^2` becomes `--0.5^2`), which is a syntax error
+#' or changes the precedence.
+#' @param call call whose arguments were already substituted
+#' @return `call` with negative numeric operands wrapped in
+#'   parentheses
+#' @noRd
+.rxFixPopParen <- function(call) {
+  if (!is.name(call[[1]]) || !(as.character(call[[1]]) %in% c("-", "+", "*", "/", "^", "**"))) {
+    return(call)
+  }
+  for (i in seq_along(call)[-1]) {
+    if (is.numeric(call[[i]]) && length(call[[i]]) == 1L && !is.na(call[[i]]) && call[[i]] < 0) {
+      call[[i]] <- as.call(list(quote(`(`), call[[i]]))
+    }
+  }
+  call
+}
+
 #' Hard fix population variables
 #'
 #' @param item expression to consider
@@ -57,7 +78,7 @@
       .erhs <- lapply(item[c(-1, -2)], .rxFixPopVar, var = var, isLhs = FALSE)
       return(as.call(c(item[[1]], .elhs, .erhs)))
     } else {
-      return(as.call(c(list(item[[1]]), lapply(item[-1], .rxFixPopVar, var = var, isLhs = isLhs))))
+      return(.rxFixPopParen(as.call(c(list(item[[1]]), lapply(item[-1], .rxFixPopVar, var = var, isLhs = isLhs)))))
     }
   } else {
     stop("unknown expression", call. = FALSE)
