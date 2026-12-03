@@ -33,6 +33,7 @@ typedef struct cslModel {
   int *rdStart;  // reads of line i are rd[rdStart[i] .. rdStart[i+1]-1]
   int *rd;
   int *slice;    // 1 when line i may be dropped (pure, understood)
+  int *impure;   // 1 when line i calls something impure
   int *out;      // 1 when line i assigns a d/dt() value, 2 a Jacobian element
   int *span;     // top-level if/else/while chain of line i, -1 when none
   int *spanFirst;
@@ -336,6 +337,7 @@ static inline void cslBuildLine(int i, cslVec *rd) {
     nSemi = nSemi2 > nSemi ? nSemi2 : nSemi;
     nBrace = nBrace2 > nBrace ? nBrace2 : nBrace;
   }
+  _csl.impure[i] = impure;
   _csl.def[i] = (start >= 0) ? cslId(&_csl.h, s + start, len, 1) : -1;
   // a TDDT/TJAC line may also be an ordinary assignment that reads one
   _csl.out[i] = cslLineOut(s, start, len);
@@ -371,6 +373,7 @@ static inline void cslBuild(void) {
   cslHashInit(&_csl.h, 1024);
   _csl.def = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.slice = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  _csl.impure = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.out = (int*)rxMemRalloc(fixed, n, sizeof(int));
   _csl.rdStart = (int*)rxMemRalloc(fixed, n + 1, sizeof(int));
   cslFindSpans(n);
@@ -556,6 +559,18 @@ static inline void cslClosure(cslWork *w) {
   }
 }
 
+// Empty closure over the lines function show_ode emits
+static inline void cslWorkInit(cslWork *w, int show_ode) {
+  int n = _csl.n;
+  w->keep = cslZeros(n);
+  w->emit = (int*)rxMemRalloc(fixed, n, sizeof(int));
+  w->needed = cslZeros(_csl.h.n);
+  w->spanDone = cslZeros(_csl.nSpan);
+  w->lines = (cslVec){NULL, 0, 0};
+  w->vars = (cslVec){NULL, 0, 0};
+  for (int i = 0; i < n; ++i) w->emit[i] = cslEmitted(show_ode, i);
+}
+
 // Fill _cslKeep for function show_ode (NULL when slicing is off)
 static inline void cslForFunction(int show_ode) {
   _cslKeep = NULL;
@@ -563,13 +578,7 @@ static inline void cslForFunction(int show_ode) {
   if (ode_is_es_dcode(show_ode) || show_ode == ode_printaux) return;
   int n = _csl.n;
   cslWork w;
-  w.keep = cslZeros(n);
-  w.emit = (int*)rxMemRalloc(fixed, n, sizeof(int));
-  w.needed = cslZeros(_csl.h.n);
-  w.spanDone = cslZeros(_csl.nSpan);
-  w.lines = (cslVec){NULL, 0, 0};
-  w.vars = (cslVec){NULL, 0, 0};
-  for (int i = 0; i < n; ++i) w.emit[i] = cslEmitted(show_ode, i);
+  cslWorkInit(&w, show_ode);
   for (int i = 0; i < n; ++i) {
     if (w.emit[i] && (!_csl.slice[i] || cslRootLine(show_ode, i))) {
       cslKeepLine(&w, i);
@@ -595,20 +604,20 @@ static inline void cslReset(void) {
 
 SEXP getRxode2FullOpt(void);
 
-// Read the level and the impure call names, then analyze the parsed model
-static inline void cslSetup(void) {
-  cslReset();
+// Read the impure call names into _cslImpure (left empty when they cannot be
+// read) and return the slicing level (0 when slicing is off)
+static inline int cslLoadInfo(void) {
   rxProtectGuard;
   SEXP info = rxP(getRxode2FullOpt());
   if (TYPEOF(info) != VECSXP || Rf_length(info) < 2) {
     rxUPAll();
-    return;
+    return 0;
   }
   int level = Rf_asInteger(VECTOR_ELT(info, 0));
   SEXP imp = VECTOR_ELT(info, 1);
-  if (level == NA_INTEGER || level < 1 || TYPEOF(imp) != STRSXP) {
+  if (TYPEOF(imp) != STRSXP) {
     rxUPAll();
-    return;
+    return 0;
   }
   int ni = Rf_length(imp);
   int cap = 64;
@@ -619,8 +628,60 @@ static inline void cslSetup(void) {
     cslId(&_cslImpure, c, (int)strlen(c), 1);
   }
   rxUPAll();
+  return (level == NA_INTEGER || level < 1) ? 0 : level;
+}
+
+// Read the level and the impure call names, then analyze the parsed model
+static inline void cslSetup(void) {
+  cslReset();
+  int level = cslLoadInfo();
+  if (level < 1) return;
   cslBuild();
   if (_csl.ok) _cslLevel = level;
+}
+
+// Do the lines of type t (owned by one function, such as ALAG) depend on an ODE
+// state, or on a line that calls linCmt() or something impure, which may read
+// one?  States reach the generated functions through their preludes, so a
+// model line reads a state by name and no model line assigns it.
+static inline int cslTypeReadsState(int t) {
+  int own = cslOwner(t);
+  if (own < 0) return 1;
+  cslWork w;
+  cslWorkInit(&w, own);
+  for (int i = 0; i < _csl.n; ++i) {
+    if (sbPm.lType[i] == t) cslKeepLine(&w, i);
+  }
+  cslClosure(&w);
+  for (int i = 0; i < _csl.n; ++i) {
+    // linCmt() reads the states of the linear compartments
+    if (w.keep[i] && (_csl.impure[i] || strstr(sbPmDt.line[i], "linCmt(") != NULL)) return 1;
+  }
+  sbuf buf;
+  sNull(&buf);
+  sIni(&buf);
+  int ret = 0;
+  for (int i = 0; i < tb.de.n && !ret; i++) {
+    sClear(&buf);
+    doDot(&buf, tb.ss.line[tb.di[i]]);
+    int v = cslIdStr(&_csl.h, buf.s);
+    ret = v >= 0 && w.needed[v];
+  }
+  sFree(&buf);
+  return ret;
+}
+
+// Does the parsed model's alag() read an ODE state (or call something impure)?
+// 1 when the model or the impure names cannot be read.
+static inline int cslAlagReadsState(void) {
+  cslReset();
+  cslLoadInfo();
+  // without the impure names a random draw or linCmt() would look pure
+  if (_cslImpure.cap == 0) return 1;
+  cslBuild();
+  int ret = _csl.ok ? cslTypeReadsState(ALAG) : 1;
+  cslReset();
+  return ret;
 }
 
 #endif // __CODEGENSLICE_H__
