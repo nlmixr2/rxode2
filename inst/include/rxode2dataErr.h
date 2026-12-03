@@ -48,6 +48,8 @@
 // a steady-state dose in a forward-sensitivity model reading the dose-time
 // sensitivities of a modeled alag() (tad()/tlast() terms, _rxTlS())
 #define rxExtErrEsTlSs        2
+// two switches at the same moving time that do not move together (_esMtJump())
+#define rxExtErrMtimeSame     4
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
