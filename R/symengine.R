@@ -1916,6 +1916,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .lst <- get("..sens0..", envir = envir)
         .lst[[.var]] <- .expr
         assign("..sens0..", .lst, envir = envir)
+        invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
         if (is.character(envir$..doConst)) {
@@ -1929,6 +1930,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         }
         .lst[[.var]] <- .expr
         assign("..ddt..", .lst, envir = envir)
+        invisible(NULL)
       }
     } else if (
       regexpr(
@@ -1942,7 +1944,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     ) {
       .lst <- get("..jac0..", envir = envir)
       .lst[[.var]] <- .expr
+      ## the list is not a value: pasting it per line is quadratic in the model size
       assign("..jac0..", .lst, envir = envir)
+      invisible(NULL)
     } else if (!identical(x[[1]], quote(`~`))) {
       if (is.call(x[[3]]) && identical(as.character(x[[3]][[1]]), "linCmt")) {
         .rxSEassign(.var, symengine::S(.var), envir)
