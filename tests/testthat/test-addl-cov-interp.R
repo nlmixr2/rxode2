@@ -160,9 +160,11 @@ rxTest({
         addCov = TRUE,
         covsInterpolation = "linear"
       ))
-      .r$WT
+      .r$WT[.r$time == 12]
     })
     expect_equal(.o[[1]], .o[[2]])
+    # the output reads the repeat's own (locf-filled) value, not the interpolation
+    expect_equal(.o[[1]], .wt(11))
   })
   test_that("liblsodaadj keeps its forward and backward passes reading an addl repeat alike", {
     .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), wcl = 0.75)
