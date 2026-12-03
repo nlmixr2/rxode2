@@ -19,7 +19,7 @@
 }
 
 .rxMemAllocFiles <- function(root) {
-  .src <- list.files(file.path(root, "src"), "[.](c|cpp|h)$", full.names = TRUE)
+  .src <- list.files(file.path(root, "src"), "[.](c|cpp|h|inc)$", full.names = TRUE)
   .inc <- list.files(file.path(root, "inst", "include"), "[.](c|cpp|h)$", full.names = TRUE, recursive = TRUE)
   .f <- c(.src, .inc)
   # generated, and the macros and the adjoint arena allocator themselves

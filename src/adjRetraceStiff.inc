@@ -131,7 +131,7 @@ static void rkStiffIrkStep(rkContBwd &B, double, double, double *z) {
     const size_t nSt = H.nStep();
     bool cached = false;
     if (m == nl) {
-      if (nl > B.sjn) { B.sjn = nl; B.sjc.assign(nSt * (size_t)s * ((size_t)nl * nl + (size_t)nl * np), 0.0); B.sjh.assign(nSt, 0); }
+      if (nl > B.sjn) { B.sjn = nl; rxMemAssign(adjointSweep, B.sjc, nSt * (size_t)s * ((size_t)nl * nl + (size_t)nl * np), 0.0); rxMemAssign(adjointSweep, B.sjh, nSt, 0); }
       const int nc = B.sjn;
       const double *cj = &B.sjc[j * (size_t)s * ((size_t)nc * nc + (size_t)nc * np)];
       if (B.sjh[j]) {

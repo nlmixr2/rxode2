@@ -32,7 +32,8 @@ static double _rkContDecTol = 30.0;   // tolerance factor of the decoupled (LSOD
 
 // .rxContAdj(): the settings before the change (mode, tolFac, quadErr, decTol, backward); NULL / NA leave one unchanged
 extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP decS, SEXP bwdS) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 5));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 5));
   REAL(r)[0] = (double)_rkContModeA.load(); REAL(r)[1] = _rkContTolFac; REAL(r)[2] = (double)_rkContQuadErr;
   REAL(r)[3] = _rkContDecTol; REAL(r)[4] = (double)_rkContBwdMode.load();
   if (!Rf_isNull(decS) && R_FINITE(Rf_asReal(decS)) && Rf_asReal(decS) > 0.0) _rkContDecTol = Rf_asReal(decS);
@@ -40,7 +41,6 @@ extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP decS, 
   if (!Rf_isNull(modeS)) _rkContModeA = Rf_asInteger(modeS);
   if (!Rf_isNull(tolS) && R_FINITE(Rf_asReal(tolS)) && Rf_asReal(tolS) > 0.0) _rkContTolFac = Rf_asReal(tolS);
   if (!Rf_isNull(quadS) && Rf_asInteger(quadS) != NA_INTEGER) _rkContQuadErr = Rf_asInteger(quadS);
-  UNPROTECT(1);
   return r;
 }
 bool rkContModeOn(void) { return _rkContModeA.load() != 0; }
@@ -443,6 +443,11 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   const bool keep = !seeded && _rkKeepModel != NULL && src == _rkKeepModel && solveid >= 0 &&
     solveid < (int)_rkKeep.size() && !op0->hasDelay;
   if (!seeded && !keep) return false;
+  // the solvers hand the hooks the ODE states only, not the linCmt() ones the history counts: record nothing
+  if (op0->numLin + op0->numLinSens + op0->numLinCarry > 0) {
+    if (seeded) rk4sRefuse(op0, ind, op0->adjNbase, op0->adjNp, op0->adjSensOff, "continuous adjoint: linCmt()");
+    return false;
+  }
   std::unique_ptr<rkContOp> O(new rkContOp(op0));
   rx_solving_options *op = O->p;
   const int nb = seeded ? op->adjNbase : op->neq;
@@ -1789,7 +1794,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     // J^T e_k (kind 2) or M^T e_k (a period march) for the unit costates, on the lean VJP over all states (the pair
     // companion takes only costates on rows with a tangent); the first n rows are the matrix column
     auto lean = [&]() { B.mode = 0; B.nA = nBase; B.nP = 0; B.nz = nBase + np; setTol(); };
-    std::vector<double> zz((size_t)B.nz, 0.0), ff((size_t)B.nz, 0.0);
+    // sized for every mode: lean() widens B.nz past an x-only pair set's
+    std::vector<double> zz((size_t)nzMax, 0.0), ff((size_t)nzMax, 0.0);
     auto rhs = [&](const std::vector<double> &v) {   // the constant state's march right-hand side (J^T v, F_p^T v)
       B.H = &D.H; B.i0 = 0; B.i1 = ns; B.bad = false; B.lastT = NAN; B.step = 0;
       std::fill(zz.begin(), zz.end(), 0.0);
@@ -1854,8 +1860,13 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     bool allZero = true;
     for (int c = 0; allZero && c < nc; ++c) for (int j = 0; allZero && j < nBase; ++j) allZero = L[c][j] == 0.0;
     if (allZero) return;
-    B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = NULL;
+    B.H = &H; B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = NULL;   // (a steady-state period march left B.H on its history)
     B.mode = 0; B.nP = 0; B.nC = nc; B.nA = nc * nBase; B.np = nc * np; B.nz = B.nA + B.np;
+    if (bwd.plug != NULL && !bwd.plug->avail(B, ta, tb)) {   // an interval the plug-in cannot walk, as in march()
+      B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
+      for (int c = 0; c < nc; ++c) fail(L[c]);
+      return;
+    }
     setTol();
     if ((int)z.size() < B.nz) z.resize((size_t)B.nz);
     for (int c = 0; c < nc; ++c) {
@@ -1865,7 +1876,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd.step(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    const bool ok = !B.bad && std::isfinite(z[0]);
+    bool ok = !B.bad;
+    for (int c = 0; ok && c < nc; ++c) ok = std::isfinite(z[(size_t)c * nBase]);
     B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
     for (int c = 0; c < nc; ++c) {
       if (!ok) { failedBwd = true; for (int j = 0; j < nBase; ++j) L[c][j] = NA_REAL; continue; }
@@ -1929,8 +1941,8 @@ extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
   rxode2AdjKeep(Rf_asInteger(whatS), fn, Rf_asInteger(nS));
   long long kd = 0;
   for (const rkContKept &K : _rkKeep) kd += K.ok ? K.doubles() : 0;
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 3));
   REAL(r)[0] = (double)kd; REAL(r)[1] = (double)_rkKeepHit.load(); REAL(r)[2] = (double)_rkKeepMiss.load();
-  UNPROTECT(1);
   return r;
 }

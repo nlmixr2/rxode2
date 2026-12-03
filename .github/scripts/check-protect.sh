@@ -31,7 +31,7 @@ while IFS= read -r f; do
     done <<<"$hits"
     bad=1
   fi
-done < <(find src inst/include -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' \) | sort)
+done < <(find src inst/include -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.h' -o -name '*.hpp' -o -name '*.inc' \) | sort)
 
 if [ "$bad" -ne 0 ]; then
   echo "Use the rxode2 protect guards instead of raw PROTECT/UNPROTECT:"

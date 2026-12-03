@@ -8,6 +8,7 @@ src/ab_adjoint.cpp,1
 src/boost.cpp,1
 src/call_dvode.c,2
 src/codegen.c,4
+src/contadj.inc,30
 src/cvode.cpp,1
 src/cvode_dense.cpp,1
 src/cvode_solver.cpp,1

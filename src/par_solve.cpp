@@ -8049,8 +8049,12 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 // a seeded solve of the continuous adjoint records the accepted steps of any solver in the generic record
 // loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
 // loop (Nordsieck history)
+// the continuous adjoint records this solve (a seeded solve, or a plain one with the keep store armed)
+static inline bool rkContRecWanted(void) {
+  return _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
+}
 static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContRecWanted();
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)
@@ -9195,8 +9199,8 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   neq[1] = 0;
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
-  // the dense path has no tte() hook
-  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0)
+  // the dense path has no tte() hook and no continuous-adjoint history hooks
+  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContRecWanted())
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
@@ -9235,8 +9239,8 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      // the dense loop has no history hooks: an armed keep store records through the plain one
-      if (op->useDense && rxTteN() == 0 && !rkContKeepArmed())
+      // the dense loop has no history hooks: a seeded solve or an armed keep store records through the plain one
+      if (op->useDense && rxTteN() == 0 && !rkContRecWanted())
         ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
       else
         ind_dop0(rx, op, _id, neq, dydt, update_inis);
