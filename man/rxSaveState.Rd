@@ -18,6 +18,11 @@ supplied to \code{rxSolve()}.  The file can be reloaded later by passing it
 as the \code{params} argument of \code{rxSolve()} together with the matching
 model object.
 }
+\details{
+It saves the solve that is currently set up, and stops with an error when
+there is none: before any solve, or once \code{\link{rxSolveFree}()} has
+released it.
+}
 \seealso{
 \code{\link{rxLoadState}}
 }

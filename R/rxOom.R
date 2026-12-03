@@ -203,10 +203,74 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (anyNA(.n)) NULL else .n
 }
 
+# Create the directory the 'file=' manifest is written to, and fail before
+# solving any chunk if the manifest cannot be written there.
+.rxOomPrefixDir <- function(prefix) {
+  # expanded, so unlink(expand = FALSE) below sees the file file.create() made
+  .manifest <- path.expand(paste0(prefix, "_manifest.rds"))
+  # from the manifest path, not the prefix: dirname() drops a trailing "/"
+  .dir <- dirname(.manifest)
+  # the topmost directory this creates, removed again if the check fails
+  .made <- NULL
+  .fail <- function(what) {
+    if (!is.null(.made)) {
+      unlink(.made, recursive = TRUE, expand = FALSE)
+    }
+    stop(
+      what,
+      " for the chunked solve 'file=' prefix '",
+      prefix,
+      "'",
+      call. = FALSE
+    )
+  }
+  if (!dir.exists(.dir)) {
+    .made <- .dir
+    while (!dir.exists(dirname(.made)) && dirname(.made) != .made) {
+      .made <- dirname(.made)
+    }
+    dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
+    if (!dir.exists(.made)) {
+      .made <- NULL
+    }
+  }
+  if (!dir.exists(.dir)) {
+    .fail(paste0("cannot create the directory '", .dir, "'"))
+  }
+  if (dir.exists(.manifest)) {
+    .fail(paste0("the manifest '", .manifest, "' is a directory"))
+  }
+  # open the manifest path itself: a sibling probe misses its name or a lock
+  if (file.exists(.manifest)) {
+    # append, so an existing manifest is not truncated
+    .ok <- suppressWarnings(tryCatch(
+      {
+        close(file(.manifest, open = "ab"))
+        TRUE
+      },
+      error = function(e) FALSE
+    ))
+  } else if (basename(.manifest) %in% list.files(.dir, all.files = TRUE, no.. = TRUE)) {
+    # listed but not there: a symlink with no target (dangling, chained or
+    # looped), which cannot be probed without creating or removing files
+    .fail(paste0("the manifest '", .manifest, "' is a symlink with no target"))
+  } else {
+    .ok <- suppressWarnings(file.create(.manifest, showWarnings = FALSE))
+    if (isTRUE(.ok)) {
+      unlink(.manifest, expand = FALSE)
+    }
+  }
+  if (!isTRUE(.ok)) {
+    .fail(paste0("cannot write the manifest '", .manifest, "'"))
+  }
+  invisible(.dir)
+}
+
 # -- Main OOM solve loop -------------------------------------------------------
 
 .rxSolveOom <- function(object, params, events, inits, .ctl, .envir = parent.frame()) {
   .prefix <- .ctl$file
+  .rxOomPrefixDir(.prefix)
   .nDaemons <- if (is.null(.ctl$parallel)) 0L else as.integer(.ctl$parallel)
   .useMirai <- .nDaemons > 0L && requireNamespace("mirai", quietly = TRUE)
 

@@ -5647,9 +5647,6 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &idid, op, ind, u_inis, NULL);
-        if (ind->wh0 == 30){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         idid = 1;
         xp = xout;
       }
@@ -6284,9 +6281,6 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;
@@ -6836,9 +6830,6 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         istate = 1;
@@ -7064,7 +7055,6 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, ind->n_all_times, &istate, op, ind, update_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         istate = 1;
@@ -7175,7 +7165,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
   double *x;
   int *BadDose;
   double *InfusionRate;
-  double *inits;
   int *rc;
   void *ctx = NULL;
   int idid=1;
@@ -7198,7 +7187,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return NA_REAL;
 
   nx = ind->n_all_times;
-  inits = op->inits;
   BadDose = ind->BadDose;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
@@ -7278,9 +7266,6 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, BadDose, InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -7533,9 +7518,6 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = op->inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -7904,7 +7886,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rx_solving_options_ind *ind;
   double *x;
   double *InfusionRate;
-  double *inits;
   int *rc;
   int nx;
   neq[1] = solveid;
@@ -7918,7 +7899,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   neq[0] = eff;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
-  inits = op->inits;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
   rc= ind->rc;
@@ -8052,9 +8032,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       keep.record(getEvid(ind, ind->ix[i]));
@@ -8735,7 +8712,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   rx_solving_options_ind *ind;
   double *x;
   double *InfusionRate;
-  double *inits;
   int *rc;
   int nx;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
@@ -8745,7 +8721,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
   neq[0] = eff;
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
-  inits = op->inits;
   InfusionRate = ind->InfusionRate;
   x = ind->all_times;
   rc = ind->rc;
@@ -8936,9 +8911,6 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) {
-          yp[ind->cmt] = inits[ind->cmt];
-        }
         xp = xout;
       }
       int _mtime_requeued = 0;
