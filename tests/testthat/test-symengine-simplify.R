@@ -199,7 +199,15 @@ rxTest({
       symengine::get_type(.ifelse(.cond, symengine::S("1"), 1 + .Machine$double.eps)),
       "FunctionSymbol"
     )
-    expect_equal(symengine::get_type(.ifelse(.cond, Inf, Inf)), "Infty")
+    expect_equal(as.character(.ifelse(.cond, Inf, Inf)), as.character(symengine::S(Inf)))
+    expect_equal(as.character(.ifelse(.cond, -Inf, -Inf)), as.character(symengine::S(-Inf)))
+    expect_equal(
+      symengine::get_type(.ifelse(.cond, symengine::S("nan"), symengine::S("nan"))),
+      "FunctionSymbol"
+    )
+    expect_null(.rxSEexactBasic(NA_real_))
+    expect_null(.rxSEexactBasic(NA_integer_))
+    expect_null(.rxSEexactBasic(NaN))
     expect_equal(symengine::get_type(.ifelse(.cond, Inf, -Inf)), "FunctionSymbol")
     expect_equal(symengine::get_type(.ifelse(.cond, NaN, NaN)), "FunctionSymbol")
     # without doConst a constant lhs stays a symbol, so it is not folded

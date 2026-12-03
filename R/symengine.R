@@ -4819,9 +4819,10 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 }
 
 ## An argument as a symengine Basic (an R number converted exactly), or NULL
+## for NA/NaN or a non-number
 .rxSEexactBasic <- function(x) {
   if (inherits(x, "Basic")) {
-    return(x)
+    return(if (symengine::get_type(x) == "NaN") NULL else x)
   }
   if (is.numeric(x) && length(x) == 1L && !is.na(x)) {
     return(symengine::S(x))
