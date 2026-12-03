@@ -865,7 +865,7 @@ rxTest({
     expect_error(.rxGpuCheckDeviceMem0(1e12, c(1e12, NA), 1L, 512L, .big), "device memory")
   })
 
-  test_that("the out-of-memory chunk size counts a GPU method's slot buffers as fixed", {
+  test_that("the out-of-memory chunk size sizes a GPU method's slot buffers per chunk (#1988)", {
     .m <- rxode2({
       d / dt(depot) <- -ka * depot
       d / dt(center) <- ka * depot - cl / v * center
@@ -874,11 +874,89 @@ rxTest({
     .ev <- as.data.frame(et(amt = 100, ii = 12, addl = 2) |> et(seq(0, 24, by = 4)) |> et(id = 1:2000))
     .ctl <- rxControl(method = "gpuT54", gpuBackend = "cpu", gpuBatch = 512L, cores = 2L)
     .est <- rxMemoryEstimate(.ev, model = .m, control = .ctl)
+    .gpuNames <- c("gpuHostWork", "gpuHostState", "gpuSlotWork", "gpuStage")
     ## the names .rxOomChunkSize() takes off the top are the estimate's own
-    expect_true(all(c("extraDosing", "gpuHostWork", "gpuHostState", "gpuSlotWork", "gpuStage") %in% names(.est)))
-    ## with no RAM to spare beyond the slot buffers, one subject at a time
-    local_mocked_bindings(.getFreeRamBytes = function() as.numeric(.est$gpuHostWork))
+    expect_true(all(c("extraDosing", .gpuNames) %in% names(.est)))
+    expect_equal(attr(.est, "gpuBatch"), 512L)
+    .fixedOf <- function(e) {
+      .nm <- c("indLinExpCache", "indLinWork", "ros4Work", "extraDosing", .gpuNames, "subjConst")
+      sum(vapply(e[intersect(names(e), .nm)], as.numeric, numeric(1)))
+    }
+    ## memory a chunk of n subjects needs: its slot buffers are sized for n
+    .need <- function(n) {
+      .c <- .ctl
+      .c$gpuBatch <- n
+      .e <- rxMemoryEstimate(.ev, model = .m, control = .c)
+      .fixed <- .fixedOf(.e)
+      .fixed + n * (as.numeric(.e$total) - .fixed) / .e$effectiveSubs
+    }
+    ## the full batch's slot buffers alone exceed the free RAM, yet a chunk of
+    ## fewer subjects, with fewer slots, fits
+    .free <- as.numeric(.est$gpuHostWork)
+    local_mocked_bindings(.getFreeRamBytes = function() .free)
+    .n <- .rxOomChunkSize(.m, .ev, .ctl)
+    expect_gt(.n, 1L)
+    expect_lt(.n, 512L)
+    expect_lte(.need(.n), 0.8 * .free)
+    expect_gt(.need(.n + 1L), 0.8 * .free)
+    ## with no RAM to spare, one subject at a time
+    .free <- 1
     expect_equal(.rxOomChunkSize(.m, .ev, .ctl), 1L)
+    ## each subject of nsim = 4 is 4 solves, so 4 slots
+    .ctl4 <- .ctl
+    .ctl4$nsim <- 4L
+    .need4 <- function(n) {
+      .c <- .ctl4
+      .c$gpuBatch <- 4L * n
+      .e <- rxMemoryEstimate(.ev, model = .m, control = .c)
+      .fixed <- .fixedOf(.e)
+      .fixed + n * (as.numeric(.e$total) - .fixed) / .e$effectiveSubs
+    }
+    .free <- as.numeric(.est$gpuHostWork)
+    expect_equal(attr(rxMemoryEstimate(.ev, model = .m, control = .ctl4), "gpuSolves"), 8000)
+    .n4 <- .rxOomChunkSize(.m, .ev, .ctl4)
+    expect_gt(.n4, 1L)
+    expect_lt(.n4, 128L)
+    expect_lte(.need4(.n4), 0.8 * .free)
+    expect_gt(.need4(.n4 + 1L), 0.8 * .free)
+    ## at or above gpuBatch the slot buffers stay fixed at gpuBatch slots
+    .free <- 1e12
+    .fixed <- .fixedOf(.est)
+    expect_equal(
+      .rxOomChunkSize(.m, .ev, .ctl),
+      as.integer(floor((0.8 * .free - .fixed) / ((as.numeric(.est$total) - .fixed) / .est$effectiveSubs)))
+    )
+  })
+
+  test_that("the automatic chunk size shares the free RAM among parallel daemons (#1970)", {
+    .m <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+    })
+    .ev <- as.data.frame(et(amt = 100, ii = 12, addl = 2) |> et(seq(0, 24, by = 4)) |> et(id = 1:2000))
+    .ctl <- rxControl(cores = 1L)
+    local_mocked_bindings(.getFreeRamBytes = function() 1e9)
+    .serial <- .rxOomChunkSize(.m, .ev, .ctl)
+    .par <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 0)
+    expect_gt(.serial, 1L)
+    ## four daemons at once together stay within the serial chunk's RAM
+    expect_lte(.par, .serial %/% 4L + 1L)
+    ## each daemon's own R session is taken off its share
+    .over <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 100e6)
+    expect_lt(.over, .par)
+    ## no room left after the session overhead: one subject at a time
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 1e9), 1L)
+    ## no daemons: unchanged
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 0L), .serial)
+    ## the default per-daemon overhead leaves room on a larger machine
+    local_mocked_bindings(.getFreeRamBytes = function() 8e9)
+    .def <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L)
+    expect_gt(.def, 1L)
+    expect_lt(.def, .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 0))
+    ## a chunk size past the integer range is capped, not NA
+    local_mocked_bindings(.getFreeRamBytes = function() 1e30)
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl), .Machine$integer.max)
   })
 
   test_that("an adjoint expansion's ss backward work is in the estimate (rxMemoryAdjointComponents_)", {
