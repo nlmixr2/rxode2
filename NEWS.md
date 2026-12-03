@@ -470,7 +470,9 @@
   are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
   second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
   lagged infusion close each window as the kind it is.
-
+- `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
+  product branch did not check that the left factor is a unary minus, so a
+  parenthesized positive literal lost its sign.
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half
