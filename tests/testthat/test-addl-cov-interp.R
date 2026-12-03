@@ -22,8 +22,12 @@ rxTest({
     .e$WT <- .wt(.e$time)
     # the data record at 12 carries the value the covariate has there anyway
     .d <- !addl & .e$time == 12 & .e$evid == 1
-    if (interp == "locf") .e$WT[.d] <- .wt(11)
-    if (interp == "nocb") .e$WT[.d] <- .wt(13)
+    if (interp == "locf") {
+      .e$WT[.d] <- .wt(11)
+    }
+    if (interp == "nocb") {
+      .e$WT[.d] <- .wt(13)
+    }
     .e
   }
   for (.interp in c("linear", "locf", "nocb")) {
