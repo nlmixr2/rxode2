@@ -928,6 +928,37 @@ rxTest({
     )
   })
 
+  test_that("the automatic chunk size shares the free RAM among parallel daemons (#1970)", {
+    .m <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+    })
+    .ev <- as.data.frame(et(amt = 100, ii = 12, addl = 2) |> et(seq(0, 24, by = 4)) |> et(id = 1:2000))
+    .ctl <- rxControl(cores = 1L)
+    local_mocked_bindings(.getFreeRamBytes = function() 1e9)
+    .serial <- .rxOomChunkSize(.m, .ev, .ctl)
+    .par <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 0)
+    expect_gt(.serial, 1L)
+    ## four daemons at once together stay within the serial chunk's RAM
+    expect_lte(.par, .serial %/% 4L + 1L)
+    ## each daemon's own R session is taken off its share
+    .over <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 100e6)
+    expect_lt(.over, .par)
+    ## no room left after the session overhead: one subject at a time
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 1e9), 1L)
+    ## no daemons: unchanged
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl, nDaemons = 0L), .serial)
+    ## the default per-daemon overhead leaves room on a larger machine
+    local_mocked_bindings(.getFreeRamBytes = function() 8e9)
+    .def <- .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L)
+    expect_gt(.def, 1L)
+    expect_lt(.def, .rxOomChunkSize(.m, .ev, .ctl, nDaemons = 4L, daemonOverhead = 0))
+    ## a chunk size past the integer range is capped, not NA
+    local_mocked_bindings(.getFreeRamBytes = function() 1e30)
+    expect_equal(.rxOomChunkSize(.m, .ev, .ctl), .Machine$integer.max)
+  })
+
   test_that("an adjoint expansion's ss backward work is in the estimate (rxMemoryAdjointComponents_)", {
     .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
     .ev <- as.data.frame(et(amt = 100, cmt = "depot", time = 5, ss = 1, ii = 12) |> et(c(1, 6, 12)))

@@ -1469,11 +1469,13 @@
 #'
 #' @param chunkSize Integer; number of subjects per chunk when `file` is
 #'   set. If `NULL` (default), the chunk size is auto-computed from available
-#'   free RAM using `rxMemoryEstimate()`.
+#'   free RAM using `rxMemoryEstimate()`; with `parallel = n` that RAM is
+#'   shared among the `n` daemons, less a per-daemon session overhead.
 #'
 #' @param parallel Integer; number of `mirai` daemons to use for parallel
 #'   chunk solving when `file` is set. `0L` (default) uses serial solving.
-#'   Requires the `mirai` package.
+#'   Requires the `mirai` package.  Each daemon holds a chunk at once, so an
+#'   automatic `chunkSize` is sized for `1/n` of the free RAM.
 #'
 #' @return An \dQuote{rxSolve} solve object that stores the solved
 #'   value in a special data.frame or other type as determined by
@@ -2166,6 +2168,8 @@ rxSolve <- function(
     if (checkmate::testNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)) {
       linCmtScale <- rep(linCmtScale, 7L)
     }
+    # 7 is RX_LINCMT_SCALE_N in rxode2parseStruct.h, the entries the solve
+    # copies and saves: one per linCmt() parameter
     checkmate::assertNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 7)
     checkmate::assertNumeric(linCmtSensH, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
     # a control list built by an earlier rxControl() hands this back as the
