@@ -513,8 +513,14 @@
   infusions, including a moving dose time or infusion end, with no finite
   difference in the jump.  Before, only a fixed-time `f()` bolus jumped and a
   modeled `alag()`, `rate()` or `dur()` depending on a sensitivity parameter
-  was refused.  `matExp()`/`indLin()` models keep the fixed-time `f()` jump
-  at a bolus, replace or multiply.
+  was refused.  A single sensitivity parameter is enough.
+  `matExp()`/`indLin()` models keep the fixed-time `f()` jump at a bolus,
+  replace or multiply.
+- Event sensitivities of an `f()` that reads the time at a dose moved by a
+  modeled `alag()` now include the chain rule through the arrival time, at
+  every order (the first-order jump was wrong before).
+- A modeled `dur()` of 0 now gets the bolus event-sensitivity jumps at every
+  order; before, the dose landed without any.
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus

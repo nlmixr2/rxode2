@@ -1292,10 +1292,15 @@
       }
     }
   }
-  .move <- .ok && auto && !is.na(.c1)
+  # without c1 the moving rows use the (c0, c0) row (stored as c0's helper block)
+  .diag <- !is.na(.c0) && .c2e(.c0, .c0)[1] >= 0L
+  .move <- .ok && auto && (!is.na(.c1) || .diag)
   .hc <- unlist(lapply(.sp, function(.a) {
-    if (is.na(.c0) || identical(.a, .c0)) {
+    if (is.na(.c0)) {
       return(rep(-1L, 2L * .ns))
+    }
+    if (identical(.a, .c0)) {
+      return(if (.diag) rep(.c2e(.c0, .c0), 2L) else rep(-1L, 2L * .ns))
     }
     c(.c2(.a, .c0), .c2(.c0, .a))
   }))
@@ -1311,6 +1316,42 @@
       .slv
     )
   )
+}
+
+#' alag() text of each compartment whose f() reads the time
+#' @param model Loaded symbolic model.
+#' @param nms Compartment names with both a modeled f() and alag().
+#' @return Named character vector of lag text, by compartment name.
+#' @noRd
+.rxEventSensFLagText <- function(model, nms) {
+  .ret <- character(0)
+  for (.nm in nms) {
+    .fn <- paste0("rx_f_", .nm, "_")
+    .ln <- paste0("rx_lag_", .nm, "_")
+    if (
+      exists(.fn, envir = model) && exists(.ln, envir = model) && "t" %in% .rxEventSensFreeSyms(get(.fn, envir = model))
+    ) {
+      ## bind first: rxFromSE() captures its argument (NSE)
+      .l <- get(.ln, envir = model)
+      .ret[.nm] <- rxFromSE(.l)
+    }
+  }
+  .ret
+}
+
+#' Put each compartment's alag() back for the rxEsLagZero placeholder of its f() rows
+#' @param tab A derivative table with `cmtName` and `expr`.
+#' @param fLag Named lag text, by compartment name.
+#' @return `tab` with the placeholder substituted.
+#' @noRd
+.rxEventSensFLag <- function(tab, fLag) {
+  if (length(fLag) == 0L || is.null(tab) || nrow(tab) == 0L) {
+    return(tab)
+  }
+  for (.i in which(tab$cmtName %in% names(fLag))) {
+    tab$expr[.i] <- gsub("rxEsLagZero", paste0("(", fLag[[tab$cmtName[.i]]], ")"), tab$expr[.i], fixed = TRUE)
+  }
+  tab
 }
 
 #' Symbolic total-derivative tables for modeled alag / F
@@ -1339,6 +1380,24 @@
   .states <- map$states
   .params <- map$sensParams
   .cmtName <- function(cmt) map$states[match(cmt, map$stateCmt)]
+  ## A bolus, data-duration infusion, replace or multiply reads f() at the
+  ## moving arrival time t0 + alag(p); a data-rate infusion at the raw dose time.  Differentiate
+  ## f(t + rxEsFArrive*(alag - rxEsLagZero)) and set rxEsLagZero back to alag
+  ## (.rxEventSensFLag()): the derivatives carry the chain rule through the
+  ## arrival time where rxEsFArrive is 1 (.rxEventSensCExpr())
+  .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)))
+  .symOf <- function(symName, nm, kind) {
+    .sym <- get(symName, envir = .model)
+    if (kind != "f" || !(nm %in% names(.fLag))) {
+      return(.sym)
+    }
+    .l <- get(paste0("rx_lag_", nm, "_"), envir = .model)
+    symengine::subs(
+      .sym,
+      symengine::S("t"),
+      symengine::S("t") + symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
+    )
+  }
   .build <- function(cmts, kind) {
     .rows <- list()
     for (.c in cmts) {
@@ -1347,7 +1406,7 @@
       if (!exists(.symName, envir = .model)) {
         next
       }
-      .sym <- get(.symName, envir = .model)
+      .sym <- .symOf(.symName, .nm, kind)
       for (.p in .params) {
         .e <- .rxEventSensDExpr(.model, .sym, .p, .states)
         if (.e != "0" && .e != "0.0") {
@@ -1389,7 +1448,7 @@
       if (!exists(.symName, envir = .model)) {
         next
       }
-      .sym <- get(.symName, envir = .model)
+      .sym <- .symOf(.symName, .nm, kind)
       for (.p in .p2) {
         for (.q in .q2) {
           .e <- .rxEventSensD2Expr(.sym, .p, .q, .states)
@@ -1423,7 +1482,7 @@
       if (!exists(.symName, envir = .model)) {
         next
       }
-      .sym <- get(.symName, envir = .model)
+      .sym <- .symOf(.symName, .nm, kind)
       for (.s in seq_len(nrow(.slots3))) {
         .e <- .rxEventSensD3Expr(.sym, .slots3$p[.s], .slots3$q[.s], .slots3$r[.s], .states)
         if (.e != "0" && .e != "0.0") {
@@ -1454,7 +1513,7 @@
       if (!exists(.symName, envir = .model)) {
         next
       }
-      .sym <- get(.symName, envir = .model)
+      .sym <- .symOf(.symName, .nm, kind)
       for (.q in qParams) {
         .e <- .rxEventSensDExpr(.model, .sym, .q, .states)
         if (.e != "0" && .e != "0.0") {
@@ -1633,6 +1692,9 @@
     ## in calcSens2's own index space (like fq/lagQ)
     durQ = .buildQ(map$durCmt, "dur", .q2All)
   )
+  for (.k in c("f", "f2", "f3", "fq")) {
+    .ret[[.k]] <- .rxEventSensFLag(.ret[[.k]], .fLag)
+  }
   # only a model with mtime() needs the symbolic model here
   .mv <- tryCatch(rxModelVars(obj), error = function(e) NULL)
   if (is.null(.mv) || !isTRUE(as.integer(.mv$nMtime) > 0L)) {
@@ -2032,6 +2094,16 @@
     )
   }
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
+  # 1 when the event being handled reads f() at its lagged arrival time
+  # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
+  # infusion (f() at the raw dose time) and modeled rate()/dur()
+  # (.rxEventSensDerivs())
+  expr <- gsub(
+    "\\brxEsFArrive\\b",
+    "((_ind->whI == 0 || _ind->whI == 2 || _ind->whI == 4 || _ind->whI == 5) ? 1.0 : 0.0)",
+    expr,
+    perl = TRUE
+  )
   expr <- .rw(.rw(expr, "THETA"), "ETA") # THETA before ETA (ETA[ nests inside THETA[)
   # dotted names (eta.f) are _DoT_ in the generated C, like the model's own code
   .m <- gregexpr("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_.]*", expr, perl = TRUE)
@@ -2729,7 +2801,7 @@ rxEventSensDeactivate <- function() {
         paste(.bad, collapse = "/"),
         " that depends on a sensitivity parameter in this model (the exact moving-event ",
         "jump needs the dense layout without matExp()/indLin(), a right-hand side that ",
-        "does not read the time, and at least two sensitivity parameters); use ",
+        "does not read the time, and second-order sensitivities of the parameter); use ",
         "calcSens/calcSens2 only, or fix the alag()/rate()/dur() to constants",
         call. = FALSE
       )
