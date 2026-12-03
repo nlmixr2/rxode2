@@ -13,15 +13,11 @@ rxTest({
 
   expect_error(rxode2parse("b <- udf(x, y, z)"))
 
-  rxode2parse("b <- udf(x, y)", code = "udf.c")
-
-  expect_true(file.exists("udf.c"))
-
-  if (file.exists("udf.c")) {
-    lines <- readLines("udf.c")
-    unlink("udf.c")
-    expect_false(file.exists("udf.c"))
-  }
+  lines <- withr::with_tempdir({
+    rxode2parse("b <- udf(x, y)", code = "udf.c")
+    expect_true(file.exists("udf.c"))
+    readLines("udf.c")
+  })
 
   .w <- which(grepl("b =_udf(\"udf\",", lines, fixed = TRUE))
   expect_true(length(.w) > 0)
