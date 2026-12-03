@@ -83,4 +83,34 @@ rxTest({
     )
     expect_equal(.withC, .withR)
   })
+
+  test_that("rxS() folds comparisons and ifelse() of numbers", {
+    .s <- rxS(
+      paste(
+        "kbase <- 5",
+        "tb <- ifelse(kbase > 1, 3, 4)",
+        "q <- 4*(1-(kbase>1))+3*(kbase>1)",
+        "w <- (kbase == 5) && (2 < 1.5)",
+        "n <- !(kbase > 7)",
+        "e1 <- ifelse(kbase < 1, a, a^2)",
+        "m <- (a > 1) * 2",
+        "e2 <- ifelse(a > 1, 3, 4)",
+        "d/dt(x) <- -tb*x",
+        sep = "\n"
+      ),
+      TRUE
+    )
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("tb"), "3")
+    expect_equal(.v("q"), "3")
+    expect_equal(.v("w"), "0")
+    expect_equal(.v("n"), "1")
+    expect_equal(.v("e1"), "Rx_pow_di(a,2)")
+    # a comparison that reads a symbol is kept
+    expect_equal(.v("m"), "2*(a>1)")
+    expect_equal(.v("e2"), "ifelse((a>1), 3, 4)")
+  })
 })
