@@ -1608,8 +1608,9 @@
       if (exists(.n, envir = .model)) .rxEventSensFreeSyms(get(.n, envir = .model))
     }))
     .keep <- !grepl("^(THETA|ETA)\\[[0-9]+\\]$", .mp)
-    # an lhs kept as a symbol (read by lag()) may carry any covariate
-    if (any(.rxSEres(.mv$lhs) %in% .fv)) {
+    # a symbol that is no parameter (an lhs that lag() keeps, or its snapshot)
+    # may carry any covariate
+    if (length(setdiff(.fv, c(.mpSE, .rxSEres(.states), "t"))) > 0L) {
       return(.mp[.keep])
     }
     .mp[.mpSE %in% setdiff(.fv, c(.rxSEres(.states), "t")) & .keep]
@@ -2580,23 +2581,23 @@
 #' without a covariate's time derivative (#2117).  Called from the covariate
 #' setup of `rxSolve()` for a solve with third-order jumps.
 #'
+#' @param prefix The solved model's prefix.
 #' @param cov Covariates that vary within a subject under linear, spline or
 #'   pchip interpolation (parameter names).
 #' @param interp Their interpolation codes (0 linear, 4 spline, 5 pchip).
-#' @param infKinds Infusion kinds (`EVIDF_*`) of the translated dose records.
+#' @param doseCmt,doseKind 1-based compartment and infusion kind (`EVIDF_*`,
+#'   0 for a bolus or a constant steady-state infusion) of the dose records.
 #' @return The error message, or `""`.
 #' @noRd
-.rxEventSens3CovCheck <- function(cov, interp, infKinds) {
-  .i <- .rxEventSensCov3$info
+.rxEventSens3CovCheck <- function(prefix, cov, interp, doseCmt, doseKind) {
+  .i <- .rxEventSensCov3[[prefix]]
   if (is.null(.i)) {
     return("")
   }
+  .in <- function(cmts, kinds) any(doseCmt %in% cmts & (is.null(kinds) | doseKind %in% kinds))
   # alag() moves any dose; a modeled rate()/dur() its own infusions (9, 8);
   # f() the stop of a fixed or modeled rate infusion (1, 9)
-  .moves <- .i$lag ||
-    (.i$rate && 9L %in% infKinds) ||
-    (.i$dur && 8L %in% infKinds) ||
-    (.i$f && any(c(1L, 9L) %in% infKinds))
+  .moves <- .in(.i$lag, NULL) || .in(.i$rate, 9L) || .in(.i$dur, 8L) || .in(.i$f, c(1L, 9L))
   .w <- which(cov %in% .i$rhsPar)
   if (!.moves || length(.w) == 0L) {
     return("")
@@ -2614,23 +2615,34 @@
 
 .rxEventSensCov3 <- new.env(parent = emptyenv())
 
-#' Record a solve's third-order moving-jump covariate information
+#' Register a model's third-order moving-jump covariate information
 #'
-#' @param info The model's `eventSensInfo`, or `NULL`.
-#' @return invisibly `NULL`; sets `.rxEventSensCov3$info` (`NULL` unless the
-#'   model has moving third-order jumps).
+#' Keyed by the model prefix, so the covariate setup checks the model it
+#' solves.
+#'
+#' @param object Model carrying `eventSensInfo`.
+#' @param info Its `eventSensInfo`, or `NULL`.
+#' @return invisibly `NULL`.
 #' @noRd
-.rxEventSensSetCov3 <- function(info) {
+.rxEventSensSetCov3 <- function(object, info) {
+  .p <- tryCatch(rxModelVars(object)$trans[[3]], error = function(e) NULL)
+  if (is.null(.p)) {
+    return(invisible(NULL))
+  }
   .d <- info$derivs
-  .rxEventSensCov3$info <- if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
-    NULL
+  if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
+    if (exists(.p, envir = .rxEventSensCov3, inherits = FALSE)) rm(list = .p, envir = .rxEventSensCov3)
   } else {
-    list(
-      rhsPar = .d$rhsPar,
-      lag = NROW(.d$lag) > 0L,
-      rate = NROW(.d$rate) > 0L,
-      dur = NROW(.d$dur) > 0L,
-      f = NROW(.d$f) > 0L
+    assign(
+      .p,
+      list(
+        rhsPar = .d$rhsPar,
+        lag = unique(.d$lag$cmt),
+        rate = unique(.d$rate$cmt),
+        dur = unique(.d$dur$cmt),
+        f = unique(.d$f$cmt)
+      ),
+      envir = .rxEventSensCov3
     )
   }
   invisible(NULL)
@@ -2650,10 +2662,10 @@
 .rxSetEventSensDims <- function(object) {
   .info <- tryCatch(object$eventSensInfo, error = function(e) NULL)
   if (is.null(.info) || identical(.info$mode, "fd")) {
-    .rxEventSensSetCov3(NULL)
+    .rxEventSensSetCov3(object, NULL)
     return(invisible(.Call(`_rxode2_eventSensDeactivate`)))
   }
-  .rxEventSensSetCov3(.info)
+  .rxEventSensSetCov3(object, .info)
   .rxEventSensSetPruned(object, .info)
   .nState <- .info$map$nState
   .nParam <- length(.info$map$sensParams)

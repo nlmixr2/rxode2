@@ -1696,6 +1696,10 @@ rxTest({
     )
     # a covariate constant within each subject does not vary between records
     expect_no_error(rxSolve(m3, transform(.ev, wt = 1.4), .p, covsInterpolation = "linear"))
+    # subjects with different constant covariates are not refused; one varying is
+    .evB <- transform(.ev, id = 2L, wt = 2)
+    expect_no_error(rxSolve(m3, rbind(transform(.ev, wt = 1.4), .evB), .p, covsInterpolation = "linear"))
+    expect_error(rxSolve(m3, rbind(.evB, .ev), .p, covsInterpolation = "linear"), "calcSens3.*'wt'")
     # the second order alone is not refused
     expect_no_error(rxSolve(m2, .ev, .p, covsInterpolation = "linear"))
     # step covariates keep the exact jump: Richardson differences of the second order
@@ -1743,6 +1747,15 @@ rxTest({
       rxSolve(m3r, transform(.ev, rate = ifelse(evid == 1L, -1, 0)), .p, covsInterpolation = "linear"),
       "calcSens3.*'wt'"
     )
+    # ... and a modeled dur() its own
+    .mod5 <- sub("alag(depot) <- exp(tlag + eta)", "dur(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3d <- rxode2(.mod5, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_error(
+      rxSolve(m3d, transform(.ev, rate = ifelse(evid == 1L, -2, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # an alag() on a compartment no dose enters moves nothing
+    expect_no_error(rxSolve(m3, transform(.ev, cmt = "central"), .p, covsInterpolation = "linear"))
   })
 
   test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {

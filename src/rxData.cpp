@@ -5185,7 +5185,6 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
       CharacterVector varyNm;
       IntegerVector varyInterp;
       for (int ic = 0; ic < ncov; ic++) {
-        if (ic == op->cmtCov) continue;
         int curInterp = _globals.gpar_covInterp[ic];
         if (curInterp == -1) curInterp = op->is_locf;
         if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
@@ -5210,21 +5209,26 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         varyInterp.push_back(curInterp);
       }
       if (varyNm.size() > 0) {
-        // the infusion kinds (EVIDF_*) of the translated dose records
-        IntegerVector infKinds;
-        bool seen[10] = {false};
+        // the 1-based compartment and infusion kind (EVIDF_*) of each dose
+        // record; a constant steady-state infusion (EVID0_SSINF) never stops
+        std::vector<int> doseCmt, doseKind;
+        std::unordered_set<int> seen;
         for (int ir = 0; ir < evid.size(); ir++) {
           int e = evid[ir];
           if (e == NA_INTEGER || e < 100) continue;
-          int whI = (e / 10000) % 10;
-          if (!seen[whI]) {
-            seen[whI] = true;
-            infKinds.push_back(whI);
-          }
+          int wh, dCmt, wh100, whI, wh0;
+          getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
+          if (wh0 == EVID0_SSINF) whI = 0;
+          int key = (dCmt + 1) * 10 + whI;
+          if (!seen.insert(key).second) continue;
+          doseCmt.push_back(dCmt + 1);
+          doseKind.push_back(whI);
         }
+        CharacterVector trans3 = rxSolveDat->mv[RxMv_trans];
         Environment rxode2ns = Environment::namespace_env("rxode2");
         Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
-        std::string msg = as<std::string>(cov3Check(varyNm, varyInterp, infKinds));
+        std::string msg = as<std::string>(cov3Check(as<std::string>(trans3[RxMvTrans_prefix]), varyNm, varyInterp,
+                                                    wrap(doseCmt), wrap(doseKind)));
         if (!msg.empty()) {
           rxSolveFree();
           stop("%s", msg.c_str());
