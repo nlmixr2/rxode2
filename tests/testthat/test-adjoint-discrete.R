@@ -2459,10 +2459,55 @@ rxTest({
         # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
         if (.lka > 1 && .tol < 1e-7) {
           expect_identical(.a[, .sens], .d[, .sens])
+        } else {
+          expect_false(identical(.a[, .sens], .d[, .sens]))
         }
-        if (.lka < 1) expect_false(identical(.a[, .sens], .d[, .sens]))
       }
     }
+    # a population where only some subjects fall back, solved on 2 threads: each subject
+    # matches its own single-subject solve
+    .evP <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) |>
+      et(c(0.5, 1, 2, 4, 6, 8, 12, 24)) |>
+      et(id = 1:4)
+    .pP <- data.frame(id = 1:4, lka = log(c(2000, 1.2, 2000, 1.2)), lcl = log(3), lv = log(30))
+    .aP <- as.data.frame(rxode2::rxSolve(
+      .madj,
+      .evP,
+      params = .pP,
+      method = "liblsodaadj",
+      cores = 2,
+      atol = 1e-8,
+      rtol = 1e-8
+    ))
+    for (.id in 1:2) {
+      .p1 <- unlist(.pP[.id, -1])
+      .a1 <- as.data.frame(rxode2::rxSolve(
+        .madj,
+        .ev,
+        params = .p1,
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-8,
+        rtol = 1e-8
+      ))
+      for (.idP in c(.id, .id + 2)) {
+        expect_equal(.aP[.aP$id == .idP, .sens], .a1[, .sens], ignore_attr = TRUE, tolerance = 1e-12)
+      }
+    }
+    # a fallback that fails (dop853s exceeds maxsteps) fails the solve, not NA rows
+    expect_error(
+      suppressWarnings(rxode2::rxSolve(
+        .madj,
+        .ev,
+        params = c(lka = log(2000), lcl = log(3), lv = log(30)),
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-8,
+        rtol = 1e-8,
+        maxsteps = 500
+      )),
+      "could not solve"
+    )
   })
 
   test_that("in-engine dop54s / dp54s / vern98s (explicit-RK tableau additions)", {
