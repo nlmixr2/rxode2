@@ -564,6 +564,39 @@ rxTest({
         linCmt() ~ add(add.sd)
       })
     }
-    expect_error(rxEtaDistExpand(.u()), "subject level")
+    expect_identical(
+      tryCatch(rxEtaDistExpand(.u()), error = conditionMessage),
+      paste0(
+        "a declared non-normal random effect distribution is only supported ",
+        "at the subject level, but 'iov.v' is at level 'occ'"
+      )
+    )
+  })
+
+  test_that("a declared subject-level eta expands when another level is written first", {
+    # the expansion reads its declarations from the first block of a list
+    # omega, which holds the subject level wherever ini() writes it
+    skipIfNoEtaDist()
+    .u <- function() {
+      ini({
+        tv <- 3.45
+        lclm <- log(5)
+        lclrv <- log(0.09)
+        eta.cl.occ ~ 0.05 | occ
+        eta.v ~ 0.1
+        dist(eta.cl) ~ dgamma(shape = 1 / exp(lclrv), rate = 1 / (exp(lclrv) * exp(lclm)))
+        add.sd <- 0.7
+      })
+      model({
+        cl <- eta.cl * exp(eta.cl.occ)
+        v <- exp(tv + eta.v)
+        linCmt() ~ add(add.sd)
+      })
+    }
+    .ui <- .u()
+    expect_identical(names(.ui$omega), c("id", "occ"))
+    .x <- rxEtaDistExpand(.ui)
+    .decoder <- quote(eta.cl <- gammapInv(rxEdA.eta.cl.shape, phiU(rxN.eta.cl)) / (rxEdA.eta.cl.rate))
+    expect_equal(sum(vapply(.x$lstExpr, identical, logical(1), .decoder)), 1L)
   })
 })
