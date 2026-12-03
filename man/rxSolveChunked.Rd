@@ -26,7 +26,8 @@ rxSolveChunked(
 
 \item{...}{additional arguments passed to \code{rxControl()}}
 
-\item{chunkSize}{number of subjects per chunk (auto-computed from free RAM if omitted)}
+\item{chunkSize}{number of subjects per chunk (auto-computed from free RAM if
+omitted, shared among the \code{parallel} daemons)}
 
 \item{seed}{random seed (sets before solving if not NULL)}
 
