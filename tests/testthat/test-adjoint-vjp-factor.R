@@ -61,6 +61,38 @@ rxTest({
       }
     }
   })
+  test_that("a power of a difference is not multiplied out (no cancellation)", {
+    .t <- .rxAdjointVjpText(
+      c("a", "b"),
+      matrix(c("(THETA[1]-THETA[2])^2*a", "0", "0", "1"), 2, 2),
+      matrix(c("a", "b"), 2, 1)
+    )
+    .env <- list2env(list(
+      a = 1.3,
+      b = 0.7,
+      THETA = c(1e8, 1e8 + 1),
+      rx__vjpL_0__ = 1,
+      rx__vjpL_1__ = 1,
+      Rx_pow_di = function(x, n) x^n
+    ))
+    .rhs <- sub("^d/dt\\([^)]*\\)=", "", .t[3L])
+    expect_equal(eval(str2lang(.rhs), .env), 1.3, tolerance = 1e-13)
+  })
+  test_that("names symengine reads as constants stay variables; coefficients keep full precision", {
+    .fx <- matrix(c("-1/3*E", "5/3*e*a", "0.12345678901234567*E", "-I*a"), 2, 2)
+    .fp <- matrix(c("e*E", "a"), 2, 1)
+    .t <- .rxAdjointVjpText(c("E", "a"), .fx, .fp)
+    expect_false(any(grepl("M_E|exp\\(|im\\b|rx_SymPy_Res_", .t)))
+    .env <- list2env(list(E = 1.3, a = 0.7, e = 0.4, I = 0.9, rx__vjpL_0__ = 0.8, rx__vjpL_1__ = 1.2))
+    .rhs <- sub("^d/dt\\([^)]*\\)=", "", .t)
+    .ref <- function(e) {
+      sum(vapply(seq_along(e), function(i) eval(str2lang(e[i]), .env) * get(sprintf("rx__vjpL_%d__", i - 1L), .env), 1))
+    }
+    for (j in 1:2) {
+      expect_equal(eval(str2lang(.rhs[2L + j]), .env), .ref(.fx[, j]), tolerance = 1e-15)
+    }
+    expect_equal(eval(str2lang(.rhs[5L]), .env), .ref(.fp[, 1L]), tolerance = 1e-15)
+  })
   test_that("a row the factoring cannot represent is written as the plain sum", {
     .t <- .rxAdjointVjpText(
       c("a", "b"),

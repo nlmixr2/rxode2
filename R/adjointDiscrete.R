@@ -1002,11 +1002,12 @@
 
 #' One costate row of a VJP companion as a factored sum
 #'
-#' The row is `sum_i e[i] * L_i` (`e` the Jacobian column, `L_i` the costates).  It is expanded
-#' and regrouped as `o * (k1 * (L_a - L_b + ..) + k2 * (..))`: `o`, `k` a monomial of the states
-#' or a product of parameter-only factors `c` (the outer one is the one with fewer distinct
-#' values), `L_i` signed.  The same value up to
-#' floating-point reassociation, with each parameter-only factor a single subtree for the
+#' The row is `sum_i e[i] * L_i` (`e` the Jacobian column, `L_i` the costates).  Each entry is
+#' split into its top-level terms (not expanded further) and regrouped as
+#' `o * (k1 * (L_a - L_b + ..) + k2 * (..))`: `o`, `k` the product of the state factors or of
+#' the parameter-only factors `c` (the outer one is the one with fewer distinct values), `L_i`
+#' signed.  The same value up to floating-point reassociation, with each parameter-only factor
+#' a single subtree for the
 #' kernels' hoisting, equal costate differences shared and every `c * M` product computed once.
 #' @param e character vector, the entries `df_i/dy_j` or `df_i/dp` (by costate `i`)
 #' @param st base states
@@ -1021,12 +1022,24 @@
   }
   .ln <- sprintf("rx__vjpL_%d__", .nz - 1L)
   # THETA[1] is not a symbol for symengine: THETA__rxbr1__ inside, back in the texts
-  .enc <- function(.x) gsub("([A-Za-z_.][A-Za-z0-9_.]*)\\[([0-9]+)\\]", "\\1__rxbr\\2__", .x)
+  # names symengine reads as constants (e, E, I, ...) masked as rx_SymPy_Res_<name>, as .rxToSE() does
+  .res <- paste0("(?<![A-Za-z0-9_.])(", paste(names(.rxSEreserved), collapse = "|"), ")(?![A-Za-z0-9_.])")
+  .enc <- function(.x) {
+    .x <- gsub(.res, "rx_SymPy_Res_\\1", .x, perl = TRUE)
+    gsub("([A-Za-z_.][A-Za-z0-9_.]*)\\[([0-9]+)\\]", "\\1__rxbr\\2__", .x)
+  }
+  st <- .enc(st)
   .dec <- function(.x) gsub("([A-Za-z_.][A-Za-z0-9_.]*?)__rxbr([0-9]+)__", "\\1[\\2]", .x, perl = TRUE)
-  .tot <- tryCatch(
-    symengine::expand(base::Reduce(`+`, Map(function(.x, .l) symengine::S(.enc(.x)) * symengine::S(.l), e[.nz], .ln))),
-    error = function(err) NULL
-  )
+  # each entry split into its own top-level terms only: a full expand() multiplies out powers of
+  # sums, such as (THETA[1]-THETA[2])^2, and cancels catastrophically
+  .term <- function(.x, .l) {
+    .s <- symengine::S(.enc(.x))
+    .s <- if (identical(symengine::get_type(.s), "Add")) symengine::get_args(.s) else list(.s)
+    base::Reduce(`+`, lapply(seq_along(.s), function(.i) .s[[.i]] * symengine::S(.l)))
+  }
+  .tot <- if (!any(grepl("__rxbr", e[.nz], fixed = TRUE))) {
+    tryCatch(base::Reduce(`+`, Map(.term, e[.nz], .ln)), error = function(err) NULL)
+  }
   if (is.null(.tot)) {
     return(NULL)
   }
@@ -1034,13 +1047,26 @@
   if (length(.a) > 512L) {
     return(NULL)
   }
-  .isNum <- function(.x) symengine::get_type(.x) %in% c("Integer", "RealDouble", "Rational")
+  .isNum <- function(.x) symengine::get_type(.x) %in% c("Integer", "RealDouble", "RealMPFR", "Rational")
   .txt <- function(.f) {
     if (!length(.f)) {
       return("")
     }
     .p <- base::Reduce(`*`, .f) # (rxFromSE() reads its argument's name)
     .dec(rxode2::rxFromSE(.p))
+  }
+  # a coefficient at full double precision (rxFromSE() prints 15 digits, a Rational as a decimal)
+  .numTxt <- function(.m) {
+    .s <- as.character(.m)
+    switch(
+      symengine::get_type(.m),
+      Integer = if (.s == "1") NULL else .s,
+      Rational = {
+        .q <- as.numeric(strsplit(.s, "/", fixed = TRUE)[[1L]])
+        sprintf("%.17g", .q[1L] / .q[2L])
+      },
+      sprintf("%.17g", as.double(.m))
+    )
   }
   .rows <- vector("list", length(.a))
   for (.k in seq_along(.a)) {
@@ -1065,7 +1091,7 @@
       l = match(as.character(.f[.isL][[1L]]), .ln),
       sg = .sg,
       m = .txt(.rest[.st]),
-      c = .txt(c(if (as.character(.mag) != "1") list(.mag), .rest[!.st]))
+      c = paste(c(.numTxt(.mag), if (length(.rest[!.st])) .txt(.rest[!.st])), collapse = "*")
     )
   }
   .mk <- vapply(.rows, function(.r) .r$m, "")
