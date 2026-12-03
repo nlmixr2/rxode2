@@ -1432,6 +1432,11 @@ static inline int _esEv3On(void) {
     d3FEs != NULL && !_rxEsUseCalcJac && dydtEs != NULL;
 }
 
+// any third-order jump (the full ev3, or the fixed-time fallback _esEv3Fixed)
+static inline int _esEv3Any(void) {
+  return _rxEsActive && _rxEsNParam3 > 0 && _rxEsNParam > 0 && d3FEs != NULL;
+}
+
 static inline size_t _esEv3Size(int ns, int np, int n3) {
   return 4 * (size_t)ns * n3 + 3 + 2 * (size_t)ns * np + (size_t)n3 * (6 + 4 * (size_t)ns);
 }
@@ -1499,6 +1504,34 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
     if (tr->bufL != NULL) rxEsLag((t_dLag) d3FEs, id, xout, y, tr->bufL);
   }
   return 1;
+}
+
+// Fixed-time third-order jump when the full ev3 tables are unavailable
+// (matExp()/indLin(), or a slot without its second-order pairs): the slot's own
+// compartment only, z = u + amt*d3F (add), amt*d3F (replace) or alpha*u
+// (multiply, exact for a parameter-free f()).  Needs flag bit 4.
+static inline void _esEv3Fixed(int id, double xout, double *yp, double *y0, int neq,
+                               int c, int kind, double rawAmt, double alpha) {
+  int ns = _rxEsNState, np = _rxEsNParam, n3 = _rxEsNParam3;
+  if (c < 0 || c >= ns) return;
+  double *buf = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
+  if (buf == NULL) return;
+  d3FEs(id, xout, y0, buf);
+  _esEv3Tr tr;
+  const double *h = buf + 4 * (size_t)ns * n3;
+  tr.ns = ns; tr.np = np; tr.n3 = n3;
+  tr.hc = h + 3; tr.sl = tr.hc + 2 * (size_t)ns * np;
+  if (((int) h[0]) & 4) {
+    for (int s = 0; s < n3; s++) {
+      int c3 = (int) _esEv3Sl(&tr, s)[6 + 3 * ns + c];
+      if (c3 < 0 || c3 >= neq) continue;
+      double d3 = rawAmt * buf[(size_t)c * n3 + s];
+      if (kind == _ES_EV3_ADD) yp[c3] += d3;
+      else if (kind == _ES_EV3_REPL) yp[c3] = d3;
+      else if (kind == _ES_EV3_MULT) yp[c3] *= alpha;
+    }
+  }
+  free(buf);
 }
 
 // derivatives over masks 1..7 of an event quantity of compartment c: first
@@ -1753,7 +1786,11 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
                                int neq, int c, int kind, double rawAmt, double g0,
                                double xcPost, rx_solving_options_ind *ind) {
   _esEv3Tr tr;
-  if (y0 == NULL || !_esEv3Load(&tr, id, xout, y0, neq)) return;
+  if (y0 == NULL) return;
+  if (!_esEv3Load(&tr, id, xout, y0, neq)) {
+    _esEv3Fixed(id, xout, yp, y0, neq, c, kind, rawAmt, g0);
+    return;
+  }
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 2 * n1 + 2 * n2 + 16 * (size_t)n3, sizeof(double));
@@ -1869,14 +1906,15 @@ static inline void _esEv3WinKind(int kind, int stop, int m, double a, const doub
   }
 }
 
-// the first and second derivative tables of alag(), f() and (K) rate()/dur()
-static inline void _esEv3WinTables(int K, int id, double xout, double *y0, double *L1,
-                                   double *F1, double *Q1, double *L2, double *F2,
-                                   double *Q2) {
+// the first and second derivative tables of alag(), f() (read at tF) and (K)
+// rate()/dur()
+static inline void _esEv3WinTables(int K, int id, double xout, double tF, double *y0,
+                                   double *L1, double *F1, double *Q1, double *L2,
+                                   double *F2, double *Q2) {
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
-  if (dF != NULL) dF(id, xout, y0, F1);
-  if (d2FEs != NULL) d2FEs(id, xout, y0, F2);
+  if (dF != NULL) dF(id, tF, y0, F1);
+  if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
   _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
 }
 
@@ -1907,12 +1945,23 @@ static inline void _esEv3WinSlot(const _esEv3Tr *tr, int s, int cmt, int kind, i
 // holds the pre-event RHS, hierarchy and infusion rates (_esInfusionDydtPre).
 static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cmt,
                              int neq, int kind, int stop, double R, double a,
-                             double af, double Q, const double *pre,
+                             double af, double Q, const double *pre, double tF,
                              rx_solving_options_ind *ind) {
   _esEv3Tr tr;
   double *y0 = (double*) pre + neq;
   if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  if (tF != xout) {
+    // f() is read when the infusion started (as _esWindow2 reads it)
+    double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
+    if (bF == NULL) {
+      _esEv3Free(&tr);
+      return;
+    }
+    d3FEs(id, tF, y0, bF);
+    memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
+    free(bF);
+  }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
@@ -1920,7 +1969,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
-    _esEv3WinTables(K, id, xout, y0, L1, F1, Q1, L2, F2, Q2);
+    _esEv3WinTables(K, id, xout, tF, y0, L1, F1, Q1, L2, F2, Q2);
     for (int s = 0; s < n3; s++) {
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR);
@@ -2084,7 +2133,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   }
   free(buf);
   free(map);
-  if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, ind);
+  if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind);
 }
 
 // Captures the state needed for `_esWindow2()`'s Leibniz
@@ -2942,7 +2991,7 @@ static inline int handle_evid(int evid, int neq,
         double _esRawAmt = getDoseIndex(ind, ind->idx);
         double *_esYPre = (double*) malloc((size_t)neq * sizeof(double));
         if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
-        double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+        double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
         double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
         for (int _p = 0; _p < _np; _p++) {
@@ -3028,7 +3077,7 @@ static inline int handle_evid(int evid, int neq,
           double _esRawAmt = getDoseIndex(ind, ind->idx);
           double *_esYPre = (double*) malloc((size_t)neq * sizeof(double));
           if (_esYPre != NULL) memcpy(_esYPre, yp, (size_t)neq * sizeof(double));
-          double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+          double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // alpha = F*amt: S^p_c+ = alpha*S^p_c- + x1*amt*dF/dp
           double *_esDFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
           if (_esDFB != NULL) dF(id, xout, yp, _esDFB);
@@ -3155,7 +3204,7 @@ static inline int handle_evid(int evid, int neq,
             _esGPre = _esRhsQ(id, xout, yp, _ns, _rxEsNParam2);
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
-          double *_esY3 = _esEv3On() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
+          double *_esY3 = _esEv3Any() ? _esEv3Copy(ind, yp, neq) : NULL; // ev3 pre-event
           // ddelta row (bioavailability)
           if (dF != NULL) {
             double *_dFB = (double*) calloc((size_t)_ns * _np, sizeof(double));

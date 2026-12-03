@@ -1039,7 +1039,8 @@
 #' @param useCalcJac matExp()/indLin() model.
 #' @param auto `derivs$auto3`.
 #' @return `NULL` without third-order compartments, else list(n3, flag, vals):
-#'   flag 1 = fixed-time jumps, 2 = moving-time jumps too; vals the trailer.
+#'   flag bit 1 = fixed-time jumps, 2 = moving-time jumps too, 4 = the
+#'   fixed-time fallback on each slot's own compartment only; vals the trailer.
 #' @noRd
 .rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
   .m2 <- map$map2
@@ -1097,6 +1098,20 @@
     )
   }))
   .ok <- .ok && !anyNA(.slv) && all(.slv >= 0L)
+  # fixed-time fallback (matExp()/indLin(), missing pairs): each slot's first-order
+  # indices and own compartments
+  .w <- 6L + 4L * .ns
+  .fix <- !.ok &&
+    !anyNA(.slv) &&
+    length(.slv) == .n3 * .w &&
+    all(vapply(
+      seq_len(.n3),
+      function(.s) {
+        .v <- .slv[(.s - 1L) * .w + seq_len(.w)]
+        all(.v[1:3] >= 0L) && any(.v[6L + 3L * .ns + seq_len(.ns)] >= 0L)
+      },
+      logical(1)
+    ))
   # helper directions for the moving-time rows
   .use <- unique(c(.sl$p, .sl$q, .sl$r))
   .c0 <- NA_character_
@@ -1122,11 +1137,12 @@
     }
     c(.c2(.a, .c0), .c2(.c0, .a))
   }))
+  .flag <- as.integer(.ok) + 2L * as.integer(.move) + 4L * as.integer(.fix)
   list(
     n3 = .n3,
-    flag = as.integer(.ok) + 2L * as.integer(.move),
+    flag = .flag,
     vals = c(
-      as.integer(.ok) + 2L * as.integer(.move),
+      .flag,
       if (is.na(.c0)) -1L else match(.c0, .sp) - 1L,
       if (is.na(.c1)) -1L else match(.c1, .sp) - 1L,
       .hc,
@@ -2506,7 +2522,7 @@ rxEventSensDeactivate <- function() {
   .d <- .rxEventSensDerivs(obj, map = .map)
   .ev3 <- .rxEventSensEv3Tab(.map, .rxEventSensUseCalcJac(obj), isTRUE(.d$auto3))
   # the third-order jump of a moving event needs the ev3 tables with moving rows
-  if (!is.null(.map$map3) && (is.null(.ev3) || .ev3$flag < 2L)) {
+  if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L)) {
     .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")
     .bad <- .kinds[vapply(names(.kinds), function(.k) nrow(.d[[.k]]) > 0L, logical(1))]
     if (length(.bad) > 0L) {
@@ -2514,8 +2530,9 @@ rxEventSensDeactivate <- function() {
         "third-order sensitivities (calcSens3) are not supported with a modeled ",
         paste(.bad, collapse = "/"),
         " that depends on a sensitivity parameter in this model (the exact moving-event ",
-        "jump needs the dense layout without matExp()/indLin()); use calcSens/calcSens2 ",
-        "only, or fix the alag()/rate()/dur() to constants",
+        "jump needs the dense layout without matExp()/indLin(), a right-hand side that ",
+        "does not read the time, and at least two sensitivity parameters); use ",
+        "calcSens/calcSens2 only, or fix the alag()/rate()/dur() to constants",
         call. = FALSE
       )
     }

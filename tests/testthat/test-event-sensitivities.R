@@ -1666,6 +1666,27 @@ rxTest({
     }
   })
 
+  test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {
+    .ode <- "
+      f(depot) <- exp(tf)
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - exp(tcl) * central
+    "
+    .s <- c("tf", "tcl")
+    .od <- rxode2(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    .mx <- rxode2(rxSensMatExp(.ode, calcSens = .s, calcSens2 = .s, calcSens3 = .s), eventSens = "jump")
+    expect_equal(bitwAnd(.mx$eventSensInfo$ev3$flag, 4L), 4L)
+    .e <- et(amt = 100, cmt = "depot") |> et(amt = 50, time = 3, cmt = "depot") |> et(seq(0.5, 8, by = 0.5))
+    .p <- c(tf = -0.2, tcl = -1)
+    .a <- as.data.frame(rxSolve(.od, .e, .p, atol = 1e-12, rtol = 1e-12))
+    .b <- as.data.frame(rxSolve(.mx, .e, .p, atol = 1e-12, rtol = 1e-12))
+    .c3 <- intersect(grep("_BY_.*_BY_.*_BY_", names(.a), value = TRUE), names(.b))
+    expect_true(length(.c3) > 0L)
+    for (.c in .c3) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-6, label = .c)
+    }
+  })
+
   test_that("second-order dtau/lag row: q unrelated to the modeled alag (Phase H1-dtau)", {
     # tlag drives alag; tf drives F only (independent of tlag).  Differentiating
     # the 1st-order dtau jump (-J[k][c]*delta*dLag_p[c]) by the product rule
