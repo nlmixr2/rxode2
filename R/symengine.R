@@ -4844,6 +4844,17 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         .b <- if (.num != 0) .args[[2L]] else .args[[3L]]
         return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
       }
+      ## Identical branches: the condition cannot change the result (#2110)
+      .b <- .args[[2L]]
+      .c <- .args[[3L]]
+      .num <- .rxSEconstNum(list(.b, .c))
+      if (!is.null(.num)) {
+        if (.num[1L] == .num[2L]) {
+          return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
+        }
+      } else if (inherits(.b, "Basic") && inherits(.c, "Basic") && isTRUE(.b == .c)) {
+        return(.b)
+      }
     }
     symengine::FunctionSymbol(name, .args)
   }
