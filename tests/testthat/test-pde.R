@@ -131,4 +131,225 @@ rxTest({
     .s <- rxSolve(f, et(seq(0, 4, by = 1)))
     expect_equal(.s$tot, exp(-0.2 * .s$time), tolerance = 1e-5)
   })
+  test_that("PDE models work with endpoints and model piping", {
+    f <- function() {
+      ini({
+        tD <- log(0.1)
+        tk <- log(0.2)
+        prop.sd <- 0.1
+        eta.D ~ 0.1
+      })
+      model({
+        D <- exp(tD + eta.D)
+        k <- exp(tk)
+        grid(x, from = 0, to = 1, n = 5)
+        d/dt(C[x]) <- D * d2x(C) - k * C[x]
+        flux(C, x = 0) <- 1
+        cp <- C[x = 1]
+        cp ~ prop(prop.sd)
+      })
+    }
+    ui <- f()
+    expect_equal(ui$state, paste0("C_", 1:5))
+    expect_equal(ui$predDf$cond, "cp")
+    expect_equal(ui$muRefTable$theta, "tD")
+    ## resize the grid
+    ui2 <- ui |> model(grid(x, from = 0, to = 1, n = 10))
+    expect_equal(ui2$state, paste0("C_", 1:10))
+    expect_equal(sum(vapply(ui2$lstExpr, .rxPdeIsGridLine, logical(1))), 1L)
+    ## replace a boundary condition and the PDE
+    ui3 <- ui |> model(flux(C, x = 0) <- 2)
+    expect_equal(ui3$lstExpr[[5]], quote(flux(C, x = 0) <- 2))
+    ui4 <- ui |> model(d/dt(C[x]) <- D * d2x(C))
+    expect_equal(ui4$lstExpr[[4]], quote(d/dt(C[x]) <- D * d2x(C)))
+    ## named grid() arguments in any order
+    ui6 <- ui |> model(grid(from = 0, to = 1, n = 3, name = x))
+    expect_equal(ui6$state, paste0("C_", 1:3))
+    ## a new grid is appended
+    ui5 <- ui |> model(grid(y, from = 0, to = 2, n = 2))
+    expect_equal(sum(vapply(ui5$lstExpr, .rxPdeIsGridLine, logical(1))), 2L)
+    .s <- rxSolve(ui, et(0:2), nStud = 1)
+    expect_true(all(is.finite(.s$cp)))
+  })
+  test_that(".rxPrune expands grids before re-printing calls", {
+    .p <- .rxPrune(quote({
+      k <- THETA[1]
+      grid(x, from = 0, to = 1, n = 2)
+      d/dt(C[x]) <- d2x(C) - k * C[x]
+      value(C, x = 0) <- 0
+      cp <- C[x = 1]
+    }))
+    expect_false(grepl("grid|value|\\[x", .p))
+    expect_true(grepl("cp<-C_2", .p, fixed = TRUE))
+    expect_true(grepl("k<-THETA[1]", .p, fixed = TRUE))
+    .p <- .rxPrune(quote({
+      grid(n = 2, from = 0, to = 1, name = x)
+      d/dt(C[x]) <- d2x(C)
+    }))
+    expect_false(grepl("grid", .p))
+  })
+  ## forward sensitivities: the expanded model is a plain ODE system
+  .pdeFd <- function(m, p, v, ev, what, h = 1e-5) {
+    .p <- p
+    .p[v] <- p[v] + h
+    .up <- rxSolve(m, .p, ev, atol = 1e-12, rtol = 1e-12)[[what]]
+    .p[v] <- p[v] - h
+    .dn <- rxSolve(m, .p, ev, atol = 1e-12, rtol = 1e-12)[[what]]
+    (.up - .dn) / (2 * h)
+  }
+
+  test_that("calcSens sensitivities of a gridded model match finite differences", {
+    .m <- rxode2("
+      grid(x, from = 0, to = 1, n = 6)
+      d/dt(C[x]) = D * d2x(C) - k * C[x]
+      flux(C, x = 0) = kin
+    ")
+    .ms <- rxode2(.m, calcSens = c("D", "k", "kin"))
+    .ev <- et(seq(0, 4, by = 1))
+    .p <- c(D = 0.05, k = 0.3, kin = 2)
+    .s <- rxSolve(.ms, .p, .ev, atol = 1e-12, rtol = 1e-12)
+    for (.v in names(.p)) {
+      .fd <- .pdeFd(.m, .p, .v, .ev, "C_2")
+      expect_equal(.s[[paste0("rx__sens_C_2_BY_", .v, "__")]], .fd, tolerance = 1e-5)
+    }
+  })
+
+  test_that("FOCEi-style eta sensitivities of a gridded UI model match finite differences", {
+    f <- function() {
+      ini({
+        tD <- log(0.05)
+        tk <- log(0.3)
+        eta.D ~ 0.1
+        eta.k ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        D <- exp(tD + eta.D)
+        k <- exp(tk + eta.k)
+        grid(x, from = 0, to = 1, n = 6)
+        d/dt(C[x]) <- D * d2x(C) - k * C[x]
+        value(C, x = 0) <- 1
+        cp <- integrate(C, x)
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2(f)
+    .base <- .ui$symengineModelPrune
+    .etas <- c("eta.D", "eta.k")
+    .mod <- .rxLoadPrune(rxModelVars(.base), FALSE)
+    .st <- rxStateOde(.mod)
+    expect_equal(.st, paste0("C_", 1:6))
+    invisible(.rxJacobian(.mod, c(.st, .etas)))
+    invisible(.rxSens(.mod, .etas))
+    .ms <- rxode2(paste(c(paste0("cmt(", .st, ");"), .mod$..ddt, .mod$..jacobian, .mod$..sens),
+      collapse = "\n"
+    ))
+    .ev <- et(seq(0, 6, by = 1))
+    .p <- c(tD = log(0.05), tk = log(0.3), eta.D = 0.1, eta.k = -0.2)
+    .s <- rxSolve(.ms, .p, .ev, atol = 1e-12, rtol = 1e-12)
+    .m0 <- rxode2(paste(c(paste0("cmt(", .st, ");"), .mod$..ddt), collapse = "\n"))
+    for (.v in .etas) {
+      .fd <- .pdeFd(.m0, .p, .v, .ev, "C_3")
+      expect_gt(max(abs(.fd)), 1e-3)
+      expect_equal(.s[[paste0("rx__sens_C_3_BY_", .v, "__")]], .fd, tolerance = 1e-5)
+    }
+  })
+  test_that(".rxStateBandwidth follows state dependencies through assignments", {
+    .m <- rxode2("
+      grid(x, from = 0, to = 1, n = 6)
+      d/dt(C[x]) = D * d2x(C) - v * dx(C)
+    ")
+    expect_equal(.rxStateBandwidth(.m), c(1L, 1L))
+    .m <- rxode2("
+      d/dt(depot) = -ka * depot
+      d/dt(center) = ka * depot - cl / v * center
+      cp = center / v
+      d/dt(eff) = kin - kout * (1 + cp) * eff
+    ")
+    expect_equal(.rxStateBandwidth(.m), c(1L, 0L))
+    .m <- rxode2("
+      d/dt(a) = -a
+      d/dt(b) = -b
+      if (t > 1) {
+        d/dt(c) = a - c
+      } else {
+        d/dt(c) = -c
+      }
+      d/dt(a) = -a + c
+    ")
+    expect_equal(.rxStateBandwidth(.m), c(2L, 2L))
+  })
+
+  test_that("cvodeLinSolver = 'band' matches the dense solver on a gridded model", {
+    .m <- rxode2("
+      grid(x, from = 0, to = 1, n = 40)
+      d/dt(C[x]) = D * d2x(C) - v * dx(C) - k * C[x]
+      flux(C, x = 0) = kin
+      tot = integrate(C, x)
+    ")
+    .ev <- et(seq(0, 10, by = 1))
+    .p <- c(D = 0.01, v = 0.05, k = 0.1, kin = 1)
+    .d <- rxSolve(.m, .p, .ev, method = "cvode", cvodeLinSolver = "dense")
+    .b <- rxSolve(.m, .p, .ev, method = "cvode", cvodeLinSolver = "band")
+    expect_equal(.b$tot, .d$tot, tolerance = 1e-5)
+    expect_equal(.b$C_40, .d$C_40, tolerance = 1e-5)
+    ## the bandwidth is reset after the solve
+    expect_equal(.Call(`_rxode2_setCvodeBand`, -1L, -1L), c(-1L, -1L))
+  })
+  test_that("grid sizes can be fixed ini() values", {
+    f <- function() {
+      ini({
+        tD <- log(0.1)
+        nx <- fix(4)
+        eta.D ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        D <- exp(tD + eta.D)
+        grid(x, 0, 1, n = nx)
+        d/dt(C[x]) <- D * d2x(C)
+        C[x](0) <- 1
+        tot <- integrate(C, x)
+        tot ~ add(add.sd)
+      })
+    }
+    .u <- rxode2(f)
+    expect_equal(.u$mv0$state, paste0("C_", 1:4))
+    expect_true(any(grepl("n = nx", deparse(.u$fun), fixed = TRUE)))
+    ## ini() piping refines the grid
+    .u2 <- .u |> ini(nx = 6)
+    expect_equal(.u2$mv0$state, paste0("C_", 1:6))
+    expect_equal(.u2$iniDf$est[.u2$iniDf$name == "nx"], 6)
+    ## other piping keeps the ini() size
+    .u3 <- .u2 |> model(tot2 <- 2 * tot, append = TRUE)
+    expect_equal(.u3$mv0$state, paste0("C_", 1:6))
+    .u4 <- .u2 |> model(grid(x, from = 0, to = 2, n = nx))
+    expect_equal(.u4$mv0$state, paste0("C_", 1:6))
+    expect_true(any(grepl("to = 2, n = nx", deparse(.u4$fun), fixed = TRUE)))
+    .s <- rxSolve(.u2, et(0:2))
+    expect_equal(.s$tot, rep(1, 3), tolerance = 1e-6)
+    ## a numeric size drops the ini() value
+    .u5 <- .u2 |> model(grid(x, 0, 1, n = 3))
+    expect_equal(.u5$mv0$state, paste0("C_", 1:3))
+    expect_false("nx" %in% .u5$iniDf$name)
+    ## ini() piping keeps the model's user functions
+    .u6 <- rxUiDecompress(.copyUi(.u))
+    .u6$meta$keep <- 1
+    .iniHandleLine(quote(nx <- 5), .u6)
+    expect_equal(.u6$mv0$state, paste0("C_", 1:5))
+    expect_equal(.u6$meta$keep, 1)
+    ## the size must be fixed
+    f2 <- function() {
+      ini({
+        tD <- 1
+        nx <- 4
+      })
+      model({
+        D <- tD
+        grid(x, 0, 1, n = nx)
+        d/dt(C[x]) <- D * d2x(C)
+      })
+    }
+    expect_error(rxode2(f2), "must be fixed")
+  })
 })
