@@ -474,12 +474,16 @@
   the amount or more in a one-compartment example).  rxode2 5.1.8 has the
   same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
   every solver always restarts after an event and at an `mtime()` record.
-- `"ros4"` keeps its order 4 when the right-hand side depends on time,
-  through `t` in `d/dt()` or an interpolated covariate.  It was first order
-  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
-  that term's `d4` coefficient wrong.  The term is a forward difference in
-  time, taken only when `d/dt()` can depend on time, so autonomous models
-  give the same results as before.
+- The Rosenbrock methods `"ros4"`, `"ros43"` and `"ros6"` keep their order
+  (4, 4 and 6) when the right-hand side depends on time, through `t` in
+  `d/dt()` or an interpolated covariate.  They were first order there:
+  `"ros6"` evaluated four of its stages at the wrong times (one 2.37 steps
+  past the step's start, one 0.83 steps before it), and none of the three
+  added the method's df/dt term.  That term is a forward difference in time,
+  taken only when `d/dt()` can depend on time, so autonomous models give the
+  same results as before.  `"ros4"` also corrects the sign of one
+  coefficient of the term (`d4` of RODAS4), which Boost's `rosenbrock4` has
+  wrong.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the

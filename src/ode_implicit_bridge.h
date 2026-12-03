@@ -143,7 +143,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     solver.prime_dt(std::fabs(dt));
     solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
     solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
-    if constexpr (std::is_same<OdeSolver, ode::OdeRODAS5P>::value) {
+    if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
         solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
     }
     try {
