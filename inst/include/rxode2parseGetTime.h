@@ -159,7 +159,21 @@ static inline double getLaggedStartAtRecord(rx_solving_options_ind *ind, int old
   return ISNA(laggedStart) ? t : laggedStart;
 }
 
-static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp){
+// Lagged start of the modeled infusion at record idx.  Once it runs, a main
+// timeline start is taken from the timeline, since reading alag() again would
+// see the state at the start; otherwise alag() is read.  Restores ind->idx.
+static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, int oldIdx,
+                                        double t, double *yp, int started) {
+  if (started && idx >= 0) {
+    ind->idx = oldIdx;
+    return ind->timeThread[idx];
+  }
+  return getLaggedStartAtRecord(ind, oldIdx, t, yp);
+}
+
+// started: 1 when the modeled infusion's start runs, 0 while the timeline is
+// sorted
+static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started){
   double t = getAllTimes(ind, idx);
   double dur, amt;
   // The duration and f cannot depend on state values; f() and dur() are read
@@ -168,7 +182,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp){
   ind->idx = getDoseRecordIdx(ind, idx);
   amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
   dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
-  double laggedStart = getLaggedStartAtRecord(ind, oldIdx, t, yp);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   if (dur > 0) {
     setDoseP1(ind, idx, -amt/dur);
     setAllTimesP1(ind, idx, laggedStart + dur);
@@ -203,7 +217,7 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp){
   }
 }
 
-static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp) {
+static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {
   double t = getAllTimes(ind, idx);
   // f() and rate() are read at the start's record, and alag() too with
   // doseAtRecord
@@ -214,7 +228,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp) 
   rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
-  double laggedStart = getLaggedStartAtRecord(ind, oldIdx, t, yp);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   if (rate > 0){
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rate);
@@ -520,7 +534,7 @@ static inline void handleTurnOnModeledDuration(int idx, rx_solve *rx, rx_solving
       }
       return;
     }
-    updateDur(idx, ind, (op->neq > 0) ? ind->solve : op->inits);
+    updateDur(idx, ind, (op->neq > 0) ? ind->solve : op->inits, 0);
   }
 }
 
@@ -558,7 +572,7 @@ static inline void handleTurnOnModeledRate(int idx, rx_solve *rx, rx_solving_opt
       return;
     }
     setAllTimesP1(ind, idx, getAllTimes(ind, idx));
-    updateRate(idx, ind, (op->neq > 0) ? ind->solve : op->inits);
+    updateRate(idx, ind, (op->neq > 0) ? ind->solve : op->inits, 0);
   }
 }
 
