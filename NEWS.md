@@ -469,6 +469,14 @@
   `tte()` or another event-pushing function gets per-subject arrays, so other
   models skip a per-subject allocation and free (#1745).
 
+- Covariate updates are cheaper, with identical results.  A covariate that
+  holds one value (and no `NA`) in every record of a subject is set from
+  that value without a search (spline interpolation excepted), and the
+  interval search for a time between records starts at the interval of the
+  record being integrated toward.  Models that read a time-varying
+  covariate in the ODE and fits whose subjects carry constant covariates
+  spend less per right-hand-side call.
+
 ## Bug fixes
 
 - Loading a model into symengine (`rxS()`) no longer builds text that grows
