@@ -479,6 +479,14 @@
   as the steady-state solve does.  It read them at the period's own times, so a
   covariate that changes inside the period gave wrong sensitivities after an
   `ss = 1` (or `ss = 2`) dose.
+- An adjoint solve (`rk4s`, `dop853s`, `liblsodaadj`, ...) of a model with a
+  modeled `dur()`/`rate()` that can change during an infusion (it reads time,
+  `newind`, a covariate or a statement that does) now stops with a message
+  when the data request it (`rate = -2`/`-1`) and `durAtDoseTime`/`rateAtDoseTime`
+  is `FALSE`.  The solve re-reads such a value at each later record, the adjoint
+  reads it at the dose, so the gradient was that of a different model.  Use
+  `durAtDoseTime = TRUE` (`rateAtDoseTime = TRUE`) or forward sensitivities.
+  Solves with parameter-only `dur()`/`rate()` are unchanged.
 - `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
   precedence (`-0.5^2`) when a fixed parameter with a negative value is the
   operand of an arithmetic operator; the value is now parenthesized.
