@@ -1702,6 +1702,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   IntegerVector curDvid = clone(as<IntegerVector>(mv[RxMv_dvid]));
   IntegerVector curAlag = clone(as<IntegerVector>(mv[RxMv_alag]));
+  // the model's alag() reads a state: stop at the data time of every lagged
+  // dose, where the solve reads that lag again (a model saved without the bit
+  // stops only where a covariate knot does)
+  bool stateLag = Rf_length(mv[RxMv_needSort]) > 0 &&
+    (as<int>(mv[RxMv_needSort]) & needSortAlagState) != 0;
   IntegerVector splitBolus = clone(as<IntegerVector>(mv[RxMv_splitBolus]));
   int splitBolusN = splitBolus.size();
   /* splitInfusion()/splitInfusionBolus()/splitBolusInfusion() are read by
@@ -2193,9 +2198,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> zeroId;
   zeroId.reserve(resSize);
   std::unordered_set<int> zeroIdSet;
-  // (id, time) of every lagged-dose knot emitted, so a re-translated table's
-  // own knots and its dose records never emit the same knot twice
-  std::set<std::pair<int, double> > knotSet;
+  // (id, time) of every lagged-dose knot emitted, and its row, so a
+  // re-translated table's own knots and its dose records never emit the same
+  // knot twice
+  std::map<std::pair<int, double>, int> knotRow;
   // does input row r carry time-varying covariate data (a covariate knot)?
   // A translated table's implied records (addl repeats, steady-state
   // companions, infusion stops) carry none.
@@ -2256,6 +2262,34 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> cens;
   cens.reserve(resSize);
   std::vector<int> nObsId;
+  // Adds the hidden record (internal evid 8) at (kid, ktime) once.  It carries
+  // the covariates of input row `row`, or none for -1; a knot first added
+  // without covariates, or read back from a translated table with none, takes
+  // those of a later call that has them.
+  auto addKnot = [&](int kid, double ktime, int row) {
+    std::pair<int, double> key = std::make_pair(kid, ktime);
+    std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
+    if (it != knotRow.end()) {
+      if (row >= 0 && (idxInput[it->second] < 0 || !rowHasCovData(idxInput[it->second]))) {
+        idxInput[it->second] = row;
+      }
+      return;
+    }
+    knotRow[key] = (int)idxInput.size();
+    id.push_back(kid);
+    evid.push_back(8);
+    cmtF.push_back(0);
+    time.push_back(ktime);
+    amt.push_back(NA_REAL);
+    ii.push_back(0.0);
+    dv.push_back(NA_REAL);
+    limit.push_back(NA_REAL);
+    cens.push_back(0);
+    idxInput.push_back(row);
+    addlCovDose.push_back(-1);
+    recImplied.push_back(0);
+    doseRow.push_back(-1);
+  };
 
 #ifdef rxSolveT
   REprintf("  Time3: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -2924,21 +2958,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       }
     }
     if (cevid == 8) {
-      // a knot from an earlier translation; addlKeepsCov needs none
-      if (!addlKeepsCov && knotSet.insert(std::make_pair(cid, ctime)).second) {
-        id.push_back(cid);
-        evid.push_back(8);
-        cmtF.push_back(0);
-        time.push_back(ctime);
-        amt.push_back(NA_REAL);
-        ii.push_back(0.0);
-        dv.push_back(NA_REAL);
-        limit.push_back(NA_REAL);
-        cens.push_back(0);
-        idxInput.push_back((int)i);
-        addlCovDose.push_back(-1);
-        recImplied.push_back(0);
-        doseRow.push_back(-1);
+      // a knot from an earlier translation; addlKeepsCov needs none unless
+      // the lag reads a state, and then only as a stop without covariates
+      if (!addlKeepsCov) {
+        addKnot(cid, ctime, (int)i);
+      } else if (stateLag) {
+        addKnot(cid, ctime, -1);
       }
       continue;
     }
@@ -3325,17 +3350,29 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // inst/include/rxode2EventTranslate.h, which the runtime evid_() push
       // path uses as well, so the two cannot disagree.
       // a data dose alag() moves off its record's time (not a compartment
-      // turn-off).  A classic evid row needs one only when it carries
-      // covariate data: a translated table's implied records carry none.
-      bool lagCmt = false;
+      // turn-off).  For its covariates a classic evid row needs a knot only
+      // when it carries covariate data: a translated table's implied records
+      // carry none.  A lag that reads a state needs a stop at every lagged
+      // dose's data time (not at a stop's).
+      bool lagCmt = false, lagState = false;
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
-        if (wh0 != EVID0_OFF && rowHasCovData((int)i)) {
-          for (int jj = 0; jj < curAlag.size() && !lagCmt; ++jj) {
-            lagCmt = (wCmt + 1 == curAlag[jj]);
+        bool lagged = false;
+        if (wh0 != EVID0_OFF) {
+          for (int jj = 0; jj < curAlag.size() && !lagged; ++jj) {
+            lagged = (wCmt + 1 == curAlag[jj]);
           }
         }
+        lagCmt = lagged && rowHasCovData((int)i);
+        // not a stop (a replacement or multiplication may set 0 or less),
+        // and not a modeled rate()/dur() infusion, whose stop is timed apart
+        // from its start; a fixed-rate or fixed-duration stop moves with its
+        // start
+        lagState = lagged && stateLag &&
+          (camt > 0 || whI == EVIDF_REPLACE || whI == EVIDF_MULT) &&
+          whI != EVIDF_MODEL_RATE_ON && whI != EVIDF_MODEL_DUR_ON &&
+          whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF;
       } else if (flg != 30) {
         for (int jj = 0; jj < curAlag.size() && !lagCmt; ++jj) {
           lagCmt = (cmt == curAlag[jj]);
@@ -3344,6 +3381,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             lagCmt = (cmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]);
           }
         }
+        // a bolus, a fixed-rate or fixed-duration infusion, a replacement or
+        // a multiplication: a modeled rate()/dur() (9, 8) infusion times its
+        // stop apart from its start
+        lagState = lagCmt && stateLag && rateI != 8 && rateI != 9;
       }
       int nOcc = _rxAddlCount(cii, caddl);
       int addlParent = (int)evid.size();
@@ -3411,24 +3452,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         if (_rxAddlZeroLastIi(rep, flg, cii, caddl) && !ii.empty()) {
           ii[ii.size() - 1] = 0.0;
         }
-        if (rep == 0 && !addlKeepsCov && lagCmt &&
-            knotSet.insert(std::make_pair(cid, ctime)).second) {
-          // alag() moves the dose, but its record's time stays a covariate
-          // knot (#1584); a hidden record there makes every solve stop at it
-          id.push_back(cid);
-          evid.push_back(8);
-          cmtF.push_back(0);
-          time.push_back(ctime);
-          amt.push_back(NA_REAL);
-          ii.push_back(0.0);
-          dv.push_back(NA_REAL);
-          limit.push_back(NA_REAL);
-          cens.push_back(0);
-          idxInput.push_back((int)i);
-          addlCovDose.push_back(-1);
-          recImplied.push_back(0);
-          doseRow.push_back(-1);
-        }
+        // alag() moves the dose, but its record's time stays a covariate
+        // knot (#1584); a hidden record there makes every solve stop at it.
+        // A stop only for a state-dependent lag carries no covariates.
+        bool covKnot = rep == 0 && !addlKeepsCov && lagCmt;
+        if (covKnot || lagState) addKnot(cid, ctime, covKnot ? (int)i : -1);
         if (rep == 0 && ctime == 0){
           if (zeroIdSet.find(cid) == zeroIdSet.end()){
             zeroId.push_back(cid);
