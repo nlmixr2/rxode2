@@ -515,12 +515,12 @@
   modeled `alag()`, `rate()` or `dur()` depending on a sensitivity parameter
   was refused.  `matExp()`/`indLin()` models keep the fixed-time `f()` jump
   at a bolus, replace or multiply.
-- A third-order (`calcSens3`) jump at an event moved by a modeled `alag()`,
-  `rate()`, `dur()` or `f()` now fails the subject with a solve error when the
-  right-hand side reads a covariate interpolated with `covsInterpolation =
-  "linear"`, `"spline"` or `"pchip"`.  Before, the jump left out the
-  covariate's time derivative and the third-order sensitivities were silently
-  wrong (#2117).
+- `rxSolve()` now stops with an error when a third-order (`calcSens3`) jump
+  at an event moved by a modeled `alag()`, `rate()`, `dur()` or `f()` meets a
+  covariate in the right-hand side that varies within a subject and is
+  interpolated with `"linear"`, `"spline"` or `"pchip"`.  Before, the jump
+  left out the covariate's time derivative and the third-order sensitivities
+  were silently wrong (#2117).
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus

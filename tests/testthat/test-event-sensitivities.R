@@ -1668,7 +1668,7 @@ rxTest({
 
   test_that("a moving third-order jump refuses an interpolated covariate in the right-hand side (#2117)", {
     # the moving-time rows take x_tt / x_ttt from the right-hand side without
-    # the covariate's time derivative
+    # the covariate's time derivative, so rxSolve() refuses the solve
     .mod <- "
       alag(depot) <- exp(tlag + eta)
       d/dt(depot) <- -exp(tka) * depot
@@ -1687,21 +1687,17 @@ rxTest({
     m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
     m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
     for (.ci in c("linear", "spline", "pchip")) {
-      expect_error(rxSolve(m3, .ev, .p, covsInterpolation = .ci), "could not solve", label = .ci)
+      expect_error(rxSolve(m3, .ev, .p, covsInterpolation = .ci), "calcSens3.*'wt'", label = .ci)
     }
-    # a subject without a moving event still solves
-    .ev2 <- rbind(.ev, transform(.ev[.ev$evid == 0L, ], id = 2L))
-    expect_warning(
-      .r <- rxSolve(m3, .ev2, .p, covsInterpolation = "linear"),
-      "could not solve"
-    )
-    expect_true(all(is.na(.r$rx__sens_central_BY_eta_BY_eta_BY_eta__[.r$id == 1L])))
-    expect_false(anyNA(.r$rx__sens_central_BY_eta_BY_eta_BY_eta__[.r$id == 2L]))
+    # a covariate constant within each subject does not vary between records
+    expect_no_error(rxSolve(m3, transform(.ev, wt = 1.4), .p, covsInterpolation = "linear"))
+    # the second order alone is not refused
+    expect_no_error(rxSolve(m2, .ev, .p, covsInterpolation = "linear"))
     # step covariates keep the exact jump: Richardson differences of the second order
     .sol <- function(m, p, ci) {
       as.data.frame(rxSolve(m, .ev, p, atol = 1e-13, rtol = 1e-13, method = "dop853", covsInterpolation = ci))
     }
-    for (.ci in c("locf", "midpoint")) {
+    for (.ci in c("locf", "nocb", "midpoint")) {
       s3 <- .sol(m3, .p, .ci)
       for (.r in .s) {
         .d <- function(h) {
@@ -1723,7 +1719,15 @@ rxTest({
     .mod2 <- sub("alag(depot) <- exp(tlag + eta)", "alag(depot) <- exp(tlag + eta) * wt", .mod, fixed = TRUE)
     .mod2 <- sub("exp(tcl) * wt * central", "exp(tcl) * central", .mod2, fixed = TRUE)
     m3b <- rxode2(.mod2, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
-    expect_false(anyNA(rxSolve(m3b, .ev, .p, covsInterpolation = "linear")$rx__sens_central_BY_eta_BY_eta_BY_eta__))
+    expect_no_error(rxSolve(m3b, .ev, .p, covsInterpolation = "linear"))
+    # f() moves only an infusion stop: a bolus is not refused, an infusion is
+    .mod3 <- sub("alag(depot) <- exp(tlag + eta)", "f(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3f <- rxode2(.mod3, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_no_error(rxSolve(m3f, .ev, .p, covsInterpolation = "linear"))
+    expect_error(
+      rxSolve(m3f, transform(.ev, rate = ifelse(evid == 1L, 50, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
   })
 
   test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {
