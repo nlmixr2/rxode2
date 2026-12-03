@@ -293,6 +293,7 @@ rxTest({
     .m <- rxode2("d/dt(depot) = -ka*depot\nd/dt(center) = ka*depot - cl/v*center")
     expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 3L), "hess")
     expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 1.5), "hess")
+    expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 0L), "hess")
     .m2 <- rxode2("d/dt(a) = -ka*a + k21*b\nd/dt(b) = ka*a - k21*b")
     expect_error(.rxAdjointExpand(.m2, "ka", vjp = TRUE, hvp = "ka", hess = 1L), "later states")
     expect_true(length(.rxAdjointExpand(.m2, "ka", vjp = TRUE, hvp = "ka", hess = 2L)$pairXText) > 0L)

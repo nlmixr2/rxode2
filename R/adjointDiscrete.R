@@ -909,8 +909,8 @@
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
   .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
   .drateLen <- if (.hasRateAdj) .ns * .np else 0L
-  if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 0 || hess > .ns)) {
-    stop("'hess' must be TRUE/FALSE or a whole number of states in 0..", .ns, call. = FALSE)
+  if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 1 || hess > .ns)) {
+    stop("'hess' must be TRUE/FALSE or a whole number of states in 1..", .ns, call. = FALSE)
   }
   .pairX <- isTRUE(vjp) && !.hasDelayAdj && length(hvp) && is.numeric(hess) && hess >= 1L
   if (.pairX && hess < .ns && !all(.fxE[seq_len(hess), -seq_len(hess)] %in% c("0", "0.0", ""))) {
