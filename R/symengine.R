@@ -4753,6 +4753,44 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## ~250 of them on every call (#1283).
 .rxFunctionCache <- new.env(parent = emptyenv())
 
+## A comparison or logical function of numbers only is its value (0 or 1), so
+## `4*(1-(5>1))+3*(5>1)` simplifies to 3 wherever rxS() builds it; an ifelse()
+## with a numeric condition is its branch.
+.rxSEfoldLogic <- list(
+  rxEq = function(a, b) a == b,
+  rxNeq = function(a, b) a != b,
+  rxGeq = function(a, b) a >= b,
+  rxLeq = function(a, b) a <= b,
+  rxLt = function(a, b) a < b,
+  rxGt = function(a, b) a > b,
+  rxAnd = function(a, b) a != 0 && b != 0,
+  rxOr = function(a, b) a != 0 || b != 0,
+  rxNot = function(a) a == 0
+)
+
+## The finite numbers in args (R numbers or symengine Integer, Rational or
+## RealDouble), or NULL when any argument is something else
+.rxSEconstNum <- function(args) {
+  if (!is.list(args)) {
+    args <- as.list(args)
+  }
+  .ret <- numeric(length(args))
+  for (.i in seq_along(args)) {
+    .a <- args[[.i]]
+    if (inherits(.a, "Basic")) {
+      if (!(symengine::get_type(.a) %in% c("Integer", "Rational", "RealDouble"))) {
+        return(NULL)
+      }
+      .a <- as.numeric(symengine::evalf(.a))
+    }
+    if (!is.numeric(.a) || length(.a) != 1L || !is.finite(.a)) {
+      return(NULL)
+    }
+    .ret[.i] <- .a
+  }
+  .ret
+}
+
 ## Every opaque FunctionSymbol closure shares one body, written once here and
 ## byte-compiled when the package is built (the factory is compiled explicitly
 ## because a closure made by an interpreted factory keeps an interpreted body).
@@ -4761,10 +4799,24 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
 ## JIT-compiled function at run time.
 .rxFunctionMake <- cmpfun(function(name) {
   force(name)
+  .fold <- .rxSEfoldLogic[[name]]
   function(...) {
     .args <- unlist(list(...))
     if (length(.args) == 0) {
       .args <- NaN
+    }
+    if (!is.null(.fold)) {
+      .num <- .rxSEconstNum(.args)
+      if (!is.null(.num)) {
+        return(symengine::S(if (do.call(.fold, as.list(.num))) "1" else "0"))
+      }
+    } else if (name == "ifelse" && length(.args) == 3L) {
+      .args <- as.list(.args)
+      .num <- .rxSEconstNum(.args[1L])
+      if (!is.null(.num)) {
+        .b <- if (.num != 0) .args[[2L]] else .args[[3L]]
+        return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
+      }
     }
     symengine::FunctionSymbol(name, .args)
   }
