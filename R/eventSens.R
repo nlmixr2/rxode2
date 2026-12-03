@@ -1200,11 +1200,15 @@
 #' @param map Filtered `.rxEventSensMap()` result.
 #' @param useCalcJac matExp()/indLin() model.
 #' @param auto `derivs$auto3`.
+#' @param npar Number of model parameters.
+#' @param rhsPar `derivs$rhsPar`: 0-based model parameters the right-hand side
+#'   reads.
 #' @return `NULL` without third-order compartments, else list(n3, flag, vals):
 #'   flag bit 1 = fixed-time jumps, 2 = moving-time jumps too, 4 = the
-#'   fixed-time fallback on each slot's own compartment only; vals the trailer.
+#'   fixed-time fallback on each slot's own compartment only; vals the trailer,
+#'   ending in npar and a 1 for each parameter the right-hand side reads.
 #' @noRd
-.rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE) {
+.rxEventSensEv3Tab <- function(map, useCalcJac = FALSE, auto = TRUE, npar = 0L, rhsPar = integer(0)) {
   .m2 <- map$map2
   .m3 <- map$map3
   if (is.null(.m3) || nrow(.m3) == 0L) {
@@ -1308,7 +1312,9 @@
       if (is.na(.c0)) -1L else match(.c0, .sp) - 1L,
       if (is.na(.c1)) -1L else match(.c1, .sp) - 1L,
       .hc,
-      .slv
+      .slv,
+      npar,
+      as.integer((seq_len(npar) - 1L) %in% rhsPar)
     )
   )
 }
@@ -1597,6 +1603,17 @@
     }
     data.frame(k = .k, par = .j, expr = .e, stringsAsFactors = FALSE)
   }
+  .buildRhsPar <- function() {
+    if (is.null(map$map3) || !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt))) {
+      return(integer(0))
+    }
+    .mp <- rxModelVars(obj)$params
+    .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
+    .fv <- unlist(lapply(paste0("rx__d_dt_", .states, "__"), function(.n) {
+      if (exists(.n, envir = .model)) .rxEventSensFreeSyms(get(.n, envir = .model))
+    }))
+    which(.mpSE %in% setdiff(.fv, c(.rxSEres(.states), "t")) & !grepl("^(THETA|ETA)_[0-9]+_$", .mpSE)) - 1L
+  }
   .q2All <- if (is.null(map$map2)) character(0) else unique(map$map2$q)
   .ret <- list(
     lag = .build(map$lagCmt, "lag"),
@@ -1616,6 +1633,9 @@
     auto3 = is.null(map$map3) ||
       !length(c(map$lagCmt, map$fCmt, map$rateCmt, map$durCmt)) ||
       .rxEventSensAuto(.model, .states),
+    ## 0-based model parameters the physical right-hand side reads: an
+    ## interpolated covariate among them refuses a moving ev3 jump at run time
+    rhsPar = .buildRhsPar(),
     fq = .buildQ(map$fCmt, "f", .q2All),
     lagRhsQ = .buildRhsQ(map$lagCmt),
     lagRhsT = .buildRhsT(map$lagCmt),
@@ -2718,7 +2738,13 @@ rxEventSensDeactivate <- function() {
     return(NULL)
   }
   .d <- .rxEventSensDerivs(obj, map = .map)
-  .ev3 <- .rxEventSensEv3Tab(.map, .rxEventSensUseCalcJac(obj), isTRUE(.d$auto3))
+  .ev3 <- .rxEventSensEv3Tab(
+    .map,
+    .rxEventSensUseCalcJac(obj),
+    isTRUE(.d$auto3),
+    length(rxModelVars(obj)$params),
+    .d$rhsPar
+  )
   # the third-order jump of a moving event needs the ev3 tables with moving rows
   if (!is.null(.map$map3) && (is.null(.ev3) || bitwAnd(.ev3$flag, 2L) == 0L)) {
     .kinds <- c(lag = "alag()", rate = "rate()", dur = "dur()")

@@ -48,6 +48,9 @@
 // a steady-state dose in a forward-sensitivity model reading the dose-time
 // sensitivities of a modeled alag() (tad()/tlast() terms, _rxTlS())
 #define rxExtErrEsTlSs        2
+// a moving third-order jump (ev3) with a linear, spline or pchip covariate in
+// the right-hand side (_esEv3CovMoves())
+#define rxExtErrEv3Cov        4
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

@@ -277,10 +277,18 @@ rxTest({
         "do not support steady-state doses]: 1 warning(s)"
       )
     )
-    expect_identical(.errPush(c(.rxErrExt, 4L)), "[solve error: extended code 4]: 1 warning(s)")
     expect_identical(
-      .errPush(c(.rxErrExt + 2L, 8L)),
-      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 8]: 1 warning(s)")
+      .errPush(c(.rxErrExt, 4L)),
+      paste0(
+        "[solve error: third-order sensitivities (calcSens3) at an event moved by a modeled alag(), rate(), ",
+        "dur() or f() do not support a linear, spline or pchip interpolated covariate in the right-hand side; ",
+        "use covsInterpolation = \"locf\", \"nocb\" or \"midpoint\"]: 1 warning(s)"
+      )
+    )
+    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
+    expect_identical(
+      .errPush(c(.rxErrExt + 2L, 16L)),
+      c("[solve error: Rate is zero/negative]: 1 warning(s)", "[solve error: extended code 16]: 1 warning(s)")
     )
     # bits that share a text push it once
     expect_identical(

@@ -1470,8 +1470,11 @@ static inline int _esEv3Any(void) {
   return _rxEsActive && _rxEsNParam3 > 0 && _rxEsNParam > 0 && d3FEs != NULL;
 }
 
+// the trailer ends in the parameter count and a 1 for each model parameter
+// the right-hand side reads (_esEv3CovMoves())
 static inline size_t _esEv3Size(int ns, int np, int n3) {
-  return 4 * (size_t)ns * n3 + 3 + 2 * (size_t)ns * np + (size_t)n3 * (6 + 4 * (size_t)ns);
+  return 4 * (size_t)ns * n3 + 3 + 2 * (size_t)ns * np + (size_t)n3 * (6 + 4 * (size_t)ns) +
+    1 + (size_t)_esNPar();
 }
 
 static inline const double *_esEv3Sl(const _esEv3Tr *tr, int s) {
@@ -1732,6 +1735,30 @@ static inline double _esEv3T(const _esEv3Tr *tr, const _esEv3Side *sd, const dou
   return t;
 }
 
+// Mark the subject bad for an unsupported event-sensitivity jump (rxExtErr*)
+static inline void _esRefuse(rx_solving_options_ind *ind, rx_solving_options *op, int code) {
+  rxErrSetExt(ind, code);
+  if (ind->idx < ind->n_all_times - 1) return;
+  for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
+#pragma omp atomic write
+  op->badSolve = 1;
+}
+
+// 1 when the right-hand side reads a linear, spline or pchip interpolated
+// covariate: its time derivative is missing from the moving-time rows
+static inline int _esEv3CovMoves(const _esEv3Tr *tr, rx_solve *rx) {
+  int npar = _esNPar();
+  const double *pr = tr->sl + (size_t)tr->n3 * (6 + 4 * tr->ns);
+  rx_solving_options *op = rx->op;
+  if (npar <= 0 || pr[0] != (double)npar || op == NULL || !op->do_par_cov) return 0;
+  for (int c = 0; c < op->ncov; c++) {
+    int pj = op->par_cov[c] - 1;
+    int lin = op->par_cov_interp[c] == -1 ? op->is_locf : op->par_cov_interp[c];
+    if (pj >= 0 && pj < npar && (lin == 0 || lin == 4 || lin == 5) && pr[1 + pj] != 0.0) return 1;
+  }
+  return 0;
+}
+
 // The ev3 jump of every slot into yp.  y0: pre-event hierarchy, ir0 its
 // infusion rates (NULL: IR); y1: post (orders 1, 2 and the state jumped).
 // kind: the fixed-time map on compartment c; tauS (8 per slot) event-time and
@@ -1748,6 +1775,11 @@ static int _esEv3JumpSides(const _esEv3Tr *tr, _esEv3Side *sd, double **sbp, int
     for (int i = 0; i < 8 * n3 && !mv; i++) mv = (i % 8) != 0 && tauS[i] != 0.0;
   }
   if (!mv) return 0;
+  rx_solve *rx = (ind != NULL && ind->rx) ? ind->rx : &rx_global;
+  if (_esEv3CovMoves(tr, rx)) {
+    _esRefuse(ind != NULL ? ind : &(rx->subjects[id]), rx->op, rxExtErrEv3Cov);
+    return 0;
+  }
   size_t n1 = (size_t)neq + 2 * (size_t)ns + (size_t)np * ns;
   double *sb = (double*) rxMemCalloc(fixed, 2 * n1 + 5 * (size_t)neq, sizeof(double));
   if (sb == NULL) return 0;
@@ -3565,11 +3597,7 @@ static inline int handle_evid(int evid, int neq,
 // subject's last record there is none, so the rows become NA and the solve
 // is marked bad here, as badSolveExit() does.
 static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
-  rxErrSetExt(ind, rxExtErrMtimeSens);
-  if (ind->idx < ind->n_all_times - 1) return;
-  for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
-#pragma omp atomic write
-  op->badSolve = 1;
+  _esRefuse(ind, op, rxExtErrMtimeSens);
 }
 
 // Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
