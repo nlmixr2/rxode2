@@ -160,6 +160,8 @@ rxTest({
         "m4 <- ifelse(x > 1, 0, a)",
         "n1 <- ifelse(x > 1, -2.5, -2.5)",
         "n2 <- ifelse(x > 1, ifelse(z > 1, a, a), a)",
+        "n3 <- ifelse(x > 1, floor(a), floor(a))",
+        "n4 <- ifelse(x > 1, ifelse(z > 1, a, b), ifelse(z > 1, a, b))",
         sep = "\n"
       ),
       TRUE
@@ -174,6 +176,8 @@ rxTest({
     expect_equal(.v("m4"), "ifelse((x>1), 0, a)")
     expect_equal(.v("n1"), "-2.5")
     expect_equal(.v("n2"), "a")
+    expect_equal(.v("n3"), "floor(a)")
+    expect_equal(.v("n4"), "ifelse((z>1), a, b)")
     # numbers that differ but round to the same double stay unfolded
     .ifelse <- .rxFunction("ifelse")
     .cond <- symengine::S("rxGt(x, 1)")
