@@ -356,7 +356,8 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 #ifdef _OPENMP
       s.tid = omp_get_thread_num();
 #endif
-      rxode2AdjTlsBegin(inherit);
+      // a thread past the slots would set the global seed to this call's buffers
+      if (!rxode2AdjTlsBegin(inherit)) continue;
       rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv.data());
       int lay[RXADJ_LAY_N];
       if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
@@ -364,7 +365,8 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
       rk4sOnLay(op, [&](rx_solving_options *o) {
         std::copy(&o->adjoint, &o->adjoint + 1, s.seen);
         s.seen[1] = o->adjNbase; s.seen[2] = o->adjNp;
-        rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
+        // s.grad holds np per subject: a layout with another np is not probed
+        if (o->adjNp == s.np) rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
       });
       if (s.layOn) rxode2AdjLayoutSwap(op, lay);
       rxode2AdjTlsEnd();

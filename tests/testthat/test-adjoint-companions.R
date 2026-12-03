@@ -237,6 +237,13 @@ rxTest({
     expect_length(.hl(.x$pairXText), 10L) # upper triangle over (depot, ka, cl, v)
     expect_false(any(grepl("rx__vjpL_1__|center", .x$pairXText)))
     expect_true(any(grepl("^d/dt[(]rx__vjpQ_0__", .x$pairXText)))
+    # integer hess: the full companion keeps every equation's terms in the leading
+    # block (d2(k*a^2)/da2 from the second equation); the x-only one only its own
+    .m2 <- rxode2("d/dt(a) = -k*a\nd/dt(b) = k*a*a")
+    .e2 <- .rxAdjointExpand(.m2, "k", vjp = TRUE, hvp = "k", hess = 1L)
+    .h00 <- function(t) grep("^d/dt[(]rx__hessO_0_0__", t, value = TRUE)
+    expect_true(grepl("rx__vjpL_1__", .h00(.e2$vjpText)))
+    expect_false(any(grepl("rx__vjpL_1__", .h00(.e2$pairXText))))
     # H W (from the symmetric upper triangle) equals the companion's HVP block
     .ev <- function(lines, inp) {
       .l <- sub("^d/dt\\(([^)]*)\\)\\s*=", "o_\\1 =", trimws(lines))
