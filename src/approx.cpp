@@ -6,6 +6,8 @@
 #include "rxomp.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <cstring>
+#include <stdint.h>
 #include <climits>
 #include <algorithm>
 #include <functional>
@@ -76,6 +78,14 @@ extern "C" int _locateTimeIndex(double obs_time,  rx_solving_options_ind *ind){
    - Use getTime(to allow model-based changes to dose timing
    - Use getValue to ignore NA values for time-varying covariates
 */
+// ISNA() without the R_IsNA() call for the usual non-NaN value
+static inline bool rxIsNA(double x) {
+  if (x == x) return false;
+  uint64_t u;
+  memcpy(&u, &x, sizeof(u));
+  return (uint32_t)u == 1954;  // R's NA payload, as R_IsNA() reads it
+}
+
 static inline double rxCovRec(double *y, int raw, int nOrig) {
   return (raw >= 0 && raw < nOrig) ? y[raw] : NA_REAL;
 }
@@ -87,51 +97,48 @@ static inline bool rxPushedRec(const int *ix, int i, int nOrig) {
 // getValue/rx_approxP index records through ix (NULL = record order, the
 // resampled-covariate case) and report the lh = -2/2 index through *iOut.
 // Records from nOrig on were pushed while solving and have no covariate value.
-static inline double getValue(int idx, double *y, int is_locf, const int *ix, int n,
-                              int nOrig, rx_solving_options *op, int lh, int *iOut = NULL){
+// Whether an NA covariate value is looked up backward first (else forward)
+static inline int rxNaBackward(int is_locf, rx_solving_options *op, int lh) {
+  if (is_locf == 1) return 1; // for locf always get the previous value
+  if (is_locf == 2) return 0; // for nocb always get the next value
+  if (is_locf == 0 || is_locf == 3) {
+    // linear & midpoint choose based on direction: the previous value for the
+    // left or centered value, the next value for the right value for approx
+    if (lh == -1 || lh == -2) return 1;
+    if (lh == 0) return op->instant_backward;
+    return 0;
+  }
+  return 1;
+}
+
+static double getValueNA(int idx, double *y, int is_locf, const int *ix, int n,
+                          int nOrig, rx_solving_options *op, int lh, int *iOut){
 #define _Y(i) rxCovRec(y, ix == NULL ? (i) : ix[i], nOrig)
   int i = idx;
   double ret = _Y(idx);
-  if (ISNA(ret)) {
+  if (rxIsNA(ret)) {
     // NA handling
-    int backward = 1;
-    if (is_locf == 1) {
-      backward = 1; // for locf always get the previous value
-    } else if (is_locf == 2) {
-      backward = 0; // for nocb always get the previous value
-    } else if (is_locf == 0 || is_locf == 3) {
-      // linear & midpoint choose based on direction
-      if (lh == -1 || lh == -2) {
-        // get previous value for the left or centered value
-        backward = 1;
-      } else if (lh == 0) {
-        backward = op->instant_backward;
-      } else {
-        // get next value for the right value for approx
-        backward = 0;
-      }
-    }
-    if (backward) {
+    if (rxNaBackward(is_locf, op, lh)) {
       // Go backward.
-      while (ISNA(ret) && i != 0) {
+      while (rxIsNA(ret) && i != 0) {
         i--; ret = _Y(i);
       }
-      if (ISNA(ret)) {
+      if (rxIsNA(ret)) {
         // Still not found go forward.
         i = idx;
-        while (ISNA(ret) && i != n-1){
+        while (rxIsNA(ret) && i != n-1){
           i++; ret = _Y(i);
         }
       }
     } else {
       // Go forward
-      while (ISNA(ret) && i != n-1) {
+      while (rxIsNA(ret) && i != n-1) {
         i++; ret = _Y(i);
       }
-      if (ISNA(ret)) {
+      if (rxIsNA(ret)) {
         // Still not found go backward
         i = idx;
-        while (ISNA(ret) && i != 0){
+        while (rxIsNA(ret) && i != 0){
           i--; ret = _Y(i);
         }
       }
@@ -140,6 +147,17 @@ static inline double getValue(int idx, double *y, int is_locf, const int *ix, in
 #undef _Y
   if (iOut != NULL) *iOut = i;
   return ret;
+}
+
+// A value that is not NaN needs no NA handling
+static inline double getValue(int idx, double *y, int is_locf, const int *ix, int n,
+                              int nOrig, rx_solving_options *op, int lh, int *iOut = NULL){
+  double ret = rxCovRec(y, ix == NULL ? idx : ix[idx], nOrig);
+  if (ret == ret) {
+    if (iOut != NULL) *iOut = idx;
+    return ret;
+  }
+  return getValueNA(idx, y, is_locf, ix, n, nOrig, op, lh, iOut);
 }
 
 static inline double getValue(int idx, double *y, int is_locf,
@@ -171,7 +189,7 @@ static inline bool rxNoValueRec(const double *y, const double *dv, const int *ix
   if (dv == NULL) return false;
   int raw = ix == NULL ? i : ix[i], k;
   int role = rxTteRole(dv[raw], &k);
-  return role > 0 && role != RXTTE_DATA && ISNA(y[raw]);
+  return role > 0 && role != RXTTE_DATA && rxIsNA(y[raw]);
 }
 
 // v is at record i's time; a record without a value of its own (pushed) is
@@ -213,13 +231,13 @@ static inline double rxRecValue(int raw, double *y, int is_locf,
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
   int nOrig = ind->n_all_times_orig;
   if (rx->addlCovAtTime && ind->addlParent != NULL && raw >= 0 && raw < nOrig &&
-      ind->addlParent[raw] != 0 && ISNA(y[raw]) &&
+      ind->addlParent[raw] != 0 && rxIsNA(y[raw]) &&
       (is_locf == 1 || ((is_locf == 0 || is_locf == 3) && op->instant_backward))) {
     double t0 = getAllTimes(ind, raw), ret = NA_REAL;
     for (int j = raw + 1; j < nOrig && isSameTime(getAllTimes(ind, j), t0); ++j) {
-      if (!ISNA(y[j])) ret = y[j];
+      if (!rxIsNA(y[j])) ret = y[j];
     }
-    if (!ISNA(ret)) return ret;
+    if (!rxIsNA(ret)) return ret;
   }
   return getValue(raw, y, is_locf, NULL, nOrig, nOrig, op, 0);
 }
@@ -272,22 +290,29 @@ static inline double rxApproxLinear(double v, int i, int j, double *y, int n, in
 template <typename TimeFn>
 static inline double rx_approxP(double v, double *y, int is_locf, int n, int nOrig,
                                 const int *ix, const double *dv,
-                                rx_solving_options *Meth, TimeFn T, const int *addl = NULL){
+                                rx_solving_options *Meth, TimeFn T, const int *addl = NULL,
+                                int hint = -1){
   /* Approximate  y(v),  given (x,y)[i], i = 0,..,n-1 */
   int i, j, ij;
   if(!n) return R_NaN;
 
   i = 0; j = n - 1;
 
-  /* handle out-of-domain points */
-  if(v < T(i)) return V(0, -1);
-  if(v > T(j)) return V(n-1, 1);
+  if (hint >= 0 && hint < n - 1 && T(hint) <= v && v < T(hint + 1)) {
+    /* the interval the caller expects holds v: the one the bisection finds,
+       as T is sorted */
+    i = hint; j = i + 1;
+  } else {
+    /* handle out-of-domain points */
+    if(v < T(i)) return V(0, -1);
+    if(v > T(j)) return V(n-1, 1);
 
-  /* find the correct interval by bisection */
-  while(i < j - 1) { /* T(i) <= v <= T(j) */
-    ij = (i + j)/2; /* i+1 <= ij <= j-1 */
-    if(v < T(ij)) j = ij; else i = ij;
-    /* still i < j */
+    /* find the correct interval by bisection */
+    while(i < j - 1) { /* T(i) <= v <= T(j) */
+      ij = (i + j)/2; /* i+1 <= ij <= j-1 */
+      if(v < T(ij)) j = ij; else i = ij;
+      /* still i < j */
+    }
   }
   /* provably have i == j-1 */
 
@@ -341,12 +366,19 @@ static inline double rxRecMatchTime(rx_solving_options_ind *ind, int i) {
 // after solving keep their own time.
 static inline double rxApproxCov(double t, double *y, int is_locf,
                                  rx_solving_options *op, rx_solving_options_ind *id,
-                                 const int *addl = NULL) {
-  return rx_approxP(t, y, is_locf, id->n_all_times, id->n_all_times_orig, id->ix, rxTteDvs(id), op,
-                     [id](int i) {
-    if (_rxNaCovNoValue && getEvid(id, id->ix[i]) == 9) return getAllTimes(id, id->ix[i]);
+                                 const int *addl = NULL, int hint = -1) {
+  const int *ix = id->ix;
+  if (id->timeThread != NULL && id->inLhs == 0 && id->isIni == 0 && !_rxNaCovNoValue) {
+    // the solve's own times, as rxRecMatchTime() reads them
+    const double *tt = id->timeThread;
+    return rx_approxP(t, y, is_locf, id->n_all_times, id->n_all_times_orig, ix, rxTteDvs(id), op,
+                      [tt, ix](int i) { return tt[ix[i]]; }, addl, hint);
+  }
+  return rx_approxP(t, y, is_locf, id->n_all_times, id->n_all_times_orig, ix, rxTteDvs(id), op,
+                    [id, ix](int i) {
+    if (_rxNaCovNoValue && getEvid(id, ix[i]) == 9) return getAllTimes(id, ix[i]);
     return rxRecMatchTime(id, i);
-  }, addl);
+  }, addl, hint);
 }
 
 // Covariate k of a subject at time t from its data records in record order and
@@ -391,7 +423,7 @@ static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options
   // while ssTime is set the covariates are read at that fixed time: a
   // steady-state solve integrates forward from its dose record with the
   // record's own values, and a linCmt() interval reads its middle
-  if (!ISNA(ind->ssTime)) return 0;
+  if (!rxIsNA(ind->ssTime)) return 0;
   // an adjoint method (code >= 200) reads its step ends with rxAdjStepCovTime()
   if (op->stiff >= 200) return 0;
   // only while record i is still ahead: once it is solved, the output walk
@@ -421,7 +453,7 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
   if (op->stiff < 200 || (is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 ||
-      !ISNA(ind->ssTime)) return t;
+      !rxIsNA(ind->ssTime)) return t;
   if (isSameTimeOp(t, rxAdjStepT0) || isSameTimeOp(t, rxAdjStepT1)) {
     return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
   }
@@ -852,8 +884,8 @@ struct RxSaveWh {
 
 // The sorted record _update_par_ptr() reads record-based covariates at: idxIn,
 // an extra dose's nearest record, clamped to the subject's records
-static inline int rxParPtrIdx(rx_solving_options_ind *ind, rx_solving_options *op,
-                              int idxIn) {
+static int rxParPtrIdxOut(rx_solving_options_ind *ind, rx_solving_options *op,
+                          int idxIn) {
   int idx = idxIn;
   // handle extra dose, and out of bounds idx values
   if (idx < 0 && ind->extraDoseN[0] > 0) {
@@ -902,6 +934,82 @@ static inline int rxParPtrIdx(rx_solving_options_ind *ind, rx_solving_options *o
   return idx;
 }
 
+static inline int rxParPtrIdx(rx_solving_options_ind *ind, rx_solving_options *op,
+                              int idxIn) {
+  if (idxIn >= 0 && idxIn < ind->n_all_times) return idxIn;
+  return rxParPtrIdxOut(ind, op, idxIn);
+}
+
+// Covariate k holds one value, and no NA, in every record of the subject: any
+// interpolation of it reads that value, so no search is needed.  Scanned on
+// first use per subject initialization.  Not the _CMT covariate, which can be
+// rewritten while solving (rx2api.c), nor a resampled one.
+static inline bool rxCovSame(rx_solving_options_ind *ind, rx_solving_options *op,
+                             rx_solve *rx, int k) {
+  if (k >= 64 || rx->sample || k == op->cmtCov) return false;
+  unsigned long long b = 1ULL << k;
+  if (!(ind->covSeen & b)) {
+    int n = ind->n_all_times_orig;
+    const double *y = ind->cov_ptr + (size_t)n * k;
+    bool same = n > 0 && !ISNAN(y[0]);
+    for (int i = 1; same && i < n; i++) same = y[i] == y[0];
+    ind->covSeen |= b;
+    if (same) ind->covSame |= b;
+  }
+  return (ind->covSame & b) != 0;
+}
+
+// Set covariate k (parameter p) from its one value.  The matrix-exponential
+// cache is dropped where the full read drops it: at the first record, at
+// records without a value of their own, and when the value changes.
+static inline void rxSetSameCov(rx_solving_options_ind *ind, int k, int p, int idx) {
+  double v = ind->cov_ptr[(size_t)ind->n_all_times_orig * k];
+  if (ind->par_ptr[p] != v || idx == 0 || ind->lagParent > 0 || ind->recCovPos > 0 ||
+      _rxNaCovNoValue || rxPushedRec(ind->ix, idx, ind->n_all_times_orig)) {
+    ind->cacheME = 0;
+  }
+  ind->par_ptr[p] = v;
+}
+
+// The number of covariates read, or -1 when one of them needs a search
+// (spline interpolation, or more than one value in the subject's records)
+static inline int rxSameCovsRead(rx_solving_options_ind *ind, rx_solving_options *op,
+                                 rx_solve *rx, const unsigned char *rd, int nrd) {
+  int nread = 0;
+  for (int k = op->ncov; k--;) {
+    if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
+      int is_locf = op->par_cov_interp[k];
+      if (is_locf == -1) is_locf = op->is_locf;
+      if (rxIsSplineInterp(is_locf) || !rxCovSame(ind, op, rx, k)) return -1;
+      nread++;
+    }
+  }
+  return nread;
+}
+
+// A call that needs no search: no covariate read, or every one read holds one
+// value in the subject's records.  Sets them and returns true; nothing else is
+// touched, so a model whose covariates are constant per subject pays for this
+// alone.
+static inline bool rxUpdateSame(unsigned int id, rx_solve *rx, int idx,
+                                const unsigned char *rd, int nrd) {
+  if (rx == NULL || rx->sample) return false;
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return true;
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  if (ind->_update_par_ptr_in) return true;
+  if (idx < 0 || idx >= ind->n_all_times) return false;
+  int nread = rxSameCovsRead(ind, op, rx, rd, nrd);
+  if (nread < 0) return false;
+  if (nread == 0) return true;
+  for (int k = op->ncov; k--;) {
+    if (op->par_cov[k] && rxParRead(op->par_cov[k] - 1, rd, nrd)) {
+      rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
+    }
+  }
+  return true;
+}
+
 // rd/nrd: only the covariates at parameter positions p < nrd with rd[p] != 0
 // (rd NULL: every p < nrd); a compiled dydt/jac passes the parameters it reads
 static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
@@ -914,7 +1022,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   if (!op->do_par_cov) return;
   if (ind->_update_par_ptr_in) return;
   double t = 0.0;
-  if (!ISNA(ind->ssTime)) {
+  if (!rxIsNA(ind->ssTime)) {
     t = ind->ssTime;
   } else {
     t = tt;
@@ -924,7 +1032,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
   ind->_update_par_ptr_in = 1;
   // a resampled covariate draws its subject at first use: keep that order
   if (rx->sample) { rd = NULL; nrd = INT_MAX; }
-  if (ISNA(t)) {
+  if (rxIsNA(t)) {
     // functional lag, rate, duration, mtime
     // Update all covariate parameters
     int k, idxSample;
@@ -940,6 +1048,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             rxSetSplineCov(getAllTimes(ind, ind->ix[idx]), k, is_locf, op, ind,
                            (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) ?
                            rxCovSampleInd(ind, rx, k) : ind);
+            continue;
+          }
+          if (rxCovSame(ind, op, rx, k)) {
+            rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
             continue;
           }
           if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
@@ -1004,6 +1116,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
                            rxCovSampleInd(ind, rx, k) : ind);
             continue;
           }
+          if (rxCovSame(ind, op, rx, k)) {
+            rxSetSameCov(ind, k, op->par_cov[k]-1, idx);
+            continue;
+          }
           if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
             // Get or sample id from overall ids
             indSample = rxCovSampleInd(ind, rx, k);
@@ -1037,7 +1153,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // integrating toward the record, a step covariate at an end of the
           // interval takes the value it has inside it
           double tc = rxAdjStepCovTime(t, is_locf, ind, op);
-          int side = rxStepCovSide(tc, is_locf, idxSample, ind, op);
+          int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSide(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data
             // record on that side
@@ -1066,7 +1182,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
               (pushed || idxSample >= indSample->n_all_times ||
                !isSameTimeOp(tc, getAllTimes(indSample, indSample->ix[idxSample])) ||
                !isSameTimeOp(tc, rxRecMatchTime(indSample, idxSample)) ||
-               ISNA(rxCovRec(y, indSample->ix[idxSample], indSample->n_all_times_orig)))) {
+               rxIsNA(rxCovRec(y, indSample->ix[idxSample], indSample->n_all_times_orig)))) {
             // a lagged dose sorts at its arrival; unless addlKeepsCov carries
             // its record's covariates there, away from a record at its own
             // data time impute on the data records' times (#1584).  A record
@@ -1091,7 +1207,8 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             }
           } else {
             // Use the same methodology as approxfun.
-            par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI);
+            par_ptr[op->par_cov[k]-1] = rxApproxCov(tc, y, is_locf, op, indSample, addlI,
+                                                    idxSample - 1);
             // Don't need to reset ME because solver doesn't use the
             // times in-between.
           }
@@ -1150,7 +1267,7 @@ static inline double rxCovSlopeOwn(double tc, int k, int idx, rx_solve *rx,
   bool atRec = idx < ind->n_all_times && isSameTimeOp(tc, rxRecMatchTime(ind, idx));
   if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
       (pushed || !atRec || !isSameTimeOp(tc, getAllTimes(ind, ind->ix[idx])) ||
-       ISNA(rxCovRec(y, ind->ix[idx], nOrig)))) {
+       rxIsNA(rxCovRec(y, ind->ix[idx], nOrig)))) {
     return rxCovSlopeData(tc, k, op, ind);
   }
   // a record's own value (a lagged dose's record moves with it)
@@ -1180,11 +1297,11 @@ static inline double rxCovSlopeSpline(double tt, int k, int is_locf, rx_solve *r
 extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k) {
   if (rx == NULL || rx->op == NULL) return 0.0;
   rx_solving_options *op = rx->op;
-  if (!op->do_par_cov || k < 0 || k >= op->ncov || !op->par_cov[k] || ISNA(tt)) return 0.0;
+  if (!op->do_par_cov || k < 0 || k >= op->ncov || !op->par_cov[k] || rxIsNA(tt)) return 0.0;
   int is_locf = op->par_cov_interp[k];
   if (is_locf == -1) is_locf = op->is_locf;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
-  if (!ISNA(ind->ssTime)) return 0.0;
+  if (!rxIsNA(ind->ssTime)) return 0.0;
   if (rxIsSplineInterp(is_locf)) return rxCovSlopeSpline(tt, k, is_locf, rx, ind);
   if (is_locf != 0) return 0.0;
   if (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) {
@@ -1195,6 +1312,7 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
 }
 
 extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn) {
+  if (rxUpdateSame(id, rx, idxIn, NULL, INT_MAX)) return;
   _update_par_ptr(tt, id, rx, idxIn, NULL, INT_MAX);
 }
 
@@ -1203,6 +1321,7 @@ extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int
                                    const unsigned char *rd, int nrd) {
   // a registered dydt forcing hook may read any covariate
   if (rxDydtForceN() > 0) { rd = NULL; nrd = INT_MAX; }
+  if (rxUpdateSame(id, rx, idxIn, rd, nrd)) return;
   _update_par_ptr(tt, id, rx, idxIn, rd, nrd);
 }
 
