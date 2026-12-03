@@ -402,7 +402,10 @@ rxTest({
     })
 
     # the stream's bytes for a u64 count, and for a double blob (count, values)
-    mtimeU64 <- function(n) writeBin(as.integer(c(n, 0L)), raw(), size = 4)
+    mtimeU64 <- function(n) {
+      .w <- if (.Platform$endian == "little") c(n, 0L) else c(0L, n)
+      writeBin(as.integer(.w), raw(), size = 4)
+    }
     mtimeBlob <- function(x) c(mtimeU64(length(x)), writeBin(as.double(x), raw()))
     # where the subject's par_ptr blob (the two thetas) starts when it is
     # followed by its one-entry mtime blob and its empty mtime0 blob
@@ -439,6 +442,18 @@ rxTest({
       expect_identical(
         tryCatch(rxRestoreState_(mtimeWithM0(.b$cState, .at, c(1, 2))), error = conditionMessage),
         "rxRestoreState: mtime0 size mismatch (file: 2, expected: 0 or 1)"
+      )
+    })
+
+    test_that("a blob count past the end of the state errors before allocating", {
+      .b <- .rxReadStateBundle(mtimeFile)
+      .at <- mtimeM0At(.b$cState)
+      .n <- length(mtimeBlob(unname(mtimeTheta)))
+      # stream ends right after an mtime0 count of 2^20 doubles
+      .st <- c(.b$cState[seq_len(.at + .n + 15L)], mtimeU64(1048576L))
+      expect_identical(
+        tryCatch(rxRestoreState_(.st), error = conditionMessage),
+        "rxRestoreState: read error reading mtime0 (EOF)"
       )
     })
 

@@ -573,6 +573,10 @@ static uint8_t sReadU8(MemReader *f, const char *what) {
 static void *sReadBlob(MemReader *f, uint64_t *n_out, size_t w, const char *what) {
   *n_out = sReadU64(f, what);
   if (*n_out == 0) return NULL;
+  // check the stream holds the blob before allocating it, so a truncated or
+  // corrupt count errors without leaking (or attempting) the allocation
+  if (*n_out > (uint64_t)((f->size - f->pos) / w))
+    (Rf_error)("rxRestoreState: read error reading %s (EOF)", what);
   void *buf = calloc((size_t)(*n_out), w);
   if (!buf) (Rf_error)("rxRestoreState: out of memory reading %s", what);
   sRead(f, buf, (size_t)(*n_out) * w, what);
