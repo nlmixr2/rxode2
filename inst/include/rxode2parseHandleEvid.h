@@ -2333,7 +2333,7 @@ static inline int handle_evid(int evid, int neq,
       if (_esSSFOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
           cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dF != NULL) {
         int _ns = _rxEsNState, _np = _rxEsNParam;
-        double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
+        double *_esFB = (double*) rxMemCalloc(fixed, (size_t)_ns * _np, sizeof(double));
         if (_esFB != NULL) {
           dF(id, _esSSFT0, yp, _esFB);
           for (int _p = 0; _p < _np; _p++) {
