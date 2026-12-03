@@ -2457,7 +2457,9 @@ rxTest({
         }
         .sens <- grep("rx__sens", names(.a), value = TRUE)
         # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
-        if (.lka > 1 && .tol < 1e-7) expect_identical(.a[, .sens], .d[, .sens])
+        if (.lka > 1 && .tol < 1e-7) {
+          expect_identical(.a[, .sens], .d[, .sens])
+        }
         if (.lka < 1) expect_false(identical(.a[, .sens], .d[, .sens]))
       }
     }
