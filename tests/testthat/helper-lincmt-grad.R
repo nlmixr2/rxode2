@@ -60,6 +60,36 @@
     })
   )
 }
+# bolus doses every 12 and samples every 0.5 so the row gaps repeat and the
+# probe-built transition matrix (linCmtSensPhi = 1) is reused
+.linCmtTestEvUniform <- function(nSub = 3L) {
+  do.call(
+    rbind,
+    lapply(seq_len(nSub), function(i) {
+      dose <- data.frame(
+        id = i,
+        time = c(0, 12, 24, 36),
+        amt = 100 * (1 + 0.1 * i),
+        evid = 1,
+        cmt = 1,
+        rate = 0,
+        ii = 0,
+        ss = 0
+      )
+      obs <- data.frame(
+        id = i,
+        time = seq(0.5, 48, by = 0.5),
+        amt = 0,
+        evid = 0,
+        cmt = 1,
+        rate = 0,
+        ii = 0,
+        ss = 0
+      )
+      rbind(dose, obs)
+    })
+  )
+}
 .linCmtTestEvSs <- function(nSub = 2L) {
   do.call(
     rbind,
