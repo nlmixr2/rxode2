@@ -461,6 +461,9 @@
   exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
   the steady-state infusion, so the sensitivity wrt the `f()` parameter was
   wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
+- `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
+  product branch did not check that the left factor is a unary minus, so a
+  parenthesized positive literal lost its sign.
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half
