@@ -142,10 +142,12 @@ rxTest({
     expect_equal(.v("y5"), "ifelse((x>1), a, b)")
     expect_equal(.v("y6"), "ifelse((x>1), 0, 1)")
     .jac <- .rxJacobian(.s)
-    expect_false(any(grepl("ifelse", .jac)))
-    expect_equal(.jac[grepl("dy\\(x\\)", .jac)], "df(c)/dy(x)=0")
+    expect_setequal(
+      .jac,
+      c("df(c)/dy(c)=-a*b", "df(c)/dy(a)=-b*c", "df(c)/dy(b)=-a*c", "df(c)/dy(x)=0")
+    )
     .sens <- .rxSens(.s, "a")
-    expect_false(any(grepl("ifelse", .sens)))
+    expect_equal(unname(.sens), "d/dt(rx__sens_c_BY_a__)=-b*c-a*b*rx__sens_c_BY_a__")
   })
 
   test_that("ifelse() folds branches only when they are exactly equal (#2110)", {
@@ -191,7 +193,13 @@ rxTest({
       as.character(.ifelse(.cond, symengine::S("1/3"), symengine::S("1/3"))),
       "1/3"
     )
-    expect_equal(as.character(.ifelse(.cond, Inf, Inf)), "Inf")
+    expect_equal(symengine::get_type(.ifelse(.cond, 1e15, 1e15 + 1)), "FunctionSymbol")
+    expect_equal(symengine::get_type(.ifelse(.cond, 0.1 + 0.2, 0.3)), "FunctionSymbol")
+    expect_equal(
+      symengine::get_type(.ifelse(.cond, symengine::S("1"), 1 + .Machine$double.eps)),
+      "FunctionSymbol"
+    )
+    expect_equal(symengine::get_type(.ifelse(.cond, Inf, Inf)), "Infty")
     expect_equal(symengine::get_type(.ifelse(.cond, Inf, -Inf)), "FunctionSymbol")
     expect_equal(symengine::get_type(.ifelse(.cond, NaN, NaN)), "FunctionSymbol")
     # without doConst a constant lhs stays a symbol, so it is not folded
