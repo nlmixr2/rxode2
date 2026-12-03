@@ -46,6 +46,7 @@ estimation see a normal ODE model."><meta property="og:image" content="https://n
     <li><a class="dropdown-item" href="../articles/rxode2-transit-compartments.html">Transit compartments</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-sticky.html">Sticky variables</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-delay-differential-equations.html">Delay differential equations</a></li>
+    <li><a class="dropdown-item" href="../articles/rxode2-partial-differential-equations.html">Partial differential equations</a></li>
     <li><a class="dropdown-item" href="../articles/Integrating-User-Defined-Functions-into-rxode2.html">User-defined functions</a></li>
   </ul></li>
 <li class="nav-item dropdown">
@@ -159,8 +160,11 @@ without a <code><a href="https://rdrr.io/r/graphics/grid.html" class="external-l
     <p>The grid <code>grid(x, from = 0, to = 1, n = 50)</code> splits <code>[from, to]</code> into <code>n</code>
 cells of width <code>h = (to - from)/n</code> (finite volumes) with centers
 <code>from + (i - 0.5)*h</code>.  <code>from</code> and <code>to</code> may be numbers or expressions of
-model parameters; <code>n</code> must be a positive integer constant.  The grid name
-cannot be <code>t</code> or <code>time</code>.  Supported statements and operators are:</p><ul><li><p><code>d/dt(C[x]) = rhs</code> declares the gridded state <code>C</code>, expanded into states
+model parameters; <code>n</code> must be a positive integer constant or, in a model
+with <code><a href="ini.html">ini()</a></code>, the name of a fixed <code><a href="ini.html">ini()</a></code> value (<code>nx &lt;- fix(50)</code>) that
+<code>ini(nx = 100)</code> can change (the size is fixed when the model is built, so
+passing <code>nx</code> to <code><a href="rxSolve.html">rxSolve()</a></code> does not change it).  The grid name cannot be
+<code>t</code> or <code>time</code>.  Supported statements and operators are:</p><ul><li><p><code>d/dt(C[x]) = rhs</code> declares the gridded state <code>C</code>, expanded into states
 <code>C_1, ..., C_n</code>.  Inside <code>rhs</code>, <code>C[x]</code> (or the bare <code>C</code>) is the value in
 the current cell and <code>x</code> is the cell center.</p></li>
 <li><p><code>C[x](0) = expr</code> sets the initial condition of every cell (<code>expr</code> may use

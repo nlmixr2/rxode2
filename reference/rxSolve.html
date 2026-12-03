@@ -46,6 +46,7 @@ some-times optional params and inits."><meta property="og:image" content="https:
     <li><a class="dropdown-item" href="../articles/rxode2-transit-compartments.html">Transit compartments</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-sticky.html">Sticky variables</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-delay-differential-equations.html">Delay differential equations</a></li>
+    <li><a class="dropdown-item" href="../articles/rxode2-partial-differential-equations.html">Partial differential equations</a></li>
     <li><a class="dropdown-item" href="../articles/Integrating-User-Defined-Functions-into-rxode2.html">User-defined functions</a></li>
   </ul></li>
 <li class="nav-item dropdown">
@@ -2141,8 +2142,11 @@ integrator when <code>method = "cvode"</code>.  Ignored for all other methods.
 Available choices and when to use them:</p><ul><li><p><code>"dense"</code> (default) – Direct LU factorization of the full Jacobian.
 Best for small to medium systems (typically fewer than ~50 compartments).
 Requires <code>O(n^2)</code> storage and <code>O(n^3)</code> work per Newton iteration.</p></li>
-<li><p><code>"band"</code> – Currently aliases to <code>"dense"</code>.  Kept for compatibility
-until rxode2 can determine model bandwidth safely during solve setup.</p></li>
+<li><p><code>"band"</code> – Banded LU factorization, with the bandwidth taken from
+which states each <code>d/dt()</code> depends on (through the model's
+assignments).  Suited to method-of-lines PDE models (see <code><a href="rxPde.html">rxPde()</a></code>),
+whose Jacobian is banded; falls back to <code>"dense"</code> when the band is as
+wide as the system.</p></li>
 <li><p><code>"gmres"</code> – Generalized Minimal Residual iterative Krylov solver.
 Avoids explicit Jacobian formation, making it practical for large stiff
 systems (tens to hundreds of compartments) where LU factorization would

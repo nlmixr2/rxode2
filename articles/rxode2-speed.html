@@ -62,6 +62,7 @@
     <li><a class="dropdown-item" href="../articles/rxode2-transit-compartments.html">Transit compartments</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-sticky.html">Sticky variables</a></li>
     <li><a class="dropdown-item" href="../articles/rxode2-delay-differential-equations.html">Delay differential equations</a></li>
+    <li><a class="dropdown-item" href="../articles/rxode2-partial-differential-equations.html">Partial differential equations</a></li>
     <li><a class="dropdown-item" href="../articles/Integrating-User-Defined-Functions-into-rxode2.html">User-defined functions</a></li>
   </ul>
 </li>
@@ -266,8 +267,8 @@ endpoints are specified, the simulation code for each endpoint is also
 output. You can see the differences below:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">mod1</span><span class="op">$</span><span class="va">simulationModel</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_54ab0c22012b2f9e0c3b6327f0db7892</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
-<span><span class="co">#&gt; DLL: /tmp/Rtmp0YmoZY/rxode2/rx_54ab0c22012b2f9e0c3b6327f0db7892__.rxd/rx_54ab0c22012b2f9e0c3b6327f0db7892_.so</span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_11ab84bdd40c9a280cad396c2361244d</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; DLL: /tmp/RtmpjxYyP5/rxode2/rx_11ab84bdd40c9a280cad396c2361244d__.rxd/rx_11ab84bdd40c9a280cad396c2361244d_.so</span></span>
 <span><span class="co">#&gt; NULL</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Calculated Variables:</span></span>
@@ -284,8 +285,8 @@ output. You can see the differences below:</p>
 <span><span class="co">#&gt;     eff(0) = 1</span></span>
 <span><span class="co">#&gt; })</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">mod1</span><span class="op">$</span><span class="va">simulationIniModel</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_4141c91701ed8269977fbe2a797505c2</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
-<span><span class="co">#&gt; DLL: /tmp/Rtmp0YmoZY/rxode2/rx_4141c91701ed8269977fbe2a797505c2__.rxd/rx_4141c91701ed8269977fbe2a797505c2_.so</span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_bb7abc24a52c73f068346fb2fe094fc0</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; DLL: /tmp/RtmpjxYyP5/rxode2/rx_bb7abc24a52c73f068346fb2fe094fc0__.rxd/rx_bb7abc24a52c73f068346fb2fe094fc0_.so</span></span>
 <span><span class="co">#&gt; NULL</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Calculated Variables:</span></span>
@@ -310,8 +311,8 @@ output. You can see the differences below:</p>
 <span><span class="co">#&gt;     eff(0) = 1</span></span>
 <span><span class="co">#&gt; })</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">mod2f</span><span class="op">$</span><span class="va">simulationModel</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_465ffc312d0bb587c20d1ca5802e86fd</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
-<span><span class="co">#&gt; DLL: /tmp/Rtmp0YmoZY/rxode2/rx_465ffc312d0bb587c20d1ca5802e86fd__.rxd/rx_465ffc312d0bb587c20d1ca5802e86fd_.so</span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_e52f535f48c289b5576ce1ec80319693</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; DLL: /tmp/RtmpjxYyP5/rxode2/rx_e52f535f48c289b5576ce1ec80319693__.rxd/rx_e52f535f48c289b5576ce1ec80319693_.so</span></span>
 <span><span class="co">#&gt; NULL</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Calculated Variables:</span></span>
@@ -366,8 +367,8 @@ output. You can see the differences below:</p>
 <span><span class="co">#&gt;     dvid(5, 4)</span></span>
 <span><span class="co">#&gt; })</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary</a></span><span class="op">(</span><span class="va">mod2f</span><span class="op">$</span><span class="va">simulationIniModel</span><span class="op">)</span></span>
-<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_aa78e1fb93b0a3596973b46413541278</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
-<span><span class="co">#&gt; DLL: /tmp/Rtmp0YmoZY/rxode2/rx_aa78e1fb93b0a3596973b46413541278__.rxd/rx_aa78e1fb93b0a3596973b46413541278_.so</span></span>
+<span><span class="co">#&gt; <span style="font-weight: bold;">rxode2 </span>5.1.8.9000 model named <span style="color: #BBBB00; font-weight: bold;">rx_fe98917580c91dd60a552e0c43a1fcaf</span> model (<span style="color: #00BB00;">✔</span> <span style="color: #00BB00; font-weight: bold;">ready</span>). </span></span>
+<span><span class="co">#&gt; DLL: /tmp/RtmpjxYyP5/rxode2/rx_fe98917580c91dd60a552e0c43a1fcaf__.rxd/rx_fe98917580c91dd60a552e0c43a1fcaf_.so</span></span>
 <span><span class="co">#&gt; NULL</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Calculated Variables:</span></span>
@@ -557,11 +558,11 @@ you can see the options in <code><a href="../reference/rxSolve.html">rxControl()
 <code class="sourceCode R"><span><span class="va">bench</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/pkg/microbenchmark/man/microbenchmark.html" class="external-link">microbenchmark</a></span><span class="op">(</span><span class="fu">runFor</span><span class="op">(</span><span class="op">)</span>, <span class="fu">runSapply</span><span class="op">(</span><span class="op">)</span>, <span class="fu">runSingleThread</span><span class="op">(</span><span class="op">)</span>,<span class="fu">run2Thread</span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">bench</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Unit: milliseconds</span></span>
-<span><span class="co">#&gt;               expr       min        lq      mean    median        uq       max</span></span>
-<span><span class="co">#&gt;           runFor() 379.40083 388.40814 403.15063 393.51173 399.17551 631.99279</span></span>
-<span><span class="co">#&gt;        runSapply() 379.52377 390.83913 399.89610 395.97802 400.83326 601.00981</span></span>
-<span><span class="co">#&gt;  runSingleThread()  18.38248  18.64948  19.62998  18.87110  19.42723  45.39820</span></span>
-<span><span class="co">#&gt;       run2Thread()  13.73181  14.07135  14.51556  14.21439  14.40712  19.12258</span></span>
+<span><span class="co">#&gt;               expr       min        lq      mean    median        uq      max</span></span>
+<span><span class="co">#&gt;           runFor() 537.85355 549.65549 576.65909 557.87617 578.76340 781.1530</span></span>
+<span><span class="co">#&gt;        runSapply() 539.75607 554.71561 579.39590 560.98856 572.77539 946.1106</span></span>
+<span><span class="co">#&gt;  runSingleThread()  26.70020  27.12418  28.79781  27.52926  28.59508  66.2513</span></span>
+<span><span class="co">#&gt;       run2Thread()  19.57526  19.94297  23.22459  20.30346  21.22605 241.1424</span></span>
 <span><span class="co">#&gt;  neval</span></span>
 <span><span class="co">#&gt;    100</span></span>
 <span><span class="co">#&gt;    100</span></span>
@@ -597,10 +598,10 @@ code:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">bench</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Unit: milliseconds</span></span>
 <span><span class="co">#&gt;          expr      min       lq     mean   median       uq      max neval</span></span>
-<span><span class="co">#&gt;  runThread(1) 18.42465 18.74183 19.85959 19.75292 20.26901 25.82770   100</span></span>
-<span><span class="co">#&gt;  runThread(2) 13.65532 14.31300 15.84145 15.55124 16.08986 24.89885   100</span></span>
-<span><span class="co">#&gt;  runThread(3) 12.66803 12.99662 14.10658 13.92326 14.78903 20.21201   100</span></span>
-<span><span class="co">#&gt;  runThread(4) 11.97524 12.35688 13.72466 13.73020 14.03318 19.96447   100</span></span></code></pre></div>
+<span><span class="co">#&gt;  runThread(1) 27.29780 27.73822 29.35397 28.62326 29.89769 38.94454   100</span></span>
+<span><span class="co">#&gt;  runThread(2) 20.01096 20.61212 22.26035 21.81943 23.31774 30.25912   100</span></span>
+<span><span class="co">#&gt;  runThread(3) 18.22234 18.69820 19.54138 19.22360 20.29694 23.62100   100</span></span>
+<span><span class="co">#&gt;  runThread(4) 17.09215 17.87369 19.11581 18.82177 19.44230 29.76041   100</span></span></code></pre></div>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://ggplot2.tidyverse.org/reference/autoplot.html" class="external-link">autoplot</a></span><span class="op">(</span><span class="va">bench</span><span class="op">)</span></span></code></pre></div>
 <p><img src="rxode2-speed_files/figure-html/unnamed-chunk-12-1.png" class="r-plt" alt="" width="700"></p>
@@ -687,8 +688,8 @@ an example:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">bench</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Unit: milliseconds</span></span>
 <span><span class="co">#&gt;             expr      min       lq     mean   median       uq      max neval</span></span>
-<span><span class="co">#&gt;  standardCompile 96.03854 100.6861 162.1774 105.4190 309.6256 684.9027   100</span></span>
-<span><span class="co">#&gt;      fastCompile 96.04772 100.3440 158.6858 104.4242 210.6024 682.6813   100</span></span>
+<span><span class="co">#&gt;  standardCompile 133.7991 139.8069 211.5014 145.1818 374.5820 937.4910   100</span></span>
+<span><span class="co">#&gt;      fastCompile 132.6273 139.3888 207.5707 145.0677 265.4859 880.3065   100</span></span>
 <span></span>
 <span><span class="fu"><a href="https://ggplot2.tidyverse.org/reference/autoplot.html" class="external-link">autoplot</a></span><span class="op">(</span><span class="va">bench</span><span class="op">)</span></span></code></pre></div>
 <p><img src="rxode2-speed_files/figure-html/unnamed-chunk-13-1.png" class="r-plt" alt="" width="700"></p>
@@ -789,7 +790,7 @@ models and other input styles</a>).</p>
 <span><span class="va">Stoplapply</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">Stoplapply</span> <span class="op">-</span> <span class="va">Startlapply</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Time difference of 7.368899 secs</span></span></code></pre></div>
+<span><span class="co">#&gt; Time difference of 11.11571 secs</span></span></code></pre></div>
 <p>By applying some of the new parallel solving concepts you can simply
 run the same simulation both with less code and faster:</p>
 <div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
@@ -834,7 +835,7 @@ run the same simulation both with less code and faster:</p>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">ℹ</span> Need to run with the source intact to parse comments</span></span>
 <span><span class="va">endParallel</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/Sys.time.html" class="external-link">Sys.time</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">endParallel</span> <span class="op">-</span> <span class="va">startParallel</span><span class="op">)</span></span>
-<span><span class="co">#&gt; Time difference of 0.5460293 secs</span></span></code></pre></div>
+<span><span class="co">#&gt; Time difference of 0.7017329 secs</span></span></code></pre></div>
 <p>You can see a striking time difference between the two methods; A few
 things to keep in mind:</p>
 <ul>
@@ -919,8 +920,7 @@ simulation vignette</a>.</p>
 <span><span class="co">#&gt; [46] systemfonts_1.3.4       xfun_0.63               tibble_3.3.1           </span></span>
 <span><span class="co">#&gt; [49] tidyselect_1.2.1        sys_3.4.3               knitr_1.52             </span></span>
 <span><span class="co">#&gt; [52] farver_2.1.2            dparser_1.3.1-15        htmltools_0.5.9        </span></span>
-<span><span class="co">#&gt; [55] labeling_0.4.3          rmarkdown_2.32          compiler_4.6.2         </span></span>
-<span><span class="co">#&gt; [58] S7_1.0.0</span></span></code></pre></div>
+<span><span class="co">#&gt; [55] rmarkdown_2.32          compiler_4.6.2          S7_1.0.0</span></span></code></pre></div>
 </div>
 </div>
 <div class="section level2">
