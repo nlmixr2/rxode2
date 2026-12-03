@@ -483,6 +483,9 @@
   modeled-duration infusions into one compartment are exact again: the stop of
   the earlier infusion used the amount of the later one (the last dose into the
   compartment) instead of its own.
+- Sensitivity and Jacobian models (`calcSens`, `calcJac`) no longer drop the
+  in-model dosing calls (`bolus()`, `evid_()`, `infuse()`, ...): the doses were
+  never given, so both the solution and its sensitivities left them out.
 - Loading a model into symengine (`rxS()`) no longer builds text that grows
   with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
   and lhs lines returned the whole list accumulated so far, which was pasted
