@@ -21,6 +21,7 @@ using namespace Rcpp;
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
+extern "C" int rxSolveIsSetup(void);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
@@ -142,6 +143,13 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
 //' @noRd
 // [[Rcpp::export]]
 SEXP rxSaveState_() {
+  // rxSolveFree() releases the subjects' arrays and the global slabs but
+  // leaves rx->nsub and the counts, so a save then would write a stream the
+  // restore refuses.  Checked before anything with a destructor is live.
+  if (!rxSolveIsSetup()) {
+    (Rf_error)("rxSaveState: no solve is set up (none has run, or rxSolveFree() "
+               "released it), so there is no state to save");
+  }
   std::vector<uint8_t> vec;
   std::vector<uint8_t> *f = &vec;
 
@@ -573,6 +581,10 @@ static uint8_t sReadU8(MemReader *f, const char *what) {
 static void *sReadBlob(MemReader *f, uint64_t *n_out, size_t w, const char *what) {
   *n_out = sReadU64(f, what);
   if (*n_out == 0) return NULL;
+  // check the stream holds the blob before allocating it, so a truncated or
+  // corrupt count errors without leaking (or attempting) the allocation
+  if (*n_out > (uint64_t)((f->size - f->pos) / w))
+    (Rf_error)("rxRestoreState: read error reading %s (EOF)", what);
   void *buf = calloc((size_t)(*n_out), w);
   if (!buf) (Rf_error)("rxRestoreState: out of memory reading %s", what);
   sRead(f, buf, (size_t)(*n_out) * w, what);
@@ -696,8 +708,8 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
 }
 
 // The per-subject arrays rxRestoreState_() allocates that a solve's own setup
-// points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr, mtime,
-// mtime0), so no per-subject free path owns them.  The restore keeps them
+// points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr,
+// mtime), so no per-subject free path owns them.  The restore keeps them
 // here, and rxSolveFree() releases them (rxRestoreFreeOwned()), whether or
 // not the restore finished and whatever the subjects point to by then.
 static std::vector<void *> _rxRestoreOwned;
@@ -1326,7 +1338,20 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       // mtime / mtime0
       uint64_t exp_mtime = (uint64_t)(rx->nMtime > 0 ? rx->nMtime : 0);
       ind->mtime  = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_mtime, "mtime"));
-      ind->mtime0 = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_mtime, "mtime0"));
+      // mtime0 is per-thread scratch: _setIndPointersByThread() points it at
+      // the thread's slab and the solve fills it from mtime before reading it,
+      // so the saved values (none when the pointer was unset at save time,
+      // which is how the writer leaves it) are read past
+      {
+        uint64_t nm0;
+        double *m0 = sReadDoubleBlob(f, &nm0, "mtime0");
+        if (m0 != NULL) free(m0);
+        if (nm0 != 0 && nm0 != exp_mtime) {
+          (Rf_error)("rxRestoreState: mtime0 size mismatch (file: %llu, expected: 0 or %llu)",
+                     (unsigned long long)nm0, (unsigned long long)exp_mtime);
+        }
+        ind->mtime0 = NULL;
+      }
 
       // linH: 7 doubles per linB subject
       uint64_t exp_linH = (uint64_t)(rx->linB ? 7 : 0);
