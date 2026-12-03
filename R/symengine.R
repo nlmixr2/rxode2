@@ -1916,7 +1916,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .lst <- get("..sens0..", envir = envir)
         .lst[[.var]] <- .expr
         assign("..sens0..", .lst, envir = envir)
-        invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
         if (is.character(envir$..doConst)) {
@@ -1930,7 +1929,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         }
         .lst[[.var]] <- .expr
         assign("..ddt..", .lst, envir = envir)
-        invisible(NULL)
       }
     } else if (
       regexpr(
@@ -1945,7 +1943,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .lst <- get("..jac0..", envir = envir)
       .lst[[.var]] <- .expr
       assign("..jac0..", .lst, envir = envir)
-      invisible(NULL)
     } else if (!identical(x[[1]], quote(`~`))) {
       if (is.call(x[[3]]) && identical(as.character(x[[3]][[1]]), "linCmt")) {
         .rxSEassign(.var, symengine::S(.var), envir)
@@ -2024,6 +2021,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       )
     }
   }
+  # every line's result is pasted by .rxToSECurlyBrace() but never used; an
+  # assign() result here would be the list/vector accumulated so far, making the
+  # pasted text grow with the square of the number of lines
+  invisible(NULL)
 }
 
 .rxToSESquareBracket <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {

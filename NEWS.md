@@ -465,10 +465,10 @@
 
 ## Bug fixes
 
-- Loading a model with `d/dt()`, `df()/dy()` or sensitivity lines into symengine
-  (`rxS()`) no longer builds text that grows with the square of the number of
-  lines: those lines returned the whole list accumulated so far, which was
-  pasted per line.  The load is faster and the 80-state third-order case no
+- Loading a model into symengine (`rxS()`) no longer builds text that grows
+  with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
+  and lhs lines returned the whole list accumulated so far, which was pasted
+  per line.  The load is faster and the 80-state third-order case no
   longer overflows `paste()`.
 - `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
   precedence (`-0.5^2`) when a fixed parameter with a negative value is the

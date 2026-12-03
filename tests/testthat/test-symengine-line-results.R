@@ -1,5 +1,5 @@
 rxTest({
-  test_that("rxS() does not paste the accumulated d/dt, Jacobian and sensitivity lists per line", {
+  test_that("rxS() does not paste the accumulated d/dt, Jacobian, sensitivity and lhs lists per line", {
     .n <- 60L
     .i <- seq_len(.n)
     .mod <- paste(
@@ -12,7 +12,8 @@ rxTest({
           .i,
           c("", sprintf(" + k%d*A%d", .i[-.n], .i[-.n]))
         ),
-        sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i)
+        sprintf("df(A%d)/dy(A%d) = -k%d", .i, .i, .i),
+        sprintf("c%d <- A%d/k%d", .i, .i, .i)
       ),
       collapse = "\n"
     )
@@ -27,10 +28,11 @@ rxTest({
       },
       .package = "rxode2"
     )
-    ## 31 kB with the fix, 198 kB before it (the list was pasted per line)
-    expect_lt(.mx, 80000)
+    ## the accumulated lists/vectors were pasted once per line
+    expect_lt(.mx, 10000)
     expect_length(.s$..ddt.., .n)
     expect_length(.s$..jac0.., .n)
+    expect_length(.s$..lhs, 2L * .n)
   })
 
   test_that("a sensitivity model loads with all its sensitivity lines", {
@@ -42,7 +44,21 @@ rxTest({
       "cp = cen/v1"
     )
     .sm <- rxGetModel(.base, calcSens = c("tcl", "tv1"), collapseModel = FALSE)
-    .s <- rxS(.sm)
+    .origAssign <- .rxToSEAssignOperators
+    .notNull <- 0L
+    .s <- testthat::with_mocked_bindings(
+      rxS(.sm),
+      .rxToSEAssignOperators = function(...) {
+        .r <- .origAssign(...)
+        if (!is.null(.r)) {
+          .notNull <<- .notNull + 1L
+        }
+        .r
+      },
+      .package = "rxode2"
+    )
+    ## no line returns the list accumulated so far
+    expect_equal(.notNull, 0L)
     ## 3 states x 2 parameters
     expect_length(.s$..sens0.., 6L)
     expect_length(.s$..ddt.., 3L)
