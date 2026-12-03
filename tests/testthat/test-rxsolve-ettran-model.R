@@ -83,6 +83,12 @@ rxTest({
     expect_false(.forModel(.bare, .modB))
     # etTrans() translates it again instead of reading the missing list
     expect_s3_class(etTrans(.bare, .modB), "rxEtTran")
+    # rxIs() checks it by its column names, and rxSolve() translates it again
+    expect_true(rxIs(.bare, "event.data.frame"))
+    expect_equal(
+      as.data.frame(rxSolve(.modB, .pB, .bare)),
+      as.data.frame(rxSolve(.modB, .pB, etTrans(.bare, .modB)))
+    )
     # a translation list with empty entries, and a model that is not one
     .empty <- etTrans(.d, .modB)
     .cls <- class(.empty)

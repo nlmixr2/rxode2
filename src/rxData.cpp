@@ -325,7 +325,11 @@ bool rxIs_list(const RObject &obj, std::string cls){
     }
     rx_solve* rx = getRxSolve_();
     if (hasDf && (cls == "rx.event" || cls == "event.data.frame")){
-      if (classattr[0] == "rxEtTran"){
+      // an "rxEtTran" table whose translation list is missing or short is
+      // checked by its column names, like any data frame
+      SEXP etLst = Rf_getAttrib(classattr, Rf_install(".rxode2.lst"));
+      if (classattr[0] == "rxEtTran" && TYPEOF(etLst) == VECSXP &&
+          Rf_xlength(etLst) > RxTrans_maxShift){
         rxcEvid = 2;
         rxcTime = 1;
         rxcAmt  = 3;
