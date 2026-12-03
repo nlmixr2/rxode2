@@ -1573,10 +1573,10 @@ rxTest({
   })
 
   test_that("third-order sensitivities of a moving event are refused where the exact jump is unavailable", {
-    # one sensitivity parameter: no helper direction for the moving-time rows
+    # a right-hand side reading the time: the moving-time rows need x_t from it
     .m <- "
       alag(depot) <- exp(tp)
-      d/dt(depot)   = -0.7 * depot
+      d/dt(depot)   = -0.7 * depot * exp(-0.01 * t)
       d/dt(central) =  0.7 * depot - 0.2 * central
     "
     expect_error(
@@ -1628,6 +1628,18 @@ rxTest({
         m = "f(depot) <- exp(tf + eta)",
         p = c(tf = -0.2),
         e = et(amt = 100, cmt = "depot") |> et(amt = 50, time = 6, cmt = "depot")
+      ),
+      # f() reading the time at a moving arrival (chain rule through alag)
+      ftime = list(
+        m = "alag(depot) <- exp(tlag + eta)\nf(depot) <- exp(0.3 * t + tlag)",
+        p = c(tlag = -0.5),
+        e = et(amt = 100, cmt = "depot") |> et(amt = 60, time = 6, cmt = "depot", dur = 2.5)
+      ),
+      # a zero modeled duration is a bolus
+      dur0 = list(
+        m = "dur(depot) <- 0\nf(depot) <- exp(tf + eta)\nalag(depot) <- exp(tf - 1)",
+        p = c(tf = -0.2),
+        e = et(amt = 100, cmt = "depot", rate = -2) |> et(amt = 50, time = 6, cmt = "depot", rate = -2)
       )
     )
     .tl <- 1e-13
@@ -1778,6 +1790,64 @@ rxTest({
       ),
       "calcSens3.*'wt'"
     )
+  })
+
+  test_that("third-order moving-event jumps with one sensitivity parameter (the (p, p) row)", {
+    .ode <- "
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - 0.2 * central - central * central / 100
+    "
+    .cases <- list(
+      lag = list(m = "alag(depot) <- exp(tp)", p = -0.5, e = et(amt = 100, cmt = "depot")),
+      rate = list(m = "rate(depot) <- exp(tp)", p = 4, e = et(amt = 100, cmt = "depot", rate = -1)),
+      dur = list(m = "dur(depot) <- exp(tp)", p = 0.4, e = et(amt = 100, cmt = "depot", rate = -2)),
+      # f() moving a data-rate stop
+      drate = list(m = "f(depot) <- exp(tp)", p = -0.2, e = et(amt = 100, cmt = "depot", rate = 40))
+    )
+    .tl <- 1e-13
+    for (.nm in names(.cases)) {
+      .c <- .cases[[.nm]]
+      .mod <- paste(.c$m, .ode, sep = "\n")
+      .pars <- c(tp = .c$p)
+      .e <- .c$e |> et(seq(0.37, 12, by = 0.5))
+      m2 <- rxode2(.mod, calcSens = "tp", calcSens2 = "tp", eventSens = "jump")
+      m3 <- rxode2(.mod, calcSens = "tp", calcSens2 = "tp", calcSens3 = "tp", eventSens = "jump")
+      .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = .tl, rtol = .tl, method = "dop853"))
+      s3 <- .sol(m3, .pars)
+      .d <- function(h) list(.sol(m2, .pars + h), .sol(m2, .pars - h))
+      .h <- 2e-3
+      .A <- .d(.h)
+      .B <- .d(.h / 2)
+      for (.st in c("depot", "central")) {
+        c2 <- sprintf("rx__sens_%s_BY_tp_BY_tp__", .st)
+        c3 <- sprintf("rx__sens_%s_BY_tp_BY_tp_BY_tp__", .st)
+        fd <- (4 * (.B[[1]][[c2]] - .B[[2]][[c2]]) / .h - (.A[[1]][[c2]] - .A[[2]][[c2]]) / (2 * .h)) / 3
+        expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.nm, c3))
+      }
+    }
+  })
+
+  test_that("first-order jump of a time-reading f() at a moving alag() matches finite differences", {
+    .m <- "
+      alag(depot) <- exp(tl)
+      f(depot) <- exp(0.3 * t + tf)
+      d/dt(depot) <- -0.7 * depot
+      d/dt(central) <- 0.7 * depot - 0.2 * central
+    "
+    .p <- c(tl = 0, tf = -0.2)
+    m0 <- rxode2(.m)
+    m1 <- rxode2(.m, calcSens = names(.p), eventSens = "jump")
+    .e <- et(amt = 100, cmt = "depot") |> et(c(2, 4, 6))
+    .sol <- function(m, p) as.data.frame(rxSolve(m, .e, p, atol = 1e-12, rtol = 1e-12))
+    s1 <- .sol(m1, .p)
+    for (.r in names(.p)) {
+      .pp <- .p
+      .pm <- .p
+      .pp[.r] <- .p[.r] + 1e-5
+      .pm[.r] <- .p[.r] - 1e-5
+      fd <- (.sol(m0, .pp)$central - .sol(m0, .pm)$central) / 2e-5
+      expect_equal(s1[[paste0("rx__sens_central_BY_", .r, "__")]], fd, tolerance = 1e-6, label = .r)
+    }
   })
 
   test_that("matExp() third-order sensitivities keep the fixed-time f() bolus jump", {

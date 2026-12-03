@@ -1512,6 +1512,11 @@ static inline int _esEv3Valid(const _esEv3Tr *tr, int neq) {
   return ok;
 }
 
+// the pair compartment of state k in a helper block h (-1 absent)
+static inline int _esEv3Hc(const double *h, int ns, int k) {
+  return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
+}
+
 // 1 when the model carries ev3 tables (bounds checked against neq)
 static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int neq) {
   tr->buf = tr->bufL = NULL;
@@ -1527,7 +1532,12 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   tr->c0 = (int) h[1]; tr->c1 = (int) h[2];
   tr->hc = h + 3; tr->sl = tr->hc + 2 * (size_t)ns * np;
   int ok = _esEv3Valid(tr, neq);
-  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < 0 || tr->c1 >= np)) tr->flag &= 1;
+  if ((tr->flag & 2) && (tr->c0 < 0 || tr->c0 >= np || tr->c1 < -1 || tr->c1 >= np)) tr->flag &= 1;
+  if ((tr->flag & 2) && tr->c1 < 0) {
+    // no second helper direction: the (c0, c0) row (_esEv3SideXtaDiag)
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns;
+    for (int k = 0; k < ns; k++) if (_esEv3Hc(hd, ns, k) < 0) tr->flag &= 1;
+  }
   if (!ok) {
     _esEv3Free(tr);
     return 0;
@@ -1599,10 +1609,6 @@ static inline void _esEv3Put(double *w, const double *h, int ns, const double *v
   }
 }
 
-static inline int _esEv3Hc(const double *h, int ns, int k) {
-  return h[k] >= 0 ? (int) h[k] : (int) h[ns + k];
-}
-
 // x_tt and x_tta, a != c0: c0 in time's place
 static inline int _esEv3SideXtt(const _esEv3Tr *tr, _esEv3Side *sd, int id, double xout,
                                 double *y, int neq, double *w, double *e,
@@ -1647,6 +1653,50 @@ static inline int _esEv3SideXtaC0(const _esEv3Tr *tr, _esEv3Side *sd, const doub
   return 1;
 }
 
+// x_tta at a = c0 without a second helper direction, by polarization of the
+// (c0, c0) row E(s, v) (S_c0 = s, S_c0c0 = v, quadratic in s, linear in v):
+// (E(S + x_t, 2 S_t) - E(S - x_t, -2 S_t)) / 4, S = S_c0 and S_t its slope
+static inline int _esEv3SideXtaDiag(const _esEv3Tr *tr, _esEv3Side *sd, const double *hd,
+                                    int id, double xout, double *y, int neq, double *w,
+                                    double *e, rx_solving_options_ind *ind) {
+  int ns = tr->ns, c0 = tr->c0;
+  double *v = e + 2 * neq;
+  for (int z = 0; z < 2; z++) {
+    double sg = z ? -1.0 : 1.0;
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int k = 0; k < ns; k++) {
+      w[ns + c0 * ns + k] = y[ns + c0 * ns + k] + sg * sd->E0[k];
+      v[k] = 2.0 * sg * sd->E0[ns + c0 * ns + k];
+    }
+    _esEv3Put(w, hd, ns, v);
+    if (!_esRhsFull(id, xout, w, neq, e + z * neq, ind)) return 0;
+  }
+  for (int k = 0; k < ns; k++) {
+    int c = _esEv3Hc(hd, ns, k);
+    sd->Xa[c0 * ns + k] = (c >= 0) ? 0.25 * (e[c] - e[neq + c]) : 0.0;
+  }
+  return 1;
+}
+
+// x_ttt from the (c0, c0) row: (E(x_t, x_tt) + E(-x_t, x_tt)) / 2 - E(0, 0)
+static inline int _esEv3SideXtttDiag(const _esEv3Tr *tr, _esEv3Side *sd, const double *hd,
+                                     int id, double xout, double *y, int neq, double *w,
+                                     double *e, rx_solving_options_ind *ind) {
+  int ns = tr->ns, c0 = tr->c0;
+  for (int z = 0; z < 3; z++) {
+    double sg = (z == 0) ? 1.0 : ((z == 1) ? -1.0 : 0.0);
+    memcpy(w, y, (size_t)neq * sizeof(double));
+    for (int k = 0; k < ns; k++) w[ns + c0 * ns + k] = sg * sd->E0[k];
+    _esEv3Put(w, hd, ns, (z < 2) ? sd->X2 : NULL);
+    if (!_esRhsFull(id, xout, w, neq, e + z * neq, ind)) return 0;
+  }
+  for (int k = 0; k < ns; k++) {
+    int c = _esEv3Hc(hd, ns, k);
+    sd->X3[k] = (c >= 0) ? 0.5 * (e[c] + e[neq + c]) - e[2 * neq + c] : 0.0;
+  }
+  return 1;
+}
+
 // x_ttt = E(x_t, x_t, x_tt) - E(x_t, 0, 0) - E(0, x_t, 0) + E(0, 0, 0),
 // E(a, b, v) the (c0, c1) row at S_c0 = a, S_c1 = b, S_c0c1 = v
 static inline int _esEv3SideXttt(const _esEv3Tr *tr, _esEv3Side *sd, const double *hb,
@@ -1684,7 +1734,12 @@ static inline int _esEv3SideEval(const _esEv3Tr *tr, _esEv3Side *sd, int id, dou
     memcpy(IR, ir, (size_t)neq * sizeof(double));
   }
   ok = _esRhsFull(id, xout, y, neq, sd->E0, ind);
-  if (ok && mv) {
+  if (ok && mv && c1 < 0) {
+    const double *hd = tr->hc + (size_t)tr->c0 * 2 * ns; // (c0, c0)
+    ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtaDiag(tr, sd, hd, id, xout, y, neq, w, e, ind) &&
+      _esEv3SideXtttDiag(tr, sd, hd, id, xout, y, neq, w, e, ind);
+  } else if (ok && mv) {
     const double *hb = tr->hc + (size_t)c1 * 2 * ns; // (c1, c0), (c0, c1)
     ok = _esEv3SideXtt(tr, sd, id, xout, y, neq, w, e, ind) &&
       _esEv3SideXtaC0(tr, sd, hb, id, xout, y, neq, w, e, ind) &&
@@ -2578,7 +2633,9 @@ static inline int handle_evid(int evid, int neq,
       // Save for adding at the end; Only for ODE systems
       memcpy(ind->solveSave, yp, op->neq*sizeof(double));
     }
-    switch(ind->whI) {
+    int _esWhI = ind->whI;
+  _esSwitch:
+    switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
     case EVIDF_MODEL_DUR_ON: // modeled duration.
       // Rate already calculated and saved in the next dose record
@@ -2605,8 +2662,11 @@ static inline int handle_evid(int evid, int neq,
         ind->cacheME = 0;
         tmp = getDoseIndexPlus1(ind, ind->idx);
         if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0) {
-          yp[cmt] += getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp);
-          break;
+          // a zero modeled duration is a bolus: take the bolus path, with its
+          // event-sensitivity jumps at every order (whI: f() read at arrival)
+          _esWhI = EVIDF_NORMAL;
+          ind->whI = EVIDF_NORMAL;
+          goto _esSwitch;
         }
         double *_esDydtPreB1 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
         InfusionRate[cmt] -= tmp;
@@ -3564,12 +3624,16 @@ static inline int handle_evid(int evid, int neq,
 // Refuse the jump.  The solver acts on ind->err at the next record; at the
 // subject's last record there is none, so the rows become NA and the solve
 // is marked bad here, as badSolveExit() does.
-static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
-  rxErrSetExt(ind, rxExtErrMtimeSens);
+static inline void _esMtRefuseBit(rx_solving_options_ind *ind, rx_solving_options *op, int bit) {
+  rxErrSetExt(ind, bit);
   if (ind->idx < ind->n_all_times - 1) return;
   for (int j = rxEffNeq(ind, op) * ind->n_all_times; j--;) ind->solve[j] = NA_REAL;
 #pragma omp atomic write
   op->badSolve = 1;
+}
+
+static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *op) {
+  _esMtRefuseBit(ind, op, rxExtErrMtimeSens);
 }
 
 // Moving mtime(): a right-hand side switching at tau_k(p) (t >= tsw) jumps
@@ -3581,6 +3645,21 @@ static inline void _esMtRefuse(rx_solving_options_ind *ind, rx_solving_options *
 // dD/dt = (f_t + J f-)(-) - (f_t + J f-)(+), f_t the time derivative between
 // switches (dMtEs) and J f- a difference of two first-order rows (linear in
 // S).  -/+ evaluate at tau -/+ a few ulps.  Buffer layout: .rxEventSensCLines().
+//
+// D is the jump of the whole right-hand side, so another switch within the
+// window would add its jump to tau_k's.  Records at the same time whose tau
+// moves exactly as tau_k does (equal first and second derivatives: the same
+// switch time written twice) are one switch: the first of them jumps once for
+// all, over a window covering every one.  Any other switch there (a record
+// that moves differently or not at all, or a switch that is not a record,
+// flagged by dMtEs) fails the solve (rxExtErrMtimeSame): the jump of each
+// cannot be told apart.  (A right-hand-side covariate stepping at tau is
+// refused below.)
+static inline int _esMtSameD(double a, double b) {
+  double m = fabs(a) > fabs(b) ? fabs(a) : fabs(b);
+  return fabs(a - b) <= 1e-10 * m;
+}
+
 static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
                              int neq, double *yp, double xout, int k) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, nMt = rx->nMtime;
@@ -3589,7 +3668,7 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   int npar = rx->npars;
   size_t o2 = (size_t)nMt * np, o3 = o2 + (size_t)nMt * np * np2, o4 = o3 + ns,
     o5 = o4 + np2, o6 = o5 + nMt, o7 = o6 + 1, o8 = o7 + (size_t)np * np2 * ns,
-    o9 = o8 + npar, nb = o9 + npar;
+    o9 = o8 + npar, o10 = o9 + npar, nb = o10 + nMt;
   rx_solving_options *op = rx->op;
   int ncov = op->do_par_cov ? op->ncov : 0;
   // each buffer has a leading slot read by dMt as _dMtSave[-1]: 0 at the
@@ -3633,7 +3712,46 @@ static inline void _esMtJump(rx_solve *rx, rx_solving_options_ind *ind, int id,
   }
   // beyond every solver's same-time tolerance (isSameTimeDop), so tau -/+
   // reads the covariates there and not the record's
-  double dlt = 64.0 * DBL_EPSILON * atau, tm = tau - dlt, tp = tau + dlt;
+  double dlt = 64.0 * DBL_EPSILON * atau, gLo = tau, gHi = tau;
+  if (b[o10 + k] != 0.0) {
+    _esMtRefuseBit(ind, op, rxExtErrMtimeSame);
+    free(b0);
+    return;
+  }
+  // the group is every record chained to tau_k by gaps within 2 dlt, so all
+  // its members find the same group and its lowest index jumps for all
+  for (int grow = 1; grow;) {
+    grow = 0;
+    for (int j = 0; j < nMt; j++) {
+      double tj = b[o5 + j];
+      if (j == k || (tj >= gLo && tj <= gHi) ||
+          !(tj >= gLo - 2.0 * dlt && tj <= gHi + 2.0 * dlt)) continue;
+      if (tj < gLo) gLo = tj;
+      if (tj > gHi) gHi = tj;
+      grow = 1;
+    }
+  }
+  int first = k;
+  for (int j = 0; j < nMt; j++) {
+    double tj = b[o5 + j];
+    if (j == k || !(tj >= gLo && tj <= gHi)) continue;
+    int same = 1;
+    for (int p = 0; p < np && same; p++) {
+      same = _esMtSameD(b[(size_t)k * np + p], b[(size_t)j * np + p]);
+      for (int q = 0; q < np2 && same; q++) {
+        same = _esMtSameD(b[o2 + (size_t)k * np * np2 + (size_t)p * np2 + q],
+                          b[o2 + (size_t)j * np * np2 + (size_t)p * np2 + q]);
+      }
+    }
+    if (!same) {
+      _esMtRefuseBit(ind, op, rxExtErrMtimeSame);
+      free(b0);
+      return;
+    }
+    if (j < first) first = j;
+  }
+  if (first < k) { free(b0); return; } // record first jumps for the group
+  double tm = gLo - dlt, tp = gHi + dlt;
   bM[-1] = bP[-1] = 1.0;
   for (int q = 0; q < np2; q++) { bM[o4 + q] = -1.0; bP[o4 + q] = -1.0; }
   dMtEs(id, tm, yp, bM);
