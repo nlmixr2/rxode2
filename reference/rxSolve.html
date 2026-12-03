@@ -2269,13 +2269,15 @@ event table has.</p></dd>
 <dt id="arg-chunksize">chunkSize<a class="anchor" aria-label="anchor" href="#arg-chunksize"></a></dt>
 <dd><p>Integer; number of subjects per chunk when <code>file</code> is
 set. If <code>NULL</code> (default), the chunk size is auto-computed from available
-free RAM using <code><a href="rxMemoryEstimate.html">rxMemoryEstimate()</a></code>.</p></dd>
+free RAM using <code><a href="rxMemoryEstimate.html">rxMemoryEstimate()</a></code>; with <code>parallel = n</code> that RAM is
+shared among the <code>n</code> daemons, less a per-daemon session overhead.</p></dd>
 
 
 <dt id="arg-parallel">parallel<a class="anchor" aria-label="anchor" href="#arg-parallel"></a></dt>
 <dd><p>Integer; number of <code>mirai</code> daemons to use for parallel
 chunk solving when <code>file</code> is set. <code>0L</code> (default) uses serial solving.
-Requires the <code>mirai</code> package.</p></dd>
+Requires the <code>mirai</code> package.  Each daemon holds a chunk at once, so an
+automatic <code>chunkSize</code> is sized for <code>1/n</code> of the free RAM.</p></dd>
 
 
 <dt id="arg-zerovarparamhandle">zeroVarParamHandle<a class="anchor" aria-label="anchor" href="#arg-zerovarparamhandle"></a></dt>
