@@ -113,4 +113,38 @@ rxTest({
     expect_equal(.v("m"), "2*(a>1)")
     expect_equal(.v("e2"), "ifelse((a>1), 3, 4)")
   })
+
+  test_that("rxS() folds ifelse() with identical branches (#2110)", {
+    .s <- rxS(
+      paste(
+        "k <- a*b",
+        "y0 <- ifelse(x > 1, 0, 0)",
+        "y1 <- ifelse(x > 1, a*b, a*b)",
+        "y2 <- ifelse(x > 1, a*b, b*a)",
+        "y3 <- ifelse(x > 1, k, a*b)",
+        "z <- y3 - a*b",
+        "y4 <- ifelse(x > 1, 0, 0.0)",
+        "y5 <- ifelse(x > 1, a, b)",
+        "y6 <- ifelse(x > 1, 0, 1)",
+        "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
+        sep = "\n"
+      ),
+      TRUE
+    )
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("y0"), "0")
+    expect_equal(.v("y1"), "a*b")
+    expect_equal(.v("y2"), "a*b")
+    expect_equal(.v("y3"), "a*b")
+    expect_equal(.v("z"), "0")
+    expect_equal(.v("y4"), "0")
+    expect_equal(.v("y5"), "ifelse((x>1), a, b)")
+    expect_equal(.v("y6"), "ifelse((x>1), 0, 1)")
+    .jac <- .rxJacobian(.s)
+    expect_false(any(grepl("ifelse", .jac)))
+    expect_equal(.jac[grepl("dy\\(x\\)", .jac)], "df(c)/dy(x)=0")
+  })
 })
