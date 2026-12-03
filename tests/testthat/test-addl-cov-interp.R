@@ -30,8 +30,17 @@ rxTest({
     for (.meth in c("rk4", "dop853", "liblsoda", "ros4")) {
       test_that(paste0("addl dosing equals the same doses as records (", .interp, ", ", .meth, ")"), {
         .s <- function(addl) {
-          as.data.frame(rxSolve(.m, c(ka = 1.2, cl = 3, v = 30), .ev(addl, .interp), method = .meth,
-                                atol = 1e-10, rtol = 1e-10, covsInterpolation = .interp))
+          as.data.frame(
+            rxSolve(
+              .m,
+              c(ka = 1.2, cl = 3, v = 30),
+              .ev(addl, .interp),
+              method = .meth,
+              atol = 1e-10,
+              rtol = 1e-10,
+              covsInterpolation = .interp
+            )
+          )
         }
         .a <- .s(TRUE)
         .b <- .s(FALSE)
@@ -45,8 +54,16 @@ rxTest({
     .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*(WT/70)^wcl/exp(lv)*central"
     for (.meth in c("rk4s", "dop853s", "ros4s")) {
       .g <- lapply(c(TRUE, FALSE), function(addl) {
-        rxSolveAdjointRk4(.txt, .ev(addl, "linear"), params = .p, calcSens = names(.p), method = .meth,
-                          atol = 1e-10, rtol = 1e-10, covsInterpolation = "linear")
+        rxSolveAdjointRk4(
+          .txt,
+          .ev(addl, "linear"),
+          params = .p,
+          calcSens = names(.p),
+          method = .meth,
+          atol = 1e-10,
+          rtol = 1e-10,
+          covsInterpolation = "linear"
+        )
       })
       .sc <- grep("^rx__sens_central", names(.g[[1]]), value = TRUE)
       expect_equal(.g[[1]]$central, .g[[2]]$central, tolerance = 1e-12, label = .meth)
@@ -58,12 +75,25 @@ rxTest({
                   calcSens = c("ka", "cl"))
     for (.meth in c("rk4", "dop853", "liblsoda")) {
       .s <- lapply(c(TRUE, FALSE), function(addl) {
-        as.data.frame(rxSolve(.ms, c(ka = 1.2, cl = 3, v = 30), .ev(addl, "linear"), method = .meth,
-                              atol = 1e-10, rtol = 1e-10, covsInterpolation = "linear"))
+        as.data.frame(
+          rxSolve(
+            .ms,
+            c(ka = 1.2, cl = 3, v = 30),
+            .ev(addl, "linear"),
+            method = .meth,
+            atol = 1e-10,
+            rtol = 1e-10,
+            covsInterpolation = "linear"
+          )
+        )
       })
       .sc <- grep("^rx__sens_central", names(.s[[1]]), value = TRUE)
-      expect_equal(as.matrix(.s[[1]][, c("central", .sc)]), as.matrix(.s[[2]][, c("central", .sc)]),
-                   tolerance = 1e-12, label = .meth)
+      expect_equal(
+        as.matrix(.s[[1]][, c("central", .sc)]),
+        as.matrix(.s[[2]][, c("central", .sc)]),
+        tolerance = 1e-12,
+        label = .meth
+      )
     }
   })
 })
