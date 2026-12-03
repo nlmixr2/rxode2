@@ -470,6 +470,14 @@
   and lhs lines returned the whole list accumulated so far, which was pasted
   per line.  The load is faster and the 80-state third-order case no
   longer overflows `paste()`.
+- An adjoint solve (`rk4s`, `dop853s`, `liblsodaadj`, ...) of a model with a
+  modeled `dur()`/`rate()` that can change during an infusion (it reads time,
+  `newind`, a covariate or a statement that does) now stops with a message
+  when the data request it (`rate = -2`/`-1`) and `durAtDoseTime`/`rateAtDoseTime`
+  is `FALSE`.  The solve re-reads such a value at each later record, the adjoint
+  reads it at the dose, so the gradient was that of a different model.  Use
+  `durAtDoseTime = TRUE` (`rateAtDoseTime = TRUE`) or forward sensitivities.
+  Solves with parameter-only `dur()`/`rate()` are unchanged.
 - `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
   precedence (`-0.5^2`) when a fixed parameter with a negative value is the
   operand of an arithmetic operator; the value is now parenthesized.
