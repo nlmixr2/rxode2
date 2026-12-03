@@ -124,6 +124,7 @@ rxTest({
       "w <- ifelse(x > 1, a, b) + ifelse(x > 1, k, a*b)",
       "z <- (1-(x>1))*(x>1)*a + (x>1)^2*b",
       "h <- 1-(1-(x>1))*a",
+      "y2 <- 1-(1-(x>1))",
       "y <- ifelse(x > 1, k, a*b)",
       "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
       sep = "\n"
@@ -137,6 +138,12 @@ rxTest({
     expect_equal(.v("y"), "a*b")
     expect_equal(.v("v"), "a*b")
     expect_equal(.v("w"), "a*b+a*(x>1)+b*(1-(x>1))")
+    expect_equal(.v("z"), "b*(x>1)+a*(1-(x>1))*(x>1)")
+    expect_equal(.v("y2"), "(x>1)")
+    # only an indicator is folded: q*A+(1-q)*A is not A at q = Inf
+    .s3 <- rxS("y3 <- q*a + (1-q)*a", TRUE)
+    .txt3 <- paste(eval(parse(text = "assign(\"rxtmp1\", y3)"), envir = .s3))
+    expect_equal(rxFromSE(.txt3), "a*q+a*(1-q)")
     .jac <- .rxJacobian(.s)
     expect_setequal(
       .jac,
