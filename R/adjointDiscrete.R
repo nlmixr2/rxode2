@@ -1423,3 +1423,174 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .ret$grad <- t(.ret$grad)
   .ret
 }
+
+#' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
+#'
+#' The solve re-reads a modeled `dur()`/`rate()` at each later data record
+#' (`durAtDoseTime = FALSE`, `rateAtDoseTime = FALSE`); the discrete adjoint
+#' reads it at the dose only.  The two agree when the value cannot change: it
+#' reads nothing but parameters (data columns with one value per subject
+#' included),
+#' directly or through other statements.  Anything else (time, a state,
+#' `newind`, a covariate column, an unknown name) counts as changing.
+#'
+#' @param mv the model variables
+#' @param evDf the event data frame
+#' @param kinds `"dur"` and/or `"rate"`: the modeled kinds that are re-read
+#'   and requested by the data (`rate` -2 / -1)
+#' @return the kinds (subset of `kinds`) whose value can change
+#' @noRd
+#' @author Matthew L. Fidler
+.rxAdjointRereadKinds <- function(mv, evDf, kinds) {
+  .exprs <- tryCatch(
+    as.list(str2lang(paste0("{\n", mv$model[["normModel"]], "\n}")))[-1L],
+    error = function(e) NULL
+  )
+  if (is.null(.exprs)) {
+    return(kinds)
+  }
+  # a time- or dose-relative function (tad0(), dosenum(), lag(), ...) reads the
+  # clock or other records, so it counts as reading time
+  .timeFuns <- c(.rxToSEDualVarFunction, "lag", "lead", "diff", "lag0", "lead0", "diff0", "first", "last")
+  .vars <- function(.x) {
+    c(all.vars(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
+  }
+  .def <- new.env(parent = emptyenv()) # name -> variables it reads
+  .roots <- list(dur = character(0), rate = character(0))
+  .add <- function(.nm, .vars, .root = FALSE) {
+    if (.root) {
+      .roots[[.nm]] <<- c(.roots[[.nm]], .vars)
+    } else {
+      .def[[.nm]] <- c(get0(.nm, envir = .def, inherits = FALSE), .vars)
+    }
+  }
+  .walk <- function(.e, .ctl) {
+    if (!is.call(.e)) {
+      return(invisible())
+    }
+    .h <- as.character(.e[[1L]])[1L]
+    if (.h %in% c("{", "(")) {
+      for (.x in as.list(.e)[-1L]) {
+        .walk(.x, .ctl)
+      }
+    } else if (.h == "if") {
+      .c <- c(.ctl, .vars(.e[[2L]]))
+      .walk(.e[[3L]], .c)
+      if (length(.e) > 3L) .walk(.e[[4L]], .c)
+    } else if (.h %in% c("=", "<-", "~")) {
+      .l <- .e[[2L]]
+      .v <- c(.ctl, .vars(.e[[3L]]))
+      if (is.name(.l)) {
+        .add(as.character(.l), .v)
+      } else if (is.call(.l) && as.character(.l[[1L]])[1L] %in% c("dur", "rate")) {
+        .add(as.character(.l[[1L]])[1L], .v, TRUE)
+      }
+    }
+    invisible()
+  }
+  for (.e in .exprs) {
+    .walk(.e, character(0))
+  }
+  # a data column that holds one value for each subject cannot change either
+  .idCol <- which(tolower(names(evDf)) == "id")[1L]
+  .ids <- if (is.na(.idCol)) rep(1L, nrow(evDf)) else evDf[[.idCol]]
+  # a missing value is filled from the neighboring records, so it is not a change
+  .oneVal <- function(.x) {
+    all(vapply(split(.x, .ids), function(.v) length(unique(.v[!is.na(.v)])) <= 1L, logical(1)))
+  }
+  # only the columns the dur()/rate() definitions can read
+  .used <- intersect(names(evDf), c(unlist(as.list(.def), use.names = FALSE), unlist(.roots, use.names = FALSE)))
+  .cols <- .used[!vapply(evDf[.used], .oneVal, logical(1))]
+  .par <- setdiff(mv$params, .cols)
+  .seen <- character(0)
+  .changes <- function(.vars) {
+    for (.v in .vars) {
+      if (.v %in% .seen) {
+        next
+      }
+      .seen <<- c(.seen, .v)
+      # a changing data column overrides a model default of the same name
+      if (.v %in% .cols) {
+        return(TRUE)
+      }
+      if (exists(.v, envir = .def, inherits = FALSE)) {
+        if (.changes(get(.v, envir = .def, inherits = FALSE))) return(TRUE)
+      } else if (!(.v %in% .par)) {
+        return(TRUE)
+      }
+    }
+    FALSE
+  }
+  Filter(
+    function(.k) {
+      .seen <<- character(0)
+      .changes(.roots[[.k]])
+    },
+    kinds
+  )
+}
+
+#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
+#'
+#' Called for an expanded adjoint model solved with an adjoint method.
+#'
+#' @param object the model
+#' @param events the event data
+#' @param ctl the solving control
+#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
+#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
+#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @noRd
+#' @author Matthew L. Fidler
+.rxAdjointAssertReread <- function(object, events, ctl) {
+  # all = TRUE keeps the covariates an imported event table hides but solves with
+  .evDf <- tryCatch(
+    if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events),
+    error = function(e) NULL
+  )
+  if (is.null(.evDf)) {
+    return(invisible(NULL))
+  }
+  # event columns are matched without case, as etTrans() does
+  .col <- function(.nm, .def) {
+    .i <- which(tolower(names(.evDf)) == .nm)[1L]
+    if (is.na(.i)) rep(.def, nrow(.evDf)) else .evDf[[.i]]
+  }
+  .rate <- .col("rate", NA_real_)
+  .ss <- .col("ss", 0)
+  .addl <- .col("addl", 0)
+  .evid <- .col("evid", 1L)
+  .amt <- .col("amt", 0)
+  .dv <- .col("dv", NA_real_)
+  # evid 0 with a nonzero amt is read as a dose; a steady-state dose keeps the
+  # rate of the dose in the solve as well, but its addl repeats are plain doses
+  .isDose <- .evid %in% c(1L, 4L) | (.evid %in% 0L & is.na(.dv) & !is.na(.amt) & .amt != 0)
+  .dose <- !is.na(.rate) & .isDose & (.ss %in% 0 | (!is.na(.addl) & .addl > 0))
+  .kinds <- c(
+    if (!isTRUE(ctl$durAtDoseTime) && any(.dose & .rate == -2)) "dur",
+    if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .rate == -1)) "rate"
+  )
+  if (length(.kinds) == 0L) {
+    return(invisible(NULL))
+  }
+  .bad <- .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+  if (length(.bad) > 0L) {
+    stop(
+      sprintf(
+        paste0(
+          "adjoint sensitivities do not support a modeled %s() that can change during ",
+          "an infusion (it reads time, a state, newind, a covariate or a statement ",
+          "that does) while %s re-reads it at each data record, as the ",
+          "adjoint reads it at the dose; set %s, or for forward sensitivities ",
+          "build the model with rxode2(model, calcSens = <parameters>) and solve it ",
+          "with a non-adjoint method"
+        ),
+        paste(.bad, collapse = "() and "),
+        paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
+        paste0(.bad, "AtDoseTime = TRUE", collapse = " and ")
+      ),
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
