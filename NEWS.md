@@ -2,7 +2,7 @@
 
 ## New features
 
-- `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.
+- `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.  A non-empty directory that is not an rxode2 cache is left untouched (with a warning) rather than emptied, and a newly created cache no longer reports a spurious "new version of rxode2" clean.
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity

@@ -236,6 +236,7 @@
 .mkCache <- function(.tmp) {
   if (!file.exists(.tmp)) {
     dir.create(.tmp, recursive = TRUE, showWarnings = FALSE)
+    writeLines("rxode2", file.path(.tmp, paste0(rxode2.md5, ".md5")))
   } else if (!file.exists(file.path(.tmp, paste0(rxode2.md5, ".md5")))) {
     if (!.cacheIsTemp) {
       packageStartupMessage("detected new version of rxode2, cleaning cache")
@@ -244,6 +245,13 @@
     dir.create(.tmp, recursive = TRUE, showWarnings = FALSE)
     writeLines("rxode2", file.path(.tmp, paste0(rxode2.md5, ".md5")))
   }
+}
+
+# TRUE when `.dir` may become the cache: absent, empty, or an rxode2 cache
+.canBeCache <- function(.dir) {
+  !dir.exists(.dir) ||
+    length(list.files(.dir, all.files = TRUE, no.. = TRUE)) == 0L ||
+    length(list.files(.dir, "\\.md5$")) > 0L
 }
 
 .cacheIsTemp <- TRUE
@@ -292,11 +300,21 @@ rxTempDir <- function() {
     .opt <- getOption("rxode2.cache.directory", .tmp)
     if (is.character(.opt) && length(.opt) == 1L && !is.na(.opt) && !(.opt %in% c("", ".")) && !identical(.opt, .tmp)) {
       # options(rxode2.cache.directory=) set after rxode2 was loaded moves the cache
-      assignInMyNamespace(".cacheIsTemp", FALSE)
-      .mkCache(.opt)
-      .tmp <- .normalizePath(.opt)
-      Sys.setenv(rxTempDir = .tmp)
-      utils::assignInMyNamespace(".rxTempDir0", .tmp)
+      if (.canBeCache(.opt)) {
+        assignInMyNamespace(".cacheIsTemp", FALSE)
+        .mkCache(.opt)
+        .tmp <- .normalizePath(.opt)
+        Sys.setenv(rxTempDir = .tmp)
+        utils::assignInMyNamespace(".rxTempDir0", .tmp)
+      } else {
+        warning(
+          "'rxode2.cache.directory' (",
+          .opt,
+          ") is a non-empty directory that is not an rxode2 cache; keeping the cache in ",
+          .tmp,
+          call. = FALSE
+        )
+      }
     }
     .mkCache(.tmp)
     options(rxode2.cache.directory = .tmp)
