@@ -56,7 +56,7 @@ rxTest({
     expect_equal(.a[[.sn("center", "eta.ka", "eta.v")]], .a[[.sn("center", "eta.v", "eta.ka")]], tolerance = 1e-8)
     expect_equal(.a[[.sn("depot", "eta.cl", "eta.v")]], .a[[.sn("depot", "eta.v", "eta.cl")]], tolerance = 1e-8)
   })
-  test_that("symmetric second order refuses replace/multiply records", {
+  test_that("symmetric second order: replace/multiply/off jumps match the full grid", {
     .full <- rxode2(.mod, calcSens = .et, calcSens2 = .et)
     .keep <- vapply(strsplit(.sens2(TRUE), "=", fixed = TRUE), `[`, "", 1L)
     .txt <- strsplit(rxNorm(.full), "\n")[[1]]
@@ -73,20 +73,16 @@ rxTest({
       )
       .d[order(.d$time, -.d$evid), ]
     }
-    for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5))) {
-      expect_error(rxSolve(.sym, .p, .d, returnType = "data.frame"), "symmetric")
-      ## events as the second argument
-      expect_error(rxSolve(.sym, .d, .p, returnType = "data.frame"), "symmetric")
-      ## a translated table carries classic codes
-      expect_error(rxSolve(.sym, .p, etTrans(.d, .sym), returnType = "data.frame"), "symmetric")
-      expect_error(rxSolve(.full, .p, .d, returnType = "data.frame"), NA)
+    .cmpFull <- function(.d) {
+      .a <- rxSolve(.full, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      .b <- rxSolve(.sym, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+      expect_gt(length(grep("_BY_.*_BY_", names(.b))), 0L)
+      for (.c in c("cp", grep("^rx__sens_", names(.b), value = TRUE))) {
+        expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-12, info = .c)
+      }
     }
-    ## compartment turn-off and ordinary doses are exact on the symmetric layout
-    .off <- .mk(2, "-depot", 0)
-    .a <- rxSolve(.full, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-    .b <- rxSolve(.sym, .p, .off, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-    for (.c in grep("_BY_.*_BY_", names(.b), value = TRUE)) {
-      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
+    for (.d in list(.mk(5, "center", 50), .mk(6, "center", 0.5), .mk(5, "depot", 20), .mk(2, "-depot", 0))) {
+      .cmpFull(.d)
     }
     expect_error(rxSolve(.sym, .p, .ev, returnType = "data.frame"), NA)
   })
@@ -107,9 +103,12 @@ rxTest({
       etaCl = 0.05,
       etaF = 0.05,
       etaAl = 0.05,
-      etaD = 0.05
+      etaD = 0.05,
+      ttsw = log(4),
+      etaSw = 0.05
     )
     .cases <- list(
+      list("mtime(tsw) <- exp(ttsw + etaSw)\ncp2 <- center*(t >= tsw)", "etaSw", .ev),
       list("f(depot) <- 1/(1+exp(-(tf+etaF)))", "etaF", .ev),
       list("alag(depot) <- exp(talag+etaAl)", "etaAl", .ev),
       list("dur(depot) <- exp(tdr+etaD)", "etaD", et(amt = 100, cmt = "depot", rate = -2) |> et(seq(0.5, 24, 1.5)))
@@ -128,6 +127,8 @@ rxTest({
       .txt <- .txt[!.isS2 | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
       .sym <- rxode2(paste(.txt, collapse = "\n"))
       expect_error(rxSolve(.sym, .pp, .c[[3]], returnType = "data.frame"), "symmetric", info = .c[[1]])
+      ## no dense jump layout is installed for the symmetric 2nd-order states
+      expect_null(.sym$eventSensInfo, info = .c[[1]])
       expect_error(rxSolve(.full, .pp, .c[[3]], returnType = "data.frame"), NA, info = .c[[1]])
     }
   })
