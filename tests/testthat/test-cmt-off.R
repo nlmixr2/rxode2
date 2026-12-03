@@ -84,5 +84,44 @@ rxTest({
         label = .meth
       )
     }
+    # cvodesadj solves the model once it has the adjoint expansion
+    .b <- .rxAdjointModel(
+      "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * central",
+      c("ka", "k"),
+      stiff = .rxAdjointMethodStiff("cvodesadj")
+    )
+    expect_no_warning(
+      .s <- rxSolve(
+        .b$model,
+        c(ka = 1, k = 0.1),
+        .d,
+        method = "cvodesadj",
+        addDosing = TRUE,
+        returnType = "data.frame"
+      )
+    )
+    .check(.s, 1e-5, "cvodesadj")
+  })
+
+  test_that("a momentum turn-off leaves the first output row alone with vv", {
+    .m <- rxode2({
+      d/dt(q) <- p
+      d/dt(p) <- -q
+    })
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 3),
+      evid = c(1, 0, 2, 0),
+      amt = c(100, 0, 0, 0),
+      cmt = c(2, 2, -2, 2)
+    )
+    expect_no_warning(
+      .s <- rxSolve(.m, .d, method = "vv", addDosing = TRUE, returnType = "data.frame")
+    )
+    expect_identical(.s$time, c(0, 1, 3))
+    expect_identical(.s$q[1], 0)
+    expect_identical(.s$p[c(1, 3)], c(100, 0))
+    .exact <- 100 * c(sin(1), cos(1), sin(2))
+    expect_lt(max(abs(c(.s$q[2], .s$p[2], .s$q[3]) / .exact - 1)), 1e-4)
   })
 })
