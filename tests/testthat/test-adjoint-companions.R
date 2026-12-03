@@ -276,5 +276,26 @@ rxTest({
     .hv <- as.vector(.H %*% .w)
     .ref <- c(.g[grepl("^o_rx__hvpOy_", names(.g))], .g[grepl("^o_rx__hvpOp_", names(.g))])
     expect_equal(unname(.hv), unname(.ref), tolerance = 1e-10)
+    # hess = 1 restricts the full companion's Hessian to rows and columns, keeping
+    # every equation's terms: (depot, ka, cl, v) are full indices 1, 3, 4, 5
+    .gx <- .ev(.x$vjpText, .in)
+    .ux <- .gx[grepl("^o_rx__hessO_", names(.gx))]
+    .abx <- do.call(
+      rbind,
+      lapply(strsplit(sub("^o_rx__hessO_([0-9]+)_([0-9]+)__$", "\\1,\\2", names(.ux)), ","), as.integer)
+    ) +
+      1L
+    .map <- c(1L, 3L, 4L, 5L)
+    expect_equal(unname(.ux), .H[cbind(.map[.abx[, 1]], .map[.abx[, 2]])], tolerance = 1e-10)
+  })
+
+  test_that("hess must be a state count whose leading states do not read the later ones", {
+    .m <- rxode2("d/dt(depot) = -ka*depot\nd/dt(center) = ka*depot - cl/v*center")
+    expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 3L), "hess")
+    expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 1.5), "hess")
+    expect_error(.rxAdjointExpand(.m, "ka", vjp = TRUE, hvp = "ka", hess = 0L), "hess")
+    .m2 <- rxode2("d/dt(a) = -ka*a + k21*b\nd/dt(b) = ka*a - k21*b")
+    expect_error(.rxAdjointExpand(.m2, "ka", vjp = TRUE, hvp = "ka", hess = 1L), "later states")
+    expect_true(length(.rxAdjointExpand(.m2, "ka", vjp = TRUE, hvp = "ka", hess = 2L)$pairXText) > 0L)
   })
 })
