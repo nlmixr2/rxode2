@@ -879,7 +879,20 @@ rxTest({
     expect_true(all(c("extraDosing", .gpuNames) %in% names(.est)))
     expect_equal(attr(.est, "gpuBatch"), 512L)
     .fixedOf <- function(e) {
-      .nm <- c("indLinExpCache", "indLinWork", "ros4Work", "extraDosing", .gpuNames, "subjConst")
+      .nm <- c(
+        "indLinExpCache",
+        "indLinWork",
+        "ros4Work",
+        "extraDosing",
+        .gpuNames,
+        "subjConst",
+        "gInfusionRate",
+        "invCdfMemo",
+        "adjointWork",
+        "adjointSsState",
+        "gomega",
+        "gsigma"
+      )
       sum(vapply(e[intersect(names(e), .nm)], as.numeric, numeric(1)))
     }
     ## memory a chunk of n subjects needs: its slot buffers are sized for n
