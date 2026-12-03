@@ -492,7 +492,8 @@
   and differentiates a steady-state period with the covariates of its dose record,
   as the steady-state solve does.  It read them at the period's own times, so a
   covariate that changes inside the period gave wrong sensitivities after an
-  `ss = 1` (or `ss = 2`) dose.
+  `ss = 1` (or `ss = 2`) dose.  A continuous or full-interval steady-state
+  infusion after the first record read them at time 0 or at the first record.
 - Loading a model into symengine (`rxS()`) no longer builds text that grows
   with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
   and lhs lines returned the whole list accumulated so far, which was pasted

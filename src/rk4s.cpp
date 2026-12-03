@@ -8063,12 +8063,14 @@ static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase,
 // Jacobians ftx = d f_t / dy, ftp = d f_t / dp by the forward's difference in t of F_X / F_p, and
 // ybar += ftx^T r, mu += ftp^T r with r = sum_i h rd_i rhsbar_i.
 static inline void rksFtJac(int cSub, double t0, const double *y0, int nBase, int np, int fxOff, int fpOff,
-                            double *Ascratch, int eff, rx_solving_options_ind *ind, double *ftx, double *ftp) {
+                            double *Ascratch, int eff, rx_solving_options_ind *ind, double *ftx, double *ftp,
+                            rxAdjHeapVec &work) {   // work: the caller's, reused across steps
   double t1, t2; rksFtTimes(t0, &t1, &t2);
-  rxAdjHeapVec fx2, fp2;
-  rxAdjResize(fx2, (size_t)nBase * nBase); rxAdjResize(fp2, (size_t)nBase * np);
+  size_t nx = (size_t)nBase * nBase;
+  if (work.size() < nx + (size_t)nBase * np) rxAdjResize(work, nx + (size_t)nBase * np);
+  double *fx2 = work.data(), *fp2 = fx2 + nx;
   rk4s_eval_jac(cSub, t1, y0, nBase, np, fxOff, fpOff, Ascratch, eff, ind, ftx, ftp);
-  rk4s_eval_jac(cSub, t2, y0, nBase, np, fxOff, fpOff, Ascratch, eff, ind, fx2.data(), fp2.data());
+  rk4s_eval_jac(cSub, t2, y0, nBase, np, fxOff, fpOff, Ascratch, eff, ind, fx2, fp2);
   for (int q = 0; q < nBase * nBase; ++q) ftx[q] = (fx2[q] - ftx[q]) / (t2 - t1);
   for (int q = 0; q < nBase * np; ++q) ftp[q] = (fp2[q] - ftp[q]) / (t2 - t1);
 }
@@ -8384,6 +8386,7 @@ struct rk4sSsIc {
     if (P.rosen) { P.Wf.assign(P.N*nfx, 0.0); P.pivf.assign(P.N*nBase, 0); }
     if (P.rosen && rksHasFt(Tss)) { rxAdjAssign(P.Ftx, P.N*nfx, 0.0); rxAdjAssign(P.Ftp, P.N*nfp, 0.0); }
     if (P.implicitRK) { int sn = sN*nBase; P.Mf.assign(P.N*(size_t)sn*sn, 0.0); P.Mpiv.assign(P.N*sn, 0); }
+    rxAdjHeapVec ftWork;
     for (size_t n = 0; n < P.N; ++n) {
       double h = R->h[n];
       for (int i = 0; i < sN; ++i) {
@@ -8394,7 +8397,7 @@ struct rk4sSsIc {
       }
       if (!P.Ftx.empty())
         rksFtJac(cSub, R->t0[n], &R->a[(n*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind,
-                 &P.Ftx[n*nfx], &P.Ftp[n*nfp]);
+                 &P.Ftx[n*nfx], &P.Ftp[n*nfp], ftWork);
       if (P.rosen) {
         double invhg = 1.0/(h*Tss.gamma); const double *Jn = &R->J[n*nfx];
         double *Wn = &P.Wf[n*nfx]; int *pn = &P.pivf[n*nBase];
@@ -8694,7 +8697,8 @@ struct rk4sSsIc {
     // ss=2 superposition matrix S2
     if (ss2ContY && ss2Steps && !ss2Steps->empty()) {          // continuous ss=2: linear solve
       std::vector<double> J2(nBase*nBase), FP2(nBase*np); std::vector<int> piv2(nBase);
-      rk4s_eval_jac(cSub, rec.t0.empty()?0.0:rec.t0[0], ss2ContY, nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, J2.data(), FP2.data());
+      auto jac2 = [&]() { rk4s_eval_jac(cSub, rec.t0.empty()?0.0:rec.t0[0], ss2ContY, nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, J2.data(), FP2.data()); };
+      if (ss2Rec_) { rk4sNewindScope _ni(ind, *ss2Rec_); jac2(); } else jac2();   // on the ss=2 record's clock
       if (luFactor(J2.data(), nBase, piv2.data())) {
         S2.assign((size_t)nBase*np, 0.0);
         for (int k = 0; k < nBase; ++k) { std::vector<double> z(nBase,0.0); z[k]=1.0; luSolveT(J2.data(), nBase, piv2.data(), z.data());
@@ -8791,6 +8795,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   int jyOff = op->adjJyOff, njy = nfx*nBase; std::vector<double> Jy;   // dJ/dy = f'' (nonlinear)
   if (jyOff >= 0) Jy.resize(nStep*njy);
   bool ft = rksHasFt(T); std::vector<double> Ftx(ft ? nStep*nfx : 0), Ftp(ft ? nStep*nfp : 0), ftr(nBase);
+  rxAdjHeapVec ftWork;
   for (size_t n = 0; n < nStep; ++n) {
     double h = rec.h[n], invhg = 1.0/(h*T.gamma); const double *Jn = &rec.J[n*nfx];
     double *Wn = &Wf[n*nfx]; int *pn = &pivf[n*nBase];
@@ -8804,7 +8809,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       if (i == 0 && jyOff >= 0) for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q];
     }
     if (ft) rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,
-                     &Ftx[n*nfx], &Ftp[n*nfp]);
+                     &Ftx[n*nfx], &Ftp[n*nfp], ftWork);
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
@@ -8970,6 +8975,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   int jpOff = op->adjJpOff, jyOff = op->adjJyOff, njp = nfx*np, njy = nfx*n;
   std::vector<double> Ascratch(eff, 0.0);
   std::vector<rksStepPre> pre(nStep);
+  rxAdjHeapVec ftWork;
   for (size_t nn = 0; nn < nStep; ++nn) {
     rksStepPre &P = pre[nn]; P.method = rec.method[nn]; rksTableau Tm = rksGetTableau(P.method);
     int s = Tm.s; P.s = s; P.rosen = Tm.rosenbrock; P.h = rec.h[nn]; P.aOff = rec.aOff[nn];
@@ -8981,7 +8987,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     }
     if (Tm.rosenbrock && rksHasFt(Tm)) {
       rxAdjResize(P.Ftx, nfx); rxAdjResize(P.Ftp, nfp);
-      rksFtJac(cSub, rec.t0[nn], &rec.a[P.aOff], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, P.Ftx.data(), P.Ftp.data());
+      rksFtJac(cSub, rec.t0[nn], &rec.a[P.aOff], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, P.Ftx.data(), P.Ftp.data(), ftWork);
     }
     if (Tm.rosenbrock) {
       double invhg = 1.0/(P.h*Tm.gamma); const double *Jn = &rec.J[rec.JOff[nn]];
@@ -9272,8 +9278,11 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     // row k = e_k^T (-J^{-1}) df/dp = -(J^{-T} e_k)^T df/dp, so LU-factor J once
     // and luSolveT(e_k) gives (J^{-1})_{k,:}.  Downstream S2 handling is identical.
     std::vector<double> J2(nBase * nBase), FP2(nBase * np); std::vector<int> piv2(nBase);
-    rk4s_eval_jac(cSub, rec.t0.empty() ? 0.0 : rec.t0[0], ss2ContY, nBase, np,
-                  fxOff, fpOff, Ascratch.data(), eff, ind, J2.data(), FP2.data());
+    auto jac2 = [&]() {
+      rk4s_eval_jac(cSub, rec.t0.empty() ? 0.0 : rec.t0[0], ss2ContY, nBase, np,
+                    fxOff, fpOff, Ascratch.data(), eff, ind, J2.data(), FP2.data());
+    };
+    if (ss2Rec) { rk4sNewindScope _ni(ind, *ss2Rec); jac2(); } else jac2();   // on the ss=2 record's clock
     if (luFactor(J2.data(), nBase, piv2.data())) {
       S2.assign((size_t)nBase * np, 0.0);
       for (int k = 0; k < nBase; ++k) {
@@ -9717,6 +9726,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (!ss2Active) {
             ss2Active = true; ss2Cont = true;
             ss2ContY.assign(_adjSS2peak.begin(), _adjSS2peak.end());
+            ss2Rec.ni = ind->_newind; ss2Rec.ssT = xout; ss2Rec.ssIdx = i;
           }
           ss2Steps.push_back(rec.nStep());
           { rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = -1; _d.amt = 0.0; _d.type = 10; doseRec.push_back(_d); }
@@ -9757,7 +9767,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           // Y_ss; the IC sensitivity is a -J^{-1} df/dp linear solve.
           rk4s_ss1Ev _e; _e.step = rec.nStep();
           if (_e.step == 0 && !ssActive && !ssCont) { ssCont = true; rxAdjAssign(ssContY, yp, yp + eff); }
-          else { _e.kind = 2; rxAdjAssign(_e.y, yp, yp + eff); }
+          else { _e.kind = 2; rxAdjAssign(_e.y, yp, yp + eff); _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i; }
           ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
           _adjSSinfKind = 0;
         }

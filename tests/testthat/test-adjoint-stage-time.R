@@ -28,7 +28,17 @@ rxTest({
         .txt <- .cases[[.cn]]
         .ref <- .adjFd(.txt, .ev, .p, covsInterpolation = .ip)
         .sc <- max(abs(unlist(.ref)))
-        for (.m in c("ros4s", "ros43s", "ros6s", "radauiia5s", "sdirk43s", "dop853s+ros4s")) {
+        for (.m in c(
+          "ros4s",
+          "ros43s",
+          "ros6s",
+          "radauiia5s",
+          "sdirk43s",
+          "gauss6s",
+          "iiic6s",
+          "geng5s",
+          "dop853s+ros4s"
+        )) {
           .a <- rxSolveAdjointRk4(
             .txt,
             .ev,
@@ -50,4 +60,35 @@ rxTest({
       })
     }
   }
+
+  # A fast absorption (ka = 30) makes compositeStiff() pick ros4 for the longer
+  # intervals, so the composite's Rosenbrock steps carry the df/dt term (central
+  # only: depot empties to ~0, where the reference is finite-difference noise)
+  test_that("discrete adjoint: dop853s+ros4s takes the df/dt term on its ros4 steps", {
+    skip_on_cran()
+    .ps <- .p
+    .ps["lka"] <- log(30)
+    for (.cn in names(.cases)) {
+      .txt <- .cases[[.cn]]
+      .ref <- .adjFd(.txt, .ev, .ps, covsInterpolation = "linear")
+      .sc <- max(abs(unlist(.ref)))
+      .a <- rxSolveAdjointRk4(
+        .txt,
+        .ev,
+        params = .ps,
+        calcSens = names(.ps),
+        method = "dop853s+ros4s",
+        atol = 1e-10,
+        rtol = 1e-10,
+        covsInterpolation = "linear"
+      )
+      for (.s in grep("^rx__sens_central_", names(.ref), value = TRUE)) {
+        expect_lt(
+          max(abs(.a[[.s]] - .ref[[.s]])) / max(abs(.ref[[.s]]), 1e-3 * .sc),
+          1e-6,
+          label = paste(.cn, .s)
+        )
+      }
+    }
+  })
 })
