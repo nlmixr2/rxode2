@@ -465,13 +465,6 @@
 
 ## Bug fixes
 
-- While the solver integrates, an `addl` repeat without covariate values of
-  its own is interpolated across, as a record pushed while solving is: at the
-  repeat's exact time a linear covariate read the previous record's value
-  (locf fill of the repeat's NA), so `addl` dosing solved differently from the
-  same doses given as data records (rk4 1.2e-4 in the state, dop853 2e-8;
-  forward and adjoint sensitivities alike).  The dose, `f()` and `alag()` at
-  the repeat still read it as `addlCovAtTime` says.
 - `rxFixPop()` no longer produces `--0.3` (a syntax error) or a changed
   precedence (`-0.5^2`) when a fixed parameter with a negative value is the
   operand of an arithmetic operator; the value is now parenthesized.
@@ -897,6 +890,12 @@
 
 ### Solving
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is now interpolated across, as a record pushed while solving is.  At
+  the repeat's exact time a linear covariate read the previous record's value,
+  so `addl` dosing (and its forward and adjoint sensitivities) solved
+  differently from the same doses given as data records.  The dose, `f()` and
+  `alag()` at the repeat still read it as `addlCovAtTime` says.
 - `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
   events, parameters and residual draws, and keeps at most two chunks per
   daemon in flight, instead of sending every task (and the task function's
