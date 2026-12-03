@@ -579,6 +579,7 @@ SEXP _rxTestThreadIdSlots(SEXP ptrs);
 SEXP _rxTestDfWalkSlots(SEXP ptrs, SEXP doDose);
 SEXP _rxTestDfKeepSlots(SEXP ptrs, SEXP doDose, SEXP lvlName);
 SEXP _rxTestDfRefusedSlot(SEXP ptrs);
+SEXP _rxTestEtTranForModel(SEXP inData, SEXP obj);
 SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS, SEXP ncmtS,
                                SEXP oralS, SEXP ndiffS, SEXP fmtS);
 SEXP _rxode2_rxode2Ptr(void) {
@@ -1072,6 +1073,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxTestDfWalkSlots", (DL_FUNC) &_rxTestDfWalkSlots, 2},
     {"_rxTestDfKeepSlots", (DL_FUNC) &_rxTestDfKeepSlots, 3},
     {"_rxTestDfRefusedSlot", (DL_FUNC) &_rxTestDfRefusedSlot, 1},
+    {"_rxTestEtTranForModel", (DL_FUNC) &_rxTestEtTranForModel, 2},
     {"_rxTestLinCmtScaleUpgrade", (DL_FUNC) &_rxTestLinCmtScaleUpgrade, 7},
     {"_rxode2_iniDparserPtr", (DL_FUNC) &_rxode2_iniDparserPtr, 1},
     {"_iniPreciseSumsPtr", (DL_FUNC) &iniPreciseSumsPtr, 1},
