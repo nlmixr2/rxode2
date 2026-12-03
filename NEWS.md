@@ -603,8 +603,9 @@
 - Two switches at the same moving time are no longer counted twice.  The same
   time written two ways (`t >= exp(ltsw)` and `t >= sqrt(exp(2 * ltsw))`, or an
   `mtime()` and a separate `t >= g`) jumps once.  When another switch falls at
-  the moving time but does not move with it (a fixed `t >= 2`, a time that moves
-  differently), the solve fails with a reason instead of adding both jumps.
+  the moving time but does not move with it (a fixed `t >= 2` or `t - 2 >= 0`, a
+  time that moves differently), the solve fails with a reason instead of adding
+  both jumps.
 
 - A subject's failed-solve reason now has a second word (`errExt`, a new last
   field of `rx_solving_options_ind`; existing bit values unchanged).  Bit 2^30
