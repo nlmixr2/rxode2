@@ -471,6 +471,11 @@
 
 ## Bug fixes
 
+- Loading a model into symengine (`rxS()`) no longer builds text that grows
+  with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
+  and lhs lines returned the whole list accumulated so far, which was pasted
+  per line.  The load is faster and the 80-state third-order case no
+  longer overflows `paste()`.
 - An adjoint solve (`rk4s`, `dop853s`, `liblsodaadj`, ...) of a model with a
   modeled `dur()`/`rate()` that can change during an infusion (it reads time,
   `newind`, a covariate or a statement that does) now stops with a message

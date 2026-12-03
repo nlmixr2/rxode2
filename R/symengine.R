@@ -2025,6 +2025,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       )
     }
   }
+  # every line's result is pasted by .rxToSECurlyBrace() but never used; an
+  # assign() result here would be the list/vector accumulated so far, making the
+  # pasted text grow with the square of the number of lines
+  invisible(NULL)
 }
 
 .rxToSESquareBracket <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
