@@ -341,6 +341,66 @@ rxTest({
       expect_equal(cStateRep$params, ref$params)
     })
 
+    # A restore allocates its subjects' dv, cens, limit, covariate and
+    # parameter arrays and frees them with the solve's state, and frees the
+    # factor lines it replaces, so restores and replays can repeat.
+    leakMod <- rxode2({
+      cl <- exp(tcl) * wt / 70
+      v <- exp(tv)
+      d / dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+    leakEv <- data.frame(
+      id = rep(1:2, each = 5),
+      time = rep(c(0, 1, 2, 4, 8), 2),
+      amt = rep(c(100, 0, 0, 0, 0), 2),
+      evid = rep(c(1L, 0L, 0L, 0L, 0L), 2),
+      dv = rep(c(NA, 4, 3, 2, 1), 2),
+      cens = rep(c(0L, 0L, 0L, 0L, 1L), 2),
+      limit = NA_real_,
+      wt = rep(60:64, 2) + rep(c(0, 10), each = 5)
+    )
+    leakTheta <- c(tcl = log(4), tv = log(20))
+    leakRef <- rxSolve(leakMod, leakTheta, leakEv)
+    leakFile <- tempfile(fileext = ".rxbin")
+    rxSolve(leakMod, leakTheta, leakEv, serializeFile = leakFile)
+
+    test_that("restores and C-state replays can repeat", {
+      leakBundle <- .rxReadStateBundle(leakFile)
+      for (.i in 1:3) {
+        expect_true(rxLoadState(leakFile))
+        expect_equal(
+          as.data.frame(cStateSolve(leakMod, leakBundle, params = leakTheta)),
+          as.data.frame(leakRef)
+        )
+      }
+    })
+
+    test_that("rxSolveFree() releases the arrays a failed restore kept", {
+      # cut by one byte, the stream fails in its last section, after the
+      # restore has kept each subject's dv, cens, limit, covariate and
+      # parameter arrays (5 for each of the 2 subjects) and before the solve
+      # counts as set up
+      .bundle <- .rxReadStateBundle(leakFile)
+      .st <- .bundle$cState
+      expect_identical(
+        tryCatch(rxRestoreState_(.st[-length(.st)]), error = conditionMessage),
+        "rxRestoreState: read error reading indLin (EOF)"
+      )
+      expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), 10L)
+      expect_true(rxSolveFree())
+      expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), 0L)
+      expect_true(rxLoadState(leakFile))
+      expect_equal(
+        as.data.frame(cStateSolve(leakMod, .bundle, params = leakTheta)),
+        as.data.frame(leakRef)
+      )
+      expect_equal(
+        as.data.frame(rxSolve(leakMod, leakTheta, leakEv)),
+        as.data.frame(leakRef)
+      )
+    })
+
     # indLin() forcing: op->indLin is the convergence set the Picard iteration
     # indexes with, and it is built from mv$indLin[[4]] only on a full setup.
     indLinMod <- suppressMessages(rxode2({

@@ -125,6 +125,7 @@ int ssNotConv_global = 0;
 // rxSolveFree()
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
+extern "C" void rxRestoreFreeOwned(void);
 RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 static void rxSolveUnlockObj() {
@@ -3615,6 +3616,11 @@ LogicalVector rxSolveFree(){
     // Only the main thread should be freeing the solver.
     return LogicalVector::create(false);
   }
+  // the per-subject arrays a restored state allocated (rxSerialize.cpp),
+  // released even when no solve is set up: a restore that stops part way
+  // has kept them without setting _globals.alloc, and its subjects are not
+  // read again until a setup or restore points them at new arrays
+  rxRestoreFreeOwned();
   _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();
