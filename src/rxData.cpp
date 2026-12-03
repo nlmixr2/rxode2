@@ -80,7 +80,8 @@ extern "C" void ensureRworkPool(int nCores, int lrw, int liw);
 //#include "seed.h"
 
 SEXP rxSaveState_();         // defined in rxSerialize.cpp
-SEXP rxRestoreState_(SEXP pathSexp);      // defined in rxSerialize.cpp
+SEXP rxRestoreStateRaw(SEXP rawSexp);    // defined in rxSerialize.cpp
+void rxLinCmtScaleWarn(void);            // the restore's deferred warning
 bool rxIsSerializeFile_(SEXP pathSexp);   // defined in rxSerialize.cpp
 #include "rxPrintfFormat.h"
 extern "C" void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
@@ -125,6 +126,7 @@ int ssNotConv_global = 0;
 // rxSolveFree()
 RObject rxSolveFreeObj=R_NilValue;
 LogicalVector rxSolveFree();
+extern "C" void rxRestoreFreeOwned(void);
 RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 static void rxSolveUnlockObj() {
@@ -327,7 +329,11 @@ bool rxIs_list(const RObject &obj, std::string cls){
     }
     rx_solve* rx = getRxSolve_();
     if (hasDf && (cls == "rx.event" || cls == "event.data.frame")){
-      if (classattr[0] == "rxEtTran"){
+      // an "rxEtTran" table whose translation list is missing or short is
+      // checked by its column names, like any data frame
+      SEXP etLst = Rf_getAttrib(classattr, Rf_install(".rxode2.lst"));
+      if (classattr[0] == "rxEtTran" && TYPEOF(etLst) == VECSXP &&
+          Rf_xlength(etLst) > RxTrans_maxShift){
         rxcEvid = 2;
         rxcTime = 1;
         rxcAmt  = 3;
@@ -3606,6 +3612,14 @@ extern "C" void ensureExtraDosingC(int ncores) {
 
 void resetFkeep();
 static void rxSolveFreeAlloc(rx_solve *rx);
+
+// Frees rxode2's own copy of linCmtScale (rxLinCmtScaleSet(), or the one
+// rxRestoreStateRaw() read).
+static void rxLinCmtScaleFree(rx_solve *rx) {
+  if (rx->linCmtScale != NULL) free(rx->linCmtScale);
+  rx->linCmtScale = NULL;
+}
+
 //' Free the C solving/parsing information.
 //'
 //' Take the ODE C system and free it.
@@ -3619,6 +3633,11 @@ LogicalVector rxSolveFree(){
     // Only the main thread should be freeing the solver.
     return LogicalVector::create(false);
   }
+  // the per-subject arrays a restored state allocated (rxSerialize.cpp),
+  // released even when no solve is set up: a restore that stops part way
+  // has kept them without setting _globals.alloc, and its subjects are not
+  // read again until a setup or restore points them at new arrays
+  rxRestoreFreeOwned();
   _rxSsHold.clear();
   _rxode2_udfReset();
   resetFkeep();
@@ -3626,6 +3645,9 @@ LogicalVector rxSolveFree(){
   // fails during setup does not leave the model locked or leak buffers
   rxSolveUnlockObj();
   rx_solve* rx = getRxSolve_();
+  // freed even when the solve set up nothing else: a setup that stops
+  // after copying it has not set _globals.alloc
+  rxLinCmtScaleFree(rx);
   // Free per-individual owned arrays over the whole subject array, since
   // nsub/nsim may not describe it after a partial setup
   int _nInd = 0;
@@ -3650,8 +3672,6 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
   // Free the solve id order
   if (rx->par_sample != NULL) free(rx->par_sample);
   rx->par_sample=NULL;
-  // linCmtScale points into an R vector (via REAL()), never malloc'd -- just null it
-  rx->linCmtScale = NULL;
   if (_globals.ordId != NULL) free(_globals.ordId);
   _globals.ordId = rx->ordId = NULL;
   // Free the omega info
@@ -3685,6 +3705,23 @@ static void rxSolveFreeAlloc(rx_solve *rx) {
   rxOptionsIni();// realloc f77 lsoda cache
   rxClearFuns(); // Assign all the global ODE solving functions to NULL pointers
   gFree();// Frees all the global pointers
+}
+
+// Gives rx->linCmtScale a copy of rxControl(linCmtScale=) that rxode2 owns,
+// so rxSolveFree() and rxRestoreStateRaw() can free it: a pointer into the R
+// vector would outlive it once the control list is garbage collected.  The
+// copy always has RX_LINCMT_SCALE_N (7) entries, the length rxControl()
+// gives it, which is what the serializer writes.
+static void rxLinCmtScaleSet(rx_solve *rx, SEXP scale) {
+  rxLinCmtScaleFree(rx);
+  rx->linCmtScale = (double*)rxMemCalloc(fixed, RX_LINCMT_SCALE_N, sizeof(double));
+  if (rx->linCmtScale == NULL) {
+    rxSolveFree();
+    stop(_("memory for 'linCmtScale' could not be allocated"));
+  }
+  R_xlen_t n = Rf_xlength(scale);
+  if (n > RX_LINCMT_SCALE_N) n = RX_LINCMT_SCALE_N;
+  memcpy(rx->linCmtScale, REAL(scale), (size_t)n * sizeof(double));
 }
 
 
@@ -4252,11 +4289,14 @@ static inline void rxEv1SetKeep(List &tmpL) {
   keepFcovType = keep0[1];
 }
 
-// No class is "rxEtTrans" (a translated table is "rxEtTran"), so every data
-// frame, translated or not, goes through etTransR(): it re-translates a
-// table made for another model and returns one made for this model as it
-// is.  Skipping translated tables here would solve one made for another
-// model with that model's layout.
+// Translates a data frame for model obj with etTransR() and reads the
+// translation's ids, keep covariates and columns.  etTransR() hands back a
+// table already translated for obj as it is and translates any other one,
+// including a table translated for another model, whose columns and covariate
+// positions follow that model.  It is called for obj's own table too: the
+// Rcpp export it reaches syncs R's random number state, so the call is part
+// of a seeded rxSolve()'s random numbers, and skipping it would change what
+// a seeded solve draws from an already translated table.
 static inline void rxEv1UpdateDf(const RObject &obj, const List &rxControl,
                                  RObject &ev1, rxSolve_t* rxSolveDat,
                                  rx_solve *rx, Function &etTransR) {
@@ -4384,7 +4424,7 @@ static inline void rxSolve_ev1Update(const RObject &obj,
   if (rxIs(ev1, "rxEt")) {
     rxEv1UpdateRxEt(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
-  if (rxIs(ev1, "data.frame") && !rxIs(ev1, "rxEtTrans")) {
+  if (rxIs(ev1, "data.frame")) {
     rxEv1UpdateDf(obj, rxControl, ev1, rxSolveDat, rx, etTransR);
   }
   rx->hasFactors=0;
@@ -7319,7 +7359,7 @@ static void rxRawRestoreModel(const List &mvRaw, const List &rxControl,
       op->linCmtLagMask = rxLinCmtLagMask(mvRaw, op->linOffset, op->numLin);
       op->linCmtOriginMask = rxLinCmtOriginMask(mvRaw, op->linOffset, op->numLin);
     }
-    // rxRestoreState_() frees the globals, so this has to be rebuilt here
+    // rxRestoreStateRaw() frees the globals, so this has to be rebuilt here
     // exactly as linCmtLagMask above is
     rxLoadAlagCmt(mvRaw, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
     // rxSolve(ssCmt=) is set by the solve, not the saved state
@@ -7382,16 +7422,28 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
 
   // Take the model variables BEFORE the restore.  rxModelVars_() can run R --
   // a model that came from another package and no longer validates is
-  // re-parsed here -- and nothing that runs R belongs between rxRestoreState_()
+  // re-parsed here -- and nothing that runs R belongs between rxRestoreStateRaw()
   // and the solve it set up.  This is also the order the ordinary rxSolve_()
   // path uses: model vars first, then op.
   List mvRaw = rxModelVars_(obj);
 
   // Restore the pre-integration solve state from binary file.
-  // rxRestoreState_ calls rxSolveFreeC() (which clears ODE function pointers),
+  // rxRestoreStateRaw calls rxSolveFreeC() (which clears ODE function pointers),
   // then rebuilds inds_global via rxOptionsIniEnsure and populates per-subject data.
-  rxRestoreState_(rawObj);
-  // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreState_.
+  // Under unwindProtect, so a refusal's Rf_error() unwinds as a C++ exception
+  // and releases mvRaw rather than leaking it past this frame; a C++ exception
+  // is carried out of R_UnwindProtect's C frame and rethrown here.
+  std::exception_ptr restoreErr;
+  Rcpp::unwindProtect([&]() -> SEXP {
+    try {
+      rxRestoreStateRaw(rawObj);
+    } catch (...) {
+      restoreErr = std::current_exception();
+    }
+    return R_NilValue;
+  });
+  if (restoreErr) std::rethrow_exception(restoreErr);
+  // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreStateRaw.
   // rxUpdateFuns sets rx->subjects = inds_global (same pointer restored above).
   rxAssignPtr(SEXP(obj));
 
@@ -7414,7 +7466,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   }
 
   // Mirror the setup calls that rxSolve_ does before rxSolve_finalize.
-  // rxRestoreState_ rebuilds op (including op->neq and op->cores) and
+  // rxRestoreStateRaw rebuilds op (including op->neq and op->cores) and
   // inds_global, but the thread-local pools are not serialized and must
   // be re-created here.
   {
@@ -7426,8 +7478,14 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rxRawGpuClaim(mvRaw, op);
   }
 
-  return rxSolve_finalize(obj, rxControl, specParams, extraArgs,
-                          params, events, inits, &rxSolveDat);
+  RObject ret = rxSolve_finalize(obj, rxControl, specParams, extraArgs,
+                                 params, events, inits, &rxSolveDat);
+  // the restore's warning, given once the solve has returned, since R code a
+  // calling handler runs could solve again and replace the restored state;
+  // under warn = 2 its error comes after a finished solve, as on rxSolve()'s
+  // path, which collects warnings and gives them after the solve
+  rxLinCmtScaleWarn();
+  return ret;
 }
 extern "C" int solveMethodThreadSafe(rx_solving_options* op) {
   int stiff = op->stiff;
@@ -7732,8 +7790,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rx->linCmtSuspect = asDouble(rxControl[Rxc_linCmtSuspect], "linCmtSuspect");
     rx->linCmtForwardMax = asInt(rxControl[Rxc_linCmtForwardMax], "linCmtForwardMax");
 
-    // linCmtScale is read-only during parallel solving; shared pointer is safe
-    rx->linCmtScale = REAL(rxControl[Rxc_linCmtScale]);
+    // read-only while solving, so the threads share one copy
+    rxLinCmtScaleSet(rx, rxControl[Rxc_linCmtScale]);
 
     rx->needSort = as<int>(rxSolveDat->mv[RxMv_needSort]);
     rx->nMtime = as<int>(rxSolveDat->mv[RxMv_nMtime]);
