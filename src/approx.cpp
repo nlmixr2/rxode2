@@ -354,7 +354,8 @@ static inline double rxApproxCov(double t, double *y, int is_locf,
 // drawn from may be unsorted or solving on another thread, and a pushed record
 // is not sorted into ix yet when its lag is evaluated.
 static inline double rxApproxCovData(double t, int k, int is_locf,
-                                     rx_solving_options *op, rx_solving_options_ind *indSample) {
+                                     rx_solving_options *op, rx_solving_options_ind *indSample,
+                                     const int *addl = NULL) {
   int n = indSample->n_all_times_orig;
   double *y = indSample->cov_ptr + n*k;
   double *at = indSample->all_times;
@@ -363,7 +364,7 @@ static inline double rxApproxCovData(double t, int k, int is_locf,
   return rx_approxP(t, y, is_locf, n, n, NULL, rxTteDvs(indSample), op, [at, evid](int i) {
     return (i > 0 && (isEvidModeledRateStop(evid[i]) ||
                       isEvidModeledDurationStop(evid[i]))) ? at[i-1] : at[i];
-  });
+  }, addl);
 }
 
 // Whether the model function running now is one the solver calls while it
@@ -430,10 +431,17 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
 // The addl repeats (ind->addlParent) that have no covariate values of their own
 // while the model is evaluated inside a step: the solver integrating toward a
 // record, or an adjoint method's step (both passes).  At the record itself,
-// f(), alag() and the dose read a repeat as addlCovAtTime says (NULL).
-static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_options *op) {
+// f(), alag() and the dose read a repeat as addlCovAtTime says (NULL), as do
+// the output walk and a steady-state solve.  of: the subject whose records are
+// read (a resampled covariate's donor), ind by default.  cvodesadj (221),
+// liblsodaadj (202) and abs (208) mark no step in their backward pass, so they
+// keep reading the repeat in both passes.
+static inline const int *rxAddlNoValue(rx_solving_options_ind *ind, rx_solving_options *op,
+                                       rx_solving_options_ind *of = NULL) {
+  if (ind->inLhs || !ISNA(ind->ssTime)) return NULL;
+  if (op->stiff == 202 || op->stiff == 208 || op->stiff == 221) return NULL;
   bool inStep = rxIntegratingToRecord(ind) || (op->stiff >= 200 && rxAdjStepT0 != rxAdjStepT1);
-  return inStep ? ind->addlParent : NULL;
+  return inStep ? (of == NULL ? ind : of)->addlParent : NULL;
 }
 
 // Covariate k of a sampled subject just before (side < 0) or just after
@@ -1005,7 +1013,8 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // keeps reading at t (not rxAdjStepCovTime()).
             int side = rxStepCovSide(t, is_locf, idx, ind, op);
             ind->par_ptr[op->par_cov[k]-1] = (side == 0) ?
-              rxApproxCovData(t, k, is_locf, op, indSample) :
+              rxApproxCovData(t, k, is_locf, op, indSample,
+                              rxAddlNoValue(ind, op, indSample)) :
               rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
             continue;
           } else {
@@ -1063,7 +1072,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // data time impute on the data records' times (#1584).  A record
             // with no value of its own does too: filling it along the sorted
             // records would read a lagged dose at its arrival.
-            double v = rxApproxCovData(tc, k, is_locf, op, indSample);
+            double v = rxApproxCovData(tc, k, is_locf, op, indSample, addlI);
             if (!isSameTimeOp(v, par_ptr[op->par_cov[k]-1])) ind->cacheME=0;
             par_ptr[op->par_cov[k]-1] = v;
             continue;
