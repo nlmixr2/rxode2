@@ -5195,14 +5195,21 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         hasSens3 = nBy >= 3;
       }
     }
-    // a resampled covariate can move to any subject's doses
+    // a resampled covariate (resample = TRUE, or named) can move to any
+    // subject's doses
     SEXP rs3 = rxControl[Rxc_resample];
-    bool resample3 = !Rf_isNull(rs3) &&
-      !(TYPEOF(rs3) == LGLSXP && Rf_length(rs3) == 1 && LOGICAL(rs3)[0] == FALSE);
+    bool resampleAll3 = TYPEOF(rs3) == LGLSXP && Rf_length(rs3) == 1 && LOGICAL(rs3)[0] == TRUE;
     for (int ic = 0; hasSens3 && ic < ncov; ic++) {
       int curInterp = _globals.gpar_covInterp[ic];
       if (curInterp == -1) curInterp = op->is_locf;
       if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
+      bool resample3 = resampleAll3;
+      if (TYPEOF(rs3) == STRSXP) {
+        std::string covNm3 = as<std::string>(pars[_globals.gpar_cov[ic] - 1]);
+        for (int ir = 0; ir < Rf_length(rs3) && !resample3; ir++) {
+          resample3 = covNm3 == CHAR(STRING_ELT(rs3, ir));
+        }
+      }
       NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
       std::unordered_set<int> varyIds;
       int lastId = NA_INTEGER;

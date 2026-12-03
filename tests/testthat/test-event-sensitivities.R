@@ -1700,6 +1700,9 @@ rxTest({
     .evB <- transform(.ev, id = 2L, wt = 2)
     expect_no_error(rxSolve(m3, rbind(transform(.ev, wt = 1.4), .evB), .p, covsInterpolation = "linear"))
     expect_error(rxSolve(m3, rbind(.evB, .ev), .p, covsInterpolation = "linear"), "calcSens3.*'wt'")
+    # finite-difference event sensitivities have no third-order jump to refuse
+    m3fd <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "fd")
+    expect_no_error(rxSolve(m3fd, .ev, .p, covsInterpolation = "linear"))
     # the second order alone is not refused
     expect_no_error(rxSolve(m2, .ev, .p, covsInterpolation = "linear"))
     # step covariates keep the exact jump: Richardson differences of the second order

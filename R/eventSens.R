@@ -2593,9 +2593,6 @@
 .rxEventSens3CovCheck <- function(prefix, cov, interp, doseCmt, doseKind, mv) {
   if (!exists(prefix, envir = .rxEventSensCov3, inherits = FALSE)) {
     .rxEventSensSetCov3(mv, tryCatch(.rxEventSensInfo(mv, "jump"), error = function(e) NULL))
-    if (!exists(prefix, envir = .rxEventSensCov3, inherits = FALSE)) {
-      assign(prefix, list(), envir = .rxEventSensCov3)
-    }
   }
   .i <- .rxEventSensCov3[[prefix]]
   if (!(cov %in% .i$rhsPar)) {
@@ -2631,25 +2628,24 @@
 #' @return invisibly `NULL`.
 #' @noRd
 .rxEventSensSetCov3 <- function(object, info) {
-  if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
-    return(invisible(NULL))
-  }
   .p <- tryCatch(rxModelVars(object)$trans[[3]], error = function(e) NULL)
   if (is.null(.p)) {
     return(invisible(NULL))
   }
   .d <- info$derivs
-  assign(
-    .p,
+  # an empty entry: no moving third-order jump ("fd", or no such event)
+  .v <- if (is.null(info$ev3) || bitwAnd(info$ev3$flag, 2L) == 0L) {
+    list()
+  } else {
     list(
       rhsPar = .d$rhsPar,
       lag = unique(.d$lag$cmt),
       rate = unique(.d$rate$cmt),
       dur = unique(.d$dur$cmt),
       f = unique(.d$f$cmt)
-    ),
-    envir = .rxEventSensCov3
-  )
+    )
+  }
+  assign(.p, .v, envir = .rxEventSensCov3)
   invisible(NULL)
 }
 
@@ -2667,6 +2663,7 @@
 .rxSetEventSensDims <- function(object) {
   .info <- tryCatch(object$eventSensInfo, error = function(e) NULL)
   if (is.null(.info) || identical(.info$mode, "fd")) {
+    .rxEventSensSetCov3(object, NULL)
     return(invisible(.Call(`_rxode2_eventSensDeactivate`)))
   }
   .rxEventSensSetCov3(object, .info)
