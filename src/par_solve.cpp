@@ -2135,6 +2135,48 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   return changed;
 }
 
+// Moves the stop of the infusion that record startRaw starts with its start:
+// a fixed-rate stop's lagged time is its start's plus F*duration
+// (handleInfusionItem()), alag() reading yp; a fixed-duration stop's is its
+// start's plus the data duration, so the infusion keeps its duration and
+// amount.  Looks at sorted positions from `from` on; the wh fields and
+// ind->idx are left as the stop's.
+static inline void refreshInfusionStop(rx_solve *rx, rx_solving_options *op,
+                                       rx_solving_options_ind *ind, int startRaw,
+                                       int startWhI, int from, double *yp) {
+  for (int k = from; k < ind->n_all_times; k++) {
+    int raw = ind->ix[k];
+    int evid = getEvid(ind, raw);
+    if (!isCmtDose(evid)) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+    if (whI != startWhI || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
+    ind->idx = k;
+    ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+    int infBidx = getInfusionStartDose(raw, rx, op, ind);
+    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
+    if (whI == EVIDF_INF_DUR) {
+      ind->timeThread[raw] = ind->timeThread[startRaw] + getAllTimes(ind, raw) -
+        getAllTimes(ind, startRaw);
+      return;
+    }
+    double t = handleInfusionItem(raw, rx, op, ind, yp);
+    if (!ISNA(t)) ind->timeThread[raw] = t;
+    return;
+  }
+}
+
+// Is the time of dose record raw not its own lagged time?  A modeled stop
+// stores an absolute time, a fixed-rate or fixed-duration infusion's stop
+// moves with its start (refreshInfusionStop()), and a rate adjustment keeps
+// its data time.
+static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
+                                     int whI, int wh0) {
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 1;
+  if (whI == EVIDF_INF_DUR) return !(getDose(ind, raw) > 0);
+  return whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0));
+}
+
 // Recomputes timeThread for remaining non-stop dose events using current state yp.
 // Guards on needSortAlag; saves/restores ind wh fields to avoid side effects.
 // Returns 1 if any lag-adjusted time changed (re-sort needed), 0 otherwise.
@@ -2143,52 +2185,6 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
 // sortInd runs with curShift=0, so timeThread[raw] = all_times[raw] + lag.
 // At runtime after a reset curShift != 0; we must zero it temporarily so
 // getLag gives the same sort-key convention as sortInd.
-// The refreshed lagged time of dose record `raw`: with doseAtRecord a
-// fixed-duration infusion's stop keeps its start's lagged time plus the
-// duration (getInfusionDurTime())
-static inline double refreshedLagTime(rx_solve *rx, rx_solving_options *op,
-                                      rx_solving_options_ind *ind, int raw, int cmt,
-                                      double rawTime, double *yp) {
-  int infBidx = (rx->doseAtRecord && ind->whI == EVIDF_INF_DUR) ?
-    getInfusionStartDose(raw, rx, op, ind) : -1;
-  if (infBidx == -1) return getLag(ind, ind->id, cmt, rawTime, yp);
-  int start = ind->idose[infBidx];
-  return ind->timeThread[start] + rawTime - getAllTimes(ind, start);
-}
-
-// Moves the stop of the fixed-rate infusion that record startRaw starts with
-// its start: the stop's lagged time is its start's plus F*duration
-// (handleInfusionItem()), alag() reading yp.  Looks at sorted positions from
-// `from` on; the wh fields and ind->idx are left as the stop's.
-static inline void refreshRateInfusionStop(rx_solve *rx, rx_solving_options *op,
-                                           rx_solving_options_ind *ind, int startRaw,
-                                           int from, double *yp) {
-  for (int k = from; k < ind->n_all_times; k++) {
-    int raw = ind->ix[k];
-    int evid = getEvid(ind, raw);
-    if (!isCmtDose(evid)) continue;
-    int wh, cmt, wh100, whI, wh0;
-    getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
-    if (whI != EVIDF_INF_RATE || wh0 == EVID0_RATEADJ || !(getDose(ind, raw) < 0)) continue;
-    ind->idx = k;
-    ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
-    int infBidx = getInfusionStartDose(raw, rx, op, ind);
-    if (infBidx < 0 || ind->idose[infBidx] != startRaw) continue;
-    double t = handleInfusionItem(raw, rx, op, ind, yp);
-    if (!ISNA(t)) ind->timeThread[raw] = t;
-    return;
-  }
-}
-
-// Is the time of dose record raw not its own lagged time?  A modeled stop
-// stores an absolute time, a fixed-rate infusion's stop is its start's lagged
-// time plus F*dur, and a rate adjustment keeps its data time.
-static inline int isDoseTimedByOther(rx_solving_options_ind *ind, int raw,
-                                     int whI, int wh0) {
-  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) return 1;
-  return whI == EVIDF_INF_RATE && (wh0 == EVID0_RATEADJ || !(getDose(ind, raw) > 0));
-}
-
 // Whether refreshLagTimesIfNeeded() re-evaluates the lag of record `raw` at
 // xout: a compartment dose (mtime records are retimed by
 // recomputeMtimeIfNeeded()) timed by its own lag (isDoseTimedByOther()) whose
@@ -2230,7 +2226,7 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   ind->curShift = 0.0;
   for (int j = nextI; j < ind->n_all_times; j++) {
     int raw = ind->ix[j];
-    // a fixed-rate stop moves with its start (refreshRateInfusionStop())
+    // an infusion's stop moves with its start (refreshInfusionStop())
     if (!lagRefreshDue(ind, raw, xout)) continue;
     int wh, cmt, wh100, whI, wh0;
     getWh(getEvid(ind, raw), &wh, &cmt, &wh100, &whI, &wh0);
@@ -2240,11 +2236,13 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
     ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
     double rawTime = getAllTimes(ind, raw);
     double newTime = (whI == EVIDF_INF_RATE) ? handleInfusionItem(raw, rx, op, ind, yp) :
-      refreshedLagTime(rx, op, ind, raw, cmt, rawTime, yp);
+      getLag(ind, ind->id, cmt, rawTime, yp);
     if (!ISNA(newTime) && newTime != time[raw]) {
       time[raw] = newTime;
       changed = 1;
-      if (whI == EVIDF_INF_RATE) refreshRateInfusionStop(rx, op, ind, raw, j + 1, yp);
+      if (whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR) {
+        refreshInfusionStop(rx, op, ind, raw, whI, j + 1, yp);
+      }
     }
   }
   ind->curShift = savedCurShift;
