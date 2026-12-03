@@ -13,23 +13,23 @@
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
   carries each state twice; with `q` parameters this is `q(q+1)/2` instead
   of `q^2` states per base state.  The kept states keep their names and
-  equations.  Off by default; delay models keep the full grid.  The
-  replace/multiply (`evid` 5/6), modeled `f()`/`alag()`/`rate()`/`dur()` and
-  `mtime()` event jumps address the full second-order grid, so a model with
-  symmetric second-order states solved with such records or modifiers stops
-  with an error instead of returning wrong second-order sensitivities (compartment
-  turn-off and ordinary doses are exact).
+  equations.  Off by default; delay models keep the full grid.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off act on the kept
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
+  `mtime()` addresses the full second-order grid, so a model with symmetric
+  second-order states solved with one stops with an error instead of returning
+  wrong second-order sensitivities.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
   no direct parameter term, and depending only on other zero states.  The
   remaining states are unchanged.  Off by default; delay models, `mtime()`
   models and models with modeled `f()`/`alag()`/`rate()`/`dur()` are never
-  pruned.  A pruned
-  model has no event-jump sensitivities, so solving it with `evid` 5/6 or
-  compartment turn-off (negative `cmt`) records stops with an error naming
-  `rxode2.sensPrune` instead of returning wrong sensitivities.  When every
-  state prunes, `.rxSens()` returns no lines.
+  pruned.  Replace and
+  multiply (`evid` 5/6) records and compartment turn-off (negative `cmt`) act
+  on the kept sensitivity states of the event's compartment, so a pruned model
+  gives the same sensitivities as the full layout there.  When every state
+  prunes, `.rxSens()` returns no lines.
 - Optional background model compiles: with `options(rxode2.compile.async = TRUE)`,
   a model compiled between the internal `.rxCompileAsyncBegin()` and
   `.rxCompileAsyncEnd()` runs `R CMD SHLIB` in the background (at most
