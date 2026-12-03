@@ -465,6 +465,9 @@
   `calcSens = c("tlag", "WT")`, `calcSens2 = "tlag"`) is no longer mistaken for
   a symmetric second-order layout, which refused a modeled `alag()`/`f()`/
   `rate()`/`dur()` with "symmetric second-order sensitivities".
+- `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
+  product branch did not check that the left factor is a unary minus, so a
+  parenthesized positive literal lost its sign.
 - `rxSolve(istateReset = FALSE)` lost doses, resets, replaces and
   multiplies with the lsoda family (`liblsoda`, `lsoda`, `lsode`, `bdf`):
   the integrator continued from its history across the event (off by half
