@@ -81,6 +81,17 @@ rxTest({
     class(.bare) <- c("rxEtTran", "data.frame")
     expect_null(attr(class(.bare), ".rxode2.lst"))
     expect_false(.forModel(.bare, .modB))
+    # etTrans() translates it again instead of reading the missing list
+    expect_s3_class(etTrans(.bare, .modB), "rxEtTran")
+    # a translation list with empty entries, and a model that is not one
+    .empty <- etTrans(.d, .modB)
+    .cls <- class(.empty)
+    .lst <- attr(.cls, ".rxode2.lst")
+    .lst[] <- list(NULL)
+    attr(.cls, ".rxode2.lst") <- .lst
+    class(.empty) <- .cls
+    expect_false(.forModel(.empty, .modB))
+    expect_error(.forModel(etTrans(.d, .modB), 1))
   })
 
   test_that("the models read WT at different parameter positions", {
