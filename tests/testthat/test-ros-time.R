@@ -1,7 +1,8 @@
 rxTest({
   # A Rosenbrock step reads f at each stage's own time and adds the h^2 gamma_i df/dt term when the
   # right-hand side changes with time (a model reading t, or a changing linearly interpolated
-  # covariate); ros43 (GRK4A) and ros6 (ROW6A) against a tight dop853 reference.
+  # covariate); ros43 (GRK4A) and ros6 (ROW6A) against a tight dop853 reference.  They agree to
+  # ~1e-12; without the df/dt term ros43 is ~1.5e-7 off, so the bound is 1e-9.
   .p <- c(ka = 1.2, cl = 3, v = 30, wcl = 0.75)
   .obs <- c(1, 2, 4, 6, 8, 11, 13, 16, 24)
   .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(amt = 100, cmt = "depot", time = 12) |> et(.obs))
@@ -21,7 +22,7 @@ rxTest({
       for (.meth in c("ros43", "ros6")) {
         .s <- .solve(.meth, 1e-10)
         for (.st in c("depot", "central")) {
-          expect_lt(max(abs(.s[[.st]] - .ref[[.st]])) / max(abs(.ref[[.st]])), 1e-7, label = paste(.meth, .st))
+          expect_lt(max(abs(.s[[.st]] - .ref[[.st]])) / max(abs(.ref[[.st]])), 1e-9, label = paste(.meth, .st))
         }
       }
     })
