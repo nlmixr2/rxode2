@@ -769,6 +769,22 @@ static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOu
   }
   if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
 }
+// K-set driver: sweep one pass's K cover sets into grad (K x np); set pkSet (-1: none)
+// fills the pair row.  Returns true when the pair row was filled
+template <class RunSet>
+static bool rk4sSeedKPass(int K, int pkSet, int pairSet, rk4sPairCtx *pc, int nOut, const std::vector<int> &obsI,
+                          const rxAdjVec &cover, rxAdjVec &cv, std::vector<double> &g, std::vector<double> &grad,
+                          std::vector<double> &prow, std::vector<double> &porow, rxAdjVec &oseed, RunSet &runSet) {
+  const size_t len = cv.size(), np = g.size();
+  for (int k = 0; k < K; ++k) {
+    rk4sSeedKPairRow(pc, k == pkSet, k != pairSet, nOut, prow, porow, oseed);
+    std::copy(cover.begin() + (size_t)k * len, cover.begin() + (size_t)(k + 1) * len, cv.begin());
+    runSet(obsI, cv, g);
+    std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
+  }
+  if (pc != NULL) { pc->row = NULL; pc->lean = false; }
+  return pkSet >= 0 && pkSet < K;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np)
 template <class RunSet>
@@ -795,16 +811,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K > kMax) K = kMax;
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
-    havePair = false;
-    for (int k = 0; k < K; ++k) {
-      const bool pk = pairs && k == pairSet && done;
-      rk4sSeedKPairRow(pc, pk, k != pairSet, nOut, prow, porow, oseed);
-      std::copy(cover.begin() + (size_t)k * nObs * nBase, cover.begin() + (size_t)(k + 1) * nObs * nBase, cv.begin());
-      runSet(obsI, cv, g);
-      std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
-      havePair = havePair || pk;
-    }
-    if (pc != NULL) { pc->row = NULL; pc->lean = false; }
+    havePair = rk4sSeedKPass(K, pairs && done ? pairSet : -1, pairSet, pc, nOut, obsI, cover, cv, g, grad,
+                             prow, porow, oseed, runSet);
     nPrev = K;
   }
 }
