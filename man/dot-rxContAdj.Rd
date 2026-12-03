@@ -4,7 +4,13 @@
 \alias{.rxContAdj}
 \title{Continuous seeded adjoint: switch, tolerance and backward method}
 \usage{
-.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_, backward = NULL)
+.rxContAdj(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+)
 }
 \arguments{
 \item{mode}{\code{1} on, \code{0} off, \code{NULL} keep}
