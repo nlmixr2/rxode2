@@ -1486,6 +1486,46 @@ static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
 }
 
 List rxModelVars_(const RObject &obj); // model variables section
+
+// The ".rxode2.lst" of inData when it is a table etTrans() translated for the
+// model whose lib.name is libName, R_NilValue otherwise: an untranslated
+// table, or one translated for another model, whose columns and covariate
+// positions follow that model.  A list too short, or without a lib.name
+// string, gives R_NilValue too.
+static SEXP rxEtTranLstFor(SEXP inData, const std::string &libName) {
+  if (!Rf_inherits(inData, "rxEtTran")) return R_NilValue;
+  SEXP e0 = Rf_getAttrib(Rf_getAttrib(inData, R_ClassSymbol), Rf_install(".rxode2.lst"));
+  if (TYPEOF(e0) != VECSXP || Rf_xlength(e0) <= RxTrans_allTimeVar) return R_NilValue;
+  SEXP lib = VECTOR_ELT(e0, RxTrans_lib_name);
+  if (TYPEOF(lib) != STRSXP || Rf_xlength(lib) != 1 ||
+      STRING_ELT(lib, 0) == NA_STRING) return R_NilValue;
+  if (libName != CHAR(STRING_ELT(lib, 0))) return R_NilValue;
+  return e0;
+}
+
+// Whether etTrans(inData, obj, allTimeVar = FALSE) hands back inData as it
+// is: inData was translated for model obj, and not with allTimeVar (a table
+// etTrans() collapses).  A table of class "rxEtTran" that has lost its
+// ".rxode2.lst" gives false, so it goes to etTrans() like any other table.
+bool rxEtTranForModel(SEXP inData, const RObject &obj) {
+  if (!Rf_inherits(inData, "rxEtTran")) return false;
+  List mv = rxModelVars_(obj);
+  CharacterVector trans = mv[RxMv_trans];
+  SEXP e0 = rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name]));
+  if (Rf_isNull(e0)) return false;
+  SEXP atv = VECTOR_ELT(e0, RxTrans_allTimeVar);
+  if (TYPEOF(atv) != LGLSXP || Rf_xlength(atv) != 1 ||
+      LOGICAL(atv)[0] == NA_LOGICAL) return false;
+  return !LOGICAL(atv)[0];
+}
+
+// Test hook: rxEtTranForModel(inData, obj) for R
+extern "C" SEXP _rxTestEtTranForModel(SEXP inData, SEXP obj) {
+BEGIN_RCPP
+  return Rf_ScalarLogical(rxEtTranForModel(inData, RObject(obj)));
+END_RCPP
+}
+
 // Dose records whose modeled rate()/dur() request does not match the model
 // (rxSolve(checkModeledRateDur=)), counted per compartment (state index).
 struct etTransModeledCheck {
@@ -1698,9 +1738,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     // a shallow copy of the class, which holds the translation's list: the
     // table returned below gets its own, and inData keeps the caller's
     CharacterVector cls = Rf_shallow_duplicate(Rf_getAttrib(inData, R_ClassSymbol));
-    List e0 = cls.attr(".rxode2.lst");
-    if (as<std::string>(trans[RxMvTrans_lib_name]) ==
-        as<std::string>(e0[RxTrans_lib_name])){
+    if (!Rf_isNull(rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name])))) {
+      List e0 = cls.attr(".rxode2.lst");
       if (asBool(e0[RxTrans_allTimeVar], "allTimeVar") && !allTimeVar){
         LogicalVector sub0 = as<LogicalVector>(e0[RxTrans_sub0]);
         int baseSize = as<int>(e0[RxTrans_baseSize]);
