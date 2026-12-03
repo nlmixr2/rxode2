@@ -7413,7 +7413,19 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
   // Restore the pre-integration solve state from binary file.
   // rxRestoreStateRaw calls rxSolveFreeC() (which clears ODE function pointers),
   // then rebuilds inds_global via rxOptionsIniEnsure and populates per-subject data.
-  rxRestoreStateRaw(rawObj);
+  // Under unwindProtect, so a refusal's Rf_error() unwinds as a C++ exception
+  // and releases mvRaw rather than leaking it past this frame; a C++ exception
+  // is carried out of R_UnwindProtect's C frame and rethrown here.
+  std::exception_ptr restoreErr;
+  Rcpp::unwindProtect([&]() -> SEXP {
+    try {
+      rxRestoreStateRaw(rawObj);
+    } catch (...) {
+      restoreErr = std::current_exception();
+    }
+    return R_NilValue;
+  });
+  if (restoreErr) std::rethrow_exception(restoreErr);
   // Re-assign ODE function pointers cleared by rxSolveFreeC inside rxRestoreStateRaw.
   // rxUpdateFuns sets rx->subjects = inds_global (same pointer restored above).
   rxAssignPtr(SEXP(obj));

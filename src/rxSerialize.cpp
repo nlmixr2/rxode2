@@ -807,6 +807,7 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
   rx.ndiff = Rf_asInteger(ndiffS);
   R_xlen_t n = Rf_xlength(keptS);
   double *kept = n > 0 ? (double *)rxMemMalloc(fixed, (size_t)n * sizeof(double)) : NULL;
+  if (n > 0 && kept == NULL) (Rf_error)("out of memory for linCmtScale");
   if (n > 0) memcpy(kept, REAL(keptS), (size_t)n * sizeof(double));
   rxLinCmtScaleWarnMsg[0] = '\0';
   double *scale = rxLinCmtScaleUpgrade(kept, (uint64_t)n, &rx, (uint32_t)Rf_asInteger(fmtS));
