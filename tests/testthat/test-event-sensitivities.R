@@ -1689,6 +1689,11 @@ rxTest({
     for (.ci in c("linear", "spline", "pchip")) {
       expect_error(rxSolve(m3, .ev, .p, covsInterpolation = .ci), "calcSens3.*'wt'", label = .ci)
     }
+    # the column binds case-insensitively, as the solver binds it
+    expect_error(
+      rxSolve(m3, stats::setNames(.ev, sub("^wt$", "WT", names(.ev))), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
     # a covariate constant within each subject does not vary between records
     expect_no_error(rxSolve(m3, transform(.ev, wt = 1.4), .p, covsInterpolation = "linear"))
     # the second order alone is not refused
@@ -1726,6 +1731,16 @@ rxTest({
     expect_no_error(rxSolve(m3f, .ev, .p, covsInterpolation = "linear"))
     expect_error(
       rxSolve(m3f, transform(.ev, rate = ifelse(evid == 1L, 50, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # ... and not the stop of a fixed-duration infusion
+    expect_no_error(rxSolve(m3f, transform(.ev, dur = ifelse(evid == 1L, 2, 0)), .p, covsInterpolation = "linear"))
+    # a modeled rate() moves only its own infusions
+    .mod4 <- sub("alag(depot) <- exp(tlag + eta)", "rate(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3r <- rxode2(.mod4, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_no_error(rxSolve(m3r, .ev, .p, covsInterpolation = "linear", checkModeledRateDur = FALSE))
+    expect_error(
+      rxSolve(m3r, transform(.ev, rate = ifelse(evid == 1L, -1, 0)), .p, covsInterpolation = "linear"),
       "calcSens3.*'wt'"
     )
   })

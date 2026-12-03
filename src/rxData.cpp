@@ -5177,6 +5177,60 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    // A calcSens3 jump at a moving event takes the time derivatives from the
+    // right-hand side without a covariate's interpolation slope (#2117):
+    // .rxEventSens3CovCheck() refuses a covariate it reads that varies within
+    // a subject under linear, spline or pchip interpolation.
+    if (_rxEsActive && _rxEsNParam3 > 0) {
+      CharacterVector varyNm;
+      IntegerVector varyInterp;
+      for (int ic = 0; ic < ncov; ic++) {
+        if (ic == op->cmtCov) continue;
+        int curInterp = _globals.gpar_covInterp[ic];
+        if (curInterp == -1) curInterp = op->is_locf;
+        if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
+        NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
+        int lastId = NA_INTEGER;
+        double firstVal = NA_REAL;
+        bool varies = false;
+        for (int ir = 0; ir < curCov.size() && !varies; ir++) {
+          if (id[ir] != lastId) {
+            lastId = id[ir];
+            firstVal = NA_REAL;
+          }
+          if (ISNAN(curCov[ir])) continue;
+          if (ISNAN(firstVal)) {
+            firstVal = curCov[ir];
+          } else {
+            varies = curCov[ir] != firstVal;
+          }
+        }
+        if (!varies) continue;
+        varyNm.push_back(pars[_globals.gpar_cov[ic] - 1]);
+        varyInterp.push_back(curInterp);
+      }
+      if (varyNm.size() > 0) {
+        // the infusion kinds (EVIDF_*) of the translated dose records
+        IntegerVector infKinds;
+        bool seen[10] = {false};
+        for (int ir = 0; ir < evid.size(); ir++) {
+          int e = evid[ir];
+          if (e == NA_INTEGER || e < 100) continue;
+          int whI = (e / 10000) % 10;
+          if (!seen[whI]) {
+            seen[whI] = true;
+            infKinds.push_back(whI);
+          }
+        }
+        Environment rxode2ns = Environment::namespace_env("rxode2");
+        Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
+        std::string msg = as<std::string>(cov3Check(varyNm, varyInterp, infKinds));
+        if (!msg.empty()) {
+          rxSolveFree();
+          stop("%s", msg.c_str());
+        }
+      }
+    }
     // Make sure the covariates are a #ncov * all times size
     if (_globals.gcov != NULL) free(_globals.gcov);
     _globals.gcov = (double*)calloc(ncov * amt.size(), sizeof(double));

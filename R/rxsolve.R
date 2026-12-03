@@ -5129,7 +5129,6 @@ rxSolve.default <- function(
     }
     .rxSensSymmetricGuard(object, .guardEv)
     .rxSensPruneGuard(object, .guardEv)
-    .rxEventSens3CovGuard(object, .guardEv, .ctl$covsInterpolation)
     .rxSetEventSensDims(object)
     .band <- .rxSetCvodeBand(object, .ctl)
     if (!is.null(.band)) {
