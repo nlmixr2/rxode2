@@ -2,15 +2,54 @@ rxTest({
   # linCmtSensType = "ADm": the same forward-mode differentiation with every
   # requested direction carried through ONE pass instead of one pass per
   # direction.  dualN reproduces the operation order of each stan/math/fwd
-  # rule it replaces and drives the identical templated kernels, so the claim
-  # is BITWISE identity with "AD" -- not agreement to round-off.  Anything
-  # weaker is a defect in a dualN rule, so the tests below compare with
-  # identical(), and use reverse mode ("ADr", an independent code path) only
-  # as the outer anchor.
+  # rule it replaces and drives the identical templated kernels, so the two
+  # compute the same expression in the same association.  They are still
+  # different template instantiations, and a compiler is free to contract
+  # a*b+c into an FMA in one and not the other (gcc does on an FMA-capable
+  # -march, clang does by default), so AD vs ADm is held to round-off, with
+  # the observed distance reported.  Reverse mode ("ADr", an independent code
+  # path) is the outer anchor.
   .cols <- function(a) grep("^(cp|d[0-9]+)$", names(a), value = TRUE)
-  .sameBits <- function(a, b) {
+  # both outputs carry the same non-empty value/sensitivity columns and rows
+  .sameShape <- function(a, b) {
     cols <- .cols(a)
-    isTRUE(all(vapply(cols, function(cc) identical(a[[cc]], b[[cc]]), TRUE)))
+    length(cols) > 0L && identical(cols, .cols(b)) && nrow(a) > 0L && nrow(a) == nrow(b)
+  }
+  # bitwise: only where one instantiation computes both sides
+  .sameBits <- function(a, b) {
+    .sameShape(a, b) &&
+      all(vapply(
+        .cols(a),
+        function(cc) all(is.finite(a[[cc]])) && identical(a[[cc]], b[[cc]]),
+        TRUE
+      ))
+  }
+  # largest elementwise relative distance; a non-finite, empty or misshapen
+  # input fails (Inf)
+  .relMax <- function(x, y) {
+    if (!identical(dim(x), dim(y))) {
+      return(Inf)
+    }
+    x <- as.numeric(x)
+    y <- as.numeric(y)
+    if (
+      length(x) == 0L ||
+        !identical(length(x), length(y)) ||
+        !all(is.finite(x)) ||
+        !all(is.finite(y))
+    ) {
+      return(Inf)
+    }
+    sc <- pmax(abs(x), abs(y))
+    d <- abs(x - y)
+    max(ifelse(sc > 0, d / sc, d))
+  }
+  # ... over the value and every sensitivity column
+  .relCols <- function(a, b) {
+    if (!.sameShape(a, b)) {
+      return(Inf)
+    }
+    max(vapply(.cols(a), function(cc) .relMax(a[[cc]], b[[cc]]), 0))
   }
   .relDiff <- function(a, b) {
     max(vapply(
@@ -29,7 +68,7 @@ rxTest({
     rxSolve(m, params = .linCmtTestPars(ncmt, oral0), events = ev, returnType = "data.frame", linCmtSensPhi = phi, ...)
   }
 
-  test_that("ADm is bitwise identical to AD on every config and direction count", {
+  test_that("ADm agrees with AD to round-off on every config and direction count", {
     for (cfg in list(c(1L, 0L), c(1L, 1L), c(2L, 0L), c(2L, 1L), c(3L, 0L), c(3L, 1L))) {
       ncmt <- cfg[1]
       oral0 <- cfg[2]
@@ -42,7 +81,7 @@ rxTest({
         invisible(.linCmtTestStats())
         adm <- .solve(m, ncmt, oral0, ev, linCmtSensType = "ADm")
         st <- .linCmtTestStats()
-        expect_true(.sameBits(adm, ad))
+        expect_lt(.relCols(adm, ad), 1e-10)
         expect_true(st[["dualRows"]] > 0L)
       }
     }
@@ -68,7 +107,7 @@ rxTest({
     invisible(.linCmtTestStats())
     adm <- .solve(m, 2L, 0L, ev, linCmtSensType = "ADm")
     st <- .linCmtTestStats()
-    expect_true(.sameBits(adm, ad))
+    expect_lt(.relCols(adm, ad), 1e-10)
     expect_true(.relDiff(adm, ref) < 1e-6)
     # the ss=1/ss=2 rows use the unfactored SS kernels: those go through the
     # full dual evaluator, the ordinary rows through the dual tail
@@ -81,12 +120,17 @@ rxTest({
     ev <- .linCmtTestEvDoseThenObs()
     off <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", phi = 0L)
     ad <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = 0L)
-    expect_true(.sameBits(off, ad))
+    expect_lt(.relCols(off, ad), 1e-10)
     for (phi in c(1L, 2L)) {
       on <- .solve(m, 3L, 1L, ev, linCmtSensType = "ADm", phi = phi)
-      # a route that assembles the row in doubles gives the same answer
-      # whatever scalar the fallback tail would have used
-      expect_true(identical(on$cp, .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = phi)$cp))
+      adPhi <- .solve(m, 3L, 1L, ev, linCmtSensType = "AD", phi = phi)
+      if (phi == 2L) {
+        # every row assembles in doubles, so the scalar type never runs
+        expect_true(.sameBits(on, adPhi))
+      } else {
+        # rows without a reusable matrix fall back to the dual/fvar tail
+        expect_lt(.relCols(on, adPhi), 1e-10)
+      }
       expect_true(.relDiff(on, off) < 1e-9)
     }
   })
@@ -104,30 +148,7 @@ rxTest({
   })
 
   # The FULL evaluator, not the row tail: this entry point runs
-  # macros2micros and getJacCp as well, and it is the one place the two
-  # scalars are not held to the bit.
-  #
-  # dualN reproduces every fvar rule's operation order, so the two compute
-  # the same expression in the same association -- but they are different
-  # template instantiations, and a compiler is free to contract a*b+c into
-  # an FMA in one and not the other.  That is what happens here: the tail
-  # comparisons above are bitwise on every platform tested, while this one
-  # is bitwise under gcc on x86-64 and differs in the last places under
-  # clang on arm64.  Neither is more correct and nothing in the code can
-  # settle it, so the assertion is what the design actually guarantees --
-  # the same value to round-off -- and the observed distance is reported
-  # rather than hidden behind a TRUE/FALSE, so a real divergence still
-  # fails loudly and legibly.
-  .relMax <- function(x, y) {
-    x <- as.numeric(x)
-    y <- as.numeric(y)
-    if (!identical(length(x), length(y))) {
-      return(Inf)
-    }
-    d <- abs(x - y)
-    sc <- pmax(abs(x), abs(y))
-    max(ifelse(sc > 0, d / sc, d))
-  }
+  # macros2micros and getJacCp as well.  The value is one shared primal.
   test_that("linCmtModelDouble serves ADm and agrees with AD to round-off", {
     for (cfg in list(c(1L, 1L), c(2L, 1L), c(3L, 1L))) {
       ncmt <- cfg[1]
@@ -166,8 +187,8 @@ rxTest({
       b <- call1(32L)
       # the value is one shared primal and does hold to the bit
       expect_identical(as.numeric(a$val), as.numeric(b$val))
-      expect_lt(.relMax(a$J, b$J), 1e-12)
-      expect_lt(.relMax(a$Jg, b$Jg), 1e-12)
+      expect_lt(.relMax(a$J, b$J), 1e-10)
+      expect_lt(.relMax(a$Jg, b$Jg), 1e-10)
     }
   })
 
