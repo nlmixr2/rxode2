@@ -278,7 +278,8 @@
             }
           }
           if (
-            x[[2]][[2]] == 1 &&
+            identical(x[[2]][[1]], quote(`-`)) &&
+              x[[2]][[2]] == 1 &&
               identical(x[[1]], quote(`*`))
           ) {
             return(paste0("-", ..rxOpt(x[[3]])))
