@@ -1916,6 +1916,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .lst <- get("..sens0..", envir = envir)
         .lst[[.var]] <- .expr
         assign("..sens0..", .lst, envir = envir)
+        invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
         if (is.character(envir$..doConst)) {
@@ -1929,6 +1930,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         }
         .lst[[.var]] <- .expr
         assign("..ddt..", .lst, envir = envir)
+        invisible(NULL)
       }
     } else if (
       regexpr(
@@ -1942,7 +1944,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     ) {
       .lst <- get("..jac0..", envir = envir)
       .lst[[.var]] <- .expr
+      ## the list is not a value: pasting it per line is quadratic in the model size
       assign("..jac0..", .lst, envir = envir)
+      invisible(NULL)
     } else if (!identical(x[[1]], quote(`~`))) {
       if (is.call(x[[3]]) && identical(as.character(x[[3]][[1]]), "linCmt")) {
         .rxSEassign(.var, symengine::S(.var), envir)
@@ -2021,6 +2025,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       )
     }
   }
+  # every line's result is pasted by .rxToSECurlyBrace() but never used; an
+  # assign() result here would be the list/vector accumulated so far, making the
+  # pasted text grow with the square of the number of lines
+  invisible(NULL)
 }
 
 .rxToSESquareBracket <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
@@ -3632,11 +3640,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' @export
 rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), parent = parent.frame()) {
   # a symengine literal 0 (most derivatives) is "0": skip the setup below; the name is
-  # looked up where the general path looks first
+  # looked up where the general path looks first (the caller's frame, not `parent`)
   .sx <- substitute(x)
   if (is.name(.sx)) {
-    .v0 <- get0(as.character(.sx), envir = parent, inherits = TRUE)
-    if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) return("0")
+    .v0 <- get0(as.character(.sx), envir = parent.frame(), inherits = TRUE)
+    if (inherits(.v0, "Basic") && identical(as.character(.v0), "0")) {
+      return("0")
+    }
   }
   rxReq("symengine")
   .udfEnvLocal(parent)
