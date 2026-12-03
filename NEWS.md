@@ -465,6 +465,14 @@
 
 ## Bug fixes
 
+- A saved solver state from a model with `mtime()` can be restored again.
+  `rxLoadState()` and the C-state replay (`rxSolveFromRaw_()`) refused it with
+  "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
+  state leaves the per-thread `mtime0` empty, as the solve refills it before
+  use, and the reader now accepts that.
+- `rxSaveState()` stops with an error when no solve is set up (before any
+  solve, or after `rxSolveFree()`).  It wrote a state from the released
+  arrays and stale counts, which the restore then refused.
 - `rxOptExpr()` no longer turns `(1)*a` into `-a`: the unit-coefficient
   product branch did not check that the left factor is a unary minus, so a
   parenthesized positive literal lost its sign.
@@ -474,12 +482,16 @@
   the amount or more in a one-compartment example).  rxode2 5.1.8 has the
   same code.  `istateReset` is now deprecated and ignored (`FALSE` warns);
   every solver always restarts after an event and at an `mtime()` record.
-- `"ros4"` keeps its order 4 when the right-hand side depends on time,
-  through `t` in `d/dt()` or an interpolated covariate.  It was first order
-  there: it passed no df/dt term, and Boost's `rosenbrock4` has the sign of
-  that term's `d4` coefficient wrong.  The term is a forward difference in
-  time, taken only when `d/dt()` can depend on time, so autonomous models
-  give the same results as before.
+- The Rosenbrock methods `"ros4"`, `"ros43"` and `"ros6"` keep their order
+  (4, 4 and 6) when the right-hand side depends on time, through `t` in
+  `d/dt()` or an interpolated covariate.  They were first order there:
+  `"ros6"` evaluated four of its stages at the wrong times (one 2.37 steps
+  past the step's start, one 0.83 steps before it), and none of the three
+  added the method's df/dt term.  That term is a forward difference in time,
+  taken only when `d/dt()` can depend on time, so autonomous models give the
+  same results as before.  `"ros4"` also corrects the sign of one
+  coefficient of the term (`d4` of RODAS4), which Boost's `rosenbrock4` has
+  wrong.
 - Models that use `tad()`/`tlast()`/`tafd()`/`tfirst()` in the right-hand side
   together with a modeled `alag()` and second-order sensitivities (`calcSens2`)
   now load; the event-sensitivity C code maps them to the same helpers as the
@@ -1037,6 +1049,12 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- A compartment turn-off (`evid = 2` with a negative `cmt`) no longer
+  overwrites that compartment in the subject's first output row with its
+  initial value.  Every method except `lsoda`, `liblsoda`, `liblsodaadj`,
+  `dop853` and `indLin` did (for example `rk4`, `lsode`, `cvode`, `ros4` and
+  the fixed-step methods), so with `addDosing = TRUE` a dose at the first
+  record showed 0 in the dosed compartment.
 - `dop853` with `dense = TRUE` (and the dense `"dop853+ros4"` composite), and
   every `delay()` model solved with `dop853`, `dop5`, `bs`, `ros4` or the
   `delay()` default, now re-evaluate a state-dependent `alag()` at an
