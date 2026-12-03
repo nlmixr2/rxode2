@@ -857,7 +857,17 @@ rxMemoryEstimate <- function(
   .ret
 }
 
-.rxOomChunkSize <- function(model, summary, control, safetyFactor = 0.80) {
+# `nDaemons` mirai daemons each hold a chunk at once, so the free RAM is shared
+# among them; each also pays `daemonOverhead` bytes (its own R session and
+# loaded model) and its own fixed per-thread allocations.
+.rxOomChunkSize <- function(
+  model,
+  summary,
+  control,
+  safetyFactor = 0.80,
+  nDaemons = 0L,
+  daemonOverhead = 200e6
+) {
   .est <- rxMemoryEstimate(summary, model = model, control = control)
   if (is.na(.est$freeRamBytes) || .est$freeRamBytes <= 0 || .est$effectiveSubs <= 0) {
     return(1L)
@@ -882,11 +892,13 @@ rxMemoryEstimate <- function(
   )
   .fixed <- sum(vapply(.est[intersect(names(.est), .fixedNames)], as.numeric, numeric(1)))
   .memPerSub <- (as.numeric(.est$total) - .fixed) / max(1L, .est$effectiveSubs)
-  .avail <- .est$freeRamBytes * safetyFactor - .fixed
+  .nProc <- max(1L, as.integer(nDaemons))
+  .overhead <- if (nDaemons > 0L) daemonOverhead else 0
+  .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
   if (.memPerSub <= 0 || .avail <= 0) {
     return(1L)
   }
-  max(1L, as.integer(floor(.avail / .memPerSub)))
+  as.integer(max(1, min(floor(.avail / .memPerSub), .Machine$integer.max)))
 }
 
 #' @export

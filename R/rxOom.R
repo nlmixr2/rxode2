@@ -296,7 +296,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .chunkSize <- if (!is.null(.ctl$chunkSize)) {
     as.integer(.ctl$chunkSize)
   } else {
-    .rxOomChunkSize(object, .summary, .ctl)
+    .rxOomChunkSize(object, .summary, .ctl, nDaemons = if (.useMirai) .nDaemons else 0L)
   }
 
   # Capture or assign base seed
@@ -1383,7 +1383,8 @@ dim.rxSolveOom <- function(x) {
 #' @param events event table or \code{rxEtFile}
 #' @param inits initial conditions
 #' @param ... additional arguments passed to \code{rxControl()}
-#' @param chunkSize number of subjects per chunk (auto-computed from free RAM if omitted)
+#' @param chunkSize number of subjects per chunk (auto-computed from free RAM if
+#'   omitted, shared among the `parallel` daemons)
 #' @param seed random seed (sets before solving if not NULL)
 #' @param parallel number of mirai daemons for parallel chunk solving (0 = serial)
 #' @return An \code{rxSolveOom} object

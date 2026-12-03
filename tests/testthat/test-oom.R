@@ -429,6 +429,29 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
   })
 })
 
+test_that("an automatic chunk size is sized for the parallel daemons (#1970)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    skip_if_not_installed("arrow")
+    mod <- rxode2({
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+    })
+    et_pop <- et(amt = 100) |> et(seq(0, 24, by = 4)) |> et(id = 1:4)
+    pars <- c(cl = 4, v = 70)
+    .seen <- integer(0)
+    local_mocked_bindings(.rxOomChunkSize = function(model, summary, control, nDaemons = 0L, ...) {
+      .seen <<- c(.seen, as.integer(nDaemons))
+      2L
+    })
+    ser <- rxSolve(mod, pars, et_pop, file = tempfile("rxSer"))
+    # daemons may load an older installed rxode2, which warns about controls
+    par <- suppressWarnings(rxSolve(mod, pars, et_pop, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(.seen, c(0L, 2L))
+    expect_equal(nrow(as.data.frame(par)), nrow(as.data.frame(ser)))
+  })
+})
+
 test_that("a control the daemons accept still reaches them", {
   rxTest({
     skip_if_not_installed("mirai")
