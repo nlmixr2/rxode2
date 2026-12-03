@@ -928,6 +928,13 @@
   .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
   .drateLen <- if (.hasRateAdj) .ns * .np else 0L
   .vjpOn <- isTRUE(vjp) && !.hasDelayAdj
+  if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 1 || hess > .ns)) {
+    stop("'hess' must be TRUE/FALSE or a whole number of states in 1..", .ns, call. = FALSE)
+  }
+  .pairX <- .vjpOn && length(hvp) && is.numeric(hess) && hess >= 1L
+  if (.pairX && hess < .ns && !all(.fxE[seq_len(hess), -seq_len(hess)] %in% c("0", "0.0", ""))) {
+    stop("'hess' = ", hess, " needs the leading states' right-hand sides free of the later states", call. = FALSE)
+  }
   .hvpText <- if (.vjpOn && length(hvp)) {
     .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
   }
@@ -979,7 +986,7 @@
     # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
     vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
-    pairXText = if (.vjpOn && length(hvp) && is.numeric(hess) && hess >= 1L) {
+    pairXText = if (.pairX) {
       .hx <- seq_len(as.integer(hess))
       c(
         .rxAdjointVjpText(.st[.hx], .fxE[.hx, .hx, drop = FALSE], .fpE[.hx, , drop = FALSE]),
@@ -1144,7 +1151,8 @@
     if (!inherits(.f, "Basic")) {
       next
     }
-    .s <- .second(.f, sprintf("*rx__vjpL_%d__", i - 1L), i <= .hb)
+    # the full companion's Hessian keeps every equation's terms; hessOnly stops at .hb
+    .s <- .second(.f, sprintf("*rx__vjpL_%d__", i - 1L), .hb > 0L)
     .jvp[i] <- .sumT(.s$jv)
     .terms <- Map(c, .terms, .s$hr)
   }
