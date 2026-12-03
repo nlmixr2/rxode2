@@ -219,8 +219,9 @@
 #'
 #' @param hmax The maximum absolute step size allowed.  When
 #'   `hmax=NA` (default), uses the average difference +
-#'   hmaxSd*sd in times and sampling events. The `hmaxSd` is a user
-#'   specified parameter and which defaults to zero.  When
+#'   hmaxSd*sd in times and sampling events of each subject, so a
+#'   subject's solution does not depend on the other subjects in the data.
+#'   The `hmaxSd` is a user specified parameter and which defaults to zero.  When
 #'   `hmax=NULL` rxode2 uses the maximum difference in times in
 #'   your sampling and events.  The value 0 is equivalent to infinite
 #'   maximum absolute step size.
