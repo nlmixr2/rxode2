@@ -978,6 +978,9 @@
   arena, the inverse-CDF memo and the per-thread infusion buffers off the top
   as fixed, rather than spreading them over the subjects, so chunks are no
   longer sized larger than these leave room for (#1970).
+- The automatic out-of-memory chunk size of a solve with `nStud > 1` now counts
+  every study of a chunk's subjects; chunks are cut by subject and solve all
+  studies, so they were `nStud` times larger than the free RAM allowed (#1970).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
