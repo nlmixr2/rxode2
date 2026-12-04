@@ -867,6 +867,22 @@ static inline void handleInfusionGetStartOfInfusionIndex(int *startIdx, int *end
                                                          rx_solve *rx, rx_solving_options *op,
                                                          rx_solving_options_ind *ind);
 
+// Raw dose amount of the modeled-rate/dur infusion whose stop is the current
+// record.  curDoseS[cmt] holds only the LATEST start, so with two running
+// infusions in one compartment it is the wrong amount for the earlier one.
+static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt) {
+  // a modeled start is the record right before its stop
+  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+  if (rec != 0) {
+    int wh, c, wh100, whI, wh0;
+    getWh(getEvidM1(ind, rec), &wh, &c, &wh100, &whI, &wh0);
+    int on = (ind->whI == EVIDF_MODEL_RATE_OFF) ? EVIDF_MODEL_RATE_ON : EVIDF_MODEL_DUR_ON;
+    double a = getDoseM1(ind, rec);
+    if (whI == on && a > 0.0) return a;
+  }
+  return ind->curDoseS[cmt];
+}
+
 // Event ("jump") sensitivities: apply a 1st-order dtau/alag moving-boundary jump
 // to sensitivity compartment `slot` (state esK, param p), or DEFER it.  The
 // dosed compartment (esK == cmt) jumps in VALUE at the arrival time tau -- its
@@ -2779,7 +2795,7 @@ static inline int handle_evid(int evid, int neq,
         //   [S](tau2) = rate*d(tau2)/dp = amt*dF - (F*amt/rate)*d(rate)/dp
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
-        double _amt0 = ind->curDoseS[cmt];
+        double _amt0 = _esModeledStopAmt(ind, cmt);
         double _amtEff = getAmt(ind, id, cmt, _amt0, xout, yp);   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) dF(id, xout, yp, _esFB);
@@ -2807,7 +2823,7 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _rxEsNState, _np = _rxEsNParam;
         // At the OFF event getDoseIndex returns the rate, so recover the dose
         // amount from curDoseS[cmt] (set when the modeled item was turned on).
-        double _esAmt = ind->curDoseS[cmt];
+        double _esAmt = _esModeledStopAmt(ind, cmt);
         double _esDur = durEsFn(id, cmt, _esAmt, xout, yp);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
