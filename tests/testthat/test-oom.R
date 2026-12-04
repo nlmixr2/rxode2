@@ -218,6 +218,26 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
   )
   expect_false(dir.exists(file.path(.root, "made")))
 
+  # including a missing directory a ".." passes through (#2001)
+  .dotdot <- file.path(.root, "dd", "missing", "..", "out")
+  expect_error(
+    .rxOomPrefixDir(file.path(.dotdot, strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_false(dir.exists(file.path(.root, "dd")))
+
+  # and leaves a directory that was already there
+  dir.create(file.path(.root, "kept"))
+  expect_error(
+    .rxOomPrefixDir(file.path(.root, "kept", "gone", "..", "new", strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_identical(list.files(file.path(.root, "kept")), character(0))
+
+  # a successful check keeps what it created
+  .rxOomPrefixDir(file.path(.root, "ok", "missing", "..", "out", "pk"))
+  expect_true(dir.exists(file.path(.root, "ok", "out")))
+
   # a symlink with no target (dangling, chained, looped) is refused untouched
   skip_on_os("windows")
   .link <- file.path(.root, "link")

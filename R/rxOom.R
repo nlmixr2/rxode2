@@ -210,11 +210,11 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .manifest <- path.expand(paste0(prefix, "_manifest.rds"))
   # from the manifest path, not the prefix: dirname() drops a trailing "/"
   .dir <- dirname(.manifest)
-  # the topmost directory this creates, removed again if the check fails
-  .made <- NULL
+  # every directory this creates, removed again (deepest first) if the check fails
+  .made <- character(0)
   .fail <- function(what) {
-    if (!is.null(.made)) {
-      unlink(.made, recursive = TRUE, expand = FALSE)
+    for (.d in rev(.made)) {
+      unlink(.d, recursive = TRUE, expand = FALSE)
     }
     stop(
       what,
@@ -224,15 +224,22 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       call. = FALSE
     )
   }
-  if (!dir.exists(.dir)) {
-    .made <- .dir
-    while (!dir.exists(dirname(.made)) && dirname(.made) != .made) {
-      .made <- dirname(.made)
+  # one level at a time, recording each, so a ".." through a missing
+  # directory cannot create one the cleanup misses
+  .todo <- character(0)
+  .d <- .dir
+  while (!dir.exists(.d) && dirname(.d) != .d) {
+    .todo <- c(.d, .todo)
+    .d <- dirname(.d)
+  }
+  for (.d in .todo) {
+    if (dir.exists(.d)) {
+      next
     }
-    dir.create(.dir, recursive = TRUE, showWarnings = FALSE)
-    if (!dir.exists(.made)) {
-      .made <- NULL
+    if (!isTRUE(dir.create(.d, showWarnings = FALSE))) {
+      break
     }
+    .made <- c(.made, .d)
   }
   if (!dir.exists(.dir)) {
     .fail(paste0("cannot create the directory '", .dir, "'"))
