@@ -1086,6 +1086,13 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
   if (pairOut && _rxAdjKFixNpr)
     std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
 }
+// outSeed holds nObs x the pair configuration's nOut (rk4sSeededSweep); -1 on a mismatch
+static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
+  if (_rxAdjKFixSeed.empty()) return 0;
+  if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
+  std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  return 0;
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1107,10 +1114,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
   *pairSet = _rxAdjKFixPairSet[pass];
-  // outSeed holds nObs x the pair configuration's nOut (rk4sSeededSweep)
-  if (outSeed && *pairSet >= 0 && !_rxAdjKFixSeed.empty() && _rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
-  if (outSeed && *pairSet >= 0 && !_rxAdjKFixSeed.empty())
-    std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
 // coverS: flat covers, set-major over all passes, each set tot x nBase rows (subjects
