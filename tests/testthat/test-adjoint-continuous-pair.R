@@ -317,7 +317,8 @@ rxTest({
       0
     )
     expect_lt(.rel(as.vector(.r$pair), .wantI), 1e-6)
-    expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
+    # the set carrying the pairs integrates them too, so its steps (and rounding) can differ
+    expect_equal(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad), tolerance = 1e-12)
   })
 
   test_that("continuous pair quadratures: steady-state doses carry the pair rows", {

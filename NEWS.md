@@ -16,16 +16,6 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
-- Seeded adjoint core, event jump records: the layout of what the forward pass records at
-  a dosing event (states and model right-hand side just before and after it, infusion
-  window parameters) and the forward tangent maps of a bolus and of an infusion window
-  (`rk4sSJump`); no solve applies them yet.
-- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
-  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
-  its second-order block (Hessian- and Jacobian-vector products of the
-  right-hand side and of output expressions), compiled by the new
-  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
-  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
   expansion runs the user's own solver and reverses its recorded accepted steps (dop853
   dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
@@ -51,7 +41,12 @@
 - The continuous backward's linearly implicit march (the ROS3P march over liblsoda BDF runs and
   `ros4`-type forwards) factors the lean costate system's stage matrix by blocks (the state rows, then each
   parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
-  `rk4s` code runs inline for `n <= 32`.  The gradient is unchanged.
+  `rk4s` code runs inline for `n <= 32`.  Same gradient, 15-45 % faster on stiff liblsoda and `ros4`
+  gradients.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
   `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
   the full companion or, when the directions' states are the leading ones, through the
@@ -80,14 +75,20 @@
   backward march per state, the solver's `luFactor()`) and the parameter gradient (and the
   pair rows) gain the period's backward quadrature from it.  The gradient carries the
   tolerance of the steady-state solve.  A steady state with a lag time, a modeled
-  `rate()` / `dur()` or a modeled `f()` / `alag()` that depends on a parameter declines
-  with one message.
+  `rate()` / `dur()`, a modeled `f()` / `alag()` that depends on a parameter at the ss
+  dose's own record, or a model that reads time declines with one message.
 - Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
   carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
   and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
   one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
   `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
   marched as before (identical results); several agree with their own sweeps to the march's tolerance.
+- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
+  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
+  its second-order block (Hessian- and Jacobian-vector products of the
+  right-hand side and of output expressions), compiled by the new
+  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
+  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity

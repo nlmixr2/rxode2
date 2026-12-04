@@ -227,6 +227,35 @@ rxTest({
     expect_equal(.rxAdjointFwdId(.fo), .id)
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # covariate interpolation is part of the forward map
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(k)\nd/dt(x) = p*k*x")) == .rxAdjointFwdId(rxode2("linear(k)\nd/dt(x) = p*k*x"))
+    )
+    # the order of initial conditions that read each other, and the covariate interpolation, are part of the map
+    .ic <- "d/dt(x) = -k*x\nd/dt(y) = -y\n"
+    expect_false(
+      .rxAdjointFwdId(rxode2(paste0(.ic, "x(0) = p\ny(0) = 1 + x"))) ==
+        .rxAdjointFwdId(rxode2(paste0(.ic, "y(0) = 1 + x\nx(0) = p")))
+    )
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
+    )
+  })
+  test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
+    .old <- .rxContAdj(0)
+    on.exit(.rxContAdj(.old[1]), add = TRUE)
+    .rxContAdj(NA_integer_)
+    expect_equal(.rxContAdj()[1], 0)
+  })
+  test_that("continuous adjoint: nLead keys the Jacobian lines like the smaller model", {
+    .jac <- "df(b)/dy(a) = ka\ndf(a)/dy(ka) = -a"
+    .small <- rxode2(paste0("d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\n", .jac))
+    .big <- rxode2(paste0(
+      "d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\nd/dt(sa) = -ka*sa\nd/dt(sb) = ka*sa - k*sb\n",
+      .jac
+    ))
+    expect_true(.rxAdjointFwdId(.small) > 0L)
+    expect_equal(.rxAdjointFwdId(.big, nLead = 2L), .rxAdjointFwdId(.small))
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -344,6 +373,23 @@ rxTest({
     .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
     .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
+  })
+
+  # a BDF run whose costate is autonomous and linear: the ROS3P error estimate vanishes there, so the step is
+  # also bounded by the forward's steps
+  test_that("continuous adjoint: an autonomous linear costate over a BDF run stays accurate", {
+    .al <- list(
+      txt = "d/dt(y) = exp(lk0) - 0.5*y\nd/dt(s) = 2000*(y - s)",
+      cs = "lk0",
+      prm = c(lk0 = log(5)),
+      dose = "y",
+      amt = 1,
+      obs = c(4, 8, 20)
+    )
+    .pp <- .prep(.al)
+    .r <- .seeded(.al, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
   })
 
   test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
@@ -543,9 +589,9 @@ rxTest({
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
 
-  test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
-    # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
-    # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
+  test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
+    # the swept parameter enters through a(0) only (a modeled f() declines here): the VJP companion is a
+    # constant-coefficient system, which rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
     .mods <- c(
       "d/dt(a) = -a\nd/dt(b) = a - b\nd/dt(c) = b - 0.5*c",
       "d/dt(a) = -2*a\nd/dt(b) = 2*a - 1*b\nd/dt(c) = 1*b - 0.5*c",
@@ -559,7 +605,7 @@ rxTest({
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     for (.i in seq_along(.mods)) {
-      .txt <- paste0("f(a) = exp(lF)\n", .mods[.i])
+      .txt <- paste0("a(0) = exp(lF)\n", .mods[.i])
       .st <- rxStateOde(rxode2(.txt))
       .prm <- c(lF = log(0.8))
       .ev <- as.data.frame(et(amt = 1, cmt = "a") |> et(amt = 0.5, cmt = "a", time = 5) |> et(seq(1, 20, by = 1.7)))
