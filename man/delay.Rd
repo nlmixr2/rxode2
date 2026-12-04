@@ -64,6 +64,7 @@ s2 <- rxSolve(hutch, et(seq(0, 40, by = 0.5)))
 
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},
 \code{\link[=gammap]{gammap()}},

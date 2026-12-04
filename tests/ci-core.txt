@@ -72,3 +72,6 @@ gpu-solve
 mem-alloc-tags
 # addl repeats past the last record
 addl-drop-past-obs
+# Threshold crossings (crossTime()/crossValue())
+cross
+cross-solve

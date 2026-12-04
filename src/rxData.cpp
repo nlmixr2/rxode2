@@ -59,6 +59,9 @@ extern "C" void seedEng(int ncores);
 extern "C" void ensureLsodaCtxPool(int nCores);
 extern "C" void ensureIndLinExpCache(int nCores);
 extern "C" int rxTteN(void);
+extern "C" void rxCrossSetN(int n);
+extern "C" int rxCrossN(void);
+extern "C" void rxCrossAlloc(int nSize);
 extern "C" void rxTteSsAtol(double *ssAtol, int neq);
 
 // rxSolve(ssCmt=): 1 for each state the steady-state advance leaves out; empty
@@ -7488,6 +7491,14 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rx_solving_options* op = rx->op;
     if (op->cores == 0) op->cores = 1;
     rxRawRestoreModel(mvRaw, rxControl, op);
+    // crossTime()/crossValue() state, as rxSolve_() sets it up
+    {
+      SEXP _fl = mvRaw.size() > RxMv_flags ? VECTOR_ELT(mvRaw, RxMv_flags) : R_NilValue;
+      rxCrossSetN((TYPEOF(_fl) == INTSXP && Rf_length(_fl) > RxMvFlag_nCross) ?
+                  INTEGER(_fl)[RxMvFlag_nCross] : 0);
+      // nsub/nsim are restored with the solve (nSize only with a solve state)
+      rxCrossAlloc((int)(rx->nsub * (rx->nsim > 0 ? rx->nsim : 1)));
+    }
     rxRawEnsurePools(op);
     rxRawGpuClaim(mvRaw, op);
   }
@@ -7827,6 +7838,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     rxModelEvidPush = INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_evid_] != 0;
     rxModelTimeDep = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_timeDep) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_timeDep] : 1;
+    // crossTime()/crossValue() call sites (none in models parsed before them)
+    rxCrossSetN((Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_nCross) ?
+                INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_nCross] : 0);
     // Build the delay-history column map: record dense history only for the ODE
     // states that delay() actually looks back on (propDelay bit in stateProp).
     // delayState[col] = ODE state index for history column `col`; delayCol[state]
@@ -7984,6 +7998,12 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       op->useDense = 0;
     }
     op->stiff = method;
+    // crossTime()/crossValue() run in the record loops' hook, which the
+    // adjoint methods do not use (only models with crossings reach this)
+    if (rxCrossN() > 0 && (method >= 200 || method == 4)) {
+      rxCrossSetN(0);
+      (Rf_error)("crossTime()/crossValue() are not supported with the adjoint sensitivity methods");
+    }
 
     if (rxAdjLayoutMethod(method)) {
       // discrete-adjoint explicit-RK methods: rk4s (206), eulers (239),
@@ -8178,6 +8198,13 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->numLinCarry = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_linCmtCarry) ?
       INTEGER(rxSolveDat->mv[RxMv_flags])[RxMvFlag_linCmtCarry] : 0;
     op->linOffset = op->neq - numLin - numLinSens - op->numLinCarry;
+    if (rxCrossN() > 0 && op->linOffset <= 0) {
+      // crossings are located in the ODE record loops, which a model without
+      // ODEs (or only linCmt()) does not use
+      rxCrossSetN(0);
+      rxSolveFree();
+      stop(_("crossTime()/crossValue() need a model with at least one ODE ('d/dt()')"));
+    }
     op->linCmtLagMask = rxLinCmtLagMask(rxSolveDat->mv, op->linOffset, numLin);
     op->linCmtOriginMask = rxLinCmtOriginMask(rxSolveDat->mv, op->linOffset, numLin);
     rxLoadAlagCmt(rxSolveDat->mv, op->neq, asBool(rxControl[Rxc_ssAtDoseTime], "ssAtDoseTime"));
@@ -8413,6 +8440,8 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       }
       rxSolveDat->nSize = (uint32_t)nSizeLong;
     }
+    // crossTime()/crossValue() state of every subject and simulation
+    rxCrossAlloc((int)rxSolveDat->nSize);
     if (rx->input_mixnum && rx->nsim > 1) {
       rxSolveFree();
       stop(_("with mixnum or mixunif specified, cannot simulate %u simulations"),

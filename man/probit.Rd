@@ -36,6 +36,7 @@ probitNormInfo(probit(1, 0, 10), sd = 1, low = 0, high = 10)
 \seealso{
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},
