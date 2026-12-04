@@ -1612,10 +1612,15 @@
           call. = FALSE
         )
       }
-      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) {
+      # tad0()/tafd0() stay calls in symengine (d.R), so D(f, t) misses their
+      # unit slope in t
+      .tc <- Filter(function(.c) grepl("^(tad0|tafd0)\\(", as.character(.c)), .rxTlCalls(.fSym))
+      if (!("t" %in% .rxEventSensFreeSyms(.fSym)) && length(.tc) == 0L) {
         next
       }
-      .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
+      .d <- if ("t" %in% .rxEventSensFreeSyms(.fSym)) symengine::D(.fSym, symengine::S("t")) else symengine::S("0")
+      for (.c in .tc) .d <- .d + .rxTlD(.fSym, .c)
+      .x <- .rxEventSensFromSE(.d)
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)
         .e <- c(.e, .x)
