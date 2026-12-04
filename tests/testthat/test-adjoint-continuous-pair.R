@@ -266,9 +266,10 @@ rxTest({
     expect_identical(.r1$grad, .r4$grad)
   })
 
-  test_that("continuous pair quadratures: an initial condition reading a direction gives NaN pairs, the gradient stays", {
+  test_that("continuous pair quadratures: an initial condition reading a direction adds its second-order term", {
     skip_if_not_installed("symengine")
-    .txtI <- paste(.txt, "center(0) = exp(etav)", sep = "\n")
+    # center(0) = exp(etav): its tangent along etav starts at exp(etav)
+    .txtI <- paste(.txt, "center(0) = exp(etav)", "s_center_2(0) = exp(etav)", sep = "\n")
     .x <- .rxAdjointExpand(.txtI, .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = TRUE)
     .m <- rxode2(.x$text)
     .tan <- matrix(-1L, 2L, .x$ns)
@@ -280,8 +281,21 @@ rxTest({
     BI <- list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan)
     .r <- .seeded(BI, .cC, pairs = .pairs(BI, TRUE))
     expect_equal(.r$ok, 1L)
-    expect_true(all(is.nan(.r$pair)))
-    expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
+    .fdI <- .adjFd(.txtI, .ev, .prm, .eta)
+    .wantI <- vapply(
+      list(c(1, 1), c(1, 2), c(2, 2)),
+      function(ab) {
+        sum(vapply(
+          1:2,
+          function(c) sum(.cC[, c] * .fdI[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+          0
+        ))
+      },
+      0
+    )
+    expect_lt(.rel(as.vector(.r$pair), .wantI), 1e-6)
+    # the set carrying the pairs integrates them too, so its steps (and rounding) can differ
+    expect_equal(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad), tolerance = 1e-12)
   })
 
   test_that("continuous pair quadratures: steady state is declined with one message", {

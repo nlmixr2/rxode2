@@ -89,6 +89,43 @@ struct rkContHist {
   }
 };
 
+// the op a thread with its own adjoint layout solves on (rk4sOnLay)
+struct rkContOp {
+  rx_solving_options oc; rx_solving_options *p;
+  explicit rkContOp(rx_solving_options *op) {
+    rk4sAdjSt *t = rk4sAdjMine();
+    if (t != NULL && t->layOn) { oc = *op; rxAdjLaySet(&oc, t->lay); p = &oc; } else p = op;
+  }
+};
+
+// ---- forward event recorder ----
+// The plain forward's events (a hook around every record of the dop853 / liblsoda event loops) recorded as the
+// seeded sweep's own event structures: rk4s_dose (the jump maps rk4sApplyEventJumps transposes), rk4s_infus (the
+// infusion windows rk4sBuildInfusMaps turns into the in-window forcing and the moving-end transversality) and, per
+// modeled-lag bolus, f(z-) - f(z+) (the exact moving-time term).  An event's step is its ordinal here; rkContEnd
+// maps it to the knot of its time.  Steady-state doses and the other record kinds the maps do not cover decline.
+struct rkContEv {
+  bool on = false, bad = false;
+  const char *why = NULL;                   // the decline reason when bad
+  int nb = 0, eff = 0, sub = -1;
+  std::vector<double> evT;                  // time of every event ordinal
+  std::vector<rk4s_dose> doses;
+  std::vector<double> lagRow;               // per dose: f(z-) - f(z+) (nb values) or NaN
+  std::vector<rk4s_infus> infus;
+  std::vector<size_t> obsDose;              // per record: the doses recorded before it
+  std::vector<double> recT;                 // per record: the time the forward used
+  // the event in flight (Pre -> Post)
+  int pLagCmt = -1, pLagWhI = 0, pLagWh0 = 0, pKey = -1, pOpen = -1, pBol = -1;
+  double pIr = 0.0;
+  std::vector<double> pFm, pFp, pZ;
+  // S-jump of the tangent states (an eta in f() / alag() / rate() / dur()): the shared rk4sSJump / rk4sSJEv, applied to the
+  // forward state at the events and kept as event records for the backward (rk4sSJBuildEv, rk4sEvPairs)
+  rk4sSJump sj;
+  rk4sSJEv sjE;
+  int pDose = -1;                           // the bolus / replace / multiply dose recorded by this event's Pre
+  std::vector<double> pRMz;                 // z- of a replace / multiply (its tangent rows S-): the S-jump record
+  size_t ord(double t) { evT.push_back(t); return evT.size() - 1; }
+};
 // ---- the keep store ----
 // One slot per subject: the history of a plain solve of the keep model, its solver calls (interval, end state,
 // range of steps) and the key it was solved under.  Budget in doubles, charged on commit; the slots are tagged
@@ -197,6 +234,8 @@ static void rkContAppendSteps(rkContHist &D, const rkContHist &K, size_t i0, siz
 // The recording of one subject's forward (a thread solves one subject at a time).
 struct rkContSink {
   rkContHist H;
+  rkContEv ev;
+  std::unique_ptr<rkContOp> O;                // the solve options of this thread's layout (the hooks read them)
   int nb = 0, kind = 0;                       // kind: 0 generic record loop / dop853, 2 liblsoda
   bool gen = false, nat = false;              // gen: inside a segment solve; nat: dop853's own dense output is the source
   bool stiffFwd = false;                      // a Rosenbrock / implicit-RK forward: its steps take the linearly implicit march (like LSODA's BDF steps)
@@ -267,15 +306,6 @@ int rkContNrd(void) { return rkContSinkRef() != NULL ? rkContSinkRef()->nb : 0; 
 // the solver's own dense output is the source (plain dop853)
 bool rkContNative(void) { return rkContSinkRef() != NULL && rkContSinkRef()->nat; }
 
-// the op a thread with its own adjoint layout solves on (rk4sOnLay)
-struct rkContOp {
-  rx_solving_options oc; rx_solving_options *p;
-  explicit rkContOp(rx_solving_options *op) {
-    rk4sAdjSt *t = rk4sAdjMine();
-    if (t != NULL && t->layOn) { oc = *op; rxAdjLaySet(&oc, t->lay); p = &oc; } else p = op;
-  }
-};
-
 // commit the finished plain solve to its slot, within the budget
 static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, bool failed) {
   if (failed || ind->err != 0 || ind->rc[0] < 0 || S.sid < 0 || S.sid >= (int)_rkKeep.size()) return;
@@ -289,6 +319,8 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
   rkContDataPut(rx, op, ind, N.dat);
   rkContKeyPut(op, ind, rxEffNeq(ind, op), N.key);
   N.H = std::move(S.H); N.iv = std::move(S.iv); N.endY = std::move(S.endY);
+  // nothing integrated: nothing to keep (an uncharged slot, so the budget stays balanced)
+  if (N.iv.empty()) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; }
   const long long nd = N.doubles();
   long long cur = _rkKeepAcc.load();
   do { if (nd > RK_KEEP_CAP || cur - old + nd > RK_KEEP_BUDGET) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; } }
@@ -311,30 +343,40 @@ static bool rkContKeepThis(const rx_solving_options *op0, rx_solving_options_ind
   if (rxEffNeq(ind, op0) != op0->neq || rxDydtForceN() != 0) return false;
   return solveid >= 0 && solveid < (int)_rkKeep.size();
 }
-// a seeded solve: the kept solve it replays, if any, and the hit / miss count
-static void rkContReplayFor(rkContSink &S, int solveid, t_dydt model, int nb, int kind, rx_solve *rx,
-                            rx_solving_options *op, rx_solving_options_ind *ind) {
-  S.rep = rkContKeptFor(solveid, model, nb, kind, S.nat || kind == 2, rx, op, ind);
+// a seeded solve: its event recorder, the S-jump of the tangent states (loaded before the solve, as the discrete
+// fill does), and the kept solve it replays, if any (src: the keep store's key), with the hit / miss count
+static void rkContEvBegin(rkContSink &S, int solveid, t_dydt model, t_dydt src, int kind, rx_solve *rx,
+                          rx_solving_options *op, rx_solving_options_ind *ind) {
+  rkContEv &E = S.ev;
+  E.on = true; E.nb = S.nb; E.eff = rxEffNeq(ind, op); E.sub = solveid; E.sjE.fn = model;
+  rxMemAssign(adjointSweep, E.obsDose, (size_t)ind->n_all_times, 0); rxMemAssign(adjointSweep, E.recT, (size_t)ind->n_all_times, NAN);
+  if (ind->n_all_times > 0) rk4sSJumpLoad(op, ind, solveid, ind->all_times[0], E.eff, S.nb, op->adjNp, E.sj);
+  // a kept solve carries no S-jump of the tangent states: such a subject solves instead of replaying
+  if (!E.sj.on && !E.sj.rm) S.rep = rkContKeptFor(solveid, src, S.nb, kind, S.nat || kind == 2, rx, op, ind);
   if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
 }
 
-// start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda); false: nothing to
-// record (the mode is off, or this is neither a seeded solve nor a plain solve of the armed keep model).  A
-// seeded solve looks up the kept solve of its subject.
+// start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda; model: its dydt, for the
+// f around the events); false: nothing to record (the mode is off, or this is neither a seeded solve nor a plain solve
+// of the armed keep model).  A seeded solve looks up the kept solve of its subject; the S-jump of the tangent states
+// is loaded before the solve, as the discrete fill does.
 bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx) {
   if (!rkContModeOn() || !rkContSlotOk()) return false;
   if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   const bool seeded = rk4sSeedActive();
-  const bool keep = !seeded && rkContKeepThis(op0, ind, solveid, model, rx);
+  const t_dydt src = rxDydtSource(model);   // the keep store's key: the model as the caller named it
+  const bool keep = !seeded && rkContKeepThis(op0, ind, solveid, src, rx);
   if (!seeded && !keep) return false;
-  rkContOp O(op0); rx_solving_options *op = O.p;
+  std::unique_ptr<rkContOp> O(new rkContOp(op0));
+  rx_solving_options *op = O->p;
   const int nb = seeded ? op->adjNbase : rxEffNeq(ind, op);   // a keep solve: the states this solve integrates (neqOverride)
   if (nb <= 0) return false;
   rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
   rkContSink &S = *rkContSinkRef();
-  S.nb = nb; S.H.nb = nb; S.kind = kind; S.keep = keep; S.sid = solveid; S.model = model;
+  S.nb = nb; S.H.nb = nb; S.kind = kind; S.keep = keep; S.sid = solveid; S.model = src;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
-  if (seeded) rkContReplayFor(S, solveid, model, nb, kind, rx, op, ind);
+  if (seeded) rkContEvBegin(S, solveid, model, src, kind, rx, op, ind);
+  S.O = std::move(O);
   if (kind == 0) rkContFwdKind(S, op0->stiff);
   return true;
 }
@@ -499,15 +541,196 @@ void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth)
     for (int i = 0; i < nb; ++i) H.c[o + (size_t)j * nb + i] = yh[j + 1][i + 1];
 }
 
+// ---- the event hooks (par_solve.cpp: around every record of the dop853 / liblsoda loops) ----
+// a recorded dose of record i (its lag row NaN until a bolus fills it)
+static void rkContEvPush(rkContEv &E, rx_solving_options_ind *ind, int i, rk4s_dose &d) {
+  d.ni = ind->_newind; d.rec = i; d.idx = (int)E.doses.size();
+  E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)E.nb, R_NaN);
+}
+// an event dose that is not a record's own (reset, window switch, lagged rate change)
+static void rkContEvAdd(rkContEv &E, const rk4s_dose &d) {
+  E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)E.nb, R_NaN);
+}
+// the dose kinds the continuous core records
+static bool rkContEvKindOk(int whI, int wh0) {
+  const bool okI = whI == EVIDF_NORMAL || whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR || whI == EVIDF_REPLACE || whI == EVIDF_MULT ||
+    whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF;
+  const bool ok0 = wh0 == EVID0_REGULAR || wh0 == EVID0_RATEADJ || wh0 == EVID0_INFRM || wh0 == EVID0_PHANTOM;
+  return okI && ok0;
+}
+// S-jump: x- of a bolus that jumps S, z- / f(z-) / the rate of a recorded event (as ind_rk4s_0 and lsAdjEvPre)
+static void rkContEvSJPre(rkContEv &E, rx_solving_options_ind *ind, int i, int ev, int raw, int cmt, int whI, int wh0,
+                          bool rmEv, double xout, double *yp) {
+  if (!E.sj.on) return;
+  const bool jd = isDose(ev) && !rmEv && (E.sj.at(cmt) || E.sj.moves(cmt) || E.sj.winAt(cmt));
+  if (jd && !E.sjE.dose(E.sj, ind, i, cmt, whI, wh0, E.eff, yp)) E.sj.bad = true;
+  E.sjE.pre(E.sj, ind, E.sub, E.eff, E.nb, E.nb, xout, cmt, whI, isDose(ev), yp, raw);
+}
+// a bolus: its F (and f(z-) when its time may move)
+static void rkContEvBolus(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int i, int raw, int cmt,
+                          double xout, double *yp) {
+  const int nb = E.nb;
+  rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.type = 0;
+  d.amt = getDose(ind, raw); d.amtF = getAmt(ind, ind->id, cmt, d.amt, xout, yp);
+  rkContEvPush(E, ind, i, d); E.pDose = (int)E.doses.size() - 1;
+  if (op->adjDlagOff < 0) return;
+  E.pBol = (int)E.doses.size() - 1;   // f(z-) of a bolus whose time may move
+  rxMemResize(adjointSweep, E.pFm, (size_t)nb); rxMemAssign(adjointSweep, E.pZ, yp, yp + nb);
+  E.sjE.modelF(ind, E.sub, E.eff, nb, xout, E.pZ.data(), E.pFm.data());
+}
+// replace (x_c := F raw) or multiply (x_c *= F raw); rmEv: its z- is the S-jump record
+static void rkContEvRM(rkContEv &E, rx_solving_options_ind *ind, int i, int cmt, int whI, bool rmEv, double xout, double *yp) {
+  rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.raw = getDoseIndex(ind, ind->idx);
+  if (whI == EVIDF_REPLACE) { d.amt = 0.0; d.type = 5; }
+  else { d.type = 6; d.pre = yp[cmt]; d.amt = getAmt(ind, ind->id, cmt, d.raw, xout, yp); }
+  rkContEvPush(E, ind, i, d); E.pDose = (int)E.doses.size() - 1;
+  if (rmEv) rxMemAssign(adjointSweep, E.pRMz, yp, yp + E.nb);
+}
+// a modeled rate()/dur() window: its start (R is read after the event) or its stop
+static void rkContEvModeled(rkContEv &E, rx_solving_options_ind *ind, int raw, int cmt, int whI, double xout, double *yp) {
+  if (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) {
+    const double amtRaw = getDose(ind, raw), amt = getAmt(ind, ind->id, cmt, amtRaw, xout, yp);
+    const bool dur = whI == EVIDF_MODEL_DUR_ON;
+    rk4s_infus f; f.onStep = E.ord(xout); f.offStep = (size_t)-1; f.cmt = cmt; f.R = 0.0; f.amt = amt; f.amtRaw = amtRaw;
+    f.ni = ind->_newind; f.durMult = dur ? amt : 1.0; f.isDur = dur; f.key = rk4sInfusionStartKey(ind, raw);
+    E.infus.push_back(f); E.pOpen = (int)E.infus.size() - 1;
+  } else if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) {
+    const int w = rk4sInfusionCloseIdx(E.infus, cmt, false, rk4sInfusionStartKey(ind, raw));
+    if (w >= 0) E.infus[w].offStep = E.ord(xout);
+  }
+}
+// an infusion start / stop: a lagged one moves its rate change with alag(); a fixed one carries the dF dual
+static void rkContEvRateMark(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int ev, int raw,
+                             int whI, int wh0) {
+  if (op->adjDlagOff < 0 && op->adjDfOff < 0) return;
+  E.pLagCmt = rk4sInfusionEventCmt(ev, E.nb, false);
+  if (E.pLagCmt >= 0) { E.pLagWhI = whI; E.pLagWh0 = wh0; E.pKey = rk4sInfusionStartKey(ind, raw); }
+}
+// a dose record of compartment cmt (Pre): its recorded event
+static void rkContEvDose(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int i, int ev, int raw,
+                         int cmt, int whI, int wh0, double xout, double *yp) {
+  E.pIr = ind->InfusionRate[cmt];
+  const bool rmEv = E.sj.rm && (whI == EVIDF_REPLACE || whI == EVIDF_MULT);
+  rkContEvSJPre(E, ind, i, ev, raw, cmt, whI, wh0, rmEv, xout, yp);
+  if (whI == EVIDF_NORMAL) {
+    if (wh0 != EVID0_PHANTOM && isDose(ev) && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) rkContEvBolus(E, ind, op, i, raw, cmt, xout, yp);
+    return;
+  }
+  if (whI == EVIDF_REPLACE || whI == EVIDF_MULT) { rkContEvRM(E, ind, i, cmt, whI, rmEv, xout, yp); return; }
+  if (op->adjDrateOff >= 0) rkContEvModeled(E, ind, raw, cmt, whI, xout, yp);
+  rkContEvRateMark(E, ind, op, ev, raw, whI, wh0);
+}
+// Pre: yp is the state before record i (time xout); Post: after it (handleEvid1 and the steady-state handler ran)
+void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, double xout, double *yp) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL || !S->ev.on) return;
+  (void)op0;
+  const rx_solving_options *op = S->O->p;   // the thread's layout
+  rkContEv &E = S->ev;
+  E.pLagCmt = -1; E.pOpen = -1; E.pBol = -1; E.pKey = -1;
+  E.sjE.bol = -1; E.sjE.k = 0; E.pDose = -1;
+  if (i < 0 || (size_t)i >= E.obsDose.size()) { E.bad = true; E.why = "continuous adjoint: event table grew"; return; }
+  const int raw = ind->ix[i], ev = getEvid(ind, raw);
+  E.obsDose[i] = E.doses.size(); E.recT[i] = xout;
+  if (ev == 3) {   // a reset restores the initial condition
+    rk4s_dose d; d.step = E.ord(xout); d.cmt = 0; d.amt = 0.0; d.type = 3; d.rec = i;
+    rkContEvAdd(E, d);
+    return;
+  }
+  if (isObs(ev)) return;
+  if (ev >= 10 && ev <= 99) { E.bad = true; E.why = "continuous adjoint: mtime()"; return; }
+  int wh, cmt, wh100, whI, wh0;
+  getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+  if (!rkContEvKindOk(whI, wh0)) { E.bad = true; E.why = "continuous adjoint: steady state, an on/off record or an unsupported dose type"; return; }
+  if (cmt < 0 || cmt >= E.nb) return;
+  rkContEvDose(E, ind, op, i, ev, raw, cmt, whI, wh0, xout, yp);
+}
+// Post of a replace / multiply: the tangent rows jump too (record: z-)
+static void rkContEvPostRM(rkContEv &E, double xout, double *yp) {
+  if (!E.sj.rm || E.pDose < 0 || E.pRMz.empty()) return;
+  rk4s_dose &d = E.doses[E.pDose];
+  E.sj.jumpRM(d.type, d.cmt, d.raw, d.amt, d.pre, yp);
+  rk4sEvRec r; r.kind = 3; r.cmt = d.cmt; r.t = xout; r.zm.swap(E.pRMz);
+  d.ev = (int)E.sj.recs.size();
+  E.sj.recs.push_back(r);
+  E.pRMz.clear();
+}
+// Post: the S-jump of the tangent states, the event's record (+ a window switch)
+static void rkContEvPostSJ(rkContEv &E, rx_solving_options_ind *ind, double xout, double *yp) {
+  if (!E.sj.on) return;
+  const int nb = E.nb;
+  rk4sSJEv &J = E.sjE;
+  J.jump(E.sj, ind, E.sub, E.eff, nb, xout, yp);   // the bolus is in yp: jump S
+  if (!J.k) return;
+  rk4sEvRec r;
+  const int evC = J.c;
+  const double dR = ind->InfusionRate[evC] - J.ir;
+  bool keep = J.k == 1 && E.pDose >= 0 && E.doses[E.pDose].ev < 0;
+  int di = E.pDose;
+  if (J.k == 2 && dR != 0.0) {
+    const size_t ordn = E.ord(xout);
+    if (!J.win(E.sj, dR, xout, ordn, yp, ind->InfusionRate, r)) E.sj.bad = true;   // unpaired
+    else {
+      rk4s_dose d; d.step = ordn; d.cmt = evC; d.amt = 0.0; d.type = r.kind == 1 ? RK4S_DOSE_WIN_ON : RK4S_DOSE_WIN_OFF;
+      rkContEvAdd(E, d);
+      di = (int)E.doses.size() - 1;
+      keep = true;
+    }
+  } else if (J.k == 1 && !keep && E.sj.dirAt(evC)) E.sj.bad = true;
+  if (keep) {
+    J.fin(r, ind, E.sub, E.eff, nb, nb, xout, yp);
+    E.doses[di].ev = (int)E.sj.recs.size();
+    E.sj.recs.push_back(r);
+  }
+  J.k = 0;
+}
+// Post of an infusion start / stop: the lagged rate change, and a fixed infusion's dF record
+static void rkContEvPostRate(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, double xout, double *yp) {
+  const double dR = ind->InfusionRate[E.pLagCmt] - E.pIr;
+  if (dR != 0.0 && op->adjDlagOff >= 0 && E.pLagWh0 == EVID0_REGULAR) {
+    rk4s_dose d; d.step = E.ord(xout); d.cmt = E.pLagCmt; d.amt = dR; d.type = 9;
+    rkContEvAdd(E, d);
+  }
+  if (dR != 0.0 && op->adjDfOff >= 0 && (E.pLagWhI == EVIDF_INF_RATE || E.pLagWhI == EVIDF_INF_DUR))
+    rk4sFixedInfusionRecord(E.infus, ind, E.pLagCmt, E.pLagWhI == EVIDF_INF_DUR, dR, E.ord(xout), xout, yp, E.pKey, false);
+  E.pLagCmt = -1;
+}
+void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op0, int i, double xout, double *yp) {
+  rkContSink *S = rkContSinkRef();
+  if (S == NULL || !S->ev.on) return;
+  (void)op0; (void)i;
+  const rx_solving_options *op = S->O->p;   // the thread's layout
+  rkContEv &E = S->ev;
+  const int nb = E.nb;
+  rkContEvPostRM(E, xout, yp);
+  rkContEvPostSJ(E, ind, xout, yp);
+  if (E.pOpen >= 0) {   // this window's own rate: the increment (overlapping windows share InfusionRate)
+    rk4s_infus &f = E.infus[E.pOpen];
+    f.R = ind->InfusionRate[f.cmt] - E.pIr;
+    E.pOpen = -1;
+  }
+  if (E.pBol >= 0) {
+    rxMemResize(adjointSweep, E.pFp, (size_t)nb);
+    E.sjE.modelF(ind, E.sub, E.eff, nb, xout, yp, E.pFp.data());
+    for (int c = 0; c < nb; ++c) E.lagRow[(size_t)E.pBol * nb + c] = E.pFm[c] - E.pFp[c];
+    E.pBol = -1;
+  }
+  if (E.pLagCmt >= 0) rkContEvPostRate(E, ind, op, xout, yp);
+}
+
 // ---- pair terms ----
 // The Hessian-vector (pair) quadratures of the seeded solve: for the directions W_a (rows of the sensitivity
 // states plus the parameter unit vectors) the backward adds P_ab' = W_a' H^(lambda) W_b, H^ the Hessian of
 // lambda' f.  Two routes over the same history: through the full companion (stage), and, when the
 // directions' x rows are the leading states, through the x-only pair companion with the compiled sandwich
 // (rk4sSandBuild / rk4sSandRun).  Needs the costate zero on every row without a known tangent; otherwise
-// the subject's pair row is NaN.  No event terms (declined with the events that need them).
+// the subject's pair row is NaN.  The second-order event terms (rk4sEvPairs: a direction in F, lag, rate, dur or an
+// initial value, replace / multiply) are added at the knots of the events; the subject's pair rows are NaN, with one
+// message, when an event cannot carry them (rk4sPairEvSetup).
 struct rkContPair {
   rk4sVjp pv, px;
+  rk4sPairEv pev;
+  rk4sEvPairS evQ;
   bool on = false, bad = false, pxOn = false;
   int nDir = 0, nBase = 0, pm = 0, hbU = 0, pmx = 0;
   std::vector<char> X;
@@ -530,11 +753,15 @@ struct rkContPair {
       for (int c = 0; c < nBase; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0 && X[ti]) return false; }
     return true;
   }
-  // no direction's parameter moves the states' rates through the companion's dO block
-  bool parFree(const rk4sAdjSt &A, double t0, const double *a0) {
-    pv.evalW(t0, a0, NULL, NULL, -1);
-    for (int a = 0; a < nDir; ++a) { const int pa = A.pairPar[a]; if (pa >= 0 && pv.dbuf[pv.dO + pa] != 0.0) return false; }
-    return true;
+  // the event terms of a direction a dosing modifier, lag, window or initial value reads; false (with a warning)
+  // when they are not covered
+  bool evOk(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff, int np, double t0, const double *a0,
+            const std::vector<rk4s_dose> &doses, const rk4sSJump *sjB) {
+    rk4sPairEvArgs EA;
+    EA.op = op; EA.ind = ind; EA.cSub = cSub; EA.eff = eff; EA.nBase = nBase; EA.np = np; EA.nDir = nDir; EA.t0 = t0; EA.a0 = a0; EA.sjB = sjB;
+    if (rk4sPairEvSetup(pev, pv, EA, doses)) return true;
+    rxSolveWarnPush(ind->id, "continuous adjoint: the pair terms of this subject's events (a direction in a rate or duration, a lagged or multiplied dose without an event record) are not covered; pair rows are NaN");
+    return false;
   }
   // the work buffers and the output terms at the observations
   void bindOut(rx_solving_options *op, rx_solving_options_ind *ind, int cSub) {
@@ -547,14 +774,16 @@ struct rkContPair {
     rk4sFixedOut(obsP, cSub, [&](const double *seed, double *po, double *jd) { outTerms(op, ind, seed, po, jd); });
     if (!obsP.empty()) pc.outPairs = [this, op, ind](const double *seed, double *po) { outTerms(op, ind, seed, po, NULL); };
   }
-  bool setup(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase_, int np, int eff, double t0, const double *a0) {
+  bool setup(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase_, int np, int eff, double t0, const double *a0,
+             const std::vector<rk4s_dose> &doses, const rk4sSJump *sjB) {
     const rk4sAdjSt &A = rk4sAdj();
     nBase = nBase_; nDir = rk4sSeedActive() ? A.pairNDir : 0;
     if (nDir == 0 || A.pairNBase != nBase || A.pairNRec > nBase) return on = false;
     pv.init(ind, cSub, nBase, np, eff, false);
     hbU = (pv.hb > 0 && pv.hb < nBase) ? pv.hb : nBase;
-    on = pv.on && pv.hess && pv.hb == hbU && mapOk(A) && parFree(A, t0, a0);
+    on = pv.on && pv.hess && pv.hb == hbU && mapOk(A) && evOk(op, ind, cSub, eff, np, t0, a0, doses, sjB);
     if (!on) return false;
+    if (pev.on) evQ.init(&pev, &pv, sjB, nDir, nBase);
     bindOut(op, ind, cSub);
     bindX(ind, cSub, np, eff);
     return true;
@@ -595,6 +824,10 @@ struct rkContPair {
     sandPrograms(A, spOff, spC, spT, z0, z1);
     rxMemResize(adjointSweep, px.dbuf, (size_t)px.hO + zs + 1, 0.0);   // room for the program's rows
     pxOn = true;
+  }
+  // the event terms at knot n of the doses before maxIdx (the pair row of the set that carries the pairs)
+  void evPairs(const std::vector<rk4s_dose> &doses, size_t n, const std::vector<double> &lamR, size_t maxIdx) {
+    if (on && pev.on && pc.row != NULL) evQ.run(doses, n, lamR, maxIdx, pc.row);
   }
   void expand(const double *H) {
     for (int r = 0; r < pm; ++r)
@@ -654,13 +887,29 @@ struct rkContBwd {
   bool dec = false; double sc = 1.0, tf = 1.0;        // decoupled march: error on the costate rows only, atol scaled by sc; tolerance factor tf
   double hgI = 0.0;                                   // implicit march: step size carried
   double lastT = NAN;                                 // time of the history evaluation in Y
-  std::vector<double> Y, K, ys, zn, rt, at;           // primal, march stages, tolerances
+  // infusion windows over the knot interval kCur: the maps' forcing (modeled rate / dur, F) and the S-jump windows
+  // (winCur: their indices in sjW->wins), whose forcing is the quadrature of rk4sWinForce
+  const rk4sInfusMaps *infM = NULL;
+  const rk4sSJump *sjW = NULL;
+  const std::vector<int> *winCur = NULL;
+  size_t kCur = 0;
+  std::vector<double> Y, K, ys, zn, rt, at, kbP;      // primal, march stages, tolerances, costate padded to nB rows
   std::vector<double> W, Jc, ros;                     // implicit march: stage matrix, costate-column Jacobian, work vectors
   std::vector<int> piv;
 };
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
 // s = -t:  d lambda/ds = J^T lambda,  d mu/ds = F_p^T lambda,  d P/ds = W' H(lambda) W; linear in z, the primal from the history
+// the in-window forcing of the quadratures: modeled rate / dur / F in a window (the maps'), and the S-jump windows
+// (mu += lambda[c] R_p + lambda[S_ca] R_ap, and the pair row)
+static void rkContForcing(rkContBwd &B, const double *z, double *f) {
+  const int nA = B.nA, np = B.np;
+  if (B.infM != NULL) B.infM->forcing(B.kCur, z, nA, f + nA);
+  if (B.winCur == NULL || B.winCur->empty()) return;
+  const double *kb = z;
+  if (nA < B.nB) { std::copy(z, z + nA, B.kbP.begin()); std::fill(B.kbP.begin() + nA, B.kbP.end(), 0.0); kb = B.kbP.data(); }
+  for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
+}
 static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   if (t != B.lastT) {
     const rkContHist &H = *B.H;
@@ -676,7 +925,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   case 0:
     std::fill(f + nA, f + nA + np, 0.0);
     B.vjp->evalCols(t, B.Y.data(), z, B.nC, f, f + nA);   // one history evaluation serves every set
-    return;
+    break;
   case 2: {
     std::fill(f + nA + np, f + B.nz, 0.0);
     B.pr->stage(t, B.Y.data(), z, f + nA + np);
@@ -684,7 +933,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
     const double *d = B.pr->pv.dbuf.data();
     for (int j = 0; j < nA; ++j) f[j] = d[nA + j];
     for (int p = 0; p < np; ++p) f[nA + p] = d[2 * nA + p];
-    return;
+    break;
   }
   default: {   // 3
     rk4sVjp &v = B.pr->px;
@@ -697,6 +946,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
     B.pr->sandwich(v, B.Y.data(), row);
   }
   }
+  rkContForcing(B, z, f);
 }
 
 // the Dormand-Prince coefficients are dop853's own (one copy)
@@ -976,110 +1226,139 @@ static rkContStepFn rkContBwdFor(const rkContHist &H) {
   return H.nStep() > 0 && (H.nq[0] >= 0 || H.bdf[0] != 0) ? rkContMarchMirror : rkContMarch;
 }
 
+// whether the model reads the dose-history state (tad, tlast, tfirst, dose, podo ...): its right-hand side at an
+// occupied state changes when that state is shifted
+static bool rkContReadsDoseHist(rkContSink &S, rx_solving_options_ind *ind, double t) {
+  rkContEv &E = S.ev;
+  const int nb = S.nb, ncmt = getRxSolve_()->op->neq + getRxSolve_()->op->extraCmt;
+  if (E.sjE.fn == NULL || ind->tlastS == NULL) return false;
+  std::vector<double> y((size_t)nb, 0.0), f0((size_t)nb), f1((size_t)nb), keep(3 + 3 * (size_t)ncmt), mod;
+  for (int i = 0; i < nb; ++i) y[i] = 1.0 + 0.37 * i;   // a state with every compartment occupied
+  rkContDoseGet(ind, ncmt, keep.data());
+  mod = keep;
+  for (double &v : mod) if (!ISNAN(v)) v = 1.37 * v + 0.37;
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f0.data());
+  rkContDoseSet(ind, ncmt, mod.data());
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f1.data());
+  rkContDoseSet(ind, ncmt, keep.data());
+  for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
+  return false;
+}
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
 
-// the static reasons to decline a subject (NULL: none)
+// The dose blocks as each dose record saw them: calc_lhs refreshes the covariates of record ind->idx, with the
+// record's own newind.  dF of a bolus / replace / multiply is kept per dose (db.dFd); a lag, a rate or duration
+// block, or an infusion's dF, that differs from the first-record block the maps were built from is not supported
+// (false).  Nothing to do without covariates.
+// one dose record's blocks (calc_lhs at the record) against the first record's (rkContDoseBlocksAt)
+struct rkContBlockCk {
+  const rx_solving_options *op;
+  rx_solving_options_ind *ind;
+  rk4s_doseBlocks &db;
+  const rk4sInfusMaps &infM;
+  int len;
+  bool dF, dL, dR;
+  rkContBlockCk(const rx_solving_options *op_, rx_solving_options_ind *ind_, rk4s_doseBlocks &db_, const rk4sInfusMaps &infM_, int len_)
+    : op(op_), ind(ind_), db(db_), infM(infM_), len(len_) {
+    dF = op->adjDfOff >= 0; dL = op->adjDlagOff >= 0 && db.haveLag; dR = op->adjDrateOff >= 0 && infM.dRate != NULL;
+  }
+  bool any() const { return dF || dL || dR; }
+  bool differs(int off, const double *ref) const {
+    for (int q = 0; q < len; ++q) if (!(ind->lhs[off + q] == ref[q])) return true;
+    return false;
+  }
+  // record i (dose doseIx of the list, -1: none): keep its dF; false when a block that may not vary does
+  bool rec(int i, int doseIx) {
+    if (doseIx >= 0 && dF) rxMemAssign(adjointSweep, db.dFd[doseIx], ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len);
+    else if (dF && infM.dF != NULL && i > 0 && differs(op->adjDfOff, infM.dF)) return false;
+    if (i == 0) return true;
+    return !((dL && differs(op->adjDlagOff, db.lag())) || (dR && differs(op->adjDrateOff, infM.dRate)));
+  }
+};
+// per record: its dose in the list (bolus, replace, multiply, infusion record), -1 none
+static void rkContDoseOf(const std::vector<rk4s_dose> &doses, int nT, std::vector<int> &doseOf) {
+  rxMemAssign(adjointSweep, doseOf, (size_t)nT, -1);
+  for (const rk4s_dose &d : doses) if (d.rec >= 0 && d.rec < nT && d.idx >= 0 && d.type != 3) doseOf[d.rec] = d.idx;
+}
+static bool rkContDoseBlocksAt(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const std::vector<double> &recT,
+                               const std::vector<rk4s_dose> &doses, int len, rk4s_doseBlocks &db, const rk4sInfusMaps &infM) {
+  if (!op->do_par_cov || op->ncov == 0) return true;
+  rkContBlockCk C(op, ind, db, infM, len);
+  if (!C.any()) return true;
+  const int nT = ind->n_all_times, idx0 = ind->idx, ni0 = ind->_newind;
+  std::vector<int> doseOf;
+  rkContDoseOf(doses, nT, doseOf);
+  if (C.dF) rxMemAssign(adjointSweep, db.dFd, doses.size(), std::vector<double>());
+  std::vector<double> a(rxEffNeq(ind, op), 0.0);
+  bool ok = true;
+  for (int i = 0; i < nT && ok; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || ev == 3 || !isDose(ev)) continue;
+    ind->idx = i; ind->_newind = i == 0 ? 1 : 2;
+    calc_lhs(cSub, recT[i], a.data(), ind->lhs);
+    ok = C.rec(i, doseOf[i]);
+  }
+  ind->idx = idx0; ind->_newind = ni0;
+  return ok;
+}
+
+// the static declines (NULL: none)
 static const char *rkContStaticWhy(const rx_solve *rx, const rx_solving_options *op, const rx_solving_options_ind *ind,
                                    const rkContSink &S) {
   if (S.coarse) return "continuous adjoint: the solver records no step history (or, for ros6, iiic6 and radauiia5, one too coarse for a stiff rate)";
+  if (S.ev.bad) return S.ev.why != NULL ? S.ev.why : "continuous adjoint: unsupported event";
   if (op->hasDelay) return "continuous adjoint: delay()";
-  if (ind->extraDoseN != NULL && ind->extraDoseN[0] > 0) return "continuous adjoint: extra (lagged / repeated) doses";
+  if (ind->extraDoseN != NULL && ind->extraDoseN[0] > 0) return "continuous adjoint: extra (pushed) doses";
   if (rx->nMtime > 0) return "continuous adjoint: mtime()";
   if (op->numLin + op->numLinSens + op->numLinCarry > 0) return "continuous adjoint: linCmt()";
   return NULL;
 }
 
-// a nonzero block of length len at offset off at dose record i, evaluated as the forward saw it there
-// (calc_lhs refreshes the covariates of record ind->idx)
-static bool rkContBlockAt(rx_solving_options_ind *ind, int cSub, int i, int off, size_t len, std::vector<double> &a) {
-  ind->idx = i;
-  calc_lhs(cSub, getTime(ind->ix[i], ind), a.data(), ind->lhs);
-  for (size_t q = 0; q < len; ++q)
-    if (ind->lhs[off + q] != 0.0) return true;
-  return false;
-}
-
-// a modeled F, lag, rate, duration or dose-time delay: a nonzero block at any dose record
-static bool rkContModeled(const rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
-  std::vector<double> a(eff, 0.0);
-  const int offs[4] = {op->adjDfOff, op->adjDlagOff, op->adjDrateOff, op->adjDtauOff};
-  const int idx0 = ind->idx;
-  bool modeled = false;
-  for (int b = 0; b < 4 && !modeled; ++b) {
-    if (offs[b] < 0) continue;
-    const size_t len = (size_t)nBase * np * (b == 3 ? nBase : 1);
-    for (int i = 0; i < ind->n_all_times && !modeled; ++i)
-      modeled = isDose(getEvid(ind, ind->ix[i])) && rkContBlockAt(ind, cSub, i, offs[b], len, a);
-  }
-  ind->idx = idx0;
-  return modeled;
-}
-
-// a dose the engine transposes: bolus or a data rate / duration of a regular, rate-adjusting, removing or
-// phantom record
-static bool rkContDoseOk(int ev) {
-  int wh, cmt, wh100, whI, wh0;
-  getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
-  const bool kindOk = whI == EVIDF_NORMAL || whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR;
-  const bool evOk = wh0 == EVID0_REGULAR || wh0 == EVID0_RATEADJ || wh0 == EVID0_INFRM || wh0 == EVID0_PHANTOM;
-  return kindOk && evOk;
-}
-
-// the subject's records on the backward's knots (the distinct record times)
+// the knot grid: every record's time (the time the forward used); a record's knot and the doses recorded before it
 struct rkContRecs {
-  std::vector<double> tRec, knots;
-  std::vector<size_t> boundary;      // knot of each record
-  std::vector<char> resetAt, obsAt;  // per knot
-  std::vector<int> resetRec;         // reset records
+  std::vector<double> knots;
+  std::vector<size_t> boundary, boundaryDose;
   int nKnot = 0;
   size_t nStep() const { return nKnot > 0 ? (size_t)(nKnot - 1) : 0; }
-  int knotOf(double t) const {
+  size_t knotOf(double t) const {
     const int k = (int)(std::lower_bound(knots.begin(), knots.end(), t - 16.0 * DBL_EPSILON * (1.0 + fabs(t))) - knots.begin());
-    return k < nKnot ? k : nKnot - 1;
+    return (size_t)(k < nKnot ? k : nKnot - 1);
   }
+  double t0() const { return nKnot > 0 ? knots[0] : 0.0; }
 };
-
-// record times and resets; the reason to decline an unsupported dose (NULL: none)
-static const char *rkContScan(rx_solving_options_ind *ind, rkContRecs &R, std::vector<char> &isReset) {
-  const int nT = ind->n_all_times;
-  rxMemAssign(adjointSweep, R.tRec, (size_t)nT, 0.0);
-  rxMemAssign(adjointSweep, isReset, (size_t)nT, 0);
-  for (int i = 0; i < nT; ++i) {
-    const int ev = getEvid(ind, ind->ix[i]);
-    R.tRec[i] = getTime(ind->ix[i], ind);
-    if (ev == 3) isReset[i] = 1;
-    else if (!isObs(ev) && isDose(ev) && !rkContDoseOk(ev))
-      return "continuous adjoint: modeled rate/duration, replace, multiply, ss or an unsupported dose type";
-  }
-  return NULL;
-}
-
-// the knots, each record's knot, and the knots of resets and observations; the reason to decline an
-// observation at a reset (NULL: none)
-static const char *rkContKnots(rx_solving_options_ind *ind, rkContRecs &R, const std::vector<char> &isReset) {
-  std::vector<double> k(R.tRec);
-  std::sort(k.begin(), k.end());
-  for (double t : k)
+// the knot grid of the recorded times; NULL or the decline reason
+static const char *rkContKnots(const rkContEv &E, int nT, rkContRecs &R) {
+  for (int i = 0; i < nT; ++i)
+    if (std::isnan(E.recT[i])) return "continuous adjoint: a record the forward did not reach";
+  std::vector<double> kn(E.recT.begin(), E.recT.begin() + nT);
+  std::sort(kn.begin(), kn.end());
+  for (double t : kn)
     if (R.knots.empty() || t - R.knots.back() > 16.0 * DBL_EPSILON * (1.0 + fabs(t))) R.knots.push_back(t);
   R.nKnot = (int)R.knots.size();
-  const int nT = (int)R.tRec.size();
-  rxMemAssign(adjointSweep, R.boundary, (size_t)nT, 0);
-  rxMemAssign(adjointSweep, R.resetAt, R.nKnot > 0 ? (size_t)R.nKnot : 1, 0);
-  rxMemAssign(adjointSweep, R.obsAt, R.nKnot > 0 ? (size_t)R.nKnot : 1, 0);
-  for (int i = 0; i < nT; ++i) {
-    R.boundary[i] = (size_t)R.knotOf(R.tRec[i]);
-    if (isReset[i]) { R.resetAt[R.boundary[i]] = 1; R.resetRec.push_back(i); }
-    if (getEvid(ind, ind->ix[i]) == 0) R.obsAt[R.boundary[i]] = 1;
-  }
-  for (int k2 = 0; k2 < R.nKnot; ++k2)
-    if (R.resetAt[k2] && R.obsAt[k2]) return "continuous adjoint: an observation at a reset time";
+  rxMemAssign(adjointSweep, R.boundary, (size_t)nT, 0); rxMemAssign(adjointSweep, R.boundaryDose, (size_t)nT, 0);
+  for (int i = 0; i < nT; ++i) { R.boundary[i] = R.knotOf(E.recT[i]); R.boundaryDose[i] = E.obsDose[i]; }
   return NULL;
 }
-
-// history range [sBeg, sEnd) of every knot interval; gap: no recorded steps (the forward did not integrate
-// there, as up to a reset record: fine while the costate is zero there, a failure otherwise)
+// the events on the knot grid: an event's step is its knot (doses, infusions and the S-jump windows)
+static void rkContEvKnots(rkContEv &E, const rkContRecs &R, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus,
+                          bool sjOn) {
+  doses = E.doses;
+  for (rk4s_dose &d : doses) d.step = R.knotOf(E.evT[d.step]);
+  infus = E.infus;
+  for (rk4s_infus &f : infus) {
+    f.onStep = R.knotOf(E.evT[f.onStep]);
+    if (f.offStep != (size_t)-1) f.offStep = R.knotOf(E.evT[f.offStep]);
+  }
+  if (!sjOn) return;
+  for (rk4sWin &W : E.sj.wins) {
+    W.on = R.knotOf(E.evT[W.on]);
+    if (W.off != (size_t)-1) W.off = R.knotOf(E.evT[W.off]);
+  }
+}
+// history range of every knot interval; no recorded steps: the forward did not integrate there (a reset record is
+// not solved up to), fine while the costate is zero there, a failure otherwise (gap)
 static void rkContRanges(const rkContHist &H, const rkContRecs &R, std::vector<size_t> &sBeg, std::vector<size_t> &sEnd,
                          std::vector<char> &gap) {
   const size_t nStep = R.nStep();
@@ -1094,25 +1373,118 @@ static void rkContRanges(const rkContHist &H, const rkContRecs &R, std::vector<s
   }
 }
 
-// the initial condition's derivative with the covariates of the record it is set at: the first record, and
-// each reset record (cmt(0) reads the reset record's covariates, #1587)
+// the event maps (the discrete sweep's own, on the knot grid): dF/dp, dlag/dp, the lag rows, the infusion windows
+struct rkContEvMaps {
+  std::vector<double> Ascr, lagDfV;
+  rk4s_doseBlocks db;
+  rk4sInfusMaps infM;
+  std::vector<std::vector<int> > winL;   // the S-jump windows of each knot interval
+  bool winOn = false;                    // an infusion into a window state takes the windows' forcing and moving end
+  const double *lagDf() const { return lagDfV.empty() ? NULL : lagDfV.data(); }
+  // a window-forced interval: the forcing is written for one costate
+  bool forced(size_t k) const {
+    return (!infM.fAny.empty() && infM.fAny[k]) || (winOn && k < winL.size() && !winL[k].empty());
+  }
+  const std::vector<int> *winAt(size_t k) const { return winOn && k < winL.size() ? &winL[k] : NULL; }
+};
+static const char *rkContEvMapsBuild(rkContEvMaps &M, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff,
+                                     int nBase, int np, const rkContRecs &R, const rkContEv &E, rk4sSJump *sj,
+                                     std::vector<rk4s_dose> &doses, const std::vector<rk4s_infus> &infus, rk4sVjp &vjp) {
+  rxMemAssign(adjointSweep, M.Ascr, (size_t)eff, 0.0);
+  M.lagDfV = E.lagRow;
+  M.db.fill(cSub, ind, op, R.t0(), M.Ascr.data(), doses, op->adjDfOff, nBase * np);
+  if (sj != NULL && !rk4sSJBuildEv(*sj, vjp, doses, M.db.lag(), M.lagDfV, nBase, np)) return "continuous adjoint: a moving dose without an event record";
+  if (rk4sLagUnres(doses, M.db.lag(), M.lagDfV, (size_t)R.nKnot, nBase, np)) return rk4sLagWhy;
+  M.winOn = sj != NULL && sj->win;
+  std::vector<rk4s_infus> infusKeep;
+  if (M.winOn) {
+    for (const rk4s_infus &f : infus) if (!sj->winAt(f.cmt)) infusKeep.push_back(f);
+    rk4sWinSteps(*sj, R.nStep(), M.winL);
+  }
+  rk4s_rec recT0; rxMemAssign(adjointSweep, recT0.t0, 1, R.t0());
+  rk4sBuildInfusMaps(op, ind, cSub, recT0, M.winOn ? infusKeep : infus, nBase, np, (size_t)R.nKnot, M.Ascr, M.infM);
+  if (!rkContDoseBlocksAt(op, ind, cSub, E.recT, doses, nBase * np, M.db, M.infM)) return "continuous adjoint: a modeled lag, rate or duration that varies between dose records";
+  return NULL;
+}
+// an observation at the stop of an infusion whose end moves with the parameters (modeled rate / duration, a data
+// rate with a modeled F, or a modeled lag): the derivative there is one-sided
+static bool rkContObsAtMovingStop(const rx_solving_options *op, rx_solving_options_ind *ind, const rkContRecs &R,
+                                  const std::vector<rk4s_infus> &infus, const rk4s_doseBlocks &db) {
+  std::vector<char> obsK((size_t)std::max(R.nKnot, 1), 0);
+  for (int i = 0; i < ind->n_all_times; ++i) if (getEvid(ind, ind->ix[i]) == 0) obsK[R.boundary[i]] = 1;
+  for (const rk4s_infus &f : infus) {
+    if (f.offStep >= obsK.size() || !obsK[f.offStep]) continue;
+    if (!f.fixed || db.haveLag || (!f.isDur && op->adjDfOff >= 0)) return true;
+  }
+  return false;
+}
+// whether a bolus, replace or multiply has a lag that moves (moved), and a replace / multiply does (rm)
+static void rkContLagMoved(const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db, int np, bool &moved, bool &rm) {
+  if (db.lag() == NULL) return;
+  for (const rk4s_dose &d : doses) {
+    if (d.type != 0 && d.type != 5 && d.type != 6) continue;
+    const bool mv = rk4sLagMoves(db.lag(), d.cmt, np);
+    moved = moved || mv; rm = rm || (mv && d.type != 0);
+  }
+}
+// a modeled alag(): a replace / multiply into its compartment carries no lag transversality, and tad() / tlast() /
+// dose() read a dose time the forward moves (d tad / d lag is not in F_p); NULL or the decline reason
+static const char *rkContLagWhy(rkContSink &S, rx_solving_options_ind *ind, const std::vector<rk4s_dose> &doses,
+                                const rk4s_doseBlocks &db, int np, double t0) {
+  bool moved = false, rm = false;
+  rkContLagMoved(doses, db, np, moved, rm);
+  if (rm || (moved && rkContReadsDoseHist(S, ind, t0)))
+    return "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()";
+  return NULL;
+}
+// the checks and maps before the backward: the knot grid, the events on it, the VJP companion, the S-jump of the
+// tangent states (sjB, NULL: none) and the event maps; NULL or the decline reason
+static const char *rkContPrep(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff,
+                              rkContSink &S, rkContRecs &R, std::vector<rk4s_dose> &doses, std::vector<rk4s_infus> &infus,
+                              rk4sVjp &vjp, rkContEvMaps &M, rk4sSJump *&sjB) {
+  const int nBase = op->adjNbase, np = op->adjNp;
+  rkContEv &E = S.ev;
+  const char *why = rkContStaticWhy(rx, op, ind, S);
+  if (why == NULL) why = rkContKnots(E, ind->n_all_times, R);
+  if (why != NULL) return why;
+  vjp.init(ind, cSub, nBase, np, eff);
+  if (!vjp.on) return "continuous adjoint: no VJP companion";
+  // the S-jump of the tangent states (a dosing modifier, lag or window quantity that reads a pair direction): the
+  // forward applied it (rkContEvPost); its records are mapped to the knot grid like the other events
+  if (E.sj.bad) return "continuous adjoint: an event the S-jump of the tangent states does not cover";
+  sjB = (E.sj.on || E.sj.rm) ? &E.sj : NULL;
+  rkContEvKnots(E, R, doses, infus, sjB != NULL);
+  why = rkContEvMapsBuild(M, op, ind, cSub, eff, nBase, np, R, E, sjB, doses, infus, vjp);
+  if (why == NULL && rkContObsAtMovingStop(op, ind, R, infus, M.db))
+    why = "continuous adjoint: an observation at the stop of a moving infusion";
+  if (why == NULL) why = rkContLagWhy(S, ind, doses, M.db, np, R.t0());
+  return why;
+}
+
+// the initial-condition derivative: at the first record, and at each reset record with that record's covariates
 struct rkContDx0 {
   rxAdjVec ini;
   std::vector<rxAdjVec> reset;   // per reset record
   std::vector<int> resetIx;      // per knot: its reset, -1 none
   const double *iniP() const { return ini.empty() ? NULL : ini.data(); }
-  const double *at(size_t knot) const { const rxAdjVec &d = reset[resetIx[knot]]; return d.empty() ? NULL : d.data(); }
-  void build(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np, const rkContRecs &R) {
+  // what a reset at knot restores (the first record's without a reset record there)
+  const double *at(size_t knot) const {
+    if (knot >= resetIx.size() || resetIx[knot] < 0) return iniP();
+    const rxAdjVec &d = reset[resetIx[knot]];
+    return d.empty() ? NULL : d.data();
+  }
+  void build(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np, const rkContRecs &R,
+             const std::vector<rk4s_dose> &doses, const rkContEv &E) {
     const int idx0 = ind->idx;
     ind->idx = 0;
-    rk4sIniDx0(op, ind, cSub, R.nKnot > 0 ? R.knots[0] : 0.0, eff, nBase, np, ini);
-    rxMemResize(adjointSweep, reset, R.resetRec.size());
+    rk4sIniDx0(op, ind, cSub, R.t0(), eff, nBase, np, ini);
     rxMemAssign(adjointSweep, resetIx, R.nKnot > 0 ? (size_t)R.nKnot : 1, -1);
-    for (size_t r = 0; r < R.resetRec.size(); ++r) {
-      const int i = R.resetRec[r];
-      ind->idx = i;
-      rk4sIniDx0(op, ind, cSub, R.tRec[i], eff, nBase, np, reset[r]);
-      resetIx[R.boundary[i]] = (int)r;
+    for (const rk4s_dose &d : doses) {
+      if (d.type != 3 || d.rec < 0 || d.rec >= (int)E.recT.size() || d.step >= resetIx.size()) continue;
+      ind->idx = d.rec;
+      reset.emplace_back();
+      rk4sIniDx0(op, ind, cSub, E.recT[d.rec], eff, nBase, np, reset.back());
+      resetIx[d.step] = (int)reset.size() - 1;
     }
     ind->idx = idx0;
   }
@@ -1134,21 +1506,29 @@ static void rkContBwdTol(rkContBwd &B, const rx_solving_options *op, const rx_so
 
 // the pair quadratures of the subject (a K-set pair set or the fixed pair route), when it qualifies
 static void rkContPairSetup(rkContPair &pr, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase,
-                            int np, int eff, const rkContRecs &R, const rkContHist &H) {
+                            int np, int eff, const rkContRecs &R, const rkContHist &H, const std::vector<rk4s_dose> &doses,
+                            const rk4sSJump *sjB) {
   if (rk4sAdj().pairNDir <= 0 || R.nKnot <= 0 || H.nStep() == 0) return;
   std::vector<double> y0(nBase, 0.0);
   H.eval(0, R.knots[0], y0.data(), nBase);
-  pr.setup(op, ind, cSub, nBase, np, eff, R.knots[0], y0.data());
+  pr.setup(op, ind, cSub, nBase, np, eff, R.knots[0], y0.data(), doses, sjB);
 }
 
-// one subject's backward over its history: the step transposes, resets and the window-start IC of the seeded
-// sweep.  A failed backward makes the set's gradients NA (a partial quadrature is not a gradient)
+// one subject's backward over its history: the step transposes, the events and the window-start IC of the seeded
+// sweep.  The events: an observation's seed passes the events recorded before it at its knot (jumps from seedJ);
+// the costate then crosses each knot's events, latest first, after the interval that starts there (interior).
+// Reset, bolus F and moving time, replace / multiply, the lagged rate change and the infusion end are
+// rk4sApplyEventJumps and rk4sInfusMaps (the discrete sweep's); the in-window forcing is the quadrature term of
+// rkContRhs.  A failed backward makes the set's gradients NA (a partial quadrature is not a gradient).
 struct rkContSweepT {
   rkContBwd &B;
   const rkContRecs &R;
   const rkContDx0 &D;
   const rkContSink &S;
   rkContPair &pr;
+  rkContEvMaps &M;
+  const std::vector<rk4s_dose> &doses;
+  const rk4sSJump *sjB;
   const rx_solving_options *op;
   rx_solving_options_ind *ind;
   std::vector<size_t> sBeg, sEnd;
@@ -1158,8 +1538,10 @@ struct rkContSweepT {
   int ncmt = 0, nBase = 0, np = 0, nPr = 0;
   bool failedBwd = false;   // per cover set: fin clears it
   rkContSweepT(rkContBwd &B_, const rkContRecs &R_, const rkContDx0 &D_, const rkContSink &S_, rkContPair &pr_,
+               rkContEvMaps &M_, const std::vector<rk4s_dose> &doses_, const rk4sSJump *sjB_,
                const rx_solving_options *op_, rx_solving_options_ind *ind_, int ncmt_)
-    : B(B_), R(R_), D(D_), S(S_), pr(pr_), op(op_), ind(ind_), ncmt(ncmt_), nBase(B_.nB), np(B_.np) {
+    : B(B_), R(R_), D(D_), S(S_), pr(pr_), M(M_), doses(doses_), sjB(sjB_), op(op_), ind(ind_), ncmt(ncmt_),
+      nBase(B_.nB), np(B_.np) {
     nPr = pr.on ? rk4sPairN(pr.nDir) : 0;
     rkContRanges(*B.H, R, sBeg, sEnd, gap);
     rxMemAssign(adjointSweep, z, (size_t)(nBase + np + nPr), 0.0);
@@ -1184,10 +1566,10 @@ struct rkContSweepT {
     for (int j = 0; j < nBase; ++j) if (lam[j] != 0.0) return false;
     return true;
   }
-  // march the active rows of z (B.nA, np, B.nP, B.nC set) over interval k; false: the backward failed
-  bool march(size_t k) {
+  // march the active rows of z (B.nA, np, B.nP, B.nC set) over interval k with its windows (win); false: failed
+  bool march(size_t k, const std::vector<int> *win) {
     const double tb = R.knots[k + 1], ta = R.knots[k];
-    B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
+    B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k; B.winCur = win;
     rkContBwdTol(B, op, ind);
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
@@ -1221,7 +1603,7 @@ struct rkContSweepT {
     std::copy(lam.begin(), lam.begin() + B.nA, z.begin());
     std::copy(mu.begin(), mu.begin() + np, z.begin() + B.nA);
     std::fill(z.begin() + B.nA + np, z.begin() + B.nz, 0.0);
-    if (!march(k)) { fail(lam, mu, prow); return; }
+    if (!march(k, M.winAt(k))) { fail(lam, mu, prow); return; }
     std::copy(z.begin(), z.begin() + B.nA, lam.begin());
     std::copy(z.begin() + B.nA, z.begin() + B.nA + np, mu.begin());
     for (int q = 0; q < B.nP; ++q) prow[q] += z[B.nA + np + q];
@@ -1233,59 +1615,55 @@ struct rkContSweepT {
     for (size_t j = sBeg[k]; j < sEnd[k]; ++j) if (H.bdf[j] != 0) return true;
     return false;
   }
+  // the sets of interval k march one by one: a single set, the set that carries the pairs, a gap, a BDF run and a
+  // window-forced interval
+  bool perSet(size_t k, int nc) const { return nc == 1 || pr.pc.row != NULL || gap[k] || bdfIn(k) || M.forced(k); }
   bool allZeroK(const std::vector<std::vector<double> > &L) const {
     for (const std::vector<double> &l : L) if (!allZero(l)) return false;
     return true;
   }
   // the costates and gradients of the nc sets out of z after a shared march (ok) or NA
-  void unpackK(std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M, int nc, bool ok) {
+  void unpackK(std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &Mu, int nc, bool ok) {
     for (int c = 0; c < nc; ++c) {
-      if (!ok) { fail(L[c], M[c]); continue; }
+      if (!ok) { fail(L[c], Mu[c]); continue; }
       std::copy(z.begin() + (size_t)c * nBase, z.begin() + (size_t)(c + 1) * nBase, L[c].begin());
-      std::copy(z.begin() + nc * nBase + (size_t)c * np, z.begin() + nc * nBase + (size_t)(c + 1) * np, M[c].begin());
+      std::copy(z.begin() + nc * nBase + (size_t)c * np, z.begin() + nc * nBase + (size_t)(c + 1) * np, Mu[c].begin());
     }
   }
   // the lean sets of one pass share one march: one history evaluation and one step control per stage, the
-  // companion once per set (the set that carries the pairs, a single set, a gap and a BDF run take step)
-  void stepK(size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) {
+  // companion once per set
+  void stepK(size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &Mu) {
     const int nc = (int)L.size();
-    if (nc == 1 || pr.pc.row != NULL || gap[k] || bdfIn(k)) { for (int c = 0; c < nc; ++c) step(k, L[c], M[c]); return; }
-    if (failedBwd) { for (int c = 0; c < nc; ++c) fail(L[c], M[c]); return; }
+    if (perSet(k, nc)) { for (int c = 0; c < nc; ++c) step(k, L[c], Mu[c]); return; }
+    if (failedBwd) { for (int c = 0; c < nc; ++c) fail(L[c], Mu[c]); return; }
     if (!(R.knots[k + 1] > R.knots[k]) || allZeroK(L)) return;
     B.mode = 0; B.nP = 0; B.nC = nc; B.nA = nc * nBase; B.np = nc * np; B.nz = B.nA + B.np;
     if ((int)z.size() < B.nz) rxMemResize(adjointSweep, z, (size_t)B.nz);
     for (int c = 0; c < nc; ++c) {
       std::copy(L[c].begin(), L[c].begin() + nBase, z.begin() + (size_t)c * nBase);
-      std::copy(M[c].begin(), M[c].begin() + np, z.begin() + B.nA + (size_t)c * np);
+      std::copy(Mu[c].begin(), Mu[c].begin() + np, z.begin() + B.nA + (size_t)c * np);
     }
-    const bool ok = march(k);
+    const bool ok = march(k, NULL);
     B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
-    unpackK(L, M, nc, ok);
+    unpackK(L, Mu, nc, ok);
   }
-  // a reset restores the initial condition
+  // the events of knot n recorded before maxIdx: their pair terms and transposes (a reset restores its own record's
+  // initial condition)
+  void jumps(size_t n, std::vector<double> &l, std::vector<double> &m, size_t maxIdx) {
+    if (doses.empty()) return;
+    pr.evPairs(doses, n, l, maxIdx);
+    rk4sApplyEventJumps(n, l, m, doses, M.db, nBase, np, NULL, D.at(n), maxIdx, M.lagDf(), NULL, sjB);
+  }
   void interior(size_t nn, std::vector<double> &l, std::vector<double> &m) {
-    if (nn >= R.resetAt.size() || !R.resetAt[nn] || failedBwd) return;
-    rk4sAddIni(D.at(nn), l.data(), m.data(), nBase, np);
-    std::fill(l.begin(), l.end(), 0.0);
+    M.infM.offBoundary(nn, l.data(), m);
+    jumps(nn, l, m, (size_t)-1);
   }
   void fin(std::vector<double> &l, std::vector<double> &m) {
-    if (!failedBwd) rk4sAddIni(D.iniP(), l.data(), m.data(), nBase, np);
+    if (pr.on && pr.pev.on && pr.pc.row != NULL) pr.pev.addX2(l.data(), pr.nDir, pr.pc.row);   // x0_ab
+    rk4sAddIni(D.iniP(), l.data(), m.data(), nBase, np);
     failedBwd = false;
   }
 };
-
-// the reason to decline this subject (NULL: none): the static checks, the modeled doses, the records
-static const char *rkContWhy(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int eff,
-                             const rkContSink &S, rkContRecs &R) {
-  const int nBase = op->adjNbase, np = op->adjNp;
-  const char *why = rkContStaticWhy(rx, op, ind, S);
-  if (why == NULL && rkContModeled(op, ind, cSub, nBase, np, eff))
-    why = "continuous adjoint: modeled F, lag, rate, duration or delay";
-  std::vector<char> isReset;
-  if (why == NULL) why = rkContScan(ind, R, isReset);
-  if (why == NULL) why = rkContKnots(ind, R, isReset);
-  return why;
-}
 
 // end of the subject's forward: the backward over its history and the seeds
 void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *ind, int cSub, bool failed) {
@@ -1294,7 +1672,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   if (!S) return;
   if (S->keep) { rkContKeepCommit(*S, rx, op0, ind, failed); return; }
   if (failed) return;
-  rkContOp O(op0); rx_solving_options *op = O.p;
+  rx_solving_options *op = S->O->p;
   rxAdjArenaScope _arena(op->cores);
   // the kernel contexts of this thread belong to the subject and parameters of an earlier solve (a thread solves
   // different subjects, and the same one with other parameters, from call to call): rk4sKernPrep would take the
@@ -1304,30 +1682,31 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   S->H.seal();
   if (ind->err != 0 || ind->rc[0] < 0) return;
   rkContRecs R;
-  const char *why = rkContWhy(rx, op, ind, cSub, eff, *S, R);
-  if (why != NULL) { rkContDeclined(op, ind, nBase, np, why); return; }
-  // the VJP companion: the backward only needs J^T lambda and F_p^T lambda (the VJP-only kernel)
+  std::vector<rk4s_dose> doses;
+  std::vector<rk4s_infus> infus;
   rk4sVjp vjp;
-  vjp.init(ind, cSub, nBase, np, eff);
-  if (!vjp.on) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: no VJP companion"); return; }
-  vjp.lean = true;
+  rkContEvMaps M;
+  rk4sSJump *sjB = NULL;
+  const char *why = rkContPrep(rx, op, ind, cSub, eff, *S, R, doses, infus, vjp, M, sjB);
+  if (why != NULL) { rkContDeclined(op, ind, nBase, np, why); return; }
+  vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   rkContPair pr;
-  rkContPairSetup(pr, op, ind, cSub, nBase, np, eff, R, S->H);
+  rkContPairSetup(pr, op, ind, cSub, nBase, np, eff, R, S->H, doses, sjB);
   rkContDx0 D;
-  D.build(op, ind, cSub, eff, nBase, np, R);
+  D.build(op, ind, cSub, eff, nBase, np, R, doses, S->ev);
   rkContBwd B;
   B.H = &S->H; B.nB = nBase; B.nA = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp; B.pr = &pr;
+  B.infM = &M.infM; B.sjW = M.winOn ? sjB : NULL; rxMemAssign(adjointSweep, B.kbP, (size_t)nBase, 0.0);
   rxMemAssign(adjointSweep, B.Y, (size_t)nBase, 0.0);
-  rkContSweepT T(B, R, D, *S, pr, op, ind, rx->op->neq + rx->op->extraCmt);
-  std::vector<rk4s_dose> noDoses;
+  rkContSweepT T(B, R, D, *S, pr, M, doses, sjB, op, ind, rx->op->neq + rx->op->extraCmt);
   rk4s_dde dde;
-  rk4sSeededSweep(op, ind, cSub, R.nStep(), nBase, np, R.boundary, dde, noDoses,
+  rk4sSeededSweep(op, ind, cSub, R.nStep(), nBase, np, R.boundary, dde, doses,
     [&](size_t k, std::vector<double> &l, std::vector<double> &m) { T.step(k, l, m); },
-    [&](int, size_t, std::vector<double> &, std::vector<double> &) {},
+    [&](int i0, size_t s0, std::vector<double> &l, std::vector<double> &m) { T.jumps(s0, l, m, R.boundaryDose[i0]); },
     [&](size_t nn, std::vector<double> &l, std::vector<double> &m) { T.interior(nn, l, m); },
     [&](std::vector<double> &l, std::vector<double> &m) { T.fin(l, m); },
     pr.on ? &pr.pc : NULL,
-    [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) { T.stepK(k, L, M); });
+    [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &Mu) { T.stepK(k, L, Mu); });
 }
 
 // ---- control: rxode2AdjKeep ----

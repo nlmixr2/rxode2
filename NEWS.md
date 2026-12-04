@@ -44,6 +44,21 @@
   x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
   `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
   without a tangent gives NaN pair rows and keeps the gradient.
+- Seeded adjoint core, event transposes: the transposed tangent jumps of a bolus, a replace
+  or multiply and an infusion window (`rk4sSJump::transpose`, `transposeRM`,
+  `winTranspose`), called by `rk4sApplyEventJumps()`, the forward S-jump state of one event
+  (`rk4sSJEv`), the lagged-bolus event blocks, the window forcing and the second-order
+  event terms of the pair rows, and the `rx__adjEv_*` event derivative block of
+  `.rxAdjointExpand(vjp = TRUE, hvp = )`.  No solve uses them yet; default solves are
+  unchanged.
+- Continuous seeded adjoint, events (`.rxContAdj(1)`): the forward's events are recorded
+  by a hook around every record of the dop853 and liblsoda event loops and crossed by the
+  continuous backward at their knots through the discrete sweep's own jump maps:
+  bolus with modeled `f()` and `alag()`, modeled and data `rate()` / `dur()` infusions
+  (also overlapping ones), several doses at one time, replace / multiply (EVID 5 / 6),
+  reset with an observation at its time, and an eta in any of them (the jump of the
+  sensitivity states, with the second-order event terms of the pair rows).  Steady-state
+  doses and `mtime()` still decline with one message.
 - Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
   carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
   and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
