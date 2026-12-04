@@ -172,12 +172,14 @@
 .rxPruneInfix <- function(x, envir, strAssign) {
   .op <- as.character(x[[1]])
   .prec <- .rxPruneInfixPrec[[.op]]
+  # the left operand is pruned first: its assignments are seen by the right
+  .lhs <- .rxPruneOperand(x[[2]], .prec, "l", envir, strAssign)
   .rhs <- .rxPruneOperand(x[[3]], .prec, "r", envir, strAssign)
-  if (.op == "<" && startsWith(.rhs, "-")) {
+  if (.op == "<" && any(startsWith(.rhs, "-"))) {
     # `a<-b` would read as an assignment
     .rhs <- paste0("(", .rhs, ")")
   }
-  paste0(.rxPruneOperand(x[[2]], .prec, "l", envir, strAssign), .op, .rhs)
+  paste0(.lhs, .op, .rhs)
 }
 
 #'  Internal Pruning function

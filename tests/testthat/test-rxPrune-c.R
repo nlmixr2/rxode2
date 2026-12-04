@@ -126,6 +126,13 @@ rxTest({
     }
   })
 
+  test_that("an infix operator prunes its left operand first (#2131)", {
+    .e <- quote((x <- 1) + (if (k) x <- 2))
+    .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
+    expect_identical(.r, "(x<-1)+(x<-(k)*(2)+(1-((k)))*(x))")
+    expect_identical(.pruneC(.e), .r)
+  })
+
   test_that("pruning a model built with bquote() keeps the grouping (#2131)", {
     .e <- bquote(
       rx_pred_ ~ -0.5 * log(2 * pi) - log(.(quote(s1 * s2))) - 0.5 * ((y - .(quote(f + e))) / .(quote(s1 * s2)))^2
