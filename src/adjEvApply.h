@@ -453,6 +453,12 @@ struct rk4sEvPairS {
     rxMemAssign(adjointSweep, Mu, sj->np, 0.0);
     sj->transposeRM(d, L, Mu, NULL);
   }
+  // S_{c,a}- raw F_b (0 when direction b has no parameter or the tangent is not recorded)
+  double multiplySF(const rk4sEvRec *r, int ta, int c0, int pb) {
+    if (pb < 0 || r == NULL || ta < 0 || ta >= (int)r->zm.size()) return 0.0;
+    const double s = r->zm[ta];
+    return s != 0.0 ? s * pev->Fd(c0, pb) : 0.0;
+  }
   // multiply pair terms: x_c- raw F_ab + S_{c,a}- raw F_b + S_{c,b}- raw F_a
   void multiplyPair(const rk4s_dose &d, double *row) {
     const rk4sAdjSt &A = rk4sAdj();
@@ -461,11 +467,10 @@ struct rk4sEvPairS {
     for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
       const int pa = pev->par(a), pb = pev->par(b);
       if (pa < 0 && pb < 0) continue;
-      const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
-      const double sa = pb >= 0 && r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
-      const double sb = pa >= 0 && r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
       const double fab = pa >= 0 && pb >= 0 ? d.pre * pev->Fdd(c0, pa, pb) : 0.0;
-      row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (fab + (sa != 0.0 ? sa * pev->Fd(c0, pb) : 0.0) + (sb != 0.0 ? sb * pev->Fd(c0, pa) : 0.0));
+      const double sa = multiplySF(r, A.pairTan[a * nBase + c0], c0, pb);
+      const double sb = multiplySF(r, A.pairTan[b * nBase + c0], c0, pa);
+      row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (fab + sa + sb);
     }
   }
   // lagged bolus pair terms; z-+ and f(z-+) from the event record
