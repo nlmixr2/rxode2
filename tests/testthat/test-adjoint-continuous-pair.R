@@ -294,7 +294,8 @@ rxTest({
       0
     )
     expect_lt(.rel(as.vector(.r$pair), .wantI), 1e-6)
-    expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
+    # the pair quadratures can move the step sequence
+    expect_equal(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad), tolerance = 1e-9)
   })
 
   test_that("continuous pair quadratures: steady-state doses carry the pair rows", {

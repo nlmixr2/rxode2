@@ -66,8 +66,8 @@
   backward march per state, the solver's `luFactor()`) and the parameter gradient (and the
   pair rows) gain the period's backward quadrature from it.  The gradient carries the
   tolerance of the steady-state solve.  A steady state with a lag time, a modeled
-  `rate()` / `dur()` or a modeled `f()` / `alag()` that depends on a parameter declines
-  with one message.
+  `rate()` / `dur()`, a modeled `f()` / `alag()` that depends on a parameter at the ss
+  dose's own record, or a model that reads time declines with one message.
 - Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
   carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
   and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
