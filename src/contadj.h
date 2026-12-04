@@ -157,6 +157,13 @@ struct rkContOp {
   }
 };
 
+// the generic loop's forward method m: a stiff family (its backward mirrors it); ros6 (32), iiic6 (35),
+// radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
+static void rkContFwdKind(rkContSink &S, int m) {
+  S.stiffFwd = m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108;
+  if (m == 32 || m == 35 || m == 36) S.coarse = true;
+}
+
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda); false: nothing to
 // record (the mode is off or this is not a seeded solve)
 bool rkContBegin(rx_solving_options *op0, int kind) {
@@ -168,9 +175,7 @@ bool rkContBegin(rx_solving_options *op0, int kind) {
   rkContSink &S = *rkContSinkRef();
   S.nb = op->adjNbase; S.H.nb = S.nb; S.kind = kind;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
-  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108);
-    // ros6 (32), iiic6 (35), radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
-    if (kind == 0 && (m == 32 || m == 35 || m == 36)) S.coarse = true; }
+  if (kind == 0) rkContFwdKind(S, op0->stiff);
   return true;
 }
 
@@ -397,11 +402,15 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
 // (the history is evaluated by the cursor in rkContRhs); the error is that of the costate rows only, with the
 // atol scaled by the costate's size and the tolerance factor decTol (the forward's own error is far above what
 // dop853 resolves at its tolerance).  The step size guess is carried (B.hg).
+static double rkContMaxAbs(const double *z, int n) {
+  double m = 0.0;
+  for (int j = 0; j < n; ++j) m = std::max(m, std::fabs(z[j]));
+  return m;
+}
 static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   const int nz = B.nz;
   if ((int)B.K.size() < 12 * nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
-  double m = 0.0;
-  for (int j = 0; j < B.nB; ++j) m = std::max(m, std::fabs(z[j]));
+  const double m = rkContMaxAbs(z, B.nB);
   B.dec = true; B.tf = _rkContDecTol; B.sc = m > 0.0 ? m : 1.0; B.step = B.i1 - 1;
   double t = tb, h = B.hg > 0.0 && B.hg < 1e299 ? std::min(B.hg, tb - ta) : (tb - ta) / 2.0;
   for (int guard = 0; t > ta && guard < 100000; ++guard) {
@@ -423,6 +432,76 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   B.dec = false; B.tf = 1.0;
 }
 
+// ROS3P's pieces.  J: the nz x nA lambda columns of the linear right-hand side at s, by unit-vector calls; f0 = J z
+static void rkRos3Jac(rkContBwd &B, double s, const double *z, double *J, double *ze, double *f0, int nz, int nA) {
+  std::fill(ze, ze + nz, 0.0);
+  for (int j = 0; j < nA; ++j) { ze[j] = 1.0; rkContRhs(B, -s, ze, J + (size_t)j * nz); ze[j] = 0.0; }
+  for (int i = 0; i < nz; ++i) {
+    double a = 0.0;
+    for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j];
+    f0[i] = a;
+  }
+}
+// W = I - g h J_lam (nA x nA)
+static void rkRos3W(double *W, const double *J, double gh, int nz, int nA) {
+  for (int i = 0; i < nA; ++i)
+    for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - gh * J[(size_t)j * nz + i];
+}
+// r += c J kv
+static void rkRos3Jmul(double *r, const double *J, const double *kv, double c, int nz, int nA) {
+  for (int j = 0; j < nA; ++j) {
+    const double a = c * kv[j];
+    if (a == 0.0) continue;
+    for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i];
+  }
+}
+// k = (I - g h J)^-1 r: the lambda rows by the LU, the quadrature rows by substitution
+static void rkRos3Solve(rkContBwd &B, const double *W, const double *J, const double *r, double *k, double gh, int nz, int nA) {
+  std::copy(r, r + nz, k);
+  luSolve(W, nA, B.piv.data(), k);
+  for (int i = nA; i < nz; ++i) {
+    double a = 0.0;
+    for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j];
+    k[i] = r[i] + gh * a;
+  }
+}
+// the order-3 solution into zt and the RMS error of the embedded order-2 one
+static double rkRos3Err(const rkContBwd &B, const double *z, const double *k1, const double *k2, const double *k3, double *zt, int nz) {
+  double err = 0.0;
+  for (int i = 0; i < nz; ++i) {
+    const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
+    zt[i] = zn;
+    const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
+    const double e = (k1[i] - k2[i]) / (3.0 * sk);
+    err += e * e;
+  }
+  return std::sqrt(err / nz);
+}
+// the three stages of one step of size h at s; false when I - g h J_lam is singular
+static bool rkRos3Stages(rkContBwd &B, double s, double h, const double *z, double *k1, double *k2, double *k3) {
+  const int nz = B.nz, nA = B.nB;
+  const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
+  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
+  double *J = B.Jc.data(), *W = B.W.data();
+  rkRos3Jac(B, s, z, J, ze, f0, nz, nA);   // f linear: f0 = J z_lam
+  const double d = 1e-3 * h;                // f_s by a forward difference in s
+  rkContRhs(B, -(s + d), z, ft);
+  for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
+  rkRos3W(W, J, g * h, nz, nA);
+  if (!luFactor(W, nA, B.piv.data())) return false;
+  for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
+  rkRos3Solve(B, W, J, r, k1, g * h, nz, nA);
+  for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
+  rkContRhs(B, -(s + h), zt, f1);
+  for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
+  rkRos3Jmul(r, J, k1, h * G21, nz, nA);
+  rkRos3Solve(B, W, J, r, k2, g * h, nz, nA);
+  for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
+  rkRos3Jmul(r, J, k1, h * G31, nz, nA); rkRos3Jmul(r, J, k2, h * G32, nz, nA);
+  rkRos3Solve(B, W, J, r, k3, g * h, nz, nA);
+  return true;
+}
+
 // ROS3P (Lang and Verwer 2001: 3 stages, L-stable, order 3(2), exact Jacobian) for the linear costate system
 // z' = f(s, z), s = -t.  J is the nz x nB block of the lambda columns (nB unit-vector calls of the right-hand
 // side); one LU of I - gamma h J_lam per step serves the three stages (linear: no Newton) and the quadrature
@@ -430,56 +509,20 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
 // control runs out.
 static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   const int nz = B.nz, nA = B.nB;
-  const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
   rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
-  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
-  double *J = B.Jc.data(), *W = B.W.data();
-  auto rhs = [&](double s, const double *zz, double *ff) { rkContRhs(B, -s, zz, ff); };
+  double *k1 = &B.ros[3 * (size_t)nz], *k2 = k1 + nz, *k3 = k2 + nz, *zt = k3 + 2 * nz;
   double s = sa, h = B.hgI > 0.0 ? B.hgI : sb - sa;
   if (h > sb - sa) h = sb - sa;
   const double eps = 16.0 * DBL_EPSILON * (1.0 + std::fabs(sb));
   int nrej = 0;
-  auto Jmul = [&](const double *kv, double c) {   // r += c J kv
-    for (int j = 0; j < nA; ++j) { const double a = c * kv[j]; if (a != 0.0) for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i]; }
-  };
-  auto solveK = [&](double *k, double hh) {   // k = (I - g hh J)^-1 r: lambda rows by the LU, the quadrature rows by substitution
-    std::copy(r, r + nz, k);
-    luSolve(W, nA, B.piv.data(), k);
-    for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
-  };
   const long mx = 100000;
   for (long it = 0; s < sb - eps; ++it) {
     if (it >= mx || nrej > 60) return false;
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
-    std::fill(ze, ze + nz, 0.0);
-    for (int j = 0; j < nA; ++j) { ze[j] = 1.0; rhs(s, ze, J + (size_t)j * nz); ze[j] = 0.0; }
-    for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
-    const double d = 1e-3 * h;   // f_s by a forward difference in s
-    rhs(s + d, z, ft);
-    for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
-    for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
-    if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
-    for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
-    solveK(k1, h);
-    for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
-    rhs(s + h, zt, f1);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
-    Jmul(k1, h * G21);
-    solveK(k2, h);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
-    Jmul(k1, h * G31); Jmul(k2, h * G32);
-    solveK(k3, h);
-    double err = 0.0;
-    for (int i = 0; i < nz; ++i) {
-      const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
-      zt[i] = zn;
-      const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
-      const double e = (k1[i] - k2[i]) / (3.0 * sk);
-      err += e * e;
-    }
-    err = std::sqrt(err / nz);
+    if (!rkRos3Stages(B, s, h, z, k1, k2, k3)) { h *= 0.25; ++nrej; continue; }
+    const double err = rkRos3Err(B, z, k1, k2, k3, zt, nz);
     if (!std::isfinite(err)) { h *= 0.1; ++nrej; continue; }
     const double fac = std::min(5.0, std::max(0.2, 0.9 * std::pow(std::max(err, 1e-10), -1.0 / 3.0)));
     if (err <= 1.0) { s += h; std::copy(zt, zt + nz, z); nrej = 0; h = std::max(hq, h * fac); }
