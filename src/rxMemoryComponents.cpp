@@ -284,22 +284,25 @@ NumericVector rxMemoryComponents_(
 //' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
 //' sized by the recorded period's steps, which take the heap.  Also reports
 //' \code{adjointSsState}, the per-thread heap copy of the state right after a
-//' steady-state dose (\code{neq} doubles per thread).
+//' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
+//' seeded sweep's per-thread state copies and work (0: a downstream caller turns
+//' them on and they do not scale with the solve).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 //' @param np Number of sensitivity parameters (\code{op->adjNp}).
 //' @param cores Number of parallel OMP threads.
 //' @param maxAllTimes Maximum events for any single subject.
-//' @return Named numeric vector with \code{adjointWork} and
-//'   \code{adjointSsState} bytes.
+//' @return Named numeric vector with \code{adjointWork},
+//'   \code{adjointSsState} and \code{adjointSweep} bytes.
 //' @noRd
 // [[Rcpp::export]]
 NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
   const double per = (double)rxAdjWorkPerThread(neq, nBase, np, (int)maxAllTimes);
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
-                               Named("adjointSsState") = nc * (double)neq * sizeof(double));
+                               Named("adjointSsState") = nc * (double)neq * sizeof(double),
+                               Named("adjointSweep") = 0.0);
 }
 
 //' Report the bytes of ros4's per-thread stepper scratch
