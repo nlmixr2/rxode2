@@ -479,6 +479,11 @@
 
 ## Bug fixes
 
+- Forward sensitivities of a modeled `rate()` with two infusions running at
+  once in the same compartment now use each infusion's own amount at its stop.
+  The stop of the earlier-starting infusion used the amount of the latest
+  start, so the sensitivity after it was off (about 30% in the reproducer).
+  The plain solve is unchanged.
 - Loading a model into symengine (`rxS()`) no longer builds text that grows
   with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
   and lhs lines returned the whole list accumulated so far, which was pasted
