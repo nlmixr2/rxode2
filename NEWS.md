@@ -527,6 +527,21 @@
 
 ## Bug fixes
 
+- The implicit and Rosenbrock drivers of the discrete adjoint (`radauiia5s`,
+  `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`, `ros43s`,
+  `ros6s`) evaluate each stage at its own time, and the Rosenbrock ones add the
+  df/dt term (`ros4s` as `ros4` does).
+  They read every stage at the step start, so with a linearly interpolated
+  covariate or a model reading `t` the solution and its sensitivities were
+  first order in time.  The `dop853s+ros4s` backward also reads its explicit
+  steps' stages at their own times now.
+- The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
+  also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
+  and differentiates a steady-state period with the covariates of its dose record,
+  as the steady-state solve does.  It read them at the period's own times, so a
+  covariate that changes inside the period gave wrong sensitivities after an
+  `ss = 1` (or `ss = 2`) dose.  A continuous or full-interval steady-state
+  infusion after the first record read them at time 0 or at the first record.
 - Forward sensitivities of a modeled `rate()` with two infusions running at
   once in the same compartment now use each infusion's own amount at its stop.
   The stop of the earlier-starting infusion used the amount of the latest
