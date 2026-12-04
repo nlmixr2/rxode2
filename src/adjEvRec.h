@@ -138,70 +138,89 @@ struct rk4sSJump {
       }
     }
   }
+  // F, lag and Q derivatives of a state (derivs) with its F and Q values
+  struct WinDer {
+    std::vector<double> F1, L1, Q1, F2, L2, Q2;
+    double F = 0.0, Qv = 0.0;
+  };
+  // the open window of c that a stop of rate R closes (key: its start's key, -1
+  // unknown); NULL when none matches or the match is ambiguous
+  rk4sWin *winOpen(int c, double R, int key) {
+    if (key >= 0)                                          // the window this stop's start opened
+      for (rk4sWin &q : wins)
+        if (q.cmt == c && q.off == (size_t)-1 && q.key == key)
+          return fabs(q.R - R) > 1e-10 * fabs(R) ? NULL : &q;
+    rk4sWin *w = NULL;
+    for (rk4sWin &q : wins)                                // else the earliest open window of rate R
+      if (q.cmt == c && q.off == (size_t)-1 && fabs(q.R - R) <= 1e-10 * fabs(R)) {
+        if (w == NULL) { w = &q; continue; }
+        // two open windows of rate R that differ: the stop's own start is unknown
+        if (q.t1 != w->t1 || q.whI != w->whI) return NULL;
+      }
+    return w;
+  }
+  // window start (rate dR > 0) into c at time t (see winEvent)
+  bool winStart(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
+                int key, const WinDer &d) {
+    const int nV = nA + np;
+    const double F = d.F, Qv = d.Qv;
+    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
+    rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
+    if (whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
+    else if (whI == EVIDF_INF_DUR) {                       // R = F R0
+      if (F == 0.0) return false;
+      ratio(dR / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+    } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = d.Q1; nw.R2 = d.Q2; }
+    else if (whI == EVIDF_MODEL_DUR_ON) {                  // R = F A / Q
+      if (F == 0.0 || Qv == 0.0) return false;
+      ratio(dR * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+    } else return false;
+    wins.push_back(nw);
+    rk4sWin *w = &wins.back();
+    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j];
+    for (int a = 0; a < nA; ++a) {
+      r.tauA[a] = L1[a]; r.dRa[a] = w->R1[a];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b];
+      for (int j = 0; j < np; ++j)
+        r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * L1[a] + dR * L2[(size_t)a * nV + nA + j]);
+      const int tc = T(a, c);
+      if (tc >= 0) { y[tc] += -dR * L1[a]; rate[tc] += w->R1[a]; }
+    }
+    return true;
+  }
   // forward window start (dR > 0) or stop at time t into c: the window's R and its
   // derivatives (start), the S jumps and S forcing, and the event record's p terms;
   // false when it cannot be paired.  key: the record's infusion start key (-1 unknown);
   // a stop closes the open window with its key
   bool winEvent(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
                 int key = -1) {
-    const int nV = nA + np;
-    std::vector<double> F1, L1, Q1, F2, L2, Q2;
-    derivs(c, F1, L1, Q1, F2, L2, Q2);
-    const double F = W(c)[1], Qv = W(c)[2];
+    WinDer d;
+    derivs(c, d.F1, d.L1, d.Q1, d.F2, d.L2, d.Q2);
+    d.F = W(c)[1]; d.Qv = W(c)[2];
     r.kind = dR > 0.0 ? 1 : 2; r.cmt = c; r.t = t; r.dR = dR;
     rxMemAssign(adjointSweep, r.tauP, np, 0.0); rxMemAssign(adjointSweep, r.dSp, (size_t)nA * np, 0.0);
     rxMemAssign(adjointSweep, r.tauA, nA, 0.0); rxMemAssign(adjointSweep, r.tauAB, (size_t)nA * nA, 0.0); rxMemAssign(adjointSweep, r.dRa, nA, 0.0);
-    std::vector<double> D1(nV, 0.0), D2((size_t)nA * nV, 0.0);
-    rk4sWin *w = NULL;
-    if (dR > 0.0) {
-      rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
-      if (whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
-      else if (whI == EVIDF_INF_DUR) {                     // R = F R0
-        if (F == 0.0) return false;
-        ratio(dR / F, F, NULL, F1, F2, Q1, Q2, nw.R1, nw.R2);
-      } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = Q1; nw.R2 = Q2; }
-      else if (whI == EVIDF_MODEL_DUR_ON) {                // R = F A / Q
-        if (F == 0.0 || Qv == 0.0) return false;
-        ratio(dR * Qv / F, F, &Qv, F1, F2, Q1, Q2, nw.R1, nw.R2);
-      } else return false;
-      wins.push_back(nw);
-      w = &wins.back();
-      for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j];
-      for (int a = 0; a < nA; ++a) {
-        r.tauA[a] = L1[a]; r.dRa[a] = w->R1[a];
-        for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b];
-        for (int j = 0; j < np; ++j)
-          r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * L1[a] + dR * L2[(size_t)a * nV + nA + j]);
-        const int tc = T(a, c);
-        if (tc >= 0) { y[tc] += -dR * L1[a]; rate[tc] += w->R1[a]; }
-      }
-      return true;
-    }
-    const double R = -dR;
-    if (key >= 0)                                          // the window this stop's start opened
-      for (rk4sWin &q : wins)
-        if (q.cmt == c && q.off == (size_t)-1 && q.key == key) {
-          if (fabs(q.R - R) > 1e-10 * fabs(R)) return false;
-          w = &q;
-          break;
-        }
-    if (w == NULL)
-      for (rk4sWin &q : wins)                              // else the earliest open window of rate R
-        if (q.cmt == c && q.off == (size_t)-1 && fabs(q.R - R) <= 1e-10 * fabs(R)) {
-          if (w == NULL) { w = &q; continue; }
-          // two open windows of rate R that differ: the stop's own start is unknown
-          if (q.t1 != w->t1 || q.whI != w->whI) return false;
-        }
+    if (dR > 0.0) return winStart(c, whI, dR, t, step, y, rate, r, key, d);
+    return winStop(c, -dR, t, step, y, rate, r, key, d);
+  }
+  // window stop (rate R > 0) into c at time t (see winEvent)
+  bool winStop(int c, double R, double t, size_t step, double *y, double *rate, rk4sEvRec &r, int key,
+               const WinDer &d) {
+    const int nV = nA + np;
+    const double F = d.F, Qv = d.Qv;
+    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
+    rk4sWin *w = winOpen(c, R, key);
     if (w == NULL) return false;
     w->off = step;
+    std::vector<double> D1(nV, 0.0), D2((size_t)nA * nV, 0.0);
     const double D = t - w->t1;                            // D = t2 - t1
     if (w->whI == EVIDF_INF_RATE) {                        // D = F D0
       if (F == 0.0) return false;
-      ratio(D / F, F, NULL, F1, F2, Q1, Q2, D1, D2);
+      ratio(D / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
     } else if (w->whI == EVIDF_MODEL_RATE_ON) {            // D = F A / Q, Q = R
       if (F == 0.0 || Qv == 0.0) return false;
-      ratio(D * Qv / F, F, &Qv, F1, F2, Q1, Q2, D1, D2);
-    } else if (w->whI == EVIDF_MODEL_DUR_ON) { D1 = Q1; D2 = Q2; }
+      ratio(D * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
+    } else if (w->whI == EVIDF_MODEL_DUR_ON) { D1 = d.Q1; D2 = d.Q2; }
     for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j] + D1[nA + j];
     for (int a = 0; a < nA; ++a) {
       const double ta = L1[a] + D1[a];
@@ -304,11 +323,37 @@ struct rk4sSJump {
 // nA x nb integers (row a, column k: the index in y of S_{k,a}, -1 none), faS / laS nA x nb
 // (dF_c/dh_a and dlag_c/dh_a at column c), xsS the base states the jump reads, amt the
 // dose, fmS / fpS f(x-) and f(x+); returns y after the jump.
-extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP cS, SEXP amtS,
-                                        SEXP fmS, SEXP fpS, SEXP yS) {
+// true when every integer of v lies in [lo, hi)
+static inline bool rxAdjSJumpIntsIn(SEXP v, int lo, R_xlen_t hi) {
+  const int *p = INTEGER(v);
+  for (R_xlen_t i = 0; i < Rf_xlength(v); ++i)
+    if (p[i] < lo || p[i] >= hi) return false;
+  return true;
+}
+// true when tan / xs are integer (tan a matrix) and the rest are double
+static inline bool rxAdjSJumpTypesOk(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP fmS, SEXP fpS, SEXP yS) {
+  if (!Rf_isInteger(tanS) || !Rf_isMatrix(tanS) || !Rf_isInteger(xsS)) return false;
+  SEXP dbl[5] = {faS, laS, fmS, fpS, yS};
+  for (int i = 0; i < 5; ++i)
+    if (!Rf_isReal(dbl[i])) return false;
+  return true;
+}
+// type and dimension checks of the S-jump probe's arguments
+static inline void rxAdjSJumpProbeCheck(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, int c, SEXP fmS, SEXP fpS,
+                                        SEXP yS) {
+  if (!rxAdjSJumpTypesOk(tanS, faS, laS, xsS, fmS, fpS, yS)) (Rf_error)("bad S-jump types");
   const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
   if (Rf_length(faS) != nA * nb || Rf_length(laS) != nA * nb || Rf_length(fmS) != nb || Rf_length(fpS) != nb)
-    Rf_error("bad S-jump dimensions");
+    (Rf_error)("bad S-jump dimensions");
+  // the jump indexes Fa/La by c, f by xs and y by tan: all in range
+  if (c < 0 || c >= nb || !rxAdjSJumpIntsIn(xsS, 0, nb) || !rxAdjSJumpIntsIn(tanS, -1, Rf_xlength(yS)))
+    (Rf_error)("bad S-jump dimensions");
+}
+extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP cS, SEXP amtS,
+                                        SEXP fmS, SEXP fpS, SEXP yS) {
+  const int c = Rf_asInteger(cS);
+  rxAdjSJumpProbeCheck(tanS, faS, laS, xsS, c, fmS, fpS, yS);
+  const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
   rk4sSJump sj;
   sj.on = true; sj.nb = nb; sj.nA = nA; sj.np = 0;
   rxMemAssign(adjointSweep, sj.tan, (size_t)nA * nb, -1);
@@ -323,6 +368,6 @@ extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS,
   rxMemAssign(adjointSweep, sj.xs, INTEGER(xsS), INTEGER(xsS) + Rf_length(xsS));
   rxProtect pr;
   SEXP r = pr.protect(Rf_duplicate(yS));
-  sj.jump(Rf_asInteger(cS), Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
+  sj.jump(c, Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
   return r;
 }
