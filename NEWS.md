@@ -601,6 +601,12 @@
   every order (the first-order jump was wrong before).
 - A modeled `dur()` of 0 now gets the bolus event-sensitivity jumps at every
   order; before, the dose landed without any.
+- `rxSolve()` now stops with an error when a third-order (`calcSens3`) jump
+  at an event moved by a modeled `alag()`, `rate()`, `dur()` or `f()` meets a
+  covariate in the right-hand side that varies within a subject and is
+  interpolated with `"linear"`, `"spline"` or `"pchip"`.  Before, the jump
+  left out the covariate's time derivative and the third-order sensitivities
+  were silently wrong (#2117).
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus

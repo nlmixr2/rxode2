@@ -5195,6 +5195,88 @@ static inline void rxSolve_datSetupHmax(const RObject &obj, const List &rxContro
         }
       }
     }
+    // A calcSens3 jump at a moving event takes the time derivatives from the
+    // right-hand side without a covariate's interpolation slope (#2117).  For
+    // each covariate that varies within a subject under linear, spline or
+    // pchip interpolation, .rxEventSens3CovCheck() is given the compartment
+    // and infusion kind of those subjects' doses and refuses the solve when
+    // the model's right-hand side reads it and a dose moves.
+    // only a model with third-order sensitivity states (rx__sens_*_BY_*_BY_*_BY_*__)
+    bool hasSens3 = false;
+    {
+      CharacterVector st3 = rxSolveDat->mv[RxMv_state];
+      for (int is = 0; is < st3.size() && !hasSens3; is++) {
+        std::string sn = as<std::string>(st3[is]);
+        if (sn.compare(0, 9, "rx__sens_") != 0) continue;
+        int nBy = 0;
+        for (size_t pos = sn.find("_BY_"); pos != std::string::npos; pos = sn.find("_BY_", pos + 4)) nBy++;
+        hasSens3 = nBy >= 3;
+      }
+    }
+    // a resampled covariate (resample = TRUE, or named) can move to any
+    // subject's doses
+    SEXP rs3 = rxControl[Rxc_resample];
+    bool resampleAll3 = TYPEOF(rs3) == LGLSXP && Rf_length(rs3) == 1 && LOGICAL(rs3)[0] == TRUE;
+    for (int ic = 0; hasSens3 && ic < ncov; ic++) {
+      int curInterp = _globals.gpar_covInterp[ic];
+      if (curInterp == -1) curInterp = op->is_locf;
+      if (!(curInterp == 0 || curInterp == 4 || curInterp == 5)) continue;
+      bool resample3 = resampleAll3;
+      if (TYPEOF(rs3) == STRSXP) {
+        std::string covNm3 = as<std::string>(pars[_globals.gpar_cov[ic] - 1]);
+        for (int ir = 0; ir < Rf_length(rs3) && !resample3; ir++) {
+          resample3 = covNm3 == CHAR(STRING_ELT(rs3, ir));
+        }
+      }
+      NumericVector curCov = as<NumericVector>(dataf[covPos[ic]]);
+      std::unordered_set<int> varyIds;
+      int lastId = NA_INTEGER;
+      double firstVal = NA_REAL;
+      for (int ir = 0; ir < curCov.size(); ir++) {
+        if (id[ir] != lastId) {
+          lastId = id[ir];
+          firstVal = NA_REAL;
+        }
+        if (ISNAN(curCov[ir])) continue;
+        if (ISNAN(firstVal)) {
+          firstVal = curCov[ir];
+        } else if (curCov[ir] != firstVal) {
+          varyIds.insert(id[ir]);
+        }
+      }
+      if (varyIds.empty()) continue;
+      // 1-based compartment and kind (EVIDF_*) of the doses of those subjects;
+      // a constant steady-state infusion, a turn-off, a phantom bolus or an
+      // on-dose record moves nothing
+      std::vector<int> doseCmt, doseKind;
+      std::unordered_set<int> seen;
+      for (int ir = 0; ir < evid.size(); ir++) {
+        int e = evid[ir];
+        if (e == NA_INTEGER || e < 100 || (!resample3 && varyIds.count(id[ir]) == 0)) continue;
+        int wh, dCmt, wh100, whI, wh0;
+        getWh(e, &wh, &dCmt, &wh100, &whI, &wh0);
+        if (wh0 == EVID0_SSINF || wh0 == EVID0_OFF || wh0 == EVID0_ONDOSE ||
+            (wh0 == EVID0_PHANTOM && whI == 0)) continue;
+        if (!seen.insert((dCmt + 1) * 10 + whI).second) continue;
+        doseCmt.push_back(dCmt + 1);
+        doseKind.push_back(whI);
+      }
+      if (doseCmt.empty()) continue;
+      CharacterVector trans3 = rxSolveDat->mv[RxMv_trans];
+      CharacterVector prefix3 = CharacterVector::create(trans3[RxMvTrans_prefix]);
+      CharacterVector cov3 = CharacterVector::create(pars[_globals.gpar_cov[ic] - 1]);
+      IntegerVector interp3 = IntegerVector::create(curInterp);
+      IntegerVector doseCmt3(doseCmt.begin(), doseCmt.end());
+      IntegerVector doseKind3(doseKind.begin(), doseKind.end());
+      Environment rxode2ns = Environment::namespace_env("rxode2");
+      Function cov3Check = rxode2ns[".rxEventSens3CovCheck"];
+      std::string msg = as<std::string>(
+        cov3Check(prefix3, cov3, interp3, doseCmt3, doseKind3, rxSolveDat->mv));
+      if (!msg.empty()) {
+        rxSolveFree();
+        stop("%s", msg.c_str());
+      }
+    }
     // Make sure the covariates are a #ncov * all times size
     if (_globals.gcov != NULL) free(_globals.gcov);
     _globals.gcov = (double*)calloc(ncov * amt.size(), sizeof(double));
