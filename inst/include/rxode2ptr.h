@@ -415,6 +415,8 @@ extern "C" {
                                           rxAdjKSetP_t pset, rxAdjKCallP_t pcall, int npar, int nh,
                                           int nComp);
   extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
+  typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
+  extern rxode2AdjKeep_t rxode2AdjKeep;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -633,6 +635,7 @@ extern "C" {
         rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
         rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
         rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+        if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
       }
     }
     return R_NilValue;
@@ -772,6 +775,7 @@ extern "C" {
   rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet = NULL;     \
   rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
   rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
+  rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
