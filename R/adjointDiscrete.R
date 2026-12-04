@@ -2308,7 +2308,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       if (.jj > .nS && .jj <= length(.st)) {
         return(0L)
       } # a leading row reads a trailing state
-      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      # indexed over the leading states and the parameters, so nLead matches the smaller model
+      .kj <- if (.jj <= .nS) .jj else .nS + .jj - length(.st)
+      .k <- paste0("jac:", (.ji - 1L) * (.nS + length(.par)) + .kj)
       if (!is.null(.root[[.k]])) {
         return(0L)
       }

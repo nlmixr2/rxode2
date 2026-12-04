@@ -200,6 +200,16 @@ rxTest({
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
   })
+  test_that("continuous adjoint: nLead keys the Jacobian lines like the smaller model", {
+    .jac <- "df(b)/dy(a) = ka\ndf(a)/dy(ka) = -a"
+    .small <- rxode2(paste0("d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\n", .jac))
+    .big <- rxode2(paste0(
+      "d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\nd/dt(sa) = -ka*sa\nd/dt(sb) = ka*sa - k*sb\n",
+      .jac
+    ))
+    expect_true(.rxAdjointFwdId(.small) > 0L)
+    expect_equal(.rxAdjointFwdId(.big, nLead = 2L), .rxAdjointFwdId(.small))
+  })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
       .m <- .models$tr
