@@ -1217,6 +1217,13 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- `rxSolve()` with an event table that has no rows now stops with "no rows
+  in event table or input data" and no warning; with an occasion eta
+  (`| OCC`) it reported a model syntax error.  A chunked solve (`file=`)
+  still returns an empty result (#2095).
+- A nesting variable with no levels in the data, such as an occasion factor
+  that is `NA` in every row, is now an error naming it instead of a model
+  syntax error.
 - `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
   decay through the subnormal range (below about `2e-308`) to zero, such as
   a long washout observed to its end or a long gap between a nonzero initial
