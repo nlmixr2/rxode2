@@ -17,7 +17,7 @@
 
 #include <cfloat>
 bool rkContModeOn(void);
-void rkContAcc(double t, const double *y);   // the continuous adjoint's accepted-step hook (contadj.inc)
+void rkContAcc(double t, const double *y);   // the continuous adjoint's accepted-step hook (contadj.h)
 #include "ode/ode_util.h"
 #include "ode/ode_io.h"
 #include "ode/ode_base.h"
