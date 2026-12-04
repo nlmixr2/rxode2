@@ -137,6 +137,7 @@ rxTest({
     expect_identical(.noTid(.par), .noTid(.ser))
     expect_identical(.noTid(.par), .noTid(.par2))
     expect_true(all(vapply(.ser, function(e) e$tid, 1L) == 0L))
+    # without OpenMP every subject runs on thread 0
     if (rxCores() > 1L) {
       expect_gt(length(unique(vapply(.par, function(e) e$tid, 1L))), 1L)
     }

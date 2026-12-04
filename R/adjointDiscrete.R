@@ -502,8 +502,12 @@
 #'   ([.rxAdjointSeeded()]), which needs none.
 #' @param vjp also return `vjpText`, the vector-Jacobian-product companion
 #'   (see [.rxAdjointVjpModel()]); `NULL` for delay models.
+#' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with `vjp = TRUE`,
+#'   `slots = FALSE`, no delay, not stiff) leaves them out, so the seeded solve
+#'   needs the companion.  The returned `jac` says which was built.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
-#'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion.
+#'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
+#'   the pair quadratures of [.rxAdjointSeeded()].
 #' @param outputs named character vector of output expressions in the base
 #'   states and parameters (needs `hvp`); adds their directional derivatives and
 #'   Hessian-vector products to the companion.
@@ -524,6 +528,7 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
+  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
   hess = FALSE
@@ -906,26 +911,31 @@
   # lhs layout (contiguous from 0): fx, fp, df, [jp, jy if stiff],
   # [fxd, tau, dtau if DDE]  (dtau is the (i,j,p) dose-jump block), [dlag],
   # [drate], [dx0]; the carried output columns follow
+  # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
+  # stages then go through the VJP companion (.rxAdjointVjpModel())
+  .jac <- !(identical(jac, FALSE) && isTRUE(vjp) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
-    .ns * .ns + 2L * .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
+    .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
   } else {
-    .ns * .ns + 2L * .ns * .np
+    .denseN + .ns * .np
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
   .dlagLen <- if (.hasLagAdj) .ns * .np else 0L
   .drateLen <- if (.hasRateAdj) .ns * .np else 0L
+  .vjpOn <- isTRUE(vjp) && !.hasDelayAdj
   if (is.numeric(hess) && (length(hess) != 1L || is.na(hess) || hess != round(hess) || hess < 1 || hess > .ns)) {
     stop("'hess' must be TRUE/FALSE or a whole number of states in 1..", .ns, call. = FALSE)
   }
-  .pairX <- isTRUE(vjp) && !.hasDelayAdj && length(hvp) && is.numeric(hess) && hess >= 1L
+  .pairX <- .vjpOn && length(hvp) && is.numeric(hess) && hess >= 1L
   if (.pairX && hess < .ns && !all(.fxE[seq_len(hess), -seq_len(hess)] %in% c("0", "0.0", ""))) {
     stop("'hess' = ", hess, " needs the leading states' right-hand sides free of the later states", call. = FALSE)
   }
-  .hvpText <- if (isTRUE(vjp) && !.hasDelayAdj && length(hvp)) {
+  .hvpText <- if (.vjpOn && length(hvp)) {
     .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
   }
-  .vjpText <- if (isTRUE(vjp) && !.hasDelayAdj) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
+  .vjpText <- if (.vjpOn) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
   list(
     text = paste(
       c(
@@ -935,8 +945,8 @@
         .fLines,
         .sensLines,
         .jacLines,
-        .fxLines,
-        .fpLines,
+        if (.jac) .fxLines,
+        if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
         .dfLines,
         .jpLines,
         .jyLines,
@@ -955,9 +965,9 @@
     np = .np,
     calcSens = calcSens,
     stiff = isTRUE(stiff),
-    fxOff = 0L,
-    fpOff = .ns * .ns,
-    dfOff = .ns * .ns + .ns * .np,
+    fxOff = if (.jac) 0L else -1L,
+    fpOff = if (.jac) .ns * .ns else -1L,
+    dfOff = .denseN,
     jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
     jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
@@ -967,10 +977,9 @@
     drateOff = if (.hasRateAdj) .afterDelay + .dlagLen else -1L,
     dx0Off = if (.hasDx0Adj) .afterDelay + .dlagLen + .drateLen else -1L,
     hasDelay = .hasDelayAdj,
-    nlhsAdj = .ns * .ns + .ns * .np,
+    nlhsAdj = .denseN,
     sensOff = .ns,
     vjpText = .vjpText,
-    hvp = as.character(hvp),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.pairX) {
       .hx <- seq_len(as.integer(hess))
@@ -979,6 +988,8 @@
         .rxAdjointHvpText(.model, .st, hvp, hess = hess, hessOnly = TRUE)
       )
     },
+    jac = .jac,
+    hvp = as.character(hvp),
     nh = length(hvp),
     outputs = if (length(hvp)) outputs else character(0),
     nOut = if (length(hvp)) length(outputs) else 0L,
@@ -1360,6 +1371,440 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .df[, setdiff(names(.df), .drop), drop = FALSE]
 }
 
+#' Plain kernels of adjoint companions, one host library
+#'
+#' Each text's parameter-only temporaries are hoisted into a pre model whose
+#' derivatives are their values; the kernel model takes them as parameters after the
+#' model's.  Both are parsed (no model compile) for their device code (`rxg_dydt()`),
+#' and all of them are compiled as host C into one library whose units export
+#' `kset`/`kcall`; the reverse sweep calls these instead of the companions.
+#' @param object the solve's model (its parameters lead)
+#' @param specs named list of `list(text, quad = NULL, full = NULL)`: `text`
+#'   a companion text (`vjpText`, `pairXText`, or the output-only text of role `out`);
+#'   `quad` (1-based) keeps only those quadratures (a set whose other quadratures are not
+#'   read); `full` (the full companion's state names) marks a compact text whose states are a
+#'   subset of the full layout: the kernel then carries `map`, each of its states' 0-based
+#'   full position
+#' @return named list of kernels (`fns`, `npar`, `nh`, `n`, `quad`, `hz` the structurally zero
+#'   packed Hessian entries, 0-based; NULL for one that cannot be device code)
+#' @noRd
+.rxAdjointKernels <- function(object, specs) {
+  .par <- rxModelVars(object)$params
+  # the texts' optimization, device code and library are built once per session
+  .key <- digest::digest(list(.par, specs))
+  .hit <- get0(.key, envir = .rxAdjointKernelCache, inherits = FALSE)
+  if (!is.null(.hit) && file.exists(.hit$dll)) {
+    return(.rxAdjointKernelsLoad(object, .hit))
+  }
+  .units <- list()
+  .split <- function(.sp) {
+    .ln0 <- unlist(strsplit(.sp$text, "\n", fixed = TRUE))
+    .ln0 <- .ln0[!grepl("^[[:space:]]*param[(]", .ln0)]
+    # structurally zero Hessian entries (packed upper triangle in line order)
+    .hl <- .ln0[grepl("^[[:space:]]*d/dt[(]rx__hessO_", .ln0)]
+    .hz <- which(grepl("[)][[:space:]]*[=~][[:space:]]*0[[:space:]]*;?[[:space:]]*$", .hl)) - 1L
+    if (!is.null(.sp$quad)) {
+      # only these quadratures (1-based); the others are 0
+      .qp <- suppressWarnings(as.integer(sub("^[[:space:]]*d/dt[(]rx__vjpQ_([0-9]+)__[)].*$", "\\1", .ln0)))
+      .ln0 <- ifelse(!is.na(.qp) & !((.qp + 1L) %in% .sp$quad), sprintf("d/dt(rx__vjpQ_%d__)=0", .qp), .ln0)
+    }
+    .body <- paste(.ln0, collapse = "\n")
+    .body <- tryCatch(rxOptExpr(.body, "adjoint kernel"), error = function(e) .body)
+    .ln <- strsplit(.body, "\n", fixed = TRUE)[[1]]
+    .lhs <- trimws(sub("[~=].*$", "", .ln))
+    .rhs <- sub("^[^~=]*[~=]", "", .ln)
+    .known <- .par
+    .h <- logical(length(.ln))
+    for (.i in seq_along(.ln)) {
+      if (!startsWith(.lhs[.i], "rx_expr_")) {
+        next
+      }
+      .v <- tryCatch(all.vars(str2lang(.rhs[.i])), error = function(e) NA_character_)
+      if (!anyNA(.v) && all(.v %in% .known)) {
+        .h[.i] <- TRUE
+        .known <- c(.known, .lhs[.i])
+      }
+    }
+    # parameter-only subexpressions the optimizer left inline (e.g. exp(a - (b)) repeated in
+    # many terms) go to the pre kernel too: the same expression tree, so the same value
+    .ih <- .rxAdjointHoistInline(.rhs, .lhs, .h, .known)
+    if (length(.ih$name)) {
+      .ln <- c(.ln, sprintf("%s=%s", .ih$name, .ih$text))
+      .lhs <- c(.lhs, .ih$name)
+      .h <- c(.h, rep(TRUE, length(.ih$name)))
+      # (each rewritten line keeps its own assignment operator)
+      .ln[.ih$line] <- paste0(
+        regmatches(.ln[.ih$line], regexpr("^[^~=]*[~=]", .ln[.ih$line])),
+        sub("^[^~=]*[~=]", "", .ih$repl)
+      )
+      .rhs <- sub("^[^~=]*[~=]", "", .ln)
+    }
+    .hn <- .lhs[.h]
+    # the model parameters the kernel (and its pre kernel) read, 0-based; NULL: all
+    .v <- unique(unlist(lapply(.rhs, function(.r) tryCatch(all.vars(str2lang(.r)), error = function(e) NA_character_))))
+    .use <- if (anyNA(.v)) NULL else which(.par %in% .v) - 1L
+    list(
+      ker = c(sprintf("param(%s)", paste(c(.par, .hn), collapse = ", ")), .ln[!.h]),
+      pre = if (length(.hn)) {
+        c(
+          sprintf("param(%s)", paste(.par, collapse = ", ")),
+          .ln[.h],
+          sprintf("d/dt(rx__hz_%d__)=%s", seq_along(.hn) - 1L, .hn)
+        )
+      },
+      nh = length(.hn),
+      hz = .hz,
+      use = .use,
+      full = .sp$full
+    )
+  }
+  .sp <- lapply(specs, .split)
+  .dir <- file.path(rxTempDir(), "rxk")
+  if (!dir.exists(.dir)) {
+    dir.create(.dir, recursive = TRUE)
+  }
+  # one unit per model text: its device code plus exports under a unit prefix
+  .unit <- function(.txt, .k) {
+    .txt <- paste(.txt, collapse = "\n")
+    .md <- digest::digest(.txt)
+    .c <- file.path(.dir, paste0("m_", .md, ".c"))
+    .mv <- rxode2parse(.txt, code = .c)
+    if (!isTRUE(as.integer(.mv$flags["gpuSafe"]) == 1L) || !file.exists(paste0(.c, "l"))) {
+      return(NULL)
+    }
+    .p <- sprintf("rxk%d_", .k)
+    list(
+      neq = length(.mv$state),
+      st = .mv$state,
+      md5 = .md,
+      pre = .p,
+      src = c(
+        .rxGpuDefines(),
+        sprintf("#include \"%s\"", normalizePath(paste0(.c, "l"), winslash = "/")),
+        "#include <string.h>",
+        "static _Thread_local rxg_ctx _rxkc;",
+        sprintf("void %skset(const double *par, const int *on, double sh) {", .p),
+        "  memset(&_rxkc, 0, sizeof(_rxkc));",
+        "  memcpy(_rxkc.p0, par, sizeof(double)*RXG_NPAR); memcpy(_rxkc.p1, par, sizeof(double)*RXG_NPAR);",
+        "  memcpy(_rxkc.on, on, sizeof(int)*RXG_NEQ); _rxkc.curShift = sh;",
+        "}",
+        sprintf("void %skcall(double t, double *y, double *dy) { rxg_dydt(t, y, dy, &_rxkc); }", .p),
+        # this thread's context, then calls on it (no thread-local lookup per call)
+        sprintf("void *%skctx(void) { return &_rxkc; }", .p),
+        sprintf("void %skcallc(void *c, double t, double *y, double *dy) { rxg_dydt(t, y, dy, (rxg_ctx *)c); }", .p)
+      )
+    )
+  }
+  .k <- 0L
+  .u <- lapply(.sp, function(.s) {
+    .ker <- .unit(.s$ker, .k <<- .k + 1L)
+    .pre <- if (.s$nh) .unit(.s$pre, .k <<- .k + 1L)
+    if (is.null(.ker) || (.s$nh && is.null(.pre))) {
+      return(NULL)
+    }
+    list(ker = .ker, pre = .pre)
+  })
+  .all <- unlist(lapply(.u, function(.x) list(.x$ker, .x$pre)), recursive = FALSE)
+  .all <- .all[!vapply(.all, is.null, logical(1))]
+  if (!length(.all)) {
+    return(lapply(specs, function(.x) NULL))
+  }
+  .lmd <- digest::digest(lapply(.all, `[[`, "src"))
+  .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
+  if (!file.exists(.dll)) {
+    .tmp <- file.path(.dir, paste0("rxk_", .lmd, "_", Sys.getpid(), .Platform$dynlib.ext))
+    .files <- vapply(
+      .all,
+      function(.x) {
+        .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
+        writeLines(.x$src, .f)
+        basename(.f)
+      },
+      character(1)
+    )
+    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.dir, "Makevars"))
+    # long straight-line code: -O1 compiles faster and runs as fast as -O3
+    .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+    on.exit(options(.op), add = TRUE)
+    .mk <- .rxCompileOMakevars()
+    if (!is.null(.mk)) {
+      .om <- Sys.getenv("R_MAKEVARS_USER", NA)
+      Sys.setenv(R_MAKEVARS_USER = .mk)
+      on.exit(if (is.na(.om)) Sys.unsetenv("R_MAKEVARS_USER") else Sys.setenv(R_MAKEVARS_USER = .om), add = TRUE)
+    }
+    .old <- setwd(.dir)
+    on.exit(setwd(.old), add = TRUE)
+    .out <- suppressWarnings(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "SHLIB", "-o", basename(.tmp), .files),
+      stdout = TRUE,
+      stderr = TRUE
+    ))
+    if (!file.exists(.tmp)) {
+      stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
+    }
+    # link under a private name, then rename: a worker sharing the directory never
+    # loads a partly written library
+    if (!file.rename(.tmp, .dll) && !file.exists(.dll)) {
+      stop("could not place the adjoint kernel library", call. = FALSE)
+    }
+    unlink(.tmp)
+  }
+  .b <- list(
+    dll = .dll,
+    u = .u,
+    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
+    qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad))
+  )
+  assign(.key, .b, envir = .rxAdjointKernelCache)
+  .rxAdjointKernelsLoad(object, .b)
+}
+.rxAdjointKernelCache <- new.env(parent = emptyenv())
+
+#' Parameter-only subexpressions left inline in a kernel's lines
+#'
+#' The maximal subtrees of each not-hoisted line whose symbols are all `known` (parameters
+#' and hoisted temporaries) and whose calls are pure arithmetic / math functions, other than a
+#' bare symbol, a parenthesis or a sign.  Each distinct one becomes a hoisted temporary
+#' `rx_expr_h<k>`; the line keeps the same expression tree with the subtree replaced, so the
+#' kernel computes the same values (the subtree's value is computed once, in the pre kernel).
+#' @param rhs,lhs,h the kernel lines' right / left sides and which are hoisted already
+#' @param known parameters and hoisted temporaries
+#' @return list(name, text, line, repl): new temporaries (name = text) and the rewritten lines
+#' @noRd
+.rxAdjointHoistInline <- function(rhs, lhs, h, known) {
+  .pure <- c(
+    "+",
+    "-",
+    "*",
+    "/",
+    "^",
+    "(",
+    "exp",
+    "log",
+    "sqrt",
+    "abs",
+    "fabs",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "log1p",
+    "expm1",
+    "log10",
+    "log2",
+    "lgamma",
+    "gamma",
+    "expit",
+    "logit",
+    "probit",
+    "probitInv",
+    "R_pow",
+    "R_pow_di",
+    "Rx_pow",
+    "Rx_pow_di",
+    "pow",
+    "lbeta",
+    "beta",
+    "erf",
+    "pnorm",
+    "qnorm",
+    "phi",
+    "abs0",
+    "lfactorial",
+    "factorial"
+  )
+  .name <- character(0)
+  .text <- character(0)
+  .line <- integer(0)
+  .repl <- character(0)
+  .dp <- function(e) paste(deparse(e, width.cutoff = 500L, control = "digits17"), collapse = " ")
+  # q: e qualifies (all symbols known, at least one symbol, pure calls only, nontrivial)
+  .q <- function(e) {
+    if (!is.call(e)) {
+      return(FALSE)
+    }
+    .ok <- TRUE
+    .nt <- FALSE
+    .w <- function(x) {
+      if (!.ok) {
+        return(invisible())
+      }
+      if (is.call(x)) {
+        .f <- x[[1L]]
+        if (!is.name(.f) || !(as.character(.f) %in% .pure)) {
+          .ok <<- FALSE
+          return(invisible())
+        }
+        .fn <- as.character(.f)
+        if (!(.fn == "(" || (.fn %in% c("-", "+") && length(x) == 2L))) {
+          .nt <<- TRUE
+        }
+        for (.a in as.list(x)[-1L]) {
+          .w(.a)
+        }
+      } else if (is.name(x)) {
+        if (!(as.character(x) %in% known)) .ok <<- FALSE
+      } else if (!(is.numeric(x) && length(x) == 1L)) {
+        .ok <<- FALSE
+      }
+    }
+    .w(e)
+    .ok && .nt && length(all.vars(e)) > 0L
+  }
+  .sub <- function(e) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    if (.q(e)) {
+      .t <- .dp(e)
+      .k <- match(.t, .text)
+      if (is.na(.k)) {
+        .text <<- c(.text, .t)
+        .name <<- c(.name, sprintf("rx_expr_h%d", length(.text)))
+        .k <- length(.text)
+      }
+      return(as.name(.name[.k]))
+    }
+    for (.i in seq_along(e)[-1L]) {
+      if (!is.null(e[[.i]])) e[[.i]] <- .sub(e[[.i]])
+    }
+    e
+  }
+  for (.i in which(!h)) {
+    .e <- tryCatch(str2lang(rhs[.i]), error = function(e) NULL)
+    if (is.null(.e) || !is.call(.e)) {
+      next
+    }
+    .e2 <- .sub(.e)
+    if (identical(.e2, .e)) {
+      next
+    }
+    .line <- c(.line, .i)
+    .repl <- c(.repl, paste0(lhs[.i], "=", .dp(.e2)))
+  }
+  list(name = .name, text = .text, line = .line, repl = .repl)
+}
+
+#' Load a built kernel library and resolve its kernels (see `.rxAdjointKernels()`)
+#' @noRd
+.rxAdjointKernelsLoad <- function(object, b) {
+  .par <- rxModelVars(object)$params
+  .info <- dyn.load(b$dll)
+  .sym <- function(.x, .s) getNativeSymbolInfo(paste0(.x$pre, .s), .info)$address
+  Map(
+    function(.x, .s, .q) {
+      if (is.null(.x)) {
+        return(NULL)
+      }
+      .pr <- if (is.null(.x$pre)) .x$ker else .x$pre
+      .fns <- list(
+        .sym(.x$ker, "kset"),
+        .sym(.x$ker, "kcall"),
+        .sym(.pr, "kset"),
+        .sym(.pr, "kcall"),
+        NULL,
+        .sym(.x$ker, "kctx"),
+        .sym(.x$ker, "kcallc")
+      )
+      # a compact text (`full`: the full companion's states): each kernel state's full position
+      .mp <- if (length(.s$full)) match(.x$ker$st, .s$full) - 1L
+      if (anyNA(.mp)) {
+        .mp <- NULL
+      }
+      list(
+        fns = .fns,
+        npar = length(.par),
+        nh = .s$nh,
+        n = .x$ker$neq,
+        quad = .q,
+        hz = .s$hz,
+        use = .s$use,
+        map = .mp,
+        nFull = if (!is.null(.mp)) length(.s$full)
+      )
+    },
+    b$u,
+    b$sp,
+    b$qd
+  )
+}
+
+#' A `trans` that resolves a companion's dydt to its registered plain kernel
+#'
+#' For a companion whose kernel is registered (`.rxAdjointRegister()`, role `lean` or
+#' `pairX`) for every solve that reads it: the companion then needs no compiled model.
+#' Unregistered, the dydt gives NaN.
+#' @param role "lean" or "pairX"
+#' @return character(20) in `rxModelVars()$trans` layout (library, dydt, assignFuns)
+#' @noRd
+.rxAdjointKernelTrans <- function(role = c("lean", "pairX")) {
+  .w <- match.arg(role)
+  .t <- character(20)
+  .t[1] <- "rxode2"
+  .t[4] <- if (.w == "lean") "rxode2AdjKernDydt0" else "rxode2AdjKernDydt1"
+  .t[20] <- "rxode2AdjKernNoop"
+  .t
+}
+
+#' Register the lean adjoint pieces for the solves that follow
+#'
+#' @param vjpPairX x-only pair companion (`.rxAdjointVjpModel()` of `pairXText`), or NULL
+#' @param kernels `list(lean = , pairX = , out = )` (an `out` kernel may carry
+#'   `map`: its compact layout's full companion states, 0-based) from `.rxAdjointKernels()`; NULL
+#'   entries are left unset
+#' @return a function that unregisters them
+#' @noRd
+.rxAdjointRegister <- function(vjpPairX = NULL, kernels = NULL) {
+  if (!is.null(vjpPairX)) {
+    .pxs <- rxModelVars(vjpPairX)$state
+    .Call(
+      `_rxode2_rxAdjVjpPairXSetModel`,
+      rxModelVars(vjpPairX)$trans,
+      length(.pxs),
+      sum(startsWith(.pxs, "rx__vjpL_"))
+    )
+  }
+  .ws <- integer(0)
+  for (.w in seq_along(kernels)) {
+    .kk <- kernels[[.w]]
+    if (is.null(.kk)) {
+      next
+    }
+    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out
+    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out")) - 1L
+    if (is.na(.wi)) {
+      stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
+    }
+    # then the kept quadratures (0-based), -1 all; then the structurally zero H^ entries
+    .q <- if (is.null(.kk$quad)) -1L else c(length(.kk$quad), .kk$quad - 1L)
+    .hz <- c(length(.kk$hz), .kk$hz)
+    # then the model parameters it reads (none listed: all)
+    .us <- if (!is.null(.kk$use)) c(length(.kk$use), .kk$use)
+    # then optionally (role out) the compact layout: the full companion state of each kernel
+    # state, 0-based, and the full companion's state count (a use segment of -1 when none
+    # precedes it); without the count the map is not used
+    .mp <- if (!is.null(.kk$map) && !is.null(.kk$nFull)) c(if (is.null(.us)) -1L, length(.kk$map), .kk$map, .kk$nFull)
+    .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
+    .ws <- c(.ws, .wi)
+  }
+  .px <- !is.null(vjpPairX)
+  function() {
+    if (.px) {
+      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
+    }
+    for (.wi in .ws) {
+      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    }
+    invisible(NULL)
+  }
+}
+
 #' Seeded scalar adjoint (one reverse sweep per subject)
 #'
 #' Entry of the seeded adjoint: solves an adjoint-expanded model (built by
@@ -1367,10 +1812,11 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' per-observation `rx__sens_*` columns, returns per subject
 #' `sum_o cover_o . dY(t_o)/dp`, where `cover_o` is the caller's covector over
 #' the base states at observation `o` (the gradient of a scalar objective of
-#' the base states at the observations).  The covectors are handed to the engine
-#' through the seed callback (`rxode2AdjSeedSet()`); the engine reverses the
-#' subject's forward solve once and writes the contraction.  A solve with no
-#' engine active refuses every subject (`ok` is 0, `grad` zero).
+#' the base states at the observations).  The covectors reach the engine
+#' through the seed callback (`rxode2AdjSeedSet()`, or the K-set driver
+#' `rxode2AdjSeedKSet()` when `passes` is given); the engine reverses the
+#' subject's forward solve once per cover set and writes the contraction.  A
+#' solve with no engine active refuses every subject (`ok` is 0).
 #'
 #' @param object adjoint-expanded rxode2 model.
 #' @param params parameters, as for [rxSolve()].
@@ -1380,9 +1826,42 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #'   observation records (`evid = 0`) in time order.
 #' @param np number of sensitivity parameters of the expansion.
 #' @param ... passed to [rxSolve()].
+#' @param vjp optional companion from [.rxAdjointVjpModel()] of the
+#'   expansion's `vjpText`: the explicit Runge-Kutta reverse stages then use
+#'   its matrix-free products (needed for an expansion built with
+#'   `jac = FALSE`); registered for the solve.
+#' @param pairs optional pair quadratures (needs a `vjp` companion from
+#'   `.rxAdjointExpand(hvp = )`; an engine that computes pair terms):
+#'   `list(tan, par, outSeed, hess, set)`.  Per direction `d`, `tan[d, ]` (an
+#'   integer matrix, directions x base states) gives the 0-based base state
+#'   that holds the tangent of each base state along `d` (`-1`: zero), and
+#'   `par[d]` its 0-based `hvp` parameter (`-1` none).  Returns `pair`
+#'   (subjects x pairs `a <= b`, row-major upper triangle), the sum over
+#'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
+#'   stage costate times the right-hand side and `W_d` the tangent along `d`;
+#'   with companion outputs also `pairJdot` and, given `outSeed` (per subject
+#'   `nObs x nOut`), `pairOut`.  A subject whose pairs need event,
+#'   initial-condition, steady-state or `delay()` terms (a dosing modifier or
+#'   initial value reading an `hvp` parameter) gets `NaN`.  `hess = TRUE` takes
+#'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
+#'   Hessian (one call per stage).
+#' @param passes optional K-set route: a list of backward passes over ONE
+#'   forward solve, each a list of cover sets (each as `cover`);
+#'   `pairs$set = c(pass, set)` (0-based, default `c(0, 0)`) runs the pairs on
+#'   that set.  `grad` is then a list (pass) of lists (set) of subjects x `np`
+#'   matrices.
+#' @param vjpLean with `passes`: a VJP-only companion of the same expansion,
+#'   used for the sets without pairs.
+#' @param vjpPairX companion from `pairXText` (x-only VJP plus scalar
+#'   Hessian over the leading `hess` states): the pair set's stages whose
+#'   costate is zero beyond those states use it.
 #' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
-#'   engine covered, 0 otherwise: a refused cover or no engine) and `nObs`
-#'   (observations the engine passed to the seed callback, `-1` if none).
+#'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
+#'   sweep, or a subject whose records are all at the first time) and `nObs`
+#'   (observations the engine passed to the seed callback, `-1` if none; not
+#'   returned with `passes`);
+#'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
+#'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
@@ -1396,17 +1875,36 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' }
 #' x <- .rxAdjointExpand(rxode2(pk), c("ka", "cl", "v"), slots = FALSE)
 #' ev <- et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 8, 12))
+#' # gradient of sum(central) at the observations
 #' # no engine is active: the subject is refused
 #' .rxAdjointSeeded(rxode2(x$text), c(ka = 1.2, cl = 3.5, v = 25), ev,
 #'                  cbind(0, rep(1, 5)), x$np, method = "dop853")$ok
 #' }
-.rxAdjointSeeded <- function(object, params, events, cover, np, ...) {
+.rxAdjointSeeded <- function(
+  object,
+  params,
+  events,
+  cover,
+  np,
+  ...,
+  vjp = NULL,
+  pairs = NULL,
+  passes = NULL,
+  vjpLean = NULL,
+  vjpPairX = NULL
+) {
   .one <- function(x) if (is.data.frame(x) || !is.list(x)) list(as.matrix(x)) else lapply(x, as.matrix)
-  cover <- .one(cover)
+  if (!is.null(passes)) {
+    passes <- lapply(passes, function(.ps) lapply(.ps, .one))
+    cover <- passes[[1]][[1]]
+  } else {
+    cover <- .one(cover)
+  }
   # the engine only checks each cover's length: a transposed cover would pass
   .st <- rxModelVars(object)$state
   .nBase <- sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
-  if (any(vapply(cover, ncol, integer(1)) != .nBase)) {
+  .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
+  if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
   }
   .ev <- as.data.frame(events)
@@ -1419,16 +1917,150 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   if (length(cover) < .nSolve) {
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
+  .nObs <- vapply(cover, nrow, integer(1))
+  # the engine slices every set with the first set's subject rows
+  if (
+    !is.null(passes) &&
+      any(vapply(
+        passes,
+        function(.p) {
+          any(vapply(.p, function(.s) !identical(vapply(.s, nrow, integer(1)), .nObs), logical(1)))
+        },
+        logical(1)
+      ))
+  ) {
+    stop("every cover set needs the same rows per subject", call. = FALSE)
+  }
+  if (!is.null(vjp)) {
+    .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
+  }
+  if (!is.null(vjpPairX)) {
+    .pxs <- rxModelVars(vjpPairX)$state
+    .Call(
+      `_rxode2_rxAdjVjpPairXSetModel`,
+      rxModelVars(vjpPairX)$trans,
+      length(.pxs),
+      sum(startsWith(.pxs, "rx__vjpL_")),
+      PACKAGE = "rxode2"
+    )
+    on.exit(.Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L, PACKAGE = "rxode2"), add = TRUE)
+  }
+  if (!is.null(vjpLean)) {
+    .Call(
+      `_rxode2_rxAdjVjpLeanSetModel`,
+      rxModelVars(vjpLean)$trans,
+      length(rxModelVars(vjpLean)$state),
+      PACKAGE = "rxode2"
+    )
+    on.exit(.Call(`_rxode2_rxAdjVjpLeanSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
+  }
+  .seed <- NULL
+  if (!is.null(pairs)) {
+    .tan <- pairs$tan
+    if (!is.matrix(.tan)) {
+      .tan <- matrix(.tan, nrow = length(pairs$par))
+    }
+    storage.mode(.tan) <- "integer"
+    .vs <- if (!is.null(vjp)) rxModelVars(vjp)$state else character(0)
+    .dim <- as.integer(c(
+      .nBase,
+      sum(startsWith(.vs, "rx__hvpWp_")),
+      sum(startsWith(.vs, "rx__ojvO_")),
+      isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
+    ))
+    if (!is.null(pairs$outSeed)) {
+      .os <- .one(pairs$outSeed)
+      if (
+        length(.os) != length(cover) ||
+          any(vapply(.os, nrow, integer(1)) != .nObs) ||
+          any(vapply(.os, ncol, integer(1)) != .dim[3])
+      ) {
+        stop(
+          sprintf("'pairs$outSeed' needs one matrix per subject, its cover's rows by %d columns", .dim[3]),
+          call. = FALSE
+        )
+      }
+      .seed <- as.double(unlist(lapply(.os, function(m) as.vector(t(m)))))
+    }
+    .Call(
+      `_rxode2_rxAdjPairFixedSet`,
+      .tan,
+      as.integer(pairs$par),
+      .dim,
+      length(cover),
+      .nObs,
+      .seed,
+      PACKAGE = "rxode2"
+    )
+    .pairGot <- FALSE
+    on.exit(if (!.pairGot) .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2"), add = TRUE)
+  }
+  .flat <- function(l) as.double(unlist(lapply(l, function(m) as.vector(t(m)))))
+  if (!is.null(passes)) {
+    .ps <- rep(-1L, length(passes))
+    if (!is.null(pairs)) {
+      .pp <- if (is.null(pairs$set)) c(0L, 0L) else as.integer(pairs$set)
+      .ps[.pp[1] + 1L] <- .pp[2]
+    }
+    .Call(
+      `_rxode2_rxAdjSeedKFixedSet`,
+      .flat(unlist(passes, recursive = FALSE) |> unlist(recursive = FALSE)),
+      vapply(passes, length, integer(1)),
+      as.integer(cumsum(c(0L, .nObs))),
+      as.integer(np),
+      .ps,
+      .seed,
+      PACKAGE = "rxode2"
+    )
+    .gotK <- FALSE
+    on.exit(if (!.gotK) .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2"), add = TRUE)
+    rxode2::rxSolve(object, params, events, ...)
+    .gotK <- TRUE
+    .r <- .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")
+    .nsub <- length(cover)
+    .g <- .r$grad
+    .sz <- as.integer(np) * .nsub
+    .ko <- cumsum(c(0L, lengths(passes)))
+    .r$grad <- lapply(seq_along(passes), function(.p) {
+      lapply(seq_along(passes[[.p]]), function(.k) {
+        t(matrix(.g[(.ko[.p] + .k - 1L) * .sz + seq_len(.sz)], as.integer(np), .nsub))
+      })
+    })
+    if (!is.null(vjp)) {
+      .r$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
+    }
+    if (!is.null(pairs)) {
+      .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2")
+      .pairGot <- TRUE
+    }
+    return(.r)
+  }
   .len <- vapply(cover, length, integer(1))
   .off <- as.integer(cumsum(c(0L, .len))[seq_along(cover)])
-  .flat <- as.double(unlist(lapply(cover, function(m) as.vector(t(m)))))
-  .Call(`_rxode2_rxAdjSeedFixedSet`, .flat, .off, as.integer(np), PACKAGE = "rxode2")
+  .Call(`_rxode2_rxAdjSeedFixedSet`, .flat(cover), .off, as.integer(np), PACKAGE = "rxode2")
   .got <- FALSE
   on.exit(if (!.got) .Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2"), add = TRUE)
   rxode2::rxSolve(object, params, events, ...)
   .got <- TRUE
   .ret <- .Call(`_rxode2_rxAdjSeedFixedGet`, PACKAGE = "rxode2")
   .ret$grad <- t(.ret$grad)
+  # unregisters the companion (the on.exit call then finds nothing to clear)
+  if (!is.null(vjp)) {
+    .ret$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
+  }
+  if (!is.null(pairs)) {
+    .pg <- .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2")
+    .pairGot <- TRUE
+    .ret$pair <- .pg$pair
+    if (!is.null(.pg$pairOut)) {
+      .ret$pairOut <- .pg$pairOut
+    }
+    if (!is.null(.pg$jdot)) {
+      .nc <- .dim[3] * length(pairs$par)
+      .ret$pairJdot <- lapply(.pg$jdot, function(.v) matrix(.v, ncol = .nc, byrow = TRUE))
+    }
+  }
   .ret
 }
 

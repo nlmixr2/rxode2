@@ -21,6 +21,13 @@
   thread (`rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()`, a fixed table of heap slots, no
   thread-local storage).  Nothing reverses a solve with these yet; they are the entry
   points the engines register on, so default solves are unchanged.
+- Seeded adjoint core, K-set driver: several cover sets per pass over one forward solve
+  (`rxode2AdjSeedKSet()`, `.rxAdjointSeeded(passes = )`), the vector-Jacobian-product
+  companion of an expansion as the reverse stages' right-hand side
+  (`.rxAdjointExpand(jac = FALSE)` leaves out the dense Jacobian lhs), and plain host-C
+  kernels of the companions with their parameter-only terms hoisted
+  (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
+  the driver.  No engine uses these yet; default solves are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
