@@ -47,7 +47,7 @@ docs/
 revdep/
 /src/sbuf.c
 docs
-/src/implicit_euler_rxode2.hpp
+/src/implicit_euler_rxode2.h
 inst/tools/workaround.Rout
 src/StanHeaders.def
 /.vexp/
