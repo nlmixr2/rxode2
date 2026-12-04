@@ -164,7 +164,7 @@ void cvode_ctx_destroy(cvode_ctx_t *ctx) {
 // order-1 start goes on, so on CV_ERR_FAILURE or CV_CONV_FAILURE re-initialise
 // from the last accepted state y(tn), which CVode left in ctx->y, and continue.
 // The stop time is kept across the re-initialisation.
-bool rkContRecOn(void);                       // the continuous adjoint's history hooks (contadj.inc)
+bool rkContRecOn(void);                       // the continuous adjoint's history hooks (contadj.h)
 void rkContAcc(double t, const double *y);
 // CVode(CV_NORMAL) to tout; recording the history, one step at a time with the last one interpolated to tout
 static int cvode_go(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
