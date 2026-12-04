@@ -958,6 +958,12 @@
   `rx__sens_*` state.
 
 ### Expression optimization
+- `rxPrune()`/`.rxPrune()` now parenthesize an operand when operator
+  precedence requires it, as `deparse()` does.  A model built with
+  `substitute()`/`bquote()` has no `(` call around a substituted compound
+  argument, and pruning wrote `y - (f + e)` as `y-f+e` (#2131).  Operands
+  the model grammar takes only in parentheses, such as `a^(b^c)`, `-(-a)`
+  and `a*(!b)`, are parenthesized too.
 - `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated
   optimization; each model should be optimized only once (#1632).
 - `rxOptExpr()` no longer reuses a common subexpression temporary after one
