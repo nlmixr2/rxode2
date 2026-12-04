@@ -2458,10 +2458,15 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
+void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
+void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 void rkContDrop(void);
 void rkContDoseState(rx_solving_options_ind *ind, double t);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
+// steady state: the ss pre-solve is not recorded (rkContSsPause); the converged event is (rkContSsResume)
+void *rkContSsPause(void);
+void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp);
 // the record loops' hooks, each a no-op when the subject is not recorded
 void rkContDopModelSet(t_dydt m);
 t_dydt rkContDopModel(void);
@@ -2480,6 +2485,17 @@ static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *i
   const bool on = rkContBegin(op, ind, kind, sid >= 0 && sid < INT_MAX ? (int)sid : -1, rxDydtSource(m), rx);
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
+}
+static inline void rkContEvPreIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPre(ind, op, i, xout, yp);
+}
+static inline void rkContEvPostIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPost(ind, op, i, xout, yp);
+}
+static inline void *rkContSsPauseIf(bool on) { return on ? rkContSsPause() : NULL; }
+static inline void rkContSsResumeIf(bool on, void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t,
+                                    const double *yp) {
+  if (on) rkContSsResume(saved, ind, neq, rec, t, yp);
 }
 static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
   if (on) rkContDoseState(ind, t);
@@ -6488,6 +6504,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6497,8 +6514,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
         if (_lsWasActive) lsAdjSetActive(0);
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
@@ -6512,6 +6531,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -8290,13 +8310,17 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         xp = xout;
       }
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
@@ -9220,19 +9244,19 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   neq[1] = 0;
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
-  // the dense path has no tte() hook
+  // the dense path has no tte() hook and no continuous-adjoint history hooks
   rkContDopModelScope _dopModel;
   if (_rkContModeA.load(std::memory_order_relaxed) != 0) _dopModel.set(c_dydt);   // the keep store's model key
-  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0)
+  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContGeneric(op))
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 
-// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store records
-// through the plain one
+// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store or a seeded
+// solve records through the plain one
 static inline bool rxUseDenseLoop(rx_solving_options *op) {
-  return op->useDense && rxTteN() == 0 && !rkContKeepArmed();
+  return op->useDense && rxTteN() == 0 && !rkContKeepArmed() && !rkContGeneric(op);
 }
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;

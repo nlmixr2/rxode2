@@ -219,6 +219,16 @@ rxTest({
     .rxContAdj(NA_integer_)
     expect_equal(.rxContAdj()[1], 0)
   })
+  test_that("continuous adjoint: nLead keys the Jacobian lines like the smaller model", {
+    .jac <- "df(b)/dy(a) = ka\ndf(a)/dy(ka) = -a"
+    .small <- rxode2(paste0("d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\n", .jac))
+    .big <- rxode2(paste0(
+      "d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\nd/dt(sa) = -ka*sa\nd/dt(sb) = ka*sa - k*sb\n",
+      .jac
+    ))
+    expect_true(.rxAdjointFwdId(.small) > 0L)
+    expect_equal(.rxAdjointFwdId(.big, nLead = 2L), .rxAdjointFwdId(.small))
+  })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
       .m <- .models$tr
@@ -368,8 +378,8 @@ rxTest({
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
     .pp <- .prep(.m)
-    # steady state doses are not supported by the engine
-    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.m$obs))
+    # turning a compartment off is not a jump the engine differentiates
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(time = 3, cmt = "-depot") |> et(.m$obs))
     .ev$id <- 1L
     .msgs <- character(0)
     .rxContAdj(1)
