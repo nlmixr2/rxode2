@@ -56,6 +56,9 @@
   right-hand side and of output expressions), compiled by the new
   `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
   `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
+- `rxS()` folds an `ifelse()` whose two branches are identical, such as
+  `ifelse(x > 1, 0, 0)` or `ifelse(x > 1, k, a*b)` with `k <- a*b`, to that
+  branch, so derivatives taken from it no longer carry the condition (#2110).
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
