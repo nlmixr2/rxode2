@@ -208,8 +208,21 @@ RObject rxLock(RObject obj);
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-// the methods whose seeded engine reverses an expansion without output slots (none yet)
-static inline bool rxAdjEngineSlotless(int method) { (void)method; return false; }
+bool rkContModeOn(void);   // the continuous adjoint (contadj.h)
+bool rkContSeeded(void);
+// a seeded solve on the continuous engine: it reverses an expansion without output slots on whichever
+// solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
+static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
+// the methods whose seeded engine reverses an expansion without output slots
+static inline bool rxAdjEngineSlotless(int method) { return rxAdjContSolve(method); }
+// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
+// a seeded continuous-adjoint solve
+static inline bool rxAdjLayoutMethod(int method) {
+  static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
+  if (rxAdjContSolve(method)) return true;
+  for (int c : codes) if (c == method) return true;
+  return false;
+}
 
 int rxcEvid  = -1;
 int rxcTime  = -1;
@@ -7974,7 +7987,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     }
     op->stiff = method;
 
-    if (method == 206 || method == 239 || method == 240 || method == 241 || method == 210 || method == 200 || method == 207 || method == 265 || method == 227 || method == 228 || method == 229 || method == 205 || method == 213 || method == 236 || method == 233 || method == 234 || method == 238 || method == 235 || method == 231 || method == 232 || method == 237 || method == 243 || method == 225 || method == 221 || method == 202 || method == 226 || method == 230 || method == 208 || method == 282 || method == 300 || method == 301 || method == 302 || method == 304 || method == 267 || method == 268 || method == 270 || method == 271 || method == 272 || method == 273 || method == 274 || method == 275 || method == 276 || method == 277 || method == 279 || method == 280 || method == 281 || method == 283 || method == 284 || method == 285 || method == 286 || method == 287 || method == 288 || method == 289 || method == 290 || method == 291 || method == 292 || method == 293 || method == 295 || method == 296 || method == 297 || method == 298) {
+    if (rxAdjLayoutMethod(method)) {
       // discrete-adjoint explicit-RK methods: rk4s (206), eulers (239),
       // midpoints (240), heuns (241), dop5s (210, adaptive).  Derive the layout
       // by scanning model names.
