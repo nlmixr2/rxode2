@@ -992,6 +992,12 @@ static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, 
   if (pc != NULL) { pc->row = NULL; pc->lean = false; }
   return havePair;
 }
+static inline bool rk4sAllFinite(const std::vector<double> &x) {
+  for (double v : x) {
+    if (!std::isfinite(v)) return false;
+  }
+  return true;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1024,9 +1030,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     havePair = merge ?
       rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
       rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
-    bool fin = true;   // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
-    for (double v : grad) fin = fin && std::isfinite(v);
-    if (!fin) break;
+    // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
+    if (!rk4sAllFinite(grad)) break;
     nPrev = K;
   }
 }
