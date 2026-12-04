@@ -20,7 +20,7 @@ rxTest({
     )
     .madj <- rxode2(.rxAdjointExpand(.m, .cs)$text)
     for (.meth in .methods) {
-      .s <- as.data.frame(rxSolve(.madj, .ev, params = .p, method = .meth, cores = 1, atol = 1e-10, rtol = 1e-10))
+      .s <- as.data.frame(rxSolve(.madj, .ev, params = .p, method = .meth, cores = 1, atol = 1e-10, rtol = 1e-10, durAtDoseTime = TRUE))
       for (.pn in .cs) {
         expect_equal(
           .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],
