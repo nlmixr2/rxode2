@@ -2,6 +2,11 @@
 
 ## New features
 
+- `method = "ros4"` factors and solves its stage matrix with a small
+  in-place LU in place of ublas' expression-template LU, for every model
+  (the same operations in the same order, so solutions are bitwise
+  unchanged).  A plain tmdd solve at tolerance 1e-10 runs about 1.6x
+  faster.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
