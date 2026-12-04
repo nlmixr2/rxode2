@@ -97,10 +97,10 @@
   of `q^2` states per base state.  The kept states keep their names and
   equations.  Off by default; delay models keep the full grid.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off act on the kept
-  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
-  `mtime()` addresses the full second-order grid, so a model with symmetric
-  second-order states solved with one stops with an error instead of returning
-  wrong second-order sensitivities.
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()`, an
+  `mtime()` and steady-state doses with them address the symmetric grid too
+  (each kept pair gets the one increment its mirror shares), equal to the full
+  grid to the solver tolerance.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,

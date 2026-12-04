@@ -446,6 +446,28 @@
   )
 }
 
+# The symmetric second-order block's `k` (pairs p <= q with p < k, in sensParams order,
+# pair (p, q) at its q-outer/p-inner position after the first order), 0 if it is not one.
+.rxEventSensSymLayout <- function(map, states, sensParams) {
+  .m2 <- map$map2
+  .np <- length(sensParams)
+  .ns <- length(states)
+  if (is.null(.m2) || !is.null(map$map3) || !is.null(map$pruned) || .np < 1L) {
+    return(0L)
+  }
+  .p <- match(.m2$p, sensParams) - 1L
+  .q <- match(.m2$q, sensParams) - 1L
+  .k <- match(.m2$state, states) - 1L
+  if (anyNA(.p) || anyNA(.q) || anyNA(.k) || any(.p > .q)) {
+    return(0L)
+  }
+  .K <- max(.p) + 1L
+  .pr <- ifelse(.q < .K, .q * (.q + 1L) / 2L + .p, .K * (.K + 1L) / 2L + (.q - .K) * .K + .p)
+  .ok <- nrow(.m2) == .ns * (.K * (.K + 1L) / 2L + (.np - .K) * .K) &&
+    identical(as.integer(.m2$sensCmt), as.integer(.ns * (1L + .np) + .ns * .pr + .k + 1L))
+  if (.ok) .K else 0L
+}
+
 #' Restrict jump sensitivities to ODE states for mixed ODE+linCmt models
 #'
 #' For pure linCmt models (no ODE states), event sensitivities are handled by the
@@ -471,7 +493,11 @@
         !.rxEventSensLayoutHiOk(map$nState, map$sensParams, map$map2, map$map3)
     ) {
       .pr <- .rxEventSensPrunedMap(.mv, map, .mv$normal.state)
-      if (!is.null(.pr) || .rxEventSensSymmetric2(map$map2, map$nState)) {
+      if (
+        !is.null(.pr) ||
+          (.rxEventSensSymmetric2(map$map2, map$nState) &&
+            .rxEventSensSymLayout(map, map$states, map$sensParams) == 0L)
+      ) {
         return(.pr)
       }
     }
@@ -535,7 +561,11 @@
       !.rxEventSensLayoutHiOk(length(.odeStates), .sensParams, .map2, .map3)
   ) {
     .pr <- .rxEventSensPrunedMap(.mv, map, .odeStates)
-    if (!is.null(.pr) || .rxEventSensSymmetric2(.map2, length(.odeStates))) {
+    if (
+      !is.null(.pr) ||
+        (.rxEventSensSymmetric2(.map2, length(.odeStates)) &&
+          .rxEventSensSymLayout(list(map2 = .map2, map3 = .map3), .odeStates, .sensParams) == 0L)
+    ) {
       return(.pr)
     }
   }
@@ -2707,68 +2737,6 @@
   invisible(NULL)
 }
 
-#' Refuse symmetric second-order sensitivity models where event jumps need them
-#'
-#' A model built with `.rxSens(symmetric = TRUE)` keeps the second-order
-#' sensitivities of the unordered pairs only, so its second-order states are
-#' not the full `(p, q)` grid the event jump code addresses.  That code would
-#' leave the second-order states wrong (silently) for
-#' * replace/multiply (`evid` 5/6) records (states not zeroed/scaled), and
-#' * a modeled `f()`/`alag()`/`rate()`/`dur()` or an `mtime()` (second-order
-#'   jump skipped).
-#' A modeled `f()`/`alag()`/`rate()`/`dur()` or `mtime()` is refused.
-#' Replace/multiply and compartment turn-off act through the per-state jump list
-#' when the model has one (`.rxEventSensHasPrunedJumps()`); otherwise `evid` 5/6
-#' is refused.
-#'
-#' @param object solve target.
-#' @param events event data (data frame or event table) or `NULL`.
-#' @return invisibly `NULL`; an error for the unsupported combination.
-#' @noRd
-.rxSensSymmetricGuard <- function(object, events) {
-  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
-  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
-    return(invisible(NULL))
-  }
-  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
-  .map2 <- .map$map2
-  if (is.null(.map2) || nrow(.map2) == 0L) {
-    return(invisible(NULL))
-  }
-  ## symmetric layout: the first and second parameter sets are the same and
-  ## some (state, p, q) row lacks its (state, q, p) mirror; calcSens2 on a
-  ## subset of calcSens is a rectangular grid, not a symmetric one
-  .key <- paste(.map2$state, .map2$p, .map2$q)
-  if (
-    !setequal(.map2$p, .map2$q) ||
-      all(paste(.map2$state, .map2$q, .map2$p) %in% .key)
-  ) {
-    return(invisible(NULL))
-  }
-  .what <- NULL
-  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
-    .what <- "a modeled f()/alag()/rate()/dur()"
-  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
-    .what <- "mtime()"
-  } else if (inherits(events, "data.frame") && !.rxEventSensHasPrunedJumps(object)) {
-    .nm <- tolower(names(events))
-    .ev <- if ("evid" %in% .nm) events[[which(.nm == "evid")[1L]]] else NULL
-    if (any(.rxSensGuardEvid(.ev) %in% c(5L, 6L))) {
-      .what <- "replace/multiply (evid 5/6) records"
-    }
-  }
-  if (is.null(.what)) {
-    return(invisible(NULL))
-  }
-  stop(
-    "the model was built with symmetric second-order sensitivities (`.rxSens(symmetric = TRUE)`), ",
-    "which are not supported with ",
-    .what,
-    "; rebuild the model with `symmetric = FALSE`",
-    call. = FALSE
-  )
-}
-
 #' Refuse a moving third-order jump with an interpolated right-hand-side covariate
 #'
 #' The ev3 moving-time rows take x_tt/x_tta/x_ttt from the right-hand side
@@ -2895,7 +2863,8 @@
     `_rxode2_eventSensSetPruned`,
     rxModelVars(object)$trans[3],
     if (is.null(.pr)) NULL else as.integer(.pr$off),
-    if (is.null(.pr)) NULL else as.integer(.pr$cmt)
+    if (is.null(.pr)) NULL else as.integer(.pr$cmt),
+    .rxEventSensSymLayout(info$map, info$map$states, info$map$sensParams)
   )
   invisible(NULL)
 }
