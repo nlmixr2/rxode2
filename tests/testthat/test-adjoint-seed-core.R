@@ -58,6 +58,11 @@ rxTest({
     expect_equal(.layOf(.mp, "dop853s")$rc, 1L)
     expect_equal(.layOf(.m, "liblsodaadj")$rc, 2L)
     expect_equal(.layOf(.m, "liblsodaadj")$why, 3L)
+    # a stiff adjoint method cannot solve it forward only: refused, as a plain model is
+    expect_error(
+      do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "ros4s"), .opts)),
+      "cannot solve a model without the adjoint expansion"
+    )
     # no engine reverses it yet: a solve is forward only and the options carry no layout
     .s <- do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "dop853s"), .opts))
     expect_equal(.Call(`_rxode2_rxAdjOpLay`, PACKAGE = "rxode2")[1], 0L)
@@ -108,6 +113,11 @@ rxTest({
       ),
       "one column per base state"
     )
+    # nSub replicates the subject: one cover per solved subject
+    expect_error(
+      do.call(.rxAdjointSeeded, c(list(.m, .prm, .ev1(1), .cov[[1]], .x$np, method = "dop853", nSub = 2L), .opts)),
+      "one matrix per subject"
+    )
   })
 
   test_that("per-thread seeded state: serial, parallel and global agree bitwise", {
@@ -127,7 +137,9 @@ rxTest({
     expect_identical(.noTid(.par), .noTid(.ser))
     expect_identical(.noTid(.par), .noTid(.par2))
     expect_true(all(vapply(.ser, function(e) e$tid, 1L) == 0L))
-    expect_gt(length(unique(vapply(.par, function(e) e$tid, 1L))), 1L)
+    if (rxCores() > 1L) {
+      expect_gt(length(unique(vapply(.par, function(e) e$tid, 1L))), 1L)
+    }
     for (i in seq_len(.nsub - 1L)) {
       expect_equal(.par[[i]]$ok, 1L)
       expect_equal(.par[[i]]$nObs, length(.tObs))
