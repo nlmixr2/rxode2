@@ -8,6 +8,24 @@
   subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
   them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
   gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
+- Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
+  subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
+  expansion can be built without the `rx__sens_*` output slots
+  (`.rxAdjointExpand(slots = FALSE)`), and the callback and layout can be kept per
+  thread (`rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()`, a fixed table of heap slots, no
+  thread-local storage).  Nothing reverses a solve with these yet; they are the entry
+  points the engines register on, so default solves are unchanged.
+- Seeded adjoint core, K-set driver: several cover sets per pass over one forward solve
+  (`rxode2AdjSeedKSet()`, `.rxAdjointSeeded(passes = )`), the vector-Jacobian-product
+  companion of an expansion as the reverse stages' right-hand side
+  (`.rxAdjointExpand(jac = FALSE)` leaves out the dense Jacobian lhs), and plain host-C
+  kernels of the companions with their parameter-only terms hoisted
+  (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
+  the driver.  No engine uses these yet; default solves are unchanged.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
 - `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
   vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
   its second-order block (Hessian- and Jacobian-vector products of the
@@ -20,13 +38,6 @@
   Jacobian is block lower triangular with the state Jacobian on its
   diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
   faster; solves without sensitivities are unchanged.
-- Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
-  subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
-  expansion can be built without the `rx__sens_*` output slots
-  (`.rxAdjointExpand(slots = FALSE)`), and the callback and layout can be kept per
-  thread (`rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()`, a fixed table of heap slots, no
-  thread-local storage).  Nothing reverses a solve with these yet; they are the entry
-  points the engines register on, so default solves are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
