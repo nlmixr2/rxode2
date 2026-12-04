@@ -849,6 +849,10 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The mirai parallel article no longer says `rxSolve(parallel =)` reuses
+  running or remote daemons or gives each daemon one OpenMP thread; it now
+  recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
+
 ### Sensitivities
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
