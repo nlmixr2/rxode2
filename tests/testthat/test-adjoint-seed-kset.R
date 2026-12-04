@@ -203,6 +203,25 @@ rxTest({
     expect_equal(.unreg(), 0L)
   })
 
+  test_that(".rxAdjointSeeded refuses cover sets whose rows per subject differ from the first set's", {
+    .cv <- lapply(.cov[1:2], function(l) l[1:2])
+    .bad <- list(.cv[[1]][[1]][-1, , drop = FALSE], rbind(.cv[[1]][[2]], .cv[[1]][[2]][1, ]))
+    expect_error(
+      .rxAdjointSeeded(
+        .m,
+        .prm,
+        .ev[.ev$id %in% 1:2, ],
+        NULL,
+        3L,
+        passes = list(.cv, list(.bad)),
+        vjp = .vjp,
+        method = "dop853"
+      ),
+      "same rows per subject"
+    )
+    expect_equal(.unreg(), 0L)
+  })
+
   test_that(".rxAdjointSeeded refuses cover sets and output seeds of another shape", {
     .cv <- lapply(.cov[1:2], function(l) lapply(l[1:2], as.matrix))
     # same total rows, but one row moved from subject 1 to subject 2
