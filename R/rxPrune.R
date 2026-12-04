@@ -93,6 +93,10 @@
     return(NA_integer_)
   }
   .op <- as.character(x[[1]])
+  if (.op == "{" && length(x) == 2L) {
+    # a one-statement block is written as its statement
+    return(.rxPruneOperandPrec(x[[2]]))
+  }
   if (length(x) == 2L) {
     if (.op %in% c("-", "+")) {
       return(14L)

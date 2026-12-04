@@ -109,6 +109,18 @@ rxTest({
       list(quote(o & r), "a<b&!(a)"),
       list(quote(p %% y), "(f+e)%%y"),
       list(quote(log(p) * m), "log(f+e)*(s1*s2)"),
+      list(
+        quote(y * {
+        f + e
+      }),
+        "y*(f+e)"
+      ),
+      list(
+        quote(y^-{
+        a^b
+      }),
+        "y^(-a^b)"
+      ),
       list(quote(z <- y - p), "z<-y-(f+e)")
     )
     .env <- list(y = 3, f = 1.5, e = 0.25, s1 = 2, s2 = 5, a = 0.5, b = 2)
