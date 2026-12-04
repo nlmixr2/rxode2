@@ -538,6 +538,84 @@ void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth)
 }
 
 // ---- the event hooks (par_solve.cpp: around every record of the dop853 / liblsoda loops) ----
+// a recorded dose of record i (its lag row NaN until a bolus fills it)
+static void rkContEvPush(rkContEv &E, rx_solving_options_ind *ind, int i, rk4s_dose &d) {
+  d.ni = ind->_newind; d.rec = i; d.idx = (int)E.doses.size();
+  E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)E.nb, R_NaN);
+}
+// an event dose that is not a record's own (reset, window switch, lagged rate change)
+static void rkContEvAdd(rkContEv &E, const rk4s_dose &d) {
+  E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)E.nb, R_NaN);
+}
+// the dose kinds the continuous core records
+static bool rkContEvKindOk(int whI, int wh0) {
+  const bool okI = whI == EVIDF_NORMAL || whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR || whI == EVIDF_REPLACE || whI == EVIDF_MULT ||
+    whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF;
+  const bool ok0 = wh0 == EVID0_REGULAR || wh0 == EVID0_RATEADJ || wh0 == EVID0_INFRM || wh0 == EVID0_PHANTOM;
+  return okI && ok0;
+}
+// S-jump: x- of a bolus that jumps S, z- / f(z-) / the rate of a recorded event (as ind_rk4s_0 and lsAdjEvPre)
+static void rkContEvSJPre(rkContEv &E, rx_solving_options_ind *ind, int i, int ev, int raw, int cmt, int whI, int wh0,
+                          bool rmEv, double xout, double *yp) {
+  if (!E.sj.on) return;
+  const bool jd = isDose(ev) && !rmEv && (E.sj.at(cmt) || E.sj.moves(cmt) || E.sj.winAt(cmt));
+  if (jd && !E.sjE.dose(E.sj, ind, i, cmt, whI, wh0, E.eff, yp)) E.sj.bad = true;
+  E.sjE.pre(E.sj, ind, E.sub, E.eff, E.nb, E.nb, xout, cmt, whI, isDose(ev), yp, raw);
+}
+// a bolus: its F (and f(z-) when its time may move)
+static void rkContEvBolus(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int i, int raw, int cmt,
+                          double xout, double *yp) {
+  const int nb = E.nb;
+  rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.type = 0;
+  d.amt = getDose(ind, raw); d.amtF = getAmt(ind, ind->id, cmt, d.amt, xout, yp);
+  rkContEvPush(E, ind, i, d); E.pDose = (int)E.doses.size() - 1;
+  if (op->adjDlagOff < 0) return;
+  E.pBol = (int)E.doses.size() - 1;   // f(z-) of a bolus whose time may move
+  rxMemResize(adjointSweep, E.pFm, (size_t)nb); rxMemAssign(adjointSweep, E.pZ, yp, yp + nb);
+  E.sjE.modelF(ind, E.sub, E.eff, nb, xout, E.pZ.data(), E.pFm.data());
+}
+// replace (x_c := F raw) or multiply (x_c *= F raw); rmEv: its z- is the S-jump record
+static void rkContEvRM(rkContEv &E, rx_solving_options_ind *ind, int i, int cmt, int whI, bool rmEv, double xout, double *yp) {
+  rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.raw = getDoseIndex(ind, ind->idx);
+  if (whI == EVIDF_REPLACE) { d.amt = 0.0; d.type = 5; }
+  else { d.type = 6; d.pre = yp[cmt]; d.amt = getAmt(ind, ind->id, cmt, d.raw, xout, yp); }
+  rkContEvPush(E, ind, i, d); E.pDose = (int)E.doses.size() - 1;
+  if (rmEv) rxMemAssign(adjointSweep, E.pRMz, yp, yp + E.nb);
+}
+// a modeled rate()/dur() window: its start (R is read after the event) or its stop
+static void rkContEvModeled(rkContEv &E, rx_solving_options_ind *ind, int raw, int cmt, int whI, double xout, double *yp) {
+  if (whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON) {
+    const double amtRaw = getDose(ind, raw), amt = getAmt(ind, ind->id, cmt, amtRaw, xout, yp);
+    const bool dur = whI == EVIDF_MODEL_DUR_ON;
+    rk4s_infus f; f.onStep = E.ord(xout); f.offStep = (size_t)-1; f.cmt = cmt; f.R = 0.0; f.amt = amt; f.amtRaw = amtRaw;
+    f.ni = ind->_newind; f.durMult = dur ? amt : 1.0; f.isDur = dur; f.key = rk4sInfusionStartKey(ind, raw);
+    E.infus.push_back(f); E.pOpen = (int)E.infus.size() - 1;
+  } else if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) {
+    const int w = rk4sInfusionCloseIdx(E.infus, cmt, false, rk4sInfusionStartKey(ind, raw));
+    if (w >= 0) E.infus[w].offStep = E.ord(xout);
+  }
+}
+// an infusion start / stop: a lagged one moves its rate change with alag(); a fixed one carries the dF dual
+static void rkContEvRateMark(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int ev, int raw,
+                             int whI, int wh0) {
+  if (op->adjDlagOff < 0 && op->adjDfOff < 0) return;
+  E.pLagCmt = rk4sInfusionEventCmt(ev, E.nb, false);
+  if (E.pLagCmt >= 0) { E.pLagWhI = whI; E.pLagWh0 = wh0; E.pKey = rk4sInfusionStartKey(ind, raw); }
+}
+// a dose record of compartment cmt (Pre): its recorded event
+static void rkContEvDose(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, int i, int ev, int raw,
+                         int cmt, int whI, int wh0, double xout, double *yp) {
+  E.pIr = ind->InfusionRate[cmt];
+  const bool rmEv = E.sj.rm && (whI == EVIDF_REPLACE || whI == EVIDF_MULT);
+  rkContEvSJPre(E, ind, i, ev, raw, cmt, whI, wh0, rmEv, xout, yp);
+  if (whI == EVIDF_NORMAL) {
+    if (wh0 != EVID0_PHANTOM && isDose(ev) && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) rkContEvBolus(E, ind, op, i, raw, cmt, xout, yp);
+    return;
+  }
+  if (whI == EVIDF_REPLACE || whI == EVIDF_MULT) { rkContEvRM(E, ind, i, cmt, whI, rmEv, xout, yp); return; }
+  if (op->adjDrateOff >= 0) rkContEvModeled(E, ind, raw, cmt, whI, xout, yp);
+  rkContEvRateMark(E, ind, op, ev, raw, whI, wh0);
+}
 // Pre: yp is the state before record i (time xout); Post: after it (handleEvid1 and the steady-state handler ran)
 void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, double xout, double *yp) {
   rkContSink *S = rkContSinkRef();
@@ -548,115 +626,80 @@ void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op0, int i, do
   E.pLagCmt = -1; E.pOpen = -1; E.pBol = -1; E.pKey = -1;
   E.sjE.bol = -1; E.sjE.k = 0; E.pDose = -1;
   if (i < 0 || (size_t)i >= E.obsDose.size()) { E.bad = true; E.why = "continuous adjoint: event table grew"; return; }
-  const int raw = ind->ix[i], ev = getEvid(ind, raw), nb = E.nb;
+  const int raw = ind->ix[i], ev = getEvid(ind, raw);
   E.obsDose[i] = E.doses.size(); E.recT[i] = xout;
   if (ev == 3) {   // a reset restores the initial condition
     rk4s_dose d; d.step = E.ord(xout); d.cmt = 0; d.amt = 0.0; d.type = 3; d.rec = i;
-    E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)nb, R_NaN);
+    rkContEvAdd(E, d);
     return;
   }
   if (isObs(ev)) return;
   if (ev >= 10 && ev <= 99) { E.bad = true; E.why = "continuous adjoint: mtime()"; return; }
   int wh, cmt, wh100, whI, wh0;
   getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
-  const bool okI = whI == EVIDF_NORMAL || whI == EVIDF_INF_RATE || whI == EVIDF_INF_DUR || whI == EVIDF_REPLACE || whI == EVIDF_MULT ||
-    whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF;
-  const bool ok0 = wh0 == EVID0_REGULAR || wh0 == EVID0_RATEADJ || wh0 == EVID0_INFRM || wh0 == EVID0_PHANTOM;
-  if (!okI || !ok0) { E.bad = true; E.why = "continuous adjoint: steady state, an on/off record or an unsupported dose type"; return; }
-  if (cmt < 0 || cmt >= nb) return;
-  auto push = [&](rk4s_dose &d) { d.ni = ind->_newind; d.rec = i; d.idx = (int)E.doses.size(); E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)nb, R_NaN); };
-  E.pIr = ind->InfusionRate[cmt];
-  // S-jump: x- of a bolus that jumps S, z- / f(z-) / the rate of a recorded event (as ind_rk4s_0 and lsAdjEvPre)
-  const bool rmEv = E.sj.rm && (whI == EVIDF_REPLACE || whI == EVIDF_MULT);
-  if (E.sj.on) {
-    if (isDose(ev) && !rmEv && (E.sj.at(cmt) || E.sj.moves(cmt) || E.sj.winAt(cmt)) && !E.sjE.dose(E.sj, ind, i, cmt, whI, wh0, E.eff, yp)) E.sj.bad = true;
-    E.sjE.pre(E.sj, ind, E.sub, E.eff, nb, nb, xout, cmt, whI, isDose(ev), yp, raw);
-  }
-  if (whI == EVIDF_NORMAL) {
-    if (wh0 == EVID0_PHANTOM || !isDose(ev) || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return;
-    rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.type = 0;
-    d.amt = getDose(ind, raw); d.amtF = getAmt(ind, ind->id, cmt, d.amt, xout, yp);
-    push(d); E.pDose = (int)E.doses.size() - 1;
-    if (op->adjDlagOff >= 0) {   // f(z-) of a bolus whose time may move
-      E.pBol = (int)E.doses.size() - 1;
-      rxMemResize(adjointSweep, E.pFm, (size_t)nb); rxMemAssign(adjointSweep, E.pZ, yp, yp + nb);
-      E.sjE.modelF(ind, E.sub, E.eff, nb, xout, E.pZ.data(), E.pFm.data());
+  if (!rkContEvKindOk(whI, wh0)) { E.bad = true; E.why = "continuous adjoint: steady state, an on/off record or an unsupported dose type"; return; }
+  if (cmt < 0 || cmt >= E.nb) return;
+  rkContEvDose(E, ind, op, i, ev, raw, cmt, whI, wh0, xout, yp);
+}
+// Post of a replace / multiply: the tangent rows jump too (record: z-)
+static void rkContEvPostRM(rkContEv &E, double xout, double *yp) {
+  if (!E.sj.rm || E.pDose < 0 || E.pRMz.empty()) return;
+  rk4s_dose &d = E.doses[E.pDose];
+  E.sj.jumpRM(d.type, d.cmt, d.raw, d.amt, d.pre, yp);
+  rk4sEvRec r; r.kind = 3; r.cmt = d.cmt; r.t = xout; r.zm.swap(E.pRMz);
+  d.ev = (int)E.sj.recs.size();
+  E.sj.recs.push_back(r);
+  E.pRMz.clear();
+}
+// Post: the S-jump of the tangent states, the event's record (+ a window switch)
+static void rkContEvPostSJ(rkContEv &E, rx_solving_options_ind *ind, double xout, double *yp) {
+  if (!E.sj.on) return;
+  const int nb = E.nb;
+  rk4sSJEv &J = E.sjE;
+  J.jump(E.sj, ind, E.sub, E.eff, nb, xout, yp);   // the bolus is in yp: jump S
+  if (!J.k) return;
+  rk4sEvRec r;
+  const int evC = J.c;
+  const double dR = ind->InfusionRate[evC] - J.ir;
+  bool keep = J.k == 1 && E.pDose >= 0 && E.doses[E.pDose].ev < 0;
+  int di = E.pDose;
+  if (J.k == 2 && dR != 0.0) {
+    const size_t ordn = E.ord(xout);
+    if (!J.win(E.sj, dR, xout, ordn, yp, ind->InfusionRate, r)) E.sj.bad = true;   // unpaired
+    else {
+      rk4s_dose d; d.step = ordn; d.cmt = evC; d.amt = 0.0; d.type = r.kind == 1 ? RK4S_DOSE_WIN_ON : RK4S_DOSE_WIN_OFF;
+      rkContEvAdd(E, d);
+      di = (int)E.doses.size() - 1;
+      keep = true;
     }
-    return;
+  } else if (J.k == 1 && !keep && E.sj.dirAt(evC)) E.sj.bad = true;
+  if (keep) {
+    J.fin(r, ind, E.sub, E.eff, nb, nb, xout, yp);
+    E.doses[di].ev = (int)E.sj.recs.size();
+    E.sj.recs.push_back(r);
   }
-  if (whI == EVIDF_REPLACE) {   // x_c := F raw
-    rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.amt = 0.0; d.type = 5; d.raw = getDoseIndex(ind, ind->idx);
-    push(d); E.pDose = (int)E.doses.size() - 1;
-    if (rmEv) rxMemAssign(adjointSweep, E.pRMz, yp, yp + nb);
-    return;
+  J.k = 0;
+}
+// Post of an infusion start / stop: the lagged rate change, and a fixed infusion's dF record
+static void rkContEvPostRate(rkContEv &E, rx_solving_options_ind *ind, const rx_solving_options *op, double xout, double *yp) {
+  const double dR = ind->InfusionRate[E.pLagCmt] - E.pIr;
+  if (dR != 0.0 && op->adjDlagOff >= 0 && E.pLagWh0 == EVID0_REGULAR) {
+    rk4s_dose d; d.step = E.ord(xout); d.cmt = E.pLagCmt; d.amt = dR; d.type = 9;
+    rkContEvAdd(E, d);
   }
-  if (whI == EVIDF_MULT) {      // x_c *= F raw
-    rk4s_dose d; d.step = E.ord(xout); d.cmt = cmt; d.type = 6;
-    d.raw = getDoseIndex(ind, ind->idx); d.pre = yp[cmt]; d.amt = getAmt(ind, ind->id, cmt, d.raw, xout, yp);
-    push(d); E.pDose = (int)E.doses.size() - 1;
-    if (rmEv) rxMemAssign(adjointSweep, E.pRMz, yp, yp + nb);
-    return;
-  }
-  const bool mOn = whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_DUR_ON;
-  const bool mOff = whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF;
-  if (op->adjDrateOff >= 0 && mOn) {   // modeled rate()/dur() start: R is read after the event
-    const double amtRaw = getDose(ind, raw), amt = getAmt(ind, ind->id, cmt, amtRaw, xout, yp);
-    rk4s_infus f; f.onStep = E.ord(xout); f.offStep = (size_t)-1; f.cmt = cmt; f.R = 0.0; f.amt = amt; f.amtRaw = amtRaw;
-    f.ni = ind->_newind; f.durMult = whI == EVIDF_MODEL_DUR_ON ? amt : 1.0; f.isDur = whI == EVIDF_MODEL_DUR_ON; f.key = rk4sInfusionStartKey(ind, raw);
-    E.infus.push_back(f); E.pOpen = (int)E.infus.size() - 1;
-  } else if (op->adjDrateOff >= 0 && mOff) {
-    const int w = rk4sInfusionCloseIdx(E.infus, cmt, false, rk4sInfusionStartKey(ind, raw));
-    if (w >= 0) E.infus[w].offStep = E.ord(xout);
-  }
-  // an infusion start / stop: a lagged one moves its rate change with alag(); a fixed one carries the dF dual
-  if (op->adjDlagOff >= 0 || op->adjDfOff >= 0) {
-    E.pLagCmt = rk4sInfusionEventCmt(ev, nb, false);
-    if (E.pLagCmt >= 0) { E.pLagWhI = whI; E.pLagWh0 = wh0; E.pKey = rk4sInfusionStartKey(ind, raw); }
-  }
+  if (dR != 0.0 && op->adjDfOff >= 0 && (E.pLagWhI == EVIDF_INF_RATE || E.pLagWhI == EVIDF_INF_DUR))
+    rk4sFixedInfusionRecord(E.infus, ind, E.pLagCmt, E.pLagWhI == EVIDF_INF_DUR, dR, E.ord(xout), xout, yp, E.pKey, false);
+  E.pLagCmt = -1;
 }
 void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op0, int i, double xout, double *yp) {
   rkContSink *S = rkContSinkRef();
   if (S == NULL || !S->ev.on) return;
-  (void)op0;
+  (void)op0; (void)i;
   const rx_solving_options *op = S->O->p;   // the thread's layout
   rkContEv &E = S->ev;
   const int nb = E.nb;
-  (void)i;
-  if (E.sj.rm && E.pDose >= 0 && !E.pRMz.empty()) {   // replace / multiply: the tangent rows jump too (record: z-)
-    rk4s_dose &d = E.doses[E.pDose];
-    E.sj.jumpRM(d.type, d.cmt, d.raw, d.amt, d.pre, yp);
-    rk4sEvRec r; r.kind = 3; r.cmt = d.cmt; r.t = xout; r.zm.swap(E.pRMz);
-    d.ev = (int)E.sj.recs.size();
-    E.sj.recs.push_back(r);
-    E.pRMz.clear();
-  }
-  if (E.sj.on) {   // the S-jump of the tangent states, the event's record (+ a window switch)
-    rk4sSJEv &J = E.sjE;
-    J.jump(E.sj, ind, E.sub, E.eff, nb, xout, yp);   // the bolus is in yp: jump S
-    if (J.k) {
-      rk4sEvRec r;
-      const int evC = J.c;
-      const double dR = ind->InfusionRate[evC] - J.ir;
-      bool keep = J.k == 1 && E.pDose >= 0 && E.doses[E.pDose].ev < 0;
-      int di = E.pDose;
-      if (J.k == 2 && dR != 0.0) {
-        const size_t ordn = E.ord(xout);
-        if (!J.win(E.sj, dR, xout, ordn, yp, ind->InfusionRate, r)) E.sj.bad = true;   // unpaired
-        else {
-          rk4s_dose d; d.step = ordn; d.cmt = evC; d.amt = 0.0; d.type = r.kind == 1 ? RK4S_DOSE_WIN_ON : RK4S_DOSE_WIN_OFF;
-          E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)nb, R_NaN);
-          di = (int)E.doses.size() - 1;
-          keep = true;
-        }
-      } else if (J.k == 1 && !keep && E.sj.dirAt(evC)) E.sj.bad = true;
-      if (keep) {
-        J.fin(r, ind, E.sub, E.eff, nb, nb, xout, yp);
-        E.doses[di].ev = (int)E.sj.recs.size();
-        E.sj.recs.push_back(r);
-      }
-      J.k = 0;
-    }
-  }
+  rkContEvPostRM(E, xout, yp);
+  rkContEvPostSJ(E, ind, xout, yp);
   if (E.pOpen >= 0) {   // this window's own rate: the increment (overlapping windows share InfusionRate)
     rk4s_infus &f = E.infus[E.pOpen];
     f.R = ind->InfusionRate[f.cmt] - E.pIr;
@@ -668,16 +711,7 @@ void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op0, int i, d
     for (int c = 0; c < nb; ++c) E.lagRow[(size_t)E.pBol * nb + c] = E.pFm[c] - E.pFp[c];
     E.pBol = -1;
   }
-  if (E.pLagCmt >= 0) {
-    const double dR = ind->InfusionRate[E.pLagCmt] - E.pIr;
-    if (dR != 0.0 && op->adjDlagOff >= 0 && E.pLagWh0 == EVID0_REGULAR) {
-      rk4s_dose d; d.step = E.ord(xout); d.cmt = E.pLagCmt; d.amt = dR; d.type = 9;
-      E.doses.push_back(d); rxMemResize(adjointSweep, E.lagRow, E.doses.size() * (size_t)nb, R_NaN);
-    }
-    if (dR != 0.0 && op->adjDfOff >= 0 && (E.pLagWhI == EVIDF_INF_RATE || E.pLagWhI == EVIDF_INF_DUR))
-      rk4sFixedInfusionRecord(E.infus, ind, E.pLagCmt, E.pLagWhI == EVIDF_INF_DUR, dR, E.ord(xout), xout, yp, E.pKey, false);
-    E.pLagCmt = -1;
-  }
+  if (E.pLagCmt >= 0) rkContEvPostRate(E, ind, op, xout, yp);
 }
 
 // ---- pair terms ----
@@ -862,6 +896,16 @@ struct rkContBwd {
 typedef void (*rkContStepFn)(rkContBwd &, double ta, double tb, double *z);
 
 // s = -t:  d lambda/ds = J^T lambda,  d mu/ds = F_p^T lambda,  d P/ds = W' H(lambda) W; linear in z, the primal from the history
+// the in-window forcing of the quadratures: modeled rate / dur / F in a window (the maps'), and the S-jump windows
+// (mu += lambda[c] R_p + lambda[S_ca] R_ap, and the pair row)
+static void rkContForcing(rkContBwd &B, const double *z, double *f) {
+  const int nA = B.nA, np = B.np;
+  if (B.infM != NULL) B.infM->forcing(B.kCur, z, nA, f + nA);
+  if (B.winCur == NULL || B.winCur->empty()) return;
+  const double *kb = z;
+  if (nA < B.nB) { std::copy(z, z + nA, B.kbP.begin()); std::fill(B.kbP.begin() + nA, B.kbP.end(), 0.0); kb = B.kbP.data(); }
+  for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
+}
 static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
   if (t != B.lastT) {
     const rkContHist &H = *B.H;
@@ -898,12 +942,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
     B.pr->sandwich(v, B.Y.data(), row);
   }
   }
-  if (B.infM != NULL) B.infM->forcing(B.kCur, z, nA, f + nA);   // modeled rate / dur / F in a window
-  if (B.winCur != NULL && !B.winCur->empty()) {   // S-jump windows: mu += lambda[c] R_p + lambda[S_ca] R_ap (and the pair row)
-    const double *kb = z;
-    if (nA < B.nB) { std::copy(z, z + nA, B.kbP.begin()); std::fill(B.kbP.begin() + nA, B.kbP.end(), 0.0); kb = B.kbP.data(); }
-    for (int w : *B.winCur) rk4sWinForce(*B.sjW, B.sjW->wins[w], kb, nA, f + nA, B.nP > 0 ? f + nA + np : NULL, rk4sAdj().pairNDir);
-  }
+  rkContForcing(B, z, f);
 }
 
 // the Dormand-Prince coefficients are dop853's own (one copy)
@@ -1222,29 +1261,53 @@ static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, 
 // record's own newind.  dF of a bolus / replace / multiply is kept per dose (db.dFd); a lag, a rate or duration
 // block, or an infusion's dF, that differs from the first-record block the maps were built from is not supported
 // (false).  Nothing to do without covariates.
+// one dose record's blocks (calc_lhs at the record) against the first record's (rkContDoseBlocksAt)
+struct rkContBlockCk {
+  const rx_solving_options *op;
+  rx_solving_options_ind *ind;
+  rk4s_doseBlocks &db;
+  const rk4sInfusMaps &infM;
+  int len;
+  bool dF, dL, dR;
+  rkContBlockCk(const rx_solving_options *op_, rx_solving_options_ind *ind_, rk4s_doseBlocks &db_, const rk4sInfusMaps &infM_, int len_)
+    : op(op_), ind(ind_), db(db_), infM(infM_), len(len_) {
+    dF = op->adjDfOff >= 0; dL = op->adjDlagOff >= 0 && db.haveLag; dR = op->adjDrateOff >= 0 && infM.dRate != NULL;
+  }
+  bool any() const { return dF || dL || dR; }
+  bool differs(int off, const double *ref) const {
+    for (int q = 0; q < len; ++q) if (!(ind->lhs[off + q] == ref[q])) return true;
+    return false;
+  }
+  // record i (dose doseIx of the list, -1: none): keep its dF; false when a block that may not vary does
+  bool rec(int i, int doseIx) {
+    if (doseIx >= 0 && dF) rxMemAssign(adjointSweep, db.dFd[doseIx], ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len);
+    else if (dF && infM.dF != NULL && i > 0 && differs(op->adjDfOff, infM.dF)) return false;
+    if (i == 0) return true;
+    return !((dL && differs(op->adjDlagOff, db.lag())) || (dR && differs(op->adjDrateOff, infM.dRate)));
+  }
+};
+// per record: its dose in the list (bolus, replace, multiply, infusion record), -1 none
+static void rkContDoseOf(const std::vector<rk4s_dose> &doses, int nT, std::vector<int> &doseOf) {
+  rxMemAssign(adjointSweep, doseOf, (size_t)nT, -1);
+  for (const rk4s_dose &d : doses) if (d.rec >= 0 && d.rec < nT && d.idx >= 0 && d.type != 3) doseOf[d.rec] = d.idx;
+}
 static bool rkContDoseBlocksAt(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, const std::vector<double> &recT,
                                const std::vector<rk4s_dose> &doses, int len, rk4s_doseBlocks &db, const rk4sInfusMaps &infM) {
   if (!op->do_par_cov || op->ncov == 0) return true;
-  const bool dF = op->adjDfOff >= 0, dL = op->adjDlagOff >= 0 && db.haveLag, dR = op->adjDrateOff >= 0 && infM.dRate != NULL;
-  if (!dF && !dL && !dR) return true;
+  rkContBlockCk C(op, ind, db, infM, len);
+  if (!C.any()) return true;
   const int nT = ind->n_all_times, idx0 = ind->idx, ni0 = ind->_newind;
-  std::vector<int> doseOf(nT, -1);
-  for (const rk4s_dose &d : doses) if (d.rec >= 0 && d.rec < nT && d.idx >= 0 && d.type != 3) doseOf[d.rec] = d.idx;
-  if (dF) rxMemAssign(adjointSweep, db.dFd, doses.size(), std::vector<double>());
+  std::vector<int> doseOf;
+  rkContDoseOf(doses, nT, doseOf);
+  if (C.dF) rxMemAssign(adjointSweep, db.dFd, doses.size(), std::vector<double>());
   std::vector<double> a(rxEffNeq(ind, op), 0.0);
-  auto differs = [&](int off, const double *ref) {
-    for (int q = 0; q < len; ++q) if (!(ind->lhs[off + q] == ref[q])) return true;
-    return false;
-  };
   bool ok = true;
   for (int i = 0; i < nT && ok; ++i) {
     const int ev = getEvid(ind, ind->ix[i]);
     if (isObs(ev) || ev == 3 || !isDose(ev)) continue;
     ind->idx = i; ind->_newind = i == 0 ? 1 : 2;
     calc_lhs(cSub, recT[i], a.data(), ind->lhs);
-    if (doseOf[i] >= 0 && dF) rxMemAssign(adjointSweep, db.dFd[doseOf[i]], ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len);
-    else if (dF && infM.dF != NULL && i > 0 && differs(op->adjDfOff, infM.dF)) ok = false;
-    if (i > 0 && ((dL && differs(op->adjDlagOff, db.lag())) || (dR && differs(op->adjDrateOff, infM.dRate)))) ok = false;
+    ok = C.rec(i, doseOf[i]);
   }
   ind->idx = idx0; ind->_newind = ni0;
   return ok;
@@ -1364,16 +1427,21 @@ static bool rkContObsAtMovingStop(const rx_solving_options *op, rx_solving_optio
   }
   return false;
 }
+// whether a bolus, replace or multiply has a lag that moves (moved), and a replace / multiply does (rm)
+static void rkContLagMoved(const std::vector<rk4s_dose> &doses, const rk4s_doseBlocks &db, int np, bool &moved, bool &rm) {
+  if (db.lag() == NULL) return;
+  for (const rk4s_dose &d : doses) {
+    if (d.type != 0 && d.type != 5 && d.type != 6) continue;
+    const bool mv = rk4sLagMoves(db.lag(), d.cmt, np);
+    moved = moved || mv; rm = rm || (mv && d.type != 0);
+  }
+}
 // a modeled alag(): a replace / multiply into its compartment carries no lag transversality, and tad() / tlast() /
 // dose() read a dose time the forward moves (d tad / d lag is not in F_p); NULL or the decline reason
 static const char *rkContLagWhy(rkContSink &S, rx_solving_options_ind *ind, const std::vector<rk4s_dose> &doses,
                                 const rk4s_doseBlocks &db, int np, bool sjOn, double t0) {
   bool moved = false, rm = false;
-  for (const rk4s_dose &d : doses) {
-    if (d.type != 0 && d.type != 5 && d.type != 6) continue;
-    const bool mv = db.lag() != NULL && rk4sLagMoves(db.lag(), d.cmt, np);
-    moved = moved || mv; rm = rm || (mv && d.type != 0);
-  }
+  rkContLagMoved(doses, db, np, moved, rm);
   if (rm || (moved && rkContReadsDoseHist(S, ind, t0)))
     return "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()";
   if (moved && (sjOn || rk4sAdj().pairNDir > 0) && rkContReadsTime(S, ind, t0))

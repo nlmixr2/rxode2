@@ -2471,6 +2471,12 @@ static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *i
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
 }
+static inline void rkContEvPreIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPre(ind, op, i, xout, yp);
+}
+static inline void rkContEvPostIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPost(ind, op, i, xout, yp);
+}
 static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
   if (on) rkContDoseState(ind, t);
 }
@@ -6478,7 +6484,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
-      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6503,7 +6509,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -8282,7 +8288,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
-      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
@@ -8290,7 +8296,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
