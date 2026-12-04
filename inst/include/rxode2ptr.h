@@ -418,7 +418,6 @@ extern "C" {
   typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
   extern rxode2AdjKeep_t rxode2AdjKeep;
 
-
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
 
