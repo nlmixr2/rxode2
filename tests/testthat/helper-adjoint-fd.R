@@ -46,3 +46,64 @@
   }
   .a
 }
+
+# The continuous seeded adjoint (.rxAdjointSeeded with .rxContAdj(1)) of one subject with a
+# random cover against the Richardson finite difference of the plain solve: list(ok, rel =
+# largest error relative to the largest component, msgs = warnings and printed messages).
+# fd = FALSE skips the finite differences (rel is NA: a subject the engine declines).
+# `...` goes to the finite-difference solves and to the seeded solve (covsInterpolation).
+.adjSeededVsFd <- function(txt, cs, prm, ev, method = "dop853", tol = 1e-10, fd = TRUE, ...) {
+  .x <- .rxAdjointExpand(txt, cs, slots = FALSE, vjp = TRUE, jac = FALSE)
+  .mod <- rxode2(.x$text)
+  .st <- rxStateOde(rxode2(txt))
+  .ev <- as.data.frame(ev)
+  if (is.null(.ev$id)) {
+    .ev$id <- 1L
+  }
+  .no <- sum(.ev$evid == 0)
+  set.seed(3)
+  .cv <- matrix(rnorm(.no * length(.st)), .no)
+  .fdg <- NA_real_
+  if (fd) {
+    .f <- .adjFd(txt, .ev, prm, cs, ...)
+    .fdg <- vapply(
+      cs,
+      function(p) {
+        sum(vapply(
+          seq_along(.st),
+          function(j) sum(.cv[, j] * .f[[paste0("rx__sens_", .st[j], "_BY_", p, "__")]][seq_len(.no)]),
+          0
+        ))
+      },
+      0
+    )
+  }
+  .rxContAdj(1)
+  on.exit(.rxContAdj(0))
+  .msgs <- character(0)
+  .o2 <- capture.output(
+    .o1 <- capture.output(
+      .r <- withCallingHandlers(
+        .rxAdjointSeeded(
+          .mod,
+          prm,
+          .ev,
+          list(.cv),
+          .x$np,
+          method = method,
+          vjp = .rxAdjointVjpModel(.mod, .x$vjpText),
+          atol = tol,
+          rtol = tol,
+          ...
+        ),
+        warning = function(w) {
+          .msgs <<- c(.msgs, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }
+      ),
+      type = "output"
+    ),
+    type = "message"
+  )
+  list(ok = .r$ok, rel = max(abs(.r$grad - .fdg)) / max(abs(.fdg)), msgs = c(.msgs, .o1, .o2))
+}
