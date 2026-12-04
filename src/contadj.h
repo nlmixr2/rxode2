@@ -1218,6 +1218,62 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   B.dec = false; B.tf = 1.0;
 }
 
+// rkContRos3 helpers.  The compiled Jacobian's column ranges: per column c, jxs[c] starts the rows >= hx and jqs[c] the quadrature
+// rows (>= nA); true when its nonzeros respect the block structure (B.bOwn), checked once since its structural zeros are fixed
+static bool rkContJacSplit(rkContBwd &B, const rk4sKern *jk, int hx, bool blkOn) {
+  const int nA = B.nA;
+  rxMemResize(adjointSweep, B.jxs, (size_t)nA); rxMemResize(adjointSweep, B.jqs, (size_t)nA);
+  for (int c = 0; c < nA; ++c) {
+    int e = jk->jcs[c];
+    while (e < jk->jcs[c + 1] && jk->jrow[e] < hx) ++e;
+    B.jxs[c] = e;
+    while (e < jk->jcs[c + 1] && jk->jrow[e] < nA) ++e;
+    B.jqs[c] = e;
+  }
+  bool jkBlk = blkOn;
+  for (int c = 0; jkBlk && c < nA; ++c)
+    for (int e = B.jxs[c]; jkBlk && e < B.jqs[c]; ++e) jkBlk = B.bOwn[jk->jrow[e]] == B.bOwn[c];
+  return jkBlk;
+}
+// the zero blocks of the dense J (nz rows) are exact zeros of the companion's output
+static bool rkContBlkStructDense(const rkContBwd &B, const rkContPair *P, const double *J, int nz, int nBlk) {
+  for (int b = 1; b < nBlk; ++b)
+    for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
+      for (int j = 0; j < B.nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
+  return true;
+}
+// y[row] += c A x over the rows of columns [j0, nA) in [lo(j), hi(j)): the nonzero entries (values jv) of the compiled Jacobian
+static void rkContSpMul(const rk4sKern *jk, const double *jv, int nA, const double *x, double c, double *y,
+                        const int *lo, const int *hi, int j0) {
+  for (int j = j0; j < nA; ++j) {
+    const double a = c * x[j];
+    if (a == 0.0) continue;
+    const int e0 = lo != NULL ? lo[j] : jk->jcs[j], e1 = hi != NULL ? hi[j] : jk->jcs[j + 1];
+    for (int e = e0; e < e1; ++e) y[jk->jrow[e]] += a * jv[jk->jk[e]];
+  }
+}
+// block b's matrix equals block c's (the tangent blocks repeat J_x): its LU is shared
+static bool rkContBlkSame(const rkContPair *P, const double *J, int nz, int b, int c) {
+  const int ob = P->blkOff[b], oc = P->blkOff[c], sz = P->blkOff[b + 1] - ob;
+  if (P->blkOff[c + 1] - oc != sz) return false;
+  for (int j = 0; j < sz; ++j) for (int i = 0; i < sz; ++i)
+    if (J[(size_t)P->blkIdx[ob + j] * nz + P->blkIdx[ob + i]] != J[(size_t)P->blkIdx[oc + j] * nz + P->blkIdx[oc + i]]) return false;
+  return true;
+}
+// J by nA unit-vector calls of the right-hand side at s = -t (ze: nz work), then f0 = J z_lam (f linear); false when the solve went bad
+static bool rkContJacUnit(rkContBwd &B, double s, const double *z, double *J, double *ze, double *f0) {
+  const int nz = B.nz, nA = B.nA;
+  std::fill(ze, ze + nz, 0.0);
+  for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
+    double *Jj = J + (size_t)j * nz;
+    if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
+    ze[j] = 1.0; rkContRhs(B, -s, ze, Jj); ze[j] = 0.0;
+    if (B.bad) return false;
+  }
+  for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }
+  return true;
+}
+
 // ROS3P (Lang and Verwer 2001: 3 stages, L-stable, order 3(2), exact Jacobian) for the linear costate system
 // z' = f(s, z), s = -t.  J is the nz x nB block of the lambda columns (nB unit-vector calls of the right-hand
 // side); one LU of I - gamma h J_lam per step serves the three stages (linear: no Newton) and the quadrature
@@ -1249,50 +1305,16 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
   // structure is checked once
   const rk4sKern *jk = rkContJacKern(B);
   const double *jv = NULL;
-  bool jkBlk = false;
-  if (jk != NULL) {
-    rxMemResize(adjointSweep, B.jxs, (size_t)nA); rxMemResize(adjointSweep, B.jqs, (size_t)nA);
-    const int hx = blkOn ? P->blkOff[1] : 0;
-    for (int c = 0; c < nA; ++c) {
-      int e = jk->jcs[c];
-      while (e < jk->jcs[c + 1] && jk->jrow[e] < hx) ++e;
-      B.jxs[c] = e;
-      while (e < jk->jcs[c + 1] && jk->jrow[e] < nA) ++e;
-      B.jqs[c] = e;
-    }
-    jkBlk = blkOn;
-    for (int c = 0; jkBlk && c < nA; ++c)
-      for (int e = B.jxs[c]; jkBlk && e < B.jqs[c]; ++e) jkBlk = B.bOwn[jk->jrow[e]] == B.bOwn[c];
-  }
-  auto blkStruct = [&]() {   // the zero blocks are exact zeros of the companion's output (else the dense LU)
-    if (jk != NULL) return jkBlk;
-    for (int b = 1; b < nBlk; ++b)
-      for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
-        for (int j = 0; j < nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
-    return true;
-  };
-  // y[row] += c A x over the entries of the rows of columns [j0, nA) in [lo(j), hi(j)): the nonzero entries of the compiled Jacobian
-  auto spMul = [&](const double *x, double c, double *y, const int *lo, const int *hi, int j0) {
-    for (int j = j0; j < nA; ++j) {
-      const double a = c * x[j];
-      if (a == 0.0) continue;
-      for (int e = lo != NULL ? lo[j] : jk->jcs[j], e1 = hi != NULL ? hi[j] : jk->jcs[j + 1]; e < e1; ++e) y[jk->jrow[e]] += a * jv[jk->jk[e]];
-    }
-  };
-  // block b's matrix equals an earlier block's (the tangent blocks repeat J_x): its LU is shared
-  auto blkSame = [&](int b, int c) {
-    const int ob = P->blkOff[b], oc = P->blkOff[c], sz = P->blkOff[b + 1] - ob;
-    if (P->blkOff[c + 1] - oc != sz) return false;
-    for (int j = 0; j < sz; ++j) for (int i = 0; i < sz; ++i)
-      if (J[(size_t)P->blkIdx[ob + j] * nz + P->blkIdx[ob + i]] != J[(size_t)P->blkIdx[oc + j] * nz + P->blkIdx[oc + i]]) return false;
-    return true;
-  };
+  const bool jkBlk = jk != NULL && rkContJacSplit(B, jk, blkOn ? P->blkOff[1] : 0, blkOn);
+  // the zero blocks are exact zeros of the companion's output (else the dense LU)
+  auto blkStruct = [&]() { return jk != NULL ? jkBlk : rkContBlkStructDense(B, P, J, nz, nBlk); };
+  auto spMul = [&](const double *x, double c, double *y, const int *lo, const int *hi, int j0) { rkContSpMul(jk, jv, nA, x, c, y, lo, hi, j0); };
   auto blkFactor = [&](double h) {
     size_t off = 0;
     for (int b = 0; b < nBlk; ++b) {
       const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
       int rep = -1;
-      for (int c = 0; c < b && rep < 0; ++c) if (B.bPivOff[c] == P->blkOff[c] && blkSame(b, c)) rep = c;
+      for (int c = 0; c < b && rep < 0; ++c) if (B.bPivOff[c] == P->blkOff[c] && rkContBlkSame(P, J, nz, b, c)) rep = c;
       if (rep >= 0) { B.bLuOff[b] = B.bLuOff[rep]; B.bPivOff[b] = B.bPivOff[rep]; continue; }
       double *M = B.bLu.data() + off;
       for (int r = 0; r < sz; ++r) for (int c = 0; c < sz; ++c) M[(size_t)r * sz + c] = (r == c) - g * h * J[(size_t)P->blkIdx[o0 + c] * nz + P->blkIdx[o0 + r]];
@@ -1335,15 +1357,8 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
       jv = rkContJacAt(B, -s, J);
       std::fill(f0, f0 + nz, 0.0);
       spMul(z, 1.0, f0, NULL, NULL, 0);
-    } else {
-      std::fill(ze, ze + nz, 0.0);
-      for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
-        double *Jj = J + (size_t)j * nz;
-        if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
-        ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
-        if (B.bad) return false;
-      }
-      for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
+    } else if (!rkContJacUnit(B, s, z, J, ze, f0)) {
+      return false;
     }
     const double d = 1e-3 * h;   // f_s by a forward difference in s
     rhs(s + d, z, ft);
