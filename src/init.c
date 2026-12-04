@@ -318,7 +318,6 @@ SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpLeanSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
-SEXP _rxode2_rxAdjKeepR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
 SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -1264,7 +1263,6 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjVjpLeanSetModel", (DL_FUNC) &_rxode2_rxAdjVjpLeanSetModel, 2},
     {"_rxode2_rxAdjVjpPairXSetModel", (DL_FUNC) &_rxode2_rxAdjVjpPairXSetModel, 3},
     {"_rxode2_rxAdjVjpKernelSetR", (DL_FUNC) &_rxode2_rxAdjVjpKernelSetR, 3},
-    {"_rxode2_rxAdjKeepR", (DL_FUNC) &_rxode2_rxAdjKeepR, 3},
     {"_rxode2_rxAdjSeedKFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedSet, 6},
     {"_rxode2_rxAdjSeedKFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedGet, 0},
     {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 6},
