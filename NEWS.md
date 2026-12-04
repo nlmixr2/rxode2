@@ -34,6 +34,15 @@
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
+- Continuous adjoint retrace plug-in for explicit Runge-Kutta forwards (`.rxContAdj(backward = "retrace")`,
+  the default): dop853 and every explicit method with a Butcher tableau record the stage arguments of
+  their steps and the backward transposes the forward's own steps, the exact adjoint of the computed
+  solution, in less time than the generic march; `backward = "generic"` keeps the generic march.
+- The continuous backward's linearly implicit march (the ROS3P march over liblsoda BDF runs and
+  `ros4`-type forwards) factors the lean costate system's stage matrix by blocks (the state rows, then each
+  parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
+  `rk4s` code runs inline for `n <= 32`.  Same gradient, 15-45 % faster on stiff liblsoda and `ros4`
+  gradients.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
@@ -44,6 +53,30 @@
   x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
   `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
   without a tangent gives NaN pair rows and keeps the gradient.
+- Seeded adjoint core, event transposes: the transposed tangent jumps of a bolus, a replace
+  or multiply and an infusion window (`rk4sSJump::transpose`, `transposeRM`,
+  `winTranspose`), called by `rk4sApplyEventJumps()`, the forward S-jump state of one event
+  (`rk4sSJEv`), the lagged-bolus event blocks, the window forcing and the second-order
+  event terms of the pair rows, and the `rx__adjEv_*` event derivative block of
+  `.rxAdjointExpand(vjp = TRUE, hvp = )`.  No solve uses them yet; default solves are
+  unchanged.
+- Continuous seeded adjoint, events (`.rxContAdj(1)`): the forward's events are recorded
+  by a hook around every record of the dop853 and liblsoda event loops and crossed by the
+  continuous backward at their knots through the discrete sweep's own jump maps:
+  bolus with modeled `f()` and `alag()`, modeled and data `rate()` / `dur()` infusions
+  (also overlapping ones), several doses at one time, replace / multiply (EVID 5 / 6),
+  reset with an observation at its time, and an eta in any of them (the jump of the
+  sensitivity states, with the second-order event terms of the pair rows).  `mtime()` and
+  compartment on / off records still decline with one message.
+- Continuous seeded adjoint, steady state (`.rxContAdj(1)`): `ss = 1` / `ss = 2` bolus and
+  infusion doses, an infusion that fills the interval and a continuous infusion.  The ss
+  pre-solve is not recorded; the period it closes is re-solved once from the converged
+  state, the costate at the dose is mapped through `(I - M^T)^-1` (the period's own
+  backward march per state, the solver's `luFactor()`) and the parameter gradient (and the
+  pair rows) gain the period's backward quadrature from it.  The gradient carries the
+  tolerance of the steady-state solve.  A steady state with a lag time, a modeled
+  `rate()` / `dur()`, a modeled `f()` / `alag()` that depends on a parameter at the ss
+  dose's own record, or a model that reads time declines with one message.
 - Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
   carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
   and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
