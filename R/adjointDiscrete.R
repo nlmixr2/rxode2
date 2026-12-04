@@ -2086,7 +2086,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         logical(1)
       ))
   ) {
-    stop("every cover set needs the same rows per subject", call. = FALSE)
+    stop(
+      "every cover set needs the same subjects and observation rows as the first: the same rows per subject",
+      call. = FALSE
+    )
   }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
