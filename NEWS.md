@@ -38,6 +38,18 @@
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
   (`rk4sSJump`); no solve applies them yet.
+- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
+  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
+  the full companion or, when the directions' states are the leading ones, through the
+  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
+  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
+  without a tangent gives NaN pair rows and keeps the gradient.
+- Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
+  carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
+  and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
+  one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
+  `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
+  marched as before (identical results); several agree with their own sweeps to the march's tolerance.
 - `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
   vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
   its second-order block (Hessian- and Jacobian-vector products of the

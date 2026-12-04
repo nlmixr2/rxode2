@@ -203,8 +203,21 @@ rxTest({
     expect_false(
       .rxAdjointFwdId(rxode2("locf(k)\nd/dt(x) = p*k*x")) == .rxAdjointFwdId(rxode2("linear(k)\nd/dt(x) = p*k*x"))
     )
-    # an initial value read from another state depends on the order of the initial values
-    expect_equal(.rxAdjointFwdId(rxode2("a(0) = k\nb(0) = a\nd/dt(a) = -k*a\nd/dt(b) = -k*b")), 0L)
+    # the order of initial conditions that read each other, and the covariate interpolation, are part of the map
+    .ic <- "d/dt(x) = -k*x\nd/dt(y) = -y\n"
+    expect_false(
+      .rxAdjointFwdId(rxode2(paste0(.ic, "x(0) = p\ny(0) = 1 + x"))) ==
+        .rxAdjointFwdId(rxode2(paste0(.ic, "y(0) = 1 + x\nx(0) = p")))
+    )
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
+    )
+  })
+  test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
+    .old <- .rxContAdj(0)
+    on.exit(.rxContAdj(.old[1]), add = TRUE)
+    .rxContAdj(NA_integer_)
+    expect_equal(.rxContAdj()[1], 0)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -324,6 +337,23 @@ rxTest({
     expect_identical(.g1, .g4)
   })
 
+  # a BDF run whose costate is autonomous and linear: the ROS3P error estimate vanishes there, so the step is
+  # also bounded by the forward's steps
+  test_that("continuous adjoint: an autonomous linear costate over a BDF run stays accurate", {
+    .al <- list(
+      txt = "d/dt(y) = exp(lk0) - 0.5*y\nd/dt(s) = 2000*(y - s)",
+      cs = "lk0",
+      prm = c(lk0 = log(5)),
+      dose = "y",
+      amt = 1,
+      obs = c(4, 8, 20)
+    )
+    .pp <- .prep(.al)
+    .r <- .seeded(.al, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
+  })
+
   test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
     .pp <- .prep(.stiff)
     .cf <- .cfg$liblsoda
@@ -423,6 +453,51 @@ rxTest({
       vjp = .pp$vjp
     )
     expect_equal(.r$ok, 0L)
+  })
+
+  test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
+    skip_on_cran()
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .nb <- length(.pp$states)
+    .ns <- 3L
+    .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+    .run <- function(passes, cores = 1L) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(
+        .pp$mod,
+        .m$prm,
+        .evOf(.m, .ns),
+        NULL,
+        .pp$x$np,
+        method = "dop853",
+        vjp = .pp$vjp,
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = cores,
+        passes = passes
+      )$grad[[1]]
+    }
+    .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+    .all <- .run(list(.sets))
+    # one set alone is the single march; three share one march and its step control: the march's tolerance
+    for (.k in 1:3) {
+      expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-7, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .all)
+    # the kernel of the three-column text (one call per stage) is the same companion
+    .xk <- .rxAdjointExpand(.m$txt, .m$cs, slots = FALSE, vjp = TRUE, jac = FALSE, vjpCols = 3L)
+    skip_if_not_installed("symengine")
+    .kk <- .rxAdjointKernels(.pp$mod, list(leanK = list(text = .xk$vjpKText)))$leanK
+    skip_if(is.null(.kk), "no kernel library")
+    .un <- .rxAdjointRegister(kernels = list(leanK = .kk))
+    on.exit(.un())
+    .allK <- .run(list(.sets))
+    for (.k in 1:3) {
+      expect_equal(.allK[[.k]], .all[[.k]], tolerance = 1e-10, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
 
   test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
