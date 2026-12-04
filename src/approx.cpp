@@ -462,6 +462,11 @@ static inline int rxAdjStepCovSide(double t, int is_locf, rx_solving_options_ind
   if (is_locf == 2 && isSameTimeOp(t, rxAdjStepT0)) return 1;
   return 0;
 }
+// the side a covariate is read from at t: the forward stepper's, else the continuous adjoint backward's
+static inline int rxCovSideAt(double t, int is_locf, int idx, rx_solving_options_ind *ind, rx_solving_options *op) {
+  const int side = rxStepCovSide(t, is_locf, idx, ind, op);
+  return side != 0 ? side : rxAdjStepCovSide(t, is_locf, ind, op);
+}
 
 // Covariate k of a sampled subject just before (side < 0) or just after
 // (side > 0) time t: its value at its last data time before t, or at its first
@@ -1115,8 +1120,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // data times can fall inside an interval, so an adjoint method
             // keeps reading at t (not rxAdjStepCovTime()); a continuous
             // adjoint backward reads a step end from the forward's side.
-            int side = rxStepCovSide(t, is_locf, idx, ind, op);
-            if (side == 0) side = rxAdjStepCovSide(t, is_locf, ind, op);
+            const int side = rxCovSideAt(t, is_locf, idx, ind, op);
             ind->par_ptr[op->par_cov[k]-1] = (side == 0) ?
               rxApproxCovData(t, k, is_locf, op, indSample) :
               rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
