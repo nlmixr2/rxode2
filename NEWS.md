@@ -27,6 +27,11 @@
   the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
   Hermite history of solvers without dense output includes `df/dt`.  Off by default;
   default solves are unchanged.
+- Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
+  a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
+  steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
+  takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
+  the same forward map).  Bounded to 256 MB; off unless armed.
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
@@ -34,6 +39,18 @@
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
   (`rk4sSJump`); no solve applies them yet.
+- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
+  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
+  the full companion or, when the directions' states are the leading ones, through the
+  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
+  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
+  without a tangent gives NaN pair rows and keeps the gradient.
+- Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
+  carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
+  and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
+  one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
+  `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
+  marched as before (identical results); several agree with their own sweeps to the march's tolerance.
 - `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
   vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
   its second-order block (Hessian- and Jacobian-vector products of the
@@ -894,6 +911,14 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+### Symbolic translation
+
+- The C translator from rxode2 to symengine text now follows R's precedence
+  for `!` (looser than comparisons and arithmetic, so `!a == 1` is
+  `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
+  (chained comparisons, `NULL` and other keywords), so the result no longer
+  depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
+  binds the expression's symbols in `e` while still translating in C (#2038).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
