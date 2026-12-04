@@ -68,7 +68,11 @@ typedef struct rxg_ctx {
   double p1[RXG_NPAR1]; // parameters at t1 (read when covType != 0)
   double pl[RXG_NLHS1]; // last lhs values
   double ir[RXG_NEQ1];  // infusion rates
+#ifdef RXG_ON_DOUBLE
+  double on[RXG_NEQ1];  // compartment on/off as 0/1 (host kernels: no int-to-double convert per state)
+#else
   int on[RXG_NEQ1];     // compartment on/off
+#endif
   double t0, t1;        // interval ends, used to interpolate covariates
   double curShift;      // time shift (steady state / reset)
   double tpk;           // record time PK statements read when nonmem != 0

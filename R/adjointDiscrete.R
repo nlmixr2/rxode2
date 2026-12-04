@@ -959,6 +959,7 @@
         .dlagLines,
         .drateLines,
         .dx0Lines,
+        if (.vjpOn && length(hvp)) .rxAdjointEvText(.model, .st, .iniEnv, .hasIni, hvp, calcSens),
         .carry$tail
       ),
       collapse = "\n"
@@ -1006,6 +1007,120 @@
 #' @noRd
 .rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
 
+#' One costate row of a VJP companion as a factored sum
+#'
+#' The row is `sum_i e[i] * L_i` (`e` the Jacobian column, `L_i` the costates).  Each entry is
+#' split into its top-level terms (not expanded further) and regrouped as
+#' `o * (k1 * (L_a - L_b + ..) + k2 * (..))`: `o`, `k` the product of the state factors or of
+#' the parameter-only factors `c` (the outer one is the one with fewer distinct values), `L_i`
+#' signed.  The same value up to floating-point reassociation, with each parameter-only factor
+#' a single subtree for the
+#' kernels' hoisting, equal costate differences shared and every `c * M` product computed once.
+#' @param e character vector, the entries `df_i/dy_j` or `df_i/dp` (by costate `i`)
+#' @param st base states
+#' @return list of `list(o, items)`, `items` a list of `list(k, i, sign)` (`i` 1-based costate
+#'   indices, `sign` +-1 each; `o`, `k` the outer and inner factors' texts); `NULL` if the row is not
+#'   representable (the caller then writes it unfactored)
+#' @noRd
+.rxAdjointVjpRow <- function(e, st) {
+  .nz <- which(!(e %in% c("0", "0.0", "")))
+  if (length(.nz) == 0L) {
+    return(list())
+  }
+  .ln <- sprintf("rx__vjpL_%d__", .nz - 1L)
+  # THETA[1] is not a symbol for symengine: THETA__rxbr1__ inside, back in the texts
+  # names symengine reads as constants (e, E, I, ...) masked as rx_SymPy_Res_<name>, as .rxToSE() does
+  .res <- paste0("(?<![A-Za-z0-9_.])(", paste(names(.rxSEreserved), collapse = "|"), ")(?![A-Za-z0-9_.])")
+  .enc <- function(.x) {
+    .x <- gsub(.res, "rx_SymPy_Res_\\1", .x, perl = TRUE)
+    gsub("([A-Za-z_.][A-Za-z0-9_.]*)\\[([0-9]+)\\]", "\\1__rxbr\\2__", .x)
+  }
+  st <- .enc(st)
+  .dec <- function(.x) gsub("([A-Za-z_.][A-Za-z0-9_.]*?)__rxbr([0-9]+)__", "\\1[\\2]", .x, perl = TRUE)
+  # each entry split into its own top-level terms only: a full expand() multiplies out powers of
+  # sums, such as (THETA[1]-THETA[2])^2, and cancels catastrophically
+  .term <- function(.x, .l) {
+    .s <- symengine::S(.enc(.x))
+    .s <- if (identical(symengine::get_type(.s), "Add")) symengine::get_args(.s) else list(.s)
+    base::Reduce(`+`, lapply(seq_along(.s), function(.i) .s[[.i]] * symengine::S(.l)))
+  }
+  .tot <- if (!any(grepl("__rxbr", e[.nz], fixed = TRUE))) {
+    tryCatch(base::Reduce(`+`, Map(.term, e[.nz], .ln)), error = function(err) NULL)
+  }
+  if (is.null(.tot)) {
+    return(NULL)
+  }
+  .a <- if (identical(symengine::get_type(.tot), "Add")) symengine::get_args(.tot) else list(.tot)
+  if (length(.a) > 512L) {
+    return(NULL)
+  }
+  .isNum <- function(.x) symengine::get_type(.x) %in% c("Integer", "RealDouble", "RealMPFR", "Rational")
+  .txt <- function(.f) {
+    if (!length(.f)) {
+      return("")
+    }
+    .p <- base::Reduce(`*`, .f) # (rxFromSE() reads its argument's name)
+    .dec(rxode2::rxFromSE(.p))
+  }
+  # a coefficient at full double precision (rxFromSE() prints 15 digits, a Rational as a decimal)
+  .numTxt <- function(.m) {
+    .s <- as.character(.m)
+    switch(
+      symengine::get_type(.m),
+      Integer = if (.s == "1") NULL else .s,
+      Rational = {
+        .q <- as.numeric(strsplit(.s, "/", fixed = TRUE)[[1L]])
+        sprintf("%.17g", .q[1L] / .q[2L])
+      },
+      sprintf("%.17g", as.double(.m))
+    )
+  }
+  .rows <- vector("list", length(.a))
+  for (.k in seq_along(.a)) {
+    .t <- .a[[.k]]
+    .f <- if (identical(symengine::get_type(.t), "Mul")) symengine::get_args(.t) else list(.t)
+    .f <- lapply(seq_along(.f), function(.i) .f[[.i]])
+    .isL <- vapply(
+      .f,
+      function(.x) identical(symengine::get_type(.x), "Symbol") && as.character(.x) %in% .ln,
+      logical(1)
+    )
+    if (sum(.isL) != 1L) {
+      return(NULL)
+    }
+    .num <- vapply(.f, .isNum, logical(1))
+    .k0 <- if (any(.num)) base::Reduce(`*`, .f[.num]) else symengine::S(1)
+    .sg <- if (startsWith(as.character(.k0), "-")) -1L else 1L
+    .mag <- if (.sg < 0L) -.k0 else .k0
+    .rest <- .f[!.isL & !.num]
+    .st <- vapply(.rest, function(.x) any(as.character(symengine::free_symbols(.x)) %in% st), logical(1))
+    .rows[[.k]] <- list(
+      l = match(as.character(.f[.isL][[1L]]), .ln),
+      sg = .sg,
+      m = .txt(.rest[.st]),
+      c = paste(c(.numTxt(.mag), if (length(.rest[!.st])) .txt(.rest[!.st])), collapse = "*")
+    )
+  }
+  .mk <- vapply(.rows, function(.r) .r$m, "")
+  .ck <- vapply(.rows, function(.r) .r$c, "")
+  # the outer factor is the one with fewer distinct values (one product each); ties: the parameters
+  .out <- if (length(unique(.ck)) <= length(unique(.mk))) .ck else .mk
+  .inn <- if (identical(.out, .ck)) .mk else .ck
+  lapply(unique(.out), function(.o) {
+    .w <- which(.out == .o)
+    list(
+      o = .o,
+      items = lapply(unique(.inn[.w]), function(.k) {
+        .g <- .rows[.w[.inn[.w] == .k]]
+        .i <- .nz[vapply(.g, function(.r) .r$l, 1L)]
+        .s <- vapply(.g, function(.r) .r$sg, 1L)[order(.i)]
+        # canonical sums (costates ascending, the first one positive): equal sums are shared
+        list(k = .k, i = sort(.i), sign = if (.s[1L] < 0L) -.s else .s, neg = .s[1L] < 0L)
+      })
+    )
+  })
+}
+
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
 #'
 #' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
@@ -1023,28 +1138,200 @@
 .rxAdjointVjpText <- function(st, fxE, fpE, nCol = 1L) {
   .ns <- length(st)
   .nm <- function(.c, .k) if (.c == 0L) sprintf("rx__vjp%s_", .k) else sprintf("rx__vjp%s%d_", .k, .c)
+  # the unfactored sum (a row the factoring cannot represent)
   .sum <- function(.e, .c) {
     .nz <- which(!(.e %in% c("0", "0.0", "")))
     if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*", .nm(.c, "L"), .nz - 1L, "__", collapse = "+")
   }
+  # the factored row (.rxAdjointVjpRow()) for costate column .c
+  .fac <- function(.r, .c) {
+    if (!length(.r)) {
+      return("0")
+    }
+    .ls <- function(.g) {
+      .l <- sprintf("%s%s%d__", ifelse(.g$sign < 0L, "-", "+"), .nm(.c, "L"), .g$i - 1L)
+      .l <- paste(.l, collapse = "")
+      sub("^[+]", "", .l)
+    }
+    .grp <- function(.x) {
+      .p <- if (.x$neg) "-" else ""
+      if (nzchar(.x$k)) sprintf("%s(%s)*(%s)", .p, .x$k, .ls(.x)) else sprintf("%s(%s)", .p, .ls(.x))
+    }
+    # the terms joined with +, a leading - kept as the operator
+    .join <- function(.g) {
+      .j <- .g[1L]
+      for (.k in seq_along(.g)[-1L]) {
+        .j <- paste0(.j, if (startsWith(.g[.k], "-")) "" else "+", .g[.k])
+      }
+      .j
+    }
+    .t <- vapply(
+      .r,
+      function(.m) {
+        .g <- vapply(.m$items, .grp, "")
+        if (!nzchar(.m$o)) {
+          return(.join(.g))
+        }
+        .i <- if (length(.g) == 1L && !startsWith(.g, "-")) .g else paste0("(", .join(.g), ")")
+        sprintf("(%s)*%s", .m$o, .i)
+      },
+      ""
+    )
+    .join(.t)
+  }
+  .row <- function(.e) tryCatch(.rxAdjointVjpRow(.e, st), error = function(err) NULL)
   .cols <- seq_len(nCol) - 1L
+  .rx <- lapply(seq_len(.ns), function(j) .row(fxE[, j]))
+  .rp <- lapply(seq_len(ncol(fpE)), function(p) .row(fpE[, p]))
+  .line <- function(.r, .e, .c) if (is.null(.r)) .sum(.e, .c) else .fac(.r, .c)
   c(
     sprintf("d/dt(%s)=0", st),
     unlist(lapply(.cols, function(.c) {
       vapply(
         seq_len(.ns),
-        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
+        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .line(.rx[[j]], fxE[, j], .c)),
         character(1)
       )
     })),
     unlist(lapply(.cols, function(.c) {
       vapply(
         seq_len(ncol(fpE)),
-        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
+        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .line(.rp[[p]], fpE[, p], .c)),
         character(1)
       )
     }))
   )
+}
+
+#' Second-order event block of the pair sweep (lhs after the d(IC)/dp block)
+#'
+#' Emitted when a dosing modifier or initial value of a base state depends on an hvp
+#' parameter.  `rx__adjEv_h__` = -(1000 ns + nh) - 0.5 (marker), then per base state k:
+#' F, dF/dh_m, d2F/dh_m dh_n, dlag/dh_m, d2lag/dh_m dh_n, dx0/dh_m, d2x0/dh_m dh_n (m, n
+#' row-major), then per hvp parameter a 0/1 flag: a rate() or dur() reads it.
+#' With `cs` (the sweep parameters) a second block follows for the engine's jump of
+#' base-state tangents (S-jump): marker -(1000 ns + nh) - 0.25, K, the K 0-based states
+#' with f() or alag(), then per listed state d2F/dh_m dp_j and d2lag/dh_m dp_j (m, j
+#' row-major).
+#' With `cs` and `infus` a third block follows for infusion windows and moving dose times
+#' of states with f(), alag(), rate() or dur(): marker -(1000 ns + nh) - 0.125, K, the K
+#' 0-based states, then per state: kind (1 rate(), 2 dur(), else 0), F, Q (rate or dur),
+#' dF/dp_j, dlag/dp_j, dQ/dp_j, dQ/dh_m, d2Q/dh_m dh_n, d2Q/dh_m dp_j.
+#' @param infus emit the third block (a flag callers can test for)
+#' @return character vector of lhs lines, or NULL
+#' @noRd
+.rxAdjointEvText <- function(model, st, iniEnv, hasIni, hvp, cs = NULL, infus = TRUE) {
+  .dep <- .rxAdjointHvpDep(model, st, iniEnv, hasIni, hvp)
+  .mod <- function(.w, .s) get0(paste0("rx_", .w, "_", .s, "_"), envir = model, inherits = FALSE)
+  .is <- function(.w, .s) inherits(.mod(.w, .s), "Basic")
+  .isAny <- function(.s) any(vapply(c("f", "lag", "rate", "dur"), .is, logical(1), .s = .s))
+  # with cs and infus: also for modifiers that read only sweep parameters (the engine's
+  # window and event-record path)
+  .anyMod <- length(cs) && isTRUE(infus) && any(vapply(st, .isAny, logical(1)))
+  if (!any(.dep) && !.anyMod) {
+    return(NULL)
+  }
+  .nh <- length(hvp)
+  .ps <- lapply(.rxSEres(hvp), symengine::S)
+  .fr <- function(.e) {
+    .r <- rxode2::rxFromSE(.e)
+    if (is.null(.r) || !nzchar(.r)) "0" else .r
+  }
+  .blk <- function(.e) {
+    if (!inherits(.e, "Basic")) {
+      return(rep("0", .nh + .nh * .nh))
+    }
+    .d1 <- lapply(.ps, function(.p) symengine::D(.e, .p))
+    c(vapply(.d1, .fr, ""), unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
+  }
+  .v <- sprintf("%.1f", -(1000 * length(st) + .nh) - 0.5)
+  for (k in seq_along(st)) {
+    .f <- .mod("f", st[k])
+    .x <- if (hasIni[k]) get0(st[k], envir = iniEnv, inherits = FALSE)
+    .v <- c(.v, if (inherits(.f, "Basic")) .fr(.f) else "1", .blk(.f), .blk(.mod("lag", st[k])), .blk(.x))
+  }
+  .rd <- vapply(
+    .ps,
+    function(.p) {
+      any(vapply(
+        st,
+        function(.s) {
+          any(vapply(
+            c("rate", "dur"),
+            function(.w) {
+              .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
+            },
+            logical(1)
+          ))
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
+  .v <- c(.v, as.character(as.integer(.rd)))
+  if (length(cs)) {
+    .pc <- lapply(.rxSEres(cs), symengine::S)
+    .ks <- which(vapply(st, function(.s) .is("f", .s) || .is("lag", .s), logical(1)))
+    .x2 <- function(.e) {
+      if (!inherits(.e, "Basic")) {
+        return(rep("0", .nh * length(.pc)))
+      }
+      unlist(lapply(.ps, function(.h) {
+        .d <- symengine::D(.e, .h)
+        vapply(.pc, function(.p) .fr(symengine::D(.d, .p)), "")
+      }))
+    }
+    .v <- c(
+      .v,
+      sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25),
+      as.character(length(.ks)),
+      as.character(.ks - 1L),
+      unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k])))))
+    )
+    if (isTRUE(infus)) {
+      .kw <- which(vapply(st, .isAny, logical(1)))
+      .d1 <- function(.e, .ps) {
+        if (!inherits(.e, "Basic")) {
+          return(rep("0", length(.ps)))
+        }
+        vapply(.ps, function(.p) .fr(symengine::D(.e, .p)), "")
+      }
+      .v <- c(
+        .v,
+        sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125),
+        as.character(length(.kw)),
+        as.character(.kw - 1L),
+        unlist(lapply(.kw, function(k) {
+          .q <- if (.is("rate", st[k])) .mod("rate", st[k]) else .mod("dur", st[k])
+          .f <- .mod("f", st[k])
+          c(
+            if (.is("rate", st[k])) {
+              "1"
+            } else if (.is("dur", st[k])) {
+              "2"
+            } else {
+              "0"
+            },
+            if (inherits(.f, "Basic")) .fr(.f) else "1",
+            if (inherits(.q, "Basic")) .fr(.q) else "0",
+            .d1(.f, .pc),
+            .d1(.mod("lag", st[k]), .pc),
+            .d1(.q, .pc),
+            .d1(.q, .ps),
+            unlist(lapply(.ps, function(.h) {
+              if (!inherits(.q, "Basic")) {
+                return(rep("0", .nh))
+              }
+              .d1(symengine::D(.q, .h), .ps)
+            })),
+            .x2(.q)
+          )
+        }))
+      )
+    }
+  }
+  sprintf("rx__adjEv_%d__=%s", seq_along(.v) - 1L, .v)
 }
 
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
@@ -1503,13 +1790,15 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       pre = .p,
       src = c(
         .rxGpuDefines(),
+        # the on/off flags as doubles: the generated dydt multiplies the states by them
+        "#define RXG_ON_DOUBLE 1",
         sprintf("#include \"%s\"", normalizePath(paste0(.c, "l"), winslash = "/")),
         "#include <string.h>",
         "static _Thread_local rxg_ctx _rxkc;",
         sprintf("void %skset(const double *par, const int *on, double sh) {", .p),
         "  memset(&_rxkc, 0, sizeof(_rxkc));",
         "  memcpy(_rxkc.p0, par, sizeof(double)*RXG_NPAR); memcpy(_rxkc.p1, par, sizeof(double)*RXG_NPAR);",
-        "  memcpy(_rxkc.on, on, sizeof(int)*RXG_NEQ); _rxkc.curShift = sh;",
+        "  for (int i = 0; i < RXG_NEQ; i++) _rxkc.on[i] = on[i]; _rxkc.curShift = sh;",
         "}",
         sprintf("void %skcall(double t, double *y, double *dy) { rxg_dydt(t, y, dy, &_rxkc); }", .p),
         # this thread's context, then calls on it (no thread-local lookup per call)
@@ -2096,7 +2385,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .ret
 }
 
-#' Continuous seeded adjoint: switch and tolerance of its backward
+#' Continuous seeded adjoint: switch, tolerance and backward method
 #'
 #' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
 #' solver the user chose, unchanged, and reverses it with the continuous adjoint
@@ -2105,10 +2394,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' interpolation of the accepted step points of every other solver; ros6, iiic6 and
 #' radauiia5 take steps too long for it and decline) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
+#' solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+#' reversed (`.rxContAdjCovers()`); delay, `mtime()`, `linCmt()`, a modeled `alag()` with
+#' `tad()` / `tlast()` / `dose()` or with replace / multiply (`evid` 5 / 6), and the other cases it
+#' does not list decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
+#'
+#' The backward method is fixed by this configuration and the forward's method, never
+#' chosen while solving.  With `backward = "retrace"` (the default) a forward that is an
+#' explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
+#' records the stage arguments of its steps and the backward retraces them (the exact
+#' adjoint of the computed steps: it equals the generic walk to the tolerance, in less
+#' time); every other forward takes the generic
+#' walk.  `backward = "generic"` always takes the generic walk.  A forward whose steps
+#' the retrace cannot walk declines the subject with one message.
 #'
 #' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
 #' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
@@ -2121,17 +2420,27 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
 #'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
 #'   forward tolerance); `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
+#' @param backward `"retrace"` or `"generic"`; `NULL` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`, `backward`
+#'   (`2` retrace, `1` generic)
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
+.rxContAdj <- function(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+) {
+  .bw <- if (is.null(backward)) NULL else c(generic = 1L, retrace = 2L)[[match.arg(backward, c("retrace", "generic"))]]
   .Call(
     `_rxode2_rxContAdj`,
     if (is.null(mode)) NULL else as.integer(mode),
     as.double(tolFac),
     as.integer(quadErr),
     as.double(decTol),
+    .bw,
     PACKAGE = "rxode2"
   )
 }
@@ -2222,7 +2531,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       if (.jj > .nS && .jj <= length(.st)) {
         return(0L)
       } # a leading row reads a trailing state
-      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      # indexed over the leading states and the parameters, so nLead matches the smaller model
+      .kj <- if (.jj <= .nS) .jj else .nS + .jj - length(.st)
+      .k <- paste0("jac:", (.ji - 1L) * (.nS + length(.par)) + .kj)
       if (!is.null(.root[[.k]])) {
         return(0L)
       }
@@ -2499,3 +2810,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   invisible(NULL)
 }
+
+#' What the continuous seeded adjoint covers, for callers that route on it
+#'
+#' @return character: `"events"` (bolus F / lag, modeled and data rate / dur, replace /
+#'   multiply, resets, eta in a dosing modifier or initial value) and `"ss"` (`ss = 1` /
+#'   `2`); a subject it still cannot reverse is declined with one message
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdjCovers <- function() c("events", "ss")
