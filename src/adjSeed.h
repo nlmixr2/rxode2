@@ -1258,6 +1258,27 @@ static SEXP rk4sTlsResult(rxProtect &pr, const rk4sTlsSub &s, int i, int ok) {
   const char *nm[5] = {"grad", "ok", "nObs", "tid", "seen"};
   return rk4sNamedList(pr, 5, nm, x);
 }
+// Solves one subject of _rxode2_rxAdjTlsDrive under its own seed and layout
+static void rk4sTlsSolveOne(rx_solve *rx, rx_solving_options *op, rk4sTlsSub &s, int id,
+                            int inherit, int *okv) {
+#ifdef _OPENMP
+  s.tid = omp_get_thread_num();
+#endif
+  // a thread past the slots would set the global seed to this call's buffers
+  if (!rxode2AdjTlsBegin(inherit)) return;
+  rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv);
+  int lay[RXADJ_LAY_N];
+  if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
+  ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
+  rk4sOnLay(op, [&](rx_solving_options *o) {
+    std::copy(&o->adjoint, &o->adjoint + 1, s.seen);
+    s.seen[1] = o->adjNbase; s.seen[2] = o->adjNp;
+    // s.grad holds np per subject: a layout with another np is not probed
+    if (o->adjNp == s.np) rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
+  });
+  if (s.layOn) rxode2AdjLayoutSwap(op, lay);
+  rxode2AdjTlsEnd();
+}
 extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS) {
   int nsolve, nt;
   rx_solve *rx = rk4sDriveSetup(specs, nThreadsS, &nsolve, &nt);
@@ -1277,22 +1298,7 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 #endif
     for (int pos = 0; pos < nsolve; ++pos) {
       const int id = rxDriveTeamId(rx, pos);
-      rk4sTlsSub &s = S[id];
-#ifdef _OPENMP
-      s.tid = omp_get_thread_num();
-#endif
-      rxode2AdjTlsBegin(inherit);
-      rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv.data());
-      int lay[RXADJ_LAY_N];
-      if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
-      ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
-      rk4sOnLay(op, [&](rx_solving_options *o) {
-        std::copy(&o->adjoint, &o->adjoint + 1, s.seen);
-        s.seen[1] = o->adjNbase; s.seen[2] = o->adjNp;
-        rk4sProbeEngine(o, &(rx->subjects[id]), id, o->adjNbase, o->adjNp);
-      });
-      if (s.layOn) rxode2AdjLayoutSwap(op, lay);
-      rxode2AdjTlsEnd();
+      rk4sTlsSolveOne(rx, op, S[id], id, inherit, okv.data());
     }
 #ifdef _OPENMP
     setRxThreadId(-1);

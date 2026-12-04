@@ -7984,10 +7984,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       int _why = 0;
       int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
-      // only by a seeded engine; a method without one solves it forward only, which the
-      // stiff adjoints cannot (rxAdjNoExpansion)
-      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method))
+      // only by a seeded engine; a method without one solves it forward only, as a plain
+      // model, and so refuses it as it refuses a plain model
+      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
         _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
+      }
       if (_rc == 2) {
         // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
         // 3: a model the method cannot solve without the expansion
