@@ -864,7 +864,9 @@ static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind
   runSet(obsI, cover, g);
   if (pc != NULL) pc->row = NULL;
   std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
-  if (A.seedOk != NULL) A.seedOk[cSub] = 1;
+  bool fin = true;   // a backward that could not walk leaves a non-finite gradient: the subject is not ok
+  for (double v : g) fin = fin && std::isfinite(v);
+  if (A.seedOk != NULL) A.seedOk[cSub] = fin;
 }
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
@@ -1022,6 +1024,9 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     havePair = merge ?
       rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
       rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    bool fin = true;   // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
+    for (double v : grad) fin = fin && std::isfinite(v);
+    if (!fin) break;
     nPrev = K;
   }
 }
@@ -1193,11 +1198,10 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (pass == 0) {
     _rxAdjKFixNObs[cSub] = nObs;
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
-    _rxAdjKFixOk[cSub] = 1;
   } else {
     rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
   }
-  if (pass >= nPass) return 0;
+  if (pass >= nPass) { _rxAdjKFixOk[cSub] = 1; return 0; }   // every pass done (a declined solve stops before)
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
   for (int k = 0; k < K; ++k) {
     const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
