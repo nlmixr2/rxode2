@@ -1897,8 +1897,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 }
 
 ## Fold the indicator blends rxPrune() writes for ifelse() and if/else, once
-## loaded into symengine, innermost first: c*A+(1-c)*A is A, 1-(1-X) is X and
-## an indicator to a positive integer power is the indicator.  Anything that is
+## loaded into symengine, innermost first: for an indicator c (0 or 1),
+## c*A+(1-c)*A is A, 1-(1-c) is c and c to a positive integer power is c.  Anything that is
 ## not a symengine expression is returned unchanged.  `cache` (an environment)
 ## remembers folded subexpressions by hash, so the values of earlier lines that
 ## a later line reads are not walked again.
@@ -1947,7 +1947,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     Add = {
       .c <- .rxSEcomplement(e)
       .x <- if (is.null(.c)) NULL else .rxSEcomplement(.c)
-      if (!is.null(.x)) {
+      if (!is.null(.x) && .rxSEisIndicator(.x)) {
         # 1-(1-X), which symengine keeps as written
         return(.x)
       }
