@@ -392,7 +392,8 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const double *fx0, const double *dx0,
     size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL,
     const rk4sSJump *sj = NULL,
-    const std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> *ssFn = NULL) {
+    const std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> *ssFn = NULL,
+    const std::vector<const double *> *dx0Rec = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
   const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
@@ -402,8 +403,8 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     case 0:
       rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, lagDf, sj);
       break;
-    case 3:
-      rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
+    case 3:   // dx0Rec (by dose): the reset record's own initial-condition derivative
+      rk4sAddIni(dx0Rec != NULL && di < dx0Rec->size() ? (*dx0Rec)[di] : dx0, lamR.data(), muR.data(), nBase, np);
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
