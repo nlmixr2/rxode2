@@ -69,4 +69,68 @@ rxTest({
     .r <- .seFixtureCmp(.f$toSE, function(x) rxode2::rxToSE(x), "rxToSE")
     expect_equal(.r$nbad, 0L, info = .r$msg)
   })
+  test_that("the rxToSE C emitter follows R's precedence for ! and %% (#2038)", {
+    .rToSE <- function(x) {
+      .rxToSE(eval(parse(text = paste0("quote({", x, "})"))))
+    }
+    ## R binds `!` looser than comparisons and arithmetic, `%%` tighter than * /
+    .in <- c(
+      "exp(!a == 1)",
+      "exp(!a + 1)",
+      "exp(- !a == 1)",
+      "exp(a^!b + 1)",
+      "exp(a + !b == c)",
+      "exp(a == !b == c)",
+      "exp(!a == !b)",
+      "exp(!!a == 1)",
+      "exp(!a %% 2)",
+      "exp(2 * a %% 3 == 0)",
+      "exp(a / b %% 3)",
+      "exp(a %% b %% c * d)",
+      "exp(-a %% 3)",
+      "exp(a %% -b^c)",
+      "exp(2^-a * 3)",
+      "exp(-a^b)",
+      "exp(!a & b | !c)",
+      "exp(a == !b)",
+      "exp(!a^2)",
+      "exp(a %% 3 * 2)",
+      "exp((a == b) == c)",
+      "exp(TRUE)"
+    )
+    .c <- .rxToSEC(.in)
+    expect_false(any(is.na(.c)), info = paste(.in[is.na(.c)], collapse = ", "))
+    expect_identical(.c, vapply(.in, .rToSE, character(1), USE.NAMES = FALSE))
+  })
+
+  test_that("the rxToSE C emitter declines what R does not parse (#2038)", {
+    .bad <- c(
+      "exp(a == b == c)",
+      "exp(a < b > c)",
+      "exp(NULL)",
+      "exp(if)",
+      "exp(NA_real_)",
+      "exp(_a)"
+    )
+    expect_true(all(is.na(.rxToSEC(.bad))))
+    for (.x in .bad) {
+      ## do.call() hands rxToSE() the string itself, so it takes the C path
+      expect_error(do.call(rxToSE, list(.x)), info = .x)
+    }
+  })
+
+  test_that("rxToSE() binds the symbols of a string in envir (#2038)", {
+    .one <- function(useC) {
+      .e <- new.env(parent = emptyenv())
+      .r <- withr::with_options(
+        list(rxode2.symengineC = useC),
+        rxToSE("exp(a) + THETA[2] * pi", envir = .e)
+      )
+      ## the R walker leaves ..curCall bound to NULL
+      list(.r, setdiff(sort(ls(.e, all.names = TRUE)), "..curCall"), .e$..maxTheta)
+    }
+    .c <- .one(TRUE)
+    expect_true(all(c("a", "pi") %in% .c[[2]]))
+    expect_identical(.c, .one(FALSE))
+  })
 })
