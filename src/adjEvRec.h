@@ -11,6 +11,7 @@ struct rk4sEvRec {
   double t = 0.0, dR = 0.0;
   int kind = 0, cmt = -1;
   std::vector<double> zm, zp, fm, fp, tauP, dSp, tauA, tauAB, dRa;
+  std::vector<double> ftd;   // bolus: f_t(z-) - f_t(z+), each in its own side's context (empty: 0)
 };
 // An infusion window into a state with f()/alag()/rate()/dur() (S-jump layout): rate R
 // over steps [on, off); R1/R2 its first (nA dirs, then np) and second (a x (dirs, np))
@@ -90,9 +91,11 @@ struct rk4sSJump {
     rxMemAssign(adjointSweep, F2, (size_t)nA * nV, 0.0); L2 = F2; Q2 = F2;
     for (int a = 0; a < nA; ++a) {
       const int m = pa[a];
+      if (m < 0) continue;                               // a direction no hvp parameter carries: F, lag, Q do not read it
       F1[a] = pc[1 + m]; L1[a] = pc[1 + nh + nh * nh + m]; Q1[a] = Qm[m];
       for (int b = 0; b < nA; ++b) {
         const int n = pa[b];
+        if (n < 0) continue;
         F2[(size_t)a * nV + b] = pc[1 + nh + m * nh + n];
         L2[(size_t)a * nV + b] = pc[1 + 2 * nh + nh * nh + m * nh + n];
         Q2[(size_t)a * nV + b] = Qmn[m * nh + n];

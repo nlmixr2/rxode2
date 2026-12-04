@@ -1022,8 +1022,10 @@ static int rxAdjSeedFixedFn(int cSub, int nObs, const double *tObs, const double
   // an engine writes out[cSub*np..] with its own np: refuse a subject or np the buffers
   // were not sized for, and a cover block of the wrong size
   if (cSub < 0 || cSub >= _rxAdjSeedFixedNsub) return 1;
-  // op_global, not getRxSolve_(), which writes rx_global from the solver threads
-  if (op_global.adjNp != _rxAdjSeedFixedNp) return 1;
+  // op_global, not getRxSolve_(), which writes rx_global from the solver threads; a thread with its own
+  // layout (rxode2AdjLayoutSwap) solves with that layout's np
+  const rk4sAdjSt *ts = rk4sAdjMine();
+  if ((ts != NULL && ts->layOn ? ts->lay[2] : op_global.adjNp) != _rxAdjSeedFixedNp) return 1;
   _rxAdjSeedFixedNobs[cSub] = nObs;
   const R_xlen_t off = _rxAdjSeedFixedOff[cSub], n = (R_xlen_t)nObs * nBase;
   const R_xlen_t end = cSub + 1 < _rxAdjSeedFixedNsub ? (R_xlen_t)_rxAdjSeedFixedOff[cSub + 1] : _rxAdjSeedFixedLen;
@@ -1153,6 +1155,13 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
   if (pairOut && _rxAdjKFixNpr)
     std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
 }
+// outSeed holds nObs x the pair configuration's nOut (rk4sSeededSweep); -1 on a mismatch
+static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
+  if (_rxAdjKFixSeed.empty()) return 0;
+  if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
+  std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  return 0;
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1177,14 +1186,14 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
   *pairSet = _rxAdjKFixPairSet[pass];
-  if (outSeed && *pairSet >= 0 && !_rxAdjKFixSeed.empty())
-    std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
 // coverS: flat covers, set-major over all passes, each set tot x nBase rows (subjects
 // stacked); kS sets per pass; offS subject row offsets (nsub + 1); pairSetS per pass (-1
 // none); seedS output seeds (tot x nOut) of the pair set or NULL
 extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP npS, SEXP pairSetS, SEXP seedS) {
+  rxode2AdjSeedKSet(NULL, NULL, 0);   // off until the new buffers are consistent (an error below leaves it off)
   const int nPass = Rf_length(kS), nsub = Rf_length(offS) - 1, np = Rf_asInteger(npS);
   if (nPass <= 0 || nsub <= 0 || Rf_length(pairSetS) != nPass) Rf_error("bad K-set covers");
   rxMemAssign(adjointSweep, _rxAdjKFixK, INTEGER(kS), INTEGER(kS) + nPass);
@@ -1346,7 +1355,7 @@ extern "C" SEXP _rxode2_rxAdjOutHvpFixed(SEXP wS, SEXP dimS, SEXP nsubS) {
 // callback for the covers and writes out[cSub*np + p] = (p + 1) sum_o cover_o . z_o,
 // z_o the solved base states at observation o, then sets ok[cSub] = 1, as an engine does.
 static void rk4sProbeEngine(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np) {
-  if (!rk4sSeedActive() || nBase <= 0 || np <= 0) return;
+  if (!rk4sSeedActive() || rk4sAdj().seedFn == NULL || nBase <= 0 || np <= 0) return;
   std::vector<int> obsI;
   rxAdjVec cover;
   if (!rk4sSeedCover(op, ind, cSub, nBase, obsI, cover)) return;
@@ -1486,7 +1495,7 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sTlsResult(pr, S[i], i, okv[i]));
+  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sTlsResult(prI, S[i], i, okv[i])); }
   return ret;
 }
 // ---- Euler test engine ----
@@ -1695,7 +1704,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sEulResult(pr, S[i], i, outAll, okAll));
+  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sEulResult(prI, S[i], i, outAll, okAll)); }
   return ret;
 }
 // Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
