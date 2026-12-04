@@ -712,6 +712,7 @@ void reset(void) {
 
   maxSumProdN = 0;
   SumProdLD = 0;
+  skipDouble = 0;
 
   foundDur=0;
   foundF0=0;
