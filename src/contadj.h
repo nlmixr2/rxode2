@@ -1240,19 +1240,6 @@ static bool rkContReadsDoseHist(rkContSink &S, rx_solving_options_ind *ind, doub
   for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
   return false;
 }
-// whether the right-hand side reads time itself (t, an interpolated covariate): the second-order terms of a moving
-// lagged bolus (S-jump, pair rows) carry no df/dt
-static bool rkContReadsTime(rkContSink &S, rx_solving_options_ind *ind, double t) {
-  rkContEv &E = S.ev;
-  const int nb = S.nb;
-  if (E.sjE.fn == NULL) return false;
-  std::vector<double> y((size_t)nb, 0.0), f0((size_t)nb), f1((size_t)nb);
-  for (int i = 0; i < nb; ++i) y[i] = 1.0 + 0.37 * i;
-  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f0.data());
-  E.sjE.modelF(ind, E.sub, E.eff, nb, t + 1e-3 * (1.0 + fabs(t)), y.data(), f1.data());
-  for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
-  return false;
-}
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
@@ -1439,13 +1426,11 @@ static void rkContLagMoved(const std::vector<rk4s_dose> &doses, const rk4s_doseB
 // a modeled alag(): a replace / multiply into its compartment carries no lag transversality, and tad() / tlast() /
 // dose() read a dose time the forward moves (d tad / d lag is not in F_p); NULL or the decline reason
 static const char *rkContLagWhy(rkContSink &S, rx_solving_options_ind *ind, const std::vector<rk4s_dose> &doses,
-                                const rk4s_doseBlocks &db, int np, bool sjOn, double t0) {
+                                const rk4s_doseBlocks &db, int np, double t0) {
   bool moved = false, rm = false;
   rkContLagMoved(doses, db, np, moved, rm);
   if (rm || (moved && rkContReadsDoseHist(S, ind, t0)))
     return "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()";
-  if (moved && (sjOn || rk4sAdj().pairNDir > 0) && rkContReadsTime(S, ind, t0))
-    return "continuous adjoint: second-order terms of a modeled lag with a time-dependent right-hand side";
   return NULL;
 }
 // the checks and maps before the backward: the knot grid, the events on it, the VJP companion, the S-jump of the
@@ -1468,7 +1453,7 @@ static const char *rkContPrep(rx_solve *rx, rx_solving_options *op, rx_solving_o
   why = rkContEvMapsBuild(M, op, ind, cSub, eff, nBase, np, R, E, sjB, doses, infus, vjp);
   if (why == NULL && rkContObsAtMovingStop(op, ind, R, infus, M.db))
     why = "continuous adjoint: an observation at the stop of a moving infusion";
-  if (why == NULL) why = rkContLagWhy(S, ind, doses, M.db, np, sjB != NULL, R.t0());
+  if (why == NULL) why = rkContLagWhy(S, ind, doses, M.db, np, R.t0());
   return why;
 }
 
