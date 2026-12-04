@@ -199,6 +199,25 @@ rxTest({
     expect_equal(.rxAdjointFwdId(.fo), .id)
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # covariate interpolation is part of the forward map
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(k)\nd/dt(x) = p*k*x")) == .rxAdjointFwdId(rxode2("linear(k)\nd/dt(x) = p*k*x"))
+    )
+    # the order of initial conditions that read each other, and the covariate interpolation, are part of the map
+    .ic <- "d/dt(x) = -k*x\nd/dt(y) = -y\n"
+    expect_false(
+      .rxAdjointFwdId(rxode2(paste0(.ic, "x(0) = p\ny(0) = 1 + x"))) ==
+        .rxAdjointFwdId(rxode2(paste0(.ic, "y(0) = 1 + x\nx(0) = p")))
+    )
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
+    )
+  })
+  test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
+    .old <- .rxContAdj(0)
+    on.exit(.rxContAdj(.old[1]), add = TRUE)
+    .rxContAdj(NA_integer_)
+    expect_equal(.rxContAdj()[1], 0)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -316,6 +335,23 @@ rxTest({
     .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
     .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
+  })
+
+  # a BDF run whose costate is autonomous and linear: the ROS3P error estimate vanishes there, so the step is
+  # also bounded by the forward's steps
+  test_that("continuous adjoint: an autonomous linear costate over a BDF run stays accurate", {
+    .al <- list(
+      txt = "d/dt(y) = exp(lk0) - 0.5*y\nd/dt(s) = 2000*(y - s)",
+      cs = "lk0",
+      prm = c(lk0 = log(5)),
+      dose = "y",
+      amt = 1,
+      obs = c(4, 8, 20)
+    )
+    .pp <- .prep(.al)
+    .r <- .seeded(.al, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
   })
 
   test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
@@ -464,9 +500,9 @@ rxTest({
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
 
-  test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
-    # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
-    # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
+  test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
+    # the swept parameter enters through a(0) only (a modeled f() declines here): the VJP companion is a
+    # constant-coefficient system, which rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
     .mods <- c(
       "d/dt(a) = -a\nd/dt(b) = a - b\nd/dt(c) = b - 0.5*c",
       "d/dt(a) = -2*a\nd/dt(b) = 2*a - 1*b\nd/dt(c) = 1*b - 0.5*c",
@@ -480,7 +516,7 @@ rxTest({
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     for (.i in seq_along(.mods)) {
-      .txt <- paste0("f(a) = exp(lF)\n", .mods[.i])
+      .txt <- paste0("a(0) = exp(lF)\n", .mods[.i])
       .st <- rxStateOde(rxode2(.txt))
       .prm <- c(lF = log(0.8))
       .ev <- as.data.frame(et(amt = 1, cmt = "a") |> et(amt = 0.5, cmt = "a", time = 5) |> et(seq(1, 20, by = 1.7)))
@@ -512,5 +548,86 @@ rxTest({
         expect_equal(as.numeric(.r$grad), .ref, tolerance = 1e-6, info = paste(.i, .opt))
       }
     }
+  })
+
+  # one-subject seeded continuous gradient and its finite-difference reference
+  .seedOne <- function(txt, cs, prm, ev, cv, method = "dop853", ...) {
+    .x <- .rxAdjointExpand(txt, cs, slots = FALSE, vjp = TRUE, jac = FALSE)
+    .mod <- rxode2(.x$text)
+    .vj <- .rxAdjointVjpModel(.mod, .x$vjpText)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .rxAdjointSeeded(.mod, prm, ev, list(cv), .x$np, method = method, vjp = .vj, ...)
+  }
+  .fdOne <- function(txt, cs, prm, ev, cv) {
+    .st <- rxStateOde(rxode2(txt))
+    .f <- .adjFd(txt, ev, prm, cs)
+    vapply(
+      cs,
+      function(p) {
+        sum(vapply(
+          seq_along(.st),
+          function(j) sum(cv[, j] * .f[[paste0("rx__sens_", .st[j], "_BY_", p, "__")]][seq_len(nrow(cv))]),
+          0
+        ))
+      },
+      0
+    )
+  }
+
+  test_that("continuous adjoint: the initial condition at a reset reads the reset record's covariates", {
+    .txt <- "x(0) = exp(lp) * WT\nd/dt(x) = -0.3*x"
+    .ev <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 3, 4),
+      evid = c(0, 0, 3, 0, 0),
+      amt = 0,
+      cmt = 1,
+      WT = c(2, 2, 3, 3, 3)
+    )
+    .prm <- c(lp = log(1.5))
+    .cv <- matrix(1, 4, 1)
+    .r <- .seedOne(.txt, "lp", .prm, .ev, .cv)
+    expect_equal(.r$ok, 1L)
+    expect_equal(as.numeric(.r$grad), unname(.fdOne(.txt, "lp", .prm, .ev, .cv)), tolerance = 1e-6)
+  })
+
+  test_that("continuous adjoint: cvode with observations inside one step", {
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lk)*central"
+    .prm <- c(lka = log(1.2), lk = log(0.2))
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(0.5, 0.51, 0.52, 1, 1.001, 1.002, 5, 5.01, 20)))
+    .ev$id <- 1L
+    .cv <- matrix(1, 9, 2)
+    .r <- .seedOne(.txt, c("lka", "lk"), .prm, .ev, .cv, method = "cvode", atol = 1e-9, rtol = 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_equal(as.numeric(.r$grad), unname(.fdOne(.txt, c("lka", "lk"), .prm, .ev, .cv)), tolerance = 1e-6)
+  })
+
+  test_that("continuous adjoint: lsoda recording keeps the interval's maxsteps limit", {
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lk)*central"
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 5, 20)))
+    .ev$id <- 1L
+    # as the plain solve: excess work fails the subject
+    expect_error(
+      suppressWarnings(.seedOne(
+        .txt,
+        c("lka", "lk"),
+        c(lka = log(1.2), lk = log(0.2)),
+        .ev,
+        matrix(1, 3, 2),
+        method = "lsoda",
+        maxsteps = 3
+      )),
+      "could not solve"
+    )
+  })
+
+  test_that("continuous adjoint: a compartment turn-off declines", {
+    .ev <- data.frame(id = 1, time = c(0, 1, 2, 3), evid = c(0, 2, 1, 0), amt = c(0, 0, 10, 0), cmt = c(1, -1, 1, 1))
+    .msg <- capture.output(
+      .r <- suppressWarnings(.seedOne("x(0) = exp(lp)\nd/dt(x) = 0", "lp", c(lp = 0), .ev, matrix(1, 2, 1))),
+      type = "message"
+    )
+    expect_equal(.r$ok, 0L)
   })
 })

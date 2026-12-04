@@ -236,6 +236,113 @@ static inline void rk4sWinPair(const rk4sSJump &sj, const rk4sEvRec &r, double j
     row[rk4sPairK(std::min(da, db), std::max(da, db), nDir)] += v;
   }
 }
+// the pair directions whose tangents are base states (a direction with no hvp parameter still jumps on
+// replace / multiply)
+static void rk4sSJDirs(const rk4sAdjSt &A, int nBase, std::vector<int> &dirs) {
+  for (int d = 0; d < A.pairNDir; ++d) {
+    if (A.pairPar[d] >= A.pairNh) continue;
+    for (int k = 0; k < nBase; ++k) {
+      const int t = A.pairTan[(size_t)d * nBase + k];
+      if (t >= 0 && t < nBase) { dirs.push_back(d); break; }
+    }
+  }
+}
+// the tangent layout (also without the event blocks: replace / multiply of the continuous core jump the rows)
+static void rk4sSJTan(const rk4sAdjSt &A, const std::vector<int> &dirs, int nBase, int np, rk4sSJump &sj) {
+  sj.nb = nBase; sj.np = np; sj.nA = (int)dirs.size();
+  rxMemAssign(adjointSweep, sj.tan, (size_t)sj.nA * nBase, -1);
+  std::vector<char> isX(nBase, 0);
+  for (int a = 0; a < sj.nA; ++a) {
+    const int d = dirs[a];
+    for (int k = 0; k < nBase; ++k) {
+      const int t = A.pairTan[(size_t)d * nBase + k];
+      if (t >= 0 && t < nBase) { sj.tan[(size_t)a * nBase + k] = t; isX[k] = 1; }
+    }
+    sj.dir.push_back(d); sj.pa.push_back(A.pairPar[d] < 0 ? -1 : A.pairPar[d]);
+  }
+  for (int k = 0; k < nBase; ++k) if (isX[k]) sj.xs.push_back(k);
+  sj.rm = true;   // the tangent layout is loaded: replace / multiply jump the rows too
+}
+// direction a's rows of the cross-derivative block at lhs e (K states, per state nh x np of F then of lag);
+// false: a state out of range
+static bool rk4sSJCrossRow(const rk4sPairEv &pev, const double *lhs, int e, int K, int a, int pa, int nBase, int np,
+                           int nh, rk4sSJump &sj) {
+  for (int k = 0; k < nBase; ++k) {
+    sj.Fa[(size_t)a * nBase + k] = pev.Fd(k, pa);
+    sj.La[(size_t)a * nBase + k] = pev.Ld(k, pa);
+  }
+  for (int q = 0; q < K; ++q) {
+    const int k = (int)lhs[e + 2 + q];
+    if (k < 0 || k >= nBase) return false;
+    const double *b = lhs + e + 2 + K + (size_t)q * 2 * nh * np;
+    for (int j = 0; j < np; ++j) {
+      sj.FaP[((size_t)a * nBase + k) * np + j] = b[pa * np + j];
+      sj.LaP[((size_t)a * nBase + k) * np + j] = b[nh * np + pa * np + j];
+    }
+  }
+  return true;
+}
+// the cross-derivative block: marker, K, K states, per state nh x np (F) and nh x np (lag).  Its end (the window
+// block's start), -1 when absent or malformed
+static int rk4sSJCross(const rx_solving_options *op, const rx_solving_options_ind *ind, const rk4sPairEv &pev,
+                       const std::vector<int> &dirs, int nBase, int np, int nh, rk4sSJump &sj) {
+  const int e = pev.end;
+  if (e + 2 > op->nlhs || ind->lhs[e] != -(1000.0 * nBase + nh) - 0.25) return -1;
+  const int K = (int)ind->lhs[e + 1];
+  if (K < 0 || e + 2 + K + K * 2 * nh * np > op->nlhs) return -1;
+  rxMemAssign(adjointSweep, sj.Fa, (size_t)sj.nA * nBase, 0.0); sj.La = sj.Fa;
+  rxMemAssign(adjointSweep, sj.FaP, (size_t)sj.nA * nBase * np, 0.0); sj.LaP = sj.FaP;
+  const rk4sAdjSt &A = rk4sAdj();
+  for (int a = 0; a < sj.nA; ++a) {
+    const int pa = A.pairPar[dirs[a]];
+    if (pa < 0) continue;   // F, lag do not read it: zero rows
+    if (!rk4sSJCrossRow(pev, ind->lhs, e, K, a, pa, nBase, np, nh, sj)) return -1;
+  }
+  return e + 2 + K + K * 2 * nh * np;
+}
+// the window block at lhs e3 (infusion windows of states with f/alag/rate/dur): marker, K2, states, rows
+static void rk4sSJWindow(const rx_solving_options *op, const rx_solving_options_ind *ind, int e3, int nBase, int nh,
+                         rk4sSJump &sj) {
+  rxMemAssign(adjointSweep, sj.wk, nBase, -1);
+  if (e3 + 2 > op->nlhs || ind->lhs[e3] != -(1000.0 * nBase + nh) - 0.125) return;
+  const int K2 = (int)ind->lhs[e3 + 1];
+  if (K2 < 0 || e3 + 2 + K2 + (size_t)K2 * sj.S3 > (size_t)op->nlhs) return;
+  for (int q = 0; q < K2; ++q) {
+    const int k = (int)ind->lhs[e3 + 2 + q];
+    if (k < 0 || k >= nBase) { rxMemAssign(adjointSweep, sj.wk, nBase, -1); return; }
+    sj.wk[k] = q;
+  }
+  rxMemAssign(adjointSweep, sj.wb, ind->lhs + e3 + 2 + K2, ind->lhs + e3 + 2 + K2 + (size_t)K2 * sj.S3);
+  sj.win = true;
+}
+// whether window state c's F, lag or rate/dur reads a direction (dep); anyP: it reads another parameter
+static bool rk4sSJWinDep(const rk4sSJump &sj, int c, int np, bool &anyP) {
+  std::vector<double> F1, L1, Q1, F2, L2, Q2;
+  sj.derivs(c, F1, L1, Q1, F2, L2, Q2);
+  bool dc = false;
+  for (int v = 0; v < sj.nA + np; ++v) {
+    const bool nz = F1[v] != 0.0 || L1[v] != 0.0 || Q1[v] != 0.0;
+    if (v < sj.nA) dc = dc || nz; else anyP = anyP || nz;
+  }
+  for (size_t i = 0; i < F2.size(); ++i) dc = dc || F2[i] != 0.0 || L2[i] != 0.0 || Q2[i] != 0.0;
+  return dc;
+}
+// on and dep: a window state's F, lag or rate/dur that reads a direction also needs the S terms (dep); one that
+// reads only other parameters still takes the window and record path (exact moving infusion boundaries, several
+// events per step)
+static void rk4sSJOn(rk4sSJump &sj, int nBase, int np) {
+  sj.on = true;
+  bool any = false, anyP = false;
+  for (int c = 0; c < nBase; ++c) any = any || sj.at(c);
+  rxMemAssign(adjointSweep, sj.wdep, nBase, 0);
+  for (int c = 0; sj.win && c < nBase; ++c) {
+    if (sj.wk[c] < 0) continue;
+    sj.wdep[c] = rk4sSJWinDep(sj, c, np, anyP);
+    any = any || sj.wdep[c];
+  }
+  sj.dep = any;
+  sj.on = any || anyP;
+}
 // Load the S-jump of a subject solve (rx__adjEv_ block with its cross-derivative part):
 // slice pair directions whose tangents are base states; off when no F/lag reads them
 static void rk4sSJumpLoad(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t0,
@@ -244,99 +351,20 @@ static void rk4sSJumpLoad(rx_solving_options *op, rx_solving_options_ind *ind, i
   const rk4sAdjSt &A = rk4sAdj();
   if (A.pairNDir == 0 || A.pairNBase != nBase) return;
   std::vector<int> dirs;
-  for (int d = 0; d < A.pairNDir; ++d) {   // (a direction with no hvp parameter still jumps on replace / multiply)
-    if (A.pairPar[d] >= A.pairNh) continue;
-    for (int k = 0; k < nBase; ++k) {
-      int t = A.pairTan[(size_t)d * nBase + k];
-      if (t >= 0 && t < nBase) { dirs.push_back(d); break; }
-    }
-  }
+  rk4sSJDirs(A, nBase, dirs);
   if (dirs.empty()) return;
-  // the tangent layout (also without the event blocks: replace / multiply of the continuous core jump the rows)
-  sj.nb = nBase; sj.np = np; sj.nA = (int)dirs.size();
-  rxMemAssign(adjointSweep, sj.tan, (size_t)sj.nA * nBase, -1);
-  std::vector<char> isX(nBase, 0);
-  for (int a = 0; a < sj.nA; ++a) {
-    const int d = dirs[a];
-    for (int k = 0; k < nBase; ++k) {
-      int t = A.pairTan[(size_t)d * nBase + k];
-      if (t >= 0 && t < nBase) { sj.tan[(size_t)a * nBase + k] = t; isX[k] = 1; }
-    }
-    sj.dir.push_back(d); sj.pa.push_back(A.pairPar[d] < 0 ? -1 : A.pairPar[d]);
-  }
-  for (int k = 0; k < nBase; ++k) if (isX[k]) sj.xs.push_back(k);
-  sj.rm = true;   // the tangent layout is loaded: replace / multiply jump the rows too
+  rk4sSJTan(A, dirs, nBase, np, sj);
   if (op->adjDfOff < 0) return;
   rk4sPairEv pev;
   if (!pev.load(op, ind, cSub, t0, eff, nBase, np, A.pairNh)) return;
-  const int nh = A.pairNh, e = pev.end;
-  // cross-derivative block: marker, K, K states, per state nh x np (F) and nh x np (lag)
-  if (e + 2 > op->nlhs || ind->lhs[e] != -(1000.0 * nBase + nh) - 0.25) return;
-  const int K = (int)ind->lhs[e + 1];
-  if (K < 0 || e + 2 + K + K * 2 * nh * np > op->nlhs) return;
-  rxMemAssign(adjointSweep, sj.Fa, (size_t)sj.nA * nBase, 0.0); sj.La = sj.Fa;
-  rxMemAssign(adjointSweep, sj.FaP, (size_t)sj.nA * nBase * np, 0.0); sj.LaP = sj.FaP;
-  for (int a = 0; a < sj.nA; ++a) {
-    int d = dirs[a], pa = A.pairPar[d];
-    if (pa < 0) continue;                                // F, lag do not read it: zero rows
-    for (int k = 0; k < nBase; ++k) {
-      sj.Fa[(size_t)a * nBase + k] = pev.Fd(k, pa);
-      sj.La[(size_t)a * nBase + k] = pev.Ld(k, pa);
-    }
-    for (int q = 0; q < K; ++q) {
-      int k = (int)ind->lhs[e + 2 + q];
-      if (k < 0 || k >= nBase) return;
-      const double *b = ind->lhs + e + 2 + K + (size_t)q * 2 * nh * np;
-      for (int j = 0; j < np; ++j) {
-        sj.FaP[((size_t)a * nBase + k) * np + j] = b[pa * np + j];
-        sj.LaP[((size_t)a * nBase + k) * np + j] = b[nh * np + pa * np + j];
-      }
-    }
-  }
+  const int nh = A.pairNh;
+  const int e3 = rk4sSJCross(op, ind, pev, dirs, nBase, np, nh, sj);
+  if (e3 < 0) return;
   sj.nh = nh; sj.S1 = pev.S; sj.pv = pev.v;
   if (op->adjDlagOff >= 0) rxMemAssign(adjointSweep, sj.dlag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + (size_t)nBase * np);
-  // window block (infusion windows of states with f/alag/rate/dur): marker, K2, states, rows
-  const int e3 = e + 2 + K + K * 2 * nh * np;
   sj.S3 = 3 + 3 * np + nh + nh * nh + nh * np;
-  rxMemAssign(adjointSweep, sj.wk, nBase, -1);
-  if (e3 + 2 <= op->nlhs && ind->lhs[e3] == -(1000.0 * nBase + nh) - 0.125) {
-    const int K2 = (int)ind->lhs[e3 + 1];
-    if (K2 >= 0 && e3 + 2 + K2 + (size_t)K2 * sj.S3 <= (size_t)op->nlhs) {
-      bool okW = true;
-      for (int q = 0; q < K2; ++q) {
-        int k = (int)ind->lhs[e3 + 2 + q];
-        if (k < 0 || k >= nBase) { okW = false; break; }
-        sj.wk[k] = q;
-      }
-      if (okW) {
-        rxMemAssign(adjointSweep, sj.wb, ind->lhs + e3 + 2 + K2, ind->lhs + e3 + 2 + K2 + (size_t)K2 * sj.S3);
-        sj.win = true;
-      } else rxMemAssign(adjointSweep, sj.wk, nBase, -1);
-    }
-  }
-  sj.on = true;
-  bool any = false;
-  for (int c = 0; c < nBase; ++c) any = any || sj.at(c);
-  // a window state's F, lag or rate/dur that reads a direction also needs the S terms
-  // (dep); one that reads only other parameters still takes the window and record path
-  // (exact moving infusion boundaries, several events per step)
-  bool anyP = false;
-  rxMemAssign(adjointSweep, sj.wdep, nBase, 0);
-  for (int c = 0; sj.win && c < nBase; ++c) {
-    if (sj.wk[c] < 0) continue;
-    std::vector<double> F1, L1, Q1, F2, L2, Q2;
-    sj.derivs(c, F1, L1, Q1, F2, L2, Q2);
-    bool dc = false;
-    for (int v = 0; v < sj.nA + np; ++v) {
-      const bool nz = F1[v] != 0.0 || L1[v] != 0.0 || Q1[v] != 0.0;
-      if (v < sj.nA) dc = dc || nz; else anyP = anyP || nz;
-    }
-    for (size_t i = 0; i < F2.size(); ++i) dc = dc || F2[i] != 0.0 || L2[i] != 0.0 || Q2[i] != 0.0;
-    sj.wdep[c] = dc;
-    any = any || dc;
-  }
-  sj.dep = any;
-  sj.on = any || anyP;
+  rk4sSJWindow(op, ind, e3, nBase, nh, sj);
+  rk4sSJOn(sj, nBase, np);
 }
 // Dense F_X (row-major) and F_p from the companion: J^T e_k is row k of J.
 // rows k < nR of F_X and F_p (fp +=) through the companion: J' e_k, F_p' e_k
