@@ -2463,9 +2463,21 @@ void rkContDoseState(rx_solving_options_ind *ind, double t);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
 // the record loops' hooks, each a no-op when the subject is not recorded
-static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model,
-                               rx_solve *rx) {
-  const bool on = rkContBegin(op, ind, kind, solveid, model, rx);
+void rkContDopModelSet(t_dydt m);
+t_dydt rkContDopModel(void);
+// clears the model ind_dop named on every exit
+struct rkContDopModelScope {
+  bool on = false;
+  void set(t_dydt m) { on = true; rkContDopModelSet(m); }
+  ~rkContDopModelScope() { if (on) rkContDopModelSet(NULL); }
+};
+// the subject of ind (its solve id) and the model its record loop integrates (kind 2 liblsoda: the installed
+// model; kind 0: the one ind_dop named, else the installed model), as the keep store keys them
+static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
+  rx_solve *rx = getRxSolve_();
+  const ptrdiff_t sid = ind - rx->subjects;
+  const t_dydt m = kind == 0 && rkContDopModel() != NULL ? rkContDopModel() : dydt;
+  const bool on = rkContBegin(op, ind, kind, sid >= 0 && sid < INT_MAX ? (int)sid : -1, rxDydtSource(m), rx);
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
 }
@@ -6383,7 +6395,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2, neq[1], rxDydtSource(dydt), rx);   // continuous adjoint: record the Nordsieck history
+  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
   rkContScope _contScope{_contRec};
   lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
@@ -8153,7 +8165,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContStart(op, ind, 0, neq[1], rxDydtSource(c_dydt), rx);   // continuous adjoint: record the history
+  const bool _contRec = rkContStart(op, ind, 0);   // continuous adjoint: record the history
   rkContScope _contScope{_contRec};
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
@@ -9209,6 +9221,8 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
   // the dense path has no tte() hook
+  rkContDopModelScope _dopModel;
+  if (_rkContModeA.load(std::memory_order_relaxed) != 0) _dopModel.set(c_dydt);   // the keep store's model key
   if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0)
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
