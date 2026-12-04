@@ -25,8 +25,10 @@ static D_ParserTables *rtPt = &parser_tables_rxode2rxToSE;
    seNodeInfo on purpose -- see the note there. */
 #define RT_PRODUCTIONS(X)  \
   X(translation_unit) X(expression) X(or_expression) X(and_expression) \
-  X(rel_expression) X(rel_op) X(add_expression) X(mul_expression) \
-  X(unary_expression) X(power_expression) X(primary_expression) \
+  X(not_expression) X(bang_expression) X(rel_expression) X(rel_open) \
+  X(rel_op) X(add_expression) X(add_open) X(mul_expression) X(mul_open) \
+  X(mod_expression) X(mod_open) X(unary_expression) X(unary_open) \
+  X(power_expression) X(power_open) X(primary_expression) \
   X(index_expression) X(function_call) X(arg_list) X(function_name) \
   X(symbol) X(number) X(identifier) X(integer_num) X(float_num)
 
