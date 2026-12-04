@@ -301,12 +301,14 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
   rkContDataPut(rx, op, ind, N.dat);
   rkContKeyPut(op, ind, rxEffNeq(ind, op), N.key);
   N.H = std::move(S.H); N.iv = std::move(S.iv); N.endY = std::move(S.endY);
+  // nothing integrated: nothing to keep (an uncharged slot, so the budget stays balanced)
+  if (N.iv.empty()) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; }
   const long long nd = N.doubles();
   long long cur = _rkKeepAcc.load();
   do { if (nd > RK_KEEP_CAP || cur - old + nd > RK_KEEP_BUDGET) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; } }
   while (!_rkKeepAcc.compare_exchange_weak(cur, cur - old + nd));
   K = std::move(N);
-  K.ok = !K.iv.empty();
+  K.ok = true;
 }
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda; model: its dydt, for the
 // f around the events); false: nothing to record (the mode is off, or this is neither a seeded solve nor a plain solve
@@ -1081,6 +1083,19 @@ static bool rkContReadsDoseHist(rkContSink &S, rx_solving_options_ind *ind, doub
   for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
   return false;
 }
+// whether the right-hand side reads time itself (t, an interpolated covariate): the second-order terms of a moving
+// lagged bolus (S-jump, pair rows) carry no df/dt
+static bool rkContReadsTime(rkContSink &S, rx_solving_options_ind *ind, double t) {
+  rkContEv &E = S.ev;
+  const int nb = S.nb;
+  if (E.sjE.fn == NULL) return false;
+  std::vector<double> y((size_t)nb, 0.0), f0((size_t)nb), f1((size_t)nb);
+  for (int i = 0; i < nb; ++i) y[i] = 1.0 + 0.37 * i;
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f0.data());
+  E.sjE.modelF(ind, E.sub, E.eff, nb, t + 1e-3 * (1.0 + fabs(t)), y.data(), f1.data());
+  for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
+  return false;
+}
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
@@ -1241,6 +1256,9 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     if (rm || (moved && rkContReadsDoseHist(*S, ind, tEv0))) {
       rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()"); return;
     }
+    if (moved && (sjB != NULL || rk4sAdj().pairNDir > 0) && rkContReadsTime(*S, ind, tEv0)) {
+      rkContDeclined(op, ind, nBase, np, "continuous adjoint: second-order terms of a modeled lag with a time-dependent right-hand side"); return;
+    }
   }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
   // the pair quadratures (a K-set pair set or the fixed pair route), when the subject qualifies
@@ -1281,15 +1299,22 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     return k == 0 ? dsEnd.data() : &S->ds[(k - 1) * dsEnd.size()];
   };
   bool failedBwd = false;
+  // a failed backward interval voids the subject's costate and gradient (every later interval and pass too)
+  auto voidBwd = [&](std::vector<double> &lam, std::vector<double> &mu) {
+    failedBwd = true;
+    for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL;
+    for (int p = 0; p < np; ++p) mu[p] = NA_REAL;
+  };
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
     const double tb = knots[k + 1], ta = knots[k];
-    if (!(tb > ta) || failedBwd) return;
+    if (failedBwd) { voidBwd(lam, mu); return; }
+    if (!(tb > ta)) return;
     {   // a zero costate (before the first seed, after a reset) integrates to zero
       bool allZero = true;
       for (int j = 0; allZero && j < nBase; ++j) allZero = lam[j] == 0.0;
       if (allZero) return;
     }
-    if (gap[k]) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (gap[k]) { voidBwd(lam, mu); return; }
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false; B.kCur = k;
     B.winCur = winOn && k < winL.size() ? &winL[k] : NULL;
     double *prow = pr.pc.row;   // the set that carries the pairs (its sweep points the row)
@@ -1314,7 +1339,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    if (B.bad || !std::isfinite(z[0])) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (B.bad || !std::isfinite(z[0])) { voidBwd(lam, mu); return; }
     std::copy(z.begin(), z.begin() + B.nA, lam.begin());
     std::copy(z.begin() + B.nA, z.begin() + B.nA + np, mu.begin());
     for (int q = 0; q < B.nP; ++q) prow[q] += z[B.nA + np + q];
@@ -1331,7 +1356,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const bool forced = (!infM.fAny.empty() && infM.fAny[k]) || (winOn && k < winL.size() && !winL[k].empty());
     if (nc == 1 || pr.pc.row != NULL || gap[k] || bdf || forced) { for (int c = 0; c < nc; ++c) stepT(k, L[c], M[c]); return; }
     const double tb = knots[k + 1], ta = knots[k];
-    if (!(tb > ta) || failedBwd) return;
+    if (failedBwd) { for (int c = 0; c < nc; ++c) voidBwd(L[c], M[c]); return; }
+    if (!(tb > ta)) return;
     bool allZero = true;
     for (int c = 0; allZero && c < nc; ++c) for (int j = 0; allZero && j < nBase; ++j) allZero = L[c][j] == 0.0;
     if (allZero) return;
@@ -1349,7 +1375,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const bool ok = !B.bad && std::isfinite(z[0]);
     B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
     for (int c = 0; c < nc; ++c) {
-      if (!ok) { failedBwd = true; for (int j = 0; j < nBase; ++j) L[c][j] = NA_REAL; continue; }
+      if (!ok) { voidBwd(L[c], M[c]); continue; }
       std::copy(z.begin() + (size_t)c * nBase, z.begin() + (size_t)(c + 1) * nBase, L[c].begin());
       std::copy(z.begin() + nc * nBase + (size_t)c * np, z.begin() + nc * nBase + (size_t)(c + 1) * np, M[c].begin());
     }

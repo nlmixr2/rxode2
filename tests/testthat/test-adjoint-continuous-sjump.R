@@ -124,12 +124,14 @@ rxTest({
   )
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .nOf <- function(k) sum(as.data.frame(k$ev)$evid == 0)
+  # k$tdep: the absorption rate grows with t (the lag's second-order terms then need df/dt)
+  .rhs <- function(x, k) if (isTRUE(k$tdep)) sub("exp(tka)*", "exp(tka)*(1+0.2*t)*", x, fixed = TRUE) else x
   .mkTxt <- function(k, tangents) {
     paste(
       c(
         sprintf("param(tka, tcl, tv, %s, etae, etacl)", paste(k$th, collapse = ", ")),
-        .s0,
-        if (tangents) c(.sS, k$ic),
+        .rhs(.s0, k),
+        if (tangents) c(.rhs(.sS, k), k$ic),
         k$mod
       ),
       collapse = "\n"
@@ -271,6 +273,14 @@ rxTest({
       expect_lt(.rel(as.vector(.rl$pair), as.vector(.ref$pair)), 1e-5, label = paste(.nm, "liblsoda"))
       expect_lt(.rel(as.vector(.rl$grad), as.vector(.ref$grad)), 1e-5)
     }
+  })
+
+  test_that("continuous adjoint S-jump: a moving lag with a time-dependent right-hand side declines", {
+    skip_if_not_installed("symengine")
+    .k <- c(.cases$etaLag, list(tdep = TRUE))
+    B <- .build(.k)
+    .r <- .seeded(B, cbind(.cov(.k, 2L), matrix(0, .nOf(.k), 4)), pairs = .pairs(B))
+    expect_equal(.r$ok, 0L)
   })
 
   test_that("continuous adjoint S-jump: 1 and 4 threads give identical rows", {
