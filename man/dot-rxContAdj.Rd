@@ -2,9 +2,15 @@
 % Please edit documentation in R/adjointDiscrete.R
 \name{.rxContAdj}
 \alias{.rxContAdj}
-\title{Continuous seeded adjoint: switch and tolerance of its backward}
+\title{Continuous seeded adjoint: switch, tolerance and backward method}
 \usage{
-.rxContAdj(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_)
+.rxContAdj(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+)
 }
 \arguments{
 \item{mode}{\code{1} on, \code{0} off, \code{NULL} keep}
@@ -17,22 +23,38 @@ gradient), \code{0} by the costate; \code{NA} keeps}
 \item{decTol}{extra tolerance factor (default 30) of the decoupled march over the Adams
 steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
 forward tolerance); \code{NA} keeps}
+
+\item{backward}{\code{"retrace"} or \code{"generic"}; \code{NULL} keeps}
 }
 \value{
-the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{decTol}
+the settings before the change: \code{mode}, \code{tolFac}, \code{quadErr}, \code{decTol}, \code{backward}
+(\code{2} retrace, \code{1} generic)
 }
 \description{
 While on, a seeded solve (\code{.rxAdjointSeeded()}) of an adjoint expansion runs the
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 \verb{lambda' = -J(y)^T lambda}, \verb{mu' = -F_p(y)^T lambda}: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver; ros6, iiic6 and
-radauiia5 take steps too long for it and decline) and one explicit
+interpolation of the accepted step points of every other solver; ros6 and iiic6 take steps
+too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
-solve's tolerance, as with forward sensitivities.  Delay, \code{mtime()}, \code{linCmt()}, a
-modeled F, lag, rate or duration, \code{ss}, replace/multiply doses and an observation at
-a reset time decline the subject with one message.  With the switch off the
+solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+reversed (\code{.rxContAdjCovers()}); delay, \code{mtime()}, \code{linCmt()}, a modeled \code{alag()} with
+\code{tad()} / \code{tlast()} / \code{dose()} or with replace / multiply (\code{evid} 5 / 6), and the other cases it
+does not list decline the subject with one message.  With the switch off the
 expansion is solved forward only, as before.
+}
+\details{
+The backward method is fixed by this configuration and the forward's method, never
+chosen while solving.  With \code{backward = "retrace"} (the default) a forward that is an
+explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
+records the stage arguments of its steps and the backward retraces them (the exact
+adjoint of the computed steps: it equals the generic walk to the tolerance, in less
+time); an implicit Runge-Kutta forward (sdirk43, radauiia5) records the converged stage states
+in its own step routine and the backward solves the transposed stage system at them (exact whatever
+Newton iteration found the stages; radauiia5 has no generic walk); every other forward takes the generic
+walk.  \code{backward = "generic"} always takes the generic walk.  A forward whose steps
+the retrace cannot walk declines the subject with one message.
 
 An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
 a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per

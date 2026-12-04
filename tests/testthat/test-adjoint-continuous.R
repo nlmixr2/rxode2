@@ -126,7 +126,11 @@ rxTest({
     dop853 = list(method = "dop853", tol = 1e-10, fwd = 1e-9, fd = 1e-8),
     liblsoda = list(method = "liblsoda", tol = 1e-10, fwd = 1e-7, fd = 1e-8),
     rk4 = list(method = "rk4", tol = 1e-8, fwd = 1e-8, fd = 1e-8, hmin = 0.005),
+    dop54 = list(method = "dop54", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
+    vern65 = list(method = "vern65", tol = 1e-9, fwd = 1e-7, fd = 1e-7),
     ros4 = list(method = "ros4", tol = 1e-9, fwd = 1e-3, fd = 1e-8),
+    sdirk43 = list(method = "sdirk43", tol = 1e-10, fwd = 1e-6, fd = 1e-8),
+    radauiia5 = list(method = "radauiia5", tol = 1e-10, fwd = 1e-8, fd = 1e-8),
     lsoda = list(method = "lsoda", tol = 1e-9, fwd = 1e-6, fd = 1e-7),
     cvode = list(method = "cvode", tol = 1e-9, fwd = 1e-6, fd = 1e-7)
   )
@@ -152,10 +156,36 @@ rxTest({
     }
   }
 
+  # the retrace plug-in (explicit Runge-Kutta forwards): the transpose of the forward's own steps
+  .retraceCfg <- c("dop853", "rk4", "dop54", "vern65")
+  test_that("retrace: explicit Runge-Kutta forwards agree with the generic walk to tolerance", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    for (.cn in .retraceCfg) {
+      .cf <- .cfg[[.cn]]
+      .rxContAdj(backward = "generic")
+      .gg <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
+      .rxContAdj(backward = "retrace")
+      .st <- .rxContAdj()
+      expect_equal(.st[5], 2)
+      .gr <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol), .extra(.cf)))$grad
+      expect_lt(.rel(.gr, .gg), 100 * .cf$tol)
+    }
+    .rxContAdj(backward = "retrace")
+  })
+
+  test_that("retrace: methods without a tableau take the generic walk and still work", {
+    .m <- .models$oral
+    .pp <- .prep(.m)
+    .r <- .seeded(.m, .pp, "bs", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fdGrad(.m, .pp)), 1e-6)
+  })
+
   test_that("continuous adjoint: 1 and 4 threads give identical gradients", {
     .m <- .models$tr
     .pp <- .prep(.m)
-    for (.cn in c("dop853", "liblsoda", "ros4")) {
+    for (.cn in c("dop853", "rk4", "dop54", "liblsoda", "ros4", "sdirk43", "radauiia5")) {
       .cf <- .cfg[[.cn]]
       .g1 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 1L)$grad
       .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
@@ -212,12 +242,51 @@ rxTest({
     expect_false(
       .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
     )
+    # an assignment the id does not read (mtime()) gives no id: its value would not count
+    expect_equal(.rxAdjointFwdId(rxode2("mtime(t1) = 5\nd/dt(a) = -ka * a * (1 + (t >= t1))")), 0L)
+    # Jacobian rows of the leading states number their columns as a model of those states alone
+    .lead <- paste(
+      "d/dt(depot) = -ka * depot",
+      "d/dt(central) = ka * depot - cl * central",
+      "df(central)/dy(depot) = ka",
+      "df(central)/dy(cl) = -central",
+      sep = "\n"
+    )
+    .id2 <- .rxAdjointFwdId(rxode2(.lead))
+    expect_true(.id2 > 0L)
+    expect_equal(.rxAdjointFwdId(rxode2(paste0(.lead, "\nd/dt(peri) = central - peri")), nLead = 2L), .id2)
   })
   test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
     .old <- .rxContAdj(0)
     on.exit(.rxContAdj(.old[1]), add = TRUE)
     .rxContAdj(NA_integer_)
     expect_equal(.rxContAdj()[1], 0)
+  })
+  test_that("continuous adjoint: nLead keys the Jacobian lines like the smaller model", {
+    .jac <- "df(b)/dy(a) = ka\ndf(a)/dy(ka) = -a"
+    .small <- rxode2(paste0("d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\n", .jac))
+    .big <- rxode2(paste0(
+      "d/dt(a) = -ka*a\nd/dt(b) = ka*a - k*b\nd/dt(sa) = -ka*sa\nd/dt(sb) = ka*sa - k*sb\n",
+      .jac
+    ))
+    expect_true(.rxAdjointFwdId(.small) > 0L)
+    expect_equal(.rxAdjointFwdId(.big, nLead = 2L), .rxAdjointFwdId(.small))
+  })
+  test_that("continuous adjoint: an armed keep store leaves a linCmt() model's plain solve alone", {
+    .lm <- rxode2("cl = 1; v = 10; ka = 1; d/dt(eff) = linCmt() - eff")
+    .lev <- et(amt = 100) |> et(seq(0.5, 12, by = 0.5))
+    .r0 <- rxSolve(.lm, .lev, method = "dop853")
+    on.exit(
+      {
+        .rxContAdj(0)
+        .kp(0L)
+      },
+      add = TRUE
+    )
+    .kp(1L, .lm, 1L)
+    .rxContAdj(1)
+    .r1 <- rxSolve(.lm, .lev, method = "dop853")
+    expect_equal(.r1$eff, .r0$eff)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -368,8 +437,8 @@ rxTest({
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
     .pp <- .prep(.m)
-    # steady state doses are not supported by the engine
-    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.m$obs))
+    # turning a compartment off is not a jump the engine differentiates
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(time = 3, cmt = "-depot") |> et(.m$obs))
     .ev$id <- 1L
     .msgs <- character(0)
     .rxContAdj(1)
@@ -408,9 +477,9 @@ rxTest({
     .pp <- .prep(.m)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6, iiic6
-    # and radauiia5 take steps too long for the Hermite history of a stiff rate
-    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6", "radauiia5")) {
+    # ab and indLin report no accepted steps; sem and sb3a (symplectic) report only their coordinate half; ros6 and iiic6
+    # take steps too long for the Hermite history of a stiff rate (radauiia5 has its own retrace record)
+    for (.meth in c("ab", "sem", "sb3a", "ros6", "iiic6")) {
       .msgs <- character(0)
       .out2 <- capture.output(
         .out <- capture.output(
@@ -454,6 +523,57 @@ rxTest({
     )
     expect_equal(.r$ok, 0L)
   })
+
+  for (.meth in c("dop853", "liblsoda")) {
+    test_that(
+      paste("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps,", .meth),
+      {
+        skip_on_cran()
+        .m <- .models$tr
+        .pp <- .prep(.m)
+        .nb <- length(.pp$states)
+        .ns <- 3L
+        .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+        .run <- function(passes, cores = 1L) {
+          .rxContAdj(1)
+          on.exit(.rxContAdj(0))
+          .rxAdjointSeeded(
+            .pp$mod,
+            .m$prm,
+            .evOf(.m, .ns),
+            NULL,
+            .pp$x$np,
+            method = .meth,
+            vjp = .pp$vjp,
+            atol = 1e-10,
+            rtol = 1e-10,
+            cores = cores,
+            passes = passes
+          )$grad[[1]]
+        }
+        .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+        .all <- .run(list(.sets))
+        # one set alone is the single march; three share one march and its step control: the march's tolerance
+        # (liblsoda: the mirror's decoupled march over the Adams run, the costate rows at decTol times the tolerance)
+        for (.k in 1:3) {
+          expect_equal(.all[[.k]], .one[[.k]], tolerance = if (.meth == "liblsoda") 1e-5 else 1e-7, info = .k)
+        }
+        expect_identical(.run(list(.sets), cores = 4L), .all)
+        # the kernel of the three-column text (one call per stage) is the same companion
+        .xk <- .rxAdjointExpand(.m$txt, .m$cs, slots = FALSE, vjp = TRUE, jac = FALSE, vjpCols = 3L)
+        skip_if_not_installed("symengine")
+        .kk <- .rxAdjointKernels(.pp$mod, list(leanK = list(text = .xk$vjpKText)))$leanK
+        skip_if(is.null(.kk), "no kernel library")
+        .un <- .rxAdjointRegister(kernels = list(leanK = .kk))
+        on.exit(.un())
+        .allK <- .run(list(.sets))
+        for (.k in 1:3) {
+          expect_equal(.allK[[.k]], .all[[.k]], tolerance = if (.meth == "liblsoda") 1e-8 else 1e-10, info = .k)
+        }
+        expect_identical(.run(list(.sets), cores = 4L), .allK)
+      }
+    )
+  }
 
   test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
     skip_on_cran()
@@ -499,6 +619,41 @@ rxTest({
     }
     expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
+
+  # the implicit-RK retrace records its stage states in the forward's own step routine and takes every cover set of a pass
+  # through the same stage matrices: the sets of one pass agree with their own sweeps to roundoff, 1 and 4 threads are identical
+  for (.meth in c("sdirk43", "radauiia5")) {
+    test_that(paste0("retrace: the cover sets of one pass on ", .meth, " agree with their own sweeps"), {
+      .m <- .models$mm
+      .pp <- .prep(.m)
+      .nb <- length(.pp$states)
+      .ns <- 3L
+      .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+      .run <- function(passes, cores = 1L) {
+        .rxContAdj(1)
+        on.exit(.rxContAdj(0))
+        .rxAdjointSeeded(
+          .pp$mod,
+          .m$prm,
+          .evOf(.m, .ns),
+          NULL,
+          .pp$x$np,
+          method = .meth,
+          vjp = .pp$vjp,
+          atol = 1e-10,
+          rtol = 1e-10,
+          cores = cores,
+          passes = passes
+        )$grad[[1]]
+      }
+      .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+      .all <- .run(list(.sets))
+      for (.k in 1:3) {
+        expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-10, info = .k)
+      }
+      expect_identical(.run(list(.sets), cores = 4L), .all)
+    })
+  }
 
   test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
     # the swept parameter enters through a(0) only (a modeled f() declines here): the VJP companion is a

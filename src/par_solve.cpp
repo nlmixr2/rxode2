@@ -2451,6 +2451,7 @@ bool rkContReplay(int *neq, double xp, double xout, double *yp);
 int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, int n, int *stOut);
 void rkContLsDone(int stIn, int stOut, const double *yp, double t, double tout, double tcrit, int n);
 bool rkContNative(void);
+bool rkContDense(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
 void rkContSegEnd(double xout, const double *yp);
@@ -2458,10 +2459,15 @@ void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop85
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
+void rkContEvPre(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
+void rkContEvPost(rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp);
 void rkContDrop(void);
 void rkContDoseState(rx_solving_options_ind *ind, double t);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
+// steady state: the ss pre-solve is not recorded (rkContSsPause); the converged event is (rkContSsResume)
+void *rkContSsPause(void);
+void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp);
 // the record loops' hooks, each a no-op when the subject is not recorded
 void rkContDopModelSet(t_dydt m);
 t_dydt rkContDopModel(void);
@@ -2477,9 +2483,20 @@ static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *i
   rx_solve *rx = getRxSolve_();
   const ptrdiff_t sid = ind - rx->subjects;
   const t_dydt m = kind == 0 && rkContDopModel() != NULL ? rkContDopModel() : dydt;
-  const bool on = rkContBegin(op, ind, kind, sid >= 0 && sid < INT_MAX ? (int)sid : -1, rxDydtSource(m), rx);
+  const bool on = rkContBegin(op, ind, kind, sid >= 0 && sid < INT_MAX ? (int)sid : -1, m, rx);
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
+}
+static inline void rkContEvPreIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPre(ind, op, i, xout, yp);
+}
+static inline void rkContEvPostIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPost(ind, op, i, xout, yp);
+}
+static inline void *rkContSsPauseIf(bool on) { return on ? rkContSsPause() : NULL; }
+static inline void rkContSsResumeIf(bool on, void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t,
+                                    const double *yp) {
+  if (on) rkContSsResume(saved, ind, neq, rec, t, yp);
 }
 static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
   if (on) rkContDoseState(ind, t);
@@ -6047,7 +6064,7 @@ static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t
 
 // the call of rxLsodaTo0 as the continuous adjoint's history sees it: replayed from the kept solve of the
 // subject, or solved and (a plain keep solve) kept
-static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
+static inline __attribute__((always_inline)) void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                              double tout, double tcrit, rx_solving_options_ind *ind) {
   if (!rkContRec()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
   const int st0 = ctx->state;
@@ -6488,6 +6505,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6497,8 +6515,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
         if (_lsWasActive) lsAdjSetActive(0);
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
@@ -6512,6 +6532,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -7951,7 +7972,7 @@ static int rxSegmentDop853(rx_solving_options *op, rx_solving_options_ind *ind, 
   std::vector<int> ic;
   if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
   return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                    rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                    rkContDopOut, rkContDense() ? 2 : 1, NULL, DBL_EPSILON, 0, 0, 0, 0,
                     ind->HMAX, h0, op->mxstep, 1, -1,
                     nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
 }
@@ -8048,7 +8069,7 @@ static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
 
 // continuous seeded adjoint: the one place every solver's interval passes -- the history's start and end
 // points around it (the accepted steps in between come from the solvers' own step hooks)
-static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
+static inline __attribute__((always_inline)) int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                           double xp, double xout, double *yp,
                           int *istate, int itol, int eff, int *iRec, void *ctx,
@@ -8075,8 +8096,12 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 // a seeded solve of the continuous adjoint records the accepted steps of any solver in the generic record
 // loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
 // loop (Nordsieck history)
+// the continuous adjoint records this solve (a seeded solve, or a plain one with the keep store armed)
+static inline bool rkContRecWanted(void) {
+  return _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
+}
 static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContRecWanted();
 }
 // the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
 static inline bool rxUseGenericLoop(rx_solving_options *op) {
@@ -8290,13 +8315,17 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         xp = xout;
       }
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
@@ -9220,19 +9249,19 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   neq[1] = 0;
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
-  // the dense path has no tte() hook
+  // the dense path has no tte() hook and no continuous-adjoint history hooks
   rkContDopModelScope _dopModel;
   if (_rkContModeA.load(std::memory_order_relaxed) != 0) _dopModel.set(c_dydt);   // the keep store's model key
-  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0)
+  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContGeneric(op))
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 
-// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store records
-// through the plain one
+// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store or a seeded
+// solve records through the plain one
 static inline bool rxUseDenseLoop(rx_solving_options *op) {
-  return op->useDense && rxTteN() == 0 && !rkContKeepArmed();
+  return op->useDense && rxTteN() == 0 && !rkContKeepArmed() && !rkContGeneric(op);
 }
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;

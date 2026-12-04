@@ -74,7 +74,7 @@ rxTest({
     0
   )
 
-  for (.meth in c("dop853", "liblsoda")) {
+  for (.meth in c("dop853", "liblsoda", "sdirk43", "radauiia5")) {
     test_that(paste0("continuous pair quadratures on ", .meth, " match finite differences of the slice tangents"), {
       skip_if_not_installed("symengine")
       .tol <- if (.meth == "dop853") 1e-11 else 1e-10
@@ -97,6 +97,29 @@ rxTest({
       expect_equal(.ra$ok, 1L)
       expect_true(all(is.nan(.ra$pair)))
       expect_identical(as.vector(.ra$grad), as.vector(.seeded(Bh, .cA, .meth, .tol)$grad))
+    })
+  }
+
+  # the retrace backward carries the pair rows (full companion, x-only kernel and sandwich) like the generic walk
+  for (.meth in c("dop853", "rk4")) {
+    test_that(paste0("continuous pair quadratures: retrace equals the generic walk on ", .meth), {
+      skip_if_not_installed("symengine")
+      .tol <- if (.meth == "dop853") 1e-11 else 1e-8
+      .ex <- if (.meth == "rk4") list(hmin = 0.005) else list()
+      for (.h in list(TRUE, 2L)) {
+        B <- .build(hess = .h)
+        .run <- function(bw) {
+          .rxContAdj(backward = bw)
+          on.exit(.rxContAdj(backward = "retrace"))
+          do.call(.seeded, c(list(B, .cC, .meth, .tol, pairs = .pairs(B, TRUE), vjpPairX = B$px), .ex))
+        }
+        .g <- .run("generic")
+        .t <- .run("retrace")
+        expect_equal(c(.g$ok, .t$ok), c(1L, 1L))
+        expect_false(anyNA(.t$pair))
+        expect_lt(.rel(as.vector(.t$pair), as.vector(.g$pair)), 1e-6)
+        expect_lt(.rel(as.vector(.t$grad), as.vector(.g$grad)), 1e-6)
+      }
     })
   }
 
@@ -266,9 +289,10 @@ rxTest({
     expect_identical(.r1$grad, .r4$grad)
   })
 
-  test_that("continuous pair quadratures: an initial condition reading a direction gives NaN pairs, the gradient stays", {
+  test_that("continuous pair quadratures: an initial condition reading a direction adds its second-order term", {
     skip_if_not_installed("symengine")
-    .txtI <- paste(.txt, "center(0) = exp(etav)", sep = "\n")
+    # center(0) = exp(etav): its tangent along etav starts at exp(etav)
+    .txtI <- paste(.txt, "center(0) = exp(etav)", "s_center_2(0) = exp(etav)", sep = "\n")
     .x <- .rxAdjointExpand(.txtI, .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = TRUE)
     .m <- rxode2(.x$text)
     .tan <- matrix(-1L, 2L, .x$ns)
@@ -280,43 +304,97 @@ rxTest({
     BI <- list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan)
     .r <- .seeded(BI, .cC, pairs = .pairs(BI, TRUE))
     expect_equal(.r$ok, 1L)
-    expect_true(all(is.nan(.r$pair)))
-    expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
+    .fdI <- .adjFd(.txtI, .ev, .prm, .eta)
+    .wantI <- vapply(
+      list(c(1, 1), c(1, 2), c(2, 2)),
+      function(ab) {
+        sum(vapply(
+          1:2,
+          function(c) sum(.cC[, c] * .fdI[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+          0
+        ))
+      },
+      0
+    )
+    expect_lt(.rel(as.vector(.r$pair), .wantI), 1e-6)
+    # the set carrying the pairs integrates them too, so its steps (and rounding) can differ
+    expect_equal(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad), tolerance = 1e-12)
   })
 
-  test_that("continuous pair quadratures: steady state is declined with one message", {
+  test_that("continuous pair quadratures: steady-state doses carry the pair rows", {
     skip_if_not_installed("symengine")
     B <- .build(hess = TRUE)
-    .evSs <- et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
-    .msgs <- character(0)
-    .rxContAdj(1)
-    on.exit(.rxContAdj(0))
-    .o1 <- capture.output(
-      .o2 <- capture.output(
-        .r <- withCallingHandlers(
-          .rxAdjointSeeded(
-            B$m,
-            .prm,
-            .evSs,
-            .cC,
-            B$x$np,
-            vjp = B$v,
-            method = "dop853",
-            atol = 1e-10,
-            rtol = 1e-10,
-            pairs = .pairs(B, TRUE)
-          ),
-          warning = function(w) {
-            .msgs <<- c(.msgs, conditionMessage(w))
-            invokeRestart("muffleWarning")
-          }
-        ),
-        type = "output"
-      ),
-      type = "message"
+    # the period's backward quadrature from nu adds the pair terms (the tangent states are in the period history)
+    .obsS <- c(0.5, 1, 2, 4, 6, 8, 12, 24)
+    .cases <- list(
+      ss1 = et(amt = 320, cmt = "depot", ii = 12, ss = 1) |> et(.obsS),
+      ss1inf = et(amt = 320, rate = 100, cmt = "depot", ii = 12, ss = 1) |> et(.obsS),
+      ss2 = et(amt = 100, cmt = "depot") |> et(amt = 320, cmt = "depot", ii = 12, ss = 2, time = 3) |> et(.obsS + 3),
+      ss1cont = et(amt = 0, rate = 20, cmt = "center", ii = 0, ss = 1) |> et(.obsS)
     )
-    .msgs <- c(.msgs, .o1, .o2)
-    expect_equal(.r$ok, 0L)
-    expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L)
+    for (.nm in names(.cases)) {
+      .evSs <- .cases[[.nm]]
+      .rxContAdj(1)
+      .r <- .rxAdjointSeeded(
+        B$m,
+        .prm,
+        .evSs,
+        .cC,
+        B$x$np,
+        vjp = B$v,
+        method = "dop853",
+        atol = 1e-10,
+        rtol = 1e-10,
+        pairs = .pairs(B, TRUE)
+      )
+      .rxContAdj(0)
+      expect_equal(.r$ok, 1L, label = paste(.nm, "ok"))
+      .fdS <- .adjFd(.txt, .evSs, .prm, .eta)
+      .wantS <- vapply(
+        list(c(1, 1), c(1, 2), c(2, 2)),
+        function(ab) {
+          sum(vapply(
+            1:2,
+            function(c) sum(.cC[, c] * .fdS[[sprintf("rx__sens_s_%s_%d_BY_%s__", .x0[c], ab[1], .eta[ab[2]])]]),
+            0
+          ))
+        },
+        0
+      )
+      expect_lt(.rel(as.vector(.r$pair), .wantS), 1e-5, label = paste(.nm, "pair rows"))
+    }
+  })
+
+  # a continuous steady-state infusion through the x-only pair companion: its constant-state matrix is built on
+  # the lean companion, wider than the x-only mode's state
+  test_that("continuous pair quadratures: a continuous ss infusion through the x-only companion", {
+    skip_if_not_installed("symengine")
+    .evSs <- et(amt = 0, rate = 20, ii = 0, ss = 1, cmt = "center") |>
+      et(amt = 100, cmt = "depot", time = 2) |>
+      et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    .run <- function(B, ...) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      suppressWarnings(.rxAdjointSeeded(
+        B$m,
+        .prm,
+        .evSs,
+        .cC,
+        B$x$np,
+        vjp = B$v,
+        method = "dop853",
+        atol = 1e-11,
+        rtol = 1e-11,
+        pairs = .pairs(B, TRUE),
+        ...
+      ))
+    }
+    B <- .build(hess = TRUE)
+    Bx <- .build(hess = 2L)
+    .r <- .run(B)
+    .rx <- .run(Bx, vjpPairX = Bx$px)
+    expect_equal(c(.r$ok, .rx$ok), c(1L, 1L))
+    expect_lt(.rel(as.vector(.rx$pair), as.vector(.r$pair)), 1e-6)
+    expect_lt(.rel(as.vector(.rx$grad), as.vector(.r$grad)), 1e-6)
   })
 })
