@@ -868,7 +868,7 @@ static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind
 }
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
-                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge);
+                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool batch);
 
 // The seeded backward sweep of an engine.  stepT(n, lam, mu) transposes step n,
 // seedJ(i, step, lam, mu) applies record i's coincident jumps to its seed,
@@ -940,62 +940,45 @@ static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOu
   }
   if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
 }
+// K-set driver: the sets rest (no pair row) through one shared sweep into grad (K x np)
+template <class RunSets>
+static void rk4sSeedKRest(const std::vector<int> &rest, rk4sPairCtx *pc, const std::vector<int> &obsI,
+                          const rxAdjVec &cover, size_t len, size_t np, std::vector<double> &grad, RunSets &runSets) {
+  if (rest.empty()) return;
+  if (pc != NULL) { pc->row = NULL; pc->lean = true; }
+  std::vector<const double *> cvs;
+  for (int k : rest) cvs.push_back(cover.data() + (size_t)k * len);
+  std::vector<double> gs(rest.size() * np);
+  runSets(obsI, cvs, gs.data());
+  for (size_t r = 0; r < rest.size(); ++r) std::copy(gs.begin() + r * np, gs.begin() + (r + 1) * np, grad.begin() + (size_t)rest[r] * np);
+}
 // K-set driver: sweep one pass's K cover sets into grad (K x np); set pkSet (-1: none)
-// fills the pair row.  Returns true when the pair row was filled
-template <class RunSet>
-static bool rk4sSeedKPass(int K, int pkSet, int pairSet, rk4sPairCtx *pc, int nOut, const std::vector<int> &obsI,
-                          const rxAdjVec &cover, rxAdjVec &cv, std::vector<double> &g, std::vector<double> &grad,
-                          std::vector<double> &prow, std::vector<double> &porow, rxAdjVec &oseed, RunSet &runSet) {
+// fills the pair row and runs alone, the others share one sweep when batch (no delay()).
+// Returns true when the pair row was filled
+template <class RunSet, class RunSets>
+static bool rk4sSeedKPass(int K, int pkSet, int pairSet, bool batch, rk4sPairCtx *pc, int nOut,
+                          const std::vector<int> &obsI, const rxAdjVec &cover, rxAdjVec &cv, std::vector<double> &g,
+                          std::vector<double> &grad, std::vector<double> &prow, std::vector<double> &porow,
+                          rxAdjVec &oseed, RunSet &runSet, RunSets &runSets) {
   const size_t len = cv.size(), np = g.size();
+  std::vector<int> rest;
   for (int k = 0; k < K; ++k) {
+    if (k != pkSet && batch) { rest.push_back(k); continue; }
     rk4sSeedKPairRow(pc, k == pkSet, k != pairSet, nOut, prow, porow, oseed);
     std::copy(cover.begin() + (size_t)k * len, cover.begin() + (size_t)(k + 1) * len, cv.begin());
     runSet(obsI, cv, g);
     std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
   }
+  rk4sSeedKRest(rest, pc, obsI, cover, len, np, grad, runSets);
   if (pc != NULL) { pc->row = NULL; pc->lean = false; }
   return pkSet >= 0 && pkSet < K;
 }
-// K-set driver without delay(): the set that carries the pairs (pkSet, -1: none) runs alone
-// through runSet, the others share one sweep through runSets(obsI, cvs, g).  Returns true
-// when the pair row was filled
-template <class RunSet, class RunSets>
-static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, int nOut,
-                                const std::vector<int> &obsI, const rxAdjVec &cover, rxAdjVec &cv,
-                                std::vector<double> &g, std::vector<double> &grad, std::vector<double> &prow,
-                                std::vector<double> &porow, rxAdjVec &oseed, RunSet &runSet, RunSets &runSets) {
-  const size_t len = cv.size(), np = g.size();
-  const bool havePair = pkSet >= 0 && pkSet < K;
-  if (havePair) {
-    rk4sSeedKPairRow(pc, true, pkSet != pairSet, nOut, prow, porow, oseed);
-    std::copy(cover.begin() + (size_t)pkSet * len, cover.begin() + (size_t)(pkSet + 1) * len, cv.begin());
-    runSet(obsI, cv, g);
-    std::copy(g.begin(), g.end(), grad.begin() + (size_t)pkSet * np);
-  }
-  std::vector<int> rest;
-  std::vector<const double *> cvs;
-  for (int k = 0; k < K; ++k) {
-    if (k == pkSet) continue;
-    rest.push_back(k);
-    cvs.push_back(cover.data() + (size_t)k * len);
-  }
-  if (!rest.empty()) {
-    if (pc != NULL) { pc->row = NULL; pc->lean = true; }
-    std::vector<double> gs(rest.size() * np);
-    runSets(obsI, cvs, gs.data());
-    for (size_t r = 0; r < rest.size(); ++r) {
-      std::copy(gs.begin() + r * np, gs.begin() + (r + 1) * np, grad.begin() + (size_t)rest[r] * np);
-    }
-  }
-  if (pc != NULL) { pc->row = NULL; pc->lean = false; }
-  return havePair;
-}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
-// the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
-// (no delay()) runSets sweeps the sets without pairs together
+// the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), runSets several
+// (batch: no delay())
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
-                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
+                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool batch) {
   std::vector<int> obsI;
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
@@ -1017,11 +1000,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K > kMax) K = kMax;
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
-    const int pkSet = pairs && done ? pairSet : -1;
-    // the set that carries the pairs runs alone; without delay() the others share one sweep
-    havePair = merge ?
-      rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
-      rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    havePair = rk4sSeedKPass(K, pairs && done ? pairSet : -1, pairSet, batch, pc, nOut, obsI, cover, cv, g, grad,
+                             prow, porow, oseed, runSet, runSets);
     nPrev = K;
   }
 }
@@ -1042,8 +1022,10 @@ static int rxAdjSeedFixedFn(int cSub, int nObs, const double *tObs, const double
   // an engine writes out[cSub*np..] with its own np: refuse a subject or np the buffers
   // were not sized for, and a cover block of the wrong size
   if (cSub < 0 || cSub >= _rxAdjSeedFixedNsub) return 1;
-  // op_global, not getRxSolve_(), which writes rx_global from the solver threads
-  if (op_global.adjNp != _rxAdjSeedFixedNp) return 1;
+  // op_global, not getRxSolve_(), which writes rx_global from the solver threads; a thread with its own
+  // layout (rxode2AdjLayoutSwap) solves with that layout's np
+  const rk4sAdjSt *ts = rk4sAdjMine();
+  if ((ts != NULL && ts->layOn ? ts->lay[2] : op_global.adjNp) != _rxAdjSeedFixedNp) return 1;
   _rxAdjSeedFixedNobs[cSub] = nObs;
   const R_xlen_t off = _rxAdjSeedFixedOff[cSub], n = (R_xlen_t)nObs * nBase;
   const R_xlen_t end = cSub + 1 < _rxAdjSeedFixedNsub ? (R_xlen_t)_rxAdjSeedFixedOff[cSub + 1] : _rxAdjSeedFixedLen;
@@ -1173,6 +1155,13 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
   if (pairOut && _rxAdjKFixNpr)
     std::copy(pairOut, pairOut + _rxAdjKFixNpr, _rxAdjKFixPairOut.begin() + (size_t)cSub * _rxAdjKFixNpr);
 }
+// outSeed holds nObs x the pair configuration's nOut (rk4sSeededSweep); -1 on a mismatch
+static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
+  if (_rxAdjKFixSeed.empty()) return 0;
+  if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
+  std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  return 0;
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1184,6 +1173,8 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (pass == 0) {
     _rxAdjKFixNObs[cSub] = nObs;
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
+    // the output seeds are copied into the engine's nObs x pairNOut buffer
+    if (outSeed && !_rxAdjKFixSeed.empty() && _rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
     rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
@@ -1195,14 +1186,14 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
   *pairSet = _rxAdjKFixPairSet[pass];
-  if (outSeed && *pairSet >= 0 && !_rxAdjKFixSeed.empty())
-    std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
 // coverS: flat covers, set-major over all passes, each set tot x nBase rows (subjects
 // stacked); kS sets per pass; offS subject row offsets (nsub + 1); pairSetS per pass (-1
 // none); seedS output seeds (tot x nOut) of the pair set or NULL
 extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP npS, SEXP pairSetS, SEXP seedS) {
+  rxode2AdjSeedKSet(NULL, NULL, 0);   // off until the new buffers are consistent (an error below leaves it off)
   const int nPass = Rf_length(kS), nsub = Rf_length(offS) - 1, np = Rf_asInteger(npS);
   if (nPass <= 0 || nsub <= 0 || Rf_length(pairSetS) != nPass) Rf_error("bad K-set covers");
   rxMemAssign(adjointSweep, _rxAdjKFixK, INTEGER(kS), INTEGER(kS) + nPass);
@@ -1364,7 +1355,7 @@ extern "C" SEXP _rxode2_rxAdjOutHvpFixed(SEXP wS, SEXP dimS, SEXP nsubS) {
 // callback for the covers and writes out[cSub*np + p] = (p + 1) sum_o cover_o . z_o,
 // z_o the solved base states at observation o, then sets ok[cSub] = 1, as an engine does.
 static void rk4sProbeEngine(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np) {
-  if (!rk4sSeedActive() || nBase <= 0 || np <= 0) return;
+  if (!rk4sSeedActive() || rk4sAdj().seedFn == NULL || nBase <= 0 || np <= 0) return;
   std::vector<int> obsI;
   rxAdjVec cover;
   if (!rk4sSeedCover(op, ind, cSub, nBase, obsI, cover)) return;
@@ -1504,7 +1495,7 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sTlsResult(pr, S[i], i, okv[i]));
+  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sTlsResult(prI, S[i], i, okv[i])); }
   return ret;
 }
 // ---- Euler test engine ----
@@ -1713,7 +1704,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   }
   rxProtect pr;
   SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) SET_VECTOR_ELT(ret, i, rk4sEulResult(pr, S[i], i, outAll, okAll));
+  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sEulResult(prI, S[i], i, outAll, okAll)); }
   return ret;
 }
 // Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
