@@ -8,6 +8,7 @@
   object,
   calcSens,
   stiff = FALSE,
+  slots = TRUE,
   vjp = FALSE,
   hvp = character(0),
   outputs = character(0),
@@ -18,6 +19,10 @@
 \item{object}{model definition accepted by \code{\link[=rxode2]{rxode2()}}.}
 
 \item{calcSens}{character vector of parameters to differentiate w.r.t.}
+
+\item{slots}{emit the \verb{rx__sens_*} output-slot states the full-trajectory
+solve writes; \code{FALSE} for the seeded scalar adjoint
+(\code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}), which needs none.}
 
 \item{vjp}{also return \code{vjpText}, the vector-Jacobian-product companion
 (see \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}}); \code{NULL} for delay models.}
