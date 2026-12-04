@@ -2121,6 +2121,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .early <- new.env(parent = emptyenv()) # names read before their assignment
   .twice <- character(0)
   .root <- list()
+  # statements that are not assignments (locf(k), linear(k), param(), cmt(), ...) change the forward map
+  .other <- .ln[lengths(.m) != 4L]
   .read <- function(.e) {
     for (.v in all.vars(.e)) {
       if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
@@ -2158,6 +2160,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       if (!is.na(.si) && .si > .nS) {
         next
       } # a trailing state's line
+      if (nzchar(.r[4]) && any(all.vars(.e) %in% .st)) {
+        return(0L)
+      } # an initial value read from a state depends on the order of the initial values
       .k <- if (nzchar(.r[4])) {
         paste0("ini:", match(.r[4], .st))
       } else {
@@ -2246,7 +2251,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
   .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
-  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys), algo = "md5")
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .other), algo = "md5")
   # 31 bits (R integers); 0 means no id
   max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }

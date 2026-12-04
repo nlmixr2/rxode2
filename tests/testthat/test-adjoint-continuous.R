@@ -199,6 +199,12 @@ rxTest({
     expect_equal(.rxAdjointFwdId(.fo), .id)
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # covariate interpolation is part of the forward map
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(k)\nd/dt(x) = p*k*x")) == .rxAdjointFwdId(rxode2("linear(k)\nd/dt(x) = p*k*x"))
+    )
+    # an initial value read from another state depends on the order of the initial values
+    expect_equal(.rxAdjointFwdId(rxode2("a(0) = k\nb(0) = a\nd/dt(a) = -k*a\nd/dt(b) = -k*b")), 0L)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {

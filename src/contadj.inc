@@ -163,7 +163,7 @@ static bool rkContParSame(const std::vector<double> &par, const rx_solving_optio
 // the kept solve of subject sid when it answers this solve (same forward map, parameters, data, solver)
 static const rkContKept *rkContKeptFor(int sid, t_dydt model, int nb, int kind, bool nat, rx_solve *rx,
                                        rx_solving_options *op, rx_solving_options_ind *ind) {
-  if (!_rkKeepReplay.load() || sid < 0 || sid >= (int)_rkKeep.size()) return NULL;
+  if (!_rkKeepReplay.load() || rx->sample || sid < 0 || sid >= (int)_rkKeep.size()) return NULL;   // resample=: a donor's covariates
   const rkContKept &K = _rkKeep[(size_t)sid];
   if (!K.ok || K.nb != nb || K.kind != kind || K.nat != nat || K.par.size() != (size_t)rx->npars) return NULL;
   if (K.model != model && (rkContFid(K.model) == 0 || rkContFid(K.model) != rkContFid(model))) return NULL;
@@ -265,6 +265,7 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
   rkContKept &K = _rkKeep[(size_t)S.sid];
   const long long old = K.ok ? K.doubles() : 0;
   K.ok = false;
+  if (S.iv.empty()) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; }   // nothing solved: nothing kept or charged
   rkContKept N;
   N.model = S.model; N.nb = S.nb; N.nOde = S.nOde; N.kind = S.kind; N.nat = S.nat || S.kind == 2;
   rxMemAssign(adjointSweep, N.par, ind->par_ptr, ind->par_ptr + rx->npars);
@@ -276,7 +277,7 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
   do { if (nd > RK_KEEP_CAP || cur - old + nd > RK_KEEP_BUDGET) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; } }
   while (!_rkKeepAcc.compare_exchange_weak(cur, cur - old + nd));
   K = std::move(N);
-  K.ok = !K.iv.empty();
+  K.ok = true;
 }
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda); false: nothing to
 // record (the mode is off, or this is neither a seeded solve nor a plain solve of the armed keep model).  A
@@ -286,10 +287,10 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   const bool seeded = rk4sSeedActive();
   const bool keep = !seeded && _rkKeepModel != NULL && model == _rkKeepModel && solveid >= 0 &&
-    solveid < (int)_rkKeep.size() && !op0->hasDelay;
+    solveid < (int)_rkKeep.size() && !op0->hasDelay && !rx->sample;
   if (!seeded && !keep) return false;
   rkContOp O(op0); rx_solving_options *op = O.p;
-  const int nb = seeded ? op->adjNbase : op->neq;
+  const int nb = seeded ? op->adjNbase : rxEffNeq(ind, op);   // a keep solve: the states this solve integrates (neqOverride)
   if (nb <= 0) return false;
   rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
   rkContSink &S = *rkContSinkRef();
@@ -889,8 +890,8 @@ extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
   rxode2AdjKeep(Rf_asInteger(whatS), fn, Rf_asInteger(nS));
   long long kd = 0;
   for (const rkContKept &K : _rkKeep) kd += K.ok ? K.doubles() : 0;
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 3));
   REAL(r)[0] = (double)kd; REAL(r)[1] = (double)_rkKeepHit.load(); REAL(r)[2] = (double)_rkKeepMiss.load();
-  UNPROTECT(1);
   return r;
 }
