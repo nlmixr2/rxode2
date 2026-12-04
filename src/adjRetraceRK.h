@@ -1,5 +1,7 @@
-// adjRetraceRK.inc -- "retrace" backward-step plug-in of the continuous seeded adjoint for EXPLICIT Runge-Kutta
-// forwards.  #included by contadj.inc; the single registration point is the last line (rkContPlugAdd).  The plug-in
+#ifndef RXODE2_ADJRETRACERK_H
+#define RXODE2_ADJRETRACERK_H
+// adjRetraceRK.h -- "retrace" backward-step plug-in of the continuous seeded adjoint for EXPLICIT Runge-Kutta
+// forwards.  #included by contadj.h; the single registration point is the last line (rkContPlugAdd).  The plug-in
 // knows nothing about seeds, events or the history's interpolants: the core hands it one interval [ta, tb] (steps
 // [B.i0, B.i1) of the history) and the packed costate z = (lambda, mu), and gets z at ta.
 //
@@ -132,3 +134,4 @@ static void rkRetraceStep(rkContBwd &B, double, double, double *z) {
 
 static const rkContPlug _rkRetracePlug = {"retrace", rkRetraceWidth, rkRetraceAvail, rkRetraceStep};
 static const struct rkRetraceRegister { rkRetraceRegister() { rkContPlugAdd(&_rkRetracePlug); } } _rkRetraceReg;   // the registration point
+#endif  // RXODE2_ADJRETRACERK_H

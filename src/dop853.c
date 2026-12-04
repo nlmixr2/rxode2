@@ -13,7 +13,7 @@
 #include "dop853.h"
 #include "dop853Tab.h"
 
-/* stage-argument buffer of the continuous adjoint's retrace plug-in (contadj.inc): NULL unless the forward records */
+/* stage-argument buffer of the continuous adjoint's retrace plug-in (contadj.h): NULL unless the forward records */
 double *rkContStgBuf(void (*solout)(void), int n, int *nbOut);
 #include <R.h>
 #include <Rinternals.h>
