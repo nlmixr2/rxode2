@@ -17,6 +17,19 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
+- Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
+  expansion runs the user's own solver and reverses its recorded accepted steps (dop853
+  dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
+  other solver) with the continuous adjoint, one explicit backward march per interval;
+  the gradient equals the forward sensitivities to the solve's tolerance.  The backward
+  step size is controlled by the parameter quadrature (`quadErr = 1`; `0`: by the
+  costate), which keeps the backward near the forward's step count.  Models that read
+  the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
+  Hermite history of solvers without dense output includes `df/dt`.  Off by default;
+  default solves are unchanged.
+- The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
+  the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
+  stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
