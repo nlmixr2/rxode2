@@ -86,7 +86,7 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxPruneOperandPrec <- function(x) {
-  if (is.numeric(x) && length(x) == 1L && !is.na(x) && x < 0) {
+  if (typeof(x) %in% c("double", "integer") && length(x) == 1L && !is.na(x) && unclass(x) < 0) {
     return(14L)
   }
   if (!is.call(x) || !is.name(x[[1]])) {
@@ -125,20 +125,22 @@
     return(FALSE)
   }
   if (side == "u") {
-    return(.c < 14L)
+    # the grammar takes no sign or negation right after a sign
+    return(.c != 15L)
   }
   if (.c == 14L && side == "r") {
-    # a sign on the right takes only the operand that follows it
-    return(FALSE)
+    # a sign on the right takes only the operand that follows it, but the
+    # grammar wants a power after `^-` parenthesized
+    return(prec == 15L && is.call(x) && .rxPruneOperandPrec(x[[2]]) %in% 15L)
   }
   if (.c != prec) {
     return(.c < prec)
   }
-  if (prec == 9L) {
-    # comparisons do not associate
+  if (prec %in% c(9L, 15L)) {
+    # comparisons do not associate, nor does `^` in the grammar
     return(TRUE)
   }
-  if (prec %in% c(15L, 3L, 2L)) {
+  if (prec %in% c(3L, 2L)) {
     side == "l"
   } else {
     side == "r"

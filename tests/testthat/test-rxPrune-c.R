@@ -89,11 +89,16 @@ rxTest({
       list(quote(y^k), "y^-2"),
       list(quote(y^n), "y^-a"),
       list(quote(w^2), "(a^b)^2"),
-      list(quote(2^w), "2^a^b"),
+      list(quote(2^w), "2^(a^b)"),
+      list(quote(y^-w), "y^(-a^b)"),
+      list(quote(y^-p), "y^-(f+e)"),
       list(quote(y^p), "y^(f+e)"),
       list(quote(-p), "-(f+e)"),
       list(quote(-w), "-a^b"),
       list(quote(-r), "-(!(a))"),
+      list(quote(-n), "-(-a)"),
+      list(quote(-k), "-(-2)"),
+      list(quote(y - n), "y--a"),
       list(quote(o < y), "(a<b)<y"),
       list(quote(y == o), "y==(a<b)"),
       list(quote(r * y), "(!(a))*y"),
@@ -111,7 +116,10 @@ rxTest({
       expect_identical(.pruneC(.e), .r, info = deparse1(.e))
       if (!identical(.e[[1]], quote(`<-`))) {
         expect_equal(eval(str2lang(.r), .env), eval(.e, .env), info = .r)
+        .r <- paste0("z<-", .r)
       }
+      # the text is still rxode2
+      expect_error(rxGetModel(.r), NA, info = .r)
     }
   })
 

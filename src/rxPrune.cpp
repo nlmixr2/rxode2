@@ -368,13 +368,18 @@ int rxPruneOperandPrec(SEXP x) {
 bool rxPruneNeedParen(SEXP x, int prec, char side) {
   int c = rxPruneOperandPrec(x);
   if (c == 0) return false;
-  if (side == 'u') return c < 14;
-  // a sign on the right takes only the operand that follows it
-  if (c == 14 && side == 'r') return false;
+  // the grammar takes no sign or negation right after a sign
+  if (side == 'u') return c != 15;
+  // a sign on the right takes only the operand that follows it, but the
+  // grammar wants a power after `^-` parenthesized
+  if (c == 14 && side == 'r') {
+    return prec == 15 && TYPEOF(x) == LANGSXP &&
+           rxPruneOperandPrec(CADR(x)) == 15;
+  }
   if (c != prec) return c < prec;
-  // comparisons do not associate
-  if (prec == 9) return true;
-  if (prec == 15 || prec == 3 || prec == 2) return side == 'l';
+  // comparisons do not associate, nor does `^` in the grammar
+  if (prec == 9 || prec == 15) return true;
+  if (prec == 3 || prec == 2) return side == 'l';
   return side == 'r';
 }
 
