@@ -935,12 +935,12 @@
   the sum of two draws (#1783).
 
 ### Compilation
--- After a model using `lag(x, n)` was parsed, every model parsed later in the
+
+- After a model using `lag(x, n)` was parsed, every model parsed later in the
   session lost the `(double)` cast on the second and later arguments of its
   calls, so a user function such as `udf(x, 2)` received an integer where it
   reads a double.  The casts are now kept.
-
- A cached model library that exists but will not load (still being linked by
+- A cached model library that exists but will not load (still being linked by
   another process sharing `rxTempDir()`, or left empty) is now rebuilt, or
   waited for under the build lock, instead of failing with "something went
   wrong in compilation".  Libraries are linked to a private name and renamed
