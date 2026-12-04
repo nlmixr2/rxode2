@@ -530,18 +530,40 @@ static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const dou
       W[d * nBase + c] = (ti >= 0 && ti < lim) ? st[ti] : 0.0;
     }
 }
+// rk4sOutTerms' output block only: the companion's plain kernel (role 2, the same layout
+// with the other blocks 0) when registered, else the full companion; restored on exit
+struct rk4sOutRole {
+  rk4sVjp &p; const int f0;
+  explicit rk4sOutRole(rk4sVjp &p_) : p(p_), f0(p_.fixRole) {
+    if (f0 < 0 && !p.px && _rxAdjKern[2].kcall != NULL && _rxAdjKern[2].n == p.n) { p.fixRole = 2; p.kKey = -1; }
+  }
+  ~rk4sOutRole() { if (p.fixRole != f0) { p.fixRole = f0; p.kKey = -1; } }
+};
 // rk4sOutTerms' compact out kernel (role 2 with a map: its states' full companion
 // positions): only the states its output lines read and the output block itself are
 // loaded / stored per call
 struct rk4sOutCmp {
   std::vector<double> cb, cdb;
   std::vector<int> onC, gIdx, srcK, srcI;   // per kernel state: 0 constant, 1 Y, 2 Wy, 3 Wp
-  // false unless ko is a compact kernel for pv's companion (the same state count)
-  bool init(const rk4sVjp &pv, const rk4sKern &ko, int nBase, int nh, int gL) {
+  // ko is a compact kernel for pv's companion (the same state count)
+  static bool usable(const rk4sVjp &pv, const rk4sKern &ko) {
     bool cmp = pv.fixRole < 0 && !pv.px && ko.kcall != NULL && !ko.map.empty() && (int)ko.map.size() == ko.n &&
       ko.mapN == pv.n;
     for (int k = 0; cmp && k < ko.n; ++k) cmp = ko.map[k] >= 0 && ko.map[k] < pv.n;
-    if (!cmp) return false;
+    return cmp;
+  }
+  // kernel state k at full position f: evalW's inputs by position; any other state keeps
+  // the companion buffer's value
+  void source(const rk4sVjp &pv, int k, int f, int nBase, int nh) {
+    if (f < nBase) { srcK[k] = 1; srcI[k] = f; }
+    else if (f < 2 * nBase) cb[k] = 0.0;
+    else if (f >= pv.wO && f < pv.wO + nBase) { srcK[k] = 2; srcI[k] = f - pv.wO; }
+    else if (f >= pv.wO + nBase && f < pv.wO + nBase + nh) { srcK[k] = 3; srcI[k] = f - pv.wO - nBase; }
+    else cb[k] = pv.buf[f];
+  }
+  // false unless ko is usable
+  bool init(const rk4sVjp &pv, const rk4sKern &ko, int nBase, int nh, int gL) {
+    if (!usable(pv, ko)) return false;
     rxMemAssign(adjointSweep, cb, ko.n, 0.0); rxMemAssign(adjointSweep, cdb, ko.n, 0.0);
     rxMemAssign(adjointSweep, onC, ko.n, 1); rxMemAssign(adjointSweep, gIdx, gL, -1);
     rxMemAssign(adjointSweep, srcK, ko.n, 0); rxMemAssign(adjointSweep, srcI, ko.n, 0);
@@ -550,12 +572,7 @@ struct rk4sOutCmp {
       onC[k] = pv.onv[f];
       const int r = f - pv.gO;
       if (r >= 0 && r < gL) gIdx[r] = k;
-      // evalW's inputs by position; any other state keeps the companion buffer's value
-      if (f < nBase) { srcK[k] = 1; srcI[k] = f; }
-      else if (f < 2 * nBase) cb[k] = 0.0;
-      else if (f >= pv.wO && f < pv.wO + nBase) { srcK[k] = 2; srcI[k] = f - pv.wO; }
-      else if (f >= pv.wO + nBase && f < pv.wO + nBase + nh) { srcK[k] = 3; srcI[k] = f - pv.wO - nBase; }
-      else cb[k] = pv.buf[f];
+      source(pv, k, f, nBase, nh);
     }
     return true;
   }
@@ -591,15 +608,7 @@ static void rk4sOutTerms(rk4sVjp &pv, const rk4sAdjSt &A, rx_solving_options *op
                          const std::vector<int> &obsP, int nBase, const double *seed, double *po, double *jd) {
   const int nOut = pv.nOut, nh = pv.nh, nDir = A.pairNDir;
   std::vector<double> W((size_t)nDir * nBase);
-  // the companion's output block only: its plain kernel (role 2, the same layout with the
-  // other blocks 0) when registered, else the full companion
-  struct OutRole {
-    rk4sVjp &p; const int f0;
-    OutRole(rk4sVjp &p_) : p(p_), f0(p_.fixRole) {
-      if (f0 < 0 && !p.px && _rxAdjKern[2].kcall != NULL && _rxAdjKern[2].n == p.n) { p.fixRole = 2; p.kKey = -1; }
-    }
-    ~OutRole() { if (p.fixRole != f0) { p.fixRole = f0; p.kKey = -1; } }
-  } outRole(pv);
+  rk4sOutRole outRole(pv);
   // a compact out kernel (rk4sOutCmp): the inputs are the full layout's (as evalW sets
   // them), the g block is read back by map
   const rk4sKern &ko = _rxAdjKern[2];
