@@ -436,6 +436,33 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
   K = std::move(N);
   K.ok = !K.iv.empty();
 }
+// the generic loop's forward method m: a stiff family (its backward mirrors it); ros6 (32), iiic6 (35),
+// radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
+static void rkContFwdKind(rkContSink &S, int m) {
+  S.stiffFwd = m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108;
+  if ((m == 32 || m == 35 || m == 36) && !S.stg) S.coarse = true;
+}
+// the backward plug-in that walks this forward's own steps (fixed by the configuration and the method)
+static void rkContPlugPick(rkContSink &S, int kind, rx_solving_options *op0) {
+  for (int i = 0; i < 4 && _rkContPlugs[i] != NULL && S.H.plug == NULL; ++i) {
+    const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab, S.tc);
+    if (w <= 0) continue;
+    S.stg = _rkContPlugs[i]->stg;
+    S.H.xw = S.stg ? w + S.nb : w; S.H.plug = _rkContPlugs[i]; rxMemAssign(adjointSweep, S.xbuf, (size_t)w, 0.0); S.rec = kind == 0 && !S.nat && !S.stg;
+  }
+}
+// a seeded solve: the event record, the S-jump of the tangent states, and the kept solve to replay (if any)
+static void rkContSeededBegin(rkContSink &S, rx_solving_options *op, rx_solving_options_ind *ind, int solveid, t_dydt model,
+                              t_dydt src, int kind, rx_solve *rx) {
+  rkContEv &E = S.ev;
+  E.on = true; E.nb = S.nb; E.eff = rxEffNeq(ind, op); E.sub = solveid; E.sjE.fn = model;
+  rxMemAssign(adjointSweep, E.obsDose, (size_t)ind->n_all_times, 0); rxMemAssign(adjointSweep, E.recT, (size_t)ind->n_all_times, NAN);
+  if (ind->n_all_times > 0) rk4sSJumpLoad(op, ind, solveid, ind->all_times[0], E.eff, S.nb, op->adjNp, E.sj);
+  // a kept solve carries no S-jump of the tangent states: such a subject solves instead of replaying
+  if (!E.sj.on && !E.sj.rm) S.rep = rkContKeptFor(solveid, src, S.nb, kind, S.nat || kind == 2, rx, op, ind);
+  if (S.rep != NULL && (S.rep->H.xw != S.H.xw || S.rep->H.xtab != S.H.xtab)) S.rep = NULL;   // another plug-in record
+  if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
+}
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda; model: its dydt, for the
 // f around the events); false: nothing to record (the mode is off, or this is neither a seeded solve nor a plain solve
 // of the armed keep model).  A seeded solve looks up the kept solve of its subject; the S-jump of the tangent states
@@ -462,28 +489,10 @@ bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind,
   rkContSink &S = *rkContSinkRef();
   S.nb = nb; S.H.nb = nb; S.kind = kind; S.keep = keep; S.sid = solveid; S.model = src;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
-  if (_rkContBwdMode.load() == 2)   // the backward plug-in that walks this forward's own steps (fixed by the configuration and the method)
-    for (int i = 0; i < 4 && _rkContPlugs[i] != NULL && S.H.plug == NULL; ++i) {
-      const int w = _rkContPlugs[i]->recWidth(kind, op0, S.nb, S.nat, &S.H.xtab, S.tc);
-      if (w > 0) {
-        S.stg = _rkContPlugs[i]->stg;
-        S.H.xw = S.stg ? w + nb : w; S.H.plug = _rkContPlugs[i]; rxMemAssign(adjointSweep, S.xbuf, (size_t)w, 0.0); S.rec = kind == 0 && !S.nat && !S.stg;
-      }
-    }
-  if (seeded) {
-    rkContEv &E = S.ev;
-    E.on = true; E.nb = S.nb; E.eff = rxEffNeq(ind, op); E.sub = solveid; E.sjE.fn = model;
-    rxMemAssign(adjointSweep, E.obsDose, (size_t)ind->n_all_times, 0); rxMemAssign(adjointSweep, E.recT, (size_t)ind->n_all_times, NAN);
-    if (ind->n_all_times > 0) rk4sSJumpLoad(op, ind, solveid, ind->all_times[0], E.eff, S.nb, op->adjNp, E.sj);
-    // a kept solve carries no S-jump of the tangent states: such a subject solves instead of replaying
-    if (!E.sj.on && !E.sj.rm) S.rep = rkContKeptFor(solveid, src, nb, kind, S.nat || kind == 2, rx, op, ind);
-    if (S.rep != NULL && (S.rep->H.xw != S.H.xw || S.rep->H.xtab != S.H.xtab)) S.rep = NULL;   // another plug-in record
-    if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
-  }
+  if (_rkContBwdMode.load() == 2) rkContPlugPick(S, kind, op0);
+  if (seeded) rkContSeededBegin(S, op, ind, solveid, model, src, kind, rx);
   S.O = std::move(O);
-  { const int m = op0->stiff; S.stiffFwd = kind == 0 && (m == 13 || m == 31 || m == 32 || (m >= 33 && m <= 38) || m == 108);
-    // ros6 (32), iiic6 (35), radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
-    if (kind == 0 && (m == 32 || m == 35 || m == 36) && !S.stg) S.coarse = true; }
+  if (kind == 0) rkContFwdKind(S, op0->stiff);
   return true;
 }
 
@@ -1229,11 +1238,15 @@ static void rkContMarch(rkContBwd &B, double ta, double tb, double *z) {
 // neither decTol (3 .. 3000) nor the quadrature tolerance moves the step count), and the cheaper explicit pairs (Dormand-Prince
 // 5(4), Cash-Karp 5(4), Tsitouras 5(4), Bogacki-Shampine 3(2); 3-6 VJPs per step) need 1.5-30x the instructions at the same
 // gradient agreement with the forward sensitivities (callgrind, theo and qs4).
+static double rkContMaxAbs(const double *z, int n) {
+  double m = 0.0;
+  for (int j = 0; j < n; ++j) m = std::max(m, std::fabs(z[j]));
+  return m;
+}
 static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
   const int nz = B.nz;
   if ((int)B.K.size() < 12 * nz || (int)B.zn.size() < nz) { rxMemResize(adjointSweep, B.K, 12 * (size_t)nz); rxMemResize(adjointSweep, B.ys, (size_t)nz); rxMemResize(adjointSweep, B.zn, (size_t)nz); }
-  double m = 0.0;
-  for (int j = 0; j < B.nA; ++j) m = std::max(m, std::fabs(z[j]));
+  const double m = rkContMaxAbs(z, B.nA);
   B.dec = true; B.tf = _rkContDecTol; B.sc = m > 0.0 ? m : 1.0; B.step = B.i1 - 1;
   double t = tb, h = B.hg > 0.0 && B.hg < 1e299 ? std::min(B.hg, tb - ta) : (tb - ta) / 2.0;
   for (int guard = 0; t > ta && guard < 100000; ++guard) {
@@ -1260,110 +1273,165 @@ static void rkContMarchDec(rkContBwd &B, double ta, double tb, double *z) {
 // side); one LU of I - gamma h J_lam per step serves the three stages (linear: no Newton) and the quadrature
 // rows are solved by substitution.  Integrates z over [sa, sb]; false when the step count or the step
 // control runs out.
-static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
+// ROS3P's pieces.  The stage matrix I - g h J_lam of the lean system is block upper triangular (rkContPair::blkIdx): a
+// direction's tangent rows depend on that direction's rows only, so it is factored per block (x rows, then each direction)
+// instead of as one nA x nA matrix.  The block workspaces; the block count, 0 when the blocks are off.
+static int rkRos3BlkSetup(rkContBwd &B, int nA) {
+  const rkContPair *P = B.pr;
+  if (!(P != NULL && P->blkOk && nA == B.nB && B.nC == 1)) return 0;
+  const int nBlk = (int)P->blkOff.size() - 1;
+  size_t nl = 0; int mx = 0;
+  for (int b = 0; b < nBlk; ++b) { const int sz = P->blkOff[b + 1] - P->blkOff[b]; nl += (size_t)sz * sz; mx = std::max(mx, sz); }
+  rxMemResize(adjointSweep, B.bLu, nl); rxMemResize(adjointSweep, B.bV, (size_t)mx);
+  rxMemResize(adjointSweep, B.bPiv, (size_t)nA); rxMemResize(adjointSweep, B.bOwn, (size_t)nA);
+  for (int b = 0; b < nBlk; ++b) for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o) B.bOwn[P->blkIdx[o]] = b;
+  return nBlk;
+}
+// the zero blocks are exact zeros of the companion's output (else the dense LU)
+static bool rkRos3BlkStruct(const rkContBwd &B, const double *J, int nBlk, int nz, int nA) {
+  const rkContPair *P = B.pr;
+  for (int b = 1; b < nBlk; ++b)
+    for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
+      for (int j = 0; j < nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
+  return true;
+}
+static bool rkRos3BlkFactor(rkContBwd &B, const double *J, double gh, int nBlk, int nz) {
+  const rkContPair *P = B.pr;
+  size_t off = 0;
+  for (int b = 0; b < nBlk; ++b) {
+    const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
+    double *M = B.bLu.data() + off;
+    for (int r = 0; r < sz; ++r) for (int c = 0; c < sz; ++c) M[(size_t)r * sz + c] = (r == c) - gh * J[(size_t)P->blkIdx[o0 + c] * nz + P->blkIdx[o0 + r]];
+    if (!luFactor(M, sz, B.bPiv.data() + o0)) return false;
+    off += (size_t)sz * sz;
+  }
+  return true;
+}
+static void rkRos3BlkSolveOne(rkContBwd &B, double *k, int b) {
+  const rkContPair *P = B.pr;
+  size_t off = 0;
+  for (int c = 0; c < b; ++c) { const size_t sz = (size_t)(P->blkOff[c + 1] - P->blkOff[c]); off += sz * sz; }
+  const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
+  double *v = B.bV.data();
+  for (int r = 0; r < sz; ++r) v[r] = k[P->blkIdx[o0 + r]];
+  luSolve(B.bLu.data() + off, sz, B.bPiv.data() + o0, v);
+  for (int r = 0; r < sz; ++r) k[P->blkIdx[o0 + r]] = v[r];
+}
+// k = W^-1 k: the tangent blocks, then the x rows with the coupling moved to the right
+static void rkRos3BlkSolve(rkContBwd &B, const double *J, double *k, double gh, int nBlk, int nz, int nA) {
+  const rkContPair *P = B.pr;
+  for (int b = 1; b < nBlk; ++b) rkRos3BlkSolveOne(B, k, b);
+  for (int i = 0; i < P->blkOff[1]; ++i) {
+    double a = 0.0;
+    for (int j = P->blkOff[1]; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j];
+    k[i] += gh * a;
+  }
+  rkRos3BlkSolveOne(B, k, 0);
+}
+// J: the nz x nA lambda columns of the linear right-hand side at s, by unit-vector calls (the pair companion takes
+// costates on rows with a tangent only; the others stay zero); f0 = J z.  false when the right-hand side failed
+static bool rkRos3Jac(rkContBwd &B, double s, const double *z, double *J, double *ze, double *f0, int nz, int nA) {
+  std::fill(ze, ze + nz, 0.0);
+  for (int j = 0; j < nA; ++j) {
+    double *Jj = J + (size_t)j * nz;
+    if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
+    ze[j] = 1.0; rkContRhs(B, -s, ze, Jj); ze[j] = 0.0;
+    if (B.bad) return false;
+  }
+  for (int i = 0; i < nz; ++i) {
+    double a = 0.0;
+    for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j];
+    f0[i] = a;
+  }
+  return true;
+}
+// W = I - g h J_lam (nA x nA)
+static void rkRos3W(double *W, const double *J, double gh, int nz, int nA) {
+  for (int i = 0; i < nA; ++i)
+    for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - gh * J[(size_t)j * nz + i];
+}
+// r += c J kv
+static void rkRos3Jmul(double *r, const double *J, const double *kv, double c, int nz, int nA) {
+  for (int j = 0; j < nA; ++j) {
+    const double a = c * kv[j];
+    if (a == 0.0) continue;
+    for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i];
+  }
+}
+// k = (I - g h J)^-1 r: the lambda rows by the (block) LU, the quadrature rows by substitution
+static void rkRos3Solve(rkContBwd &B, const double *J, const double *r, double *k, double gh, int nBlk, int nz, int nA) {
+  std::copy(r, r + nz, k);
+  if (nBlk > 0) rkRos3BlkSolve(B, J, k, gh, nBlk, nz, nA);
+  else luSolve(B.W.data(), nA, B.piv.data(), k);
+  for (int i = nA; i < nz; ++i) {
+    double a = 0.0;
+    for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j];
+    k[i] = r[i] + gh * a;
+  }
+}
+// the order-3 solution into zt and the RMS error of the embedded order-2 one (all rows are error tested: ROS3P is not
+// stiffly accurate, so a quadrature row can drift)
+static double rkRos3Err(const rkContBwd &B, const double *z, const double *k1, const double *k2, const double *k3, double *zt, int nz) {
+  double err = 0.0;
+  for (int i = 0; i < nz; ++i) {
+    const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
+    zt[i] = zn;
+    const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
+    const double e = (k1[i] - k2[i]) / (3.0 * sk);
+    err += e * e;
+  }
+  return std::sqrt(err / nz);
+}
+// the three stages of one step of size h at s (nBlkOn: the block count when the blocks are on, else 0); 0: done,
+// 1: I - g h J_lam is singular, 2: the right-hand side failed
+static int rkRos3Stages(rkContBwd &B, double s, double h, const double *z, double *k1, double *k2, double *k3, int nBlkOn) {
   const int nz = B.nz, nA = B.nA;
   const double g = 0.7886751345948129, g2 = g - 1.0, g3 = -1.0773502691896258, G21 = -1.0, G31 = -g, G32 = g3;
+  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
+  double *J = B.Jc.data();
+  if (!rkRos3Jac(B, s, z, J, ze, f0, nz, nA)) return 2;   // f linear: f0 = J z_lam
+  const double d = 1e-3 * h;   // f_s by a forward difference in s
+  rkContRhs(B, -(s + d), z, ft);
+  for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
+  const int nBlk = nBlkOn > 0 && rkRos3BlkStruct(B, J, nBlkOn, nz, nA) ? nBlkOn : 0;
+  if (nBlk > 0) {
+    if (!rkRos3BlkFactor(B, J, g * h, nBlk, nz)) return 1;
+  } else {
+    rkRos3W(B.W.data(), J, g * h, nz, nA);
+    if (!luFactor(B.W.data(), nA, B.piv.data())) return 1;
+  }
+  for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
+  rkRos3Solve(B, J, r, k1, g * h, nBlk, nz, nA);
+  for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
+  rkContRhs(B, -(s + h), zt, f1);
+  for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
+  rkRos3Jmul(r, J, k1, h * G21, nz, nA);
+  rkRos3Solve(B, J, r, k2, g * h, nBlk, nz, nA);
+  for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
+  rkRos3Jmul(r, J, k1, h * G31, nz, nA); rkRos3Jmul(r, J, k2, h * G32, nz, nA);
+  rkRos3Solve(B, J, r, k3, g * h, nBlk, nz, nA);
+  return 0;
+}
+
+static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
+  const int nz = B.nz, nA = B.nA;
   rxMemResize(adjointSweep, B.ros, 9 * (size_t)nz); rxMemResize(adjointSweep, B.Jc, (size_t)nz * nA);
   rxMemResize(adjointSweep, B.W, (size_t)nA * nA); rxMemResize(adjointSweep, B.piv, (size_t)nA);
-  double *f0 = &B.ros[0], *f1 = f0 + nz, *ft = f1 + nz, *k1 = ft + nz, *k2 = k1 + nz, *k3 = k2 + nz, *r = k3 + nz, *zt = r + nz, *ze = zt + nz;
-  double *J = B.Jc.data(), *W = B.W.data();
-  // The stage matrix I - g h J_lam of the lean system is block upper triangular (rkContPair::blkIdx): a direction's tangent rows
-  // depend on that direction's rows only, so it is factored per block (x rows, then each direction) instead of as one nA x nA matrix.
-  const rkContPair *P = B.pr;
-  const bool blkOn = P != NULL && P->blkOk && nA == B.nB && B.nC == 1;
-  const int nBlk = blkOn ? (int)P->blkOff.size() - 1 : 0;
-  if (blkOn) {
-    size_t nl = 0; int mx = 0;
-    for (int b = 0; b < nBlk; ++b) { const int sz = P->blkOff[b + 1] - P->blkOff[b]; nl += (size_t)sz * sz; mx = std::max(mx, sz); }
-    rxMemResize(adjointSweep, B.bLu, nl); rxMemResize(adjointSweep, B.bV, (size_t)mx);
-    rxMemResize(adjointSweep, B.bPiv, (size_t)nA); rxMemResize(adjointSweep, B.bOwn, (size_t)nA);
-    for (int b = 0; b < nBlk; ++b) for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o) B.bOwn[P->blkIdx[o]] = b;
-  }
-  bool blkStep = false;
-  auto blkStruct = [&]() {   // the zero blocks are exact zeros of the companion's output (else the dense LU)
-    for (int b = 1; b < nBlk; ++b)
-      for (int o = P->blkOff[b]; o < P->blkOff[b + 1]; ++o)
-        for (int j = 0; j < nA; ++j) if (B.bOwn[j] != b && J[(size_t)j * nz + P->blkIdx[o]] != 0.0) return false;
-    return true;
-  };
-  auto blkLuOff = [&](int b) { size_t off = 0; for (int c = 0; c < b; ++c) { const size_t sz = (size_t)(P->blkOff[c + 1] - P->blkOff[c]); off += sz * sz; } return off; };
-  auto blkFactor = [&](double h) {
-    size_t off = 0;
-    for (int b = 0; b < nBlk; ++b) {
-      const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
-      double *M = B.bLu.data() + off;
-      for (int r = 0; r < sz; ++r) for (int c = 0; c < sz; ++c) M[(size_t)r * sz + c] = (r == c) - g * h * J[(size_t)P->blkIdx[o0 + c] * nz + P->blkIdx[o0 + r]];
-      if (!luFactor(M, sz, B.bPiv.data() + o0)) return false;
-      off += (size_t)sz * sz;
-    }
-    return true;
-  };
-  auto blkSolve = [&](double *k, double hh) {   // k = W^-1 k: the tangent blocks, then the x rows with the coupling moved to the right
-    auto solveBlock = [&](int b) {
-      const int o0 = P->blkOff[b], sz = P->blkOff[b + 1] - o0;
-      double *v = B.bV.data();
-      for (int r = 0; r < sz; ++r) v[r] = k[P->blkIdx[o0 + r]];
-      luSolve(B.bLu.data() + blkLuOff(b), sz, B.bPiv.data() + o0, v);
-      for (int r = 0; r < sz; ++r) k[P->blkIdx[o0 + r]] = v[r];
-    };
-    for (int b = 1; b < nBlk; ++b) solveBlock(b);
-    for (int i = 0; i < P->blkOff[1]; ++i) { double a = 0.0; for (int j = P->blkOff[1]; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] += g * hh * a; }
-    solveBlock(0);
-  };
-  auto rhs = [&](double s, const double *zz, double *ff) { rkContRhs(B, -s, zz, ff); };
+  double *k1 = &B.ros[3 * (size_t)nz], *k2 = k1 + nz, *k3 = k2 + nz, *zt = k3 + 2 * nz;
+  const int nBlkOn = rkRos3BlkSetup(B, nA);
   double s = sa, h = B.hgI > 0.0 ? B.hgI : sb - sa;
   if (h > sb - sa) h = sb - sa;
   const double eps = 16.0 * DBL_EPSILON * (1.0 + std::fabs(sb));
   int nrej = 0;
-  auto Jmul = [&](const double *kv, double c) {   // r += c J kv
-    for (int j = 0; j < nA; ++j) { const double a = c * kv[j]; if (a != 0.0) for (int i = 0; i < nz; ++i) r[i] += a * J[(size_t)j * nz + i]; }
-  };
-  auto solveK = [&](double *k, double hh) {   // k = (I - g hh J)^-1 r: lambda rows by the LU, the quadrature rows by substitution
-    std::copy(r, r + nz, k);
-    if (blkStep) blkSolve(k, hh); else luSolve(W, nA, B.piv.data(), k);
-    for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
-  };
   const long mx = 100000;
   for (long it = 0; s < sb - eps; ++it) {
     if (it >= mx || nrej > 60) return false;
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
-    std::fill(ze, ze + nz, 0.0);
-    for (int j = 0; j < nA; ++j) {   // (the pair companion takes costates on rows with a tangent only; the others stay zero)
-      double *Jj = J + (size_t)j * nz;
-      if (B.mode >= 2 && !B.pr->rowOk(j)) { std::fill(Jj, Jj + nz, 0.0); continue; }
-      ze[j] = 1.0; rhs(s, ze, Jj); ze[j] = 0.0;
-      if (B.bad) return false;
-    }
-    for (int i = 0; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * z[j]; f0[i] = a; }   // f linear: f0 = J z_lam
-    const double d = 1e-3 * h;   // f_s by a forward difference in s
-    rhs(s + d, z, ft);
-    for (int i = 0; i < nz; ++i) ft[i] = (ft[i] - f0[i]) / d;
-    blkStep = blkOn && blkStruct();
-    if (blkStep) { if (!blkFactor(h)) { h *= 0.25; ++nrej; continue; } }
-    else {
-      for (int i = 0; i < nA; ++i) for (int j = 0; j < nA; ++j) W[(size_t)i * nA + j] = (i == j) - g * h * J[(size_t)j * nz + i];
-      if (!luFactor(W, nA, B.piv.data())) { h *= 0.25; ++nrej; continue; }
-    }
-    for (int i = 0; i < nz; ++i) r[i] = h * f0[i] + g * h * h * ft[i];
-    solveK(k1, h);
-    for (int i = 0; i < nz; ++i) zt[i] = z[i] + k1[i];
-    rhs(s + h, zt, f1);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g2 * h * h * ft[i];
-    Jmul(k1, h * G21);
-    solveK(k2, h);
-    for (int i = 0; i < nz; ++i) r[i] = h * f1[i] + g3 * h * h * ft[i];
-    Jmul(k1, h * G31); Jmul(k2, h * G32);
-    solveK(k3, h);
-    double err = 0.0;
-    for (int i = 0; i < nz; ++i) {   // all rows are error tested: ROS3P is not stiffly accurate, so a quadrature row can drift
-      const double zn = z[i] + (2.0 * k1[i] + k3[i]) / 3.0;
-      zt[i] = zn;
-      const double sk = B.at[i] + B.rt[i] * std::max(std::fabs(z[i]), std::fabs(zn));
-      const double e = (k1[i] - k2[i]) / (3.0 * sk);
-      err += e * e;
-    }
-    err = std::sqrt(err / nz);
+    const int st = rkRos3Stages(B, s, h, z, k1, k2, k3, nBlkOn);
+    if (st == 2) return false;
+    if (st == 1) { h *= 0.25; ++nrej; continue; }
+    const double err = rkRos3Err(B, z, k1, k2, k3, zt, nz);
     if (!std::isfinite(err)) { h *= 0.1; ++nrej; continue; }
     const double fac = std::min(5.0, std::max(0.2, 0.9 * std::pow(std::max(err, 1e-10), -1.0 / 3.0)));
     if (err <= 1.0) { s += h; std::copy(zt, zt + nz, z); nrej = 0; h = std::max(hq, h * fac); }
