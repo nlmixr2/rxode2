@@ -1086,19 +1086,6 @@ static bool rkContReadsDoseHist(rkContSink &S, rx_solving_options_ind *ind, doub
   for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
   return false;
 }
-// whether the right-hand side reads time itself (t, an interpolated covariate): the second-order terms of a moving
-// lagged bolus (S-jump, pair rows) carry no df/dt
-static bool rkContReadsTime(rkContSink &S, rx_solving_options_ind *ind, double t) {
-  rkContEv &E = S.ev;
-  const int nb = S.nb;
-  if (E.sjE.fn == NULL) return false;
-  std::vector<double> y((size_t)nb, 0.0), f0((size_t)nb), f1((size_t)nb);
-  for (int i = 0; i < nb; ++i) y[i] = 1.0 + 0.37 * i;
-  E.sjE.modelF(ind, E.sub, E.eff, nb, t, y.data(), f0.data());
-  E.sjE.modelF(ind, E.sub, E.eff, nb, t + 1e-3 * (1.0 + fabs(t)), y.data(), f1.data());
-  for (int i = 0; i < nb; ++i) if (f0[i] != f1[i] && !(ISNAN(f0[i]) && ISNAN(f1[i]))) return true;
-  return false;
-}
 static void rkContDeclined(rx_solving_options *op, rx_solving_options_ind *ind, int nBase, int np, const char *why) {
   rk4sRefuse(op, ind, nBase, np, op->adjSensOff, why);
 }
@@ -1258,9 +1245,6 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     }
     if (rm || (moved && rkContReadsDoseHist(*S, ind, tEv0))) {
       rkContDeclined(op, ind, nBase, np, "continuous adjoint: a modeled lag with replace / multiply or tad() / tlast() / dose()"); return;
-    }
-    if (moved && (sjB != NULL || rk4sAdj().pairNDir > 0) && rkContReadsTime(*S, ind, tEv0)) {
-      rkContDeclined(op, ind, nBase, np, "continuous adjoint: second-order terms of a modeled lag with a time-dependent right-hand side"); return;
     }
   }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
