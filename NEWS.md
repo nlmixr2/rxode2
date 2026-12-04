@@ -26,11 +26,6 @@
   the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
   Hermite history of solvers without dense output includes `df/dt`.  Off by default;
   default solves are unchanged.
-- Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
-  a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
-  steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
-  takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
-  the same forward map).  Bounded to 256 MB; off unless armed.
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
