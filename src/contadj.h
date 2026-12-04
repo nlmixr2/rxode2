@@ -399,19 +399,9 @@ bool rkContNative(void) { return rkContSinkRef() != NULL && rkContSinkRef()->nat
 // it, and the converged event is noted from handleSS's hand-off (_adjSS*, par_solve.cpp: what the discrete fill reads)
 // together with its marker among the recorded events (type 8: ss = 1 replaces the state, 10: ss = 2 adds a regimen)
 void *rkContSsPause(void) { rkContSink *s = rkContSinkRef(); rkContSinkRef() = NULL; return s; }
-void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp) {
-  rkContSink *S = (rkContSink *)saved;
-  rkContSinkRef() = S;
-  if (S == NULL || !S->ev.on || S->ssBad != NULL) return;   // (a kept plain solve records no events)
-  int wh, cmt, wh100, whI, wh0;
-  getWh(getEvid(ind, ind->ix[rec]), &wh, &cmt, &wh100, &whI, &wh0);
-  const bool ss2 = wh0 == EVID0_SS2 || wh0 == EVID0_SS20;
-  if (!(ss2 || wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SSINF)) return;   // an ordinary dose (handled in the loop)
-  if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) { S->ssBad = "continuous adjoint: a steady state with a lag time"; return; }
-  if (_adjSSinfModeled != 0 || rxSsHoldMask() != NULL) { S->ssBad = "continuous adjoint: a steady state with a modeled rate/duration or ssCmt"; return; }
-  rkContSsEv E;
-  E.t = t; E.rec = rec; E.cmt = cmt; E.ss2 = ss2; E.neq0 = neq[0]; E.neq1 = neq[1];
-  const int n = neq[0];
+// the converged steady-state event E from handleSS's hand-off; non-NULL: why it is unsupported
+static const char *rkContSsFill(rkContSsEv &E, rx_solving_options_ind *ind, int rec, const double *yp, int n) {
+  const bool ss2 = E.ss2;
   if (_adjSSinfKind == 1) {
     E.kind = 1; E.cmt = _adjSSinfCmt; E.dur = _adjSSinfDur; E.dur2 = _adjSSinfDur2; E.rate = _adjSSinfRate; E.rate2 = _adjSSinfRate2;
     if (ss2) rxMemAssign(adjointSweep, E.z0, _adjSS2peak.begin(), _adjSS2peak.end()); else rxMemAssign(adjointSweep, E.z0, yp, yp + n);
@@ -425,8 +415,24 @@ void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec,
     E.kind = 0; E.ii = getIi(ind, ind->ix[rec]); rxMemResize(adjointSweep, E.z0, n);
     for (int j = 0; j < n; ++j) E.z0[j] = yp[j] - ind->solveSave[j];
     rxMemAssign(adjointSweep, E.ref, _adjSS2peak.begin(), _adjSS2peak.begin() + n);
-  } else { S->ssBad = "continuous adjoint: an unsupported steady-state dose"; return; }
-  if (E.kind == 1 && !(E.dur >= 0.0 && E.dur2 >= 0.0 && E.dur + E.dur2 > 0.0)) { S->ssBad = "continuous adjoint: an unsupported steady-state infusion"; return; }
+  } else return "continuous adjoint: an unsupported steady-state dose";
+  if (E.kind == 1 && !(E.dur >= 0.0 && E.dur2 >= 0.0 && E.dur + E.dur2 > 0.0)) return "continuous adjoint: an unsupported steady-state infusion";
+  return NULL;
+}
+void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp) {
+  rkContSink *S = (rkContSink *)saved;
+  rkContSinkRef() = S;
+  if (S == NULL || !S->ev.on || S->ssBad != NULL) return;   // (a kept plain solve records no events)
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, ind->ix[rec]), &wh, &cmt, &wh100, &whI, &wh0);
+  const bool ss2 = wh0 == EVID0_SS2 || wh0 == EVID0_SS20;
+  if (!(ss2 || wh0 == EVID0_SS || wh0 == EVID0_SS0 || wh0 == EVID0_SSINF)) return;   // an ordinary dose (handled in the loop)
+  if (wh0 == EVID0_SS0 || wh0 == EVID0_SS20) { S->ssBad = "continuous adjoint: a steady state with a lag time"; return; }
+  if (_adjSSinfModeled != 0 || rxSsHoldMask() != NULL) { S->ssBad = "continuous adjoint: a steady state with a modeled rate/duration or ssCmt"; return; }
+  rkContSsEv E;
+  E.t = t; E.rec = rec; E.cmt = cmt; E.ss2 = ss2; E.neq0 = neq[0]; E.neq1 = neq[1];
+  const char *why = rkContSsFill(E, ind, rec, yp, neq[0]);
+  if (why != NULL) { S->ssBad = why; return; }
   rkContEv &V = S->ev;
   rk4s_dose d; d.step = V.ord(t); d.cmt = E.cmt; d.amt = 0.0; d.type = ss2 ? 10 : 8; d.ev = (int)S->ss.size();
   V.doses.push_back(d); rxMemResize(adjointSweep, V.lagRow, V.doses.size() * (size_t)V.nb, R_NaN);
@@ -1110,7 +1116,7 @@ static void rkContRhs(rkContBwd &B, double t, const double *z, double *f) {
 // is negligible is far more demanding than anything it feeds into the gradient).
 // Only the costate block (the first nA entries) feeds the stages; the quadratures (mu, pairs) just accumulate the
 // stage values, so their stage vectors are never formed.
-static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
+static void rkContStages(rkContBwd &B, double t, double h, const double *z) {
   const int nB = B.nA, nz = B.nz;
   double *K = B.K.data(), *ys = B.ys.data();
   rkContRhs(B, t, z, K);
@@ -1122,6 +1128,19 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     }
     rkContRhs(B, t - DOP853_C[s] * h, ys, K + (size_t)s * nz);
   }
+}
+// the error scale *sk of row e; false: the row is not tested (the decoupled march tests the costate rows, atol scaled
+// by its size, and the quadrature rows quadErr selects)
+static bool rkContErrScale(const rkContBwd &B, int e, double z0, double z1, double *sk) {
+  const bool cost = e < B.nA, quad = e >= B.e0 && e < B.e1;
+  if (!(B.dec ? (cost || quad) : quad)) return false;
+  *sk = (B.dec && !cost ? 1.0 : B.tf) * (B.at[e] * (B.dec && cost ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z0), std::fabs(z1)));
+  return true;
+}
+static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
+  const int nz = B.nz;
+  double *K = B.K.data();
+  rkContStages(B, t, h, z);
   static const int J[8] = {0, 5, 6, 7, 8, 9, 10, 11};
   const double *kp[8];
   double b8[8], e8[8];
@@ -1133,9 +1152,8 @@ static double rkContStep(rkContBwd &B, double t, double h, const double *z) {
     double inc = 0.0, est = 0.0;
     for (int j = 0; j < 8; ++j) { inc += b8[j] * kp[j][e]; est += e8[j] * kp[j][e]; }
     zn[e] = z[e] + h * inc;
-    const bool cost = e < B.nA;   // the decoupled march tests the costate rows (atol scaled by its size) and the quadrature rows quadErr selects
-    if (!(B.dec ? (cost || (e >= B.e0 && e < B.e1)) : (e >= B.e0 && e < B.e1))) continue;
-    const double sk = (B.dec && !cost ? 1.0 : B.tf) * (B.at[e] * (B.dec && cost ? B.sc : 1.0) + B.rt[e] * std::max(std::fabs(z[e]), std::fabs(zn[e])));
+    double sk;
+    if (!rkContErrScale(B, e, z[e], zn[e], &sk)) continue;
     const double r5 = est / sk, r3 = (inc - DOP853_BHH[0] * k1[e] - DOP853_BHH[1] * k9[e] - DOP853_BHH[2] * k12[e]) / sk;
     e5 += r5 * r5; e3 += r3 * r3;
   }
