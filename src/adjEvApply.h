@@ -446,11 +446,16 @@ struct rk4sEvPairS {
     const rk4sEvRec *r = (sj != NULL && d.ev >= 0) ? &sj->recs[d.ev] : NULL;
     for (int b = 0; b < nDir; ++b) for (int a = 0; a <= b; ++a) {
       const int pa = pev->par(a), pb = pev->par(b);
-      if (pa < 0 || pb < 0) continue;
+      if (pa < 0 && pb < 0) continue;
       const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
       const double sa = r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
       const double sb = r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
-      row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * (d.pre * pev->Fdd(c0, pa, pb) + sa * pev->Fd(c0, pb) + sb * pev->Fd(c0, pa));
+      // a direction without an hvp parameter still moves x- through its tangent
+      double v = 0.0;
+      if (pa >= 0 && pb >= 0) v += d.pre * pev->Fdd(c0, pa, pb);
+      if (pb >= 0) v += sa * pev->Fd(c0, pb);
+      if (pa >= 0) v += sb * pev->Fd(c0, pa);
+      row[rk4sPairK(a, b, nDir)] += L[c0] * d.raw * v;
     }
   }
   // lagged bolus: the moving-time terms from the event record's z-+ and f(z-+)

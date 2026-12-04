@@ -159,9 +159,11 @@ struct rk4sSJump {
       else if (whI == EVIDF_INF_DUR) {                     // R = F R0
         if (F == 0.0) return false;
         ratio(dR / F, F, NULL, F1, F2, Q1, Q2, nw.R1, nw.R2);
-      } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = Q1; nw.R2 = Q2; }
-      else if (whI == EVIDF_MODEL_DUR_ON) {                // R = F A / Q
-        if (F == 0.0 || Qv == 0.0) return false;
+      } else if (whI == EVIDF_MODEL_RATE_ON) {
+        if (kindQ(c) != 1) return false;                   // Q is dur(c), not rate(c)
+        nw.R1 = Q1; nw.R2 = Q2;
+      } else if (whI == EVIDF_MODEL_DUR_ON) {              // R = F A / Q
+        if (kindQ(c) != 2 || F == 0.0 || Qv == 0.0) return false;
         ratio(dR * Qv / F, F, &Qv, F1, F2, Q1, Q2, nw.R1, nw.R2);
       } else return false;
       wins.push_back(nw);
@@ -321,8 +323,12 @@ extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS,
       sj.La[(size_t)a * nb + k] = REAL(laS)[a + (size_t)k * nA];
     }
   rxMemAssign(adjointSweep, sj.xs, INTEGER(xsS), INTEGER(xsS) + Rf_length(xsS));
+  const int c = Rf_asInteger(cS), ny = Rf_length(yS);
+  if (c < 0 || c >= nb) Rf_error("bad S-jump compartment");
+  for (int k : sj.xs) if (k < 0 || k >= nb) Rf_error("bad S-jump base state");
+  for (int t : sj.tan) if (t >= ny) Rf_error("bad S-jump tangent index");
   rxProtect pr;
   SEXP r = pr.protect(Rf_duplicate(yS));
-  sj.jump(Rf_asInteger(cS), Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
+  sj.jump(c, Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
   return r;
 }

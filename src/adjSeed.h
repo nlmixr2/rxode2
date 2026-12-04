@@ -1038,9 +1038,8 @@ static SEXP rk4sRowMat(rxProtect &pr, const double *x, int nr, int nc) {
 static SEXP rk4sVecList(rxProtect &pr, const std::vector<std::vector<double> > &v) {
   SEXP r = pr.protect(Rf_allocVector(VECSXP, (R_xlen_t)v.size()));
   for (size_t i = 0; i < v.size(); ++i) {
-    SEXP e = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
-    std::copy(v[i].begin(), v[i].end(), REAL(e));
-    SET_VECTOR_ELT(r, i, e);
+    SET_VECTOR_ELT(r, i, Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));  // protected through r
+    std::copy(v[i].begin(), v[i].end(), REAL(VECTOR_ELT(r, i)));
   }
   return r;
 }
@@ -1094,6 +1093,8 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   const int off = _rxAdjKFixOff[cSub];
   if (pass == 0) {
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
+    // the output seeds are copied into the engine's nObs x pairNOut buffer
+    if (outSeed && !_rxAdjKFixSeed.empty() && _rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
     rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
@@ -1587,6 +1588,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   assignFuns();
   // the scalar route's out / ok rows are indexed by solve id (the engine contract)
   const int npAll = S[0].np;
+  for (int i = 1; i < nsolve; ++i) if (S[i].np != npAll) Rf_error("every subject needs the same np");
   std::vector<double> outAll((size_t)nsolve * npAll, R_NaN);
   std::vector<int> okAll(nsolve, 0);
 #ifdef _OPENMP
