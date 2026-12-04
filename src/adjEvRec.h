@@ -242,12 +242,18 @@ static inline bool rxAdjSJumpIntsIn(SEXP v, int lo, R_xlen_t hi) {
     if (p[i] < lo || p[i] >= hi) return false;
   return true;
 }
+// true when tan / xs are integer (tan a matrix) and the rest are double
+static inline bool rxAdjSJumpTypesOk(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP fmS, SEXP fpS, SEXP yS) {
+  if (!Rf_isInteger(tanS) || !Rf_isMatrix(tanS) || !Rf_isInteger(xsS)) return false;
+  SEXP dbl[5] = {faS, laS, fmS, fpS, yS};
+  for (int i = 0; i < 5; ++i)
+    if (!Rf_isReal(dbl[i])) return false;
+  return true;
+}
 // type and dimension checks of the S-jump probe's arguments
 static inline void rxAdjSJumpProbeCheck(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, int c, SEXP fmS, SEXP fpS,
                                         SEXP yS) {
-  if (!Rf_isInteger(tanS) || !Rf_isMatrix(tanS) || !Rf_isInteger(xsS) || !Rf_isReal(faS) || !Rf_isReal(laS) ||
-      !Rf_isReal(fmS) || !Rf_isReal(fpS) || !Rf_isReal(yS))
-    (Rf_error)("bad S-jump types");
+  if (!rxAdjSJumpTypesOk(tanS, faS, laS, xsS, fmS, fpS, yS)) (Rf_error)("bad S-jump types");
   const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
   if (Rf_length(faS) != nA * nb || Rf_length(laS) != nA * nb || Rf_length(fmS) != nb || Rf_length(fpS) != nb)
     (Rf_error)("bad S-jump dimensions");
