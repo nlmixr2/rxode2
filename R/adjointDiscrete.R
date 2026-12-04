@@ -959,6 +959,7 @@
         .dlagLines,
         .drateLines,
         .dx0Lines,
+        if (.vjpOn && length(hvp)) .rxAdjointEvText(.model, .st, .iniEnv, .hasIni, hvp, calcSens),
         .carry$tail
       ),
       collapse = "\n"
@@ -1045,6 +1046,137 @@
       )
     }))
   )
+}
+
+#' Second-order event block of the pair sweep (lhs after the d(IC)/dp block)
+#'
+#' Emitted when a dosing modifier or initial value of a base state depends on an hvp
+#' parameter.  `rx__adjEv_h__` = -(1000 ns + nh) - 0.5 (marker), then per base state k:
+#' F, dF/dh_m, d2F/dh_m dh_n, dlag/dh_m, d2lag/dh_m dh_n, dx0/dh_m, d2x0/dh_m dh_n (m, n
+#' row-major), then per hvp parameter a 0/1 flag: a rate() or dur() reads it.
+#' With `cs` (the sweep parameters) a second block follows for the engine's jump of
+#' base-state tangents (S-jump): marker -(1000 ns + nh) - 0.25, K, the K 0-based states
+#' with f() or alag(), then per listed state d2F/dh_m dp_j and d2lag/dh_m dp_j (m, j
+#' row-major).
+#' With `cs` and `infus` a third block follows for infusion windows and moving dose times
+#' of states with f(), alag(), rate() or dur(): marker -(1000 ns + nh) - 0.125, K, the K
+#' 0-based states, then per state: kind (1 rate(), 2 dur(), else 0), F, Q (rate or dur),
+#' dF/dp_j, dlag/dp_j, dQ/dp_j, dQ/dh_m, d2Q/dh_m dh_n, d2Q/dh_m dp_j.
+#' @param infus emit the third block (a flag callers can test for)
+#' @return character vector of lhs lines, or NULL
+#' @noRd
+.rxAdjointEvText <- function(model, st, iniEnv, hasIni, hvp, cs = NULL, infus = TRUE) {
+  .dep <- .rxAdjointHvpDep(model, st, iniEnv, hasIni, hvp)
+  .mod <- function(.w, .s) get0(paste0("rx_", .w, "_", .s, "_"), envir = model, inherits = FALSE)
+  .is <- function(.w, .s) inherits(.mod(.w, .s), "Basic")
+  .isAny <- function(.s) any(vapply(c("f", "lag", "rate", "dur"), .is, logical(1), .s = .s))
+  # with cs and infus: also for modifiers that read only sweep parameters (the engine's
+  # window and event-record path)
+  .anyMod <- length(cs) && isTRUE(infus) && any(vapply(st, .isAny, logical(1)))
+  if (!any(.dep) && !.anyMod) {
+    return(NULL)
+  }
+  .nh <- length(hvp)
+  .ps <- lapply(.rxSEres(hvp), symengine::S)
+  .fr <- function(.e) {
+    .r <- rxode2::rxFromSE(.e)
+    if (is.null(.r) || !nzchar(.r)) "0" else .r
+  }
+  .blk <- function(.e) {
+    if (!inherits(.e, "Basic")) {
+      return(rep("0", .nh + .nh * .nh))
+    }
+    .d1 <- lapply(.ps, function(.p) symengine::D(.e, .p))
+    c(vapply(.d1, .fr, ""), unlist(lapply(.d1, function(.d) vapply(.ps, function(.p) .fr(symengine::D(.d, .p)), ""))))
+  }
+  .v <- sprintf("%.1f", -(1000 * length(st) + .nh) - 0.5)
+  for (k in seq_along(st)) {
+    .f <- .mod("f", st[k])
+    .x <- if (hasIni[k]) get0(st[k], envir = iniEnv, inherits = FALSE)
+    .v <- c(.v, if (inherits(.f, "Basic")) .fr(.f) else "1", .blk(.f), .blk(.mod("lag", st[k])), .blk(.x))
+  }
+  .rd <- vapply(
+    .ps,
+    function(.p) {
+      any(vapply(
+        st,
+        function(.s) {
+          any(vapply(
+            c("rate", "dur"),
+            function(.w) {
+              .is(.w, .s) && !identical(.fr(symengine::D(.mod(.w, .s), .p)), "0")
+            },
+            logical(1)
+          ))
+        },
+        logical(1)
+      ))
+    },
+    logical(1)
+  )
+  .v <- c(.v, as.character(as.integer(.rd)))
+  if (length(cs)) {
+    .pc <- lapply(.rxSEres(cs), symengine::S)
+    .ks <- which(vapply(st, function(.s) .is("f", .s) || .is("lag", .s), logical(1)))
+    .x2 <- function(.e) {
+      if (!inherits(.e, "Basic")) {
+        return(rep("0", .nh * length(.pc)))
+      }
+      unlist(lapply(.ps, function(.h) {
+        .d <- symengine::D(.e, .h)
+        vapply(.pc, function(.p) .fr(symengine::D(.d, .p)), "")
+      }))
+    }
+    .v <- c(
+      .v,
+      sprintf("%.2f", -(1000 * length(st) + .nh) - 0.25),
+      as.character(length(.ks)),
+      as.character(.ks - 1L),
+      unlist(lapply(.ks, function(k) c(.x2(.mod("f", st[k])), .x2(.mod("lag", st[k])))))
+    )
+    if (isTRUE(infus)) {
+      .kw <- which(vapply(st, .isAny, logical(1)))
+      .d1 <- function(.e, .ps) {
+        if (!inherits(.e, "Basic")) {
+          return(rep("0", length(.ps)))
+        }
+        vapply(.ps, function(.p) .fr(symengine::D(.e, .p)), "")
+      }
+      .v <- c(
+        .v,
+        sprintf("%.3f", -(1000 * length(st) + .nh) - 0.125),
+        as.character(length(.kw)),
+        as.character(.kw - 1L),
+        unlist(lapply(.kw, function(k) {
+          .q <- if (.is("rate", st[k])) .mod("rate", st[k]) else .mod("dur", st[k])
+          .f <- .mod("f", st[k])
+          c(
+            if (.is("rate", st[k])) {
+              "1"
+            } else if (.is("dur", st[k])) {
+              "2"
+            } else {
+              "0"
+            },
+            if (inherits(.f, "Basic")) .fr(.f) else "1",
+            if (inherits(.q, "Basic")) .fr(.q) else "0",
+            .d1(.f, .pc),
+            .d1(.mod("lag", st[k]), .pc),
+            .d1(.q, .pc),
+            .d1(.q, .ps),
+            unlist(lapply(.ps, function(.h) {
+              if (!inherits(.q, "Basic")) {
+                return(rep("0", .nh))
+              }
+              .d1(symengine::D(.q, .h), .ps)
+            })),
+            .x2(.q)
+          )
+        }))
+      )
+    }
+  }
+  sprintf("rx__adjEv_%d__=%s", seq_along(.v) - 1L, .v)
 }
 
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
@@ -2096,7 +2228,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .ret
 }
 
-#' Continuous seeded adjoint: switch and tolerance of its backward
+#' Continuous seeded adjoint: switch, tolerance and backward method
 #'
 #' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
 #' solver the user chose, unchanged, and reverses it with the continuous adjoint
@@ -2105,10 +2237,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' interpolation of the accepted step points of every other solver; ros6, iiic6 and
 #' radauiia5 take steps too long for it and decline) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
+#' solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+#' reversed (`.rxContAdjCovers()`); delay, `mtime()`, `linCmt()`, a modeled `alag()` with
+#' `tad()` / `tlast()` / `dose()` or with replace / multiply (`evid` 5 / 6), and the other cases it
+#' does not list decline the subject with one message.  With the switch off the
 #' expansion is solved forward only, as before.
+#'
+#' The backward method is fixed by this configuration and the forward's method, never
+#' chosen while solving.  With `backward = "retrace"` (the default) a forward that is an
+#' explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also
+#' records the stage arguments of its steps and the backward retraces them (the exact
+#' adjoint of the computed steps: it equals the generic walk to the tolerance, in less
+#' time); every other forward takes the generic
+#' walk.  `backward = "generic"` always takes the generic walk.  A forward whose steps
+#' the retrace cannot walk declines the subject with one message.
 #'
 #' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
 #' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
@@ -2121,17 +2263,27 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
 #'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
 #'   forward tolerance); `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
+#' @param backward `"retrace"` or `"generic"`; `NULL` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`, `backward`
+#'   (`2` retrace, `1` generic)
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
+.rxContAdj <- function(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+) {
+  .bw <- if (is.null(backward)) NULL else c(generic = 1L, retrace = 2L)[[match.arg(backward, c("retrace", "generic"))]]
   .Call(
     `_rxode2_rxContAdj`,
     if (is.null(mode)) NULL else as.integer(mode),
     as.double(tolFac),
     as.integer(quadErr),
     as.double(decTol),
+    .bw,
     PACKAGE = "rxode2"
   )
 }
@@ -2222,7 +2374,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       if (.jj > .nS && .jj <= length(.st)) {
         return(0L)
       } # a leading row reads a trailing state
-      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      # indexed over the leading states and the parameters, so nLead matches the smaller model
+      .kj <- if (.jj <= .nS) .jj else .nS + .jj - length(.st)
+      .k <- paste0("jac:", (.ji - 1L) * (.nS + length(.par)) + .kj)
       if (!is.null(.root[[.k]])) {
         return(0L)
       }
@@ -2499,3 +2653,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   invisible(NULL)
 }
+
+#' What the continuous seeded adjoint covers, for callers that route on it
+#'
+#' @return character: `"events"` (bolus F / lag, modeled and data rate / dur, replace /
+#'   multiply, resets, eta in a dosing modifier or initial value) and `"ss"` (`ss = 1` /
+#'   `2`); a subject it still cannot reverse is declined with one message
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdjCovers <- function() c("events", "ss")
