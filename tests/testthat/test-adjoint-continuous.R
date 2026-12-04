@@ -255,9 +255,9 @@ rxTest({
     expect_equal(.r$ok, 0L)
   })
 
-  test_that("continuous adjoint: only F swept, constant coefficients (the VJP body is constants)", {
-    # the swept parameter enters through f() only: the VJP companion is a constant-coefficient system, which
-    # rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
+  test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
+    # the swept parameter enters through a(0) only (a modeled f() declines here): the VJP companion is a
+    # constant-coefficient system, which rxOptExpr() once turned from (1)*a into -a (optExpression = TRUE)
     .mods <- c(
       "d/dt(a) = -a\nd/dt(b) = a - b\nd/dt(c) = b - 0.5*c",
       "d/dt(a) = -2*a\nd/dt(b) = 2*a - 1*b\nd/dt(c) = 1*b - 0.5*c",
@@ -271,7 +271,7 @@ rxTest({
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     for (.i in seq_along(.mods)) {
-      .txt <- paste0("f(a) = exp(lF)\n", .mods[.i])
+      .txt <- paste0("a(0) = exp(lF)\n", .mods[.i])
       .st <- rxStateOde(rxode2(.txt))
       .prm <- c(lF = log(0.8))
       .ev <- as.data.frame(et(amt = 1, cmt = "a") |> et(amt = 0.5, cmt = "a", time = 5) |> et(seq(1, 20, by = 1.7)))
@@ -303,5 +303,86 @@ rxTest({
         expect_equal(as.numeric(.r$grad), .ref, tolerance = 1e-6, info = paste(.i, .opt))
       }
     }
+  })
+
+  # one-subject seeded continuous gradient and its finite-difference reference
+  .seedOne <- function(txt, cs, prm, ev, cv, method = "dop853", ...) {
+    .x <- .rxAdjointExpand(txt, cs, slots = FALSE, vjp = TRUE, jac = FALSE)
+    .mod <- rxode2(.x$text)
+    .vj <- .rxAdjointVjpModel(.mod, .x$vjpText)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .rxAdjointSeeded(.mod, prm, ev, list(cv), .x$np, method = method, vjp = .vj, ...)
+  }
+  .fdOne <- function(txt, cs, prm, ev, cv) {
+    .st <- rxStateOde(rxode2(txt))
+    .f <- .adjFd(txt, ev, prm, cs)
+    vapply(
+      cs,
+      function(p) {
+        sum(vapply(
+          seq_along(.st),
+          function(j) sum(cv[, j] * .f[[paste0("rx__sens_", .st[j], "_BY_", p, "__")]][seq_len(nrow(cv))]),
+          0
+        ))
+      },
+      0
+    )
+  }
+
+  test_that("continuous adjoint: the initial condition at a reset reads the reset record's covariates", {
+    .txt <- "x(0) = exp(lp) * WT\nd/dt(x) = -0.3*x"
+    .ev <- data.frame(
+      id = 1,
+      time = c(0, 1, 2, 3, 4),
+      evid = c(0, 0, 3, 0, 0),
+      amt = 0,
+      cmt = 1,
+      WT = c(2, 2, 3, 3, 3)
+    )
+    .prm <- c(lp = log(1.5))
+    .cv <- matrix(1, 4, 1)
+    .r <- .seedOne(.txt, "lp", .prm, .ev, .cv)
+    expect_equal(.r$ok, 1L)
+    expect_equal(as.numeric(.r$grad), unname(.fdOne(.txt, "lp", .prm, .ev, .cv)), tolerance = 1e-6)
+  })
+
+  test_that("continuous adjoint: cvode with observations inside one step", {
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lk)*central"
+    .prm <- c(lka = log(1.2), lk = log(0.2))
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(0.5, 0.51, 0.52, 1, 1.001, 1.002, 5, 5.01, 20)))
+    .ev$id <- 1L
+    .cv <- matrix(1, 9, 2)
+    .r <- .seedOne(.txt, c("lka", "lk"), .prm, .ev, .cv, method = "cvode", atol = 1e-9, rtol = 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_equal(as.numeric(.r$grad), unname(.fdOne(.txt, c("lka", "lk"), .prm, .ev, .cv)), tolerance = 1e-6)
+  })
+
+  test_that("continuous adjoint: lsoda recording keeps the interval's maxsteps limit", {
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lk)*central"
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 5, 20)))
+    .ev$id <- 1L
+    # as the plain solve: excess work fails the subject
+    expect_error(
+      suppressWarnings(.seedOne(
+        .txt,
+        c("lka", "lk"),
+        c(lka = log(1.2), lk = log(0.2)),
+        .ev,
+        matrix(1, 3, 2),
+        method = "lsoda",
+        maxsteps = 3
+      )),
+      "could not solve"
+    )
+  })
+
+  test_that("continuous adjoint: a compartment turn-off declines", {
+    .ev <- data.frame(id = 1, time = c(0, 1, 2, 3), evid = c(0, 2, 1, 0), amt = c(0, 0, 10, 0), cmt = c(1, -1, 1, 1))
+    .msg <- capture.output(
+      .r <- suppressWarnings(.seedOne("x(0) = exp(lp)\nd/dt(x) = 0", "lp", c(lp = 0), .ev, matrix(1, 2, 1))),
+      type = "message"
+    )
+    expect_equal(.r$ok, 0L)
   })
 })
