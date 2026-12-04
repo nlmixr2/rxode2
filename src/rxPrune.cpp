@@ -356,6 +356,8 @@ int rxPruneOperandPrec(SEXP x) {
   if (TYPEOF(x) != LANGSXP || TYPEOF(CAR(x)) != SYMSXP) return 0;
   const char *op = CHAR(PRINTNAME(CAR(x)));
   int n = Rf_length(x);
+  // pruned into assignments, which bind loosest
+  if (strcmp(op, "if") == 0) return 1;
   // a one-statement block is written as its statement
   if (n == 2 && strcmp(op, "{") == 0) return rxPruneOperandPrec(CADR(x));
   if (n == 2) {

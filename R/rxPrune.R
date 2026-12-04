@@ -93,6 +93,10 @@
     return(NA_integer_)
   }
   .op <- as.character(x[[1]])
+  if (.op == "if") {
+    # pruned into assignments, which bind loosest
+    return(1L)
+  }
   if (.op == "{" && length(x) == 2L) {
     # a one-statement block is written as its statement
     return(.rxPruneOperandPrec(x[[2]]))

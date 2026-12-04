@@ -150,6 +150,9 @@ rxTest({
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
     expect_identical(.r, "(x<-1)+(x<-(k)*(2)+(1-((k)))*(x))")
     expect_identical(.pruneC(.e), .r)
+    .e <- substitute(l + r, list(l = quote(x <- 1), r = quote(if (k) x <- 2)))
+    expect_identical(.rxPrune(.e, envir = new.env(), strAssign = list()), .r)
+    expect_identical(.pruneC(.e), .r)
   })
 
   test_that("pruning a model built with bquote() keeps the grouping (#2131)", {
