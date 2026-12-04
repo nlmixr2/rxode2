@@ -10,10 +10,11 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
-  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
-  hess = FALSE
+  hess = FALSE,
+  vjpCols = 1L,
+  jac = TRUE
 )
 }
 \arguments{
@@ -28,10 +29,6 @@ solve writes; \code{FALSE} for the seeded scalar adjoint
 \item{vjp}{also return \code{vjpText}, the vector-Jacobian-product companion
 (see \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}}); \code{NULL} for delay models.}
 
-\item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with \code{vjp = TRUE},
-\code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
-needs the companion.  The returned \code{jac} says which was built.}
-
 \item{hvp}{parameter names (need not be in \code{calcSens}) for the second-order
 (Hessian-, Jacobian-vector-product) block of the \code{vjp} companion, used by
 the pair quadratures of \code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}.}
@@ -44,12 +41,19 @@ Hessian-vector products to the companion.}
 \code{hvp}) as companion outputs \verb{rx__hessO_<a>_<b>__} (upper triangle).  An
 integer keeps only the leading \code{hess} base states and also returns
 \code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
+
+\item{vjpCols}{with \code{vjp}, an integer above 1 also returns \code{vjpKText}, the VJP companion
+with that many costate columns (one kernel call transposes a stage for all of them).}
+
+\item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with \code{vjp = TRUE},
+\code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
+needs the companion.  The returned \code{jac} says which was built.}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
 \code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
 \code{dx0Off} (the initial-condition derivative block, -1 if none), \code{vjpText},
-\code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
+\code{vjpKText}, \code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
 }
 \description{
 Exposes the state Jacobian \code{F_X = dF/dy} and parameter forcing
