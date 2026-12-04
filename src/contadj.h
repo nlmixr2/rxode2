@@ -227,6 +227,10 @@ static inline rkContSink *&rkContSinkRef() {
   return t >= 0 && t < RXADJ_SLOTS ? _rkSinkSlot[t] : _rkSinkNone;
 }
 
+// the model ind_dop() names for the ind_dop0() it calls (NULL: the installed model), per thread slot
+static t_dydt _rkDopModelSlot[RXADJ_SLOTS] = {NULL};
+void rkContDopModelSet(t_dydt m) { if (rkContSlotOk()) _rkDopModelSlot[rk4sAdjTid()] = m; }
+t_dydt rkContDopModel(void) { return rkContSlotOk() ? _rkDopModelSlot[rk4sAdjTid()] : NULL; }
 bool rkContRecOn(void) { return rkContModeOn() && rkContSinkRef() != NULL; }   // the mode test first: a plain solve never looks up its slot
 void rkContDrop(void) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
 
