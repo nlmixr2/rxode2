@@ -281,10 +281,10 @@ rxTest({
   })
 
   # the retrace backward carries steady-state doses exactly like the generic walk (the period histories take the generic row)
-  test_that("continuous adjoint steady state: the retrace backward equals the generic walk (dop853, rk4)", {
+  test_that("continuous adjoint steady state: the retrace backward equals the generic walk (dop853, rk4, dop54)", {
     skip_if_not_installed("symengine")
     on.exit(.rxContAdj(backward = "retrace"))
-    for (.meth in c("dop853", "rk4")) {
+    for (.meth in c("dop853", "rk4", "dop54")) {
       for (.nm in names(.cases)) {
         .ev <- .cases[[.nm]][[2]]
         .mn <- .cases[[.nm]][[1]]

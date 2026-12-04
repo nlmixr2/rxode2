@@ -452,6 +452,16 @@ static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_
   }
   return t;
 }
+// A sampled subject's locf / nocb covariate at an end of the step a
+// continuous adjoint's backward is evaluating: the side the forward read it
+// from (rxStepCovSide() while integrating to the record).
+static inline int rxAdjStepCovSide(double t, int is_locf, rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  if (op->stiff >= 200 || rxAdjStepT0 == rxAdjStepT1 || !rxIsNA(ind->ssTime)) return 0;
+  if (is_locf == 1 && isSameTimeOp(t, rxAdjStepT1)) return -1;
+  if (is_locf == 2 && isSameTimeOp(t, rxAdjStepT0)) return 1;
+  return 0;
+}
 
 // Covariate k of a sampled subject just before (side < 0) or just after
 // (side > 0) time t: its value at its last data time before t, or at its first
@@ -1103,8 +1113,10 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
             // Use the same methodology as approxfun.  Don't need to reset ME
             // because solver doesn't use the times in-between.  The donor's
             // data times can fall inside an interval, so an adjoint method
-            // keeps reading at t (not rxAdjStepCovTime()).
+            // keeps reading at t (not rxAdjStepCovTime()); a continuous
+            // adjoint backward reads a step end from the forward's side.
             int side = rxStepCovSide(t, is_locf, idx, ind, op);
+            if (side == 0) side = rxAdjStepCovSide(t, is_locf, ind, op);
             ind->par_ptr[op->par_cov[k]-1] = (side == 0) ?
               rxApproxCovData(t, k, is_locf, op, indSample) :
               rxApproxCovDataSide(t, k, is_locf, side, op, indSample);
