@@ -1512,16 +1512,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
+    # built in a directory of its own and renamed into place, so a process sharing
+    # rxTempDir() never sees (or loads) a half-written library
+    .bdir <- tempfile("rxkb_", .dir)
+    dir.create(.bdir)
     .files <- vapply(
       .all,
       function(.x) {
-        .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
+        .f <- file.path(.bdir, paste0(.x$pre, .lmd, ".c"))
         writeLines(.x$src, .f)
         basename(.f)
       },
       character(1)
     )
-    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.dir, "Makevars"))
+    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.bdir, "Makevars"))
     # long straight-line code: -O1 compiles faster and runs as fast as -O3
     .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.op), add = TRUE)
@@ -1531,14 +1535,21 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       Sys.setenv(R_MAKEVARS_USER = .mk)
       on.exit(if (is.na(.om)) Sys.unsetenv("R_MAKEVARS_USER") else Sys.setenv(R_MAKEVARS_USER = .om), add = TRUE)
     }
-    .old <- setwd(.dir)
+    .old <- setwd(.bdir)
     on.exit(setwd(.old), add = TRUE)
+    # (after the working directory is restored)
+    on.exit(unlink(.bdir, recursive = TRUE), add = TRUE)
     .out <- suppressWarnings(system2(
       file.path(R.home("bin"), "R"),
       c("CMD", "SHLIB", "-o", basename(.dll), .files),
       stdout = TRUE,
       stderr = TRUE
     ))
+    .tmp <- file.path(.bdir, basename(.dll))
+    # (another process may have put the same library in place first)
+    if (file.exists(.tmp) && !file.exists(.dll)) {
+      file.rename(.tmp, .dll)
+    }
     if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
   .b <- list(
@@ -1908,16 +1919,21 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
-  if (!is.null(passes)) {
-    # every set shares the first set's per-subject row offsets
-    .same <- vapply(
-      unlist(passes, recursive = FALSE),
-      function(.set) length(.set) == length(.nObs) && all(vapply(.set, nrow, integer(1)) == .nObs),
-      logical(1)
+  # the engine slices every set with the first set's subject rows
+  if (
+    !is.null(passes) &&
+      any(vapply(
+        passes,
+        function(.p) {
+          any(vapply(.p, function(.s) !identical(vapply(.s, nrow, integer(1)), .nObs), logical(1)))
+        },
+        logical(1)
+      ))
+  ) {
+    stop(
+      "every cover set needs the same subjects and observation rows as the first: the same rows per subject",
+      call. = FALSE
     )
-    if (!all(.same)) {
-      stop("every cover set needs the same subjects and observation rows as the first", call. = FALSE)
-    }
   }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
@@ -1960,11 +1976,14 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     if (!is.null(pairs$outSeed)) {
       .os <- .one(pairs$outSeed)
       if (
-        length(.os) != length(.nObs) ||
+        length(.os) != length(cover) ||
           any(vapply(.os, nrow, integer(1)) != .nObs) ||
           any(vapply(.os, ncol, integer(1)) != .dim[3])
       ) {
-        stop(sprintf("'pairs$outSeed' needs one nObs x %d matrix per subject", .dim[3]), call. = FALSE)
+        stop(
+          sprintf("'pairs$outSeed' needs one matrix per subject, its cover's rows by %d columns", .dim[3]),
+          call. = FALSE
+        )
       }
       .seed <- as.double(unlist(lapply(.os, function(m) as.vector(t(m)))))
     }
@@ -2004,11 +2023,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .gotK <- TRUE
     .r <- .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")
     .nsub <- length(cover)
-    .g <- array(.r$grad, c(as.integer(np), .nsub, sum(lengths(passes))))
+    .g <- .r$grad
+    .sz <- as.integer(np) * .nsub
     .ko <- cumsum(c(0L, lengths(passes)))
     .r$grad <- lapply(seq_along(passes), function(.p) {
       lapply(seq_along(passes[[.p]]), function(.k) {
-        t(matrix(.g[seq_len(as.integer(np)), seq_len(.nsub), .ko[.p] + .k], as.integer(np), .nsub))
+        t(matrix(.g[(.ko[.p] + .k - 1L) * .sz + seq_len(.sz)], as.integer(np), .nsub))
       })
     })
     if (!is.null(vjp)) {

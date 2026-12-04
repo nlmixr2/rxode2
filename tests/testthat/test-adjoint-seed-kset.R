@@ -195,10 +195,37 @@ rxTest({
       method = "dop853"
     )
     expect_equal(.r$ok, c(0L, 0L))
+    # no engine called the seed callback (as without passes)
+    expect_equal(.r$nObs, c(-1L, -1L))
     expect_true(all(is.na(unlist(.r$grad))))
     expect_equal(.r$vjpUsed, 0L)
     # the companion registration is undone
     expect_equal(.unreg(), 0L)
+  })
+
+  test_that(".rxAdjointSeeded refuses cover sets and output seeds of another shape", {
+    .cv <- lapply(.cov[1:2], function(l) lapply(l[1:2], as.matrix))
+    # same total rows, but one row moved from subject 1 to subject 2
+    .bad <- .cv
+    .bad[[2]][[1]] <- .bad[[2]][[1]][-1, , drop = FALSE]
+    .bad[[2]][[2]] <- rbind(.bad[[2]][[2]], .bad[[2]][[2]][1, ])
+    .ev2 <- .ev[.ev$id %in% 1:2, ]
+    expect_error(
+      .rxAdjointSeeded(.m, .prm, .ev2, NULL, 3L, passes = list(.bad), method = "dop853"),
+      "same rows per subject"
+    )
+    expect_error(
+      .rxAdjointSeeded(
+        .m,
+        .prm,
+        .ev2,
+        .cv[[1]],
+        3L,
+        pairs = list(tan = c(0L, -1L), par = 0L, outSeed = lapply(.cv[[1]], function(m) cbind(m, m))),
+        method = "dop853"
+      ),
+      "outSeed"
+    )
   })
 
   test_that("the companion's output block at the observed states matches finite differences", {

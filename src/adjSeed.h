@@ -192,7 +192,15 @@ extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
 }
 extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn);
 // per-thread kernel state: the parameters the contexts were set for
-struct rk4sKernState { std::vector<double> par, kpar, z, hz; int which = -1; const void *ind = NULL, *kf = NULL; double shift = 0.0; bool cst = false; };
+// (gen, epoch: the solve's generation and the subject's epoch it was filled in, so a
+// new solve or subject initialization refills it)
+struct rk4sKernState {
+  std::vector<double> par, kpar, z, hz;
+  int which = -1, gen = -1, epoch = -1;
+  const void *ind = NULL, *kf = NULL;
+  double shift = 0.0;
+  bool cst = false;
+};
 // one per role: the roles a sweep alternates between (VJP and pair companions in one step)
 // keep their parameters (each kernel has its own per-thread context)
 // slot table (no thread-local storage): this thread's state of each role
@@ -223,14 +231,17 @@ static bool rk4sCovConst(rx_solving_options_ind *ind, rx_solve *rx, const rk4sKe
 static inline void rk4sKernPrep(int which, rx_solving_options_ind *ind, int cSub, double t, const int *on) {
   const rk4sKern &k = _rxAdjKern[which];
   rk4sKernState &S = rk4sKst(which);
-  // constant parameters within this subject solve (the cache resets per solve)
-  if (S.cst && S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift) return;
-  _update_par_ptr(t, (unsigned int)cSub, getRxSolve_(), ind->idx);
+  rx_solve *rx = getRxSolve_();
+  // constant parameters within this subject solve (a new solve or subject start refills)
+  const bool same = S.which == which && S.ind == ind && S.kf == (const void *)k.kcall &&
+    S.shift == ind->curShift && S.gen == rx->subjConstGen && S.epoch == ind->subjConstEpoch;
+  if (S.cst && same) return;
+  _update_par_ptr(t, (unsigned int)cSub, rx, ind->idx);
   const double *pp = ind->par_ptr;
-  if (S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift &&
-      (int)S.par.size() == k.npar && std::equal(pp, pp + k.npar, S.par.begin())) return;
+  if (same && (int)S.par.size() == k.npar && std::equal(pp, pp + k.npar, S.par.begin())) return;
   S.which = which; S.ind = ind; S.kf = (const void *)k.kcall; S.shift = ind->curShift;
-  S.cst = rk4sCovConst(ind, getRxSolve_(), k);
+  S.gen = rx->subjConstGen; S.epoch = ind->subjConstEpoch;
+  S.cst = rk4sCovConst(ind, rx, k);
   rxMemAssign(adjointSweep, S.par, pp, pp + k.npar);
   rxMemAssign(adjointSweep, S.kpar, pp, pp + k.npar);
   if (k.nh > 0) {
@@ -918,9 +929,9 @@ static SEXP rk4sRowMat(rxProtect &pr, const double *x, int nr, int nc) {
 static SEXP rk4sVecList(rxProtect &pr, const std::vector<std::vector<double> > &v) {
   SEXP r = pr.protect(Rf_allocVector(VECSXP, (R_xlen_t)v.size()));
   for (size_t i = 0; i < v.size(); ++i) {
-    SEXP e = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
-    std::copy(v[i].begin(), v[i].end(), REAL(e));
-    SET_VECTOR_ELT(r, i, e);
+    // set into the protected list at once: no protect per element
+    SET_VECTOR_ELT(r, i, Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
+    std::copy(v[i].begin(), v[i].end(), REAL(VECTOR_ELT(r, i)));
   }
   return r;
 }
@@ -952,7 +963,7 @@ extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {
 // R-level K-set hook (.rxAdjointSeeded(passes = )): fixed covers per pass and set;
 // results by (pass, set, subject)
 static std::vector<double> _rxAdjKFixCov, _rxAdjKFixSeed, _rxAdjKFixGrad, _rxAdjKFixPair, _rxAdjKFixPairOut;
-static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk;
+static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk, _rxAdjKFixNObs;
 static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr = 0;
 // keep subject cSub's results of pass p0 (gradients, pair terms)
 static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
@@ -973,6 +984,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (cSub < 0 || cSub >= nsub || np != _rxAdjKFixNp || nBase != _rxAdjKFixNb) return -1;
   const int off = _rxAdjKFixOff[cSub];
   if (pass == 0) {
+    _rxAdjKFixNObs[cSub] = nObs;
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
@@ -1005,24 +1017,24 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   _rxAdjKFixNb = (int)(Rf_xlength(coverS) / ((R_xlen_t)nSet * tot));
   rxMemAssign(adjointSweep, _rxAdjKFixCov, REAL(coverS), REAL(coverS) + Rf_xlength(coverS));
   rxMemAssign(adjointSweep, _rxAdjKFixPairSet, INTEGER(pairSetS), INTEGER(pairSetS) + nPass);
-  _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
-  // the seeds fill the engine's nObs x pairNOut buffer (rk4sSeedRunK): any other width is dropped
-  const int nOutPair = rk4sAdj().pairNOut;
-  if (!Rf_isNull(seedS) && nOutPair > 0 && (R_xlen_t)Rf_xlength(seedS) == (R_xlen_t)tot * nOutPair) {
-    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));
-    _rxAdjKFixNOut = nOutPair;
-  }
   _rxAdjKFixNp = np;
   const rk4sAdjSt &A = rk4sAdj();
+  // the seeds fill the driver's nObs x pairNOut buffer: kept only at that width
+  _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
+  if (!Rf_isNull(seedS) && A.pairNOut > 0 && Rf_xlength(seedS) == (R_xlen_t)tot * A.pairNOut) {
+    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));
+    _rxAdjKFixNOut = A.pairNOut;
+  }
   _rxAdjKFixNpr = A.pairNDir > 0 ? rk4sPairN(A.pairNDir) : 0;
   rxMemAssign(adjointSweep, _rxAdjKFixGrad, (size_t)nSet * nsub * np, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixPair, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixPairOut, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixOk, nsub, 0);
+  rxMemAssign(adjointSweep, _rxAdjKFixNObs, nsub, -1);
   rxode2AdjSeedKSet(rxAdjSeedKFixedFn, NULL, kMax);
   return R_NilValue;
 }
-// list(grad = flat (set, subject, np), pair, pairOut = nsub x npr, ok); turns the K-set
+// list(grad = flat (set, subject, np), pair, pairOut = nsub x npr, ok, nObs); turns the K-set
 // driver off
 extern "C" SEXP _rxode2_rxAdjSeedKFixedGet(void) {
   rxProtect rx_protect;
@@ -1030,12 +1042,13 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedGet(void) {
   const int nsub = (int)_rxAdjKFixOk.size(), npr = _rxAdjKFixNpr;
   SEXP g = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)_rxAdjKFixGrad.size()));
   std::copy(_rxAdjKFixGrad.begin(), _rxAdjKFixGrad.end(), REAL(g));
-  SEXP x[4] = {g, rk4sRowMat(rx_protect, _rxAdjKFixPair.data(), nsub, npr),
-               rk4sRowMat(rx_protect, _rxAdjKFixPairOut.data(), nsub, npr), rk4sIntVec(rx_protect, _rxAdjKFixOk)};
-  const char *nm[4] = {"grad", "pair", "pairOut", "ok"};
-  SEXP ret = rk4sNamedList(rx_protect, 4, nm, x);
+  SEXP x[5] = {g, rk4sRowMat(rx_protect, _rxAdjKFixPair.data(), nsub, npr),
+               rk4sRowMat(rx_protect, _rxAdjKFixPairOut.data(), nsub, npr), rk4sIntVec(rx_protect, _rxAdjKFixOk),
+               rk4sIntVec(rx_protect, _rxAdjKFixNObs)};
+  const char *nm[5] = {"grad", "pair", "pairOut", "ok", "nObs"};
+  SEXP ret = rk4sNamedList(rx_protect, 5, nm, x);
   _rxAdjKFixCov.clear(); _rxAdjKFixSeed.clear(); _rxAdjKFixGrad.clear(); _rxAdjKFixPair.clear();
-  _rxAdjKFixPairOut.clear(); _rxAdjKFixOk.clear();
+  _rxAdjKFixPairOut.clear(); _rxAdjKFixOk.clear(); _rxAdjKFixNObs.clear();
   return ret;
 }
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
@@ -1302,11 +1315,9 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
                           double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
                           std::vector<size_t> &boundary) {
-  const int nObs = (int)obsI.size();
-  ts = std::vector<double>(1, t0);
-  hs.clear();
-  boundary = std::vector<size_t>(ind->n_all_times, 0);
-  for (int o = 0; o < nObs; ++o) {
+  rxMemAssign(adjointSweep, ts, 1, t0); hs.clear();
+  rxMemAssign(adjointSweep, boundary, ind->n_all_times, 0);
+  for (size_t o = 0; o < obsI.size(); ++o) {
     const double h = (tObs[o] - ts.back()) / m;
     for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
     boundary[obsI[o]] = hs.size();
@@ -1318,7 +1329,7 @@ static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int
                            std::vector<double> &Z) {
   const size_t nStep = hs.size();
   std::vector<double> y(eff, 0.0), dy(eff, 0.0);
-  Z = std::vector<double>((nStep + 1) * nBase, 0.0);
+  rxMemAssign(adjointSweep, Z, (nStep + 1) * nBase, 0.0);
   std::copy(z0, z0 + nBase, Z.begin());
   for (size_t n = 0; n < nStep; ++n) {
     std::fill(y.begin(), y.end(), 0.0);
@@ -1469,6 +1480,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   assignFuns();
   // the scalar route's out / ok rows are indexed by solve id (the engine contract)
   const int npAll = S[0].np;
+  for (int i = 1; i < nsolve; ++i) if (S[i].np != npAll) (Rf_error)("every spec needs the same np");
   std::vector<double> outAll((size_t)nsolve * npAll, R_NaN);
   std::vector<int> okAll(nsolve, 0);
 #ifdef _OPENMP
@@ -1485,7 +1497,8 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
 #ifdef _OPENMP
       s.tid = omp_get_thread_num();
 #endif
-      rxode2AdjTlsBegin(1);
+      // a thread past the slots would set the global seed to this call's buffers
+      if (!rxode2AdjTlsBegin(1)) continue;
       if (s.scalar) rxode2AdjSeedSet(rk4sEulScalarCb, &s, outAll.data(), okAll.data());
       else rxode2AdjSeedKSet(rk4sEulCb, &s, s.kMax);
       if (s.pairOn) {
