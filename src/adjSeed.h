@@ -6,7 +6,7 @@
 //
 // The setting is per-solve adjoint state: one process-global copy, and a copy per
 // thread slot for a thread between rxode2AdjTlsBegin() and rxode2AdjTlsEnd().
-#define RXADJ_KROLES 4
+#define RXADJ_KROLES 5
 // plain adjoint kernel registration (rxode2AdjVjpKernelSet, below)
 struct rk4sKern {
   rxAdjKSet_t kset = NULL, pset = NULL; rxAdjKCall_t kcall = NULL, pcall = NULL;
@@ -24,6 +24,9 @@ struct rk4sKern {
   // of a full companion with mapN states (a solve on another companion must not read it
   // through this map)
   std::vector<int> map; int mapN = -1;
+  // role 4 (the lean costate system's dense Jacobian, column-major ld x nBase, ld = nBase + np): the kernel state k >= nBase
+  // is the entry map[k] - nBase; the nonzero entries by column: jcs[c] .. jcs[c + 1], row jrow[e], kernel state jk[e]
+  int ld = 0; std::vector<int> jcs, jrow, jk;
 };
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
@@ -133,7 +136,7 @@ extern "C" void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t 
   k.kset = kset; k.kcall = kcall; k.pset = pset; k.pcall = pcall;
   k.npar = kset == NULL ? 0 : npar; k.nh = nh; k.n = kset == NULL ? 0 : nComp;
   k.quadAll = true; k.quad.clear(); k.quadLo = k.quadHi = -1; k.hz.clear(); k.kctx = NULL; k.kcallc = NULL;
-  k.use.clear(); k.useOn = false; k.map.clear(); k.mapN = -1;
+  k.use.clear(); k.useOn = false; k.map.clear(); k.mapN = -1; k.ld = 0; k.jcs.clear(); k.jrow.clear(); k.jk.clear();
 }
 // dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based); returns the
 // position after that segment
@@ -161,6 +164,27 @@ static void rk4sKernMapDims(rk4sKern &kk, const int *di, int nd, int mp) {
     kk.mapN = di[mp + 1 + di[mp]];
   }
 }
+// (role 4) c(.., nFull, ld) at mp: the nonzero entries by column.  The first nBase = nFull / (1 + ld) kernel states are the
+// inputs, the rest the entries in ascending flat order (column-major, ld rows); an unusable layout leaves ld 0
+static void rk4sKernJacDims(rk4sKern &kk, const int *di, int nd, int mp) {
+  kk.ld = 0; kk.jcs.clear(); kk.jrow.clear(); kk.jk.clear();
+  const int ie = mp + 2 + (nd > mp ? di[mp] : 0);
+  if (kk.map.empty() || nd <= ie || di[ie] <= 0 || kk.mapN % (1 + di[ie]) != 0) return;
+  const int ld = di[ie], nBase = kk.mapN / (1 + ld);
+  std::vector<int> cs((size_t)nBase + 1, 0), row, ks;
+  long prev = -1;
+  for (int k = 0; k < kk.n; ++k) {
+    const int e = kk.map[k] - nBase;
+    if (e < 0) continue;
+    if (e >= nBase * ld || e <= prev) return;
+    prev = e;
+    ++cs[e / ld + 1]; row.push_back(e % ld); ks.push_back(k);
+  }
+  for (int c = 0; c < nBase; ++c) cs[c + 1] += cs[c];
+  kk.ld = ld;
+  rxMemAssign(adjointSweep, kk.jcs, cs.begin(), cs.end()); rxMemAssign(adjointSweep, kk.jrow, row.begin(), row.end());
+  rxMemAssign(adjointSweep, kk.jk, ks.begin(), ks.end());
+}
 // the optional dims segments after npar, nh, nComp
 static void rk4sKernDims(rk4sKern &kk, int w, const int *di, int nd) {
   // c(nz, the structurally zero packed H^ entries)
@@ -173,7 +197,8 @@ static void rk4sKernDims(rk4sKern &kk, int w, const int *di, int nd) {
     rxMemAssign(adjointSweep, kk.use, di + up + 1, di + up + 1 + di[up]);
     kk.useOn = true;
   }
-  if (w == 2) rk4sKernMapDims(kk, di, nd, rk4sKernSegEnd(di, nd, up));
+  if (w == 2 || w == 4) rk4sKernMapDims(kk, di, nd, rk4sKernSegEnd(di, nd, up));
+  if (w == 4) rk4sKernJacDims(kk, di, nd, rk4sKernSegEnd(di, nd, up));
 }
 extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
   // fns: list(kset, kcall, pset, pcall, NULL, kctx, kcallc) native symbol pointers or NULL;
@@ -330,6 +355,7 @@ struct rk4sVjp {
   std::vector<int> onv, onK;
   // buffers of the n-wide call; onv from ind->on below lim
   void alloc(int lim) {
+    sKw = -2;
     rxMemAssign(adjointSweep, buf, n, 0.0); rxMemAssign(adjointSweep, dbuf, n, 0.0);
     rxMemAssign(adjointSweep, ir, n, 0.0); rxMemAssign(adjointSweep, onv, n, 1);
     for (int i = 0; i < lim; ++i) onv[i] = ind->on[i];
@@ -390,6 +416,42 @@ struct rk4sVjp {
     (useLean ? fnLean : fn)(neqC, t, buf.data(), dbuf.data());
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
   }
+  // the reverse stages of one step (a plug-in's): stepBegin() before the first; the kernel, its constant parameters and its
+  // context are then resolved once and each stage only calls the kernel (no per-stage prep or thread lookup)
+  int sKw = -2; bool sCst = false; const rk4sKern *sK = NULL; void *sCtx = NULL;
+  void stepBegin() { sKw = -2; }
+  void callS(double t) {
+    if (sKw == -2) {
+      const int key = (int)px | ((int)lean << 1);
+      if (key != kKey) { kKey = key; kw = pick(); }
+      sKw = kw; sCst = false; sK = kw >= 0 ? &rk4sAdj().kern[kw] : NULL;
+    }
+    if (sKw < 0) { call(t); return; }
+    if (!sCst) {
+      rk4sKernPrep(sKw, ind, cSub, t, onv.data()); sCst = rk4sKst(sKw).cst;
+      sCtx = sK->kcallc != NULL ? sK->kctx() : NULL;
+    }
+    if (sCtx != NULL) sK->kcallc(sCtx, t, buf.data(), dbuf.data());
+    else sK->kcall(t, buf.data(), dbuf.data());
+  }
+  // eval of a step's stage (stepBegin first): the costate is v, or already in place (v == buf + nBase); the kernel's
+  // structurally zero quadratures are not added
+  void evalS(double t, const double *Y, const double *v, double *outP) {
+    double *b = buf.data();
+    std::memcpy(b, Y, sizeof(double) * nBase);
+    if (v != b + nBase) std::memcpy(b + nBase, v, sizeof(double) * nBase);
+    callS(t);
+    const double *__restrict__ qd = dbuf.data() + 2 * nBase;
+    double *__restrict__ o = outP;
+    if (sKw >= 0 && !sK->quadAll && sK->quadLo >= 0) {
+      const int hi = sK->quadHi < np ? sK->quadHi : np;
+      for (int p = sK->quadLo; p < hi; ++p) o[p] += qd[p];
+    } else if (sKw >= 0 && !sK->quadAll) {
+      for (int p : sK->quad) if (p < np) o[p] += qd[p];
+    } else {
+      for (int p = 0; p < np; ++p) o[p] += qd[p];
+    }
+  }
   // outY (NULL: left in dbuf at nBase) = J(Y)^T v ; outP (+=) F_p(Y)^T v
   void eval(double t, const double *Y, const double *v, double *outY, double *outP) {
     double *b = buf.data();
@@ -427,6 +489,26 @@ struct rk4sVjp {
       for (int c = 0; c < m; ++c) for (int p = 0; p < np; ++p) outP[(size_t)(c0 + c) * np + p] += d[(size_t)K * nBase + (size_t)c * np + p];
     }
   }
+  // The lean costate system z' = A(Y) z as one kernel call (role 4; the lean VJP calls build A one unit column at a time): the
+  // kernel's nonzero entries of A, column c (the costate e_c, c < nBase) at jcs[c] .. jcs[c + 1] with row jrow, value out[jk]
+  // (rows: the nBase costates, then the np quadratures).  NULL when no kernel of this layout is registered.
+  std::vector<double> bufJ, dbufJ; std::vector<int> onJ;
+  const rk4sKern *jacKern() const {
+    const rk4sKern &k = rk4sAdj().kern[4];
+    return (!px && k.kcall != NULL && k.ld == nBase + np && (int)k.jcs.size() == nBase + 1) ? &k : NULL;
+  }
+  const double *jac(double t, const double *Y) {
+    const rk4sKern &k = rk4sAdj().kern[4];
+    if ((int)bufJ.size() != k.n) {
+      rxMemAssign(adjointSweep, bufJ, (size_t)k.n, 0.0); rxMemAssign(adjointSweep, dbufJ, (size_t)k.n, 0.0);
+      rxMemAssign(adjointSweep, onJ, (size_t)k.n, 1);
+      std::copy(onv.begin(), onv.begin() + nBase, onJ.begin());
+    }
+    std::memcpy(bufJ.data(), Y, sizeof(double) * nBase);
+    rk4sKernPrep(4, ind, cSub, t, onJ.data());
+    k.kcall(t, bufJ.data(), dbufJ.data());
+    return dbufJ.data();
+  }
   // second-order call at Y with costate v (NULL: 0) along (wy, wp), wp NULL: e_pk
   // (pk < 0: no parameter part); results in dbuf (Oy at oO, Op at oO+nBase, J at jO)
   void evalW(double t, const double *Y, const double *v, const double *wy, int pk,
@@ -445,7 +527,7 @@ static bool rk4sCompEval(rk4sVjp &c, int cSub, int nBase, int np, int nh, int nO
   const rk4sAdjSt &A = rk4sAdj();
   if (A.vjpFn == NULL || !rk4sCompOk(A.vjpN, nBase, np, nh, nOut)) return false;
   rx_solve *rx = getRxSolve_();
-  if (rx == NULL || cSub < 0 || cSub >= rx->nsub * rx->nsim) return false;
+  if (rx == NULL || cSub < 0 || cSub >= (int)(rx->nsub * rx->nsim)) return false;
   c.on = true; c.fn = A.vjpFn; c.n = A.vjpN; c.lean = false; c.px = false; c.kKey = -1;
   c.bind(&(rx->subjects[cSub]), cSub, nBase, np, nh, nOut);
   if ((int)c.buf.size() != c.n) c.alloc(0);
@@ -868,7 +950,7 @@ static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind
 }
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
-                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge);
+                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool batch);
 
 // The seeded backward sweep of an engine.  stepT(n, lam, mu) transposes step n,
 // seedJ(i, step, lam, mu) applies record i's coincident jumps to its seed,
@@ -940,19 +1022,36 @@ static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOu
   }
   if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
 }
+// K-set driver: the sets rest (no pair row) through one shared sweep into grad (K x np)
+template <class RunSets>
+static void rk4sSeedKRest(const std::vector<int> &rest, rk4sPairCtx *pc, const std::vector<int> &obsI,
+                          const rxAdjVec &cover, size_t len, size_t np, std::vector<double> &grad, RunSets &runSets) {
+  if (rest.empty()) return;
+  if (pc != NULL) { pc->row = NULL; pc->lean = true; }
+  std::vector<const double *> cvs;
+  for (int k : rest) cvs.push_back(cover.data() + (size_t)k * len);
+  std::vector<double> gs(rest.size() * np);
+  runSets(obsI, cvs, gs.data());
+  for (size_t r = 0; r < rest.size(); ++r) std::copy(gs.begin() + r * np, gs.begin() + (r + 1) * np, grad.begin() + (size_t)rest[r] * np);
+}
 // K-set driver: sweep one pass's K cover sets into grad (K x np); set pkSet (-1: none)
-// fills the pair row.  Returns true when the pair row was filled
-template <class RunSet>
-static bool rk4sSeedKPass(int K, int pkSet, int pairSet, rk4sPairCtx *pc, int nOut, const std::vector<int> &obsI,
-                          const rxAdjVec &cover, rxAdjVec &cv, std::vector<double> &g, std::vector<double> &grad,
-                          std::vector<double> &prow, std::vector<double> &porow, rxAdjVec &oseed, RunSet &runSet) {
+// fills the pair row and runs alone, the others share one sweep when batch (no delay()).
+// Returns true when the pair row was filled
+template <class RunSet, class RunSets>
+static bool rk4sSeedKPass(int K, int pkSet, int pairSet, bool batch, rk4sPairCtx *pc, int nOut,
+                          const std::vector<int> &obsI, const rxAdjVec &cover, rxAdjVec &cv, std::vector<double> &g,
+                          std::vector<double> &grad, std::vector<double> &prow, std::vector<double> &porow,
+                          rxAdjVec &oseed, RunSet &runSet, RunSets &runSets) {
   const size_t len = cv.size(), np = g.size();
+  std::vector<int> rest;
   for (int k = 0; k < K; ++k) {
+    if (k != pkSet && batch) { rest.push_back(k); continue; }
     rk4sSeedKPairRow(pc, k == pkSet, k != pairSet, nOut, prow, porow, oseed);
     std::copy(cover.begin() + (size_t)k * len, cover.begin() + (size_t)(k + 1) * len, cv.begin());
     runSet(obsI, cv, g);
     std::copy(g.begin(), g.end(), grad.begin() + (size_t)k * np);
   }
+  rk4sSeedKRest(rest, pc, obsI, cover, len, np, grad, runSets);
   if (pc != NULL) { pc->row = NULL; pc->lean = false; }
   return pkSet >= 0 && pkSet < K;
 }
@@ -991,11 +1090,11 @@ static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, 
   return havePair;
 }
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
-// the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
-// (no delay()) runSets sweeps the sets without pairs together
+// the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), runSets several
+// (batch: no delay())
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
-                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
+                          rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool batch) {
   std::vector<int> obsI;
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
@@ -1017,11 +1116,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K > kMax) K = kMax;
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
-    const int pkSet = pairs && done ? pairSet : -1;
-    // the set that carries the pairs runs alone; without delay() the others share one sweep
-    havePair = merge ?
-      rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
-      rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    havePair = rk4sSeedKPass(K, pairs && done ? pairSet : -1, pairSet, batch, pc, nOut, obsI, cover, cv, g, grad,
+                             prow, porow, oseed, runSet, runSets);
     nPrev = K;
   }
 }
@@ -1193,6 +1289,8 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (pass == 0) {
     _rxAdjKFixNObs[cSub] = nObs;
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
+    // the output seeds are copied into the engine's nObs x pairNOut buffer
+    if (outSeed && !_rxAdjKFixSeed.empty() && _rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
     _rxAdjKFixOk[cSub] = 1;
   } else {
     rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
