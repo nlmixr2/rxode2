@@ -152,6 +152,7 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  <span class="va">object</span>,</span>
 <span>  <span class="va">calcSens</span>,</span>
 <span>  stiff <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  slots <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  vjp <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  hvp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
@@ -169,6 +170,12 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 
 <dt id="arg-calcsens">calcSens<a class="anchor" aria-label="anchor" href="#arg-calcsens"></a></dt>
 <dd><p>character vector of parameters to differentiate w.r.t.</p></dd>
+
+
+<dt id="arg-slots">slots<a class="anchor" aria-label="anchor" href="#arg-slots"></a></dt>
+<dd><p>emit the <code>rx__sens_*</code> output-slot states the full-trajectory
+solve writes; <code>FALSE</code> for the seeded scalar adjoint
+(<code><a href="dot-rxAdjointSeeded.html">.rxAdjointSeeded()</a></code>), which needs none.</p></dd>
 
 
 <dt id="arg-vjp">vjp<a class="anchor" aria-label="anchor" href="#arg-vjp"></a></dt>

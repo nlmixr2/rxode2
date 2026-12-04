@@ -226,8 +226,6 @@ single core.</li>
 <li>You have more physical cores than OpenMP threads per solve (e.g., a
 48-core machine solving 4-thread chunks gives 12 chunks in
 parallel).</li>
-<li>You want to distribute chunks across compute nodes on a cluster or
-HPC.</li>
 <li>You want true memory isolation between chunks so one chunk’s peak
 usage does not interfere with another.</li>
 </ul>
@@ -282,7 +280,7 @@ daemon, and shuts the daemons down when done.</p>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── Solved rxode2 object ──</span></span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── Parameters (</span><span style="color: #BBBB00; font-weight: bold;">x</span><span style="color: #0000BB; font-weight: bold;">$params</span><span style="font-weight: bold;">): ──</span></span></span>
 <span><span class="co">#&gt; duckdb keeps downloaded extensions and secrets in a temporary directory:</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> /tmp/RtmpK4rjKG/duckdb</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> /tmp/RtmpceRuZz/duckdb</span></span>
 <span><span class="co">#&gt; This is removed when the R session ends.</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Extensions are re-downloaded each session.</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Secrets are lost.</span></span>
@@ -307,7 +305,7 @@ daemon, and shuts the daemons down when done.</p>
 <span><span class="co">#&gt;      0      0 </span></span>
 <span><span class="co">#&gt; <span style="font-weight: bold;">── First part of data (object): ──</span></span></span>
 <span><span class="co">#&gt; duckdb keeps downloaded extensions and secrets in a temporary directory:</span></span>
-<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> /tmp/RtmpK4rjKG/duckdb</span></span>
+<span><span class="co">#&gt; <span style="color: #0000BB;">ℹ</span> /tmp/RtmpceRuZz/duckdb</span></span>
 <span><span class="co">#&gt; This is removed when the R session ends.</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Extensions are re-downloaded each session.</span></span>
 <span><span class="co">#&gt; <span style="color: #00BBBB;">•</span> Secrets are lost.</span></span>
@@ -323,7 +321,7 @@ daemon, and shuts the daemons down when done.</p>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">4</span>     1    12 0.523  2.94    70 0.936    0.936 0.969   0.188     65.5</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">5</span>     1    16 0.523  2.94    70 0.793    0.793 0.689   0.023<span style="text-decoration: underline;">3</span>    55.5</span></span>
 <span><span class="co">#&gt; <span style="color: #BCBCBC;">6</span>     1    20 0.523  2.94    70 0.671    0.671 0.603   0.002<span style="text-decoration: underline;">87</span>   47.0</span></span>
-<span><span class="co">#&gt; &lt;rxSolveOom: 4 chunks, 190 total rows, prefix='/tmp/RtmpK4rjKG/rxPar5d383976b390' [DuckDB/Arrow-backed]&gt;</span></span></code></pre></div>
+<span><span class="co">#&gt; &lt;rxSolveOom: 4 chunks, 190 total rows, prefix='/tmp/RtmpceRuZz/rxPar5ca0b0aaeb5' [DuckDB/Arrow-backed]&gt;</span></span></code></pre></div>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">res</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;   id time        ka       cl  v        cp  ipredSim       sim        depot</span></span>
@@ -344,29 +342,15 @@ daemon, and shuts the daemons down when done.</p>
 <code>parallel = 2</code> means two daemons solve chunks concurrently
 (chunks 1 and 2 run together, then 3 and 4).</p>
 <div class="section level3">
-<h3 id="persistent-daemons">Persistent daemons<a class="anchor" aria-label="anchor" href="#persistent-daemons"></a>
+<h3 id="daemons-are-started-and-stopped-by-each-solve">Daemons are started and stopped by each solve<a class="anchor" aria-label="anchor" href="#daemons-are-started-and-stopped-by-each-solve"></a>
 </h3>
-<p>When you call <code><a href="../reference/rxSolve.html">rxSolve()</a></code> with
-<code>parallel &gt; 0</code>, rxode2 creates <strong>and
-destroys</strong> daemons around the solve. If you run many consecutive
-chunked solves, spinning daemons up and down for each one adds overhead.
-Instead, start them yourself before the first solve:</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu">mirai</span><span class="fu">::</span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">2</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">res1</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">pkModel</span>, <span class="va">ev</span>,</span>
-<span>                file      <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"rxPar1"</span><span class="op">)</span>,</span>
-<span>                chunkSize <span class="op">=</span> <span class="fl">3</span>,</span>
-<span>                parallel  <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
-<span></span>
-<span><span class="va">res2</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">pkModel</span>, <span class="va">ev</span>,</span>
-<span>                file      <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"rxPar2"</span><span class="op">)</span>,</span>
-<span>                chunkSize <span class="op">=</span> <span class="fl">3</span>,</span>
-<span>                parallel  <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
-<span></span>
-<span><span class="fu">mirai</span><span class="fu">::</span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>  <span class="co"># shut down when done</span></span></code></pre></div>
-<p>When daemons are already running rxode2 reuses them rather than
-creating new ones.</p>
+<p>Every <code><a href="../reference/rxSolve.html">rxSolve()</a></code> call with <code>parallel &gt; 0</code>
+starts its own <code>parallel</code> local daemons and shuts them down
+when it returns. Daemons you started yourself with
+<code><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">mirai::daemons()</a></code> are not reused: they are replaced by the
+solve’s daemons and are no longer running after it (#1983). Each solve
+therefore pays the daemon start-up cost, and a pool you need afterwards
+has to be started again.</p>
 </div>
 </div>
 <div class="section level2">
@@ -376,7 +360,7 @@ creating new ones.</p>
 can dispatch arbitrary <code><a href="../reference/rxSolve.html">rxSolve()</a></code> calls across mirai daemons
 for independent scenarios such as sensitivity analyses or dose-response
 simulations.</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">doses</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">50</span>, <span class="fl">100</span>, <span class="fl">200</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">mirai</span><span class="fu">::</span><span class="fu"><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">daemons</a></span><span class="op">(</span><span class="fl">3</span><span class="op">)</span></span>
@@ -423,7 +407,7 @@ independent replicate data set.</li>
 from R’s <code><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed()</a></code>. To make a chunked parallel solve
 reproducible, call <code><a href="../reference/rxSetSeed.html">rxSetSeed()</a></code> <strong>before</strong>
 <code><a href="../reference/rxSolve.html">rxSolve()</a></code>:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/rxSetSeed.html">rxSetSeed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span>
 <span><span class="va">res_seed</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">pkModel</span>, <span class="va">ev</span>,</span>
 <span>                    file      <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"rxSeed"</span><span class="op">)</span>,</span>
@@ -444,7 +428,7 @@ chunks. This means the eta draws match those of an equivalent
 single-call <code><a href="../reference/rxSolve.html">rxSolve()</a></code> at the same rxode2 seed – chunk
 boundaries do not affect the random-number sequence.</p>
 <p>For custom mirai workflows, seed each task independently:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">tasks</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/lapply.html" class="external-link">lapply</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_along</a></span><span class="op">(</span><span class="va">reps</span><span class="op">)</span>, <span class="kw">function</span><span class="op">(</span><span class="va">i</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="fu">mirai</span><span class="fu">::</span><span class="fu"><a href="https://mirai.r-lib.org/reference/mirai.html" class="external-link">mirai</a></span><span class="op">(</span></span>
 <span>    <span class="op">{</span></span>
@@ -482,9 +466,12 @@ boundaries do not affect the random-number sequence.</p>
 session</td>
 </tr>
 <tr class="odd">
-<td>Start with <code>parallel = 4</code> for 4-core machines</td>
-<td>Match physical cores; OpenMP within each chunk uses 1 thread by
-default in daemon processes</td>
+<td>Set <code>cores =</code> so that <code>parallel</code> x
+<code>cores</code> is at most the physical core count</td>
+<td>Each daemon solves its chunk with the same number of OpenMP threads
+as the parent (<code><a href="../reference/getRxThreads.html">getRxThreads()</a></code>), so
+<code>parallel = 4</code> alone runs 4 x <code><a href="../reference/getRxThreads.html">getRxThreads()</a></code>
+threads; <code>cores =</code> is forwarded to every chunk</td>
 </tr>
 <tr class="even">
 <td>Avoid <code>chunkSize = 1</code>
@@ -499,9 +486,21 @@ the sweet spot</td>
 </tr>
 </tbody>
 </table>
-<p>For cluster / HPC use, see <code><a href="https://mirai.r-lib.org/reference/daemons.html" class="external-link">mirai::daemons()</a></code> with the
-<code>url</code> and <code>remote</code> arguments; the rxode2
-<code>parallel</code> path works unchanged with remote daemons.</p>
+<p>For example, on an 8-core machine:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">res</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/rxSolve.html">rxSolve</a></span><span class="op">(</span><span class="va">pkModel</span>, <span class="va">ev</span>,</span>
+<span>               file      <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"rxPar"</span><span class="op">)</span>,</span>
+<span>               chunkSize <span class="op">=</span> <span class="fl">3</span>,</span>
+<span>               parallel  <span class="op">=</span> <span class="fl">4</span>,</span>
+<span>               cores     <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span></code></pre></div>
+<p>The <code>parallel</code> path runs on local daemons only: it
+replaces any remote daemons set up with
+<code>mirai::daemons(url =, remote =)</code>, and each daemon writes its
+chunk to the parent’s <code><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir()</a></code>, which remote workers could
+only reach through a shared filesystem. For cluster / HPC use, dispatch
+the solves yourself as in <a href="#custom-mirai-workflows">Custom mirai
+workflows</a>, returning the results to the parent instead of writing
+files.</p>
 </div>
 <div class="section level2">
 <h2 id="session-information">Session information<a class="anchor" aria-label="anchor" href="#session-information"></a>
@@ -542,14 +541,14 @@ the sweet spot</td>
 <span><span class="co">#&gt; [22] crayon_1.5.3            bit64_4.8.6             cachem_1.1.0           </span></span>
 <span><span class="co">#&gt; [25] yaml_2.3.12             otel_0.3.0              tools_4.6.2            </span></span>
 <span><span class="co">#&gt; [28] memoise_2.0.1           checkmate_2.3.4         dplyr_1.2.1            </span></span>
-<span><span class="co">#&gt; [31] nanonext_1.10.4         ggplot2_4.0.4           rxode2lincmt_0.1.1.9000</span></span>
+<span><span class="co">#&gt; [31] nanonext_1.10.4         ggplot2_4.0.5           rxode2lincmt_0.1.1.9000</span></span>
 <span><span class="co">#&gt; [34] assertthat_0.2.1        vctrs_0.7.3             R6_2.6.1               </span></span>
 <span><span class="co">#&gt; [37] lifecycle_1.0.5         bit_4.6.0               fs_2.1.0               </span></span>
 <span><span class="co">#&gt; [40] htmlwidgets_1.6.4       arrow_26.0.1.1          ragg_1.5.2             </span></span>
 <span><span class="co">#&gt; [43] PreciseSums_0.7         pkgconfig_2.0.3         desc_1.4.3             </span></span>
 <span><span class="co">#&gt; [46] pkgdown_2.2.1           bslib_0.12.0            pillar_1.11.1          </span></span>
 <span><span class="co">#&gt; [49] gtable_0.3.6            data.table_1.18.6.1     glue_1.8.1             </span></span>
-<span><span class="co">#&gt; [52] Rcpp_1.1.2              systemfonts_1.3.4       xfun_0.63              </span></span>
+<span><span class="co">#&gt; [52] Rcpp_1.1.2              systemfonts_1.3.5       xfun_0.63              </span></span>
 <span><span class="co">#&gt; [55] tibble_3.3.1            tidyselect_1.2.1        sys_3.4.3              </span></span>
 <span><span class="co">#&gt; [58] knitr_1.52              farver_2.1.2            dparser_1.3.1-15       </span></span>
 <span><span class="co">#&gt; [61] htmltools_0.5.9         mirai_2.7.4             rmarkdown_2.32         </span></span>
