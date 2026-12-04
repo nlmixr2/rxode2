@@ -29,5 +29,10 @@ rxTest({
     expect_equal(y1[-(tan[2, 2] + 1L)], y[-(tan[2, 2] + 1L)])
     expect_equal(y1[tan[2, 2] + 1L], y0[tan[2, 2] + 1L])
     expect_error(.probe(tan, fa, la[, 1, drop = FALSE], 0:1L, 0L, 10, fm, fp, y0), "dimensions")
+    # indices out of range are refused, never read or written
+    expect_error(.probe(tan, fa, la, 0:1L, 2L, 10, fm, fp, y0), "dimensions")
+    expect_error(.probe(tan, fa, la, c(0L, 2L), 0L, 10, fm, fp, y0), "dimensions")
+    expect_error(.probe(tan, fa, la, 0:1L, 0L, 10, fm, fp, y0[1:5]), "dimensions")
+    expect_error(.probe(tan + 0, fa, la, 0:1L, 0L, 10, fm, fp, y0), "types")
   })
 })

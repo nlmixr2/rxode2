@@ -237,9 +237,19 @@ struct rk4sSJump {
 // dose, fmS / fpS f(x-) and f(x+); returns y after the jump.
 extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP cS, SEXP amtS,
                                         SEXP fmS, SEXP fpS, SEXP yS) {
-  const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
+  if (!Rf_isInteger(tanS) || !Rf_isMatrix(tanS) || !Rf_isInteger(xsS) || !Rf_isReal(faS) || !Rf_isReal(laS) ||
+      !Rf_isReal(fmS) || !Rf_isReal(fpS) || !Rf_isReal(yS))
+    (Rf_error)("bad S-jump types");
+  const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS), c = Rf_asInteger(cS);
+  const R_xlen_t ny = Rf_xlength(yS);
   if (Rf_length(faS) != nA * nb || Rf_length(laS) != nA * nb || Rf_length(fmS) != nb || Rf_length(fpS) != nb)
-    Rf_error("bad S-jump dimensions");
+    (Rf_error)("bad S-jump dimensions");
+  // the jump indexes Fa/La by c, f by xs and y by tan: all in range
+  if (c < 0 || c >= nb) (Rf_error)("bad S-jump dimensions");
+  for (int i = 0; i < Rf_length(xsS); ++i)
+    if (INTEGER(xsS)[i] < 0 || INTEGER(xsS)[i] >= nb) (Rf_error)("bad S-jump dimensions");
+  for (R_xlen_t i = 0; i < Rf_xlength(tanS); ++i)
+    if (INTEGER(tanS)[i] < -1 || INTEGER(tanS)[i] >= ny) (Rf_error)("bad S-jump dimensions");
   rk4sSJump sj;
   sj.on = true; sj.nb = nb; sj.nA = nA; sj.np = 0;
   rxMemAssign(adjointSweep, sj.tan, (size_t)nA * nb, -1);
@@ -254,6 +264,6 @@ extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS,
   rxMemAssign(adjointSweep, sj.xs, INTEGER(xsS), INTEGER(xsS) + Rf_length(xsS));
   rxProtect pr;
   SEXP r = pr.protect(Rf_duplicate(yS));
-  sj.jump(Rf_asInteger(cS), Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
+  sj.jump(c, Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
   return r;
 }
