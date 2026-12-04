@@ -2,6 +2,7 @@
 
 ## New features
 
+- `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.  A non-empty directory that is not an rxode2 cache is left untouched (with a warning) rather than emptied, and a newly created cache no longer reports a spurious "new version of rxode2" clean.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
