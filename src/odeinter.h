@@ -284,7 +284,7 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
 }
 
 bool rkContModeOn(void);
-void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.inc)
+void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.h)
 struct error_checker {
     rx_solving_options_ind *ind_;
     int* rc_;

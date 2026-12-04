@@ -1,3 +1,6 @@
+#ifndef RXODE2_CONTADJ_H
+#define RXODE2_CONTADJ_H
+#include "rxProtect.h"
 // Continuous seeded adjoint: the solver-agnostic forward history and the generic backward.
 // #included at the end of rk4s.cpp.
 //
@@ -24,14 +27,14 @@ static double _rkContDecTol = 30.0;   // tolerance factor of the decoupled (LSOD
 
 // .rxContAdj(): the settings before the change (mode, tolFac, quadErr, decTol); NULL / NA leave one unchanged
 extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP decS) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 4));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 4));
   REAL(r)[0] = (double)_rkContModeA.load(); REAL(r)[1] = _rkContTolFac; REAL(r)[2] = (double)_rkContQuadErr;
   REAL(r)[3] = _rkContDecTol;
   if (!Rf_isNull(decS) && R_FINITE(Rf_asReal(decS)) && Rf_asReal(decS) > 0.0) _rkContDecTol = Rf_asReal(decS);
   if (!Rf_isNull(modeS)) _rkContModeA = Rf_asInteger(modeS);
   if (!Rf_isNull(tolS) && R_FINITE(Rf_asReal(tolS)) && Rf_asReal(tolS) > 0.0) _rkContTolFac = Rf_asReal(tolS);
   if (!Rf_isNull(quadS) && Rf_asInteger(quadS) != NA_INTEGER) _rkContQuadErr = Rf_asInteger(quadS);
-  UNPROTECT(1);
   return r;
 }
 bool rkContModeOn(void) { return _rkContModeA.load() != 0; }
@@ -51,7 +54,7 @@ struct rkContHist {
   void seal() { rxMemResize(adjointSweep, ih, h.size()); for (size_t i = 0; i < h.size(); ++i) ih[i] = 1.0 / h[i]; }
   void add(double a, double b, double o, double hh, int q, size_t nd, bool bd = false) {
     lo.push_back(a); hi.push_back(b); t0.push_back(o); h.push_back(hh); nq.push_back(q); bdf.push_back(bd);
-    off.push_back(c.size()); c.resize(c.size() + nd);
+    off.push_back(c.size()); rxMemResize(adjointSweep, c, c.size() + nd);
   }
   // y(t) (the first nc states, default all) from step a
   void eval(size_t a, double t, double *out, int nc = -1) const {
@@ -190,7 +193,7 @@ void rkContAcc(double t, const double *y) {
   size_t n = S->tt.size();
   if (n > 1 && fabs(S->tt[n - 1] - t) <= tol) return;
   while (n > 1 && S->tt[n - 1] > t) { --n; }
-  S->tt.resize(n); S->yy.resize(n * (size_t)S->nb);
+  rxMemResize(adjointSweep, S->tt, n); rxMemResize(adjointSweep, S->yy, n * (size_t)S->nb);
   if (S->tt[n - 1] >= t) return;
   S->tt.push_back(t);
   S->yy.insert(S->yy.end(), y, y + S->nb);
@@ -670,3 +673,4 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     },
     [&](std::vector<double> &l, std::vector<double> &m) { rk4sAddIni(dx0P, l.data(), m.data(), nBase, np); });
 }
+#endif  // RXODE2_CONTADJ_H
