@@ -1,8 +1,8 @@
-// Event jump records of the seeded adjoint (included once, by src/rk4s.cpp after
-// adjSeed.h).  An engine that reverses a solve across dosing events needs, per event,
+// Event jump records of the seeded adjoint (included once, by src/rk4s.cpp before
+// rk4sApplyEventJumps).  An engine that reverses a solve across dosing events needs, per event,
 // what the forward pass saw and how the tangents of the base states jump; these are the
-// layouts and the forward maps.  The transposed jumps (the application) belong to the
-// engines.
+// layouts, the forward maps and the transposes of the tangent jumps; rk4sApplyEventJumps
+// (rk4s.cpp) calls the transposes.
 // One event recorded by the forward pass (S-jump layout): base states and the model f
 // (with the infusion rates of that time) just before and after it.  kind 0: bolus;
 // 1/2: infusion window start/stop with rate change dR, tau_j = d tau/dp_j, the S jump's
@@ -11,6 +11,7 @@ struct rk4sEvRec {
   double t = 0.0, dR = 0.0;
   int kind = 0, cmt = -1;
   std::vector<double> zm, zp, fm, fp, tauP, dSp, tauA, tauAB, dRa;
+  std::vector<double> ftd;   // bolus: f_t(z-) - f_t(z+), each in its own side's context (empty: 0)
 };
 // An infusion window into a state with f()/alag()/rate()/dur() (S-jump layout): rate R
 // over steps [on, off); R1/R2 its first (nA dirs, then np) and second (a x (dirs, np))
@@ -36,6 +37,7 @@ struct rk4sWin {
 // switches, and the in-window quadrature of kbar[c] R_p + kbar_Sa[c] R_ap.
 struct rk4sSJump {
   bool on = false, bad = false, win = false, dep = false;   // dep: a direction moves S
+  bool rm = false;                       // the tangent layout is loaded: replace / multiply jump the S rows (jumpRM)
   int nb = 0, np = 0, nA = 0, nh = 0, S1 = 0, S3 = 0;
   std::vector<int> tan, xs, pa, dir;     // nA x nb base index of S_{k,a} (-1 none); x rows; hvp, pair dir of a
   std::vector<double> Fa, La, FaP, LaP;  // nA x nb; nA x nb x np
@@ -45,6 +47,9 @@ struct rk4sSJump {
   std::vector<double> wb, dlag;          // window block rows (S3 each); dlag/dp (nb x np)
   std::vector<rk4sEvRec> recs;           // forward event records
   std::vector<rk4sWin> wins;
+  struct Ev { std::vector<double> Jm, Jp, Pm, Pp, df; };   // rows over xs (lagged doses)
+  std::vector<int> evIdx;                // per recorded dose: index into ev, -1 none
+  std::vector<Ev> ev;
   int T(int a, int k) const { return tan[(size_t)a * nb + k]; }
   bool lagAt(int c) const {
     if (!on || c < 0 || c >= nb) return false;
@@ -86,9 +91,11 @@ struct rk4sSJump {
     rxMemAssign(adjointSweep, F2, (size_t)nA * nV, 0.0); L2 = F2; Q2 = F2;
     for (int a = 0; a < nA; ++a) {
       const int m = pa[a];
+      if (m < 0) continue;                               // a direction no hvp parameter carries: F, lag, Q do not read it
       F1[a] = pc[1 + m]; L1[a] = pc[1 + nh + nh * nh + m]; Q1[a] = Qm[m];
       for (int b = 0; b < nA; ++b) {
         const int n = pa[b];
+        if (n < 0) continue;
         F2[(size_t)a * nV + b] = pc[1 + nh + m * nh + n];
         L2[(size_t)a * nV + b] = pc[1 + 2 * nh + nh * nh + m * nh + n];
         Q2[(size_t)a * nV + b] = Qmn[m * nh + n];
@@ -193,6 +200,10 @@ struct rk4sSJump {
     WinDer d;
     derivs(c, d.F1, d.L1, d.Q1, d.F2, d.L2, d.Q2);
     d.F = W(c)[1]; d.Qv = W(c)[2];
+    // the window block holds one Q per state, rate() when the model has both: a modeled
+    // window of the other kind cannot read it
+    const int wQ = dR > 0.0 ? whI : -1;
+    if ((wQ == EVIDF_MODEL_RATE_ON && kindQ(c) != 1) || (wQ == EVIDF_MODEL_DUR_ON && kindQ(c) != 2)) return false;
     r.kind = dR > 0.0 ? 1 : 2; r.cmt = c; r.t = t; r.dR = dR;
     rxMemAssign(adjointSweep, r.tauP, np, 0.0); rxMemAssign(adjointSweep, r.dSp, (size_t)nA * np, 0.0);
     rxMemAssign(adjointSweep, r.tauA, nA, 0.0); rxMemAssign(adjointSweep, r.tauAB, (size_t)nA * nA, 0.0); rxMemAssign(adjointSweep, r.dRa, nA, 0.0);
@@ -228,6 +239,90 @@ struct rk4sSJump {
       if (tc >= 0) { y[tc] += R * ta; rate[tc] -= w->R1[a]; }
     }
     return true;
+  }
+  // replace (type 5: x_c := F raw) / multiply (type 6: x_c *= amt = F raw, pre = x_c-): S_{c,a} := raw F_a /
+  // S_{c,a} amt + xm raw F_a on y (the S rows still hold S-)
+  void jumpRM(int type, int c, double raw, double amt, double xm, double *y) const {
+    for (int a = 0; a < nA; ++a) {
+      const int t = T(a, c);
+      if (t < 0) continue;
+      const double fa = on ? Fa[(size_t)a * nb + c] : 0.0;
+      y[t] = type == 5 ? raw * fa : y[t] * amt + xm * raw * fa;
+    }
+  }
+  // the transpose of jumpRM (record r = the event's z-; dFdp NULL: no mu terms): lambda_S rows zeroed / scaled,
+  // multiply: lambda_c += lambda_S raw F_a, mu += lambda_S (S- raw dF/dp + xm raw F_ap); replace: mu += lambda_S raw F_ap
+  void transposeRM(const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR, const double *dFdp) const {
+    const int c = d.cmt;
+    for (int a = 0; a < nA; ++a) {
+      const int t = T(a, c);
+      if (t < 0) continue;
+      const double l = lamR[t];
+      if (l == 0.0) continue;
+      const double *fap = on ? &FaP[((size_t)a * nb + c) * np] : NULL;
+      if (d.type == 5) {
+        if (fap) for (int j = 0; j < np; ++j) muR[j] += l * d.raw * fap[j];
+        lamR[t] = 0.0;
+      } else {
+        const double sm = (d.ev >= 0 && d.ev < (int)recs.size()) ? recs[d.ev].zm[t] : 0.0;
+        for (int j = 0; j < np; ++j)
+          muR[j] += l * ((dFdp ? sm * d.raw * dFdp[c * np + j] : 0.0) + (fap ? d.pre * d.raw * fap[j] : 0.0));
+        if (on) lamR[c] += l * d.raw * Fa[(size_t)a * nb + c];
+        lamR[t] = l * d.amt;
+      }
+    }
+  }
+  void transpose(size_t di, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                 const double *dFdp) const {
+    const int c = d.cmt;
+    if (!at(c)) return;
+    for (int a = 0; a < nA; ++a) {
+      int t = T(a, c);
+      double lc = t >= 0 ? lamR[t] : 0.0;
+      if (lc != 0.0) for (int j = 0; j < np; ++j) muR[j] += d.amt * FaP[((size_t)a * nb + c) * np + j] * lc;
+    }
+    if (di >= evIdx.size() || evIdx[di] < 0) return;
+    transposeEv(ev[evIdx[di]], d, lamR, muR, dFdp);
+  }
+  // the event block E's part of transpose (a lagged bolus with an S-jump record)
+  void transposeEv(const Ev &E, const rk4s_dose &d, std::vector<double> &lamR, std::vector<double> &muR,
+                   const double *dFdp) const {
+    const int c = d.cmt;
+    const int nx = (int)xs.size();
+    std::vector<double> v(nx, 0.0);
+    for (int a = 0; a < nA; ++a) {
+      double la = La[(size_t)a * nb + c], s = 0.0;
+      for (int i = 0; i < nx; ++i) {
+        int t = T(a, xs[i]);
+        double l = t >= 0 ? lamR[t] : 0.0;
+        v[i] += la * l;
+        s += l * E.df[i];
+      }
+      if (s != 0.0) for (int j = 0; j < np; ++j) muR[j] += s * LaP[((size_t)a * nb + c) * np + j];
+    }
+    std::vector<double> g(nb, 0.0);
+    double gpc = 0.0;
+    for (int i = 0; i < nx; ++i) {
+      if (v[i] == 0.0) continue;
+      for (int m = 0; m < nb; ++m) g[m] += v[i] * (E.Jm[(size_t)i * nb + m] - E.Jp[(size_t)i * nb + m]);
+      gpc += v[i] * E.Jp[(size_t)i * nb + c];
+      for (int j = 0; j < np; ++j) muR[j] += v[i] * (E.Pm[(size_t)i * np + j] - E.Pp[(size_t)i * np + j]);
+    }
+    if (dFdp && gpc != 0.0) for (int j = 0; j < np; ++j) muR[j] -= gpc * d.amt * dFdp[c * np + j];
+    for (int m = 0; m < nb; ++m) lamR[m] += g[m];
+  }
+  // window start/stop: mu += lambda'(F_z- - F_z+) tau_p + sum_a lambda[S_{c,a}] dS_a/dp
+  void winTranspose(const rk4s_dose &d, const std::vector<double> &lamR, std::vector<double> &muR) const {
+    if (d.ev < 0 || d.ev >= (int)recs.size()) return;
+    const rk4sEvRec &r = recs[d.ev];
+    double sc = 0.0;
+    for (int k = 0; k < nb; ++k) sc += lamR[k] * (r.fm[k] - r.fp[k]);
+    for (int j = 0; j < np; ++j) muR[j] += sc * r.tauP[j];
+    for (int a = 0; a < nA; ++a) {
+      const int t = T(a, d.cmt);
+      const double l = t >= 0 ? lamR[t] : 0.0;
+      if (l != 0.0) for (int j = 0; j < np; ++j) muR[j] += l * r.dSp[(size_t)a * np + j];
+    }
   }
 };
 

@@ -40,9 +40,12 @@
 // raw/pre: a replace's or multiply's raw value and the compartment's pre-event
 // state, for the f() term of its transpose.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
-// first record, else 2).
+// first record, else 2).  11 / 12: an S-jump infusion window's start / stop (rk4sSJump
+// windows); ev: the event's rk4sSJump record (-1 none).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
-                   double raw = 0.0, pre = 0.0; int ni = 2; };
+                   double raw = 0.0, pre = 0.0; int ni = 2; int ev = -1; };
+#define RK4S_DOSE_WIN_ON 11
+#define RK4S_DOSE_WIN_OFF 12
 
 // dF/dtheta and dlag/dtheta blocks (c*np + p) for the dose-parameter jumps.  dF
 // is read with newind = 2 and, when a dose came from the subject's first record,
@@ -166,6 +169,8 @@ static inline void rk4sFixedInfusionRecord(std::vector<rk4s_infus> &infus, rx_so
   F.offStep = step;
   if (!F.isDur && f != 0.0) F.dfW = -dR * (t - F.tOn) / f;
 }
+
+#include "adjEvRec.h"   // event jump records, forward tangent maps and their transposes
 
 // Model initial conditions y(0) = g(theta): the d g/dtheta block
 // (rx__adjDx0_k_p__, k*np+p) evaluated at the subject's first time t0, or empty
@@ -327,6 +332,26 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
   }
 }
 
+// Bolus di's term in rk4sApplyEventJumps: dF, modeled lag, then its S-jump (updates lamR).
+static inline void rk4sBolusJump(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const double *fx0,
+    const double *lagDf, const rk4sSJump *sj) {
+  const double *dlag = db.lag();
+  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
+  if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
+  if (sj) sj->transpose(di, d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // last: updates lamR
+}
+
+// A replace (type 5) or multiply (type 6) term in rk4sApplyEventJumps, then its S-jump tangent rows.
+static inline void rk4sReplaceMultJump(const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int np, const rk4sSJump *sj) {
+  const bool mult = d.type == 6;
+  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, mult ? d.pre * d.raw : d.raw, lamR[d.cmt]);
+  if (mult) lamR[d.cmt] *= d.amt;
+  else lamR[d.cmt] = 0.0;
+  if (sj && sj->rm) sj->transposeRM(d, lamR, muR, db.haveDf ? db.F(d) : NULL);   // its tangent rows
+}
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -348,49 +373,60 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
 //            nBase x np, or NULL); lambda passes through.
 // A replace or multiply value v = F*raw adds mu += lambda_n+[c] * dv/dp first:
 // raw*dF/dp for a replace, x_c- * raw*dF/dp for a multiply (x_c- = pre).
+// the lagged rate change of a rate-off record (type 9): mu += -amt dlag[cmt] lambda[cmt], unless an S-jump window
+// of its state carries it
+static inline void rk4sLagRateJump(const rk4s_dose &d, const std::vector<double> &lamR, std::vector<double> &muR,
+                                   const double *dlag, int np, const rk4sSJump *sj) {
+  if (dlag == NULL || (sj != NULL && sj->winAt(d.cmt))) return;
+  rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
+}
 // fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
 // or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
 // a modeled lag, the dose time t_d+lag(theta) shifts with theta, adding the
 // transversality  mu += -F*amt * dlag[c][p] * (lambda^T F_X[:,c]), exact only for a
 // linear f.  With lagDf (row di = f(x-) - f(x+) at dose di, NaN when unavailable) the
 // exact mu += dlag[c][p] * lambda^T (f- - f+) is used instead.
+// one dose record's transpose (rk4sApplyEventJumps); false: a record that ends the step's events (type 8)
+static inline bool rk4sApplyOneJump(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np,
+    const double *fx0, const double *dx0, const double *lagDf, const double *S2, const rk4sSJump *sj) {
+  switch (d.type) {
+  case 0:
+    rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, lagDf, sj);
+    break;
+  case 3:   // a reset: the initial condition, then a zero costate
+    rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
+    std::fill(lamR.begin(), lamR.begin() + nBase, 0.0);
+    break;
+  case 5:
+  case 6:
+    rk4sReplaceMultJump(d, lamR, muR, db, np, sj);
+    break;
+  case 9:   // an S-jump window carries the lagged rate change of its state itself
+    rk4sLagRateJump(d, lamR, muR, db.lag(), np, sj);
+    break;
+  case 8:
+    return false;
+  case 10:
+    if (S2) rk4sMuAddSs2(muR, lamR, S2, nBase, np);
+    break;
+  case RK4S_DOSE_WIN_ON:
+  case RK4S_DOSE_WIN_OFF:
+    if (sj) sj->winTranspose(d, lamR, muR);
+    break;
+  }
+  return true;
+}
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
     const double *fx0, const double *dx0,
-    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL) {
+    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL,
+    const rk4sSJump *sj = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
-  const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
     if (doses[di].step != n) continue;
-    const rk4s_dose &d = doses[di];
-    switch (d.type) {
-    case 0: {
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
-      if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
-      break;
-    }
-    case 3:
-      rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
-      for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
-      break;
-    case 5:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.raw, lamR[d.cmt]);
-      lamR[d.cmt] = 0.0;
-      break;
-    case 6:
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
-      lamR[d.cmt] *= d.amt;
-      break;
-    case 9:
-      if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
-      break;
-    case 8:
-      return;
-    case 10:
-      if (S2) rk4sMuAddSs2(muR, lamR, S2, nBase, np);
-      break;
-    }
+    if (!rk4sApplyOneJump(di, doses[di], lamR, muR, db, nBase, np, fx0, dx0, lagDf, S2, sj)) return;
   }
 }
 
@@ -8126,17 +8162,19 @@ struct rk4sInfusMaps {
   rxAdjHeapVecC fAny, oAny;
   size_t at(size_t n, int k, int c) const { return (n * nBlk + k) * nBase + c; }
   // mu += sum_k sum_c (fMult dR_c + fDf dF_c) * w[c], w the stage's costate weight
-  void forcing(size_t n, const double *w, std::vector<double> &mu) const {
+  // (nw: the leading states w holds; the continuous sweep's x-only costate is shorter than nBase)
+  void forcing(size_t n, const double *w, int nw, double *mu) const {
     if (fAny.empty() || !fAny[n]) return;
     for (int k = 0; k < nBlk; ++k) {
       size_t b = (size_t)k * nBase * np;
-      for (int c = 0; c < nBase; ++c) {
+      for (int c = 0; c < nw; ++c) {
         double fm = fMult[at(n, k, c)], fd = fDf[at(n, k, c)];
         if (dRate && fm != 0.0) for (int p = 0; p < np; ++p) mu[p] += fm * dRate[b + c * np + p] * w[c];
         if (dF && fd != 0.0) for (int p = 0; p < np; ++p) mu[p] += fd * dF[b + c * np + p] * w[c];
       }
     }
   }
+  void forcing(size_t n, const double *w, std::vector<double> &mu) const { forcing(n, w, nBase, mu.data()); }
   // mu += sum_k sum_c (oFac dR_c + oDf dF_c) * lam[c] at an off-boundary step
   void offBoundary(size_t n, const double *lam, std::vector<double> &mu) const {
     if (oAny.empty() || !oAny[n]) return;
@@ -8967,18 +9005,31 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
 
 // The solved model's dydt (set around rk4s_backward_fill) for the lag transversality.
 static thread_local t_dydt _rxAdjLagDydt = NULL;
-// base rows of the model's f at (t, z) (other states 0)
+// base rows of the model's f at (t, z) (other states 0); fn: the model's dydt
 static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, double t, const double *z,
-                       double *out, rxAdjVec &y, rxAdjVec &dy) {
+                       double *out, rxAdjVec &y, rxAdjVec &dy, t_dydt fn = _rxAdjLagDydt) {
   rxAdjAssign(y, (size_t)eff, 0.0); rxAdjAssign(dy, (size_t)eff, 0.0);
   for (int c = 0; c < nb; ++c) y[c] = z[c];
   int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-  _rxAdjLagDydt(neqA, t, y.data(), dy.data());
+  fn(neqA, t, y.data(), dy.data());
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
-// f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): x+ the
-// stage-0 state of its step (the step's only event), x- = x+ - F*amt e_c
+// whether the lag of compartment c depends on a parameter (dlag block c*np+p)
+static inline bool rk4sLagMoves(const double *dlag, int c, int np) {
+  for (int p = 0; p < np; ++p) if (dlag[c * np + p] != 0.0) return true;
+  return false;
+}
+// whether dose di's step holds only boluses (the later ones without an S-jump record), for rk4sLagDf
+static inline bool rk4sOnlyBolusAt(const std::vector<rk4s_dose> &doses, size_t di) {
+  const size_t st = doses[di].step;
+  for (size_t dj = 0; dj < doses.size(); ++dj)
+    if (doses[dj].step == st && !(doses[dj].type == 0 && (dj <= di || doses[dj].ev < 0))) return false;
+  return true;
+}
+// f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): with only
+// boluses at its step, x+ = the step's stage-0 state less the later boluses (F amt each,
+// recorded order), x- = x+ - F amt e_c (a bolus with an S-jump record after it also moves S)
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -8986,19 +9037,18 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec r;
   if (dlag == NULL || _rxAdjLagDydt == NULL || doses.empty()) return r;
   rxAdjAssign(r, doses.size() * (size_t)nBase, R_NaN);
-  rxAdjVec zm(nBase), fp(nBase), fm(nBase), y, dy;
+  rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
     if (d.type != 0 || d.step >= nStep) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    int nAt = 0;
-    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-    if (!mv || nAt > 1) continue;
-    const double *zp = stage0(d.step);
-    for (int c = 0; c < nBase; ++c) zm[c] = zp[c];
+    if (!rk4sLagMoves(dlag, d.cmt, np) || !rk4sOnlyBolusAt(doses, di)) continue;
+    const double *z0 = stage0(d.step);
+    for (int c = 0; c < nBase; ++c) zq[c] = z0[c];
+    for (size_t dj = di + 1; dj < doses.size(); ++dj)
+      if (doses[dj].step == d.step) zq[doses[dj].cmt] -= doses[dj].amtF;
+    for (int c = 0; c < nBase; ++c) zm[c] = zq[c];
     zm[d.cmt] -= d.amtF;
-    rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zp, fp.data(), y, dy);
+    rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zq.data(), fp.data(), y, dy);
     rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zm.data(), fm.data(), y, dy);
     for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
   }
@@ -9296,7 +9346,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 
 // seeded adjoint core: seed callback, per-thread state, refusal (shared by every engine)
 #include "adjSeed.h"
-#include "adjEvRec.h"
+#include "adjEvApply.h"
 
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
