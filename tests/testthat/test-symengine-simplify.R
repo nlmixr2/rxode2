@@ -151,11 +151,16 @@ rxTest({
         "y5 <- ifelse(x > 1 && x < 3, k, a*b)",
         "y6 <- ifelse(x > 1 || x < 3, k, a*b)",
         "y7 <- ifelse(!(x > 1), k, a*b)",
+        "k2 <- a + b",
+        "y8 <- ifelse(x > 1, k2, a + b)*a*b",
+        "y9 ~ ifelse(x > 1, k, a*b)",
         sep = "\n"
       )),
       TRUE
     )
-    for (.n in paste0("y", 1:7)) {
+    .t <- paste(eval(parse(text = "assign(\"rxtmp1\", y8)"), envir = .s4))
+    expect_equal(rxFromSE(.t), "a*b*(a+b)")
+    for (.n in c(paste0("y", 1:7), "y9")) {
       .t <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", .n, ")")), envir = .s4))
       expect_equal(rxFromSE(.t), "a*b", info = .n)
     }
