@@ -1535,11 +1535,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
-    # built in a directory of its own and moved into place, so another process sharing .dir never
-    # sees (or loads) a library that is still being linked
-    .bdir <- tempfile("rxkb", tmpdir = .dir)
+    # built in a directory of its own and renamed into place, so a process sharing
+    # rxTempDir() never sees (or loads) a half-written library
+    .bdir <- tempfile("rxkb_", .dir)
     dir.create(.bdir)
-    on.exit(unlink(.bdir, recursive = TRUE), add = TRUE)
     .files <- vapply(
       .all,
       function(.x) {
@@ -1560,16 +1559,19 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       on.exit(if (is.na(.om)) Sys.unsetenv("R_MAKEVARS_USER") else Sys.setenv(R_MAKEVARS_USER = .om), add = TRUE)
     }
     .old <- setwd(.bdir)
-    on.exit(setwd(.old), add = TRUE, after = FALSE) # before the unlink of .bdir
+    on.exit(setwd(.old), add = TRUE)
+    # (after the working directory is restored)
+    on.exit(unlink(.bdir, recursive = TRUE), add = TRUE)
     .out <- suppressWarnings(system2(
       file.path(R.home("bin"), "R"),
       c("CMD", "SHLIB", "-o", basename(.dll), .files),
       stdout = TRUE,
       stderr = TRUE
     ))
-    .built <- file.path(.bdir, basename(.dll))
-    if (file.exists(.built) && !file.exists(.dll)) {
-      file.rename(.built, .dll)
+    .tmp <- file.path(.bdir, basename(.dll))
+    # (another process may have put the same library in place first)
+    if (file.exists(.tmp) && !file.exists(.dll)) {
+      file.rename(.tmp, .dll)
     }
     if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
@@ -1945,13 +1947,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
-  # every set of every pass shares the first set's rows per subject (one offset table)
-  if (!is.null(passes)) {
-    for (.set in unlist(passes, recursive = FALSE)) {
-      if (length(.set) != length(.nObs) || any(vapply(.set, nrow, integer(1)) != .nObs)) {
-        stop("every cover set needs the same number of rows per subject as the first", call. = FALSE)
-      }
-    }
+  # the engine slices every set with the first set's subject rows
+  if (
+    !is.null(passes) &&
+      any(vapply(
+        passes,
+        function(.p) {
+          any(vapply(.p, function(.s) !identical(vapply(.s, nrow, integer(1)), .nObs), logical(1)))
+        },
+        logical(1)
+      ))
+  ) {
+    stop("every cover set needs the same rows per subject", call. = FALSE)
   }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
@@ -1994,12 +2001,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     if (!is.null(pairs$outSeed)) {
       .os <- .one(pairs$outSeed)
       if (
-        length(.os) != length(.nObs) ||
+        length(.os) != length(cover) ||
           any(vapply(.os, nrow, integer(1)) != .nObs) ||
           any(vapply(.os, ncol, integer(1)) != .dim[3])
       ) {
         stop(
-          sprintf("'pairs$outSeed' needs one matrix per subject, one row per observation and %d columns", .dim[3]),
+          sprintf("'pairs$outSeed' needs one matrix per subject, its cover's rows by %d columns", .dim[3]),
           call. = FALSE
         )
       }
@@ -2041,11 +2048,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .gotK <- TRUE
     .r <- .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")
     .nsub <- length(cover)
-    .g <- array(.r$grad, c(as.integer(np), .nsub, sum(lengths(passes))))
+    .g <- .r$grad
+    .sz <- as.integer(np) * .nsub
     .ko <- cumsum(c(0L, lengths(passes)))
     .r$grad <- lapply(seq_along(passes), function(.p) {
       lapply(seq_along(passes[[.p]]), function(.k) {
-        t(matrix(.g[seq_len(as.integer(np)), seq_len(.nsub), .ko[.p] + .k], as.integer(np), .nsub))
+        t(matrix(.g[(.ko[.p] + .k - 1L) * .sz + seq_len(.sz)], as.integer(np), .nsub))
       })
     })
     if (!is.null(vjp)) {
