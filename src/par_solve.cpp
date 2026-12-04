@@ -2768,16 +2768,21 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 #define RX_AUTOSWITCH_NSTIFF 1
 
 // A Fortran LSODA / LSODE call over [*xp, xout]; with the continuous adjoint's history on, one accepted step
-// per call (itask 5, tcrit = xout) so that every step end is a history point
+// per call (itask 5, tcrit = xout) so that every step end is a history point.  The steps count against the
+// interval's MXSTEP (iwork[5], 500 when 0) as in the plain call; past it istate is -1 (too much work).
 template <class F>
-static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork, int itask) {
+static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork,
+                                  const int *iwork, int itask) {
   if (!rkContRec()) { call(&itask); return; }
   int itk = 5;
-  do {
+  const int mx = iwork[5] > 0 ? iwork[5] : 500;
+  for (int n = 0;; ++n) {
+    if (n >= mx) { *istate = -1; break; }
     rwork[0] = xout;
     call(&itk);
     if (*istate > 0) rkContAcc(*xp, yp);
-  } while (*istate > 0 && *xp < xout - 1e-13 * (1.0 + fabs(xout)));
+    if (!(*istate > 0 && *xp < xout - 16.0 * DBL_EPSILON * (1.0 + fabs(xout)))) break;
+  }
 }
 
 /* Run one ODE interval with the specified method code.
@@ -3188,7 +3193,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3212,7 +3217,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3234,7 +3239,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);

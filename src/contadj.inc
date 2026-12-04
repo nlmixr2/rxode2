@@ -27,14 +27,14 @@ static double _rkContDecTol = 30.0;   // tolerance factor of the decoupled (LSOD
 
 // .rxContAdj(): the settings before the change (mode, tolFac, quadErr, decTol); NULL / NA leave one unchanged
 extern "C" SEXP _rxode2_rxContAdj(SEXP modeS, SEXP tolS, SEXP quadS, SEXP decS) {
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 4));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 4));
   REAL(r)[0] = (double)_rkContModeA.load(); REAL(r)[1] = _rkContTolFac; REAL(r)[2] = (double)_rkContQuadErr;
   REAL(r)[3] = _rkContDecTol;
   if (!Rf_isNull(decS) && R_FINITE(Rf_asReal(decS)) && Rf_asReal(decS) > 0.0) _rkContDecTol = Rf_asReal(decS);
-  if (!Rf_isNull(modeS)) _rkContModeA = Rf_asInteger(modeS);
+  if (!Rf_isNull(modeS) && Rf_asInteger(modeS) != NA_INTEGER) _rkContModeA = Rf_asInteger(modeS);
   if (!Rf_isNull(tolS) && R_FINITE(Rf_asReal(tolS)) && Rf_asReal(tolS) > 0.0) _rkContTolFac = Rf_asReal(tolS);
   if (!Rf_isNull(quadS) && Rf_asInteger(quadS) != NA_INTEGER) _rkContQuadErr = Rf_asInteger(quadS);
-  UNPROTECT(1);
   return r;
 }
 bool rkContModeOn(void) { return _rkContModeA.load() != 0; }
@@ -163,7 +163,8 @@ static bool rkContParSame(const std::vector<double> &par, const rx_solving_optio
 // the kept solve of subject sid when it answers this solve (same forward map, parameters, data, solver)
 static const rkContKept *rkContKeptFor(int sid, t_dydt model, int nb, int kind, bool nat, rx_solve *rx,
                                        rx_solving_options *op, rx_solving_options_ind *ind) {
-  if (!_rkKeepReplay.load() || sid < 0 || sid >= (int)_rkKeep.size()) return NULL;
+  // an RHS forcing hook (rxRegisterDydtForce) is not part of the kept solve's identity
+  if (!_rkKeepReplay.load() || sid < 0 || sid >= (int)_rkKeep.size() || rxDydtForceN() != 0) return NULL;
   const rkContKept &K = _rkKeep[(size_t)sid];
   if (!K.ok || K.nb != nb || K.kind != kind || K.nat != nat || K.par.size() != (size_t)rx->npars) return NULL;
   if (K.model != model && (rkContFid(K.model) == 0 || rkContFid(K.model) != rkContFid(model))) return NULL;
@@ -209,9 +210,14 @@ struct rkContSink {
 };
 // one recording per thread slot (the shared core's slot table: no thread-local storage)
 static rkContSink *_rkSinkSlot[RXADJ_SLOTS] = {NULL};
+static inline bool rkContSlotOk() { const int t = rk4sAdjTid(); return t >= 0 && t < RXADJ_SLOTS; }
+// a thread past the slots never records (rkContBegin), so it reads a NULL that no thread sets
 static inline rkContSink *&rkContSinkRef() {
+  static rkContSink *none = NULL;
   const int t = rk4sAdjTid();
-  return _rkSinkSlot[t >= 0 && t < RXADJ_SLOTS ? t : 0];
+  if (t >= 0 && t < RXADJ_SLOTS) return _rkSinkSlot[t];
+  none = NULL;
+  return none;
 }
 
 bool rkContRecOn(void) { return rkContModeOn() && rkContSinkRef() != NULL; }   // the mode test first: a plain solve never looks up its slot
@@ -282,11 +288,11 @@ static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op
 // record (the mode is off, or this is neither a seeded solve nor a plain solve of the armed keep model).  A
 // seeded solve looks up the kept solve of its subject.
 bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx) {
-  if (!rkContModeOn()) return false;
+  if (!rkContModeOn() || !rkContSlotOk()) return false;
   if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
   const bool seeded = rk4sSeedActive();
   const bool keep = !seeded && _rkKeepModel != NULL && model == _rkKeepModel && solveid >= 0 &&
-    solveid < (int)_rkKeep.size() && !op0->hasDelay;
+    solveid < (int)_rkKeep.size() && !op0->hasDelay && rxEffNeq(ind, op0) == op0->neq && rxDydtForceN() == 0;
   if (!seeded && !keep) return false;
   rkContOp O(op0); rx_solving_options *op = O.p;
   const int nb = seeded ? op->adjNbase : op->neq;
@@ -783,9 +789,20 @@ static bool rkContRos3(rkContBwd &B, double sa, double sb, double *z) {
     luSolve(W, nA, B.piv.data(), k);
     for (int i = nA; i < nz; ++i) { double a = 0.0; for (int j = 0; j < nA; ++j) a += J[(size_t)j * nz + i] * k[j]; k[i] = r[i] + g * hh * a; }
   };
+  // the embedded estimate (k1 - k2) / 3 vanishes for an autonomous linear costate (k2 = k1), so a step is also
+  // capped at the forward step it starts in: the backward never steps past what the forward resolved
+  const rkContHist &Hh = *B.H;
+  auto hCap = [&](double ss) {
+    const double t = -ss;
+    size_t lo = B.i0, hi = B.i1;
+    while (lo < hi) { const size_t m = (lo + hi) / 2; if (Hh.lo[m] < t) lo = m + 1; else hi = m; }
+    const size_t j = lo > B.i0 ? lo - 1 : B.i0;
+    return Hh.hi[j] - Hh.lo[j];
+  };
   const long mx = 100000;
   for (long it = 0; s < sb - eps; ++it) {
     if (it >= mx || nrej > 60) return false;
+    { const double c = hCap(s); if (c > 0.0 && h > c) h = c; }
     const double hq = h;
     if (s + 1.05 * h >= sb) h = sb - s;
     std::fill(ze, ze + nz, 0.0);
@@ -998,16 +1015,24 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const size_t k = (size_t)(std::upper_bound(S->dsT.begin(), S->dsT.end(), ta + 16.0 * DBL_EPSILON * (1.0 + fabs(ta))) - S->dsT.begin());
     return k == 0 ? dsEnd.data() : &S->ds[(k - 1) * dsEnd.size()];
   };
+  // a failed backward makes every gradient of the subject NA (a partial quadrature is not a gradient)
   bool failedBwd = false;
+  auto failSet = [&](std::vector<double> &lam, std::vector<double> &mu) {
+    failedBwd = true;
+    std::fill(lam.begin(), lam.begin() + nBase, NA_REAL);
+    std::fill(mu.begin(), mu.begin() + np, NA_REAL);
+  };
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
     const double tb = knots[k + 1], ta = knots[k];
-    if (!(tb > ta) || failedBwd) return;
+    auto failRow = [&]() { failSet(lam, mu); if (pr.pc.row != NULL) std::fill(pr.pc.row, pr.pc.row + nPr, R_NaN); };
+    if (failedBwd) { failRow(); return; }
+    if (!(tb > ta)) return;
     {   // a zero costate (before the first seed, after a reset) integrates to zero
       bool allZero = true;
       for (int j = 0; allZero && j < nBase; ++j) allZero = lam[j] == 0.0;
       if (allZero) return;
     }
-    if (gap[k]) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (gap[k]) { failRow(); return; }
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
     double *prow = pr.pc.row;   // the set that carries the pairs (its sweep points the row)
     if (prow != NULL && std::isnan(prow[0])) prow = NULL;   // pairs given up for this set
@@ -1031,7 +1056,11 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    if (B.bad || !std::isfinite(z[0])) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (B.bad || !std::isfinite(z[0])) {
+      failSet(lam, mu);
+      if (prow != NULL) std::fill(prow, prow + nPr, R_NaN);
+      return;
+    }
     std::copy(z.begin(), z.begin() + B.nA, lam.begin());
     std::copy(z.begin() + B.nA, z.begin() + B.nA + np, mu.begin());
     for (int q = 0; q < B.nP; ++q) prow[q] += z[B.nA + np + q];
@@ -1045,7 +1074,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     for (size_t j = sBeg[k]; !bdf && j < sEnd[k] && !H.bdf.empty(); ++j) bdf = H.bdf[j] != 0;
     if (nc == 1 || pr.pc.row != NULL || gap[k] || bdf) { for (int c = 0; c < nc; ++c) stepT(k, L[c], M[c]); return; }
     const double tb = knots[k + 1], ta = knots[k];
-    if (!(tb > ta) || failedBwd) return;
+    if (failedBwd) { for (int c = 0; c < nc; ++c) failSet(L[c], M[c]); return; }
+    if (!(tb > ta)) return;
     bool allZero = true;
     for (int c = 0; allZero && c < nc; ++c) for (int j = 0; allZero && j < nBase; ++j) allZero = L[c][j] == 0.0;
     if (allZero) return;
@@ -1063,7 +1093,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const bool ok = !B.bad && std::isfinite(z[0]);
     B.nC = 1; B.np = np; B.nA = nBase; B.nz = nBase + np;
     for (int c = 0; c < nc; ++c) {
-      if (!ok) { failedBwd = true; for (int j = 0; j < nBase; ++j) L[c][j] = NA_REAL; continue; }
+      if (!ok) { failSet(L[c], M[c]); continue; }
       std::copy(z.begin() + (size_t)c * nBase, z.begin() + (size_t)(c + 1) * nBase, L[c].begin());
       std::copy(z.begin() + nc * nBase + (size_t)c * np, z.begin() + nc * nBase + (size_t)(c + 1) * np, M[c].begin());
     }
@@ -1115,8 +1145,8 @@ extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
   rxode2AdjKeep(Rf_asInteger(whatS), fn, Rf_asInteger(nS));
   long long kd = 0;
   for (const rkContKept &K : _rkKeep) kd += K.ok ? K.doubles() : 0;
-  SEXP r = PROTECT(Rf_allocVector(REALSXP, 3));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 3));
   REAL(r)[0] = (double)kd; REAL(r)[1] = (double)_rkKeepHit.load(); REAL(r)[2] = (double)_rkKeepMiss.load();
-  UNPROTECT(1);
   return r;
 }

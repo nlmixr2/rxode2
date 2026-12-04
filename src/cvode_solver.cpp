@@ -170,6 +170,15 @@ void rkContAcc(double t, const double *y);
 static int cvode_go(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
   if (!rkContRecOn()) return CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
   int ret;
+  // a carried context (no restart) may already have stepped past tout: interpolate in its last step
+  sunrealtype tcur;
+  if (CVodeGetCurrentTime(ctx->mem, &tcur) == CV_SUCCESS && tcur > (sunrealtype)tout) {
+    if (CVodeGetDky(ctx->mem, (sunrealtype)tout, 0, ctx->y) == CV_SUCCESS) {
+      *tret = (sunrealtype)tout;
+      rkContAcc((double)*tret, N_VGetArrayPointer(ctx->y));
+      return CV_SUCCESS;
+    }
+  }
   for (long int nst = 0;; ++nst) {
     if (nst >= ctx->mxstep) { ret = CV_TOO_MUCH_WORK; break; }   // the plain call's mxstep limit
     ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_ONE_STEP);

@@ -233,8 +233,12 @@ extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS,
       sj.La[(size_t)a * nb + k] = REAL(laS)[a + (size_t)k * nA];
     }
   rxMemAssign(adjointSweep, sj.xs, INTEGER(xsS), INTEGER(xsS) + Rf_length(xsS));
+  const int c = Rf_asInteger(cS), ny = Rf_length(yS);
+  if (TYPEOF(yS) != REALSXP || c < 0 || c >= nb) Rf_error("bad S-jump dimensions");
+  for (int k : sj.xs) if (k < 0 || k >= nb) Rf_error("bad S-jump dimensions");
+  for (int t : sj.tan) if (t >= ny) Rf_error("bad S-jump dimensions");
   rxProtect pr;
   SEXP r = pr.protect(Rf_duplicate(yS));
-  sj.jump(Rf_asInteger(cS), Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
+  sj.jump(c, Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
   return r;
 }
