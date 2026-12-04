@@ -1923,7 +1923,12 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .ev <- as.data.frame(events)
   .id <- which(tolower(names(.ev)) == "id")
-  if (length(.id) == 1L && length(cover) < length(unique(.ev[[.id]]))) {
+  .nId <- if (length(.id) == 1L) length(unique(.ev[[.id]])) else 1L
+  # nSub/nStud replicate the subjects: one cover per solved subject
+  .dots <- list(...)
+  .rep <- function(.n) if (is.numeric(.dots[[.n]]) && length(.dots[[.n]]) == 1L) .dots[[.n]] else 1
+  .nSolve <- max(.nId, .rep("nSub")) * .rep("nStud")
+  if (length(cover) < .nSolve) {
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
