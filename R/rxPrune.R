@@ -124,6 +124,10 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxPruneNeedParen <- function(x, prec, side) {
+  while (is.call(x) && identical(x[[1]], quote(`{`)) && length(x) == 2L) {
+    # a one-statement block is written as its statement
+    x <- x[[2]]
+  }
   .c <- .rxPruneOperandPrec(x)
   if (is.na(.c)) {
     return(FALSE)
@@ -179,7 +183,7 @@
   # the left operand is pruned first: its assignments are seen by the right
   .lhs <- .rxPruneOperand(x[[2]], .prec, "l", envir, strAssign)
   .rhs <- .rxPruneOperand(x[[3]], .prec, "r", envir, strAssign)
-  if (.op == "<" && any(startsWith(.rhs, "-"))) {
+  if (.op == "<" && any(startsWith(.rhs, "-"), na.rm = TRUE)) {
     # `a<-b` would read as an assignment
     .rhs <- paste0("(", .rhs, ")")
   }

@@ -368,6 +368,10 @@ int rxPruneOperandPrec(SEXP x) {
 
 // .rxPruneNeedParen(); side is 'l'/'r' for an infix operand, 'u' for a sign's
 bool rxPruneNeedParen(SEXP x, int prec, char side) {
+  // a one-statement block is written as its statement
+  while (TYPEOF(x) == LANGSXP && CAR(x) == R_BraceSymbol && Rf_length(x) == 2) {
+    x = CADR(x);
+  }
   int c = rxPruneOperandPrec(x);
   if (c == 0) return false;
   // the grammar takes no sign or negation right after a sign

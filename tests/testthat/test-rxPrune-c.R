@@ -121,6 +121,13 @@ rxTest({
       }),
         "y^(-a^b)"
       ),
+      list(
+        quote(y^{
+        -w
+      }),
+        "y^(-a^b)"
+      ),
+      list(quote(y < NA), "y<NA"),
       list(quote(z <- y - p), "z<-y-(f+e)")
     )
     .env <- list(y = 3, f = 1.5, e = 0.25, s1 = 2, s2 = 5, a = 0.5, b = 2)
