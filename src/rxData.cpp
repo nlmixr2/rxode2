@@ -205,6 +205,11 @@ extern "C" SEXP _rxode2_cvPost_(SEXP nuS, SEXP omega, SEXP n, SEXP omegaIsChol, 
 RObject rxUnlock(RObject obj);
 RObject rxLock(RObject obj);
 
+static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
+static bool rxAdjHasSlots(SEXP mv);
+static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
+// the methods whose seeded engine reverses an expansion without output slots (none yet)
+static inline bool rxAdjEngineSlotless(int method) { (void)method; return false; }
 
 int rxcEvid  = -1;
 int rxcTime  = -1;
@@ -7977,76 +7982,25 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       // the F_X (rx__adjFX_i_j__) then F_p (rx__adjFP_i_p__) blocks emitted by
       // .rxAdjointExpand.  HARD GUARD: absent the F_X/F_p lhs, error (no silent
       // bare-primal solve).
-      CharacterVector _adjSt = rxSolveDat->mv[RxMv_state];
-      CharacterVector _adjLhs = rxSolveDat->mv[RxMv_lhs];
-      // the linCmt() carry states are neither base nor sensitivity states
-      int _nBase = 0, _nCarry = 0;
-      for (int _i = 0; _i < _adjSt.size(); ++_i) {
-        if (strncmp(CHAR(_adjSt[_i]), "rx__carry_", 10) == 0) {
-          _nCarry++;
-        } else if (strncmp(CHAR(_adjSt[_i]), "rx__sens_", 9) != 0) {
-          _nBase++;
-        }
+      int _lay[RXADJ_LAY_N];
+      int _why = 0;
+      int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
+      // only by a seeded engine; a method without one solves it forward only, as a plain
+      // model, and so refuses it as it refuses a plain model
+      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
+        _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
       }
-      int _fxOff = -1, _fpOff = -1, _dfOff = -1, _jpOff = -1, _jyOff = -1, _fxdOff = -1, _tauOff = -1, _dtauOff = -1, _dlagOff = -1, _drateOff = -1, _dx0Off = -1;
-      for (int _i = 0; _i < _adjLhs.size(); ++_i) {
-        const char *_s = CHAR(_adjLhs[_i]);
-        if (_fxOff < 0 && strcmp(_s, "rx__adjFX_0_0__") == 0) _fxOff = _i;
-        if (_fpOff < 0 && strcmp(_s, "rx__adjFP_0_0__") == 0) _fpOff = _i;
-        if (_dfOff < 0 && strcmp(_s, "rx__adjdF_0_0__") == 0) _dfOff = _i;
-        if (_jpOff < 0 && strcmp(_s, "rx__adjJp_0_0_0__") == 0) _jpOff = _i;
-        if (_jyOff < 0 && strcmp(_s, "rx__adjJy_0_0_0__") == 0) _jyOff = _i;
-        if (_fxdOff < 0 && strcmp(_s, "rx__adjFXd_0_0__") == 0) _fxdOff = _i;    // DDE delayed Jacobian
-        if (_tauOff < 0 && strcmp(_s, "rx__adjTau_0_0__") == 0) _tauOff = _i;    // DDE delay durations
-        if (_dtauOff < 0 && strcmp(_s, "rx__adjDtau_0_0_0__") == 0) _dtauOff = _i; // DDE dtau/dp (dose-jump)
-        if (_dlagOff < 0 && strcmp(_s, "rx__adjDlag_0_0__") == 0) _dlagOff = _i; // modeled-alag transversality
-        if (_drateOff < 0 && strcmp(_s, "rx__adjDrate_0_0__") == 0) _drateOff = _i; // modeled-rate infusion dual
-        if (_dx0Off < 0 && strcmp(_s, "rx__adjDx0_0_0__") == 0) _dx0Off = _i; // parameter-dependent initial conditions
+      if (_rc == 2) {
+        // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
+        // 3: a model the method cannot solve without the expansion
+        Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
+        std::string _msg = as<std::string>(_msgFn(method, _why));
+        rxSolveFree();
+        Rcpp::stop(_msg);
       }
-      int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-      if (_fxOff < 0 || _fpOff < 0 || _nBase <= 0) {
-        // A malformed expansion (has rx__sens_* output slots but is missing
-        // the F_X/F_p Jacobian lhs) is a hard error: solving would silently
-        // fill the sens columns with zeros.  A genuinely PLAIN model (no
-        // rx__sens_* slots at all) carries no sensitivity request, so an
-        // adjoint method may run FORWARD-ONLY on it (op->adjoint stays 0) --
-        // this lets the explicit/multistep adjoint variants be exercised as
-        // ordinary forward solvers (e.g. the cov/nmtest covariate + dosing
-        // regression suite).  The implicit/Rosenbrock/CVODES adjoint variants
-        // size their LU factorization from the adjoint-augmented system, so
-        // they cannot run forward-only (bare DGETRF dimension error / crash)
-        // -- keep the hard guard for those method codes.
-        int _stiffAdj = (method == 213 || method == 221 || method == 231 ||
-                         method == 232 || method == 233 || method == 234 ||
-                         method == 235 || method == 236 || method == 237 ||
-                         method == 238);
-        if (_nSens > 0 || _nBase <= 0 || _stiffAdj) {
-          // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
-          // 3: a stiff adjoint method on a plain model
-          int _why = _nBase <= 0 ? 1 : (_nSens > 0 ? 2 : 3);
-          Function _msgFn = getRxFn(".rxAdjointRefuseMsg");
-          std::string _msg = as<std::string>(_msgFn(method, _why));
-          rxSolveFree();
-          Rcpp::stop(_msg);
-        }
-        // plain explicit/multistep model: forward-only, leave op->adjoint == 0
-      } else {
-        op->adjoint = 1;
-        op->adjNbase = _nBase;
-        op->adjNp = _nSens / _nBase;
-        op->adjFxOff = _fxOff;
-        op->adjFpOff = _fpOff;
-        op->adjDfOff = _dfOff;
-        op->adjJpOff = _jpOff;
-        op->adjJyOff = _jyOff;
-        op->adjFxdOff = _fxdOff;
-        op->adjTauOff = _tauOff;
-        op->adjDtauOff = _dtauOff;
-        op->adjDlagOff = _dlagOff;
-        op->adjDrateOff = _drateOff;
-        op->adjDx0Off = _dx0Off;
-        op->adjSensOff = _nBase;
-      }
+      // _rc == 1: plain model, forward-only (op->adjoint stays 0)
+      if (_rc == 0) rxode2AdjLayoutSwap(op, _lay);
     }
 
     rxSolveDat->throttle = false;
@@ -10048,3 +10002,138 @@ bool rxSetSilentErr(int silent){
 }
 
 #undef MV
+
+// ---- adjoint layout (rxSolve's setup; downstream pooled solves) ----
+// base and linCmt() carry states of a model (the rest are sensitivity states)
+static void rxAdjCountStates(CharacterVector &st, int &nBase, int &nCarry) {
+  nBase = 0; nCarry = 0;
+  for (int i = 0; i < st.size(); ++i) {
+    if (strncmp(CHAR(st[i]), "rx__carry_", 10) == 0) {
+      nCarry++;
+    } else if (strncmp(CHAR(st[i]), "rx__sens_", 9) != 0) {
+      nBase++;
+    }
+  }
+}
+
+// lhs index of the first lhs of each block: fx, fp, df, jp, jy, DDE
+// fxd/tau/dtau, dlag, drate, dx0 (-1: absent)
+static void rxAdjBlockOffsets(CharacterVector &lhs, int *off) {
+  static const char *const blk[11] = {"rx__adjFX_0_0__", "rx__adjFP_0_0__", "rx__adjdF_0_0__",
+    "rx__adjJp_0_0_0__", "rx__adjJy_0_0_0__", "rx__adjFXd_0_0__", "rx__adjTau_0_0__",
+    "rx__adjDtau_0_0_0__", "rx__adjDlag_0_0__", "rx__adjDrate_0_0__", "rx__adjDx0_0_0__"};
+  for (int k = 0; k < 11; ++k) off[k] = -1;
+  for (int i = 0; i < lhs.size(); ++i)
+    for (int k = 0; k < 11; ++k)
+      if (off[k] < 0 && strcmp(CHAR(lhs[i]), blk[k]) == 0) off[k] = i;
+}
+
+// No F_X/F_p lhs (or no ODE state).  A malformed expansion (rx__sens_* output
+// slots without the F_X/F_p lhs) would leave the slots at zero.  A plain model
+// may run forward-only (1) on the explicit/multistep adjoint variants; the
+// implicit/Rosenbrock/CVODES ones size their factorization from the expansion (2).
+static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
+  const bool stiffAdj = method == 213 || method == 221 || (method >= 231 && method <= 238);
+  if (nSens <= 0 && nBase > 0 && !stiffAdj) return 1;
+  if (why) *why = nBase <= 0 ? 1 : (nSens > 0 ? 2 : 3);
+  return 2;
+}
+
+// No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded sweep
+// (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
+// adjoints that are not rk4s sweeps
+static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
+  if (method == 202 || method == 208 || method == 221) {
+    if (why) *why = 3;
+    return -1;
+  }
+  int np = 0;
+  for (int i = 0; i < lhs.size(); ++i)
+    if (strncmp(CHAR(lhs[i]), "rx__adjFP_0_", 12) == 0) np++;
+  return np;
+}
+
+// Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
+// lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
+// tauOff, dtauOff, dlagOff, drateOff, sensOff, method, dx0Off.  Returns 0 (layout
+// filled), 1 (no expansion: forward-only) or 2 (refused; why: 1 no ODE state,
+// 2 sensitivity states without the Jacobian lhs, 3 a method that needs the
+// expansion or cannot run this one).
+static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
+  CharacterVector _adjSt = VECTOR_ELT(mv, RxMv_state);
+  CharacterVector _adjLhs = VECTOR_ELT(mv, RxMv_lhs);
+  for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = -1;
+  lay[0] = 0; lay[14] = method;
+  int _nBase, _nCarry, _off[11];
+  rxAdjCountStates(_adjSt, _nBase, _nCarry);
+  rxAdjBlockOffsets(_adjLhs, _off);
+  const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
+  if (_off[0] < 0 || _off[1] < 0 || _nBase <= 0) return rxAdjNoExpansion(method, _nSens, _nBase, why);
+  const int _np = _nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why);
+  if (_np < 0) return 2;
+  lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
+  for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
+  lay[13] = _nBase; lay[15] = _off[10];
+  return 0;
+}
+
+// downstream C entry point: no C++ exception crosses it
+extern "C" int rxode2AdjLayout(SEXP mv, int method, int *lay) {
+  try {
+    return rxode2AdjLayout0(mv, method, lay, NULL);
+  } catch (...) {
+    return 2;
+  }
+}
+
+// op's adjoint layout and method in rxode2AdjLayout's format, and back
+extern "C" void rxAdjLayGet(const rx_solving_options *op, int *lay) {
+  const int cur[RXADJ_LAY_N] = {op->adjoint, op->adjNbase, op->adjNp, op->adjFxOff, op->adjFpOff,
+                                op->adjDfOff, op->adjJpOff, op->adjJyOff, op->adjFxdOff, op->adjTauOff,
+                                op->adjDtauOff, op->adjDlagOff, op->adjDrateOff, op->adjSensOff, op->stiff,
+                                op->adjDx0Off};
+  for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = cur[i];
+}
+extern "C" void rxAdjLaySet(rx_solving_options *op, const int *lay) {
+  op->adjoint = lay[0]; op->adjNbase = lay[1]; op->adjNp = lay[2]; op->adjFxOff = lay[3];
+  op->adjFpOff = lay[4]; op->adjDfOff = lay[5]; op->adjJpOff = lay[6]; op->adjJyOff = lay[7];
+  op->adjFxdOff = lay[8]; op->adjTauOff = lay[9]; op->adjDtauOff = lay[10];
+  op->adjDlagOff = lay[11]; op->adjDrateOff = lay[12]; op->adjSensOff = lay[13]; op->stiff = lay[14];
+  op->adjDx0Off = lay[15];
+}
+extern "C" int rk4sAdjTlsLaySwap(const rx_solving_options *op, int *lay);
+// Exchange lay (rxode2AdjLayout's format) with op's adjoint layout and method: a
+// second call with the same array restores op.  op->stiff2 (a composite's
+// secondary method) is not part of the layout and is left as it is.  On a thread
+// with its own adjoint state (rxode2AdjTlsBegin) the exchange is with that
+// thread's layout, and op is not touched.
+extern "C" void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay) {
+  if (rk4sAdjTlsLaySwap(op, lay)) return;
+  int cur[RXADJ_LAY_N];
+  rxAdjLayGet(op, cur);
+  rxAdjLaySet(op, lay);
+  for (int i = 0; i < RXADJ_LAY_N; ++i) lay[i] = cur[i];
+}
+
+// does the model carry the rx__sens_* output slots of the full-trajectory expansion?
+static bool rxAdjHasSlots(SEXP mv) {
+  CharacterVector st = VECTOR_ELT(mv, RxMv_state);
+  for (int i = 0; i < st.size(); ++i)
+    if (strncmp(CHAR(st[i]), "rx__sens_", 9) == 0) return true;
+  return false;
+}
+// Test hook: the layout of a model (rxModelVars) for a method code; list(rc, lay, why)
+extern "C" SEXP _rxode2_rxAdjLayoutOf(SEXP mv, SEXP methodS) {
+  int lay[RXADJ_LAY_N], why = 0;
+  const int rc = rxode2AdjLayout0(mv, Rf_asInteger(methodS), lay, &why);
+  rxProtect pr;
+  SEXP r = pr.protect(Rf_allocVector(VECSXP, 3)), nm = pr.protect(Rf_allocVector(STRSXP, 3));
+  SET_VECTOR_ELT(r, 0, pr.protect(Rf_ScalarInteger(rc)));
+  SEXP l = pr.protect(Rf_allocVector(INTSXP, RXADJ_LAY_N));
+  std::copy(lay, lay + RXADJ_LAY_N, INTEGER(l));
+  SET_VECTOR_ELT(r, 1, l);
+  SET_VECTOR_ELT(r, 2, pr.protect(Rf_ScalarInteger(why)));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("rc")); SET_STRING_ELT(nm, 1, Rf_mkChar("lay")); SET_STRING_ELT(nm, 2, Rf_mkChar("why"));
+  Rf_setAttrib(r, R_NamesSymbol, nm);
+  return r;
+}
