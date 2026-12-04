@@ -2462,6 +2462,23 @@ void rkContDrop(void);
 void rkContDoseState(rx_solving_options_ind *ind, double t);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
+// the record loops' hooks, each a no-op when the subject is not recorded
+static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model,
+                               rx_solve *rx) {
+  const bool on = rkContBegin(op, ind, kind, solveid, model, rx);
+  if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
+  return on;
+}
+static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
+  if (on) rkContDoseState(ind, t);
+}
+static inline void rkContEndIf(bool on, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
+                               bool failed) {
+  if (on) rkContEnd(rx, op, ind, cSub, failed);
+}
+// dop853's step output: every accepted step end while the continuous adjoint records, else the plain solout
+static inline SolTrait rkContSolout(void) { return rkContRec() ? rkContDopPt : solout; }
+static inline int rkContIout(void) { return rkContRec() ? 1 : 0; }
 
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
@@ -5956,6 +5973,9 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 static void lsContPushStep(struct lsoda_context_t *ctx) {
   rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh), _rxC(mused));
 }
+static inline void lsContHook(struct lsoda_context_t *ctx, const rx_solving_options_ind *ind, bool on) {
+  if (on && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
+}
 static void lsDelayPushStep(struct lsoda_context_t *ctx) {
   int *neq = (int *)ctx->data;
   rx_solving_options *op = rx_global.op;
@@ -6363,10 +6383,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContBegin(op, ind, 2, neq[1], rxDydtSource(dydt), rx);   // continuous adjoint: record the Nordsieck history
+  const bool _contRec = rkContStart(op, ind, 2, neq[1], rxDydtSource(dydt), rx);   // continuous adjoint: record the Nordsieck history
   rkContScope _contScope{_contRec};
-  if (_contRec) rkContDoseState(ind, -INFINITY);   // dose history before the first record
-  if (_contRec && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
+  lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
     std::vector<double> _ddt((size_t)neq[0]);
@@ -6500,10 +6519,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    if (_contRec) rkContDoseState(ind, xout);
+    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind);
-  if (_contRec) rkContEnd(rx, op, ind, neq[1], localBadSolve != 0);
+  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
@@ -7907,6 +7926,24 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
 
 // h0 is dop853's first step (0 lets dop853 choose it); *hNext gets the step
 // it would take next, or 0 when the stiff secondary solved any of the interval.
+// one interval of plain dop853; while the continuous adjoint records, its accepted steps go to the history:
+// every step end (solver-agnostic) or, for the native source, the dense output of each step
+static int rxSegmentDop853(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                           double xp, double xout, double *yp, int itol, double h0, double *hNext) {
+  if (!rkContRec() || !rkContNative())
+    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      ind->HMAX, h0, op->mxstep, 1, -1,
+                      0, NULL, 0, NULL, ind->id, NULL, hNext);
+  const int nrd = rkContNrd();
+  std::vector<int> ic;
+  if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
+  return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                    rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                    ind->HMAX, h0, op->mxstep, 1, -1,
+                    nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
+}
+
 static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
                                rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                                double xp, double xout, double *yp,
@@ -7915,26 +7952,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
   (void) rx;
   *hNext = 0.0;
   // Non-composite: plain dop853.
-  if (op->stiff2 <= 0) {
-    if (rkContRec() && !rkContNative())   // continuous adjoint: every accepted step end (solver-agnostic history)
-      return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                        rkContDopPt, 1, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                        ind->HMAX, h0, op->mxstep, 1, -1,
-                        0, NULL, 0, NULL, ind->id, NULL, hNext);
-    if (rkContRec()) {   // continuous adjoint: dense output of every accepted step (native source)
-      const int nrd = rkContNrd();
-      std::vector<int> ic;
-      if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
-      return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                        rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                        ind->HMAX, h0, op->mxstep, 1, -1,
-                        nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
-    }
-    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                      ind->HMAX, h0, op->mxstep, 1, -1,
-                      0, NULL, 0, NULL, ind->id, NULL, hNext);
-  }
+  if (op->stiff2 <= 0) return rxSegmentDop853(op, ind, neq, c_dydt, xp, xout, yp, itol, h0, hNext);
   if (op->stiff != 0) return rxSegmentAutoSwitchGeneric(op, ind, neq, xp, xout, yp,
                                                         istate, eff, iRec);
   int idid;
@@ -7954,7 +7972,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
     dop853_stiff_t st;
     rxStiffLoad(&st, op, ind);
     idid = dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContRec() ? rkContDopPt : solout, rkContRec() ? 1 : 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
                       ind->HMAX, h0, op->mxstep, 1, RX_AUTOSWITCH_NSTIFF,
                       0, NULL, 0, NULL, ind->id, &st, hNext);
     rxStiffSave(&st, ind);
@@ -8048,6 +8066,10 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 static inline bool rkContGeneric(rx_solving_options *op) {
   return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
 }
+// the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
+static inline bool rxUseGenericLoop(rx_solving_options *op) {
+  return rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200);
+}
 
 // Methods whose Fortran solvers share one work array (single threaded)
 static inline bool rxFortranMethod(rx_solving_options *op) {
@@ -8131,9 +8153,8 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContBegin(op, ind, 0, neq[1], rxDydtSource(c_dydt), rx);   // continuous adjoint: record the history
+  const bool _contRec = rkContStart(op, ind, 0, neq[1], rxDydtSource(c_dydt), rx);   // continuous adjoint: record the history
   rkContScope _contScope{_contRec};
-  if (_contRec) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8283,11 +8304,11 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    if (_contRec) rkContDoseState(ind, xout);
+    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
-  if (_contRec) rkContEnd(rx, op, ind, neq[1], localBadSolve != 0);
+  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -9194,6 +9215,11 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 
+// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store records
+// through the plain one
+static inline bool rxUseDenseLoop(rx_solving_options *op) {
+  return op->useDense && rxTteN() == 0 && !rkContKeepArmed();
+}
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;
 #ifdef _OPENMP
@@ -9227,8 +9253,7 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      // the dense loop has no history hooks: an armed keep store records through the plain one
-      if (op->useDense && rxTteN() == 0 && !rkContKeepArmed())
+      if (rxUseDenseLoop(op))
         ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
       else
         ind_dop0(rx, op, _id, neq, dydt, update_inis);
@@ -9923,7 +9948,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_dop(rx, cid, c_dydt, u_inis);
       }
       return;
-    } else if (rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200)) {
+    } else if (rxUseGenericLoop(op)) {
       // AutoSwitch composite whose primary is not dop853.  Its own driver knows
       // nothing about op->stiff2, so it would silently run as the plain
       // primary on the main timeline while the steady-state leg switched --
@@ -10454,7 +10479,7 @@ extern "C" void par_solve(rx_solve *rx) {
           par_dop(rx);
         }
         _dispatch = -1;
-      } else if (rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200)) {
+      } else if (rxUseGenericLoop(op)) {
         par_dop(rx);
         _dispatch = -1;
       }

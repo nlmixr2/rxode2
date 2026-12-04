@@ -1958,7 +1958,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         logical(1)
       ))
   ) {
-    stop("every cover set needs the same rows per subject", call. = FALSE)
+    stop(
+      "every cover set needs the same subjects and observation rows as the first: the same rows per subject",
+      call. = FALSE
+    )
   }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
@@ -2191,12 +2194,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .twice <- character(0)
   .root <- list()
   .iniOrd <- character(0) # initial conditions read earlier ones: their order is part of the map
-  # covariate interpolation and dose-splitting declarations change the forward map
-  .decl <- grep(
-    "^(locf|linear|nocb|midpoint|splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]",
-    .ln,
-    value = TRUE
-  )
+  # statements that are not assignments (locf(k), linear(k), param(), cmt(), ...) change the forward map
+  .other <- .ln[lengths(.m) != 4L]
   .read <- function(.e) {
     for (.v in all.vars(.e)) {
       if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
@@ -2325,7 +2324,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
   .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
-  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .iniOrd, .decl), algo = "md5")
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .iniOrd, .other), algo = "md5")
   # 31 bits (R integers); 0 means no id
   max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }
