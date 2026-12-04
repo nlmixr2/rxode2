@@ -899,6 +899,10 @@
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
   manifest after every chunk had been solved (#1969).
+- The chunked solve's up-front manifest check now opens an existing manifest
+  the way it is finally written (truncated), so an append-only (`chattr +a`)
+  manifest is refused before any chunk is solved; the manifest's contents
+  are left unchanged by the check (#2000).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
