@@ -8,7 +8,7 @@
 #include "crossModel.h"
 
 extern t_calc_lhs calc_lhs;
-extern t_dydt dydt;
+void dydt(int *neq, double t, double *A, double *DADT); // par_solve.cpp dispatcher
 extern t_dydt_liblsoda dydt_liblsoda;
 
 // The frozen states rx_crossW<m>_<name> (and every state whose name holds
