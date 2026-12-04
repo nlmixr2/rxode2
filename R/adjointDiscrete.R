@@ -1930,7 +1930,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
         logical(1)
       ))
   ) {
-    stop("every cover set needs the same rows per subject", call. = FALSE)
+    stop(
+      "every cover set needs the same subjects and observation rows as the first: the same rows per subject",
+      call. = FALSE
+    )
   }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
@@ -2063,6 +2066,37 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
   }
   .ret
+}
+
+#' Continuous seeded adjoint: switch and tolerance of its backward
+#'
+#' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
+#' solver the user chose, unchanged, and reverses it with the continuous adjoint
+#' `lambda' = -J(y)^T lambda`, `mu' = -F_p(y)^T lambda`: the solver's accepted steps are
+#' recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
+#' interpolation of the accepted step points of every other solver) and one explicit
+#' backward march walks them.  The gradient is that of the true objective to the
+#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
+#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
+#' a reset time decline the subject with one message.  With the switch off the
+#' expansion is solved forward only, as before.
+#'
+#' @param mode `1` on, `0` off, `NULL` keep
+#' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
+#' @param quadErr `1` controls the backward step size by the parameter quadrature (the
+#'   gradient), `0` by the costate; `NA` keeps
+#' @return the settings before the change: `mode`, `tolFac`, `quadErr`
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_) {
+  .Call(
+    `_rxode2_rxContAdj`,
+    if (is.null(mode)) NULL else as.integer(mode),
+    as.double(tolFac),
+    as.integer(quadErr),
+    PACKAGE = "rxode2"
+  )
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?

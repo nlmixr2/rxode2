@@ -2431,6 +2431,41 @@ static const char *err_msg_ls[] =
 extern "C" void solout(long int nr, double t_old, double t, double *y, int *nptr,
                        dop853_ctx_t *ctx, void *userdata, int *irtrn){}
 
+// continuous seeded adjoint hooks (contadj.h, #included through rk4s.cpp at the end of this file)
+bool rkContModeOn(void);
+bool rkContSeeded(void);
+bool rkContRecOn(void);
+int rkContNrd(void);
+bool rkContBegin(rx_solving_options *op, int kind);
+bool rkContNative(void);
+void rkContAcc(double t, const double *y);
+void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
+void rkContSegEnd(double xout, const double *yp);
+void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
+void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
+void rkContPushLs(double tn, double hu, double h, int nq, double **yh);
+void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
+void rkContDrop(void);
+void rkContDoseState(rx_solving_options_ind *ind, double t);
+// frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
+struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
+// the record loops' hooks, each a no-op when the subject is not recorded
+static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
+  const bool on = rkContBegin(op, kind);
+  if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
+  return on;
+}
+static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
+  if (on) rkContDoseState(ind, t);
+}
+static inline void rkContEndIf(bool on, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
+                               bool failed) {
+  if (on) rkContEnd(rx, op, ind, cSub, failed);
+}
+// dop853's step output: every accepted step end while the continuous adjoint records, else the plain solout
+static inline SolTrait rkContSolout(void) { return rkContRecOn() ? rkContDopPt : solout; }
+static inline int rkContIout(void) { return rkContRecOn() ? 1 : 0; }
+
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
 		      double *InfusionRate_, int *on_,
@@ -2734,6 +2769,24 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 // step.  It costs 2n flops on quantities the step has already computed, and the
 // verdict counters (now persistent) supply the hysteresis.
 #define RX_AUTOSWITCH_NSTIFF 1
+
+// A Fortran LSODA / LSODE call over [*xp, xout]; with the continuous adjoint's history on, one accepted step
+// per call (itask 5, tcrit = xout) so that every step end is a history point; the interval keeps the plain
+// call's mxstep limit (excess work, istate -1)
+template <class F>
+static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork, int itask,
+                                  int mxstep) {
+  if (!rkContRecOn()) { call(&itask); return; }
+  const long long lim = mxstep > 0 ? mxstep : 500;
+  int itk = 5;
+  long long nst = 0;
+  do {
+    if (nst++ >= lim) { *istate = -1; return; }
+    rwork[0] = xout;
+    call(&itk);
+    if (*istate > 0) rkContAcc(*xp, yp);
+  } while (*istate > 0 && *xp < xout - 1e-13 * (1.0 + fabs(xout)));
+}
 
 /* Run one ODE interval with the specified method code.
    On entry:  *xp = interval start time; yp = current state.
@@ -3139,11 +3192,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           int _liw = 20 + op->neq;
           int _itol = 1, _itask = 1, _iopt = 1, _mf = 10;
           double _rpar = 0.0; int _ipar = 0;
-          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
+          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3163,11 +3216,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           int _liw = 20 + op->neq;
           int _itol = 1, _itask = 1, _iopt = 1, _mf = 22;
           double _rpar = 0.0; int _ipar = 0;
-          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
+          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3186,10 +3239,10 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
           int _itol = 1, _itask = 1, _iopt = 1;
-          F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
+          rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -5903,6 +5956,12 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 
 // Record the step lsoda just accepted into the delay() history: a degree-7
 // record from intdy() on 8 equispaced nodes of [tn - hu, tn].
+static void lsContPushStep(struct lsoda_context_t *ctx) {
+  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh));
+}
+static inline void lsContHook(struct lsoda_context_t *ctx, const rx_solving_options_ind *ind, bool on) {
+  if (on && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
+}
 static void lsDelayPushStep(struct lsoda_context_t *ctx) {
   int *neq = (int *)ctx->data;
   rx_solving_options *op = rx_global.op;
@@ -6296,6 +6355,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
+  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
+  rkContScope _contScope{_contRec};
+  lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
     std::vector<double> _ddt((size_t)neq[0]);
@@ -6429,8 +6491,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
+    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind);
+  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
@@ -7834,6 +7898,24 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
 
 // h0 is dop853's first step (0 lets dop853 choose it); *hNext gets the step
 // it would take next, or 0 when the stiff secondary solved any of the interval.
+// one interval of plain dop853; while the continuous adjoint records, its accepted steps go to the history:
+// every step end (solver-agnostic) or, for the native source, the dense output of each step
+static int rxSegmentDop853(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                           double xp, double xout, double *yp, int itol, double h0, double *hNext) {
+  if (!rkContRecOn() || !rkContNative())
+    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      ind->HMAX, h0, op->mxstep, 1, -1,
+                      0, NULL, 0, NULL, ind->id, NULL, hNext);
+  const int nrd = rkContNrd();
+  std::vector<int> ic;
+  if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
+  return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                    rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                    ind->HMAX, h0, op->mxstep, 1, -1,
+                    nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
+}
+
 static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
                                rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                                double xp, double xout, double *yp,
@@ -7842,12 +7924,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
   (void) rx;
   *hNext = 0.0;
   // Non-composite: plain dop853.
-  if (op->stiff2 <= 0) {
-    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                      ind->HMAX, h0, op->mxstep, 1, -1,
-                      0, NULL, 0, NULL, ind->id, NULL, hNext);
-  }
+  if (op->stiff2 <= 0) return rxSegmentDop853(op, ind, neq, c_dydt, xp, xout, yp, itol, h0, hNext);
   if (op->stiff != 0) return rxSegmentAutoSwitchGeneric(op, ind, neq, xp, xout, yp,
                                                         istate, eff, iRec);
   int idid;
@@ -7867,7 +7944,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
     dop853_stiff_t st;
     rxStiffLoad(&st, op, ind);
     idid = dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
                       ind->HMAX, h0, op->mxstep, 1, RX_AUTOSWITCH_NSTIFF,
                       0, NULL, 0, NULL, ind->id, &st, hNext);
     rxStiffSave(&st, ind);
@@ -7913,11 +7990,11 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
 // One interval of the generic record loop: records the delay() history when
 // needed, a single non-dop853 method, or dop853 and its AutoSwitch composites.
 // h0/hNext as in rxSegmentAutoSwitch (*hNext is 0 outside dop853).
-static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
-                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                          double xp, double xout, double *yp,
-                          int *istate, int itol, int eff, int *iRec, void *ctx,
-                          double h0, double *hNext) {
+static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
+                           rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                           double xp, double xout, double *yp,
+                           int *istate, int itol, int eff, int *iRec, void *ctx,
+                           double h0, double *hNext) {
   *hNext = 0.0;
   if (ind->delayHistOn) {
     return rxDelayRecordSegment(rx, op, ind, neq, c_dydt, xp, xout, yp, eff);
@@ -7929,6 +8006,21 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                              eff, iRec, h0, hNext);
 }
 
+// continuous seeded adjoint: the one place every solver's interval passes -- the history's start and end
+// points around it (the accepted steps in between come from the solvers' own step hooks)
+static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
+                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                          double xp, double xout, double *yp,
+                          int *istate, int itol, int eff, int *iRec, void *ctx,
+                          double h0, double *hNext) {
+  if (!rkContRecOn() || ind->delayHistOn)
+    return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
+  rkContSegBegin(neq, c_dydt, xp, yp);
+  const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
+  rkContSegEnd(xout, yp);
+  return r;
+}
+
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
@@ -7937,6 +8029,17 @@ static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
 
 static inline int rxBaseMethod(rx_solving_options *op) {
   return op->stiff >= 200 ? op->stiff - 200 : op->stiff;
+}
+
+// a seeded solve of the continuous adjoint records the accepted steps of any solver in the generic record
+// loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
+// loop (Nordsieck history)
+static inline bool rkContGeneric(rx_solving_options *op) {
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && rkContModeOn() && rkContSeeded();
+}
+// the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
+static inline bool rxUseGenericLoop(rx_solving_options *op) {
+  return rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200);
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)
@@ -8021,6 +8124,8 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
+  const bool _contRec = rkContStart(op, ind, 0);   // continuous adjoint: record the history
+  rkContScope _contScope{_contRec};
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8170,9 +8275,11 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
+    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
+  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -9807,7 +9914,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_dop(rx, cid, c_dydt, u_inis);
       }
       return;
-    } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
+    } else if (rxUseGenericLoop(op)) {
       // AutoSwitch composite whose primary is not dop853.  Its own driver knows
       // nothing about op->stiff2, so it would silently run as the plain
       // primary on the main timeline while the steady-state leg switched --
@@ -10338,7 +10445,7 @@ extern "C" void par_solve(rx_solve *rx) {
           par_dop(rx);
         }
         _dispatch = -1;
-      } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
+      } else if (rxUseGenericLoop(op)) {
         par_dop(rx);
         _dispatch = -1;
       }
