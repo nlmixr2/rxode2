@@ -17,18 +17,23 @@
 
 #' How many background compiles may run at once
 #'
-#' Background compiles are off unless `options(rxode2.compile.async = TRUE)`.  Then
-#' `options(rxode2.compile.jobs = n)` sets the number; default `min(4, getRxThreads())`,
-#' and 0 turns them off.
+#' Background compiles are on unless `options(rxode2.compile.async = FALSE)`.
+#' `options(rxode2.compile.jobs = n)` sets the number; by default it is
+#' `min(3, MC_CORES (2 when unset), getRxThreads())`, so a session limited to one core
+#' runs one background build at a time.  0 turns them off.
 #' @return integer
 #' @noRd
 .rxCompileAsyncJobs <- function() {
-  if (!isTRUE(getOption("rxode2.compile.async", FALSE))) {
+  if (!isTRUE(getOption("rxode2.compile.async", TRUE))) {
     return(0L)
   }
   .j <- getOption("rxode2.compile.jobs", NULL)
   if (is.null(.j)) {
-    .j <- min(4L, getRxThreads())
+    .mc <- suppressWarnings(as.integer(Sys.getenv("MC_CORES", "2")))
+    if (is.na(.mc)) {
+      .mc <- 2L
+    }
+    .j <- min(3L, .mc, getRxThreads())
   }
   .j <- suppressWarnings(as.integer(.j)[1])
   if (is.na(.j) || .j < 0L) 0L else .j

@@ -1952,8 +1952,8 @@ rxDllLoaded <- rxIsLoaded
 #'     function.
 #'
 #' @details
-#' Background compiles are off by default.  With
-#' `options(rxode2.compile.async = TRUE)`, a caller can open a scope with the
+#' Background compiles are on by default (`options(rxode2.compile.async = FALSE)`
+#' turns them off).  A caller can open a scope with the
 #' internal `.rxCompileAsyncBegin()` and close it with `.rxCompileAsyncEnd()`;
 #' inside it a model that needs a C compile is generated as usual but
 #' `R CMD SHLIB` runs in the background and `rxCompile()` returns at once.  The
@@ -1961,8 +1961,9 @@ rxDllLoaded <- rxIsLoaded
 #' that were returned) at its first load or bind (a solve, [rxDynLoad()],
 #' [rxAssignPtr()]), when the same model is compiled again, and at the end of
 #' the scope.  `options(rxode2.compile.jobs = n)` sets how many builds run at
-#' once (default `min(4, getRxThreads())`); later ones queue.  The libraries are the
-#' same files a synchronous build writes.  A failed background build raises the
+#' once (default `min(3, MC_CORES, getRxThreads())`, `MC_CORES` taken as 2 when
+#' unset); later ones queue.  The libraries are the same files a synchronous
+#' build writes.  A failed background build raises the
 #' same error and messages as a synchronous one, when it is joined.
 #'
 #' @return An rxDll object that has the following components
