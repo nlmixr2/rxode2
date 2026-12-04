@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "../inst/include/rxMemAlloc.h"
+#include "tte.h"
 
 struct rxCrossState {
   double tau = NA_REAL;    // crossing time (NA until crossed)
