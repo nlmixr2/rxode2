@@ -55,6 +55,128 @@
   }
 }
 
+# R's precedence of the infix operators the pruner writes infix
+.rxPruneInfixPrec <- c(
+  "^" = 15L,
+  "%%" = 12L,
+  "*" = 11L,
+  "/" = 11L,
+  "+" = 10L,
+  "-" = 10L,
+  "<" = 9L,
+  ">" = 9L,
+  "<=" = 9L,
+  ">=" = 9L,
+  "==" = 9L,
+  "!=" = 9L,
+  "&" = 7L,
+  "&&" = 7L,
+  "|" = 6L,
+  "||" = 6L,
+  "~" = 5L,
+  "<-" = 3L,
+  "=" = 2L
+)
+
+#' Precedence of an expression written as an operand
+#'
+#' @param x expression
+#' @return R precedence of its outermost operator (14 for a sign or a
+#'   negative number), `NA` when it is a primary expression
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneOperandPrec <- function(x) {
+  if (is.numeric(x) && length(x) == 1L && !is.na(x) && x < 0) {
+    return(14L)
+  }
+  if (!is.call(x) || !is.name(x[[1]])) {
+    return(NA_integer_)
+  }
+  .op <- as.character(x[[1]])
+  if (length(x) == 2L) {
+    if (.op %in% c("-", "+")) {
+      return(14L)
+    }
+    if (.op == "!") {
+      return(8L)
+    }
+  } else if (length(x) == 3L && .op %in% names(.rxPruneInfixPrec)) {
+    return(.rxPruneInfixPrec[[.op]])
+  }
+  NA_integer_
+}
+
+#' Does an operand need parentheses to keep its grouping?
+#'
+#' A syntax tree built with `substitute()`/`bquote()` need not have a
+#' `(` call around a compound operand, so the parentheses that R's
+#' operator precedence requires are added here, as `deparse()` does.
+#'
+#' @param x operand expression
+#' @param prec precedence of the operator it is an operand of
+#' @param side `"l"`/`"r"` for the left/right operand of an infix
+#'   operator, `"u"` for the operand of a sign
+#' @return `TRUE` when `x` has to be parenthesized
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneNeedParen <- function(x, prec, side) {
+  .c <- .rxPruneOperandPrec(x)
+  if (is.na(.c)) {
+    return(FALSE)
+  }
+  if (side == "u") {
+    return(.c < 14L)
+  }
+  if (.c == 14L && side == "r") {
+    # a sign on the right takes only the operand that follows it
+    return(FALSE)
+  }
+  if (.c != prec) {
+    return(.c < prec)
+  }
+  if (prec == 9L) {
+    # comparisons do not associate
+    return(TRUE)
+  }
+  if (prec %in% c(15L, 3L, 2L)) {
+    side == "l"
+  } else {
+    side == "r"
+  }
+}
+
+#' Prune an operand, parenthesized when precedence requires it
+#'
+#' @inheritParams .rxPruneNeedParen
+#' @param envir,strAssign passed to `.rxPrune()`
+#' @return pruned operand text
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneOperand <- function(x, prec, side, envir, strAssign) {
+  .ret <- .rxPrune(x, envir = envir, strAssign = strAssign)
+  if (.rxPruneNeedParen(x, prec, side)) {
+    .ret <- paste0("(", .ret, ")")
+  }
+  .ret
+}
+
+#' Prune an infix call `x`, keeping the grouping of its operands
+#'
+#' @param x call of an operator in `.rxPruneInfixPrec`
+#' @param envir,strAssign passed to `.rxPrune()`
+#' @return pruned text
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneInfix <- function(x, envir, strAssign) {
+  .op <- as.character(x[[1]])
+  .prec <- .rxPruneInfixPrec[[.op]]
+  paste0(
+    .rxPruneOperand(x[[2]], .prec, "l", envir, strAssign),
+    .op,
+    .rxPruneOperand(x[[3]], .prec, "r", envir, strAssign)
+  )
+}
+
 #'  Internal Pruning function
 #'
 #' @param x List of quoted lines
@@ -107,12 +229,7 @@
       .x3 <- deparse1(x[[3]])
       x[[2]] <- .rxPruneStrAssign(.x3, x[[2]], strAssign = strAssign)
       x[[3]] <- .rxPruneStrAssign(.x2, x[[3]], strAssign = strAssign)
-      .ret <- paste0(
-        .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
-        as.character(x[[1]]),
-        .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-      )
-      return(.ret)
+      return(.rxPruneInfix(x, envir, strAssign))
     } else if (
       identical(x[[1]], quote(`>=`)) ||
         identical(x[[1]], quote(`<=`)) ||
@@ -123,12 +240,7 @@
         identical(x[[1]], quote(`&`)) ||
         identical(x[[1]], quote(`|`))
     ) {
-      .ret <- paste0(
-        .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
-        as.character(x[[1]]),
-        .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-      )
-      return(.ret)
+      return(.rxPruneInfix(x, envir, strAssign))
     } else if (
       identical(x[[1]], quote(`=`)) ||
         identical(x[[1]], quote(`<-`)) ||
@@ -188,16 +300,12 @@
         identical(x[[1]], quote(`/`))
     ) {
       if (length(x) == 3) {
-        return(paste0(
-          .rxPrune(x[[2]], envir = envir, strAssign = strAssign),
-          as.character(x[[1]]),
-          .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
-        ))
+        return(.rxPruneInfix(x, envir, strAssign))
       } else {
         ## Unary Operators
         paste0(
           as.character(x[[1]]),
-          .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+          .rxPruneOperand(x[[2]], 14L, "u", envir, strAssign)
         )
       }
     } else if (identical(x[[1]], quote(`ifelse`))) {

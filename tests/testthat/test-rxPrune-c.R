@@ -64,4 +64,63 @@ rxTest({
     # non-ASCII text: R marks its encoding, so the R walker handles it
     expect_null(.pruneC(str2lang("{a <- '\\u00e9'}")))
   })
+  test_that("pruning keeps the grouping of operands without a `(` call (#2131)", {
+    # substitute() puts a compound argument in without a `(` call
+    .subs <- list(
+      p = quote(f + e),
+      m = quote(s1 * s2),
+      n = quote(-a),
+      k = -2,
+      o = quote(a < b),
+      w = quote(a^b),
+      r = quote(!a),
+      d = quote(f - e)
+    )
+    .cases <- list(
+      list(quote(y - p), "y-(f+e)"),
+      list(quote(y / m), "y/(s1*s2)"),
+      list(quote(y * p), "y*(f+e)"),
+      list(quote(p * y), "(f+e)*y"),
+      list(quote(p - y), "f+e-y"),
+      list(quote(y + d), "y+(f-e)"),
+      list(quote(m / y), "s1*s2/y"),
+      list(quote(n^2), "(-a)^2"),
+      list(quote(k^2), "(-2)^2"),
+      list(quote(y^k), "y^-2"),
+      list(quote(y^n), "y^-a"),
+      list(quote(w^2), "(a^b)^2"),
+      list(quote(2^w), "2^a^b"),
+      list(quote(y^p), "y^(f+e)"),
+      list(quote(-p), "-(f+e)"),
+      list(quote(-w), "-a^b"),
+      list(quote(-r), "-(!(a))"),
+      list(quote(o < y), "(a<b)<y"),
+      list(quote(y == o), "y==(a<b)"),
+      list(quote(r * y), "(!(a))*y"),
+      list(quote(y + r), "y+(!(a))"),
+      list(quote(o & r), "a<b&!(a)"),
+      list(quote(p %% y), "(f+e)%%y"),
+      list(quote(log(p) * m), "log(f+e)*(s1*s2)"),
+      list(quote(z <- y - p), "z<-y-(f+e)")
+    )
+    .env <- list(y = 3, f = 1.5, e = 0.25, s1 = 2, s2 = 5, a = 0.5, b = 2)
+    for (.c in .cases) {
+      .e <- do.call(substitute, list(.c[[1]], .subs))
+      .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
+      expect_identical(.r, .c[[2]], info = deparse1(.e))
+      expect_identical(.pruneC(.e), .r, info = deparse1(.e))
+      if (!identical(.e[[1]], quote(`<-`))) {
+        expect_equal(eval(str2lang(.r), .env), eval(.e, .env), info = .r)
+      }
+    }
+  })
+
+  test_that("pruning a model built with bquote() keeps the grouping (#2131)", {
+    .e <- bquote(
+      rx_pred_ ~ -0.5 * log(2 * pi) - log(.(quote(s1 * s2))) - 0.5 * ((y - .(quote(f + e))) / .(quote(s1 * s2)))^2
+    )
+    .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
+    expect_identical(.r, "rx_pred_~-0.5*log(2*pi)-log(s1*s2)-0.5*((y-(f+e))/(s1*s2))^2")
+    expect_identical(.pruneC(.e), .r)
+  })
 })

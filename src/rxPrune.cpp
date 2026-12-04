@@ -201,6 +201,7 @@ SEXP rxPruneArg(SEXP x, int i) {
 }
 
 std::string rxPruneWalk(rxPruneState &st, SEXP x);
+std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side);
 
 std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
   st.ifs.push_back(rxPruneWalk(st, rxPruneArg(x, 1)));
@@ -326,14 +327,67 @@ std::string rxPruneEqNe(rxPruneState &st, SEXP x, int, const char *op) {
   SEXP a = rxPruneArg(x, 1), b = rxPruneArg(x, 2);
   int levA = rxPruneStrLevel(st, b, a);
   int levB = rxPruneStrLevel(st, a, b);
-  std::string ra = levA ? rxPruneNum(levA) : rxPruneWalk(st, a);
-  std::string rb = levB ? rxPruneNum(levB) : rxPruneWalk(st, b);
+  std::string ra = levA ? rxPruneNum(levA) : rxPruneOperand(st, a, 9, 'l');
+  std::string rb = levB ? rxPruneNum(levB) : rxPruneOperand(st, b, 9, 'r');
   return ra + op + rb;
 }
 
+// .rxPruneInfixPrec: R's precedence of an operator written infix, 0 if none
+int rxPruneInfixPrec(const char *op) {
+  static const struct {
+    const char *op;
+    int prec;
+  } tbl[] = {{"^", 15},  {"%%", 12}, {"*", 11},  {"/", 11},  {"+", 10},
+             {"-", 10},  {"<", 9},   {">", 9},   {"<=", 9},  {">=", 9},
+             {"==", 9},  {"!=", 9},  {"&", 7},   {"&&", 7},  {"|", 6},
+             {"||", 6},  {"~", 5},   {"<-", 3},  {"=", 2}};
+  for (const auto &e : tbl) {
+    if (strcmp(e.op, op) == 0) return e.prec;
+  }
+  return 0;
+}
+
+// .rxPruneOperandPrec(): 14 for a sign or a negative number, 0 when primary
+int rxPruneOperandPrec(SEXP x) {
+  if (Rf_length(x) == 1) {
+    if (TYPEOF(x) == REALSXP) return (!ISNAN(REAL(x)[0]) && REAL(x)[0] < 0) ? 14 : 0;
+    if (TYPEOF(x) == INTSXP) return (INTEGER(x)[0] != NA_INTEGER && INTEGER(x)[0] < 0) ? 14 : 0;
+  }
+  if (TYPEOF(x) != LANGSXP || TYPEOF(CAR(x)) != SYMSXP) return 0;
+  const char *op = CHAR(PRINTNAME(CAR(x)));
+  int n = Rf_length(x);
+  if (n == 2) {
+    if (strcmp(op, "-") == 0 || strcmp(op, "+") == 0) return 14;
+    if (strcmp(op, "!") == 0) return 8;
+    return 0;
+  }
+  return n == 3 ? rxPruneInfixPrec(op) : 0;
+}
+
+// .rxPruneNeedParen(); side is 'l'/'r' for an infix operand, 'u' for a sign's
+bool rxPruneNeedParen(SEXP x, int prec, char side) {
+  int c = rxPruneOperandPrec(x);
+  if (c == 0) return false;
+  if (side == 'u') return c < 14;
+  // a sign on the right takes only the operand that follows it
+  if (c == 14 && side == 'r') return false;
+  if (c != prec) return c < prec;
+  // comparisons do not associate
+  if (prec == 9) return true;
+  if (prec == 15 || prec == 3 || prec == 2) return side == 'l';
+  return side == 'r';
+}
+
+std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side) {
+  std::string ret = rxPruneWalk(st, x);
+  if (rxPruneNeedParen(x, prec, side)) return "(" + ret + ")";
+  return ret;
+}
+
 std::string rxPruneInfix(rxPruneState &st, SEXP x, int, const char *op) {
-  std::string ra = rxPruneWalk(st, rxPruneArg(x, 1));
-  return ra + op + rxPruneWalk(st, rxPruneArg(x, 2));
+  int prec = rxPruneInfixPrec(op);
+  std::string ra = rxPruneOperand(st, rxPruneArg(x, 1), prec, 'l');
+  return ra + op + rxPruneOperand(st, rxPruneArg(x, 2), prec, 'r');
 }
 
 std::string rxPruneMod(rxPruneState &st, SEXP x, int, const char *) {
@@ -344,7 +398,7 @@ std::string rxPruneMod(rxPruneState &st, SEXP x, int, const char *) {
 // `+`, `-`, `*`, `/`, `^`: binary, or unary when not of length 3
 std::string rxPruneArith(rxPruneState &st, SEXP x, int n, const char *op) {
   if (n == 3) return rxPruneInfix(st, x, n, op);
-  return op + rxPruneWalk(st, rxPruneArg(x, 1));
+  return op + rxPruneOperand(st, rxPruneArg(x, 1), 14, 'u');
 }
 
 std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
