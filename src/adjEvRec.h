@@ -334,11 +334,37 @@ struct rk4sSJump {
 // nA x nb integers (row a, column k: the index in y of S_{k,a}, -1 none), faS / laS nA x nb
 // (dF_c/dh_a and dlag_c/dh_a at column c), xsS the base states the jump reads, amt the
 // dose, fmS / fpS f(x-) and f(x+); returns y after the jump.
-extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP cS, SEXP amtS,
-                                        SEXP fmS, SEXP fpS, SEXP yS) {
+// true when every integer of v lies in [lo, hi)
+static inline bool rxAdjSJumpIntsIn(SEXP v, int lo, R_xlen_t hi) {
+  const int *p = INTEGER(v);
+  for (R_xlen_t i = 0; i < Rf_xlength(v); ++i)
+    if (p[i] < lo || p[i] >= hi) return false;
+  return true;
+}
+// true when tan / xs are integer (tan a matrix) and the rest are double
+static inline bool rxAdjSJumpTypesOk(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP fmS, SEXP fpS, SEXP yS) {
+  if (!Rf_isInteger(tanS) || !Rf_isMatrix(tanS) || !Rf_isInteger(xsS)) return false;
+  SEXP dbl[5] = {faS, laS, fmS, fpS, yS};
+  for (int i = 0; i < 5; ++i)
+    if (!Rf_isReal(dbl[i])) return false;
+  return true;
+}
+// type and dimension checks of the S-jump probe's arguments
+static inline void rxAdjSJumpProbeCheck(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, int c, SEXP fmS, SEXP fpS,
+                                        SEXP yS) {
+  if (!rxAdjSJumpTypesOk(tanS, faS, laS, xsS, fmS, fpS, yS)) (Rf_error)("bad S-jump types");
   const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
   if (Rf_length(faS) != nA * nb || Rf_length(laS) != nA * nb || Rf_length(fmS) != nb || Rf_length(fpS) != nb)
-    Rf_error("bad S-jump dimensions");
+    (Rf_error)("bad S-jump dimensions");
+  // the jump indexes Fa/La by c, f by xs and y by tan: all in range
+  if (c < 0 || c >= nb || !rxAdjSJumpIntsIn(xsS, 0, nb) || !rxAdjSJumpIntsIn(tanS, -1, Rf_xlength(yS)))
+    (Rf_error)("bad S-jump dimensions");
+}
+extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS, SEXP cS, SEXP amtS,
+                                        SEXP fmS, SEXP fpS, SEXP yS) {
+  const int c = Rf_asInteger(cS);
+  rxAdjSJumpProbeCheck(tanS, faS, laS, xsS, c, fmS, fpS, yS);
+  const int nA = Rf_nrows(tanS), nb = Rf_ncols(tanS);
   rk4sSJump sj;
   sj.on = true; sj.nb = nb; sj.nA = nA; sj.np = 0;
   rxMemAssign(adjointSweep, sj.tan, (size_t)nA * nb, -1);
@@ -351,10 +377,6 @@ extern "C" SEXP _rxode2_rxAdjSJumpProbe(SEXP tanS, SEXP faS, SEXP laS, SEXP xsS,
       sj.La[(size_t)a * nb + k] = REAL(laS)[a + (size_t)k * nA];
     }
   rxMemAssign(adjointSweep, sj.xs, INTEGER(xsS), INTEGER(xsS) + Rf_length(xsS));
-  const int c = Rf_asInteger(cS), ny = Rf_length(yS);
-  if (c < 0 || c >= nb) Rf_error("bad S-jump compartment");
-  for (int k : sj.xs) if (k < 0 || k >= nb) Rf_error("bad S-jump base state");
-  for (int t : sj.tan) if (t >= ny) Rf_error("bad S-jump tangent index");
   rxProtect pr;
   SEXP r = pr.protect(Rf_duplicate(yS));
   sj.jump(c, Rf_asReal(amtS), REAL(fmS), REAL(fpS), REAL(r));
