@@ -978,6 +978,8 @@
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
   manifest after every chunk had been solved (#1969).
+  A failed check removes every directory it created, including one a `..`
+  in the prefix passes through (#2001).
 - The automatic out-of-memory chunk size now takes the per-thread adjoint work
   arena, the inverse-CDF memo and the per-thread infusion buffers off the top
   as fixed, rather than spreading them over the subjects, so chunks are no
