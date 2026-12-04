@@ -14,6 +14,13 @@
   Jacobian is block lower triangular with the state Jacobian on its
   diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
   faster; solves without sensitivities are unchanged.
+- Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
+  subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
+  expansion can be built without the `rx__sens_*` output slots
+  (`.rxAdjointExpand(slots = FALSE)`), and the callback and layout can be kept per
+  thread (`rxode2AdjTlsBegin()` / `rxode2AdjTlsEnd()`, a fixed table of heap slots, no
+  thread-local storage).  Nothing reverses a solve with these yet; they are the entry
+  points the engines register on, so default solves are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
@@ -494,6 +501,11 @@
   are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
   second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
   lagged infusion close each window as the kind it is.
+- Forward sensitivities of a modeled `rate()` with two infusions running at
+  once in the same compartment now use each infusion's own amount at its stop.
+  The stop of the earlier-starting infusion used the amount of the latest
+  start, so the sensitivity after it was off (about 30% in the reproducer).
+  The plain solve is unchanged.
 - Loading a model into symengine (`rxS()`) no longer builds text that grows
   with the square of the number of lines: `d/dt()`, `df()/dy()`, sensitivity
   and lhs lines returned the whole list accumulated so far, which was pasted
@@ -722,6 +734,14 @@
   a large generated model (an nlmixr2est outer-gradient model) could crash
   R.  Each copy is now its own allocation.
 
+- A syntax error that follows an error underlined with `~` (such as an
+  invalid `simeta()` index) no longer crashes R on Windows, or fails
+  elsewhere with "string segment too long in rc_dup_str".  The report read
+  dparser's parse nodes with a layout that differed from dparser's build; it
+  now reads them at dparser's layout and copies only text inside the model.
+  Syntax errors again name the text they follow ("syntax error after 'x'")
+  and underline it with `~`.
+
 - mu-referencing only records a `covariate*theta` term that is exactly
   `theta*covariate`.  The allometric `0.75*log(V1/exp(tV1))`, whose
   derivative `-0.75` drops `V1`, was recorded with covariate `-0.75` and
@@ -864,6 +884,10 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The mirai parallel article no longer says `rxSolve(parallel =)` reuses
+  running or remote daemons or gives each daemon one OpenMP thread; it now
+  recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
+
 ### Sensitivities
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
@@ -989,6 +1013,15 @@
   prefix when it does not exist, and stops before solving any chunk when that
   directory cannot be created or written to; before, it failed writing the
   manifest after every chunk had been solved (#1969).
+  A failed check removes every directory it created, including one a `..`
+  in the prefix passes through (#2001).
+- The automatic out-of-memory chunk size now takes the per-thread adjoint work
+  arena, the inverse-CDF memo and the per-thread infusion buffers off the top
+  as fixed, rather than spreading them over the subjects, so chunks are no
+  longer sized larger than these leave room for (#1970).
+- The automatic out-of-memory chunk size of a solve with `nStud > 1` now counts
+  every study of a chunk's subjects; chunks are cut by subject and solve all
+  studies, so they were `nStud` times larger than the free RAM allowed (#1970).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
