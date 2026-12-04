@@ -849,6 +849,10 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The mirai parallel article no longer says `rxSolve(parallel =)` reuses
+  running or remote daemons or gives each daemon one OpenMP thread; it now
+  recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
+
 ### Sensitivities
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
@@ -976,6 +980,13 @@
   manifest after every chunk had been solved (#1969).
   A failed check removes every directory it created, including one a `..`
   in the prefix passes through (#2001).
+- The automatic out-of-memory chunk size now takes the per-thread adjoint work
+  arena, the inverse-CDF memo and the per-thread infusion buffers off the top
+  as fixed, rather than spreading them over the subjects, so chunks are no
+  longer sized larger than these leave room for (#1970).
+- The automatic out-of-memory chunk size of a solve with `nStud > 1` now counts
+  every study of a chunk's subjects; chunks are cut by subject and solve all
+  studies, so they were `nStud` times larger than the free RAM allowed (#1970).
 - `rxSaveState()` and `rxSolve(serializeFile=)` no longer read past the end of
   the event-id buffer when a model has more parameters than the translated
   event table has columns, and a restored state now places the covariate and
