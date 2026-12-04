@@ -343,10 +343,14 @@ static inline __attribute__((always_inline)) void dopStageSol(int n, double *res
                    k5[i] = y[i] + h * k4[i]));
 }
 
+/* the retrace plug-in's stage buffer when rec (NULL otherwise) */
+static inline double *dopStgBuf(int rec, SolTrait solout, int n, int *stgN) {
+  return rec ? rkContStgBuf((void (*)(void)) solout, n, stgN) : NULL;
+}
 /* core integrator; rec: the continuous adjoint's retrace plug-in records the stage arguments.  Inlined into
-   dopcor() with a constant rec, so a plain solve carries no recording test in its stage sequence */
+   dopcorRun() with a constant rec, so a plain solve carries no recording test in its stage sequence */
 static inline __attribute__((always_inline))
-int dopcorImpl (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
+int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
                    double hmax, double h, double* rtoler, double* atoler,
                    int itoler, FILE* fileout, SolTrait solout, int iout,
                    long int nmax, double uround, int meth, long int nstiff, double safe,
@@ -386,7 +390,7 @@ int dopcorImpl (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y
   double *yy1 = ctx->yy1, *k1 = ctx->k1, *k2 = ctx->k2, *k3 = ctx->k3;
   double *k4 = ctx->k4, *k5 = ctx->k5, *k6 = ctx->k6, *k7 = ctx->k7;
   int stgN = 0;
-  double *stg = rec ? rkContStgBuf((void (*)(void)) solout, n, &stgN) : NULL;
+  double *stg = dopStgBuf(rec, solout, n, &stgN);
 #define DOP_STG(s) do { if (rec && stg != NULL) memcpy(stg + (size_t)(s) * stgN, yy1, (size_t)stgN * sizeof(double)); } while (0)
   double *k8 = ctx->k8, *k9 = ctx->k9, *k10 = ctx->k10;
   double *rcont1 = ctx->rcont1, *rcont2 = ctx->rcont2;
@@ -947,9 +951,9 @@ int dopcorImpl (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y
       }
     }
 
-} /* dopcorImpl */
+} /* dopcor */
 
-static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
+static int dopcorRun (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double* y, double xend,
                    double hmax, double h, double* rtoler, double* atoler,
                    int itoler, FILE* fileout, SolTrait solout, int iout,
                    long int nmax, double uround, int meth, long int nstiff, double safe,
@@ -959,9 +963,9 @@ static int dopcor (dop853_ctx_t *ctx, int *nptr, FcnEqDiff fcn, double x, double
   int stgN = 0;
   const int rec = solout != NULL && rkContStgBuf((void (*)(void)) solout, nptr[0], &stgN) != NULL;
   if (rec)
-    return dopcorImpl (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
+    return dopcor (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
                        nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont, st, 1);
-  return dopcorImpl (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
+  return dopcor (ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout, solout, iout,
                      nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont, st, 0);
 }
 
@@ -1223,7 +1227,7 @@ int dop853Next
     }
   else
     {
-      idid = dopcor (&ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout,
+      idid = dopcorRun (&ctx, nptr, fcn, x, y, xend, hmax, h, rtoler, atoler, itoler, fileout,
                      solout, iout, nmax, uround, meth, nstiff, safe, beta, fac1, fac2, icont,
                      stiffState);
       if (hNext != NULL && idid > 0) *hNext = fmax(fabs(ctx.hout), fabs(ctx.hcut));

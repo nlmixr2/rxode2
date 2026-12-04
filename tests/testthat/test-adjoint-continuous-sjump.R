@@ -124,12 +124,14 @@ rxTest({
   )
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
   .nOf <- function(k) sum(as.data.frame(k$ev)$evid == 0)
+  # k$tdep: the absorption rate grows with t (the lag's second-order terms then need df/dt)
+  .rhs <- function(x, k) if (isTRUE(k$tdep)) sub("exp(tka)*", "exp(tka)*(1+0.2*t)*", x, fixed = TRUE) else x
   .mkTxt <- function(k, tangents) {
     paste(
       c(
         sprintf("param(tka, tcl, tv, %s, etae, etacl)", paste(k$th, collapse = ", ")),
-        .s0,
-        if (tangents) c(.sS, k$ic),
+        .rhs(.s0, k),
+        if (tangents) c(.rhs(.sS, k), k$ic),
         k$mod
       ),
       collapse = "\n"
@@ -235,6 +237,8 @@ rxTest({
   .cov <- function(k, n) matrix(rnorm(.nOf(k) * n), .nOf(k))
   # tangent state columns of z: x = 1:2, then s_depot_1, s_central_1, s_depot_2, s_central_2
 
+  # a moving lag with a time-dependent right-hand side: its second-order terms carry f_t
+  .cases$etaLagTdep <- c(.cases$etaLag, list(tdep = TRUE))
   for (.nm in names(.cases)) {
     test_that(paste0("continuous adjoint S-jump ", .nm, ": gradient and pair rows match finite differences"), {
       skip_if_not_installed("symengine")
@@ -271,6 +275,28 @@ rxTest({
       expect_lt(.rel(as.vector(.rl$pair), as.vector(.ref$pair)), 1e-5, label = paste(.nm, "liblsoda"))
       expect_lt(.rel(as.vector(.rl$grad), as.vector(.ref$grad)), 1e-5)
     }
+  })
+
+  test_that("continuous adjoint S-jump: multiply jumps the tangent of a direction without an hvp parameter", {
+    skip_if_not_installed("symengine")
+    .k <- .cases$multiplyEtaF
+    B <- .build(.k)
+    .cA <- .cov(.k, 6L)
+    .r <- .seeded(B, .cA, pairs = list(tan = B$tan, par = c(0L, -1L), hess = TRUE))
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(as.vector(.r$grad), .gradWant(B, .cA)), 1e-6)
+  })
+
+  test_that("continuous adjoint S-jump: a modeled dur() window of a state that also has rate() declines", {
+    skip_if_not_installed("symengine")
+    .k <- list(
+      mod = c("rate(central) = exp(lR + etae)", "dur(central) = exp(lD + etae)"),
+      th = c("lR", "lD"),
+      ev = et(amt = 100, cmt = "central", rate = -2) |> et(amt = 100, cmt = "depot", time = 24) |> et(.obs2)
+    )
+    B <- .build(.k)
+    .r <- .seeded(B, .cov(.k, 6L), pairs = .pairs(B))
+    expect_equal(.r$ok, 0L)
   })
 
   test_that("continuous adjoint S-jump: 1 and 4 threads give identical rows", {
