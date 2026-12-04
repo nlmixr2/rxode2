@@ -867,6 +867,22 @@ static inline void handleInfusionGetStartOfInfusionIndex(int *startIdx, int *end
                                                          rx_solve *rx, rx_solving_options *op,
                                                          rx_solving_options_ind *ind);
 
+// Raw dose amount of the modeled-rate/dur infusion whose stop is the current
+// record.  curDoseS[cmt] holds only the LATEST start, so with two running
+// infusions in one compartment it is the wrong amount for the earlier one.
+static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt) {
+  // a modeled start is the record right before its stop
+  int rec = (ind->idx >= 0) ? ind->ix[ind->idx] : ind->idx;
+  if (rec != 0) {
+    int wh, c, wh100, whI, wh0;
+    getWh(getEvidM1(ind, rec), &wh, &c, &wh100, &whI, &wh0);
+    int on = (ind->whI == EVIDF_MODEL_RATE_OFF) ? EVIDF_MODEL_RATE_ON : EVIDF_MODEL_DUR_ON;
+    double a = getDoseM1(ind, rec);
+    if (whI == on && a > 0.0) return a;
+  }
+  return ind->curDoseS[cmt];
+}
+
 // Event ("jump") sensitivities: apply a 1st-order dtau/alag moving-boundary jump
 // to sensitivity compartment `slot` (state esK, param p), or DEFER it.  The
 // dosed compartment (esK == cmt) jumps in VALUE at the arrival time tau -- its
@@ -2224,19 +2240,6 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind);
 }
 
-// Raw amount of the modeled rate()/dur() infusion the current stop record ends.
-// updateRate()/updateDur() put the stop right after its start (setDoseP1()), so
-// the start's amount is the previous raw record's.  curDoseS[cmt] is the
-// fallback: it holds the LAST dose into cmt, which an overlapping infusion has
-// already replaced by the time the earlier one stops.
-static inline double _esModelStopAmt(rx_solving_options_ind *ind, int cmt) {
-  if (ind->idx >= 0) {
-    int raw = ind->ix[ind->idx];
-    if (raw > 0) return getDose(ind, raw - 1);
-  }
-  return ind->curDoseS[cmt];
-}
-
 // Captures the state needed for `_esWindow2()`'s Leibniz
 // term, BEFORE an infusion-boundary event mutates InfusionRate/yp: for ODE
 // models, dS^p_./dt via dydtEs(); for matExp models (dydtEs is a no-op
@@ -2792,7 +2795,7 @@ static inline int handle_evid(int evid, int neq,
         //   [S](tau2) = rate*d(tau2)/dp = amt*dF - (F*amt/rate)*d(rate)/dp
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
-        double _amt0 = _esModelStopAmt(ind, cmt);
+        double _amt0 = _esModeledStopAmt(ind, cmt);
         double _amtEff = getAmt(ind, id, cmt, _amt0, xout, yp);   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) dF(id, xout, yp, _esFB);
@@ -2820,7 +2823,7 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _rxEsNState, _np = _rxEsNParam;
         // At the OFF event getDoseIndex returns the rate, so recover the dose
         // amount from curDoseS[cmt] (set when the modeled item was turned on).
-        double _esAmt = _esModelStopAmt(ind, cmt);
+        double _esAmt = _esModeledStopAmt(ind, cmt);
         double _esDur = durEsFn(id, cmt, _esAmt, xout, yp);
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
@@ -2843,7 +2846,7 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the window stop (exact for f/alag/rate/dur)
       if (_esDydtPreB2 != NULL) {
-        double _esA2 = _esModelStopAmt(ind, cmt);
+        double _esA2 = _esModeledStopAmt(ind, cmt);
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
                    -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout,
