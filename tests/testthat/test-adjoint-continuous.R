@@ -173,8 +173,6 @@ rxTest({
     expect_equal(.rxContAdj()[1], 0)
   })
 
-
-
   # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward
   # marches the BDF runs with the linearly implicit step
   .stiff <- list(
@@ -216,7 +214,6 @@ rxTest({
     expect_equal(.r$ok, 1L)
     expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
   })
-
 
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
