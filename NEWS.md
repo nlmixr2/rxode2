@@ -944,6 +944,14 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+### Symbolic translation
+
+- The C translator from rxode2 to symengine text now follows R's precedence
+  for `!` (looser than comparisons and arithmetic, so `!a == 1` is
+  `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
+  (chained comparisons, `NULL` and other keywords), so the result no longer
+  depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
+  binds the expression's symbols in `e` while still translating in C (#2038).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
