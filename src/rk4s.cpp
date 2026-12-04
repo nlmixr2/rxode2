@@ -9864,4 +9864,6 @@ extern "C" void par_rk4s(rx_solve *rx){
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
 
+#include "contadj.h"   // continuous seeded adjoint
+
 #endif // IN_PAR_SOLVE
