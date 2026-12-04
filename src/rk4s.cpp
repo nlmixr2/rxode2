@@ -5,6 +5,7 @@
 #include "ode_nonautonomous.h"
 #include <cfloat>
 #include <vector>
+#include <mutex>
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
