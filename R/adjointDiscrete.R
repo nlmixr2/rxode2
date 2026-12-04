@@ -1512,16 +1512,20 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
+    # built in a directory of its own and renamed into place, so a process sharing
+    # rxTempDir() never sees (or loads) a half-written library
+    .bdir <- tempfile("rxkb_", .dir)
+    dir.create(.bdir)
     .files <- vapply(
       .all,
       function(.x) {
-        .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
+        .f <- file.path(.bdir, paste0(.x$pre, .lmd, ".c"))
         writeLines(.x$src, .f)
         basename(.f)
       },
       character(1)
     )
-    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.dir, "Makevars"))
+    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.bdir, "Makevars"))
     # long straight-line code: -O1 compiles faster and runs as fast as -O3
     .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.op), add = TRUE)
@@ -1531,14 +1535,21 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       Sys.setenv(R_MAKEVARS_USER = .mk)
       on.exit(if (is.na(.om)) Sys.unsetenv("R_MAKEVARS_USER") else Sys.setenv(R_MAKEVARS_USER = .om), add = TRUE)
     }
-    .old <- setwd(.dir)
+    .old <- setwd(.bdir)
     on.exit(setwd(.old), add = TRUE)
+    # (after the working directory is restored)
+    on.exit(unlink(.bdir, recursive = TRUE), add = TRUE)
     .out <- suppressWarnings(system2(
       file.path(R.home("bin"), "R"),
       c("CMD", "SHLIB", "-o", basename(.dll), .files),
       stdout = TRUE,
       stderr = TRUE
     ))
+    .tmp <- file.path(.bdir, basename(.dll))
+    # (another process may have put the same library in place first)
+    if (file.exists(.tmp) && !file.exists(.dll)) {
+      file.rename(.tmp, .dll)
+    }
     if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
   .b <- list(
