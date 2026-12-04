@@ -929,9 +929,9 @@ static SEXP rk4sRowMat(rxProtect &pr, const double *x, int nr, int nc) {
 static SEXP rk4sVecList(rxProtect &pr, const std::vector<std::vector<double> > &v) {
   SEXP r = pr.protect(Rf_allocVector(VECSXP, (R_xlen_t)v.size()));
   for (size_t i = 0; i < v.size(); ++i) {
-    SEXP e = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
-    std::copy(v[i].begin(), v[i].end(), REAL(e));
-    SET_VECTOR_ELT(r, i, e);
+    // set into the protected list at once: no protect per element
+    SET_VECTOR_ELT(r, i, Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
+    std::copy(v[i].begin(), v[i].end(), REAL(VECTOR_ELT(r, i)));
   }
   return r;
 }
@@ -1315,11 +1315,9 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
 static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
                           double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
                           std::vector<size_t> &boundary) {
-  const int nObs = (int)obsI.size();
-  ts = std::vector<double>(1, t0);
-  hs.clear();
-  boundary = std::vector<size_t>(ind->n_all_times, 0);
-  for (int o = 0; o < nObs; ++o) {
+  rxMemAssign(adjointSweep, ts, 1, t0); hs.clear();
+  rxMemAssign(adjointSweep, boundary, ind->n_all_times, 0);
+  for (size_t o = 0; o < obsI.size(); ++o) {
     const double h = (tObs[o] - ts.back()) / m;
     for (int j = 0; j < m; ++j) { hs.push_back(h); ts.push_back(ts.back() + h); }
     boundary[obsI[o]] = hs.size();
@@ -1331,7 +1329,7 @@ static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int
                            std::vector<double> &Z) {
   const size_t nStep = hs.size();
   std::vector<double> y(eff, 0.0), dy(eff, 0.0);
-  Z = std::vector<double>((nStep + 1) * nBase, 0.0);
+  rxMemAssign(adjointSweep, Z, (nStep + 1) * nBase, 0.0);
   std::copy(z0, z0 + nBase, Z.begin());
   for (size_t n = 0; n < nStep; ++n) {
     std::fill(y.begin(), y.end(), 0.0);
@@ -1482,6 +1480,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   assignFuns();
   // the scalar route's out / ok rows are indexed by solve id (the engine contract)
   const int npAll = S[0].np;
+  for (int i = 1; i < nsolve; ++i) if (S[i].np != npAll) (Rf_error)("every spec needs the same np");
   std::vector<double> outAll((size_t)nsolve * npAll, R_NaN);
   std::vector<int> okAll(nsolve, 0);
 #ifdef _OPENMP
@@ -1498,7 +1497,8 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
 #ifdef _OPENMP
       s.tid = omp_get_thread_num();
 #endif
-      rxode2AdjTlsBegin(1);
+      // a thread past the slots would set the global seed to this call's buffers
+      if (!rxode2AdjTlsBegin(1)) continue;
       if (s.scalar) rxode2AdjSeedSet(rk4sEulScalarCb, &s, outAll.data(), okAll.data());
       else rxode2AdjSeedKSet(rk4sEulCb, &s, s.kMax);
       if (s.pairOn) {
