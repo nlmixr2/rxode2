@@ -1004,6 +1004,12 @@
 
 ### Solving
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is now interpolated across, as a record pushed while solving is.  At
+  the repeat's exact time a linear covariate read the previous record's value,
+  so `addl` dosing (and its forward and adjoint sensitivities) solved
+  differently from the same doses given as data records.  The dose, `f()` and
+  `alag()` at the repeat still read it as `addlCovAtTime` says.
 - `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
   events, parameters and residual draws, and keeps at most two chunks per
   daemon in flight, instead of sending every task (and the task function's
