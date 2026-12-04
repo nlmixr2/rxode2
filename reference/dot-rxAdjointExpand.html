@@ -148,7 +148,15 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxAdjointExpand</span><span class="op">(</span><span class="va">object</span>, <span class="va">calcSens</span>, stiff <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxAdjointExpand</span><span class="op">(</span></span>
+<span>  <span class="va">object</span>,</span>
+<span>  <span class="va">calcSens</span>,</span>
+<span>  stiff <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  vjp <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  hvp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
+<span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
+<span>  hess <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -162,12 +170,36 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <dt id="arg-calcsens">calcSens<a class="anchor" aria-label="anchor" href="#arg-calcsens"></a></dt>
 <dd><p>character vector of parameters to differentiate w.r.t.</p></dd>
 
+
+<dt id="arg-vjp">vjp<a class="anchor" aria-label="anchor" href="#arg-vjp"></a></dt>
+<dd><p>also return <code>vjpText</code>, the vector-Jacobian-product companion
+(see <code><a href="dot-rxAdjointVjpModel.html">.rxAdjointVjpModel()</a></code>); <code>NULL</code> for delay models.</p></dd>
+
+
+<dt id="arg-hvp">hvp<a class="anchor" aria-label="anchor" href="#arg-hvp"></a></dt>
+<dd><p>parameter names (need not be in <code>calcSens</code>) for the second-order
+(Hessian-, Jacobian-vector-product) block of the <code>vjp</code> companion.</p></dd>
+
+
+<dt id="arg-outputs">outputs<a class="anchor" aria-label="anchor" href="#arg-outputs"></a></dt>
+<dd><p>named character vector of output expressions in the base
+states and parameters (needs <code>hvp</code>); adds their directional derivatives and
+Hessian-vector products to the companion.</p></dd>
+
+
+<dt id="arg-hess">hess<a class="anchor" aria-label="anchor" href="#arg-hess"></a></dt>
+<dd><p>with <code>hvp</code>, also the scalar Hessian of \(L^T F\) over (base states,
+<code>hvp</code>) as companion outputs <code>rx__hessO_&lt;a&gt;_&lt;b&gt;__</code> (upper triangle).  An
+integer keeps only the leading <code>hess</code> base states and also returns
+<code>pairXText</code>, the x-only companion over them (their VJP and scalar Hessian).</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>list with <code>text</code> (expanded model text), <code>st</code>, <code>ns</code>, <code>np</code>,
 <code>calcSens</code>, and lhs layout <code>fxOff</code> (=0), <code>fpOff</code> (=ns*ns), <code>nlhsAdj</code>, and
-<code>dx0Off</code> (the initial-condition derivative block, -1 if none).</p>
+<code>dx0Off</code> (the initial-condition derivative block, -1 if none), <code>vjpText</code>,
+<code>pairXText</code>, <code>hvp</code>, <code>nh</code> (its length), <code>outputs</code>, <code>nOut</code> and <code>hess</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
