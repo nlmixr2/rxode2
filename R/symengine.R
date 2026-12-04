@@ -919,18 +919,21 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   .rxSEstate$lastAssignedDdt <- ""
   if (is(substitute(x), "character")) {
     force(x)
-    ## The C emitter only accepts self-contained expressions -- no envir side
-    ## effects, no user functions, no linCmt() -- so when it accepts one the
-    ## answer cannot depend on `envir`, and when it does not it returns NA and
-    ## the R walker below runs exactly as before.
-    if (length(x) == 1L && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
+    ## The C emitter only accepts self-contained expressions -- no user
+    ## functions, no linCmt(); when it declines it returns NA and the R walker
+    ## below runs exactly as before.  With an `envir`, .rxToSEenvRhs() runs it
+    ## and makes the R walker's bindings.
+    if (length(x) == 1L && !is.null(envir) && !is.na(x)) {
+      .e <- .rxToSEenvExpr(x)
+      if (!is.null(.e)) {
+        return(.rxToSEenvRhs(.e, envir))
+      }
+    } else if (length(x) == 1L && .rxFromSEuseC() && is.null(.rxToSElinCmt$linCmt)) {
       .c <- .rxToSEC(x)
       if (!is.na(.c)) {
         return(.c)
       }
-      if (
-        is.null(envir) && !is.na(x) && isTRUE(attr(.c, "why") %in% .rxSEwhyToSEcache) && .rxSEcallerFree(x, toSE = TRUE)
-      ) {
+      if (!is.na(x) && isTRUE(attr(.c, "why") %in% .rxSEwhyToSEcache) && .rxSEcallerFree(x, toSE = TRUE)) {
         ## A single expression the R walker translates without touching the
         ## caller's functions or any session state: remember its answer.
         ## Statements (a parse failure here) and calls the C side does not
@@ -1530,6 +1533,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 ## Anything whose walk has wider effects -- a lagged-variable snapshot, a
 ## dose-history name (whose expansion resets the translation state), linCmt(),
 ## a pending ..curCall -- or that C declines goes to the R walker as before.
+## The single call a string parses to, or NULL for a statement, a symbol,
+## several expressions or a parse error (which take the R walker).
+.rxToSEenvExpr <- function(x) {
+  .p <- tryCatch(str2expression(x), error = function(e) NULL)
+  if (length(.p) != 1L || !is.call(.p[[1]])) {
+    return(NULL)
+  }
+  .e <- .p[[1]]
+  if (identical(.e[[1]], quote(`{`)) || as.character(.e[[1]])[1] %in% c("=", "<-", "~")) {
+    return(NULL)
+  }
+  .e
+}
+
 .rxToSEenvRhs <- function(x, envir) {
   if (!is.call(x) || !.rxFromSEuseC() || !is.null(.rxToSElinCmt$linCmt)) {
     return(.rxToSE(x, envir = envir))

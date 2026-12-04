@@ -64,7 +64,8 @@ rxTest({
     skip_if(!nzchar(h) || !file.exists(h))
     lines <- grep("R_ExternalPtrAddrFn\\(VECTOR_ELT\\(p, [0-9]+\\)\\)", readLines(h), value = TRUE)
     idx <- as.integer(sub(".*VECTOR_ELT\\(p, ([0-9]+)\\).*", "\\1", lines))
-    var <- trimws(sub("^\\s*([A-Za-z0-9_]+)\\s*=.*", "\\1", lines))
+    # a slot read behind a length guard (`if (Rf_length(p) > N) name = ...`) is the same slot
+    var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range
     expect_equal(sort(idx), seq_along(p) - 1L)
