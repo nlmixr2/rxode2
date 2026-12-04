@@ -2703,8 +2703,10 @@
   ## calcSens x calcSens2 has more p than q) and some (state, p, q) row lacks its
   ## (state, q, p) mirror
   .key <- paste(.map2$state, .map2$p, .map2$q)
-  if (!setequal(unique(.map2$p), unique(.map2$q)) ||
-        all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+  if (
+    !setequal(unique(.map2$p), unique(.map2$q)) ||
+      all(paste(.map2$state, .map2$q, .map2$p) %in% .key)
+  ) {
     return(invisible(NULL))
   }
   .what <- NULL
