@@ -292,7 +292,11 @@
 <h4 id="documentation-development-version">Documentation<a class="anchor" aria-label="anchor" href="#documentation-development-version"></a></h4>
 <ul><li><p>The pipeline article no longer saves its simulation into the installed package directory (<a href="https://github.com/nlmixr2/rxode2/issues/1506" class="external-link">#1506</a>).</p></li>
 <li><p><code><a href="../reference/rxSolve.html">?rxSolve</a></code> now describes <code>covsInterpolation = "midpoint"</code> as it works: the mean of the two neighboring records over the interval, as <code>approxfun(method = "constant", f = 0.5)</code> gives, not a step at the midpoint (<a href="https://github.com/nlmixr2/rxode2/issues/1654" class="external-link">#1654</a>).</p></li>
-<li><p>The mirai parallel article no longer says <code>rxSolve(parallel =)</code> reuses running or remote daemons or gives each daemon one OpenMP thread; it now recommends <code>cores =</code> so that <code>parallel</code> x <code>cores</code> fits the machine (<a href="https://github.com/nlmixr2/rxode2/issues/1984" class="external-link">#1984</a>).</p></li>
+</ul></div>
+<div class="section level4">
+<h4 id="symbolic-translation-development-version">Symbolic translation<a class="anchor" aria-label="anchor" href="#symbolic-translation-development-version"></a></h4>
+<ul><li>The C translator from rxode2 to symengine text now follows R’s precedence for <code>!</code> (looser than comparisons and arithmetic, so <code>!a == 1</code> is <code>!(a == 1)</code>) and <code>%%</code> (tighter than <code>*</code> and <code>/</code>), and declines what R rejects (chained comparisons, <code>NULL</code> and other keywords), so the result no longer depends on <code>options(rxode2.symengineC=)</code>. <code>rxToSE("...", envir = e)</code> now binds the expression’s symbols in <code>e</code> while still translating in C (<a href="https://github.com/nlmixr2/rxode2/issues/2038" class="external-link">#2038</a>).</li>
+<li>The mirai parallel article no longer says <code>rxSolve(parallel =)</code> reuses running or remote daemons or gives each daemon one OpenMP thread; it now recommends <code>cores =</code> so that <code>parallel</code> x <code>cores</code> fits the machine (<a href="https://github.com/nlmixr2/rxode2/issues/1984" class="external-link">#1984</a>).</li>
 </ul></div>
 <div class="section level4">
 <h4 id="sensitivities-development-version">Sensitivities<a class="anchor" aria-label="anchor" href="#sensitivities-development-version"></a></h4>
