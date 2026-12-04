@@ -207,6 +207,7 @@ RObject rxLock(RObject obj);
 
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
+static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
 // the methods whose seeded engine reverses an expansion without output slots (none yet)
 static inline bool rxAdjEngineSlotless(int method) { (void)method; return false; }
 
@@ -7982,6 +7983,11 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       int _lay[RXADJ_LAY_N];
       int _why = 0;
       int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
+      // only by a seeded engine; a method without one solves it forward only, which the
+      // stiff adjoints cannot (rxAdjNoExpansion)
+      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method))
+        _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
       if (_rc == 2) {
         // 1: no ODE state; 2: sensitivity states without the Jacobian lhs;
         // 3: a model the method cannot solve without the expansion
@@ -7991,9 +7997,6 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
         Rcpp::stop(_msg);
       }
       // _rc == 1: plain model, forward-only (op->adjoint stays 0)
-      // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
-      // only by a seeded engine; a method without one solves it forward only
-      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) _rc = 1;
       if (_rc == 0) rxode2AdjLayoutSwap(op, _lay);
     }
 
