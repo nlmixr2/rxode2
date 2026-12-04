@@ -152,7 +152,7 @@ rxTest({
       })
     }
     expect_error(f(), "direction")
-    expect_error(suppressMessages(rxode2("d/dt(x) = -x; tc = crossTime(x, 1, 2)")), "syntax")
+    expect_error(suppressMessages(rxode2("d/dt(x) = -x; tc = crossTime(x, 1, 2, 3, 4)")), "syntax")
     expect_error(suppressMessages(rxode2("d/dt(x) = 1; d/dt(y) = crossValue(x - 1, 1)")), "syntax")
     expect_error(
       rxSolve(.bolus(), et(amt = 100) |> et(c(1, 30)), method = "rk4s"),

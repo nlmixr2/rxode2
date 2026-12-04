@@ -4,11 +4,12 @@
 #' reaches 0 (so `crossTime(cp - 2)` is the time `cp` first reaches 2), `NA`
 #' at times before it; `crossValue(expr, direction)` is 0 once `expr` has
 #' crossed and `expr` until then, a companion value for subjects that never
-#' cross. The solver checks for a crossing between consecutive records (doses
-#' and observations) and locates it by root finding on the re-integrated
-#' solution, so the time is exact rather than rounded to a record; a crossing
-#' that goes back between two records is not seen (add sampling times when
-#' `expr` can cross and return between them). A crossing needs `expr` to move
+#' cross. The solver watches `expr` while it integrates, confirms a crossing
+#' on the re-integrated solution and locates it by root finding, so the time
+#' is exact rather than rounded to a record, also when `expr` crosses and
+#' returns between two records. Sensitivities (as `nlmixr2` uses them) follow
+#' the implicit-function rule `dtc/dp = -(dg/dp)/(dg/dt)` at the crossing,
+#' for an `expr` of the model's ODE states. A crossing needs `expr` to move
 #' from one side of 0 to the other, so being on the crossed side at the
 #' subject's first record is not one (reaching 0 from the other side is); a
 #' dose (or another crossing) that moves `expr` across crosses at that time.

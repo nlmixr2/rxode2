@@ -50,6 +50,7 @@ extern "C" {
 #include "par_solve.h"
 #include "tte.h"
 #include "cross.h"
+#include "crossModel.h"
 #include "cvode_solver.h"
 #include "ssAnderson.h"
 #define max2( a , b )  ( (a) > (b) ? (a) : (b) )
@@ -6220,11 +6221,10 @@ struct rxTteHook {
   rx_solving_options_ind *ind;
   int hist;
   int hit; // an event ended the record before its extra dose
-  // f: the dydt() (or dydt_liblsoda()) being solved; crossings are only probed
-  // for the model the solve was set up with, whose calc_lhs() is rxode2's
+  // f: the dydt() (or dydt_liblsoda()) of the model being solved
   rxTteHook(rx_solve *rx, rx_solving_options_ind *ind0, int neq, DL_FUNC f)
-    : n(rxTteN()),
-      nc(f == (DL_FUNC)dydt || f == (DL_FUNC)dydt_liblsoda ? rxCrossN() : 0), subj((int)(ind0 - rx->subjects)), xs(0.0),
+    : n(rxTteN()), nc(rxCrossN() > 0 && rxCrossBind(f, neq) ? rxCrossN() : 0),
+      subj((int)(ind0 - rx->subjects)), xs(0.0),
       ys(n + nc > 0 ? neq : 0), ind(ind0), hist(0), hit(0) {
     if (n > 0) rxTteSubjectInit(ind, subj);
     if (nc > 0) rxCrossSubjectInit(subj);
@@ -6235,7 +6235,10 @@ struct rxTteHook {
     xs = xp;
     std::copy(yp, yp + ys.size(), ys.begin());
     hist = ind->delayHistN;
-    if (nc > 0) rxCrossStart(ind, subj, xp, yp);
+    if (nc > 0) {
+      rxCrossStart(ind, subj, (int)ys.size(), xp, yp);
+      rxCrossWatch(subj);
+    }
   }
   // a re-integration from the interval start replaces the delay() history
   // recorded after it
@@ -6246,6 +6249,7 @@ struct rxTteHook {
             int i, double *xp, double *xout, double *yp,
             const rxTteInteg &integ) {
     int r = 0;
+    if (nc > 0) rxCrossWatch(-1);
     if (n > 0) r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
                                        xp, xout, yp, integ);
     // crossings up to a tte() event, on the trajectory that is kept
@@ -6276,7 +6280,8 @@ struct rxTteHook {
   }
   // after the last record (and its dose): xp/yp the state there
   void finish(rx_solving_options_ind *ind, double xp, double *yp) {
-    if (nc > 0 && ind->n_all_times > 0) rxCrossStart(ind, subj, xp, yp);
+    if (nc > 0) rxCrossWatch(-1);
+    if (nc > 0 && ind->n_all_times > 0) rxCrossEnd(ind, subj, (int)ys.size(), xp, yp);
     if (n > 0) rxTteSubjectFinish(ind);
   }
 };

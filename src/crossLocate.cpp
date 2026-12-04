@@ -2,192 +2,173 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include <cmath>
-#include <cstdint>
 #include <algorithm>
 #include <vector>
-#include <boost/math/tools/roots.hpp>
 #include "../inst/include/rxode2.h"
 #include "../inst/include/rxMemAlloc.h"
 #include "cross.h"
+#include "crossModel.h"
 #include "crossState.h"
 
-// Threshold crossings: locating them after each solved interval of the record
-// loop (see cross.cpp)
+// Threshold crossings: locating them after each solved interval of the
+// record loop (see cross.cpp; one call site's search is in crossFind.cpp)
 
-// g0 -> g1 crosses 0 in the direction dir
-static inline bool rxCrossTransition(double g0, double g1, double dir) {
-  bool up = g0 < 0.0 && g1 >= 0.0, down = g0 > 0.0 && g1 <= 0.0;
-  if (dir > 0) return up;
-  if (dir < 0) return down;
-  return up || down;
-}
+// The state at the end of the last interval of a subject: a candidate the
+// solver saw past it is dropped when an event changes the state there
+static thread_local std::vector<double> _rxCrossEnd;
+static thread_local int _rxCrossEndSubj = -1;
 
-// One probe of every call site: g (NA when missing; +/-Inf tells the side) and
-// direction
-struct rxCrossVals {
-  std::vector<double> v;
-  rxCrossVals() : v(2 * (size_t)rxCrossN()) {}
-  void probe(rx_solving_options_ind *ind, int subj, double t, double *y) {
-    rxCrossProbe(ind, subj, t, y, v.data(), v.data() + rxCrossN());
-  }
-  double g(int k) const {
-    double x = v[k - 1];
-    return ISNAN(x) ? NA_REAL : x;
-  }
-  double dir(int k) const { return v[rxCrossN() + k - 1]; }
-};
-
-// The call sites not crossed take g (at t) as their start; a missing value
-// breaks the trajectory and the next one starts afresh
-static void rxCrossBaseline(int subj, const rxCrossVals &p) {
-  for (int k = 1; k <= rxCrossN(); k++) {
+// The call sites not crossed take g at t as their start (the solver's
+// evaluations are watched from there); a missing value breaks the trajectory
+// and the next one starts afresh
+static void rxCrossBaseline(int subj, const rxCrossProbeVal &p, double t) {
+  for (int k = 1; k <= p.n; k++) {
     rxCrossState *st = rxCrossGet(subj, k);
     if (st == NULL || st->crossed) continue;
-    st->gLast = p.g(k);
-    st->have = !ISNA(st->gLast);
+    double g = p.g(k);
+    st->have = !ISNAN(g);
+    st->gLast = g;
+    st->dropUpTo(t);
+    if (st->cand.empty()) {
+      st->gRun = st->have ? g : NA_REAL;
+      st->tRun = st->have ? t : NA_REAL;
+    }
   }
+}
+
+// The frozen states in out take the values at their crossing again (an event
+// such as a reset may have changed them, or the solver may not have restarted
+// when they were set); 1 when any changed
+static int rxCrossRefreeze(int subj, int n, int neq, double *out) {
+  int changed = 0;
+  for (int k = 1; k <= n; k++) {
+    rxCrossState *st = rxCrossGet(subj, k);
+    if (st == NULL || !st->crossed || (int)st->yAt.size() != neq) continue;
+    changed |= rxCrossFreeze(st->m, neq, st->yAt.data(), out);
+  }
+  return changed;
+}
+
+// Call site k (probe p at t, state y) crosses at t when g is across 0 from
+// its start; 1 when it did
+static int rxCrossJump(rxCrossState *st, const rxCrossProbeVal &p, int k, int neq,
+                       double t, double *y, double *out) {
+  if (!st->have || ISNAN(p.g(k)) || !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) return 0;
+  st->crossed = 1;
+  st->tau = t;
+  st->dot = R_PosInf;
+  st->m = p.m(k);
+  if (rxCrossHasCopies(st->m)) rxMemAssign(crossState, st->yAt, y, y + neq);
+  if (out != NULL) rxCrossFreeze(st->m, neq, y, out);
+  return 1;
 }
 
 // At t (state y): a call site whose g is now across 0 from its start crosses
-// at t (a dose moved it, or another crossing at t changed it, possibly in
-// turn); then the others start from t.  The first probe of a subject only
-// records g.
-static void rxCrossAt(rx_solving_options_ind *ind, int subj, double t, double *y,
-                      rxCrossVals &p) {
-  for (int pass = 0; pass <= rxCrossN(); pass++) {
-    p.probe(ind, subj, t, y);
+// at t, a fixed time (a dose moved it, or another crossing at t changed it,
+// possibly in turn); then the others start from t.  The frozen states go into
+// out (when not NULL).  clear drops the candidates the solver saw (an event changed
+// the state).  The first probe of a subject only records g.
+static void rxCrossAt(rx_solving_options_ind *ind, int subj, int neq, double t,
+                      double *y, double *out, bool clear, rxCrossProbeVal &p) {
+  for (int pass = 0; pass < 100; pass++) {
+    rxCrossProbe(ind, subj, t, y, p);
     int any = 0;
-    for (int k = 1; k <= rxCrossN(); k++) {
+    for (int k = 1; k <= p.n; k++) {
       rxCrossState *st = rxCrossGet(subj, k);
-      if (st == NULL || st->crossed || !st->have || ISNA(p.g(k)) ||
-          !rxCrossTransition(st->gLast, p.g(k), p.dir(k))) continue;
-      st->crossed = 1;
-      st->tau = t;
-      any = 1;
+      if (st == NULL || st->crossed) continue;
+      if (clear) st->cand.clear();
+      any |= rxCrossJump(st, p, k, neq, t, y, out);
     }
     if (!any) break;
   }
-  rxCrossBaseline(subj, p);
+  rxCrossBaseline(subj, p, t);
 }
 
 // At the start of an interval (after any dose at xs)
-void rxCrossStart(rx_solving_options_ind *ind, int subj, double xs, double *ys) {
-  if (rxCrossN() == 0) return;
-  rxCrossVals p;
-  rxCrossAt(ind, subj, xs, ys, p);
+void rxCrossStart(rx_solving_options_ind *ind, int subj, int neq, double xs, double *ys) {
+  bool changed = _rxCrossEndSubj != subj || (int)_rxCrossEnd.size() != neq ||
+    !std::equal(ys, ys + neq, _rxCrossEnd.begin());
+  static thread_local rxCrossProbeVal p;
+  rxCrossAt(ind, subj, neq, xs, ys, NULL, changed, p);
+  rxCrossRefreeze(subj, p.n, neq, ys);
 }
 
-// Time in (lo, hi] where crossing k's g reaches 0 (glo at lo, ghi at hi), from
-// g re-integrated from (x0, y0): every re-integration starts at the interval
-// start, so a delay() history stays whole
-static double rxCrossRoot(rx_solving_options_ind *ind, int subj, int k, int neq,
-                          double x0, const double *y0, double lo, double hi,
-                          double glo, double ghi, const rxTteInteg &integ) {
-  std::vector<double> tmp(neq);
-  rxCrossVals p;
-  auto f = [&](double t) {
-    std::copy(y0, y0 + neq, tmp.begin());
-    integ(tmp.data(), x0, t);
-    p.probe(ind, subj, t, tmp.data());
-    return p.g(k);
-  };
-  // bisect until both ends are finite (g may be +/-Inf, e.g. log(0))
-  for (int i = 0; i < 200 && (!R_FINITE(glo) || !R_FINITE(ghi)); i++) {
-    double mid = 0.5 * (lo + hi), gm = f(mid);
-    if (ISNAN(gm)) break;
-    if ((gm < 0.0) == (glo < 0.0)) {
-      lo = mid;
-      glo = gm;
-    } else {
-      hi = mid;
-      ghi = gm;
-    }
-  }
-  if (!R_FINITE(glo) || !R_FINITE(ghi)) return 0.5 * (lo + hi);
-  boost::uintmax_t maxIter = 100;
-  boost::math::tools::eps_tolerance<double> tol(40);
-  try {
-    std::pair<double, double> r =
-      boost::math::tools::toms748_solve(f, lo, hi, glo, ghi, tol, maxIter);
-    double t = 0.5 * (r.first + r.second);
-    if (R_FINITE(t)) return t;
-  } catch (...) {
-  }
-  // g is not continuous in t here: interpolate the end values
-  return lo + (hi - lo) * glo / (glo - ghi);
+// After the last record (and its dose), whose state yp has no interval after
+// it: the frozen states go straight into it
+void rxCrossEnd(rx_solving_options_ind *ind, int subj, int neq, double xp, double *yp) {
+  rxCrossProbeVal p;
+  rxCrossAt(ind, subj, neq, xp, yp, yp, false, p);
+  rxCrossRefreeze(subj, p.n, neq, yp);
 }
 
-// The crossing in (t0, xout] of each call site with a start (g at t0) and g1
-// at xout (NA for none); returns the earliest.  *used is set when the
-// integrator was used.
-static double rxCrossFind(rx_solving_options_ind *ind, int subj, int neq,
-                          double xs, const double *ys, double t0, double xout,
-                          const rxCrossVals &p1, const rxTteInteg &integ,
-                          std::vector<double> &tau, int *used) {
+
+// The crossing of each call site in (t0, xout] (NA for none), g1 at xout from
+// p1; returns the earliest
+static double rxCrossFindAll(rx_solving_options_ind *ind, int subj, int neq, double xs,
+                             const double *ys, double t0, double xout,
+                             const rxCrossProbeVal &p1, const rxTteInteg &integ,
+                             std::vector<double> &tau, int *used) {
   double best = R_PosInf;
-  rxMemAssign(fixed, tau, (size_t)rxCrossN(), NA_REAL);
-  for (int j = 1; j <= rxCrossN(); j++) {
-    rxCrossState *st = rxCrossGet(subj, j);
-    double g1 = p1.g(j);
-    if (st == NULL || st->crossed || !st->have || ISNA(g1) ||
-        !rxCrossTransition(st->gLast, g1, p1.dir(j))) continue;
-    double t = xout;
-    if (g1 != 0.0 && xout > t0) {
-      t = rxCrossRoot(ind, subj, j, neq, xs, ys, t0, xout, st->gLast, g1, integ);
-      *used = 1;
-    }
-    tau[j - 1] = t;
-    if (t < best) best = t;
+  rxMemAssign(fixed, tau, (size_t)p1.n, NA_REAL);
+  for (int k = 1; k <= p1.n; k++) {
+    rxCrossState *st = rxCrossGet(subj, k);
+    // g missing at xout still leaves a crossing the solver saw
+    if (st == NULL || st->crossed || !st->have) continue;
+    double t = rxCrossFindSite(ind, subj, k, neq, st, xs, ys, t0, xout, p1.g(k),
+                               p1.dir(k), integ, used);
+    tau[k - 1] = t;
+    if (!ISNA(t) && t < best) best = t;
   }
   return best;
 }
 
-// Mark the call sites crossing at the earliest time best (the same crossing
-// written twice crosses at the same time); returns the last of them, where
-// the others start again
-static double rxCrossMark(int subj, const std::vector<double> &tau, double best) {
+// Commit the call sites crossing first, at best (the same crossing written
+// twice crosses at the same time); returns the last of them
+static double rxCrossCommitFirst(rx_solving_options_ind *ind, int subj, int neq, double xs,
+                                 const double *ys, double xout, double *yout,
+                                 const rxCrossProbeVal &p1, const std::vector<double> &tau,
+                                 double best, const rxTteInteg &integ) {
   double tol = 1e-9 * std::max(1.0, fabs(best)), last = best;
-  for (int j = 1; j <= rxCrossN(); j++) {
-    if (ISNA(tau[j - 1]) || tau[j - 1] > best + tol) continue;
-    rxCrossState *st = rxCrossGet(subj, j);
-    st->tau = tau[j - 1];
-    st->crossed = 1;
-    if (st->tau > last) last = st->tau;
+  for (int k = 1; k <= p1.n; k++) {
+    if (ISNA(tau[k - 1]) || tau[k - 1] > best + tol) continue;
+    rxCrossCommit(ind, subj, k, neq, rxCrossGet(subj, k), tau[k - 1], p1.m(k), xs, ys,
+                  xout, yout, integ);
+    if (tau[k - 1] > last) last = tau[k - 1];
   }
   return last;
 }
 
 // After the interval (xs, xout] is solved: locate its crossings in time
-// order, each from the last, since one crossing may change the g of another.
-// Returns 1 when the integrator was used (it must restart).
+// order, each from the last, since one crossing may change the g of another
+// (call sites crossing together are marked together).  Returns 1 when the
+// integrator was used or the state changed (it must restart).
 int rxCrossAfter(rx_solving_options_ind *ind, int subj, int neq, double xs,
                  const double *ys, double xout, double *yout,
                  const rxTteInteg &integ) {
-  int n = rxCrossN();
-  if (n == 0) return 0;
-  int used = 0;
+  rxCrossProbeVal p1, p0;
+  rxCrossProbe(ind, subj, xout, yout, p1);
+  int used = rxCrossRefreeze(subj, p1.n, neq, yout);
+  std::vector<double> tau, y0(neq);
   double t0 = xs;
-  rxCrossVals p1, p0;
-  std::vector<double> y0(neq), tau;
-  for (int pass = 0; pass <= n; pass++) {
-    p1.probe(ind, subj, xout, yout);
-    double t = rxCrossFind(ind, subj, neq, xs, ys, t0, xout, p1, integ, tau, &used);
-    if (!R_FINITE(t)) break;
-    t = rxCrossMark(subj, tau, t);
-    // the others start again at the crossing
-    t0 = t;
+  for (int pass = 0; pass <= p1.n; pass++) {
+    if (pass > 0) rxCrossProbe(ind, subj, xout, yout, p1);
+    double best = rxCrossFindAll(ind, subj, neq, xs, ys, t0, xout, p1, integ, tau, &used);
+    if (!R_FINITE(best)) break;
+    best = rxCrossCommitFirst(ind, subj, neq, xs, ys, xout, yout, p1, tau, best, integ);
+    used = 1;
+    // the others start again after the crossing
+    t0 = best;
     std::copy(ys, ys + neq, y0.begin());
-    if (t > xs) {
-      integ(y0.data(), xs, t);
-      used = 1;
-    }
-    rxCrossAt(ind, subj, t, y0.data(), p0);
+    if (best > xs) integ(y0.data(), xs, best);
+    rxCrossAt(ind, subj, neq, best, y0.data(), yout, false, p0);
   }
-  rxCrossBaseline(subj, p1);
+  rxCrossBaseline(subj, p1, xout);
   if (used && ind->delayHistOn) {
     // the root finding left the delay() history inside the interval
     std::vector<double> tmp(ys, ys + neq);
     integ(tmp.data(), xs, xout);
   }
+  rxMemAssign(fixed, _rxCrossEnd, yout, yout + neq);
+  _rxCrossEndSubj = subj;
   return used;
 }

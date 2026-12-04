@@ -89,4 +89,31 @@ rxTest({
     expect_equal(.s$a[3], 1, tolerance = 1e-6)
     expect_equal(.s$b[3], 2, tolerance = 1e-6)
   })
+
+  test_that("crossings between two records are found for every solver family", {
+    m <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(center) <- ka * depot - cl / v * center
+      cp <- center / v
+      tUp <- crossTime(cp - 2, 1)
+      tDown <- crossTime(cp - 2, -1)
+    })
+    .cp <- function(t) 100 / 10 / 0.9 * (exp(-0.1 * t) - exp(-t))
+    .up <- uniroot(function(t) .cp(t) - 2, c(0, 2), tol = 1e-12)$root
+    .down <- uniroot(function(t) .cp(t) - 2, c(5, 40), tol = 1e-12)$root
+    # only a dose at 0 and an observation at 48: cp rises through 2 and falls
+    # back between them
+    for (.m in c("liblsoda", "lsoda", "dop853", "rk4", "ros4", "cvode")) {
+      .s <- rxSolve(m, c(ka = 1, cl = 1, v = 10), et(amt = 100) |> et(48), method = .m, atol = 1e-10, rtol = 1e-10)
+      expect_equal(.s$tUp, .up, tolerance = 1e-6, info = .m)
+      expect_equal(.s$tDown, .down, tolerance = 1e-6, info = .m)
+    }
+  })
+
+  test_that("a crossing seen inside an interval counts when g is missing at its end", {
+    # g is NaN from x < 0.5 on (t > log(4)); it crosses at log(8/3)
+    m <- rxode2("d/dt(x) = -x; x(0) = 2; tc = crossTime(sqrt(x - 0.5) - 0.5, -1)")
+    .s <- suppressWarnings(rxSolve(m, et(c(0, 3)), atol = 1e-10, rtol = 1e-10))
+    expect_equal(.s$tc[2], log(8 / 3), tolerance = 1e-6)
+  })
 })

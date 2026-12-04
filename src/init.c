@@ -27,6 +27,8 @@ extern int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                        int _isDur);
 extern double _rxTte(int cSub, double t, int what, int cmtBase, int cmtSens, double code);
 extern double _rxCross(int cSub, double t, int what, int k, double g, double dir);
+extern void _rxCrossRegister(int on, DL_FUNC lsoda, DL_FUNC dydtF, DL_FUNC lhs, int nlhs,
+                             const char **state, int n);
 SEXP _rxode2_rxTteSetup(SEXP);
 
 SEXP _vecDF(SEXP cv, SEXP n_);
@@ -1530,6 +1532,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_rxPushDose",   (DL_FUNC) &_rxPushDose);
   R_RegisterCCallable("rxode2", "_rxTte",        (DL_FUNC) &_rxTte);
   R_RegisterCCallable("rxode2", "_rxCross",      (DL_FUNC) &_rxCross);
+  R_RegisterCCallable("rxode2", "_rxCrossRegister", (DL_FUNC) &_rxCrossRegister);
 
   R_RegisterCCallable("rxode2", "ribeta", (DL_FUNC) &ribeta);
   R_RegisterCCallable("rxode2", "ribinom", (DL_FUNC) &ribinom);

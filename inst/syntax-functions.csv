@@ -112,6 +112,8 @@ tteTime(ev),Time of the last event of the tte() endpoint ev (the observation win
 tteCount(ev),Number of events of the tte() endpoint ev so far,
 "crossTime(expr, direction=0)","First time expr crosses 0 (direction 1 rising, -1 falling, 0 either), located by root finding; NA before it",
 "crossValue(expr, direction=0)","0 once expr has crossed 0 (see crossTime()), otherwise expr",
+"crossDot(expr, direction=0)","d(expr)/dt at its crossing of 0, used by crossTime() sensitivities",
+"crossBefore(expr, direction=0)","1 until expr crosses 0, then 0; used by crossValue() sensitivities",
 first(par),Get the first value of an input parameter,
 last(par),Get the last value of an input parameter,
 transit(),The transit compartment pseudo function,
