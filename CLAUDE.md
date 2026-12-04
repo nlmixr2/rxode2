@@ -305,6 +305,13 @@ arguments`. When manipulating symengine objects programmatically:
 - C files use `#define STRICT_R_HEADERS` and `#define USE_FC_LEN_T`
 - C++ files use `#define R_NO_REMAP` to avoid R API name pollution
 - OpenMP support is conditional via `rxomp.h`
+- **Every header or `#include`d file in `src/` or `inst/include/` ends in `.h`**
+  (Writing R Extensions; CRAN): never `.inc`, `.hpp`, `.hh`, `.ipp` or `.tcc`,
+  even for a C++-only file or a body `#include`d into one translation unit
+  (`src/contadj.h`, included at the end of `rk4s.cpp`).  Give it an include
+  guard.  The `HEADERS` list in `src/Makevars` is built from `src/*.h`, and
+  `test-mem-alloc-tags.R` and `check-protect.sh` scan only `.c`/`.cpp`/`.h`, so
+  any other extension also escapes those checks.
 - **Never write raw `PROTECT()`/`UNPROTECT()` (or `Rf_protect`/`Rf_unprotect`)
   in C or C++.** CI fails on it (`.github/scripts/check-protect.sh`, run it
   locally before pushing); this includes one-line fixes to existing code.
