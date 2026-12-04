@@ -2431,7 +2431,7 @@ static const char *err_msg_ls[] =
 extern "C" void solout(long int nr, double t_old, double t, double *y, int *nptr,
                        dop853_ctx_t *ctx, void *userdata, int *irtrn){}
 
-// continuous seeded adjoint hooks (contadj.inc, #included through rk4s.cpp at the end of this file)
+// continuous seeded adjoint hooks (contadj.h, #included through rk4s.cpp at the end of this file)
 bool rkContModeOn(void);
 bool rkContSeeded(void);
 bool rkContRecOn(void);
