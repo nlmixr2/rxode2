@@ -527,6 +527,13 @@
 
 ## Bug fixes
 
+- Second-order event ("jump") sensitivities of overlapping modeled-rate or
+  modeled-duration infusions into one compartment are exact again: the stop of
+  the earlier infusion used the amount of the later one (the last dose into the
+  compartment) instead of its own.
+- Sensitivity and Jacobian models (`calcSens`, `calcJac`) no longer drop the
+  in-model dosing calls (`bolus()`, `evid_()`, `infuse()`, ...): the doses were
+  never given, so both the solution and its sensitivities left them out.
 - Forward sensitivities of a modeled `rate()` with two infusions running at
   once in the same compartment now use each infusion's own amount at its stop.
   The stop of the earlier-starting infusion used the amount of the latest
