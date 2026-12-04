@@ -1,3 +1,5 @@
+#ifndef RXODE2_CONTADJ_H
+#define RXODE2_CONTADJ_H
 // Continuous seeded adjoint: the solver-agnostic forward history and the generic backward.
 // #included at the end of rk4s.cpp.
 //
@@ -54,7 +56,7 @@ struct rkContHist {
   void seal() { rxMemResize(adjointSweep, ih, h.size()); for (size_t i = 0; i < h.size(); ++i) ih[i] = 1.0 / h[i]; }
   void add(double a, double b, double o, double hh, int q, size_t nd, bool bd = false) {
     lo.push_back(a); hi.push_back(b); t0.push_back(o); h.push_back(hh); nq.push_back(q); bdf.push_back(bd);
-    off.push_back(c.size()); c.resize(c.size() + nd);
+    off.push_back(c.size()); rxMemResize(adjointSweep, c, c.size() + nd);
   }
   // y(t) (the first nc states, default all) from step a
   void eval(size_t a, double t, double *out, int nc = -1) const {
@@ -333,7 +335,7 @@ void rkContAcc(double t, const double *y) {
   size_t n = S->tt.size();
   if (n > 1 && fabs(S->tt[n - 1] - t) <= tol) return;
   while (n > 1 && S->tt[n - 1] > t) { --n; }
-  S->tt.resize(n); S->yy.resize(n * (size_t)S->nb);
+  rxMemResize(adjointSweep, S->tt, n); rxMemResize(adjointSweep, S->yy, n * (size_t)S->nb);
   if (S->tt[n - 1] >= t) return;
   S->tt.push_back(t);
   S->yy.insert(S->yy.end(), y, y + S->nb);
@@ -1082,7 +1084,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
     B.mode = 0; B.nP = 0; B.nC = nc; B.nA = nc * nBase; B.np = nc * np; B.nz = B.nA + B.np;
     setTol();
-    if ((int)z.size() < B.nz) z.resize((size_t)B.nz);
+    if ((int)z.size() < B.nz) rxMemResize(adjointSweep, z, (size_t)B.nz);
     for (int c = 0; c < nc; ++c) {
       std::copy(L[c].begin(), L[c].begin() + nBase, z.begin() + (size_t)c * nBase);
       std::copy(M[c].begin(), M[c].begin() + np, z.begin() + B.nA + (size_t)c * np);
@@ -1150,3 +1152,4 @@ extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
   REAL(r)[0] = (double)kd; REAL(r)[1] = (double)_rkKeepHit.load(); REAL(r)[2] = (double)_rkKeepMiss.load();
   return r;
 }
+#endif  // RXODE2_CONTADJ_H
