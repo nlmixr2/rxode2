@@ -2443,7 +2443,7 @@ void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
 void rkContSegEnd(double xout, const double *yp);
 void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
 void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContPushLs(double tn, double hu, double h, int nq, double **yh);
+void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
 void rkContDrop(void);
 void rkContDoseState(rx_solving_options_ind *ind, double t);
@@ -5957,7 +5957,7 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 // Record the step lsoda just accepted into the delay() history: a degree-7
 // record from intdy() on 8 equispaced nodes of [tn - hu, tn].
 static void lsContPushStep(struct lsoda_context_t *ctx) {
-  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh));
+  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh), _rxC(mused));
 }
 static inline void lsContHook(struct lsoda_context_t *ctx, const rx_solving_options_ind *ind, bool on) {
   if (on && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
