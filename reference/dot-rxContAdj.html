@@ -3,21 +3,29 @@
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 lambda' = -J(y)^T lambda, mu' = -F_p(y)^T lambda: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver) and one explicit
+interpolation of the accepted step points of every other solver; ros6, iiic6 and
+radauiia5 take steps too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
 solve's tolerance, as with forward sensitivities.  Delay, mtime(), linCmt(), a
 modeled F, lag, rate or duration, ss, replace/multiply doses and an observation at
 a reset time decline the subject with one message.  With the switch off the
-expansion is solved forward only, as before."><meta property="og:description" content="While on, a seeded solve (.rxAdjointSeeded()) of an adjoint expansion runs the
+expansion is solved forward only, as before.
+An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method."><meta property="og:description" content="While on, a seeded solve (.rxAdjointSeeded()) of an adjoint expansion runs the
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 lambda' = -J(y)^T lambda, mu' = -F_p(y)^T lambda: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver) and one explicit
+interpolation of the accepted step points of every other solver; ros6, iiic6 and
+radauiia5 take steps too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
 solve's tolerance, as with forward sensitivities.  Delay, mtime(), linCmt(), a
 modeled F, lag, rate or duration, ss, replace/multiply doses and an observation at
 a reset time decline the subject with one message.  With the switch off the
-expansion is solved forward only, as before."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+expansion is solved forward only, as before.
+An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -147,17 +155,21 @@ expansion is solved forward only, as before."><meta property="og:image" content=
 solver the user chose, unchanged, and reverses it with the continuous adjoint
 <code>lambda' = -J(y)^T lambda</code>, <code>mu' = -F_p(y)^T lambda</code>: the solver's accepted steps are
 recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-interpolation of the accepted step points of every other solver) and one explicit
+interpolation of the accepted step points of every other solver; ros6, iiic6 and
+radauiia5 take steps too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
 solve's tolerance, as with forward sensitivities.  Delay, <code>mtime()</code>, <code>linCmt()</code>, a
 modeled F, lag, rate or duration, <code>ss</code>, replace/multiply doses and an observation at
 a reset time decline the subject with one message.  With the switch off the
 expansion is solved forward only, as before.</p>
+<p>An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
+a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
+step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.</p>
     </div>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxContAdj</span><span class="op">(</span>mode <span class="op">=</span> <span class="cn">NULL</span>, tolFac <span class="op">=</span> <span class="cn">NA_real_</span>, quadErr <span class="op">=</span> <span class="cn">NA_integer_</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxContAdj</span><span class="op">(</span>mode <span class="op">=</span> <span class="cn">NULL</span>, tolFac <span class="op">=</span> <span class="cn">NA_real_</span>, quadErr <span class="op">=</span> <span class="cn">NA_integer_</span>, decTol <span class="op">=</span> <span class="cn">NA_real_</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -176,10 +188,16 @@ expansion is solved forward only, as before.</p>
 <dd><p><code>1</code> controls the backward step size by the parameter quadrature (the
 gradient), <code>0</code> by the costate; <code>NA</code> keeps</p></dd>
 
+
+<dt id="arg-dectol">decTol<a class="anchor" aria-label="anchor" href="#arg-dectol"></a></dt>
+<dd><p>extra tolerance factor (default 30) of the decoupled march over the Adams
+steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
+forward tolerance); <code>NA</code> keeps</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>the settings before the change: <code>mode</code>, <code>tolFac</code>, <code>quadErr</code></p>
+    <p>the settings before the change: <code>mode</code>, <code>tolFac</code>, <code>quadErr</code>, <code>decTol</code></p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

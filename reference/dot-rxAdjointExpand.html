@@ -154,10 +154,11 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  stiff <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  slots <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  vjp <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  jac <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  hvp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
-<span>  hess <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  hess <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  vjpCols <span class="op">=</span> <span class="fl">1L</span>,</span>
+<span>  jac <span class="op">=</span> <span class="cn">TRUE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -184,12 +185,6 @@ solve writes; <code>FALSE</code> for the seeded scalar adjoint
 (see <code><a href="dot-rxAdjointVjpModel.html">.rxAdjointVjpModel()</a></code>); <code>NULL</code> for delay models.</p></dd>
 
 
-<dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
-<dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with <code>vjp = TRUE</code>,
-<code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
-needs the companion.  The returned <code>jac</code> says which was built.</p></dd>
-
-
 <dt id="arg-hvp">hvp<a class="anchor" aria-label="anchor" href="#arg-hvp"></a></dt>
 <dd><p>parameter names (need not be in <code>calcSens</code>) for the second-order
 (Hessian-, Jacobian-vector-product) block of the <code>vjp</code> companion, used by
@@ -208,13 +203,24 @@ Hessian-vector products to the companion.</p></dd>
 integer keeps only the leading <code>hess</code> base states and also returns
 <code>pairXText</code>, the x-only companion over them (their VJP and scalar Hessian).</p></dd>
 
+
+<dt id="arg-vjpcols">vjpCols<a class="anchor" aria-label="anchor" href="#arg-vjpcols"></a></dt>
+<dd><p>with <code>vjp</code>, an integer above 1 also returns <code>vjpKText</code>, the VJP companion
+with that many costate columns (one kernel call transposes a stage for all of them).</p></dd>
+
+
+<dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
+<dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with <code>vjp = TRUE</code>,
+<code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
+needs the companion.  The returned <code>jac</code> says which was built.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>list with <code>text</code> (expanded model text), <code>st</code>, <code>ns</code>, <code>np</code>,
 <code>calcSens</code>, and lhs layout <code>fxOff</code> (=0), <code>fpOff</code> (=ns*ns), <code>nlhsAdj</code>, and
 <code>dx0Off</code> (the initial-condition derivative block, -1 if none), <code>vjpText</code>,
-<code>pairXText</code>, <code>hvp</code>, <code>nh</code> (its length), <code>outputs</code>, <code>nOut</code> and <code>hess</code>.</p>
+<code>vjpKText</code>, <code>pairXText</code>, <code>hvp</code>, <code>nh</code> (its length), <code>outputs</code>, <code>nOut</code> and <code>hess</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>
