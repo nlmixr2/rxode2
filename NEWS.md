@@ -2,12 +2,6 @@
 
 ## New features
 
-- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
-  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
-  its second-order block (Hessian- and Jacobian-vector products of the
-  right-hand side and of output expressions), compiled by the new
-  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
-  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -22,6 +16,16 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
+- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
+  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
+  its second-order block (Hessian- and Jacobian-vector products of the
+  right-hand side and of output expressions), compiled by the new
+  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
+  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
 - Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
   expansion runs the user's own solver and reverses its recorded accepted steps (dop853
   dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
@@ -48,10 +52,6 @@
   `ros4`-type forwards) factors the lean costate system's stage matrix by blocks (the state rows, then each
   parameter direction's tangent rows) instead of as one `n (1 + q)` matrix, and the dense LU of the
   `rk4s` code runs inline for `n <= 32`.  The gradient is unchanged.
-- Seeded adjoint core, event jump records: the layout of what the forward pass records at
-  a dosing event (states and model right-hand side just before and after it, infusion
-  window parameters) and the forward tangent maps of a bolus and of an infusion window
-  (`rk4sSJump`); no solve applies them yet.
 - Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
   `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
   the full companion or, when the directions' states are the leading ones, through the
