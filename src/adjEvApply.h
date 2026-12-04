@@ -419,6 +419,10 @@ static bool rk4sPairEvSetup(rk4sPairEv &pev, rk4sVjp &vjp, const rk4sPairEvArgs 
 //   replace: raw F_ab; multiply (x_c *= raw F): x_c- raw F_ab + S_{c,a}- raw F_b + S_{c,b}- raw F_a;
 //   reset: x0_ab, then mu = 0; window start / stop: rk4sWinPair.
 // z-+, f(z-+) and the tangents before an event are the S-jump record's (rk4sSJump::recs).
+// the recorded pre-event tangent at index ti (0 without a record or out of range)
+static inline double rk4sRecZm(const rk4sEvRec *r, int ti) {
+  return (r != NULL && ti >= 0 && ti < (int)r->zm.size()) ? r->zm[ti] : 0.0;
+}
 struct rk4sEvPairS {
   rk4sPairEv *pev = NULL; rk4sVjp *vjp = NULL; const rk4sSJump *sj = NULL;
   int nDir = 0, nBase = 0;
@@ -448,8 +452,7 @@ struct rk4sEvPairS {
       const int pa = pev->par(a), pb = pev->par(b);
       if (pa < 0 && pb < 0) continue;
       const int ta = A.pairTan[a * nBase + c0], tb = A.pairTan[b * nBase + c0];
-      const double sa = r && ta >= 0 && ta < (int)r->zm.size() ? r->zm[ta] : 0.0;
-      const double sb = r && tb >= 0 && tb < (int)r->zm.size() ? r->zm[tb] : 0.0;
+      const double sa = rk4sRecZm(r, ta), sb = rk4sRecZm(r, tb);
       // a direction without an hvp parameter still moves x- through its tangent
       double v = 0.0;
       if (pa >= 0 && pb >= 0) v += d.pre * pev->Fdd(c0, pa, pb);
