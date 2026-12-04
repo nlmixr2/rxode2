@@ -496,7 +496,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
-    if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; }
+    if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; }
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);

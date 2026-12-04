@@ -989,6 +989,24 @@ int _esSSDurOffCmt = -1;
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
 int _esSSRateOffCmt = -1;
+// Same marker for a fixed-RATE ss infusion whose stop F moves (stop = t0 + F*D,
+// D = amt/rate): handleSS arms cmt, the raw duration D and the start t0; the
+// non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
+int _esSSFOffCmt = -1;
+double _esSSFDur = 0.0;
+double _esSSFT0 = 0.0;
+
+// Arm the fixed-rate ss F-moves-stop marker after the ON handle_evid: the stop is
+// t0 + F*D, so the raw duration is D = dur/F (dur is the F-scaled window).
+static inline void armSSFOff(rx_solving_options_ind *ind, int id, double dur,
+                             double t0, double xout, double *yp) {
+  if (!_rxEsActive || ind->whI != EVIDF_INF_RATE || dF == NULL) return;
+  double f = getAmt(ind, id, ind->cmt, 1.0, xout, yp);
+  if (f == 0.0) return;
+  _esSSFOffCmt = ind->cmt;
+  _esSSFDur = dur / f;
+  _esSSFT0 = t0;
+}
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
 // (`_rxode2_setEventSensNParam3`) rather than widening `_rxEsNParam`
 // dims -- same rationale as `_rxEsUseCalcJac`'s dedicated setter (added
@@ -4670,7 +4688,7 @@ void handleSS(int *neq,
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
-  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1;   // forward eventSens: disarm the modeled ss off markers
+  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1;   // forward eventSens: disarm the modeled ss off markers
   int j;
   int doSS2=0;
   int doSSinf=0;
@@ -5514,6 +5532,7 @@ void handleSS(int *neq,
           // runs the MODEL_DUR_OFF sens logic at that off (modeled dur only).
           if (_rxEsActive && ind->whI == EVIDF_MODEL_DUR_ON) _esSSDurOffCmt = ind->cmt;
           if (_rxEsActive && ind->whI == EVIDF_MODEL_RATE_ON) _esSSRateOffCmt = ind->cmt;
+          armSSFOff(ind, id, dur, startTimeD, xout, yp);
           pushDosingEvent(startTimeD+dur,
                           rateOff, extraEvid, ind);
           // lag == overIi*ii: the infusion above is the earliest arriving dose;
