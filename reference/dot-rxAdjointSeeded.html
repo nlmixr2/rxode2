@@ -4,18 +4,20 @@
 per-observation rx__sens_* columns, returns per subject
 sum_o cover_o . dY(t_o)/dp, where cover_o is the caller's covector over
 the base states at observation o (the gradient of a scalar objective of
-the base states at the observations).  The covectors are handed to the engine
-through the seed callback (rxode2AdjSeedSet()); the engine reverses the
-subject's forward solve once and writes the contraction.  A solve with no
-engine active refuses every subject (ok is 0, grad zero)."><meta property="og:description" content="Entry of the seeded adjoint: solves an adjoint-expanded model (built by
+the base states at the observations).  The covectors reach the engine
+through the seed callback (rxode2AdjSeedSet(), or the K-set driver
+rxode2AdjSeedKSet() when passes is given); the engine reverses the
+subject's forward solve once per cover set and writes the contraction.  A
+solve with no engine active refuses every subject (ok is 0)."><meta property="og:description" content="Entry of the seeded adjoint: solves an adjoint-expanded model (built by
 .rxAdjointExpand(), usually with slots = FALSE) and, instead of
 per-observation rx__sens_* columns, returns per subject
 sum_o cover_o . dY(t_o)/dp, where cover_o is the caller's covector over
 the base states at observation o (the gradient of a scalar objective of
-the base states at the observations).  The covectors are handed to the engine
-through the seed callback (rxode2AdjSeedSet()); the engine reverses the
-subject's forward solve once and writes the contraction.  A solve with no
-engine active refuses every subject (ok is 0, grad zero)."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
+the base states at the observations).  The covectors reach the engine
+through the seed callback (rxode2AdjSeedSet(), or the K-set driver
+rxode2AdjSeedKSet() when passes is given); the engine reverses the
+subject's forward solve once per cover set and writes the contraction.  A
+solve with no engine active refuses every subject (ok is 0)."><meta property="og:image" content="https://nlmixr2.github.io/rxode2/logo.png"><meta name="google-site-verification" content="fp9A3qPrCar1DKeVQg4Mfrf6-An5keP9OwhIxUkntbU"></head><body>
     <a href="#main" class="visually-hidden-focusable">Skip to contents</a>
 
 
@@ -146,15 +148,28 @@ engine active refuses every subject (ok is 0, grad zero)."><meta property="og:im
 per-observation <code>rx__sens_*</code> columns, returns per subject
 <code>sum_o cover_o . dY(t_o)/dp</code>, where <code>cover_o</code> is the caller's covector over
 the base states at observation <code>o</code> (the gradient of a scalar objective of
-the base states at the observations).  The covectors are handed to the engine
-through the seed callback (<code>rxode2AdjSeedSet()</code>); the engine reverses the
-subject's forward solve once and writes the contraction.  A solve with no
-engine active refuses every subject (<code>ok</code> is 0, <code>grad</code> zero).</p>
+the base states at the observations).  The covectors reach the engine
+through the seed callback (<code>rxode2AdjSeedSet()</code>, or the K-set driver
+<code>rxode2AdjSeedKSet()</code> when <code>passes</code> is given); the engine reverses the
+subject's forward solve once per cover set and writes the contraction.  A
+solve with no engine active refuses every subject (<code>ok</code> is 0).</p>
     </div>
 
     <div class="section level2">
     <h2 id="ref-usage">Usage<a class="anchor" aria-label="anchor" href="#ref-usage"></a></h2>
-    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxAdjointSeeded</span><span class="op">(</span><span class="va">object</span>, <span class="va">params</span>, <span class="va">events</span>, <span class="va">cover</span>, <span class="va">np</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span><span class="fu">.rxAdjointSeeded</span><span class="op">(</span></span>
+<span>  <span class="va">object</span>,</span>
+<span>  <span class="va">params</span>,</span>
+<span>  <span class="va">events</span>,</span>
+<span>  <span class="va">cover</span>,</span>
+<span>  <span class="va">np</span>,</span>
+<span>  <span class="va">...</span>,</span>
+<span>  vjp <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  pairs <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  passes <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  vjpLean <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  vjpPairX <span class="op">=</span> <span class="cn">NULL</span></span>
+<span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -184,14 +199,61 @@ observation records (<code>evid = 0</code>) in time order.</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>passed to <code><a href="rxSolve.html">rxSolve()</a></code>.</p></dd>
+<dd><p>passed to <code><a href="rxSolve.html">rxSolve()</a></code> .</p></dd>
+
+
+<dt id="arg-vjp">vjp<a class="anchor" aria-label="anchor" href="#arg-vjp"></a></dt>
+<dd><p>optional companion from <code><a href="dot-rxAdjointVjpModel.html">.rxAdjointVjpModel()</a></code> of the
+expansion's <code>vjpText</code>: the explicit Runge-Kutta reverse stages then use
+its matrix-free products (needed for an expansion built with
+<code>jac = FALSE</code>).</p></dd>
+
+
+<dt id="arg-pairs">pairs<a class="anchor" aria-label="anchor" href="#arg-pairs"></a></dt>
+<dd><p>optional pair quadratures (needs a <code>vjp</code> companion from
+<code>.rxAdjointExpand(hvp = )</code> and an explicit method):
+<code>list(tan, par, outSeed, hess, set)</code>.  Per direction <code>d</code>, <code>tan[d, ]</code> (an
+integer matrix, directions x base states) gives the 0-based base state
+that holds the tangent of each base state along <code>d</code> (<code>-1</code>: zero), and
+<code>par[d]</code> its 0-based <code>hvp</code> parameter (<code>-1</code> none).  Returns <code>pair</code>
+(subjects x pairs <code>a &lt;= b</code>, row-major upper triangle), the sum over
+reverse stages of <code>W_a' H W_b</code>, with <code>H</code> the <code>(y, hvp)</code> Hessian of the
+stage costate times the right-hand side and <code>W_d</code> the tangent along <code>d</code>;
+with companion outputs also <code>pairJdot</code> and, given <code>outSeed</code> (per subject
+<code>nObs x nOut</code>), <code>pairOut</code>.  A subject whose pairs need event,
+initial-condition, steady-state or <code><a href="delay.html">delay()</a></code> terms (a dosing modifier or
+initial value reading an <code>hvp</code> parameter) gets <code>NaN</code>.  <code>hess = TRUE</code> takes
+the stage pairs from a <code>.rxAdjointExpand(hess = )</code> companion's scalar
+Hessian (one call per stage).</p></dd>
+
+
+<dt id="arg-passes">passes<a class="anchor" aria-label="anchor" href="#arg-passes"></a></dt>
+<dd><p>optional K-set route: a list of backward passes over ONE
+forward solve, each a list of cover sets (each as <code>cover</code>);
+<code>pairs$set = c(pass, set)</code> (0-based, default <code>c(0, 0)</code>) runs the pairs on
+that set.  <code>grad</code> is then a list (pass) of lists (set) of subjects x <code>np</code>
+matrices.</p></dd>
+
+
+<dt id="arg-vjplean">vjpLean<a class="anchor" aria-label="anchor" href="#arg-vjplean"></a></dt>
+<dd><p>with <code>passes</code>: a VJP-only companion of the same expansion,
+used for the sets without pairs.</p></dd>
+
+
+<dt id="arg-vjppairx">vjpPairX<a class="anchor" aria-label="anchor" href="#arg-vjppairx"></a></dt>
+<dd><p>companion from <code>pairXText</code> (x-only VJP plus scalar
+Hessian over the leading <code>hess</code> states): the pair set's stages whose
+costate is zero beyond those states use it.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>list with <code>grad</code> (subjects x <code>np</code>), <code>ok</code> (1 for a subject the
-engine covered, 0 otherwise: a refused cover or no engine) and <code>nObs</code>
-(observations the engine passed to the seed callback, <code>-1</code> if none).</p>
+sweep covered, 0 otherwise: a refused cover, a method without the seeded
+sweep, or a subject whose records are all at the first time) and <code>nObs</code>
+(observations the engine passed to the seed callback, <code>-1</code> if none);
+with <code>vjp</code> also <code>vjpUsed</code> (subjects reversed through the companion), with
+<code>pairs</code> also <code>pair</code> and, as available, <code>pairJdot</code> and <code>pairOut</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

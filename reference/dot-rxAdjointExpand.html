@@ -154,6 +154,7 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  stiff <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  slots <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  vjp <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  jac <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  hvp <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  hess <span class="op">=</span> <span class="cn">FALSE</span></span>
@@ -183,9 +184,16 @@ solve writes; <code>FALSE</code> for the seeded scalar adjoint
 (see <code><a href="dot-rxAdjointVjpModel.html">.rxAdjointVjpModel()</a></code>); <code>NULL</code> for delay models.</p></dd>
 
 
+<dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
+<dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with <code>vjp = TRUE</code>,
+<code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
+needs the companion.  The returned <code>jac</code> says which was built.</p></dd>
+
+
 <dt id="arg-hvp">hvp<a class="anchor" aria-label="anchor" href="#arg-hvp"></a></dt>
 <dd><p>parameter names (need not be in <code>calcSens</code>) for the second-order
-(Hessian-, Jacobian-vector-product) block of the <code>vjp</code> companion.</p></dd>
+(Hessian-, Jacobian-vector-product) block of the <code>vjp</code> companion, used by
+the pair quadratures of <code><a href="dot-rxAdjointSeeded.html">.rxAdjointSeeded()</a></code>.</p></dd>
 
 
 <dt id="arg-outputs">outputs<a class="anchor" aria-label="anchor" href="#arg-outputs"></a></dt>
