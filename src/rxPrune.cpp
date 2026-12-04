@@ -392,7 +392,10 @@ std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side) {
 std::string rxPruneInfix(rxPruneState &st, SEXP x, int, const char *op) {
   int prec = rxPruneInfixPrec(op);
   std::string ra = rxPruneOperand(st, rxPruneArg(x, 1), prec, 'l');
-  return ra + op + rxPruneOperand(st, rxPruneArg(x, 2), prec, 'r');
+  std::string rb = rxPruneOperand(st, rxPruneArg(x, 2), prec, 'r');
+  // `a<-b` would read as an assignment
+  if (strcmp(op, "<") == 0 && !rb.empty() && rb[0] == '-') rb = "(" + rb + ")";
+  return ra + op + rb;
 }
 
 std::string rxPruneMod(rxPruneState &st, SEXP x, int, const char *) {

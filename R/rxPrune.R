@@ -86,7 +86,7 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .rxPruneOperandPrec <- function(x) {
-  if (typeof(x) %in% c("double", "integer") && length(x) == 1L && !is.na(x) && unclass(x) < 0) {
+  if (typeof(x) %in% c("double", "integer") && length(x) == 1L && !is.na(unclass(x)) && unclass(x) < 0) {
     return(14L)
   }
   if (!is.call(x) || !is.name(x[[1]])) {
@@ -172,11 +172,12 @@
 .rxPruneInfix <- function(x, envir, strAssign) {
   .op <- as.character(x[[1]])
   .prec <- .rxPruneInfixPrec[[.op]]
-  paste0(
-    .rxPruneOperand(x[[2]], .prec, "l", envir, strAssign),
-    .op,
-    .rxPruneOperand(x[[3]], .prec, "r", envir, strAssign)
-  )
+  .rhs <- .rxPruneOperand(x[[3]], .prec, "r", envir, strAssign)
+  if (.op == "<" && startsWith(.rhs, "-")) {
+    # `a<-b` would read as an assignment
+    .rhs <- paste0("(", .rhs, ")")
+  }
+  paste0(.rxPruneOperand(x[[2]], .prec, "l", envir, strAssign), .op, .rhs)
 }
 
 #'  Internal Pruning function
