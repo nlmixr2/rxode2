@@ -1512,6 +1512,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
+    .tmp <- file.path(.dir, paste0("rxk_", .lmd, "_", Sys.getpid(), .Platform$dynlib.ext))
     .files <- vapply(
       .all,
       function(.x) {
@@ -1535,11 +1536,19 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     on.exit(setwd(.old), add = TRUE)
     .out <- suppressWarnings(system2(
       file.path(R.home("bin"), "R"),
-      c("CMD", "SHLIB", "-o", basename(.dll), .files),
+      c("CMD", "SHLIB", "-o", basename(.tmp), .files),
       stdout = TRUE,
       stderr = TRUE
     ))
-    if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
+    if (!file.exists(.tmp)) {
+      stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
+    }
+    # link under a private name, then rename: a worker sharing the directory never
+    # loads a partly written library
+    if (!file.rename(.tmp, .dll) && !file.exists(.dll)) {
+      stop("could not place the adjoint kernel library", call. = FALSE)
+    }
+    unlink(.tmp)
   }
   .b <- list(
     dll = .dll,
@@ -1849,7 +1858,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
 #'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
-#'   (observations the engine passed to the seed callback, `-1` if none);
+#'   (observations the engine passed to the seed callback, `-1` if none; not
+#'   returned with `passes`);
 #'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
 #'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`.
 #' @author Matthew L. Fidler
@@ -1903,6 +1913,19 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
+  # the engine slices every set with the first set's subject rows
+  if (
+    !is.null(passes) &&
+      any(vapply(
+        passes,
+        function(.p) {
+          any(vapply(.p, function(.s) !identical(vapply(.s, nrow, integer(1)), .nObs), logical(1)))
+        },
+        logical(1)
+      ))
+  ) {
+    stop("every cover set needs the same rows per subject", call. = FALSE)
+  }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
@@ -1942,7 +1965,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
     ))
     if (!is.null(pairs$outSeed)) {
-      .seed <- as.double(unlist(lapply(.one(pairs$outSeed), function(m) as.vector(t(m)))))
+      .os <- .one(pairs$outSeed)
+      if (
+        length(.os) != length(cover) ||
+          any(vapply(.os, nrow, integer(1)) != .nObs) ||
+          any(vapply(.os, ncol, integer(1)) != .dim[3])
+      ) {
+        stop(
+          sprintf("'pairs$outSeed' needs one matrix per subject, its cover's rows by %d columns", .dim[3]),
+          call. = FALSE
+        )
+      }
+      .seed <- as.double(unlist(lapply(.os, function(m) as.vector(t(m)))))
     }
     .Call(
       `_rxode2_rxAdjPairFixedSet`,

@@ -192,7 +192,7 @@ extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
 }
 extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn);
 // per-thread kernel state: the parameters the contexts were set for
-struct rk4sKernState { std::vector<double> par, kpar, z, hz; int which = -1; const void *ind = NULL, *kf = NULL; double shift = 0.0; bool cst = false; };
+struct rk4sKernState { std::vector<double> par, kpar, z, hz; int which = -1; const void *ind = NULL, *kf = NULL; double shift = 0.0; int epoch = 0; bool cst = false; };
 // one per role: the roles a sweep alternates between (VJP and pair companions in one step)
 // keep their parameters (each kernel has its own per-thread context)
 // slot table (no thread-local storage): this thread's state of each role
@@ -223,13 +223,15 @@ static bool rk4sCovConst(rx_solving_options_ind *ind, rx_solve *rx, const rk4sKe
 static inline void rk4sKernPrep(int which, rx_solving_options_ind *ind, int cSub, double t, const int *on) {
   const rk4sKern &k = _rxAdjKern[which];
   rk4sKernState &S = rk4sKst(which);
-  // constant parameters within this subject solve (the cache resets per solve)
-  if (S.cst && S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift) return;
+  // constant parameters within this subject solve (a new solve of the subject bumps its epoch)
+  if (S.cst && S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift &&
+      S.epoch == ind->subjConstEpoch) return;
   _update_par_ptr(t, (unsigned int)cSub, getRxSolve_(), ind->idx);
   const double *pp = ind->par_ptr;
   if (S.which == which && S.ind == ind && S.kf == (const void *)k.kcall && S.shift == ind->curShift &&
       (int)S.par.size() == k.npar && std::equal(pp, pp + k.npar, S.par.begin())) return;
   S.which = which; S.ind = ind; S.kf = (const void *)k.kcall; S.shift = ind->curShift;
+  S.epoch = ind->subjConstEpoch;
   S.cst = rk4sCovConst(ind, getRxSolve_(), k);
   rxMemAssign(adjointSweep, S.par, pp, pp + k.npar);
   rxMemAssign(adjointSweep, S.kpar, pp, pp + k.npar);
@@ -911,9 +913,9 @@ static SEXP rk4sRowMat(rxProtect &pr, const double *x, int nr, int nc) {
 static SEXP rk4sVecList(rxProtect &pr, const std::vector<std::vector<double> > &v) {
   SEXP r = pr.protect(Rf_allocVector(VECSXP, (R_xlen_t)v.size()));
   for (size_t i = 0; i < v.size(); ++i) {
-    SEXP e = pr.protect(Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
-    std::copy(v[i].begin(), v[i].end(), REAL(e));
-    SET_VECTOR_ELT(r, i, e);
+    // set into the protected list at once: no protect per element
+    SET_VECTOR_ELT(r, i, Rf_allocVector(REALSXP, (R_xlen_t)v[i].size()));
+    std::copy(v[i].begin(), v[i].end(), REAL(VECTOR_ELT(r, i)));
   }
   return r;
 }
@@ -999,12 +1001,13 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   rxMemAssign(adjointSweep, _rxAdjKFixCov, REAL(coverS), REAL(coverS) + Rf_xlength(coverS));
   rxMemAssign(adjointSweep, _rxAdjKFixPairSet, INTEGER(pairSetS), INTEGER(pairSetS) + nPass);
   _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
-  if (!Rf_isNull(seedS) && Rf_length(seedS) % tot == 0) {
-    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_length(seedS));
-    _rxAdjKFixNOut = Rf_length(seedS) / tot;
+  const rk4sAdjSt &A = rk4sAdj();
+  // the engine's seed buffer holds nObs x pairNOut: take only seeds of that width
+  if (!Rf_isNull(seedS) && A.pairNOut > 0 && Rf_xlength(seedS) == (R_xlen_t)tot * A.pairNOut) {
+    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));
+    _rxAdjKFixNOut = A.pairNOut;
   }
   _rxAdjKFixNp = np;
-  const rk4sAdjSt &A = rk4sAdj();
   _rxAdjKFixNpr = A.pairNDir > 0 ? rk4sPairN(A.pairNDir) : 0;
   rxMemAssign(adjointSweep, _rxAdjKFixGrad, (size_t)nSet * nsub * np, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixPair, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
@@ -1451,6 +1454,7 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   assignFuns();
   // the scalar route's out / ok rows are indexed by solve id (the engine contract)
   const int npAll = S[0].np;
+  for (int i = 1; i < nsolve; ++i) if (S[i].np != npAll) (Rf_error)("every spec needs the same np");
   std::vector<double> outAll((size_t)nsolve * npAll, R_NaN);
   std::vector<int> okAll(nsolve, 0);
 #ifdef _OPENMP
