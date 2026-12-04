@@ -318,6 +318,11 @@ static inline double _clamp(double x, double lo, double hi) {
 #define _tafd00()  (ISNA(_ind->tfirst) ? 0 : (t- _ind->tfirst))
 #define _tafd1(x) (t-_ind->tfirstS[x])
 #define _tafd01(x) (ISNA(_ind->tfirstS[x]) ? 0 : (t- _ind->tfirstS[x]))
+// d(tad0(x))/dt, d(tafd0(x))/dt: 1 once a dose landed, 0 before (event sensitivities)
+#define _tadOn0() (ISNA(_ind->tlast) ? 0.0 : 1.0)
+#define _tadOn1(x) (ISNA(_ind->tlastS[x]) ? 0.0 : 1.0)
+#define _tafdOn0() (ISNA(_ind->tfirst) ? 0.0 : 1.0)
+#define _tafdOn1(x) (ISNA(_ind->tfirstS[x]) ? 0.0 : 1.0)
 #define _tlast0() _ind->tlast
 #define _tlast1(x) _ind->tlastS[x]
 #define _tlast00() (ISNA(_ind->tlast) ? 0 : _ind->tlast)

@@ -527,6 +527,16 @@
 
 ## Bug fixes
 
+- Second-order event sensitivities (`calcSens2`, `eventSens = "jump"`) of a
+  right-hand side that reads `tad0(x)` or `tafd0(x)` at a dose with a modeled
+  `alag()` are now exact.  Those two stay opaque calls in symengine, so their
+  explicit time derivative (1 once the dose has landed, 0 before the first
+  dose) was missing from the time partial the moving-lag row reads, and the
+  jump at the first dose lacked the `tau_p tau_q d(f)/d(tad0)` term.
+- `calcSens2` on a subset of `calcSens` (a rectangular second-order grid, e.g.
+  `calcSens = c("tlag", "WT")`, `calcSens2 = "tlag"`) is no longer mistaken for
+  a symmetric second-order layout, which refused a modeled `alag()`/`f()`/
+  `rate()`/`dur()` with "symmetric second-order sensitivities".
 - Forward sensitivities of a modeled `rate()` with two infusions running at
   once in the same compartment now use each infusion's own amount at its stop.
   The stop of the earlier-starting infusion used the amount of the latest
