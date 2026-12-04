@@ -1908,6 +1908,17 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
+  if (!is.null(passes)) {
+    # every set shares the first set's per-subject row offsets
+    .same <- vapply(
+      unlist(passes, recursive = FALSE),
+      function(.set) length(.set) == length(.nObs) && all(vapply(.set, nrow, integer(1)) == .nObs),
+      logical(1)
+    )
+    if (!all(.same)) {
+      stop("every cover set needs the same subjects and observation rows as the first", call. = FALSE)
+    }
+  }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
@@ -1947,7 +1958,15 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
     ))
     if (!is.null(pairs$outSeed)) {
-      .seed <- as.double(unlist(lapply(.one(pairs$outSeed), function(m) as.vector(t(m)))))
+      .os <- .one(pairs$outSeed)
+      if (
+        length(.os) != length(.nObs) ||
+          any(vapply(.os, nrow, integer(1)) != .nObs) ||
+          any(vapply(.os, ncol, integer(1)) != .dim[3])
+      ) {
+        stop(sprintf("'pairs$outSeed' needs one nObs x %d matrix per subject", .dim[3]), call. = FALSE)
+      }
+      .seed <- as.double(unlist(lapply(.os, function(m) as.vector(t(m)))))
     }
     .Call(
       `_rxode2_rxAdjPairFixedSet`,

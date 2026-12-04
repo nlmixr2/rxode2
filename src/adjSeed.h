@@ -986,9 +986,11 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   rxMemAssign(adjointSweep, _rxAdjKFixCov, REAL(coverS), REAL(coverS) + Rf_xlength(coverS));
   rxMemAssign(adjointSweep, _rxAdjKFixPairSet, INTEGER(pairSetS), INTEGER(pairSetS) + nPass);
   _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
-  if (!Rf_isNull(seedS) && Rf_length(seedS) % tot == 0) {
-    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_length(seedS));
-    _rxAdjKFixNOut = Rf_length(seedS) / tot;
+  // the seeds fill the engine's nObs x pairNOut buffer (rk4sSeedRunK): any other width is dropped
+  const int nOutPair = rk4sAdj().pairNOut;
+  if (!Rf_isNull(seedS) && nOutPair > 0 && (R_xlen_t)Rf_xlength(seedS) == (R_xlen_t)tot * nOutPair) {
+    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));
+    _rxAdjKFixNOut = nOutPair;
   }
   _rxAdjKFixNp = np;
   const rk4sAdjSt &A = rk4sAdj();

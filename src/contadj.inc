@@ -96,9 +96,11 @@ struct rkContSink {
 };
 // one recording per thread slot (the shared core's slot table: no thread-local storage)
 static rkContSink *_rkSinkSlot[RXADJ_SLOTS] = {NULL};
+static rkContSink *_rkSinkNone = NULL;        // a thread id past the slots: never records (rkContBegin)
+static inline bool rkContSlotOk() { const int t = rk4sAdjTid(); return t >= 0 && t < RXADJ_SLOTS; }
 static inline rkContSink *&rkContSinkRef() {
   const int t = rk4sAdjTid();
-  return _rkSinkSlot[t >= 0 && t < RXADJ_SLOTS ? t : 0];
+  return t >= 0 && t < RXADJ_SLOTS ? _rkSinkSlot[t] : _rkSinkNone;
 }
 
 bool rkContRecOn(void) { return rkContSinkRef() != NULL; }
@@ -150,7 +152,7 @@ struct rkContOp {
 // record (the mode is off or this is not a seeded solve)
 bool rkContBegin(rx_solving_options *op0, int kind) {
   if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
-  if (!rkContModeOn() || !rk4sSeedActive()) return false;
+  if (!rkContModeOn() || !rk4sSeedActive() || !rkContSlotOk()) return false;
   rkContOp O(op0); rx_solving_options *op = O.p;
   if (op->adjNbase <= 0) return false;
   rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
@@ -427,6 +429,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   const int nT = ind->n_all_times;
   std::vector<double> tRec(nT);
   std::vector<char> isReset(nT, 0);
+  std::vector<int> resetRec;
   for (int i = 0; i < nT; ++i) {
     const int ev = getEvid(ind, ind->ix[i]);
     tRec[i] = getTime(ind->ix[i], ind);
@@ -456,7 +459,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   std::vector<char> resetAt(nKnot > 0 ? nKnot : 1, 0), obsAt(nKnot > 0 ? nKnot : 1, 0);
   for (int i = 0; i < nT; ++i) {
     boundary[i] = (size_t)knotOf(tRec[i]);
-    if (isReset[i]) resetAt[boundary[i]] = 1;
+    if (isReset[i]) { resetAt[boundary[i]] = 1; resetRec.push_back(i); }
     if (getEvid(ind, ind->ix[i]) == 0) obsAt[boundary[i]] = 1;
   }
   for (int k = 0; k < nKnot; ++k)
@@ -480,9 +483,23 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   vjp.init(ind, cSub, nBase, np, eff);
   if (!vjp.on) { rkContDeclined(op, ind, nBase, np, "continuous adjoint: no VJP companion"); return; }
   vjp.lean = true;   // the backward only needs J^T lambda and F_p^T lambda: the VJP-only kernel, not the full companion
+  // the initial condition's derivative with the covariates of the record it is set at: the first record, and
+  // each reset record (cmt(0) reads the reset record's covariates, #1587)
+  const int idxIni = ind->idx;
+  auto dx0Of = [&](int rec, double t, rxAdjVec &v) {
+    ind->idx = rec;
+    rk4sIniDx0(op, ind, cSub, t, eff, nBase, np, v);
+  };
   rxAdjVec dx0V;
-  rk4sIniDx0(op, ind, cSub, nKnot > 0 ? knots[0] : 0.0, eff, nBase, np, dx0V);
+  dx0Of(0, nKnot > 0 ? knots[0] : 0.0, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  std::vector<rxAdjVec> dx0R(resetRec.size());
+  std::vector<int> resetIx(nKnot > 0 ? nKnot : 1, -1);
+  for (size_t r = 0; r < resetRec.size(); ++r) {
+    dx0Of(resetRec[r], tRec[resetRec[r]], dx0R[r]);
+    resetIx[boundary[resetRec[r]]] = (int)r;
+  }
+  ind->idx = idxIni;
 
   rkContBwd B;
   B.H = &H; B.nB = nBase; B.np = np; B.nz = nBase + np; B.vjp = &vjp;
@@ -506,7 +523,13 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     const size_t k = (size_t)(std::upper_bound(S->dsT.begin(), S->dsT.end(), ta + 16.0 * DBL_EPSILON * (1.0 + fabs(ta))) - S->dsT.begin());
     return k == 0 ? dsEnd.data() : &S->ds[(k - 1) * dsEnd.size()];
   };
+  // a failed interval: the set's costate and gradient are NaN (failedBwd is per cover set: fin clears it)
   bool failedBwd = false;
+  auto fail = [&](std::vector<double> &lam, std::vector<double> &mu) {
+    failedBwd = true;
+    std::fill(lam.begin(), lam.end(), NA_REAL);
+    std::fill(mu.begin(), mu.end(), NA_REAL);
+  };
   auto stepT = [&](size_t k, std::vector<double> &lam, std::vector<double> &mu) {
     const double tb = knots[k + 1], ta = knots[k];
     if (!(tb > ta) || failedBwd) return;
@@ -515,14 +538,14 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
       for (int j = 0; allZero && j < nBase; ++j) allZero = lam[j] == 0.0;
       if (allZero) return;
     }
-    if (gap[k]) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (gap[k]) { fail(lam, mu); return; }
     B.i0 = sBeg[k]; B.i1 = sEnd[k]; B.lastT = NAN; B.bad = false;
     std::copy(lam.begin(), lam.begin() + nBase, z.begin());
     std::copy(mu.begin(), mu.begin() + np, z.begin() + nBase);
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    if (B.bad || !std::isfinite(z[0])) { failedBwd = true; for (int j = 0; j < nBase; ++j) lam[j] = NA_REAL; return; }
+    if (B.bad || !std::isfinite(z[0])) { fail(lam, mu); return; }
     std::copy(z.begin(), z.begin() + nBase, lam.begin());
     std::copy(z.begin() + nBase, z.end(), mu.begin());
   };
@@ -531,10 +554,14 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, noDoses, stepT,
     [&](int, size_t, std::vector<double> &, std::vector<double> &) {},
     [&](size_t nn, std::vector<double> &l, std::vector<double> &m) {
-      if (nn < resetAt.size() && resetAt[nn]) {   // a reset restores the initial condition
-        rk4sAddIni(dx0P, l.data(), m.data(), nBase, np);
+      if (nn < resetAt.size() && resetAt[nn] && !failedBwd) {   // a reset restores the initial condition
+        const rxAdjVec &d = dx0R[resetIx[nn]];
+        rk4sAddIni(d.empty() ? NULL : d.data(), l.data(), m.data(), nBase, np);
         std::fill(l.begin(), l.end(), 0.0);
       }
     },
-    [&](std::vector<double> &l, std::vector<double> &m) { rk4sAddIni(dx0P, l.data(), m.data(), nBase, np); });
+    [&](std::vector<double> &l, std::vector<double> &m) {
+      if (!failedBwd) rk4sAddIni(dx0P, l.data(), m.data(), nBase, np);
+      failedBwd = false;
+    });
 }
