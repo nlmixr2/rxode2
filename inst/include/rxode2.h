@@ -1,5 +1,9 @@
 #pragma once
 #define STRICT_R_HEADERS
+// size of the rxode2AdjLayout()/rxode2AdjLayoutSwap() layout array (also for pointer-table users)
+#ifndef RXADJ_LAY_N
+#define RXADJ_LAY_N 16
+#endif
 #ifndef __rxode2_H__
 #define __rxode2_H__
 
@@ -188,6 +192,29 @@ int rxode2IndSolveThread(rx_solving_options_ind *ind);
 int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+// rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
+// subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
+// record) and returns 0 (else the subject is refused); the backward sweep then
+// writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1.
+// fn = NULL turns it off.  One setting serves the whole solve: out and ok are
+// indexed by solve id (sized nsub*nsim*np and nsub*nsim), and fn is called from
+// the solver's OpenMP threads, so it must be thread safe and must not call the R
+// API.  The setting outlives the solve: clear it also when the solve errors.
+typedef int (*rxAdjSeedFn_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                             int neq, double *cover, int nBase, void *ctx);
+void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok);
+// discrete-adjoint layout of a model (src/rxData.cpp); lay has RXADJ_LAY_N ints
+int rxode2AdjLayout(SEXP mv, int method, int *lay);
+void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay);
+// per-thread adjoint state (src/rk4s.cpp): from rxode2AdjTlsBegin() to
+// rxode2AdjTlsEnd() the seed setting and the layout swap on the calling thread use
+// the thread's own copy (inherit != 0: a copy of the global
+// one, else empty), so the threads of a caller's team can run seeded subject solves
+// (ind_solve) with different callbacks and layouts.  The copy is kept by the
+// thread's rxode2 id: an external team sets it (setRxThreadId) before Begin.
+// Returns 0, and the thread keeps the global state, when its id is past the slots.
+int rxode2AdjTlsBegin(int inherit);
+void rxode2AdjTlsEnd(void);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
                 double a, double tol, double nlTol, int nlMaxiter);
