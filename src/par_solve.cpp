@@ -10649,7 +10649,7 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
 
 #undef min
 #undef max
-#include "implicit_euler_rxode2.hpp"
+#include "implicit_euler_rxode2.h"
 #define IN_PAR_SOLVE
 #include "rkf78.cpp"
 #include "rk4.cpp"
