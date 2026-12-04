@@ -1,5 +1,7 @@
-// adjRetraceStiff.inc -- "retrace" backward-step plug-in of the continuous seeded adjoint for the STIFF families, walking the
-// forward's own steps: implicit Runge-Kutta (sdirk43, radauiia5).  #included by contadj.inc after adjRetraceRK.inc; the single
+#ifndef RXODE2_ADJRETRACESTIFF_H
+#define RXODE2_ADJRETRACESTIFF_H
+// adjRetraceStiff.h -- "retrace" backward-step plug-in of the continuous seeded adjoint for the STIFF families, walking the
+// forward's own steps: implicit Runge-Kutta (sdirk43, radauiia5).  #included by contadj.h after adjRetraceRK.h; the single
 // registration point is the last line (rkContPlugAdd).  As for the explicit plug-in, the core hands it one interval [ta, tb]
 // (steps [B.i0, B.i1) of the history) and the packed costate z (lambda, mu, pair rows) and gets z at ta; the stage map
 // (costate VJP, mu quadrature, pair rows, window forcing) is the core's rkContRhsAt at the recorded stage state, linear in the
@@ -216,3 +218,4 @@ static void rkStiffIrkStep(rkContBwd &B, double, double, double *z) {
 
 static const rkContPlug _rkStiffPlug = {"retrace-stiff", rkStiffWidth, rkStiffAvail, rkStiffIrkStep, true};
 static const struct rkStiffRegister { rkStiffRegister() { rkContPlugAdd(&_rkStiffPlug); } } _rkStiffReg;   // the registration point
+#endif  // RXODE2_ADJRETRACESTIFF_H

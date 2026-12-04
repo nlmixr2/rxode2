@@ -208,7 +208,7 @@ RObject rxLock(RObject obj);
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-bool rkContModeOn(void);   // the continuous adjoint (contadj.inc)
+bool rkContModeOn(void);   // the continuous adjoint (contadj.h)
 bool rkContSeeded(void);
 // a seeded solve on the continuous engine: it reverses an expansion without output slots on whichever
 // solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)

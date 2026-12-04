@@ -17,7 +17,7 @@
 #include "ode/ode_sdirk_43.h"
 #include "ode/ode_radau_iia_5.h"
 
-bool rkContStgOn(void);   // the continuous adjoint's stage record of a stiff-family stepper (contadj.inc)
+bool rkContStgOn(void);   // the continuous adjoint's stage record of a stiff-family stepper (contadj.h)
 void rkContStgU(double h, const double *x0, double *const *k);
 #include "ode_nonautonomous.h"
 
