@@ -515,10 +515,12 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
+#' @param vjpCols with `vjp`, an integer above 1 also returns `vjpKText`, the VJP companion
+#'   with that many costate columns (one kernel call transposes a stage for all of them).
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
-#'   `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
+#'   `vjpKText`, `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
@@ -528,10 +530,11 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
-  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
-  hess = FALSE
+  hess = FALSE,
+  vjpCols = 1L,
+  jac = TRUE
 ) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
@@ -980,6 +983,8 @@
     nlhsAdj = .denseN,
     sensOff = .ns,
     vjpText = .vjpText,
+    # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
+    vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.pairX) {
       .hx <- seq_len(as.integer(hess))
@@ -1006,21 +1011,39 @@
 #' States: the base states (derivative 0), then `rx__vjpL_<j>__` with
 #' `d/dt = sum_i df_i/dy_j * rx__vjpL_<i>__` and `rx__vjpQ_<p>__` with
 #' `d/dt = sum_i df_i/dp * rx__vjpL_<i>__`, so one `dydt` call is a transposed
-#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.
+#' stage `(J^T v, F_p^T v)`; structurally zero terms are dropped.  With `nCol > 1`
+#' the costate lines are repeated for `nCol` costate columns (`rx__vjpL<c>_<j>__`,
+#' `rx__vjpQ<c>_<p>__`, c = 1 ..), laid out as all the L blocks, then all the Q blocks:
+#' one call transposes the stage for every column, the factors of `fxE` / `fpE` shared.
 #' @param st base states
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
+#' @param nCol costate columns
 #' @return character vector of model lines
 #' @noRd
-.rxAdjointVjpText <- function(st, fxE, fpE) {
+.rxAdjointVjpText <- function(st, fxE, fpE, nCol = 1L) {
   .ns <- length(st)
-  .sum <- function(.e) {
+  .nm <- function(.c, .k) if (.c == 0L) sprintf("rx__vjp%s_", .k) else sprintf("rx__vjp%s%d_", .k, .c)
+  .sum <- function(.e, .c) {
     .nz <- which(!(.e %in% c("0", "0.0", "")))
-    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*rx__vjpL_", .nz - 1L, "__", collapse = "+")
+    if (length(.nz) == 0L) "0" else paste0("(", .e[.nz], ")*", .nm(.c, "L"), .nz - 1L, "__", collapse = "+")
   }
+  .cols <- seq_len(nCol) - 1L
   c(
     sprintf("d/dt(%s)=0", st),
-    vapply(seq_len(.ns), function(j) sprintf("d/dt(rx__vjpL_%d__)=%s", j - 1L, .sum(fxE[, j])), character(1)),
-    vapply(seq_len(ncol(fpE)), function(p) sprintf("d/dt(rx__vjpQ_%d__)=%s", p - 1L, .sum(fpE[, p])), character(1))
+    unlist(lapply(.cols, function(.c) {
+      vapply(
+        seq_len(.ns),
+        function(j) sprintf("d/dt(%s%d__)=%s", .nm(.c, "L"), j - 1L, .sum(fxE[, j], .c)),
+        character(1)
+      )
+    })),
+    unlist(lapply(.cols, function(.c) {
+      vapply(
+        seq_len(ncol(fpE)),
+        function(p) sprintf("d/dt(%s%d__)=%s", .nm(.c, "Q"), p - 1L, .sum(fpE[, p], .c)),
+        character(1)
+      )
+    }))
   )
 }
 
@@ -1773,13 +1796,26 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     )
   }
   .ws <- integer(0)
+  .px <- !is.null(vjpPairX)
+  .undo <- function() {
+    if (.px) {
+      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
+    }
+    for (.wi in .ws) {
+      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    }
+    invisible(NULL)
+  }
+  .ok <- FALSE
+  on.exit(if (!.ok) .undo(), add = TRUE)
   for (.w in seq_along(kernels)) {
     .kk <- kernels[[.w]]
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out
-    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out")) - 1L
+    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
+    # 3 leanK (a lean text with several costate columns)
+    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
     }
@@ -1795,16 +1831,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
     .ws <- c(.ws, .wi)
   }
-  .px <- !is.null(vjpPairX)
-  function() {
-    if (.px) {
-      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
-    }
-    for (.wi in .ws) {
-      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
-    }
-    invisible(NULL)
-  }
+  .ok <- TRUE
+  .undo
 }
 
 #' Seeded scalar adjoint (one reverse sweep per subject)
@@ -2106,6 +2134,199 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     as.double(decTol),
     PACKAGE = "rxode2"
   )
+}
+
+#' Forward-map id of a compiled model (the keep / replay key of the continuous adjoint)
+#'
+#' A hash of what a solve's forward map evaluates: every state's d/dt(), initial value and
+#' dosing modifiers, the assignments they read substituted as one shared expression tree
+#' (so temporaries and redundant parentheses do not count), states and parameters by
+#' position.  Two models with the same id evaluate the same floating-point operations on
+#' the same inputs: a solve kept on one is bitwise a fresh solve of the other.  0 (no
+#' cross-model replay) when the text branches or a forward line reads a variable assigned
+#' twice or before its assignment, or a parameter that also has an in-model assignment
+#' (`ka = 0.5` with `ka` in the parameters: a supplied `ka` overrides the line, so the text
+#' alone does not fix the value).  Jacobian lines (`df(x)/dy(y)`) are roots too: a solver
+#' that uses them (`calc_jac`) steps differently with them.
+#'
+#' With `nLead`, the id of the forward map of the first `nLead` states alone (their d/dt(),
+#' initial values, dosing modifiers and Jacobian rows, with the state count `nLead`): equal
+#' to the full id of a model of those `nLead` states with the same lines, so a recording of
+#' that model is the forward map of this model's leading states.  0 when a leading line
+#' reads a trailing state (the trailing states must never feed the leading ones).
+#' @param object compiled model (or its model variables)
+#' @param nLead NULL, or the number of leading states
+#' @return integer id (0: none)
+#' @noRd
+.rxAdjointFwdId <- function(object, nLead = NULL) {
+  .mv <- rxModelVars(object)
+  .key <- tryCatch(.mv$md5[["parsed_md5"]], error = function(e) NULL)
+  if (!is.null(.key) && !is.null(nLead)) {
+    .key <- paste0(.key, ":", as.integer(nLead))
+  }
+  .hit <- if (!is.null(.key)) get0(.key, envir = .rxAdjointFwdIdCache, inherits = FALSE)
+  if (!is.null(.hit)) {
+    return(.hit)
+  }
+  .id <- tryCatch(.rxAdjointFwdId0(.mv, nLead), error = function(e) 0L)
+  if (!is.null(.key)) {
+    assign(.key, .id, envir = .rxAdjointFwdIdCache)
+  }
+  .id
+}
+.rxAdjointFwdIdCache <- new.env(parent = emptyenv())
+.rxAdjointFwdId0 <- function(mv, nLead = NULL) {
+  .ln <- trimws(sub(";[[:space:]]*$", "", strsplit(rxNorm(mv), "\n", fixed = TRUE)[[1]]))
+  .ln <- .ln[nzchar(.ln)]
+  if (any(grepl("^(if|else)\\b|^[{}]", .ln))) {
+    return(0L)
+  }
+  .st <- mv$state
+  .nS <- length(.st)
+  if (!is.null(nLead)) {
+    .nS <- as.integer(nLead)
+    if (is.na(.nS) || .nS < 1L || .nS >= length(.st)) return(0L)
+  }
+  .par <- mv$params
+  .m <- regmatches(.ln, regexec("^([^=~]*[^=~[:space:]])[[:space:]]*(=|~)(.*)$", .ln))
+  .def <- new.env(parent = emptyenv()) # plain assignments: their right-hand side
+  .early <- new.env(parent = emptyenv()) # names read before their assignment
+  .twice <- character(0)
+  .root <- list()
+  .iniOrd <- character(0) # initial conditions read earlier ones: their order is part of the map
+  # statements that are not assignments (locf(k), linear(k), param(), cmt(), ...) change the forward map
+  .other <- .ln[lengths(.m) != 4L]
+  .read <- function(.e) {
+    for (.v in all.vars(.e)) {
+      if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
+    }
+  }
+  for (.x in .m) {
+    if (length(.x) != 4L) {
+      next
+    }
+    .lhs <- gsub("[[:space:]]", "", .x[2])
+    .e <- str2lang(.x[4])
+    .r <- regmatches(.lhs, regexec("^(d/dt|f|F|alag|lag|rate|dur)[(]([^()]+)[)]$|^([^()]+)[(]0[)]$", .lhs))[[1]]
+    .j <- regmatches(.lhs, regexec("^df[(]([^()]+)[)]/dy[(]([^()]+)[)]$", .lhs))[[1]]
+    if (length(.j)) {
+      # Jacobian entry df(i)/dy(j), j a state or a parameter: one integer index per entry
+      .ji <- match(.j[2], .st)
+      .jj <- match(.j[3], c(.st, .par))
+      if (is.na(.ji) || is.na(.jj)) {
+        return(0L)
+      }
+      if (.ji > .nS) {
+        next
+      } # a trailing state's row
+      if (.jj > .nS && .jj <= length(.st)) {
+        return(0L)
+      } # a leading row reads a trailing state
+      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
+      .read(.e)
+      .root[[.k]] <- .e
+    } else if (length(.r)) {
+      .si <- match(if (nzchar(.r[4])) .r[4] else .r[3], .st)
+      if (!is.na(.si) && .si > .nS) {
+        next
+      } # a trailing state's line
+      .k <- if (nzchar(.r[4])) {
+        paste0("ini:", match(.r[4], .st))
+      } else {
+        paste0(sub("^lag$", "alag", tolower(.r[2])), ":", match(.r[3], .st))
+      }
+      if (!is.null(.root[[.k]])) {
+        return(0L)
+      }
+      if (nzchar(.r[4])) {
+        .iniOrd <- c(.iniOrd, .k)
+      }
+      .read(.e)
+      .root[[.k]] <- .e
+    } else if (grepl("^[A-Za-z.][A-Za-z0-9._]*$", .lhs)) {
+      if (!is.null(.def[[.lhs]])) {
+        .twice <- c(.twice, .lhs)
+      }
+      .read(.e)
+      assign(.lhs, list(.e), envir = .def)
+    }
+  }
+  # expression nodes interned in first-visit order from the roots
+  .tab <- new.env(parent = emptyenv())
+  .keys <- character(0)
+  .memo <- new.env(parent = emptyenv())
+  .intern <- function(k) {
+    .i <- .tab[[k]]
+    if (is.null(.i)) {
+      .keys[length(.keys) + 1L] <<- k
+      .i <- length(.keys)
+      assign(k, .i, envir = .tab)
+    }
+    .i
+  }
+  .nm <- function(n) {
+    .p <- match(n, .par)
+    if (!is.na(.p)) {
+      return(paste0("p", .p))
+    }
+    .s <- match(n, .st)
+    if (!is.na(.s) && .s > .nS) {
+      stop("a leading line reads a trailing state")
+    }
+    if (!is.na(.s)) {
+      return(paste0("s", .s))
+    }
+    paste0("v", n)
+  }
+  .canon <- function(e) {
+    if (is.symbol(e)) {
+      .n <- as.character(e)
+      .d <- .def[[.n]]
+      if (is.null(.d)) {
+        return(.intern(.nm(.n)))
+      }
+      # a parameter with an in-model default: its value is the supplied one or the line's
+      if (.n %in% .twice || isTRUE(.early[[.n]]) || .n %in% .par) {
+        stop("not a fixed forward map")
+      }
+      .h <- .memo[[.n]]
+      if (is.null(.h)) {
+        .h <- .canon(.d[[1]])
+        assign(.n, .h, envir = .memo)
+      }
+      return(.h)
+    }
+    if (is.numeric(e) || is.logical(e)) {
+      return(.intern(paste0("n", deparse(e, control = "digits17"))))
+    }
+    if (is.character(e)) {
+      return(.intern(paste0("c", e)))
+    }
+    if (!is.call(e)) {
+      stop("not a fixed forward map")
+    }
+    .f <- deparse(e[[1]])
+    if (.f == "(") {
+      return(.canon(e[[2]]))
+    }
+    if (.f == "[") {
+      return(.intern(.nm(deparse(e))))
+    }
+    .a <- vapply(as.list(e)[-1], .canon, integer(1))
+    .intern(paste0(.f, "(", paste(.a, collapse = ","), ")"))
+  }
+  .ix <- suppressWarnings(as.integer(sub("^.*:", "", names(.root))))
+  if (anyNA(.ix)) {
+    return(0L)
+  }
+  .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
+  .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .iniOrd, .other), algo = "md5")
+  # 31 bits (R integers); 0 means no id
+  max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
