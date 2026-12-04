@@ -989,6 +989,46 @@ int _esSSDurOffCmt = -1;
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
 int _esSSRateOffCmt = -1;
+// Same marker for a fixed-RATE ss infusion whose stop F moves (stop = t0 + F*D,
+// D = amt/rate): handleSS arms cmt, the raw duration D and the start t0; the
+// non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
+int _esSSFOffCmt = -1;
+int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
+double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
+double _esSSFDur = 0.0;
+double _esSSFT0 = 0.0;
+int _esSSOffN = 0;   // pushed offs the armed marker still applies to
+
+// Arm the marker of the pushed steady-state stops of an infusion (kind of its ON
+// record infBixds) for the stops handleSS() pushed since extraN0: a fixed rate
+// (F moves the stop t0 + F*D, raw D = dur/F, dur the F-scaled window), a modeled
+// dur() or a modeled rate().  handle_evid applies the stop's sensitivity jump at
+// each; the count is the number of pushed stops (negative rates) into the cmt.
+static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                             int extraN0, double dur, double t0, double xout,
+                             double *yp) {
+  if (!_rxEsActive) return;
+  int wh, cmt, wh100, whI, wh0, n = 0;
+  getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
+  for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
+    int w, c, w100, wI, w0;
+    getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
+    if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
+  }
+  _esSSOffN = n;
+  if (n == 0) return;
+  if (whI == EVIDF_MODEL_DUR_ON) _esSSDurOffCmt = cmt;
+  if (whI == EVIDF_MODEL_RATE_ON) _esSSRateOffCmt = cmt;
+  if (whI == EVIDF_INF_DUR) _esSSDDurOffCmt = cmt;
+  _esSSAmt = ind->curDoseS[cmt];
+  if (whI != EVIDF_INF_RATE || dF == NULL) return;
+  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  if (f == 0.0) return;
+  _esSSFOffCmt = cmt;
+  _esSSFDur = dur / f;
+  _esSSFT0 = t0;
+}
+
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
 // (`_rxode2_setEventSensNParam3`) rather than widening `_rxEsNParam`
 // dims -- same rationale as `_rxEsUseCalcJac`'s dedicated setter (added
@@ -4670,7 +4710,6 @@ void handleSS(int *neq,
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
-  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1;   // forward eventSens: disarm the modeled ss off markers
   int j;
   int doSS2=0;
   int doSSinf=0;
@@ -4708,6 +4747,8 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
+    // forward eventSens: a new ss dose disarms the previous one's pending stop markers
+    _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1; _esSSOffN = 0;
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
       doSS2=1;
@@ -5003,6 +5044,7 @@ void handleSS(int *neq,
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
+    int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       regEvid = getEvidClassic(ind->cmt+1, rateOn, rateOn, 0.0, 0.0, 1, 0);
@@ -5512,8 +5554,6 @@ void handleSS(int *neq,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
           // runs the MODEL_DUR_OFF sens logic at that off (modeled dur only).
-          if (_rxEsActive && ind->whI == EVIDF_MODEL_DUR_ON) _esSSDurOffCmt = ind->cmt;
-          if (_rxEsActive && ind->whI == EVIDF_MODEL_RATE_ON) _esSSRateOffCmt = ind->cmt;
           pushDosingEvent(startTimeD+dur,
                           rateOff, extraEvid, ind);
           // lag == overIi*ii: the infusion above is the earliest arriving dose;
@@ -5538,6 +5578,7 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
+    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.

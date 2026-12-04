@@ -527,6 +527,21 @@
 
 ## Bug fixes
 
+- Forward event sensitivities (`eventSens = "jump"`) of a steady-state
+  (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
+  `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
+  exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
+  the steady-state infusion, so the sensitivity wrt the `f()` parameter was
+  wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
+- Forward event sensitivities of a steady-state infusion longer than `ii`
+  (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
+  modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
+  windows carried no sensitivity jump or forcing removal.
+- Forward event sensitivities of a steady-state infusion combined with a
+  modeled `alag()` (lagged pushed start/stop pairs, any `dur` relative to `ii`)
+  are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
+  second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
+  lagged infusion close each window as the kind it is.
 - Forward sensitivities of a modeled `rate()` with two infusions running at
   once in the same compartment now use each infusion's own amount at its stop.
   The stop of the earlier-starting infusion used the amount of the latest
