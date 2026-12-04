@@ -645,7 +645,7 @@ struct rk4sPairCtx {
   bool lean = false, done = false;
   std::function<void(const double *, double *)> outPairs;
 };
-// (index < lim)
+// W from the pair tangents: direction d's row c is st[ti] for its tangent index ti (0 unless 0 <= ti < lim)
 static inline void rk4sFillW(double *W, const rk4sAdjSt &A, int nBase, const double *st, int lim) {
   for (int d = 0; d < A.pairNDir; ++d)
     for (int c = 0; c < nBase; ++c) {
