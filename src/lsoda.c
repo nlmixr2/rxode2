@@ -704,7 +704,10 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		   and is to check stop conditions before taking a step.
 		 */
 		if (ctx->state == 2 || ctx->state == 3) {
-			jstart = 1;
+			/* a method switch decided on the last step of the previous call is completed now (Fortran LSODA keeps
+			   JSTART = -1 in common; here jstart is local, so without this the switch kept the old method's
+			   coefficients: Adams coefficients with the BDF Newton iteration) */
+			jstart = _rxC(meth) != _rxC(mused) ? -1 : 1;
 			_rxC(nslast) = _rxC(nst);
 			switch (itask) {
 				case 1:
