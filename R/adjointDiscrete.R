@@ -530,11 +530,11 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
-  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
   hess = FALSE,
-  vjpCols = 1L
+  vjpCols = 1L,
+  jac = TRUE
 ) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
@@ -1535,16 +1535,21 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .lmd <- digest::digest(lapply(.all, `[[`, "src"))
   .dll <- file.path(.dir, paste0("rxk_", .lmd, .Platform$dynlib.ext))
   if (!file.exists(.dll)) {
+    # built in a directory of its own and moved into place, so another process sharing .dir never
+    # sees (or loads) a library that is still being linked
+    .bdir <- tempfile("rxkb", tmpdir = .dir)
+    dir.create(.bdir)
+    on.exit(unlink(.bdir, recursive = TRUE), add = TRUE)
     .files <- vapply(
       .all,
       function(.x) {
-        .f <- file.path(.dir, paste0(.x$pre, .lmd, ".c"))
+        .f <- file.path(.bdir, paste0(.x$pre, .lmd, ".c"))
         writeLines(.x$src, .f)
         basename(.f)
       },
       character(1)
     )
-    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.dir, "Makevars"))
+    writeLines(c(sprintf("PKG_CPPFLAGS=-I\"%s\"", .rxGpuIncludeDir())), file.path(.bdir, "Makevars"))
     # long straight-line code: -O1 compiles faster and runs as fast as -O3
     .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
     on.exit(options(.op), add = TRUE)
@@ -1554,14 +1559,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       Sys.setenv(R_MAKEVARS_USER = .mk)
       on.exit(if (is.na(.om)) Sys.unsetenv("R_MAKEVARS_USER") else Sys.setenv(R_MAKEVARS_USER = .om), add = TRUE)
     }
-    .old <- setwd(.dir)
-    on.exit(setwd(.old), add = TRUE)
+    .old <- setwd(.bdir)
+    on.exit(setwd(.old), add = TRUE, after = FALSE) # before the unlink of .bdir
     .out <- suppressWarnings(system2(
       file.path(R.home("bin"), "R"),
       c("CMD", "SHLIB", "-o", basename(.dll), .files),
       stdout = TRUE,
       stderr = TRUE
     ))
+    .built <- file.path(.bdir, basename(.dll))
+    if (file.exists(.built) && !file.exists(.dll)) {
+      file.rename(.built, .dll)
+    }
     if (!file.exists(.dll)) stop("compiling the adjoint kernels failed:\n", paste(.out, collapse = "\n"), call. = FALSE)
   }
   .b <- list(
@@ -1785,6 +1794,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     )
   }
   .ws <- integer(0)
+  .px <- !is.null(vjpPairX)
+  .undo <- function() {
+    if (.px) {
+      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
+    }
+    for (.wi in .ws) {
+      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    }
+    invisible(NULL)
+  }
+  .ok <- FALSE
+  on.exit(if (!.ok) .undo(), add = TRUE)
   for (.w in seq_along(kernels)) {
     .kk <- kernels[[.w]]
     if (is.null(.kk)) {
@@ -1808,16 +1829,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
     .ws <- c(.ws, .wi)
   }
-  .px <- !is.null(vjpPairX)
-  function() {
-    if (.px) {
-      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
-    }
-    for (.wi in .ws) {
-      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
-    }
-    invisible(NULL)
-  }
+  .ok <- TRUE
+  .undo
 }
 
 #' Seeded scalar adjoint (one reverse sweep per subject)
@@ -1932,6 +1945,14 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     stop("'cover' needs one matrix per subject", call. = FALSE)
   }
   .nObs <- vapply(cover, nrow, integer(1))
+  # every set of every pass shares the first set's rows per subject (one offset table)
+  if (!is.null(passes)) {
+    for (.set in unlist(passes, recursive = FALSE)) {
+      if (length(.set) != length(.nObs) || any(vapply(.set, nrow, integer(1)) != .nObs)) {
+        stop("every cover set needs the same number of rows per subject as the first", call. = FALSE)
+      }
+    }
+  }
   if (!is.null(vjp)) {
     .Call(`_rxode2_rxAdjVjpSetModel`, rxModelVars(vjp)$trans, length(rxModelVars(vjp)$state), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2"), add = TRUE)
@@ -1971,7 +1992,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
     ))
     if (!is.null(pairs$outSeed)) {
-      .seed <- as.double(unlist(lapply(.one(pairs$outSeed), function(m) as.vector(t(m)))))
+      .os <- .one(pairs$outSeed)
+      if (
+        length(.os) != length(.nObs) ||
+          any(vapply(.os, nrow, integer(1)) != .nObs) ||
+          any(vapply(.os, ncol, integer(1)) != .dim[3])
+      ) {
+        stop(
+          sprintf("'pairs$outSeed' needs one matrix per subject, one row per observation and %d columns", .dim[3]),
+          call. = FALSE
+        )
+      }
+      .seed <- as.double(unlist(lapply(.os, function(m) as.vector(t(m)))))
     }
     .Call(
       `_rxode2_rxAdjPairFixedSet`,
@@ -2150,6 +2182,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .early <- new.env(parent = emptyenv()) # names read before their assignment
   .twice <- character(0)
   .root <- list()
+  .iniOrd <- character(0) # initial conditions read earlier ones: their order is part of the map
+  # covariate interpolation and dose-splitting declarations change the forward map
+  .decl <- grep(
+    "^(locf|linear|nocb|midpoint|splitBolus|splitInfusion|splitInfusionBolus|splitBolusInfusion)[(]",
+    .ln,
+    value = TRUE
+  )
   .read <- function(.e) {
     for (.v in all.vars(.e)) {
       if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
@@ -2194,6 +2233,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       }
       if (!is.null(.root[[.k]])) {
         return(0L)
+      }
+      if (nzchar(.r[4])) {
+        .iniOrd <- c(.iniOrd, .k)
       }
       .read(.e)
       .root[[.k]] <- .e
@@ -2275,7 +2317,7 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
   .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
-  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys), algo = "md5")
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .iniOrd, .decl), algo = "md5")
   # 31 bits (R integers); 0 means no id
   max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }

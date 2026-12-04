@@ -199,6 +199,21 @@ rxTest({
     expect_equal(.rxAdjointFwdId(.fo), .id)
     expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
     expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # the order of initial conditions that read each other, and the covariate interpolation, are part of the map
+    .ic <- "d/dt(x) = -k*x\nd/dt(y) = -y\n"
+    expect_false(
+      .rxAdjointFwdId(rxode2(paste0(.ic, "x(0) = p\ny(0) = 1 + x"))) ==
+        .rxAdjointFwdId(rxode2(paste0(.ic, "y(0) = 1 + x\nx(0) = p")))
+    )
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
+    )
+  })
+  test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
+    .old <- .rxContAdj(0)
+    on.exit(.rxContAdj(.old[1]), add = TRUE)
+    .rxContAdj(NA_integer_)
+    expect_equal(.rxContAdj()[1], 0)
   })
   for (.cn in c("dop853", "liblsoda", "rk4")) {
     test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
@@ -316,6 +331,23 @@ rxTest({
     .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
     .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
+  })
+
+  # a BDF run whose costate is autonomous and linear: the ROS3P error estimate vanishes there, so the step is
+  # also bounded by the forward's steps
+  test_that("continuous adjoint: an autonomous linear costate over a BDF run stays accurate", {
+    .al <- list(
+      txt = "d/dt(y) = exp(lk0) - 0.5*y\nd/dt(s) = 2000*(y - s)",
+      cs = "lk0",
+      prm = c(lk0 = log(5)),
+      dose = "y",
+      amt = 1,
+      obs = c(4, 8, 20)
+    )
+    .pp <- .prep(.al)
+    .r <- .seeded(.al, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
   })
 
   test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
