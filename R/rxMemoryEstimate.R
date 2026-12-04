@@ -890,14 +890,24 @@ rxMemoryEstimate <- function(
     "gpuSlotWork",
     "gpuStage",
     # per thread, not per subject
-    "subjConst"
+    "subjConst",
+    "gInfusionRate",
+    "invCdfMemo",
+    "adjointWork",
+    "adjointSsState",
+    # per solve
+    "gomega",
+    "gsigma"
   )
+  # a chunk is cut by subject id and solves every study of its ids, so the
+  # cost of one chunk subject is every study's copy of it
+  .nStud <- if (is.null(control$nStud) || is.na(control$nStud)) 1L else max(1L, as.integer(control$nStud))
   .nProc <- max(1L, as.integer(nDaemons))
   .overhead <- if (nDaemons > 0L) daemonOverhead else 0
   # subjects that fit beside the fixed buffers of an estimate
   .fit <- function(.e) {
     .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
-    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1L, .e$effectiveSubs)
+    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1, .e$effectiveSubs / .nStud)
     .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
     if (.memPerSub <= 0 || .avail <= 0) {
       return(0)
@@ -907,10 +917,11 @@ rxMemoryEstimate <- function(
   .n <- .fit(.est)
   # A chunk below gpuBatch allocates only its own slots (and threads), so the
   # slot buffers scale with it there: find the largest such chunk that fits
-  # with its buffers sized for it.  Each subject is `.r` solves (nsim).
+  # with its buffers sized for it.  Each chunk subject is `.r` solves (nsim,
+  # nStud).
   .batch <- attr(.est, "gpuBatch")
   if (!is.null(.batch)) {
-    .r <- max(1, attr(.est, "gpuSolves") / .est$effectiveSubs)
+    .r <- max(1, attr(.est, "gpuSolves") / max(1, .est$effectiveSubs / .nStud))
     .slots <- function(.k) min(.batch, ceiling(.k * .r))
     if (.slots(.n) < .batch) {
       # .hi needs the full batch, which is known not to fit
