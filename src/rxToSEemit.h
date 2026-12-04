@@ -219,17 +219,29 @@ static const char *rtIndex(seCtx *ctx, D_ParseNode *pn) {
   return seCat(ctx, nm, "_", ix, "_", NULL, NULL);
 }
 
-static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
-  const char *raw = rtNodeText(ctx, pn);
+/* R reserved words other than the constants R writes back as text (TRUE,
+   FALSE, Inf, NaN); NA is declined separately */
+static const char *rtRKeywords[] = {
+  "NULL", "if", "else", "repeat", "while", "function", "for", "next", "break",
+  "in", "NA_integer_", "NA_real_", "NA_character_", "NA_complex_"
+};
+#define rtNRKeywords ((int)(sizeof(rtRKeywords)/sizeof(rtRKeywords[0])))
+
+/* a keyword, or an identifier R does not read as a name (_a, .2a) */
+static int rtNotRName(const char *raw) {
   int i;
-  if (ctx->collect) {
-    if (!seGrow(ctx, (void**) &ctx->syms, &ctx->nsyms, &ctx->msyms, sizeof(char*))) {
-      return rtFail(ctx);
-    }
-    ctx->syms[ctx->nsyms++] = raw;
+  if (raw[0] == '_') return 1;
+  if (raw[0] == '.' && raw[1] >= '0' && raw[1] <= '9') return 1;
+  for (i = 0; i < rtNRKeywords; i++) {
+    if (raw[0] == rtRKeywords[i][0] && strcmp(raw, rtRKeywords[i]) == 0) return 1;
   }
-  /* NA and dosenum0 raise in rxToSE(); let the R walker produce the message */
-  if (strcmp(raw, "NA") == 0 || strcmp(raw, "dosenum0") == 0) return rtFail(ctx);
+  return 0;
+}
+
+/* the symengine text of a valid R name: a dual, a C constant, a reserved
+   name, or the name itself */
+static const char *rtSymbolName(seCtx *ctx, const char *raw) {
+  int i;
   /* a bare dual variable/function name means the call */
   for (i = 0; i < rtNduals; i++) {
     if (raw[0] != rtDuals[i].name[0]) continue;
@@ -247,6 +259,21 @@ static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
     }
   }
   return raw;
+}
+
+static const char *rtSymbol(seCtx *ctx, D_ParseNode *pn) {
+  const char *raw = rtNodeText(ctx, pn);
+  if (ctx->collect) {
+    if (!seGrow(ctx, (void**) &ctx->syms, &ctx->nsyms, &ctx->msyms, sizeof(char*))) {
+      return rtFail(ctx);
+    }
+    ctx->syms[ctx->nsyms++] = raw;
+  }
+  /* NA and dosenum0 raise in rxToSE(); let the R walker produce the message */
+  if (strcmp(raw, "NA") == 0 || strcmp(raw, "dosenum0") == 0) return rtFail(ctx);
+  /* R keywords (NULL, if, NA_real_, ...) and names R does not parse */
+  if (rtNotRName(raw)) return rtFail(ctx);
+  return rtSymbolName(ctx, raw);
 }
 
 /* the one-argument rewrites; NULL when `name` is not one */
@@ -360,14 +387,14 @@ static const char *rtEmitUnary(seCtx *ctx, D_ParseNode *pn) {
 static const char *rtEmitBinary(seCtx *ctx, D_ParseNode *pn) {
   D_ParseNode *opNode = d_get_child(pn, 1);
   const char *op, *rw;
-  const char *a = rtEmit(ctx, d_get_child(pn, 0));
-  const char *b;
-  if (ctx->failed) return "";
-  b = rtEmit(ctx, d_get_child(pn, 2));
-  if (ctx->failed) return "";
+  const char *a, *b;
   /* rel_op wraps the operator token one level down */
   op = rtNiIs(opNode, rel_op) ? rtNodeName(d_get_child(opNode, 0))
     : rtNodeName(opNode);
+  a = rtEmit(ctx, d_get_child(pn, 0));
+  if (ctx->failed) return "";
+  b = rtEmit(ctx, d_get_child(pn, 2));
+  if (ctx->failed) return "";
   rw = rtBinaryOp(ctx, op, a, b);
   if (rw != NULL) return rw;
   /* symengine reads '^'; rxode2 writes either */
@@ -398,7 +425,10 @@ static const char *rtEmitNode(seCtx *ctx, D_ParseNode *pn) {
   if (rtNodeHas(index_expression)) return rtIndex(ctx, pn);
   if (rtNodeHas(function_call)) return rtCall(ctx, pn);
   if (nch == 1) return rtEmit(ctx, d_get_child(pn, 0));
-  if (nch == 2 && rtNodeHas(unary_expression)) return rtEmitUnary(ctx, pn);
+  if (nch == 2 && (rtNodeHas(unary_expression) || rtNodeHas(unary_open) ||
+                   rtNodeHas(bang_expression))) {
+    return rtEmitUnary(ctx, pn);
+  }
   if (nch == 3) {
     if (rtIsLit(d_get_child(pn, 0), '(')) {
       return seCat(ctx, "(", rtEmit(ctx, d_get_child(pn, 1)), ")",
