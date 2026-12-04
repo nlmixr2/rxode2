@@ -173,6 +173,15 @@ rxTest({
     expect_equal(vapply(.r, function(e) e$ok, 1L), c(1L, 1L, 0L, 1L, 1L, 1L, 1L, 1L))
   })
 
+  test_that(".rxAdjointSeeded refuses cover sets whose rows per subject differ from the first set", {
+    .a <- list(matrix(1, .no, 2), matrix(1, .no, 2))
+    .b <- list(matrix(1, .no + 1L, 2), matrix(1, .no - 1L, 2))
+    expect_error(
+      .rxAdjointSeeded(.m, .prm, .ev[.ev$id %in% 1:2, ], NULL, 3L, passes = list(list(.a, .b)), method = "dop853"),
+      "same subjects and observation rows"
+    )
+  })
+
   test_that(".rxAdjointSeeded with passes and no engine refuses and hands over no results", {
     .cv <- lapply(.cov[1:2], function(l) l[1:2])
     .r <- .rxAdjointSeeded(
@@ -191,6 +200,25 @@ rxTest({
     expect_true(all(is.na(unlist(.r$grad))))
     expect_equal(.r$vjpUsed, 0L)
     # the companion registration is undone
+    expect_equal(.unreg(), 0L)
+  })
+
+  test_that(".rxAdjointSeeded refuses cover sets whose rows per subject differ from the first set's", {
+    .cv <- lapply(.cov[1:2], function(l) l[1:2])
+    .bad <- list(.cv[[1]][[1]][-1, , drop = FALSE], rbind(.cv[[1]][[2]], .cv[[1]][[2]][1, ]))
+    expect_error(
+      .rxAdjointSeeded(
+        .m,
+        .prm,
+        .ev[.ev$id %in% 1:2, ],
+        NULL,
+        3L,
+        passes = list(.cv, list(.bad)),
+        vjp = .vjp,
+        method = "dop853"
+      ),
+      "same rows per subject"
+    )
     expect_equal(.unreg(), 0L)
   })
 
