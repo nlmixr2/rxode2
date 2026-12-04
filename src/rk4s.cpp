@@ -9395,6 +9395,9 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   }
 }
 
+// seeded adjoint core: seed callback, per-thread state, refusal (shared by every engine)
+#include "adjSeed.h"
+
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
