@@ -166,6 +166,152 @@ rxTest({
     }
   })
 
+  # keep / replay: a plain solve of the keep model is kept per subject and a seeded solve of the same inputs
+  # takes its history from it instead of solving the forward again
+  .kp <- function(what, m = NULL, n = 0L) {
+    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
+  }
+  # the same forward map without the adjoint output lines: a model another solve can replay from
+  .fwdOnly <- function(pp) rxode2(paste(grep("^rx__adj", pp$x$text, value = TRUE, invert = TRUE), collapse = "\n"))
+  .keepRun <- function(m, pp, keepModel, cf, nsub, cores = 1L, id = 0L) {
+    .kp(1L, keepModel, nsub)
+    if (id > 0L) {
+      .kp(10L, keepModel, id)
+      .kp(10L, pp$mod, id)
+    }
+    .kp(2L)
+    .rxContAdj(1)
+    do.call(
+      rxSolve,
+      c(
+        list(keepModel, m$prm, .evOf(m, nsub), method = cf$method, atol = cf$tol, rtol = cf$tol, cores = 1L),
+        .extra(cf)
+      )
+    )
+    .rxContAdj(0)
+    do.call(.seeded, c(list(m, pp, cf$method, cf$tol, nsub = nsub, cores = cores), .extra(cf)))
+  }
+  test_that("continuous adjoint: a forward-map id ignores output lines and names", {
+    .pp <- .prep(.models$tr)
+    .fo <- .fwdOnly(.pp)
+    .id <- .rxAdjointFwdId(.pp$mod)
+    expect_true(.id > 0L)
+    expect_equal(.rxAdjointFwdId(.fo), .id)
+    expect_false(.rxAdjointFwdId(.prep(.models$oral)$mod) == .id)
+    expect_equal(.rxAdjointFwdId(rxode2("if (t > 1) { d/dt(a) = -a } else { d/dt(a) = -2*a }")), 0L)
+    # covariate interpolation is part of the forward map
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(k)\nd/dt(x) = p*k*x")) == .rxAdjointFwdId(rxode2("linear(k)\nd/dt(x) = p*k*x"))
+    )
+    # the order of initial conditions that read each other, and the covariate interpolation, are part of the map
+    .ic <- "d/dt(x) = -k*x\nd/dt(y) = -y\n"
+    expect_false(
+      .rxAdjointFwdId(rxode2(paste0(.ic, "x(0) = p\ny(0) = 1 + x"))) ==
+        .rxAdjointFwdId(rxode2(paste0(.ic, "y(0) = 1 + x\nx(0) = p")))
+    )
+    expect_false(
+      .rxAdjointFwdId(rxode2("locf(WT)\nd/dt(x) = -k*WT*x")) == .rxAdjointFwdId(rxode2("nocb(WT)\nd/dt(x) = -k*WT*x"))
+    )
+  })
+  test_that("continuous adjoint: an NA mode leaves the setting unchanged", {
+    .old <- .rxContAdj(0)
+    on.exit(.rxContAdj(.old[1]), add = TRUE)
+    .rxContAdj(NA_integer_)
+    expect_equal(.rxContAdj()[1], 0)
+  })
+  for (.cn in c("dop853", "liblsoda", "rk4")) {
+    test_that(paste0("continuous adjoint: keep / replay on ", .cn, " reproduces the gradient"), {
+      .m <- .models$tr
+      .pp <- .prep(.m)
+      .cf <- .cfg[[.cn]]
+      on.exit(.kp(0L), add = TRUE)
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))$grad
+      # the plain solve of the seeded model itself: its history is the seeded solve's, replayed bitwise
+      .r <- .keepRun(.m, .pp, .pp$mod, .cf, 4L)
+      .st <- .kp(2L)
+      expect_gt(.st[1], 0)
+      expect_equal(.st[2:3], c(4, 0))
+      expect_identical(.r$grad, .ref)
+      # a model with the same forward map, kept under its id
+      .kp(0L)
+      .r <- .keepRun(.m, .pp, .fwdOnly(.pp), .cf, 4L, id = .rxAdjointFwdId(.pp$mod))
+      expect_equal(.kp(2L)[2:3], c(4, 0))
+      expect_lt(.rel(.r$grad, .ref), 1e-8)
+      # another parameter vector does not match the kept solve: solved, not replayed
+      .m2 <- .m
+      .m2$prm[1] <- .m2$prm[1] + 0.01
+      .r2 <- do.call(.seeded, c(list(.m2, .pp, .cf$method, .cf$tol, nsub = 4L), .extra(.cf)))
+      expect_true(all(.r2$ok == 1L))
+      expect_equal(.kp(2L)[2:3], c(4, 4))
+      .kp(0L)
+      expect_equal(.kp(2L)[1], 0)
+    })
+  }
+  test_that("continuous adjoint: a kept solve under other inits= or solver options is not replayed", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda")) {
+      .cf <- .cfg[[.cn]]
+      .ref <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))$grad
+      for (.o in list(list(inits = c(depot = 0, central = 50)), list(minSS = 20L))) {
+        .kp(1L, .pp$mod, 2L)
+        .kp(2L)
+        .rxContAdj(1)
+        do.call(
+          rxSolve,
+          c(
+            list(.pp$mod, .m$prm, .evOf(.m, 2L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf),
+            .o
+          )
+        )
+        .rxContAdj(0)
+        .r <- do.call(.seeded, c(list(.m, .pp, .cf$method, .cf$tol, nsub = 2L), .extra(.cf)))
+        expect_equal(.kp(2L)[2:3], c(0, 2))
+        expect_identical(.r$grad, .ref)
+        .kp(0L)
+      }
+    }
+  })
+
+  test_that("continuous adjoint: a plain solve is identical with the keep store armed", {
+    .m <- .models$tr
+    .plain <- rxode2(.m$txt)
+    on.exit(.kp(0L), add = TRUE)
+    for (.cn in c("dop853", "liblsoda", "rk4")) {
+      .cf <- .cfg[[.cn]]
+      .solve <- function() {
+        as.data.frame(do.call(
+          rxSolve,
+          c(
+            list(.plain, .m$prm, .evOf(.m, 3L), method = .cf$method, atol = .cf$tol, rtol = .cf$tol, cores = 1L),
+            .extra(.cf)
+          )
+        ))
+      }
+      .a <- .solve()
+      .kp(1L, .plain, 3L)
+      .kp(2L)
+      .rxContAdj(1)
+      .b <- .solve()
+      .rxContAdj(0)
+      .kp(0L)
+      expect_identical(.a, .b)
+    }
+  })
+
+  test_that("continuous adjoint: replayed gradients are identical for 1 and 4 threads", {
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    on.exit(.kp(0L), add = TRUE)
+    .cf <- .cfg$dop853
+    .g1 <- .keepRun(.m, .pp, .pp$mod, .cf, 8L, cores = 1L)$grad
+    .g4 <- .seeded(.m, .pp, .cf$method, .cf$tol, nsub = 8L, cores = 4L)$grad
+    expect_identical(.g1, .g4)
+    expect_equal(.kp(2L)[2], 16)
+  })
+
   # a stiff model (effect compartment with a fast equilibration): LSODA switches to BDF, so the backward
   # marches the BDF runs with the linearly implicit step
   .stiff <- list(
@@ -189,6 +335,34 @@ rxTest({
     .g1 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 1L)$grad
     .g4 <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 8L, cores = 4L)$grad
     expect_identical(.g1, .g4)
+  })
+
+  # a BDF run whose costate is autonomous and linear: the ROS3P error estimate vanishes there, so the step is
+  # also bounded by the forward's steps
+  test_that("continuous adjoint: an autonomous linear costate over a BDF run stays accurate", {
+    .al <- list(
+      txt = "d/dt(y) = exp(lk0) - 0.5*y\nd/dt(s) = 2000*(y - s)",
+      cs = "lk0",
+      prm = c(lk0 = log(5)),
+      dose = "y",
+      amt = 1,
+      obs = c(4, 8, 20)
+    )
+    .pp <- .prep(.al)
+    .r <- .seeded(.al, .pp, "liblsoda", 1e-9)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.rel(.r$grad, .fwdGrad(.al, .pp, "liblsoda", 1e-11)), 1e-4)
+  })
+
+  test_that("continuous adjoint: a stiff liblsoda replay keeps the method of each step", {
+    .pp <- .prep(.stiff)
+    .cf <- .cfg$liblsoda
+    on.exit(.kp(0L), add = TRUE)
+    .cf$tol <- 1e-9
+    .ref <- .seeded(.stiff, .pp, "liblsoda", 1e-9, nsub = 3L)$grad
+    .r <- .keepRun(.stiff, .pp, .pp$mod, .cf, 3L)
+    expect_equal(.kp(2L)[2:3], c(3, 0))
+    expect_identical(.r$grad, .ref)
   })
 
   test_that("continuous adjoint: a decline gives one message and no gradient", {
@@ -279,6 +453,51 @@ rxTest({
       vjp = .pp$vjp
     )
     expect_equal(.r$ok, 0L)
+  })
+
+  test_that("continuous adjoint: the cover sets of one pass share one march and agree with their own sweeps", {
+    skip_on_cran()
+    .m <- .models$tr
+    .pp <- .prep(.m)
+    .nb <- length(.pp$states)
+    .ns <- 3L
+    .sets <- lapply(1:3, function(k) .cover(.m, .nb, .ns, seed = 10 + k))
+    .run <- function(passes, cores = 1L) {
+      .rxContAdj(1)
+      on.exit(.rxContAdj(0))
+      .rxAdjointSeeded(
+        .pp$mod,
+        .m$prm,
+        .evOf(.m, .ns),
+        NULL,
+        .pp$x$np,
+        method = "dop853",
+        vjp = .pp$vjp,
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = cores,
+        passes = passes
+      )$grad[[1]]
+    }
+    .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+    .all <- .run(list(.sets))
+    # one set alone is the single march; three share one march and its step control: the march's tolerance
+    for (.k in 1:3) {
+      expect_equal(.all[[.k]], .one[[.k]], tolerance = 1e-7, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .all)
+    # the kernel of the three-column text (one call per stage) is the same companion
+    .xk <- .rxAdjointExpand(.m$txt, .m$cs, slots = FALSE, vjp = TRUE, jac = FALSE, vjpCols = 3L)
+    skip_if_not_installed("symengine")
+    .kk <- .rxAdjointKernels(.pp$mod, list(leanK = list(text = .xk$vjpKText)))$leanK
+    skip_if(is.null(.kk), "no kernel library")
+    .un <- .rxAdjointRegister(kernels = list(leanK = .kk))
+    on.exit(.un())
+    .allK <- .run(list(.sets))
+    for (.k in 1:3) {
+      expect_equal(.allK[[.k]], .all[[.k]], tolerance = 1e-10, info = .k)
+    }
+    expect_identical(.run(list(.sets), cores = 4L), .allK)
   })
 
   test_that("continuous adjoint: only the initial condition swept, constant coefficients (the VJP body is constants)", {
