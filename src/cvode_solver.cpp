@@ -32,6 +32,7 @@ struct cvode_ctx_t {
   cvode_rhs_fn_t  rhs;
   void           *rhs_data;
   double          tret;   // time at end of last CV_ONE_STEP (dense output)
+  long int        mxstep; // the per-call step limit (CV_ONE_STEP calls do not count against it)
 };
 
 static int cvode_rhs_wrapper(sunrealtype t, N_Vector y, N_Vector ydot,
@@ -137,7 +138,8 @@ cvode_ctx_t *cvode_ctx_create(int neq, double *yp, double *atol, double rtol,
 
   if (hmin > 0.0) CVodeSetMinStep(ctx->mem, (sunrealtype)hmin);
   if (hmax > 0.0) CVodeSetMaxStep(ctx->mem, (sunrealtype)hmax);
-  CVodeSetMaxNumSteps(ctx->mem, (long int)(mxstep > 0 ? mxstep : 5000));
+  ctx->mxstep = (long int)(mxstep > 0 ? mxstep : 5000);
+  CVodeSetMaxNumSteps(ctx->mem, ctx->mxstep);
 
   if (cvode_ctx_linsol(ctx, lin_type) < 0) {
     cvode_ctx_free_internals(ctx); free(ctx); return NULL;
@@ -162,14 +164,33 @@ void cvode_ctx_destroy(cvode_ctx_t *ctx) {
 // order-1 start goes on, so on CV_ERR_FAILURE or CV_CONV_FAILURE re-initialise
 // from the last accepted state y(tn), which CVode left in ctx->y, and continue.
 // The stop time is kept across the re-initialisation.
+bool rkContRecOn(void);                       // the continuous adjoint's history hooks (contadj.h)
+void rkContAcc(double t, const double *y);
+// CVode(CV_NORMAL) to tout; recording the history, one step at a time with the last one interpolated to tout
+static int cvode_go(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
+  if (!rkContRecOn()) return CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
+  int ret;
+  for (long int nst = 0;; ++nst) {
+    if (nst >= ctx->mxstep) { ret = CV_TOO_MUCH_WORK; break; }   // the plain call's mxstep limit
+    ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_ONE_STEP);
+    if (ret < 0) break;
+    if (*tret >= tout) {
+      if (*tret > tout && CVodeGetDky(ctx->mem, (sunrealtype)tout, 0, ctx->y) < 0) { ret = CV_ILL_INPUT; break; }
+      *tret = (sunrealtype)tout;
+    }
+    rkContAcc((double)*tret, N_VGetArrayPointer(ctx->y));
+    if (*tret >= tout) break;
+  }
+  return ret;
+}
 static int cvode_ctx_run(cvode_ctx_t *ctx, double tout, sunrealtype *tret) {
-  int ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
+  int ret = cvode_go(ctx, tout, tret);
   sunrealtype tlast = -INFINITY;
   for (int nr = 0; nr < CVODE_MAX_RESTARTS &&
          (ret == CV_ERR_FAILURE || ret == CV_CONV_FAILURE) && *tret > tlast; nr++) {
     tlast = *tret;
     if (CVodeReInit(ctx->mem, *tret, ctx->y) < 0) break;
-    ret = CVode(ctx->mem, (sunrealtype)tout, ctx->y, tret, CV_NORMAL);
+    ret = cvode_go(ctx, tout, tret);
   }
   return ret;
 }
