@@ -894,16 +894,7 @@ struct rkContPair {
       }
     }
     if (!on) return false;
-    blkIdx.clear(); rxMemAssign(adjointSweep, blkOff, 1, 0);   // d lambda/ds = J^T lambda + coupling, d mu_a/ds = J^T mu_a: block upper triangular
-    for (int c = 0; c < hbU; ++c) blkIdx.push_back(c);
-    blkOff.push_back(hbU);
-    for (int a = 0; a < nDir; ++a) {
-      const size_t b0 = blkIdx.size();
-      for (int c = 0; c < hbU; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0) blkIdx.push_back(ti); }
-      if (blkIdx.size() > b0) blkOff.push_back((int)blkIdx.size());
-    }
-    blkOk = hbU < nBase && (int)blkIdx.size() == nBase;
-    if (blkOk) { std::vector<char> seen((size_t)nBase, 0); for (int i : blkIdx) { blkOk = blkOk && !seen[i]; seen[i] = 1; } }
+    blocks(A);
     if (pev.on) evQ.init(&pev, &pv, sjB, nDir, nBase);
     pm = hbU + pv.nh;
     rxMemAssign(adjointSweep, Hd, (size_t)pm * pm, 0.0); rxMemAssign(adjointSweep, Wu, (size_t)nDir * pm, 0.0);
@@ -915,6 +906,19 @@ struct rkContPair {
     if (!obsP.empty()) pc.outPairs = [this, op, ind](const double *seed, double *po) { outTerms(op, ind, seed, po, NULL); };
     bindX(ind, cSub, np, eff);
     return true;
+  }
+  // blkIdx / blkOff / blkOk from the pair's tangent map
+  void blocks(const rk4sAdjSt &A) {
+    blkIdx.clear(); rxMemAssign(adjointSweep, blkOff, 1, 0);   // d lambda/ds = J^T lambda + coupling, d mu_a/ds = J^T mu_a: block upper triangular
+    for (int c = 0; c < hbU; ++c) blkIdx.push_back(c);
+    blkOff.push_back(hbU);
+    for (int a = 0; a < nDir; ++a) {
+      const size_t b0 = blkIdx.size();
+      for (int c = 0; c < hbU; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0) blkIdx.push_back(ti); }
+      if (blkIdx.size() > b0) blkOff.push_back((int)blkIdx.size());
+    }
+    blkOk = hbU < nBase && (int)blkIdx.size() == nBase;
+    if (blkOk) { std::vector<char> seen((size_t)nBase, 0); for (int i : blkIdx) { blkOk = blkOk && !seen[i]; seen[i] = 1; } }
   }
   // The programs depend on the layout only (pair map, hb, nh, structural zeros), not on the subject:
   // the last pair is kept and copied, so a gradient builds them once, not per subject
