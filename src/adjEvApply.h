@@ -1,5 +1,5 @@
 // Event machinery of the seeded adjoint shared by the engines that reverse a solve across dosing events (the
-// continuous core, contadj.inc): the forward S-jump state of one event (rk4sSJEv), the lagged-bolus event blocks
+// continuous core, contadj.h): the forward S-jump state of one event (rk4sSJEv), the lagged-bolus event blocks
 // and rows, the infusion-window forcing and pair terms, the loader of the tangent layout and event blocks, and the
 // second-order event terms of the pair set.  Included once, by src/rk4s.cpp after adjSeed.h; the layouts and the
 // tangent maps are in adjEvRec.h, the transposes are called by rk4sApplyEventJumps.
@@ -339,7 +339,7 @@ static void rk4sSJumpLoad(rx_solving_options *op, rx_solving_options_ind *ind, i
 }
 // Dense F_X (row-major) and F_p from the companion: J^T e_k is row k of J.
 // rows k < nR of F_X and F_p (fp +=) through the companion: J' e_k, F_p' e_k
-// ---- S-jump and event-pair machinery shared by the discrete fills and the continuous core (contadj.inc) ----
+// ---- S-jump and event-pair machinery shared by the discrete fills and the continuous core (contadj.h) ----
 // The lagged boluses' S-jump event blocks (sj.evIdx / sj.ev: dense x rows of J and F_p at z-+) and lag rows
 // f(z-) - f(z+) (lagDfV, doses x nBase, created NaN when empty) from the forward's event records (d.ev).
 // false: a moving bolus without a record that a direction reaches, or no VJP companion (the subject is declined).
