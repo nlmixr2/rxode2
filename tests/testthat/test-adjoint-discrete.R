@@ -2428,6 +2428,88 @@ rxTest({
     }
   })
 
+  # A fast absorption (ka = 2000): the depot falls below atol and liblsoda keeps taking Adams steps with
+  # h ka ~ 10, outside the Adams stability interval (its error and stiffness tests weigh the depot by
+  # atol).  Their exact transpose amplifies the depot's costate without bound (d central / d lka 21.65
+  # instead of -0.0136 at tol 1e-8), so liblsodaadj solves that subject with dop853s; the sensitivities
+  # then match finite differences (at 1e-6 the growth stays small and liblsodaadj is kept and right).
+  # At ka = 1.2 the subject keeps liblsodaadj (not dop853s's numbers).
+  test_that("liblsodaadj: Adams steps outside their stability interval fall back to dop853s", {
+    skip_on_cran()
+    .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl - lv)*central"
+    .madj <- rxode2::rxode2(rxode2::.rxAdjointExpand(.txt, c("lka", "lcl", "lv"))$text)
+    .ev <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) |> et(c(0.5, 1, 2, 4, 6, 8, 12, 24))
+    for (.lka in c(log(2000), log(1.2))) {
+      .p <- c(lka = .lka, lcl = log(3), lv = log(30))
+      .fd <- .adjFd(.txt, .ev, .p)
+      for (.tol in c(1e-6, 1e-8)) {
+        .solve <- function(m) {
+          as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
+        }
+        .a <- .solve("liblsodaadj")
+        .d <- .solve("dop853s")
+        for (.cn in names(.fd)) {
+          expect_lt(
+            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4),
+            1e3 * .tol,
+            label = paste(.lka, .tol, .cn)
+          )
+        }
+        .sens <- grep("rx__sens", names(.a), value = TRUE)
+        # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
+        if (.lka > 1 && .tol < 1e-7) {
+          expect_identical(.a[, .sens], .d[, .sens])
+        } else {
+          expect_false(identical(.a[, .sens], .d[, .sens]))
+        }
+      }
+    }
+    # a population where only some subjects fall back, solved on 2 threads: each subject
+    # matches its own single-subject solve
+    .evP <- et(amt = 320, cmt = "depot", ii = 6, addl = 1) |>
+      et(c(0.5, 1, 2, 4, 6, 8, 12, 24)) |>
+      et(id = 1:4)
+    .pP <- data.frame(id = 1:4, lka = log(c(2000, 1.2, 2000, 1.2)), lcl = log(3), lv = log(30))
+    .aP <- as.data.frame(rxode2::rxSolve(
+      .madj,
+      .evP,
+      params = .pP,
+      method = "liblsodaadj",
+      cores = 2,
+      atol = 1e-8,
+      rtol = 1e-8
+    ))
+    for (.id in 1:2) {
+      .p1 <- unlist(.pP[.id, -1])
+      .a1 <- as.data.frame(rxode2::rxSolve(
+        .madj,
+        .ev,
+        params = .p1,
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-8,
+        rtol = 1e-8
+      ))
+      for (.idP in c(.id, .id + 2)) {
+        expect_equal(.aP[.aP$id == .idP, .sens], .a1[, .sens], ignore_attr = TRUE, tolerance = 1e-12)
+      }
+    }
+    # a fallback that fails (dop853s exceeds maxsteps) fails the solve, not NA rows
+    expect_error(
+      suppressWarnings(rxode2::rxSolve(
+        .madj,
+        .ev,
+        params = c(lka = log(2000), lcl = log(3), lv = log(30)),
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-8,
+        rtol = 1e-8,
+        maxsteps = 500
+      )),
+      "could not solve"
+    )
+  })
+
   test_that("in-engine dop54s / dp54s / vern98s (explicit-RK tableau additions)", {
     skip_on_cran()
 
