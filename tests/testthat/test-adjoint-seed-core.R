@@ -67,6 +67,11 @@ rxTest({
     .s <- do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "dop853s"), .opts))
     expect_equal(.Call(`_rxode2_rxAdjOpLay`, PACKAGE = "rxode2")[1], 0L)
     expect_equal(as.matrix(as.data.frame(.s)[, c("depot", "central")]), .z(1), tolerance = 1e-8)
+    # a stiff adjoint cannot solve it forward only: refused, as a plain model is
+    expect_error(
+      do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "ros4s"), .opts)),
+      "cannot solve a model without the adjoint expansion"
+    )
     # a model with output slots still sets the layout on the discrete method
     do.call(rxSolve, c(list(.ms, .prm, .ev1(1), method = "dop853s"), .opts))
     expect_equal(.Call(`_rxode2_rxAdjOpLay`, PACKAGE = "rxode2")[1:3], c(1L, .x$ns, .x$np))
@@ -137,8 +142,8 @@ rxTest({
     expect_identical(.noTid(.par), .noTid(.ser))
     expect_identical(.noTid(.par), .noTid(.par2))
     expect_true(all(vapply(.ser, function(e) e$tid, 1L) == 0L))
-    # without OpenMP every subject runs on thread 0
-    if (rxCores() > 1L) {
+    # (a build without OpenMP, or a one-thread limit, runs the drive serially)
+    if (getRxThreads() > 1L) {
       expect_gt(length(unique(vapply(.par, function(e) e$tid, 1L))), 1L)
     }
     for (i in seq_len(.nsub - 1L)) {

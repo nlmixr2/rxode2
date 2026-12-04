@@ -186,6 +186,8 @@ rxTest({
       method = "dop853"
     )
     expect_equal(.r$ok, c(0L, 0L))
+    # no engine called the seed callback (as without passes)
+    expect_equal(.r$nObs, c(-1L, -1L))
     expect_true(all(is.na(unlist(.r$grad))))
     expect_equal(.r$vjpUsed, 0L)
     # the companion registration is undone

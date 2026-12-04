@@ -2,18 +2,6 @@
 
 ## New features
 
-- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
-  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
-  its second-order block (Hessian- and Jacobian-vector products of the
-  right-hand side and of output expressions), compiled by the new
-  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
-  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
-- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
-  FOCEi inner model) with one LU of the state Jacobian per step instead of
-  the dense LU of the whole state + sensitivity system: the sensitivity
-  Jacobian is block lower triangular with the state Jacobian on its
-  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
-  faster; solves without sensitivities are unchanged.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -28,6 +16,22 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
+- Seeded adjoint core, event jump records: the layout of what the forward pass records at
+  a dosing event (states and model right-hand side just before and after it, infusion
+  window parameters) and the forward tangent maps of a bolus and of an infusion window
+  (`rk4sSJump`); no solve applies them yet.
+- `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
+  vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
+  its second-order block (Hessian- and Jacobian-vector products of the
+  right-hand side and of output expressions), compiled by the new
+  `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
+  `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
+- `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
+  FOCEi inner model) with one LU of the state Jacobian per step instead of
+  the dense LU of the whole state + sensitivity system: the sensitivity
+  Jacobian is block lower triangular with the state Jacobian on its
+  diagonal.  A theophylline FOCEi `fast = TRUE` fit on ros4 runs about 4x
+  faster; solves without sensitivities are unchanged.
 - `.rxSens(symmetric = TRUE)` builds the second-order forward sensitivities
   of one parameter set (`vars2 == vars`) once per unordered pair.  The
   second-order sensitivity is symmetric (`S_pq == S_qp`), so the full grid
