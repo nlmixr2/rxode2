@@ -879,7 +879,20 @@ rxTest({
     expect_true(all(c("extraDosing", .gpuNames) %in% names(.est)))
     expect_equal(attr(.est, "gpuBatch"), 512L)
     .fixedOf <- function(e) {
-      .nm <- c("indLinExpCache", "indLinWork", "ros4Work", "extraDosing", .gpuNames, "subjConst")
+      .nm <- c(
+        "indLinExpCache",
+        "indLinWork",
+        "ros4Work",
+        "extraDosing",
+        .gpuNames,
+        "subjConst",
+        "gInfusionRate",
+        "invCdfMemo",
+        "adjointWork",
+        "adjointSsState",
+        "gomega",
+        "gsigma"
+      )
       sum(vapply(e[intersect(names(e), .nm)], as.numeric, numeric(1)))
     }
     ## memory a chunk of n subjects needs: its slot buffers are sized for n
@@ -982,5 +995,29 @@ rxTest({
     .meta <- c("total", "sizeofInd", "rxLlikSaveSize", "ramBytes", "freeRamBytes", "effectiveSubs")
     .comps <- .adj[!names(.adj) %in% c(.meta, "gsolve_n0")]
     expect_equal(as.numeric(.adj$total), sum(vapply(.comps, as.numeric, numeric(1))))
+  })
+
+  test_that("the out-of-memory chunk size counts the per-thread adjoint arena as fixed", {
+    .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(c(1, 6, 12)) |> et(id = 1:2000))
+    .b <- .rxAdjointModel(.txt, c("ka", "k"), stiff = .rxAdjointMethodStiff("rk4s"))
+    .ctl <- rxControl(cores = 8L)
+    .est <- rxMemoryEstimate(.ev, model = .b$model, control = .ctl)
+    .perProc <- c(
+      "adjointWork",
+      "adjointSsState",
+      "invCdfMemo",
+      "gInfusionRate",
+      "gomega",
+      "gsigma",
+      "extraDosing",
+      "subjConst"
+    )
+    expect_true(all(setdiff(.perProc, c("gomega", "gsigma")) %in% names(.est)))
+    .fixed <- sum(vapply(.est[intersect(names(.est), .perProc)], as.numeric, numeric(1)))
+    .perSub <- (as.numeric(.est$total) - .fixed) / 2000
+    ## room for the per-process buffers plus 10.5 subjects: 10 per chunk
+    local_mocked_bindings(.getFreeRamBytes = function() (.fixed + 10.5 * .perSub) / 0.80)
+    expect_equal(.rxOomChunkSize(.b$model, .ev, .ctl), 10L)
   })
 })
