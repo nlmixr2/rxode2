@@ -43,7 +43,8 @@ reversed (\code{.rxContAdjCovers()}); delay, \code{mtime()}, \code{linCmt()}, a 
 \code{tad()} / \code{tlast()} / \code{dose()} or with replace / multiply (\code{evid} 5 / 6), and the other cases it
 does not list decline the subject with one message.  With the switch off the
 expansion is solved forward only, as before.
-
+}
+\details{
 The backward method is fixed by this configuration and the forward's method, never
 chosen while solving.  With \code{backward = "retrace"} (the default) a forward that is an
 explicit Runge-Kutta method with a Butcher tableau (dop853, rk4, dop54, ...) also

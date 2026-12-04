@@ -103,116 +103,175 @@ static void rkStiffStageMap(rkContBwd &B, bool direct, double t, const double *U
   for (int q = nA; q < nz; ++q) acc[q] += fz[q];
 }
 
+// one interval's walk: the sizes, the occupied rows (idx / in, m of them) and the work (see rkStiffSetup)
+struct rkStiffW {
+  const rksTableau *T = NULL;
+  int s = 0, nC = 0, nA = 0, nz = 0, nB = 0, nl = 0, np = 0, m = 0;
+  bool lowTri = true, direct = false;
+  int *idx = NULL, *in = NULL;
+  double *Jm = NULL, *Fm = NULL, *Nn = NULL, *zst = NULL, *fst = NULL, *accL = NULL, *acc = NULL, *zs = NULL, *fz = NULL, *rhs = NULL;
+};
+static bool rkStiffLowTri(const rksTableau &T) {
+  for (int a = 0; a < T.s; ++a) for (int c = a + 1; c < T.s; ++c) if (T.A[a * T.s + c] != 0.0) return false;
+  return true;
+}
+// work (sized for every row): stage Jacobians, F_p rows, the stage matrices (factored), the stage costates z_i and maps f_i of
+// every set, the lambda accumulator, the full-width accumulator / stage map input and output; ints: pivots, rows, row mask.
+// false: a zero costate (it stays zero)
+static bool rkStiffSetup(rkContBwd &B, const double *z, rkStiffW &W) {
+  const rksTableau &T = B.tc->get(B.H->xtab).T;
+  W.T = &T; W.s = T.s; W.nC = B.nC; W.nA = B.nA; W.nz = B.nz; W.nB = B.nB; W.nl = B.nA / B.nC; W.np = B.np / B.nC;
+  W.lowTri = rkStiffLowTri(T);
+  const bool forced = B.infM != NULL && !B.infM->fAny.empty() && B.infM->fAny[B.kCur];
+  W.direct = B.mode == 0 && !forced && (B.winCur == NULL || B.winCur->empty());
+  const int s = W.s, nC = W.nC, nz = W.nz, nl = W.nl;
+  const size_t nl2 = (size_t)nl * nl, sn = (size_t)s * nl, nF = (size_t)s * nl * W.np;
+  rxMemResize(adjointSweep, B.W, (size_t)s * nl2 + nF + (W.lowTri ? (size_t)s * nl2 : sn * sn));
+  rxMemResize(adjointSweep, B.Jc, 2 * (size_t)s * nC * nl + (size_t)nC * nl + 3 * (size_t)nz + sn);
+  rxMemResize(adjointSweep, B.piv, (W.lowTri ? (size_t)s * nl : sn) + (size_t)nl + (size_t)W.nB);
+  W.idx = B.piv.data() + (W.lowTri ? (size_t)s * nl : sn); W.in = W.idx + nl;
+  W.m = rkStiffRows(z, nC, nl, W.nB, W.idx, W.in);
+  if (W.m == 0) return false;
+  W.Jm = B.W.data(); W.Fm = W.Jm + (size_t)s * nl2; W.Nn = W.Fm + nF;
+  W.zst = B.Jc.data(); W.fst = W.zst + (size_t)s * nC * nl; W.accL = W.fst + (size_t)s * nC * nl; W.acc = W.accL + (size_t)nC * nl;
+  W.zs = W.acc + nz; W.fz = W.zs + nz; W.rhs = W.fz + nz;
+  return true;
+}
+// stage i's cached matrices (nc wide) into Jm / Fm over the nl leading rows; false when a leading row reaches past them
+static bool rkStiffCacheStage(rkStiffW &W, const double *Ji, const double *Fi, int nc, int i) {
+  const int nl = W.nl, np = W.np;
+  for (int a = 0; a < nl; ++a) {
+    for (int b = nl; b < nc; ++b) if (Ji[(size_t)a * nc + b] != 0.0) return false;
+    std::copy(Ji + (size_t)a * nc, Ji + (size_t)a * nc + nl, W.Jm + ((size_t)i * nl + a) * nl);
+    std::copy(Fi + (size_t)a * np, Fi + (size_t)a * np + np, W.Fm + ((size_t)i * nl + a) * np);
+  }
+  return true;
+}
+// the stage matrices of the leading nl rows are read once per step for every walk of the subject (the lean sets, the pair set:
+// the pair walk's rows are a closed leading block of the lean walk's); true when step j's are in the cache
+static bool rkStiffCacheGet(rkContBwd &B, rkStiffW &W, size_t j) {
+  if (W.m != W.nl) return false;
+  const int s = W.s, nl = W.nl, np = W.np;
+  if (nl > B.sjn) {
+    B.sjn = nl;
+    rxMemAssign(adjointSweep, B.sjc, B.H->nStep() * (size_t)s * ((size_t)nl * nl + (size_t)nl * np), 0.0);
+    rxMemAssign(adjointSweep, B.sjh, B.H->nStep(), 0);
+  }
+  if (!B.sjh[j]) return false;
+  const int nc = B.sjn;
+  const double *cj = &B.sjc[j * (size_t)s * ((size_t)nc * nc + (size_t)nc * np)];
+  for (int i = 0; i < s; ++i)
+    if (!rkStiffCacheStage(W, cj + (size_t)i * nc * nc, cj + (size_t)s * nc * nc + (size_t)i * nc * np, nc, i)) return false;
+  return true;
+}
+// the rows become every leading row
+static void rkStiffAllRows(rkStiffW &W) {
+  W.m = W.nl;
+  for (int k = 0; k < W.nB; ++k) W.in[k] = k < W.nl;
+  for (int k = 0; k < W.nl; ++k) W.idx[k] = k;
+}
+// the stage matrices over the rows (a row that leaves them takes every row), kept for the next walk; false: B.bad
+static bool rkStiffJacAll(rkContBwd &B, rkStiffW &W, size_t j, double h, double t0, const double *U) {
+  const rkContHist &H = *B.H;
+  for (bool again = true; again;) {
+    again = false;
+    for (int i = 0; i < W.s && !again; ++i) {
+      const int m = W.m;
+      if (rkStiffJac(B, t0 + W.T->c[i] * h, U + (size_t)i * H.nb, m, W.idx, W.in, W.Jm + (size_t)i * m * m, W.Fm + (size_t)i * m * W.np) == 0) continue;
+      if (m == W.nl) { B.bad = true; return false; }   // not even the leading rows are closed: no costate this plug-in carries
+      rkStiffAllRows(W);
+      again = true;
+    }
+  }
+  if (W.m == W.nl && B.sjn == W.nl) {   // keep them for the next walk (a cache of another width is left alone)
+    const int s = W.s, nl = W.nl;
+    double *cj = &B.sjc[j * (size_t)s * ((size_t)nl * nl + (size_t)nl * W.np)];
+    std::copy(W.Jm, W.Jm + (size_t)s * nl * nl, cj);
+    std::copy(W.Fm, W.Fm + (size_t)s * nl * W.np, cj + (size_t)s * nl * nl);
+    B.sjh[j] = 1;
+  }
+  return true;
+}
+// stage i of a lower-triangular A: factor I - h A_ii J_i and solve its z_i for every set; false: singular (B.bad)
+static bool rkStiffLowStage(rkContBwd &B, rkStiffW &W, const double *z, double h, int i) {
+  const int m = W.m, s = W.s, nC = W.nC;
+  const rksTableau &T = *W.T;
+  const double *Ji = W.Jm + (size_t)i * m * m;
+  double *Ni = W.Nn + (size_t)i * m * m;
+  for (int a = 0; a < m; ++a) for (int b = 0; b < m; ++b) Ni[(size_t)a * m + b] = (a == b ? 1.0 : 0.0) - h * T.A[i * s + i] * Ji[(size_t)a * m + b];
+  int *pv = B.piv.data() + (size_t)i * m;
+  if (!luFactor(Ni, m, pv)) { B.bad = true; return false; }
+  for (int c = 0; c < nC; ++c) {
+    double *zi = W.zst + (size_t)i * nC * m + (size_t)c * m;
+    for (int k = 0; k < m; ++k) zi[k] = h * T.b[i] * z[(size_t)c * W.nl + W.idx[k]];
+    for (int l = i + 1; l < s; ++l) {
+      const double ha = h * T.A[l * s + i];
+      if (ha == 0.0) continue;
+      const double *fl = W.fst + (size_t)l * nC * m + (size_t)c * m;
+      for (int k = 0; k < m; ++k) zi[k] += ha * fl[k];
+    }
+    luSolveT(Ni, m, pv, zi);
+  }
+  return true;
+}
+// stage i's map (f_i, mu, pair rows); false: the right-hand side failed
+static bool rkStiffMap(rkContBwd &B, rkStiffW &W, double h, double t0, const double *U, int i) {
+  const int m = W.m;
+  rkStiffStageMap(B, W.direct, t0 + W.T->c[i] * h, U + (size_t)i * B.H->nb, W.Jm + (size_t)i * m * m, W.Fm + (size_t)i * m * W.np, m,
+                  W.idx, W.zst + (size_t)i * W.nC * m, W.zs, W.fz, W.fst + (size_t)i * W.nC * m, W.acc);
+  return !B.bad;
+}
+// a lower-triangular A (sdirk): the stages one by one, last first
+static bool rkStiffLowSolve(rkContBwd &B, rkStiffW &W, const double *z, double h, double t0, const double *U) {
+  for (int i = W.s - 1; i >= 0; --i)
+    if (!rkStiffLowStage(B, W, z, h, i) || !rkStiffMap(B, W, h, t0, U, i)) return false;
+  return true;
+}
+// M = I - h A (x) J over the s m coupled rows
+static void rkStiffFullMat(rkStiffW &W, double h) {
+  const int s = W.s, m = W.m, sm = s * m;
+  for (int i = 0; i < s; ++i)
+    for (int a = 0; a < m; ++a)
+      for (int jj = 0; jj < s; ++jj) {
+        const double ha = h * W.T->A[i * s + jj], *Jr = W.Jm + ((size_t)i * m + a) * m;
+        double *Mr = W.Nn + (size_t)(i * m + a) * sm + (size_t)jj * m;
+        for (int b = 0; b < m; ++b) Mr[b] = (i == jj && a == b ? 1.0 : 0.0) - ha * Jr[b];
+      }
+}
+// a full A (radau): one coupled system, M^T z_c = h b (x) lambda_c for every set
+static bool rkStiffFullSolve(rkContBwd &B, rkStiffW &W, const double *z, double h, double t0, const double *U) {
+  const int s = W.s, m = W.m, sm = s * m, nC = W.nC;
+  rkStiffFullMat(W, h);
+  if (!luFactor(W.Nn, sm, B.piv.data())) { B.bad = true; return false; }
+  for (int c = 0; c < nC; ++c) {
+    for (int i = 0; i < s; ++i) for (int k = 0; k < m; ++k) W.rhs[(size_t)i * m + k] = h * W.T->b[i] * z[(size_t)c * W.nl + W.idx[k]];
+    luSolveT(W.Nn, sm, B.piv.data(), W.rhs);
+    for (int i = 0; i < s; ++i) std::copy(W.rhs + (size_t)i * m, W.rhs + (size_t)(i + 1) * m, W.zst + (size_t)i * nC * m + (size_t)c * m);
+  }
+  for (int i = 0; i < s; ++i) if (!rkStiffMap(B, W, h, t0, U, i)) return false;
+  return true;
+}
+// lambda0 = lambda1 + sum_i f_i; mu and the pair rows += their stage maps
+static void rkStiffAccum(const rkStiffW &W, double *z) {
+  const int m = W.m, nC = W.nC;
+  for (int i = 0; i < W.s; ++i) for (int e = 0; e < nC * m; ++e) W.accL[e] += W.fst[(size_t)i * nC * m + e];
+  for (int c = 0; c < nC; ++c) for (int k = 0; k < m; ++k) z[(size_t)c * W.nl + W.idx[k]] += W.accL[(size_t)c * m + k];
+  for (int q = W.nA; q < W.nz; ++q) z[q] += W.acc[q];
+}
 // the backward step of every recorded step of the interval, last to first
 static void rkStiffIrkStep(rkContBwd &B, double, double, double *z) {
+  rkStiffW W;
+  if (!rkStiffSetup(B, z, W)) return;   // a zero costate stays zero
   const rkContHist &H = *B.H;
-  const rksTableau &T = B.tc->get(H.xtab).T;
-  const int s = T.s, nC = B.nC, nA = B.nA, nz = B.nz, nB = B.nB, nl = nA / nC, np = B.np / nC;
-  bool lowTri = true;
-  for (int a = 0; a < s && lowTri; ++a) for (int c = a + 1; c < s; ++c) if (T.A[a * s + c] != 0.0) { lowTri = false; break; }
-  const bool forced = B.infM != NULL && !B.infM->fAny.empty() && B.infM->fAny[B.kCur];
-  const bool direct = B.mode == 0 && !forced && (B.winCur == NULL || B.winCur->empty());
-  // work (sized for every row): stage Jacobians, F_p rows, the stage matrices (factored), the stage costates z_i and maps f_i of
-  // every set, the lambda accumulator, the full-width accumulator / stage map input and output; ints: pivots, rows, row mask
-  const size_t nl2 = (size_t)nl * nl, sn = (size_t)s * nl, nF = (size_t)s * nl * np;
-  rxMemResize(adjointSweep, B.W, (size_t)s * nl2 + nF + (lowTri ? (size_t)s * nl2 : sn * sn));
-  rxMemResize(adjointSweep, B.Jc, 2 * (size_t)s * nC * nl + (size_t)nC * nl + 3 * (size_t)nz + sn);
-  rxMemResize(adjointSweep, B.piv, (lowTri ? (size_t)s * nl : sn) + (size_t)nl + (size_t)nB);
-  int *idx = B.piv.data() + (lowTri ? (size_t)s * nl : sn), *in = idx + nl;
-  int m = rkStiffRows(z, nC, nl, nB, idx, in);
-  if (m == 0) return;   // a zero costate stays zero
-  double *Jm = B.W.data(), *Fm = Jm + (size_t)s * nl2, *Nn = Fm + nF;
-  double *zst = B.Jc.data(), *fst = zst + (size_t)s * nC * nl, *accL = fst + (size_t)s * nC * nl, *acc = accL + (size_t)nC * nl, *zs = acc + nz,
-         *fz = zs + nz, *rhs = fz + nz;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
     const double *U = &H.ex[j * (size_t)H.xw];
     rxAdjCovStepScope covStep(t0, h);
-    // the stage matrices of the leading nl rows are read once per step for every walk of the subject (the lean sets, the pair set:
-    // the pair walk's rows are a closed leading block of the lean walk's)
-    const size_t nSt = H.nStep();
-    bool cached = false;
-    if (m == nl) {
-      if (nl > B.sjn) { B.sjn = nl; rxMemAssign(adjointSweep, B.sjc, nSt * (size_t)s * ((size_t)nl * nl + (size_t)nl * np), 0.0); rxMemAssign(adjointSweep, B.sjh, nSt, 0); }
-      const int nc = B.sjn;
-      const double *cj = &B.sjc[j * (size_t)s * ((size_t)nc * nc + (size_t)nc * np)];
-      if (B.sjh[j]) {
-        cached = true;
-        for (int i = 0; i < s && cached; ++i) {
-          const double *Ji = cj + (size_t)i * nc * nc, *Fi = cj + (size_t)s * nc * nc + (size_t)i * nc * np;
-          for (int a = 0; a < nl && cached; ++a) {
-            for (int b = nl; b < nc; ++b) if (Ji[(size_t)a * nc + b] != 0.0) { cached = false; break; }
-            std::copy(Ji + (size_t)a * nc, Ji + (size_t)a * nc + nl, Jm + ((size_t)i * nl + a) * nl);
-            std::copy(Fi + (size_t)a * np, Fi + (size_t)a * np + np, Fm + ((size_t)i * nl + a) * np);
-          }
-        }
-      }
-    }
-    for (bool again = !cached; again;) {   // the stage matrices over the rows; a row that leaves them takes every row
-      again = false;
-      for (int i = 0; i < s && !again; ++i) {
-        const int rc = rkStiffJac(B, t0 + T.c[i] * h, U + (size_t)i * H.nb, m, idx, in, Jm + (size_t)i * m * m, Fm + (size_t)i * m * np);
-        if (rc == 0) continue;
-        if (m == nl) { B.bad = true; return; }   // not even the leading rows are closed: no costate this plug-in carries
-        m = nl;
-        for (int k = 0; k < nB; ++k) in[k] = k < nl;
-        for (int k = 0; k < nl; ++k) idx[k] = k;
-        again = true;
-      }
-      if (!again && m == nl && B.sjn == nl) {   // keep them for the next walk (a cache of another width is left alone)
-        double *cj = &B.sjc[j * (size_t)s * ((size_t)nl * nl + (size_t)nl * np)];
-        std::copy(Jm, Jm + (size_t)s * nl * nl, cj);
-        std::copy(Fm, Fm + (size_t)s * nl * np, cj + (size_t)s * nl * nl);
-        B.sjh[j] = 1;
-      }
-    }
-    std::fill(acc, acc + nz, 0.0);
-    std::fill(accL, accL + (size_t)nC * m, 0.0);
-    auto lam = [&](int c, int k) { return z[(size_t)c * nl + idx[k]]; };
-    if (lowTri) {
-      for (int i = s - 1; i >= 0; --i) {
-        const double *Ji = Jm + (size_t)i * m * m;
-        double *Ni = Nn + (size_t)i * m * m;   // I - h A_ii J_i
-        for (int a = 0; a < m; ++a) for (int b = 0; b < m; ++b) Ni[(size_t)a * m + b] = (a == b ? 1.0 : 0.0) - h * T.A[i * s + i] * Ji[(size_t)a * m + b];
-        int *pv = B.piv.data() + (size_t)i * m;
-        if (!luFactor(Ni, m, pv)) { B.bad = true; return; }
-        for (int c = 0; c < nC; ++c) {
-          double *zi = zst + (size_t)i * nC * m + (size_t)c * m;
-          for (int k = 0; k < m; ++k) zi[k] = h * T.b[i] * lam(c, k);
-          for (int l = i + 1; l < s; ++l) {
-            const double ha = h * T.A[l * s + i];
-            if (ha != 0.0) { const double *fl = fst + (size_t)l * nC * m + (size_t)c * m; for (int k = 0; k < m; ++k) zi[k] += ha * fl[k]; }
-          }
-          luSolveT(Ni, m, pv, zi);
-        }
-        rkStiffStageMap(B, direct, t0 + T.c[i] * h, U + (size_t)i * H.nb, Ji, Fm + (size_t)i * m * np, m, idx,
-                        zst + (size_t)i * nC * m, zs, fz, fst + (size_t)i * nC * m, acc);
-        if (B.bad) return;
-      }
-    } else {
-      const int sm = s * m;
-      for (int i = 0; i < s; ++i)
-        for (int a = 0; a < m; ++a)
-          for (int jj = 0; jj < s; ++jj) {
-            const double ha = h * T.A[i * s + jj], *Jr = Jm + ((size_t)i * m + a) * m;
-            double *Mr = Nn + (size_t)(i * m + a) * sm + (size_t)jj * m;
-            for (int b = 0; b < m; ++b) Mr[b] = (i == jj && a == b ? 1.0 : 0.0) - ha * Jr[b];
-          }
-      if (!luFactor(Nn, sm, B.piv.data())) { B.bad = true; return; }
-      for (int c = 0; c < nC; ++c) {   // M^T z_c = h b (x) lambda_c
-        for (int i = 0; i < s; ++i) for (int k = 0; k < m; ++k) rhs[(size_t)i * m + k] = h * T.b[i] * lam(c, k);
-        luSolveT(Nn, sm, B.piv.data(), rhs);
-        for (int i = 0; i < s; ++i) std::copy(rhs + (size_t)i * m, rhs + (size_t)(i + 1) * m, zst + (size_t)i * nC * m + (size_t)c * m);
-      }
-      for (int i = 0; i < s; ++i) {
-        rkStiffStageMap(B, direct, t0 + T.c[i] * h, U + (size_t)i * H.nb, Jm + (size_t)i * m * m, Fm + (size_t)i * m * np, m, idx,
-                        zst + (size_t)i * nC * m, zs, fz, fst + (size_t)i * nC * m, acc);
-        if (B.bad) return;
-      }
-    }
-    for (int i = 0; i < s; ++i) for (int e = 0; e < nC * m; ++e) accL[e] += fst[(size_t)i * nC * m + e];
-    for (int c = 0; c < nC; ++c) for (int k = 0; k < m; ++k) z[(size_t)c * nl + idx[k]] += accL[(size_t)c * m + k];
-    for (int q = nA; q < nz; ++q) z[q] += acc[q];
+    if (!rkStiffCacheGet(B, W, j) && !rkStiffJacAll(B, W, j, h, t0, U)) return;
+    std::fill(W.acc, W.acc + W.nz, 0.0);
+    std::fill(W.accL, W.accL + (size_t)W.nC * W.m, 0.0);
+    if (!(W.lowTri ? rkStiffLowSolve(B, W, z, h, t0, U) : rkStiffFullSolve(B, W, z, h, t0, U))) return;
+    rkStiffAccum(W, z);
   }
 }
 

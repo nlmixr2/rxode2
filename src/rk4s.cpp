@@ -380,12 +380,55 @@ static inline void rk4sReplaceMultJump(const rk4s_dose &d, std::vector<double> &
 //            after the dose, instead of the S2 term; it does the steady-state term.
 // A replace or multiply value v = F*raw adds mu += lambda_n+[c] * dv/dp first:
 // raw*dF/dp for a replace, x_c- * raw*dF/dp for a multiply (x_c- = pre).
+// the lagged rate change of a rate-off record (type 9): mu += -amt dlag[cmt] lambda[cmt], unless an S-jump window
+// of its state carries it
+static inline void rk4sLagRateJump(const rk4s_dose &d, const std::vector<double> &lamR, std::vector<double> &muR,
+                                   const double *dlag, int np, const rk4sSJump *sj) {
+  if (dlag == NULL || (sj != NULL && sj->winAt(d.cmt))) return;
+  rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
+}
 // fx0 = F_X (df/dy) at this step's stage 0 (post-dose state), row-major i*nBase+j,
 // or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
 // a modeled lag, the dose time t_d+lag(theta) shifts with theta, adding the
 // transversality  mu += -F*amt * dlag[c][p] * (lambda^T F_X[:,c]), exact only for a
 // linear f.  With lagDf (row di = f(x-) - f(x+) at dose di, NaN when unavailable) the
 // exact mu += dlag[c][p] * lambda^T (f- - f+) is used instead.
+// the continuous core's transpose of an ss dose (rk4sApplyEventJumps)
+typedef std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> rk4sSsFn;
+// one dose record's transpose (rk4sApplyEventJumps); false: a record that ends the step's events (type 8)
+static inline bool rk4sApplyOneJump(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
+    std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np,
+    const double *fx0, const double *dx0, const double *lagDf, const double *S2, const rk4sSJump *sj,
+    const rk4sSsFn *ssFn) {
+  switch (d.type) {
+  case 0:
+    rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, lagDf, sj);
+    break;
+  case 3:   // a reset: the initial condition, then a zero costate
+    rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
+    std::fill(lamR.begin(), lamR.begin() + nBase, 0.0);
+    break;
+  case 5:
+  case 6:
+    rk4sReplaceMultJump(d, lamR, muR, db, np, sj);
+    break;
+  case 9:   // an S-jump window carries the lagged rate change of its state itself
+    rk4sLagRateJump(d, lamR, muR, db.lag(), np, sj);
+    break;
+  case 8:   // ssFn: the engine's own transpose of the ss dose (the continuous core; d.ev = its event)
+    if (ssFn) (*ssFn)(d, lamR, muR);
+    return false;
+  case 10:
+    if (ssFn) (*ssFn)(d, lamR, muR);
+    else rk4sAddSsJump(S2, lamR, muR, nBase, np);
+    break;
+  case RK4S_DOSE_WIN_ON:
+  case RK4S_DOSE_WIN_OFF:
+    if (sj) sj->winTranspose(d, lamR, muR);
+    break;
+  }
+  return true;
+}
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
@@ -394,37 +437,9 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4sSJump *sj = NULL,
     const std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> *ssFn = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
-  const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
     if (doses[di].step != n) continue;
-    const rk4s_dose &d = doses[di];
-    switch (d.type) {
-    case 0:
-      rk4sBolusJump(di, d, lamR, muR, db, nBase, np, fx0, lagDf, sj);
-      break;
-    case 3:
-      rk4sAddIni(dx0, lamR.data(), muR.data(), nBase, np);
-      for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
-      break;
-    case 5:
-    case 6:
-      rk4sReplaceMultJump(d, lamR, muR, db, np, sj);
-      break;
-    case 9:   // an S-jump window carries the lagged rate change of its state itself
-      if (dlag && !(sj && sj->winAt(d.cmt))) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
-      break;
-    case 8:   // ssFn: the engine's own transpose of the ss dose (the continuous core; d.ev = its event)
-      if (ssFn) (*ssFn)(d, lamR, muR);
-      return;
-    case 10:
-      if (ssFn) (*ssFn)(d, lamR, muR);
-      else rk4sAddSsJump(S2, lamR, muR, nBase, np);
-      break;
-    case RK4S_DOSE_WIN_ON:
-    case RK4S_DOSE_WIN_OFF:
-      if (sj) sj->winTranspose(d, lamR, muR);
-      break;
-    }
+    if (!rk4sApplyOneJump(di, doses[di], lamR, muR, db, nBase, np, fx0, dx0, lagDf, S2, sj, ssFn)) return;
   }
 }
 

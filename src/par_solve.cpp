@@ -2475,6 +2475,17 @@ static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *i
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
 }
+static inline void rkContEvPreIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPre(ind, op, i, xout, yp);
+}
+static inline void rkContEvPostIf(bool on, rx_solving_options_ind *ind, rx_solving_options *op, int i, double xout, double *yp) {
+  if (on) rkContEvPost(ind, op, i, xout, yp);
+}
+static inline void *rkContSsPauseIf(bool on) { return on ? rkContSsPause() : NULL; }
+static inline void rkContSsResumeIf(bool on, void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t,
+                                    const double *yp) {
+  if (on) rkContSsResume(saved, ind, neq, rec, t, yp);
+}
 static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
   if (on) rkContDoseState(ind, t);
 }
@@ -2791,21 +2802,21 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 #define RX_AUTOSWITCH_NSTIFF 1
 
 // A Fortran LSODA / LSODE call over [*xp, xout]; with the continuous adjoint's history on, one accepted step
-// per call (itask 5, tcrit = xout) so that every step end is a history point; the interval keeps the plain
-// call's mxstep limit (excess work, istate -1)
+// per call (itask 5, tcrit = xout) so that every step end is a history point.  The steps count against the
+// interval's MXSTEP (iwork[5], 500 when 0) as in the plain call; past it istate is -1 (too much work).
 template <class F>
-static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork, int itask,
-                                  int mxstep) {
+static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork,
+                                  const int *iwork, int itask) {
   if (!rkContRec()) { call(&itask); return; }
-  const long long lim = mxstep > 0 ? mxstep : 500;
   int itk = 5;
-  long long nst = 0;
-  do {
-    if (nst++ >= lim) { *istate = -1; return; }
+  const int mx = iwork[5] > 0 ? iwork[5] : 500;
+  for (int n = 0;; ++n) {
+    if (n >= mx) { *istate = -1; break; }
     rwork[0] = xout;
     call(&itk);
     if (*istate > 0) rkContAcc(*xp, yp);
-  } while (*istate > 0 && *xp < xout - 1e-13 * (1.0 + fabs(xout)));
+    if (!(*istate > 0 && *xp < xout - 16.0 * DBL_EPSILON * (1.0 + fabs(xout)))) break;
+  }
 }
 
 /* Run one ODE interval with the specified method code.
@@ -3216,7 +3227,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3240,7 +3251,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3262,7 +3273,7 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, _itask, op->mxstep);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -6482,7 +6493,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
-      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6492,10 +6503,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
         if (_lsWasActive) lsAdjSetActive(0);
-        void *_ssPause = _contRec ? rkContSsPause() : NULL;
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_contRec) rkContSsResume(_ssPause, ind, neq, i, xout, yp);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
@@ -6509,7 +6520,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -8292,17 +8303,17 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
-      if (_contRec) rkContEvPre(ind, op, i, xout, yp);   // continuous adjoint: record the event
+      rkContEvPreIf(_contRec, ind, op, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
-        void *_ssPause = _contRec ? rkContSsPause() : NULL;
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (_contRec) rkContSsResume(_ssPause, ind, neq, i, xout, yp);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         xp = xout;
       }
-      if (_contRec) rkContEvPost(ind, op, i, xout, yp);
+      rkContEvPostIf(_contRec, ind, op, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
@@ -9227,12 +9238,17 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
   // the dense path has no tte() hook and no continuous-adjoint history hooks
-  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContRecWanted())
+  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContGeneric(op))
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 
+// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store or a seeded
+// solve records through the plain one
+static inline bool rxUseDenseLoop(rx_solving_options *op) {
+  return op->useDense && rxTteN() == 0 && !rkContKeepArmed() && !rkContGeneric(op);
+}
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;
 #ifdef _OPENMP
@@ -9266,8 +9282,7 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      // the dense loop has no history hooks: a seeded solve or an armed keep store records through the plain one
-      if (op->useDense && rxTteN() == 0 && !rkContRecWanted())
+      if (rxUseDenseLoop(op))
         ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
       else
         ind_dop0(rx, op, _id, neq, dydt, update_inis);
