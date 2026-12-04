@@ -278,13 +278,66 @@ rxTest({
     )
     expect_equal(.b$ok, 0L)
     expect_equal(.b$n, 1L)
+    # a model that reads time: the forward's ss cycles run on their own clock
+    .lateSs <- et(amt = 60, cmt = "depot") |>
+      et(amt = 100, ii = 8, ss = 1, cmt = "depot", time = 5) |>
+      et(c(1, 6, 9, 13, 24))
+    .c <- .oneMsg(
+      sub("cl / v * central", "cl / v * central + pt * t", .models$oral$txt, fixed = TRUE),
+      .lateSs,
+      c(names(.models$oral$prm), "pt"),
+      c(.p, pt = 0)
+    )
+    expect_equal(.c$ok, 0L)
+    expect_equal(.c$n, 1L)
+    # an F that moves with a parameter only at the ss dose's own record (a covariate)
+    .evF <- as.data.frame(.lateSs)
+    .evF$FLAG <- as.integer(.evF$time == 5)
+    .evF$id <- 1L
+    .d <- .oneMsg(
+      paste(.models$oral$txt, "f(depot) <- exp(lF * FLAG)", sep = "\n"),
+      .evF,
+      c(names(.models$oral$prm), "lF"),
+      c(.models$oral$prm, lF = 0)
+    )
+    expect_equal(.d$ok, 0L)
+    expect_equal(.d$n, 1L)
+  })
+
+  test_that("continuous adjoint steady state: cover sets swept together match separate sweeps", {
+    skip_if_not_installed("symengine")
+    .pp <- .prep("oral")
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    for (.nm in c("ss2bolus", "ss1late")) {
+      .ev <- .cases[[.nm]][[2]]
+      .c1 <- .cover(.ev, 2L)
+      .c2 <- -2 * .c1[rev(seq_len(nrow(.c1))), ]
+      .run <- function(cv, ...) {
+        .rxAdjointSeeded(
+          .pp$mod,
+          .models$oral$prm,
+          .ev,
+          list(cv),
+          .pp$x$np,
+          method = "dop853",
+          vjp = .pp$vjp,
+          atol = 1e-8,
+          rtol = 1e-8,
+          ...
+        )
+      }
+      .rb <- .run(.c1, passes = list(list(list(.c1), list(.c2))), vjpLean = .pp$vjp)
+      expect_equal(as.vector(.rb$grad[[1]][[1]]), as.vector(.run(.c1)$grad), tolerance = 1e-8)
+      expect_equal(as.vector(.rb$grad[[1]][[2]]), as.vector(.run(.c2)$grad), tolerance = 1e-8)
+    }
   })
 
   # the retrace backward carries steady-state doses exactly like the generic walk (the period histories take the generic row)
-  test_that("continuous adjoint steady state: the retrace backward equals the generic walk (dop853, rk4)", {
+  test_that("continuous adjoint steady state: the retrace backward equals the generic walk (dop853, rk4, dop54)", {
     skip_if_not_installed("symengine")
     on.exit(.rxContAdj(backward = "retrace"))
-    for (.meth in c("dop853", "rk4")) {
+    for (.meth in c("dop853", "rk4", "dop54")) {
       for (.nm in names(.cases)) {
         .ev <- .cases[[.nm]][[2]]
         .mn <- .cases[[.nm]][[1]]
@@ -298,6 +351,45 @@ rxTest({
           5e-6,
           label = paste(.meth, .nm, "retrace vs generic")
         )
+      }
+    }
+  })
+
+  # the cover sets of one pass share one march; an interior ss dose marches its period history in between, and the
+  # shared march over the earlier intervals walks the forward history again
+  test_that("continuous adjoint steady state: cover sets sharing one march equal their own sweeps", {
+    skip_if_not_installed("symengine")
+    on.exit(.rxContAdj(backward = "retrace"))
+    .rxContAdj(backward = "generic")
+    for (.nm in c("ss2bolus", "ss2inf", "ss1late")) {
+      .ev <- .cases[[.nm]][[2]]
+      .mn <- .cases[[.nm]][[1]]
+      .pp <- .prep(.mn)
+      .nb <- length(.pp$states)
+      .sets <- lapply(1:3, function(k) {
+        set.seed(20 + k)
+        matrix(rnorm(sum(as.data.frame(.ev)$evid == 0) * .nb), ncol = .nb)
+      })
+      .run <- function(passes) {
+        .rxContAdj(1)
+        on.exit(.rxContAdj(0))
+        suppressWarnings(.rxAdjointSeeded(
+          .pp$mod,
+          .models[[.mn]]$prm,
+          .ev,
+          NULL,
+          .pp$x$np,
+          method = "dop853",
+          vjp = .pp$vjp,
+          atol = 1e-10,
+          rtol = 1e-10,
+          passes = passes
+        ))$grad[[1]]
+      }
+      .one <- lapply(.sets, function(s) .run(list(list(s)))[[1]])
+      .all <- .run(list(.sets))
+      for (.k in 1:3) {
+        expect_lt(.rel(as.vector(.all[[.k]]), as.vector(.one[[.k]])), 1e-6, label = paste(.nm, "set", .k))
       }
     }
   })

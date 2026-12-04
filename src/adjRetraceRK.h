@@ -71,6 +71,22 @@ template <int NA> static inline void rkRetraceKbar(double *__restrict__ kb, cons
   for (int e = 0; e < n; ++e) kb[e] = h * v[e];
 }
 
+// stage map of one stage at (ti, Yi) from kbar kb: abar (returned; NULL when the core's map failed), and mu and the
+// pair rows added into z.  direct: the VJP in place (J^T kbar stays in the companion's buffer)
+static inline __attribute__((always_inline)) const double *rkRetraceMap(rkContBwd &B, rk4sVjp &V, bool direct, bool pairs,
+                                                                         double ti, const double *Yi, double *kb, double *z,
+                                                                         double *fs, int nA) {
+  double *mu = z + nA;
+  if (direct) {
+    V.evalS(ti, Yi, kb, mu);
+    if (pairs) B.pr->sandwich(V, Yi, mu + B.np);
+    return V.dbuf.data() + nA;
+  }
+  B.Yp = Yi; rkContRhsAt(B, ti, kb, fs); B.Yp = NULL;
+  if (B.bad) return NULL;
+  for (int q = nA; q < B.nz; ++q) z[q] += fs[q];   // mu and the pair rows
+  return fs;
+}
 // the backward step of every recorded step of the interval, last to first.  The stage map kbar -> (abar, mu, pair rows) is
 // the core's right-hand side at the recorded stage state (rkContRhsAt), linear in kbar: the VJP in place when that is all
 // the interval has, else the core's mode (pair companion, window forcing) unchanged.  NA > 0: nA is a compile-time constant.
@@ -84,7 +100,6 @@ template <int NA> static void rkRetraceStepN(rkContBwd &B, double *z) {
   // work: abar (one row per stage), the step's start costate, the general stage map's output, its kbar
   rxMemResize(adjointSweep, B.K, (size_t)(s + 2) * nA + (size_t)nz);
   double *abar = B.K.data(), *lam1 = abar + (size_t)s * nA, *fs = lam1 + nA, *kg = fs + nz;
-  double *mu = z + nA, *row = mu + B.np;
   for (size_t j = B.i1; j-- > B.i0;) {
     const double h = H.h[j], t0 = H.t0[j];
     const double *Y0 = &H.c[H.off[j]], *Ys = &H.ex[j * (size_t)H.xw];
@@ -92,22 +107,16 @@ template <int NA> static void rkRetraceStepN(rkContBwd &B, double *z) {
     V.stepBegin();
     for (int e = 0; e < nA; ++e) lam1[e] = z[e];
     for (int i = s - 1; i >= 0; --i) {
-      if (T.b[i] == 0.0 && C.off[i + 1] == C.off[i]) continue;   // dead stage (kbar = 0: b_i = 0 and no later stage reads k_i)
+      if (T.b[i] == 0.0 && C.off[i + 1] == C.off[i]) {   // dead stage (kbar = 0: b_i = 0 and no later stage reads k_i)
+        if (C.cany[i]) std::fill(abar + (size_t)i * nA, abar + (size_t)(i + 1) * nA, 0.0);   // abar_i = 0; B.K is shared work
+        continue;
+      }
       const int x0 = C.off[i], nl = C.off[i + 1] - x0;
       double *kb = direct ? V.buf.data() + V.nBase : kg;   // direct: kbar is built where the companion reads it
       rkRetraceKbar<NA>(kb, lam1, h, T.b[i], C.a.data() + x0, C.l.data() + x0, nl, abar, nA);
       const double *Yi = i == 0 ? Y0 : Ys + (size_t)(i - 1) * nb, ti = t0 + T.c[i] * h;
-      const double *ab;
-      if (direct) {
-        V.evalS(ti, Yi, kb, mu);   // J^T kbar stays in the companion's buffer
-        ab = V.dbuf.data() + nA;
-        if (pairs) B.pr->sandwich(V, Yi, row);
-      } else {
-        B.Yp = Yi; rkContRhsAt(B, ti, kb, fs); B.Yp = NULL;
-        if (B.bad) return;
-        for (int q = nA; q < nz; ++q) z[q] += fs[q];   // mu and the pair rows
-        ab = fs;
-      }
+      const double *ab = rkRetraceMap(B, V, direct, pairs, ti, Yi, kb, z, fs, nA);
+      if (ab == NULL) return;
       if (C.cany[i]) std::copy(ab, ab + nA, abar + (size_t)i * nA);
 #pragma omp simd
       for (int e = 0; e < nA; ++e) z[e] += ab[e];

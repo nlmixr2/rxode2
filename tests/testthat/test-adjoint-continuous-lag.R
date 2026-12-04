@@ -14,6 +14,11 @@ rxTest({
   .prm <- c(lka = log(1.2), lcl = log(3), lv = log(30), llag = log(0.7))
   .obs <- c(0.5, 1, 2, 4, 6, 8, 11, 13, 16, 24)
   .ev <- et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "depot", time = 9) |> et(.obs)
+  test_that("continuous adjoint: dense = TRUE records through the generic loop", {
+    .r <- .adjSeededVsFd(.lagModel("exp(lcl)"), .cs, .prm, .ev, "dop853", dense = TRUE)
+    expect_equal(.r$ok, 1L)
+    expect_lt(.r$rel, 1e-6)
+  })
   for (.meth in c("dop853", "liblsoda", "rk4")) {
     test_that(paste("continuous adjoint: a modeled lag alone is exact,", .meth), {
       .r <- .adjSeededVsFd(.lagModel("exp(lcl)"), .cs, .prm, .ev, .meth)

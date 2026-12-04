@@ -11,6 +11,7 @@ struct rk4sEvRec {
   double t = 0.0, dR = 0.0;
   int kind = 0, cmt = -1;
   std::vector<double> zm, zp, fm, fp, tauP, dSp, tauA, tauAB, dRa;
+  std::vector<double> ftd;   // bolus: f_t(z-) - f_t(z+), each in its own side's context (empty: 0)
 };
 // An infusion window into a state with f()/alag()/rate()/dur() (S-jump layout): rate R
 // over steps [on, off); R1/R2 its first (nA dirs, then np) and second (a x (dirs, np))
@@ -90,9 +91,11 @@ struct rk4sSJump {
     rxMemAssign(adjointSweep, F2, (size_t)nA * nV, 0.0); L2 = F2; Q2 = F2;
     for (int a = 0; a < nA; ++a) {
       const int m = pa[a];
+      if (m < 0) continue;                               // a direction no hvp parameter carries: F, lag, Q do not read it
       F1[a] = pc[1 + m]; L1[a] = pc[1 + nh + nh * nh + m]; Q1[a] = Qm[m];
       for (int b = 0; b < nA; ++b) {
         const int n = pa[b];
+        if (n < 0) continue;
         F2[(size_t)a * nV + b] = pc[1 + nh + m * nh + n];
         L2[(size_t)a * nV + b] = pc[1 + 2 * nh + nh * nh + m * nh + n];
         Q2[(size_t)a * nV + b] = Qmn[m * nh + n];
@@ -138,18 +141,69 @@ struct rk4sSJump {
       }
     }
   }
-  // F, lag and Q derivatives of a state (derivs) with its F and Q values
-  struct WinDer {
+  // forward window start (dR > 0) or stop at time t into c: the window's R and its
+  // derivatives (start), the S jumps and S forcing, and the event record's p terms;
+  // false when it cannot be paired.  key: the record's infusion start key (-1 unknown);
+  // a stop closes the open window with its key
+  bool winEvent(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
+                int key = -1) {
+    winDerivs d;
+    derivs(c, d.F1, d.L1, d.Q1, d.F2, d.L2, d.Q2);
+    d.F = W(c)[1]; d.Qv = W(c)[2];
+    r.kind = dR > 0.0 ? 1 : 2; r.cmt = c; r.t = t; r.dR = dR;
+    rxMemAssign(adjointSweep, r.tauP, np, 0.0); rxMemAssign(adjointSweep, r.dSp, (size_t)nA * np, 0.0);
+    rxMemAssign(adjointSweep, r.tauA, nA, 0.0); rxMemAssign(adjointSweep, r.tauAB, (size_t)nA * nA, 0.0); rxMemAssign(adjointSweep, r.dRa, nA, 0.0);
+    if (dR > 0.0) return winStart(c, whI, dR, t, step, y, rate, r, key, d);
+    return winStop(c, dR, t, step, y, rate, r, key, d);
+  }
+  // the c-row derivatives of F, lag and Q a window event pairs with
+  struct winDerivs {
     std::vector<double> F1, L1, Q1, F2, L2, Q2;
     double F = 0.0, Qv = 0.0;
   };
-  // the open window of c that a stop of rate R closes (key: its start's key, -1
-  // unknown); NULL when none matches or the match is ambiguous
+  // the opening window's R derivatives by how it was dosed; false when it cannot be paired
+  bool winStartR(int c, const winDerivs &d, double dR, rk4sWin &nw) const {
+    const int nV = nA + np;
+    if (nw.whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
+    else if (nw.whI == EVIDF_INF_DUR) {                    // R = F R0
+      if (d.F == 0.0) return false;
+      ratio(dR / d.F, d.F, NULL, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+    } else if (nw.whI == EVIDF_MODEL_RATE_ON) {
+      if (kindQ(c) != 1) return false;                     // Q is dur(c), not rate(c)
+      nw.R1 = d.Q1; nw.R2 = d.Q2;
+    } else if (nw.whI == EVIDF_MODEL_DUR_ON) {             // R = F A / Q
+      if (kindQ(c) != 2 || d.F == 0.0 || d.Qv == 0.0) return false;
+      ratio(dR * d.Qv / d.F, d.F, &d.Qv, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+    } else return false;
+    return true;
+  }
+  // forward window start at time t into c
+  bool winStart(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
+                int key, const winDerivs &d) {
+    const int nV = nA + np;
+    rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
+    if (!winStartR(c, d, dR, nw)) return false;
+    wins.push_back(nw);
+    const rk4sWin *w = &wins.back();
+    for (int j = 0; j < np; ++j) r.tauP[j] = d.L1[nA + j];
+    for (int a = 0; a < nA; ++a) {
+      r.tauA[a] = d.L1[a]; r.dRa[a] = w->R1[a];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = d.L2[(size_t)a * nV + b];
+      for (int j = 0; j < np; ++j)
+        r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * d.L1[a] + dR * d.L2[(size_t)a * nV + nA + j]);
+      const int tc = T(a, c);
+      if (tc >= 0) { y[tc] += -dR * d.L1[a]; rate[tc] += w->R1[a]; }
+    }
+    return true;
+  }
+  // the open window of rate R into c that a stop closes; NULL when unknown
   rk4sWin *winOpen(int c, double R, int key) {
     if (key >= 0)                                          // the window this stop's start opened
       for (rk4sWin &q : wins)
-        if (q.cmt == c && q.off == (size_t)-1 && q.key == key)
-          return fabs(q.R - R) > 1e-10 * fabs(R) ? NULL : &q;
+        if (q.cmt == c && q.off == (size_t)-1 && q.key == key) {
+          if (fabs(q.R - R) > 1e-10 * fabs(R)) return NULL;
+          return &q;
+        }
     rk4sWin *w = NULL;
     for (rk4sWin &q : wins)                                // else the earliest open window of rate R
       if (q.cmt == c && q.off == (size_t)-1 && fabs(q.R - R) <= 1e-10 * fabs(R)) {
@@ -159,75 +213,35 @@ struct rk4sSJump {
       }
     return w;
   }
-  // window start (rate dR > 0) into c at time t (see winEvent)
-  bool winStart(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
-                int key, const WinDer &d) {
-    const int nV = nA + np;
-    const double F = d.F, Qv = d.Qv;
-    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
-    rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
-    if (whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
-    else if (whI == EVIDF_INF_DUR) {                       // R = F R0
-      if (F == 0.0) return false;
-      ratio(dR / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
-    } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = d.Q1; nw.R2 = d.Q2; }
-    else if (whI == EVIDF_MODEL_DUR_ON) {                  // R = F A / Q
-      if (F == 0.0 || Qv == 0.0) return false;
-      ratio(dR * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
-    } else return false;
-    wins.push_back(nw);
-    rk4sWin *w = &wins.back();
-    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j];
-    for (int a = 0; a < nA; ++a) {
-      r.tauA[a] = L1[a]; r.dRa[a] = w->R1[a];
-      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b];
-      for (int j = 0; j < np; ++j)
-        r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * L1[a] + dR * L2[(size_t)a * nV + nA + j]);
-      const int tc = T(a, c);
-      if (tc >= 0) { y[tc] += -dR * L1[a]; rate[tc] += w->R1[a]; }
-    }
+  // the window duration D's derivatives by how it was dosed; false when it cannot be paired
+  bool winStopD(const rk4sWin &w, const winDerivs &d, double D, std::vector<double> &D1,
+                std::vector<double> &D2) const {
+    if (w.whI == EVIDF_INF_RATE) {                         // D = F D0
+      if (d.F == 0.0) return false;
+      ratio(D / d.F, d.F, NULL, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
+    } else if (w.whI == EVIDF_MODEL_RATE_ON) {             // D = F A / Q, Q = R
+      if (d.F == 0.0 || d.Qv == 0.0) return false;
+      ratio(D * d.Qv / d.F, d.F, &d.Qv, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
+    } else if (w.whI == EVIDF_MODEL_DUR_ON) { D1 = d.Q1; D2 = d.Q2; }
     return true;
   }
-  // forward window start (dR > 0) or stop at time t into c: the window's R and its
-  // derivatives (start), the S jumps and S forcing, and the event record's p terms;
-  // false when it cannot be paired.  key: the record's infusion start key (-1 unknown);
-  // a stop closes the open window with its key
-  bool winEvent(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
-                int key = -1) {
-    WinDer d;
-    derivs(c, d.F1, d.L1, d.Q1, d.F2, d.L2, d.Q2);
-    d.F = W(c)[1]; d.Qv = W(c)[2];
-    r.kind = dR > 0.0 ? 1 : 2; r.cmt = c; r.t = t; r.dR = dR;
-    rxMemAssign(adjointSweep, r.tauP, np, 0.0); rxMemAssign(adjointSweep, r.dSp, (size_t)nA * np, 0.0);
-    rxMemAssign(adjointSweep, r.tauA, nA, 0.0); rxMemAssign(adjointSweep, r.tauAB, (size_t)nA * nA, 0.0); rxMemAssign(adjointSweep, r.dRa, nA, 0.0);
-    if (dR > 0.0) return winStart(c, whI, dR, t, step, y, rate, r, key, d);
-    return winStop(c, -dR, t, step, y, rate, r, key, d);
-  }
-  // window stop (rate R > 0) into c at time t (see winEvent)
-  bool winStop(int c, double R, double t, size_t step, double *y, double *rate, rk4sEvRec &r, int key,
-               const WinDer &d) {
+  // forward window stop at time t of c (rate R = -dR)
+  bool winStop(int c, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
+               int key, const winDerivs &d) {
     const int nV = nA + np;
-    const double F = d.F, Qv = d.Qv;
-    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
+    const double R = -dR;
     rk4sWin *w = winOpen(c, R, key);
     if (w == NULL) return false;
     w->off = step;
     std::vector<double> D1(nV, 0.0), D2((size_t)nA * nV, 0.0);
-    const double D = t - w->t1;                            // D = t2 - t1
-    if (w->whI == EVIDF_INF_RATE) {                        // D = F D0
-      if (F == 0.0) return false;
-      ratio(D / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
-    } else if (w->whI == EVIDF_MODEL_RATE_ON) {            // D = F A / Q, Q = R
-      if (F == 0.0 || Qv == 0.0) return false;
-      ratio(D * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
-    } else if (w->whI == EVIDF_MODEL_DUR_ON) { D1 = d.Q1; D2 = d.Q2; }
-    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j] + D1[nA + j];
+    if (!winStopD(*w, d, t - w->t1, D1, D2)) return false;   // D = t2 - t1
+    for (int j = 0; j < np; ++j) r.tauP[j] = d.L1[nA + j] + D1[nA + j];
     for (int a = 0; a < nA; ++a) {
-      const double ta = L1[a] + D1[a];
+      const double ta = d.L1[a] + D1[a];
       r.tauA[a] = ta; r.dRa[a] = -w->R1[a];
-      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b] + D2[(size_t)a * nV + b];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = d.L2[(size_t)a * nV + b] + D2[(size_t)a * nV + b];
       for (int j = 0; j < np; ++j)
-        r.dSp[(size_t)a * np + j] = w->R1[nA + j] * ta + R * (L2[(size_t)a * nV + nA + j] + D2[(size_t)a * nV + nA + j]);
+        r.dSp[(size_t)a * np + j] = w->R1[nA + j] * ta + R * (d.L2[(size_t)a * nV + nA + j] + D2[(size_t)a * nV + nA + j]);
       const int tc = T(a, c);
       if (tc >= 0) { y[tc] += R * ta; rate[tc] -= w->R1[a]; }
     }

@@ -530,11 +530,11 @@
   stiff = FALSE,
   slots = TRUE,
   vjp = FALSE,
-  jac = TRUE,
   hvp = character(0),
   outputs = character(0),
   hess = FALSE,
-  vjpCols = 1L
+  vjpCols = 1L,
+  jac = TRUE
 ) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
@@ -1961,6 +1961,18 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     )
   }
   .ws <- integer(0)
+  .px <- !is.null(vjpPairX)
+  .undo <- function() {
+    if (.px) {
+      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
+    }
+    for (.wi in .ws) {
+      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
+    }
+    invisible(NULL)
+  }
+  .ok <- FALSE
+  on.exit(if (!.ok) .undo(), add = TRUE)
   for (.w in seq_along(kernels)) {
     .kk <- kernels[[.w]]
     if (is.null(.kk)) {
@@ -1987,16 +1999,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
     .ws <- c(.ws, .wi)
   }
-  .px <- !is.null(vjpPairX)
-  function() {
-    if (.px) {
-      .Call(`_rxode2_rxAdjVjpPairXSetModel`, NULL, 0L, 0L)
-    }
-    for (.wi in .ws) {
-      .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, NULL, integer(3))
-    }
-    invisible(NULL)
-  }
+  .ok <- TRUE
+  .undo
 }
 
 #' Seeded scalar adjoint (one reverse sweep per subject)
@@ -2301,7 +2305,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_, backward = NULL) {
+.rxContAdj <- function(
+  mode = NULL,
+  tolFac = NA_real_,
+  quadErr = NA_integer_,
+  decTol = NA_real_,
+  backward = NULL
+) {
   .bw <- if (is.null(backward)) NULL else c(generic = 1L, retrace = 2L)[[match.arg(backward, c("retrace", "generic"))]]
   .Call(
     `_rxode2_rxContAdj`,
@@ -2371,6 +2381,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .early <- new.env(parent = emptyenv()) # names read before their assignment
   .twice <- character(0)
   .root <- list()
+  .iniOrd <- character(0) # initial conditions read earlier ones: their order is part of the map
+  # statements that are not assignments (locf(k), linear(k), param(), cmt(), ...) change the forward map
+  .other <- .ln[lengths(.m) != 4L]
   .read <- function(.e) {
     for (.v in all.vars(.e)) {
       if (is.null(.def[[.v]])) assign(.v, TRUE, envir = .early)
@@ -2397,7 +2410,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       if (.jj > .nS && .jj <= length(.st)) {
         return(0L)
       } # a leading row reads a trailing state
-      .k <- paste0("jac:", (.ji - 1L) * (length(.st) + length(.par)) + .jj)
+      # indexed over the leading states and the parameters, so nLead matches the smaller model
+      .kj <- if (.jj <= .nS) .jj else .nS + .jj - length(.st)
+      .k <- paste0("jac:", (.ji - 1L) * (.nS + length(.par)) + .kj)
       if (!is.null(.root[[.k]])) {
         return(0L)
       }
@@ -2415,6 +2430,9 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
       }
       if (!is.null(.root[[.k]])) {
         return(0L)
+      }
+      if (nzchar(.r[4])) {
+        .iniOrd <- c(.iniOrd, .k)
       }
       .read(.e)
       .root[[.k]] <- .e
@@ -2496,20 +2514,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   .ord <- names(.root)[order(sub(":.*$", "", names(.root)), .ix)]
   .r <- vapply(.ord, function(.k) .canon(.root[[.k]]), integer(1))
-  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys), algo = "md5")
+  .h <- digest::digest(list(.nS, .ord, unname(.r), .keys, .iniOrd, .other), algo = "md5")
   # 31 bits (R integers); 0 means no id
   max(1L, strtoi(substr(.h, 1L, 7L), 16L) * 8L + strtoi(substr(.h, 8L, 8L), 16L) %/% 2L)
 }
-
-#' What the continuous seeded adjoint covers, for callers that route on it
-#'
-#' @return character: `"events"` (bolus F / lag, modeled and data rate / dur, replace /
-#'   multiply, resets, eta in a dosing modifier or initial value) and `"ss"` (`ss = 1` /
-#'   `2`); a subject it still cannot reverse is declined with one message
-#' @author Matthew L. Fidler
-#' @export
-#' @keywords internal
-.rxContAdjCovers <- function() c("events", "ss")
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
 #'
@@ -2681,3 +2689,13 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   }
   invisible(NULL)
 }
+
+#' What the continuous seeded adjoint covers, for callers that route on it
+#'
+#' @return character: `"events"` (bolus F / lag, modeled and data rate / dur, replace /
+#'   multiply, resets, eta in a dosing modifier or initial value) and `"ss"` (`ss = 1` /
+#'   `2`); a subject it still cannot reverse is declined with one message
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdjCovers <- function() c("events", "ss")
