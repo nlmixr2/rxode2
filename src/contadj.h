@@ -1157,6 +1157,7 @@ struct rkContSweepT {
   rkContStepFn bwd;
   int ncmt = 0, nBase = 0, np = 0, nPr = 0;
   bool failedBwd = false;   // per cover set: fin clears it
+  bool anyFail = false;     // some interval of the subject failed: the subject is declined once
   rkContSweepT(rkContBwd &B_, const rkContRecs &R_, const rkContDx0 &D_, const rkContSink &S_, rkContPair &pr_,
                const rx_solving_options *op_, rx_solving_options_ind *ind_, int ncmt_)
     : B(B_), R(R_), D(D_), S(S_), pr(pr_), op(op_), ind(ind_), ncmt(ncmt_), nBase(B_.nB), np(B_.np) {
@@ -1175,7 +1176,7 @@ struct rkContSweepT {
   }
   // a failed interval: the set's costate and gradient are NA, and its pair row (prow, NULL: none) NaN
   void fail(std::vector<double> &lam, std::vector<double> &mu, double *prow = NULL) {
-    failedBwd = true;
+    failedBwd = anyFail = true;
     std::fill(lam.begin(), lam.begin() + nBase, NA_REAL);
     std::fill(mu.begin(), mu.begin() + np, NA_REAL);
     if (prow != NULL) std::fill(prow, prow + nPr, R_NaN);
@@ -1328,6 +1329,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     [&](std::vector<double> &l, std::vector<double> &m) { T.fin(l, m); },
     pr.on ? &pr.pc : NULL,
     [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) { T.stepK(k, L, M); });
+  if (T.anyFail) rkContDeclined(op, ind, nBase, np, "continuous adjoint: the backward walk could not step an interval");
 }
 
 // ---- control: rxode2AdjKeep ----

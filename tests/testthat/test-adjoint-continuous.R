@@ -630,4 +630,49 @@ rxTest({
     )
     expect_equal(.r$ok, 0L)
   })
+
+  # A backward walk that cannot step an interval (here the transposed Jacobian of p*sqrt(x) at x = 0 is infinite)
+  # declines the subject: ok = 0, a non-finite gradient and one message, never ok = 1 with an NA gradient.
+  test_that("continuous adjoint: a backward walk that fails declines the subject", {
+    .ev <- data.frame(id = 1, time = c(1, 2, 3), evid = 0, amt = 0, cmt = 1)
+    .cv <- matrix(1, 3, 1)
+    for (.me in c("dop853", "liblsoda")) {
+      .msgs <- character(0)
+      .out2 <- capture.output(
+        .out <- capture.output(
+          .r <- withCallingHandlers(
+            .seedOne("d/dt(x) = p*sqrt(x)", "p", c(p = 1), .ev, .cv, method = .me),
+            warning = function(w) {
+              .msgs <<- c(.msgs, conditionMessage(w))
+              invokeRestart("muffleWarning")
+            }
+          )
+        ),
+        type = "message"
+      )
+      .msgs <- c(.msgs, .out, .out2)
+      expect_equal(.r$ok, 0L, info = .me)
+      expect_false(all(is.finite(.r$grad)), info = .me)
+      expect_equal(sum(grepl("continuous adjoint", .msgs)), 1L, info = .me)
+    }
+    # K-set passes: the failed pass stops the driver before its callback is told
+    .x <- .rxAdjointExpand("d/dt(x) = p*sqrt(x)", "p", slots = FALSE, vjp = TRUE, jac = FALSE)
+    .mod <- rxode2(.x$text)
+    .vj <- .rxAdjointVjpModel(.mod, .x$vjpText)
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    .r <- suppressWarnings(
+      .rxAdjointSeeded(
+        .mod,
+        c(p = 1),
+        .ev,
+        .cv,
+        .x$np,
+        method = "dop853",
+        vjp = .vj,
+        passes = list(list(.cv, 2 * .cv), list(.cv))
+      )
+    )
+    expect_equal(.r$ok, 0L)
+  })
 })

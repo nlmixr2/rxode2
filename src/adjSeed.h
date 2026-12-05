@@ -864,7 +864,9 @@ static void rk4sSeedFixedSet(rx_solving_options *op, rx_solving_options_ind *ind
   runSet(obsI, cover, g);
   if (pc != NULL) pc->row = NULL;
   std::copy(g.begin(), g.end(), A.seedOut + (size_t)cSub * np);
-  if (A.seedOk != NULL) A.seedOk[cSub] = 1;
+  bool fin = true;   // a backward that could not walk leaves a non-finite gradient: the subject is not ok
+  for (double v : g) fin = fin && std::isfinite(v);
+  if (A.seedOk != NULL) A.seedOk[cSub] = fin;
 }
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
@@ -990,6 +992,22 @@ static bool rk4sSeedKPassMerged(int K, int pkSet, int pairSet, rk4sPairCtx *pc, 
   if (pc != NULL) { pc->row = NULL; pc->lean = false; }
   return havePair;
 }
+static inline bool rk4sAllFinite(const std::vector<double> &x) {
+  for (double v : x) {
+    if (!std::isfinite(v)) return false;
+  }
+  return true;
+}
+// asks the K-set callback for the next pass's cover sets (at most seedKMax)
+static inline int rk4sSeedKAsk(rk4sAdjSt &A, int cSub, int pass, int nPrev, std::vector<double> &grad,
+                               bool havePair, std::vector<double> &prow, std::vector<double> &porow, int nOut,
+                               int nObs, rxAdjVec &tObs, rxAdjVec &zObs, int neq, int nBase, int np,
+                               rxAdjVec &cover, rxAdjVec &oseed, int *pairSet) {
+  int K = A.seedKFn(cSub, pass, nPrev, nPrev ? grad.data() : NULL, havePair ? prow.data() : NULL,
+                    havePair && nOut ? porow.data() : NULL, nObs, tObs.data(), zObs.data(), neq,
+                    nBase, np, cover.data(), nOut ? oseed.data() : NULL, pairSet, A.seedKCtx);
+  return K > A.seedKMax ? A.seedKMax : K;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1011,10 +1029,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   for (int pass = 0;; ++pass) {
     int pairSet = -1;
     std::fill(cover.begin(), cover.end(), 0.0);
-    int K = A.seedKFn(cSub, pass, nPrev, nPrev ? grad.data() : NULL, havePair ? prow.data() : NULL,
-                      havePair && nOut ? porow.data() : NULL, nObs, tObs.data(), zObs.data(), neq,
-                      nBase, np, cover.data(), nOut ? oseed.data() : NULL, &pairSet, A.seedKCtx);
-    if (K > kMax) K = kMax;
+    const int K = rk4sSeedKAsk(A, cSub, pass, nPrev, grad, havePair, prow, porow, nOut, nObs, tObs, zObs,
+                               neq, nBase, np, cover, oseed, &pairSet);
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
@@ -1022,6 +1038,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     havePair = merge ?
       rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
       rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
+    if (!rk4sAllFinite(grad)) break;
     nPrev = K;
   }
 }
@@ -1193,11 +1211,10 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (pass == 0) {
     _rxAdjKFixNObs[cSub] = nObs;
     if (nObs != _rxAdjKFixOff[cSub + 1] - off) return -1;
-    _rxAdjKFixOk[cSub] = 1;
   } else {
     rxAdjKFixStore(cSub, pass - 1, nPrev, grad, pair, pairOut, np, nsub);
   }
-  if (pass >= nPass) return 0;
+  if (pass >= nPass) { _rxAdjKFixOk[cSub] = 1; return 0; }   // every pass done (a declined solve stops before)
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
   for (int k = 0; k < K; ++k) {
     const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
