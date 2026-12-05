@@ -661,8 +661,18 @@ rxTest({
     .vj <- .rxAdjointVjpModel(.mod, .x$vjpText)
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
-    .r <- suppressWarnings(.rxAdjointSeeded(.mod, c(p = 1), .ev, .cv, .x$np, method = "dop853", vjp = .vj,
-                                            passes = list(list(.cv, 2 * .cv), list(.cv))))
+    .r <- suppressWarnings(
+      .rxAdjointSeeded(
+        .mod,
+        c(p = 1),
+        .ev,
+        .cv,
+        .x$np,
+        method = "dop853",
+        vjp = .vj,
+        passes = list(list(.cv, 2 * .cv), list(.cv))
+      )
+    )
     expect_equal(.r$ok, 0L)
   })
 })
