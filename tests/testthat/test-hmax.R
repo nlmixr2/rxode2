@@ -1026,4 +1026,42 @@ rxTest({
     }
     expect_lt(.dadt(10), .dadt(0))
   })
+
+  test_that("default hmax is per subject for every method (#2120)", {
+    m <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+    })
+    .subj <- function(id, tt = seq(0, 240, by = 2)) {
+      rbind(
+        data.frame(id = id, time = 0, amt = 100, evid = 1, cmt = "depot"),
+        data.frame(id = id, time = tt, amt = 0, evid = 0, cmt = "central")
+      )
+    }
+    .central <- function(ev, ...) {
+      .p <- data.frame(id = unique(ev$id), ka = 1.5, cl = 2, v = 30)
+      .r <- as.data.frame(rxSolve(m, ev, params = .p, returnType = "data.frame", cores = 1L, ...))
+      if (!"id" %in% names(.r)) {
+        .r$id <- ev$id[1]
+      }
+      .r$central[.r$id == 1]
+    }
+    .alone <- .subj(1)
+    # a sparsely sampled subject used to raise the cap of every subject
+    .sparse <- rbind(.subj(1), .subj(2, c(1000, 2000, 3000)))
+    for (.m in c("liblsoda", "cvode", "lsoda", "dop853")) {
+      .a <- .central(.alone, method = .m)
+      expect_identical(.central(.sparse, method = .m), .a, label = .m)
+    }
+    # hmaxSd now applies to liblsoda and cvode too
+    for (.m in c("liblsoda", "cvode")) {
+      expect_false(
+        identical(
+          .central(.alone, method = .m),
+          .central(.alone, method = .m, hmaxSd = 2)
+        ),
+        label = .m
+      )
+    }
+  })
 })

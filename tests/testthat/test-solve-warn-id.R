@@ -242,12 +242,24 @@ rxTest({
       "NaN" = "^\\[exit of dop853 at x = [-0-9.e+]+, step size is not finite\\]: 1 warning\\(s\\) for subject\\(s\\): 103$",
       "Inf" = "^\\[exit of dop853 at x = [-0-9.e+]+, step size too small h = [-0-9.e+]+\\]: 1 warning\\(s\\) for subject\\(s\\): 103$"
     )
+    # the NaN step also names the non-finite derivative (#1805): its own line
+    .diag <- c(
+      "NaN" = "^\\[solve error: last derivative evaluation \\(t = 0\\) was non-finite for: y \\(state values: y = 1\\)\\]: 1 warning\\(s\\) for subject\\(s\\): 103$",
+      "Inf" = NA_character_
+    )
     for (.k in names(.want)) {
       .p <- data.frame(ID = 101:104, k = c(1, 1, as.numeric(.k), 1))
       .out <- capture.output(suppressWarnings(rxSolve(.m, .d, params = .p, method = "dop853")))
-      .line <- grep("^\\[", .out, value = TRUE)
+      .line <- grep("^\\[exit of dop853", .out, value = TRUE)
       expect_length(.line, 1L)
       expect_match(.line, .want[[.k]], label = .k)
+      .other <- setdiff(grep("^\\[", .out, value = TRUE), .line)
+      if (is.na(.diag[[.k]])) {
+        expect_length(.other, 0L)
+      } else {
+        expect_length(.other, 1L)
+        expect_match(.other, .diag[[.k]], label = .k)
+      }
     }
   })
 
