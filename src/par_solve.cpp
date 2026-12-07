@@ -1610,11 +1610,23 @@ static inline t_dydt rxDydtSource(t_dydt f) {
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
 // calc_jac belongs to the model rxSolve_() set up, so a peer solved in its
 // pool (nlmixr2est's odeSwapSolveInd) must not use it, and without df()/dy()
-// lines it is an empty stub.
+// lines it is an empty stub.  The by-name `dydt` is the installed model unless
+// an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
+  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+      rxDydtSwap != NULL) {
+    c_dydt = rxDydtSwap;
+  }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
   return NULL;
+}
+
+// lsoda's jt for the by-name dydt_lsoda_dum: a finite difference (2) while an
+// ind_solve() swap routes it to a peer, whose layout jdum_lsoda does not share
+static inline int rxLsodaJtFor(void) {
+  if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtLsodaSwap != NULL) return 2;
+  return global_jt;
 }
 
 /* -----------------------------------------------------------------------
@@ -3264,11 +3276,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1;
+          int _itol = 1, _itask = 1, _iopt = 1, _jt = rxLsodaJtFor();
           rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
