@@ -41,12 +41,30 @@ rxTest({
     s <- rxStiffness(stiff, events = ev, params = c(kf = 30, ks = 0.1))
     expect_equal(s$classification, "moderately stiff")
 
+    s <- rxStiffness(stiff, events = ev, params = c(kf = 1000, ks = 1), zeroTol = 1e-3)
+    expect_equal(s$ratio, 1000)
+    expect_equal(s$classification, "stiff")
+    s <- rxStiffness(
+      stiff,
+      events = ev,
+      params = data.frame(kf = 1000, ks = 0.1),
+      returnType = "data.frame"
+    )
+    expect_equal(s$ratio, 1e4)
+    expect_false(is.null(s$counts))
+
     one <- rxode2({
       d/dt(central) <- -cl / v * central
     })
     s <- rxStiffness(one, events = ev, params = c(cl = 2, v = 10))
     expect_equal(s$ratio, 1)
     expect_equal(s$classification, "non-stiff")
+  })
+
+  test_that("a non-finite Jacobian gives NA stiffness measures", {
+    r <- .rxStiffnessOne(matrix(c(-1, NA, 0, -2), 2, 2), sqrt(.Machine$double.eps))
+    expect_true(is.na(r$ratio))
+    expect_length(r$ev, 2L)
   })
 
   test_that("rxStiffness() gives a message without a Jacobian", {

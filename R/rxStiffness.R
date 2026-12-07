@@ -3,13 +3,17 @@
 #' @param m Jacobian matrix
 #' @param zeroTol relative size below which a real part counts as zero
 #' @return list with the eigenvalues, the largest and smallest nonzero
-#'   absolute real parts and their ratio
+#'   absolute real parts and their ratio (all `NA` for a non-finite Jacobian,
+#'   such as the output of a failed subject)
 #' @noRd
 .rxStiffnessOne <- function(m, zeroTol) {
+  if (!all(is.finite(m))) {
+    return(list(ev = rep(NA_complex_, nrow(m)), max = NA_real_, min = NA_real_, ratio = NA_real_))
+  }
   .ev <- eigen(m, only.values = TRUE)$values
   .a <- abs(Re(.ev))
   .max <- max(.a)
-  .nz <- .a[.a > zeroTol * .max]
+  .nz <- .a[.a >= zeroTol * .max]
   if (.max == 0 || length(.nz) == 0L) {
     return(list(ev = .ev, max = .max, min = .max, ratio = 1))
   }
@@ -47,7 +51,8 @@
 #' @inheritParams rxJacobianEval
 #' @param events event table (or data) to solve; the Jacobian is evaluated at
 #'   each output time
-#' @param ... other arguments passed to [rxSolve()], such as `method`
+#' @param ... other arguments passed to [rxSolve()], such as `method`; `returnType`
+#'   is ignored
 #' @param thresholds named stiffness ratios at which a model is
 #'   `moderate`ly stiff and `stiff`
 #' @param zeroTol eigenvalues whose absolute real part is below `zeroTol`
@@ -113,13 +118,10 @@ rxStiffness <- function(
     message("no Jacobian available: ", .model)
     return(invisible(NULL))
   }
-  .params <- .m$params
-  .params[names(params)] <- params
-  .params <- .params[names(.params) %in% rxModelVars(.model)$params]
-  if (length(.params) == 0L) {
-    .params <- NULL
-  }
-  .s <- rxSolve(.model, params = .params, events = events, inits = inits, ...)
+  .params <- .rxJacEvalParams(.m, params, .model)
+  .args <- list(...)
+  .args$returnType <- NULL
+  .s <- do.call(rxSolve, c(list(.model, params = .params, events = events, inits = inits), .args))
   .counts <- .s$counts
   .df <- as.data.frame(.s)
   .one <- lapply(
@@ -141,13 +143,16 @@ rxStiffness <- function(
   .st$fastest <- 1 / .st$maxRe
   .st$classification <- .rxStiffnessClass(.st$ratio, thresholds)
   .w <- which.max(.st$ratio)
+  if (length(.w) == 0L) {
+    stop("the Jacobian is not finite at any output", call. = FALSE)
+  }
   structure(
     list(
       stiffness = .st,
       eigen = .ev,
       ratio = .st$ratio[.w],
       time = .st$time[.w],
-      fastest = min(.st$fastest),
+      fastest = min(.st$fastest, na.rm = TRUE),
       classification = .st$classification[.w],
       thresholds = thresholds,
       counts = .counts
@@ -174,7 +179,7 @@ print.rxStiffness <- function(x, ...) {
 
 #' @export
 summary.rxStiffness <- function(object, ...) {
-  .q <- function(v) stats::quantile(v, c(0, 0.5, 1), names = FALSE)
+  .q <- function(v) stats::quantile(v, c(0, 0.5, 1), names = FALSE, na.rm = TRUE)
   .tab <- data.frame(
     min = c(.q(object$stiffness$ratio)[1], .q(object$stiffness$fastest)[1]),
     median = c(.q(object$stiffness$ratio)[2], .q(object$stiffness$fastest)[2]),

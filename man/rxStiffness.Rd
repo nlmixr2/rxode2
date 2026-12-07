@@ -20,12 +20,15 @@ rxStiffness(
 \item{events}{event table (or data) to solve; the Jacobian is evaluated at
 each output time}
 
-\item{params}{named parameter (and covariate) values; for a model
-function or \code{rxUi} the \code{ini()} estimates (with zero etas) are the defaults}
+\item{params}{named parameter (and covariate) values, or a one-row
+matrix or data frame; for a model function or \code{rxUi} the \code{ini()}
+estimates (with zero etas) are the defaults and the parameters it forces
+(\code{rxForcedPars()}) take precedence}
 
 \item{inits}{named ODE state values; states not given are zero}
 
-\item{...}{other arguments passed to \code{\link[=rxSolve]{rxSolve()}}, such as \code{method}}
+\item{...}{other arguments passed to \code{\link[=rxSolve]{rxSolve()}}, such as \code{method}; \code{returnType}
+is ignored}
 
 \item{thresholds}{named stiffness ratios at which a model is
 \code{moderate}ly stiff and \code{stiff}}
