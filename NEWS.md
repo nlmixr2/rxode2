@@ -998,6 +998,11 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The syntax function table now lists `podo()`, `podo0()`, `dose()` and
+  `dose0()`, says `tafd0()` is 0 with no dose, describes `tlast()` and
+  `tfirst()` as the time of the dose, and notes that the `0` forms are the
+  ones to use in ODEs for a compartment some subjects never dose (#2118).
+
 - `?rxSolve` gained a "Failed subjects" section: a subject the solver cannot
   finish gives `NA` states and a warning when the output has an `id`,
   `sim.id` or `resetno` column, and an error otherwise (#2119).
