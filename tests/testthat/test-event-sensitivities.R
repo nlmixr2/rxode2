@@ -1678,6 +1678,120 @@ rxTest({
     }
   })
 
+  test_that("a moving third-order jump refuses an interpolated covariate in the right-hand side (#2117)", {
+    # the moving-time rows take x_tt / x_ttt from the right-hand side without
+    # the covariate's time derivative, so rxSolve() refuses the solve
+    .mod <- "
+      alag(depot) <- exp(tlag + eta)
+      d/dt(depot) <- -exp(tka) * depot
+      d/dt(central) <- exp(tka) * depot - exp(tcl) * wt * central - central * central / 100
+    "
+    .s <- c("eta", "tlag")
+    .p <- c(tka = 0.45, tcl = -1, tlag = -0.5, eta = 0.1)
+    .ev <- data.frame(
+      id = 1L,
+      time = c(0, 0, 0.3, 1, 2, 3, 4, 6, 8),
+      amt = c(0, 100, rep(0, 7)),
+      evid = c(0L, 1L, rep(0L, 7)),
+      cmt = "depot",
+      wt = c(1, 1, 1.1, 1.3, 1.6, 1.8, 2, 2.2, 2.5)
+    )
+    m2 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, eventSens = "jump")
+    m3 <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    for (.ci in c("linear", "spline", "pchip")) {
+      expect_error(rxSolve(m3, .ev, .p, covsInterpolation = .ci), "calcSens3.*'wt'", label = .ci)
+    }
+    # the column binds case-insensitively, as the solver binds it
+    expect_error(
+      rxSolve(m3, stats::setNames(.ev, sub("^wt$", "WT", names(.ev))), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # a covariate constant within each subject does not vary between records
+    expect_no_error(rxSolve(m3, transform(.ev, wt = 1.4), .p, covsInterpolation = "linear"))
+    # subjects with different constant covariates are not refused; one varying is
+    .evB <- transform(.ev, id = 2L, wt = 2)
+    expect_no_error(rxSolve(m3, rbind(transform(.ev, wt = 1.4), .evB), .p, covsInterpolation = "linear"))
+    expect_error(rxSolve(m3, rbind(.evB, .ev), .p, covsInterpolation = "linear"), "calcSens3.*'wt'")
+    # finite-difference event sensitivities have no third-order jump to refuse
+    m3fd <- rxode2(.mod, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "fd")
+    expect_no_error(rxSolve(m3fd, .ev, .p, covsInterpolation = "linear"))
+    # the second order alone is not refused
+    expect_no_error(rxSolve(m2, .ev, .p, covsInterpolation = "linear"))
+    # step covariates keep the exact jump: Richardson differences of the second order
+    .sol <- function(m, p, ci) {
+      as.data.frame(rxSolve(m, .ev, p, atol = 1e-13, rtol = 1e-13, method = "dop853", covsInterpolation = ci))
+    }
+    for (.ci in c("locf", "nocb", "midpoint")) {
+      s3 <- .sol(m3, .p, .ci)
+      for (.r in .s) {
+        .d <- function(h) {
+          pp <- .p
+          pm <- .p
+          pp[.r] <- pp[.r] + h
+          pm[.r] <- pm[.r] - h
+          .a <- .sol(m2, pp, .ci)
+          .b <- .sol(m2, pm, .ci)
+          .a$rx__sens_central_BY_eta_BY_tlag__ - .b$rx__sens_central_BY_eta_BY_tlag__
+        }
+        .h <- 2e-3
+        fd <- (4 * .d(.h / 2) / .h - .d(.h) / (2 * .h)) / 3
+        c3 <- sprintf("rx__sens_central_BY_eta_BY_tlag_BY_%s__", .r)
+        expect_lt(max(abs(s3[[c3]] - fd)) / max(1, abs(fd)), 1e-6, label = paste(.ci, c3))
+      }
+    }
+    # a covariate read only by alag() is not refused
+    .mod2 <- sub("alag(depot) <- exp(tlag + eta)", "alag(depot) <- exp(tlag + eta) * wt", .mod, fixed = TRUE)
+    .mod2 <- sub("exp(tcl) * wt * central", "exp(tcl) * central", .mod2, fixed = TRUE)
+    m3b <- rxode2(.mod2, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_no_error(rxSolve(m3b, .ev, .p, covsInterpolation = "linear"))
+    # f() moves only an infusion stop: a bolus is not refused, an infusion is
+    .mod3 <- sub("alag(depot) <- exp(tlag + eta)", "f(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3f <- rxode2(.mod3, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_no_error(rxSolve(m3f, .ev, .p, covsInterpolation = "linear"))
+    expect_error(
+      rxSolve(m3f, transform(.ev, rate = ifelse(evid == 1L, 50, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # ... and not the stop of a fixed-duration infusion
+    expect_no_error(rxSolve(m3f, transform(.ev, dur = ifelse(evid == 1L, 2, 0)), .p, covsInterpolation = "linear"))
+    # a modeled rate() moves only its own infusions
+    .mod4 <- sub("alag(depot) <- exp(tlag + eta)", "rate(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3r <- rxode2(.mod4, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_no_error(rxSolve(m3r, .ev, .p, covsInterpolation = "linear", checkModeledRateDur = FALSE))
+    expect_error(
+      rxSolve(m3r, transform(.ev, rate = ifelse(evid == 1L, -1, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # ... and a modeled dur() its own
+    .mod5 <- sub("alag(depot) <- exp(tlag + eta)", "dur(depot) <- exp(tlag + eta)", .mod, fixed = TRUE)
+    m3d <- rxode2(.mod5, calcSens = .s, calcSens2 = .s, calcSens3 = .s, eventSens = "jump")
+    expect_error(
+      rxSolve(m3d, transform(.ev, rate = ifelse(evid == 1L, -2, 0)), .p, covsInterpolation = "linear"),
+      "calcSens3.*'wt'"
+    )
+    # an alag() on a compartment no dose enters moves nothing
+    expect_no_error(rxSolve(m3, transform(.ev, cmt = "central"), .p, covsInterpolation = "linear"))
+    # the varying covariate and the moving dose must be in the same subject
+    .evAB <- rbind(transform(.ev, cmt = "central"), transform(.ev, id = 2L, wt = 2))
+    expect_no_error(rxSolve(m3, .evAB, .p, covsInterpolation = "linear"))
+    # ... unless the covariate is resampled across subjects
+    expect_error(rxSolve(m3, .evAB, .p, covsInterpolation = "linear", resample = "wt"), "calcSens3.*'wt'")
+    # a model the check has not seen (a swapped Jacobian model) is registered from its variables
+    .pre <- rxModelVars(m3)$trans[[3]]
+    rm(list = .pre, envir = .rxEventSensCov3)
+    expect_match(.rxEventSens3CovCheck(.pre, "wt", 0L, 1L, 0L, rxModelVars(m3)), "calcSens3")
+    # a phantom modeled-rate infusion still moves its stop
+    expect_error(
+      rxSolve(
+        m3r,
+        transform(.ev, evid = ifelse(evid == 1L, 7L, 0L), rate = ifelse(evid == 1L, -1, 0)),
+        .p,
+        covsInterpolation = "linear"
+      ),
+      "calcSens3.*'wt'"
+    )
+  })
+
   test_that("third-order moving-event jumps with one sensitivity parameter (the (p, p) row)", {
     .ode <- "
       d/dt(depot) <- -0.7 * depot
