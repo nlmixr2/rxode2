@@ -642,6 +642,10 @@ struct rx_solving_options_ind_s {
   // again at an EVID 3 reset.  rxode2lincmt keeps them out of the per-origin
   // decomposition (linCmtB which1 = -9/-10/-11).
   double  linCmtIni[RX_LINCMT_ORIGIN_MAX];
+  // tend(): the largest time among the subject's records as given (addl
+  // repeats included; pushed doses, modeled infusion stops and mtime records
+  // excluded), set in iniSubjectFinish(); NA with no records.
+  double  tend;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

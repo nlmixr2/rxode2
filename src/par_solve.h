@@ -214,6 +214,24 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // tend(): the largest record time of the subject as given.  Modeled
+  // infusion stops (moved in place by updateDur()) and mtime records (placed
+  // by the model) are skipped so the value is the same on every pass.
+  static inline void iniSubjectTend(rx_solving_options_ind *ind) {
+    double tend = NA_REAL;
+    for (int i = 0; i < ind->n_all_times_orig; ++i) {
+      int evid = ind->evid[i];
+      if (evid >= 10 && evid <= 99) continue;
+      if (evid >= 100) {
+        int wh, cmt, wh100, whI, wh0;
+        getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+        if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) continue;
+      }
+      double t = ind->all_times[i];
+      if (ISNA(tend) || t > tend) tend = t;
+    }
+    ind->tend = tend;
+  }
   // Final dose-tracking reset and sort of iniSubject()
   static inline void iniSubjectFinish(int inLhs, int ncmt,
                                       rx_solving_options_ind *ind,
@@ -223,6 +241,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 		ind->tlast = NA_REAL;
 		ind->tfirst = NA_REAL;
 		ind->curDose = NA_REAL;
+		iniSubjectTend(ind);
 		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
 			ind->solved = -1;
 		}

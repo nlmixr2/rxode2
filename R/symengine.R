@@ -231,6 +231,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "erfinv" = 1,
   "abs0" = 1,
   "dosenum" = 0,
+  "tend" = 0,
   "first" = 1,
   "last" = 1,
   "diff" = 1,
