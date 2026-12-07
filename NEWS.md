@@ -1019,6 +1019,10 @@
   before it is read, so models built from it (such as the nlmixr2est FOCEi
   `predOnly` model) no longer compute the dead first branch of an `if`/`else`
   (#2126).
+- `rxS(doConst = FALSE)` now also emits a constant that follows a
+  non-constant assignment of the same variable in place in `..lhs`, so a
+  `calcSens`/`calcJac` model outputs the constant rather than the earlier
+  value (#2150).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
