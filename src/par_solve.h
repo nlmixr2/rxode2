@@ -259,6 +259,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
     _setIndPointersByThread(ind);
+    if (_rxEsActive) _esSSClear(0); // no armed ss dose of the last subject
     // This individual's sticky tolerance factor, applied to the thread-local
     // tolerance arrays.  Derived from the solve's base tolerances
     // (op->atol2 ...) rather than from what the arrays hold: they belong to
@@ -514,7 +515,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
-    if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; }
+    if (_rxEsActive) _esSSClear(0);
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
