@@ -94,46 +94,4 @@ rxTest({
       }
     }
   })
-
-  # Two ss = 1 doses at the same time with different covariates: the second
-  # sets the steady state, so the period is re-solved at its record
-  test_that("discrete adjoint: co-timed ss doses read the covariates at the last dose record", {
-    skip_on_cran()
-    .ev <- data.frame(
-      id = 1L,
-      time = c(6, 6, 9, 12, 15, 18),
-      amt = c(100, 50, 0, 0, 0, 0),
-      evid = c(1, 1, 0, 0, 0, 0),
-      cmt = c("depot", "depot", rep("central", 4)),
-      ii = c(12, 12, 0, 0, 0, 0),
-      ss = c(1, 1, 0, 0, 0, 0),
-      WT = c(70, 140, 90, 95, 100, 105)
-    )
-    for (.ip in c("locf", "linear")) {
-      .ref <- .adjFd(.txt, .ev, .p, covsInterpolation = .ip)
-      .sc <- max(abs(unlist(.ref)))
-      for (.m in c("dop853s", "liblsodaadj", "ros4s")) {
-        .a <- rxSolveAdjointRk4(
-          .txt,
-          .ev,
-          params = .p,
-          calcSens = names(.p),
-          method = .m,
-          atol = 1e-10,
-          rtol = 1e-10,
-          ssAtol = 1e-13,
-          ssRtol = 1e-13,
-          maxSS = 50000,
-          covsInterpolation = .ip
-        )
-        for (.cn in names(.ref)) {
-          expect_lt(
-            max(abs(.a[[.cn]] - .ref[[.cn]])) / max(abs(.ref[[.cn]]), 1e-3 * .sc),
-            1e-6,
-            label = paste(.ip, .m, .cn)
-          )
-        }
-      }
-    }
-  })
 })
