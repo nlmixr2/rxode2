@@ -324,7 +324,7 @@ rxTest({
         recursive = TRUE
       )
     )
-    expect_true(all(c("odeinter.h", "implicit_euler_rxode2.hpp") %in% basename(.f)))
+    expect_true(all(c("odeinter.h", "implicit_euler_rxode2.h") %in% basename(.f)))
     expect_true(any(grepl("/ode/", .f, fixed = TRUE)))
     # = 1, |= 1, += 1, = 1u, = (1) or = rxErrCorruptETSort on an err field
     .gate <- "(->|\\.)err *(\\|=|\\+=|=) *(1u?\\b|\\(1\\))|(->|\\.)err *= *rxErrCorruptETSort\\b"
