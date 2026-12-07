@@ -49,6 +49,8 @@ extern "C" {
 }
 #include "par_solve.h"
 #include "tte.h"
+#include "cross.h"
+#include "crossModel.h"
 #include "cvode_solver.h"
 #include "ssAnderson.h"
 #define max2( a , b )  ( (a) > (b) ? (a) : (b) )
@@ -1610,11 +1612,23 @@ static inline t_dydt rxDydtSource(t_dydt f) {
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
 // calc_jac belongs to the model rxSolve_() set up, so a peer solved in its
 // pool (nlmixr2est's odeSwapSolveInd) must not use it, and without df()/dy()
-// lines it is an empty stub.
+// lines it is an empty stub.  The by-name `dydt` is the installed model unless
+// an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
+  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+      rxDydtSwap != NULL) {
+    c_dydt = rxDydtSwap;
+  }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
   return NULL;
+}
+
+// lsoda's jt for the by-name dydt_lsoda_dum: a finite difference (2) while an
+// ind_solve() swap routes it to a peer, whose layout jdum_lsoda does not share
+static inline int rxLsodaJtFor(void) {
+  if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtLsodaSwap != NULL) return 2;
+  return global_jt;
 }
 
 /* -----------------------------------------------------------------------
@@ -1969,6 +1983,7 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
   int _isDurFlag = _isDur & 1;
 
   if (!_ind->indOwnAlloc) return 0; // safety: only works with owned arrays
+  if (rxCrossProbing()) return 0; // a crossing probe is not a model evaluation
 
   rx_solve *rx = &rx_global;
 
@@ -3281,11 +3296,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1;
+          int _itol = 1, _itask = 1, _iopt = 1, _jt = rxLsodaJtFor();
           rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), itk_,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &global_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -6224,23 +6239,35 @@ static int _rxTteAfterInterval(rx_solve *rx, rx_solving_options *op,
 // The tte() side of a per-subject record loop: start() saves the state at the
 // start of each interval, after() locates events once it is solved (returning
 // nonzero when the integrator must restart) and finish() drops unused slots.
+// The same hook locates the crossTime()/crossValue() threshold crossings (nc),
+// which only read the solution: they never rewind it.
 struct rxTteHook {
   int n;
+  int nc;
+  int subj;
   double xs;
   std::vector<double> ys;
   rx_solving_options_ind *ind;
   int hist;
   int hit; // an event ended the record before its extra dose
-  rxTteHook(rx_solve *rx, rx_solving_options_ind *ind0, int neq)
-    : n(rxTteN()), xs(0.0), ys(n > 0 ? neq : 0), ind(ind0), hist(0), hit(0) {
-    if (n > 0) rxTteSubjectInit(ind, (int)(ind - rx->subjects));
+  // f: the dydt() (or dydt_liblsoda()) of the model being solved
+  rxTteHook(rx_solve *rx, rx_solving_options_ind *ind0, int neq, DL_FUNC f)
+    : n(rxTteN()), nc(rxCrossN() > 0 && rxCrossBind(f, neq) ? rxCrossN() : 0),
+      subj((int)(ind0 - rx->subjects)), xs(0.0),
+      ys(n + nc > 0 ? neq : 0), ind(ind0), hist(0), hit(0) {
+    if (n > 0) rxTteSubjectInit(ind, subj);
+    if (nc > 0) rxCrossSubjectInit(subj);
   }
-  void start(double xp, const double *yp) {
+  void start(double xp, double *yp) {
     hit = 0;
-    if (n == 0) return;
+    if (n + nc == 0) return;
     xs = xp;
     std::copy(yp, yp + ys.size(), ys.begin());
     hist = ind->delayHistN;
+    if (nc > 0) {
+      rxCrossStart(ind, subj, (int)ys.size(), xp, yp);
+      rxCrossWatch(subj);
+    }
   }
   // a re-integration from the interval start replaces the delay() history
   // recorded after it
@@ -6250,9 +6277,14 @@ struct rxTteHook {
   int after(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
             int i, double *xp, double *xout, double *yp,
             const rxTteInteg &integ) {
-    if (n == 0) return 0;
-    return _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
-                               xp, xout, yp, integ);
+    int r = 0;
+    if (nc > 0) rxCrossWatch(-1);
+    if (n > 0) r = _rxTteAfterInterval(rx, op, ind, (int)ys.size(), i, xs, ys.data(),
+                                       xp, xout, yp, integ);
+    // crossings up to a tte() event, on the trajectory that is kept
+    if (nc > 0 && rxCrossAfter(ind, subj, (int)ys.size(), xs, ys.data(), *xout, yp, integ) &&
+        r == 0) r = 2;
+    return r;
   }
   // before an extra dose at *xp: 1 when the dose is skipped, after a bad
   // solve or when an event ends the record there (the dose stays pending for
@@ -6275,7 +6307,10 @@ struct rxTteHook {
                    int bad, int *restart) {
     if (!bad && !hit && after(rx, op, ind, i, xp, xout, yp, integ)) *restart = 1;
   }
-  void finish(rx_solving_options_ind *ind) {
+  // after the last record (and its dose): xp/yp the state there
+  void finish(rx_solving_options_ind *ind, double xp, double *yp) {
+    if (nc > 0) rxCrossWatch(-1);
+    if (nc > 0 && ind->n_all_times > 0) rxCrossEnd(ind, subj, (int)ys.size(), xp, yp);
     if (n > 0) rxTteSubjectFinish(ind);
   }
 };
@@ -6427,8 +6462,14 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   }
   rxLsodaStop lsStop; // where the solver must stop (tcrit)
   ind->solvedIdx = 0;
-  rxTteHook _tte(rx, ind, neq[0]);
-  rxTteInteg _tteInteg = rxTteLsodaInteg(ctx, op, ind, neq);
+  rxTteHook _tte(rx, ind, neq[0], (DL_FUNC)dydt_liblsoda);
+  rxTteInteg _tteLsoda = rxTteLsodaInteg(ctx, op, ind, neq);
+  // a re-integration from the interval start replaces the delay() history
+  // recorded after it
+  rxTteInteg _tteInteg = [&](double *y, double t0, double t1) {
+    _tte.rewindHistory();
+    _tteLsoda(y, t0, t1);
+  };
   for(i=0; i< ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
@@ -6554,7 +6595,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     ind->solvedIdx = i;
     rkContDoseStateIf(_contRec, ind, xout);
   }
-  _tte.finish(ind);
+  _tte.finish(ind, xp, yp);
   rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
@@ -8202,7 +8243,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     rxSolverFail(ind);
     return;
   }
-  rxTteHook _tte(rx, ind, eff);
+  rxTteHook _tte(rx, ind, eff, (DL_FUNC)c_dydt);
   rxTteInteg _tteInteg = [&](double *y, double t0, double t1) {
     _tte.rewindHistory();
     if (isSameTimeDop(t0, t1)) return;
@@ -8343,7 +8384,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     ind->solvedIdx = i;
     rkContDoseStateIf(_contRec, ind, xout);
   }
-  _tte.finish(ind);
+  _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
   rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;
@@ -9248,7 +9289,7 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   // the dense path has no tte() hook and no continuous-adjoint history hooks
   rkContDopModelScope _dopModel;
   if (_rkContModeA.load(std::memory_order_relaxed) != 0) _dopModel.set(c_dydt);   // the keep store's model key
-  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() == 0 && !rkContGeneric(op))
+  if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() + rxCrossN() == 0 && !rkContGeneric(op))
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
@@ -9257,7 +9298,7 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
 // the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store or a seeded
 // solve records through the plain one
 static inline bool rxUseDenseLoop(rx_solving_options *op) {
-  return op->useDense && rxTteN() == 0 && !rkContKeepArmed() && !rkContGeneric(op);
+  return op->useDense && rxTteN() + rxCrossN() == 0 && !rkContKeepArmed() && !rkContGeneric(op);
 }
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;
@@ -9979,8 +10020,12 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
-    } else if (rxTteN() > 0) {
-      // tte() simulation: see par_solve()
+    } else if (rxTteN() > 0 ||
+               (rxCrossN() > 0 && (dydt_lls == dydt_liblsoda || c_dydt == dydt ||
+                                   rxBaseMethod(op) == 2))) {
+      // tte() simulation and threshold crossings: see par_solve().  A caller's
+      // other model takes the crossing loops only with liblsoda, the one that
+      // integrates the functions it is handed
       if (rxBaseMethod(op) == 2) {
         ind_liblsoda(rx, cid, dydt_lls, u_inis);
       } else {
@@ -10509,9 +10554,10 @@ extern "C" void par_solve(rx_solve *rx) {
       // op->stiff2.  Dispatching on -1 then skips the per-method switch (which
       // has no default) without skipping the teardown below it.
       int _dispatch = op->stiff;
-      if (rxTteN() > 0) {
-        // tte() simulation runs in the two record loops with its hook: the
-        // liblsoda loop, and the generic loop for every other method
+      if (rxTteN() + rxCrossN() > 0) {
+        // tte() simulation and threshold crossings run in the two record loops
+        // with their hook: the liblsoda loop, and the generic loop for every
+        // other method
         if (rxBaseMethod(op) == 2) {
           par_liblsoda(rx);
         } else {
@@ -10829,7 +10875,7 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
 
 #undef min
 #undef max
-#include "implicit_euler_rxode2.hpp"
+#include "implicit_euler_rxode2.h"
 #define IN_PAR_SOLVE
 #include "rkf78.cpp"
 #include "rk4.cpp"
