@@ -2446,7 +2446,14 @@ rxTest({
         .solve <- function(m) {
           as.data.frame(rxode2::rxSolve(.madj, .ev, params = .p, method = m, cores = 1, atol = .tol, rtol = .tol))
         }
-        .a <- .solve("liblsodaadj")
+        # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
+        .fb <- .lka > 1 && .tol < 1e-7
+        # the fallback is reported, and only when it happens
+        if (.fb) {
+          expect_warning(.a <- .solve("liblsodaadj"), "liblsodaadj solved 1 subject\\(s\\) with dop853s")
+        } else {
+          expect_no_warning(.a <- .solve("liblsodaadj"), message = "dop853s")
+        }
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
           expect_lt(
@@ -2456,8 +2463,7 @@ rxTest({
           )
         }
         .sens <- grep("rx__sens", names(.a), value = TRUE)
-        # (ka = 2000 at 1e-6: few enough such steps that the transpose is right and kept)
-        if (.lka > 1 && .tol < 1e-7) {
+        if (.fb) {
           expect_identical(.a[, .sens], .d[, .sens])
         } else {
           expect_false(identical(.a[, .sens], .d[, .sens]))
@@ -2470,18 +2476,21 @@ rxTest({
       et(c(0.5, 1, 2, 4, 6, 8, 12, 24)) |>
       et(id = 1:4)
     .pP <- data.frame(id = 1:4, lka = log(c(2000, 1.2, 2000, 1.2)), lcl = log(3), lv = log(30))
-    .aP <- as.data.frame(rxode2::rxSolve(
-      .madj,
-      .evP,
-      params = .pP,
-      method = "liblsodaadj",
-      cores = 2,
-      atol = 1e-8,
-      rtol = 1e-8
-    ))
+    expect_warning(
+      .aP <- as.data.frame(rxode2::rxSolve(
+        .madj,
+        .evP,
+        params = .pP,
+        method = "liblsodaadj",
+        cores = 2,
+        atol = 1e-8,
+        rtol = 1e-8
+      )),
+      "liblsodaadj solved 2 subject\\(s\\) with dop853s"
+    )
     for (.id in 1:2) {
       .p1 <- unlist(.pP[.id, -1])
-      .a1 <- as.data.frame(rxode2::rxSolve(
+      .a1 <- suppressWarnings(as.data.frame(rxode2::rxSolve(
         .madj,
         .ev,
         params = .p1,
@@ -2489,7 +2498,7 @@ rxTest({
         cores = 1,
         atol = 1e-8,
         rtol = 1e-8
-      ))
+      )))
       for (.idP in c(.id, .id + 2)) {
         expect_equal(.aP[.aP$id == .idP, .sens], .a1[, .sens], ignore_attr = TRUE, tolerance = 1e-12)
       }

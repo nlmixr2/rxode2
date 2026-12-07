@@ -473,6 +473,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int neqS[2] = {op->neq, 0};
       ind_rk4s_0(rx, &opS, cSub, neqS, c_dydt, u_inis);
       ind->op = op;      // (iniSubject pointed it at the local copy)
+#pragma omp atomic
+      lsAdjFallback_global++;   // warned after the solve
       // the solve flags it set on the copy belong to the solve
       if (opS.badSolve) {
 #pragma omp atomic write
