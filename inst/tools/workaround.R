@@ -102,6 +102,9 @@ if (inherits(versionInfo, "try-error")) {
 ## it ("Portable Makefiles do not use GNU extensions"), and rather than listed
 ## by hand because there are ~200 of them and a hand list would rot.  Generating
 ## it at configure time keeps the makefile portable AND always current.
+# the generated implicit Euler header was once src/implicit_euler_rxode2.hpp: a
+# stale copy would be listed below and then missing
+unlink("src/implicit_euler_rxode2.hpp")
 .hdrs <- c(
   sort(list.files("src", pattern = "[.](h|hpp)$")),
   file.path("../inst/include", sort(list.files("inst/include", pattern = "[.](h|hpp)$")))
@@ -409,7 +412,7 @@ for (.sp in file.path("src", .sp_files)) {
   }
 }
 
-# Generate src/implicit_euler_rxode2.hpp from BH's copy of the same header,
+# Generate src/implicit_euler_rxode2.h (headers end in .h) from BH's copy,
 # replacing the std::exit(0) call (CRAN-forbidden) with a C++ exception so
 # the error can be caught and handled via the rxode2 OpenMP-safe badSolveExit
 # pattern.  Generating from BH keeps us in sync with any future BH updates.
@@ -428,7 +431,7 @@ if (!nzchar(.bh_ie)) {
   "if( res != 0 ) throw std::runtime_error(\"implicit Euler LU factorization singular\");",
   .ie_lines
 )
-.writeIfChanged("src/implicit_euler_rxode2.hpp", .ie_lines)
+.writeIfChanged("src/implicit_euler_rxode2.h", .ie_lines)
 
 
 if (file.exists("inst/tools/fflags.R")) {
