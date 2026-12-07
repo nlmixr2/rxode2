@@ -7,7 +7,8 @@ rxTest({
   # same clock, or the sensitivities after an ss = 1 dose read the covariates at
   # the period's own times.  Checked per column against Richardson finite
   # differences, for an ss dose at the first record (window start) and after an
-  # earlier dose (interior), locf and linear covariates, constant and changing.
+  # earlier dose (interior), locf and linear covariates, constant and changing,
+  # and a curved one under spline and pchip interpolation.
   .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*(WT/70)^wcl/exp(lv)*central"
   .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), wcl = 0.75)
   .obs <- c(1, 2, 4, 6, 8, 11, 13, 16, 24)
@@ -17,10 +18,15 @@ rxTest({
     # an interior continuous-infusion steady state (-J^{-1} df/dp at its dose record)
     cont6 = et(amt = 100, cmt = "depot") |> et(amt = 0, rate = 10, cmt = "central", ss = 1, time = 6) |> et(.obs)
   )
-  .wt <- list(constant = function(t) rep(80, length(t)), changing = function(t) 70 * (1 + 0.05 * t))
+  .wt <- list(
+    constant = function(t) rep(80, length(t)),
+    changing = function(t) 70 * (1 + 0.05 * t),
+    curved = function(t) 70 * (1 + 0.3 * sin(t / 4))
+  )
 
   for (.wn in names(.wt)) {
-    for (.ip in c("locf", "linear")) {
+    # spline / pchip only for the curved covariate (on a straight line they are linear)
+    for (.ip in if (.wn == "curved") c("spline", "pchip") else c("locf", "linear")) {
       test_that(paste("discrete adjoint: a steady state reads the covariates at its dose record,", .wn, .ip), {
         skip_on_cran()
         for (.en in names(.evs)) {
