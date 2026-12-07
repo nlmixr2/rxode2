@@ -9,8 +9,10 @@ rxJacobianEval(model, params = NULL, inits = NULL, time = 0)
 \arguments{
 \item{model}{rxode2 model, model function or \code{rxUi}}
 
-\item{params}{named parameter (and covariate) values; for a model
-function or \code{rxUi} the \code{ini()} estimates (with zero etas) are the defaults}
+\item{params}{named parameter (and covariate) values, or a one-row
+matrix or data frame; for a model function or \code{rxUi} the \code{ini()}
+estimates (with zero etas) are the defaults and the parameters it forces
+(\code{rxForcedPars()}) take precedence}
 
 \item{inits}{named ODE state values; states not given are zero}
 

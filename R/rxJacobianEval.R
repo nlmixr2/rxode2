@@ -3,14 +3,16 @@
 #' Model variables and default parameters for a Jacobian evaluation
 #'
 #' @param model rxode2 model, model function or `rxUi`
-#' @return list with the model variables `mv` and default parameters `params`
-#'   (the `ini()` estimates of an `rxUi`, zero etas)
+#' @return list with the model variables `mv`, default parameters `params`
+#'   (the `ini()` estimates of an `rxUi`, zero etas) and the parameters the
+#'   `rxUi` forces (`rxForcedPars()`) as `forced`
 #' @noRd
 .rxJacEvalModel <- function(model) {
   if (is.function(model)) {
     model <- rxode2(model)
   }
   .params <- NULL
+  .forced <- NULL
   if (inherits(model, "rxUi")) {
     .iniDf <- model$iniDf
     .th <- .iniDf[!is.na(.iniDf$ntheta) & is.na(.iniDf$err), , drop = FALSE]
@@ -19,12 +21,41 @@
       setNames(.th$est, .th$name),
       setNames(rep(0, nrow(.eta)), .eta$name)
     )
+    .forced <- rxForcedPars(model)
   }
   .mv <- rxModelVars(model)
   if (!is.null(.params)) {
     .params <- .params[names(.params) %in% .mv$params]
   }
-  list(mv = .mv, params = .params)
+  list(mv = .mv, params = .params, forced = .forced)
+}
+
+#' Parameters for a Jacobian evaluation solve
+#'
+#' @param m list from `.rxJacEvalModel()`
+#' @param params named parameter values (or a one-row matrix or data frame)
+#'   given by the user
+#' @param model compiled Jacobian model
+#' @return named parameter values, or `NULL` when there are none
+#' @noRd
+.rxJacEvalParams <- function(m, params, model) {
+  if (is.matrix(params) || is.data.frame(params)) {
+    if (NROW(params) != 1L) {
+      stop("'params' must be a single parameter set", call. = FALSE)
+    }
+    params <- setNames(as.numeric(unlist(params[1, ])), colnames(params))
+  }
+  if (length(params) > 0L) {
+    checkmate::assertNumeric(params, names = "unique", .var.name = "params")
+  }
+  .ret <- m$params
+  .ret[names(params)] <- params
+  .ret[names(m$forced)] <- m$forced
+  .ret <- .ret[names(.ret) %in% rxModelVars(model)$params]
+  if (length(.ret) == 0L) {
+    return(NULL)
+  }
+  .ret
 }
 
 #' Symbolic ODE-state Jacobian of a model
@@ -155,8 +186,10 @@
 #' gives the reason and `NULL` is returned.
 #'
 #' @param model rxode2 model, model function or `rxUi`
-#' @param params named parameter (and covariate) values; for a model
-#'   function or `rxUi` the `ini()` estimates (with zero etas) are the defaults
+#' @param params named parameter (and covariate) values, or a one-row
+#'   matrix or data frame; for a model function or `rxUi` the `ini()`
+#'   estimates (with zero etas) are the defaults and the parameters it forces
+#'   (`rxForcedPars()`) take precedence
 #' @param inits named ODE state values; states not given are zero
 #' @param time time at which the Jacobian is evaluated
 #' @return square matrix with rows the derivatives `d/dt(state)` and columns
@@ -194,12 +227,7 @@ rxJacobianEval <- function(model, params = NULL, inits = NULL, time = 0) {
     message("no Jacobian available: ", .model)
     return(invisible(NULL))
   }
-  .params <- .m$params
-  .params[names(params)] <- params
-  .params <- .params[names(.params) %in% rxModelVars(.model)$params]
-  if (length(.params) == 0L) {
-    .params <- NULL
-  }
+  .params <- .rxJacEvalParams(.m, params, .model)
   .inits <- .rxJacEvalInits(.jac, inits)
   .s <- rxSolve(.model, params = .params, events = et(time), inits = .inits, returnType = "data.frame")
   .rxJacEvalMatrices(.s, .jac)[[1]]

@@ -23,6 +23,15 @@ rxTest({
       )
     )
     expect_equal(rxJacobianEval(two, params = c(q = 0))[1, 2], 0)
+    expect_equal(
+      rxJacobianEval(two, params = matrix(0, dimnames = list(NULL, "q")))[1, 2],
+      0
+    )
+    expect_equal(rxJacobianEval(two, params = data.frame(q = 0))[1, 2], 0)
+    expect_error(rxJacobianEval(two, params = data.frame(q = c(0, 1))))
+    u <- two()
+    rxForcedPars(u) <- c(q = 0)
+    expect_equal(rxJacobianEval(u, params = c(q = 3))[1, 2], 0)
   })
 
   test_that("rxJacobianEval() evaluates at the given state and time", {
