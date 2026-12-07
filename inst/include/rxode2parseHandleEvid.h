@@ -1969,6 +1969,22 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
 // removes at its stop (sgn = +1/-1) in the sensitivity compartments of `cmt`: a
 // fixed duration (R/F)*dF/dp, a modeled dur() Q (amt*dF/dp - R*dQ/dp)/Q, a
 // modeled rate() dQ/dp.  Only the armed kind (handleSS) acts.
+// _esSSForce() of a modeled dur() or rate() window, with B and FB ns*np scratch
+static inline void _esSSForceModeled(int id, int cmt, double R, double xout, double *yp,
+                                     double *IR, double sgn, double *B, double *FB) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (dF != NULL) dF(id, xout, yp, FB);
+  if (_esSSDurOffCmt == cmt && dDurEs != NULL && durEsFn != NULL) {
+    double Q = durEsFn(id, cmt, _esSSAmt, xout, yp);
+    if (Q == 0.0) return;
+    dDurEs(id, xout, yp, B);
+    for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * (_esSSAmt * FB[cmt * np + p] - R * B[cmt * np + p]) / Q;
+  } else if (_esSSRateOffCmt == cmt && dRateEs != NULL) {
+    dRateEs(id, xout, yp, B);
+    for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * B[cmt * np + p];
+  }
+}
+
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,
                               double xout, double *yp, double *IR, double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam;
@@ -1982,19 +1998,7 @@ static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, doub
   }
   double *B = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   double *FB = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-  if (B != NULL && FB != NULL) {
-    if (dF != NULL) dF(id, xout, yp, FB);
-    if (_esSSDurOffCmt == cmt && dDurEs != NULL && durEsFn != NULL) {
-      double Q = durEsFn(id, cmt, _esSSAmt, xout, yp);
-      if (Q != 0.0) {
-        dDurEs(id, xout, yp, B);
-        for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * (_esSSAmt * FB[cmt * np + p] - R * B[cmt * np + p]) / Q;
-      }
-    } else if (_esSSRateOffCmt == cmt && dRateEs != NULL) {
-      dRateEs(id, xout, yp, B);
-      for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * B[cmt * np + p];
-    }
-  }
+  if (B != NULL && FB != NULL) _esSSForceModeled(id, cmt, R, xout, yp, IR, sgn, B, FB);
   free(B); free(FB);
 }
 

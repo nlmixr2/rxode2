@@ -1093,24 +1093,24 @@ extern "C" void _esSSStore(void) {
 // (F moves the stop t0 + F*D, raw D = dur/F, dur the F-scaled window), a fixed
 // duration, a modeled dur() or a modeled rate().  handle_evid applies each stop's
 // sensitivity jump; the count is the number of pushed stops (negative rates).
-static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
-                             int extraN0, double dur, double t0, double xout,
-                             double *yp) {
-  if (!_rxEsActive) return;
-  int wh, cmt, wh100, whI, wh0, n = 0;
-  getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
+// number of stops (negative rates) into cmt among the extra doses from extraN0
+static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN0) {
+  int n = 0;
   for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
     int w, c, w100, wI, w0;
     getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
     if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
   }
-  if (n == 0) return;
-  int ns = _rxEsNState, np = _rxEsNParam;
+  return n;
+}
+
+// Make room for one more armed ss dose with np-wide dF rows; 0 on failure.
+static inline int esSSRegReserve(int np) {
   if (_esSSdFAllN != np) {
     // the rows are np wide: a new width starts an empty table
     double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
-    if (tmp == NULL) return;
+    if (tmp == NULL) return 0;
     _esSSdFAll = tmp;
     _esSSdFAllN = np;
     _esSSRegN = 0;
@@ -1121,17 +1121,35 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
     memmove(_esSSdFAll, _esSSdFAll + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
     _esSSRegN--;
   }
+  return 1;
+}
+
+// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
+static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  for (int p = 0; p < np; p++) dFr[p] = 0.0;
+  if (dF == NULL || cmt >= ns || np <= 0) return 1;
+  double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  if (fb == NULL) return 0;
+  dF(id, xout, yp, fb);
+  for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  free(fb);
+  return 1;
+}
+
+static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                             int extraN0, double dur, double t0, double xout,
+                             double *yp) {
+  if (!_rxEsActive) return;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
+  int n = esSSCountOffs(ind, cmt, extraN0);
+  if (n == 0) return;
+  int np = _rxEsNParam;
+  if (!esSSRegReserve(np)) return;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
-  double *dFr = _esSSdFAll + k * np;
-  for (int p = 0; p < np; p++) dFr[p] = 0.0;
-  if (dF != NULL && cmt < ns && np > 0) {
-    double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
-    if (fb == NULL) return;
-    dF(id, xout, yp, fb);
-    for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
-    free(fb);
-  }
+  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
   double f = getAmt(ind, id, cmt, 1.0, xout, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
