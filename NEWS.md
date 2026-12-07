@@ -2,6 +2,7 @@
 
 ## New features
 
+- Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model
   (the same operations in the same order, so solutions are bitwise
@@ -68,6 +69,14 @@
   right-hand side and of output expressions), compiled by the new
   `.rxAdjointVjpModel()`.  Derivatives that are a literal zero skip
   `rxFromSE()`, which also makes `rxFromSE()` itself cheaper on them.
+- `rxS()` folds an `ifelse()` whose two branches are identical, such as
+  `ifelse(x > 1, 0, 0)` or `ifelse(x > 1, k, a*b)` with `k <- a*b`, to that
+  branch, so derivatives taken from it no longer carry the condition (#2110).
+- `rxS()` folds the indicator blend `c*A + (1-c)*A` that `rxPrune()` writes
+  for an `ifelse()` or `if`/`else` whose branches are equal once loaded into
+  symengine (for example `ifelse(x > 1, k, a*b)` with `k <- a*b`) to `A`, so the
+  Jacobian, sensitivity and estimation models built from it no longer carry
+  the condition (#2110).
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
@@ -634,6 +643,12 @@
   every order (the first-order jump was wrong before).
 - A modeled `dur()` of 0 now gets the bolus event-sensitivity jumps at every
   order; before, the dose landed without any.
+- `rxSolve()` now stops with an error when a third-order (`calcSens3`) jump
+  at an event moved by a modeled `alag()`, `rate()`, `dur()` or `f()` meets a
+  covariate in the right-hand side that varies within a subject and is
+  interpolated with `"linear"`, `"spline"` or `"pchip"`.  Before, the jump
+  left out the covariate's time derivative and the third-order sensitivities
+  were silently wrong (#2117).
 - With `eventSens = "jump"`, the second-order jump at a dose whose modeled
   `alag()` moves with the parameter now takes the time derivative of the
   saltation exactly (Jacobian-vector products from the sensitivity rows plus
@@ -998,6 +1013,12 @@
   `rx__sens_*` state.
 
 ### Expression optimization
+- `rxPrune()`/`.rxPrune()` now parenthesize an operand when operator
+  precedence requires it, as `deparse()` does.  A model built with
+  `substitute()`/`bquote()` has no `(` call around a substituted compound
+  argument, and pruning wrote `y - (f + e)` as `y-f+e` (#2131).  Operands
+  the model grammar takes only in parentheses, such as `a^(b^c)`, `-(-a)`
+  and `a*(!b)`, are parenthesized too.
 - `rxOptExpr()` avoids CSE temporary-name collisions and warns on repeated
   optimization; each model should be optimized only once (#1632).
 - `rxOptExpr()` no longer reuses a common subexpression temporary after one
@@ -1024,6 +1045,11 @@
   the sum of two draws (#1783).
 
 ### Compilation
+
+- After a model using `lag(x, n)` was parsed, every model parsed later in the
+  session lost the `(double)` cast on the second and later arguments of its
+  calls, so a user function such as `udf(x, 2)` received an integer where it
+  reads a double.  The casts are now kept.
 - A cached model library that exists but will not load (still being linked by
   another process sharing `rxTempDir()`, or left empty) is now rebuilt, or
   waited for under the build lock, instead of failing with "something went
@@ -1044,6 +1070,13 @@
 
 ### Solving
 
+- With the default `hmax = NA`, `method = "liblsoda"` (the default),
+  `"liblsodaadj"` and `"cvode"` cap the step at the subject's own mean time
+  difference (plus `hmaxSd` standard deviations), as the other methods do,
+  instead of the mean over every subject in the data.  A subject's solution no
+  longer changes when other subjects are added to or removed from the data,
+  and `hmaxSd` now applies to these methods; default `liblsoda` and `cvode`
+  solves of multi-subject data change slightly (#2120).
 - `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
   events, parameters and residual draws, and keeps at most two chunks per
   daemon in flight, instead of sending every task (and the task function's
@@ -1257,6 +1290,13 @@
   as a 5-days-on / 2-days-off schedule, failed with "could not solve the
   system" once observations no longer re-initialised CVODE.  The same holds
   with `dense = TRUE` (#1790).
+- `rxSolve()` with an event table that has no rows now stops with "no rows
+  in event table or input data" and no warning; with an occasion eta
+  (`| OCC`) it reported a model syntax error.  A chunked solve (`file=`)
+  still returns an empty result (#2095).
+- A nesting variable with no levels in the data, such as an occasion factor
+  that is `NA` in every row, is now an error naming it instead of a model
+  syntax error.
 - `liblsoda`, `lsoda` and `dop853` now solve a span over which the states
   decay through the subnormal range (below about `2e-308`) to zero, such as
   a long washout observed to its end or a long gap between a nonzero initial

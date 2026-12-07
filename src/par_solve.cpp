@@ -6388,6 +6388,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     opt.rtol = ind->rtol2;
     opt.atol = ind->atol2;
   }
+  opt.hmax = rxIndHmax(ind);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects
     if (_pool->allocated_neq != neqOde) {
@@ -8179,7 +8180,7 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
   int lin = op->cvodeLinSolver > 0 ? op->cvodeLinSolver : getCvodeLinearSolver();
   _growSolveIfNeeded(ind, op, 0, 1);
   return cvode_ctx_create(neqOde, getSolve(0), atol.data(), rtol, xp, op->HMIN,
-                          op->hmax2 > 0.0 ? op->hmax2 : 0.0, op->mxstep,
+                          rxIndHmax(ind), op->mxstep,
                           rxGenericCvodeRhs, (void *)neq, lin);
 }
 
