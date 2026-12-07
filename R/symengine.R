@@ -231,6 +231,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "erfinv" = 1,
   "abs0" = 1,
   "dosenum" = 0,
+  "tend" = 0,
   "first" = 1,
   "last" = 1,
   "diff" = 1,
@@ -379,6 +380,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD3",
   "crossDot",
   "crossBefore",
+  "tend",
   .rxSElocallyConstant
 )
 
@@ -1064,6 +1066,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   return(x)
 }
+
+## Functions of no argument that are not also variables: symengine gives
+## them back as f(NaN), which .rxFromSE() writes as f()
+.rxSEnoArgFunction <- "tend"
 
 .rxToSEDualVarFunction <- c(
   "tlast",
@@ -2977,6 +2983,46 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   txt
 }
 
+#' Drop the lhs assignments a later assignment overwrites before any read
+#'
+#' A backward liveness pass over the `name=expr` lines of `rxS()`'s `..lhs`:
+#' a line is dead when a later line assigns the same name and no line between
+#' them (nor the later line itself) reads it.  Every identifier of a right
+#' hand side counts as a read, so a line that may be read is kept; a
+#' `linCmt()` line reads the model's PK parameters implicitly, so it counts as
+#' reading every variable.
+#'
+#' @param lhs character vector of `name=expr` lines
+#' @return `lhs` without its dead lines
+#' @author Matthew Fidler
+#' @noRd
+.rxDropDeadLhs <- function(lhs) {
+  if (length(lhs) < 2L) {
+    return(lhs)
+  }
+  .txt <- as.character(lhs)
+  .nm <- sub("=.*$", "", .txt)
+  if (!anyDuplicated(.nm)) {
+    return(lhs)
+  }
+  .rhs <- substring(.txt, nchar(.nm) + 2L)
+  .reads <- regmatches(.rhs, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*", .rhs))
+  .keep <- rep(TRUE, length(.txt))
+  .over <- character(0)
+  for (.i in rev(seq_along(.txt))) {
+    if (.nm[.i] %in% .over) {
+      .keep[.i] <- FALSE
+      next
+    }
+    .over <- if (any(.reads[[.i]] == "linCmt")) {
+      character(0)
+    } else {
+      setdiff(c(.over, .nm[.i]), .reads[[.i]])
+    }
+  }
+  lhs[.keep]
+}
+
 # Keep / restore the linCmt() context with the symengine environment it
 # belongs to (`..linCmtCtx`; hidden from ls()).
 .rxSEkeepLinCmt <- function(envir) {
@@ -3383,6 +3429,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           return("E")
         }
         return(.ret)
+      } else if (.curName %in% .rxSEnoArgFunction && length(.ret0) == 2L && identical(paste(.ret0[[2]]), "0")) {
+        ## a state sharing the name: tend(0) is its initial value
+        return(paste0("rx_", .curName, "_ini_0__"))
       } else {
         stop(
           sprintf(
@@ -4455,7 +4504,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           .isnan <- FALSE
         }
         if (.isnan) {
-          if (as.character(x[[1]]) %in% .rxToSEDualVarFunction) {
+          if (as.character(x[[1]]) %in% c(.rxToSEDualVarFunction, .rxSEnoArgFunction)) {
             return(paste0(as.character(x[[1]]), "()"))
           }
         }
@@ -5400,6 +5449,11 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   # keep its linCmt() system with the environment, so expressions translated
   # back into it later map the linCmt() states (see rxToSE())
   .rxSEkeepLinCmt(.env)
+  # an assignment overwritten before it is read is dead (#2126); a caller that
+  # re-emits the model statement by statement (character doConst) keeps them
+  if (!is.character(doConst)) {
+    .env$..lhs <- .rxDropDeadLhs(.env$..lhs)
+  }
   if (.pkTime) {
     .env$..lhs0 <- c(c(rx_time_pk = "rx_time_pk~t"), .env$..lhs0)
   }

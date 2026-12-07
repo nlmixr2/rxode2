@@ -995,20 +995,176 @@ int _esSSRateOffCmt = -1;
 // D = amt/rate): handleSS arms cmt, the raw duration D and the start t0; the
 // non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
 int _esSSFOffCmt = -1;
+int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
+double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
 double _esSSFDur = 0.0;
 double _esSSFT0 = 0.0;
+int _esSSOffN = 0;   // pushed offs the armed marker still applies to
+// extra-dose indices [_esSSIdx0, _esSSIdx1) handleSS pushed for the armed ss dose;
+// only those records carry its sensitivity forcing and jumps
+int _esSSIdx0 = 0;
+int _esSSIdx1 = 0;
+// F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
+double _esSSF = 0.0;
+double *_esSSdF = NULL;
 
-// Arm the fixed-rate ss F-moves-stop marker after the ON handle_evid: the stop is
-// t0 + F*D, so the raw duration is D = dur/F (dur is the F-scaled window).
-static inline void armSSFOff(rx_solving_options_ind *ind, int id, double dur,
-                             double t0, double xout, double *yp) {
-  if (!_rxEsActive || ind->whI != EVIDF_INF_RATE || dF == NULL) return;
-  double f = getAmt(ind, id, ind->cmt, 1.0, xout, yp);
-  if (f == 0.0) return;
-  _esSSFOffCmt = ind->cmt;
-  _esSSFDur = dur / f;
-  _esSSFT0 = t0;
+// The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
+// the previous regimen's pending stops, so each armed dose is kept in this table
+// and handle_evid loads the one that pushed the record it handles.
+#define ES_SS_NREG 8
+typedef struct {
+  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
+  double amt, fdur, ft0, f;
+} esSSReg;
+static esSSReg _esSSReg[ES_SS_NREG];
+static int _esSSRegN = 0;
+static int _esSSActive = -1;
+static double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
+static int _esSSdFAllN = 0;
+
+static inline void esSSLiveClear(void) {
+  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
+  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
 }
+
+// Disarm every armed ss dose (keep = 0), or only those with no stop left (keep = 1).
+extern "C" void _esSSClear(int keep) {
+  int k = 0, np = _rxEsNParam;
+  if (keep) {
+    for (int j = 0; j < _esSSRegN; j++) {
+      if (_esSSReg[j].offN <= 0) continue;
+      if (k != j) {
+        _esSSReg[k] = _esSSReg[j];
+        if (_esSSdFAll != NULL && np > 0) {
+          memcpy(_esSSdFAll + k * np, _esSSdFAll + j * np, np * sizeof(double));
+        }
+      }
+      k++;
+    }
+  }
+  _esSSRegN = k;
+  esSSLiveClear();
+}
+
+// Disarm the armed ss doses into cmt (the compartment was turned off).
+extern "C" void _esSSClearCmt(int cmt) {
+  for (int j = 0; j < _esSSRegN; j++) {
+    esSSReg *r = &_esSSReg[j];
+    if (r->durCmt == cmt) r->durCmt = -1;
+    if (r->rateCmt == cmt) r->rateCmt = -1;
+    if (r->fCmt == cmt) r->fCmt = -1;
+    if (r->ddurCmt == cmt) r->ddurCmt = -1;
+  }
+  esSSLiveClear();
+}
+
+// Load the armed ss dose that pushed this extra record into the live markers;
+// 0 (and no live marker) for any other record.
+extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
+  esSSLiveClear();
+  if (ind->idx >= 0) return 0;
+  int i = -1 - ind->idx;
+  for (int j = _esSSRegN; j--;) {
+    esSSReg *r = &_esSSReg[j];
+    if (i < r->idx0 || i >= r->idx1 || r->offN <= 0) continue;
+    _esSSDurOffCmt = r->durCmt; _esSSRateOffCmt = r->rateCmt;
+    _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
+    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
+    _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
+    _esSSdF = _esSSdFAll + j * _rxEsNParam;
+    _esSSActive = j;
+    return 1;
+  }
+  return 0;
+}
+
+// Save the live stop count and markers back to the loaded ss dose.
+extern "C" void _esSSStore(void) {
+  if (_esSSActive < 0) return;
+  esSSReg *r = &_esSSReg[_esSSActive];
+  r->offN = _esSSOffN;
+  r->durCmt = _esSSDurOffCmt; r->rateCmt = _esSSRateOffCmt;
+  r->fCmt = _esSSFOffCmt; r->ddurCmt = _esSSDDurOffCmt;
+  esSSLiveClear();
+}
+
+// Arm the marker of the pushed steady-state stops of an infusion (kind of its ON
+// record infBixds) for the records handleSS() pushed since extraN0: a fixed rate
+// (F moves the stop t0 + F*D, raw D = dur/F, dur the F-scaled window), a fixed
+// duration, a modeled dur() or a modeled rate().  handle_evid applies each stop's
+// sensitivity jump; the count is the number of pushed stops (negative rates).
+// number of stops (negative rates) into cmt among the extra doses from extraN0
+static inline int esSSCountOffs(rx_solving_options_ind *ind, int cmt, int extraN0) {
+  int n = 0;
+  for (int j = extraN0; j < ind->extraDoseN[0]; j++) {
+    int w, c, w100, wI, w0;
+    getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
+    if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
+  }
+  return n;
+}
+
+// Make room for one more armed ss dose with np-wide dF rows; 0 on failure.
+static inline int esSSRegReserve(int np) {
+  if (_esSSdFAllN != np) {
+    // the rows are np wide: a new width starts an empty table
+    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
+                                         (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
+    if (tmp == NULL) return 0;
+    _esSSdFAll = tmp;
+    _esSSdFAllN = np;
+    _esSSRegN = 0;
+  }
+  // a full table drops the oldest armed dose
+  if (_esSSRegN == ES_SS_NREG) {
+    memmove(_esSSReg, _esSSReg + 1, (ES_SS_NREG - 1) * sizeof(esSSReg));
+    memmove(_esSSdFAll, _esSSdFAll + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
+    _esSSRegN--;
+  }
+  return 1;
+}
+
+// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
+static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  for (int p = 0; p < np; p++) dFr[p] = 0.0;
+  if (dF == NULL || cmt >= ns || np <= 0) return 1;
+  double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  if (fb == NULL) return 0;
+  dF(id, xout, yp, fb);
+  for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  free(fb);
+  return 1;
+}
+
+static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                             int extraN0, double dur, double t0, double xout,
+                             double *yp) {
+  if (!_rxEsActive) return;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
+  int n = esSSCountOffs(ind, cmt, extraN0);
+  if (n == 0) return;
+  int np = _rxEsNParam;
+  if (!esSSRegReserve(np)) return;
+  int k = _esSSRegN;
+  esSSReg *r = &_esSSReg[k];
+  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
+  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  r->offN = n;
+  r->idx0 = extraN0;
+  r->idx1 = ind->extraDoseN[0];
+  r->amt = ind->curDoseS[cmt];
+  r->f = f;
+  r->fdur = f != 0.0 ? dur / f : 0.0;
+  r->ft0 = t0;
+  _esSSRegN++;
+}
+
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
 // (`_rxode2_setEventSensNParam3`) rather than widening `_rxEsNParam`
 // dims -- same rationale as `_rxEsUseCalcJac`'s dedicated setter (added
@@ -1618,13 +1774,6 @@ extern "C" void rxJacSrcSet(SEXP trans) {
   if (TYPEOF(trans) != STRSXP || Rf_length(trans) < 4) return;
   rxJacSrcDydt = (t_dydt) R_GetCCallable(CHAR(STRING_ELT(trans, 0)),
                                          CHAR(STRING_ELT(trans, 3)));
-}
-
-// the model a driver's c_dydt integrates, as the caller named it (the keep store's key): rxSolve_() may
-// have replaced it by its Jacobian model
-static inline t_dydt rxDydtSource(t_dydt f) {
-  if (f != dydt) return f;
-  return rxJacSrcDydt != NULL ? rxJacSrcDydt : dydt_global;   // `dydt` dispatches to the installed model
 }
 
 // The analytic Jacobian of c_dydt, or NULL (a finite difference of c_dydt):
@@ -2478,11 +2627,7 @@ bool rkContRecOn(void);
 extern std::atomic<int> _rkContModeA;   // the mode flag, tested inline: a plain solve never calls into the hooks
 static inline bool rkContRec(void) { return _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContRecOn(); }
 int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx);
-bool rkContKeepArmed(void);
-bool rkContReplay(int *neq, double xp, double xout, double *yp);
-int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, int n, int *stOut);
-void rkContLsDone(int stIn, int stOut, const double *yp, double t, double tout, double tcrit, int n);
+bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind);
 bool rkContNative(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
@@ -2496,21 +2641,8 @@ void rkContDoseState(rx_solving_options_ind *ind, double t);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
 // the record loops' hooks, each a no-op when the subject is not recorded
-void rkContDopModelSet(t_dydt m);
-t_dydt rkContDopModel(void);
-// clears the model ind_dop named on every exit
-struct rkContDopModelScope {
-  bool on = false;
-  void set(t_dydt m) { on = true; rkContDopModelSet(m); }
-  ~rkContDopModelScope() { if (on) rkContDopModelSet(NULL); }
-};
-// the subject of ind (its solve id) and the model its record loop integrates (kind 2 liblsoda: the installed
-// model; kind 0: the one ind_dop named, else the installed model), as the keep store keys them
 static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
-  rx_solve *rx = getRxSolve_();
-  const ptrdiff_t sid = ind - rx->subjects;
-  const t_dydt m = kind == 0 && rkContDopModel() != NULL ? rkContDopModel() : dydt;
-  const bool on = rkContBegin(op, ind, kind, sid >= 0 && sid < INT_MAX ? (int)sid : -1, rxDydtSource(m), rx);
+  const bool on = rkContBegin(op, ind, kind);
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
 }
@@ -3871,17 +4003,22 @@ static thread_local double _lsSsBolusIi = 0.0;
 static thread_local int    _lsSsCmt = -1;
 static thread_local double _lsSsDur = 0.0, _lsSsDur2 = 0.0, _lsSsRate = 0.0, _lsSsRate2 = 0.0;
 static thread_local double _lsSsT = 0.0;       // time the snapshot's steady state was established
+static thread_local int    _lsSsIdx = -1;      // ... and its record (the ss solve's clock)
+static thread_local int    _lsSsNi = 2;        // ... and the newind the ss solve saw
 static thread_local int    _lsSsFixed = 0;     // _adjSSinfFixed / _adjSSinfFixW of the snapshot
 static thread_local double _lsSsFixW = 0.0;
 static thread_local double _lsSsFixW2 = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
-static inline void lsAdjSnapshotSs(double t, const double *yp, int n) {
+static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
   if (_lsSsKind == 0 && est) _lsSsT = t;
-  if (est && t == _lsSsT) rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
+  if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
+    rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
+    _lsSsIdx = rec; _lsSsNi = ni;
+  }
   if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
     _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
@@ -4703,7 +4840,6 @@ void handleSS(int *neq,
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
-  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1;   // forward eventSens: disarm the modeled ss off markers
   int j;
   int doSS2=0;
   int doSSinf=0;
@@ -4741,6 +4877,11 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
+    // forward eventSens: a new ss dose disarms the previous ones' pending stops,
+    // except that ss = 2 keeps them (as it keeps the stops themselves)
+    if (_rxEsActive) {
+      _esSSClear((ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) && !rx->ss2cancelAllPending);
+    }
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
       doSS2=1;
@@ -5036,6 +5177,7 @@ void handleSS(int *neq,
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
+    int extraN0 = ind->extraDoseN[0];   // the stops pushed below start here
     if (isRateDose) {
       startTimeD = getTime_(ind->idose[infSixds], ind);
       regEvid = getEvidClassic(ind->cmt+1, rateOn, rateOn, 0.0, 0.0, 1, 0);
@@ -5545,9 +5687,6 @@ void handleSS(int *neq,
           // but the re-expressed fixed-rate OFF below (extraEvid) will not remove
           // it or apply the moving-boundary jump.  Arm the marker so handle_evid
           // runs the MODEL_DUR_OFF sens logic at that off (modeled dur only).
-          if (_rxEsActive && ind->whI == EVIDF_MODEL_DUR_ON) _esSSDurOffCmt = ind->cmt;
-          if (_rxEsActive && ind->whI == EVIDF_MODEL_RATE_ON) _esSSRateOffCmt = ind->cmt;
-          armSSFOff(ind, id, dur, startTimeD, xout, yp);
           pushDosingEvent(startTimeD+dur,
                           rateOff, extraEvid, ind);
           // lag == overIi*ii: the infusion above is the earliest arriving dose;
@@ -5572,6 +5711,7 @@ void handleSS(int *neq,
       }
     }
     ind->ssTime = NA_REAL;
+    if (isRateDose && !doSSinf) armSSOffs(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp);
     if (doSS2){
       // Publish the new-regimen steady state Y_ss_new (yp before adding back the
       // saved pre-ss2 state) for the adjoint superposition term.
@@ -6063,7 +6203,7 @@ static inline double rxLsodaTcrit(rx_solving_options_ind *ind, int i, double xp,
 // the solver stops at it and a delay() history never runs past one.  For a
 // delay() model, if a step fails on the history from before a delay
 // breakpoint (a kink in the solution), restart there once.
-static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t,
+static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
                               double tout, double tcrit, rx_solving_options_ind *ind) {
   ctx->opt->itask = 4;
   ctx->opt->tcrit = tcrit;
@@ -6077,20 +6217,6 @@ static inline void rxLsodaTo0(struct lsoda_context_t *ctx, double *yp, double *t
     ctx->state = 1;
     lsoda(ctx, yp, t, tout);
   }
-}
-
-// the call of rxLsodaTo0 as the continuous adjoint's history sees it: replayed from the kept solve of the
-// subject, or solved and (a plain keep solve) kept
-static inline void rxLsodaTo(struct lsoda_context_t *ctx, double *yp, double *t,
-                             double tout, double tcrit, rx_solving_options_ind *ind) {
-  if (!rkContRec()) { rxLsodaTo0(ctx, yp, t, tout, tcrit, ind); return; }
-  const int st0 = ctx->state;
-  int st1 = st0;
-  const int r = rkContLsReplay(st0, yp, t, tout, tcrit, ctx->neq, &st1);
-  if (r == 1) { ctx->state = st1; return; }
-  if (r == 2) ctx->state = 1;   // a replay that stopped: lsoda restarts from this point
-  rxLsodaTo0(ctx, yp, t, tout, tcrit, ind);
-  rkContLsDone(st0, ctx->state, yp, *t, tout, tcrit, ctx->neq);
 }
 
 // The stop time (tcrit, with itask 4) an lsoda-family solver integrates
@@ -6560,7 +6686,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, yp, neq[0]); }
+        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;
@@ -8116,7 +8242,6 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
                           double h0, double *hNext) {
   if (!rkContRec() || ind->delayHistOn)
     return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  if (rkContReplay(neq, xp, xout, yp)) { *hNext = 0.0; return 1; }
   rkContSegBegin(neq, c_dydt, xp, yp);
   const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
   rkContSegEnd(xout, yp);
@@ -8137,7 +8262,7 @@ static inline int rxBaseMethod(rx_solving_options *op) {
 // loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
 // loop (Nordsieck history)
 static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && (rkContSeeded() || rkContKeepArmed());
+  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContSeeded();
 }
 // the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
 static inline bool rxUseGenericLoop(rx_solving_options *op) {
@@ -9282,18 +9407,15 @@ extern "C" void ind_dop(rx_solve *rx, int solveid,
   // The dense segment path is dop853 + ros4; a composite with any other
   // primary uses the non-dense record loop (rxData.cpp clears useDense for it).
   // the dense path has no tte() hook
-  rkContDopModelScope _dopModel;
-  if (_rkContModeA.load(std::memory_order_relaxed) != 0) _dopModel.set(c_dydt);   // the keep store's model key
   if (op->useDense && (op->stiff2 <= 0 || op->stiff == 0) && rxTteN() + rxCrossN() == 0)
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
   else
     ind_dop0(rx, op, solveid, neq, c_dydt, u_inis);
 }
 
-// the dense dop853 loop: dense output without tte(); it has no history hooks, so an armed keep store records
-// through the plain one
+// the dense dop853 loop: dense output without tte()
 static inline bool rxUseDenseLoop(rx_solving_options *op) {
-  return op->useDense && rxTteN() + rxCrossN() == 0 && !rkContKeepArmed();
+  return op->useDense && rxTteN() + rxCrossN() == 0;
 }
 void par_dop(rx_solve *rx){
   rx_solving_options *op = rx->op;

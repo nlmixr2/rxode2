@@ -68,6 +68,7 @@ rxTest({
       "rxcauchy",
       "rxexp",
       "rxnorm",
+      "tend",
       "tfirst",
       "tfirst0",
       "tlast",
