@@ -1621,14 +1621,16 @@
       }
       .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
       for (.nm in names(.tc)) {
-        .on <- sub("\\(NaN\\)$", "()", sub("^(tad|tafd)0", "\\1On", .nm))
-        .x <- paste0(
-          .x,
-          " + (",
-          .rxEventSensFromSE(.rxTlD(.fSym, .tc[[.nm]])),
-          ") * ",
-          .on
-        )
+        .d <- .rxEventSensFromSE(.rxTlD(.fSym, .tc[[.nm]]))
+        if (.d == "0") {
+          next
+        }
+        # rxFromSE() maps a reserved state name (rx_SymPy_Res_e) back; the
+        # branch keeps a d(f)/d(tad0) singular at 0 (tad0^0.5) from giving
+        # Inf*0 before the first dose
+        .call <- .tc[[.nm]]
+        .on <- sub("^(tad|tafd)0", "\\1On", rxFromSE(.call)) # NSE: a plain variable
+        .x <- paste0(.x, " + (", .on, " != 0.0 ? (", .d, ") : 0.0)")
       }
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)

@@ -2591,6 +2591,47 @@ rxTest({
     }
   })
 
+  test_that("second-order moving-lag time partial of tad0(): reserved state name, singular before the first dose", {
+    pars <- c(tka = log(1.1), tlag = log(0.4), eta_lag = 0)
+    # a state named e (rx_SymPy_Res_e in symengine) reading tad0(e), and
+    # tad0(x)^0.5 of a never-dosed x (d/d(tad0) is Inf at 0, the time partial 0)
+    .ode <- "
+      ka <- exp(tka)
+      alag(e) <- exp(tlag + eta_lag)
+      d/dt(e) <- -ka * e * (1 + 0.1 * tad0(e))
+      d/dt(x) <- 0
+      d/dt(central) <- ka * e - 0.2 * central - 0.01 * tad0(x)^0.5 * central"
+    .p <- "eta_lag"
+    m2 <- rxode2(.ode, calcSens = .p, calcSens2 = .p, eventSens = "jump")
+    m1 <- rxode2(.ode, calcSens = .p, eventSens = "jump")
+    ev <- et(amt = 100, cmt = "e") |> et(seq(0.9, 6, by = 0.7))
+    .sol <- function(m, p) rxSolve(m, ev, p, atol = 1e-12, rtol = 1e-12)
+    s2 <- .sol(m2, pars)
+    .nm <- "rx__sens_central_BY_eta_lag__"
+    .d <- function(h) {
+      pp <- pm <- pars
+      pp["eta_lag"] <- pp["eta_lag"] + h
+      pm["eta_lag"] <- pm["eta_lag"] - h
+      (.sol(m1, pp)[[.nm]] - .sol(m1, pm)[[.nm]]) / (2 * h)
+    }
+    .fd <- (4 * .d(5e-4) - .d(1e-3)) / 3
+    expect_false(anyNA(s2$rx__sens_central_BY_eta_lag_BY_eta_lag__))
+    expect_equal(s2$rx__sens_central_BY_eta_lag_BY_eta_lag__, .fd, tolerance = 1e-5)
+    expect_equal(
+      s2$rx__sens_e_BY_eta_lag_BY_eta_lag__,
+      (function(h) {
+        .g <- function(h) {
+          pp <- pm <- pars
+          pp["eta_lag"] <- pp["eta_lag"] + h
+          pm["eta_lag"] <- pm["eta_lag"] - h
+          (.sol(m1, pp)$rx__sens_e_BY_eta_lag__ - .sol(m1, pm)$rx__sens_e_BY_eta_lag__) / (2 * h)
+        }
+        (4 * .g(h / 2) - .g(h)) / 3
+      })(1e-3),
+      tolerance = 1e-5
+    )
+  })
+
   test_that("a steady-state dose is refused when the sensitivities read a moving dose time", {
     .ode <- "
       ka <- exp(tka + eta_ka)
