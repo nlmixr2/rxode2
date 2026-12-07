@@ -552,7 +552,8 @@
   output time).  Before, the next call reset the switch flag, so the solve
   went on with the BDF Newton iteration but kept the Adams coefficients
   until the next order change or restart; `method = "liblsoda"` now agrees
-  with `method = "lsoda"` (Fortran LSODA) to roundoff in that case.
+  with `method = "lsoda"` (Fortran LSODA) to roundoff in that case.  A
+  pending switch is also kept when the step is shortened to reach `tcrit`.
 - Forward event sensitivities (`eventSens = "jump"`) of a steady-state
   (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
   `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now

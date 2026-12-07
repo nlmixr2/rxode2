@@ -704,10 +704,9 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		   and is to check stop conditions before taking a step.
 		 */
 		if (ctx->state == 2 || ctx->state == 3) {
-			/* a method switch decided on the last step of the previous call is completed now (Fortran LSODA keeps
-			   JSTART = -1 in common; here jstart is local, so without this the switch kept the old method's
-			   coefficients: Adams coefficients with the BDF Newton iteration) */
-			jstart = _rxC(meth) != _rxC(mused) ? -1 : 1;
+			/* Fortran LSODA keeps JSTART in common: a switch decided on the last step of the previous call stays
+			   pending (-1), and state 3 keeps the -1 set above */
+			if (ctx->state == 2) jstart = _rxC(meth) != _rxC(mused) ? -1 : 1;
 			_rxC(nslast) = _rxC(nst);
 			switch (itask) {
 				case 1:
@@ -752,7 +751,8 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					if ((tnext - tcrit) * _rxC(h) <= 0.)
 						break;
 					_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
-					if (ctx->state == 2)
+					/* -1 (pending switch or state 3) already rescales the history for the new h */
+					if (ctx->state == 2 && jstart >= 0)
 						jstart = -2;
 					break;
 			}		/* end switch   */
@@ -881,7 +881,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 						if ((tnext - tcrit) * _rxC(h) <= 0.)
 							continue;
 						_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
-						jstart = -2;
+						if (jstart >= 0) jstart = -2; /* keep a switch decided on this step */
 						continue;
 					}
 				}	/* end if ( itask == 4 )   */
