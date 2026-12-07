@@ -23,7 +23,7 @@ static inline int handleFunctionDosenum(transFunctions *tf) {
 }
 
 // tend(): the largest time among the current subject's records
-// (ind->tend, set in iniSubjectFinish())
+// (ind->tend, set in iniSubject())
 static inline int handleFunctionTend(transFunctions *tf) {
   if (!strcmp("tend", tf->v)) {
     int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;

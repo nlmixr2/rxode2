@@ -93,6 +93,22 @@ rxTest({
     expect_true(all(s$tm == 12))
   })
 
+  test_that("tend() keeps the solve-pass value when tte() re-times records", {
+    .f <- function() {
+      ini({
+        lambda <- 0.5
+      })
+      model({
+        haz <- lambda
+        te <- tend()
+        ev ~ tte(haz, maxEventNumber = 1)
+      })
+    }
+    .s <- withr::with_seed(1, as.data.frame(rxSolve(.f(), et(c(0, 30)) |> et(id = 1:20))))
+    expect_true(any(.s$time < 30 & .s$sim == 1))
+    expect_true(all(.s$te == 30))
+  })
+
   test_that("a plain variable named tend still loads into symengine", {
     expect_error(rxS("tend <- 3\nx <- tend*k", TRUE), NA)
   })

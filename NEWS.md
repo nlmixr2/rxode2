@@ -3,8 +3,9 @@
 ## New features
 
 - New model function `tend()` gives the largest time among the current
-  subject's records (doses, observations, `addl` repeats, infusion stops and
-  `evid` 2/3 records), so a model can read the end of the subject's timeline
+  subject's records as given (doses, observations, `addl` repeats, the stops of
+  fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
+  stops or `mtime()` times), so a model can read the end of the subject's timeline
   without a covariate column.  It is constant for the subject and has zero
   derivative with respect to the parameters (#2136).
 - `method = "ros4"` factors and solves its stage matrix with a small

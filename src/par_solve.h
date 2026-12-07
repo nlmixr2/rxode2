@@ -228,7 +228,8 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) continue;
       }
       double t = ind->all_times[i];
-      if (ISNA(tend) || t > tend) tend = t;
+      if (ISNAN(t)) continue;
+      if (ISNAN(tend) || t > tend) tend = t;
     }
     ind->tend = tend;
   }
@@ -276,8 +277,9 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linSSbolusCmt=0;
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
-    // before u_inis() and mtime(), which may read tend()
-    iniSubjectTend(ind);
+    // before u_inis() and mtime(), which may read tend(); the output pass
+    // keeps the solve pass's value (tte re-times records in place)
+    if (inLhs == 0 || op->neq == 0 || ISNAN(ind->tend)) iniSubjectTend(ind);
     _setIndPointersByThread(ind);
     // This individual's sticky tolerance factor, applied to the thread-local
     // tolerance arrays.  Derived from the solve's base tolerances

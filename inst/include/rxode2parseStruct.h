@@ -644,7 +644,7 @@ struct rx_solving_options_ind_s {
   double  linCmtIni[RX_LINCMT_ORIGIN_MAX];
   // tend(): the largest time among the subject's records as given (addl
   // repeats included; pushed doses, modeled infusion stops and mtime records
-  // excluded), set in iniSubjectFinish(); NA with no records.
+  // excluded), set in iniSubject() on the solve pass; NA with no records.
   double  tend;
 };
 
