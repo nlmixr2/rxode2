@@ -1054,6 +1054,13 @@
 
 ### Solving
 
+- With the default `hmax = NA`, `method = "liblsoda"` (the default),
+  `"liblsodaadj"` and `"cvode"` cap the step at the subject's own mean time
+  difference (plus `hmaxSd` standard deviations), as the other methods do,
+  instead of the mean over every subject in the data.  A subject's solution no
+  longer changes when other subjects are added to or removed from the data,
+  and `hmaxSd` now applies to these methods; default `liblsoda` and `cvode`
+  solves of multi-subject data change slightly (#2120).
 - `rxSolve(file=, parallel=)` now sends each `mirai` task only its own chunk's
   events, parameters and residual draws, and keeps at most two chunks per
   daemon in flight, instead of sending every task (and the task function's
