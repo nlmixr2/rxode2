@@ -122,7 +122,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
     yp = getSolve(0);
     cvode_ctx = cvode_ctx_create(neqOde, yp, atol_ptr, rtol,
                                  xp, op->HMIN,
-                                 op->hmax2 > 0.0 ? op->hmax2 : 0.0,
+                                 rxIndHmax(ind),
                                  op->mxstep, cvode_rhs_trampoline,
                                  (void *)neq, cvodeLinSolver);
     if (!cvode_ctx) {

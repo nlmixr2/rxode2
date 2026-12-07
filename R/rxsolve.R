@@ -219,8 +219,9 @@
 #'
 #' @param hmax The maximum absolute step size allowed.  When
 #'   `hmax=NA` (default), uses the average difference +
-#'   hmaxSd*sd in times and sampling events. The `hmaxSd` is a user
-#'   specified parameter and which defaults to zero.  When
+#'   hmaxSd*sd in times and sampling events of each subject, so a
+#'   subject's solution does not depend on the other subjects in the data.
+#'   The `hmaxSd` is a user specified parameter and which defaults to zero.  When
 #'   `hmax=NULL` rxode2 uses the maximum difference in times in
 #'   your sampling and events.  The value 0 is equivalent to infinite
 #'   maximum absolute step size.
@@ -3917,6 +3918,21 @@ rxSolveCacheEnv$.order <- character()
   length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
 }
 
+# Stops a solve whose event table has no rows, with the error the event
+# translation gives, before the memory estimate (the max() of no subjects) and
+# the nesting expansion (a model with no levels for an occasion) read it.
+# `events` is the prepared event table, never an `et()`; `params` is read
+# instead when it holds the event table, as `rxSolve_()` takes it.  An `et()`
+# is left in `params` only when `events` is an event table too (a lone one is
+# moved into `events`), and then `events` is checked.
+.rxSolveStopEmptyEvents <- function(params, events) {
+  .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
+  if ((is.data.frame(.ev) || is.matrix(.ev)) && NROW(.ev) == 0L) {
+    stop("no rows in event table or input data", call. = FALSE)
+  }
+  invisible(NULL)
+}
+
 #' @rdname rxSolve
 #' @export
 rxSolve.default <- function(
@@ -5071,6 +5087,8 @@ rxSolve.default <- function(
   if (!is.null(.ctl$file)) {
     return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
   }
+  # after the chunked solve, which gives an empty result for an empty table
+  .rxSolveStopEmptyEvents(params, .eventsForSolve)
 
   if (is.null(.ctl$file) && !.serializeInput && .setupOnly == 0L) {
     .nStud <- if (is.null(.ctl$nStud)) 1 else as.numeric(.ctl$nStud)
