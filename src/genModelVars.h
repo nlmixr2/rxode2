@@ -31,13 +31,13 @@ int rxgUsesTime(const char *s);
 // (delay() reads the device history; a past() pre-history does not run there)
 static inline int calcGpuSafe(void) {
   if (!tb.gpu || tb.simflg != 0 || nmtime != 0) return 0;
-  if (tb.evid_ != 0 || tb.linCmt != 0 || foundPast != 0) return 0;
+  if (tb.evid_ != 0 || tb.linCmt != 0 || foundPast != 0 || tb.nCross != 0) return 0;
   return (tb.isMexp == 0 && tb.matn == 0 && tb.matnf == 0);
 }
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,23));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,24));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -73,8 +73,10 @@ static inline SEXP calcSLinCmt(void) {
   scClassify(scEnabled());
   INTEGER(sLinCmt)[22] = scSubjSize();
   scInfoFree();
+  // crossTime()/crossValue() call sites, located by the solver's record loop
+  INTEGER(sLinCmt)[23] = tb.nCross;
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 23));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 24));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -98,6 +100,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 20, Rf_mkChar("gpuSafe"));
   SET_STRING_ELT(sLinCmtN, 21, Rf_mkChar("timeDep"));
   SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
+  SET_STRING_ELT(sLinCmtN, 23, Rf_mkChar("nCross"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);
