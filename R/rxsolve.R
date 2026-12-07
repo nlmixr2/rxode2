@@ -1502,6 +1502,21 @@
 #'   You can call the [eventTable()] methods on the solved object to
 #'   update the event table and resolve the system of equations.
 #'
+#' @section Failed subjects:
+#'
+#' A subject the solver cannot finish (for example a step it cannot take,
+#' `maxsteps` exceeded, or a state that becomes non-finite) has `NA` in all of
+#' its rows, and `rxSolve()` warns "some ID(s) could not solve the ODEs
+#' correctly". This needs an `id`, `sim.id` or `resetno` column in the output
+#' to say which subject failed; even when every subject fails it is a warning,
+#' not an error. When the output has no such column (one subject, one
+#' simulation and no reset) the failure is an error, "could not solve the
+#' system". The per-subject reasons are printed before the warning or error.
+#' There is no option to return `NA` rows for a lone subject; solve it together
+#' with a second subject (for example two rows of `params`) and keep its rows,
+#' or catch the error with [tryCatch()]. A package solving through rxode2's C
+#' interface gets the same answer from `rxDfSolveRefused()`.
+#'
 #' @references
 #'
 #'  "New Scaling and Squaring Algorithm for the Matrix Exponential", by
