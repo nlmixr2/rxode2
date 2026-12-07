@@ -970,8 +970,9 @@ value is 0.</p>
 <dt id="arg-hmax">hmax<a class="anchor" aria-label="anchor" href="#arg-hmax"></a></dt>
 <dd><p>The maximum absolute step size allowed.  When
 <code>hmax=NA</code> (default), uses the average difference +
-hmaxSd*sd in times and sampling events. The <code>hmaxSd</code> is a user
-specified parameter and which defaults to zero.  When
+hmaxSd*sd in times and sampling events of each subject, so a
+subject's solution does not depend on the other subjects in the data.
+The <code>hmaxSd</code> is a user specified parameter and which defaults to zero.  When
 <code>hmax=NULL</code> rxode2 uses the maximum difference in times in
 your sampling and events.  The value 0 is equivalent to infinite
 maximum absolute step size.</p>

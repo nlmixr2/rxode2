@@ -272,9 +272,9 @@ Lets see how this very simple function performs:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">mb</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Unit: milliseconds</span></span>
-<span><span class="co">#&gt;      expr      min        lq     mean   median       uq      max neval</span></span>
-<span><span class="co">#&gt;  withoutC 12.75175 13.747068 21.45480 14.10188 14.99685 639.3482   100</span></span>
-<span><span class="co">#&gt;     withC  9.07617  9.650005 15.37119 10.09062 10.96977 479.2474   100</span></span></code></pre></div>
+<span><span class="co">#&gt;      expr      min       lq     mean   median      uq      max neval</span></span>
+<span><span class="co">#&gt;  withoutC 17.22668 18.68788 27.41412 19.38804 20.4033 720.9320   100</span></span>
+<span><span class="co">#&gt;     withC 11.56313 12.69703 19.27605 13.31607 14.0472 561.9592   100</span></span></code></pre></div>
 <p>The C version is almost twice as fast as the R version. You may have
 noticed the conversion also created C versions of the first derivative.
 This is done automatically and gives not just C versions of function,
@@ -399,7 +399,7 @@ function:</p>
 <span><span class="co">#&gt;         eff &lt;- hill(temax, time, tec50)</span></span>
 <span><span class="co">#&gt;     })</span></span>
 <span><span class="co">#&gt; }</span></span>
-<span><span class="co">#&gt; &lt;environment: 0x63bf41b17ac8&gt;</span></span></code></pre></div>
+<span><span class="co">#&gt; &lt;environment: 0x608c014b1e78&gt;</span></span></code></pre></div>
 <p>When possible, the function is translated to C along with its
 derivatives, just like <code><a href="../reference/rxFun.html">rxFun()</a></code>, but only for this
 model:</p>
@@ -984,7 +984,7 @@ ability to use:</p>
 <span><span class="co">#&gt;             iniDf = .iniDf)</span></span>
 <span><span class="co">#&gt;     }</span></span>
 <span><span class="co">#&gt; }</span></span>
-<span><span class="co">#&gt; &lt;bytecode: 0x63bf3b4e1df0&gt;</span></span>
+<span><span class="co">#&gt; &lt;bytecode: 0x608bf6629e68&gt;</span></span>
 <span><span class="co">#&gt; &lt;environment: namespace:rxode2&gt;</span></span>
 <span></span>
 <span><span class="co"># You can also print the s3 method that is used for this method</span></span>
@@ -994,7 +994,7 @@ ability to use:</p>
 <span><span class="co">#&gt; {</span></span>
 <span><span class="co">#&gt;     eval(fun)</span></span>
 <span><span class="co">#&gt; }</span></span>
-<span><span class="co">#&gt; &lt;bytecode: 0x63bf3ab8eda8&gt;</span></span>
+<span><span class="co">#&gt; &lt;bytecode: 0x608bf5cd1370&gt;</span></span>
 <span><span class="co">#&gt; &lt;environment: namespace:rxode2&gt;</span></span>
 <span><span class="co">#&gt; attr(,"nargs")</span></span>
 <span><span class="co">#&gt; [1] 2</span></span></code></pre></div>
