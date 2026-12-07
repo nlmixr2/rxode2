@@ -14,6 +14,11 @@ test_that(".rxDropDeadLhs() drops assignments overwritten before a read (#2126)"
     .rxDropDeadLhs(c("a=1+b", "a=2+b", "c=a", "a=3+b")),
     c("a=2+b", "c=a", "a=3+b")
   )
+  # linCmt() reads the PK parameters without naming them
+  expect_equal(
+    .rxDropDeadLhs(c("cl=exp(tcl)", "cp=linCmt()", "cl=2*exp(tcl)")),
+    c("cl=exp(tcl)", "cp=linCmt()", "cl=2*exp(tcl)")
+  )
 })
 
 rxTest({
@@ -50,5 +55,10 @@ rxTest({
       )
     )
     expect_equal(sum(grepl("^x=", .s$..lhs)), 2L)
+  })
+
+  test_that("rxS() keeps a PK parameter that linCmt() reads (#2126)", {
+    .s <- rxS("cl <- exp(tcl)\nv <- exp(tv)\ncp <- linCmt()\ncl <- cl*2\n")
+    expect_equal(sum(grepl("^cl=", .s$..lhs)), 2L)
   })
 })

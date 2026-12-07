@@ -2958,7 +2958,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
 #' A backward liveness pass over the `name=expr` lines of `rxS()`'s `..lhs`:
 #' a line is dead when a later line assigns the same name and no line between
 #' them (nor the later line itself) reads it.  Every identifier of a right
-#' hand side counts as a read, so a line that may be read is kept.
+#' hand side counts as a read, so a line that may be read is kept; a
+#' `linCmt()` line reads the model's PK parameters implicitly, so it counts as
+#' reading every variable.
 #'
 #' @param lhs character vector of `name=expr` lines
 #' @return `lhs` without its dead lines
@@ -2982,7 +2984,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .keep[.i] <- FALSE
       next
     }
-    .over <- setdiff(c(.over, .nm[.i]), .reads[[.i]])
+    .over <- if (any(.reads[[.i]] == "linCmt")) {
+      character(0)
+    } else {
+      setdiff(c(.over, .nm[.i]), .reads[[.i]])
+    }
   }
   lhs[.keep]
 }
