@@ -58,7 +58,9 @@ static inline void addLinCmt(nodeInfo ni, char *cmt, int *linCmtErr, int depotCe
   }
   int prop = tb.dprop[tb.id];
 
-  if ((prop & prop0) != 0) {
+  // depot, central and the peripherals take initial amounts (cmt(0)); the
+  // sensitivity and carry states are filled by linCmt() itself
+  if (depotCentral == 0 && (prop & prop0) != 0) {
     sAppend(&sbt2, "'%s(0)', ", cmt);
     if ((linCmtErr[0] & 4) == 0) {
       linCmtErr[0] += 4;
@@ -83,11 +85,7 @@ static inline void addLinCmt(nodeInfo ni, char *cmt, int *linCmtErr, int depotCe
   }
   if (depotCentral == 2) return;
 
-  // All linear sensitivities should not have any properties (except
-  // maybe initial conditions since they depend on initial conditions)
-  /* if ((prop & prop0) != 0) { */
-  /*   sAppend(&sbt2, "'%s(0)', ", cmt); */
-  /* } */
+  // The linear sensitivity and carry states take no properties
   if ((prop & propF) != 0) {
     sAppend(&sbt2, "'f(%s)', ", cmt);
     if ((linCmtErr[0] & 2) == 0) {

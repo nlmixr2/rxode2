@@ -855,6 +855,20 @@ rxode <- rxode2
 ## the indexed one).  Restore the literal name for exactly the indices the
 ## original model declared as literals -- native `THETA[1]` models (whose params
 ## are the indexed form) declare no such literal and are left untouched.
+## In-model dosing calls (bolus(), evid_(), ...) that rxPrune() captured as
+## `rxCaptureId<N>` before the symengine load; put them back into a reassembled
+## model.  collapseModel drops ..lhs, so keep the capture definitions then.
+.rxRestoreDosingLines <- function(s, collapseModel = FALSE) {
+  .restore <- s$..restoreLines
+  if (length(.restore) == 0L) {
+    return(NULL)
+  }
+  if (collapseModel) {
+    .restore <- c(grep("^rxCaptureId[0-9]+=", s$..lhs, value = TRUE), .restore)
+  }
+  .restore
+}
+
 .rxRestoreLiteralThetaEta <- function(txt, params) {
   .lit <- grep("^(THETA|ETA)_[0-9]+_$", params, value = TRUE)
   for (.p in .lit) {
@@ -1094,6 +1108,7 @@ rxGetModel <- function(
             ## the 2nd-order sens compartments (no-op unless rxSolve adds the t0 doses).
             .s$..sens2DelayAlagF,
             .tmp2,
+            .rxRestoreDosingLines(.s, collapseModel),
             .s$..stateInfo["statef"],
             .s$..stateInfo["dvid"],
             ""
@@ -1169,6 +1184,7 @@ rxGetModel <- function(
           .s$..ddt,
           .tmp1,
           .tmp2,
+          .rxRestoreDosingLines(.s, collapseModel),
           .s$..stateInfo["statef"],
           .s$..stateInfo["dvid"],
           ""
@@ -1223,6 +1239,7 @@ rxGetModel <- function(
           .rxPastBaseLinesFromEnv(.s),
           .tmp1,
           .tmp2,
+          .rxRestoreDosingLines(.s, collapseModel),
           .s$..stateInfo["statef"],
           .s$..stateInfo["dvid"],
           ""
@@ -1248,6 +1265,7 @@ rxGetModel <- function(
           .s$..ddt,
           .rxPastBaseLinesFromEnv(.s),
           .tmp2,
+          .rxRestoreDosingLines(.s, collapseModel),
           .s$..stateInfo["statef"],
           .s$..stateInfo["dvid"],
           ""
