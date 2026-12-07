@@ -197,6 +197,7 @@ lhs symbols?
   int spAlloc;
   int *spStack; // open blocks, innermost last
   int spStackN;
+  int nCross; // crossTime()/crossValue() call sites (threshold crossings)
 } symtab;
 
 extern symtab tb;
