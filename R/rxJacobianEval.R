@@ -4,8 +4,9 @@
 #'
 #' @param model rxode2 model, model function or `rxUi`
 #' @return list with the model variables `mv`, default parameters `params`
-#'   (the `ini()` estimates of an `rxUi`, zero etas) and the parameters the
-#'   `rxUi` forces (`rxForcedPars()`) as `forced`
+#'   (the numeric defaults in the model code, then the `ini()` estimates of an
+#'   `rxUi` with zero etas) and the parameters the `rxUi` forces
+#'   (`rxForcedPars()`) as `forced`
 #' @noRd
 .rxJacEvalModel <- function(model) {
   if (is.function(model)) {
@@ -24,9 +25,10 @@
     .forced <- rxForcedPars(model)
   }
   .mv <- rxModelVars(model)
-  if (!is.null(.params)) {
-    .params <- .params[names(.params) %in% .mv$params]
-  }
+  .ini <- .mv$ini
+  .ini <- .ini[names(.ini) %in% .mv$params & !is.na(.ini)]
+  .ini[names(.params)] <- .params
+  .params <- .ini[names(.ini) %in% .mv$params]
   list(mv = .mv, params = .params, forced = .forced)
 }
 
@@ -36,26 +38,34 @@
 #' @param params named parameter values (or a one-row matrix or data frame)
 #'   given by the user
 #' @param model compiled Jacobian model
-#' @return named parameter values, or `NULL` when there are none
+#' @return named numeric parameter values, a one-row data frame when a
+#'   parameter is not numeric (a character covariate), or `NULL` when there
+#'   are none
 #' @noRd
 .rxJacEvalParams <- function(m, params, model) {
   if (is.matrix(params) || is.data.frame(params)) {
     if (NROW(params) != 1L) {
       stop("'params' must be a single parameter set", call. = FALSE)
     }
-    params <- setNames(as.numeric(unlist(params[1, ])), colnames(params))
+    params <- as.list(as.data.frame(params, stringsAsFactors = FALSE))
+  } else if (length(params) > 0L) {
+    checkmate::assertNumeric(params, names = "unique", .var.name = "params")
+    params <- as.list(params)
   }
   if (length(params) > 0L) {
-    checkmate::assertNumeric(params, names = "unique", .var.name = "params")
+    checkmate::assertNames(names(params), type = "unique", .var.name = "names(params)")
   }
-  .ret <- m$params
+  .ret <- as.list(m$params)
   .ret[names(params)] <- params
-  .ret[names(m$forced)] <- m$forced
+  .ret[names(m$forced)] <- as.list(m$forced)
   .ret <- .ret[names(.ret) %in% rxModelVars(model)$params]
   if (length(.ret) == 0L) {
     return(NULL)
   }
-  .ret
+  if (all(vapply(.ret, is.numeric, logical(1)))) {
+    return(unlist(.ret))
+  }
+  as.data.frame(.ret, stringsAsFactors = FALSE)
 }
 
 #' Symbolic ODE-state Jacobian of a model
@@ -141,7 +151,9 @@
       paste0("the Jacobian model could not be compiled (", conditionMessage(e), ")")
     }
   )
-  assign(.key, .ret, envir = .rxJacEvalCache)
+  if (!is.character(.ret)) {
+    assign(.key, .ret, envir = .rxJacEvalCache)
+  }
   .ret
 }
 

@@ -45,6 +45,21 @@ rxTest({
     expect_equal(j["y", "x"], 0)
     expect_equal(j["y", "y"], -1)
     expect_error(rxJacobianEval(m, params = c(k = 2), inits = c(z = 1)))
+    d <- rxode2({
+      k <- 1
+      d/dt(x) <- -k * x
+    })
+    expect_equal(rxJacobianEval(d)[1, 1], -1)
+    expect_equal(rxJacobianEval(d, params = c(k = 2))[1, 1], -2)
+    cv <- rxode2({
+      k <- 1
+      kk <- k * (SEX == "male") + 2 * k * (SEX != "male")
+      d/dt(x) <- -kk * x
+    })
+    expect_equal(
+      suppressWarnings(rxJacobianEval(cv, params = data.frame(SEX = "female")))[1, 1],
+      -2
+    )
   })
 
   test_that("rxJacobianEval() gives a message without a Jacobian", {
