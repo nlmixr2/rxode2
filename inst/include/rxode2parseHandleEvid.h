@@ -2628,6 +2628,7 @@ static inline int handle_evid(int evid, int neq,
       cancelRunningExtraInfusionStops(ind, cmt, xout);
       if (_rxEsActive && _esSSDurOffCmt == cmt) _esSSDurOffCmt = -1;
       if (_rxEsActive && _esSSRateOffCmt == cmt) _esSSRateOffCmt = -1;
+      if (_rxEsActive && _esSSFOffCmt == cmt) _esSSFOffCmt = -1;
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer
@@ -3018,6 +3019,24 @@ static inline int handle_evid(int evid, int neq,
             free(_esFB);
           }
         }
+      }
+      // Fixed-rate ss infusion re-expressed by solveSSinf: the stop-moved-by-F
+      // jump above skips ss (no paired start record), so apply it from the
+      // handleSS marker: [S] = rate*D*dF/dp with D = amt/rate read at the start.
+      if (_esSSFOffCmt == cmt && tmp < 0.0 && _rxEsActive && _rxEsNParam > 0 &&
+          cmt < _rxEsNState && _rxEsNState * (1 + _rxEsNParam) <= neq && dF != NULL) {
+        int _ns = _rxEsNState, _np = _rxEsNParam;
+        double *_esFB = (double*) rxMemCalloc(fixed, (size_t)_ns * _np, sizeof(double));
+        if (_esFB != NULL) {
+          dF(id, _esSSFT0, yp, _esFB);
+          for (int _p = 0; _p < _np; _p++) {
+            yp[_ns + _p * _ns + cmt] += -tmp * _esSSFDur * _esFB[cmt * _np + _p];
+          }
+          free(_esFB);
+        }
+        _esWinA = _esSSFDur;
+        _esTF = _esSSFT0;
+        _esSSFOffCmt = -1;
       }
       // Forward eventSens fix (modeled dur() STEADY STATE): solveSSinf re-expresses
       // a modeled dur ss infusion as this fixed-rate INF_RATE window, so the
