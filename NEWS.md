@@ -2,6 +2,12 @@
 
 ## New features
 
+- `linCmt()` models take initial amounts on the depot, central and peripheral
+  compartments (`cmt(0)`), fixed (`central(0) <- 50`) or depending on the
+  parameters (`central(0) <- c0*v`), and match their ODE twins (#1843).  Each
+  subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
+  them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
+  gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
