@@ -2719,9 +2719,12 @@
   if (is.null(.map2) || nrow(.map2) == 0L) {
     return(invisible(NULL))
   }
-  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror
+  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror;
+  ## only pairs whose mirror the grid can hold count (a `calcSens2` subset of
+  ## `calcSens` gives a full rectangular grid without one, #2138)
   .key <- paste(.map2$state, .map2$p, .map2$q)
-  if (all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+  .mir <- .map2$p %in% .map2$q & .map2$q %in% .map2$p
+  if (all(paste(.map2$state, .map2$q, .map2$p)[.mir] %in% .key)) {
     return(invisible(NULL))
   }
   .what <- NULL
