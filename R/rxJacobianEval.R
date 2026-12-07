@@ -50,6 +50,14 @@
   paste0("rx__jac_", jac$i, "_", jac$j, "__")
 }
 
+# Functions whose value at a point depends on the solve's history, so a frozen
+# single-record solve cannot evaluate them
+.rxJacEvalHistoryRe <- paste0(
+  "\\b(delay|past|tad|tad0|tafd|tafd0|tlast|tlast0|tfirst|tfirst0|",
+  "podo|podo0|dose|dose0|dosenum|transit|lag|lag0|lead|lead0|diff|diff0|",
+  "first|last)[(]"
+)
+
 #' Compiled model that outputs the Jacobian entries as lhs
 #'
 #' @param mv model variables
@@ -67,13 +75,15 @@
   if (!is.null(.ret)) {
     return(.ret)
   }
-  if (frozen && any(grepl("\\b(delay|past)[(]", jac$expr))) {
-    return("the Jacobian depends on delayed states; use rxStiffness() along a solved trajectory")
+  if (frozen && any(grepl(.rxJacEvalHistoryRe, jac$expr))) {
+    return(paste(
+      "the Jacobian depends on delayed states, dosing history or earlier records;",
+      "use rxStiffness() along a solved trajectory"
+    ))
   }
   .jacLines <- paste0(.rxJacEvalLhs(jac), "=", jac$expr, ";")
   if (frozen) {
     .txt <- c(
-      if (length(mv$params) > 0L) paste0("param(", paste(mv$params, collapse = ","), ");"),
       paste0("d/dt(", jac$state, ")=0;"),
       .jacLines
     )
@@ -113,7 +123,8 @@
 #'
 #' Evaluates the symbolic Jacobian `df(state)/dy(state)` of the ODE
 #' right-hand side at a parameter set, a state and a time. When no symbolic
-#' Jacobian can be calculated (for example a model without ODEs), a message
+#' Jacobian can be evaluated at a point (a model without ODEs, or one whose
+#' Jacobian reads delayed states or the dosing history), a message
 #' gives the reason and `NULL` is returned.
 #'
 #' @param model rxode2 model, model function or `rxUi`

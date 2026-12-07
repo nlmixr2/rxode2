@@ -26,7 +26,8 @@ available
 \description{
 Evaluates the symbolic Jacobian \code{df(state)/dy(state)} of the ODE
 right-hand side at a parameter set, a state and a time. When no symbolic
-Jacobian can be calculated (for example a model without ODEs), a message
+Jacobian can be evaluated at a point (a model without ODEs, or one whose
+Jacobian reads delayed states or the dosing history), a message
 gives the reason and \code{NULL} is returned.
 }
 \examples{

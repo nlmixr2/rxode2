@@ -45,6 +45,12 @@ rxTest({
     expect_equal(j["y", "x"], 0)
     expect_equal(j["y", "y"], -1)
     expect_error(rxJacobianEval(m, params = c(k = 2), inits = c(z = 1)))
+    fa <- rxode2({
+      d/dt(a) <- -k * a
+      f(a) <- fa
+      alag(a) <- la
+    })
+    expect_equal(rxJacobianEval(fa, params = c(k = 2))[1, 1], -2)
     tv <- rxode2({
       kel <- kel0 * exp(-0.1 * t)
       d/dt(x) <- -kel * x
@@ -80,6 +86,15 @@ rxTest({
       d/dt(x) <- -k * x * delay(x, 1)
     })
     expect_message(j <- rxJacobianEval(dde, params = c(k = 1)), "delayed states")
+    expect_null(j)
+    tr <- rxode2({
+      d/dt(depot) <- -ka * depot * tad(depot)
+      d/dt(cen) <- ka * depot - k * cen
+    })
+    expect_message(
+      j <- rxJacobianEval(tr, params = c(ka = 1, k = 0.1)),
+      "dosing history"
+    )
     expect_null(j)
   })
 })
