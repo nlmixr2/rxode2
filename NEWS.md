@@ -564,6 +564,25 @@
   covariate or a model reading `t` the solution and its sensitivities were
   first order in time.  The `dop853s+ros4s` backward also reads its explicit
   steps' stages at their own times now.
+- `liblsoda` now completes a switch between the Adams and BDF methods that it
+  decides on the last step of an `lsoda()` call (the step that reaches an
+  output time).  Before, the next call reset the switch flag, so the solve
+  went on with the BDF Newton iteration but kept the Adams coefficients
+  until the next order change or restart; `method = "liblsoda"` now agrees
+  with `method = "lsoda"` (Fortran LSODA) to roundoff in that case.  A
+  pending switch is also kept when the step is shortened to reach `tcrit`.
+- Second-order event sensitivities (`calcSens2`, `eventSens = "jump"`) of a
+  right-hand side that reads `tad0(x)` or `tafd0(x)` at a dose with a modeled
+  `alag()` are now exact.  Those two stay opaque calls in symengine, so their
+  explicit time derivative (1 once the dose has landed, 0 before the first
+  dose) was missing from the time partial the moving-lag row reads, and the
+  jump at the first dose lacked the `tau_p tau_q d(f)/d(tad0)` term.
+  The added term stays finite before the first dose (`tad0(x)^0.5` of an
+  undosed `x`) and compiles for a compartment named `e`.
+- `calcSens2` on a subset of `calcSens` (a rectangular second-order grid, e.g.
+  `calcSens = c("tlag", "WT")`, `calcSens2 = "tlag"`) is no longer mistaken for
+  a symmetric second-order layout, which refused a modeled `alag()`/`f()`/
+  `rate()`/`dur()` with "symmetric second-order sensitivities".
 - The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
   also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
   and differentiates a steady-state period with the covariates of its dose record,
@@ -577,6 +596,17 @@
   exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
   the steady-state infusion, so the sensitivity wrt the `f()` parameter was
   wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
+- Forward event sensitivities of a steady-state infusion longer than `ii`
+  (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
+  modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
+  windows carried no sensitivity jump or forcing removal.  This holds too for an
+  `ss = 2` dose given while an earlier regimen's stops are pending, and an
+  ordinary infusion stopping inside a steady-state window keeps its `f()` jump.
+- Forward event sensitivities of a steady-state infusion combined with a
+  modeled `alag()` (lagged pushed start/stop pairs, any `dur` relative to `ii`)
+  are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
+  second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
+  lagged infusion close each window as the kind it is.
 - Second-order event ("jump") sensitivities of overlapping modeled-rate or
   modeled-duration infusions into one compartment are exact again: the stop of
   the earlier infusion used the amount of the later one (the last dose into the
