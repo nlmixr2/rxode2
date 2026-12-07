@@ -245,17 +245,18 @@ non-sensitivity models and <code>eventSens = "fd"</code> models use.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Background compiles are off by default.  With
-<code>options(rxode2.compile.async = TRUE)</code>, a caller can open a scope with the
+    <p>Background compiles are on by default (<code>options(rxode2.compile.async = FALSE)</code>
+turns them off).  A caller can open a scope with the
 internal <code>.rxCompileAsyncBegin()</code> and close it with <code>.rxCompileAsyncEnd()</code>;
 inside it a model that needs a C compile is generated as usual but
 <code>R CMD SHLIB</code> runs in the background and <code>rxCompile()</code> returns at once.  The
 library is joined (waited for, loaded, and checked against the model variables
 that were returned) at its first load or bind (a solve, <code><a href="rxDynLoad.html">rxDynLoad()</a></code>,
 <code><a href="rxAssignPtr.html">rxAssignPtr()</a></code>), when the same model is compiled again, and at the end of
-the scope.  <code>options(rxode2.compile.jobs = n)</code> sets how many builds run at
-once (default <code>min(4, getRxThreads())</code>); later ones queue.  The libraries are the
-same files a synchronous build writes.  A failed background build raises the
+the scope.  At most <code>min(3, cores)</code> builds run at once, <code>cores</code> being what
+the caller passes from its control (<code><a href="getRxThreads.html">getRxThreads()</a></code> when it passes none);
+<code>options(rxode2.compile.jobs = n)</code> overrides that.  Later ones queue.  The
+libraries are the same files a synchronous build writes.  A failed background build raises the
 same error and messages as a synchronous one, when it is joined.</p>
     </div>
     <div class="section level2">
@@ -303,7 +304,7 @@ using the <code><a href="https://rdrr.io/r/base/CallExternal.html" class="extern
 <span class="r-in"><span><span class="op">}</span></span></span>
 <span class="r-in"><span><span class="va">dll</span> <span class="op">&lt;-</span> <span class="fu">rxCompile</span><span class="op">(</span><span class="fu"><a href="rxModelVars.html">rxModelVars</a></span><span class="op">(</span><span class="fu">mod</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>, dir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"rxCompile"</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">dll</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_d5d140f9cafed88bdef097b5f93b9201_.so" is loaded and ready to use.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_d85a09ad0184fa3c6c99f0398bac14a8_.so" is loaded and ready to use.</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>

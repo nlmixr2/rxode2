@@ -332,6 +332,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  priorOmega <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  priorOmegaEl <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  priorSigmaEl <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  compileCores <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sys.parent.html" class="external-link">parent.frame</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -1028,6 +1029,13 @@ like NONMEM.</p></dd>
 <dt id="arg-cores">cores<a class="anchor" aria-label="anchor" href="#arg-cores"></a></dt>
 <dd><p>Number of cores used in parallel ODE solving.  This
 is equivalent to calling <code><a href="getRxThreads.html">setRxThreads()</a></code></p></dd>
+
+
+<dt id="arg-compilecores">compileCores<a class="anchor" aria-label="anchor" href="#arg-compilecores"></a></dt>
+<dd><p>Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+<code>min(3, compileCores)</code> build at once.  <code>NULL</code> (default) follows <code>cores</code>,
+so the solving and compiling cores can be set separately.</p></dd>
 
 
 <dt id="arg-covsinterpolation">covsInterpolation<a class="anchor" aria-label="anchor" href="#arg-covsinterpolation"></a></dt>
