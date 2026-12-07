@@ -36,7 +36,8 @@ rxTest({
       .p <- rxPrune(rxGetModel(eval(parse(text = paste0("quote({", txt, "})")))))
       expect_equal(.p, paste0(prune, "\nd/dt(A)=-ka*A*fl"))
       expect_error(rxGetModel(.p), NA)
-      .o <- suppressMessages(rxOptExpr(txt))
+      # the parentheses, not the temporaries an expensive call gets (#1726)
+      .o <- suppressMessages(rxOptExpr(txt, expensive = FALSE))
       expect_equal(.o, paste0(opt, "\nd/dt(A)=-ka*A*fl"))
       expect_error(rxGetModel(.o), NA)
     }
