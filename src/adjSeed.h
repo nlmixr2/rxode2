@@ -71,7 +71,7 @@ static inline rk4sAdjSt &rk4sAdj() { rk4sAdjSt *s = rk4sAdjMine(); return s != N
 
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward solve
 // the callback returns one covector per observation (evid 0) over the base states; the
-// engine writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1.
+// engine writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] to whether it is finite.
 extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok) {
   rk4sAdjSt &A = rk4sAdj();
   A.seedFn = fn; A.seedCtx = ctx; A.seedOut = out; A.seedOk = ok;
@@ -998,15 +998,15 @@ static inline bool rk4sAllFinite(const std::vector<double> &x) {
   }
   return true;
 }
-// asks the K-set callback for the next pass's cover sets (at most seedKMax)
-static inline int rk4sSeedKAsk(rk4sAdjSt &A, int cSub, int pass, int nPrev, std::vector<double> &grad,
+// asks the K-set callback for the next pass's cover sets (at most kMax, the size cover was given)
+static inline int rk4sSeedKAsk(rk4sAdjSt &A, int kMax, int cSub, int pass, int nPrev, std::vector<double> &grad,
                                bool havePair, std::vector<double> &prow, std::vector<double> &porow, int nOut,
                                int nObs, rxAdjVec &tObs, rxAdjVec &zObs, int neq, int nBase, int np,
                                rxAdjVec &cover, rxAdjVec &oseed, int *pairSet) {
   int K = A.seedKFn(cSub, pass, nPrev, nPrev ? grad.data() : NULL, havePair ? prow.data() : NULL,
                     havePair && nOut ? porow.data() : NULL, nObs, tObs.data(), zObs.data(), neq,
                     nBase, np, cover.data(), nOut ? oseed.data() : NULL, pairSet, A.seedKCtx);
-  return K > A.seedKMax ? A.seedKMax : K;
+  return K > kMax ? kMax : K;
 }
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
@@ -1029,7 +1029,7 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   for (int pass = 0;; ++pass) {
     int pairSet = -1;
     std::fill(cover.begin(), cover.end(), 0.0);
-    const int K = rk4sSeedKAsk(A, cSub, pass, nPrev, grad, havePair, prow, porow, nOut, nObs, tObs, zObs,
+    const int K = rk4sSeedKAsk(A, kMax, cSub, pass, nPrev, grad, havePair, prow, porow, nOut, nObs, tObs, zObs,
                                neq, nBase, np, cover, oseed, &pairSet);
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
@@ -1639,7 +1639,7 @@ static int rk4sEulCb(int cSub, int pass, int nPrev, const double *grad, const do
   if (cSub != S.id || np != S.np || nBase != S.nBase) return pass == 0 ? -1 : 0;
   if (pass == 0) {
     if ((size_t)S.nSet * nObs * nBase != S.cov.size()) return -1;
-    S.nObs = nObs; S.ok = 1;
+    S.nObs = nObs;
     rxMemAssign(adjointSweep, S.grad, (size_t)S.nSet * np, R_NaN);
   } else {
     const int p0 = pass - 1;
@@ -1647,7 +1647,7 @@ static int rk4sEulCb(int cSub, int pass, int nPrev, const double *grad, const do
       std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
     if (pair && S.pairOn) rxMemAssign(adjointSweep, S.pair, pair, pair + S.par.size() * (S.par.size() + 1) / 2);
   }
-  if (pass >= nPass) return 0;
+  if (pass >= nPass) { S.ok = 1; return 0; }   // every pass done (a declined solve stops before)
   const int K = S.k[pass];
   std::copy(S.cov.begin() + (size_t)S.koff[pass] * nObs * nBase,
             S.cov.begin() + (size_t)(S.koff[pass] + K) * nObs * nBase, cover);

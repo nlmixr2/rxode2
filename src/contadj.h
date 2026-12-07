@@ -1193,7 +1193,9 @@ struct rkContSweepT {
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    return !B.bad && std::isfinite(z[0]);
+    if (B.bad) return false;
+    for (int i = 0; i < B.nA + B.np; ++i) if (!std::isfinite(z[i])) return false;   // costates and gradients
+    return true;
   }
   // the set's pair row and companion: mode 0 the lean companion (no pair row), 2 the full one, 3 the x-only one
   // when the costate is on the leading states only.  NULL: no pair terms for this set (a costate on rows
