@@ -110,4 +110,28 @@ rxTest({
     )))
     expect_equal(s$..ddt, "d/dt(central)=-0.1*c0")
   })
+  test_that("a d/dt() reads a lagged variable's earlier `~` value before a later reassignment (#2149)", {
+    .pre <- c(
+      "ka = 1.5; cl = 2.7; v = 30; ke = 0.3",
+      "d/dt(depot) = -ka*depot",
+      "d/dt(central) = ka*depot - cl/v*central"
+    )
+    e <- et(amt = 100) |> et(seq(0, 24, by = 2))
+    # the earlier `~` value is inlined into the d/dt()
+    m <- rxode2(paste(c(
+      .pre,
+      "c0 ~ central/v",
+      "d/dt(eff) = ke*(c0 - eff)",
+      "c0 = c0*1.4",
+      "cp = eff + lag(c0)"
+    ), collapse = "\n"))
+    s <- rxS(m)
+    expect_equal(s$..ddt[3], "d/dt(eff)=0.3*(0.0333333333333333*central-eff)")
+    expect_equal(s$..lhs, c("c0=0.0466666666666667*central", "cp=eff+lag(c0)"))
+    m2 <- rxode2(paste(c(.pre[1], s$..lhs, s$..ddt), collapse = "\n"))
+    r1 <- rxSolve(m, e)
+    r2 <- rxSolve(m2, e)
+    expect_equal(r2$eff, r1$eff)
+    expect_equal(r2$cp, r1$cp)
+  })
 })
