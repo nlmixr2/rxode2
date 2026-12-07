@@ -2,6 +2,13 @@
 
 ## New features
 
+- `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.  A non-empty directory that is not an rxode2 cache is left untouched (with a warning) rather than emptied, and a newly created cache no longer reports a spurious "new version of rxode2" clean.
+- `linCmt()` models take initial amounts on the depot, central and peripheral
+  compartments (`cmt(0)`), fixed (`central(0) <- 50`) or depending on the
+  parameters (`central(0) <- c0*v`), and match their ODE twins (#1843).  Each
+  subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
+  them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
+  gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -205,6 +212,14 @@
   linear solver, with the bandwidth taken from which states each `d/dt()`
   depends on; it was an alias of `"dense"` before.  This speeds up large
   method-of-lines PDE grids (#1759).
+- `crossTime(expr, direction)` is the first time `expr` crosses 0, located
+  by root finding on the solved trajectory (for every ODE method), and
+  `crossValue(expr, direction)` is 0 once crossed and `expr` until then, so
+  a threshold-crossing time can be a model prediction (#1774).  The solver
+  watches `expr` while it integrates, so a crossing that returns between two
+  records is still found, and its sensitivities follow the implicit-function
+  rule `-(dg/dp)/(dg/dt)`, so a crossing-time endpoint can be fitted with
+  'nlmixr2' (FOCEi).
 - The model-building piping functions moved here from 'nlmixr2lib':
   absorption (`addDepot()`, `addTransit()`, `addWeibullAbs()`,
   `addZeroOrderAbs()`, `addSecondAbsorption()`, `convertTransitMtt()` and
@@ -560,6 +575,13 @@
 
 ## Bug fixes
 
+- Second-order event ("jump") sensitivities of overlapping modeled-rate or
+  modeled-duration infusions into one compartment are exact again: the stop of
+  the earlier infusion used the amount of the later one (the last dose into the
+  compartment) instead of its own.
+- Sensitivity and Jacobian models (`calcSens`, `calcJac`) no longer drop the
+  in-model dosing calls (`bolus()`, `evid_()`, `infuse()`, ...): the doses were
+  never given, so both the solution and its sensitivities left them out.
 - Forward sensitivities of a modeled `rate()` with two infusions running at
   once in the same compartment now use each infusion's own amount at its stop.
   The stop of the earlier-starting infusion used the amount of the latest
@@ -687,7 +709,10 @@
   `c_dydt` passed to `ind_solve()`, so a solve pool running a different
   (often narrower) model got a silently wrong steady state or, with a wider
   installed model, a heap corruption abort in `dop853`.  This stopped
-  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.
+  nlmixr2est FOCEI fits with steady-state data and `dop853` or `rk4`.  The
+  steady-state steppers (`lsoda`, `ros4`, `ros6`, `backwardEuler`, ...) also
+  no longer take the installed model's analytic Jacobian for such a pool
+  model; they use a finite difference of its right-hand side.
 - In-model random draws (`rxunif()`, `rxnorm()`, `rxpois()`, ...) no longer
   evaluate to 0 while solving: a draw feeding a pushed event (`replace()`,
   `bolus()`, `evid_()`, ...), an `mtime()` or an initial condition is now a
