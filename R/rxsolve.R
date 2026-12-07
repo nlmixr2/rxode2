@@ -1502,6 +1502,28 @@
 #'   You can call the [eventTable()] methods on the solved object to
 #'   update the event table and resolve the system of equations.
 #'
+#' @section Failed subjects:
+#'
+#' A subject the solver cannot finish (for example a step it cannot take,
+#' `maxsteps` exceeded, or a state that becomes non-finite) has `NA` for its
+#' states, and anything computed from them, in every row, and `rxSolve()` warns
+#' "some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+#' converge the inductive linearization" for `method = "indLin"`). This needs
+#' an `id`, `sim.id` or `resetno` column in the output to say which subject
+#' failed; even when every subject fails it is a warning. When the output has
+#' no such column (one subject, one simulation and no reset that restarts
+#' time) the failure is an error, "could not solve the system" ("inductive
+#' linearization did not converge" for `method = "indLin"`). Some failures are
+#' errors with or without these columns: a modeled `alag()`, `rate()`, `dur()`
+#' or `f()` that gives `NA`, a model `method = "vv"` cannot integrate, more
+#' than `maxExtra` `evid_()` pushes, and a duration given with a steady-state
+#' infusion. The per-subject reasons are printed before the warning or error,
+#' unless the most recent `rxode2()` compile ran under [suppressMessages()].
+#' There is no option to return `NA` rows for a lone subject; solve it together
+#' with a second subject (for example two rows of `params`) and keep its rows,
+#' or catch the error with [tryCatch()]. A package solving through rxode2's C
+#' interface gets the same answer from `rxDfSolveRefused()`.
+#'
 #' @references
 #'
 #'  "New Scaling and Squaring Algorithm for the Matrix Exponential", by
