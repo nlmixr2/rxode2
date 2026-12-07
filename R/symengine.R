@@ -2206,7 +2206,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           (!.isNum)
       ) {
         .rxSEassign(.var, .expr, envir)
-      } else if (is.name(x[[2]]) && !is.na(envir$..reassignN[as.character(x[[2]])])) {
+      } else if (.rxSEisReassigned(envir, x[[2]])) {
         # the last constant of a reassigned variable stays symbolic again
         .rxSEassign(.var, symengine::Symbol(.var), envir)
       }
@@ -5660,6 +5660,21 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   invisible()
 }
 
+#' Is the lhs a variable rxS() counted as assigned more than once?
+#'
+#' @param envir the rxS() environment
+#' @param lhs the assignment's lhs
+#' @return `TRUE` or `FALSE`
+#' @author Matthew Fidler
+#' @noRd
+.rxSEisReassigned <- function(envir, lhs) {
+  if (!is.name(lhs)) {
+    return(FALSE)
+  }
+  .n <- envir$..reassignN[as.character(lhs)]
+  length(.n) == 1L && !is.na(.n)
+}
+
 #' Is this a constant assignment of a variable reassigned later?
 #'
 #' With `rxS(doConst = FALSE)` such a constant is bound anyway: the symbol
@@ -5671,14 +5686,11 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
 #' @author Matthew Fidler
 #' @noRd
 .rxSEreassignEarly <- function(envir, lhs) {
-  if (!is.name(lhs) || !isFALSE(envir$..doConst)) {
+  if (!isFALSE(envir$..doConst) || !.rxSEisReassigned(envir, lhs)) {
     return(FALSE)
   }
   .name <- as.character(lhs)
   .n <- envir$..reassignN[.name]
-  if (length(.n) != 1L || is.na(.n)) {
-    return(FALSE)
-  }
   .i <- envir$..reassignSeen[.name]
   (if (is.na(.i)) 0L else .i) + 1L < .n
 }

@@ -40,3 +40,8 @@ rxTest({
     expect_equal(unname(s$..lhs0), c("k=0.1", "ke=0.2", "k=0.5"))
   })
 })
+
+test_that("rxToSE() assigns a constant into an environment rxS() did not build (#2144)", {
+  e <- new.env()
+  expect_error(rxToSE("k=3", envir = e), NA)
+})
