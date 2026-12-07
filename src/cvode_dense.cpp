@@ -27,7 +27,7 @@ static int rxCvodeDelaySegment(void *ctx_ptr, rx_solving_options *op,
     cvode_ctx_dense_reinit(ctx, yp, xp);
     *init = true;
   }
-  double hmax = op->hmax2 > 0.0 ? op->hmax2 : 0.0;
+  double hmax = rxIndHmax(ind);
   if (R_FINITE(ind->delayMinT)) {
     double cap = rxDelayStepCap(ind);
     if (hmax <= 0.0 || cap < hmax) hmax = cap;
@@ -138,7 +138,7 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
     yp = getSolve(0);
     cvode_ctx = cvode_ctx_create(neqOde, yp, atol_ptr, rtol,
                                  xp, op->HMIN,
-                                 op->hmax2 > 0.0 ? op->hmax2 : 0.0,
+                                 rxIndHmax(ind),
                                  op->mxstep, cvode_rhs_trampoline,
                                  (void *)neq, cvodeLinSolver);
     if (!cvode_ctx) {
