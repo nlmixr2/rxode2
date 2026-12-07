@@ -13,15 +13,16 @@
 // step (block forward substitution) instead of the N x N one, N = n (1 + K).
 // The system's Jacobian functor gives the layout (blkN, blkMax; see
 // rxode2_system_ros4_second); each step checks the computed Jacobian has that
-// structure and otherwise, and for every other model, runs Boost's dense
-// ublas LU unchanged.
+// structure; otherwise, and for every other model, the whole system is one
+// block.  The factorization follows ublas::lu_factorize / lu_substitute
+// operation for operation (without their expression templates), so plain
+// solves are bitwise those of Boost's rosenbrock4.
 #ifndef RX_ROS4BLOCK_H
 #define RX_ROS4BLOCK_H
 
 #include <boost/numeric/odeint/stepper/rosenbrock4.hpp>
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
-#include <boost/numeric/ublas/lu.hpp>
 #include <vector>
 #include <cmath>
 #include <cfloat>
@@ -47,7 +48,6 @@ public:
   typedef state_type deriv_type;
   typedef double time_type;
   typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef boost::numeric::ublas::permutation_matrix<size_t> pmatrix_type;
   typedef boost::numeric::odeint::initially_resizer resizer_type;
   typedef rxRosenbrock4Coefficients<double> rosenbrock_coefficients;
   typedef boost::numeric::odeint::stepper_tag stepper_category;
@@ -58,7 +58,7 @@ public:
   const static order_type stepper_order = rosenbrock_coefficients::stepper_order;
   const static order_type error_order = rosenbrock_coefficients::error_order;
 
-  rxRosenbrock4() : m_pm(0), m_n(0), m_blk(false), m_bn(0) {}
+  rxRosenbrock4() : m_n(0), m_bn(0) {}
 
   order_type order() const { return stepper_order; }
 
@@ -71,16 +71,13 @@ public:
     auto &jacobi_func = sys.second;
     const size_t n = x.size();
     resize(n);
-    for (size_t i = 0; i < n; ++i) m_pm(i) = i;
     deriv_func(x, m_dxdt, t);
     jacobi_func(x, m_jac, t, m_dfdt);
     if (jacobi_func.nonAuto) dfdtFd(deriv_func, jacobi_func.ind, x, t, n);
-    m_blk = blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt);
-    if (!m_blk) {
-      // Boost's rosenbrock4 (dense)
-      m_jac *= -1.0;
-      m_jac += 1.0 / m_coef.gamma / dt * boost::numeric::ublas::identity_matrix<value_type>(n);
-      boost::numeric::ublas::lu_factorize(m_jac, m_pm);
+    if (!blockSetup(jacobi_func.blkN, jacobi_func.blkMax, n, dt)) {
+      // one dense block
+      m_bn = n;
+      blockFactor(&m_jac.data()[0], n, n, dt);
     }
     for (size_t i = 0; i < n; ++i)
       m_g1[i] = m_dxdt[i] + dt * m_coef.d1 * m_dfdt[i];
@@ -184,7 +181,6 @@ private:
     rxMemResize(ros4Work, m_g4, n, false); rxMemResize(ros4Work, m_g5, n, false);
     rxMemResize(ros4Work, m_cont3, n, false); rxMemResize(ros4Work, m_cont4, n, false);
     rxMemResize(ros4Work, m_jac, n, n, false);
-    rxMemResize(ros4Work, m_pm, n, false);
   }
 
   // Block layout: N = bn (1 + K), 1 <= K < blkMax, J zero above the diagonal
@@ -227,9 +223,9 @@ private:
       if (p != k)
         for (size_t c = 0; c < bn; ++c) std::swap(m_M[k * bn + c], m_M[p * bn + c]);
       // a zero pivot gives a non-finite stage, which the controller rejects
-      double d = m_M[k * bn + k];
+      double dInv = 1.0 / m_M[k * bn + k]; // as ublas::lu_factorize: dense ros4 stays bitwise
       for (size_t r = k + 1; r < bn; ++r) {
-        double l = m_M[r * bn + k] / d;
+        double l = m_M[r * bn + k] * dInv;
         m_M[r * bn + k] = l;
         if (l != 0.0)
           for (size_t c = k + 1; c < bn; ++c) m_M[r * bn + c] -= l * m_M[k * bn + c];
@@ -290,10 +286,6 @@ private:
 
   // v <- W^{-1} v
   void solve(state_type &v) {
-    if (!m_blk) {
-      boost::numeric::ublas::lu_substitute(m_jac, m_pm, v);
-      return;
-    }
     double *z = &v[0];
     const size_t N = v.size(), bn = m_bn;
     blockLu(z);
@@ -309,7 +301,6 @@ private:
   }
 
   matrix_type m_jac;
-  pmatrix_type m_pm;
   deriv_type m_dfdt, m_dxdt, m_dxdtnew;
   state_type m_g1, m_g2, m_g3, m_g4, m_g5;
   state_type m_cont3, m_cont4;
@@ -317,7 +308,6 @@ private:
   state_type m_x_err;
   const rosenbrock_coefficients m_coef;
   size_t m_n;
-  bool m_blk;
   size_t m_bn;
   std::vector<double> m_M;
   std::vector<size_t> m_piv;
