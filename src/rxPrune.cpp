@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include "rxProtect.h"
+#include "rxPrunePrec.h"
 
 namespace {
 
@@ -147,45 +148,6 @@ int rxPruneStrLevel(rxPruneState &st, SEXP lhs, SEXP val) {
   return 0;
 }
 
-// advances `i` past digits in `x`, returning how many it skipped
-size_t rxPruneSkipDigits(const std::string &x, size_t &i) {
-  size_t start = i;
-  while (i < x.size() && isdigit((unsigned char)x[i])) ++i;
-  return i - start;
-}
-
-// .rxModOperand()'s ^([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$
-bool rxPruneIsNumber(const std::string &x) {
-  size_t i = 0, n = x.size();
-  bool lead = rxPruneSkipDigits(x, i) > 0;
-  bool dot = i < n && x[i] == '.';
-  if (dot) ++i;
-  bool frac = rxPruneSkipDigits(x, i) > 0;
-  if (!lead && !(dot && frac)) return false;
-  if (i < n && (x[i] == 'e' || x[i] == 'E')) {
-    ++i;
-    if (i < n && (x[i] == '-' || x[i] == '+')) ++i;
-    if (rxPruneSkipDigits(x, i) == 0) return false;
-  }
-  return i == n;
-}
-
-bool rxPruneIsIdent(const std::string &x) {
-  if (x.empty()) return false;
-  unsigned char c = (unsigned char)x[0];
-  if (!(isalpha(c) || c == '.' || c == '_') || c > 127) return false;
-  for (size_t i = 1; i < x.size(); ++i) {
-    c = (unsigned char)x[i];
-    if (c > 127 || !(isalnum(c) || c == '.' || c == '_')) return false;
-  }
-  return true;
-}
-
-std::string rxPruneModOperand(const std::string &x) {
-  if (rxPruneIsNumber(x) || rxPruneIsIdent(x)) return x;
-  return "(" + x + ")";
-}
-
 std::string rxPruneIfProduct(rxPruneState &st) {
   std::string ret;
   for (size_t i = 0; i < st.ifs.size(); ++i) {
@@ -201,6 +163,7 @@ SEXP rxPruneArg(SEXP x, int i) {
 }
 
 std::string rxPruneWalk(rxPruneState &st, SEXP x);
+std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side);
 
 std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
   st.ifs.push_back(rxPruneWalk(st, rxPruneArg(x, 1)));
@@ -326,14 +289,24 @@ std::string rxPruneEqNe(rxPruneState &st, SEXP x, int, const char *op) {
   SEXP a = rxPruneArg(x, 1), b = rxPruneArg(x, 2);
   int levA = rxPruneStrLevel(st, b, a);
   int levB = rxPruneStrLevel(st, a, b);
-  std::string ra = levA ? rxPruneNum(levA) : rxPruneWalk(st, a);
-  std::string rb = levB ? rxPruneNum(levB) : rxPruneWalk(st, b);
+  std::string ra = levA ? rxPruneNum(levA) : rxPruneOperand(st, a, 9, 'l');
+  std::string rb = levB ? rxPruneNum(levB) : rxPruneOperand(st, b, 9, 'r');
   return ra + op + rb;
 }
 
+std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side) {
+  std::string ret = rxPruneWalk(st, x);
+  if (rxPruneNeedParen(x, prec, side)) return "(" + ret + ")";
+  return ret;
+}
+
 std::string rxPruneInfix(rxPruneState &st, SEXP x, int, const char *op) {
-  std::string ra = rxPruneWalk(st, rxPruneArg(x, 1));
-  return ra + op + rxPruneWalk(st, rxPruneArg(x, 2));
+  int prec = rxPruneInfixPrec(op);
+  std::string ra = rxPruneOperand(st, rxPruneArg(x, 1), prec, 'l');
+  std::string rb = rxPruneOperand(st, rxPruneArg(x, 2), prec, 'r');
+  // `a<-b` would read as an assignment
+  if (strcmp(op, "<") == 0 && !rb.empty() && rb[0] == '-') rb = "(" + rb + ")";
+  return ra + op + rb;
 }
 
 std::string rxPruneMod(rxPruneState &st, SEXP x, int, const char *) {
@@ -344,7 +317,7 @@ std::string rxPruneMod(rxPruneState &st, SEXP x, int, const char *) {
 // `+`, `-`, `*`, `/`, `^`: binary, or unary when not of length 3
 std::string rxPruneArith(rxPruneState &st, SEXP x, int n, const char *op) {
   if (n == 3) return rxPruneInfix(st, x, n, op);
-  return op + rxPruneWalk(st, rxPruneArg(x, 1));
+  return op + rxPruneOperand(st, rxPruneArg(x, 1), 14, 'u');
 }
 
 std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
