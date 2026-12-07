@@ -2077,6 +2077,30 @@ handling options, rxode2's numerical stability options, rxode2's
 output options, and finally internal rxode2 options or compatibility
 options.
 }
+\section{Failed subjects}{
+
+
+A subject the solver cannot finish (for example a step it cannot take,
+\code{maxsteps} exceeded, or a state that becomes non-finite) has \code{NA} for its
+states, and anything computed from them, in every row, and \code{rxSolve()} warns
+"some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+converge the inductive linearization" for \code{method = "indLin"}). This needs
+an \code{id}, \code{sim.id} or \code{resetno} column in the output to say which subject
+failed; even when every subject fails it is a warning. When the output has
+no such column (one subject, one simulation and no reset that restarts
+time) the failure is an error, "could not solve the system" ("inductive
+linearization did not converge" for \code{method = "indLin"}). Some failures are
+errors with or without these columns: a modeled \code{alag()}, \code{rate()}, \code{dur()}
+or \code{f()} that gives \code{NA}, a model \code{method = "vv"} cannot integrate, more
+than \code{maxExtra} \code{evid_()} pushes, and a duration given with a steady-state
+infusion. The per-subject reasons are printed before the warning or error,
+unless the most recent \code{rxode2()} compile ran under \code{\link[=suppressMessages]{suppressMessages()}}.
+There is no option to return \code{NA} rows for a lone subject; solve it together
+with a second subject (for example two rows of \code{params}) and keep its rows,
+or catch the error with \code{\link[=tryCatch]{tryCatch()}}. A package solving through rxode2's C
+interface gets the same answer from \code{rxDfSolveRefused()}.
+}
+
 \examples{
 \donttest{
 mod <- function() {

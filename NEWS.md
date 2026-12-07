@@ -998,6 +998,10 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- `?rxSolve` gained a "Failed subjects" section: a subject the solver cannot
+  finish gives `NA` states and a warning when the output has an `id`,
+  `sim.id` or `resetno` column, and an error otherwise (#2119).
+
 ### Symbolic translation
 
 - The C translator from rxode2 to symengine text now follows R's precedence
