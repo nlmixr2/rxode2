@@ -27,6 +27,12 @@ rxTest({
     expect_true(all(c("slvr", "dadt", "jac") %in% names(s$counts)))
     expect_output(print(s), "non-stiff")
     expect_output(print(summary(s)), "Recommendation")
+    u <- two()
+    rxForcedPars(u) <- c(q = 0)
+    d <- as.data.frame(ev)
+    d$q <- 3
+    s <- rxStiffness(u, events = d)
+    expect_equal(sort(abs(Re(s$eigen[5, ]))), c(0, 0.2))
   })
 
   test_that("rxStiffness() classifies stiff and non-stiff models", {
@@ -37,6 +43,8 @@ rxTest({
     s <- rxStiffness(stiff, events = ev, params = c(kf = 1000, ks = 0.1))
     expect_equal(s$ratio, 1e4)
     expect_equal(s$classification, "stiff")
+    s <- rxStiffness(stiff, events = ev, params = c(kf = 1e8, ks = 1))
+    expect_equal(s$ratio, 1e8)
     s <- rxStiffness(stiff, events = ev, params = c(kf = 1, ks = 0.1))
     expect_equal(s$classification, "non-stiff")
     s <- rxStiffness(stiff, events = ev, params = c(kf = 30, ks = 0.1))

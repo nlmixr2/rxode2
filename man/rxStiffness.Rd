@@ -11,7 +11,7 @@ rxStiffness(
   inits = NULL,
   ...,
   thresholds = c(moderate = 100, stiff = 1000),
-  zeroTol = sqrt(.Machine$double.eps)
+  zeroTol = 1e-10
 )
 }
 \arguments{

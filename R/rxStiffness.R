@@ -98,7 +98,7 @@ rxStiffness <- function(
   inits = NULL,
   ...,
   thresholds = c(moderate = 100, stiff = 1000),
-  zeroTol = sqrt(.Machine$double.eps)
+  zeroTol = 1e-10
 ) {
   checkmate::assertNumeric(thresholds, lower = 1, len = 2, any.missing = FALSE)
   checkmate::assertSubset(
@@ -121,6 +121,9 @@ rxStiffness <- function(
   .params <- .rxJacEvalParams(.m, params, .model)
   .args <- list(...)
   .args$returnType <- NULL
+  if (is.data.frame(events) && length(.m$forced) > 0L) {
+    events <- events[, setdiff(names(events), names(.m$forced)), drop = FALSE]
+  }
   .s <- do.call(rxSolve, c(list(.model, params = .params, events = events, inits = inits), .args))
   .counts <- .s$counts
   .df <- as.data.frame(.s)
