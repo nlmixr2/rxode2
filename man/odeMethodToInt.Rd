@@ -431,6 +431,7 @@ Other Solver options and performance:
 \code{\link[=rxSetProd]{rxSetProd()}},
 \code{\link[=rxSetProgressBar]{rxSetProgressBar()}},
 \code{\link[=rxSetSum]{rxSetSum()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
 \code{\link[=rxSumProdModel]{rxSumProdModel()}}
 }
 \concept{Solver options and performance}

@@ -43,6 +43,7 @@ Other Solver options and performance:
 \code{\link[=rxProgress]{rxProgress()}},
 \code{\link[=rxSetProd]{rxSetProd()}},
 \code{\link[=rxSetSum]{rxSetSum()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
 \code{\link[=rxSumProdModel]{rxSumProdModel()}}
 }
 \author{

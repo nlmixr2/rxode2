@@ -1,0 +1,62 @@
+rxTest({
+  ev <- et(amt = 100) |> et(seq(0, 24, by = 2))
+
+  test_that("rxStiffness() gives the eigenvalues of a linear two-compartment model", {
+    two <- function() {
+      ini({
+        cl <- 2
+        v <- 10
+        q <- 3
+        vp <- 20
+      })
+      model({
+        d/dt(central) <- -cl / v * central - q / v * central + q / vp * periph
+        d/dt(periph) <- q / v * central - q / vp * periph
+      })
+    }
+    s <- rxStiffness(two, events = ev)
+    expect_s3_class(s, "rxStiffness")
+    a <- matrix(c(-0.5, 0.3, 0.15, -0.15), 2, 2)
+    lam <- sort(abs(eigen(a)$values))
+    expect_equal(nrow(s$eigen), 13L)
+    expect_equal(sort(abs(Re(s$eigen[5, ]))), lam)
+    expect_equal(s$ratio, lam[2] / lam[1])
+    expect_equal(s$fastest, 1 / lam[2])
+    expect_equal(s$classification, "non-stiff")
+    expect_true(all(c("slvr", "dadt", "jac") %in% names(s$counts)))
+    expect_output(print(s), "non-stiff")
+    expect_output(print(summary(s)), "Recommendation")
+  })
+
+  test_that("rxStiffness() classifies stiff and non-stiff models", {
+    stiff <- rxode2({
+      d/dt(fast) <- -kf * fast
+      d/dt(slow) <- kf * fast - ks * slow
+    })
+    s <- rxStiffness(stiff, events = ev, params = c(kf = 1000, ks = 0.1))
+    expect_equal(s$ratio, 1e4)
+    expect_equal(s$classification, "stiff")
+    s <- rxStiffness(stiff, events = ev, params = c(kf = 1, ks = 0.1))
+    expect_equal(s$classification, "non-stiff")
+    s <- rxStiffness(stiff, events = ev, params = c(kf = 30, ks = 0.1))
+    expect_equal(s$classification, "moderately stiff")
+
+    one <- rxode2({
+      d/dt(central) <- -cl / v * central
+    })
+    s <- rxStiffness(one, events = ev, params = c(cl = 2, v = 10))
+    expect_equal(s$ratio, 1)
+    expect_equal(s$classification, "non-stiff")
+  })
+
+  test_that("rxStiffness() gives a message without a Jacobian", {
+    m <- rxode2({
+      a <- b + c
+    })
+    expect_message(
+      s <- rxStiffness(m, events = et(0:2), params = c(b = 1, c = 2)),
+      "no Jacobian available"
+    )
+    expect_null(s)
+  })
+})
