@@ -547,6 +547,12 @@
 
 ## Bug fixes
 
+- Forward event sensitivities (`eventSens = "jump"`) of a steady-state
+  (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
+  `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
+  exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
+  the steady-state infusion, so the sensitivity wrt the `f()` parameter was
+  wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
 - Second-order event ("jump") sensitivities of overlapping modeled-rate or
   modeled-duration infusions into one compartment are exact again: the stop of
   the earlier infusion used the amount of the later one (the last dose into the
