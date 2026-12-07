@@ -556,6 +556,13 @@
 
 ## Bug fixes
 
+- `liblsoda` now completes a switch between the Adams and BDF methods that it
+  decides on the last step of an `lsoda()` call (the step that reaches an
+  output time).  Before, the next call reset the switch flag, so the solve
+  went on with the BDF Newton iteration but kept the Adams coefficients
+  until the next order change or restart; `method = "liblsoda"` now agrees
+  with `method = "lsoda"` (Fortran LSODA) to roundoff in that case.  A
+  pending switch is also kept when the step is shortened to reach `tcrit`.
 - Second-order event sensitivities (`calcSens2`, `eventSens = "jump"`) of a
   right-hand side that reads `tad0(x)` or `tafd0(x)` at a dose with a modeled
   `alag()` are now exact.  Those two stay opaque calls in symengine, so their
