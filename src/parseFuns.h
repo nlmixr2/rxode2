@@ -47,9 +47,14 @@ static inline void handleFunctionArguments(char *name, int depth) {
   if (isAtFunctionArg(name)) {
     sPut(&sb, name[0]);
     sPut(&sbDt, name[0]);
-    if (!skipDouble && !(strcmp(",", name)) && depth == 1){
-      aAppendN("(double)", 8);
-      skipDouble=0;
+    if (!(strcmp(",", name)) && depth == 1) {
+      // lag(x, n)'s own comma takes no cast, and only that one comma: left
+      // set, every later call in the session lost its argument casts
+      if (skipDouble) {
+        skipDouble = 0;
+      } else {
+        aAppendN("(double)", 8);
+      }
     }
     sPut(&sbt, name[0]);
   }
