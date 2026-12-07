@@ -2,7 +2,7 @@
 
 ## New features
 
-- Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup); at most `options(rxode2.compile.jobs)` builds run at once, by default `min(3, MC_CORES, getRxThreads())` with `MC_CORES` taken as 2 when unset, so a session limited to one core runs one background build at a time.  `options(rxode2.compile.async = FALSE)` restores the old behaviour.
+- Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots

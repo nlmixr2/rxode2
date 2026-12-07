@@ -55,15 +55,28 @@ rxTest({
     })
   })
 
-  test_that("background compiles are on by default; jobs follow MC_CORES and the thread count", {
+  test_that("background compiles are on by default; jobs follow the caller's cores", {
     .jobs <- .rxi(".rxCompileAsyncJobs")
+    .begin <- .rxi(".rxCompileAsyncBegin")
+    .end <- .rxi(".rxCompileAsyncEnd")
     withr::with_options(list(rxode2.compile.async = NULL, rxode2.compile.jobs = NULL), {
-      withr::with_envvar(c(MC_CORES = "8"), {
-        expect_identical(.jobs(), min(3L, getRxThreads()))
-      })
-      withr::with_envvar(c(MC_CORES = "1"), expect_identical(.jobs(), 1L))
-      withr::with_envvar(c(MC_CORES = NA), expect_identical(.jobs(), min(2L, getRxThreads())))
-      withr::with_options(list(rxode2.compile.async = FALSE), expect_identical(.jobs(), 0L))
+      expect_identical(.jobs(), min(3L, getRxThreads()))
+      expect_identical(.jobs(8L), 3L)
+      expect_identical(.jobs(1L), 1L)
+      .tok1 <- .begin(cores = 1L)
+      expect_identical(.jobs(), 1L)
+      .tok2 <- .begin(cores = 8L)
+      expect_identical(.jobs(), 3L)
+      .end(.tok2)
+      expect_identical(.jobs(), 1L)
+      .end(.tok1)
+      expect_identical(.jobs(), min(3L, getRxThreads()))
+      # no cores, or rxControl()'s 0, takes the thread count
+      .tok0 <- .begin(cores = 0L)
+      expect_identical(.jobs(), min(3L, getRxThreads()))
+      .end(.tok0)
+      withr::with_options(list(rxode2.compile.jobs = 2L), expect_identical(.jobs(8L), 2L))
+      withr::with_options(list(rxode2.compile.async = FALSE), expect_identical(.jobs(8L), 0L))
       withr::with_options(list(rxode2.compile.jobs = 0L), expect_identical(.jobs(), 0L))
     })
   })

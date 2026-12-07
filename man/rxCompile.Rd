@@ -110,10 +110,10 @@ inside it a model that needs a C compile is generated as usual but
 library is joined (waited for, loaded, and checked against the model variables
 that were returned) at its first load or bind (a solve, \code{\link[=rxDynLoad]{rxDynLoad()}},
 \code{\link[=rxAssignPtr]{rxAssignPtr()}}), when the same model is compiled again, and at the end of
-the scope.  \code{options(rxode2.compile.jobs = n)} sets how many builds run at
-once (default \code{min(3, MC_CORES, getRxThreads())}, \code{MC_CORES} taken as 2 when
-unset); later ones queue.  The libraries are the same files a synchronous
-build writes.  A failed background build raises the
+the scope.  At most \code{min(3, cores)} builds run at once, \code{cores} being what
+the caller passes from its control (\code{getRxThreads()} when it passes none);
+\code{options(rxode2.compile.jobs = n)} overrides that.  Later ones queue.  The
+libraries are the same files a synchronous build writes.  A failed background build raises the
 same error and messages as a synchronous one, when it is joined.
 }
 
