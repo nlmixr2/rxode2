@@ -1102,6 +1102,12 @@
 
 ### Solving
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is now interpolated across, as a record pushed while solving is.  At
+  the repeat's exact time a linear covariate read the previous record's value,
+  so `addl` dosing (and its forward and adjoint sensitivities) solved
+  differently from the same doses given as data records.  The dose, `f()` and
+  `alag()` at the repeat still read it as `addlCovAtTime` says.
 - With the default `hmax = NA`, `method = "liblsoda"` (the default),
   `"liblsodaadj"` and `"cvode"` cap the step at the subject's own mean time
   difference (plus `hmaxSd` standard deviations), as the other methods do,
