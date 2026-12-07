@@ -222,6 +222,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     indOwnAlloc = as.integer(.flags["evid_"]),
     # a model calling the random-draw functions (src/parseFunsRandom.h)
     draws = isTRUE(as.integer(.flags["thread"]) == 2L),
+    # crossTime()/crossValue() call sites (none in models parsed before them)
+    nCross = if (is.na(.flags["nCross"])) 0L else as.integer(.flags["nCross"]),
     adjNbase = .adj[1],
     adjNp = .adj[2]
   )
@@ -813,6 +815,13 @@ rxMemoryEstimate <- function(
       rxMemoryDrawTapeComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
     )
   }
+  # each subject's crossTime()/crossValue() state (src/cross.cpp)
+  if (!is.null(model) && .mi$nCross > 0L) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryCrossComponents_(as.integer(.nsubPerSim), as.integer(nsim), .mi$nCross)
+    )
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -1016,6 +1025,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
     drawTape = "drawTape (per-subject solve-pass random draws)",
+    crossState = "crossState (per-subject crossTime() state)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",

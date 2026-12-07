@@ -26,6 +26,9 @@ extern int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                        double _rate, double _ii, int _addl, int _ss,
                        int _isDur);
 extern double _rxTte(int cSub, double t, int what, int cmtBase, int cmtSens, double code);
+extern double _rxCross(int cSub, double t, int what, int k, double g, double dir);
+extern void _rxCrossRegister(int on, DL_FUNC lsoda, DL_FUNC dydtF, DL_FUNC lhs, int nlhs,
+                             const char **state, int n);
 SEXP _rxode2_rxTteSetup(SEXP);
 
 SEXP _vecDF(SEXP cv, SEXP n_);
@@ -1075,6 +1078,7 @@ SEXP _rxode2_rxMemorySplineCovComponents_(SEXP,SEXP);
 SEXP _rxode2_rxMemoryRos4Components_(SEXP,SEXP);
 SEXP _rxode2_rxMemorySubjConstComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP,SEXP,SEXP);
+SEXP _rxode2_rxMemoryCrossComponents_(SEXP,SEXP,SEXP);
 SEXP _rxode2_rxAdjWorkStats_(void);
 SEXP _rxode2_rxRamBytes_(void);
 SEXP _rxode2_rxSolveSetCurObj_(SEXP);
@@ -1380,6 +1384,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxMemoryRos4Components_", (DL_FUNC) &_rxode2_rxMemoryRos4Components_, 2},
     {"_rxode2_rxMemorySubjConstComponents_", (DL_FUNC) &_rxode2_rxMemorySubjConstComponents_, 3},
     {"_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC) &_rxode2_rxMemoryDrawTapeComponents_, 3},
+    {"_rxode2_rxMemoryCrossComponents_", (DL_FUNC) &_rxode2_rxMemoryCrossComponents_, 3},
     {"_rxode2_rxAdjWorkStats_", (DL_FUNC) &_rxode2_rxAdjWorkStats_, 0},
     {"_rxode2_rxRamBytes_", (DL_FUNC) &_rxode2_rxRamBytes_, 0},
     {"_rxode2_rxSaveState_", (DL_FUNC) _rxode2_rxSaveState_, 0},
@@ -1524,6 +1529,8 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_setThreadInd", (DL_FUNC) &_setThreadInd);
   R_RegisterCCallable("rxode2", "_rxPushDose",   (DL_FUNC) &_rxPushDose);
   R_RegisterCCallable("rxode2", "_rxTte",        (DL_FUNC) &_rxTte);
+  R_RegisterCCallable("rxode2", "_rxCross",      (DL_FUNC) &_rxCross);
+  R_RegisterCCallable("rxode2", "_rxCrossRegister", (DL_FUNC) &_rxCrossRegister);
 
   R_RegisterCCallable("rxode2", "ribeta", (DL_FUNC) &ribeta);
   R_RegisterCCallable("rxode2", "ribinom", (DL_FUNC) &ribinom);
