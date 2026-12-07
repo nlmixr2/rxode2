@@ -9,6 +9,7 @@ rxTest({
         "y3 <- ifelse(x > 1, k, a*b)",
         "z <- y3 - a*b",
         "y5 <- ifelse(x > 1, a, b)",
+        "y6 <- ifelse(x > 1, 0, 1)",
         "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
         sep = "\n"
       ),
