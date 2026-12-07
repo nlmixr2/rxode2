@@ -135,6 +135,9 @@
   if (!is.null(.ret)) {
     return(.ret)
   }
+  if (frozen && any(grepl("\\b(delay|past)[(]", jac$expr))) {
+    return("the Jacobian depends on delayed states; use rxStiffness() along a solved trajectory")
+  }
   .jacLines <- paste0(.rxJacEvalLhs(jac), "=", jac$expr, ";")
   if (frozen) {
     .txt <- c(

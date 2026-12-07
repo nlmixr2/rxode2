@@ -68,5 +68,10 @@ rxTest({
     })
     expect_message(j <- rxJacobianEval(m, params = c(b = 1, c = 2)), "no Jacobian available")
     expect_null(j)
+    dde <- rxode2({
+      d/dt(x) <- -k * x * delay(x, 1)
+    })
+    expect_message(j <- rxJacobianEval(dde, params = c(k = 1)), "delayed states")
+    expect_null(j)
   })
 })
