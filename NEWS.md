@@ -2,6 +2,11 @@
 
 ## New features
 
+- `method = "ros4"` factors and solves its stage matrix with a small
+  in-place LU in place of ublas' expression-template LU, for every model
+  (the same operations in the same order, so solutions are bitwise
+  unchanged).  A plain tmdd solve at tolerance 1e-10 runs about 1.6x
+  faster.
 - `options(rxode2.cache.directory = dir)` set after rxode2 was loaded now moves the model cache to `dir` (it was ignored, so every session compiled into its own temporary directory).  A later R session with the same directory finds the compiled models by their md5 and skips the compile.  A non-empty directory that is not an rxode2 cache is left untouched (with a warning) rather than emptied, and a newly created cache no longer reports a spurious "new version of rxode2" clean.
 - `linCmt()` models take initial amounts on the depot, central and peripheral
   compartments (`cmt(0)`), fixed (`central(0) <- 50`) or depending on the
@@ -570,6 +575,12 @@
 
 ## Bug fixes
 
+- Forward event sensitivities (`eventSens = "jump"`) of a steady-state
+  (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
+  `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
+  exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
+  the steady-state infusion, so the sensitivity wrt the `f()` parameter was
+  wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
 - Second-order event ("jump") sensitivities of overlapping modeled-rate or
   modeled-duration infusions into one compartment are exact again: the stop of
   the earlier infusion used the amount of the later one (the last dose into the
