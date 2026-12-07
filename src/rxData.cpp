@@ -4779,6 +4779,7 @@ extern "C" void setupRxInd(rx_solving_options_ind* ind, int first) {
   ind->solved   = -1;
   ind->tfirst   = NA_REAL;
   ind->tlast    = NA_REAL;
+  ind->tend     = NA_REAL;
   ind->curDose  = NA_REAL;
   ind->yj   = 0;
   ind->logitLow         = 0;
