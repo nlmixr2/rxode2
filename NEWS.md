@@ -2,6 +2,12 @@
 
 ## New features
 
+- New model function `tend()` gives the largest time among the current
+  subject's records as given (doses, observations, `addl` repeats, the stops of
+  fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
+  stops or `mtime()` times), so a model can read the end of the subject's timeline
+  without a covariate column.  It is constant for the subject and has zero
+  derivative with respect to the parameters (#2136).
 - Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model
@@ -39,11 +45,6 @@
   the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
   Hermite history of solvers without dense output includes `df/dt`.  Off by default;
   default solves are unchanged.
-- Keep / replay of the continuous adjoint's history: `rxode2AdjKeep()` arms a plain solve of
-  a model to keep its recorded history (dop853 dense output, liblsoda Nordsieck arrays, Hermite
-  steps) per subject, and a seeded solve with the same parameters, data, solver and tolerances
-  takes it instead of solving the forward again (`.rxAdjointFwdId()` identifies models with
-  the same forward map).  Bounded to 256 MB; off unless armed.
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
@@ -997,6 +998,15 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The syntax function table now lists `podo()`, `podo0()`, `dose()` and
+  `dose0()`, says `tafd0()` is 0 with no dose, describes `tlast()` and
+  `tfirst()` as the time of the dose, and notes that the `0` forms are the
+  ones to use in ODEs for a compartment some subjects never dose (#2118).
+
+- `?rxSolve` gained a "Failed subjects" section: a subject the solver cannot
+  finish gives `NA` states and a warning when the output has an `id`,
+  `sim.id` or `resetno` column, and an error otherwise (#2119).
+
 ### Symbolic translation
 
 - The C translator from rxode2 to symengine text now follows R's precedence
@@ -1005,6 +1015,10 @@
   (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
   binds the expression's symbols in `e` while still translating in C (#2038).
+- `rxS()` no longer keeps an lhs assignment that a later line overwrites
+  before it is read, so models built from it (such as the nlmixr2est FOCEi
+  `predOnly` model) no longer compute the dead first branch of an `if`/`else`
+  (#2126).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
@@ -1102,6 +1116,12 @@
 
 ### Solving
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is now interpolated across, as a record pushed while solving is.  At
+  the repeat's exact time a linear covariate read the previous record's value,
+  so `addl` dosing (and its forward and adjoint sensitivities) solved
+  differently from the same doses given as data records.  The dose, `f()` and
+  `alag()` at the repeat still read it as `addlCovAtTime` says.
 - With the default `hmax = NA`, `method = "liblsoda"` (the default),
   `"liblsodaadj"` and `"cvode"` cap the step at the subject's own mean time
   difference (plus `hmaxSd` standard deviations), as the other methods do,

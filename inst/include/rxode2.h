@@ -195,7 +195,8 @@ int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then
-// writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1.
+// writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1 when it
+// is finite (0: the backward failed, the subject is declined).
 // fn = NULL turns it off.  One setting serves the whole solve: out and ok are
 // indexed by solve id (sized nsub*nsim*np and nsub*nsim), and fn is called from
 // the solver's OpenMP threads, so it must be thread safe and must not call the R
@@ -224,7 +225,8 @@ void rxode2AdjVjpSet(t_dydt fn, int nComp);
 // stored steps.  Per subject fn is called with pass = 0, 1, ...; it fills K <= kMax cover
 // sets (cover: K x nObs x nBase) and returns K (0: done, < 0 at pass 0: refused); pairs
 // run on set *pairSet (-1 none) with output seeds outSeed (nObs x nOut).  The next call
-// gets that pass's grad (K x np) and pair / pairOut (npr each; NULL unless pairs ran).
+// gets that pass's grad (K x np) and pair / pairOut (npr each; NULL unless pairs ran);
+// a pass whose grad is not finite (a failed backward) ends the subject without that call.
 // It takes precedence over rxode2AdjSeedSet(); fn = NULL turns it off.
 typedef int (*rxAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                               const double *pairOut, int nObs, const double *tObs, const double *zObs,
@@ -250,8 +252,7 @@ typedef void (*rxAdjKSet_t)(const double *par, const int *on, double curShift);
 typedef void (*rxAdjKCall_t)(double t, double *y, double *dy);
 void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
                            rxAdjKCall_t pcall, int npar, int nh, int nComp);
-// continuous adjoint keep / replay store: what 0 free, 1 keep plain solves of `model` for n subjects, 2 replay
-// on, 3 replay off, 10 forward-map id n of `model`
+// pointer-table slot 133: an inert stub (the continuous adjoint's keep / replay store was removed)
 void rxode2AdjKeep(int what, t_dydt model, int n);
 int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
                 int isChol, const double *lower, const double *upper, double nu,
