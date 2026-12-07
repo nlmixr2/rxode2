@@ -11,6 +11,7 @@
 #include "rx2api.h"                       /* getSolvingOptionsInd(), getIndNallTimes()    */
 #include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
+#include "crossState.h"                 /* rxCrossState                                */
 
 extern "C" rx_solve *getRxSolve_(void);
 
@@ -361,6 +362,22 @@ NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
 NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) {
   return NumericVector::create(Named("drawTape") =
                                rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
+}
+
+//' Report the bytes of the per-subject crossTime()/crossValue() state
+//'
+//' One \code{rxCrossState} per subject, simulation and crossing, sized by
+//' \code{rxCrossAlloc()} in \code{src/cross.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nCross Crossing call sites of the model.
+//' @return Named numeric vector with \code{crossState} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross) {
+  return NumericVector::create(Named("crossState") =
+                               (double)nsub * (nsim > 0 ? nsim : 1) * nCross * sizeof(rxCrossState));
 }
 
 //' Report the bytes of the subject-level values region of gsolve
