@@ -574,6 +574,41 @@ static inline int handleFunctionTte(transFunctions *tf) {
 #include "parseFunsNa.h"
 #include "parseFunsLinCmt.h"
 
+// Threshold crossings: every crossTime()/crossValue()/crossDot()/crossBefore()
+// call site is crossing k (1-based), dispatched through
+// _rxCross(_cSub, t, what, k, g, dir) (src/cross.cpp); _rxCross1() is the
+// one-argument form (dir = 0), _rxCross3()/_rxCross4() add the frozen-state
+// group and g on the frozen states that rxS() gives crossTime()
+static inline int handleFunctionCross(transFunctions *tf) {
+  int what = -1;
+  if (!strcmp("crossTime", tf->v)) what = 0;
+  else if (!strcmp("crossValue", tf->v)) what = 1;
+  else if (!strcmp("crossDot", tf->v)) what = 2;
+  else if (!strcmp("crossBefore", tf->v)) what = 3;
+  if (what < 0) return 0;
+  int ii = getFunctionNargs(tf, 3);
+  int mx = what == 0 ? 4 : 2;
+  if (ii < 1 || ii > mx) {
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("'%s' takes 1-2 arguments %s(expr, direction)"), tf->v, tf->v);
+    trans_syntax_error_report_fn(_gbuf.s);
+  }
+  if (sbt.o >= 5 && !strncmp(sbt.s, "d/dt(", 5)) {
+    // the solver probes crossings through the model's lhs, which d/dt() is not
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("'%s' cannot be used inside 'd/dt()'; assign it to a variable first"), tf->v);
+    trans_syntax_error_report_fn(_gbuf.s);
+  }
+  tb.nCross++;
+  const char *fn = ii == 1 ? "_rxCross1" : (ii == 2 ? "_rxCross" : (ii == 3 ? "_rxCross3" : "_rxCross4"));
+  sAppend(&sb, "%s(_cSub, t, %d, %d, (double) ", fn, what, tb.nCross);
+  sAppend(&sbDt, "%s(_cSub, t, %d, %d, (double) ", fn, what, tb.nCross);
+  sAppend(&sbt, "%s(", tf->v);
+  tf->i[0] = 1;// Parse next arguments
+  tf->depth[0]=1;
+  return 1;
+}
+
 static inline int handleFunctionsDoseTime(transFunctions *tf) {
   return handleFunctionDosenum(tf) ||
     handleFunctionDelay(tf) ||
@@ -581,6 +616,7 @@ static inline int handleFunctionsDoseTime(transFunctions *tf) {
     handleFunctionSum(tf) ||
     handleFunctionClamp(tf) ||
     handleFunctionTte(tf) ||
+    handleFunctionCross(tf) ||
     handleFunctionLogit(tf) ||
     handleFunctionDiff(tf) ||
     handleFunctionPnorm(tf) ||
