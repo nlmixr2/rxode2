@@ -19,7 +19,7 @@
   } else {
     .ret <- tryCatch(
       {
-        .s <- .rxLoadPrune(mv, FALSE, pkTime = TRUE)
+        .s <- .rxLoadPrune(mv, FALSE)
         .lines <- .rxJacobian(.s, FALSE)
         .re <- "^df[(]([^)]+)[)]/dy[(]([^)]+)[)]=(.*)$"
         list(

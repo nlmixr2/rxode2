@@ -45,6 +45,14 @@ rxTest({
     expect_equal(j["y", "x"], 0)
     expect_equal(j["y", "y"], -1)
     expect_error(rxJacobianEval(m, params = c(k = 2), inits = c(z = 1)))
+    tv <- rxode2({
+      kel <- kel0 * exp(-0.1 * t)
+      d/dt(x) <- -kel * x
+    })
+    expect_equal(
+      rxJacobianEval(tv, params = c(kel0 = 2), inits = c(x = 1), time = 3)[1, 1],
+      -2 * exp(-0.3)
+    )
     d <- rxode2({
       k <- 1
       d/dt(x) <- -k * x
