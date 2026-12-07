@@ -114,9 +114,9 @@ Identifiers in a model specification can refer to:
 
 -   State variables in the dynamic system (e.g., compartments in a
     pharmacokinetics model).
--   Implied input variable, `t` (time), `tlast` (last time point), and
-    `podo` (oral dose, in the undocumented case of absorption transit
-    models).
+-   Implied input variable, `t` (time), `tlast` (time of the last
+    dose), and `podo` (amount of the last dose; see `podo()` and
+    `podo0()` below).
 -   Special constants like `pi` or [R's predefined
     constants](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants).
 -   Model parameters (e.g., `ka` rate of absorption, `CL` clearance,
@@ -187,6 +187,13 @@ table:
 ```{r rxSyntaxFunctions, echo=FALSE, screenshot.force=FALSE}
 .rxDocTable(rxSyntaxFunctions, caption="rxode2 supported functions")
 ```
+
+The dose-history functions (`tad()`, `tafd()`, `tlast()`, `tfirst()`,
+`podo()` and `dose()`) return `NA` for a compartment that has not been
+dosed, while their `0` forms (`tad0()`, `tafd0()`, `tlast0()`,
+`tfirst0()`, `podo0()` and `dose0()`) return `0`. An `NA` inside
+`d/dt()` makes the state non-finite, which fails the subject, so use
+the `0` form in ODEs for a compartment that some subjects never dose.
 
 Note that `lag(cmt) =` is equivalent to `alag(cmt) =` and not the same
 as `= lag(wt)`
