@@ -241,7 +241,6 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 		ind->tlast = NA_REAL;
 		ind->tfirst = NA_REAL;
 		ind->curDose = NA_REAL;
-		iniSubjectTend(ind);
 		if (inLhs == 0 || (inLhs == 1 && op->neq==0)) {
 			ind->solved = -1;
 		}
@@ -277,6 +276,8 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linSSbolusCmt=0;
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
+    // before u_inis() and mtime(), which may read tend()
+    iniSubjectTend(ind);
     _setIndPointersByThread(ind);
     // This individual's sticky tolerance factor, applied to the thread-local
     // tolerance arrays.  Derived from the solve's base tolerances

@@ -81,6 +81,22 @@ rxTest({
     expect_equal(s$x, rep(8, 6))
   })
 
+  test_that("tend() is set before initial conditions and model times", {
+    .m <- rxode2({
+      d / dt(a) <- 0
+      a(0) <- tend()
+      mtime(tm) <- tend() / 2
+      te <- tend()
+    })
+    s <- rxSolve(.m, et(c(0, 24)))
+    expect_true(all(s$a == 24))
+    expect_true(all(s$tm == 12))
+  })
+
+  test_that("a plain variable named tend still loads into symengine", {
+    expect_error(rxS("tend <- 3\nx <- tend*k", TRUE), NA)
+  })
+
   test_that("tend() rejects arguments", {
     expect_error(rxode2("a <- tend(1)"))
   })
@@ -88,6 +104,7 @@ rxTest({
   test_that("tend() round-trips symengine and has zero derivative", {
     expect_equal(rxToSE("tend()"), "tend()")
     expect_equal(rxFromSE("tend()"), "tend()")
+    expect_equal(rxFromSE("Derivative(tend(NaN), k)"), "0")
     .txt <- "d/dt(center) = -k*center*(1 + t/tend())\ncenter(0) = 10"
     .s <- rxS(rxGetModel(.txt), TRUE, promoteLinSens = FALSE)
     invisible(.rxJacobian(.s, c("center", "k")))

@@ -117,7 +117,7 @@ static const seFnInfo seFnTab[] = {
   {"dosenum",   SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dosenum0",  SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   /* .rxSEnoArgFunction */
-  {"tend",      SE_K_NONE, SE_F_NOARG, NULL, NULL, NULL, NULL},
+  {"tend",      SE_K_NONE, SE_F_NOARG | SE_F_ZEROD, NULL, NULL, NULL, NULL},
   /* the rest of .rxSEzeroD (.rxSElocallyConstant) */
   {"floor",     SE_K_NONE, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"ceil",      SE_K_NONE, SE_F_ZEROD, NULL, NULL, NULL, NULL},

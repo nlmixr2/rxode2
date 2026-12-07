@@ -380,6 +380,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD3",
   "crossDot",
   "crossBefore",
+  "tend",
   .rxSElocallyConstant
 )
 
