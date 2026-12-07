@@ -2598,6 +2598,24 @@ rxTest({
         et(amt = 100, rate = r, time = 7, cmt = "center") |>
         et(ts)
     )
+    # an ss = 2 regimen armed while the previous one's lagged stop is pending
+    chk(
+      paste("alag(center) <- 5", Fth, body, sep = "\n"),
+      "tf",
+      p0,
+      et(amt = 20, rate = 10, cmt = "center", ss = 1, ii = 24) |>
+        et(amt = 80, rate = 20, time = 1, cmt = "center", ss = 2, ii = 24) |>
+        et(ts)
+    )
+    # an ordinary infusion whose stop falls inside a modeled-dur ss window
+    chk(
+      paste(Fth, "dur(center) <- exp(tr)", body, sep = "\n"),
+      c("tf", "tr"),
+      .tr(log(18)),
+      et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 12) |>
+        et(amt = 20, rate = 10, time = 7, cmt = "center") |>
+        et(ts)
+    )
   })
 
   test_that("steady-state infusion with a modeled alag() and second order: forward jump-sensitivities match FD", {

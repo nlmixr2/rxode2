@@ -556,7 +556,9 @@
 - Forward event sensitivities of a steady-state infusion longer than `ii`
   (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
   modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
-  windows carried no sensitivity jump or forcing removal.
+  windows carried no sensitivity jump or forcing removal.  This holds too for an
+  `ss = 2` dose given while an earlier regimen's stops are pending, and an
+  ordinary infusion stopping inside a steady-state window keeps its `f()` jump.
 - Forward event sensitivities of a steady-state infusion combined with a
   modeled `alag()` (lagged pushed start/stop pairs, any `dur` relative to `ii`)
   are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and

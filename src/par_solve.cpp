@@ -1000,12 +1000,99 @@ double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the 
 double _esSSFDur = 0.0;
 double _esSSFT0 = 0.0;
 int _esSSOffN = 0;   // pushed offs the armed marker still applies to
+// extra-dose indices [_esSSIdx0, _esSSIdx1) handleSS pushed for the armed ss dose;
+// only those records carry its sensitivity forcing and jumps
+int _esSSIdx0 = 0;
+int _esSSIdx1 = 0;
+// F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
+double _esSSF = 0.0;
+double *_esSSdF = NULL;
+
+// The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
+// the previous regimen's pending stops, so each armed dose is kept in this table
+// and handle_evid loads the one that pushed the record it handles.
+#define ES_SS_NREG 8
+typedef struct {
+  int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
+  double amt, fdur, ft0, f;
+} esSSReg;
+static esSSReg _esSSReg[ES_SS_NREG];
+static int _esSSRegN = 0;
+static int _esSSActive = -1;
+static double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
+static int _esSSdFAllN = 0;
+
+static inline void esSSLiveClear(void) {
+  _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
+  _esSSOffN = 0; _esSSIdx0 = _esSSIdx1 = 0; _esSSActive = -1;
+}
+
+// Disarm every armed ss dose (keep = 0), or only those with no stop left (keep = 1).
+extern "C" void _esSSClear(int keep) {
+  int k = 0, np = _rxEsNParam;
+  if (keep) {
+    for (int j = 0; j < _esSSRegN; j++) {
+      if (_esSSReg[j].offN <= 0) continue;
+      if (k != j) {
+        _esSSReg[k] = _esSSReg[j];
+        if (_esSSdFAll != NULL && np > 0) {
+          memcpy(_esSSdFAll + k * np, _esSSdFAll + j * np, np * sizeof(double));
+        }
+      }
+      k++;
+    }
+  }
+  _esSSRegN = k;
+  esSSLiveClear();
+}
+
+// Disarm the armed ss doses into cmt (the compartment was turned off).
+extern "C" void _esSSClearCmt(int cmt) {
+  for (int j = 0; j < _esSSRegN; j++) {
+    esSSReg *r = &_esSSReg[j];
+    if (r->durCmt == cmt) r->durCmt = -1;
+    if (r->rateCmt == cmt) r->rateCmt = -1;
+    if (r->fCmt == cmt) r->fCmt = -1;
+    if (r->ddurCmt == cmt) r->ddurCmt = -1;
+  }
+  esSSLiveClear();
+}
+
+// Load the armed ss dose that pushed this extra record into the live markers;
+// 0 (and no live marker) for any other record.
+extern "C" int _esSSSelect(rx_solving_options_ind *ind) {
+  esSSLiveClear();
+  if (ind->idx >= 0) return 0;
+  int i = -1 - ind->idx;
+  for (int j = _esSSRegN; j--;) {
+    esSSReg *r = &_esSSReg[j];
+    if (i < r->idx0 || i >= r->idx1 || r->offN <= 0) continue;
+    _esSSDurOffCmt = r->durCmt; _esSSRateOffCmt = r->rateCmt;
+    _esSSFOffCmt = r->fCmt; _esSSDDurOffCmt = r->ddurCmt;
+    _esSSOffN = r->offN; _esSSIdx0 = r->idx0; _esSSIdx1 = r->idx1;
+    _esSSAmt = r->amt; _esSSFDur = r->fdur; _esSSFT0 = r->ft0; _esSSF = r->f;
+    _esSSdF = _esSSdFAll + j * _rxEsNParam;
+    _esSSActive = j;
+    return 1;
+  }
+  return 0;
+}
+
+// Save the live stop count and markers back to the loaded ss dose.
+extern "C" void _esSSStore(void) {
+  if (_esSSActive < 0) return;
+  esSSReg *r = &_esSSReg[_esSSActive];
+  r->offN = _esSSOffN;
+  r->durCmt = _esSSDurOffCmt; r->rateCmt = _esSSRateOffCmt;
+  r->fCmt = _esSSFOffCmt; r->ddurCmt = _esSSDDurOffCmt;
+  esSSLiveClear();
+}
 
 // Arm the marker of the pushed steady-state stops of an infusion (kind of its ON
-// record infBixds) for the stops handleSS() pushed since extraN0: a fixed rate
-// (F moves the stop t0 + F*D, raw D = dur/F, dur the F-scaled window), a modeled
-// dur() or a modeled rate().  handle_evid applies the stop's sensitivity jump at
-// each; the count is the number of pushed stops (negative rates) into the cmt.
+// record infBixds) for the records handleSS() pushed since extraN0: a fixed rate
+// (F moves the stop t0 + F*D, raw D = dur/F, dur the F-scaled window), a fixed
+// duration, a modeled dur() or a modeled rate().  handle_evid applies each stop's
+// sensitivity jump; the count is the number of pushed stops (negative rates).
 static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                              int extraN0, double dur, double t0, double xout,
                              double *yp) {
@@ -1017,18 +1104,47 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
     getWh(ind->extraDoseEvid[j], &w, &c, &w100, &wI, &w0);
     if (c == cmt && ind->extraDoseDose[j] < 0.0) n++;
   }
-  _esSSOffN = n;
   if (n == 0) return;
-  if (whI == EVIDF_MODEL_DUR_ON) _esSSDurOffCmt = cmt;
-  if (whI == EVIDF_MODEL_RATE_ON) _esSSRateOffCmt = cmt;
-  if (whI == EVIDF_INF_DUR) _esSSDDurOffCmt = cmt;
-  _esSSAmt = ind->curDoseS[cmt];
-  if (whI != EVIDF_INF_RATE || dF == NULL) return;
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (_esSSdFAllN != np) {
+    // the rows are np wide: a new width starts an empty table
+    double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
+                                         (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
+    if (tmp == NULL) return;
+    _esSSdFAll = tmp;
+    _esSSdFAllN = np;
+    _esSSRegN = 0;
+  }
+  // a full table drops the oldest armed dose
+  if (_esSSRegN == ES_SS_NREG) {
+    memmove(_esSSReg, _esSSReg + 1, (ES_SS_NREG - 1) * sizeof(esSSReg));
+    memmove(_esSSdFAll, _esSSdFAll + np, (size_t)(ES_SS_NREG - 1) * np * sizeof(double));
+    _esSSRegN--;
+  }
+  int k = _esSSRegN;
+  esSSReg *r = &_esSSReg[k];
+  double *dFr = _esSSdFAll + k * np;
+  for (int p = 0; p < np; p++) dFr[p] = 0.0;
+  if (dF != NULL && cmt < ns && np > 0) {
+    double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+    if (fb == NULL) return;
+    dF(id, xout, yp, fb);
+    for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+    free(fb);
+  }
   double f = getAmt(ind, id, cmt, 1.0, xout, yp);
-  if (f == 0.0) return;
-  _esSSFOffCmt = cmt;
-  _esSSFDur = dur / f;
-  _esSSFT0 = t0;
+  r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
+  r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
+  r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
+  r->fCmt = (whI == EVIDF_INF_RATE && dF != NULL && f != 0.0) ? cmt : -1;
+  r->offN = n;
+  r->idx0 = extraN0;
+  r->idx1 = ind->extraDoseN[0];
+  r->amt = ind->curDoseS[cmt];
+  r->f = f;
+  r->fdur = f != 0.0 ? dur / f : 0.0;
+  r->ft0 = t0;
+  _esSSRegN++;
 }
 
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
@@ -4762,8 +4878,11 @@ void handleSS(int *neq,
       maxSS--; minSS--;
     }
     ind->doSS=1;
-    // forward eventSens: a new ss dose disarms the previous one's pending stop markers
-    _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1; _esSSOffN = 0;
+    // forward eventSens: a new ss dose disarms the previous ones' pending stops,
+    // except that ss = 2 keeps them (as it keeps the stops themselves)
+    if (_rxEsActive) {
+      _esSSClear((ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) && !rx->ss2cancelAllPending);
+    }
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
       doSS2=1;
