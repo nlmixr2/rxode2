@@ -1807,6 +1807,173 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (.side == 3L) list(.ta, .f) else list(.f, .tb)
 }
 
+## TRUE when a quoted expression contains `1 - <expr>`, the complement of an
+## indicator blend; only those right-hand sides are searched by .rxSEfoldBlend()
+.rxHasOneMinus <- function(x) {
+  if (!is.call(x)) {
+    return(FALSE)
+  }
+  if (
+    length(x) == 3L &&
+      identical(x[[1]], quote(`-`)) &&
+      is.numeric(x[[2]]) &&
+      length(x[[2]]) == 1L &&
+      isTRUE(x[[2]] == 1)
+  ) {
+    return(TRUE)
+  }
+  for (.i in seq_along(x)[-1]) {
+    if (.rxHasOneMinus(x[[.i]])) {
+      return(TRUE)
+    }
+  }
+  FALSE
+}
+
+.rxSEindicatorFuns <- c("rxGt", "rxGeq", "rxLt", "rxLeq", "rxEq", "rxNeq", "rxAnd", "rxOr", "rxNot")
+
+## TRUE when a symengine expression can only be 0 or 1: a comparison or logical
+## function, its complement 1-c, or a product of these
+.rxSEisIndicator <- function(e) {
+  switch(
+    symengine::get_type(e),
+    FunctionSymbol = symengine::get_name(e) %in% .rxSEindicatorFuns,
+    Mul = {
+      .a <- symengine::get_args(e)
+      all(vapply(seq_along(.a), function(.i) .rxSEisIndicator(.a[[.i]]), logical(1)))
+    },
+    Add = !is.null(.rxSEcomplement(e)) && .rxSEisIndicator(.rxSEcomplement(e)),
+    FALSE
+  )
+}
+
+## X when a symengine expression is 1-X, otherwise NULL
+.rxSEcomplement <- function(e) {
+  if (symengine::get_type(e) != "Add") {
+    return(NULL)
+  }
+  .a <- symengine::get_args(e)
+  if (length(.a) != 2L) {
+    return(NULL)
+  }
+  .one <- vapply(1:2, function(.j) identical(.rxSEconstNum(list(.a[[.j]])), 1), logical(1))
+  if (sum(.one) != 1L) {
+    return(NULL)
+  }
+  -.a[[which(!.one)]]
+}
+
+## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R, for
+## an indicator c
+.rxSEfoldBlendAdd <- function(e) {
+  .a <- symengine::get_args(e)
+  .n <- length(.a)
+  .used <- logical(.n)
+  .ret <- symengine::S(0L)
+  .changed <- FALSE
+  for (.i in seq_len(.n)) {
+    if (.used[.i]) {
+      next
+    }
+    .t <- .a[[.i]]
+    if (symengine::get_type(.t) != "Mul") {
+      next
+    }
+    .fs <- symengine::get_args(.t)
+    for (.k in seq_along(.fs)) {
+      .f <- .fs[[.k]]
+      .c <- .rxSEcomplement(.f)
+      # only a 0/1 condition: x*A+(1-x)*A differs from A at x = Inf or NaN
+      if (is.null(.c) || !.rxSEisIndicator(.c)) {
+        next
+      }
+      .r <- .t / .f
+      .target <- .c * .r
+      .found <- FALSE
+      for (.j in seq_len(.n)) {
+        if (.j != .i && !.used[.j] && isTRUE(.a[[.j]] == .target)) {
+          .used[c(.i, .j)] <- TRUE
+          .ret <- .ret + .r
+          .changed <- TRUE
+          .found <- TRUE
+          break
+        }
+      }
+      if (.found) {
+        break
+      }
+    }
+  }
+  if (!.changed) {
+    return(e)
+  }
+  for (.i in which(!.used)) {
+    .ret <- .ret + .a[[.i]]
+  }
+  .ret
+}
+
+## Fold the indicator blends rxPrune() writes for ifelse() and if/else, once
+## loaded into symengine, innermost first: for an indicator c (0 or 1),
+## c*A+(1-c)*A is A, 1-(1-c) is c and c to a positive integer power is c.  Anything that is
+## not a symengine expression is returned unchanged.  `cache` (an environment)
+## remembers folded subexpressions by hash, so the values of earlier lines that
+## a later line reads are not walked again.
+.rxSEfoldBlend <- function(e, cache = new.env(parent = emptyenv())) {
+  if (!inherits(e, "Basic")) {
+    return(e)
+  }
+  .key <- symengine::get_hash(e)
+  .orig <- cache[[paste0(.key, "o")]]
+  if (!is.null(.orig) && isTRUE(.orig == e)) {
+    return(cache[[paste0(.key, "r")]])
+  }
+  .ret <- .rxSEfoldBlend0(e, cache)
+  assign(paste0(.key, "o"), e, envir = cache)
+  assign(paste0(.key, "r"), .ret, envir = cache)
+  .key <- symengine::get_hash(.ret)
+  assign(paste0(.key, "o"), .ret, envir = cache)
+  assign(paste0(.key, "r"), .ret, envir = cache)
+  .ret
+}
+
+.rxSEfoldBlend0 <- function(e, cache) {
+  .a <- symengine::get_args(e)
+  .changed <- FALSE
+  for (.i in seq_along(.a)) {
+    .c <- .a[[.i]]
+    .n <- .rxSEfoldBlend(.c, cache)
+    if (!isTRUE(.n == .c)) {
+      e <- symengine::subs(e, .c, .n)
+      .changed <- TRUE
+    }
+  }
+  if (.changed) {
+    # a rewritten argument can expose a new pattern, such as c*c
+    return(.rxSEfoldBlend(e, cache))
+  }
+  switch(
+    symengine::get_type(e),
+    Pow = {
+      .p <- .rxSEconstNum(list(.a[[2L]]))
+      if (!is.null(.p) && .p >= 1 && .p == round(.p) && .rxSEisIndicator(.a[[1L]])) {
+        return(.a[[1L]])
+      }
+      e
+    },
+    Add = {
+      .c <- .rxSEcomplement(e)
+      .x <- if (is.null(.c)) NULL else .rxSEcomplement(.c)
+      if (!is.null(.x) && .rxSEisIndicator(.x)) {
+        # 1-(1-X), which symengine keeps as written
+        return(.x)
+      }
+      .rxSEfoldBlendAdd(e)
+    },
+    e
+  )
+}
+
 .rxToSEAssignOperators <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   .rxSEstate$isLhs <- TRUE
   .var <- .rxToSE(x[[2]], envir = envir)
@@ -1883,6 +2050,14 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .rxToSEenvRhs(x[[3]], envir),
       ")"
     )
+    if (.rxHasOneMinus(x[[3]])) {
+      # an indicator blend c*A+(1-c)*A, as rxPrune() writes ifelse() and
+      # if/else, is A once loaded (#2110)
+      if (is.null(envir$..foldBlendCache)) {
+        envir$..foldBlendCache <- new.env(parent = emptyenv())
+      }
+      .expr <- paste0(".rxSEfoldBlend(", .expr, ", envir$..foldBlendCache)")
+    }
     # A variable that is referenced inside a history function (lag/lead/diff/...)
     # must be emitted as an lhs and bound as a bare symbol, so downstream uses
     # (including the history reference) stay symbolic and the defining line is not
@@ -4839,6 +5014,18 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret
 }
 
+## An argument as a symengine Basic (an R number converted exactly), or NULL
+## for NA/NaN or a non-number
+.rxSEexactBasic <- function(x) {
+  if (inherits(x, "Basic")) {
+    return(if (symengine::get_type(x) == "NaN") NULL else x)
+  }
+  if (is.numeric(x) && length(x) == 1L && !is.na(x)) {
+    return(symengine::S(x))
+  }
+  NULL
+}
+
 ## Every opaque FunctionSymbol closure shares one body, written once here and
 ## byte-compiled when the package is built (the factory is compiled explicitly
 ## because a closure made by an interpreted factory keeps an interpreted body).
@@ -4864,6 +5051,14 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       if (!is.null(.num)) {
         .b <- if (.num != 0) .args[[2L]] else .args[[3L]]
         return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
+      }
+      ## Identical branches: the condition cannot change the result (#2110)
+      ## Compare exactly in symengine; a double comparison would equate
+      ## distinct large integers or a rational and its rounded value
+      .b <- .rxSEexactBasic(.args[[2L]])
+      .c <- .rxSEexactBasic(.args[[3L]])
+      if (!is.null(.b) && !is.null(.c) && isTRUE(.b == .c)) {
+        return(.b)
       }
     }
     symengine::FunctionSymbol(name, .args)
