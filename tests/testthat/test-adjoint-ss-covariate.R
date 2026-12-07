@@ -59,4 +59,35 @@ rxTest({
       })
     }
   }
+
+  test_that("discrete adjoint: a first-record steady state re-solves with the newind its ss solve saw", {
+    skip_on_cran()
+    .txtF <- "f(depot) = 1 + pf*(newind == 1)\nd/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)/exp(lv)*central"
+    .pF <- c(lka = log(1.2), lcl = log(3), lv = log(30), pf = 0.3)
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 2, 4, 8, 11, 16, 24)))
+    .ev$id <- 1L
+    .ref <- .adjFd(.txtF, .ev, .pF)
+    .sc <- max(abs(unlist(.ref)))
+    for (.m in c("dop853s", "liblsodaadj")) {
+      .a <- rxSolveAdjointRk4(
+        .txtF,
+        .ev,
+        params = .pF,
+        calcSens = names(.pF),
+        method = .m,
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      )
+      for (.cn in names(.ref)) {
+        expect_lt(
+          max(abs(.a[[.cn]] - .ref[[.cn]])) / max(abs(.ref[[.cn]]), 1e-3 * .sc),
+          1e-6,
+          label = paste(.m, .cn)
+        )
+      }
+    }
+  })
 })
