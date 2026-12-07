@@ -151,5 +151,8 @@ rxTest({
     expect_equal(.v("y9"), "0.7*a*(1-(x>1))+0.1*a*(x>1)")
     # a fold that exposes another blend is folded again
     expect_equal(.v("y10"), "a")
+    # exact rationals fold even when their double difference would be rounded
+    .e <- symengine::S("(1/7)*a*(1 - rxGt(x, 1)) + (1/3)*a*rxGt(x, 1)")
+    expect_true(.rxSEfoldBlendAdd(.e) == symengine::S("(1/7)*a + (4/21)*a*rxGt(x, 1)"))
   })
 })

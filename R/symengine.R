@@ -1936,6 +1936,23 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
 }
 
+## The partner of sum term .i (k1*t, t holding the factor f = 1-c) among the
+## unused terms, as list(j = its index, new = the folded pair), or NULL
+.rxSEfoldBlendFind <- function(cr, used, i, t, f, c) {
+  .r <- t / f
+  .target <- c * .r
+  for (.j in seq_along(cr)) {
+    if (.j == i || used[.j] || !isTRUE(cr[[.j]]$rest == .target)) {
+      next
+    }
+    .new <- .rxSEfoldBlendPair(cr[[i]]$k, cr[[.j]]$k, .r, t, .target)
+    if (!is.null(.new)) {
+      return(list(j = .j, new = .new))
+    }
+  }
+  NULL
+}
+
 .rxSEfoldBlendAdd1 <- function(e) {
   .a <- symengine::get_args(e)
   .n <- length(.a)
@@ -1956,21 +1973,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       if (is.null(.c) || !.rxSEisIndicator(.c)) {
         next
       }
-      .r <- .t / .f
-      .target <- .c * .r
-      .new <- NULL
-      for (.j in seq_len(.n)) {
-        if (.j == .i || .used[.j] || !isTRUE(.cr[[.j]]$rest == .target)) {
-          next
-        }
-        .new <- .rxSEfoldBlendPair(.cr[[.i]]$k, .cr[[.j]]$k, .r, .t, .target)
-        if (!is.null(.new)) {
-          .used[c(.i, .j)] <- TRUE
-          break
-        }
-      }
-      if (!is.null(.new)) {
-        .ret <- .ret + .new
+      .p <- .rxSEfoldBlendFind(.cr, .used, .i, .t, .f, .c)
+      if (!is.null(.p)) {
+        .used[c(.i, .p$j)] <- TRUE
+        .ret <- .ret + .p$new
         .changed <- TRUE
         break
       }
