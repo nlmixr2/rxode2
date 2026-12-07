@@ -2,6 +2,12 @@
 
 ## New features
 
+- New model function `tend()` gives the largest time among the current
+  subject's records as given (doses, observations, `addl` repeats, the stops of
+  fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
+  stops or `mtime()` times), so a model can read the end of the subject's timeline
+  without a covariate column.  It is constant for the subject and has zero
+  derivative with respect to the parameters (#2136).
 - Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model

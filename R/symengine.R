@@ -231,6 +231,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "erfinv" = 1,
   "abs0" = 1,
   "dosenum" = 0,
+  "tend" = 0,
   "first" = 1,
   "last" = 1,
   "diff" = 1,
@@ -379,6 +380,7 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "rxDelayD3",
   "crossDot",
   "crossBefore",
+  "tend",
   .rxSElocallyConstant
 )
 
@@ -1064,6 +1066,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   return(x)
 }
+
+## Functions of no argument that are not also variables: symengine gives
+## them back as f(NaN), which .rxFromSE() writes as f()
+.rxSEnoArgFunction <- "tend"
 
 .rxToSEDualVarFunction <- c(
   "tlast",
@@ -3359,6 +3365,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           return("E")
         }
         return(.ret)
+      } else if (.curName %in% .rxSEnoArgFunction && length(.ret0) == 2L && identical(paste(.ret0[[2]]), "0")) {
+        ## a state sharing the name: tend(0) is its initial value
+        return(paste0("rx_", .curName, "_ini_0__"))
       } else {
         stop(
           sprintf(
@@ -4431,7 +4440,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           .isnan <- FALSE
         }
         if (.isnan) {
-          if (as.character(x[[1]]) %in% .rxToSEDualVarFunction) {
+          if (as.character(x[[1]]) %in% c(.rxToSEDualVarFunction, .rxSEnoArgFunction)) {
             return(paste0(as.character(x[[1]]), "()"))
           }
         }
