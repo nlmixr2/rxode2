@@ -1515,7 +1515,7 @@
 #' time) the failure is an error, "could not solve the system" ("inductive
 #' linearization did not converge" for `method = "indLin"`). Some failures are
 #' errors with or without these columns: a modeled `alag()`, `rate()`, `dur()`
-#' or `amt()` that gives `NA`, a model `method = "vv"` cannot integrate, more
+#' or `f()` that gives `NA`, a model `method = "vv"` cannot integrate, more
 #' than `maxExtra` `evid_()` pushes, and a duration given with a steady-state
 #' infusion. The per-subject reasons are printed before the warning or error,
 #' unless the most recent `rxode2()` compile ran under [suppressMessages()].
