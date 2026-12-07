@@ -116,6 +116,7 @@ Jones MC, Pewsey A. Sinh-arcsinh distributions. Biometrika. 2009;
 \seealso{
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=gammap]{gammap()}},
