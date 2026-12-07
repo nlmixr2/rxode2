@@ -683,6 +683,27 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
 
 
 
+// The model's states and lhs count, for the threshold-crossing registration
+static SEXP _rxCrossState = NULL;
+static int _rxCrossNlhs = 0;
+
+// A model with crossTime()/crossValue() tells rxode2 its dydt()/calc_lhs()
+// and states when it loads (on = 1) and unloads (on = 0), so the solver probes
+// the model it is solving even when a caller swaps models (src/cross.cpp)
+static void printCrossReg(const char *prefix) {
+  int n = _rxCrossState == NULL ? 0 : Rf_length(_rxCrossState);
+  sAppend(&sbOut, "\nstatic void _rxCrossReg(int on) {\n  static const char *_st[] = {");
+  for (int i = 0; i < n; i++) {
+    sAppend(&sbOut, "%s\"%s\"", i == 0 ? "" : ", ", CHAR(STRING_ELT(_rxCrossState, i)));
+  }
+  if (n == 0) sAppend(&sbOut, "\"\"");
+  sAppend(&sbOut, "};\n");
+  sAppend(&sbOut, "  typedef void (*_rxCrossReg_t)(int, DL_FUNC, DL_FUNC, DL_FUNC, int, const char **, int);\n");
+  sAppend(&sbOut, "  _rxCrossReg_t f = (_rxCrossReg_t) R_GetCCallable(\"rxode2\", \"_rxCrossRegister\");\n");
+  sAppend(&sbOut, "  f(on, (DL_FUNC) %sdydt_liblsoda, (DL_FUNC) %sdydt, (DL_FUNC) %scalc_lhs, %d, _st, %d);\n}\n",
+          prefix, prefix, prefix, _rxCrossNlhs, n);
+}
+
 void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
@@ -698,7 +719,8 @@ void print_aux_info(const char *prefix, const char *libname,
   sAppend(&sbOut,"extern void %scalc_jac_lsoda(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd){\n  %scalc_jac(neq, *t, A, JAC, *nrowpd);\n  int _n = neq[0], _r = *nrowpd;\n  for (int _i = 0; _i < _n; _i++) {\n    for (int _j = _i + 1; _j < _n; _j++) {\n      double _tmp = JAC[_i*_r + _j];\n      JAC[_i*_r + _j] = JAC[_j*_r + _i];\n      JAC[_j*_r + _i] = _tmp;\n    }\n  }\n}\n",
           prefix, prefix);
 
-  printRInit(libname, libname2, prefix);
+  if (tb.nCross > 0) printCrossReg(prefix);
+  printRInit(libname, libname2, prefix, tb.nCross > 0);
 
   sFree(&bufw);
 }
@@ -1808,7 +1830,10 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(ode_dLagQ);  // event-sensitivity d(alag)/dq (Phase H1 dtau/lag row guard)
   gCode(ode_dDurQ);  // event-sensitivity d(dur)/dq (modeled-DUR continuous-forcing 2nd order)
   gCode(ode_dMt);    // event-sensitivity moving mtime() tables
+  _rxCrossState = VECTOR_ELT(mvLast, RxMv_state);
+  _rxCrossNlhs = Rf_length(VECTOR_ELT(mvLast, RxMv_lhs));
   gCode(4); // Registration
+  _rxCrossState = NULL;
   scCgFree();
   writeFooter(); // undef
   fclose(fpIO);
