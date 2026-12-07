@@ -39,6 +39,7 @@ yeoJohnsonInv(4.32, 0.5)
 }
 \seealso{
 Other Special functions:
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},
