@@ -1066,6 +1066,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   return(x)
 }
 
+## Functions of no argument that are not also variables: symengine gives
+## them back as f(NaN), which .rxFromSE() writes as f()
+.rxSEnoArgFunction <- "tend"
+
 .rxToSEDualVarFunction <- c(
   "tlast",
   "tlast0",
@@ -4432,7 +4436,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
           .isnan <- FALSE
         }
         if (.isnan) {
-          if (as.character(x[[1]]) %in% .rxToSEDualVarFunction) {
+          if (as.character(x[[1]]) %in% c(.rxToSEDualVarFunction, .rxSEnoArgFunction)) {
             return(paste0(as.character(x[[1]]), "()"))
           }
         }

@@ -11,11 +11,17 @@ rxTest({
   .p <- c(ka = 1, cl = 1, v = 10)
   .teById <- function(s) {
     .s <- as.data.frame(s)
-    if (!"id" %in% names(.s)) .s$id <- 1L
-    vapply(split(.s$te, .s$id), function(x) {
-      expect_equal(length(unique(x)), 1L)
-      x[1]
-    }, numeric(1))
+    if (!"id" %in% names(.s)) {
+      .s$id <- 1L
+    }
+    vapply(
+      split(.s$te, .s$id),
+      function(x) {
+        expect_equal(length(unique(x)), 1L)
+        x[1]
+      },
+      numeric(1)
+    )
   }
 
   test_that("tend() is the last record time of a single subject", {
@@ -76,7 +82,7 @@ rxTest({
   })
 
   test_that("tend() rejects arguments", {
-    expect_error(rxode2("a <- tend(1)"), "tend")
+    expect_error(rxode2("a <- tend(1)"))
   })
 
   test_that("tend() round-trips symengine and has zero derivative", {

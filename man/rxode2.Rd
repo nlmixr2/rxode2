@@ -436,6 +436,8 @@ pharmacokinetics model).
 \item Implied input variable, \code{t} (time), \code{tlast} (last time point), and
 \code{podo} (oral dose, in the undocumented case of absorption transit
 models).
+\item \code{tend()}, the largest time among the current subject's records
+(doses and observations, including \code{addl} repeats).
 \item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
 \item Model parameters (e.g., \code{ka} rate of absorption, \code{CL} clearance, etc.)
 \item Others, as created by assignments as part of the model specification;
