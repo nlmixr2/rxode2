@@ -556,6 +556,12 @@
 
 ## Bug fixes
 
+- The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
+  also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
+  and differentiates a steady-state period with the covariates of its dose record,
+  as the steady-state solve does.  It read them at the period's own times, so a
+  covariate that changes inside the period gave wrong sensitivities after an
+  `ss = 1` (or `ss = 2`) dose.
 - Forward event sensitivities (`eventSens = "jump"`) of a steady-state
   (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
   `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
