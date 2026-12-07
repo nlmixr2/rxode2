@@ -973,6 +973,11 @@
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
 
 ### Sensitivities
+- Second-order event sensitivities at a dose moved by a modeled `alag()` now
+  include the time derivative of `tad0()`/`tafd0()` in the right-hand side, so
+  they match finite differences (#2138).
+- Second-order event sensitivities with `calcSens2` a subset of `calcSens` and
+  a modeled `alag()` are no longer refused as a symmetric layout (#2138).
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
   `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now

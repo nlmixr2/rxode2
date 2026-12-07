@@ -1612,10 +1612,11 @@
           call. = FALSE
         )
       }
-      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) {
-        next
+      .x <- "0"
+      if ("t" %in% .rxEventSensFreeSyms(.fSym)) {
+        .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
       }
-      .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
+      .x <- .rxEventSensTad0Dt(.fSym, .x)
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)
         .e <- c(.e, .x)
@@ -2155,6 +2156,38 @@
   lapply(derivs, .fix)
 }
 
+#' Add the time derivative of tad0()/tafd0() calls to a time partial
+#'
+#' symengine keeps `tad0(x)`/`tafd0(x)` opaque, so `D(f, t)` misses their
+#' `d/dt = 1` once `x` is dosed (0 before).  The dosed indicator is written as
+#' `rxEsTlDosed(x)`, which `.rxEventSensCExpr()` maps to C.
+#'
+#' @param f symengine right-hand side.
+#' @param x Text of `D(f, t)` (`"0"` for none).
+#' @return `x` with the `tad0()`/`tafd0()` terms added.
+#' @noRd
+.rxEventSensTad0Dt <- function(f, x) {
+  if (!grepl("tad0|tafd0", as.character(f))) {
+    return(x)
+  }
+  .calls <- .rxTlCalls(f)
+  for (.nm in names(.calls)) {
+    if (!grepl("^(tad0|tafd0)\\(", .nm)) {
+      next
+    }
+    .df <- .rxTlD(f, .calls[[.nm]])
+    .d <- .rxEventSensFromSE(.df)
+    if (.d == "0") {
+      next
+    }
+    .c <- .calls[[.nm]]
+    .ct <- sub("^(tad0|tafd0)\\(", "rxEsTlDosed(", .rxEventSensFromSE(.c))
+    .t <- paste0("(", .d, ")*", .ct)
+    x <- if (x == "0") .t else paste0(x, "+", .t)
+  }
+  x
+}
+
 #' Rewrite indexed nlmixr2 parameters into their codegen locals
 #'
 #' Maps nlmixr2's indexed `THETA[n]`/`ETA[n]` to the codegen locals
@@ -2185,7 +2218,7 @@
   }
   # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
   # the lookbehind keeps a user function such as pk.tad() intact
-  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
+  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?|rxEsTlDosed)"
   expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
     expr <- gsub(
@@ -2196,6 +2229,10 @@
     )
   }
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
+  # 1 once the state (any state for the no-argument form) has been dosed
+  # (.rxEventSensTad0Dt())
+  expr <- gsub("\\b_rxEsTlDosed1\\(([0-9]+)\\)", "(ISNA(_ind->tlastS[\\1]) ? 0.0 : 1.0)", expr, perl = TRUE)
+  expr <- gsub("\\b_rxEsTlDosed0\\(\\)", "(ISNA(_ind->tlast) ? 0.0 : 1.0)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time) and modeled rate()/dur()

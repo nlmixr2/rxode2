@@ -2661,7 +2661,7 @@ rxTest({
     # References are finite differences of the sensitivity model's own states
     # (its right-hand side reads tad0(x) as t - tlast0(x), which differs from
     # tad0(x) before the first dose into x).
-    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "(t-tlast0(depot))^2", "tad()", "tafd0(depot)")) {
+    for (.h in c("tad0(depot)", "(t-tlast0(depot))", "(t-tlast0(depot))^2", "tad()", "tafd0(depot)", "tad0()")) {
       .ode <- sprintf(
         "
         ka <- exp(tka + eta_ka)
