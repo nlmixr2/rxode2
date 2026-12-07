@@ -433,9 +433,9 @@ Identifiers in a model specification can refer to:
 \itemize{
 \item State variables in the dynamic system (e.g., compartments in a
 pharmacokinetics model).
-\item Implied input variable, \code{t} (time), \code{tlast} (last time point), and
-\code{podo} (oral dose, in the undocumented case of absorption transit
-models).
+\item Implied input variable, \code{t} (time), \code{tlast} (time of the last dose),
+and \code{podo} (amount of the last dose; see \code{podo()} and \code{podo0()}
+below).
 \item \code{tend()}, the largest time among the current subject's records
 (doses and observations, including \code{addl} repeats).
 \item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
@@ -598,13 +598,17 @@ table:\tabular{lll}{
    tad() or tad(x) \tab Time after dose (tad()) or time after dose for a compartment tad(cmt); no dose=NA \tab  \cr
    tad0() or tad0(x) \tab Time after dose (tad0()) or time after dose for a compartment tad0(cmt); no dose=0 \tab  \cr
    tafd() or tafd(x) \tab Time after first dose (tafd()) or time after first dose for a compartment tafd(cmt); no dose=NA \tab  \cr
-   tafd0() or tafd0(x) \tab Time after first dose (tafd()) or time after first dose for a compartment tafd(cmt); no dose=NA \tab  \cr
+   tafd0() or tafd0(x) \tab Time after first dose (tafd0()) or time after first dose for a compartment tafd0(cmt); no dose=0 \tab  \cr
    dosenum() \tab Dose Number \tab  \cr
    tend() \tab Largest time among the current subject's records (doses and observations, including addl repeats); constant for the subject \tab  \cr
-   tlast() or tlast(cmt) \tab Time of Last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) calculates the time since last dose of a compartment; no dose=NA \tab  \cr
-   tlast0() or tlast0(cmt) \tab Time of Last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) calculates the time since last dose of a compartment; no dose=0 \tab  \cr
-   tfirst() or tfirst(cmt) \tab Time since first dose or time since first dose of a compartment; no dose=NA \tab  \cr
-   tfirst0() or tfirst0(cmt) \tab Time since first dose or time since first dose of a compartment; no dose=0 \tab  \cr
+   tlast() or tlast(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) is the time of the last dose of a compartment (tad(cmt) is the time since it); no dose=NA \tab  \cr
+   tlast0() or tlast0(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast0(cmt) is the time of the last dose of a compartment (tad0(cmt) is the time since it); no dose=0 \tab  \cr
+   tfirst() or tfirst(cmt) \tab Time of the first dose or time of the first dose of a compartment (tafd(cmt) is the time since it); no dose=NA \tab  \cr
+   tfirst0() or tfirst0(cmt) \tab Time of the first dose or time of the first dose of a compartment (tafd0(cmt) is the time since it); no dose=0 \tab  \cr
+   podo() or podo(cmt) \tab Amount of the last dose or amount of the last dose of a compartment; no dose=NA \tab  \cr
+   podo0() or podo0(cmt) \tab Amount of the last dose or amount of the last dose of a compartment; no dose=0 \tab  \cr
+   dose() or dose(cmt) \tab Amount of the last dose or amount of the last dose of a compartment (same as podo()); no dose=NA \tab  \cr
+   dose0() or dose0(cmt) \tab Amount of the last dose or amount of the last dose of a compartment (same as podo0()); no dose=0 \tab  \cr
    prod(…) \tab product of terms; This uses PreciseSums so the product will not have as much floating point errors (though it will take longer) \tab  \cr
    sum(…) \tab sum of terms; This uses PreciseSums so the product will not have as much floating point errors (though it will take longer) \tab  \cr
    max(…) \tab maximum of a group of numbers \tab  \cr
@@ -618,6 +622,10 @@ table:\tabular{lll}{
    diff0(par, number=1) \tab Like diff() but returns the value itself (previous value treated as 0) when there is no prior value \tab  \cr
    tteTime(ev) \tab Time of the last event of the tte() endpoint ev (the observation window start before the first event) \tab  \cr
    tteCount(ev) \tab Number of events of the tte() endpoint ev so far \tab  \cr
+   crossTime(expr, direction=0) \tab First time expr crosses 0 (direction 1 rising, -1 falling, 0 either), located by root finding; NA before it \tab  \cr
+   crossValue(expr, direction=0) \tab 0 once expr has crossed 0 (see crossTime()), otherwise expr \tab  \cr
+   crossDot(expr, direction=0) \tab d(expr)/dt at its crossing of 0, used by crossTime() sensitivities \tab  \cr
+   crossBefore(expr, direction=0) \tab 1 until expr crosses 0, then 0; used by crossValue() sensitivities \tab  \cr
    first(par) \tab Get the first value of an input parameter \tab  \cr
    last(par) \tab Get the last value of an input parameter \tab  \cr
    transit() \tab The transit compartment pseudo function \tab  \cr
@@ -637,10 +645,17 @@ table:\tabular{lll}{
    rigeom \tab Generate one deviate from the geometric distribution for each individual \tab  \cr
    ropois \tab Generate one deviate from the poission distribution for each individual \tab  \cr
    rit \tab Generate one deviate from the t distribution for each individual \tab  \cr
-   simeps \tab Simulate EPS from possibly truncated sigma matrix. Will take sigma matrix from the current study. Simulated at the very last moment. \tab  \cr
-   simeta \tab Simulate ETA from possibly truncated omega matrix. Will take the omega matrix from the current study. Simulated at the initialization of the ODE system or the intialization of lhs \tab  \cr
+   simeps \tab Simulate EPS from possibly truncated sigma matrix. Will take sigma matrix from the current study. Simulated at the very last moment. simeps(n) re-simulates only the n-th EPS. \tab  \cr
+   simeta \tab Simulate ETA from possibly truncated omega matrix. Will take the omega matrix from the current study. Simulated at the initialization of the ODE system or the intialization of lhs. simeta(n) re-simulates only the n-th ETA. \tab  \cr
 }
 
+
+The dose-history functions (\code{tad()}, \code{tafd()}, \code{tlast()}, \code{tfirst()},
+\code{podo()} and \code{dose()}) return \code{NA} for a compartment that has not been
+dosed, while their \code{0} forms (\code{tad0()}, \code{tafd0()}, \code{tlast0()},
+\code{tfirst0()}, \code{podo0()} and \code{dose0()}) return \code{0}. An \code{NA} inside
+\code{d/dt()} makes the state non-finite, which fails the subject, so use the
+\code{0} form in ODEs for a compartment that some subjects never dose.
 
 Note that \verb{lag(cmt) =} is equivalent to \verb{alag(cmt) =} and not the same
 as \verb{= lag(wt)}
@@ -762,8 +777,8 @@ There are a few reserved keywords in a rxode2 model. They are in the
 following table:\tabular{lll}{
    Reserved Name \tab Meaning \tab Alias \cr
    time \tab solver time \tab t \cr
-   podo \tab In Transit compartment models, last dose amount \tab  \cr
-   tlast \tab Time of Last dose \tab  \cr
+   podo \tab Last dose amount (see podo() and podo0() in the supported functions) \tab  \cr
+   tlast \tab Time of the last dose \tab  \cr
    M_E \tab Exp(1) \tab  \cr
    M_LOG2E \tab log2(e) \tab  \cr
    M_LOG10E \tab log10(e) \tab  \cr
