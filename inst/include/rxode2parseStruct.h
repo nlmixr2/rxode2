@@ -636,6 +636,12 @@ struct rx_solving_options_ind_s {
   double *esTlS;
   int     esTlSCap;    /* allocated doubles in esTlS */
   int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
+  // The subject's evaluated linCmt() initial amounts (cmt(0), which may
+  // depend on its parameters and covariates): the linCmt() block of the
+  // state right after u_inis() and before any dose, set in iniSubject() and
+  // again at an EVID 3 reset.  rxode2lincmt keeps them out of the per-origin
+  // decomposition (linCmtB which1 = -9/-10/-11).
+  double  linCmtIni[RX_LINCMT_ORIGIN_MAX];
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

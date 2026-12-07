@@ -237,6 +237,10 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
   "diff0" = 1,
   "tteTime" = 1,
   "tteCount" = 1,
+  "crossTime" = NA,
+  "crossValue" = NA,
+  "crossDot" = NA,
+  "crossBefore" = NA,
   "rxTteSim" = 1,
   "rxTteH0" = 1,
   "is.nan" = 1,
@@ -363,7 +367,20 @@ regIfOrElse <- rex::rex(or(regIf, regElse))
 
 ## Functions whose Derivative() collapses to 0 at every order: the delay family
 ## (delay/lag/lead and their derivative helpers) plus the locally constant ones.
-.rxSEzeroD <- c("lead", "lag", "delay", "rxDelayD", "rxDelayD2", "rxDelayD3", .rxSElocallyConstant)
+## threshold-crossing functions (R/cross.R), passed through with their arguments
+.rxCrossFuns <- c("crossTime", "crossValue", "crossDot", "crossBefore")
+
+.rxSEzeroD <- c(
+  "lead",
+  "lag",
+  "delay",
+  "rxDelayD",
+  "rxDelayD2",
+  "rxDelayD3",
+  "crossDot",
+  "crossBefore",
+  .rxSElocallyConstant
+)
 
 ## The comparison / logical functions (if/else conditions).  rxFromSE() gives
 ## their Derivative() rxode2's tanh-smoothed step; with .rxSEstate$stepZeroD
@@ -3208,6 +3225,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .ret <- .rxToSEMax(unlist(.ret0), min = FALSE)
       } else if (.fun == "min") {
         .ret <- .rxToSEMax(unlist(.ret0), min = TRUE)
+      } else if (.fun %in% .rxCrossFuns) {
+        .ret <- paste0(.fun, "(", paste(unlist(.ret0), collapse = ","), ")")
       } else if (.fun == "clamp") {
         ## clamp(x, lo, hi) is min(max(x, lo), hi)
         if (length(.ret0) != 3L) {
@@ -4694,6 +4713,8 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         } else {
           .txt
         }
+      } else if (any(paste(.ret0[[1]]) == .rxCrossFuns)) {
+        return(paste0(paste(.ret0[[1]]), "(", paste(unlist(.ret0[-1]), collapse = ","), ")"))
       } else if (any(paste(.ret0[[1]]) == c("max", "min", "clamp"))) {
         .x1 <- as.character(.ret0[[1]])
         .ret <- paste0(.x1, "(")
@@ -5039,6 +5060,11 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   # parses of the same model per rxS() call; handed the already-parsed
   # modelVars they short-circuit and return the same values.
   .env$..mv <- rxModelVars(x)
+  # crossTime() sensitivities need frozen copies of the states
+  .crossMv <- .rxCrossAugment(.env$..mv)
+  if (!is.null(.crossMv)) {
+    .env$..mv <- .crossMv
+  }
   .mv <- .env$..mv
   # States read by delay() are genuine ODEs (delay(X, T) requires d/dt(X)) even
   # when their name matches the sensitivity convention (rx__sens_<s>_BY_<v>__);
@@ -5067,6 +5093,9 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
 
   for (.v in seq_along(.rxSEreserved)) {
     assign(names(.rxSEreserved)[.v], .rxSEreserved[[.v]], envir = .env)
+  }
+  if (any(startsWith(rxState(.mv), "rx_crossW"))) {
+    assign("crossTime", .rxCrossSE(.rxCrossStates(.mv)), envir = .env)
   }
   .env$..s0 <- symengine::S("0")
   .env$..extraTheta <- list()
