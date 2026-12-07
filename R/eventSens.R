@@ -2159,8 +2159,10 @@
 #' Add the time derivative of tad0()/tafd0() calls to a time partial
 #'
 #' symengine keeps `tad0(x)`/`tafd0(x)` opaque, so `D(f, t)` misses their
-#' `d/dt = 1` once `x` is dosed (0 before).  The dosed indicator is written as
-#' `rxEsTlDosed(x)`, which `.rxEventSensCExpr()` maps to C.
+#' `d/dt = 1` once `x` is dosed (0 before).  Each term is written as
+#' `(rx__tlDosed(x) ? (d) : 0.0)`, which `.rxEventSensCExpr()` maps to C; the
+#' conditional keeps a derivative singular at `tad0 = 0` out of the undosed
+#' case.
 #'
 #' @param f symengine right-hand side.
 #' @param x Text of `D(f, t)` (`"0"` for none).
@@ -2181,8 +2183,8 @@
       next
     }
     .c <- .calls[[.nm]]
-    .ct <- sub("^(tad0|tafd0)\\(", "rxEsTlDosed(", .rxEventSensFromSE(.c))
-    .t <- paste0("(", .d, ")*", .ct)
+    .ct <- sub("^(tad0|tafd0)\\(", "rx__tlDosed(", .rxEventSensFromSE(.c))
+    .t <- paste0("(", .ct, " ? (", .d, ") : 0.0)")
     x <- if (x == "0") .t else paste0(x, "+", .t)
   }
   x
@@ -2218,7 +2220,7 @@
   }
   # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
   # the lookbehind keeps a user function such as pk.tad() intact
-  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?|rxEsTlDosed)"
+  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?|rx__tlDosed)"
   expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
     expr <- gsub(
@@ -2231,8 +2233,8 @@
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 once the state (any state for the no-argument form) has been dosed
   # (.rxEventSensTad0Dt())
-  expr <- gsub("\\b_rxEsTlDosed1\\(([0-9]+)\\)", "(ISNA(_ind->tlastS[\\1]) ? 0.0 : 1.0)", expr, perl = TRUE)
-  expr <- gsub("\\b_rxEsTlDosed0\\(\\)", "(ISNA(_ind->tlast) ? 0.0 : 1.0)", expr, perl = TRUE)
+  expr <- gsub("\\b_rx__tlDosed1\\(([0-9]+)\\)", "(ISNA(_ind->tlastS[\\1]) ? 0.0 : 1.0)", expr, perl = TRUE)
+  expr <- gsub("\\b_rx__tlDosed0\\(\\)", "(ISNA(_ind->tlast) ? 0.0 : 1.0)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
   # infusion (f() at the raw dose time) and modeled rate()/dur()
