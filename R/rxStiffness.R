@@ -10,10 +10,10 @@
   if (!all(is.finite(m))) {
     return(list(ev = rep(NA_complex_, nrow(m)), max = NA_real_, min = NA_real_, ratio = NA_real_))
   }
-  .ev <- eigen(m, only.values = TRUE)$values
+  .ev <- as.complex(eigen(m, only.values = TRUE)$values)
   .a <- abs(Re(.ev))
   .max <- max(.a)
-  .nz <- .a[.a >= zeroTol * .max]
+  .nz <- .a[.a > 0 & .a >= zeroTol * .max]
   if (.max == 0 || length(.nz) == 0L) {
     return(list(ev = .ev, max = .max, min = .max, ratio = 1))
   }
@@ -137,8 +137,8 @@ rxStiffness <- function(
     minRe = vapply(.one, function(x) x$min, numeric(1)),
     ratio = vapply(.one, function(x) x$ratio, numeric(1))
   )
-  if (!is.null(.df$id)) {
-    .st <- cbind(id = .df$id, .st)
+  for (.c in intersect(c("id", "sim.id"), names(.df))) {
+    .st <- cbind(.df[.c], .st)
   }
   .st$fastest <- 1 / .st$maxRe
   .st$classification <- .rxStiffnessClass(.st$ratio, thresholds)

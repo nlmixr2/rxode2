@@ -16,6 +16,7 @@ rxTest({
     }
     s <- rxStiffness(two, events = ev)
     expect_s3_class(s, "rxStiffness")
+    expect_true(is.complex(s$eigen))
     a <- matrix(c(-0.5, 0.3, 0.15, -0.15), 2, 2)
     lam <- sort(abs(eigen(a)$values))
     expect_equal(nrow(s$eigen), 13L)
@@ -52,6 +53,12 @@ rxTest({
     )
     expect_equal(s$ratio, 1e4)
     expect_false(is.null(s$counts))
+    s <- rxStiffness(
+      stiff,
+      events = et(amt = 100, id = 1:2) |> et(seq(0, 24, by = 2)),
+      params = c(kf = 1000, ks = 0.1)
+    )
+    expect_equal(sort(unique(as.integer(s$stiffness$id))), 1:2)
 
     one <- rxode2({
       d/dt(central) <- -cl / v * central
@@ -65,6 +72,9 @@ rxTest({
     r <- .rxStiffnessOne(matrix(c(-1, NA, 0, -2), 2, 2), sqrt(.Machine$double.eps))
     expect_true(is.na(r$ratio))
     expect_length(r$ev, 2L)
+    r <- .rxStiffnessOne(matrix(c(-2, 0, 0, 0), 2, 2), 0)
+    expect_equal(r$ratio, 1)
+    expect_true(is.complex(r$ev))
   })
 
   test_that("rxStiffness() gives a message without a Jacobian", {
