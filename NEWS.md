@@ -1006,6 +1006,10 @@
   (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
   binds the expression's symbols in `e` while still translating in C (#2038).
+- `rxS()` no longer keeps an lhs assignment that a later line overwrites
+  before it is read, so models built from it (such as the nlmixr2est FOCEi
+  `predOnly` model) no longer compute the dead first branch of an `if`/`else`
+  (#2126).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
