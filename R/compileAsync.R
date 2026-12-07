@@ -14,21 +14,28 @@
 .rxCompileAsyncEnv <- new.env(parent = emptyenv())
 .rxCompileAsyncEnv$on <- 0L
 .rxCompileAsyncEnv$pend <- list()
+.rxCompileAsyncEnv$cores <- integer(0)
 
 #' How many background compiles may run at once
 #'
-#' Background compiles are off unless `options(rxode2.compile.async = TRUE)`.  Then
-#' `options(rxode2.compile.jobs = n)` sets the number; default `min(4, getRxThreads())`,
-#' and 0 turns them off.
+#' Background compiles are on unless `options(rxode2.compile.async = FALSE)`.
+#' `options(rxode2.compile.jobs = n)` sets the number (0 turns them off); otherwise
+#' it is `min(3, cores)` for the `cores` the innermost open scope was begun with
+#' (`.rxCompileAsyncBegin()`), or `min(3, getRxThreads())` outside a scope.
+#' @param cores cores the caller's control allows; NULL takes the open scope's
 #' @return integer
 #' @noRd
-.rxCompileAsyncJobs <- function() {
-  if (!isTRUE(getOption("rxode2.compile.async", FALSE))) {
+.rxCompileAsyncJobs <- function(cores = NULL) {
+  if (!isTRUE(getOption("rxode2.compile.async", TRUE))) {
     return(0L)
   }
   .j <- getOption("rxode2.compile.jobs", NULL)
   if (is.null(.j)) {
-    .j <- min(4L, getRxThreads())
+    if (is.null(cores)) {
+      .n <- length(.rxCompileAsyncEnv$cores)
+      cores <- if (.n) .rxCompileAsyncEnv$cores[.n] else getRxThreads()
+    }
+    .j <- min(3L, cores)
   }
   .j <- suppressWarnings(as.integer(.j)[1])
   if (is.na(.j) || .j < 0L) 0L else .j
@@ -42,13 +49,21 @@
 
 #' Start a scope in which model compiles run in the background
 #'
+#' @param cores cores the caller's control allows (for nlmixr2est, the fit's
+#'   `rxControl(cores=)`); at most `min(3, cores)` builds run at once.  NULL or
+#'   below 1 takes `getRxThreads()`.
 #' @return a token for `.rxCompileAsyncEnd()`
 #' @noRd
-.rxCompileAsyncBegin <- function() {
+.rxCompileAsyncBegin <- function(cores = NULL) {
+  .c <- suppressWarnings(as.integer(cores)[1])
+  if (is.na(.c) || .c < 1L) {
+    .c <- getRxThreads()
+  }
   .tok <- new.env(parent = emptyenv())
-  .tok$open <- .rxCompileAsyncJobs() > 0L
+  .tok$open <- .rxCompileAsyncJobs(.c) > 0L
   if (.tok$open) {
     .rxCompileAsyncEnv$on <- .rxCompileAsyncEnv$on + 1L
+    .rxCompileAsyncEnv$cores <- c(.rxCompileAsyncEnv$cores, .c)
   }
   .tok
 }
@@ -66,6 +81,7 @@
   }
   tok$open <- FALSE
   .rxCompileAsyncEnv$on <- max(0L, .rxCompileAsyncEnv$on - 1L)
+  .rxCompileAsyncEnv$cores <- utils::head(.rxCompileAsyncEnv$cores, -1L)
   .rxCompileJoinAll(keep)
 }
 
