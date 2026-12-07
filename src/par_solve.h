@@ -546,6 +546,12 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 // observation (0) or the time-0 placeholder (9).  An mtime() record (10-99)
 // or an evid 2 record can mark a model-time or right-hand-side discontinuity,
 // so the step restarts there as it does at a dose.
+// The subject's own maximum step (hmax=NA: its mean time difference +
+// hmaxSd*sd), 0 for no limit; never a dataset-wide value (#2120).
+static inline double rxIndHmax(const rx_solving_options_ind *ind) {
+  return (ind->HMAX > 0.0 && std::isfinite(ind->HMAX)) ? ind->HMAX : 0.0;
+}
+
 static inline bool rxKeepsStep(int evid) { return evid == 0 || evid == 9; }
 
 // The kept step, within [hmin, hmax] (a bound <= 0 is no bound).
