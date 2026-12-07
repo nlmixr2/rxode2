@@ -2847,7 +2847,7 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the window stop (exact for f/alag/rate/dur)
       if (_esDydtPreB2 != NULL) {
-        double _esA2 = ind->curDoseS[cmt];
+        double _esA2 = _esModeledStopAmt(ind, cmt);
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
                    -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout,
