@@ -1274,6 +1274,20 @@ rxMemoryDrawTapeComponents_ <- function(nsub, nsim, nallTotal) {
     .Call(`_rxode2_rxMemoryDrawTapeComponents_`, nsub, nsim, nallTotal)
 }
 
+#' Report the bytes of the per-subject crossTime()/crossValue() state
+#'
+#' One \code{rxCrossState} per subject, simulation and crossing, sized by
+#' \code{rxCrossAlloc()} in \code{src/cross.cpp}.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nCross Crossing call sites of the model.
+#' @return Named numeric vector with \code{crossState} bytes.
+#' @noRd
+rxMemoryCrossComponents_ <- function(nsub, nsim, nCross) {
+    .Call(`_rxode2_rxMemoryCrossComponents_`, nsub, nsim, nCross)
+}
+
 #' Report the bytes of the subject-level values region of gsolve
 #'
 #' The values of the model lines computed once per subject (#1726) take

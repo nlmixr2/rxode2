@@ -172,6 +172,14 @@
   linear solver, with the bandwidth taken from which states each `d/dt()`
   depends on; it was an alias of `"dense"` before.  This speeds up large
   method-of-lines PDE grids (#1759).
+- `crossTime(expr, direction)` is the first time `expr` crosses 0, located
+  by root finding on the solved trajectory (for every ODE method), and
+  `crossValue(expr, direction)` is 0 once crossed and `expr` until then, so
+  a threshold-crossing time can be a model prediction (#1774).  The solver
+  watches `expr` while it integrates, so a crossing that returns between two
+  records is still found, and its sensitivities follow the implicit-function
+  rule `-(dg/dp)/(dg/dt)`, so a crossing-time endpoint can be fitted with
+  'nlmixr2' (FOCEi).
 - The model-building piping functions moved here from 'nlmixr2lib':
   absorption (`addDepot()`, `addTransit()`, `addWeibullAbs()`,
   `addZeroOrderAbs()`, `addSecondAbsorption()`, `convertTransitMtt()` and
