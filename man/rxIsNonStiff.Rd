@@ -46,6 +46,7 @@ Other Solver options and performance:
 \code{\link[=rxIsDense]{rxIsDense()}},
 \code{\link[=rxIsImplicit]{rxIsImplicit()}},
 \code{\link[=rxIsStiff]{rxIsStiff()}},
+\code{\link[=rxJacobianEval]{rxJacobianEval()}},
 \code{\link[=rxMemSummary]{rxMemSummary()}},
 \code{\link[=rxMemoryEstimate]{rxMemoryEstimate()}},
 \code{\link[=rxOptExpr]{rxOptExpr()}},
