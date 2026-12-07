@@ -9,7 +9,6 @@ rxTest({
         "y3 <- ifelse(x > 1, k, a*b)",
         "z <- y3 - a*b",
         "y5 <- ifelse(x > 1, a, b)",
-        "y6 <- ifelse(x > 1, 0, 1)",
         "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
         sep = "\n"
       ),
@@ -115,5 +114,29 @@ rxTest({
     }
     expect_equal(.v2("y1"), "ifelse((x>1), k, 0)")
     expect_equal(.v2("y2"), "k")
+  })
+
+  test_that("rxS() folds a blend after symengine merges like terms (#2125)", {
+    .s <- rxS(
+      paste(
+        "y1 <- ((x>1)*(a*b)+(1-(x>1))*(a*b))+((x>1)*(a*b)+(1-(x>1))*(b))",
+        "y2 <- ((x>1)*(a*b)+(1-(x>1))*(a*b))+((x>1)*(b)+(1-(x>1))*(a*b))",
+        "y3 <- ((x>1)*(2*a)+(1-(x>1))*(3*a))",
+        "y4 <- ((x>1)*(-2*a)+(1-(x>1))*(3*a))",
+        "y5 <- ((x>1)*(0.5*a)+(1-(x>1))*(0.5*a))",
+        sep = "\n"
+      ),
+      TRUE
+    )
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("y1"), "a*b+b*(1-(x>1))+a*b*(x>1)")
+    expect_equal(.v("y2"), "a*b+b*(x>1)+a*b*(1-(x>1))")
+    expect_equal(.v("y3"), "2*a+a*(1-(x>1))")
+    # coefficients of opposite sign are left alone
+    expect_equal(.v("y4"), "3*a*(1-(x>1))-2*a*(x>1)")
+    expect_equal(.v("y5"), "0.5*a")
   })
 })

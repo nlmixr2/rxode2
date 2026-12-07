@@ -1863,22 +1863,44 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   -.a[[which(!.one)]]
 }
 
-## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R, for
-## an indicator c
+## A sum term split into its numeric coefficient k (a symengine number, 1 when
+## there is none) and the rest, so t is k*rest
+.rxSEcoefRest <- function(t) {
+  if (symengine::get_type(t) == "Mul") {
+    .fs <- symengine::get_args(t)
+    for (.k in seq_along(.fs)) {
+      if (symengine::get_type(.fs[[.k]]) %in% c("Integer", "Rational", "RealDouble")) {
+        .num <- .fs[[.k]]
+        return(list(k = .num, rest = t / .num))
+      }
+    }
+  }
+  list(k = symengine::S(1L), rest = t)
+}
+
+## In one symengine sum, fold each pair of terms k1*R*(1-c) and k2*c*R, for an
+## indicator c and numbers k1, k2 of the same sign, into m*R plus what is left
+## of the larger one, m being the smaller of k1 and k2 in size.  Equal k1 and
+## k2 give k1*R; unequal ones come from symengine merging like terms of
+## different blends, such as 2*c*a*b + (1-c)*a*b, which gives a*b + c*a*b
+## (#2125).
 .rxSEfoldBlendAdd <- function(e) {
   .a <- symengine::get_args(e)
   .n <- length(.a)
   .used <- logical(.n)
+  .cr <- lapply(seq_len(.n), function(.i) .rxSEcoefRest(.a[[.i]]))
   .ret <- symengine::S(0L)
   .changed <- FALSE
   for (.i in seq_len(.n)) {
     if (.used[.i]) {
       next
     }
-    .t <- .a[[.i]]
+    .t <- .cr[[.i]]$rest
     if (symengine::get_type(.t) != "Mul") {
       next
     }
+    .k1 <- .cr[[.i]]$k
+    .n1 <- as.numeric(symengine::evalf(.k1))
     .fs <- symengine::get_args(.t)
     for (.k in seq_along(.fs)) {
       .f <- .fs[[.k]]
@@ -1891,13 +1913,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .target <- .c * .r
       .found <- FALSE
       for (.j in seq_len(.n)) {
-        if (.j != .i && !.used[.j] && isTRUE(.a[[.j]] == .target)) {
-          .used[c(.i, .j)] <- TRUE
-          .ret <- .ret + .r
-          .changed <- TRUE
-          .found <- TRUE
-          break
+        if (.j == .i || .used[.j] || !isTRUE(.cr[[.j]]$rest == .target)) {
+          next
         }
+        .k2 <- .cr[[.j]]$k
+        .n2 <- as.numeric(symengine::evalf(.k2))
+        if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
+          next
+        }
+        .m <- if (abs(.n1) <= abs(.n2)) .k1 else .k2
+        .used[c(.i, .j)] <- TRUE
+        .ret <- .ret + .m * .r + (.k1 - .m) * .t + (.k2 - .m) * .target
+        .changed <- TRUE
+        .found <- TRUE
+        break
       }
       if (.found) {
         break

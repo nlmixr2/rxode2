@@ -76,7 +76,10 @@
   for an `ifelse()` or `if`/`else` whose branches are equal once loaded into
   symengine (for example `ifelse(x > 1, k, a*b)` with `k <- a*b`) to `A`, so the
   Jacobian, sensitivity and estimation models built from it no longer carry
-  the condition (#2110).
+  the condition (#2110).  It also folds a blend whose terms symengine has
+  merged with like terms of another blend, so `2*c*a*b + (1-c)*a*b` becomes
+  `a*b + c*a*b`; in general `k1*(1-c)*A + k2*c*A` with `k1`, `k2` of the same
+  sign keeps only the part of the larger one past the smaller (#2125).
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
