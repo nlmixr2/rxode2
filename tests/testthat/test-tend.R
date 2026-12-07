@@ -30,6 +30,11 @@ rxTest({
     expect_equal(s$frac, s$time / 24)
   })
 
+  test_that("tend() skips the hidden start record of a negative timeline", {
+    s <- suppressWarnings(rxSolve(.mod, et(c(-4, -1)), .p))
+    expect_true(all(s$te == -1))
+  })
+
   test_that("tend() is per subject with unequal final times", {
     .ev <- rbind(
       data.frame(id = 1, time = c(0, 0, 4, 12), amt = c(100, 0, 0, 0), evid = c(1, 0, 0, 0)),
@@ -111,6 +116,7 @@ rxTest({
 
   test_that("a plain variable named tend still loads into symengine", {
     expect_error(rxS("tend <- 3\nx <- tend*k", TRUE), NA)
+    expect_error(rxS("d/dt(tend) = -k*tend\ntend(0) = exp(li)", TRUE), NA)
   })
 
   test_that("tend() rejects arguments", {

@@ -3365,6 +3365,9 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
           return("E")
         }
         return(.ret)
+      } else if (.curName %in% .rxSEnoArgFunction && length(.ret0) == 2L && identical(paste(.ret0[[2]]), "0")) {
+        ## a state sharing the name: tend(0) is its initial value
+        return(paste0("rx_", .curName, "_ini_0__"))
       } else {
         stop(
           sprintf(

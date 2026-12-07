@@ -215,13 +215,13 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     pushIgnoredDose(l, ind);
   }
   // tend(): the largest record time of the subject as given.  Modeled
-  // infusion stops (moved in place by updateDur()) and mtime records (placed
-  // by the model) are skipped so the value is the same on every pass.
+  // infusion stops (moved in place by updateDur()), mtime records (placed
+  // by the model) and the hidden evid 9 start record are skipped.
   static inline void iniSubjectTend(rx_solving_options_ind *ind) {
     double tend = NA_REAL;
     for (int i = 0; i < ind->n_all_times_orig; ++i) {
       int evid = ind->evid[i];
-      if (evid >= 10 && evid <= 99) continue;
+      if (evid == 9 || (evid >= 10 && evid <= 99)) continue;
       if (evid >= 100) {
         int wh, cmt, wh100, whI, wh0;
         getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
