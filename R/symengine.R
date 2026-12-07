@@ -1863,28 +1863,80 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   -.a[[which(!.one)]]
 }
 
+.rxSEnumTypes <- c("Integer", "Rational", "RealDouble")
+
 ## A sum term split into its numeric coefficient k (a symengine number, 1 when
-## there is none) and the rest, so t is k*rest
+## there is none) and the product of its other factors, so t is k*rest
 .rxSEcoefRest <- function(t) {
   if (symengine::get_type(t) == "Mul") {
     .fs <- symengine::get_args(t)
-    for (.k in seq_along(.fs)) {
-      if (symengine::get_type(.fs[[.k]]) %in% c("Integer", "Rational", "RealDouble")) {
-        .num <- .fs[[.k]]
-        return(list(k = .num, rest = t / .num))
+    .num <- vapply(seq_along(.fs), function(.k) symengine::get_type(.fs[[.k]]) %in% .rxSEnumTypes, logical(1))
+    if (sum(.num) == 1L) {
+      .rest <- symengine::S(1L)
+      for (.k in which(!.num)) {
+        .rest <- .rest * .fs[[.k]]
       }
+      return(list(k = .fs[[which(.num)]], rest = .rest))
     }
   }
   list(k = symengine::S(1L), rest = t)
 }
 
+## The factors of a symengine product (the expression itself when it is not one)
+.rxSEfactors <- function(e) {
+  if (symengine::get_type(e) == "Mul") {
+    .a <- symengine::get_args(e)
+    return(lapply(seq_along(.a), function(.i) .a[[.i]]))
+  }
+  list(e)
+}
+
+## TRUE when the double a - b has no rounding error (Knuth's TwoSum)
+.rxExactDiff <- function(a, b) {
+  .s <- a - b
+  .bb <- .s - a
+  (a - (.s - .bb)) + (-b - .bb) == 0
+}
+
+## The pair k1*R*(1-c) + k2*c*R for the indicator c, as m*R plus what is left
+## of the larger, m being the smaller of k1 and k2 in size, or NULL when the
+## coefficients differ in sign or their double difference is rounded
+.rxSEfoldBlendPair <- function(k1, k2, r, t, target) {
+  .n1 <- as.numeric(symengine::evalf(k1))
+  .n2 <- as.numeric(symengine::evalf(k2))
+  if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
+    return(NULL)
+  }
+  if (
+    !isTRUE(k1 == k2) &&
+      (symengine::get_type(k1) == "RealDouble" || symengine::get_type(k2) == "RealDouble") &&
+      !.rxExactDiff(.n1, .n2)
+  ) {
+    return(NULL)
+  }
+  .m <- if (abs(.n1) <= abs(.n2)) k1 else k2
+  .m * r + (k1 - .m) * t + (k2 - .m) * target
+}
+
 ## In one symengine sum, fold each pair of terms k1*R*(1-c) and k2*c*R, for an
-## indicator c and numbers k1, k2 of the same sign, into m*R plus what is left
-## of the larger one, m being the smaller of k1 and k2 in size.  Equal k1 and
-## k2 give k1*R; unequal ones come from symengine merging like terms of
-## different blends, such as 2*c*a*b + (1-c)*a*b, which gives a*b + c*a*b
-## (#2125).
+## indicator c and numbers k1, k2 of the same sign, with .rxSEfoldBlendPair():
+## equal k1 and k2 give k1*R; unequal ones come from symengine merging like
+## terms of different blends, so 2*c*a*b + (1-c)*a*b gives a*b + c*a*b (#2125).
+## Repeats until no pair is left, since a fold can expose another.
 .rxSEfoldBlendAdd <- function(e) {
+  repeat {
+    if (symengine::get_type(e) != "Add") {
+      return(e)
+    }
+    .n <- .rxSEfoldBlendAdd1(e)
+    if (isTRUE(.n == e)) {
+      return(e)
+    }
+    e <- .n
+  }
+}
+
+.rxSEfoldBlendAdd1 <- function(e) {
   .a <- symengine::get_args(e)
   .n <- length(.a)
   .used <- logical(.n)
@@ -1896,12 +1948,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       next
     }
     .t <- .cr[[.i]]$rest
-    if (symengine::get_type(.t) != "Mul") {
-      next
-    }
-    .k1 <- .cr[[.i]]$k
-    .n1 <- as.numeric(symengine::evalf(.k1))
-    .fs <- symengine::get_args(.t)
+    .fs <- .rxSEfactors(.t)
     for (.k in seq_along(.fs)) {
       .f <- .fs[[.k]]
       .c <- .rxSEcomplement(.f)
@@ -1911,24 +1958,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       }
       .r <- .t / .f
       .target <- .c * .r
-      .found <- FALSE
+      .new <- NULL
       for (.j in seq_len(.n)) {
         if (.j == .i || .used[.j] || !isTRUE(.cr[[.j]]$rest == .target)) {
           next
         }
-        .k2 <- .cr[[.j]]$k
-        .n2 <- as.numeric(symengine::evalf(.k2))
-        if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
-          next
+        .new <- .rxSEfoldBlendPair(.cr[[.i]]$k, .cr[[.j]]$k, .r, .t, .target)
+        if (!is.null(.new)) {
+          .used[c(.i, .j)] <- TRUE
+          break
         }
-        .m <- if (abs(.n1) <= abs(.n2)) .k1 else .k2
-        .used[c(.i, .j)] <- TRUE
-        .ret <- .ret + .m * .r + (.k1 - .m) * .t + (.k2 - .m) * .target
-        .changed <- TRUE
-        .found <- TRUE
-        break
       }
-      if (.found) {
+      if (!is.null(.new)) {
+        .ret <- .ret + .new
+        .changed <- TRUE
         break
       }
     }

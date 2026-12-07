@@ -125,6 +125,11 @@ rxTest({
         "y3 <- ((x>1)*(2*a)+(1-(x>1))*(3*a))",
         "y4 <- ((x>1)*(-2*a)+(1-(x>1))*(3*a))",
         "y5 <- ((x>1)*(0.5*a)+(1-(x>1))*(0.5*a))",
+        "y6 <- (x>1)*3+(1-(x>1))*3",
+        "y7 <- (x>1)*(a/2)+(1-(x>1))*(a/4)",
+        "y8 <- (x>1)*(-a)+(1-(x>1))*(-3*a)",
+        "y9 <- (x>1)*(0.1*a)+(1-(x>1))*(0.7*a)",
+        "y10 <- a*(z>1)+(1-(x>1))*(1-(z>1))*a+(x>1)*(1-(z>1))*a",
         sep = "\n"
       ),
       TRUE
@@ -139,5 +144,12 @@ rxTest({
     # coefficients of opposite sign are left alone
     expect_equal(.v("y4"), "3*a*(1-(x>1))-2*a*(x>1)")
     expect_equal(.v("y5"), "0.5*a")
+    expect_equal(.v("y6"), "3")
+    expect_equal(.v("y7"), "0.25*a+0.25*a*(x>1)")
+    expect_equal(.v("y8"), "-a-2*a*(1-(x>1))")
+    # unequal doubles whose difference is rounded are left alone
+    expect_equal(.v("y9"), "0.7*a*(1-(x>1))+0.1*a*(x>1)")
+    # a fold that exposes another blend is folded again
+    expect_equal(.v("y10"), "a")
   })
 })
