@@ -28,4 +28,15 @@ rxTest({
     expect_equal(s$..ddt, c("d/dt(a)=-a*tk", "d/dt(b)=a*tv"))
     expect_equal(s$..jac0, "df(a)/dy(a)=-tk")
   })
+
+  test_that("rxS() dose properties and initial conditions read the positional value (#2144)", {
+    s <- rxS(rxode2("k <- tk; f(a) <- k; alag(a) <- k; a(0) <- k; d/dt(a) <- -k*a; k <- tv; d/dt(b) <- k*a"))
+    expect_equal(s$..ddt, c("f(a)=tk", "alag(a)=tk", "a(0)=tk", "d/dt(a)=-a*tk", "d/dt(b)=a*tv"))
+  })
+
+  test_that("rxS(doConst = FALSE) binds an earlier constant of a reassigned variable (#2144)", {
+    s <- rxS(rxode2("k <- 0.1; ke <- k*2; d/dt(a) <- -ke*a; k <- 0.5; d/dt(b) <- k*a"), FALSE)
+    expect_equal(s$..ddt, c("d/dt(a)=-a*ke", "d/dt(b)=a*k"))
+    expect_equal(unname(s$..lhs0), c("k=0.1", "ke=0.2", "k=0.5"))
+  })
 })

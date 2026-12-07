@@ -2052,9 +2052,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     .expr <- x[[3]]
   }
   if (isEnv) {
-    # a d/dt() is evaluated after the whole model is loaded, so it reads a
-    # variable reassigned later through the snapshot of its value here (#2144)
-    if (length(envir$..reassignN) > 0L && regexpr(rex::rex(or(regDDt, regDfDy, regDfDyTh)), .var) != -1) {
+    # a d/dt() (or dose property, initial condition, df()/dy()) is evaluated
+    # after the whole model is loaded, so it reads a variable reassigned later
+    # through the snapshot of its value here (#2144)
+    if (
+      length(envir$..reassignN) > 0L &&
+        regexpr(rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt, regDfDy, regDfDyTh)), .var) != -1
+    ) {
       envir$..inDdtRhs <- TRUE
       on.exit(envir$..inDdtRhs <- FALSE, add = TRUE)
     }
@@ -2198,10 +2202,13 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       }
       .isNum <- (inherits(.expr, "numeric") || inherits(.expr, "integer"))
       if (
-        (.isNum && .rxSEbindConst(envir, .var)) ||
+        (.isNum && (.rxSEbindConst(envir, .var) || .rxSEreassignEarly(envir, x[[2]]))) ||
           (!.isNum)
       ) {
         .rxSEassign(.var, .expr, envir)
+      } else if (is.name(x[[2]]) && !is.na(envir$..reassignN[as.character(x[[2]])])) {
+        # the last constant of a reassigned variable stays symbolic again
+        .rxSEassign(.var, symengine::Symbol(.var), envir)
       }
       .rxSEreassignSnap(envir, x[[2]], .expr)
       .name <- rxFromSE(.var)
@@ -5651,6 +5658,29 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
     assign(paste0("rx_ddtv", .i, "_", .name), value, envir = envir)
   }
   invisible()
+}
+
+#' Is this a constant assignment of a variable reassigned later?
+#'
+#' With `rxS(doConst = FALSE)` such a constant is bound anyway: the symbol
+#' would read the last value, not this one (#2144).
+#'
+#' @param envir the rxS() environment
+#' @param lhs the assignment's lhs
+#' @return `TRUE` when the constant is bound
+#' @author Matthew Fidler
+#' @noRd
+.rxSEreassignEarly <- function(envir, lhs) {
+  if (!is.name(lhs) || !isFALSE(envir$..doConst)) {
+    return(FALSE)
+  }
+  .name <- as.character(lhs)
+  .n <- envir$..reassignN[.name]
+  if (length(.n) != 1L || is.na(.n)) {
+    return(FALSE)
+  }
+  .i <- envir$..reassignSeen[.name]
+  (if (is.na(.i)) 0L else .i) + 1L < .n
 }
 
 #' The snapshot a d/dt() reads for a variable reassigned after it
