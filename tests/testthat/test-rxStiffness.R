@@ -76,6 +76,15 @@ rxTest({
     expect_equal(s$classification, "non-stiff")
   })
 
+  test_that("rxStiffness() follows a time-varying rate", {
+    tv <- rxode2({
+      kel <- kel0 * exp(-0.1 * t)
+      d/dt(x) <- -kel * x
+    })
+    s <- rxStiffness(tv, events = ev, params = c(kel0 = 2))
+    expect_equal(s$stiffness$maxRe, 2 * exp(-0.1 * s$stiffness$time))
+  })
+
   test_that("a non-finite Jacobian gives NA stiffness measures", {
     r <- .rxStiffnessOne(matrix(c(-1, NA, 0, -2), 2, 2), sqrt(.Machine$double.eps))
     expect_true(is.na(r$ratio))
