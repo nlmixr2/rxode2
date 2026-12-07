@@ -117,6 +117,8 @@ Identifiers in a model specification can refer to:
 -   Implied input variable, `t` (time), `tlast` (time of the last
     dose), and `podo` (amount of the last dose; see `podo()` and
     `podo0()` below).
+-   `tend()`, the largest time among the current subject's records
+    (doses and observations, including `addl` repeats).
 -   Special constants like `pi` or [R's predefined
     constants](https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants).
 -   Model parameters (e.g., `ka` rate of absorption, `CL` clearance,
