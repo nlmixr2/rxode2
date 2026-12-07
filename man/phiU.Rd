@@ -90,6 +90,7 @@ studentTInv(0.975, 6) ## == qt(0.975, 6)
 \seealso{
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},
