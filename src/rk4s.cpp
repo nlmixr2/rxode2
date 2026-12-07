@@ -8795,7 +8795,9 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   if (jpOff >= 0) Jp.resize(nStep*njp);
   int jyOff = op->adjJyOff, njy = nfx*nBase; std::vector<double> Jy;   // dJ/dy = f'' (nonlinear)
   if (jyOff >= 0) Jy.resize(nStep*njy);
-  bool ft = rksHasFt(T); std::vector<double> Ftx(ft ? nStep*nfx : 0), Ftp(ft ? nStep*nfp : 0), ftr(nBase);
+  bool ft = rksHasFt(T); std::vector<double> ftr(nBase);
+  rxAdjTapeVec Ftx, Ftp;   // [nStep][nfx]/[nfp] df/dt Jacobians: step-sized, the tape kind
+  if (ft) { rxAdjAssign(Ftx, nStep*nfx, 0.0); rxAdjAssign(Ftp, nStep*nfp, 0.0); }
   rxAdjHeapVec ftWork;
   for (size_t n = 0; n < nStep; ++n) {
     double h = rec.h[n], invhg = 1.0/(h*T.gamma); const double *Jn = &rec.J[n*nfx];

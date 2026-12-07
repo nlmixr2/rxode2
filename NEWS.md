@@ -562,6 +562,8 @@
   covariate that changes inside the period gave wrong sensitivities after an
   `ss = 1` (or `ss = 2`) dose.  A continuous or full-interval steady-state
   infusion after the first record read them at time 0 or at the first record.
+  With two `ss = 1` doses at the same time, `liblsodaadj` now uses the last
+  dose's record, as the other solvers do.
 - Forward event sensitivities (`eventSens = "jump"`) of a steady-state
   (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
   `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now

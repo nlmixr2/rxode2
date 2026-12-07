@@ -3881,8 +3881,9 @@ static thread_local std::vector<double> _lsSsY;
 static inline void lsAdjSnapshotSs(double t, int rec, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
-  if (_lsSsKind == 0 && est) { _lsSsT = t; _lsSsIdx = rec; }
-  if (est && t == _lsSsT) rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
+  if (_lsSsKind == 0 && est) _lsSsT = t;
+  // a later co-timed ss dose replaces the state, and its record is the ss solve's clock
+  if (est && t == _lsSsT) { rxMemAssign(adjointSsState, _lsSsY, yp, yp + n); _lsSsIdx = rec; }
   if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
     _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
