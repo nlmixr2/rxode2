@@ -21,6 +21,7 @@ erf(1.0)
 \seealso{
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},
 \code{\link[=gammap]{gammap()}},
