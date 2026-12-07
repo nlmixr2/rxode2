@@ -221,6 +221,7 @@ rxSolve(
   priorOmega = NULL,
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
+  compileCores = NULL,
   envir = parent.frame()
 )
 
@@ -880,6 +881,11 @@ like NONMEM.}
 
 \item{cores}{Number of cores used in parallel ODE solving.  This
 is equivalent to calling \code{\link[=setRxThreads]{setRxThreads()}}}
+
+\item{compileCores}{Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+\code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
+so the solving and compiling cores can be set separately.}
 
 \item{covsInterpolation}{specifies the interpolation method for
 time-varying covariates. When solving ODEs it often samples

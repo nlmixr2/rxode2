@@ -960,6 +960,11 @@
 #' @param cores Number of cores used in parallel ODE solving.  This
 #'    is equivalent to calling [setRxThreads()]
 #'
+#' @param compileCores Number of cores a caller that compiles models in
+#'   the background (a nlmixr2est fit's setup) gives those compiles; at most
+#'   `min(3, compileCores)` build at once.  `NULL` (default) follows `cores`,
+#'   so the solving and compiling cores can be set separately.
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1912,6 +1917,7 @@ rxSolve <- function(
   priorOmega = NULL,
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
+  compileCores = NULL,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2103,6 +2109,10 @@ rxSolve <- function(
     } else if (!missing(cores)) {
       checkmate::assertIntegerish(cores, lower = 0L, len = 1)
       cores <- as.integer(cores)
+    }
+    if (!is.null(compileCores)) {
+      checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
+      compileCores <- as.integer(compileCores)
     }
     if (inherits(sigma, "logical")) {
       .sigma <- sigma
@@ -2738,7 +2748,8 @@ rxSolve <- function(
       .simNames = .simNames,
       ssCmt = ssCmt,
       checkModeledRateDur = checkModeledRateDur,
-      addlDropPastObs = addlDropPastObs
+      addlDropPastObs = addlDropPastObs,
+      compileCores = compileCores
     )
     class(.ret) <- "rxControl"
     return(.ret)

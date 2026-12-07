@@ -81,6 +81,14 @@ rxTest({
     })
   })
 
+  test_that("rxControl(compileCores=) is separate from cores and defaults to NULL", {
+    expect_null(rxControl()$compileCores)
+    expect_identical(rxControl(compileCores = 2)$compileCores, 2L)
+    expect_identical(rxControl(cores = 4L, compileCores = 1L)$cores, 4L)
+    expect_error(rxControl(compileCores = -1L))
+    expect_error(rxControl(compileCores = NA))
+  })
+
   test_that("an ended scope leaves `keep` pending; a later end is a no-op", {
     withr::with_options(list(rxode2.compile.async = TRUE, rxode2.compile.jobs = 1L), {
       .f <- function() {
