@@ -7,8 +7,8 @@ rxTest({
   # same clock, or the sensitivities after an ss = 1 dose read the covariates at
   # the period's own times.  Checked per column against Richardson finite
   # differences, for an ss dose at the first record (window start) and after an
-  # earlier dose (interior), locf and linear covariates, constant and changing,
-  # and a curved one under spline and pchip interpolation.
+  # earlier dose (interior), locf, midpoint and linear covariates, constant
+  # and changing, and a curved one under spline and pchip interpolation.
   .txt <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*(WT/70)^wcl/exp(lv)*central"
   .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), wcl = 0.75)
   .obs <- c(1, 2, 4, 6, 8, 11, 13, 16, 24)
@@ -26,7 +26,7 @@ rxTest({
 
   for (.wn in names(.wt)) {
     # spline / pchip only for the curved covariate (on a straight line they are linear)
-    for (.ip in if (.wn == "curved") c("spline", "pchip") else c("locf", "linear")) {
+    for (.ip in if (.wn == "curved") c("spline", "pchip") else c("locf", "midpoint", "linear")) {
       test_that(paste("discrete adjoint: a steady state reads the covariates at its dose record,", .wn, .ip), {
         skip_on_cran()
         for (.en in names(.evs)) {

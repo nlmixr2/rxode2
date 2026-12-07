@@ -564,6 +564,12 @@
   covariate or a model reading `t` the solution and its sensitivities were
   first order in time.  The `dop853s+ros4s` backward also reads its explicit
   steps' stages at their own times now.
+- A `covsInterpolation = "midpoint"` covariate read at an end of an
+  integration interval took the value of the record there instead of the mean
+  of the interval's two records.  A fixed-step solve (`rk4`, `ros6`,
+  `radauiia5` and the discrete adjoint drivers) carried that point value across
+  a whole step, so its states were off by up to 3e-3; the ends now read the
+  mean.
 - `liblsoda` now completes a switch between the Adams and BDF methods that it
   decides on the last step of an `lsoda()` call (the step that reaches an
   output time).  Before, the next call reset the switch flag, so the solve

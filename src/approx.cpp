@@ -406,9 +406,8 @@ static inline bool rxIntegratingToRecord(rx_solving_options_ind *ind) {
 // the record there, which belongs to the neighbouring interval.  Returns -1
 // when t is the record's own time and the covariate is locf (read the value
 // before t), +1 when t is the previous record's time and it is nocb (read the
-// value after t), and 0 otherwise.  Linear interpolation is continuous and
-// midpoint interpolation already takes the value of the half-interval next
-// to each end, so neither needs a side.
+// value after t), and 0 otherwise.  Linear interpolation is continuous; a
+// midpoint covariate is read at the interval's middle (rxMidStepCovTime()).
 static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options_ind *ind,
                                 rx_solving_options *op) {
   if ((is_locf != 1 && is_locf != 2) || i <= 0 || i >= ind->n_all_times) return 0;
@@ -429,10 +428,26 @@ static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options
   return 0;
 }
 
+// The time a midpoint covariate is read at while the solver integrates toward
+// sorted record i: the interval (t[i-1], t[i]) has the mean of its two records,
+// but at its ends the lookup gives the value of the record there, so an end
+// reads at the middle.  Otherwise t (the conditions of rxStepCovSide()).
+static inline double rxMidStepCovTime(double t, int is_locf, int i, rx_solving_options_ind *ind,
+                                      rx_solving_options *op) {
+  if (is_locf != 3 || i <= 0 || i >= ind->n_all_times || !rxIsNA(ind->ssTime) ||
+      op->stiff >= 200 || !rxIntegratingToRecord(ind) || ind->solvedIdx >= i) return t;
+  double ti = rxRecMatchTime(ind, i);
+  double tp = rxRecMatchTime(ind, i - 1);
+  if (isSameTimeOp(ti, tp)) return t;
+  if (isSameTimeOp(t, ti) || isSameTimeOp(t, tp)) return 0.5 * (tp + ti);
+  return t;
+}
+
 // The step [t0, t1] an adjoint method (code >= 200) is evaluating, set by its
 // forward stepper and by its backward sweep around each step's stages (0, 0:
-// none).  At an end of the step a locf or nocb covariate is read at the step's
-// middle, the value it has inside the step, so both passes see the same value.
+// none).  At an end of the step a locf, nocb or midpoint covariate is read at
+// the step's middle, the value it has inside the step, so both passes see the
+// same value.
 static thread_local double rxAdjStepT0 = 0.0, rxAdjStepT1 = 0.0;
 extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
   if (prev != NULL) {
@@ -444,7 +459,7 @@ extern "C" void rxAdjCovStep(double t0, double t1, double *prev) {
 }
 static inline double rxAdjStepCovTime(double t, int is_locf, rx_solving_options_ind *ind,
                                        rx_solving_options *op) {
-  if (op->stiff < 200 || (is_locf != 1 && is_locf != 2) || rxAdjStepT0 == rxAdjStepT1 ||
+  if (op->stiff < 200 || (is_locf != 1 && is_locf != 2 && is_locf != 3) || rxAdjStepT0 == rxAdjStepT1 ||
       !rxIsNA(ind->ssTime)) return t;
   if (isSameTimeOp(t, rxAdjStepT0) || isSameTimeOp(t, rxAdjStepT1)) {
     return 0.5 * (rxAdjStepT0 + rxAdjStepT1);
@@ -1127,7 +1142,7 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           }
           // integrating toward the record, a step covariate at an end of the
           // interval takes the value it has inside it
-          double tc = rxAdjStepCovTime(t, is_locf, ind, op);
+          double tc = rxMidStepCovTime(rxAdjStepCovTime(t, is_locf, ind, op), is_locf, idxSample, ind, op);
           int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSide(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data

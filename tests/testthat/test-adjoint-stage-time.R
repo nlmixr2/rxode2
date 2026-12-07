@@ -4,10 +4,11 @@ rxTest({
   # The implicit and Rosenbrock drivers of the discrete adjoint evaluate each
   # stage at its own time (t + c_i h), and the Rosenbrock ones add the df/dt
   # term of a right-hand side that changes with time, as rxode2's ros4 does;
-  # the transpose differentiates the same stages.  A linearly interpolated
-  # covariate, a curved one under spline / pchip interpolation (smooth across
-  # records, so every interval is non-autonomous) and a model reading t, per
-  # column against Richardson finite differences.
+  # the transpose differentiates the same stages.  A locf, midpoint (read at a
+  # step end as inside the interval) and linearly interpolated covariate, a
+  # curved one under spline / pchip interpolation (smooth across records, so
+  # every interval is non-autonomous) and a model reading t, per column against
+  # Richardson finite differences.
   .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), wcl = 0.75)
   .obs <- c(1, 2, 4, 6, 8, 11, 13, 16, 24)
   # (two data doses: at an addl dose time a linearly interpolated covariate reads the previous
@@ -20,7 +21,7 @@ rxTest({
     time = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl)*(1 + 0.05*t)^wcl/exp(lv)*central"
   )
   for (.cn in names(.cases)) {
-    for (.ip in c("locf", "linear", "spline", "pchip")) {
+    for (.ip in c("locf", "midpoint", "linear", "spline", "pchip")) {
       if (.cn == "time" && .ip != "linear") {
         next
       }
