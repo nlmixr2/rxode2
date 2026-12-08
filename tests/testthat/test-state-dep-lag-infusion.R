@@ -239,10 +239,9 @@ rxTest({
     expect_equal(.s$b, 10 * (.obs >= 5 + .s4[3]))
   })
 
-  test_that("a state-dependent alag() adds no stop for a modeled rate() or dur() infusion", {
-    # a modeled rate()/dur() infusion times its stop when its start runs, so a
-    # stop at the start's data time alone would move the start without its
-    # stop
+  test_that("a state-dependent alag() stops at a modeled rate() or dur() infusion's data time", {
+    # a modeled infusion's stop is timed from its lagged start, so it moves
+    # with the start like a fixed-rate or fixed-duration infusion's does
     .m <- rxode2({
       s(0) <- 4
       d/dt(s) <- -0.5 * s
@@ -277,33 +276,31 @@ rxTest({
       .t$TIME[.t$EVID == 8L]
     }
     .cases <- list(
-      "modeled dur" = .mk(-2, 0),
-      "modeled rate" = .mk(-1, 0),
-      "ss modeled dur" = .mk(-2, 0, .addl = 0, .ss = 1)
+      "modeled dur" = list(d = .mk(-2, 0), stops = c(2, 5)),
+      "modeled rate" = list(d = .mk(-1, 0), stops = c(2, 5)),
+      "ss modeled dur" = list(d = .mk(-2, 0, .addl = 0, .ss = 1), stops = 2),
+      "fixed rate" = list(d = .mk(5, 0), stops = c(2, 5)),
+      "fixed dur" = list(d = .mk(0, 2), stops = c(2, 5))
     )
     for (.cn in names(.cases)) {
+      .d <- .cases[[.cn]]$d
+      .want <- .cases[[.cn]]$stops
       for (.keep in c(FALSE, TRUE)) {
-        .d <- .cases[[.cn]]
         .lab <- paste(.cn, "addlKeepsCov", .keep)
-        expect_identical(.stops(.d, .mv, .keep), .stops(.d, .old, .keep), label = .lab)
-        # the same records written with rxode2 evid codes
+        expect_identical(.stops(.d, .mv, .keep), .want, label = .lab)
+        # the same records written with rxode2 evid codes, without the stops
         .t <- as.data.frame(etTrans(.d, .old, addlKeepsCov = .keep))
-        expect_identical(.stops(.t, .mv, .keep), .stops(.t, .old, .keep), label = paste(.lab, "rxode2 evid"))
+        expect_identical(.stops(.t[.t$EVID != 8L, ], .mv, .keep), .want, label = paste(.lab, "rxode2 evid"))
       }
+      # without the mark: the covariate knot at the dose record's own time
+      expect_identical(.stops(.d, .old, FALSE), 2, label = paste(.cn, "unmarked"))
+      expect_identical(.stops(.d, .old, TRUE), numeric(0), label = paste(.cn, "unmarked addlKeepsCov"))
     }
-    # a fixed-rate or fixed-duration infusion does get the stop at its
-    # repeat's data time, its stop moving with its start
-    for (.d in list(.mk(5, 0), .mk(0, 2))) {
-      expect_identical(.stops(.d, .mv, FALSE), c(2, 5))
-      expect_identical(.stops(.d, .old, FALSE), 2)
-      expect_identical(.stops(.d, .mv, TRUE), c(2, 5))
-      .t <- as.data.frame(etTrans(.d, .old, addlKeepsCov = TRUE))
-      expect_identical(.stops(.t[.t$EVID != 8L, ], .mv, TRUE), c(2, 5))
+    # each infusion moves its start and stop together and runs whole
+    for (.d in list(.mk(0, 2), .mk(-2, 0), .mk(-1, 0))) {
+      .s <- rxSolve(.m, .d, addlKeepsCov = TRUE, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
+      expect_equal(.s$a[length(.obs)], 20, tolerance = 1e-10)
     }
-    # each fixed-duration infusion moves its start and stop together and runs
-    # whole
-    .s <- rxSolve(.m, .mk(0, 2), addlKeepsCov = TRUE, atol = 1e-10, rtol = 1e-10, returnType = "data.frame")
-    expect_equal(.s$a[length(.obs)], 20, tolerance = 1e-10)
   })
 
   test_that("a fixed-duration infusion's start and stop move with its state-dependent alag()", {
