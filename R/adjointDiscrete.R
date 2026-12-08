@@ -543,7 +543,10 @@
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
     calcSens,
-    unique(c(.rxParams(object, TRUE), unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))))
+    unique(c(
+      .rxParams(object, TRUE),
+      unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))
+    ))
   )
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
   # lines); the dosing modifiers (f/alag/rate/dur) remain as unconditional
@@ -963,10 +966,22 @@
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
-      .odeLines, .carry$ode, .fLines, .sensLines, .jacLines,
+      .odeLines,
+      .carry$ode,
+      .fLines,
+      .sensLines,
+      .jacLines,
       if (.jac) .fxLines,
       if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
-      .dfLines, .jpLines, .jyLines, .fxdLines, .tauLines, .dtauLines, .dlagLines, .drateLines, .dx0Lines
+      .dfLines,
+      .jpLines,
+      .jyLines,
+      .fxdLines,
+      .tauLines,
+      .dtauLines,
+      .dlagLines,
+      .drateLines,
+      .dx0Lines
     ),
     unique(c(rxode2::rxModelVars(object)$params, calcSens))
   )
@@ -1052,7 +1067,23 @@
 #' @return list: `defs` (statements to emit first), `lines`
 #' @noRd
 .rxAdjointHoist <- function(lines, consts, prefix = ".rxh") {
-  .root <- c("exp", "log", "log10", "log1p", "expm1", "sqrt", "^", "abs", "sin", "cos", "tan", "tanh", "sinh", "cosh", "atan")
+  .root <- c(
+    "exp",
+    "log",
+    "log10",
+    "log1p",
+    "expm1",
+    "sqrt",
+    "^",
+    "abs",
+    "sin",
+    "cos",
+    "tan",
+    "tanh",
+    "sinh",
+    "cosh",
+    "atan"
+  )
   .ari <- c("(", "+", "-", "*", "/")
   .tab <- new.env(parent = emptyenv())
   .defs <- character(0)
@@ -1323,7 +1354,9 @@
           next
         }
         .d1 <- rxode2::rxFromSE(.d1)
-        if (!.isZero(.d1)) .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1)
+        if (!.isZero(.d1)) {
+          .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1)
+        }
       }
     }
     .ix <- vapply(.ten, function(.x) as.integer(.x[[1]]), integer(3))
@@ -2163,7 +2196,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @param vjpPairX companion from `pairXText` (x-only VJP plus scalar
 #'   Hessian over the leading `hess` states): the pair set's stages whose
 #'   costate is zero beyond those states use it.
-#' @param jac list(model, row, col): the Jacobian companion (`jacComp`), the small-block reversal of `"liblsodaadj"`
+#' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
+#'   `"liblsodaadj"`
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
 #'   integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
 #'   model (-1: none), `par` the 0-based parameter index of each eta.  A subject that has steps transposed as
@@ -2235,6 +2269,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # jac: list(model, row, col), the Jacobian companion of `jacComp`: the small-block reversal of liblsodaadj
   if (!is.null(jac)) {
+    # a companion that emits identical Jacobian expressions once has fewer states than entries: `val` maps them
+    if (is.null(jac$val) && length(rxModelVars(jac$model)$state) - length(jac$row) <= max(jac$row, 0L)) {
+      stop("`jac` needs `val` (`jacComp$val`): its companion shares identical Jacobian expressions", call. = FALSE)
+    }
     .Call(
       `_rxode2_rxAdjJacSetModel`,
       rxModelVars(jac$model)$trans,
@@ -2339,7 +2377,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       # pairs$seedCover: the output seeds also give their cover (added to the set's cover)
       .dim[2:4] <- as.integer(c(jac$h2$nh, jac$h2$nOutAll, if (isTRUE(pairs$seedCover)) 2L else 0L))
       .seed <- if (!is.null(pairs$outSeed)) {
-        as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) lapply(.one(.s), function(m) as.vector(t(m))))))
+        as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) {
+          lapply(.one(.s), function(m) as.vector(t(m)))
+        })))
       }
     } else if (!is.null(pairs$outSeed)) {
       .os <- .one(pairs$outSeed)

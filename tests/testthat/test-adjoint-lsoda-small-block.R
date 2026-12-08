@@ -48,7 +48,7 @@ rxTest({
       x = .x,
       m = .m,
       fwd = rxode2(md$txt, calcSens = md$cs),
-      jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col)
+      jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col, val = .x$jacComp$val)
     )
   }
   .cov <- function(S, K, seed = 11) {

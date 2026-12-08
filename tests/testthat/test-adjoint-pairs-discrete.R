@@ -9,33 +9,53 @@ rxTest({
     .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
     .dp <- function(.e) paste(deparse(.e, width.cutoff = 500L), collapse = "")
     .eta <- c("eka", "ecl")
-    .tan <- function(.v, .d) if (.v %in% .st) sprintf("s_%s_%s", .v, .d) else if (.v == .d) "1" else "0"
+    .tan <- function(.v, .d) {
+      if (.v %in% .st) {
+        sprintf("s_%s_%s", .v, .d)
+      } else if (.v == .d) {
+        "1"
+      } else {
+        "0"
+      }
+    }
     .l <- sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta, q), collapse = ", "))
     .pr <- list()
     for (.a in seq_along(.eta)) {
       for (.b in .a:length(.eta)) {
-        .pr[[length(.pr) + 1L]] <- vapply(.ex, function(.e) {
-          .t <- "0"
-          for (.u in c(.st, .eta)) {
-            for (.r in c(.st, .eta)) {
-              .d2 <- D(D(.e, .u), .r)
-              .wa <- .tan(.u, .eta[.a])
-              .wb <- .tan(.r, .eta[.b])
-              if (!identical(.d2, 0) && .wa != "0" && .wb != "0") .t <- sprintf("%s + (%s)*(%s)*(%s)", .t, .dp(.d2), .wa, .wb)
+        .pr[[length(.pr) + 1L]] <- vapply(
+          .ex,
+          function(.e) {
+            .t <- "0"
+            for (.u in c(.st, .eta)) {
+              for (.r in c(.st, .eta)) {
+                .d2 <- D(D(.e, .u), .r)
+                .wa <- .tan(.u, .eta[.a])
+                .wb <- .tan(.r, .eta[.b])
+                if (!identical(.d2, 0) && .wa != "0" && .wb != "0") {
+                  .t <- sprintf("%s + (%s)*(%s)*(%s)", .t, .dp(.d2), .wa, .wb)
+                }
+              }
             }
-          }
-          .t
-        }, "")
+            .t
+          },
+          ""
+        )
       }
     }
     for (.c in .st) {
-      .extra <- if (length(q)) paste0(sprintf(" + %s*(%s)", q, vapply(.pr, function(.p) .p[[.c]], "")), collapse = "") else ""
+      .extra <- if (length(q)) {
+        paste0(sprintf(" + %s*(%s)", q, vapply(.pr, function(.p) .p[[.c]], "")), collapse = "")
+      } else {
+        ""
+      }
       .l <- c(.l, sprintf("d/dt(%s) = %s%s", .c, .f[[.c]], .extra))
     }
     for (.e in .eta) {
       for (.c in .st) {
         .t <- .dp(D(.ex[[.c]], .e))
-        for (.j in .st) .t <- sprintf("%s + (%s)*s_%s_%s", .t, .dp(D(.ex[[.c]], .j)), .j, .e)
+        for (.j in .st) {
+          .t <- sprintf("%s + (%s)*s_%s_%s", .t, .dp(D(.ex[[.c]], .j)), .j, .e)
+        }
         .l <- c(.l, sprintf("d/dt(s_%s_%s) = %s", .c, .e, .t))
       }
     }
@@ -65,14 +85,31 @@ rxTest({
     .sd0 <- list(matrix(0, 8, 1), matrix(0, 8, 1))
     .run <- function(tol, sd) {
       .rxAdjointSeeded(
-        .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = tol, rtol = tol, passes = list(.cv), jac = .jac(.m, .x),
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = tol,
+        rtol = tol,
+        passes = list(.cv),
+        jac = .jac(.m, .x),
         pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(sd))
       )
     }
     .r <- .run(1e-8, .sd0)
     .rq <- .rxAdjointSeeded(
-      .mq, c(.p, qq1 = 0, qq2 = 0, qq3 = 0), .ev, NULL, .xq$np, method = "liblsodaadj", atol = 1e-8, rtol = 1e-8,
-      passes = list(.cv), jac = .jac(.mq, .xq)
+      .mq,
+      c(.p, qq1 = 0, qq2 = 0, qq3 = 0),
+      .ev,
+      NULL,
+      .xq$np,
+      method = "liblsodaadj",
+      atol = 1e-8,
+      rtol = 1e-8,
+      passes = list(.cv),
+      jac = .jac(.mq, .xq)
     )
     .pk <- do.call(rbind, .r$pairK[[1]])
     .gq <- do.call(rbind, .rq$grad[[1]])
@@ -80,7 +117,16 @@ rxTest({
     expect_equal(.pk, .gq, tolerance = 1e-10)
     # forward second-order sensitivities (first-order of the z model), tight
     .fw <- rxode2(.zm(), calcSens = .eta)
-    .s <- as.data.frame(rxSolve(.fw, .p, .ev, method = "liblsoda", atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+    .s <- as.data.frame(rxSolve(
+      .fw,
+      .p,
+      .ev,
+      method = "liblsoda",
+      atol = 1e-12,
+      rtol = 1e-12,
+      atolSens = 1e-12,
+      rtolSens = 1e-12
+    ))
     .s <- .s[match(c(0.5, 1, 2, 4, 8, 12.5, 16, 24), .s$time), ]
     .ref <- function(k, a, b) {
       sum(.cv[[k]][, 1] * .s[[sprintf("rx__sens_s_depot_%s_BY_%s__", a, b)]]) +
@@ -126,10 +172,23 @@ rxTest({
     .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05, base = 1.5)
     set.seed(9)
     .sd <- matrix(rnorm(8), 8, 1)
-    .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st), c(0L, 0L)) - 1L
+    .tan <- rbind(
+      match(c("s_depot_eka", "s_central_eka"), .x$st),
+      match(c("s_depot_ecl", "s_central_ecl"), .x$st),
+      c(0L, 0L)
+    ) -
+      1L
     .tan <- cbind(.tan, matrix(-1L, 3, 4))
     .r <- .rxAdjointSeeded(
-      .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = 1e-11, rtol = 1e-11, jac = .jac(.m, .x),
+      .m,
+      .p,
+      .ev,
+      NULL,
+      .x$np,
+      method = "liblsodaadj",
+      atol = 1e-11,
+      rtol = 1e-11,
+      jac = .jac(.m, .x),
       passes = list(list(matrix(0, 8, 6))),
       pairs = list(tan = .tan, par = 0:2, all = TRUE, outSeed = list(list(.sd)), seedCover = TRUE)
     )
@@ -152,7 +211,8 @@ rxTest({
     .H <- matrix(0, 3, 3)
     for (i in 1:3) {
       for (j in i:3) {
-        .H[i, j] <- (.phi(.e(i) + .e(j)) - .phi(.e(i) - .e(j)) - .phi(.e(j) - .e(i)) + .phi(-.e(i) - .e(j))) / (4 * .h^2)
+        .H[i, j] <- (.phi(.e(i) + .e(j)) - .phi(.e(i) - .e(j)) - .phi(.e(j) - .e(i)) + .phi(-.e(i) - .e(j))) /
+          (4 * .h^2)
       }
     }
     expect_equal(as.vector(.r$grad[[1]][[1]]), .g, tolerance = 1e-6)
@@ -179,8 +239,17 @@ rxTest({
     .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st)) - 1L
     .tan <- cbind(.tan, matrix(-1L, 2, 4))
     .r <- .rxAdjointSeeded(
-      .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = 1e-10, rtol = 1e-10, jac = .jac(.m, .x),
-      passes = list(list(matrix(0, 8, 4))), pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(.sd)))
+      .m,
+      .p,
+      .ev,
+      NULL,
+      .x$np,
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10,
+      jac = .jac(.m, .x),
+      passes = list(list(matrix(0, 8, 6))),
+      pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(.sd)))
     )
     .z <- as.data.frame(rxSolve(.m, .p, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))
     .z <- .z[match(.tm, .z$time), ]
@@ -189,7 +258,8 @@ rxTest({
     expect_equal(
       as.vector(.r$pairK[[1]][[1]]),
       c(
-        sum(.sd[, 1] * 2 * .w * .z$s_central_eka^2), sum(.sd[, 1] * 2 * .w * .z$s_central_eka * .z$s_central_ecl),
+        sum(.sd[, 1] * 2 * .w * .z$s_central_eka^2),
+        sum(.sd[, 1] * 2 * .w * .z$s_central_eka * .z$s_central_ecl),
         sum(.sd[, 1] * 2 * .w * .z$s_central_ecl^2)
       ),
       tolerance = 1e-7

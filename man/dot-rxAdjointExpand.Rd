@@ -42,12 +42,16 @@ Hessian-vector products to the companion.}
 integer keeps only the leading \code{hess} base states and also returns
 \code{pairXText}, the x-only companion over them (their VJP and scalar Hessian).}
 
+\item{outputs1}{further output expressions whose gradients alone (over the base states and \code{calcSens}) join
+the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
+explicit terms from output seeds}
+
 \item{vjpCols}{with \code{vjp}, an integer above 1 also returns \code{vjpKText}, the VJP companion
 with that many costate columns (one kernel call transposes a stage for all of them).}
 
-\item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with \code{vjp = TRUE},
+\item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with
 \code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
-needs the companion.  The returned \code{jac} says which was built.}
+needs a companion (\code{vjpText} or \code{jacComp}).  The returned \code{jac} says which was built.}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
