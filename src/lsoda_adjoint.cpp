@@ -127,14 +127,14 @@ extern "C" void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, con
 
 // the corrector's function evaluations of the step being tried (a new corrector, m = 0, drops the last one's)
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
-  lsAdjTlsT &T = lsAdjTls;
+  lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active || !T.passes) return;   // only a seeded solve (or the debugging switch) reverses the executed passes
   if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); T.itArena.resize(T.itCommitted); }
   T.itArena.insert(T.itArena.end(), y + 1, y + 1 + T.nbase);
   ++T.curN;
 }
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
-  lsAdjTlsT &T = lsAdjTls;
+  lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active || !T.passes) return;
   lsAdjP P; P.t = _rxC(tn); P.hl0 = _rxC(h) * _rxC(el)[1];
   P.y.assign(y + 1, y + 1 + T.nbase);
@@ -142,6 +142,7 @@ extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
 }
 
 extern "C" int lsAdjIsActive(void) { return lsAdjTls.active ? 1 : 0; }
+extern "C" void *lsAdjUserPtr(void) { return &lsAdjTls; }   // the hooks' state (ctx->common->adjUser)
 
 // Called at every state==1 init (yh[1]=y0, yh[2]=h0*f(y0)) -- once at t0 and once
 // after each interior event that reset the integrator -- opening a new segment.
@@ -149,7 +150,7 @@ extern "C" void lsAdjSetActive(int a) {
   lsAdjTlsT &T = lsAdjTls; T.active = (a != 0); }
 
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
-  lsAdjTlsT &T = lsAdjTls;
+  lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
   lsAdjSeg s;
@@ -169,7 +170,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
 // _rxC(nqu) / _rxC(hu) and the USED el from the elco table (indexed by used order,
 // which survives resetcoeff), and read the transition off (nqu,hu) -> (nq,h).
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
-  lsAdjTlsT &T = lsAdjTls;
+  lsAdjTlsT &T = *(lsAdjTlsT *)ctx->common->adjUser;
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   lsAdjStep s;
   s.tn = _rxC(tn);

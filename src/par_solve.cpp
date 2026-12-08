@@ -6161,6 +6161,7 @@ extern "C" void par_indLin(rx_solve *rx){
 // #included lsoda_adjoint.cpp; ind_liblsoda0 installs them on the ctx common
 // block when recording is active for this thread.
 extern "C" int  lsAdjIsActive(void);
+extern "C" void *lsAdjUserPtr(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
@@ -6581,6 +6582,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     ctx->common->adjPush = lsAdjPushStep;
     ctx->common->adjIter = lsAdjIter;
     ctx->common->adjPrja = lsAdjPrja;
+    ctx->common->adjUser = lsAdjUserPtr();
   } else {
     ctx->common->adjInit = NULL;
     ctx->common->adjPush = NULL;
