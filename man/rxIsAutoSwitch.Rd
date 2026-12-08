@@ -35,6 +35,7 @@ Other Solver options and performance:
 \code{\link[=rxIsImplicit]{rxIsImplicit()}},
 \code{\link[=rxIsNonStiff]{rxIsNonStiff()}},
 \code{\link[=rxIsStiff]{rxIsStiff()}},
+\code{\link[=rxJacobianEval]{rxJacobianEval()}},
 \code{\link[=rxMemSummary]{rxMemSummary()}},
 \code{\link[=rxMemoryEstimate]{rxMemoryEstimate()}},
 \code{\link[=rxOptExpr]{rxOptExpr()}},
@@ -42,6 +43,7 @@ Other Solver options and performance:
 \code{\link[=rxSetProd]{rxSetProd()}},
 \code{\link[=rxSetProgressBar]{rxSetProgressBar()}},
 \code{\link[=rxSetSum]{rxSetSum()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
 \code{\link[=rxSumProdModel]{rxSumProdModel()}}
 }
 \concept{Solver options and performance}
