@@ -20,6 +20,7 @@
 #include "timsort.h"
 #include "strncmpi.h"
 #include "../inst/include/needSortDefines.h"
+#include "../inst/include/rxMemAlloc.h"
 #define SORT gfx::timsort
 
 #define min2( a , b )  ( (a) < (b) ? (a) : (b) )
@@ -1087,8 +1088,9 @@ struct etTransObsDensity {
     cur++;
     if (cmt < 1) return;
     if (cmt >= (int)curCmt.size()) {
-      curCmt.resize(cmt + 1, 0);
-      byCmt.resize(cmt + 1);
+      // one slot per observed compartment: does not scale with the data
+      rxMemResize(fixed, curCmt, cmt + 1, 0);
+      rxMemResize(fixed, byCmt, cmt + 1);
     }
     if (curCmt[cmt]++ == 0) touched.push_back(cmt);
   }
