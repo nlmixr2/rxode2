@@ -223,6 +223,39 @@ rxTest({
     expect_identical(.r4$pair, .r$pair)
   })
 
+  test_that("steady-state doses (ss = 1 bolus, infusion, continuous infusion): the period's pair quadrature", {
+    .M <- .mk()
+    .obs <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0, 0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
+    .mkEv <- function(dose) {
+      do.call(rbind, lapply(1:3, function(.i) {
+        .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
+        .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
+        for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
+          .d[[.n]] <- 0
+        }
+        .d[is.na(.d)] <- 0
+        cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
+      }))
+    }
+    # bolus at the window start, with later doses (addl); subject 2 observes at the dose time
+    .evB <- .mkEv(function(.i) et(amt = 100, cmt = "depot", ii = c(12, 8, 24)[.i], ss = 1, addl = c(1, 2, 0)[.i]))
+    .rB <- .run(.M, .p3, .evB)
+    .expectPairs(.rB)
+    .rB4 <- .run(.M, .p3, .evB, cores = 4L)
+    expect_identical(.rB4$pair, .rB$pair)
+    # a steady-state dose after a first dose (between observations: the state is replaced there)
+    .evI <- .mkEv(function(.i) {
+      et(amt = 50, cmt = "depot") |> et(time = c(3, 4.5, 7)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
+    })
+    .expectPairs(.run(.M, .p3, .evI))
+    # infusion with a duration shorter than ii, into the central compartment
+    .evF <- .mkEv(function(.i) et(amt = 100, rate = c(50, 25, 100)[.i], cmt = "central", ii = 12, ss = 1))
+    .expectPairs(.run(.M, .p3, .evF))
+    # continuous infusion (amt = 0, rate > 0)
+    .evC <- .mkEv(function(.i) et(amt = 0, rate = c(10, 5, 20)[.i], cmt = "central", ss = 1))
+    .expectPairs(.run(.M, .p3, .evC))
+  })
+
   test_that("records the reversal does not transpose give NA pair rows, not numbers", {
     .M <- .mk()
     .ev <- et(amt = 100, cmt = "depot") |>

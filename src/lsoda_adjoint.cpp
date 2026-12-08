@@ -956,7 +956,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const double lsP0 = 5.0, lsP1 = 0.5;
   lsAdjSp sp;   // the small-block transpose when a Jacobian companion is registered, otherwise the dense one
   sp.init(ind, cSub, nBase, np, eff);
-  if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt))) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
+  if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt && np > 0))) {   // no dense J lhs: the companion gives J; the steady-state parameter terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
@@ -990,7 +990,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // Pair rows and events.  An event with a state map linear in the state and no dependence on a direction
   // (a bolus, replace, multiply, a record without a jump) has no second-order term: its tangents jump by the same
   // map (the forward's event sensitivities), so the costate of every recorded tangent of the compartment is
-  // transposed with it (lsFam).  Records whose first-order transpose
+  // transposed with it (lsFam).  A steady state has the term ssPair forms.  Records whose first-order transpose
   // this reversal does not have (ss = 2, compartment off) give NA pair rows.
   bool prEvBad = false;
   if (pr.on) {
@@ -1272,7 +1272,88 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   bool ssCont = false; std::vector<double> ssFXc, ssFP; std::vector<int> ssPiv;
   // lam^T dY_ss/dp of the subject's ss=1 steady state
-  auto applySsIc = [&](std::vector<double> &lam, std::vector<double> &muA) {
+  // ---- pair rows of a steady state: lam' d2 Y_ss / da db ----
+  // Y_ss = Phi(Y_ss, p), Phi one period of the regimen (lsSsRec: the period from Y_ss, every state of the solve, so
+  // its stage states hold the tangents along the period).  Then (I - M)' z = lam with M = Phi_y, and the term is
+  // z' D2Phi[W_a, W_b]: the pair quadrature of the period's transposed stages started from z.  The constant state of
+  // a continuous infusion solves f(Y_ss, p) + R = 0: the term is -(J^-T lam)' D2f[W_a, W_b] at Y_ss.
+  // (the companion's Jacobian and second-derivative states of every stage are kept: one evaluation per stage)
+  rksTableau ssTab{};
+  int ssPst = 0;   // 0 not built, 1 ready, 2 cannot be formed
+  std::vector<double> ssPc, ssPlu, ssPk, ssPa, ssPmu; std::vector<int> ssPpiv;
+  size_t ssPper = 0;
+  // one transposed period on the companion's states: nu := M' nu; row (when given) += the stages' pair terms
+  auto ssPeriodT = [&](double *nu, double *row) {
+    const int s = ssTab.s, nb = sp.nB; const size_t nq = (size_t)nBase;
+    for (size_t nn = lsSsRec.nStep(); nn-- > 0;) {
+      const double h = lsSsRec.h[nn];
+      for (int i = 0; i < s; ++i) for (int j = 0; j < nb; ++j) ssPk[(size_t)i * nb + j] = h * ssTab.b[i] * nu[j];
+      for (int i = s - 1; i >= 0; --i) {
+        const double *kb = &ssPk[(size_t)i * nb];
+        bool any = false;
+        for (int j = 0; j < nb && !any; ++j) any = kb[j] != 0.0;
+        if (!any) continue;
+        std::copy(ssPc.begin() + (nn * s + i) * ssPper, ssPc.begin() + (nn * s + i + 1) * ssPper, sp.out.begin() + nb);
+        if (row != NULL) { pr.setW(&lsSsRec.a[(nn * s + i) * nq]); pr.quad(row, 1.0, kb, 0, pr.e1, 0, sp.H2()); }
+        std::fill(ssPa.begin(), ssPa.end(), 0.0);
+        sp.prod(1.0, kb, ssPa.data(), ssPmu.data(), actAll.data(), nb);
+        for (int j = 0; j < nb; ++j) nu[j] += ssPa[j];
+        for (int js = 0; js < i; ++js) {
+          const double aij = h * ssTab.A[i * s + js];
+          if (aij != 0.0) { double *kj = &ssPk[(size_t)js * nb]; for (int j = 0; j < nb; ++j) kj[j] += aij * ssPa[j]; }
+        }
+      }
+    }
+  };
+  auto ssPairBuild = [&](const double *y0) {
+    ssPst = 2;
+    if (!pr.on || y0 == NULL || prEvBad) return;
+    const int nb = sp.nB;
+    ssPper = (size_t)(sp.gate >= 0 ? sp.gate : sp.nComp) - nb;   // the states every call evaluates
+    ssPlu.assign((size_t)nb * nb, 0.0); ssPpiv.assign(nb, 0); ssPa.assign(nb, 0.0); ssPmu.assign(np + 1, 0.0);
+    if (_lsSsKind == 2) {
+      sp.eval(_lsSsT, y0);
+      const double *Jv = sp.J();
+      for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
+        if (sp.rw[e].a < nb) ssPlu[(size_t)i * nb + sp.rw[e].a] = Jv[sp.rw[e].k];
+      ssPc.assign(sp.out.begin() + nb, sp.out.begin() + nb + ssPper);
+      if (luFactor(ssPlu.data(), nb, ssPpiv.data())) ssPst = 1;
+      return;
+    }
+    const size_t N = lsSsRec.nStep();
+    const int s = ssTab.s;
+    if (_lsSsKind != 1 || N == 0 || s <= 0 || lsSsRec.composite || ssTab.rosenbrock || ssTab.implicitRK) return;
+    ssPc.resize(N * s * ssPper); ssPk.assign((size_t)s * nb, 0.0);
+    {
+      rk4sNewindScope _ni(ind, lsSsRec);
+      for (size_t n = 0; n < N; ++n) for (int i = 0; i < s; ++i) {
+        sp.eval(lsSsRec.t0[n] + ssTab.c[i] * lsSsRec.h[n], &lsSsRec.a[(n * s + i) * (size_t)nBase]);
+        std::copy(sp.out.begin() + nb, sp.out.begin() + nb + ssPper, ssPc.begin() + (n * s + i) * ssPper);
+      }
+    }
+    // I - M, row j from M' e_j
+    std::vector<double> nu(nb);
+    for (int j = 0; j < nb; ++j) {
+      std::fill(nu.begin(), nu.end(), 0.0); nu[j] = 1.0;
+      ssPeriodT(nu.data(), NULL);
+      for (int i = 0; i < nb; ++i) ssPlu[(size_t)j * nb + i] = (i == j ? 1.0 : 0.0) - nu[i];
+    }
+    if (luFactor(ssPlu.data(), nb, ssPpiv.data())) ssPst = 1;
+  };
+  const double *ssPy0 = NULL;   // the steady state the pair term is formed at (set with ssY0)
+  auto ssPair = [&](const double *lam, double *row) {
+    if (ssPst == 0) ssPairBuild(ssPy0);
+    if (ssPst != 1) { prBad = true; return; }
+    const int nb = sp.nB;
+    std::vector<double> z(lam, lam + nb);
+    luSolveT(ssPlu.data(), nb, ssPpiv.data(), z.data());
+    if (_lsSsKind == 2) {
+      std::copy(ssPc.begin(), ssPc.end(), sp.out.begin() + nb);
+      pr.setW(ssPy0); pr.quad(row, -1.0, z.data(), 0, pr.e1, 0, sp.H2());
+    } else ssPeriodT(z.data(), row);
+  };
+  auto applySsIc = [&](std::vector<double> &lam, std::vector<double> &muA, double *prow = NULL) {
+    if (prow != NULL) ssPair(lam.data(), prow);
     if (ssCont) {
       std::vector<double> w(lam.begin(), lam.begin() + nBase);   // w = J^{-T} lam
       luSolveT(ssFXc.data(), nBase, ssPiv.data(), w.data());
@@ -1299,7 +1380,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
         pr.setW(Sg.y0.data());
         pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
-        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8) prBad = true;   // no pair term for a steady state
+        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 && fabs(Sg.t0 - _lsSsT) > 1e-8) prBad = true;   // a second steady state: not recorded
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
       for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx0[a * nBase + b] * lam2[a]; wSeed[b] = lam1[b] + Sg.h0 * s; }
@@ -1340,7 +1421,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           break;
         } else if (E.type == 8) {             // ss=1: the state becomes Y_ss(p)
           if (seg > 0) {
-            applySsIc(wSeed, mu);
+            applySsIc(wSeed, mu, prow);
             for (int b = 0; b < nBase; ++b) wSeed[b] = 0.0;
           }
           break;
@@ -1434,7 +1515,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // ss==1 bolus / fixed-rate finite infusion: the missing IC is the monodromy
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
-  if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
+  ssPy0 = ssY0;
+  if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt || pr.on) && nBase > 0 && _lsSsKind == 1) {
     int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
     rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
@@ -1456,7 +1538,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       ind->InfusionRate[_lsSsCmt] = savedR;
       recorded = true;
     }
-    if (recorded && lsSsRec.nStep() > 0) {
+    ssTab = Tss;
+    if (recorded && lsSsRec.nStep() > 0 && (fxOff >= 0 || virt)) {
       std::vector<double> Asc(eff, 0.0);
       lsIc.build(cSub, ind, op, lsSsRec, virt ? fxV : fxOff, virt ? fpV : fpOff, eff, Asc,
                  &lsSsRec, NULL, NULL, NULL, NULL, NULL, NULL, NULL, Tss, nBase, np, 0);
@@ -1513,7 +1596,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double ti = O.t;
     const double *fxT, *fpT;
     if (O.evAt.empty()) return true;
-    if (prow != NULL) for (const lsAdjEv &E : O.evAt) if (E.type == 8) prBad = true;   // no pair term for a steady state
+    if (prow != NULL) for (const lsAdjEv &E : O.evAt) if (E.type == 8 && fabs(ti - _lsSsT) > 1e-8) prBad = true;   // a second steady state: not recorded
     evalJ(ti, out, &fxT, &fpT);
     for (size_t e = O.evAt.size(); e-- > 0;) {
       const lsAdjEv &E = O.evAt[e];
@@ -1528,7 +1611,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         iniPair(wSeed.data(), prow);
         return false;
       } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
-        applySsIc(wSeed, mu);
+        applySsIc(wSeed, mu, prow);
         return false;
       } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
     }
@@ -1536,7 +1619,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // the window start t0: the steady-state or initial-condition term of the costate left in wSeed
   auto windowIc = [&](std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
-    if (ssAtStart) applySsIc(wSeed, mu);   // window-start steady-state IC term
+    if (ssAtStart) applySsIc(wSeed, mu, prow);   // window-start steady-state IC term
     else { rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np); iniPair(wSeed.data(), prow); }   // window start t0
   };
   const bool seeded = rk4sSeedActive();
@@ -1739,7 +1822,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           inf[0] = (double)nStep; inf[1] = (double)nCh; inf[2] = (double)(nExec - nExec0); inf[3] = (double)nIt;
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
       if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
-      if (!prK.empty() && (prBad || spBad || prEvBad || ssAtStart)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
+      if (!prK.empty() && (prBad || spBad || prEvBad)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
       if (keep) { wPrev.swap(wNow); hPrev.swap(hNow); ePrev.swap(eNow); ePrevAt.swap(eNowAt); kPrev = nSet; execPrev = nExec - exec0; }
       Tk.knSet = -1; Tk.knBlk = 0;
