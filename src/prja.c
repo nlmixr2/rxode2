@@ -48,6 +48,25 @@ int rxLsodaBlkWork(int b)
 	return o;
 }
 
+/* LU of each pruned block pattern: the principal submatrix of its rows,
+   kept below the n x n factor.  Returns 0 on a singular block. */
+static int rxLsodaBlkFactor(struct lsoda_context_t * ctx, int blkn)
+{
+	int ier;
+	for (int b = 1; b < rxLsodaNb; b++) {
+		const int m = rxLsodaOff[b + 1] - rxLsodaOff[b];
+		if (rxLsodaPat[b] != b || m == blkn) continue;
+		const int o = rxLsodaBlkWork(b), *K = rxLsodaRow + rxLsodaOff[b];
+		for (int i = 1; i <= m; i++)
+			for (int j = 1; j <= m; j++)
+				_rxC(wm)[o + i][j] = _rxC(wm)[K[i - 1] + 1][K[j - 1] + 1];
+		dgefa0(_rxC(wm) + o, m, _rxC(ipvt) + o, &ier);
+		if (ier != 0)
+			return 0;
+	}
+	return 1;
+}
+
 int prja(struct lsoda_context_t * ctx, double *y)
 {
 	int             i, ier, j;
@@ -108,19 +127,8 @@ int prja(struct lsoda_context_t * ctx, double *y)
 /*
    Do LU decomposition on P.
 */
-		for (int b = 1; blkn && b < rxLsodaNb; b++) {
-			/* pruned block: LU of the principal submatrix of its rows, kept
-			   below the n x n factor */
-			const int m = rxLsodaOff[b + 1] - rxLsodaOff[b];
-			if (rxLsodaPat[b] != b || m == blkn) continue;
-			const int o = rxLsodaBlkWork(b), *K = rxLsodaRow + rxLsodaOff[b];
-			for (i = 1; i <= m; i++)
-				for (j = 1; j <= m; j++)
-					_rxC(wm)[o + i][j] = _rxC(wm)[K[i - 1] + 1][K[j - 1] + 1];
-			dgefa0(_rxC(wm) + o, m, _rxC(ipvt) + o, &ier);
-			if (ier != 0)
-				return 0;
-		}
+		if (blkn && !rxLsodaBlkFactor(ctx, blkn))
+			return 0;
 		dgefa0(_rxC(wm), neq, _rxC(ipvt), &ier);
 		if (ier != 0)
 		return 0;

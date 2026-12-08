@@ -9472,6 +9472,33 @@ extern "C" {
   extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat;
 }
 static std::vector<int> rxLsodaOffV, rxLsodaRowV, rxLsodaPatV;
+// state whose sensitivity prefix (the longest) starts nm, else -1
+static int rxLsodaSensHit(const std::string &nm, const std::vector<std::string> &base) {
+  int hit = -1;
+  for (int i = 0; i < (int)base.size(); i++) {
+    if (nm.rfind(base[i], 0) == 0 && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
+  }
+  return hit;
+}
+// first block with the same row set (a full block is block 0)
+static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows, int n) {
+  const int nb = (int)rows.size();
+  std::vector<int> pat(nb, 0);
+  for (int b = 1; b < nb; b++) {
+    pat[b] = b;
+    if ((int)rows[b].size() == n) {
+      pat[b] = 0;
+      continue;
+    }
+    for (int k = 1; k < b; k++) {
+      if (rows[k] == rows[b]) {
+        pat[b] = k;
+        break;
+      }
+    }
+  }
+  return pat;
+}
 static void rxLsodaSensLayout(CharacterVector state) {
   rxLsodaN = rxLsodaNb = 0;
   const int ns = state.size();
@@ -9490,10 +9517,7 @@ static void rxLsodaSensLayout(CharacterVector state) {
   int prev = -1;
   for (int s = n; s < ns; s++) {
     const std::string nm = std::string(state[s]);
-    int hit = -1;
-    for (int i = 0; i < n; i++) {
-      if (nm.rfind(base[i], 0) == 0 && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
-    }
+    const int hit = rxLsodaSensHit(nm, base);
     if (hit < 0) return;
     const std::string sf = nm.substr(base[hit].size());
     if (prev < 0 || sf != suf || hit <= prev) {
@@ -9508,24 +9532,9 @@ static void rxLsodaSensLayout(CharacterVector state) {
   off.push_back(ns);
   const int nb = (int)rows.size();
   if (nb < 2) return;
-  // first block with the same row set (a full block is block 0)
-  std::vector<int> pat(nb, 0);
-  for (int b = 1; b < nb; b++) {
-    pat[b] = b;
-    if ((int)rows[b].size() == n) {
-      pat[b] = 0;
-    } else {
-      for (int k = 1; k < b; k++) {
-        if (rows[k] == rows[b]) {
-          pat[b] = k;
-          break;
-        }
-      }
-    }
-  }
   rxLsodaOffV = off;
   rxLsodaRowV = row;
-  rxLsodaPatV = pat;
+  rxLsodaPatV = rxLsodaSensPat(rows, n);
   rxLsodaOff = rxLsodaOffV.data();
   rxLsodaRow = rxLsodaRowV.data();
   rxLsodaPat = rxLsodaPatV.data();
