@@ -1564,7 +1564,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // K-set passes over the same steps: keep the steps' linearizations and this pass's solves; a set with known
       // rows (rxode2AdjKnownRows) takes them from the previous pass's
       lsAdjTlsT &Tk = lsAdjTls;
-      const bool keep = sp.on && lsConv && rk4sAdj().seedKFn != NULL;
+      // (a later pass reads the kept steps only on the pair route; the first-order sets end after one pass)
+      const bool keep = sp.on && lsConv && rk4sAdj().seedKFn != NULL && pr.on;
       const long exec0 = nExec;
       int knK = -1; std::vector<int> knList;
       if (keep) {
