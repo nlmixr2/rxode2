@@ -275,6 +275,7 @@ static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind 
 // running value.
 static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
                                    int nBase, int np, int sensOff) {
+  if (rk4sSeedActive()) return;   // (a seeded solve has no output slots; the subject stays declined)
   double t0 = getAllTimes(ind, 0);
   rxAdjVec dx0, dF[2];   // dF[1]: the first record's dF/dp (newind = 1)
   rk4sIniDx0(op, ind, cSub, t0, rxEffNeq(ind, op), nBase, np, dx0);

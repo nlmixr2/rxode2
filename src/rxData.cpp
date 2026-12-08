@@ -220,7 +220,10 @@ bool rkContSeeded(void);
 // solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
 static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
 // the methods whose seeded engine reverses an expansion without output slots
-static inline bool rxAdjEngineSlotless(int method) { return rxAdjContSolve(method); }
+// (a seeded solve: the continuous engine, and every discrete method but the Adams-Bashforth and CVODES ones)
+static inline bool rxAdjEngineSlotless(int method) {
+  return rxAdjContSolve(method) || (method >= 200 && method != 208 && method != 221 && rkContSeeded());
+}
 // the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
 // a seeded continuous-adjoint solve
 static inline bool rxAdjLayoutMethod(int method) {

@@ -872,6 +872,15 @@ template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
                           rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge);
 
+// Seeded route of an engine whose own sweep runs one cover set per call: runSet(obsI, cv, g) sweeps the
+// set cv (nObs x nBase) into g (np); the scalar callback gives one set, the K-set driver passes of
+// sets, and with merge runSets(obsI, cvs, g) sweeps the sets without pairs together.  Sets ok[cSub].
+template <class RunSet, class RunSets>
+static void rk4sSeedRun(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
+                        rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
+  if (rk4sAdj().seedKFn == NULL) rk4sSeedFixedSet(op, ind, cSub, nBase, np, pc, runSet);
+  else rk4sSeedKSets(op, ind, cSub, nBase, np, pc, runSet, runSets, merge);
+}
 // The seeded backward sweep of an engine.  stepT(n, lam, mu) transposes step n,
 // seedJ(i, step, lam, mu) applies record i's coincident jumps to its seed,
 // interior(n, lam, mu) the events inside step n, fin(lam, mu) the window-start IC.
@@ -935,8 +944,7 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
       runSets(obsI, std::vector<const double *>(1, cv.data()), g.data());
     }
   };
-  if (rk4sAdj().seedKFn == NULL) rk4sSeedFixedSet(op, ind, cSub, nBase, np, pc, runSet);
-  else rk4sSeedKSets(op, ind, cSub, nBase, np, pc, runSet, runSets, !dde.active);
+  rk4sSeedRun(op, ind, cSub, nBase, np, pc, runSet, runSets, !dde.active);
 }
 // The backward over a subject's observations, shared by every fill: with a seed set the one seeded
 // sweep (rk4sSeededSweep), else for each observation record and base state k a reset sweep from the
