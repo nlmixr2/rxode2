@@ -417,6 +417,15 @@ extern "C" {
   extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
   typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
   extern rxode2AdjKeep_t rxode2AdjKeep;
+  // the Jacobian companion of the discrete adjoint solve (liblsodaadj, "small-block" reversal): its function, size and entry pattern
+  typedef void (*rxode2AdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);
+  extern rxode2AdjJacSet_t rxode2AdjJacSet;
+  // the second-derivative states of the Jacobian companion
+  typedef void (*rxode2AdjJac2Set_t)(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
+  extern rxode2AdjJac2Set_t rxode2AdjJac2Set;
+  // the known rows of a final K set
+  typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
+  extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -636,6 +645,9 @@ extern "C" {
         rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
         rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
         if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
+        if (Rf_length(p) > 134) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
+        if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
+        if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
       }
     }
     return R_NilValue;
@@ -776,6 +788,9 @@ extern "C" {
   rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
   rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
   rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
+  rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
+  rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
+  rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
