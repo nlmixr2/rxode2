@@ -1033,6 +1033,10 @@
   before it is read, so models built from it (such as the nlmixr2est FOCEi
   `predOnly` model) no longer compute the dead first branch of an `if`/`else`
   (#2126).
+- `rxS(doConst = FALSE)` now also emits a constant that follows a
+  non-constant assignment of the same variable in place in `..lhs`, so a
+  `calcSens`/`calcJac` model outputs the constant rather than the earlier
+  value (#2150).
 - A `d/dt()` that reads a `lag()`-ed variable assigned with `~` before a
   later reassignment now reads the `~` value in `rxS()`, not the final value,
   so the symbolic ODE, Jacobian and sensitivities match the compiled model

@@ -2331,14 +2331,20 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       )
       if (regexpr("^(nlmixr|rx)_", .var) == -1) {
         .l <- envir$..lhs
+        .inLhs <- any(startsWith(as.character(.l), paste0(.name, "=")))
         .later <- is.character(envir$..doConst) &&
-          (.name %in% names(envir$..lhs0) || any(startsWith(as.character(.l), paste0(.name, "="))))
+          (.name %in% names(envir$..lhs0) || .inLhs)
         if (.isNum && .later) {
           # a constant after the variable's first assignment (`z <- 5;
           # if (t > 1) z <- 2; z <- 3`): for a caller that re-emits the model
           # (the adjoint expansion) it follows the statements before it
           assign("..lhs", c(.l, .rx), envir = envir)
         } else if (.isNum) {
+          if (isFALSE(envir$..doConst) && .inLhs) {
+            # after a non-constant assignment: ..lhs0 (emitted first) alone
+            # would leave the non-constant as the final value (#2150)
+            assign("..lhs", c(.l, .rx), envir = envir)
+          }
           names(.rx) <- .name
           assign("..lhs0", c(envir$..lhs0, .rx), envir = envir)
         } else {
