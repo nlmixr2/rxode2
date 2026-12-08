@@ -983,6 +983,8 @@
     nlhsAdj = .denseN,
     sensOff = .ns,
     vjpText = .vjpText,
+    # Jacobian companion: every nonzero dF/dy and dF/dp entry, one call (the small-block reversal)
+    jacComp = if (!.hasDelayAdj) .rxAdjointJacText(.st, .fxE, .fpE),
     # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
     vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
@@ -1005,6 +1007,29 @@
 #' Is a symengine expression the literal 0? (`rxFromSE()` would give "0"; skips its cost)
 #' @noRd
 .rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
+
+#' Text of the Jacobian companion of an adjoint expansion
+#'
+#' States: the base states (derivative 0), then one `rx__jac_<k>__` per structurally
+#' nonzero `df_i/dy_j` (column-major) and `df_i/dp`, so one `dydt` call gives the
+#' right-hand side's Jacobian at the base states.
+#' @param st base states
+#' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
+#' @return list: `text`, and per entry its 0-based `row` (i) and `col` (j, or
+#'   `length(st) + p` for a parameter)
+#' @noRd
+.rxAdjointJacText <- function(st, fxE, fpE) {
+  .e <- cbind(fxE, fpE)
+  .nz <- which(matrix(!(.e %in% c("0", "0.0", "")), nrow(.e)), arr.ind = TRUE)
+  list(
+    text = c(
+      sprintf("d/dt(%s)=0", st),
+      sprintf("d/dt(rx__jac_%d__)=%s", seq_len(nrow(.nz)) - 1L, .e[.nz])
+    ),
+    row = as.integer(.nz[, 1] - 1L),
+    col = as.integer(.nz[, 2] - 1L)
+  )
+}
 
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
 #'
@@ -1955,8 +1980,21 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   pairs = NULL,
   passes = NULL,
   vjpLean = NULL,
-  vjpPairX = NULL
+  vjpPairX = NULL,
+  jac = NULL
 ) {
+  # jac: list(model, row, col), the Jacobian companion of `jacComp`: the small-block reversal of liblsodaadj
+  if (!is.null(jac)) {
+    .Call(
+      `_rxode2_rxAdjJacSetModel`,
+      rxModelVars(jac$model)$trans,
+      length(rxModelVars(jac$model)$state),
+      as.integer(jac$row),
+      as.integer(jac$col),
+      PACKAGE = "rxode2"
+    )
+    on.exit(.Call(`_rxode2_rxAdjJacSetModel`, NULL, 0L, integer(0), integer(0), PACKAGE = "rxode2"), add = TRUE)
+  }
   .one <- function(x) if (is.data.frame(x) || !is.list(x)) list(as.matrix(x)) else lapply(x, as.matrix)
   if (!is.null(passes)) {
     passes <- lapply(passes, function(.ps) lapply(.ps, .one))

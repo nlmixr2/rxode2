@@ -42,6 +42,9 @@ struct rk4sAdjSt {
   std::vector<int> pairTan, pairPar, pairNObs;
   std::vector<size_t> pairOff;
   std::vector<double> pairOut, pairSeed, pairPOut, pairJdot;
+  // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
+  t_dydt jacFn = NULL; int jacN = 0;
+  std::vector<int> jacRow, jacCol;
   bool on = false;      // slot copy in use
   bool layOn = false;   // slot copy only: lay replaces the op's layout for the subject solve
   int lay[RXADJ_LAY_N] = {0};
@@ -112,6 +115,22 @@ extern "C" void rxode2AdjVjpSetModel(SEXP trans, int nComp) { rxode2AdjVjpSet(rk
 extern "C" void rxode2AdjVjpLeanSet(t_dydt fn, int nComp) {
   rk4sAdjSt &A = rk4sAdj();
   A.vjpFnLean = fn; A.vjpNLean = (fn == NULL) ? 0 : nComp;
+}
+// Jacobian companion: its dydt at Y gives, after the base states, the nz entries dF_row / d(state col, or
+// parameter col - nBase).  NULL unregisters
+extern "C" void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, const int *col) {
+  rk4sAdjSt &A = rk4sAdj();
+  A.jacFn = fn; A.jacN = (fn == NULL) ? 0 : nComp;
+  A.jacRow.clear(); A.jacCol.clear();
+  if (fn == NULL || nz <= 0) { A.jacFn = NULL; return; }
+  A.jacRow.assign(row, row + nz); A.jacCol.assign(col, col + nz);
+}
+// the registration, for the engines outside this file: the number of entries (0: none)
+extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col) {
+  const rk4sAdjSt &A = rk4sAdj();
+  if (A.jacFn == NULL) return 0;
+  *fn = A.jacFn; *nComp = A.jacN; *row = A.jacRow.data(); *col = A.jacCol.data();
+  return (int)A.jacRow.size();
 }
 // x-only pair companion: VJP over the leading hb states plus their scalar Hessian over
 // (hb states, hvp); a pair-set stage whose costate is zero beyond hb uses it
@@ -1208,6 +1227,10 @@ extern "C" SEXP _rxode2_rxAdjVjpSetModel(SEXP trans, SEXP nS) {
 }
 extern "C" SEXP _rxode2_rxAdjVjpLeanSetModel(SEXP trans, SEXP nS) {
   rxode2AdjVjpLeanSet(rk4sCompDydt(trans), Rf_asInteger(nS));
+  return R_NilValue;
+}
+extern "C" SEXP _rxode2_rxAdjJacSetModel(SEXP trans, SEXP nS, SEXP row, SEXP col) {
+  rxode2AdjJacSet(rk4sCompDydt(trans), Rf_asInteger(nS), Rf_length(row), INTEGER(row), INTEGER(col));
   return R_NilValue;
 }
 extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {

@@ -6162,6 +6162,8 @@ extern "C" int  lsAdjIsActive(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
+extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
+extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -6575,9 +6577,13 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   if (lsAdjIsActive()) {
     ctx->common->adjInit = lsAdjInitStep;
     ctx->common->adjPush = lsAdjPushStep;
+    ctx->common->adjIter = lsAdjIter;
+    ctx->common->adjPrja = lsAdjPrja;
   } else {
     ctx->common->adjInit = NULL;
     ctx->common->adjPush = NULL;
+    ctx->common->adjIter = NULL;
+    ctx->common->adjPrja = NULL;
   }
   // delay() history, as in ind_dop0_dense(): each lsoda call stops at its
   // target and every step is recorded, with the step capped at the smallest
