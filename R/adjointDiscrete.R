@@ -939,28 +939,19 @@
     .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
   }
   .vjpText <- if (.vjpOn) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
+  # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
+  .hz <- .rxAdjointHoist(
+    c(
+      .odeLines, .carry$ode, .fLines, .sensLines, .jacLines,
+      if (.jac) .fxLines,
+      if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
+      .dfLines, .jpLines, .jyLines, .fxdLines, .tauLines, .dtauLines, .dlagLines, .drateLines, .dx0Lines
+    ),
+    unique(c(rxode2::rxModelVars(object)$params, calcSens))
+  )
   list(
     text = paste(
-      c(
-        .carry$head,
-        .odeLines,
-        .carry$ode,
-        .fLines,
-        .sensLines,
-        .jacLines,
-        if (.jac) .fxLines,
-        if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
-        .dfLines,
-        .jpLines,
-        .jyLines,
-        .fxdLines,
-        .tauLines,
-        .dtauLines,
-        .dlagLines,
-        .drateLines,
-        .dx0Lines,
-        .carry$tail
-      ),
+      c(.carry$head, .hz$defs, .hz$lines, .carry$tail),
       collapse = "\n"
     ),
     st = .st,
@@ -1023,6 +1014,81 @@
     nOut = if (length(hvp)) length(outputs) else 0L,
     hess = if (length(hvp) && (isTRUE(hess) || is.numeric(hess))) hess else FALSE
   )
+}
+
+#' Hoist the subject-constant transcendental terms of expansion lines into statements
+#'
+#' The expansion inlines every `exp(...)` of the model's parameter lines into the
+#' right-hand sides, so rxode2's per-subject value cache never sees them.  Each
+#' subtree that is a call to `exp`, `log`, `^`, ... of parameters and numbers alone
+#' becomes one statement `.rxhN__~<subtree>` ahead of the lines (equal subtrees share
+#' one statement), which rxode2 then evaluates once per subject.  A `~` statement is not
+#' an lhs column of the solve, so the lhs layout does not move.
+#' @param lines model lines (`name=rhs`, `d/dt(x)=rhs`, `df(x)/dy(y)=rhs`; others are kept)
+#' @param consts names that are constant over a subject (the model's parameters)
+#' @return list: `defs` (statements to emit first), `lines`
+#' @noRd
+.rxAdjointHoist <- function(lines, consts, prefix = ".rxh") {
+  .root <- c("exp", "log", "log10", "log1p", "expm1", "sqrt", "^", "abs", "sin", "cos", "tan", "tanh", "sinh", "cosh", "atan")
+  .ari <- c("(", "+", "-", "*", "/")
+  .tab <- new.env(parent = emptyenv())
+  .defs <- character(0)
+  .isC <- function(e) {
+    if (is.numeric(e)) {
+      TRUE
+    } else if (is.name(e)) {
+      as.character(e) %in% consts
+    } else if (is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% c(.root, .ari)) {
+      all(vapply(as.list(e)[-1L], .isC, NA))
+    } else {
+      FALSE
+    }
+  }
+  .txt <- function(e) paste(deparse(e, width.cutoff = 500L, control = "digits17"), collapse = "")
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(e)
+    }
+    .top <- is.name(e[[1L]]) && as.character(e[[1L]]) %in% .root && .isC(e)
+    for (.i in seq_along(e)[-1L]) {
+      .a <- .walk(e[[.i]])
+      if (!is.null(.a)) e[[.i]] <- .a
+    }
+    if (!.top) {
+      return(e)
+    }
+    .key <- .txt(e)
+    .nm <- get0(.key, envir = .tab, inherits = FALSE)
+    if (is.null(.nm)) {
+      .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
+      assign(.key, .nm, envir = .tab)
+      .defs <<- c(.defs, sprintf("%s~%s", .nm, .key))
+    }
+    as.name(.nm)
+  }
+  .re <- "^(d/dt\\([^)]*\\)|df\\([^)]*\\)/dy\\([^)]*\\)|[A-Za-z_][A-Za-z0-9_.]*)=([^=].*)$"
+  .out <- vapply(
+    lines,
+    function(.l) {
+      .m <- regmatches(.l, regexec(.re, .l))[[1L]]
+      if (length(.m) != 3L) {
+        return(.l)
+      }
+      .e <- tryCatch(parse(text = .m[3L], keep.source = FALSE)[[1L]], error = function(e) NULL)
+      if (is.null(.e)) {
+        return(.l)
+      }
+      .n0 <- length(.defs)
+      .r <- .walk(.e)
+      if (is.name(.e) || length(.defs) == .n0 && identical(.r, .e)) {
+        return(.l)
+      }
+      paste0(.m[2L], "=", .txt(.r))
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  list(defs = .defs, lines = .out)
 }
 
 #' Is a symengine expression the literal 0? (`rxFromSE()` would give "0"; skips its cost)
@@ -1341,7 +1407,8 @@
   if (isTRUE(optExpression)) {
     .body <- tryCatch(rxOptExpr(.body, "adjoint VJP model"), error = function(e) .body)
   }
-  .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .body), collapse = "\n")
+  .hz <- .rxAdjointHoist(strsplit(.body, "\n", fixed = TRUE)[[1L]], .par)
+  .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .hz$defs, .hz$lines), collapse = "\n")
   # long straight-line code: -O1 compiles faster and runs as fast as the default -O3
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
   on.exit(options(.op), add = TRUE)
@@ -1357,6 +1424,14 @@
 ## Cached build + solve convenience for the in-engine discrete adjoint ----------
 
 .rxAdjointModelCache <- new.env(parent = emptyenv())
+
+# The expanded model is one long straight-line C function (megabytes for a model with several random
+# effects); gcc -O3 needs many minutes and GBs on it, -O1 a fraction, and it runs as fast.
+.rxAdjointCompile <- function(text) {
+  .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
+  on.exit(options(.op), add = TRUE)
+  rxode2::rxode2(text)
+}
 
 #' Build (and cache) the compiled adjoint-expansion model for rk4s
 #'
@@ -1379,7 +1454,7 @@
     return(.hit)
   }
   .ex <- .rxAdjointExpand(object, calcSens, stiff = isTRUE(stiff))
-  .ret <- list(model = rxode2::rxode2(.ex$text), info = .ex)
+  .ret <- list(model = .rxAdjointCompile(.ex$text), info = .ex)
   assign(.key, .ret, envir = .rxAdjointModelCache)
   .ret
 }
@@ -1520,7 +1595,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
   if (is.null(.hit)) {
     .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
-    .hit <- list(model = rxode2::rxode2(.ex$text), np = .ex$np)
+    .hit <- list(model = .rxAdjointCompile(.ex$text), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
   .r <- .rxAdjointSeeded(
