@@ -505,6 +505,10 @@
 #' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with
 #'   `slots = FALSE`, no delay, not stiff) leaves them out, so the seeded solve
 #'   needs a companion (`vjpText` or `jacComp`).  The returned `jac` says which was built.
+#'   Without `vjp` as well (the expansion liblsodaadj reverses through `jacComp`) no derivative
+#'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
+#'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
+#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3).
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -932,6 +936,29 @@
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
   # stages then go through the VJP companion (.rxAdjointVjpModel())
   .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  # companion-only expansion (liblsodaadj's small-block reversal): the dose and initial-condition blocks are
+  # rows of the Jacobian companion (their nonzero entries), not lhs; the marker's second number says which exist
+  .sp <- !.jac && !isTRUE(vjp)
+  .dose <- NULL
+  .spMask <- 0L
+  if (.sp) {
+    .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]))
+    .dose <- do.call(
+      rbind,
+      lapply(seq_along(.bl), function(.b) {
+        .e <- sub("^[^=]*=", "", .bl[[.b]])
+        .w <- which(!(.e %in% c("0", "0.0", "")))
+        data.frame(
+          row = rep(.rxAdjDoseRow + .b - 1L, length(.w)),
+          u = (.w - 1L) %/% max(.np, 1L),
+          r = .ns + (.w - 1L) %% max(.np, 1L),
+          expr = .e[.w]
+        )
+      })
+    )
+    .dfLines <- .dlagLines <- .drateLines <- .dx0Lines <- character(0)
+  }
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
     .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
@@ -972,7 +999,13 @@
       .sensLines,
       .jacLines,
       if (.jac) .fxLines,
-      if (.jac) .fpLines else sprintf("rx__adjVjp_%d__=0", .np),
+      if (.jac) {
+        .fpLines
+      } else if (.sp) {
+        sprintf("rx__adjVjp_%d_%d__=0", .np, .spMask)
+      } else {
+        sprintf("rx__adjVjp_%d__=0", .np)
+      },
       .dfLines,
       .jpLines,
       .jyLines,
@@ -1003,9 +1036,10 @@
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
     tauOff = if (.hasDelayAdj) .afterStiff + .ns * .ns else -1L,
     dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .ns * .ns else -1L,
-    dlagOff = if (.hasLagAdj) .afterDelay else -1L,
-    drateOff = if (.hasRateAdj) .afterDelay + .dlagLen else -1L,
-    dx0Off = if (.hasDx0Adj) .afterDelay + .dlagLen + .drateLen else -1L,
+    dlagOff = if (.hasLagAdj && !.sp) .afterDelay else -1L,
+    drateOff = if (.hasRateAdj && !.sp) .afterDelay + .dlagLen else -1L,
+    dx0Off = if (.hasDx0Adj && !.sp) .afterDelay + .dlagLen + .drateLen else -1L,
+    spMask = .spMask,
     hasDelay = .hasDelayAdj,
     nlhsAdj = .denseN,
     sensOff = .ns,
@@ -1017,14 +1051,21 @@
         .st,
         .fxE,
         .fpE,
-        if (length(hvp) && !isTRUE(vjp)) {
+        if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
           c(
             .rxAdjointHvpText(
               .model,
               .st,
               hvp,
-              outputs = outputs,
-              hess = if (is.numeric(hess)) hess else TRUE,
+              outputs = if (length(hvp)) outputs else character(0),
+              # without `hvp` only the output gradients (no second derivatives)
+              hess = if (!length(hvp)) {
+                0L
+              } else if (is.numeric(hess)) {
+                hess
+              } else {
+                TRUE
+              },
               tensor = TRUE,
               ini = mget(.st[.hasIni], .iniEnv),
               outputs1 = outputs1,
@@ -1032,7 +1073,8 @@
             ),
             list(dep = .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp))
           )
-        }
+        },
+        .dose
       )
     },
     # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
@@ -1158,26 +1200,81 @@
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
 #' @param h2 second-order block (`.rxAdjointHvpText(tensor = TRUE)`): its expressions follow as
 #'   `rx__h2_<k>__`
+#' @param dose data frame `row`, `u`, `r`, `expr`: the nonzero entries of the dose / initial-condition blocks
+#'   (`row` = `.rxAdjDoseRow` + block, state `u`, parameter `r - length(st)`), which join `h2`
 #' @return list: `text`, and per entry its 0-based `row` (i), `col` (j, or
 #'   `length(st) + p` for a parameter) and `val` (its `rx__jac_` state); `h2`: per second
-#'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`
+#'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`.
+#'   The `rx__h2_` states of the rows every step reads (equations, dose blocks) come first; the others (outputs,
+#'   initial values) sit in an `if` block on the buffer value of its first state, so a call computes them on
+#'   request only.
 #' @noRd
-.rxAdjointJacText <- function(st, fxE, fpE, h2 = NULL) {
+.rxAdjointJacText <- function(st, fxE, fpE, h2 = NULL, dose = NULL) {
   .e <- cbind(fxE, fpE)
   .nz <- which(matrix(!(.e %in% c("0", "0.0", "")), nrow(.e)), arr.ind = TRUE)
   # an expression that occurs several times (the state Jacobian inside every tangent block) is one state
   .uq <- unique(.e[.nz])
+  .hx <- c(h2$expr[h2$val + 1L], dose$expr)
+  .hr <- as.integer(c(h2$row, dose$row))
+  .ung <- .hr < (if (length(h2$nb)) h2$nb else 0L) | .hr >= .rxAdjDoseRow
+  .hu <- unique(c(.hx[.ung], .hx[!.ung]))
+  .nu <- length(unique(.hx[.ung]))
+  .hl <- sprintf("d/dt(rx__h2_%d__)=%s", seq_along(.hu) - 1L, .hu)
   list(
     text = c(
       sprintf("d/dt(%s)=0", st),
       sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
-      if (length(h2$expr)) sprintf("d/dt(rx__h2_%d__)=%s", seq_along(h2$expr) - 1L, h2$expr)
+      .hl[seq_len(.nu)],
+      if (length(.hu) > .nu) c(sprintf("if (rx__h2_%d__>0.5) {", .nu), .hl[seq_along(.hl) > .nu], "}")
     ),
     row = as.integer(.nz[, 1] - 1L),
     col = as.integer(.nz[, 2] - 1L),
     val = as.integer(match(.e[.nz], .uq) - 1L),
-    h2 = h2[setdiff(names(h2), "expr")]
+    h2 = if (!is.null(h2) || length(.hr)) {
+      c(
+        list(row = .hr, u = as.integer(c(h2$u, dose$u)), r = as.integer(c(h2$r, dose$r)), val = match(.hx, .hu) - 1L),
+        h2[setdiff(names(h2), c("expr", "row", "u", "r", "val"))]
+      )
+    }
   )
+}
+
+# first row of the dose / initial-condition blocks in a companion's second table (src/adjSeed.h RXADJ_DROW)
+.rxAdjDoseRow <- 1048576L
+
+#' Put the on-request rows of a Jacobian companion back in their `if` block
+#'
+#' Their `rx_expr_` definitions that no other line reads move in with them.
+#' @param lines the companion's lines after [rxOptExpr()] (definitions precede their uses)
+#' @param gate the `if (...) {` line
+#' @param gst the states of the on-request rows
+#' @return the lines; unchanged (every row on every call) when a line does not parse
+#' @noRd
+.rxAdjointGate <- function(lines, gate, gst) {
+  .ddt <- startsWith(lines, "d/dt(")
+  .lhs <- ifelse(.ddt, sub("^d/dt\\(([^)]*)\\).*$", "\\1", lines), sub("^([^~=]*)[~=].*$", "\\1", lines))
+  .use <- tryCatch(
+    lapply(sub("^[^~=]*[~=]", "", lines), function(.r) all.names(str2lang(.r), functions = FALSE, unique = TRUE)),
+    error = function(e) NULL
+  )
+  if (is.null(.use)) {
+    return(lines)
+  }
+  .in <- .ddt & .lhs %in% gst
+  .need <- new.env(parent = emptyenv())
+  for (.i in rev(seq_along(lines))) {
+    if (.in[.i]) {
+      next
+    }
+    if (.ddt[.i] || !startsWith(.lhs[.i], "rx_expr_") || exists(.lhs[.i], envir = .need, inherits = FALSE)) {
+      for (.n in .use[[.i]]) {
+        assign(.n, TRUE, envir = .need)
+      }
+    } else {
+      .in[.i] <- TRUE
+    }
+  }
+  c(lines[!.in], gate, lines[.in], "}")
 }
 
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
@@ -1473,6 +1570,15 @@
 .rxAdjointVjpModel <- function(object, vjpText, optExpression = TRUE) {
   .mvO <- rxModelVars(object)
   .par <- .mvO$params
+  vjpText <- unlist(strsplit(vjpText, "\n", fixed = TRUE))
+  # the on-request rows of a Jacobian companion (.rxAdjointJacText()): optimized with the rest, then gated again
+  .gi <- grep("^if \\(rx__h2_[0-9]+__>0\\.5\\) \\{$", vjpText)
+  .gate <- NULL
+  if (length(.gi) == 1L && identical(vjpText[length(vjpText)], "}")) {
+    .gate <- vjpText[.gi]
+    .gst <- sub("^d/dt\\(([^)]*)\\)=.*$", "\\1", vjpText[seq(.gi + 1L, length(vjpText) - 1L)])
+    vjpText <- vjpText[-c(.gi, length(vjpText))]
+  }
   .body <- paste(vjpText, collapse = "\n")
   # A solve model with sensitivity states reads CMT less their count (codegen's _CMT: an endpoint's compartment
   # is numbered after the states); the companion has none, so it is given the same number
@@ -1492,6 +1598,9 @@
     .body <- tryCatch(rxOptExpr(.body, "adjoint VJP model"), error = function(e) .body)
   }
   .hz <- .rxAdjointHoist(strsplit(.body, "\n", fixed = TRUE)[[1L]], .par)
+  if (!is.null(.gate)) {
+    .hz$lines <- .rxAdjointGate(.hz$lines, .gate, .gst)
+  }
   .txt <- paste(c(sprintf("param(%s)", paste(.par, collapse = ", ")), .hz$defs, .hz$lines), collapse = "\n")
   # long straight-line code: -O1 compiles faster and runs as fast as the default -O3
   .op <- options(rxode2.compile.O = getOption("rxode2.compile.O", "1"))
