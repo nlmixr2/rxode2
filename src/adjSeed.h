@@ -28,6 +28,10 @@ struct rk4sKern {
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
 #define RXADJ_DROW 1048576
+// rows RXADJ_FROW + c (h2Nh + 1) + m of the same table: the second derivatives over the h2Nh parameters of state c's
+// bioavailability (m = 0) and of its derivative along parameter m - 1 (m > 0): the pair term of a bolus whose f()
+// reads a direction (h2Dep = 2: only such modifiers depend on a direction, and they read no state)
+#define RXADJ_FROW (RXADJ_DROW + 16)
 struct rk4sAdjSt {
   rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
   // K-set driver (rxode2AdjSeedKSet)

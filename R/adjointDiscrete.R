@@ -982,6 +982,16 @@
   }
   .vjpText <- if (.vjpOn) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
   # a parameter only the outputs (or `hvp`, `calcSens`) name is declared, so the solve and the companion carry it
+  # the Jacobian companion's pair block: which `hvp` a dosing modifier reads; `.depBolus`: only bioavailabilities
+  # do, and none of them reads a state, so a bolus's second-order jump term is the companion's rows of it
+  .depHvp <- if (length(hvp) && !isTRUE(vjp) && !.hasDelayAdj) {
+    .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp)
+  } else {
+    logical(length(hvp))
+  }
+  .depBolus <- any(.depHvp) &&
+    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("lag", "rate", "dur"))) &&
+    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), .st, kinds = "f"))
   .outPar <- unique(c(
     hvp,
     calcSens,
@@ -1069,9 +1079,11 @@
               tensor = TRUE,
               ini = mget(.st[.hasIni], .iniEnv),
               outputs1 = outputs1,
-              calcSens = calcSens
+              calcSens = calcSens,
+              fmod = if (.depBolus) mget(paste0("rx_f_", .st, "_"), .model, ifnotfound = list(NULL)) |> stats::setNames(.st)
             ),
-            list(dep = .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp))
+            # depBolus: only bioavailabilities read a direction, and they read no state: their rows are in the table
+            list(dep = .depHvp, depBolus = .depBolus)
           )
         },
         .dose
@@ -1216,7 +1228,7 @@
   .uq <- unique(.e[.nz])
   .hx <- c(h2$expr[h2$val + 1L], dose$expr)
   .hr <- as.integer(c(h2$row, dose$row))
-  .ung <- .hr < (if (length(h2$nb)) h2$nb else 0L) | .hr >= .rxAdjDoseRow
+  .ung <- .hr < (if (length(h2$nb)) h2$nb else 0L) | (.hr >= .rxAdjDoseRow & .hr < .rxAdjBioRow)
   .hu <- unique(c(.hx[.ung], .hx[!.ung]))
   .nu <- length(unique(.hx[.ung]))
   .hl <- sprintf("d/dt(rx__h2_%d__)=%s", seq_along(.hu) - 1L, .hu)
@@ -1241,6 +1253,8 @@
 
 # first row of the dose / initial-condition blocks in a companion's second table (src/adjSeed.h RXADJ_DROW)
 .rxAdjDoseRow <- 1048576L
+# first row of the bioavailability rows (src/adjSeed.h RXADJ_FROW): on request, like the outputs' rows
+.rxAdjBioRow <- .rxAdjDoseRow + 16L
 
 #' Put the on-request rows of a Jacobian companion back in their `if` block
 #'
@@ -1320,9 +1334,9 @@
 
 #' Does a base state's dosing modifier or initial value depend on each hvp parameter?
 #' @noRd
-.rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp) {
+.rxAdjointHvpDep <- function(model, st, iniEnv, hasIni, hvp, kinds = c("f", "lag", "rate", "dur")) {
   .ex <- c(
-    mget(paste0("rx_", c("f", "lag", "rate", "dur"), "_", rep(st, each = 4L), "_"), model, ifnotfound = list(NULL)),
+    mget(paste0("rx_", kinds, "_", rep(st, each = length(kinds)), "_"), model, ifnotfound = list(NULL)),
     mget(st[hasIni], iniEnv, ifnotfound = list(NULL))
   )
   .ex <- .ex[vapply(.ex, inherits, NA, "Basic")]
@@ -1372,7 +1386,8 @@
   tensor = FALSE,
   ini = list(),
   outputs1 = character(0),
-  calcSens = character(0)
+  calcSens = character(0),
+  fmod = list()
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1443,6 +1458,20 @@
     for (i in seq_len(.hb)) {
       if (inherits(ini[[st[i]]], "Basic")) {
         .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
+      }
+    }
+    # a bolus's bioavailability (`fmod`, by state): rows .rxAdjBioRow + (state) (nh + 1) + m hold the second
+    # derivatives over `hvp` of F (m = 0) and of dF / d hvp[m] (m > 0), the jump of the state and of its tangents
+    for (i in seq_len(.hb)) {
+      .F <- fmod[[st[i]]]
+      if (!inherits(.F, "Basic")) {
+        next
+      }
+      for (m in 0L:.nh) {
+        .G <- if (m == 0L) .F else symengine::D(.F, .sym[[.ns + m]])
+        if (!.rxSEisZero(.G)) {
+          .second(.G, "", .row = .rxAdjBioRow + (i - 1L) * (.nh + 1L) + m, .us = .ns + seq_len(.nh))
+        }
       }
     }
     # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
@@ -2411,7 +2440,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       `_rxode2_rxAdjJac2SetModel`,
       as.integer(jac$val),
       if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
-      as.integer(c(if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L), any(.h$dep))),
+      # 2: only bioavailabilities read a direction (their rows are in the table: the bolus term is formed)
+      as.integer(c(
+        if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L),
+        if (isTRUE(.h$depBolus)) 2L else any(.h$dep)
+      )),
       PACKAGE = "rxode2"
     )
   }

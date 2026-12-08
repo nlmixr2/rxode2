@@ -273,11 +273,15 @@ struct lsAdjSp {
     int nUng = 0;   // the states every call evaluates come first
     for (size_t e = 0; e < As.h2.size() / 4; ++e) {
       const int *q = &As.h2[4 * e];
+      if (q[0] >= RXADJ_FROW) {   // a bolus's bioavailability rows (lsAdjPr reads them), on request
+        if (q[0] - RXADJ_FROW >= nB * (As.h2Nh + 1) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
+        continue;
+      }
       if (q[0] >= RXADJ_DROW) {
         if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return -1;
         ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
       }
-      if (q[0] < As.h2Nb || q[0] >= RXADJ_DROW) nUng = std::max(nUng, q[3] + 1);
+      if (q[0] < As.h2Nb || (q[0] >= RXADJ_DROW && q[0] < RXADJ_FROW)) nUng = std::max(nUng, q[3] + 1);
     }
     return nUng;
   }
@@ -538,6 +542,7 @@ struct lsAdjSp {
 struct lsAdjPr {
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
+  int eF0 = 0, eF1 = 0;   // [eF0, eF1): the bioavailability rows (RXADJ_FROW)
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
@@ -547,6 +552,7 @@ struct lsAdjPr {
   void ranges(const rk4sAdjSt &A) {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
+    for (eF0 = eF1 = e4; eF1 < (int)(A.h2.size() / 4) && h2[4 * eF1] >= RXADJ_FROW; ++eF1) {}
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
@@ -586,7 +592,7 @@ struct lsAdjPr {
     h2 = A.h2.data(); tan = A.pairTan.data();
     ranges(A);
     if (!rowsOk(A, sp.np)) return false;
-    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && A.h2Dep == 0;
+    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && (A.h2Dep == 0 || A.h2Dep == 2);
     for (int t : A.pairTan) if (t >= nRec) prOk = false;
     gOn = A.pairSeedCover && (prOk || A.pairNDir <= 0);
     if (!prOk) return false;
@@ -1011,6 +1017,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
+      // a bioavailability that reads a direction: only the bolus term is formed (dosePair)
+      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -1366,6 +1374,24 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the initial values' second derivatives along the pairs: row += w' x0''_ab
   // (the entries read parameters only: the companion's states of any evaluation hold them)
   auto iniPair = [&](const double *w, double *row) { if (row != NULL) pr.quad(row, 1.0, w, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2()); };
+  // A bolus whose bioavailability F reads a direction: the jump of z is amt (F e_c on x_c, dF/dp_d on the tangent of
+  // c along d), at a fixed time, so the row gains nu(t+)' D2K[e_a, e_b] =
+  // amt [nu_c D2F[e_a, e_b] + sum_d nu_tan(d, c) D2(dF/dp_d)[e_a, e_b]]   (the companion's rows RXADJ_FROW ..)
+  std::vector<double> dpW, dpKeep;
+  auto dosePair = [&](const lsAdjEv &E, double t, const double *y, const double *w, double *row) {
+    if (row == NULL || pr.eF1 == pr.eF0 || E.cmt < 0 || E.cmt >= pr.nB || E.amt == 0.0) return;
+    const int c = E.cmt, nh1 = pr.nVar - pr.nB + 1;
+    dpW.assign((size_t)pr.nB * nh1, 0.0);
+    dpW[(size_t)c * nh1] = E.amt * w[c];
+    for (int d = 0; d < pr.nDir; ++d) {
+      const int m = pr.tan[(size_t)d * pr.nB + c], pd = rk4sAdj().pairPar[d];
+      if (m >= 0 && m < pr.nB && pd >= 0 && pd < nh1 - 1) dpW[(size_t)c * nh1 + 1 + pd] += E.amt * w[m];
+    }
+    dpKeep = sp.out;
+    { rk4sNewindScope _ni(ind, E.ni); sp.eval(t, y, true); }
+    pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_FROW, sp.H2());
+    sp.out = dpKeep;
+  };
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
       const lsAdjSeg &Sg = LSg[seg];
       // lamFlat is now the costate of the segment's initial Nordsieck [y0, h0*f(y0)].
@@ -1408,6 +1434,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjEv &E = Sg.ev[k];
         if (E.type == 0) {
           int c = E.cmt;
+          dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
@@ -1602,6 +1629,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const lsAdjEv &E = O.evAt[e];
       if (E.type == 0) {
         int c = E.cmt;
+        dosePair(E, ti, out, wSeed.data(), prow);
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
         if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];

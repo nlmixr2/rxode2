@@ -256,6 +256,36 @@ rxTest({
     .expectPairs(.run(.M, .p3, .evC))
   })
 
+  test_that("a bioavailability that reads the directions: the bolus's second-order jump term", {
+    .M <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl + 0.2*eka*ecl)")
+    expect_true(isTRUE(.M$x$jacComp$h2$depBolus))
+    expect_true(any(.M$x$jacComp$h2$row >= 1048576L + 16L))
+    # doses at, between and before observations, repeated; the first at the subject's first record
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    .r4 <- .run(.M, .p3, .ev, cores = 4L)
+    expect_identical(.r4$pair, .r$pair)
+    # with replace / multiply records of another compartment's kind the rows are not formed (NA): the value of
+    # such a record is its own bioavailability's; so are infusions and steady-state doses
+    .evI <- et(amt = 100, cmt = "depot") |> et(time = 2, amt = 30, rate = 10, cmt = "depot") |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .evI)$pair[[1]])))
+    .evS <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    # a lag that reads a direction: no pair rows at all (the engine is not asked: `dep` without `depBolus`)
+    .xl <- .rxAdjointExpand(
+      rxModelVars(.zText("alag(depot) = exp(eka)")),
+      character(0),
+      slots = FALSE,
+      jac = FALSE,
+      hvp = .eta,
+      outputs = c(o1 = "central"),
+      hess = TRUE
+    )
+    expect_true(any(.xl$jacComp$h2$dep))
+    expect_false(isTRUE(.xl$jacComp$h2$depBolus))
+  })
+
   test_that("records the reversal does not transpose give NA pair rows, not numbers", {
     .M <- .mk()
     .ev <- et(amt = 100, cmt = "depot") |>
