@@ -433,16 +433,21 @@ rxTest({
         .d
       })
     )
-    .x2 <- .rxAdjointExpand(paste0(.zmod$txt, "\nd/dt(aux) = -0.3*aux"), .zmod$cs, slots = FALSE)
+    .naux <- 8L   # many trailing states: the old reads ran far past the table
+    .x2 <- .rxAdjointExpand(
+      paste0(.zmod$txt, paste0("\nd/dt(aux", seq_len(.naux), ") = -", 0.1 * seq_len(.naux), "*aux", seq_len(.naux), collapse = "")),
+      .zmod$cs,
+      slots = FALSE
+    )
     .m2 <- rxode2(.x2$text)
     .jc <- .Z$x$jacComp
     .jl2 <- list(model = .rxAdjointVjpModel(.m2, .jc$text), row = .jc$row, col = .jc$col, val = .jc$val, h2 = .jc$h2)
     set.seed(3)
     .c1 <- lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns))
-    .c2 <- lapply(.c1, function(m) cbind(m, 0))
-    .go <- function(m, jl, np, cv) {
+    .c2 <- lapply(.c1, function(m) cbind(m, matrix(0, nrow(m), .naux)))
+    .go <- function(m, jl, np, cv, ev = .evz) {
       suppressWarnings(.rxAdjointSeeded(
-        m, .zmod$p, .evz, NULL, np,
+        m, .zmod$p, ev, NULL, np,
         method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, passes = list(list(cv)), jac = jl
       ))
     }
@@ -453,5 +458,12 @@ rxTest({
     expect_equal(.b$ok, .a$ok)
     expect_equal(.b$info[, c(1, 3, 5, 8)], .a$info[, c(1, 3, 5, 8)])
     expect_equal(.b$grad[[1]][[1]], .a$grad[[1]][[1]], tolerance = 1e-10)
+    # ... and every subject alone gives its row of the joint call (the classification of its steps, its info row)
+    for (.i in seq_len(.nz)) {
+      .o <- .go(.m2, .jl2, .x2$np, .c2[.i], .evz[.evz$id == .i, ])
+      expect_equal(.o$ok, .b$ok[.i])
+      expect_equal(.o$info[1, c(1, 3, 5, 8)], .b$info[.i, c(1, 3, 5, 8)])
+      expect_equal(.o$grad[[1]][[1]][1, ], .b$grad[[1]][[1]][.i, ], tolerance = 1e-10)
+    }
   })
 })
