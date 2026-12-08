@@ -38,8 +38,9 @@ struct lsAdjStep {
   size_t yOff = 0, itOff = 0; // where they and the iterates sit in the arenas
   // transition applied AFTER update, BEFORE step n+1 (and before any obs interp):
   //   dOrder = nq_next - nq  (+1 order increase adds a Nordsieck row = acor*rInc,
-  //            -1 decrease drops the top row, 0 none); then scaleh: yh[j]*=rh^(j-1).
-  int dOrder;                 // nq_next - nq  (in {-1,0,+1})
+  //            -1 decrease drops the top row, 0 none; a method switch capped by
+  //            maxordn/maxords can drop several rows); then scaleh: yh[j]*=rh^(j-1).
+  int dOrder;                 // nq_next - nq  (+1, 0, or <= -1)
   double rh;                  // scaleh factor h_next/h_used (1 = no step change)
   double rInc;                // order-increase new-row factor el[nq+1]/(nq+1)
   int nqNext;                 // order after transition (= order liblsoda's intdy uses)
@@ -277,6 +278,24 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
+  // the dose / initial-condition rows into ds; the number of states every call evaluates (-1: a row out of range)
+  int jacDoseRows(const rk4sAdjSt &As) {
+    int nUng = 0;   // the states every call evaluates come first
+    for (size_t e = 0; e < As.h2.size() / 4; ++e) {
+      const int *q = &As.h2[4 * e];
+      if (q[0] >= RXADJ_DROW) {
+        if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return -1;
+        ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
+      }
+      if (q[0] < As.h2Nb || q[0] >= RXADJ_DROW) nUng = std::max(nUng, q[3] + 1);
+    }
+    return nUng;
+  }
+  // every Jacobian entry is a base-state row and a state or parameter column with a value slot
+  bool jacEntriesOk(const int *row, const int *col, const std::vector<int> &val) const {
+    for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np || val[k] < 0) return false;
+    return true;
+  }
   // the Jacobian's value slots and the companion's state counts; false when the layout is not usable
   bool jacLayout(const int *row, const int *col, int nBase, std::vector<int> &val) {
     const rk4sAdjSt &As = rk4sAdj();
@@ -287,18 +306,10 @@ struct lsAdjSp {
     for (size_t e = 0; e < As.h2.size() / 4; ++e) nH = std::max(nH, As.h2[4 * e + 3] + 1);
     nB = nComp - nJ - nH;
     if (nB <= 0 || nB > nBase) return false;
-    int nUng = 0;   // the states every call evaluates come first
-    for (size_t e = 0; e < As.h2.size() / 4; ++e) {
-      const int *q = &As.h2[4 * e];
-      if (q[0] >= RXADJ_DROW) {
-        if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return false;
-        ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
-      }
-      if (q[0] < As.h2Nb || q[0] >= RXADJ_DROW) nUng = std::max(nUng, q[3] + 1);
-    }
+    const int nUng = jacDoseRows(As);
+    if (nUng < 0) return false;
     gate = nH > nUng ? nB + nJ + nUng : -1;
-    for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np || val[k] < 0) return false;
-    return true;
+    return jacEntriesOk(row, col, val);
   }
   // the strongly connected components of the state coupling (Tarjan) as blocks
   void sccBlocks(const int *row, const int *col, std::vector<int> &comp, std::vector<int> &loc) {
