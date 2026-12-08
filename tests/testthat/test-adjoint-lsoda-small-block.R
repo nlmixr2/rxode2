@@ -418,4 +418,40 @@ rxTest({
       expect_identical(.f("liblsodaadj"), .f("liblsoda"))
     }
   })
+
+  test_that("states after the companion's base states do not change the reversal (the companion covers fewer states than the solve)", {
+    # The step rule's scan reads the companion's per-state diagonal over its own nB states.  A solve with trailing
+    # states the companion does not cover (nlmixr2est's expanded model: 20 states, a 6-state companion) used to read
+    # that table past its end (heap-buffer-overflow, found with AddressSanitizer); a decoupled trailing state with a
+    # zero cover must leave every subject's gradients and diagnostics as they are without it.
+    .nz <- 6L
+    .evz <- do.call(
+      rbind,
+      lapply(seq_len(.nz), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+    .x2 <- .rxAdjointExpand(paste0(.zmod$txt, "\nd/dt(aux) = -0.3*aux"), .zmod$cs, slots = FALSE)
+    .m2 <- rxode2(.x2$text)
+    .jc <- .Z$x$jacComp
+    .jl2 <- list(model = .rxAdjointVjpModel(.m2, .jc$text), row = .jc$row, col = .jc$col, val = .jc$val, h2 = .jc$h2)
+    set.seed(3)
+    .c1 <- lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns))
+    .c2 <- lapply(.c1, function(m) cbind(m, 0))
+    .go <- function(m, jl, np, cv) {
+      suppressWarnings(.rxAdjointSeeded(
+        m, .zmod$p, .evz, NULL, np,
+        method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, passes = list(list(cv)), jac = jl
+      ))
+    }
+    .a <- .go(.Z$m, .Z$jl, .Z$x$np, .c1)
+    .b <- .go(.m2, .jl2, .x2$np, .c2)
+    # the cell is stiff enough that the step rule's scan runs (steps executed past the limit)
+    expect_true(any(.a$info[, 3] > 0))
+    expect_equal(.b$ok, .a$ok)
+    expect_equal(.b$info[, c(1, 3, 5, 8)], .a$info[, c(1, 3, 5, 8)])
+    expect_equal(.b$grad[[1]][[1]], .a$grad[[1]][[1]], tolerance = 1e-10)
+  })
 })
