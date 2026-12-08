@@ -153,13 +153,19 @@ rxExpandGrid <- function(x, y, type = 0L) {
     },
     NA
   )
-  list2env(setNames(rep(list(0), sum(!.keep)), .jac[!.keep, "sym"]), envir = model)
   .se <- rep("0", nrow(.jac))
   .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
     .l <- eval(parse(text = x["line"]))
     rxTick()
     as.character(.l)
   })
+  ## a symengine zero (as D() gives), assigned after the kept rows so that, as
+  ## when every row was evaluated in order, the last row of a name wins
+  .zero <- !.keep & !duplicated(.jac[, "sym"], fromLast = TRUE)
+  list2env(
+    setNames(rep(list(symengine::S("0")), sum(.zero)), .jac[.zero, "sym"]),
+    envir = model
+  )
   .se[.keep] <- .rxFromSEvec(.se[.keep])
   .ret <- paste0(.jac[, "rx"], "=", .se)
   names(.ret) <- names(.se)
