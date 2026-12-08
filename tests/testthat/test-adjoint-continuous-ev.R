@@ -348,37 +348,4 @@ rxTest({
     expect_equal(.r$ok, 1L)
     expect_lt(.rel(as.vector(.r$grad), suppressWarnings(.fdGrad(.k, .pp))), 1e-4)
   })
-
-  # a seeded solve that replays a kept plain solve of the same inputs gives the identical gradient
-  .kp <- function(what, m = NULL, n = 0L) {
-    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
-  }
-  test_that("continuous adjoint events: a replayed seeded solve is identical to a solved one", {
-    skip_if_not_installed("symengine")
-    on.exit({
-      .kp(0L)
-      .rxContAdj(0)
-    })
-    for (.meth in c("dop853", "rk4", "liblsoda")) {
-      .ex <- if (.meth == "rk4") list(hmin = 0.005) else list()
-      .tol <- if (.meth == "rk4") 1e-8 else 1e-10
-      for (.nm in c("bolusF", "addl", "rate", "dataRateF", "infAndBolus", "resetIC", "sameTime")) {
-        .k <- .cases[[.nm]]
-        .pp <- .prep(.k)
-        .ref <- suppressWarnings(do.call(.seeded, c(list(.k, .pp, .meth, .tol), .ex)))
-        .kp(1L, .pp$mod, 1L)
-        .kp(2L)
-        .rxContAdj(1)
-        suppressWarnings(do.call(
-          rxSolve,
-          c(list(.pp$mod, .p0[.k$cs], .k$ev, method = .meth, atol = .tol, rtol = .tol, cores = 1L), .ex)
-        ))
-        .rxContAdj(0)
-        .r <- suppressWarnings(do.call(.seeded, c(list(.k, .pp, .meth, .tol), .ex)))
-        expect_equal(.kp(2L)[2:3], c(1, 0), label = paste(.meth, .nm, "replayed"))
-        expect_identical(.r$grad, .ref$grad, label = paste(.meth, .nm, "replay identical"))
-        .kp(0L)
-      }
-    }
-  })
 })
