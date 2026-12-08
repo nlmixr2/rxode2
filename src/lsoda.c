@@ -194,8 +194,6 @@ static int check_opt(struct lsoda_context_t * ctx, struct lsoda_opt_t * opt) {
 	if (ctx->state == 0) ctx->state = 1;
 	if (ctx->state == 1) {
 		opt->h0 = 0.;
-		opt->mxordn = mord[1];
-		opt->mxords = mord[2];
 	}
 
 	if (ctx->neq <= 0) {
