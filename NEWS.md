@@ -1031,6 +1031,10 @@
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
+- `rxS()` now loads a `d/dt()` (and a `df()/dy()`) with the value a variable
+  has at that line when the variable is reassigned later, instead of its last
+  value, so the symbolic Jacobian (`calcJac`) and sensitivities match the
+  compiled model (#2144).
 
 ### Sensitivities
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams

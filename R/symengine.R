@@ -1382,6 +1382,12 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         return(.snap)
       }
     }
+    if (!.rxSEstate$isLhs && isEnv && is.environment(envir) && isTRUE(envir$..inDdtRhs)) {
+      .snap <- .rxSEreassignSnapName(envir, .ret)
+      if (!is.null(.snap)) {
+        return(.snap)
+      }
+    }
     if (!.rxSEstate$isLhs && .ret %in% .rxToSEDualVarFunction) {
       ## A bare dose-history name (tad, dosenum, tlast, ...) used as a *value*
       ## expands to its functional form (e.g. tad -> (t-tlast())).  When the same
@@ -1588,6 +1594,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (
     any(.syms %in% .rxToSEDualVarFunction) ||
       any(.syms %in% names(envir$..laggedAssignN)) ||
+      (isTRUE(envir$..inDdtRhs) && any(.syms %in% names(envir$..reassignN))) ||
       any(.syms %in% sub("^rx_SymPy_Res_", "", envir$..mtimeOrd)) ||
       (!isFALSE(envir$..timeSwitch) && any(all.names(x) %in% c(">=", "<=", ">", "<", "==", "!=")))
   ) {
@@ -2129,11 +2136,22 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     .expr <- x[[3]]
   }
   if (isEnv) {
+    # a d/dt() (or dose property, initial condition, df()/dy()) is evaluated
+    # after the whole model is loaded, so it reads a variable reassigned later
+    # through the snapshot of its value here (#2144)
+    if (
+      length(envir$..reassignN) > 0L &&
+        regexpr(rex::rex(or(.regRate, .regDur, .regLag, .regF, regIni0, regDDt, regDfDy, regDfDyTh)), .var) != -1
+    ) {
+      envir$..inDdtRhs <- TRUE
+      on.exit(envir$..inDdtRhs <- FALSE, add = TRUE)
+    }
     .expr <- paste0(
       "with(envir,",
       .rxToSEenvRhs(x[[3]], envir),
       ")"
     )
+    envir$..inDdtRhs <- FALSE
     if (.rxHasOneMinus(x[[3]])) {
       # an indicator blend c*A+(1-c)*A, as rxPrune() writes ifelse() and
       # if/else, is A once loaded (#2110)
@@ -2243,6 +2261,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     } else if (!identical(x[[1]], quote(`~`))) {
       if (is.call(x[[3]]) && identical(as.character(x[[3]][[1]]), "linCmt")) {
         .rxSEassign(.var, symengine::S(.var), envir)
+        .rxSEreassignSnap(envir, x[[2]], symengine::S(.var))
         .name <- rxFromSE(.var)
         .rx <- paste0(.name, "=", paste(deparse(x[[3]]), collapse = ""))
         if (regexpr("^(nlmixr|rx)_", .var) == -1) {
@@ -2267,11 +2286,15 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       }
       .isNum <- (inherits(.expr, "numeric") || inherits(.expr, "integer"))
       if (
-        (.isNum && .rxSEbindConst(envir, .var)) ||
+        (.isNum && (.rxSEbindConst(envir, .var) || .rxSEreassignEarly(envir, x[[2]]))) ||
           (!.isNum)
       ) {
         .rxSEassign(.var, .expr, envir)
+      } else if (.rxSEisReassigned(envir, x[[2]])) {
+        # the last constant of a reassigned variable stays symbolic again
+        .rxSEassign(.var, symengine::Symbol(.var), envir)
       }
+      .rxSEreassignSnap(envir, x[[2]], .expr)
       .name <- rxFromSE(.var)
       .rx <- paste0(
         .name,
@@ -2311,6 +2334,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       # doConst=FALSE, which otherwise leaks as an undefined phantom parameter.
       .expr <- eval(parse(text = .expr))
       .rxSEassign(.var, .expr, envir)
+      .rxSEreassignSnap(envir, x[[2]], .expr)
       .rx <- paste0(
         rxFromSE(.var),
         "=",
@@ -5495,6 +5519,9 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .env$..laggedVars <- .rxCollectLaggedVars(.expr)
   .env$..laggedAssignN <- .rxCountLaggedAssign(.expr, .env$..laggedVars)
   .env$..laggedAssignSeen <- integer(0)
+  .env$..reassignN <- .rxCountReassign(.expr, .env$..laggedVars)
+  .env$..reassignSeen <- integer(0)
+  .env$..inDdtRhs <- FALSE
   # loads the model into .env by side effect; the returned text is not used
   .rxToSE(.expr, envir = .env)
   # keep its linCmt() system with the environment, so expressions translated
@@ -5698,6 +5725,123 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   .n <- vapply(.u, function(v) sum(.acc == v), integer(1), USE.NAMES = FALSE)
   names(.n) <- .u
   .n[.n > 1L]
+}
+
+#' Count the assignments of each variable assigned more than once
+#'
+#' @param expr a quoted model
+#' @param exclude variables to skip (the lagged variables, which have their own
+#'   snapshots)
+#' @return named integer of assignment counts, only for variables assigned
+#'   more than once
+#' @author Matthew Fidler
+#' @noRd
+.rxCountReassign <- function(expr, exclude = character(0)) {
+  .acc <- character(0)
+  .walk <- function(e) {
+    if (!is.call(e)) {
+      return(invisible())
+    }
+    .f <- e[[1]]
+    if (is.name(.f) && (identical(.f, quote(`<-`)) || identical(.f, quote(`=`)) || identical(.f, quote(`~`)))) {
+      if (is.name(e[[2]])) {
+        .acc[[length(.acc) + 1L]] <<- as.character(e[[2]])
+      }
+      return(invisible())
+    }
+    for (.i in seq_along(e)) {
+      .walk(e[[.i]])
+    }
+  }
+  .walk(expr)
+  .acc <- .acc[!(.acc %in% exclude)]
+  .n <- table(.acc)
+  .n <- setNames(as.integer(.n), names(.n))
+  .n[.n > 1L]
+}
+
+#' Record an assignment of a reassigned variable
+#'
+#' Binds the snapshot `rx_ddtv<i>_<var>` to the value of the i-th assignment of
+#' a variable assigned more than once (all but the last), so a `d/dt()`, which
+#' is evaluated after the whole model is loaded, reads the value at its own
+#' position (#2144).
+#'
+#' @param envir the rxS() environment
+#' @param lhs the assignment's lhs (only a name is recorded)
+#' @param value the value assigned
+#' @return nothing, called for its side effects
+#' @author Matthew Fidler
+#' @noRd
+.rxSEreassignSnap <- function(envir, lhs, value) {
+  if (!is.name(lhs)) {
+    return(invisible())
+  }
+  .name <- as.character(lhs)
+  .n <- envir$..reassignN[.name]
+  if (length(.n) != 1L || is.na(.n)) {
+    return(invisible())
+  }
+  .seen <- envir$..reassignSeen
+  .i <- if (is.na(.seen[.name])) 1L else .seen[.name] + 1L
+  .seen[.name] <- .i
+  envir$..reassignSeen <- .seen
+  if (.i < .n) {
+    assign(paste0("rx_ddtv", .i, "_", .name), value, envir = envir)
+  }
+  invisible()
+}
+
+#' Is the lhs a variable rxS() counted as assigned more than once?
+#'
+#' @param envir the rxS() environment
+#' @param lhs the assignment's lhs
+#' @return `TRUE` or `FALSE`
+#' @author Matthew Fidler
+#' @noRd
+.rxSEisReassigned <- function(envir, lhs) {
+  if (!is.name(lhs)) {
+    return(FALSE)
+  }
+  .n <- envir$..reassignN[as.character(lhs)]
+  length(.n) == 1L && !is.na(.n)
+}
+
+#' Is this a constant assignment of a variable reassigned later?
+#'
+#' With `rxS(doConst = FALSE)` such a constant is bound anyway: the symbol
+#' would read the last value, not this one (#2144).
+#'
+#' @param envir the rxS() environment
+#' @param lhs the assignment's lhs
+#' @return `TRUE` when the constant is bound
+#' @author Matthew Fidler
+#' @noRd
+.rxSEreassignEarly <- function(envir, lhs) {
+  if (!isFALSE(envir$..doConst) || !.rxSEisReassigned(envir, lhs)) {
+    return(FALSE)
+  }
+  .name <- as.character(lhs)
+  .n <- envir$..reassignN[.name]
+  .i <- envir$..reassignSeen[.name]
+  (if (is.na(.i)) 0L else .i) + 1L < .n
+}
+
+#' The snapshot a d/dt() reads for a variable reassigned after it
+#'
+#' @param envir the rxS() environment
+#' @param name the variable read
+#' @return the snapshot name, or `NULL` to read the variable itself (it is not
+#'   reassigned, not yet assigned, or already at its last assignment)
+#' @author Matthew Fidler
+#' @noRd
+.rxSEreassignSnapName <- function(envir, name) {
+  .n <- envir$..reassignN[name]
+  .i <- envir$..reassignSeen[name]
+  if (length(.n) == 1L && !is.na(.n) && length(.i) == 1L && !is.na(.i) && .i < .n) {
+    return(paste0("rx_ddtv", .i, "_", name))
+  }
+  NULL
 }
 
 symengineC <- new.env(parent = emptyenv())
