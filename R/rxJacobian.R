@@ -126,8 +126,6 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   assign("..vars", .pars, envir = model)
   ## .malert("calculate jacobian")
-  rxProgress(dim(.jac)[1])
-  on.exit(.rxProgressExit())
   ## Two passes rather than one.  symengine::D() has to stay serial (this
   ## build has no thread-safe refcounting), but the translation afterwards
   ## does not, and doing it in one batch also pays rxFromSE()'s fixed per-call
@@ -153,6 +151,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
     },
     NA
   )
+  rxProgress(sum(.keep))
+  on.exit(.rxProgressExit())
   .se <- rep("0", nrow(.jac))
   .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
     .l <- eval(parse(text = x["line"]))
