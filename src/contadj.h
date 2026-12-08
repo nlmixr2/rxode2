@@ -9,9 +9,6 @@
 //   - dop853: the dense output of every step (rkContDopOut), liblsoda: the Nordsieck array (rkContPushLs),
 //   - every other solver: its accepted step points (rkContAcc, one hook per solver family), interpolated by
 //     quintic Hermite polynomials from (y, f, f') at both ends, f' = J f + df/dt.
-// A plain solve of the armed keep model (rxode2AdjKeep) records the same history and keeps it per subject; a
-// seeded solve whose inputs match (rkContKeyEq) takes each interval's end state and steps from the kept solve
-// instead of solving it (rkContReplay, rkContLsReplay): the history is bitwise the recorded one.
 // After the forward, rkContEnd integrates the continuous adjoint
 //   lambda' = -J(y(t))^T lambda,  mu' = -F_p(y(t))^T lambda
 // backward over each interval between records with the VJP companion on the interpolated primal, adds the
@@ -126,111 +123,6 @@ struct rkContEv {
   std::vector<double> pRMz;                 // z- of a replace / multiply (its tangent rows S-): the S-jump record
   size_t ord(double t) { evT.push_back(t); return evT.size() - 1; }
 };
-// ---- the keep store ----
-// One slot per subject: the history of a plain solve of the keep model, its solver calls (interval, end state,
-// range of steps) and the key it was solved under.  Budget in doubles, charged on commit; the slots are tagged
-// like the rest of the seeded engine's memory.
-struct rkContIv { double xp = 0, xout = 0, tEnd = 0, tcrit = 0; size_t p0 = 0, p1 = 0; int st0 = 0, st1 = 0; };
-struct rkContKept {
-  bool ok = false, nat = false;
-  t_dydt model = NULL;
-  int nb = 0, nOde = 0, kind = 0;
-  rkContHist H;
-  std::vector<double> par, key, dat, endY;
-  std::vector<rkContIv> iv;
-  long long doubles() const { return (long long)(par.size() + key.size() + dat.size() + endY.size() + H.c.size() + 5 * H.lo.size() + 4 * iv.size()); }
-};
-#define RK_KEEP_CAP ((long long)1 << 24)       // doubles of one kept solve (128 MB)
-#define RK_KEEP_BUDGET ((long long)1 << 25)    // doubles in all slots (256 MB)
-#define RK_KEEP_FID 8
-static std::vector<rkContKept> _rkKeep;        // per subject; empty: not armed
-static t_dydt _rkKeepModel = NULL;
-static std::atomic<bool> _rkKeepReplay(false);
-static std::atomic<long long> _rkKeepAcc(0);   // doubles held by the slots
-static std::atomic<long long> _rkKeepHit(0), _rkKeepMiss(0);   // seeded solves that found / did not find their kept solve
-static t_dydt _rkFidM[RK_KEEP_FID];            // forward-map ids: models with the same nonzero id replay each other
-static int _rkFid[RK_KEEP_FID];
-static int rkContFid(t_dydt m) {
-  for (int i = 0; i < RK_KEEP_FID; ++i) if (m != NULL && _rkFidM[i] == m) return _rkFid[i];
-  return 0;
-}
-bool rkContKeepArmed(void) { return rkContModeOn() && !_rkKeep.empty(); }
-
-// the data identity of a kept solve: everything of the subject's event table and covariates the forward
-// reads, so a kept solve replays only for the same inputs
-static void rkContDataPut(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, std::vector<double> &d) {
-  const int n = ind->n_all_times_orig > 0 ? ind->n_all_times_orig : ind->n_all_times, nc = op->ncov;
-  const bool cov = nc > 0 && ind->cov_ptr != NULL;
-  d.clear();
-  const double h[] = {(double)n, (double)nc, (double)cov, (double)rx->needSort, (double)op->do_par_cov,
-                      (double)op->is_locf, (double)op->instant_backward, (double)op->keep_interp};
-  d.insert(d.end(), h, h + sizeof(h) / sizeof(double));
-  for (int k = 0; k < nc; ++k) d.push_back(op->par_cov != NULL ? (double)op->par_cov[k] : -1.0);
-  const double sh[] = {(double)rx->nMtime, (double)rx->safeZero, (double)rx->safeLog, (double)rx->safePow, (double)rx->useStdPow};
-  d.insert(d.end(), sh, sh + sizeof(sh) / sizeof(double));
-  for (int k = 0; k < rx->nMtime && ind->mtime0 != NULL; ++k) d.push_back(ind->mtime0[k]);
-  for (int i = 0; i < n; ++i) {
-    d.push_back((double)ind->evid[i]); d.push_back(ind->ii[i]); d.push_back(ind->all_times[i]); d.push_back(ind->dose[i]);
-  }
-  if (cov) d.insert(d.end(), ind->cov_ptr, ind->cov_ptr + (size_t)nc * n);
-}
-// the solver and its tolerances
-static void rkContKeyPut(rx_solving_options *op, rx_solving_options_ind *ind, int eff, std::vector<double> &k) {
-  k.clear();
-  const double h[] = {(double)op->stiff, (double)op->stiff2, op->H0, ind->HMAX, op->HMIN, (double)op->mxstep, ind->tolFactor,
-                      (double)op->MXORDN, (double)op->MXORDS, (double)op->minSS, (double)op->maxSS, (double)op->strictSS,
-                      op->infSSstep, (double)op->mxhnil, op->hmxi, (double)op->extraCmt, (double)eff};
-  k.insert(k.end(), h, h + sizeof(h) / sizeof(double));
-  for (int i = 0; i < eff; ++i) {   // initial values (inits=) and the steady-state tolerances
-    k.push_back(op->inits != NULL ? op->inits[i] : 0.0);
-    k.push_back(op->ssRtol != NULL ? op->ssRtol[i] : op->RTOL); k.push_back(op->ssAtol != NULL ? op->ssAtol[i] : op->ATOL);
-  }
-  const double *rt = ind->rtol2 != NULL ? ind->rtol2 : op->rtol2, *at = ind->atol2 != NULL ? ind->atol2 : op->atol2;
-  for (int i = 0; i < eff; ++i) { k.push_back(rt != NULL ? rt[i] : op->RTOL); k.push_back(at != NULL ? at[i] : op->ATOL); }
-}
-static bool rkContSame(const std::vector<double> &a, const std::vector<double> &b) {
-  return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), sizeof(double) * a.size()) == 0);
-}
-// the parameters match, the covariate slots excepted (the covariates are in the data identity)
-static bool rkContParSame(const std::vector<double> &par, const rx_solving_options *op, const double *p) {
-  for (size_t i = 0; i < par.size(); ++i) {
-    bool cv = false;
-    for (int k = 0; k < op->ncov && !cv; ++k) cv = op->par_cov != NULL && op->par_cov[k] == (int)i + 1;
-    if (!cv && memcmp(&par[i], &p[i], sizeof(double)) != 0) return false;
-  }
-  return true;
-}
-// a kept solve of the same layout: states, history source and parameter count
-static bool rkContKeptShape(const rkContKept &K, int nb, int kind, bool nat, int npars) {
-  return K.ok && K.nb == nb && K.kind == kind && K.nat == nat && K.par.size() == (size_t)npars;
-}
-// the same forward map: the same model, or two with the same nonzero forward-map id
-static bool rkContSameMap(t_dydt a, t_dydt b) {
-  return a == b || (rkContFid(a) != 0 && rkContFid(a) == rkContFid(b));
-}
-// the kept solve of subject sid when it answers this solve (same forward map, parameters, data, solver)
-static const rkContKept *rkContKeptFor(int sid, t_dydt model, int nb, int kind, bool nat, rx_solve *rx,
-                                       rx_solving_options *op, rx_solving_options_ind *ind) {
-  // an RHS forcing hook (rxRegisterDydtForce) is not part of the kept solve's identity; resample=: a donor's covariates
-  if (!_rkKeepReplay.load() || rx->sample || sid < 0 || sid >= (int)_rkKeep.size() || rxDydtForceN() != 0) return NULL;
-  const rkContKept &K = _rkKeep[(size_t)sid];
-  if (!rkContKeptShape(K, nb, kind, nat, rx->npars) || !rkContSameMap(K.model, model)) return NULL;
-  if (!rkContParSame(K.par, op, ind->par_ptr)) return NULL;
-  std::vector<double> key, dat;
-  rkContKeyPut(op, ind, rxEffNeq(ind, op), key);
-  rkContDataPut(rx, op, ind, dat);
-  return rkContSame(K.key, key) && rkContSame(K.dat, dat) ? &K : NULL;
-}
-// the steps [i0, i1) of a kept history appended to this solve's history
-static void rkContAppendSteps(rkContHist &D, const rkContHist &K, size_t i0, size_t i1) {
-  for (size_t a = i0; a < i1; ++a) {
-    const size_t nd = (a + 1 < K.off.size() ? K.off[a + 1] : K.c.size()) - K.off[a];
-    const size_t o = D.c.size();
-    D.add(K.lo[a], K.hi[a], K.t0[a], K.h[a], K.nq[a], nd, K.bdf[a] != 0);
-    std::copy(K.c.begin() + K.off[a], K.c.begin() + K.off[a] + nd, D.c.begin() + o);
-  }
-}
-
 // The recording of one subject's forward (a thread solves one subject at a time).
 // a converged steady-state dose (ss = 1 / 2, ss infusion, continuous infusion), noted by the forward loop
 // (rkContSsResume) from handleSS's hand-off: the period it closes is re-solved in rkContEnd
@@ -264,13 +156,6 @@ struct rkContSink {
   bool coarse = false;                        // a segment no step hook saw: no usable history
   int neq[2] = {0, 0}; int nOde = 0;
   t_dydt fn = NULL;
-  bool keep = false;                          // a plain solve of the keep model: committed to the store at the end
-  int sid = -1; t_dydt model = NULL;
-  std::vector<rkContIv> iv;                   // keep: one record per solver call
-  std::vector<double> endY;                   // keep: its end states
-  const rkContKept *rep = NULL;               // replay source (NULL: solve), the next record, a miss after replayed calls
-  size_t repI = 0; bool repMiss = false;
-  size_t hs0 = 0; double lsT0 = 0.0;          // this call's first step, liblsoda's call start
   // the dose-history state (tlast, tfirst, dose of tad() / tlast() / tafd() / dose() / podo(), total and per
   // compartment) after the records up to time dsT[k]: the backward evaluates the model with the state the
   // forward had in each interval, not the end-of-solve state
@@ -287,9 +172,6 @@ static inline rkContSink *&rkContSinkRef() {
 }
 
 // the model ind_dop() names for the ind_dop0() it calls (NULL: the installed model), per thread slot
-static t_dydt _rkDopModelSlot[RXADJ_SLOTS] = {NULL};
-void rkContDopModelSet(t_dydt m) { if (rkContSlotOk()) _rkDopModelSlot[rk4sAdjTid()] = m; }
-t_dydt rkContDopModel(void) { return rkContSlotOk() ? _rkDopModelSlot[rk4sAdjTid()] : NULL; }
 bool rkContRecOn(void) { return rkContModeOn() && rkContSinkRef() != NULL; }   // the mode test first: a plain solve never looks up its slot
 void rkContDrop(void) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
 
@@ -381,7 +263,7 @@ static const char *rkContSsWhy(int wh0) {
 void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp) {
   rkContSink *S = (rkContSink *)saved;
   rkContSinkRef() = S;
-  if (S == NULL || !S->ev.on || S->ssBad != NULL) return;   // (a kept plain solve records no events)
+  if (S == NULL || !S->ev.on || S->ssBad != NULL) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->ix[rec]), &wh, &cmt, &wh100, &whI, &wh0);
   const bool ss2 = wh0 == EVID0_SS2 || wh0 == EVID0_SS20;
@@ -397,28 +279,6 @@ void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec,
   S->ss.push_back(std::move(E));
 }
 
-// commit the finished plain solve to its slot, within the budget
-static void rkContKeepCommit(rkContSink &S, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, bool failed) {
-  if (failed || ind->err != 0 || ind->rc[0] < 0 || S.sid < 0 || S.sid >= (int)_rkKeep.size()) return;
-  rkContKept &K = _rkKeep[(size_t)S.sid];
-  const long long old = K.ok ? K.doubles() : 0;
-  K.ok = false;
-  if (S.iv.empty()) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; }   // nothing solved: nothing kept or charged
-  rkContKept N;
-  N.model = S.model; N.nb = S.nb; N.nOde = S.nOde; N.kind = S.kind; N.nat = S.nat || S.kind == 2;
-  rxMemAssign(adjointSweep, N.par, ind->par_ptr, ind->par_ptr + rx->npars);
-  rkContDataPut(rx, op, ind, N.dat);
-  rkContKeyPut(op, ind, rxEffNeq(ind, op), N.key);
-  N.H = std::move(S.H); N.iv = std::move(S.iv); N.endY = std::move(S.endY);
-  // nothing integrated: nothing to keep (an uncharged slot, so the budget stays balanced)
-  if (N.iv.empty()) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; }
-  const long long nd = N.doubles();
-  long long cur = _rkKeepAcc.load();
-  do { if (nd > RK_KEEP_CAP || cur - old + nd > RK_KEEP_BUDGET) { _rkKeepAcc.fetch_sub(old); K = rkContKept(); return; } }
-  while (!_rkKeepAcc.compare_exchange_weak(cur, cur - old + nd));
-  K = std::move(N);
-  K.ok = true;
-}
 // the generic loop's forward method m: a stiff family (its backward mirrors it); ros6 (32), iiic6 (35),
 // radauiia5 (36): few long steps and no dense output, so the Hermite history of a stiff rate is too coarse
 static void rkContFwdKind(rkContSink &S, int m) {
@@ -426,47 +286,30 @@ static void rkContFwdKind(rkContSink &S, int m) {
   if (m == 32 || m == 35 || m == 36) S.coarse = true;
 }
 
-// a plain solve the keep store records: subject solveid of the kept model, no delay() and no resampling, all states
-static bool rkContKeepThis(const rx_solving_options *op0, rx_solving_options_ind *ind, int solveid, t_dydt model,
-                           const rx_solve *rx) {
-  if (_rkKeepModel == NULL || model != _rkKeepModel || op0->hasDelay || rx->sample) return false;
-  // an RHS forcing hook (rxRegisterDydtForce) and a narrower solve (neqOverride) are not kept
-  if (rxEffNeq(ind, op0) != op0->neq || rxDydtForceN() != 0) return false;
-  return solveid >= 0 && solveid < (int)_rkKeep.size();
-}
-// a seeded solve: its event recorder, the S-jump of the tangent states (loaded before the solve, as the discrete
-// fill does), and the kept solve it replays, if any (src: the keep store's key), with the hit / miss count
-static void rkContEvBegin(rkContSink &S, int solveid, t_dydt model, t_dydt src, int kind, rx_solve *rx,
-                          rx_solving_options *op, rx_solving_options_ind *ind) {
+// a seeded solve: its event recorder and the S-jump of the tangent states (loaded before the solve, as the discrete
+// fill does)
+static void rkContEvBegin(rkContSink &S, int solveid, t_dydt model, rx_solving_options *op, rx_solving_options_ind *ind) {
   rkContEv &E = S.ev;
   E.on = true; E.nb = S.nb; E.eff = rxEffNeq(ind, op); E.sub = solveid; E.sjE.fn = model;
   rxMemAssign(adjointSweep, E.obsDose, (size_t)ind->n_all_times, 0); rxMemAssign(adjointSweep, E.recT, (size_t)ind->n_all_times, NAN);
   if (ind->n_all_times > 0) rk4sSJumpLoad(op, ind, solveid, ind->all_times[0], E.eff, S.nb, op->adjNp, E.sj);
-  // a kept solve carries no S-jump of the tangent states: such a subject solves instead of replaying
-  if (!E.sj.on && !E.sj.rm) S.rep = rkContKeptFor(solveid, src, S.nb, kind, S.nat || kind == 2, rx, op, ind);
-  if (!_rkKeep.empty()) (S.rep != NULL ? _rkKeepHit : _rkKeepMiss)++;
 }
 
 // start recording this subject's forward (kind 0 generic record loop / dop853, 2 liblsoda; model: its dydt, for the
-// f around the events); false: nothing to record (the mode is off, or this is neither a seeded solve nor a plain solve
-// of the armed keep model).  A seeded solve looks up the kept solve of its subject; the S-jump of the tangent states
-// is loaded before the solve, as the discrete fill does.
-bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model, rx_solve *rx) {
+// f around the events); false: nothing to record (the mode is off or this is not a seeded solve).
+bool rkContBegin(rx_solving_options *op0, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model) {
   if (!rkContModeOn() || !rkContSlotOk()) return false;
   if (rkContSinkRef() != NULL) { delete rkContSinkRef(); rkContSinkRef() = NULL; }
-  const bool seeded = rk4sSeedActive();
-  const t_dydt src = rxDydtSource(model);   // the keep store's key: the model as the caller named it
-  const bool keep = !seeded && rkContKeepThis(op0, ind, solveid, src, rx);
-  if (!seeded && !keep) return false;
+  if (!rk4sSeedActive()) return false;
   std::unique_ptr<rkContOp> O(new rkContOp(op0));
   rx_solving_options *op = O->p;
-  const int nb = seeded ? op->adjNbase : rxEffNeq(ind, op);   // a keep solve: the states this solve integrates (neqOverride)
+  const int nb = op->adjNbase;
   if (nb <= 0) return false;
   rkContSinkRef() = rxMemTag(adjointSweep, new rkContSink());
   rkContSink &S = *rkContSinkRef();
-  S.nb = nb; S.H.nb = nb; S.kind = kind; S.keep = keep; S.sid = solveid; S.model = src;
+  S.nb = nb; S.H.nb = nb; S.kind = kind;
   S.nat = kind == 0 && op0->stiff == 0 && op0->stiff2 <= 0;
-  if (seeded) rkContEvBegin(S, solveid, model, src, kind, rx, op, ind);
+  rkContEvBegin(S, solveid, model, op, ind);
   S.O = std::move(O);
   if (kind == 0) rkContFwdKind(S, op0->stiff);
   return true;
@@ -480,7 +323,6 @@ void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp) {
   S->gen = true;
   S->neq[0] = neq[0]; S->neq[1] = neq[1]; S->nOde = neq[0]; S->fn = fn;
   S->nAcc = 0;
-  S->hs0 = S->H.nStep();
   S->tt.clear(); S->yy.clear();
   S->tt.push_back(xp);
   S->yy.insert(S->yy.end(), yp, yp + S->nb);
@@ -556,53 +398,7 @@ void rkContSegEnd(double xout, const double *yp) {
   S->gen = false;
   if (S->natN == 0) rkContMaterialize(*S);
   S->natN = 0;
-  if (S->keep) {
-    S->iv.push_back({S->tt.empty() ? xout : S->tt[0], xout, xout, 0.0, S->hs0, S->H.nStep(), 0, 0});
-    S->endY.insert(S->endY.end(), yp, yp + S->nOde);
-  }
   S->tt.clear(); S->yy.clear();
-}
-// the interval [xp, xout] of the generic record loop from the kept solve: its end state and steps instead
-// of solving; false (and no replay from here on) when the kept solve has another interval here
-bool rkContReplay(int *neq, double xp, double xout, double *yp) {
-  rkContSink *S = rkContSinkRef();
-  if (S == NULL || S->rep == NULL || S->kind != 0) return false;
-  const rkContKept &K = *S->rep;
-  if (S->repI >= K.iv.size() || K.iv[S->repI].xp != xp || K.iv[S->repI].xout != xout || K.nOde != neq[0]) { S->rep = NULL; return false; }
-  const rkContIv &v = K.iv[S->repI];
-  S->nOde = neq[0];
-  std::copy(K.endY.begin() + S->repI * (size_t)K.nOde, K.endY.begin() + (S->repI + 1) * (size_t)K.nOde, yp);
-  rkContAppendSteps(S->H, K.H, v.p0, v.p1);
-  S->repI++;
-  return true;
-}
-// liblsoda (kind 2): one lsoda call.  1: replayed from the kept solve (y, t and the state set); 2: a miss after
-// replayed calls (lsoda's own state is stale, the caller restarts it); 0: solve it
-int rkContLsReplay(int stIn, double *yp, double *t, double tout, double tcrit, int n, int *stOut) {
-  rkContSink *S = rkContSinkRef();
-  if (S == NULL || S->kind != 2) return 0;
-  S->nOde = n; S->hs0 = S->H.nStep(); S->lsT0 = *t;
-  if (S->rep == NULL) return S->repMiss ? 2 : 0;
-  const rkContKept &K = *S->rep;
-  if (S->repI >= K.iv.size() || K.iv[S->repI].xp != *t || K.iv[S->repI].xout != tout || K.iv[S->repI].tcrit != tcrit ||
-      K.iv[S->repI].st0 != stIn || K.nOde != n) {
-    S->rep = NULL; S->repMiss = S->repI > 0;
-    return S->repMiss ? 2 : 0;
-  }
-  const rkContIv &v = K.iv[S->repI];
-  std::copy(K.endY.begin() + S->repI * (size_t)n, K.endY.begin() + (S->repI + 1) * (size_t)n, yp);
-  rkContAppendSteps(S->H, K.H, v.p0, v.p1);
-  *t = v.tEnd; *stOut = v.st1;
-  S->repI++;
-  return 1;
-}
-// a solved lsoda call of a plain keep solve
-void rkContLsDone(int stIn, int stOut, const double *yp, double t, double tout, double tcrit, int n) {
-  rkContSink *S = rkContSinkRef();
-  if (S == NULL || S->kind != 2 || !S->keep) return;
-  S->iv.push_back({S->lsT0, tout, t, tcrit, S->hs0, S->H.nStep(), stIn, stOut});
-  S->endY.insert(S->endY.end(), yp, yp + n);
-  S->nOde = n;
 }
 // dop853's solout (iout 1: no dense stages): every accepted step end is a point
 void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn) {
@@ -1751,6 +1547,7 @@ struct rkContSweepT {
   rk4sSsFn ssFn;                     // the ss dose transpose (rk4sApplyEventJumps)
   int ncmt = 0, nBase = 0, np = 0, nPr = 0;
   bool failedBwd = false;   // per cover set: fin clears it
+  bool anyFail = false;     // some interval of the subject failed: the subject is declined once
   rkContSweepT(rkContBwd &B_, const rkContRecs &R_, const rkContDx0 &D_, const rkContSink &S_, rkContPair &pr_,
                rkContEvMaps &M_, const std::vector<rk4s_dose> &doses_, const rk4sSJump *sjB_,
                const rx_solving_options *op_, rx_solving_options_ind *ind_, int ncmt_)
@@ -1772,7 +1569,7 @@ struct rkContSweepT {
   }
   // a failed interval: the set's costate and gradient are NA, and its pair row (prow, NULL: none) NaN
   void fail(std::vector<double> &lam, std::vector<double> &mu, double *prow = NULL) {
-    failedBwd = true;
+    failedBwd = anyFail = true;
     std::fill(lam.begin(), lam.begin() + nBase, NA_REAL);
     std::fill(mu.begin(), mu.begin() + np, NA_REAL);
     if (prow != NULL) std::fill(prow, prow + nPr, R_NaN);
@@ -1789,7 +1586,9 @@ struct rkContSweepT {
     rkContDoseSet(ind, ncmt, dsAt(ta));
     rkContBwdFor(*Hp)(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    return !B.bad && std::isfinite(z[0]);
+    if (B.bad) return false;
+    for (int i = 0; i < B.nA + B.np; ++i) if (!std::isfinite(z[i])) return false;   // costates and gradients
+    return true;
   }
   // interval k of the subject's history with its windows (win)
   bool march(size_t k, const std::vector<int> *win) {
@@ -2003,7 +1802,6 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   std::unique_ptr<rkContSink> S(rkContSinkRef());
   rkContSinkRef() = NULL;
   if (!S) return;
-  if (S->keep) { rkContKeepCommit(*S, rx, op0, ind, failed); return; }
   if (failed) return;
   rx_solving_options *op = S->O->p;
   rxAdjArenaScope _arena(op->cores);
@@ -2042,48 +1840,9 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     [&](std::vector<double> &l, std::vector<double> &m) { T.fin(l, m); },
     pr.on ? &pr.pc : NULL,
     [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &Mu) { T.stepK(k, L, Mu); });
+  if (T.anyFail) rkContDeclined(op, ind, nBase, np, "continuous adjoint: the backward walk could not step an interval");
 }
 
-// ---- control: rxode2AdjKeep ----
-// what: 0 free the store and the controls, 1 keep plain solves of `model` for n subjects, 2 replay on, 3 replay
-// off, 10 forward-map id n of `model` (.rxAdjointFwdId; models with the same nonzero id replay each other)
-// free the store and the controls
-static void rkContKeepClear(void) {
-  std::vector<rkContKept>().swap(_rkKeep);
-  _rkKeepAcc = 0; _rkKeepModel = NULL; _rkKeepReplay = false; _rkKeepHit = 0; _rkKeepMiss = 0;
-  for (int i = 0; i < RK_KEEP_FID; ++i) { _rkFidM[i] = NULL; _rkFid[i] = 0; }
-}
-// the forward-map id n of model (0 removes it): its slot, else a free one
-static void rkContFidSet(t_dydt model, int n) {
-  int j = -1;
-  for (int i = 0; i < RK_KEEP_FID; ++i) {
-    if (_rkFidM[i] == model) { j = i; break; }
-    if (j < 0 && _rkFidM[i] == NULL) j = i;
-  }
-  if (j >= 0) { _rkFidM[j] = n != 0 ? model : NULL; _rkFid[j] = n; }
-}
-extern "C" void rxode2AdjKeep(int what, t_dydt model, int n) {
-  if (what == 0 || what == 1) rkContKeepClear();
-  if (what == 1 && model != NULL && n > 0) {
-    _rkKeepModel = model;
-    rxMemResize(adjointSweep, _rkKeep, (size_t)n);
-  } else if (what == 2) _rkKeepReplay = _rkKeepModel != NULL;
-  else if (what == 3) _rkKeepReplay = false;
-  else if (what == 10 && model != NULL) rkContFidSet(model, n);
-}
-// .Call (R): rxode2AdjKeep with the model given by its trans (NULL: none); returns the kept doubles and the
-// numbers of seeded solves that replayed and that did not
-extern "C" SEXP _rxode2_rxAdjKeepR(SEXP whatS, SEXP trans, SEXP nS) {
-  t_dydt fn = NULL;
-  if (trans != R_NilValue && Rf_length(trans) >= 20) {
-    fn = (t_dydt) R_GetCCallable(CHAR(STRING_ELT(trans, 0)), CHAR(STRING_ELT(trans, 3)));
-  }
-  rxode2AdjKeep(Rf_asInteger(whatS), fn, Rf_asInteger(nS));
-  long long kd = 0;
-  for (const rkContKept &K : _rkKeep) kd += K.ok ? K.doubles() : 0;
-  rxProtect rx_protect;
-  SEXP r = rx_protect.protect(Rf_allocVector(REALSXP, 3));
-  REAL(r)[0] = (double)kd; REAL(r)[1] = (double)_rkKeepHit.load(); REAL(r)[2] = (double)_rkKeepMiss.load();
-  return r;
-}
+// pointer-table slot 133: an inert stub since the keep / replay store was removed (the table is append-only)
+extern "C" void rxode2AdjKeep(int, t_dydt, int) {}
 #endif  // RXODE2_CONTADJ_H

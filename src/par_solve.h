@@ -214,6 +214,25 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // tend(): the largest record time of the subject as given.  Modeled
+  // infusion stops (moved in place by updateDur()), mtime records (placed
+  // by the model) and the hidden evid 9 start record are skipped.
+  static inline void iniSubjectTend(rx_solving_options_ind *ind) {
+    double tend = NA_REAL;
+    for (int i = 0; i < ind->n_all_times_orig; ++i) {
+      int evid = ind->evid[i];
+      if (evid == 9 || (evid >= 10 && evid <= 99)) continue;
+      if (evid >= 100) {
+        int wh, cmt, wh100, whI, wh0;
+        getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+        if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) continue;
+      }
+      double t = ind->all_times[i];
+      if (ISNAN(t)) continue;
+      if (ISNAN(tend) || t > tend) tend = t;
+    }
+    ind->tend = tend;
+  }
   // Final dose-tracking reset and sort of iniSubject()
   static inline void iniSubjectFinish(int inLhs, int ncmt,
                                       rx_solving_options_ind *ind,
@@ -258,7 +277,11 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linSSbolusCmt=0;
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
+    // before u_inis() and mtime(), which may read tend(); the output pass
+    // keeps the solve pass's value (tte re-times records in place)
+    if (inLhs == 0 || op->neq == 0 || ISNAN(ind->tend)) iniSubjectTend(ind);
     _setIndPointersByThread(ind);
+    if (_rxEsActive) _esSSClear(0); // no armed ss dose of the last subject
     // This individual's sticky tolerance factor, applied to the thread-local
     // tolerance arrays.  Derived from the solve's base tolerances
     // (op->atol2 ...) rather than from what the arrays hold: they belong to
@@ -514,7 +537,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
-    if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; }
+    if (_rxEsActive) _esSSClear(0);
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
