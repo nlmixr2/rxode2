@@ -9142,12 +9142,18 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
         const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
-        for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhsbar[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]);
+        if (rk4sCtlOn) { for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhsbar[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
+        else for (int p = 0; p < np; ++p) { double v = 0;   // (option off: the sums as they were)
+          for (int a = 0; a < nBase; ++a) { double sb = 0; for (int b = 0; b < nBase; ++b) sb += Jpn[(a*nBase+b)*np+p]*ki[b]; v += rhsbar[a]*sb; }
+          muR[p] += v; }
       }
       // W depends on y_start through J: ybar += (dJ/dy k_i)^T rhsbar_i (nonlinear f).
       if (jyOff >= 0) {
         const double *Jyn = &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
-        for (size_t t = 0; t < jyI.size(); ++t) ybar[jyC[t]] += rhsbar[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]);
+        if (rk4sCtlOn) { for (size_t t = 0; t < jyI.size(); ++t) ybar[jyC[t]] += rhsbar[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]); }
+        else for (int c = 0; c < nBase; ++c) { double v = 0;
+          for (int a = 0; a < nBase; ++a) { double sb = 0; for (int b = 0; b < nBase; ++b) sb += Jyn[(a*nBase+b)*nBase+c]*ki[b]; v += rhsbar[a]*sb; }
+          ybar[c] += v; }
       }
       for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j]; if (g != 0.0) { double *kbj = &kbar[j*nBase]; for (int m = 0; m < nBase; ++m) kbj[m] += (g/h)*rhsbar[m]; } }
       for (int m = 0; m < nBase; ++m) ybar[m] += ubar[m];
