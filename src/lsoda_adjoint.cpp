@@ -244,15 +244,18 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
-  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
-    const int *row = NULL, *col = NULL;
-    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
-    nB = nBase; np = np_; ind = ind_; cSub = cSub_;
+  // the companion's pattern is usable: every entry is (state row, state or parameter column)
+  bool validPattern(const int *row, const int *col) const {
     if (nz <= 0 || fn == NULL || nComp != nB + nz) return false;
     for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np) return false;
+    return true;
+  }
+  // the strongly connected components of the state graph (Tarjan), sources first: fills node and blk;
+  // comp[v] is v's block and loc[v] its position inside it
+  void sccBlocks(const int *row, const int *col, std::vector<int> &comp, std::vector<int> &loc) {
     std::vector<std::vector<int> > adj(nB);
     for (int k = 0; k < nz; ++k) if (col[k] < nB && col[k] != row[k]) adj[col[k]].push_back(row[k]);
-    std::vector<int> idx(nB, -1), low(nB, 0), comp(nB, -1), st, loc(nB, 0);
+    std::vector<int> idx(nB, -1), low(nB, 0), st;
     std::vector<char> onSt(nB, 0);
     int cnt = 0;
     std::function<void(int)> sc = [&](int v) {
@@ -273,26 +276,31 @@ struct lsAdjSp {
       blk.push_back(B);
     };
     for (int v = 0; v < nB; ++v) if (idx[v] < 0) sc(v);
-    int fO = 0;
-    for (size_t b = 0; b < blk.size(); ++b) {
-      Blk &B = blk[b];
-      B.d0 = (int)dg.size();
-      for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == (int)b && comp[row[k]] == (int)b) dg.push_back({k, loc[col[k]], loc[row[k]]});
-      B.d1 = (int)dg.size(); B.o0 = (int)of.size();
-      std::sort(dg.begin() + B.d0, dg.end(), [](const Ent &x, const Ent &y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
-      for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == (int)b && comp[row[k]] != (int)b) of.push_back({k, loc[col[k]], row[k]});
-      B.o1 = (int)of.size();
-      mMax = std::max(mMax, B.m);
-      B.ref = (int)b;
-      for (size_t r = 0; r < b && B.ref == (int)b; ++r) {
-        const Blk &Rb = blk[r];
-        if (Rb.ref != (int)r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
-        bool same = true;
-        for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
-        if (same) B.ref = (int)r;
-      }
-      B.fO = fO; fO += B.m * B.m;
+  }
+  // block b's diagonal entries (sorted) and its coupling entries into other blocks
+  void blockEntries(int b, const int *row, const int *col, const std::vector<int> &comp, const std::vector<int> &loc) {
+    Blk &B = blk[b];
+    B.d0 = (int)dg.size();
+    for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == b && comp[row[k]] == b) dg.push_back({k, loc[col[k]], loc[row[k]]});
+    B.d1 = (int)dg.size(); B.o0 = (int)of.size();
+    std::sort(dg.begin() + B.d0, dg.end(), [](const Ent &x, const Ent &y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == b && comp[row[k]] != b) of.push_back({k, loc[col[k]], row[k]});
+    B.o1 = (int)of.size();
+  }
+  // the first earlier block with block b's size and diagonal pattern (b itself if none)
+  int blockRef(int b) const {
+    const Blk &B = blk[b];
+    for (int r = 0; r < b; ++r) {
+      const Blk &Rb = blk[r];
+      if (Rb.ref != r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
+      bool same = true;
+      for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
+      if (same) return r;
     }
+    return b;
+  }
+  // the entries by row (rowPtr, rw) and each state's diagonal entry (diagK)
+  void rowEntries(const int *row, const int *col) {
     diagK.assign(nB, -1);
     for (int k = 0; k < nz; ++k) if (row[k] == col[k]) diagK[row[k]] = k;
     rowPtr.assign(nB + 1, 0);
@@ -300,6 +308,23 @@ struct lsAdjSp {
       for (int k = 0; k < nz; ++k) if (row[k] == i) rw.push_back({k, col[k], 0});
       rowPtr[i + 1] = (int)rw.size();
     }
+  }
+  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
+    const int *row = NULL, *col = NULL;
+    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
+    nB = nBase; np = np_; ind = ind_; cSub = cSub_;
+    if (!validPattern(row, col)) return false;
+    std::vector<int> comp(nB, -1), loc(nB, 0);
+    sccBlocks(row, col, comp, loc);
+    int fO = 0;
+    for (int b = 0; b < (int)blk.size(); ++b) {
+      blockEntries(b, row, col, comp, loc);
+      Blk &B = blk[b];
+      mMax = std::max(mMax, B.m);
+      B.ref = blockRef(b);
+      B.fO = fO; fO += B.m * B.m;
+    }
+    rowEntries(row, col);
     Fm.assign(fO, 0.0); M0.assign((size_t)mMax * mMax, 0.0); x.assign(mMax, 0.0); fac.assign(blk.size(), NULL);
     buf.assign(nComp, 0.0); out.assign(nComp, 0.0); ir.assign(nComp, 0.0); onv.assign(nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
@@ -315,32 +340,36 @@ struct lsAdjSp {
     fn(neqC, t, buf.data(), out.data());
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
   }
+  // Gauss-Jordan step k: swap in column k's largest pivot, scale its row, eliminate column k elsewhere
+  static bool gjStep(double *M, double *Mi, int N, int k) {
+    int p = k; double mx = fabs(M[k * N + k]);
+    for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
+    if (!(mx > 0.0)) return false;
+    double *Mk = M + k * N, *Ik = Mi + k * N;
+    if (p != k) for (int j = 0; j < N; ++j) { std::swap(Mk[j], M[p * N + j]); std::swap(Ik[j], Mi[p * N + j]); }
+    const double d = 1.0 / Mk[k];
+    for (int j = 0; j < N; ++j) { Mk[j] *= d; Ik[j] *= d; }
+    for (int i = 0; i < N; ++i) {
+      const double f = M[i * N + k];
+      if (i == k || f == 0.0) continue;
+      double *Mr = M + i * N, *Ir = Mi + i * N;
+      for (int j = 0; j < N; ++j) { Mr[j] -= f * Mk[j]; Ir[j] -= f * Ik[j]; }
+    }
+    return true;
+  }
+  static bool inv2(const double *M, double *Mi) {
+    const double det = M[0] * M[3] - M[1] * M[2];
+    if (det == 0.0) return false;
+    const double d = 1.0 / det;
+    Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
+    return true;
+  }
   static bool inv(double *M, double *Mi, int N) {
     if (N == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
-    if (N == 2) {
-      const double det = M[0] * M[3] - M[1] * M[2];
-      if (det == 0.0) return false;
-      const double d = 1.0 / det;
-      Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
-      return true;
-    }
+    if (N == 2) return inv2(M, Mi);
     for (int i = 0; i < N * N; ++i) Mi[i] = 0.0;
     for (int i = 0; i < N; ++i) Mi[i * N + i] = 1.0;
-    for (int k = 0; k < N; ++k) {
-      int p = k; double mx = fabs(M[k * N + k]);
-      for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
-      if (!(mx > 0.0)) return false;
-      double *Mk = M + k * N, *Ik = Mi + k * N;
-      if (p != k) for (int j = 0; j < N; ++j) { std::swap(Mk[j], M[p * N + j]); std::swap(Ik[j], Mi[p * N + j]); }
-      const double d = 1.0 / Mk[k];
-      for (int j = 0; j < N; ++j) { Mk[j] *= d; Ik[j] *= d; }
-      for (int i = 0; i < N; ++i) {
-        const double f = M[i * N + k];
-        if (i == k || f == 0.0) continue;
-        double *Mr = M + i * N, *Ir = Mi + i * N;
-        for (int j = 0; j < N; ++j) { Mr[j] -= f * Mk[j]; Ir[j] -= f * Ik[j]; }
-      }
-    }
+    for (int k = 0; k < N; ++k) if (!gjStep(M, Mi, N, k)) return false;
     return true;
   }
   // the inverses of the diagonal blocks of (I - hl J)^T; false: singular
