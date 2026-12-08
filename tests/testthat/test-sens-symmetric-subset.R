@@ -36,4 +36,23 @@ rxTest({
       length(.ssSens(.m, .ssVars[1:2])$s2)
     )
   })
+  .ssSens3 <- function(sym) {
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.ssTxt)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, .ssVars)
+    .rxSens(.s, .ssVars)
+    .rxSens(.s, .ssVars, .ssVars[1:2], symmetric = sym)
+    list(s3 = .rxSens(.s, .ssVars, .ssVars[1:2], .ssVars[1:2], symmetric = sym), n = length(rxStateOde(.s)))
+  }
+
+  test_that(".rxSens(symmetric = TRUE) with vars3 stores each unordered triple once", {
+    skip_if_not_installed("symengine")
+    .full <- .ssSens3(FALSE)
+    .sym <- .ssSens3(TRUE)
+    ## 3 x 2 x 2 rows per state become (theta x eta pairs p <= q) + (eta triples p <= q <= r)
+    expect_equal(length(.full$s3), .full$n * 12L)
+    expect_equal(length(.sym$s3), .sym$n * (3L + 4L))
+    expect_equal(unname(.sym$s3), unname(.full$s3[names(.sym$s3)]))
+    expect_false(any(grepl("_BY_eta.v_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
+    expect_true(any(grepl("^d/dt\\(rx__sens_center_BY_tka_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
+  })
 })

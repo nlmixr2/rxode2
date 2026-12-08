@@ -296,6 +296,26 @@ rxExpandGrid <- function(x, y, type = 0L) {
   grd[.keep, , drop = FALSE] # keeps each row's name in the full grid
 }
 
+# symmetric third order: `vars2` and `vars3` the same parameters, a subset of `vars`.
+# Keep d3/(dpa dpb dpc) with pb before or equal to pc, and, for a pa in `vars2`,
+# pa before or equal to pb; a pa outside `vars2` is kept.  The kept rows then
+# read only second-order states a symmetric `.rxSensSymGrid()` keeps.  Delay
+# models and models with modeled alag/F/rate/dur or mtime() keep the full grid.
+.rxSensSymGrid3 <- function(model, grd, state, vars, vars2, vars3, symmetric) {
+  if (
+    !isTRUE(symmetric) || !identical(as.character(vars2), as.character(vars3)) ||
+      !all(vars2 %in% vars) || !.rxSensCanPrune(model, state)
+  ) {
+    return(grd)
+  }
+  .n1 <- length(state)
+  .i <- seq_len(nrow(grd)) - 1L
+  .a <- match(vars[(.i %/% .n1) %% length(vars) + 1L], vars2)
+  .b <- (.i %/% (.n1 * length(vars))) %% length(vars2) + 1L
+  .c <- .i %/% (.n1 * length(vars) * length(vars2)) + 1L
+  grd[.b <= .c & (is.na(.a) | .a <= .b), , drop = FALSE]
+}
+
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
 # models, mtime() (its parameter acts only through the runtime switch jump) and
 # modeled alag/F/rate/dur (dose jumps, fixed sens layout).
@@ -514,6 +534,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
 #'   delay models.
+#'   With `vars3`, `vars2` and `vars3` the same parameters (a subset of `vars`):
+#'   each unordered triple is built once, for `pa` before `pb` before `pc` among
+#'   `vars2` (a `pa` outside `vars2` is kept with `pb` before `pc`); it reads
+#'   only the second-order states the symmetric second-order grid keeps.
 #' @param prune drop structurally zero sensitivity states (zero initial
 #'   condition, no direct parameter term, depending only on other zero states);
 #'   their symbols are bound to 0 in `model` and their names are added to
@@ -548,6 +572,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     if (!missing(vars3)) {
       .grd <- rxode2::rxExpandSens3_(.state, vars, vars2, vars3)
+      .grd <- .rxSensSymGrid3(
+        model,
+        .grd,
+        .state,
+        vars,
+        vars2,
+        vars3,
+        symmetric
+      )
     } else if (!missing(vars2)) {
       .grd <- rxode2::rxExpandSens2_(.state, vars, vars2)
       .grd <- .rxSensSymGrid(model, .grd, .state, vars, vars2, symmetric)
