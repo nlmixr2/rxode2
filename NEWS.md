@@ -9,6 +9,12 @@
   without a covariate column.  It is constant for the subject and has zero
   derivative with respect to the parameters (#2136).
 - Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
+- `rxJacobianEval()` evaluates the symbolic ODE Jacobian of a model at a
+  parameter set, state and time (#2137).
+- `rxStiffness()` solves a model and reports the Jacobian eigenvalues, the
+  stiffness ratio and the fastest time scale along the trajectory, a
+  non-stiff / moderately stiff / stiff classification with a solver
+  recommendation, and the solve's `$counts` (#2137).
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model
   (the same operations in the same order, so solutions are bitwise
@@ -1045,21 +1051,45 @@
 
 ### Symbolic translation
 
+- `rxS()` folded no indicator blend whose terms symengine had merged with like
+  terms of another blend; now `2*c*a*b + (1-c)*a*b` becomes `a*b + c*a*b`
+  (#2125).
 - The C translator from rxode2 to symengine text now follows R's precedence
   for `!` (looser than comparisons and arithmetic, so `!a == 1` is
   `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
   (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
   binds the expression's symbols in `e` while still translating in C (#2038).
+- The C translator from symengine text back to rxode2 now knows the
+  threshold-crossing functions (`crossTime()`, `crossValue()`, `crossDot()`,
+  `crossBefore()`), passing them through and giving `crossDot()`/`crossBefore()`
+  a zero derivative as `rxFromSE()` does, instead of falling back to R; this
+  fixed two failing `test-symengine-c-tables.R` tests (#2152).
 - `rxS()` no longer keeps an lhs assignment that a later line overwrites
   before it is read, so models built from it (such as the nlmixr2est FOCEi
   `predOnly` model) no longer compute the dead first branch of an `if`/`else`
   (#2126).
+- `rxS(doConst = FALSE)` now also emits a constant that follows a
+  non-constant assignment of the same variable in place in `..lhs`, so a
+  `calcSens`/`calcJac` model outputs the constant rather than the earlier
+  value (#2150).
+- A `d/dt()` that reads a `lag()`-ed variable assigned with `~` before a
+  later reassignment now reads the `~` value in `rxS()`, not the final value,
+  so the symbolic ODE, Jacobian and sensitivities match the compiled model
+  (#2149).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
+- `rxS()` now loads a `d/dt()` (and a `df()/dy()`) with the value a variable
+  has at that line when the variable is reassigned later, instead of its last
+  value, so the symbolic Jacobian (`calcJac`) and sensitivities match the
+  compiled model (#2144).
 
 ### Sensitivities
+- `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
+  steps are an unstable map for the adjoint (a fast state below `atol`), whose
+  sensitivities were far from the solution's; the solve warns how many
+  subjects fell back.
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
   `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
@@ -1354,16 +1384,16 @@
   initial state, so the infusion ran where the initial state put it.
 - An `alag()` that reads a state (directly, through another variable, or
   possibly through `linCmt()`, a random draw or another impure call) is now
-  read at the data time of every bolus, fixed-rate or fixed-duration
-  infusion, replacement or multiplication it lags: the solve stops there for
+  read at the data time of every bolus, fixed-rate, fixed-duration or
+  modeled `rate()`/`dur()` infusion, replacement or multiplication it lags
+  (#2086): the solve stops there for
   `addl` repeats, with `addlKeepsCov = TRUE`, and for doses written with
   rxode2 `evid` codes, as it already did for a data record's dose with
   `addlKeepsCov = FALSE`.  Such a dose took its lag from the initial state
   unless a record sat at its data time.  A fixed-duration infusion now stops
   at its lagged start plus its data duration; a record at its data time
   moved only its start, so it ran longer or shorter and delivered the wrong
-  amount.  Modeled `rate()`/`dur()` infusions do not get the new stop.
-  `rxModelVars()$needSort` marks these models with bit 32; a model saved
+  amount.  `rxModelVars()$needSort` marks these models with bit 32; a model saved
   before that mark keeps the earlier stops.
 - An `mtime()` written after `alag()`, `dur()`, `rate()` or `past()` no
   longer clears their marks in `rxModelVars()$needSort`, and an `f()` written
