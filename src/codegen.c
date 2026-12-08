@@ -888,9 +888,10 @@ static int dpFilterPrologue(const char *s, int preBeg, int preEnd, int bodyBeg,
 // any user C keeps every prologue line (also when the R side cannot be asked).
 static int _dpKeepAll = 0;
 static void dpUserC(void) {
+  rxProtectGuard;
   int err = 0;
-  SEXP fn = PROTECT(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
-  SEXP r = PROTECT(R_tryEvalSilent(Rf_lang1(fn), R_GlobalEnv, &err));
+  SEXP fn = rxP(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
+  SEXP r = rxP(R_tryEvalSilent(Rf_lang1(fn), R_GlobalEnv, &err));
   _dpKeepAll = 1;
   if (!err && TYPEOF(r) == STRSXP) {
     _dpKeepAll = 0;
@@ -900,7 +901,7 @@ static void dpUserC(void) {
       }
     }
   }
-  UNPROTECT(2);
+  rxUPAll();
 }
 static void dropDeadPrologue(void) {
   char *s = sbOut.s;
