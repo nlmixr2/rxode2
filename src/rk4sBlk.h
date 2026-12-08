@@ -1,0 +1,144 @@
+// Block form of the one-step transposes for the order-1 model z = (x, dx/deta):
+// n plain states, then nb - 1 blocks of n first-order sensitivities.  J(z) is block
+// lower triangular, every diagonal block equals f_x and block k >= 1 depends on x and
+// block k only, so J^T u needs only the first n columns of J (n x n for f_x, n x n for
+// each coupling C_k) and a block (set k, block) whose costate is zero stays zero.
+#ifndef RK4S_BLK_H
+#define RK4S_BLK_H
+#include <vector>
+#include <string>
+#include <cmath>
+#include <cstddef>
+
+extern int rxAdjBlkN, rxAdjBlkNb;   // set at model load (rxData.cpp); 0 = not a block layout
+
+struct rk4sBlkLay {
+  int n = 0, nb = 0;
+  bool on() const { return n > 0 && nb > 1; }
+};
+static inline rk4sBlkLay rk4sBlkDetect(int nBase) {
+  rk4sBlkLay l;
+  // n = 2 stays dense: the block bookkeeping costs more than the n^2 products it saves
+  if (rxAdjBlkN >= 3 && rxAdjBlkNb > 1 && rxAdjBlkN * rxAdjBlkNb == nBase) { l.n = rxAdjBlkN; l.nb = rxAdjBlkNb; }
+  return l;
+}
+// the model's state names -> (n, nb): leading plain states, then whole blocks named
+// rx__sens_<x>_BY_<p>__ or rx_as_<x>_<p> (same <p> through a block)
+static inline void rk4sBlkLayoutFromNames(const std::vector<std::string> &st, int &nOut, int &nbOut) {
+  nOut = nbOut = 0;
+  const int ns = (int)st.size();
+  auto isSens = [](const std::string &s) { return s.rfind("rx__sens_", 0) == 0 || s.rfind("rx_as_", 0) == 0; };
+  int n = 0;
+  while (n < ns && !isSens(st[n])) n++;
+  if (n == 0 || n == ns) return;
+  auto suffix = [&](const std::string &s, const std::string &x, std::string &suf) {
+    std::string a = "rx__sens_" + x + "_BY_", b = "rx_as_" + x + "_";
+    if (s.rfind(a, 0) == 0) { suf = "A" + s.substr(a.size()); return true; }
+    if (s.rfind(b, 0) == 0) { suf = "B" + s.substr(b.size()); return true; }
+    return false;
+  };
+  int nb = 1;
+  for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
+    std::string suf0;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      std::string suf;
+      ok = suffix(st[b0 + i], st[i], suf);
+      if (ok) { if (i == 0) suf0 = suf; else ok = suf == suf0; }
+    }
+    if (!ok) break;
+  }
+  if (nb < 2) return;
+  nOut = n; nbOut = nb;
+}
+
+// the dense nBase x nBase Jacobian j (row-major) has the block form: every diagonal block is
+// f_x (to round-off) and the blocks right of the first block column, off the diagonal, are zero
+static inline bool rk4sBlkCheck(const rk4sBlkLay &l, int nBase, const double *j) {
+  const int n = l.n;
+  for (int r = 0; r < l.nb; ++r) {
+    for (int c = 1; c < l.nb; ++c) {
+      for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) {
+        const double v = j[(size_t)(r * n + a) * nBase + c * n + b];
+        if (r == c) {
+          const double w = j[(size_t)a * nBase + b];
+          if (std::fabs(v - w) > 1e-9 * (1.0 + std::fabs(w))) return false;
+        } else if (v != 0.0) return false;
+      }
+    }
+  }
+  return true;
+}
+// scratch + the batched explicit-RK transpose of one step for S sets
+struct rk4sBlkScratch {
+  std::vector<double> abar, Ybar, kbar;
+  std::vector<char> act;
+};
+// abar (nBase) = J^T kb, blocks flagged in act; fc = first n columns of J (nBase x n row-major)
+static inline void rk4sBlkJT(int n, int nb, const double *fc, const double *kb, const char *act, double *abar) {
+  for (int j = 0; j < n * nb; ++j) abar[j] = 0.0;
+  for (int r = 0; r < nb; ++r) {
+    if (!act[r]) continue;
+    for (int ii = 0; ii < n; ++ii) {
+      const double v = kb[r * n + ii];
+      const double *row = fc + (size_t)(r * n + ii) * n;
+      for (int j = 0; j < n; ++j) abar[j] += row[j] * v;
+    }
+    if (r >= 1) {
+      double *ab = abar + r * n;
+      for (int ii = 0; ii < n; ++ii) {
+        const double v = kb[r * n + ii];
+        const double *row = fc + (size_t)ii * n;
+        for (int j = 0; j < n; ++j) ab[j] += row[j] * v;
+      }
+    }
+  }
+}
+
+// Entries of F_X's first n columns and of F_p that are exactly zero at every stage of every
+// step of this subject (structural zeros of the generated model, lhs constants) need no work:
+// lists of the others.  Diagonal copies of f_x are applied to every active block.
+struct rk4sBlkPat {
+  int n = 0, nb = 0, np = 0;
+  std::vector<char> fc, fp;                     // nonzero seen
+  std::vector<int> fxA, fxJ, cpRow, cpJ, cpB, fpRow, fpP, fpB;
+  void init(const rk4sBlkLay &l, int np_) { n = l.n; nb = l.nb; np = np_; fc.assign((size_t)n * nb * n, 0); fp.assign((size_t)n * nb * np, 0); }
+  void add(const double *fcv, const double *fpv) {
+    for (size_t i = 0; i < fc.size(); ++i) if (fcv[i] != 0.0) fc[i] = 1;
+    for (size_t i = 0; i < fp.size(); ++i) if (fpv[i] != 0.0) fp[i] = 1;
+  }
+  void finish() {
+    fxA.clear(); fxJ.clear(); cpRow.clear(); cpJ.clear(); cpB.clear(); fpRow.clear(); fpP.clear(); fpB.clear();
+    for (int a = 0; a < n * nb; ++a) for (int j = 0; j < n; ++j) if (fc[(size_t)a * n + j]) {
+      if (a < n) { fxA.push_back(a); fxJ.push_back(j); } else { cpRow.push_back(a); cpJ.push_back(j); cpB.push_back(a / n); }
+    }
+    for (int a = 0; a < n * nb; ++a) for (int p = 0; p < np; ++p) if (fp[(size_t)a * np + p]) { fpRow.push_back(a); fpP.push_back(p); fpB.push_back(a / n); }
+  }
+};
+// abar = J^T kb over the active blocks; mu += F_p^T kb
+static inline void rk4sBlkApply(const rk4sBlkPat &P, const double *fc, const double *fp, const double *kb,
+                                const char *act, double *abar, double *mu) {
+  const int n = P.n, nb = P.nb, nBase = n * nb;
+  for (int j = 0; j < nBase; ++j) abar[j] = 0.0;
+  const size_t nfx = P.fxA.size();
+  for (size_t t = 0; t < nfx; ++t) {
+    const int a = P.fxA[t], j = P.fxJ[t]; const double v = fc[(size_t)a * n + j];
+    for (int b = 0; b < nb; ++b) if (act[b]) abar[b * n + j] += v * kb[b * n + a];
+  }
+  const size_t ncp = P.cpRow.size();
+  for (size_t t = 0; t < ncp; ++t) {
+    const int a = P.cpRow[t], j = P.cpJ[t];
+    if (act[P.cpB[t]]) abar[j] += fc[(size_t)a * n + j] * kb[a];
+  }
+  const size_t nfp = P.fpRow.size();
+  for (size_t t = 0; t < nfp; ++t) {
+    const int a = P.fpRow[t];
+    if (act[P.fpB[t]]) mu[P.fpP[t]] += fp[(size_t)a * P.np + P.fpP[t]] * kb[a];
+  }
+}
+// dst += a * src over the active blocks (flat when all are active)
+static inline void rk4sBlkAxpy(double *__restrict dst, const double *__restrict src, double a, int n, int nb, const char *act, bool all) {
+  if (all) { const int m = n * nb; for (int j = 0; j < m; ++j) dst[j] += a * src[j]; return; }
+  for (int r = 0; r < nb; ++r) if (act[r]) for (int j = r * n; j < (r + 1) * n; ++j) dst[j] += a * src[j];
+}
+#endif

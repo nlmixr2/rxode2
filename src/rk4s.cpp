@@ -9,6 +9,7 @@
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
+#include "rk4sBlk.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
@@ -8803,35 +8804,82 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s; int nfx = nBase*nBase, nfp = nBase*np;
   // precompute per step: factored W (+piv); per stage: F_X(u_i), F_p(u_i).
-  std::vector<double> Wf(nStep*nfx); std::vector<int> pivf(nStep*nBase);
-  std::vector<double> FX(nStep*s*nfx), FP(nStep*s*nfp);
-  std::vector<double> Ascratch(eff, 0.0);
-  // dJ/dtheta at each step's start (u_0 = y_start), for the W-depends-on-theta term.
+  // Block form (src/rk4sBlk.h): W^T x = b is block upper triangular with the same diagonal block
+  // M = I/(h gamma) - f_x, so only M is factored (n x n) and F_X keeps its first n columns.
   int jpOff = op->adjJpOff, njp = nfx*np; std::vector<double> Jp;
-  if (jpOff >= 0) Jp.resize(nStep*njp);
   int jyOff = op->adjJyOff, njy = nfx*nBase; std::vector<double> Jy;   // dJ/dy = f'' (nonlinear)
-  if (jyOff >= 0) Jy.resize(nStep*njy);
   bool ft = rksHasFt(T); std::vector<double> ftr(nBase);
   rxAdjTapeVec Ftx, Ftp;   // [nStep][nfx]/[nfp] df/dt Jacobians: step-sized, the tape kind
   if (ft) { rxAdjAssign(Ftx, nStep*nfx, 0.0); rxAdjAssign(Ftp, nStep*nfp, 0.0); }
   rxAdjHeapVec ftWork;
-  for (size_t n = 0; n < nStep; ++n) {
-    double h = rec.h[n], invhg = 1.0/(h*T.gamma); const double *Jn = &rec.J[n*nfx];
-    double *Wn = &Wf[n*nfx]; int *pn = &pivf[n*nBase];
-    for (int i = 0; i < nBase; ++i) for (int j = 0; j < nBase; ++j) Wn[i*nBase+j] = (i==j?invhg:0.0) - Jn[i*nBase+j];
-    luFactor(Wn, nBase, pn);
-    rxAdjCovStepScope _cs(rec.t0[n], h);
-    for (int i = 0; i < s; ++i) {
-      rk4s_eval_jac(cSub, rec.t0[n] + T.c[i]*h, &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
-                    Ascratch.data(), eff, ind, &FX[(n*s+i)*nfx], &FP[(n*s+i)*nfp]);
-      if (i == 0 && jpOff >= 0) for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
-      if (i == 0 && jyOff >= 0) for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q];
-    }
-    if (ft) rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,
-                     &Ftx[n*nfx], &Ftp[n*nfp], ftWork);
-  }
+  std::vector<double> Ascratch(eff, 0.0);
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
+  const rk4sBlkLay blk = rk4sBlkDetect(nBase);
+  bool useBlk = blk.on() && db.lag() == NULL && !rec.J.empty();
+  if (jpOff >= 0) Jp.resize(nStep*njp);
+  if (jyOff >= 0) Jy.resize(nStep*njy);
+  const int bn = blk.n, nfc = nBase * bn;
+  std::vector<double> Wf, FX, FC, FP(nStep*s*nfp); std::vector<int> pivf;
+  rk4sBlkPat bpat;
+  if (useBlk) {
+    Wf.resize(nStep*bn*bn); pivf.resize(nStep*bn); FC.resize(nStep*s*nfc);
+    std::vector<double> FXtmp(nfx);
+    for (size_t n = 0; n < nStep && useBlk; ++n) {
+      double h = rec.h[n], invhg = 1.0/(h*T.gamma); const double *Jn = &rec.J[n*nfx];
+      if (!rk4sBlkCheck(blk, nBase, Jn)) { useBlk = false; break; }
+      double *Mn = &Wf[n*bn*bn];
+      for (int i = 0; i < bn; ++i) for (int j = 0; j < bn; ++j) Mn[i*bn+j] = (i==j?invhg:0.0) - Jn[i*nBase+j];
+      if (!luFactor(Mn, bn, &pivf[n*bn])) { useBlk = false; break; }
+      rxAdjCovStepScope _cs(rec.t0[n], h);
+      for (int i = 0; i < s; ++i) {
+        rk4s_eval_jac(cSub, rec.t0[n] + T.c[i]*h, &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
+                      Ascratch.data(), eff, ind, FXtmp.data(), &FP[(n*s+i)*nfp]);
+        if (!rk4sBlkCheck(blk, nBase, FXtmp.data())) { useBlk = false; break; }
+        if (i == 0 && jpOff >= 0) for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
+        if (i == 0 && jyOff >= 0) for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q];
+        for (int r = 0; r < nBase; ++r) for (int j = 0; j < bn; ++j) FC[(n*s+i)*nfc + r*bn + j] = FXtmp[r*nBase + j];
+      }
+      if (ft) rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,
+                       &Ftx[n*nfx], &Ftp[n*nfp], ftWork);
+    }
+  }
+  if (useBlk) {
+    bpat.init(blk, np);
+    for (size_t n = 0; n < nStep; ++n) for (int i = 0; i < s; ++i) bpat.add(&FC[(n*s+i)*nfc], &FP[(n*s+i)*nfp]);
+    bpat.finish();
+  }
+  if (!useBlk) {
+    Wf.assign(nStep*nfx, 0.0); pivf.assign(nStep*nBase, 0); FX.resize(nStep*s*nfx); FC.clear(); FC.shrink_to_fit();
+    for (size_t n = 0; n < nStep; ++n) {
+      double h = rec.h[n], invhg = 1.0/(h*T.gamma); const double *Jn = &rec.J[n*nfx];
+      double *Wn = &Wf[n*nfx]; int *pn = &pivf[n*nBase];
+      for (int i = 0; i < nBase; ++i) for (int j = 0; j < nBase; ++j) Wn[i*nBase+j] = (i==j?invhg:0.0) - Jn[i*nBase+j];
+      luFactor(Wn, nBase, pn);
+      rxAdjCovStepScope _cs(rec.t0[n], h);
+      for (int i = 0; i < s; ++i) {
+        rk4s_eval_jac(cSub, rec.t0[n] + T.c[i]*h, &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
+                      Ascratch.data(), eff, ind, &FX[(n*s+i)*nfx], &FP[(n*s+i)*nfp]);
+        if (i == 0 && jpOff >= 0) for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
+        if (i == 0 && jyOff >= 0) for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q];
+      }
+      if (ft) rksFtJac(cSub, rec.t0[n], &rec.a[(n*s)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind,
+                       &Ftx[n*nfx], &Ftp[n*nfp], ftWork);
+    }
+  }
+  // dJ/dtheta and dJ/dy are mostly literal zeros in the generated model (all of dJ/dy for a model linear in
+  // its states): keep the entries that are nonzero at some step (zero at every step contributes exactly 0)
+  std::vector<int> jpA, jpB, jpP, jpI, jyA, jyB, jyC, jyI;
+  if (jpOff >= 0) {
+    std::vector<char> nz(njp, 0);
+    for (size_t n = 0; n < nStep; ++n) for (int q = 0; q < njp; ++q) if (Jp[n*njp+q] != 0.0) nz[q] = 1;
+    for (int q = 0; q < njp; ++q) if (nz[q]) { int p = q % np, ab = q / np; jpA.push_back(ab / nBase); jpB.push_back(ab % nBase); jpP.push_back(p); jpI.push_back(q); }
+  }
+  if (jyOff >= 0) {
+    std::vector<char> nz(njy, 0);
+    for (size_t n = 0; n < nStep; ++n) for (int q = 0; q < njy; ++q) if (Jy[n*njy+q] != 0.0) nz[q] = 1;
+    for (int q = 0; q < njy; ++q) if (nz[q]) { int c = q % nBase, ab = q / nBase; jyA.push_back(ab / nBase); jyB.push_back(ab % nBase); jyC.push_back(c); jyI.push_back(q); }
+  }
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -8839,7 +8887,57 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   std::vector<double> ybar(nBase), ubar(nBase), rhsbar(nBase), kbar(s*nBase);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, nBase, np, rec.nStep(), Ascratch, infM);
+  rk4sBlkScratch bsc;
+  auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
+    infM.offBoundary(n, lamR.data(), muR);   // infusion and bioavailability off-boundary
+    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, useBlk ? NULL : &FX[n*s*nfx], dx0P, (size_t)-1, NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+  };
+  // block form: S sets through one step; a set (or block) with zero costate does no work
+  auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    const int nb = blk.nb;
+    double h = rec.h[n]; const double *Mn = &Wf[n*bn*bn]; const int *pn = &pivf[n*bn]; const double *Jn = &rec.J[n*nfx];
+    bsc.abar.resize(nBase); bsc.Ybar.resize(nBase); bsc.kbar.resize((size_t)s*nBase + nBase);
+    bsc.act.assign(nb, 0);
+    for (int k = 0; k < S; ++k) {
+      const std::vector<double> &lamR = *lamS[k];
+      char *ac = &bsc.act[0];
+      bool any = false;
+      for (int b = 0; b < nb; ++b) { ac[b] = 0; for (int j = 0; j < bn; ++j) if (lamR[b*bn+j] != 0.0) { ac[b] = 1; any = true; break; } }
+      if (!any) continue;
+      ac[0] = 1;
+      bool allAct = true; for (int b = 0; b < nb; ++b) allAct = allAct && ac[b];
+      std::vector<double> &muR = *muS[k];
+      double *yb = bsc.Ybar.data(), *kb0 = bsc.kbar.data(), *rhs = kb0 + (size_t)s*nBase, *ub = bsc.abar.data();
+      for (int m = 0; m < nBase; ++m) yb[m] = lamR[m];
+      for (int i = 0; i < s; ++i) { double mi = T.b[i]; for (int m = 0; m < nBase; ++m) kb0[i*nBase+m] = mi * lamR[m]; }
+      if (ft) std::fill(ftr.begin(), ftr.end(), 0.0);
+      for (int i = s-1; i >= 0; --i) {
+        for (int m = 0; m < nBase; ++m) rhs[m] = kb0[i*nBase+m];
+        for (int r = 1; r < nb; ++r) if (ac[r]) {
+          luSolveT(Mn, bn, pn, rhs + r*bn);
+          for (int a = 0; a < bn; ++a) { const double v = rhs[r*bn+a]; const double *row = Jn + (size_t)(r*bn+a)*nBase; for (int j = 0; j < bn; ++j) rhs[j] += row[j]*v; }
+        }
+        luSolveT(Mn, bn, pn, rhs);
+        const double *fc = &FC[(n*s+i)*nfc], *fp = &FP[(n*s+i)*nfp];
+        rk4sBlkApply(bpat, fc, fp, rhs, ac, ub, muR.data());
+        if (ft) for (int m = 0; m < nBase; ++m) ftr[m] += h*T.rd[i]*rhs[m];
+        infM.forcing(n, rhs, muR);
+        if (jpOff >= 0) { const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
+          for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhs[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]); }
+        if (jyOff >= 0) { const double *Jyn = &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
+          for (size_t t = 0; t < jyI.size(); ++t) yb[jyC[t]] += rhs[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]); }
+        for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j]; if (g != 0.0) rk4sBlkAxpy(kb0 + j*nBase, rhs, g/h, bn, nb, ac, allAct); }
+        rk4sBlkAxpy(yb, ub, 1.0, bn, nb, ac, allAct);
+        for (int j = 0; j < i; ++j) { double a = T.A[i*s+j]; if (a != 0.0) rk4sBlkAxpy(kb0 + j*nBase, ub, a, bn, nb, ac, allAct); }
+      }
+      if (ft) rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, yb, muR.data());
+      std::vector<double> &lamW = *lamS[k];
+      for (int m = 0; m < nBase; ++m) lamW[m] = yb[m];
+      postStep(n, lamW, muR);
+    }
+  };
   auto stepT = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
+    if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(n, 1, &l, &m); return; }
     double h = rec.h[n]; const double *Wn = &Wf[n*nfx]; const int *pn = &pivf[n*nBase];
     for (int m = 0; m < nBase; ++m) ybar[m] = lamR[m];
     for (int i = 0; i < s; ++i) { double mi = T.b[i]; for (int m = 0; m < nBase; ++m) kbar[i*nBase+m] = mi * lamR[m]; }
@@ -8855,16 +8953,12 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
       // W depends on theta through J(y_start): mu += (dJ/dtheta k_i)^T rhsbar_i.
       if (jpOff >= 0) {
         const double *Jpn = &Jp[n*njp]; const double *ki = &rec.k[(n*s+i)*nBase];
-        for (int p = 0; p < np; ++p) { double v = 0;
-          for (int a = 0; a < nBase; ++a) { double sb = 0; for (int b = 0; b < nBase; ++b) sb += Jpn[(a*nBase+b)*np+p]*ki[b]; v += rhsbar[a]*sb; }
-          muR[p] += v; }
+        for (size_t t = 0; t < jpI.size(); ++t) muR[jpP[t]] += rhsbar[jpA[t]] * (Jpn[jpI[t]] * ki[jpB[t]]);
       }
       // W depends on y_start through J: ybar += (dJ/dy k_i)^T rhsbar_i (nonlinear f).
       if (jyOff >= 0) {
         const double *Jyn = &Jy[n*njy]; const double *ki = &rec.k[(n*s+i)*nBase];
-        for (int c = 0; c < nBase; ++c) { double v = 0;
-          for (int a = 0; a < nBase; ++a) { double sb = 0; for (int b = 0; b < nBase; ++b) sb += Jyn[(a*nBase+b)*nBase+c]*ki[b]; v += rhsbar[a]*sb; }
-          ybar[c] += v; }
+        for (size_t t = 0; t < jyI.size(); ++t) ybar[jyC[t]] += rhsbar[jyA[t]] * (Jyn[jyI[t]] * ki[jyB[t]]);
       }
       for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j]; if (g != 0.0) { double *kbj = &kbar[j*nBase]; for (int m = 0; m < nBase; ++m) kbj[m] += (g/h)*rhsbar[m]; } }
       for (int m = 0; m < nBase; ++m) ybar[m] += ubar[m];
@@ -8872,13 +8966,18 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     }
     if (ft) rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muR.data());
     for (int m = 0; m < nBase; ++m) lamR[m] = ybar[m];
-    infM.offBoundary(n, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, &FX[n*s*nfx], dx0P, (size_t)-1, NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+    postStep(n, lamR, muR);
+  };
+  auto stepKBlk = [&](size_t n, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) {
+    if (!useBlk) { for (size_t k = 0; k < L.size(); ++k) stepT(n, L[k], M[k]); return; }
+    std::vector<std::vector<double> *> lp(L.size()), mp(L.size());
+    for (size_t k = 0; k < L.size(); ++k) { lp[k] = &L[k]; mp[k] = &M[k]; }
+    stepBlk(n, (int)L.size(), lp.data(), mp.data());
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, nBase, np, eff, Ascratch, [&](size_t n){ return &rec.a[(n*s)*nBase]; });
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np, useBlk ? NULL : &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
   auto interior = [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) { if (ssic) ssic->applyInterior(nn, lam, mu); };
@@ -8886,7 +8985,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
     if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
   };
-  rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin);
+  rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin, stepKBlk);
 }
 
 // Fully-implicit RK (Radau IIA) backward transpose.  EXACT with first derivatives
@@ -8904,24 +9003,58 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
                                 rk4sSsIc *ssic = NULL) {
   size_t nStep = rec.nStep(); if (nStep == 0) { rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff); return; }
   int eff = rxEffNeq(ind, op); int s = T.s, n = nBase, sn = s*n; int nfx = n*n, nfp = n*np;
-  std::vector<double> Mf(nStep*sn*sn); std::vector<int> pivf(nStep*sn);
-  std::vector<double> FX(nStep*s*nfx), FP(nStep*s*nfp);
   std::vector<double> Ascratch(eff, 0.0);
-  for (size_t nn = 0; nn < nStep; ++nn) {
-    double h = rec.h[nn];
-    rxAdjCovStepScope _cs(rec.t0[nn], h);
-    for (int i = 0; i < s; ++i)
-      rk4s_eval_jac(cSub, rec.t0[nn] + T.c[i]*h, &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
-    double *Mn = &Mf[nn*sn*sn];
-    for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx];
-      for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
-        for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b)
-          Mn[(i*n+a)*sn + (j*n+b)] = ((i==j && a==b) ? 1.0 : 0.0) - h*aij*Ji[a*n+b];
-      } }
-    luFactor(Mn, sn, &pivf[nn*sn]);
-  }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
+  // Block form (src/rk4sBlk.h): M^T z = r is block upper triangular in the sensitivity blocks with one
+  // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
+  const rk4sBlkLay blk = rk4sBlkDetect(n);
+  bool useBlk = blk.on() && db.lag() == NULL;
+  const int bn = blk.n, sbn = s * blk.n, nfc = n * blk.n;
+  std::vector<double> Mf, FX, FC, FP(nStep*s*nfp); std::vector<int> pivf;
+  rk4sBlkPat bpat;
+  if (useBlk) {
+    Mf.resize(nStep*sbn*sbn); pivf.resize(nStep*sbn); FC.resize(nStep*s*nfc);
+    std::vector<double> FXtmp(nfx);
+    for (size_t nn = 0; nn < nStep && useBlk; ++nn) {
+      double h = rec.h[nn];
+      rxAdjCovStepScope _cs(rec.t0[nn], h);
+      for (int i = 0; i < s; ++i) {
+        rk4s_eval_jac(cSub, rec.t0[nn] + T.c[i]*h, &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, FXtmp.data(), &FP[(nn*s+i)*nfp]);
+        if (!rk4sBlkCheck(blk, n, FXtmp.data())) { useBlk = false; break; }
+        for (int r = 0; r < n; ++r) for (int j = 0; j < bn; ++j) FC[(nn*s+i)*nfc + r*bn + j] = FXtmp[r*n + j];
+      }
+      if (!useBlk) break;
+      double *Mn = &Mf[nn*sbn*sbn];
+      for (int i = 0; i < s; ++i) { const double *Ji = &FC[(nn*s+i)*nfc];
+        for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
+          for (int a = 0; a < bn; ++a) for (int b = 0; b < bn; ++b)
+            Mn[(i*bn+a)*sbn + (j*bn+b)] = ((i==j && a==b) ? 1.0 : 0.0) - h*aij*Ji[a*bn+b];
+        } }
+      if (!luFactor(Mn, sbn, &pivf[nn*sbn])) useBlk = false;
+    }
+    if (useBlk) {
+      bpat.init(blk, np);
+      for (size_t nn = 0; nn < nStep; ++nn) for (int i = 0; i < s; ++i) bpat.add(&FC[(nn*s+i)*nfc], &FP[(nn*s+i)*nfp]);
+      bpat.finish();
+    }
+  }
+  if (!useBlk) {
+    Mf.assign(nStep*sn*sn, 0.0); pivf.assign(nStep*sn, 0); FX.resize(nStep*s*nfx); FC.clear(); FC.shrink_to_fit();
+    for (size_t nn = 0; nn < nStep; ++nn) {
+      double h = rec.h[nn];
+      rxAdjCovStepScope _cs(rec.t0[nn], h);
+      for (int i = 0; i < s; ++i)
+        rk4s_eval_jac(cSub, rec.t0[nn] + T.c[i]*h, &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
+      double *Mn = &Mf[nn*sn*sn];
+      for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx];
+        for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
+          for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b)
+            Mn[(i*n+a)*sn + (j*n+b)] = ((i==j && a==b) ? 1.0 : 0.0) - h*aij*Ji[a*n+b];
+        } }
+      luFactor(Mn, sn, &pivf[nn*sn]);
+    }
+  }
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -8929,7 +9062,58 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   std::vector<double> ybar(n), z(sn);
   rk4sInfusMaps infM;   // modeled-rate + bioavailability dual
   rk4sBuildInfusMaps(op, ind, cSub, rec, infus, n, np, rec.nStep(), Ascratch, infM);
+  rk4sBlkScratch bsc;
+  auto postStep = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
+    infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
+    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, useBlk ? NULL : &FX[nn*s*nfx], dx0P, (size_t)-1, NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+  };
+  // block form: S sets through one step; a set (or block) with zero costate does no work
+  auto stepBlk = [&](size_t nn, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    const int nb = blk.nb;
+    double h = rec.h[nn]; const double *Mn = &Mf[nn*sbn*sbn]; const int *pn = &pivf[nn*sbn];
+    bsc.abar.resize(n); bsc.Ybar.resize(n); bsc.kbar.resize((size_t)s*n + (size_t)nb*sbn);
+    bsc.act.assign(nb, 0);
+    for (int k = 0; k < S; ++k) {
+      const std::vector<double> &lamR = *lamS[k];
+      char *ac = &bsc.act[0];
+      bool any = false;
+      for (int b = 0; b < nb; ++b) { ac[b] = 0; for (int j = 0; j < bn; ++j) if (lamR[b*bn+j] != 0.0) { ac[b] = 1; any = true; break; } }
+      if (!any) continue;
+      ac[0] = 1;
+      std::vector<double> &muR = *muS[k];
+      double *zf = bsc.kbar.data(), *zb = zf + (size_t)s*n;          // zf: stage-major full z; zb: per block (stage, bn)
+      // per block rhs h b_i lam_b, solved with the shared factor (blocks >= 1 first)
+      for (int b = nb - 1; b >= 0; --b) {
+        double *z = zb + (size_t)b*sbn;
+        if (!ac[b]) { for (int q = 0; q < sbn; ++q) z[q] = 0.0; continue; }
+        for (int i = 0; i < s; ++i) { double hb = h*T.b[i]; for (int m = 0; m < bn; ++m) z[i*bn+m] = hb*lamR[b*bn+m]; }
+        if (b == 0) {
+          for (int r = 1; r < nb; ++r) if (ac[r]) {
+            const double *zr = zb + (size_t)r*sbn;
+            for (int i = 0; i < s; ++i) { const double *Ci = &FC[(nn*s+i)*nfc + (size_t)r*bn*bn];
+              for (int j = 0; j < s; ++j) { const double hA = h*T.A[i*s+j]; if (hA == 0.0) continue;
+                for (int a = 0; a < bn; ++a) { const double v = hA*zr[i*bn+a]; const double *row = Ci + (size_t)a*bn;
+                  double *zo = z + j*bn; for (int c = 0; c < bn; ++c) zo[c] += row[c]*v; } } }
+          }
+        }
+        luSolveT(Mn, sbn, pn, z);
+      }
+      for (int i = 0; i < s; ++i) for (int b = 0; b < nb; ++b) for (int m = 0; m < bn; ++m) zf[i*n + b*bn + m] = zb[(size_t)b*sbn + i*bn + m];
+      double *yb = bsc.Ybar.data();
+      for (int c = 0; c < n; ++c) yb[c] = lamR[c];
+      for (int i = 0; i < s; ++i) {
+        const double *zi = zf + (size_t)i*n;
+        rk4sBlkApply(bpat, &FC[(nn*s+i)*nfc], &FP[(nn*s+i)*nfp], zi, ac, bsc.abar.data(), muR.data());
+        for (int c = 0; c < n; ++c) yb[c] += bsc.abar[c];
+        infM.forcing(nn, zi, muR);
+      }
+      std::vector<double> &lamW = *lamS[k];
+      for (int c = 0; c < n; ++c) lamW[c] = yb[c];
+      postStep(nn, lamW, muR);
+    }
+  };
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
+    if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(nn, 1, &l, &m); return; }
     double h = rec.h[nn]; const double *Mn = &Mf[nn*sn*sn]; const int *pn = &pivf[nn*sn];
     for (int i = 0; i < s; ++i) { double hb = h*T.b[i]; for (int m = 0; m < n; ++m) z[i*n+m] = hb*lamR[m]; }
     luSolveT(Mn, sn, pn, z.data());                    // M^T z = h b (x) lam
@@ -8940,13 +9124,18 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
       for (int p = 0; p < np; ++p) { double v = 0; for (int a = 0; a < n; ++a) v += Fpi[a*np+p]*zi[a]; muR[p] += v; }
       infM.forcing(nn, zi, muR); }   // infusion and bioavailability forcing
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
-    infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, &FX[nn*s*nfx], dx0P, (size_t)-1, NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+    postStep(nn, lamR, muR);
+  };
+  auto stepKBlk = [&](size_t nn, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) {
+    if (!useBlk) { for (size_t k = 0; k < L.size(); ++k) stepT(nn, L[k], M[k]); return; }
+    std::vector<std::vector<double> *> lp(L.size()), mp(L.size());
+    for (size_t k = 0; k < L.size(); ++k) { lp[k] = &L[k]; mp[k] = &M[k]; }
+    stepBlk(nn, (int)L.size(), lp.data(), mp.data());
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, n, np, eff, Ascratch, [&](size_t nn){ return &rec.a[(nn*s)*n]; });
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, useBlk ? NULL : &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], NULL, ssic && !ssic->S2.empty() ? ssic->S2.data() : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
   auto interior = [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) { if (ssic) ssic->applyInterior(nn, lam, mu); };
@@ -8954,7 +9143,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
     if (ssic) ssic->applyWindowIC(lam, mu);               // window-start monodromy / continuous IC
     if (!(ssic && ssic->fromSteadyState())) rk4sAddIni(dx0P, lam.data(), mu.data(), n, np);
   };
-  rk4sObsSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin);
+  rk4sObsSweeps(op, ind, cSub, nStep, n, np, sensOff, boundary, dde, doses, stepT, seedJ, interior, fin, stepKBlk);
 }
 
 
@@ -9149,25 +9338,49 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   int nfx = nBase * nBase, nfp = nBase * np;
   int sN = T.s;
 
-  // Precompute each step's per-stage Jacobians: FXs[i] holds stage i for all
-  // steps (n*nfx + ...), FPs[i] likewise.  Stage i of step n is at
-  // &rec.a[(n*sN + i)*nBase], time t0 + c_i*h.
-  std::vector<std::vector<double> > FXs(sN), FPs(sN);
-  for (int i = 0; i < sN; ++i) { FXs[i].resize(nStep * nfx); FPs[i].resize(nStep * nfp); }
+  std::vector<std::vector<double> > FXs(sN), FPs(sN), FCs(sN);
   std::vector<double> Ascratch(eff, 0.0);
-  for (size_t n = 0; n < nStep; ++n) {
-    double h = rec.h[n], t0 = rec.t0[n];
-    rxAdjCovStepScope _cs(t0, h);
-    for (int i = 0; i < sN; ++i)
-      rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
-                    fxOff, fpOff, Ascratch.data(), eff, ind,
-                    &FXs[i][n * nfx], &FPs[i][n * nfp]);
-  }
-
-  // dF/dtheta and dlag/dtheta blocks (param-only), used for the additive-bolus
-  // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
+  const rk4sBlkLay blk = rk4sBlkDetect(nBase);
+  bool useBlk = blk.on() && db.lag() == NULL;   // a modeled lag reads the dense F_X at the jump
+  const int nfc = nBase * blk.n;
+  // Precompute each step's per-stage Jacobians: FXs[i] holds stage i for all
+  // steps (n*nfx + ...), FPs[i] likewise.  Stage i of step n is at
+  // &rec.a[(n*sN + i)*nBase], time t0 + c_i*h.  The block form keeps FCs[i] (the first n
+  // columns, nBase x n) instead of FXs[i] and checks the block structure on the way.
+  for (int i = 0; i < sN; ++i) { FPs[i].resize(nStep * nfp); if (useBlk) FCs[i].resize(nStep * nfc); else FXs[i].resize(nStep * nfx); }
+  std::vector<double> FXtmp(useBlk ? nfx : 0);
+  for (size_t n = 0; n < nStep && useBlk; ++n) {
+    double h = rec.h[n], t0 = rec.t0[n];
+    rxAdjCovStepScope _cs(t0, h);
+    for (int i = 0; i < sN; ++i) {
+      rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
+                    fxOff, fpOff, Ascratch.data(), eff, ind, FXtmp.data(), &FPs[i][n * nfp]);
+      if (!rk4sBlkCheck(blk, nBase, FXtmp.data())) { useBlk = false; break; }
+      for (int r = 0; r < nBase; ++r) for (int j = 0; j < blk.n; ++j) FCs[i][n * nfc + r * blk.n + j] = FXtmp[r * nBase + j];
+    }
+  }
+  rk4sBlkPat bpat;
+  if (useBlk) {
+    bpat.init(blk, np);
+    for (size_t n = 0; n < nStep; ++n) for (int i = 0; i < sN; ++i) bpat.add(&FCs[i][n * nfc], &FPs[i][n * nfp]);
+    bpat.finish();
+  }
+  if (!useBlk) {
+    for (int i = 0; i < sN; ++i) { FCs[i].clear(); FCs[i].shrink_to_fit(); FXs[i].resize(nStep * nfx); }
+    for (size_t n = 0; n < nStep; ++n) {
+      double h = rec.h[n], t0 = rec.t0[n];
+      rxAdjCovStepScope _cs(t0, h);
+      for (int i = 0; i < sN; ++i)
+        rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
+                      fxOff, fpOff, Ascratch.data(), eff, ind,
+                      &FXs[i][n * nfx], &FPs[i][n * nfp]);
+    }
+  }
+
+  // dF/dtheta and dlag/dtheta blocks (db, filled above), used for the additive-bolus
+  // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db.lag(), nStep, rec.t0,
                               [&](size_t n) { return &rec.a[(n * sN) * nBase]; });
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
@@ -9195,7 +9408,50 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // ss=2 superposition dY_ss_new/dp (nBase x np), built below; the jump
   // transpose adds lambda^T S2 at each ss=2 dose's position
   std::vector<double> S2;
+  rk4sBlkScratch bsc;
+  // the post-RK part of a step (infusion off-boundary, event jumps), per set
+  auto postStep = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
+    infM.offBoundary(n, lamR.data(), muR);   // and the bioavailability off-boundary
+    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np,
+                                            useBlk ? NULL : &FXs[0][n * nfx], dx0P, (size_t)-1, lagDf,
+                                            S2.empty() ? NULL : S2.data());
+  };
+  // block form: S sets through one step; a set (or block) with zero costate does no work
+  auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
+    const int bn = blk.n, nb = blk.nb;
+    double h = rec.h[n];
+    bsc.abar.resize(nBase); bsc.Ybar.resize((size_t)S * nBase); bsc.kbar.resize((size_t)S * sN * nBase);
+    bsc.act.assign((size_t)S * nb, 0);
+    for (int k = 0; k < S; ++k) {
+      const std::vector<double> &lamR = *lamS[k];
+      char *ac = &bsc.act[(size_t)k * nb];
+      for (int b = 0; b < nb; ++b) { for (int j = 0; j < bn; ++j) if (lamR[b * bn + j] != 0.0) { ac[b] = 1; break; } }
+      bool any = false; for (int b = 0; b < nb; ++b) any = any || ac[b];
+      if (!any) continue;
+      ac[0] = 1;
+      bool allAct = true; for (int b = 0; b < nb; ++b) allAct = allAct && ac[b];
+      double *Yb = &bsc.Ybar[(size_t)k * nBase], *kb0 = &bsc.kbar[(size_t)k * sN * nBase];
+      for (int j = 0; j < nBase; ++j) Yb[j] = lamR[j];
+      for (int i = 0; i < sN; ++i) for (int j = 0; j < nBase; ++j) kb0[i * nBase + j] = h * T.b[i] * lamR[j];
+      std::vector<double> &muR = *muS[k];
+      for (int i = sN - 1; i >= 0; --i) {
+        const double *fc = &FCs[i][n * nfc], *fp = &FPs[i][n * nfp];
+        double *kb = kb0 + i * nBase;
+        rk4sBlkApply(bpat, fc, fp, kb, ac, bsc.abar.data(), muR.data());
+        infM.forcing(n, kb, muR);
+        rk4sBlkAxpy(Yb, bsc.abar.data(), 1.0, bn, nb, ac, allAct);
+        for (int js = 0; js < i; ++js) {
+          double aij = T.A[i * sN + js];
+          if (aij != 0.0) rk4sBlkAxpy(kb0 + js * nBase, bsc.abar.data(), h * aij, bn, nb, ac, allAct);
+        }
+      }
+      std::vector<double> &lamW = *lamS[k];
+      for (int j = 0; j < nBase; ++j) lamW[j] = Yb[j];
+      postStep(n, lamW, muR);
+    }
+  };
   auto stepTranspose = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
+    if (useBlk) { std::vector<double> *l = &lamR, *m = &muR; stepBlk(n, 1, &l, &m); return; }
     double h = rec.h[n];
     for (int j = 0; j < nBase; ++j) Ybar[j] = lamR[j];
     for (int i = 0; i < sN; ++i)
@@ -9215,10 +9471,14 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     }
     for (int j = 0; j < nBase; ++j) lamR[j] = Ybar[j];   // additive bolus: dD/dX = I
     // infusion off-boundary transversality (lamR = lambda at the off-step here):
-    infM.offBoundary(n, lamR.data(), muR);   // and the bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np,
-                                            &FXs[0][n * nfx], dx0P, (size_t)-1, lagDf,
-                                            S2.empty() ? NULL : S2.data());
+    postStep(n, lamR, muR);
+  };
+  // the K sets of a seeded sweep through one step
+  auto stepKBlk = [&](size_t n, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &M) {
+    if (!useBlk) { for (size_t k = 0; k < L.size(); ++k) stepTranspose(n, L[k], M[k]); return; }
+    std::vector<std::vector<double> *> lp(L.size()), mp(L.size());
+    for (size_t k = 0; k < L.size(); ++k) { lp[k] = &L[k]; mp[k] = &M[k]; }
+    stepBlk(n, (int)L.size(), lp.data(), mp.data());
   };
 
   // Steady-state IC term: the window starts from the converged trough yp*, whose
@@ -9339,7 +9599,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
     if (!doses.empty())
       rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np,
-                          &FXs[0][(from < nStep ? from : nStep - 1) * nfx],
+                          useBlk ? NULL : &FXs[0][(from < nStep ? from : nStep - 1) * nfx],
                           dx0P, boundaryDose[i], lagDf, S2.empty() ? NULL : S2.data());
     ssInt.seedBoundary(from, i, lam, mu);
   };
@@ -9366,7 +9626,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       rk4sAddIni(dx0P, lam.data(), mu.data(), nBase, np);
     }
   };
-  rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose, seedJ, interior, fin);
+  rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose, seedJ, interior, fin, stepKBlk);
 }
 
 

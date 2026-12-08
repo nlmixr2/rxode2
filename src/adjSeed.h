@@ -995,12 +995,13 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
 // The backward over a subject's observations, shared by every fill: with a seed set the one seeded
 // sweep (rk4sSeededSweep), else for each observation record and base state k a reset sweep from the
 // record's step with covector e_k, its gradient written to the rx__sens_ slot out[sensOff + k*np + p].
-template <class StepT, class SeedJ, class Interior, class Fin>
+template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep, int nBase,
                           int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
-                          const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin) {
+                          const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
+                          StepK stepK = StepK()) {
   if (rk4sSeedActive()) {
-    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin);
+    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin, NULL, stepK);
     return;
   }
   std::vector<double> lam(nBase), mu(np);

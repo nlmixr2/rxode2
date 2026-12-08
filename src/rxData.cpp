@@ -9445,6 +9445,7 @@ bool rxIsCurrent(RObject obj){
   }
 }
 
+#include "rk4sBlk.h"
 extern int rxRos4BlkN;
 extern int rxRos4BlkMax;
 
@@ -9473,6 +9474,14 @@ static void rxRos4SensLayout(CharacterVector state) {
   if (nb < 2) return;
   rxRos4BlkN = n;
   rxRos4BlkMax = nb;
+}
+
+// the z = (x, dx/deta) block layout of the one-step adjoint (src/rk4sBlk.h)
+int rxAdjBlkN = 0, rxAdjBlkNb = 0;
+static void rxAdjBlkLayout(CharacterVector state) {
+  std::vector<std::string> st(state.size());
+  for (int i = 0; i < state.size(); i++) st[i] = std::string(state[i]);
+  rk4sBlkLayoutFromNames(st, rxAdjBlkN, rxAdjBlkNb);
 }
 
 // background model compiles still pending (R/compileAsync.R): loading or binding a
@@ -9532,6 +9541,7 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
   rxRos4SensLayout(mv[RxMv_state]);
+  rxAdjBlkLayout(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
   getRxModels();
