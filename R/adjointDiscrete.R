@@ -553,7 +553,7 @@
   invisible(rxode2::.rxJacobian(.model, c(.st, calcSens)))
   .fromSE <- function(nm) {
     .d <- get0(nm, envir = .model, inherits = FALSE)
-    if (.rxSEisZero(.d)) {
+    if (.rxSEisZero(.d) || identical(.d, 0)) {
       return("0")
     }
     rxode2::rxFromSE(.d)
@@ -607,9 +607,9 @@
   for (i in seq_len(.ns)) {
     for (j in seq_len(.ns)) {
       .fxE[i, j] <- .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"))
-      .fxLines <- c(.fxLines, sprintf("rx__adjFX_%d_%d__=%s", i - 1L, j - 1L, .fxE[i, j]))
     }
   }
+  .fxLines <- sprintf("rx__adjFX_%d_%d__=%s", rep(seq_len(.ns) - 1L, each = .ns), rep(seq_len(.ns) - 1L, .ns), t(.fxE))
   # F_p is built AFTER the delay scan so a param-dependent delay tau(p) can add
   # its breaking-point correction to the quadrature source F_p.
   .dtauList <- vector("list", .ns) # per state i: list(stateJ, tau, djac, dtauByP)
@@ -1103,6 +1103,7 @@
   .nh <- length(hvp)
   .vars <- c(st, hvp)
   .sym <- lapply(.rxSEres(.vars), symengine::S)
+  .symNm <- vapply(.sym, as.character, "")
   .w <- c(sprintf("rx__hvpWy_%d__", seq_len(.ns) - 1L), sprintf("rx__hvpWp_%d__", seq_len(.nh) - 1L))
   .isZero <- function(.x) .x %in% c("0", "0.0", "")
   .sumT <- function(.t) if (length(.t)) paste(.t, collapse = "+") else "0"
@@ -1119,7 +1120,8 @@
   .second <- function(.e, .wt, .rec = FALSE) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
-    for (u in seq_along(.vars)) {
+    # only a variable the expression reads has a nonzero first derivative
+    for (u in which(.symNm %in% as.character(symengine::free_symbols(.e)))) {
       .d1 <- symengine::D(.e, .sym[[u]])
       if (.rxSEisZero(.d1)) {
         next
@@ -1129,7 +1131,8 @@
         next
       }
       .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
-      for (r in seq_along(.vars)) {
+      # only a variable the first derivative reads has a nonzero second one
+      for (r in which(.symNm %in% as.character(symengine::free_symbols(.d1)))) {
         .d2 <- symengine::D(.d1, .sym[[r]])
         if (.rxSEisZero(.d2)) {
           next
