@@ -2649,7 +2649,11 @@ static inline int handle_evid(int evid, int neq,
     }
     return 0;
   }
-  if (cmt >= neq) {
+  // a dose into a sensitivity compartment of the installed event-sensitivity shape is not a dose of the
+  // model (the adjoint's tangent states are dosed by their own records, which a model with these
+  // compartments as its sensitivities must ignore, like a compartment it does not have)
+  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && _esDense(neq) && cmt >= _rxEsNState &&
+                     cmt < _rxEsNState * (1 + _rxEsNParam))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
       if (BadDose[j] == cmt+1) {
