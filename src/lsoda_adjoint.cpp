@@ -1424,7 +1424,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsObs O = obsAt(i, ind->timeThread[ind->ix[i]], getSolve(i));
         const bool rst = atReset(O, tReset);
         const bool seedCov = pr.on && lsPc.oseed != NULL && rk4sAdj().pairSeedCover;
-        if (seedCov || (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL)) { sp.eval(O.t, getSolve(i)); pr.setW(getSolve(i)); }
+        if (seedCov || (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL)) {
+          // (the outputs read the record's covariates, CMT of an endpoint among them)
+          const int idx0 = ind->idx; ind->idx = i;
+          sp.eval(O.t, getSolve(i));
+          ind->idx = idx0;
+          pr.setW(getSolve(i));
+        }
         if (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL) {   // sum_o seed_o D2G_o[W_a, W_b]
           const size_t nObsAll = obsI.size();
           for (int k = 0; k < nSet; ++k) pr.quad(prK[k], 1.0, lsPc.oseed + ((size_t)k * nObsAll + o) * pr.nSeed, pr.e1, pr.e2, rk4sAdj().h2Nb, sp.H2());

@@ -1438,8 +1438,22 @@
 #' @export
 #' @keywords internal
 .rxAdjointVjpModel <- function(object, vjpText, optExpression = TRUE) {
-  .par <- rxModelVars(object)$params
+  .mvO <- rxModelVars(object)
+  .par <- .mvO$params
   .body <- paste(vjpText, collapse = "\n")
+  # A solve model with sensitivity states reads CMT less their count (codegen's _CMT: an endpoint's compartment
+  # is numbered after the states); the companion has none, so it is given the same number
+  .so <- sum(startsWith(.mvO$state, "rx__sens_"))
+  if (.so > 0L && grepl("\\bCMT\\b", .body)) {
+    .bs <- length(.mvO$state) + .mvO$extraCmt - .so
+    .body <- paste(
+      c(
+        sprintf("rx__cmt__~CMT-%d*(CMT>%d)+%d*(-CMT>%d)", .so, .bs, .so, .bs),
+        gsub("\\bCMT\\b", "rx__cmt__", unlist(strsplit(.body, "\n", fixed = TRUE)))
+      ),
+      collapse = "\n"
+    )
+  }
   # the expanded derivatives share most of their factors; rxOptExpr() computes each once
   if (isTRUE(optExpression)) {
     .body <- tryCatch(rxOptExpr(.body, "adjoint VJP model"), error = function(e) .body)
