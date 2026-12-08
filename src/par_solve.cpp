@@ -1240,7 +1240,7 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
     ne = new rxEsPrEntry();
     ne->prefix = p;
     ne->n = n;
-    ne->sym = sym;
+    rxMemAssign(fixed, ne->sym, sym.begin(), sym.end());
     if (n > 0) {
       rxMemAssign(fixed, ne->off, o, o + n + 1);
       rxMemAssign(fixed, ne->cmt, c, c + nc);
@@ -1253,23 +1253,48 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
 }
 
 // The symmetric-grid table from R (kept-pair count, then the table); empty = full grid.
-static std::vector<int> _rxEsSymFromSEXP(SEXP symS) {
-  std::vector<int> sym;
+// Fills sym; false when out of memory.
+static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
   if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
-    sym.assign(INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+    try {
+      rxMemAssign(fixed, sym, INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+    } catch (...) {
+      return false;
+    }
   }
-  return sym;
+  return true;
 }
 
 // Install a dense layout; a known pruned or differently-symmetric prefix gets
-// a dense entry so later lookups see it.
-static void _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
+// a dense entry so later lookups see it.  false when out of memory.
+static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
   bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym);
   if (add) {
     e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
-    if (e == NULL) (Rf_error)("[eventSensSetPruned]: out of memory");
+    if (e == NULL) return false;
   }
   _rxEsPrInstall(e);
+  return true;
+}
+
+// Register and install; returns an error message or NULL.  Keeps the vector
+// local so no (Rf_error) long-jumps past its destructor.
+static const char *_rxEsPrSet(const char *p, SEXP off, SEXP cmt, SEXP symS) {
+  std::vector<int> sym;
+  if (!_rxEsSymFromSEXP(symS, sym)) return "[eventSensSetPruned]: out of memory";
+  rxEsPrEntry *e = _rxEsPrFind(p);
+  if (Rf_isNull(off)) {
+    return _rxEsPrInstallDense(p, e, sym) ? NULL : "[eventSensSetPruned]: out of memory";
+  }
+  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
+  const int *o = INTEGER(off), *c = INTEGER(cmt);
+  if (!_rxEsPrValid(o, n, nc)) return "[eventSensSetPruned]: bad layout";
+  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
+    e = _rxEsPrAdd(p, o, n, c, nc, sym);
+    if (e == NULL) return "[eventSensSetPruned]: out of memory";
+  }
+  _rxEsPrInstall(e);
+  return NULL;
 }
 
 // Register (and install) a model's pruned layout and symmetric-grid table sym
@@ -1281,25 +1306,8 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
       (!dense && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
     (Rf_error)("[eventSensSetPruned]: bad arguments");
   }
-  const char *p = CHAR(STRING_ELT(prefix, 0));
-  std::vector<int> sym = _rxEsSymFromSEXP(symS);
-  rxEsPrEntry *e = _rxEsPrFind(p);
-  if (dense) {
-    _rxEsPrInstallDense(p, e, sym);
-    return R_NilValue;
-  }
-  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
-  const int *o = INTEGER(off), *c = INTEGER(cmt);
-  if (!_rxEsPrValid(o, n, nc)) {
-    (Rf_error)("[eventSensSetPruned]: bad layout");
-  }
-  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
-    e = _rxEsPrAdd(p, o, n, c, nc, sym);
-    if (e == NULL) {
-      (Rf_error)("[eventSensSetPruned]: out of memory");
-    }
-  }
-  _rxEsPrInstall(e);
+  const char *err = _rxEsPrSet(CHAR(STRING_ELT(prefix, 0)), off, cmt, symS);
+  if (err != NULL) (Rf_error)("%s", err);
   return R_NilValue;
 }
 

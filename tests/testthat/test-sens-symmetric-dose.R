@@ -5,8 +5,19 @@ rxTest({
   d/dt(center) <- ka*depot - cl/v*center
   cp <- center/v\n"
   .pp <- c(
-    tka = 0.4, tcl = -2, tv = 2, tf = 0.3, talag = -1, tdr = 0.2, trt = 3,
-    etaKa = 0.05, etaCl = 0.05, etaF = 0.05, etaAl = 0.05, etaD = 0.05, etaR = 0.05
+    tka = 0.4,
+    tcl = -2,
+    tv = 2,
+    tf = 0.3,
+    talag = -1,
+    tdr = 0.2,
+    trt = 3,
+    etaKa = 0.05,
+    etaCl = 0.05,
+    etaF = 0.05,
+    etaAl = 0.05,
+    etaD = 0.05,
+    etaR = 0.05
   )
   .obs <- seq(0.7, 30, length.out = 14)
   .ev <- function(rate, ss = FALSE) {
@@ -96,10 +107,61 @@ rxTest({
     }
   })
 
+  ## second-order columns of the symmetric/subset layout equal the full grid
+  .expectSymFull <- function(.m, .e, .e2, .d, .p = .pp, tol = 1e-8) {
+    .full <- rxode2(.m, calcSens = .e, calcSens2 = .e2)
+    .sym <- .layout(.m, .e, .e2)
+    expect_lt(
+      length(grep("_BY_.*_BY_", rxModelVars(.sym)$state)),
+      length(grep("_BY_.*_BY_", rxModelVars(.full)$state))
+    )
+    .a <- .solve(.full, .d, .p)
+    .b <- .solve(.sym, .d, .p)
+    for (.n in grep("_BY_.*_BY_", names(.b), value = TRUE)) {
+      expect_equal(.b[[.n]], .a[[.n]], tolerance = tol, info = .n)
+    }
+  }
+
+  test_that("symmetric and subset second order mtime() jumps in the right-hand side equal the full grid", {
+    skip_if_not_installed("symengine")
+    .m <- sub(
+      "d/dt(depot) <- -ka*depot",
+      "mtime(tsw) <- exp(ttsw + etaSw)\n  d/dt(depot) <- -ka*depot*(1 + (t >= tsw))",
+      .base,
+      fixed = TRUE
+    )
+    .p <- c(.pp, ttsw = log(4), etaSw = 0.05)
+    .e <- c("etaKa", "etaCl", "etaSw")
+    .expectSymFull(.m, .e, .e, .ev(0), .p)
+    .expectSymFull(.m, .e, c("etaKa", "etaSw"), .ev(0), .p)
+  })
+
+  test_that("symmetric and subset second order replace/multiply with a modeled f() equal the full grid", {
+    skip_if_not_installed("symengine")
+    .m <- paste0(.base, .cases[[1]][[1]], "\n")
+    .d <- et(amt = 100, cmt = "depot") |>
+      et(amt = 30, cmt = "center", time = 5, evid = 5) |>
+      et(amt = 0.5, cmt = "center", time = 9, evid = 6) |>
+      et(.obs)
+    .e <- c("etaKa", "etaCl", "etaF")
+    .expectSymFull(.m, .e, .e, .d)
+    .expectSymFull(.m, .e, c("etaCl", "etaF"), .d)
+  })
+
+  test_that("subset second order steady-state doses equal the full grid", {
+    skip_if_not_installed("symengine")
+    .m <- paste0(.base, .cases[[1]][[1]], "\n")
+    .expectSymFull(.m, c("etaKa", "etaCl", "etaF"), c("etaKa", "etaF"), .ev(0, ss = TRUE), tol = 1e-6)
+  })
+
   test_that("a second-order layout the dose jumps cannot address is refused", {
     skip_if_not_installed("symengine")
     .e <- c("etaKa", "etaCl", "etaR")
-    for (.dose in c("f(depot) <- 1/(1+exp(-(tf+etaR)))", "rate(depot) <- exp(trt+etaR)")) {
+    for (.dose in c(
+      "f(depot) <- 1/(1+exp(-(tf+etaR)))",
+      "rate(depot) <- exp(trt+etaR)",
+      "mtime(tsw) <- exp(trt + etaR)\n  cp2 <- center*(t >= tsw)"
+    )) {
       .m <- paste0(.base, .dose, "\n")
       .full <- rxode2(.m, calcSens = .e, calcSens2 = .e)
       ## drop the (etaKa, etaR) pair and its mirror: not a symmetric layout
