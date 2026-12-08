@@ -29,8 +29,9 @@ struct lsAdjStep {
   std::vector<double> y;      // converged base states at tn (yh[1][1..nBase])
   // transition applied AFTER update, BEFORE step n+1 (and before any obs interp):
   //   dOrder = nq_next - nq  (+1 order increase adds a Nordsieck row = acor*rInc,
-  //            -1 decrease drops the top row, 0 none); then scaleh: yh[j]*=rh^(j-1).
-  int dOrder;                 // nq_next - nq  (in {-1,0,+1})
+  //            -1 decrease drops the top row, 0 none; a method switch capped by
+  //            maxordn/maxords can drop several rows); then scaleh: yh[j]*=rh^(j-1).
+  int dOrder;                 // nq_next - nq  (+1, 0, or <= -1)
   double rh;                  // scaleh factor h_next/h_used (1 = no step change)
   double rInc;                // order-increase new-row factor el[nq+1]/(nq+1)
   int nqNext;                 // order after transition (= order liblsoda's intdy uses)
