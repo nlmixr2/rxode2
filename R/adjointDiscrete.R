@@ -502,9 +502,9 @@
 #'   ([.rxAdjointSeeded()]), which needs none.
 #' @param vjp also return `vjpText`, the vector-Jacobian-product companion
 #'   (see [.rxAdjointVjpModel()]); `NULL` for delay models.
-#' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with `vjp = TRUE`,
+#' @param jac emit the dense `F_X`/`F_p` lhs; `FALSE` (with
 #'   `slots = FALSE`, no delay, not stiff) leaves them out, so the seeded solve
-#'   needs the companion.  The returned `jac` says which was built.
+#'   needs a companion (`vjpText` or `jacComp`).  The returned `jac` says which was built.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -916,7 +916,7 @@
   # [drate], [dx0]; the carried output columns follow
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
   # stages then go through the VJP companion (.rxAdjointVjpModel())
-  .jac <- !(identical(jac, FALSE) && isTRUE(vjp) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
   .denseN <- if (.jac) .ns * .ns + .ns * .np else 1L
   .afterStiff <- if (isTRUE(stiff)) {
     .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
@@ -984,7 +984,28 @@
     sensOff = .ns,
     vjpText = .vjpText,
     # Jacobian companion: every nonzero dF/dy and dF/dp entry, one call (the small-block reversal)
-    jacComp = if (!.hasDelayAdj) .rxAdjointJacText(.st, .fxE, .fpE),
+    # with `hvp` (and no `vjp`) it also carries the second derivatives the pair quadratures contract
+    jacComp = if (!.hasDelayAdj) {
+      .rxAdjointJacText(
+        .st,
+        .fxE,
+        .fpE,
+        if (length(hvp) && !isTRUE(vjp)) {
+          c(
+            .rxAdjointHvpText(
+              .model,
+              .st,
+              hvp,
+              outputs = outputs,
+              hess = if (is.numeric(hess)) hess else TRUE,
+              tensor = TRUE,
+              ini = mget(.st[.hasIni], .iniEnv)
+            ),
+            list(dep = .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp))
+          )
+        }
+      )
+    },
     # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
     vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
@@ -1015,19 +1036,27 @@
 #' right-hand side's Jacobian at the base states.
 #' @param st base states
 #' @param fxE,fpE `df_i/dy_j` and `df_i/dp` expressions
-#' @return list: `text`, and per entry its 0-based `row` (i) and `col` (j, or
-#'   `length(st) + p` for a parameter)
+#' @param h2 second-order block (`.rxAdjointHvpText(tensor = TRUE)`): its expressions follow as
+#'   `rx__h2_<k>__`
+#' @return list: `text`, and per entry its 0-based `row` (i), `col` (j, or
+#'   `length(st) + p` for a parameter) and `val` (its `rx__jac_` state); `h2`: per second
+#'   derivative `row`, `u`, `r` (variables: the states, then `hvp`), `val`, and `nb`, `nh`, `nOut`
 #' @noRd
-.rxAdjointJacText <- function(st, fxE, fpE) {
+.rxAdjointJacText <- function(st, fxE, fpE, h2 = NULL) {
   .e <- cbind(fxE, fpE)
   .nz <- which(matrix(!(.e %in% c("0", "0.0", "")), nrow(.e)), arr.ind = TRUE)
+  # an expression that occurs several times (the state Jacobian inside every tangent block) is one state
+  .uq <- unique(.e[.nz])
   list(
     text = c(
       sprintf("d/dt(%s)=0", st),
-      sprintf("d/dt(rx__jac_%d__)=%s", seq_len(nrow(.nz)) - 1L, .e[.nz])
+      sprintf("d/dt(rx__jac_%d__)=%s", seq_along(.uq) - 1L, .uq),
+      if (length(h2$expr)) sprintf("d/dt(rx__h2_%d__)=%s", seq_along(h2$expr) - 1L, h2$expr)
     ),
     row = as.integer(.nz[, 1] - 1L),
-    col = as.integer(.nz[, 2] - 1L)
+    col = as.integer(.nz[, 2] - 1L),
+    val = as.integer(match(.e[.nz], .uq) - 1L),
+    h2 = h2[setdiff(names(h2), "expr")]
   )
 }
 
@@ -1122,7 +1151,9 @@
   dep = logical(length(hvp)),
   outputs = character(0),
   hess = FALSE,
-  hessOnly = FALSE
+  hessOnly = FALSE,
+  tensor = FALSE,
+  ini = list()
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1140,11 +1171,12 @@
     0L
   }
   .hs <- vector("list", if (.hb > 0L) .nv * .nv else 0L) # scalar Hessian terms, [u, r] at (u - 1) * nv + r
+  .ten <- list() # tensor mode: the nonzero second derivatives, c(row, u, r) (0-based, u <= r) and expression
   # first derivatives along (Wy, Wp) and Hessian rows of a scalar e; wt multiplies each term
-  .second <- function(.e, .wt, .rec = FALSE) {
+  .second <- function(.e, .wt, .rec = FALSE, .row = NA_integer_, .us = seq_along(.vars)) {
     .jv <- character(0)
     .hr <- vector("list", length(.vars))
-    for (u in seq_along(.vars)) {
+    for (u in .us) {
       .d1 <- symengine::D(.e, .sym[[u]])
       if (.rxSEisZero(.d1)) {
         next
@@ -1154,7 +1186,11 @@
         next
       }
       .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
-      for (r in seq_along(.vars)) {
+      if (!is.na(.row) && .row >= .hb && .row < .hb + length(outputs) && u <= .ns) {
+        # an output's gradient over the states: row 2 hb + nOut + its index (the engine forms covers from seeds)
+        .ten[[length(.ten) + 1L]] <<- list(c(.hb + length(outputs) + .row, u - 1L, u - 1L), .d1s)
+      }
+      for (r in if (is.na(.row)) seq_along(.vars) else .us[.us >= u]) {
         .d2 <- symengine::D(.d1, .sym[[r]])
         if (.rxSEisZero(.d2)) {
           next
@@ -1163,11 +1199,47 @@
         if (.isZero(.d2)) {
           next
         }
+        if (!is.na(.row)) {
+          .ten[[length(.ten) + 1L]] <<- list(c(.row, u - 1L, r - 1L), .d2)
+          next
+        }
         .hr[[r]] <- c(.hr[[r]], sprintf("(%s)*%s%s", .d2, .w[u], .wt))
         if (.rec && u <= r) .hs[[(u - 1L) * .nv + r]] <<- c(.hs[[(u - 1L) * .nv + r]], sprintf("(%s)%s", .d2, .wt))
       }
     }
     list(jv = .jv, hr = .hr)
+  }
+  if (isTRUE(tensor)) {
+    # rows: the leading hb equations, then the outputs, then the initial values (parameters only)
+    for (i in seq_len(.hb)) {
+      .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
+      if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
+    }
+    .g <- lapply(outputs, function(.x) symengine::S(rxode2::rxToSE(.x)))
+    for (k in seq_along(.g)) {
+      .second(.g[[k]], "", .row = .hb + k - 1L)
+    }
+    for (i in seq_len(.hb)) {
+      if (inherits(ini[[st[i]]], "Basic")) {
+        .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
+      }
+    }
+    .ix <- vapply(.ten, function(.x) as.integer(.x[[1]]), integer(3))
+    .ex <- vapply(.ten, function(.x) .x[[2]], character(1))
+    .o <- order(.ix[1, ])
+    .ix <- .ix[, .o, drop = FALSE]
+    .ex <- .ex[.o]
+    .uq <- unique(.ex)
+    return(list(
+      expr = .uq,
+      row = if (length(.ten)) .ix[1, ] else integer(0),
+      u = if (length(.ten)) .ix[2, ] else integer(0),
+      r = if (length(.ten)) .ix[3, ] else integer(0),
+      val = match(.ex, .uq) - 1L,
+      nb = .hb,
+      nh = .nh,
+      nOut = length(outputs)
+    ))
   }
   .terms <- vector("list", length(.vars))
   .jvp <- rep("0", .ns)
@@ -2038,6 +2110,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       PACKAGE = "rxode2"
     )
     on.exit(.Call(`_rxode2_rxAdjJacSetModel`, NULL, 0L, integer(0), integer(0), PACKAGE = "rxode2"), add = TRUE)
+    # its entries' states and second-derivative block (`jacComp$val`, `jacComp$h2`)
+    .h <- jac$h2
+    .Call(
+      `_rxode2_rxAdjJac2SetModel`,
+      as.integer(jac$val),
+      if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
+      as.integer(c(if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L), any(.h$dep))),
+      PACKAGE = "rxode2"
+    )
   }
   .one <- function(x) if (is.data.frame(x) || !is.list(x)) list(as.matrix(x)) else lapply(x, as.matrix)
   if (!is.null(passes)) {
@@ -2118,7 +2199,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       sum(startsWith(.vs, "rx__ojvO_")),
       isTRUE(pairs$hess) && any(startsWith(.vs, "rx__hessO_"))
     ))
-    if (!is.null(pairs$outSeed)) {
+    # pairs$all (a Jacobian companion with a second-derivative block): a pair row for every set of every pass;
+    # pairs$outSeed then holds the output seeds like `passes` (per pass, per set, per subject)
+    if (isTRUE(pairs$all)) {
+      # pairs$seedCover: the output seeds also give their cover (added to the set's cover)
+      .dim[2:4] <- as.integer(c(jac$h2$nh, jac$h2$nOut, if (isTRUE(pairs$seedCover)) 2L else 0L))
+      .seed <- if (!is.null(pairs$outSeed)) {
+        as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) lapply(.one(.s), function(m) as.vector(t(m))))))
+      }
+    } else if (!is.null(pairs$outSeed)) {
       .os <- .one(pairs$outSeed)
       if (
         length(.os) != length(cover) ||
@@ -2151,6 +2240,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (!is.null(pairs)) {
       .pp <- if (is.null(pairs$set)) c(0L, 0L) else as.integer(pairs$set)
       .ps[.pp[1] + 1L] <- .pp[2]
+      if (isTRUE(pairs$all)) .ps[] <- -2L
     }
     .Call(
       `_rxode2_rxAdjSeedKFixedSet`,
@@ -2176,6 +2266,15 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         t(matrix(.g[(.ko[.p] + .k - 1L) * .sz + seq_len(.sz)], as.integer(np), .nsub))
       })
     })
+    # pairs$all: per pass and set, subjects x pairs (a <= b, row-major upper triangle)
+    .npr <- length(.r$pairK) / (.nsub * sum(lengths(passes)))
+    .r$pairK <- if (isTRUE(pairs$all) && .npr >= 1) {
+      lapply(seq_along(passes), function(.p) {
+        lapply(seq_along(passes[[.p]]), function(.k) {
+          t(matrix(.r$pairK[(.ko[.p] + .k - 1L) * .nsub * .npr + seq_len(.nsub * .npr)], .npr, .nsub))
+        })
+      })
+    }
     if (!is.null(vjp)) {
       .r$vjpUsed <- .Call(`_rxode2_rxAdjVjpSetModel`, NULL, 0L, PACKAGE = "rxode2")
     }
