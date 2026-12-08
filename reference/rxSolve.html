@@ -2468,6 +2468,31 @@ output options, and finally internal rxode2 options or compatibility
 options.</p>
     </div>
     <div class="section level2">
+    <h2 id="failed-subjects">Failed subjects<a class="anchor" aria-label="anchor" href="#failed-subjects"></a></h2>
+
+
+
+<p>A subject the solver cannot finish (for example a step it cannot take,
+<code>maxsteps</code> exceeded, or a state that becomes non-finite) has <code>NA</code> for its
+states, and anything computed from them, in every row, and <code>rxSolve()</code> warns
+"some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+converge the inductive linearization" for <code>method = "indLin"</code>). This needs
+an <code>id</code>, <code>sim.id</code> or <code>resetno</code> column in the output to say which subject
+failed; even when every subject fails it is a warning. When the output has
+no such column (one subject, one simulation and no reset that restarts
+time) the failure is an error, "could not solve the system" ("inductive
+linearization did not converge" for <code>method = "indLin"</code>). Some failures are
+errors with or without these columns: a modeled <code>alag()</code>, <code>rate()</code>, <code>dur()</code>
+or <code>f()</code> that gives <code>NA</code>, a model <code>method = "vv"</code> cannot integrate, more
+than <code>maxExtra</code> <code><a href="evid_.html">evid_()</a></code> pushes, and a duration given with a steady-state
+infusion. The per-subject reasons are printed before the warning or error,
+unless the most recent <code><a href="rxode2.html">rxode2()</a></code> compile ran under <code><a href="https://rdrr.io/r/base/message.html" class="external-link">suppressMessages()</a></code>.
+There is no option to return <code>NA</code> rows for a lone subject; solve it together
+with a second subject (for example two rows of <code>params</code>) and keep its rows,
+or catch the error with <code><a href="https://rdrr.io/r/base/conditions.html" class="external-link">tryCatch()</a></code>. A package solving through rxode2's C
+interface gets the same answer from <code>rxDfSolveRefused()</code>.</p>
+    </div>
+    <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>
     <p>"New Scaling and Squaring Algorithm for the Matrix Exponential", by
 Awad H. Al-Mohy and Nicholas J. Higham, August 2009</p>
