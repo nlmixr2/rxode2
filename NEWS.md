@@ -563,6 +563,9 @@
 
 ## Bug fixes
 
+- `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
+  The bundled solver reset both maximum orders to 12 and 5 at every restart, so
+  the values you passed were ignored.  The defaults are unchanged.
 - `liblsoda` now completes a switch between the Adams and BDF methods that it
   decides on the last step of an `lsoda()` call (the step that reaches an
   output time).  Before, the next call reset the switch flag, so the solve
