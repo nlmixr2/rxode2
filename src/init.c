@@ -323,6 +323,7 @@ SEXP _rxode2_rxAdjJacSetModel(SEXP, SEXP, SEXP, SEXP);
 void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, const int *col);
 SEXP _rxode2_rxAdjJac2SetModel(SEXP, SEXP, SEXP);
 void rxode2AdjJac2Set(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
+void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -762,8 +763,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjKeepPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKeep, R_NilValue, R_NilValue));
   SEXP rxode2AdjJacSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJacSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjJac2SetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJac2Set, R_NilValue, R_NilValue));
+  SEXP rxode2AdjKnownRowsPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKnownRows, R_NilValue, R_NilValue));
 
-#define nVec 136
+#define nVec 137
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -901,6 +903,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 133, rxode2AdjKeepPtr);
   SET_VECTOR_ELT(ret, 134, rxode2AdjJacSetPtr);
   SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
+  SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1047,6 +1050,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 133, Rf_mkChar("rxode2AdjKeep"));
   SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjJacSet"));
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
+  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched

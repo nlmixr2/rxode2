@@ -1,0 +1,115 @@
+rxTest({
+  # pair quadratures of the liblsodaadj reversal: sum_o cover_o . d2 x(t_o) / da db over the recorded steps
+  .zm <- function(q = character(0), g = NULL) {
+    .f <- c(
+      depot = "-exp(tka+eka)*depot",
+      central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+    )
+    .st <- names(.f)
+    .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .dp <- function(.e) paste(deparse(.e, width.cutoff = 500L), collapse = "")
+    .eta <- c("eka", "ecl")
+    .tan <- function(.v, .d) if (.v %in% .st) sprintf("s_%s_%s", .v, .d) else if (.v == .d) "1" else "0"
+    .l <- sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta, q), collapse = ", "))
+    .pr <- list()
+    for (.a in seq_along(.eta)) {
+      for (.b in .a:length(.eta)) {
+        .pr[[length(.pr) + 1L]] <- vapply(.ex, function(.e) {
+          .t <- "0"
+          for (.u in c(.st, .eta)) {
+            for (.r in c(.st, .eta)) {
+              .d2 <- D(D(.e, .u), .r)
+              .wa <- .tan(.u, .eta[.a])
+              .wb <- .tan(.r, .eta[.b])
+              if (!identical(.d2, 0) && .wa != "0" && .wb != "0") .t <- sprintf("%s + (%s)*(%s)*(%s)", .t, .dp(.d2), .wa, .wb)
+            }
+          }
+          .t
+        }, "")
+      }
+    }
+    for (.c in .st) {
+      .extra <- if (length(q)) paste0(sprintf(" + %s*(%s)", q, vapply(.pr, function(.p) .p[[.c]], "")), collapse = "") else ""
+      .l <- c(.l, sprintf("d/dt(%s) = %s%s", .c, .f[[.c]], .extra))
+    }
+    for (.e in .eta) {
+      for (.c in .st) {
+        .t <- .dp(D(.ex[[.c]], .e))
+        for (.j in .st) .t <- sprintf("%s + (%s)*s_%s_%s", .t, .dp(D(.ex[[.c]], .j)), .j, .e)
+        .l <- c(.l, sprintf("d/dt(s_%s_%s) = %s", .c, .e, .t))
+      }
+    }
+    paste(.l, collapse = "\n")
+  }
+  .jac <- function(m, x) c(list(model = .rxAdjointVjpModel(m, x$jacComp$text)), x$jacComp[c("row", "col", "val", "h2")])
+
+  test_that("liblsodaadj pair rows equal the quadrature of parameters with the same integrand", {
+    .eta <- c("eka", "ecl")
+    .out <- c(o1 = "log(1 + central^2)*exp(ecl)")
+    .x <- .rxAdjointExpand(.zm(), c(.eta, "tka"), slots = FALSE, jac = FALSE, hvp = .eta, hess = 2L, outputs = .out)
+    expect_false(.x$jac)
+    expect_false(any(grepl("rx__adjFX_", .x$text, fixed = TRUE)))
+    expect_true(length(.x$jacComp$h2$row) > 0L)
+    # the state Jacobian inside both tangent blocks is emitted once
+    expect_lt(max(.x$jacComp$val) + 1L, length(.x$jacComp$row))
+    .m <- rxode2(.x$text)
+    .q <- sprintf("qq%d", 1:3)
+    .xq <- .rxAdjointExpand(.zm(.q), .q, slots = FALSE, jac = FALSE)
+    .mq <- rxode2(.xq$text)
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(c(0.5, 1, 2, 4, 8, 12.5, 16, 24))
+    .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05)
+    set.seed(4)
+    .cv <- lapply(1:2, function(k) cbind(matrix(rnorm(16), 8, 2), matrix(0, 8, 4)))
+    .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st)) - 1L
+    .tan <- cbind(.tan, matrix(-1L, 2, 4))
+    .sd0 <- list(matrix(0, 8, 1), matrix(0, 8, 1))
+    .run <- function(tol, sd) {
+      .rxAdjointSeeded(
+        .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = tol, rtol = tol, passes = list(.cv), jac = .jac(.m, .x),
+        pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(sd))
+      )
+    }
+    .r <- .run(1e-8, .sd0)
+    .rq <- .rxAdjointSeeded(
+      .mq, c(.p, qq1 = 0, qq2 = 0, qq3 = 0), .ev, NULL, .xq$np, method = "liblsodaadj", atol = 1e-8, rtol = 1e-8,
+      passes = list(.cv), jac = .jac(.mq, .xq)
+    )
+    .pk <- do.call(rbind, .r$pairK[[1]])
+    .gq <- do.call(rbind, .rq$grad[[1]])
+    expect_equal(dim(.pk), c(2L, 3L))
+    expect_equal(.pk, .gq, tolerance = 1e-10)
+    # forward second-order sensitivities (first-order of the z model), tight
+    .fw <- rxode2(.zm(), calcSens = .eta)
+    .s <- as.data.frame(rxSolve(.fw, .p, .ev, method = "liblsoda", atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+    .s <- .s[match(c(0.5, 1, 2, 4, 8, 12.5, 16, 24), .s$time), ]
+    .ref <- function(k, a, b) {
+      sum(.cv[[k]][, 1] * .s[[sprintf("rx__sens_s_depot_%s_BY_%s__", a, b)]]) +
+        sum(.cv[[k]][, 2] * .s[[sprintf("rx__sens_s_central_%s_BY_%s__", a, b)]])
+    }
+    .rt <- do.call(rbind, .run(1e-11, .sd0)$pairK[[1]])
+    for (k in 1:2) {
+      expect_equal(.rt[k, ], c(.ref(k, "eka", "eka"), .ref(k, "eka", "ecl"), .ref(k, "ecl", "ecl")), tolerance = 1e-7)
+    }
+    # output seeds add sum_o seed_o D2 G[W_a, W_b]
+    .sd <- list(matrix(rnorm(8), 8, 1), matrix(rnorm(8), 8, 1))
+    .ro <- do.call(rbind, .run(1e-8, .sd)$pairK[[1]]) - .pk
+    .z <- as.data.frame(rxSolve(.m, .p, .ev, method = "liblsoda", atol = 1e-8, rtol = 1e-8))
+    .z <- .z[match(c(0.5, 1, 2, 4, 8, 12.5, 16, 24), .z$time), ]
+    .g <- quote(log(1 + central^2) * exp(ecl))
+    .e <- c(as.list(.p), as.list(.z))
+    .gc <- eval(D(.g, "central"), .e)
+    .gcc <- eval(D(D(.g, "central"), "central"), .e)
+    .gce <- eval(D(D(.g, "central"), "ecl"), .e)
+    .gee <- eval(D(D(.g, "ecl"), "ecl"), .e)
+    .want <- function(sd) {
+      c(
+        sum(sd * .gcc * .z$s_central_eka^2),
+        sum(sd * (.gcc * .z$s_central_eka * .z$s_central_ecl + .gce * .z$s_central_eka)),
+        sum(sd * (.gcc * .z$s_central_ecl^2 + 2 * .gce * .z$s_central_ecl + .gee))
+      )
+    }
+    expect_equal(.ro[1, ], .want(.sd[[1]][, 1]), tolerance = 1e-9)
+    expect_equal(.ro[2, ], .want(.sd[[2]][, 1]), tolerance = 1e-9)
+    expect_true(is.finite(.gc[1]))
+  })
+})

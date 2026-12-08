@@ -95,8 +95,25 @@ struct lsAdjTlsT {
   std::vector<double> curIt;            // the running corrector's iterates
   int curN = 0, curMiter = 0;
   bool passes = false;                  // record the corrector passes (a seeded solve, or the debugging switch)
+  // known rows of a set of the next pass (rxode2AdjKnownRows): w[knDst[b * knM + i]] = sum_k knCoef[b * knPrev + k]
+  // (the previous pass's set k's w)[knSrc[b * knM + i]]
+  int knSet = -1, knBlk = 0, knM = 0, knPrev = 0;
+  std::vector<int> knDst, knSrc; std::vector<double> knCoef;
 };
 static thread_local lsAdjTlsT lsAdjTls;
+// From the K-set callback, for set `set` of the pass it is about to return: the costate rows dst (nBlk x m states)
+// are not integrated; they are the combination coef (nBlk x nPrev) of the previous pass's sets' rows src (the
+// S blocks of the final FOCEI sweep are combinations of the x adjoints already swept).  The engine takes their
+// per-step solves from the previous pass; nBlk <= 0 clears.  liblsodaadj's small-block reversal only: another
+// engine ignores it, so the set's cover must hold those rows' seeds as well.
+extern "C" void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev) {
+  lsAdjTlsT &T = lsAdjTls;
+  T.knSet = -1; T.knBlk = 0;
+  if (nBlk <= 0 || m <= 0 || nPrev <= 0 || dst == NULL || src == NULL || coef == NULL) return;
+  T.knSet = set; T.knBlk = nBlk; T.knM = m; T.knPrev = nPrev;
+  T.knDst.assign(dst, dst + (size_t)nBlk * m); T.knSrc.assign(src, src + (size_t)nBlk * m);
+  T.knCoef.assign(coef, coef + (size_t)nBlk * nPrev);
+}
 
 // the corrector's function evaluations of the step being tried (a new corrector, m = 0, drops the last one's)
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
@@ -316,6 +333,21 @@ struct lsAdjSp {
   // the Jacobian entries at (t, y): entry k at J()[k]; the second-derivative states follow at H2()
   const double *J() const { return out.data() + nB; }
   const double *H2() const { return out.data() + nB + nJ; }
+  // a later pass over the same steps reads a step's Jacobian states and block inverses back
+  std::vector<double> snJ, snF; std::vector<int> snFac; std::vector<char> snOk; int fAll = 0;
+  void snapInit(size_t nStep) { fAll = (int)Fm.size(); snJ.resize(nStep * nJ); snF.resize(nStep * fAll); snFac.resize(nStep * blk.size()); snOk.assign(nStep, 0); }
+  void snapSave(size_t n) {
+    std::copy(out.begin() + nB, out.begin() + nB + nJ, snJ.begin() + n * nJ);
+    std::copy(Fm.begin(), Fm.end(), snF.begin() + n * fAll);
+    for (size_t b = 0; b < blk.size(); ++b) snFac[n * blk.size() + b] = (int)(fac[b] - Fm.data());
+    snOk[n] = 1;
+  }
+  void snapLoad(size_t n, double hl_) {
+    hl = hl_;
+    std::copy(snJ.begin() + n * nJ, snJ.begin() + (n + 1) * nJ, out.begin() + nB);
+    std::copy(snF.begin() + n * fAll, snF.begin() + (n + 1) * fAll, Fm.begin());
+    for (size_t b = 0; b < blk.size(); ++b) fac[b] = Fm.data() + snFac[n * blk.size() + b];
+  }
   // the dense J (nBase x nBase) and F_p (nBase x np) of the last eval
   void dense(std::vector<double> &fx, std::vector<double> &fp, int nBase) const {
     fx.assign((size_t)nBase * nBase, 0.0); fp.assign((size_t)nBase * np, 0.0);
@@ -431,8 +463,9 @@ struct lsAdjPr {
   bool on = false;
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
-  std::vector<int> dOff, dList;   // the directions with a tangent in variable v
-  std::vector<double> G, Gi, W;   // G: npr x max(nB, nOut) of the last fill; Gi: the initial values'
+  std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
+  std::vector<double> W, M, P;
+  std::vector<char> mOn;
   bool init(const lsAdjSp &sp, int nRec) {
     const rk4sAdjSt &A = rk4sAdj();
     for (int t : A.pairTan) if (t >= nRec) return false;
@@ -452,15 +485,25 @@ struct lsAdjPr {
       for (int d = 0; d < nDir; ++d) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) dList.push_back(d);
       dOff[v + 1] = (int)dList.size();
     }
-    G.assign((size_t)npr * std::max(nB, nOut), 0.0); W.assign((size_t)nDir * nVar, 1.0);
+    vOff.assign(nDir + 1, 0);
+    for (int d = 0; d < nDir; ++d) {
+      for (int v = 0; v < nVar; ++v) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) vList.push_back(v);
+      vOff[d + 1] = (int)vList.size();
+    }
+    W.assign((size_t)nDir * nVar, 1.0); M.assign((size_t)nVar * nVar, 0.0); P.assign((size_t)nDir * nVar, 0.0); mOn.assign((size_t)nVar * nVar, 0);
     return on = true;
   }
-  // G[pair * nRow + row - row0] for the entries [ea, eb) at the state y (its tangents), H the companion's states
-  void fill(const double *H, const double *y, int ea, int eb, int row0, int nRow, std::vector<double> &Gv) {
-    std::fill(Gv.begin(), Gv.begin() + (size_t)npr * nRow, 0.0);
+  // the tangents at the state y: W[d][v] (the parameter components stay 1 where they are set)
+  void setW(const double *y) {
     for (int d = 0; d < nDir; ++d) for (int v = 0; v < nB; ++v) { const int ti = tan[(size_t)d * nB + v]; W[(size_t)d * nVar + v] = ti >= 0 ? y[ti] : 0.0; }
-    for (int e = ea; e < eb; ++e) {
-      const int *q = h2 + 4 * e; const int i = q[0] - row0, u = q[1], r = q[2];
+  }
+  // Several sets on one step: the equations' g_ab = D2F[W_a, W_b] once (G[pair * nB + row]), then one dot product
+  // per set and pair (fillG, addG); a single set contracts the rows with its w first (quad)
+  std::vector<double> G;
+  void fillG(const double *H) {
+    G.assign((size_t)npr * nB, 0.0);
+    for (int e = 0; e < e1; ++e) {
+      const int *q = h2 + 4 * e; const int i = q[0], u = q[1], r = q[2];
       const double T = H[q[3]];
       if (T == 0.0) continue;
       for (int xa = dOff[u]; xa < dOff[u + 1]; ++xa) {
@@ -468,18 +511,47 @@ struct lsAdjPr {
         for (int xb = (u == r ? xa : dOff[r]); xb < dOff[r + 1]; ++xb) {
           const int db = dList[xb];
           const double v = ta * W[(size_t)db * nVar + r];
-          Gv[(size_t)(da <= db ? rk4sPairK(da, db, nDir) : rk4sPairK(db, da, nDir)) * nRow + i] += (u != r && da == db) ? 2.0 * v : v;
+          G[(size_t)(da <= db ? rk4sPairK(da, db, nDir) : rk4sPairK(db, da, nDir)) * nB + i] += (u != r && da == db) ? 2.0 * v : v;
         }
       }
     }
   }
-  // row[pair] += sc * sum_i w[i] G[pair][i] over the rows ac (NULL: 0 .. n - 1)
-  void add(double *row, double sc, const double *w, const int *ac, int n, int nRow, const std::vector<double> &Gv) const {
+  void addG(double *row, double sc, const double *w, const int *ac, int na) const {
     for (int k = 0; k < npr; ++k) {
-      const double *g = &Gv[(size_t)k * nRow]; double sm = 0.0;
-      if (ac != NULL) { for (int ci = 0; ci < n; ++ci) if (ac[ci] < nRow) sm += w[ac[ci]] * g[ac[ci]]; }
-      else for (int i = 0; i < n; ++i) sm += w[i] * g[i];
+      const double *g = &G[(size_t)k * nB]; double sm = 0.0;
+      for (int ci = 0; ci < na; ++ci) sm += w[ac[ci]] * g[ac[ci]];
       row[k] += sc * sm;
+    }
+  }
+  // row[pair (a, b)] += sc * W_a' M W_b, M = sum_i w[i - row0] D2(row i) over the entries [ea, eb) (H: the companion's
+  // states at the point of setW): the rows are contracted with w first, then the directions
+  void quad(double *row, double sc, const double *w, int ea, int eb, int row0, const double *H) {
+    mU.clear();
+    for (int e = ea; e < eb; ++e) {
+      const int *q = h2 + 4 * e;
+      const double wi = w[q[0] - row0];
+      if (wi == 0.0) continue;
+      const double T = H[q[3]];
+      if (T == 0.0) continue;
+      const size_t k = (size_t)q[1] * nVar + q[2];
+      if (!mOn[k]) { mOn[k] = 1; M[k] = 0.0; mU.push_back((int)k); }
+      M[k] += wi * T;
+    }
+    if (mU.empty()) return;
+    std::fill(P.begin(), P.end(), 0.0);
+    for (int k : mU) {
+      const int u = k / nVar, r = k % nVar; const double m = M[k];
+      mOn[k] = 0;
+      for (int x = dOff[r]; x < dOff[r + 1]; ++x) { const int d = dList[x]; P[(size_t)d * nVar + u] += m * W[(size_t)d * nVar + r]; }
+      if (u != r) for (int x = dOff[u]; x < dOff[u + 1]; ++x) { const int d = dList[x]; P[(size_t)d * nVar + r] += m * W[(size_t)d * nVar + u]; }
+    }
+    for (int a = 0, k = 0; a < nDir; ++a) {
+      const double *Wa = &W[(size_t)a * nVar];
+      for (int b2 = a; b2 < nDir; ++b2, ++k) {
+        const double *Pb = &P[(size_t)b2 * nVar]; double sm = 0.0;
+        for (int x = vOff[a]; x < vOff[a + 1]; ++x) sm += Wa[vList[x]] * Pb[vList[x]];
+        row[k] += sc * sm;
+      }
     }
   }
 };
@@ -557,6 +629,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
   T.nbase = nBase;
+  T.knSet = -1; T.knBlk = 0;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
   T.ind = ind;
   ind_liblsoda0(rx, op, opt, solveid, c_dydt_ll, u_inis);
@@ -795,7 +868,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rk4sPairCtx lsPc; lsPc.all = lsPc.done = pr.on;
   double *prCur = NULL;                // the pair row of the set being transposed
   std::vector<double *> prK;           // the sets' pair rows of the pass (empty: none)
-  bool prBad = false;
+  bool prBad = false, prShared = false;
   std::vector<int> lsUns;
   double lsXexMin = 0.0;   // the most negative h J_cc over the steps transposed as executed (the check's gate)
   if (!lsSeeded && !lsForce) {
@@ -843,13 +916,25 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   bool spBad = false;   // a singular block: the subject's gradients are NA
   // the rule: is the prepared step transposed as executed
   auto ruleExec = [&](long) -> bool { return lsMode == 0 && !lsUns.empty(); };
+  bool snapUse = false; // K-set passes: keep each step's Jacobian states and inverses for the next pass
+  // the previous pass's per-step solves (per step and set, the companion's states) and segment-head rows 1, 2;
+  // knW the known rows of the set being transposed (none: NULL)
+  std::vector<double> wPrev, wNow, hPrev, hNow;
+  // (a step transposed as executed has no single solve: the sets' whole costates before it are kept instead)
+  std::vector<std::vector<double> > ePrev, eNow; std::vector<int> ePrevAt, eNowAt;
+  int kPrev = 0; long execPrev = -1;
+  const std::vector<int> *knRows = NULL; const double *knWsrc = NULL; int knSetNow = -1;
   auto stepPrep = [&](size_t n) {
     const lsAdjStep &st = LSs[n];
     lsUns.clear();
     const double aLim = lsAdjStabLimit(st.nq, st.el);
     if (sp.on) {   // one companion call, the block inverses; the dense lhs only for a modeled infusion's duals
-      sp.eval(st.tn, st.y.data());
-      if (!sp.factor(st.h * st.el[1])) spBad = true;
+      if (snapUse && sp.snOk[n] && prK.empty()) sp.snapLoad(n, st.h * st.el[1]);
+      else {
+        sp.eval(st.tn, st.y.data());
+        if (!sp.factor(st.h * st.el[1])) spBad = true;
+        else if (snapUse) sp.snapSave(n);
+      }
       if (R_FINITE(aLim)) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0 && st.h * sp.J()[sp.diagK[c]] < -aLim) lsUns.push_back(c);
       if (lsMode == 0 && st.meth == 1) {   // an Adams step (BDF damps what it does not resolve): a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of its scalar step above P1)
         for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) {
@@ -874,6 +959,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   for (size_t c = 0; c < actAll.size(); ++c) actAll[c] = (int)c;
   if (sp.on) { blkAll.resize(sp.blk.size()); for (size_t b = 0; b < sp.blk.size(); ++b) blkAll[b] = (int)b; }
   std::vector<double> p1F(nBase, 0.0);
+  double *wStore = NULL;   // where stepApply keeps the set's solve of the step
   std::fill(adjAcor.begin(), adjAcor.end(), 0.0); std::fill(w.begin(), w.end(), 0.0);
   auto stepApply = [&](size_t n, double *lam, int na, const int *ac, const std::vector<int> &bk, std::vector<double> &mu) {
     const lsAdjStep &st = LSs[n];
@@ -888,10 +974,22 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int j = 1; j <= nq + 1; ++j) { const double *lamj = lam + (size_t)j * na; const double ej = st.el[j]; for (int ci = 0; ci < na; ++ci) aA[ac[ci]] += ej * lamj[ci]; }
     double *p1 = lam + (size_t)1 * na, *p2 = lam + (size_t)2 * na;
     if (sp.on) {
+      if (knRows != NULL) {   // the known rows' solves first: the integrated blocks read them through their couplings
+        const lsAdjTlsT &Tk = lsAdjTls;
+        const double *wp = &wPrev[n * (size_t)kPrev * sp.nB];
+        for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) {
+          double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
+          for (int k = 0; k < kPrev; ++k) { const double cf = Tk.knCoef[(size_t)b * kPrev + k]; if (cf != 0.0) v += cf * wp[(size_t)k * sp.nB + sI]; }
+          wv[Tk.knDst[(size_t)b * Tk.knM + i]] = v;
+        }
+      }
       sp.solve(aA, wv, bk);
       sp.prod(h, wv, p1F.data(), mu.data(), ac, na);
-      if (prCur != NULL) pr.add(prCur, h, wv, ac, na, pr.nB, pr.G);
+      if (knRows != NULL) { sp.prod(h, wv, p1F.data(), mu.data(), knRows->data(), (int)knRows->size()); for (int c : *knRows) p1F[c] = 0.0; }
+      if (prCur != NULL) { if (prShared) pr.addG(prCur, h, wv, ac, na); else pr.quad(prCur, h, wv, 0, pr.e1, 0, sp.H2()); }
       for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p1[ci] += p1F[c]; p1F[c] = 0.0; }
+      if (wStore != NULL) std::copy(wv, wv + sp.nB, wStore);
+      if (knRows != NULL) for (int c : *knRows) wv[c] = 0.0;
     } else {
       for (int c = 0; c < nBase; ++c) wv[c] = aA[c];
       if (nBase > 0) luSolveT(Pmat.data(), nBase, piv.data(), wv);
@@ -954,7 +1052,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (!prK.empty()) {   // the pair forcing at the pass's iterate
         const double *yk = &st.it[(size_t)k * nBase];
         if (fxOff >= 0) sp.eval(st.tn, yk);
-        pr.fill(sp.H2(), yk, 0, pr.e1, 0, pr.nB, pr.G);
+        pr.setW(yk);
       }
       for (int ks = 0; ks < nSet; ++ks) {
         double *a = exA[ks].data(), *pred = exPred[ks].data(), *m = muP[ks]->data(), *ws = exW[ks].data();
@@ -963,7 +1061,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double *p1 = &pred[(size_t)1 * nBase], *p2 = &pred[(size_t)2 * nBase];
         for (int b = 0; b < nBase; ++b) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fx[i * nBase + b] * r[i]; exG[b] = h * sm; }
         for (int p = 0; p < np; ++p) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fp[i * np + p] * r[i]; m[p] += h * sm; }
-        if (!prK.empty()) pr.add(prK[ks], h, r, NULL, pr.nB, pr.nB, pr.G);
+        if (!prK.empty()) pr.quad(prK[ks], h, r, 0, pr.e1, 0, sp.H2());
         for (int c = 0; c < nBase; ++c) { p2[c] -= r[c]; ws[c] += r[c]; p1[c] += exG[c]; }
         if (st.chord) { for (int c = 0; c < nBase; ++c) a[c] += (k > 0 ? el1 * exG[c] : 0.0) - r[c]; }
         else if (k > 0) { for (int c = 0; c < nBase; ++c) a[c] = el1 * exG[c]; }
@@ -1037,7 +1135,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // The segment's head, after its steps are transposed: lamFlat -> the costate wSeed of its start state
   // and the events there.
   // the initial values' second derivatives along the pairs: row += w' x0''_ab
-  auto iniPair = [&](const double *w, double *row) { if (row != NULL) pr.add(row, 1.0, w, NULL, pr.nB, pr.nB, pr.Gi); };
+  // (the entries read parameters only: the companion's states of any evaluation hold them)
+  auto iniPair = [&](const double *w, double *row) { if (row != NULL) pr.quad(row, 1.0, w, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2()); };
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
       const lsAdjSeg &Sg = LSg[seg];
       // lamFlat is now the costate of the segment's initial Nordsieck [y0, h0*f(y0)].
@@ -1050,8 +1149,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int p = 0; p < np; ++p) { double s = 0; for (int c = 0; c < nBase; ++c) s += fp0[c * np + p] * lam2[c]; mu[p] += Sg.h0 * s; }
       if (prow != NULL) {
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
-        pr.fill(sp.H2(), Sg.y0.data(), 0, pr.e1, 0, pr.nB, pr.G);
-        pr.add(prow, Sg.h0, lam2, NULL, pr.nB, pr.nB, pr.G);
+        pr.setW(Sg.y0.data());
+        pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
         if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
@@ -1312,8 +1411,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       prK.clear(); prBad = false;
       if (pr.on && lsPc.row != NULL) {
         for (int k = 0; k < nSet; ++k) prK.push_back(lsPc.row + (size_t)k * pr.npr);
-        pr.Gi.assign((size_t)pr.npr * pr.nB, 0.0);
-        if (pr.e3 > pr.e2) { sp.eval(LSg[0].t0, LSg[0].y0.data()); pr.fill(sp.H2(), LSg[0].y0.data(), pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, pr.nB, pr.Gi); }
+        sp.eval(LSg[0].t0, LSg[0].y0.data());
       }
       auto prow = [&](int k) -> double * { return prK.empty() ? NULL : prK[k]; };
       double tReset = R_NegInf;
@@ -1324,9 +1422,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsObs O = obsAt(i, ind->timeThread[ind->ix[i]], getSolve(i));
         const bool rst = atReset(O, tReset);
         if (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL) {   // sum_o seed_o D2G_o[W_a, W_b]
-          sp.eval(O.t, getSolve(i)); pr.fill(sp.H2(), getSolve(i), pr.e1, pr.e2, rk4sAdj().h2Nb, pr.nOut, pr.G);
+          sp.eval(O.t, getSolve(i)); pr.setW(getSolve(i));
           const size_t nObsAll = obsI.size();
-          for (int k = 0; k < nSet; ++k) pr.add(prK[k], 1.0, lsPc.oseed + ((size_t)k * nObsAll + o) * pr.nOut, NULL, pr.nOut, pr.nOut, pr.G);
+          for (int k = 0; k < nSet; ++k) pr.quad(prK[k], 1.0, lsPc.oseed + ((size_t)k * nObsAll + o) * pr.nOut, pr.e1, pr.e2, rk4sAdj().h2Nb, sp.H2());
         }
         for (int k = 0; k < nSet; ++k) {
           for (int c = 0; c < nBase; ++c) wS[c] = cv[k][(size_t)o * nBase + c];
@@ -1345,6 +1443,24 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // the costate of every state its right-hand side reads); a carried costate outside it widens it to all
       std::vector<std::vector<int> > actK(nSet, actAll), bkK(nSet, blkAll);
       std::vector<std::vector<double> > cK(nSet);
+      // K-set passes over the same steps: keep the steps' linearizations and this pass's solves; a set with known
+      // rows (rxode2AdjKnownRows) takes them from the previous pass's
+      lsAdjTlsT &Tk = lsAdjTls;
+      const bool keep = sp.on && lsConv && rk4sAdj().seedKFn != NULL;
+      const long exec0 = nExec;
+      int knK = -1; std::vector<int> knList;
+      if (keep) {
+        snapUse = true;
+        if (sp.snOk.size() != nStep) sp.snapInit(nStep);
+        wNow.assign(nStep * (size_t)nSet * sp.nB, 0.0); hNow.assign(LSg.size() * (size_t)nSet * 2 * sp.nB, 0.0);
+        eNow.clear(); eNowAt.assign(nStep, -1);
+        if (Tk.knSet >= 0 && Tk.knSet < nSet && Tk.knBlk > 0 && Tk.knPrev == kPrev && execPrev >= 0 &&
+            wPrev.size() == nStep * (size_t)kPrev * sp.nB) {
+          knK = Tk.knSet; knList = Tk.knDst;
+          for (int c : Tk.knDst) if (c < 0 || c >= sp.nB) knK = -1;
+          for (int c : Tk.knSrc) if (c < 0 || c >= sp.nB) knK = -1;
+        }
+      }
       if (sp.on && lsConv) {
         std::vector<char> mk(nBase);
         for (int k = 0; k < nSet; ++k) {
@@ -1355,6 +1471,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             ch = false;
             for (int i = 0; i < sp.nB; ++i) if (mk[i])
               for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) if (sp.rw[e].a < sp.nB && !mk[sp.rw[e].a]) { mk[sp.rw[e].a] = 1; ch = true; }
+          }
+          if (k == knK) {   // the known rows are whole blocks, taken out of the integrated ones
+            std::vector<char> kn(sp.nB, 0);
+            for (int c : knList) kn[c] = 1;
+            for (size_t b = 0; b < sp.blk.size() && knK >= 0; ++b)
+              for (int a = 1; a < sp.blk[b].m; ++a) if (kn[sp.node[sp.blk[b].off + a]] != kn[sp.node[sp.blk[b].off]]) knK = -1;
+            if (knK >= 0) for (int c : knList) mk[c] = 0;
           }
           actK[k].clear();
           for (int c = 0; c < sp.nB; ++c) if (mk[c]) actK[k].push_back(c);
@@ -1392,21 +1515,58 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
           if (lsConv) {
             stepPrep((size_t)n);
-            if (!prK.empty()) pr.fill(sp.H2(), LSs[(size_t)n].y.data(), 0, pr.e1, 0, pr.nB, pr.G);
+            if (!prK.empty()) { pr.setW(LSs[(size_t)n].y.data()); prShared = nSet > 1; if (prShared) pr.fillG(sp.H2()); }
             if (ruleExec((long)n)) {
               curP = -1; ++nExec;
               if (sp.on) for (int c = 0; c < nBase; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
               for (int k = 0; k < nSet; ++k) expand(k);
+              if (keep) {
+                eNowAt[(size_t)n] = (int)eNow.size(); eNow.emplace_back();
+                for (int k = 0; k < nSet; ++k) eNow.back().insert(eNow.back().end(), lamK[k].begin(), lamK[k].end());
+              }
+              if (knK >= 0) {   // the known rows' costate before the step: the previous pass's combination
+                const int ei = ePrevAt.size() == nStep ? ePrevAt[(size_t)n] : -1;
+                if (ei < 0) spBad = true;
+                else {
+                  const size_t per = lamK[knK].size(); const double *ep = ePrev[(size_t)ei].data();
+                  for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) for (size_t j = 0; j < nRow; ++j) {
+                    double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
+                    for (int kk = 0; kk < kPrev; ++kk) v += Tk.knCoef[(size_t)b * kPrev + kk] * ep[(size_t)kk * per + j * nBase + sI];
+                    lamK[knK][j * nBase + Tk.knDst[(size_t)b * Tk.knM + i]] = v;
+                  }
+                }
+              }
               stepExec((size_t)n, lamPk.data(), muPk.data(), nSet);
               for (int k = 0; k < nSet; ++k) compress(k);
-            } else { for (int k = 0; k < nSet; ++k) { prCur = prow(k); stepApply((size_t)n, cK[k].data(), (int)actK[k].size(), actK[k].data(), bkK[k], muK[k]); } prCur = NULL; }
+            } else {
+              for (int k = 0; k < nSet; ++k) {
+                prCur = prow(k); knRows = k == knK ? &knList : NULL;
+                wStore = keep ? &wNow[((size_t)n * nSet + k) * sp.nB] : NULL;
+                stepApply((size_t)n, cK[k].data(), (int)actK[k].size(), actK[k].data(), bkK[k], muK[k]);
+              }
+              prCur = NULL; knRows = NULL; wStore = NULL;
+            }
+
           }
           else { for (int k = 0; k < nSet; ++k) expand(k); stepExec((size_t)n, lamPk.data(), muPk.data(), nSet); for (int k = 0; k < nSet; ++k) compress(k); }
         }
         for (int k = 0; k < nSet; ++k) expand(k);
         for (int k = 0; k < nSet; ++k) {
+          if (keep) {   // rows 1, 2 at the segment's head: kept; a set's known rows are the previous pass's combination
+            double *hs = &hNow[((size_t)seg * nSet + k) * 2 * sp.nB];
+            if (k == knK) {
+              const double *hp = &hPrev[(size_t)seg * kPrev * 2 * sp.nB];
+              for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) for (int j = 0; j < 2; ++j) {
+                double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
+                for (int kk = 0; kk < kPrev; ++kk) v += Tk.knCoef[(size_t)b * kPrev + kk] * hp[((size_t)kk * 2 + j) * sp.nB + sI];
+                lamK[k][(size_t)(1 + j) * nBase + Tk.knDst[(size_t)b * Tk.knM + i]] = v;
+              }
+            }
+            for (int j = 0; j < 2; ++j) for (int c = 0; c < sp.nB; ++c) hs[(size_t)j * sp.nB + c] = lamK[k][(size_t)(1 + j) * nBase + c];
+          }
           segHead(seg, lamK[k], carry[k], muK[k], prow(k));
           if (seg == 0) windowIc(carry[k], muK[k], prow(k));
+          else if (k == knK) { for (int c : knList) carry[k][c] = 0.0; }
           else if (actK[k].size() < (size_t)nBase) {
             size_t ci = 0;
             for (int c = 0; c < nBase; ++c) { while (ci < actK[k].size() && actK[k][ci] < c) ++ci; if (carry[k][c] != 0.0 && !(ci < actK[k].size() && actK[k][ci] == c)) { actK[k] = actAll; bkK[k] = blkAll; break; } }
@@ -1424,6 +1584,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
       if (!prK.empty() && (prBad || spBad || ssAtStart)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
+      if (keep) { wPrev.swap(wNow); hPrev.swap(hNow); ePrev.swap(eNow); ePrevAt.swap(eNowAt); kPrev = nSet; execPrev = nExec - exec0; }
+      Tk.knSet = -1; Tk.knBlk = 0;
     };
     // The a-posteriori check (run when `check` is given to .rxAdjointSeeded()).  A subject with steps transposed as executed (past the formula's
     // stability limit on a mode the error control ignores) is checked: the reversal of one unit seed on each x state at
