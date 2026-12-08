@@ -1252,6 +1252,26 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
   return ne;
 }
 
+// The symmetric-grid table from R (kept-pair count, then the table); empty = full grid.
+static std::vector<int> _rxEsSymFromSEXP(SEXP symS) {
+  std::vector<int> sym;
+  if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
+    sym.assign(INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+  }
+  return sym;
+}
+
+// Install a dense layout; a known pruned or differently-symmetric prefix gets
+// a dense entry so later lookups see it.
+static void _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
+  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym);
+  if (add) {
+    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
+    if (e == NULL) (Rf_error)("[eventSensSetPruned]: out of memory");
+  }
+  _rxEsPrInstall(e);
+}
+
 // Register (and install) a model's pruned layout and symmetric-grid table sym
 // (see _rxEsSym; empty = full grid); off = NULL means dense.  A changed layout for a known prefix
 // gets a new entry, the old one is kept (saved shapes may point at it).
@@ -1262,18 +1282,10 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
     (Rf_error)("[eventSensSetPruned]: bad arguments");
   }
   const char *p = CHAR(STRING_ELT(prefix, 0));
-  std::vector<int> sym;
-  if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
-    sym.assign(INTEGER(symS), INTEGER(symS) + Rf_length(symS));
-  }
+  std::vector<int> sym = _rxEsSymFromSEXP(symS);
   rxEsPrEntry *e = _rxEsPrFind(p);
   if (dense) {
-    // a known pruned or differently-symmetric prefix gets a dense entry so later lookups see it
-    if ((e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym)) {
-      e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
-      if (e == NULL) (Rf_error)("[eventSensSetPruned]: out of memory");
-    }
-    _rxEsPrInstall(e);
+    _rxEsPrInstallDense(p, e, sym);
     return R_NilValue;
   }
   int n = Rf_length(off) - 1, nc = Rf_length(cmt);
