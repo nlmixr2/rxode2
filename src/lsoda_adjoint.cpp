@@ -1583,7 +1583,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (!prK.empty()) { pr.setW(LSs[(size_t)n].y.data()); prShared = nSet > 1; if (prShared) pr.fillG(sp.H2()); }
             if (ruleExec((long)n)) {
               curP = -1; ++nExec;
-              if (sp.on) for (int c = 0; c < nBase; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
+              if (sp.on) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
               for (int k = 0; k < nSet; ++k) expand(k);
               if (keep) {
                 eNowAt[(size_t)n] = (int)eNow.size(); eNow.emplace_back();
