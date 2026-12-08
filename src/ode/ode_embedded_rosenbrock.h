@@ -10,7 +10,6 @@ namespace ode {
 
 //!Rosenbrock method with an embedded lower-order error estimate
 class OdeEmbeddedRosenbrock : public OdeEmbedded, protected OdeRosenbrock {
-
     public:
         //!constructs for neq equations, an order-`order` error estimate and nk stages
         OdeEmbeddedRosenbrock (unsigned long neq, int order, int nk) :
