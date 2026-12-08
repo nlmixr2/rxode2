@@ -333,6 +333,7 @@ SEXP _rxode2_rxAdjLsCheckSet(SEXP, SEXP);
 SEXP _rxode2_rxAdjPairFixedGet(void);
 SEXP _rxode2_rxAdjOutHvpFixed(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLayoutOf(SEXP, SEXP);
+SEXP _rxode2_rxAdjAllBaseSet(SEXP);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
 SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
@@ -1291,6 +1292,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjPairFixedGet", (DL_FUNC) &_rxode2_rxAdjPairFixedGet, 0},
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
     {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},
+    {"_rxode2_rxAdjAllBaseSet", (DL_FUNC) &_rxode2_rxAdjAllBaseSet, 1},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},

@@ -798,6 +798,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // A replace (5) or multiply (6) transpose: its value v = F*amt adds
   // mu += lam[c] * dv/dp (amt*dF/dp, times the pre-event y[c] for a multiply),
   // then lam[c] := 0 or *= F*amt.  lhs holds calc_lhs at the event's time.
+  std::vector<std::vector<int> > lsFam;   // lsFam[c]: the pair tangents of c among the solve's states (filled with the pair rows)
   auto lsAdjJumpDf = [&](const lsAdjEv &E, const double *lh, double *w, double *m) {
     int c = E.cmt;
     if (op->adjDfOff >= 0) {
@@ -807,6 +808,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (E.type == 5) w[c] = 0.0;
     else w[c] *= E.factor;
+    // the recorded tangents of c (pair tangents: states of the solve) jump by the same linear map
+    if (!lsFam.empty()) for (int m : lsFam[c]) { if (E.type == 5) w[m] = 0.0; else w[m] *= E.factor; }
   };
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
@@ -984,6 +987,32 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     *fxo = fxD.data(); *fpo = fpD.data();
   };
   lsAdjPr pr; pr.init(sp, nBase);
+  // Pair rows and events.  An event with a state map linear in the state and no dependence on a direction
+  // (a bolus, replace, multiply, a record without a jump) has no second-order term: its tangents jump by the same
+  // map (the forward's event sensitivities), so the costate of every recorded tangent of the compartment is
+  // transposed with it (lsFam).  Records whose first-order transpose
+  // this reversal does not have (ss = 2, compartment off) give NA pair rows.
+  bool prEvBad = false;
+  if (pr.on) {
+    lsFam.assign(nBase, std::vector<int>());
+    for (int c = 0; c < pr.nB; ++c) {
+      std::vector<int> &fm = lsFam[c];
+      for (size_t at = (size_t)-1; at == (size_t)-1 || at < fm.size(); ++at) {
+        const int v = at == (size_t)-1 ? c : fm[at];
+        if (v >= pr.nB) continue;
+        for (int d = 0; d < pr.nDir; ++d) {
+          const int t = pr.tan[(size_t)d * pr.nB + v];
+          if (t >= 0 && t != c && std::find(fm.begin(), fm.end(), t) == fm.end()) fm.push_back(t);
+        }
+      }
+    }
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ev = getEvid(ind, ind->ix[i]);
+      if (isObs(ev) || !isDose(ev)) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
+    }
+  }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
   double *prCur = NULL;                // the pair row of the set being transposed
   std::vector<double *> prK;           // the sets' pair rows of the pass (empty: none)
@@ -1270,7 +1299,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
         pr.setW(Sg.y0.data());
         pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
-        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
+        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8) prBad = true;   // no pair term for a steady state
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
       for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx0[a * nBase + b] * lam2[a]; wSeed[b] = lam1[b] + Sg.h0 * s; }
@@ -1484,7 +1513,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double ti = O.t;
     const double *fxT, *fpT;
     if (O.evAt.empty()) return true;
-    if (prow != NULL) for (const lsAdjEv &E : O.evAt) if (E.type != 0 && E.type != 3) prBad = true;
+    if (prow != NULL) for (const lsAdjEv &E : O.evAt) if (E.type == 8) prBad = true;   // no pair term for a steady state
     evalJ(ti, out, &fxT, &fpT);
     for (size_t e = O.evAt.size(); e-- > 0;) {
       const lsAdjEv &E = O.evAt[e];
@@ -1710,7 +1739,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           inf[0] = (double)nStep; inf[1] = (double)nCh; inf[2] = (double)(nExec - nExec0); inf[3] = (double)nIt;
           inf[4] = lsXexMin; inf[5] = 0.0; inf[6] = 0.0; inf[7] = 0.0; } }
       if (spBad) for (size_t q = 0; q < (size_t)nSet * np; ++q) g[q] = NA_REAL;
-      if (!prK.empty() && (prBad || spBad || ssAtStart)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
+      if (!prK.empty() && (prBad || spBad || prEvBad || ssAtStart)) for (int k = 0; k < nSet; ++k) for (int q = 0; q < pr.npr; ++q) prK[k][q] = NA_REAL;
       prK.clear();
       if (keep) { wPrev.swap(wNow); hPrev.swap(hNow); ePrev.swap(eNow); ePrevAt.swap(eNowAt); kPrev = nSet; execPrev = nExec - exec0; }
       Tk.knSet = -1; Tk.knBlk = 0;

@@ -1,0 +1,234 @@
+rxTest({
+  # Pair rows of the liblsodaadj reversal across event records, against the forward sensitivities of the same
+  # model and data.  The solve is the plain second-order sensitivity model (every state a recorded base state,
+  # `allBase`); the seeds sit on z = (x, dx/deta); the tangents of z are the solve's own first- and second-order
+  # sensitivity states, which the forward's event sensitivities carry across every record.  The reference is
+  # sum_o cover_o . d2 z(t_o) / da db from the third-order forward model.
+  .f <- c(
+    depot = "-exp(tka+eka)*depot",
+    central = "exp(tka+eka)*depot - exp(tcl+ecl-tv)*central*(1 + central/(50 + central))"
+  )
+  .st <- names(.f)
+  .eta <- c("eka", "ecl")
+  .dp <- function(.e) paste(deparse(.e, width.cutoff = 500L), collapse = "")
+  .ex <- lapply(.f, function(.r) parse(text = .r)[[1]])
+  .sn <- function(.x, ...) paste0("rx__sens_", .x, "_BY_", paste(c(...), collapse = "_BY_"), "__")
+  # extra: lines of the base model after its equations (dosing modifiers)
+  .base <- function(extra = character(0)) {
+    paste(
+      c(
+        sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta), collapse = ", ")),
+        sprintf("d/dt(%s) = %s", .st, .f),
+        extra
+      ),
+      collapse = "\n"
+    )
+  }
+  # z as plain states (x, then per eta the tangents of x), the order of the solve's leading states
+  .zText <- function(extra = character(0)) {
+    .l <- c(sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta), collapse = ", ")), sprintf("d/dt(%s) = %s", .st, .f))
+    for (.e in .eta) {
+      for (.c in .st) {
+        .t <- .dp(D(.ex[[.c]], .e))
+        for (.j in .st) {
+          .t <- sprintf("%s + (%s)*rx_as_%s_%s", .t, .dp(D(.ex[[.c]], .j)), .j, .e)
+        }
+        .l <- c(.l, sprintf("d/dt(rx_as_%s_%s) = %s", .c, .e, .t))
+      }
+    }
+    paste(c(.l, extra), collapse = "\n")
+  }
+  .mk <- function(extra = character(0)) {
+    .fw <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta)
+    .fw3 <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta, calcSens3 = .eta)
+    .x <- .rxAdjointExpand(
+      rxModelVars(.zText(extra)),
+      character(0),
+      slots = FALSE,
+      jac = FALSE,
+      hvp = .eta,
+      outputs = c(o1 = "central"),
+      hess = TRUE
+    )
+    .fs <- rxModelVars(.fw)$state
+    .zn <- c(.st, unlist(lapply(.eta, function(.e) .sn(.st, .e))))
+    stopifnot(identical(.fs[seq_along(.zn)], .zn))
+    # tan[d, c]: the solve's state holding the tangent of z state c along eta d
+    .tan <- matrix(-1L, length(.eta), length(.zn))
+    for (.d in seq_along(.eta)) {
+      .tan[.d, seq_along(.st)] <- match(.sn(.st, .eta[.d]), .fs) - 1L
+      for (.l in seq_along(.eta)) {
+        .tan[.d, length(.st) * .l + seq_along(.st)] <- match(.sn(.st, .eta[.l], .eta[.d]), .fs) - 1L
+      }
+    }
+    stopifnot(all(.tan >= 0L))
+    list(
+      fw = .fw,
+      fw3 = .fw3,
+      x = .x,
+      tan = .tan,
+      zn = .zn,
+      jac = c(list(model = .rxAdjointVjpModel(.fw, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+    )
+  }
+  # the reference's state of z component c differentiated along (a, b)
+  .d2 <- function(c, a, b) {
+    .i <- (c - 1L) %/% length(.st)
+    .xs <- .st[(c - 1L) %% length(.st) + 1L]
+    if (.i == 0L) .sn(.xs, a, b) else .sn(.xs, .eta[.i], a, b)
+  }
+  .obsRows <- function(ev) {
+    .e <- as.data.frame(ev)
+    .e$evid == 0
+  }
+  # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
+  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L) {
+    .e <- as.data.frame(ev)
+    .ids <- if ("id" %in% names(.e)) .e$id else rep(1L, nrow(.e))
+    .ob <- split(.e$evid == 0, .ids)
+    .ot <- split(.e$time[.e$evid == 0], .ids[.e$evid == 0])
+    .nz <- length(M$zn)
+    .ns <- length(rxModelVars(M$fw)$state)
+    set.seed(seed)
+    .cv <- lapply(seq_len(K), function(k) {
+      lapply(.ob, function(.o) cbind(matrix(rnorm(sum(.o) * .nz), sum(.o), .nz), matrix(0, sum(.o), .ns - .nz)))
+    })
+    .sd <- lapply(seq_len(K), function(k) lapply(.ob, function(.o) matrix(0, sum(.o), 1)))
+    .r <- .rxAdjointSeeded(
+      M$fw,
+      p,
+      ev,
+      NULL,
+      0L,
+      method = "liblsodaadj",
+      atol = tol,
+      rtol = tol,
+      atolSens = tol,
+      rtolSens = tol,
+      ssAtol = tol,
+      ssRtol = tol,
+      ssAtolSens = tol,
+      ssRtolSens = tol,
+      maxSS = 100000L,
+      cores = cores,
+      passes = list(.cv),
+      jac = M$jac,
+      pairs = list(tan = M$tan, par = seq_along(.eta) - 1L, all = TRUE, outSeed = list(.sd)),
+      allBase = TRUE
+    )
+    .s <- as.data.frame(rxSolve(
+      M$fw3,
+      p,
+      ev,
+      method = "liblsoda",
+      atol = 1e-13,
+      rtol = 1e-13,
+      atolSens = 1e-13,
+      rtolSens = 1e-13,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      ssAtolSens = 1e-13,
+      ssRtolSens = 1e-13,
+      maxSS = 100000L
+    ))
+    .sid <- if ("id" %in% names(.s)) .s$id else rep(1L, nrow(.s))
+    .pr <- list(c(1L, 1L), c(1L, 2L), c(2L, 2L))
+    .ref <- lapply(seq_len(K), function(k) {
+      t(vapply(
+        seq_along(.ob),
+        function(.i) {
+          .si <- .s[.sid == unique(.sid)[.i], , drop = FALSE]
+          # (an EVID 2 record is a row of the solve too)
+          .si <- .si[match(.ot[[.i]], .si$time), , drop = FALSE]
+          stopifnot(!anyNA(.si$time))
+          vapply(
+            .pr,
+            function(.ab) {
+              sum(vapply(
+                seq_len(.nz),
+                function(.c) sum(.cv[[k]][[.i]][, .c] * .si[[.d2(.c, .eta[.ab[1]], .eta[.ab[2]])]]),
+                0
+              ))
+            },
+            0
+          )
+        },
+        numeric(3)
+      ))
+    })
+    list(pair = lapply(seq_len(K), function(k) .r$pairK[[1]][[k]]), ref = .ref, ok = .r$ok)
+  }
+  .expectPairs <- function(r, tolerance = 1e-8) {
+    for (k in seq_along(r$pair)) {
+      expect_true(all(is.finite(r$pair[[k]])))
+      # relative to the largest row entry of the subject
+      .sc <- apply(abs(r$ref[[k]]), 1, max)
+      expect_lt(max(abs(r$pair[[k]] - r$ref[[k]]) / .sc), tolerance)
+    }
+  }
+  .p3 <- data.frame(
+    tka = c(0.3, 0.1, 0.5),
+    tcl = c(1, 1.2, 0.8),
+    tv = 3,
+    eka = c(0.1, -0.2, 0.05),
+    ecl = c(-0.05, 0.15, 0.1)
+  )
+  # three subjects: the record at, between and before observations, and repeated
+  .ev3 <- function(rec) {
+    .tm <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
+    .at <- list(c(4, 12), 3, c(0.5, 7))
+    do.call(rbind, lapply(1:3, function(.i) {
+      .d <- as.data.frame(et(amt = 100, cmt = "depot") |> et(.tm[[.i]]))
+      .d <- .d[, c("time", "evid", "amt", "cmt")]
+      .d$cmt <- ifelse(.d$evid == 0, "central", "depot")
+      .r <- do.call(rbind, lapply(.at[[.i]], rec))
+      .d <- rbind(.d, .r[, names(.d)])
+      .d <- .d[order(.d$time, -.d$evid), ]
+      cbind(id = .i, .d)
+    }))
+  }
+
+  test_that("pair rows without event records beyond a bolus agree with the forward sensitivities (the harness)", {
+    .M <- .mk()
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+  })
+
+  test_that("EVID 2 records (no jump, no solver restart): no pair term", {
+    .M <- .mk()
+    .ev <- .ev3(function(t) data.frame(time = t + c(0, 0.3), evid = 2, amt = 0, cmt = c("central", "depot")))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    # the same rows as the data without those records (they are not solver restarts)
+    .ev0 <- .ev[.ev$evid != 2, ]
+    .r0 <- .run(.M, .p3, .ev0)
+    expect_equal(.r$pair, .r0$pair, tolerance = 1e-9)
+  })
+
+  test_that("replace (EVID 5) and multiply (EVID 6) records: the tangents' costates jump with the compartment", {
+    .M <- .mk()
+    .evM <- .ev3(function(t) data.frame(time = t, evid = 6, amt = 0.6, cmt = "central"))
+    .expectPairs(.run(.M, .p3, .evM))
+    .evR <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 7, cmt = "central"))
+    .expectPairs(.run(.M, .p3, .evR))
+    # both, on both compartments, with a dose at the same time
+    .evB <- .ev3(function(t) {
+      data.frame(time = t, evid = c(6, 5, 1, 6), amt = c(1.5, 20, 30, 0.8), cmt = c("depot", "central", "depot", "central"))
+    })
+    .r <- .run(.M, .p3, .evB)
+    .expectPairs(.r)
+    # 1 and 4 threads: identical
+    .r4 <- .run(.M, .p3, .evB, cores = 4L)
+    expect_identical(.r4$pair, .r$pair)
+  })
+
+  test_that("records the reversal does not transpose give NA pair rows, not numbers", {
+    .M <- .mk()
+    .ev <- et(amt = 100, cmt = "depot") |>
+      et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
+      et(c(1, 4, 8, 12))
+    .r <- .run(.M, .p3[1, ], .ev)
+    expect_true(all(is.na(.r$pair[[1]])))
+  })
+})

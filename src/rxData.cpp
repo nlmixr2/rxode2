@@ -230,6 +230,10 @@ static inline bool rxAdjEngineSlotless(int method) {
 }
 // the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
 // a seeded continuous-adjoint solve
+// .rxAdjointSeeded(allBase = TRUE): a plain model (its sensitivity states included) solved by liblsodaadj with every
+// state a recorded base state, the layout a caller of rxode2AdjLayoutSwap gives from C
+static bool _rxAdjAllBase = false;
+extern "C" SEXP _rxode2_rxAdjAllBaseSet(SEXP on) { _rxAdjAllBase = Rf_asLogical(on) == TRUE; return R_NilValue; }
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
   if (rxAdjContSolve(method)) return true;
@@ -8124,11 +8128,17 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       // bare-primal solve).
       int _lay[RXADJ_LAY_N];
       int _why = 0;
-      int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      int _rc;
+      if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
+        const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
+        const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
+        std::copy(_l, _l + RXADJ_LAY_N, _lay);
+        _rc = 0;
+      } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
-      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
+      if (_rc == 0 && !_rxAdjAllBase && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
         _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
       }
       if (_rc == 2) {

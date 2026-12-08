@@ -17,7 +17,8 @@
   vjpLean = NULL,
   vjpPairX = NULL,
   jac = NULL,
-  check = NULL
+  check = NULL,
+  allBase = FALSE
 )
 }
 \arguments{
@@ -82,6 +83,10 @@ substituted.  With \code{check = NULL} (the default) a subject that needs the ch
 with h J_cc below -100) cannot be verified: it comes back with \code{NA} gradients (\code{ok} 0, info flag 1) and one
 warning that says how many subjects could not be verified.  \code{check = FALSE} returns those unverified values,
 with info flag 2.  Subjects without such steps are never affected.}
+
+\item{allBase}{\code{TRUE}: \code{object} is a plain model solved by \code{"liblsodaadj"} with every state (its sensitivity
+states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
+rows whose tangents are the model's own sensitivity states; \code{np} is then 0 and a cover has one column per state.}
 }
 \value{
 list with \code{grad} (subjects x \code{np}), \code{ok} (1 for a subject the

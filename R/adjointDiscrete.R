@@ -2313,6 +2313,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   costate is zero beyond those states use it.
 #' @param jac list(model, row, col, val, h2): the Jacobian companion (`jacComp`), the small-block reversal of
 #'   `"liblsodaadj"`
+#' @param allBase `TRUE`: `object` is a plain model solved by `"liblsodaadj"` with every state (its sensitivity
+#'   states included) a recorded base state and no parameter of its own, the layout a C caller registers for pair
+#'   rows whose tangents are the model's own sensitivity states; `np` is then 0 and a cover has one column per state.
 #' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
 #'   integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
 #'   model (-1: none), `par` the 0-based parameter index of each eta.  A subject that has steps transposed as
@@ -2372,8 +2375,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   vjpLean = NULL,
   vjpPairX = NULL,
   jac = NULL,
-  check = NULL
+  check = NULL,
+  allBase = FALSE
 ) {
+  if (isTRUE(allBase)) {
+    .Call(`_rxode2_rxAdjAllBaseSet`, TRUE, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjAllBaseSet`, FALSE, PACKAGE = "rxode2"), add = TRUE)
+  }
   if (isFALSE(check)) {
     .Call(`_rxode2_rxAdjLsCheckSet`, FALSE, NULL, PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
@@ -2416,7 +2424,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   # the engine only checks each cover's length: a transposed cover would pass
   .st <- rxModelVars(object)$state
-  .nBase <- sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
+  .nBase <- if (isTRUE(allBase)) length(.st) else sum(!startsWith(.st, "rx__sens_") & !startsWith(.st, "rx__carry_"))
   .allCov <- if (is.null(passes)) cover else unlist(unlist(passes, recursive = FALSE), recursive = FALSE)
   if (any(vapply(.allCov, ncol, integer(1)) != .nBase)) {
     stop(sprintf("each cover needs one column per base state (%d)", .nBase), call. = FALSE)
