@@ -112,4 +112,52 @@ rxTest({
     expect_equal(.ro[2, ], .want(.sd[[2]][, 1]), tolerance = 1e-9)
     expect_true(is.finite(.gc[1]))
   })
+
+  test_that("a parameter only an output reads is carried: first- and second-order rows against finite differences", {
+    .eta <- c("eka", "ecl")
+    .cs <- c(.eta, "base")
+    .out <- c(o1 = "exp(base + ecl)*central/(1 + central)")
+    .x <- .rxAdjointExpand(.zm(), .cs, slots = FALSE, jac = FALSE, hvp = .cs, hess = 2L, outputs = .out)
+    expect_true(any(grepl("param(base)", strsplit(.x$text, "\n", fixed = TRUE)[[1]], fixed = TRUE)))
+    .m <- rxode2(.x$text)
+    expect_true("base" %in% rxModelVars(.m)$params)
+    .tm <- c(0.5, 1, 2, 4, 8, 12.5, 16, 24)
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(.tm)
+    .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05, base = 1.5)
+    set.seed(9)
+    .sd <- matrix(rnorm(8), 8, 1)
+    .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st), c(0L, 0L)) - 1L
+    .tan <- cbind(.tan, matrix(-1L, 3, 4))
+    .r <- .rxAdjointSeeded(
+      .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = 1e-11, rtol = 1e-11, jac = .jac(.m, .x),
+      passes = list(list(matrix(0, 8, 6))),
+      pairs = list(tan = .tan, par = 0:2, all = TRUE, outSeed = list(list(.sd)), seedCover = TRUE)
+    )
+    # Phi(p) = sum_o seed_o G_o(y(t_o; p), p) by tight forward solves
+    .base <- rxode2(paste(strsplit(.zm(), "\n", fixed = TRUE)[[1]][1:3], collapse = "\n"))
+    .phi <- function(d) {
+      .q <- .p
+      .q[.cs] <- .q[.cs] + d
+      .s <- as.data.frame(rxSolve(.base, .q[names(.q) != "base"], .ev, method = "liblsoda", atol = 1e-13, rtol = 1e-13))
+      .c <- .s$central[match(.tm, .s$time)]
+      sum(.sd[, 1] * exp(.q[["base"]] + .q[["ecl"]]) * .c / (1 + .c))
+    }
+    .h <- 1e-3
+    .e <- function(i) {
+      .v <- numeric(3)
+      .v[i] <- .h
+      .v
+    }
+    .g <- vapply(1:3, function(i) (.phi(.e(i)) - .phi(-.e(i))) / (2 * .h), 0)
+    .H <- matrix(0, 3, 3)
+    for (i in 1:3) {
+      for (j in i:3) {
+        .H[i, j] <- (.phi(.e(i) + .e(j)) - .phi(.e(i) - .e(j)) - .phi(.e(j) - .e(i)) + .phi(-.e(i) - .e(j))) / (4 * .h^2)
+      }
+    }
+    expect_equal(as.vector(.r$grad[[1]][[1]]), .g, tolerance = 1e-6)
+    expect_equal(as.vector(.r$pairK[[1]][[1]]), .H[upper.tri(.H, diag = TRUE)][c(1, 2, 4, 3, 5, 6)], tolerance = 1e-5)
+    # an undeclared parameter in a companion stops
+    expect_error(.rxAdjointVjpModel(.m, c(.x$jacComp$text, "d/dt(rx__zz__)=notAParameter")), "does not declare")
+  })
 })

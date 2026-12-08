@@ -540,7 +540,11 @@
   jac = TRUE,
   outputs1 = character(0)
 ) {
-  calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  # (a quadrature parameter may be one only the outputs read)
+  calcSens <- .rxSensVarNames(
+    calcSens,
+    unique(c(.rxParams(object, TRUE), unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))))
+  )
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
   # lines); the dosing modifiers (f/alag/rate/dur) remain as unconditional
   # assignments, each activated only when the data flags that dose.  A numeric
@@ -947,6 +951,15 @@
     .rxAdjointHvpText(.model, .st, hvp, .rxAdjointHvpDep(.model, .st, .iniEnv, .hasIni, hvp), outputs, hess)
   }
   .vjpText <- if (.vjpOn) c(.rxAdjointVjpText(.st, .fxE, .fpE), .hvpText)
+  # a parameter only the outputs (or `hvp`, `calcSens`) name is declared, so the solve and the companion carry it
+  .outPar <- unique(c(
+    hvp,
+    calcSens,
+    unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))
+  ))
+  .mv0 <- rxode2::rxModelVars(object)
+  .outPar <- setdiff(.outPar, c(.mv0$params, .mv0$lhs, .mv0$state, "t", "time", "pi"))
+  .outPar <- if (length(.outPar)) sprintf("param(%s)", paste(.outPar, collapse = ", "))
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
     c(
@@ -959,7 +972,7 @@
   )
   list(
     text = paste(
-      c(.carry$head, .hz$defs, .hz$lines, .carry$tail),
+      c(.carry$head, .outPar, .hz$defs, .hz$lines, .carry$tail),
       collapse = "\n"
     ),
     st = .st,
@@ -1440,6 +1453,14 @@
   .p2 <- rxModelVars(.m)$params
   if (!identical(.p2[seq_along(.par)], .par)) {
     stop("the VJP companion's parameters do not match the model's", call. = FALSE)
+  }
+  # a parameter the model does not declare would be read as 0 by the companion
+  if (length(.p2) > length(.par)) {
+    stop(
+      "the companion reads parameter(s) the model does not declare: ",
+      paste(.p2[-seq_along(.par)], collapse = ", "),
+      call. = FALSE
+    )
   }
   rxDynLoad(.m)
   .m
