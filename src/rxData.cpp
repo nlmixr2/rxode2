@@ -125,6 +125,8 @@ SEXP qassertS(SEXP in, const char *test, const char *what);
 int nPastEvid_global = 0;
 // set when an iterated steady state stops at maxSS without converging (#1749)
 int ssNotConv_global = 0;
+// subjects liblsodaadj solved with dop853s (unstable recorded Adams steps)
+int lsAdjFallback_global = 0;
 
 // The model rxSolve_() locked; released once, by rxSolve_finalize() or
 // rxSolveFree()
@@ -6672,6 +6674,9 @@ List rxSolve_df(const RObject &obj,
   if (ssNotConv_global) {
     warning(_("steady state did not converge within 'maxSS' doses (increase with `rxSolve(..., maxSS=#)`)"));
   }
+  if (lsAdjFallback_global > 0) {
+    warning(_("liblsodaadj solved %d subject(s) with dop853s: their Adams steps were unstable for the adjoint"), lsAdjFallback_global);
+  }
   if (!rxIsNull(rxControl[Rxc_drop])) {
     dat = rxDrop(asCv(rxControl[Rxc_drop], "drop"), dat, asBool(rxControl[Rxc_warnDrop], "warnDrop"));
   }
@@ -7143,6 +7148,7 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   // subjects pushed in between survive until its flush.
   rxSolveWarnReset();
   ssNotConv_global = 0;
+  lsAdjFallback_global = 0;
   par_solve(rx);
 #ifdef rxSolveT
   RSprintf("  Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);

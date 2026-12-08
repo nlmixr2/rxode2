@@ -1024,6 +1024,10 @@
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
 
 ### Sensitivities
+- `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
+  steps are an unstable map for the adjoint (a fast state below `atol`), whose
+  sensitivities were far from the solution's; the solve warns how many
+  subjects fell back.
 - A sensitivity model (`calcSens`) no longer changes the solution of a model
   using `tad0()` or `tafd0()` before the first dose: symengine read them as
   `t - tlast0()` / `t - tfirst0()`, which is `t` instead of 0 there.  They now
