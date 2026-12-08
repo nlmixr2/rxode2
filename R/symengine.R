@@ -1869,23 +1869,109 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   -.a[[which(!.one)]]
 }
 
-## In one symengine sum, replace each pair of terms R*(1-c) and c*R by R, for
-## an indicator c
+.rxSEnumTypes <- c("Integer", "Rational", "RealDouble")
+
+## A sum term split into its numeric coefficient k (a symengine number, 1 when
+## there is none) and the product of its other factors, so t is k*rest
+.rxSEcoefRest <- function(t) {
+  if (symengine::get_type(t) == "Mul") {
+    .fs <- symengine::get_args(t)
+    .num <- vapply(seq_along(.fs), function(.k) symengine::get_type(.fs[[.k]]) %in% .rxSEnumTypes, logical(1))
+    if (sum(.num) == 1L) {
+      .rest <- symengine::S(1L)
+      for (.k in which(!.num)) {
+        .rest <- .rest * .fs[[.k]]
+      }
+      return(list(k = .fs[[which(.num)]], rest = .rest))
+    }
+  }
+  list(k = symengine::S(1L), rest = t)
+}
+
+## The factors of a symengine product (the expression itself when it is not one)
+.rxSEfactors <- function(e) {
+  if (symengine::get_type(e) == "Mul") {
+    .a <- symengine::get_args(e)
+    return(lapply(seq_along(.a), function(.i) .a[[.i]]))
+  }
+  list(e)
+}
+
+## TRUE when the double a - b has no rounding error (Knuth's TwoSum)
+.rxExactDiff <- function(a, b) {
+  .s <- a - b
+  .bb <- .s - a
+  (a - (.s - .bb)) + (-b - .bb) == 0
+}
+
+## The pair k1*R*(1-c) + k2*c*R for the indicator c, as m*R plus what is left
+## of the larger, m being the smaller of k1 and k2 in size, or NULL when the
+## coefficients differ in sign or their double difference is rounded
+.rxSEfoldBlendPair <- function(k1, k2, r, t, target) {
+  .n1 <- as.numeric(symengine::evalf(k1))
+  .n2 <- as.numeric(symengine::evalf(k2))
+  if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
+    return(NULL)
+  }
+  if (
+    !isTRUE(k1 == k2) &&
+      (symengine::get_type(k1) == "RealDouble" || symengine::get_type(k2) == "RealDouble") &&
+      !.rxExactDiff(.n1, .n2)
+  ) {
+    return(NULL)
+  }
+  .m <- if (abs(.n1) <= abs(.n2)) k1 else k2
+  .m * r + (k1 - .m) * t + (k2 - .m) * target
+}
+
+## In one symengine sum, fold each pair of terms k1*R*(1-c) and k2*c*R, for an
+## indicator c and numbers k1, k2 of the same sign, with .rxSEfoldBlendPair():
+## equal k1 and k2 give k1*R; unequal ones come from symengine merging like
+## terms of different blends, so 2*c*a*b + (1-c)*a*b gives a*b + c*a*b (#2125).
+## Repeats until no pair is left, since a fold can expose another.
 .rxSEfoldBlendAdd <- function(e) {
+  repeat {
+    if (symengine::get_type(e) != "Add") {
+      return(e)
+    }
+    .n <- .rxSEfoldBlendAdd1(e)
+    if (isTRUE(.n == e)) {
+      return(e)
+    }
+    e <- .n
+  }
+}
+
+## The partner of sum term .i (k1*t, t holding the factor f = 1-c) among the
+## unused terms, as list(j = its index, new = the folded pair), or NULL
+.rxSEfoldBlendFind <- function(cr, used, i, t, f, c) {
+  .r <- t / f
+  .target <- c * .r
+  for (.j in seq_along(cr)) {
+    if (.j == i || used[.j] || !isTRUE(cr[[.j]]$rest == .target)) {
+      next
+    }
+    .new <- .rxSEfoldBlendPair(cr[[i]]$k, cr[[.j]]$k, .r, t, .target)
+    if (!is.null(.new)) {
+      return(list(j = .j, new = .new))
+    }
+  }
+  NULL
+}
+
+.rxSEfoldBlendAdd1 <- function(e) {
   .a <- symengine::get_args(e)
   .n <- length(.a)
   .used <- logical(.n)
+  .cr <- lapply(seq_len(.n), function(.i) .rxSEcoefRest(.a[[.i]]))
   .ret <- symengine::S(0L)
   .changed <- FALSE
   for (.i in seq_len(.n)) {
     if (.used[.i]) {
       next
     }
-    .t <- .a[[.i]]
-    if (symengine::get_type(.t) != "Mul") {
-      next
-    }
-    .fs <- symengine::get_args(.t)
+    .t <- .cr[[.i]]$rest
+    .fs <- .rxSEfactors(.t)
     for (.k in seq_along(.fs)) {
       .f <- .fs[[.k]]
       .c <- .rxSEcomplement(.f)
@@ -1893,19 +1979,11 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       if (is.null(.c) || !.rxSEisIndicator(.c)) {
         next
       }
-      .r <- .t / .f
-      .target <- .c * .r
-      .found <- FALSE
-      for (.j in seq_len(.n)) {
-        if (.j != .i && !.used[.j] && isTRUE(.a[[.j]] == .target)) {
-          .used[c(.i, .j)] <- TRUE
-          .ret <- .ret + .r
-          .changed <- TRUE
-          .found <- TRUE
-          break
-        }
-      }
-      if (.found) {
+      .p <- .rxSEfoldBlendFind(.cr, .used, .i, .t, .f, .c)
+      if (!is.null(.p)) {
+        .used[c(.i, .p$j)] <- TRUE
+        .ret <- .ret + .p$new
+        .changed <- TRUE
         break
       }
     }

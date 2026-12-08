@@ -1015,6 +1015,9 @@
 
 ### Symbolic translation
 
+- `rxS()` folded no indicator blend whose terms symengine had merged with like
+  terms of another blend; now `2*c*a*b + (1-c)*a*b` becomes `a*b + c*a*b`
+  (#2125).
 - The C translator from rxode2 to symengine text now follows R's precedence
   for `!` (looser than comparisons and arithmetic, so `!a == 1` is
   `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
