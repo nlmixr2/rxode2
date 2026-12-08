@@ -32,7 +32,7 @@ rxTest({
     expect_setequal(.tab$name[.tab$kind == 5L], .named)
   })
 
-  test_that("C has .SE1p, .SE1m, .rxSEzeroD and .rxToSEDualVarFunction", {
+  test_that("C has .SE1p, .SE1m, .rxSEzeroD, .rxToSEDualVarFunction and .rxSEnoArgFunction", {
     expect_true(all(.flag(names(.SE1p), 4L)))
     expect_equal(.tab$p[match(names(.SE1p), .tab$name)], unname(.SE1p))
     expect_true(all(.flag(names(.SE1m), 8L)))
@@ -41,6 +41,7 @@ rxTest({
     expect_setequal(.tab$name[bitwAnd(.tab$flags, 2L) != 0L], .rxSEzeroD)
     expect_true(all(.flag(.rxToSEDualVarFunction, 1L)))
     expect_setequal(.tab$name[bitwAnd(.tab$flags, 1L) != 0L], .rxToSEDualVarFunction)
+    expect_setequal(.tab$name[bitwAnd(.tab$flags, 16L) != 0L], .rxSEnoArgFunction)
   })
 
   test_that("C writes numbers exactly as as.character() does", {

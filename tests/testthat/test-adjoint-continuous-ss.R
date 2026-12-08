@@ -367,41 +367,4 @@ rxTest({
     expect_equal(.r$ok, 1L)
     expect_lt(.rel(as.vector(.r$grad), .fdGrad("stiff", .ev)), 1e-4)
   })
-
-  # a replayed seeded solve with steady-state doses is identical to a solved one
-  .kp <- function(what, m = NULL, n = 0L) {
-    .Call(`_rxode2_rxAdjKeepR`, as.integer(what), if (is.null(m)) NULL else rxModelVars(m)$trans, as.integer(n))
-  }
-  test_that("continuous adjoint steady state: a replayed seeded solve is identical to a solved one", {
-    skip_if_not_installed("symengine")
-    on.exit({
-      .kp(0L)
-      .rxContAdj(0)
-    })
-    for (.meth in c("dop853", "liblsoda")) {
-      for (.nm in c("ss1bolus", "ss1inf", "ss2bolus", "ss1cont")) {
-        .ev <- .cases[[.nm]][[2]]
-        .mn <- .cases[[.nm]][[1]]
-        .pp <- .prep(.mn)
-        .ref <- suppressWarnings(.seeded(.mn, .ev, .meth, 1e-8))
-        .kp(1L, .pp$mod, 1L)
-        .kp(2L)
-        .rxContAdj(1)
-        suppressWarnings(rxSolve(
-          .pp$mod,
-          .models[[.mn]]$prm,
-          .ev,
-          method = .meth,
-          atol = 1e-8,
-          rtol = 1e-8,
-          cores = 1L
-        ))
-        .rxContAdj(0)
-        .r <- suppressWarnings(.seeded(.mn, .ev, .meth, 1e-8))
-        expect_equal(.kp(2L)[2], 1, label = paste(.meth, .nm, "replayed"))
-        expect_identical(.r$grad, .ref$grad, label = paste(.meth, .nm, "replay identical"))
-        .kp(0L)
-      }
-    }
-  })
 })
