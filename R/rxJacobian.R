@@ -126,18 +126,48 @@ rxExpandGrid <- function(x, y, type = 0L) {
   }
   assign("..vars", .pars, envir = model)
   ## .malert("calculate jacobian")
-  rxProgress(dim(.jac)[1])
-  on.exit(.rxProgressExit())
   ## Two passes rather than one.  symengine::D() has to stay serial (this
   ## build has no thread-safe refcounting), but the translation afterwards
   ## does not, and doing it in one batch also pays rxFromSE()'s fixed per-call
   ## cost once instead of once per line.
-  .se <- apply(.jac, 1, function(x) {
+  ## D() of a state's right-hand side by a variable it does not read is zero:
+  ## skip it and assign the structural zero directly
+  .sts <- unique(.jac[, 1L])
+  .fs <- lapply(.sts, function(.s) {
+    .e <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
+    if (inherits(.e, "Basic")) {
+      as.character(symengine::free_symbols(.e))
+    } else if (identical(.e, 0)) {
+      character(0)
+    }
+  })
+  names(.fs) <- .sts
+  .fs <- .fs[.jac[, 1L]]
+  .y <- .rxSEres(.jac[, 2L])
+  .keep <- vapply(
+    seq_along(.fs),
+    function(.k) {
+      is.null(.fs[[.k]]) || .jac[.k, 2L] %in% .fs[[.k]] || .y[.k] %in% .fs[[.k]]
+    },
+    NA
+  )
+  rxProgress(sum(.keep))
+  on.exit(.rxProgressExit())
+  .se <- rep("0", nrow(.jac))
+  .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
     .l <- eval(parse(text = x["line"]))
     rxTick()
     as.character(.l)
   })
-  .ret <- paste0(.jac[, "rx"], "=", .rxFromSEvec(.se))
+  ## a symengine zero (as D() gives), assigned after the kept rows so that, as
+  ## when every row was evaluated in order, the last row of a name wins
+  .zero <- !.keep & !duplicated(.jac[, "sym"], fromLast = TRUE)
+  list2env(
+    setNames(rep(list(symengine::S("0")), sum(.zero)), .jac[.zero, "sym"]),
+    envir = model
+  )
+  .se[.keep] <- .rxFromSEvec(.se[.keep])
+  .ret <- paste0(.jac[, "rx"], "=", .se)
   names(.ret) <- names(.se)
   assign("..jacobian", .ret, envir = model)
   rxProgressStop()
@@ -275,16 +305,24 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .se
 }
 
-# symmetric: keep only d2/(dp dq) with p before q (every kept line references only kept
-# states); delay models keep the full grid for their augmentation.
+# symmetric: keep only d2/(dp dq) with p before q among the second parameters
+# `vars2` (`vars2` a subset of `vars`; a p outside `vars2` has no mirror and is
+# kept), every kept line references only kept states.  Delay models keep the
+# full grid for their augmentation, and so does a proper subset on a model with
+# modeled alag/F/rate/dur or mtime() (as `.rxSensCanPrune()`).
 .rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
-  if (!isTRUE(symmetric) || !identical(vars, vars2) || length(model$..delayedStates)) {
+  if (!isTRUE(symmetric) || !all(vars2 %in% vars) || length(model$..delayedStates)) {
+    return(grd)
+  }
+  ## a proper subset has no event-jump guard of its own (the dense jump slots
+  ## of modeled alag/F/rate/dur and mtime() address the full grid): keep it
+  if (!setequal(vars, vars2) && !.rxSensCanPrune(model, state)) {
     return(grd)
   }
   .n1 <- length(state)
-  .n2 <- length(vars)
   .i <- seq_len(nrow(grd)) - 1L
-  .keep <- (.i %/% .n1) %% .n2 <= .i %/% (.n1 * .n2)
+  .p <- match(vars[(.i %/% .n1) %% length(vars) + 1L], vars2)
+  .keep <- is.na(.p) | .p <= .i %/% (.n1 * length(vars)) + 1L
   grd[.keep, , drop = FALSE] # keeps each row's name in the full grid
 }
 
@@ -499,8 +537,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @param vars Variables for single sensitivity
 #' @param vars2 if present, 2 parameter sensitivity
 #' @param vars3 if present, 3 parameter sensitivity
-#' @param symmetric for 2nd order with `vars2 == vars`, only build each
-#'   unordered pair once (`p` before `q` in `vars`).  The second-order
+#' @param symmetric for 2nd order with `vars2` a subset of `vars`, only build each
+#'   unordered pair of `vars2` once (`p` before `q` in `vars2`; a `p` outside
+#'   `vars2` is kept; a proper subset keeps the full grid for models with modeled
+#'   alag/F/rate/dur or mtime()).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
 #'   delay models.

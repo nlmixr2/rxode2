@@ -2073,7 +2073,8 @@ rxTest({
       expect_gte(nSw, minSwitch) # the intended regime is actually exercised
     }
     # P1: fixed order-1 / fixed step
-    H <- 0.005
+    # order 1 needs a step that passes liblsoda's error test at tol 1e-4
+    H <- 0.001
     selfcheck(p, list(maxordn = 1L, maxords = 1L, hmin = H, hmax = H, hini = H, atol = 1e-4, rtol = 1e-4), 1e-6)
     # P2+P3: variable order + adaptive step, tight tol
     selfcheck(p, list(maxordn = 5L, maxords = 5L, atol = 1e-9, rtol = 1e-9), 1e-6)
