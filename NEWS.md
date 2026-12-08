@@ -2,6 +2,7 @@
 
 ## New features
 
+- The discrete adjoint's forward model z = (x, dx/deta) now covers a random effect in a modeled bioavailability `f()` or lag time `alag()`: `.rxAdjointDoseTangents()` writes the dose jump of the tangent states `dx_j/deta_k` (`dF/deta_k * amt`, and for a lag `-(f(x+) - f(x-)) dalag/deta_k`) as a `splitBolus()` / `splitInfusion()` dose of the tangent state with its own `f()`, so the engine's modeled-`f()` terms give the transposed jumps and the engine itself is unchanged.  Bolus and fixed/modeled-duration infusion records are covered (a lag only for a bolus into a model linear in the states); steady-state doses, fixed-rate infusions and several dosed compartments with such an eta stay with the forward sensitivities.
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
   fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
