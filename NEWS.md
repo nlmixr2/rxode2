@@ -27,6 +27,7 @@
   subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
   them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
   gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
+- Discrete adjoint, one seeded backward sweep: every `s` method (`dop853s`, `rk4s`, `dop5s`, `ros4s`, `radauiia5s`, the composite, `liblsodaadj`) can carry several sets of observation weights through a single backward pass (`rxSolveAdjointSeeded()`, `.rxAdjointSeeded(passes = , method = )`), where the per-observation interface does one sweep per observation.  Existing entry points and results are unchanged.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots

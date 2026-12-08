@@ -467,10 +467,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (x < -a) { grow[c] += log(lsAdjStepRho(st.nq, st.el, x, 10)); unstable = grow[c] > log(lsAdjGrowMax); }
       }
     }
-    if (unstable && rk4sSeedActive()) {   // a seeded solve reverses liblsoda's own steps or declines: no other method
-      rk4sRefuse(op, ind, nBase, np, sensOff, "liblsoda took steps whose exact transpose is unstable (Adams stiffness)");
-      return;
-    }
     if (unstable) {
       rx_solving_options opS = *op;
       opS.stiff = 200;   // dop853s
