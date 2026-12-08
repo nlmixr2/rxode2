@@ -377,4 +377,59 @@ rxTest({
       }
     }
   })
+
+  test_that("a linear covariate interpolates across a record without a value of its own", {
+    # An infusion's stop (t = 8) and an observation with an NA wt (t = 3) have
+    # no wt of their own: inside a step wt is interpolated across them, as it
+    # is just before and after them, so a fixed-step solver evaluating a stage
+    # at their time sees the line through the records with a value.
+    .txt <- "d/dt(cc) = k * wt\nd/dt(inf) = 0"
+    .m <- rxode2(.txt)
+    .d <- data.frame(
+      id = 1L,
+      time = c(0, 2, 3, 4, 6, 10),
+      evid = c(0, 0, 0, 1, 0, 0),
+      amt = c(0, 0, 0, 40, 0, 0),
+      rate = c(0, 0, 0, 10, 0, 0),
+      cmt = c("cc", "cc", "cc", "inf", "cc", "cc"),
+      wt = c(10, 14, NA, 18, 30, 22)
+    )
+    .kt <- c(0, 2, 4, 6, 10)
+    .kw <- c(10, 14, 18, 30, 22)
+    .exact <- function(t) {
+      vapply(
+        t,
+        function(.t) {
+          stats::integrate(stats::approxfun(.kt, .kw), 0, .t, rel.tol = 1e-13)$value
+        },
+        numeric(1)
+      )
+    }
+    for (.method in c("rk4", "ros4", "ros6", "radauiia5", "dop853", "liblsoda")) {
+      .s <- rxSolve(
+        .m,
+        .d,
+        params = c(k = 1),
+        method = .method,
+        covsInterpolation = "linear",
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+      expect_equal(.s$cc, .exact(.s$time), tolerance = 1e-9, label = .method)
+    }
+    for (.method in c("rk4s", "ros4s", "ros6s", "radauiia5s", "dop853s")) {
+      .s <- rxSolveAdjointRk4(
+        .txt,
+        .d,
+        params = c(k = 1),
+        calcSens = "k",
+        method = .method,
+        covsInterpolation = "linear",
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+      expect_equal(.s$cc, .exact(.s$time), tolerance = 1e-9, label = .method)
+      expect_equal(.s$rx__sens_cc_BY_k__, .exact(.s$time), tolerance = 1e-9, label = .method)
+    }
+  })
 })
