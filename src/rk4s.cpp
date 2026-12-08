@@ -10,6 +10,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
 #include "rk4sBlk.h"
+#include "dop853Tab.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
@@ -429,6 +430,9 @@ struct rksTableau { int s; int adaptive; int errOrder;
                     // non-autonomous Rosenbrock: stage i reads f at t + c_i h and adds
                     // h rd_i df/dt(t, y) to its right-hand side (rd = 0: autonomous form)
                     double rd[36];
+                    // rosenbrock=1 with rosAdapt=1: the last stage vector g_s is the embedded error estimate (Rodas)
+                    int rosAdapt;
+                    int dopCtl;   // dop853: the plain solver's error estimate and controller
                     // implicitRK=1: fully-implicit RK (Radau IIA).  A is the FULL
                     // s x s coefficient matrix; k_i = f(y + h sum_j A_ij k_j) solved
                     // by Newton; y_new = y + h sum_i b_i k_i.  Exact adjoint needs
@@ -486,7 +490,7 @@ static void rksTableauDop5(rksTableau &T) {
 // controller's (yhigh - ylow) equal h*sum er_j k_j (the DOP853 5th-order error).
 // Nodes c are the A row sums (consistent explicit RK).
 static void rksTableauDop853(rksTableau &T) {
-  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7;
+  const int s = 12; T.s = s; T.adaptive = 1; T.errOrder = 7; T.dopCtl = 1;
   double *A = T.A;
   A[1*s+0]=5.26001519587677318785587544488E-2;
   A[2*s+0]=1.97250569845378994544595329183E-2; A[2*s+1]=5.91751709536136983633785987549E-2;
@@ -634,7 +638,7 @@ static void rksTableauF78(rksTableau &T) {
 // solution by local extrapolation (m6 = 1, and stage-6 argument u6 = u5 + g5).
 // Non-autonomous: stage times c and df/dt weights rd as ros4 (rxRosenbrock4).
 static void rksTableauRos4(rksTableau &T) {
-  const int s = 6; T.s = s; T.rosenbrock = 1; T.gamma = 0.25;
+  const int s = 6; T.s = s; T.rosenbrock = 1; T.gamma = 0.25; T.rosAdapt = 1; T.errOrder = 3;
   double *A = T.A, *G = T.gam;
   double a21=1.544, a31=0.9466785280815826, a32=0.2557011698983284,
          a41=3.314825187068521, a42=2.896124015972201, a43=0.9986419139977817,
@@ -7511,6 +7515,7 @@ struct rk4s_rec {
                              // &a[(n*s + i)*nq] (homogeneous) or &a[aOff[n] + i*nq] (composite)
   std::vector<double> J;     // Rosenbrock only: frozen df/dy per step (nq*nq)
   std::vector<double> k;     // Rosenbrock only: forward stage vectors k_i (s*nq)
+  double hNext = 0.0;        // adaptive Rosenbrock: the step the previous interval predicted
   // -- composite (AutoSwitch) only: per-step method + offsets (variable s per step) --
   int composite = 0;
   std::vector<int> method;   // per-step method code (rksGetTableau input)
@@ -7656,6 +7661,53 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
   }
 }
 
+// .rxOneStepCtl(TRUE): ros4s steps by its embedded error (off: the fixed step hmin / 0.01), dop853s by dop853's own
+// controller (error combination, step limits, initial step), the other adaptive methods carry the predicted step
+// across intervals; off (the default) keeps every one-step driver as it was
+static int rk4sCtlOn = 0;
+static thread_local rxStepKeeper *rk4sKeep = NULL;   // dop853's step keeper for this subject's solve (option on)
+extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
+  const int old = rk4sCtlOn;
+  if (onS != R_NilValue) rk4sCtlOn = Rf_asInteger(onS) > 0 ? Rf_asInteger(onS) : 0;   // 2: dop853s without the stability cap
+  return Rf_ScalarLogical(old);
+}
+
+// dop853's initial step (hinit of src/dop853.c): f0 = f(t, y), tmp / f1 scratch
+static inline double rks_hinit(t_dydt dydt, int *neq, int n, double t, const double *y, const double *f0,
+                               double *yy1, double *f1, int sign, double hmax, double atol, double rtol) {
+  double dnf = 0.0, dny = 0.0;
+  for (int i = 0; i < n; ++i) { double sk = atol + rtol * fabs(y[i]); double a = f0[i] / sk, b = y[i] / sk; dnf += a * a; dny += b * b; }
+  double h = (dnf <= 1e-10 || dny <= 1e-10) ? 1e-6 : sqrt(dny / dnf) * 0.01;
+  if (h > hmax) h = hmax;
+  h *= sign;
+  for (int i = 0; i < n; ++i) yy1[i] = y[i] + h * f0[i];
+  dydt(neq, t + h, yy1, f1);
+  double der2 = 0.0;
+  for (int i = 0; i < n; ++i) { double sk = atol + rtol * fabs(y[i]); double a = (f1[i] - f0[i]) / sk; der2 += a * a; }
+  der2 = sqrt(der2) / h;
+  double der12 = fmax(fabs(der2), sqrt(dnf));
+  double h1 = der12 <= 1e-15 ? fmax(1e-6, fabs(h) * 1e-3) : pow(0.01 / der12, 1.0 / 8.0);
+  h = fmin(100.0 * fabs(h), fmin(h1, hmax));
+  return h;
+}
+// dop853's error norm of one trial step: the 5th-order error estimate combined with the 3rd-order one (dopcor);
+// kbuf holds the 12 stage vectors, yhigh the new state
+static inline double rks_dop853_err(const rksTableau &T, int n, double h, const double *y, const double *kbuf,
+                                    const double *yhigh, double atol, double rtol) {
+  const double *k1 = kbuf, *k9 = kbuf + 8 * (size_t)n, *k12 = kbuf + 11 * (size_t)n;
+  double e5 = 0.0, e3 = 0.0;
+  for (int m = 0; m < n; ++m) {
+    double sk = atol + rtol * fmax(fabs(y[m]), fabs(yhigh[m]));
+    double inc = 0.0, er = 0.0;
+    for (int i = 0; i < 12; ++i) { double k = kbuf[(size_t)i * n + m]; inc += T.b[i] * k; er += (T.b[i] - T.bhat[i]) * k; }
+    double r3 = (inc - DOP853_BHH[0] * k1[m] - DOP853_BHH[1] * k9[m] - DOP853_BHH[2] * k12[m]) / sk, r5 = er / sk;
+    e3 += r3 * r3; e5 += r5 * r5;
+  }
+  double deno = e5 + 0.01 * e3;
+  if (deno <= 0.0) deno = 1.0;
+  deno *= (double)n;
+  return fabs(h) * e5 * (deno > 1.0 / DBL_MAX ? sqrt(1.0 / deno) : 1.0 / sqrt(deno));
+}
 // One trial step of an adaptive embedded pair: compute all stages a_i (into
 // `stages`) and k_i (into `kbuf`), the high-order (b) and low-order (bhat)
 // solutions, and return the scaled error norm.  Does NOT advance y.
@@ -7783,13 +7835,17 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
   double dt = op->H0 > 0 ? op->H0 : span / 100.0; if (dt <= 0.0) dt = span / 100.0;
   dt = sign * dt;
   const double MAGIC = 0.7071067811865476e-300, STABSAFE = 0.85;
-  const double hcap = T.stabRe > 0.0 ? STABSAFE * T.stabRe : 0.0;  // real-axis bound on |h lam|
-  const size_t P = 4 + 2 * (size_t)nAll;                              // persistent prefix
+  const double hcap = (T.stabRe > 0.0 && !(rk4sCtlOn == 2 && T.dopCtl)) ? STABSAFE * T.stabRe : 0.0;  // real-axis bound on |h lam|
+  const size_t P = 5 + 2 * (size_t)nAll;                              // persistent prefix: magic, |lam|, arg, pr, hNext, v, u
   if (scratch.size() < P + (size_t)(2 * s + 4) * nAll) scratch.resize(P + (size_t)(2 * s + 4) * nAll);
-  double *pre = scratch.data(), *v = pre + 4, *u = v + nAll;
+  double *pre = scratch.data(), *v = pre + 5, *u = v + nAll;
   double *stages = pre + P, *kbuf = stages + s * nAll,
          *yhigh = kbuf + s * nAll, *ylow = yhigh + nAll, *ytmp = ylow + nAll, *f1 = ytmp + nAll;
   const int nE = nAll;
+  // the next step the previous interval predicted (dop853 keeps it across intervals as well);
+  // without it every interval would restart from span / 100 and climb back at 5x per step
+  const bool dopC = rk4sCtlOn && T.dopCtl;
+  const double hCarry = (rk4sCtlOn && !dopC && pre[0] == MAGIC && R_FINITE(pre[4]) && pre[4] > 0.0) ? pre[4] : 0.0;
   bool vOk = pre[0] == MAGIC && pre[1] >= 0.0 && R_FINITE(pre[1]) && pre[2] >= 0.0 && pre[2] <= 180.0
     && pre[3] >= 0.0 && R_FINITE(pre[3]);
   if (vOk) { double vn = 0.0; for (int m = 0; m < nE; ++m) vn += v[m] * v[m]; vOk = vn > 0.5 && R_FINITE(vn); }
@@ -7797,20 +7853,32 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     double vn = 0.0;
     for (int m = 0; m < nE; ++m) { v[m] = (m & 1 ? -1.0 : 1.0) * (1.0 + 0.37 * m); vn += v[m] * v[m]; }
     vn = sqrt(vn); for (int m = 0; m < nE; ++m) v[m] /= vn;
-    pre[0] = MAGIC; pre[1] = 0.0; pre[2] = 90.0; pre[3] = 0.0;
+    pre[0] = MAGIC; pre[1] = 0.0; pre[2] = 90.0; pre[3] = 0.0; pre[4] = 0.0;
   }
+  if (hCarry > 0.0 && !(op->H0 > 0)) dt = sign * (hCarry < span ? hCarry : span);
   // J u = pr v holds only at the point of the last product; an event between
   // intervals moves y, so drop the stale pair and rebuild it (3 iterations)
   pre[3] = 0.0;
   // bound on |h lam| for the direction arg(-lam) = a degrees
   auto capOf = [&](double a) { return a <= 90.0 ? T.stabArg[(int)a] : hcap; };
   double rho = pre[1], hcapA = hcap > 0.0 ? capOf(pre[2]) : 0.0;
-  int sinceEst = 0; bool haveRho = false, k0Ready = false;
+  int sinceEst = 0; bool haveRho = false, k0Ready = false; double hTrunc = 0.0, hLast = 0.0;
   if (hcap > 0.0 && rho > 0.0 && fabs(dt) * rho > hcapA) dt = sign * hcapA / rho;
   error_checker check(ind, ind->rc, op->mxstep);
   zero_copy_state chk(yp, nAll);
-  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+  const double SAFE = 0.9, FACMIN = dopC ? 0.333 : 0.2, FACMAX = dopC ? 6.0 : 5.0;
   int expo = T.errOrder + 1, nrej = 0;
+  const double hmaxD = ind->HMAX > 0 ? ind->HMAX : span;
+  bool dopRej = false;
+  if (dopC && !(op->H0 > 0)) {   // the plain solver's start: the kept step across a plain observation, else hinit
+    const double hk = rk4sKeep != NULL ? rk4sKeep->first(0.0, op, ind, neq, nAll, dydt, t, yp) : 0.0;
+    if (hk > 0.0) dt = sign * hk;
+    else {
+      for (int m = 0; m < nAll; ++m) stages[m] = yp[m];
+      dydt(neq, t, stages, kbuf); k0Ready = true;
+      dt = sign * rks_hinit(dydt, neq, nAll, t, yp, kbuf, ytmp, f1, sign, hmaxD, atol, rtol);
+    }
+  }
   dt = rk4s_hist_cap(ind, dt, sign);   // DDE: keep steps within delayMinT
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     // after a rejection, dop853's minimum-step test: fail where dop853 reports "step size too small"
@@ -7832,9 +7900,11 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
         }
         if (rho > 0.0 && fabs(dt) * rho > hcapA) dt = sign * hcapA / rho;
       }
-      if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) dt = xout - t;
+      hTrunc = 0.0;
+      if (dopC ? ((t + 1.01 * dt - xout) * sign > 0.0) : ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout))) { hTrunc = fabs(dt); dt = xout - t; }
       dt = rk4s_hist_cap(ind, dt, sign);
       err = rks_try_step(dydt, neq, T, nAll, t, dt, yp, stages, kbuf, yhigh, ylow, atol, rtol, k0Ready);
+      if (dopC) err = rks_dop853_err(T, nAll, dt, yp, kbuf, yhigh, atol, rtol);
     }
     catch (const std::exception &e) { if (ind->rc[0] == 0) ind->rc[0] = -2019; rxSolverFail(ind); break; }
     double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / expo) : FACMAX;
@@ -7847,13 +7917,18 @@ static inline void rks_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
       rk4s_hist_push(ind, op, dydt, neq, nAll, t, dt, yp, yhigh);
       for (int m = 0; m < nAll; ++m) yp[m] = yhigh[m];
       t += dt; check(chk, t); if (ind->err != 0) break;
-      dt *= fac;
+      double hRaw;
+      { const double hUsed = fabs(dt); dt *= fac; hRaw = fabs(dt);
+        if (dopC) { if (fabs(dt) > hmaxD) dt = sign * hmaxD; if (dopRej && fabs(dt) > hUsed) dt = sign * hUsed; } }
+      dopRej = false;
       dt = rk4s_hist_cap(ind, dt, sign); nrej = 0; haveRho = false; k0Ready = false; ++sinceEst;
+      hLast = hRaw > hTrunc ? hRaw : hTrunc;
     } else {
-      dt *= fac;
+      dt *= fac; dopRej = true;
       if (++nrej > 50) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
     }
   }
+  if (rk4sCtlOn && hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) { pre[4] = hLast; if (dopC && rk4sKeep != NULL) rk4sKeep->solved(hLast); }
 }
 
 // Dispatch a solve interval to the fixed-step or adaptive driver by the tableau.
@@ -7923,6 +7998,46 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
   std::vector<double> W(nBase*nBase); std::vector<int> piv(nBase);
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
+  if (T.rosAdapt && rk4sCtlOn && rec != NULL) {
+    // error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
+    // intervals like the explicit adaptive driver's
+    double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
+    double span = fabs(xout - xp); if (span == 0.0) return;
+    double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
+    if (dta > span) dta = span;
+    dta = sign * dta; dta = rk4s_hist_cap(ind, dta, sign);
+    const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+    std::vector<double> ytry(nAll), yold(nAll);
+    int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
+    while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
+      hTrunc = 0.0; double cdt = dta;
+      if ((sign > 0 && t + cdt > xout) || (sign < 0 && t + cdt < xout)) { hTrunc = fabs(cdt); cdt = xout - t; }
+      const size_t nJ = rec->J.size(), nA = rec->a.size(), nK = rec->k.size();
+      for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
+      if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+      ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec);
+      if (ind->err != 0 || ind->rc[0] != 0) break;
+      const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
+      double e2 = 0.0;
+      for (int m = 0; m < nBase; ++m) { double sc = atol + rtol * fmax(fabs(yold[m]), fabs(ytry[m])); double e = gl[m] / sc; e2 += e * e; }
+      double err = sqrt(e2 / (nBase > 0 ? nBase : 1));
+      double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / (T.errOrder + 1)) : FACMAX;
+      if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
+      if (err <= 1.0) {
+        for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
+        rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
+        t += cdt; check(chk, t); if (ind->err != 0) break;
+        dta *= fac; dta = rk4s_hist_cap(ind, dta, sign); nrej = 0;
+        hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
+      } else {
+        rec->J.resize(nJ); rec->a.resize(nA); rec->k.resize(nK); rec->t0.pop_back(); rec->h.pop_back();
+        dta = cdt * (R_FINITE(err) ? fac : FACMIN);
+        if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
+      }
+    }
+    if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
+    return;
+  }
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     double cdt = dt; if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) cdt = xout - t;
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
@@ -9734,6 +9849,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // lambda^T dY_ss/dp there, then resets lambda := 0.
   std::vector<size_t> ss1Steps; std::vector<rk4s_ss1Ev> ss1Evs;
 
+  rxStepKeeper keep;                  // how each segment starts when .rxOneStepCtl() is on (dop853's own keeper)
+  keep.acrossDoses = false;
+  struct KeepScope { KeepScope(rxStepKeeper *k) { rk4sKeep = k; } ~KeepScope() { rk4sKeep = NULL; } } _keepScope(rk4sCtlOn ? &keep : NULL);
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
@@ -9756,6 +9874,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (nAll > 0) {
                   rxAdjCovStepScope _cs(xp, ind->extraDoseNewXout - xp);
                   rks_step_interval(ind, op, c_dydt, neq, T, nAll, nRec, yp, xp, ind->extraDoseNewXout, adj ? &rec : NULL, scratch);
+              keep.stateChanged();
               }
               copyLinCmt(neq, ind, op, yp);
               const char* err_msg = "rk4s failed";
@@ -9802,6 +9921,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     }
     if (!localBadSolve){
       ind->idx = i;
+      keep.record(getEvid(ind, ind->ix[i]));
       // Record forward state-jump events for the adjoint transpose jumps, tagged
       // with the cumulative step count (the jump precedes the next RK step, whose
       // 0-based index == rec.nStep() at this point).

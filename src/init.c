@@ -315,6 +315,7 @@ SEXP _rxode2_rxAdjProbe(SEXP);
 SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjOpLay(void);
 SEXP _rxode2_rxContAdj(SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxOneStepCtl(SEXP);
 SEXP _rxode2_rxAdjEulerDrive(SEXP, SEXP);
 SEXP _rxode2_rxAdjSJumpProbe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
@@ -1276,6 +1277,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 3},
     {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
     {"_rxode2_rxContAdj", (DL_FUNC) &_rxode2_rxContAdj, 4},
+    {"_rxode2_rxOneStepCtl", (DL_FUNC) &_rxode2_rxOneStepCtl, 1},
     {"_rxode2_rxAdjEulerDrive", (DL_FUNC) &_rxode2_rxAdjEulerDrive, 2},
     {"_rxode2_rxAdjSJumpProbe", (DL_FUNC) &_rxode2_rxAdjSJumpProbe, 9},
     {"_rxode2_rxAdjVjpSetModel", (DL_FUNC) &_rxode2_rxAdjVjpSetModel, 2},

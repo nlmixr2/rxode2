@@ -2635,6 +2635,18 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   )
 }
 
+#' Select the plain solvers' step control for the one-step 's' methods
+#'
+#' @param on `TRUE`: ros4s takes error-controlled steps (embedded estimate), dop853s uses dop853's own error
+#'   combination, step limits and initial step, the other adaptive methods carry the predicted step across
+#'   intervals; `FALSE` (default) keeps every driver as it was; `NULL` only reports.
+#' @return the previous setting
+#' @keywords internal
+#' @noRd
+.rxOneStepCtl <- function(on = NULL) {
+  .Call(`_rxode2_rxOneStepCtl`, if (is.null(on)) NULL else as.integer(on), PACKAGE = "rxode2")
+}
+
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
 #'
 #' The solve re-reads a modeled `dur()`/`rate()` at each later data record
