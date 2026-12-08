@@ -2,6 +2,9 @@
 
 ## New features
 
+- Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
+  sensitivities for a subset of the first-order directions, each unordered pair stored once); a
+  model with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()` keeps the full grid for a proper subset.
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
   fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
