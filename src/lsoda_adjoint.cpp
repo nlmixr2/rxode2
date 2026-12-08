@@ -261,13 +261,10 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
-  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
-    const int *row = NULL, *col = NULL;
-    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
-    np = np_; ind = ind_; cSub = cSub_;
-    if (nz <= 0 || fn == NULL) return false;
+  // the Jacobian's value slots and the companion's state counts; false when the layout is not usable
+  bool jacLayout(const int *row, const int *col, int nBase, std::vector<int> &val) {
     const rk4sAdjSt &As = rk4sAdj();
-    std::vector<int> val(nz);
+    val.resize(nz);
     for (int k = 0; k < nz; ++k) val[k] = As.jacVal.empty() ? k : As.jacVal[k];
     nJ = 0; int nH = 0;
     for (int k = 0; k < nz; ++k) nJ = std::max(nJ, val[k] + 1);
@@ -275,9 +272,13 @@ struct lsAdjSp {
     nB = nComp - nJ - nH;
     if (nB <= 0 || nB > nBase) return false;
     for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np || val[k] < 0) return false;
+    return true;
+  }
+  // the strongly connected components of the state coupling (Tarjan) as blocks
+  void sccBlocks(const int *row, const int *col, std::vector<int> &comp, std::vector<int> &loc) {
     std::vector<std::vector<int> > adj(nB);
     for (int k = 0; k < nz; ++k) if (col[k] < nB && col[k] != row[k]) adj[col[k]].push_back(row[k]);
-    std::vector<int> idx(nB, -1), low(nB, 0), comp(nB, -1), st, loc(nB, 0);
+    std::vector<int> idx(nB, -1), low(nB, 0), st;
     std::vector<char> onSt(nB, 0);
     int cnt = 0;
     std::function<void(int)> sc = [&](int v) {
@@ -298,6 +299,22 @@ struct lsAdjSp {
       blk.push_back(B);
     };
     for (int v = 0; v < nB; ++v) if (idx[v] < 0) sc(v);
+  }
+  // an earlier block with the same diagonal pattern (shares its factorization), else b itself
+  int blkRef(size_t b) const {
+    const Blk &B = blk[b];
+    for (size_t r = 0; r < b; ++r) {
+      const Blk &Rb = blk[r];
+      if (Rb.ref != (int)r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
+      bool same = true;
+      for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
+      if (same) return (int)r;
+    }
+    return (int)b;
+  }
+  // each block's diagonal and coupling entries and factor offset; returns the factor storage size
+  int blkEntries(const int *row, const int *col, const std::vector<int> &val, const std::vector<int> &comp,
+                 const std::vector<int> &loc) {
     int fO = 0;
     for (size_t b = 0; b < blk.size(); ++b) {
       Blk &B = blk[b];
@@ -308,16 +325,13 @@ struct lsAdjSp {
       for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == (int)b && comp[row[k]] != (int)b) of.push_back({val[k], loc[col[k]], row[k]});
       B.o1 = (int)of.size();
       mMax = std::max(mMax, B.m);
-      B.ref = (int)b;
-      for (size_t r = 0; r < b && B.ref == (int)b; ++r) {
-        const Blk &Rb = blk[r];
-        if (Rb.ref != (int)r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
-        bool same = true;
-        for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
-        if (same) B.ref = (int)r;
-      }
+      B.ref = blkRef(b);
       B.fO = fO; fO += B.m * B.m;
     }
+    return fO;
+  }
+  // the diagonal entries and the entries by row
+  void rowEntries(const int *row, const int *col, const std::vector<int> &val) {
     diagK.assign(nB, -1);
     for (int k = 0; k < nz; ++k) if (row[k] == col[k]) diagK[row[k]] = val[k];
     rowPtr.assign(nB + 1, 0);
@@ -325,6 +339,18 @@ struct lsAdjSp {
       for (int k = 0; k < nz; ++k) if (row[k] == i) rw.push_back({val[k], col[k], 0});
       rowPtr[i + 1] = (int)rw.size();
     }
+  }
+  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
+    const int *row = NULL, *col = NULL;
+    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
+    np = np_; ind = ind_; cSub = cSub_;
+    if (nz <= 0 || fn == NULL) return false;
+    std::vector<int> val;
+    if (!jacLayout(row, col, nBase, val)) return false;
+    std::vector<int> comp(nB, -1), loc(nB, 0);
+    sccBlocks(row, col, comp, loc);
+    const int fO = blkEntries(row, col, val, comp, loc);
+    rowEntries(row, col, val);
     Fm.assign(fO, 0.0); M0.assign((size_t)mMax * mMax, 0.0); x.assign(mMax, 0.0); fac.assign(blk.size(), NULL);
     buf.assign(nComp, 0.0); out.assign(nComp, 0.0); ir.assign(nComp, 0.0); onv.assign(nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
@@ -473,6 +499,34 @@ struct lsAdjPr {
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
   std::vector<double> W, M, P;
   std::vector<char> mOn;
+  // the entry ranges e1..e4; false unless the rows are in order and the variables in range
+  bool entryRanges(const rk4sAdjSt &A, int np) {
+    h2 = A.h2.data(); e4 = (int)(A.h2.size() / 4);
+    for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
+    for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
+    for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
+    for (int e = 0; e < e4; ++e) {
+      const int *q = h2 + 4 * e;
+      if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + np)) return false;
+    }
+    return true;
+  }
+  // direction d has a tangent in variable v
+  bool hasTan(const rk4sAdjSt &A, int d, int v) const {
+    return v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB;
+  }
+  void dirIndex(const rk4sAdjSt &A) {
+    dOff.assign(nVar + 1, 0);
+    for (int v = 0; v < nVar; ++v) {
+      for (int d = 0; d < nDir; ++d) if (hasTan(A, d, v)) dList.push_back(d);
+      dOff[v + 1] = (int)dList.size();
+    }
+    vOff.assign(nDir + 1, 0);
+    for (int d = 0; d < nDir; ++d) {
+      for (int v = 0; v < nVar; ++v) if (hasTan(A, d, v)) vList.push_back(v);
+      vOff[d + 1] = (int)vList.size();
+    }
+  }
   bool init(const lsAdjSp &sp, int nRec) {
     const rk4sAdjSt &A = rk4sAdj();
     for (int t : A.pairTan) if (t >= nRec) return false;
@@ -480,24 +534,9 @@ struct lsAdjPr {
     nB = sp.nB; nVar = nB + A.h2Nh; nDir = A.pairNDir; npr = rk4sPairN(nDir); nOut = A.h2NOut;
     if (nOut > A.pairNOut) return false;   // (the seeds may cover further, gradient-only outputs)
     nSeed = A.pairNOut;
-    h2 = A.h2.data(); tan = A.pairTan.data(); e4 = (int)(A.h2.size() / 4);
-    for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
-    for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
-    for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
-    for (int e = 0; e < e4; ++e) {   // rows in order; variables in range
-      const int *q = h2 + 4 * e;
-      if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + sp.np)) return false;
-    }
-    dOff.assign(nVar + 1, 0);
-    for (int v = 0; v < nVar; ++v) {
-      for (int d = 0; d < nDir; ++d) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) dList.push_back(d);
-      dOff[v + 1] = (int)dList.size();
-    }
-    vOff.assign(nDir + 1, 0);
-    for (int d = 0; d < nDir; ++d) {
-      for (int v = 0; v < nVar; ++v) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) vList.push_back(v);
-      vOff[d + 1] = (int)vList.size();
-    }
+    tan = A.pairTan.data();
+    if (!entryRanges(A, sp.np)) return false;
+    dirIndex(A);
     W.assign((size_t)nDir * nVar, 1.0); M.assign((size_t)nVar * nVar, 0.0); P.assign((size_t)nDir * nVar, 0.0); mOn.assign((size_t)nVar * nVar, 0);
     return on = true;
   }

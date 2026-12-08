@@ -1096,6 +1096,19 @@ static bool rk4sSeedKPassAll(int K, int nObs, int nBase, int nOut, rk4sPairCtx *
   pc->row = NULL;
   return true;
 }
+// one pass: every set with its pair row in one sweep (all, pairSet -2); else the set that carries the pairs
+// runs alone and, with merge (no delay()), the others share one sweep
+template <class RunSet, class RunSets>
+static bool rk4sSeedKPassAny(int K, int pkSet, int pairSet, bool all, bool merge, int nObs, int nBase, int nOut,
+                             rk4sPairCtx *pc, std::vector<int> &obsI, rxAdjVec &cover, rxAdjVec &cv,
+                             std::vector<double> &g, std::vector<double> &grad, std::vector<double> &prow,
+                             std::vector<double> &porow, rxAdjVec &oseed, RunSet &runSet, RunSets &runSets) {
+  if (all && pairSet == -2)
+    return rk4sSeedKPassAll(K, nObs, nBase, nOut, pc, obsI, cover, prow, oseed, grad, runSets);
+  if (merge)
+    return rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets);
+  return rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1125,13 +1138,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
     if (all) pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
-    if (all && pairSet == -2)   // every set with its pair row, one sweep
-      havePair = rk4sSeedKPassAll(K, nObs, nBase, nOut, pc, obsI, cover, prow, oseed, grad, runSets);
-    else
-    // the set that carries the pairs runs alone; without delay() the others share one sweep
-    havePair = merge ?
-      rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
-      rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    havePair = rk4sSeedKPassAny(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, g, grad,
+                                prow, porow, oseed, runSet, runSets);
     if (all) pc->oseed = NULL;
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
