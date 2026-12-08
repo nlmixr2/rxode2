@@ -1056,6 +1056,76 @@ static int etTransClassifyBlock(etTransPairBuf& b, const std::vector<int>& idxOu
   return nModeled;
 }
 
+// Weighted Welford mean/variance of the observations per subject; a weight w
+// equals w unit updates (w identical subjects of a homogeneous group).
+struct etTransObsWelford {
+  double n = 0.0, mean = 0.0, m2 = 0.0;
+  void add(double x, double w) {
+    if (w <= 0.0) return;
+    n += w;
+    double delta = x - mean;
+    mean += delta * w / n;
+    m2 += w * delta * (x - mean);
+  }
+  // sample standard deviation (as sd()); 0 for fewer than 2 subjects
+  double sd() const {
+    if (n < 2.0) return 0.0;
+    double v = m2 / (n - 1.0);
+    return v > 0.0 ? sqrt(v) : 0.0;
+  }
+};
+
+// Observations per subject overall and per endpoint (observation cmt); an
+// endpoint only counts the subjects with at least one of its observations.
+struct etTransObsDensity {
+  etTransObsWelford all;
+  std::vector<etTransObsWelford> byCmt;
+  std::vector<int> curCmt;
+  std::vector<int> touched;
+  int cur = 0;
+  void obs(int cmt) {
+    cur++;
+    if (cmt < 1) return;
+    if (cmt >= (int)curCmt.size()) {
+      curCmt.resize(cmt + 1, 0);
+      byCmt.resize(cmt + 1);
+    }
+    if (curCmt[cmt]++ == 0) touched.push_back(cmt);
+  }
+  void endSubject(double w) {
+    all.add(cur, w);
+    cur = 0;
+    for (int c : touched) {
+      byCmt[c].add(curCmt[c], w);
+      curCmt[c] = 0;
+    }
+    touched.clear();
+  }
+  // data.frame(cmt, nid, mean, sd) of the endpoints that were observed
+  List byCmtDf() const {
+    std::vector<int> cmt;
+    std::vector<double> nid, mean, sd;
+    for (int c = 1; c < (int)byCmt.size(); ++c) {
+      if (byCmt[c].n <= 0.0) continue;
+      cmt.push_back(c);
+      nid.push_back(byCmt[c].n);
+      mean.push_back(byCmt[c].mean);
+      sd.push_back(byCmt[c].sd());
+    }
+    List ret = List::create(_["cmt"] = wrap(cmt), _["nid"] = wrap(nid),
+                            _["mean"] = wrap(mean), _["sd"] = wrap(sd));
+    ret.attr("class") = "data.frame";
+    ret.attr("row.names") = IntegerVector::create(NA_INTEGER, -(int)cmt.size());
+    return ret;
+  }
+};
+
+// Number of real subjects a translated id stands for (rxHomGroups), else 1.
+static inline double etTransHomWeight(const List& homGroups, int id) {
+  if (homGroups.size() == 0 || id < 1 || id > homGroups.size()) return 1.0;
+  return (double)Rf_length(homGroups[id - 1]);
+}
+
 // Rewrite one classified block in place so each start is followed by its own
 // stop.  A start always precedes its own stop (the pair shares the compartment
 // and differs only in the infusion flag, which sorts the start first), so the
@@ -4174,6 +4244,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   int maxItemsPerId = 0;
   int curItems = 0;
+  // Observations (evid 0) per subject, accumulated by Welford's method as the
+  // rows are written; a homogeneous group's row counts once per real id.
+  etTransObsDensity obsD;
+  List homGroupsL;
+  if (hasHomGroups) homGroupsL = as<List>(homGroupsS);
   // Output rows that are not data records, for a model whose PK-type
   // statements read `time` (rxode2#1429) or that re-reads modeled rates and
   // durations at data records (rxode2#1586), and the addl repeat doses among
@@ -4211,6 +4286,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       outId[jj] = id[idxOutput[i]];
       if (lastId != id[idxOutput[i]]) {
         maxItemsPerId = max2(curItems, maxItemsPerId);
+        if (lastId != NA_INTEGER) {
+          obsD.endSubject(etTransHomWeight(homGroupsL, lastId));
+        }
         curItems=0;
         addId=true;
         idx1--;
@@ -4222,6 +4300,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // retId[i]=id[idxOutput[i]];
       outTime[jj] = time[idxOutput[i]];
       outEvid[jj] = evid[idxOutput[i]];
+      if (outEvid[jj] == 0) obsD.obs(cmtF[idxOutput[i]]);
       outAmt[jj] = amt[idxOutput[i]];
       outIi[jj] = ii[idxOutput[i]];
       outDv[jj] = dv[idxOutput[i]];
@@ -4332,6 +4411,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
   maxItemsPerId = max2(curItems, maxItemsPerId);
+  if (lastId != NA_INTEGER) {
+    obsD.endSubject(etTransHomWeight(homGroupsL, lastId));
+  }
 #ifdef rxSolveT
   REprintf("  Time11: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
   _lastT0 = clock();
@@ -4522,7 +4604,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   Rf_setAttrib(lst1F, R_ClassSymbol, wrap("data.frame"));
   Rf_setAttrib(lst1F, R_RowNamesSymbol,
                IntegerVector::create(NA_INTEGER, -nid));
-  List e(31);
+  List e(34);
   RxTransNames;
   e[RxTrans_ndose] = IntegerVector::create(ndose);
   e[RxTrans_nobs]  = IntegerVector::create(nobs);
@@ -4584,6 +4666,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_keepL] = List::create(_["keepL"]=keepL, _["keepLtype"]=inDataFKL);
   e[RxTrans_maxItemsPerId] = maxItemsPerId;
   e[RxTrans_mixUnif] = mixUnif;
+  e[RxTrans_nobsMean] = obsD.all.mean;
+  e[RxTrans_nobsSd] = obsD.all.sd();
+  e[RxTrans_nobsCmt] = obsD.byCmtDf();
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
   tmp = lstF[0];

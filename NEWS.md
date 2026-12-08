@@ -2,6 +2,12 @@
 
 ## New features
 
+- `etTrans()` records the mean and standard deviation of the observations per
+  subject, overall and per endpoint (computed by Welford's method while the
+  dataset is built), and the new developer function `rxSparseRich()` uses them
+  to label the dataset and each endpoint as `"sparse"`, `"mixed"` or `"rich"`
+  so estimation methods such as SAEM can choose their defaults from the
+  sampling design.
 - The model parser looks up symbols and supported function names in hash
   tables instead of scanning every known symbol for each identifier, so large
   models (thousands of variables, as optimized sensitivity models have) parse

@@ -103,11 +103,16 @@
 
 ## Canonicalize one etTrans() return value.  The only unstable piece is
 ## lib_name (an md5 of the loaded DLL), which changes on every rebuild.
+## nobsMean/nobsSd/nobsCmt postdate the snapshots and are tested in
+## test-etTrans-sparse-rich.R.
 .etTransCanon <- function(x) {
   .cls <- attr(x, "class")
   .lst <- attr(.cls, ".rxode2.lst")
   if (!is.null(.lst)) {
     .lst$lib_name <- NULL
+    .lst$nobsMean <- NULL
+    .lst$nobsSd <- NULL
+    .lst$nobsCmt <- NULL
     attr(.cls, ".rxode2.lst") <- NULL
   }
   attr(x, "class") <- .cls
