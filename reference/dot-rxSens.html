@@ -161,8 +161,10 @@
 
 
 <dt id="arg-symmetric">symmetric<a class="anchor" aria-label="anchor" href="#arg-symmetric"></a></dt>
-<dd><p>for 2nd order with <code>vars2 == vars</code>, only build each
-unordered pair once (<code>p</code> before <code>q</code> in <code>vars</code>).  The second-order
+<dd><p>for 2nd order with <code>vars2</code> a subset of <code>vars</code>, only build each
+unordered pair of <code>vars2</code> once (<code>p</code> before <code>q</code> in <code>vars2</code>; a <code>p</code> outside
+<code>vars2</code> is kept; a proper subset keeps the full grid for models with modeled
+alag/F/rate/dur or mtime()).  The second-order
 sensitivity is symmetric (<code>S_pq == S_qp</code>), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
 delay models.</p></dd>
