@@ -1024,6 +1024,11 @@
   (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
   binds the expression's symbols in `e` while still translating in C (#2038).
+- The C translator from symengine text back to rxode2 now knows the
+  threshold-crossing functions (`crossTime()`, `crossValue()`, `crossDot()`,
+  `crossBefore()`), passing them through and giving `crossDot()`/`crossBefore()`
+  a zero derivative as `rxFromSE()` does, instead of falling back to R; this
+  fixed two failing `test-symengine-c-tables.R` tests (#2152).
 - `rxS()` no longer keeps an lhs assignment that a later line overwrites
   before it is read, so models built from it (such as the nlmixr2est FOCEi
   `predOnly` model) no longer compute the dead first branch of an `if`/`else`
