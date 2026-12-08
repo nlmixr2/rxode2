@@ -1242,6 +1242,10 @@ extern "C" SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP trans, SEXP nS, SEXP hbS) {
 static std::vector<double> _rxAdjKFixCov, _rxAdjKFixSeed, _rxAdjKFixGrad, _rxAdjKFixPair, _rxAdjKFixPairOut;
 static std::vector<int> _rxAdjKFixK, _rxAdjKFixKoff, _rxAdjKFixPairSet, _rxAdjKFixOff, _rxAdjKFixOk, _rxAdjKFixNObs;
 static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr = 0;
+// per subject diagnostics of the liblsodaadj reversal (RXADJ_NINFO columns, see lsoda_adjoint.cpp), NaN until written
+#define RXADJ_NINFO 8
+static std::vector<double> _rxAdjKFixInfo;
+static inline double *rxAdjKFixInfoRow(int cSub) { return (cSub >= 0 && (size_t)(cSub + 1) * RXADJ_NINFO <= _rxAdjKFixInfo.size()) ? &_rxAdjKFixInfo[(size_t)cSub * RXADJ_NINFO] : NULL; }
 // keep subject cSub's results of pass p0 (gradients, pair terms)
 static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
                            const double *pairOut, int np, int nsub) {
@@ -1313,6 +1317,7 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   rxMemAssign(adjointSweep, _rxAdjKFixPair, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixPairOut, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixOk, nsub, 0);
+  rxMemAssign(adjointSweep, _rxAdjKFixInfo, (size_t)nsub * RXADJ_NINFO, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixNObs, nsub, -1);
   rxode2AdjSeedKSet(rxAdjSeedKFixedFn, NULL, kMax);
   return R_NilValue;
@@ -1325,14 +1330,29 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedGet(void) {
   const int nsub = (int)_rxAdjKFixOk.size(), npr = _rxAdjKFixNpr;
   SEXP g = rx_protect.protect(Rf_allocVector(REALSXP, (R_xlen_t)_rxAdjKFixGrad.size()));
   std::copy(_rxAdjKFixGrad.begin(), _rxAdjKFixGrad.end(), REAL(g));
-  SEXP x[5] = {g, rk4sRowMat(rx_protect, _rxAdjKFixPair.data(), nsub, npr),
+  SEXP x[6] = {g, rk4sRowMat(rx_protect, _rxAdjKFixPair.data(), nsub, npr),
                rk4sRowMat(rx_protect, _rxAdjKFixPairOut.data(), nsub, npr), rk4sIntVec(rx_protect, _rxAdjKFixOk),
-               rk4sIntVec(rx_protect, _rxAdjKFixNObs)};
-  const char *nm[5] = {"grad", "pair", "pairOut", "ok", "nObs"};
-  SEXP ret = rk4sNamedList(rx_protect, 5, nm, x);
+               rk4sIntVec(rx_protect, _rxAdjKFixNObs), rk4sRowMat(rx_protect, _rxAdjKFixInfo.data(), nsub, RXADJ_NINFO)};
+  const char *nm[6] = {"grad", "pair", "pairOut", "ok", "nObs", "info"};
+  SEXP ret = rk4sNamedList(rx_protect, 6, nm, x);
   _rxAdjKFixCov.clear(); _rxAdjKFixSeed.clear(); _rxAdjKFixGrad.clear(); _rxAdjKFixPair.clear();
-  _rxAdjKFixPairOut.clear(); _rxAdjKFixOk.clear(); _rxAdjKFixNObs.clear();
+  _rxAdjKFixPairOut.clear(); _rxAdjKFixOk.clear(); _rxAdjKFixNObs.clear(); _rxAdjKFixInfo.clear();
   return ret;
+}
+// A-posteriori check of the liblsodaadj reversal (.rxAdjointSeeded(check = )): chkTan nE x nBase (column-major) 0-based recorded-state
+// index of the tangent dx_c/deta_l of the forward solve (-1 none; the column c is the x state), chkPar the parameter index of eta_l.
+// Read-only during a solve.  NULL clears it.
+static std::vector<int> _rxAdjChkTan, _rxAdjChkPar;
+static int _rxAdjChkNE = 0, _rxAdjChkNB = 0;
+extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
+  _rxAdjChkTan.clear(); _rxAdjChkPar.clear(); _rxAdjChkNE = 0; _rxAdjChkNB = 0;
+  if (Rf_isNull(tanS) || Rf_isNull(parS)) return R_NilValue;
+  const int nE = Rf_length(parS);
+  if (nE <= 0 || Rf_length(tanS) % nE != 0) Rf_error("bad check map");
+  _rxAdjChkNE = nE; _rxAdjChkNB = Rf_length(tanS) / nE;
+  _rxAdjChkTan.assign(INTEGER(tanS), INTEGER(tanS) + Rf_length(tanS));   // [l + nE * c]
+  _rxAdjChkPar.assign(INTEGER(parS), INTEGER(parS) + nE);
+  return R_NilValue;
 }
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
 // recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess); nObsS per subject;
