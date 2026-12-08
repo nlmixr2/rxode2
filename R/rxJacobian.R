@@ -137,14 +137,22 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .sts <- unique(.jac[, 1L])
   .fs <- lapply(.sts, function(.s) {
     .e <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
-    if (inherits(.e, "Basic")) as.character(symengine::free_symbols(.e)) else if (identical(.e, 0)) character(0)
+    if (inherits(.e, "Basic")) {
+      as.character(symengine::free_symbols(.e))
+    } else if (identical(.e, 0)) {
+      character(0)
+    }
   })
   names(.fs) <- .sts
   .fs <- .fs[.jac[, 1L]]
   .y <- .rxSEres(.jac[, 2L])
-  .keep <- vapply(seq_along(.fs), function(.k) {
-    is.null(.fs[[.k]]) || .jac[.k, 2L] %in% .fs[[.k]] || .y[.k] %in% .fs[[.k]]
-  }, NA)
+  .keep <- vapply(
+    seq_along(.fs),
+    function(.k) {
+      is.null(.fs[[.k]]) || .jac[.k, 2L] %in% .fs[[.k]] || .y[.k] %in% .fs[[.k]]
+    },
+    NA
+  )
   list2env(setNames(rep(list(0), sum(!.keep)), .jac[!.keep, "sym"]), envir = model)
   .se <- rep("0", nrow(.jac))
   .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
