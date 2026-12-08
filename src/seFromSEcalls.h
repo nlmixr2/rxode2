@@ -38,7 +38,8 @@ enum {
   SE_K_DERIVATIVE,
   SE_K_SUBS,
   SE_K_MAXMIN,
-  SE_K_DOSE          /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
+  SE_K_DOSE,         /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
+  SE_K_CROSS         /* .rxCrossFuns: passed through with their arguments */
 };
 
 /* properties that cut across the branches */
@@ -56,7 +57,7 @@ typedef struct {
   const char *p;           /* .SE1p / .SE1m target */
 } seFnInfo;
 
-/* Mirrors .SEsingle, .SEdouble, .SE1p, .SE1m, .rxSEzeroD,
+/* Mirrors .SEsingle, .SEdouble, .SE1p, .SE1m, .rxSEzeroD, .rxCrossFuns,
    .rxToSEDualVarFunction and .rxSEnoArgFunction in R/symengine.R; test-symengine-c-tables.R checks
    them against the R objects.  A name appears once. */
 static const seFnInfo seFnTab[] = {
@@ -100,6 +101,11 @@ static const seFnInfo seFnTab[] = {
   {"max",       SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
   {"min",       SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
   {"clamp",     SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
+  /* .rxCrossFuns (crossDot/crossBefore are also in .rxSEzeroD) */
+  {"crossTime",   SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
+  {"crossValue",  SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
+  {"crossDot",    SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"crossBefore", SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"tlast",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst",    SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dose",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
@@ -897,6 +903,7 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
     return seDerivative(ctx, c->args, c->nargs);
   case SE_K_SUBS:
     return seSubs(ctx, c->args, c->nargs);
+  case SE_K_CROSS:
   case SE_K_MAXMIN:
     return seCat(ctx, c->name, "(", seJoin(ctx, c->ret0, c->nargs, ","), ")", NULL, NULL);
   case SE_K_DOSE:
