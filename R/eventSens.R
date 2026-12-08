@@ -476,8 +476,13 @@
   .tab[(.p - 1L) * .np2 + .q] <- as.integer(.o)
   .pairs <- sum(.tab >= 0L)
   .mir <- match(.qn, sensParams)
-  ## every state carries the same pairs; each dropped pair has its mirror kept
-  .ok <- .pairs == .n && max(.o) == .n - 1L && !anyNA(.mir)
+  ## every state carries the same pairs at the same ordinals; each dropped pair has its mirror kept
+  .ok <- .pairs == .n &&
+    min(.o) >= 0L &&
+    max(.o) == .n - 1L &&
+    all(.tab[(.p - 1L) * .np2 + .q] == .o) &&
+    !anyDuplicated(paste(.k, .o)) &&
+    !anyNA(.mir)
   if (.ok) {
     for (.i in seq_len(.np)) {
       for (.j in seq_len(.np2)) {
