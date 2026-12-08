@@ -132,6 +132,62 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   lsAdjSteps.push_back(std::move(s));
 }
 
+// ---- stability of the transpose -------------------------------------------------
+// The transpose of a step has the spectrum of the step.  An Adams step on a fast state
+// below atol (h J_ii ~ -10) passes LSODA's error and stiffness tests, whose weighted
+// norms ignore that state, while it is an unstable map on it; over many such steps the
+// exact transpose amplifies that mode without bound and the sensitivities are far from
+// the solution's (forward sensitivities, finite differences).  Per diagonal entry of J
+// (a decoupled mode, invariant under the scaling of the states), a step with h J_ii
+// below the real stability limit of its method and order adds the log of its scalar
+// step's spectral radius to the mode's growth; above lsAdjGrowMax the subject is solved
+// with dop853s instead.  A few such steps late in a dosing interval (growth < 1e2 on
+// theo-like data) are reversed correctly and keep liblsodaadj.
+//
+// The scalar Nordsieck step at x = h lambda (order q, el[1..q+1]): PREDICT (Pascal),
+// the converged corrector acor = (x zp0 - zp1) / (1 - x el1), rows += el acor; its
+// spectral radius from its 2^nSq-th power (normalised squarings).
+static double lsAdjStepRho(int q, const double *el, double x, int nSq) {
+  const int n = q + 1;
+  double P[14 * 14] = {0.0}, C[14 * 14], M[14 * 14];
+  for (int j = 0; j < n; ++j) { P[j] = 1.0; for (int i = 1; i <= j; ++i) P[i * n + j] = P[i * n + j - 1] + P[(i - 1) * n + j - 1]; }
+  const double d = 1.0 - x * el[1], g0 = x / d, g1 = -1.0 / d;
+  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) C[i * n + j] = P[i * n + j] + el[i + 1] * (g0 * P[j] + g1 * P[n + j]);
+  double lg = 0.0;
+  for (int s = 0; s <= nSq; ++s) {
+    double mx = 0.0;
+    for (int k = 0; k < n * n; ++k) mx = std::max(mx, fabs(C[k]));
+    if (mx == 0.0) return 0.0;
+    for (int k = 0; k < n * n; ++k) C[k] /= mx;
+    lg += log(mx) / ldexp(1.0, s);
+    if (s == nSq) break;
+    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) { double a = 0.0; for (int k = 0; k < n; ++k) a += C[i * n + k] * C[k * n + j]; M[i * n + j] = a; }
+    std::copy(M, M + n * n, C);
+  }
+  return exp(lg);
+}
+// The real stability limit a of a method and order (stable for -a < x <= 0; infinity
+// when stable on the whole negative axis, as BDF and Adams orders 1-2), once per thread
+// per (order, el1), i.e. per LSODA method and order.
+static double lsAdjStabLimit(int q, const double *el) {
+  struct Lim { int q; double el1, a; };
+  static thread_local Lim cache[32];
+  static thread_local int nc = 0;
+  for (int i = 0; i < nc; ++i) if (cache[i].q == q && cache[i].el1 == el[1]) return cache[i].a;
+  const double rhoMax = 1.0 + 1e-3;
+  double a = R_PosInf, xs = 0.0;
+  for (double x = -1e-2; x > -1e8; x *= 1.5) {
+    if (lsAdjStepRho(q, el, x, 16) <= rhoMax) { xs = x; continue; }
+    double xu = x;   // bisect between the last stable and the first unstable point
+    for (int it = 0; it < 40; ++it) { double m = 0.5 * (xs + xu); if (lsAdjStepRho(q, el, m, 16) <= rhoMax) xs = m; else xu = m; }
+    a = -xs;
+    break;
+  }
+  if (nc < 32) cache[nc++] = {q, el[1], a};
+  return a;
+}
+static const double lsAdjGrowMax = 1e4;
+
 // ---- backward transpose driver -------------------------------------------------
 
 // Evaluate J (F_X) and F_p at (t, base state yBase) via calc_lhs, like cvodesadj.
@@ -394,6 +450,43 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   piv.assign(nBase, 0);
   std::vector<double> mu(np, 0.0);
   double *lhs = ind->lhs;
+
+  // recorded steps whose transpose amplifies a mode without bound (see lsAdjStepRho):
+  // solve the subject with dop853s (rk4s.cpp) instead
+  {
+    std::vector<double> grow(nBase, 0.0);
+    bool unstable = false;
+    for (size_t n = 0; n < nStep && !unstable; ++n) {
+      const lsAdjStep &st = lsAdjSteps[n];
+      const double a = lsAdjStabLimit(st.nq, st.el);
+      if (!R_FINITE(a)) continue;
+      const double *fx, *fp;
+      lsAdjEval(cSub, st.tn, st.y.data(), nBase, eff, fxOff, fpOff, A.data(), lhs, &fx, &fp);
+      for (int c = 0; c < nBase && !unstable; ++c) {
+        const double x = st.h * fx[c * nBase + c];
+        if (x < -a) { grow[c] += log(lsAdjStepRho(st.nq, st.el, x, 10)); unstable = grow[c] > log(lsAdjGrowMax); }
+      }
+    }
+    if (unstable) {
+      rx_solving_options opS = *op;
+      opS.stiff = 200;   // dop853s
+      int neqS[2] = {op->neq, 0};
+      ind_rk4s_0(rx, &opS, cSub, neqS, c_dydt, u_inis);
+      ind->op = op;      // (iniSubject pointed it at the local copy)
+#pragma omp atomic
+      lsAdjFallback_global++;   // warned after the solve
+      // the solve flags it set on the copy belong to the solve
+      if (opS.badSolve) {
+#pragma omp atomic write
+        op->badSolve = 1;
+      }
+      if (opS.naTimeInputWarn) {
+#pragma omp atomic write
+        op->naTimeInputWarn = 1;
+      }
+      return;
+    }
+  }
 
   // Transpose one recorded step n in place on lamFlat (TRANSITION^T -> STEP^T ->
   // BRIDGE^T), accumulating the parameter quadrature into mu.  hPrevEnd for the
