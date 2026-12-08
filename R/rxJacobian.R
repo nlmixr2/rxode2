@@ -132,12 +132,28 @@ rxExpandGrid <- function(x, y, type = 0L) {
   ## build has no thread-safe refcounting), but the translation afterwards
   ## does not, and doing it in one batch also pays rxFromSE()'s fixed per-call
   ## cost once instead of once per line.
-  .se <- apply(.jac, 1, function(x) {
+  ## D() of a state's right-hand side by a variable it does not read is zero:
+  ## skip it and assign the structural zero directly
+  .sts <- unique(.jac[, 1L])
+  .fs <- lapply(.sts, function(.s) {
+    .e <- get0(paste0("rx__d_dt_", .s, "__"), envir = model, inherits = FALSE)
+    if (inherits(.e, "Basic")) as.character(symengine::free_symbols(.e)) else if (identical(.e, 0)) character(0)
+  })
+  names(.fs) <- .sts
+  .fs <- .fs[.jac[, 1L]]
+  .y <- .rxSEres(.jac[, 2L])
+  .keep <- vapply(seq_along(.fs), function(.k) {
+    is.null(.fs[[.k]]) || .jac[.k, 2L] %in% .fs[[.k]] || .y[.k] %in% .fs[[.k]]
+  }, NA)
+  list2env(setNames(rep(list(0), sum(!.keep)), .jac[!.keep, "sym"]), envir = model)
+  .se <- rep("0", nrow(.jac))
+  .se[.keep] <- apply(.jac[.keep, , drop = FALSE], 1, function(x) {
     .l <- eval(parse(text = x["line"]))
     rxTick()
     as.character(.l)
   })
-  .ret <- paste0(.jac[, "rx"], "=", .rxFromSEvec(.se))
+  .se[.keep] <- .rxFromSEvec(.se[.keep])
+  .ret <- paste0(.jac[, "rx"], "=", .se)
   names(.ret) <- names(.se)
   assign("..jacobian", .ret, envir = model)
   rxProgressStop()
