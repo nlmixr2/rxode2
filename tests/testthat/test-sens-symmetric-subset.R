@@ -119,4 +119,40 @@ rxTest({
       }
     }
   })
+
+  test_that("a symmetric third-order model solves like the full grid", {
+    skip_if_not_installed("symengine")
+    .mod <- "
+    ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    cp <- center/v"
+    .v <- c("tka", "eta.ka", "eta.cl", "eta.v")
+    .e <- c("eta.ka", "eta.cl", "eta.v")
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.ka = 0.05, eta.cl = 0.05, eta.v = 0.05)
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.mod)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, .v)
+    .rxSens(.s, .v, prune = FALSE)
+    .rxSens(.s, .v, .e, symmetric = TRUE, prune = FALSE)
+    .rxSens(.s, .v, .e, .e, symmetric = TRUE, prune = FALSE)
+    .keep <- vapply(strsplit(c(.s$..sens2, .s$..sens3), "=", fixed = TRUE), `[`, "", 1L)
+    .full <- rxode2(.mod, calcSens = .v, calcSens2 = .e, calcSens3 = .e)
+    .txt <- strsplit(rxNorm(.full), "\n")[[1]]
+    .isS <- grepl("^d/dt\\(rx__sens_.*_BY_.*_BY_.*__\\)", .txt)
+    .txt <- .txt[!.isS | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
+    .sym <- rxode2(paste(.txt, collapse = "\n"))
+    ## 2 states x (6 eta pairs + 3 tka x eta pairs + 10 eta triples + 6 tka x eta pairs)
+    expect_length(grep("_BY_.*_BY_", rxModelVars(.sym)$state), 2L * 25L)
+    .d <- data.frame(
+      time = c(0, 1:12),
+      evid = c(1, rep(0, 12)),
+      cmt = c("depot", rep("center", 12)),
+      amt = c(100, rep(0, 12))
+    )
+    .a <- rxSolve(.full, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    .b <- rxSolve(.sym, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    for (.c in c("cp", grep("^rx__sens_", names(.b), value = TRUE))) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
+    }
+  })
 })
