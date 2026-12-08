@@ -52,7 +52,7 @@ static inline void scCgSetup(void) {
   int nVal;
   scLayout(&_scNKey, &_scNCand, &nVal);
   if (_scNCand == 0) return;
-  _scSize = 2 * _scNKey + _scNCand + nVal;
+  _scSize = 2 * _scNKey + _scNCand + nVal + 1; // + the owner tag
   int npar = 0;
   for (int k = 0; k < NV; ++k) {
     if (scInfo.parIdx[k] >= 0) npar++;
@@ -93,17 +93,21 @@ static inline void scCgHeader(const char *prefix) {
     sAppend(&sbOut, "void %ssubjConstEnable(int gen) { (void)gen; }\n", prefix);
     return;
   }
-  sAppend(&sbOut, "#include <string.h>\n");
+  sAppend(&sbOut, "#include <string.h>\n#include <stdint.h>\n");
   sAppend(&sbOut, "// values of the subject-level model lines (#1726): the solve this\n"
           "// model is enabled for\n"
           "static int _rxScGen = -1;\n"
           "void %ssubjConstEnable(int gen) {\n  _rxScGen = gen;\n}\n"
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch);\n"
-          "static inline double *_rxScGet(int _cSub, rx_solving_options_ind *_ind) {\n"
+          "// the block's last double names the model that filled it (the address of\n"
+          "// this model's _rxScGen); a block another model filled is neither read\n"
+          "// nor refilled while it is current, whoever attached it\n"
+          "static inline double *_rxScGet(int _cSub, rx_solving_options_ind *_ind, int _lhs) {\n"
           "  double *_sc = _ind->subjConst;\n"
           "  int *_si = _ind->subjConstI;\n"
           "  if (_sc == NULL || _si == NULL || _rxScGen != _solveData->subjConstGen ||\n"
           "      _ind->subjConstN < %d) return NULL;\n"
+          "  const double _me = (double)(uintptr_t)&_rxScGen;\n"
           "  // the int header: the subject filled for + 1 (0: not filled), the step\n"
           "  // covariates compared per call, and whether every unit is usable\n"
           "  // filled for another subject, or before the individual's latest\n"
@@ -111,10 +115,13 @@ static inline void scCgHeader(const char *prefix) {
           "  // evaluates the lines itself and marks the header (- subject - 1); the\n"
           "  // second fills, so a subject the model is called once for pays no fill\n"
           "  if (_si[0] != _cSub + 1 || _si[3] != _ind->subjConstEpoch) {\n"
-          "    if (_si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
-          "      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
-          "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  }",
-          prefix, _scSize);
+          "    // a model's output pass may run on the block a caller attached for\n"
+          "    // another model (nlmixr2est's pool): it only reads such a block\n"
+          "    if (_lhs && _ind->subjConstUser != NULL) return NULL;\n"
+          "    if (_sc[%d] != _me || _si[0] != -_cSub - 1 || _si[3] != _ind->subjConstEpoch) {\n"
+          "      _sc[%d] = _me;\n      _si[0] = -_cSub - 1;\n      _si[3] = _ind->subjConstEpoch;\n      return NULL;\n    }\n"
+          "    _rxSubjConst(_cSub, _sc, _si, NULL);\n  } else if (_sc[%d] != _me) {\n    return NULL;\n  }",
+          prefix, _scSize, _scSize - 1, _scSize - 1, _scSize - 1);
   if (_scNKey > 0) {
     // a changed step covariate refills only the units that read it
     sAppend(&sbOut, " else if (_si[1] > 0) {\n"
@@ -166,8 +173,9 @@ static inline int scCgNeeded(int show_ode) {
 static inline void scCgFetch(int show_ode) {
   _scFetched = 0;
   if (!scCgUses(show_ode) || !scCgNeeded(show_ode)) return;
-  sAppend(&sbOut, "  double *_sc = _rxScGet(_cSub, _ind);\n  (void)_sc;\n"
-          "  int _scAll = (_sc != NULL) ? _ind->subjConstI[2] : 0;\n  (void)_scAll;\n");
+  sAppend(&sbOut, "  double *_sc = _rxScGet(_cSub, _ind, %d);\n  (void)_sc;\n"
+          "  int _scAll = (_sc != NULL) ? _ind->subjConstI[2] : 0;\n  (void)_scAll;\n",
+          show_ode == ode_lhs);
   _scFetched = 1;
 }
 

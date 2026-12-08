@@ -391,8 +391,9 @@ static inline int scSubjSize(void) {
   int nKey, nCand, nVal;
   scLayout(&nKey, &nCand, &nVal);
   if (nCand == 0) return 0;
-  // the subject and key count are the int header (RX_SC_IHEAD, in gon)
-  return 2 * nKey + nCand + nVal;
+  // the subject and key count are the int header (RX_SC_IHEAD, in gon); the
+  // last double is the owner tag of the block (codegenSubjConst.h)
+  return 2 * nKey + nCand + nVal + 1;
 }
 
 #endif // __SUBJCONST_H__

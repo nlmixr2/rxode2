@@ -6,8 +6,8 @@ cp <- central / v"
 
   test_that("the model sizes its subject-level values (#1726)", {
     # two candidate units (cl, v) with four leaf parameters:
-    # 4 key values + 4 key flags + 2 ok flags + 2 values (the int header is in gon)
-    expect_equal(unname(rxode2parse(.scModel)$flags["subjConst"]), 12L)
+    # 4 key values + 4 key flags + 2 ok flags + 2 values + the owner tag (the int header is in gon)
+    expect_equal(unname(rxode2parse(.scModel)$flags["subjConst"]), 13L)
     withr::with_options(list(rxode2.subjConst = FALSE), {
       expect_equal(unname(rxode2parse(.scModel)$flags["subjConst"]), 0L)
     })
@@ -20,7 +20,7 @@ cp <- central / v"
     .est <- rxMemoryEstimate(.ev, model = .m)
     # one thread: the doubles, a 4-int header and one kind per parameter
     .np <- length(rxModelVars(.m)$params)
-    expect_equal(as.numeric(.est$subjConst), 12 * 8 + (4 + .np) * 4)
+    expect_equal(as.numeric(.est$subjConst), 13 * 8 + (4 + .np) * 4)
     .s <- rxSolve(
       .m,
       .ev,
@@ -39,16 +39,16 @@ cp <- central / v"
         .Call(`_rxode2_rxSubjConstLayout_`),
         c("n", "cores", "offset", "total", "zero")
       )
-      expect_equal(.l[["n"]], 12)
+      expect_equal(.l[["n"]], 13)
       expect_equal(.l[["cores"]], .cores)
       # nothing after the slices but the per-thread adjoint arena
-      expect_equal(.l[["offset"]], .l[["total"]] - 12 * .cores)
+      expect_equal(.l[["offset"]], .l[["total"]] - 13 * .cores)
       expect_equal(.l[["zero"]], 1)
     }
     # the estimate scales with the threads
     expect_equal(
       as.numeric(rxMemoryEstimate(.ev, model = .m, cores = 4L)$subjConst),
-      (12 * 8 + 4 * 4) * 4 + length(rxModelVars(.m)$params) * 4
+      (13 * 8 + 4 * 4) * 4 + length(rxModelVars(.m)$params) * 4
     )
   })
 

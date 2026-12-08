@@ -133,6 +133,9 @@ static inline void rxFillMemLayout(
 /* ints per thread: the subject filled for + 1, the keys compared per call,
    whether every unit is usable, and the individual's epoch it was filled in */
 #define RX_SC_IHEAD 4
+/* a block's last double names the model that filled it, so any model can run on any
+   block (a caller's models each keep their own, rxSetIndCache) */
+#define RXODE2_SUBJCONST_TAG 1
 static inline void rxMemLayoutSubjConst(rx_mem_layout *out, int nSubjConst,
                                         int cores, int npars) {
   int c = cores > 0 ? cores : 1;
