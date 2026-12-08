@@ -57,24 +57,7 @@ extern "C" void ind_rkssp53_0(rx_solve *rx, rx_solving_options *op, int solveid,
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -101,16 +84,8 @@ extern "C" void ind_rkssp53_0(rx_solve *rx, rx_solving_options *op, int solveid,
             xp = ind->extraDoseNewXout;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             istate = 1;
-            ind->ixds = ixds;
-            ind->idx = idx;
-            ind->idxExtra++;
             xp = ind->extraDoseNewXout;
           }
         }
