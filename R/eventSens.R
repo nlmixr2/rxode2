@@ -1612,10 +1612,26 @@
           call. = FALSE
         )
       }
-      if (!("t" %in% .rxEventSensFreeSyms(.fSym))) {
+      # tad0()/tafd0() stay calls in symengine and read t: d/dt of each is 1
+      # once the dose landed, 0 before it (tadOn()/tafdOn(), see .rxEventSensCExpr)
+      .tc <- .rxTlCalls(.fSym)
+      .tc <- .tc[grepl("^(tad0|tafd0)\\(", names(.tc))]
+      if (!("t" %in% .rxEventSensFreeSyms(.fSym)) && length(.tc) == 0L) {
         next
       }
       .x <- .rxEventSensFromSE(symengine::D(.fSym, symengine::S("t")))
+      for (.nm in names(.tc)) {
+        .d <- .rxEventSensFromSE(.rxTlD(.fSym, .tc[[.nm]]))
+        if (.d == "0") {
+          next
+        }
+        # rxFromSE() maps a reserved state name (rx_SymPy_Res_e) back; the
+        # branch keeps a d(f)/d(tad0) singular at 0 (tad0^0.5) from giving
+        # Inf*0 before the first dose
+        .call <- .tc[[.nm]]
+        .on <- sub("^(tad|tafd)0", "\\1On", rxFromSE(.call)) # NSE: a plain variable
+        .x <- paste0(.x, " + (", .on, " != 0.0 ? (", .d, ") : 0.0)")
+      }
       if (.x != "0") {
         .k <- c(.k, .kIdx - 1L)
         .e <- c(.e, .x)
@@ -2185,7 +2201,7 @@
   }
   # dose-history functions as codegen maps them: f() -> _f0(), f(state) -> _f1(cmt0);
   # the lookbehind keeps a user function such as pk.tad() intact
-  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tlast0?|tfirst0?|dose0?|podo0?)"
+  .fns <- "(?<![A-Za-z0-9_.])(tad0?|tafd0?|tadOn|tafdOn|tlast0?|tfirst0?|dose0?|podo0?)"
   expr <- gsub(paste0(.fns, "\\(\\s*\\)"), "_\\10()", expr, perl = TRUE)
   for (.st in names(stateCmt)) {
     expr <- gsub(
@@ -2719,9 +2735,14 @@
   if (is.null(.map2) || nrow(.map2) == 0L) {
     return(invisible(NULL))
   }
-  ## symmetric layout: some (state, p, q) row lacks its (state, q, p) mirror
+  ## symmetric layout: the first and second parameter sets are the same and
+  ## some (state, p, q) row lacks its (state, q, p) mirror; calcSens2 on a
+  ## subset of calcSens is a rectangular grid, not a symmetric one
   .key <- paste(.map2$state, .map2$p, .map2$q)
-  if (all(paste(.map2$state, .map2$q, .map2$p) %in% .key)) {
+  if (
+    !setequal(.map2$p, .map2$q) ||
+      all(paste(.map2$state, .map2$q, .map2$p) %in% .key)
+  ) {
     return(invisible(NULL))
   }
   .what <- NULL

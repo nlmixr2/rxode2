@@ -173,6 +173,19 @@ rxTest({
     expect_equal(vapply(.r, function(e) e$ok, 1L), c(1L, 1L, 0L, 1L, 1L, 1L, 1L, 1L))
   })
 
+  test_that("a pass with a non-finite gradient leaves the subject not ok", {
+    .setup()
+    .reg()
+    on.exit(.unreg())
+    for (.sc in c(FALSE, TRUE)) {
+      .sp <- lapply(seq_len(.nsub), .spec, scalar = .sc)
+      .sp[[3]]$cover[1] <- Inf
+      .r <- .Call(`_rxode2_rxAdjEulerDrive`, .sp, 2L, PACKAGE = "rxode2")
+      expect_equal(vapply(.r, function(e) e$ok, 1L), c(1L, 1L, 0L, 1L, 1L, 1L, 1L, 1L), info = .sc)
+      expect_false(all(is.finite(.r[[3]]$grad)), info = .sc)
+    }
+  })
+
   test_that(".rxAdjointSeeded refuses cover sets whose rows per subject differ from the first set", {
     .a <- list(matrix(1, .no, 2), matrix(1, .no, 2))
     .b <- list(matrix(1, .no + 1L, 2), matrix(1, .no - 1L, 2))
