@@ -34,6 +34,7 @@
   .mv <- rxGetModel(model, calcSens = c(eta, theta), calcSens2 = eta, collapseModel = FALSE)
   .st <- .mv$state
   .base <- rxStateOde(.mv0)
-  .z <- intersect(.st, c(.base, paste0("rx__sens_", rep(.base, times = length(eta)), "_BY_", rep(.rxSensNameSE(eta), each = length(.base)), "__")))
+  .by <- rep(.rxSensNameSE(eta), each = length(.base))
+  .z <- intersect(.st, c(.base, paste0("rx__sens_", rep(.base, times = length(eta)), "_BY_", .by, "__")))
   list(model = unname(.mv$model[["normModel"]]), z = .z, tangent = setdiff(.st, .z))
 }
