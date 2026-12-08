@@ -1090,6 +1090,18 @@ static inline int rk4sSeedKAsk(rk4sAdjSt &A, int kMax, int cSub, int pass, int n
                     nBase, np, cover.data(), nOut ? oseed.data() : NULL, pairSet, A.seedKCtx);
   return K > kMax ? kMax : K;
 }
+// every one of the K sets with its pair row, one sweep
+template <class RunSets>
+static inline void rk4sSeedKAllPairs(int K, int nObs, int nBase, int nOut, rk4sPairCtx *pc,
+                                     const std::vector<int> &obsI, rxAdjVec &cover, rxAdjVec &oseed,
+                                     std::vector<double> &prow, std::vector<double> &grad, RunSets &runSets) {
+  std::vector<const double *> cvs(K);
+  for (int k = 0; k < K; ++k) cvs[k] = cover.data() + (size_t)k * nObs * nBase;
+  std::fill(prow.begin(), prow.end(), 0.0);
+  pc->row = prow.data(); pc->oseed = nOut ? oseed.data() : NULL;
+  runSets(obsI, cvs, grad.data());
+  pc->row = NULL;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1120,12 +1132,7 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     const int pkSet = pairs && done ? pairSet : -1;
     if (all) pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
     if (all && pairSet == -2) {   // every set with its pair row, one sweep
-      std::vector<const double *> cvs(K);
-      for (int k = 0; k < K; ++k) cvs[k] = cover.data() + (size_t)k * nObs * nBase;
-      std::fill(prow.begin(), prow.end(), 0.0);
-      pc->row = prow.data(); pc->oseed = nOut ? oseed.data() : NULL;
-      runSets(obsI, cvs, grad.data());
-      pc->row = NULL;
+      rk4sSeedKAllPairs(K, nObs, nBase, nOut, pc, obsI, cover, oseed, prow, grad, runSets);
       havePair = true;
     } else
     // the set that carries the pairs runs alone; without delay() the others share one sweep
