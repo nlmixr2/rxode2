@@ -129,12 +129,14 @@ test_that(".rxSensTangent: dose jumps apply to the tangent rows", {
     expect_lt(.r$ref, 1e-8, label = .n)
     ## a steady-state solve is converged to ~1e-7 only
     expect_lt(.r$fd, if (.n == "ssF") 1e-3 else 1e-5, label = .n)
-    ## modeled alag/F/rate/dur keep the dense grid (their jump slots address it)
+    ## modeled alag/F/rate/dur: not pruned, but still the symmetric second-order grid
     expect_identical(!is.null(rxode2(.r$g$model)$eventSensInfo$map$pruned), .c[[5]], label = .n)
+    .dn <- length(rxModelVars(rxode2(.c[[1]], calcSens = c(.c[[2]], .c[[3]]), calcSens2 = .c[[2]]))$state)
+    expect_lt(length(.r$g$z) + length(.r$g$tangent), .dn, label = .n)
   }
 })
 
-test_that(".rxSens symmetric over a vars2 subset keeps the full grid where jumps need it", {
+test_that(".rxSens symmetric over a vars2 subset also drops mirrors with modeled dose parameters", {
   skip_if_not_installed("symengine")
   .n2 <- function(dose, ...) {
     .m <- paste0("ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
@@ -145,9 +147,9 @@ test_that(".rxSens symmetric over a vars2 subset keeps the full grid where jumps
     .rxSens(.s, .v)
     length(.rxSens(.s, .v, .v[1:2], ...))
   }
-  ## bolus: the subset drops the mirrored eta pair; modeled F: full grid
+  ## the subset drops the mirrored eta pair, with or without a modeled F
   expect_lt(.n2("", symmetric = TRUE), .n2(""))
-  expect_equal(.n2("f(depot) <- 1/(1+exp(-tf))", symmetric = TRUE), .n2("f(depot) <- 1/(1+exp(-tf))"))
+  expect_lt(.n2("f(depot) <- 1/(1+exp(-tf))", symmetric = TRUE), .n2("f(depot) <- 1/(1+exp(-tf))"))
   ## the default is unchanged: no option, no symmetric grid
   expect_null(getOption("rxode2.sensSymmetric"))
   expect_equal(.n2(""), .n2("", symmetric = FALSE))

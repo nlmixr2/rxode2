@@ -362,16 +362,18 @@
 #'
 #' @param map2 2nd-order map rows, or `NULL`.
 #' @param ns number of states.
-#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set.
+#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set (and the
+#'   pairs of every further first parameter with each second one).
 #' @noRd
 .rxEventSensSymmetric2 <- function(map2, ns) {
   if (is.null(map2) || nrow(map2) == 0L) {
     return(FALSE)
   }
   .q <- unique(map2$q)
-  setequal(unique(map2$p), .q) && nrow(map2) == ns * length(.q) * (length(.q) + 1L) %/% 2L
+  .np <- length(unique(map2$p))
+  .K <- length(.q)
+  all(.q %in% map2$p) && nrow(map2) == ns * (.K * (.K + 1L) %/% 2L + (.np - .K) * .K)
 }
-
 #' Jump map for a pruned sensitivity layout
 #'
 #' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the
@@ -446,8 +448,9 @@
   )
 }
 
-# The symmetric second-order block's `k` (pairs p <= q with p < k, in sensParams order,
-# pair (p, q) at its q-outer/p-inner position after the first order), 0 if it is not one.
+# The symmetric second-order block's `K` (0 if it is not one): the second parameters are the
+# first K of `sensParams`, the pairs (p, q) with q < K are kept for every p >= K and for p <= q,
+# at q(q+1)/2 + q(np - K) + (p <= q ? p : q + 1 + p - K) after the first order (q-outer).
 .rxEventSensSymLayout <- function(map, states, sensParams) {
   .m2 <- map$map2
   .np <- length(sensParams)
@@ -458,11 +461,11 @@
   .p <- match(.m2$p, sensParams) - 1L
   .q <- match(.m2$q, sensParams) - 1L
   .k <- match(.m2$state, states) - 1L
-  if (anyNA(.p) || anyNA(.q) || anyNA(.k) || any(.p > .q)) {
+  .K <- length(unique(.q))
+  if (anyNA(.p) || anyNA(.q) || anyNA(.k) || .K > .np || !setequal(.q, seq_len(.K) - 1L) || any(.p < .K & .p > .q)) {
     return(0L)
   }
-  .K <- max(.p) + 1L
-  .pr <- ifelse(.q < .K, .q * (.q + 1L) / 2L + .p, .K * (.K + 1L) / 2L + (.q - .K) * .K + .p)
+  .pr <- .q * (.q + 1L) / 2L + .q * (.np - .K) + ifelse(.p <= .q, .p, .q + 1L + .p - .K)
   .ok <- nrow(.m2) == .ns * (.K * (.K + 1L) / 2L + (.np - .K) * .K) &&
     identical(as.integer(.m2$sensCmt), as.integer(.ns * (1L + .np) + .ns * .pr + .k + 1L))
   if (.ok) .K else 0L

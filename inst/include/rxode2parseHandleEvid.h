@@ -1386,14 +1386,14 @@ static inline double *_esRm2Init(_esRm2 *s, double *buf, int ns, int np, int np2
 
 // Second-order compartment of (state k, params p, q) after the states and the
 // first-order block: the full grid is q-outer/p-inner (matExp p-outer/q-inner);
-// a symmetric grid (_rxEsSym = k) holds only the pairs p <= q with p < k, in that
-// order.  -1 for a pair it dropped (the mirror (q, p), or one beyond k): the kept
-// pair's increment is the same, so callers skip it.
+// a symmetric grid (_rxEsSym = K = np2, the second parameters are the first K) keeps
+// the pairs with p >= K or p <= q, in that order.  -1 for a pair it dropped (the
+// mirror p > q within K): the kept pair's increment is the same, so callers skip it.
 static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
   if (_rxEsSym > 0) {
     int K = _rxEsSym;
-    if (p > q || p >= K) return -1;
-    return ns * (1 + np) + ns * (q < K ? q * (q + 1) / 2 + p : K * (K + 1) / 2 + (q - K) * K + p) + k;
+    if (q >= K || (p < K && p > q)) return -1;
+    return ns * (1 + np) + ns * (q * (q + 1) / 2 + q * (np - K) + (p <= q ? p : q + 1 + p - K)) + k;
   }
   return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
 }

@@ -9,24 +9,25 @@
 #' lag, rate/dur, ss, replace/multiply, reset) is registered by the existing
 #' event-sensitivity machinery.  A model without modeled alag/F/rate/dur and
 #' mtime() gets the pruned symmetric layout (structurally zero tangents dropped,
-#' per-state jump list); otherwise the dense grid, whose jump slot map covers the
-#' dose modifiers.  The Laplace information adds its sigma rows on top of this
+#' per-state jump list); one with them the symmetric layout without pruning (the
+#' event jumps address the pair grid).  The Laplace information adds its sigma rows on top of this
 #' model.
 #'
 #' @param model rxode2 model (anything `rxModelVars()` accepts)
 #' @param eta random-effect parameter names
 #' @param theta swept theta names (those without an eta that need a direction)
-#' @param prune,symmetric build the pruned symmetric layout (default) where the
-#'   event jumps allow it; `FALSE` forces the dense grid
+#' @param prune,symmetric build the pruned symmetric layout (default); pruning is
+#'   dropped for modeled alag/F/rate/dur and mtime(); `FALSE` forces the dense grid
 #' @return list: `model` (model text), `z` (state names of `z`), `tangent`
 #'   (state names of the tangent blocks)
 #' @author Hidde van de Beek
 #' @keywords internal
 #' @noRd
 .rxSensTangent <- function(model, eta, theta = character(0), prune = TRUE, symmetric = prune) {
+  force(symmetric)
   .mv0 <- rxModelVars(model)
   if (length(unlist(.rxEventSensProp(.mv0))) || isTRUE(as.integer(.mv0$nMtime) > 0L)) {
-    prune <- symmetric <- FALSE
+    prune <- FALSE
   }
   .old <- options(rxode2.sensPrune = prune, rxode2.sensSymmetric = symmetric)
   on.exit(options(.old))

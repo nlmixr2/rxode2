@@ -1187,7 +1187,7 @@ int _rxEsUseCalcJac = 0;
 // registry keyed by the model prefix (never freed, so saved shapes stay valid);
 // R registers them before an install, and rxode2EventSensLoad() looks the
 // model up, so C-side installs (nlmixr2est's swaps) get the right layout.
-// k > 0: the second-order sensitivity states are the symmetric grid (pairs p <= q, p < k only).
+// K > 0: the second-order sensitivity states are the symmetric grid (second parameters = first K; pairs p <= q or p >= K).
 int _rxEsSym = 0;
 int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
@@ -1196,7 +1196,7 @@ const int *_rxEsPrCmt = NULL;
 typedef struct rxEsPrEntry {
   std::string prefix;
   int n;
-  int sym; // k > 0: symmetric second-order grid (see _rxEsSym)
+  int sym; // K > 0: symmetric second-order grid (see _rxEsSym)
   std::vector<int> off, cmt;
 } rxEsPrEntry;
 static std::vector<rxEsPrEntry*> _rxEsPrReg;
