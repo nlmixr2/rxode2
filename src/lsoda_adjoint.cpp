@@ -253,6 +253,12 @@ struct lsAdjSp {
   struct Blk { int off, m, d0, d1, o0, o1, ref, fO; };
   bool on = false;
   int nB = 0, np = 0, nz = 0, nComp = 0, cSub = 0, mMax = 0, nJ = 0;   // nB: the companion's base states (the leading states of the solve); nJ: its Jacobian states
+  // rows of the second block at RXADJ_DROW + b (b: dF, dlag, drate, dx0): entry (state, parameter) of that dose /
+  // initial-condition block, scattered into the lhs-style dense blocks (fill); gate: the buffer slot that
+  // switches the rows no step reads (outputs, initial values) on, -1: the companion has none
+  struct Ds { int k, b, i; };
+  std::vector<Ds> ds;
+  int gate = -1;
   double hl = 0.0;
   t_dydt fn = NULL;
   rx_solving_options_ind *ind = NULL;
@@ -274,6 +280,16 @@ struct lsAdjSp {
     for (size_t e = 0; e < As.h2.size() / 4; ++e) nH = std::max(nH, As.h2[4 * e + 3] + 1);
     nB = nComp - nJ - nH;
     if (nB <= 0 || nB > nBase) return false;
+    int nUng = 0;   // the states every call evaluates come first
+    for (size_t e = 0; e < As.h2.size() / 4; ++e) {
+      const int *q = &As.h2[4 * e];
+      if (q[0] >= RXADJ_DROW) {
+        if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return false;
+        ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
+      }
+      if (q[0] < As.h2Nb || q[0] >= RXADJ_DROW) nUng = std::max(nUng, q[3] + 1);
+    }
+    gate = nH > nUng ? nB + nJ + nUng : -1;
     for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np || val[k] < 0) return false;
     std::vector<std::vector<int> > adj(nB);
     for (int k = 0; k < nz; ++k) if (col[k] < nB && col[k] != row[k]) adj[col[k]].push_back(row[k]);
@@ -357,14 +373,29 @@ struct lsAdjSp {
       if (t < nB) fx[(size_t)i * nBase + t] = Jv[rw[e].k]; else fp[(size_t)i * np + (t - nB)] = Jv[rw[e].k];
     }
   }
-  void eval(double t, const double *y) {
+  // ev: also the rows only observations and the window start read
+  void eval(double t, const double *y, bool ev = false) {
     for (int i = 0; i < nB; ++i) buf[i] = y[i];
+    if (gate >= 0) buf[gate] = ev ? 1.0 : 0.0;
     int *onSave = ind->on; double *irSave = ind->InfusionRate; const int evSave = ind->_atEventTime;
     ind->on = onv.data(); ind->InfusionRate = ir.data();
     int neqC[2] = {nComp, cSub};
     fn(neqC, t, buf.data(), out.data());
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
   }
+  // the last eval's blocks into lhs, dense as their readers expect them: dose / initial-condition block b at
+  // off[b], J at off[4] (nBase x nBase), F_p at off[5] (-1: not there)
+  int off[6] = {-1, -1, -1, -1, -1, -1}, nBaseL = 0;
+  void fill(double *lhs) const {
+    const double *H = H2(), *Jv = J();
+    for (const Ds &d : ds) if (off[d.b] >= 0) lhs[off[d.b] + d.i] = H[d.k];
+    if (off[4] < 0 || off[5] < 0) return;
+    for (int i = 0; i < nB; ++i) for (int e = rowPtr[i]; e < rowPtr[i + 1]; ++e) {
+      const int t = rw[e].a;
+      if (t < nB) lhs[off[4] + (size_t)i * nBaseL + t] = Jv[rw[e].k]; else lhs[off[5] + (size_t)i * np + (t - nB)] = Jv[rw[e].k];
+    }
+  }
+  static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
   static bool inv(double *M, double *Mi, int N) {
     if (N == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
     if (N == 2) {
@@ -460,7 +491,7 @@ struct lsAdjSp {
 // pairs comes from the companion's second-derivative states (one call per step, shared by the sets); the outputs'
 // D2G[W_a, W_b] at the observations and the initial values' second derivatives are the same contraction.
 struct lsAdjPr {
-  bool on = false;
+  bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
@@ -469,12 +500,12 @@ struct lsAdjPr {
   std::vector<char> mOn;
   bool init(const lsAdjSp &sp, int nRec) {
     const rk4sAdjSt &A = rk4sAdj();
-    for (int t : A.pairTan) if (t >= nRec) return false;
-    if (!sp.on || A.pairNDir <= 0 || A.h2Nb <= 0 || A.pairNBase != sp.nB || A.h2Nb > sp.nB || A.h2Dep != 0) return false;
-    nB = sp.nB; nVar = nB + A.h2Nh; nDir = A.pairNDir; npr = rk4sPairN(nDir); nOut = A.h2NOut;
+    if (!sp.on || A.pairNBase != sp.nB || A.h2Nb < 0 || A.h2Nb > sp.nB) return false;
+    nB = sp.nB; nVar = nB + A.h2Nh; nOut = A.h2NOut;
     if (nOut > A.pairNOut) return false;   // (the seeds may cover further, gradient-only outputs)
     nSeed = A.pairNOut;
     h2 = A.h2.data(); tan = A.pairTan.data(); e4 = (int)(A.h2.size() / 4);
+    while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;   // (the dose rows are lsAdjSp's)
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
@@ -482,6 +513,11 @@ struct lsAdjPr {
       const int *q = h2 + 4 * e;
       if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + sp.np)) return false;
     }
+    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && A.h2Dep == 0;
+    for (int t : A.pairTan) if (t >= nRec) prOk = false;
+    gOn = A.pairSeedCover && (prOk || A.pairNDir <= 0);
+    if (!prOk) return false;
+    nDir = A.pairNDir; npr = rk4sPairN(nDir);
     dOff.assign(nVar + 1, 0);
     for (int v = 0; v < nVar; ++v) {
       for (int d = 0; d < nDir; ++d) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) dList.push_back(d);
@@ -616,6 +652,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   int np    = op->adjNp;
   int eff   = rxEffNeq(ind, op);
   int fxOff = op->adjFxOff, fpOff = op->adjFpOff, sensOff = op->adjSensOff;
+  // layout adjoint = 2: every derivative block is a row set of the Jacobian companion; the offsets (past the model's
+  // lhs) say where their dense readers find them in the buffer that stands in for ind->lhs during the reversal
+  const bool virt = op->adjoint == 2;
+  const int fxV = fxOff, fpV = fpOff;
+  if (virt) fxOff = fpOff = -1;
 
   // ---- forward: run the ordinary liblsoda solve, with recording hooks on -------
   lsAdjTlsT &T = lsAdjTls;
@@ -848,16 +889,28 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const double lsP0 = 5.0, lsP1 = 0.5;
   lsAdjSp sp;   // the small-block transpose when a Jacobian companion is registered, otherwise the dense one
   sp.init(ind, cSub, nBase, np, eff);
-  if (fxOff < 0 && (!sp.on || _lsSsKind != 0)) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
+  if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt))) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
+  }
+  std::vector<double> lhsV;
+  struct LhsBack { rx_solving_options_ind *i; double *p; ~LhsBack() { i->lhs = p; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL; } } lhsBack{ind, ind->lhs};
+  if (virt && sp.on) {
+    const int o6[6] = {op->adjDfOff, op->adjDlagOff, op->adjDrateOff, op->adjDx0Off, fxV, fpV};
+    int mx = 0;
+    for (int b = 0; b < 6; ++b) { sp.off[b] = o6[b]; mx = std::max(mx, o6[b]); }
+    sp.nBaseL = nBase;
+    lhsV.assign((size_t)mx + (size_t)nBase * std::max(nBase, np) + 1, 0.0);
+    ind->lhs = lhs = lhsV.data();
+    rxAdjLhsFn = lsAdjSp::lhsFill; rxAdjLhsCtx = &sp;
   }
   // J and F_p at (t, y), dense: from the lhs, or (an expansion without them) from the companion; the other lhs
   // blocks (dose duals) are evaluated when the model has any
   std::vector<double> fxD, fpD;
   auto evalJ = [&](double t, const double *y, const double **fxo, const double **fpo) {
     if (fxOff >= 0) { lsAdjEval(cSub, t, y, nBase, eff, fxOff, fpOff, A.data(), lhs, fxo, fpo); return; }
+    if (virt) { sp.eval(t, y); sp.fill(lhs); sp.dense(fxD, fpD, nBase); *fxo = fxD.data(); *fpo = fpD.data(); return; }   // (no calc_lhs: nothing of the model's lhs is read)
     if (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0) {
       for (int i = 0; i < eff; ++i) A[i] = 0.0;
       for (int i = 0; i < nBase; ++i) A[i] = y[i];
@@ -867,7 +920,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     *fxo = fxD.data(); *fpo = fpD.data();
   };
   lsAdjPr pr; pr.init(sp, nBase);
-  rk4sPairCtx lsPc; lsPc.all = lsPc.done = pr.on;
+  rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
   double *prCur = NULL;                // the pair row of the set being transposed
   std::vector<double *> prK;           // the sets' pair rows of the pass (empty: none)
   bool prBad = false, prShared = false;
@@ -1288,7 +1341,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // ss==1 bolus / fixed-rate finite infusion: the missing IC is the monodromy
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
-  if (!ssCont && ssY0 != NULL && op->adjoint && fxOff >= 0 && nBase > 0 && _lsSsKind == 1) {
+  if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
     int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
     rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
@@ -1312,7 +1365,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (recorded && lsSsRec.nStep() > 0) {
       std::vector<double> Asc(eff, 0.0);
-      lsIc.build(cSub, ind, op, lsSsRec, fxOff, fpOff, eff, Asc,
+      lsIc.build(cSub, ind, op, lsSsRec, virt ? fxV : fxOff, virt ? fpV : fpOff, eff, Asc,
                  &lsSsRec, NULL, NULL, NULL, NULL, NULL, NULL, NULL, Tss, nBase, np, 0);
       lsMono = lsIc.haveMono;
       // a fixed-rate/duration ss infusion with a modeled F: the period's dF terms
@@ -1413,7 +1466,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       prK.clear(); prBad = false;
       if (pr.on && lsPc.row != NULL) {
         for (int k = 0; k < nSet; ++k) prK.push_back(lsPc.row + (size_t)k * pr.npr);
-        sp.eval(LSg[0].t0, LSg[0].y0.data());
+        sp.eval(LSg[0].t0, LSg[0].y0.data(), true);
       }
       auto prow = [&](int k) -> double * { return prK.empty() ? NULL : prK[k]; };
       double tReset = R_NegInf;
@@ -1423,13 +1476,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (evI != 0) continue;
         const lsObs O = obsAt(i, ind->timeThread[ind->ix[i]], getSolve(i));
         const bool rst = atReset(O, tReset);
-        const bool seedCov = pr.on && lsPc.oseed != NULL && rk4sAdj().pairSeedCover;
+        const bool seedCov = pr.gOn && lsPc.oseed != NULL;
         if (seedCov || (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL)) {
           // (the outputs read the record's covariates, CMT of an endpoint among them)
           const int idx0 = ind->idx; ind->idx = i;
-          sp.eval(O.t, getSolve(i));
+          sp.eval(O.t, getSolve(i), true);
           ind->idx = idx0;
-          pr.setW(getSolve(i));
+          if (pr.on) pr.setW(getSolve(i));
         }
         if (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL) {   // sum_o seed_o D2G_o[W_a, W_b]
           const size_t nObsAll = obsI.size();
@@ -1686,7 +1739,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     auto runSet = [&](const std::vector<int> &obsI, const rxAdjVec &cv, std::vector<double> &g) {
       runSetsChk(obsI, std::vector<const double *>(1, cv.data()), g.data());
     };
-    rk4sSeedRun(op, ind, cSub, nBase, np, pr.on ? &lsPc : NULL, runSet, runSetsChk, true);
+    rk4sSeedRun(op, ind, cSub, nBase, np, lsPc.all ? &lsPc : NULL, runSet, runSetsChk, true);
     return;
   }
   double tReset = R_NegInf;   // the latest reset recorded before the current record
@@ -1980,4 +2033,5 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   else if (displayProgress && curTick < 50) par_progress(nsolve, nsolve, curTick, cores, t0, 0);
 }
 
+#undef calc_lhs
 #endif // IN_PAR_SOLVE

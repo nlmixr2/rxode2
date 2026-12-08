@@ -12,6 +12,16 @@
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
 
+// The adjoint engines' calc_lhs (to the end of lsoda_adjoint.cpp).  An expansion whose derivative blocks are rows of
+// a Jacobian companion (layout adjoint = 2, liblsodaadj) fills them into the lhs right after it: fn(ctx, t, y, lhs).
+static thread_local void (*rxAdjLhsFn)(void *, double, const double *, double *) = NULL;
+static thread_local void *rxAdjLhsCtx = NULL;
+static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
+  calc_lhs(cSub, t, A, lhs);
+  if (rxAdjLhsFn != NULL) rxAdjLhsFn(rxAdjLhsCtx, t, A, lhs);
+}
+#define calc_lhs rxAdjCalcLhs
+
 // ===========================================================================
 // rk4s and the fixed-step explicit-RK discrete-adjoint family.
 //

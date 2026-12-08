@@ -10214,6 +10214,17 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
   }
   return -1;
 }
+// The marker's second number (rx__adjVjp_<np>_<mask>__): every derivative block is a row set of the Jacobian
+// companion instead of lhs; the mask says which dose / initial-condition blocks exist (bit 0 dF, 1 dlag, 2 drate,
+// 3 dx0).  -1: a marker without it
+static int rxAdjSpMask(CharacterVector &lhs) {
+  for (int i = 0; i < lhs.size(); ++i) {
+    const char *s = CHAR(lhs[i]);
+    int k = 0, m = 0;
+    if (strncmp(s, "rx__adjVjp_", 11) == 0 && sscanf(s + 11, "%d_%d", &k, &m) == 2) return m;
+  }
+  return -1;
+}
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 static bool rxAdjDenseOnly(int method) {
   if (method == 202) {   // liblsodaadj reverses it through a registered Jacobian companion
@@ -10252,6 +10263,18 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
   lay[13] = _nBase; lay[15] = _off[10];
+  // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
+  // method 0: a caller that only asks for the layout), adjoint = 2
+  const int _mask = _npVjp >= 0 ? rxAdjSpMask(_adjLhs) : -1;
+  if (_mask >= 0) {
+    if (method != 202 && method != 0) { if (why) *why = 3; return 2; }
+    static const int _slot[4] = {5, 11, 12, 15};
+    int _o = (int)_adjLhs.size();
+    lay[3] = _o; _o += _nBase * _nBase;
+    lay[4] = _o; _o += _nBase * _np;
+    for (int b = 0; b < 4; ++b) if (_mask & (1 << b)) { lay[_slot[b]] = _o; _o += _nBase * _np; }
+    lay[0] = 2;
+  }
   return 0;
 }
 

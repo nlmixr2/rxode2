@@ -27,6 +27,7 @@ struct rk4sKern {
 };
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
+#define RXADJ_DROW 1048576
 struct rk4sAdjSt {
   rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
   // K-set driver (rxode2AdjSeedKSet)
@@ -49,6 +50,7 @@ struct rk4sAdjSt {
   // its optional second block (rxode2AdjJac2Set): jacVal[k] the companion state of entry k; h2 = (row, u, r,
   // state) per nonzero second derivative of the leading h2Nb equations, h2NOut outputs and h2Nb initial values
   // over (base states, h2Nh parameters); h2Dep: a dosing modifier reads one of those parameters
+  // rows RXADJ_DROW + b: entry (state, nBase + parameter) of the dose / initial-condition block b (dF, dlag, drate, dx0)
   std::vector<int> jacVal, h2;
   int h2Nb = 0, h2Nh = 0, h2NOut = 0, h2Dep = 0;
   bool on = false;      // slot copy in use
@@ -310,7 +312,7 @@ extern "C" void rxode2AdjKernDydt0(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { rk4sKernCompDydt(1, neq, t, y, dy); }
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
-  A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0;
+  A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
   A.pairOut.clear(); A.pairSeed.clear(); A.pairPOut.clear(); A.pairJdot.clear();
   A.pairNObs.clear(); A.pairOff.clear();
 }
@@ -318,12 +320,17 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // stages of W_a' H(kb) W_b (H the (y, hvp) Hessian of kb' F, kb the stage costate, W_d
 // the base-state tangent along d -- recorded state tan[d][c], -1 zero -- plus e_par[d]).
 // kind is reserved (0 for every direction); nRec is the recorded stage width (nBase).
-// nOut companion outputs add their second-order terms at the observations.  nDir <= 0
+// nOut companion outputs add their second-order terms at the observations.  nDir = 0 with hess = 2: no pairs,
+// the K sets' covers come from nOut output seeds per observation (the companion's output gradients).  nDir <= 0
 // turns it off.
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
+  if (nDir == 0 && hess == 2 && nBase > 0 && nOut > 0) {   // output seeds only (K sets without pairs)
+    A.pairNBase = nBase; A.pairNOut = nOut; A.pairSeedCover = true;
+    return;
+  }
   if (nDir <= 0 || nBase <= 0 || nh < 0 || nOut < 0 || tan == NULL || par == NULL) return;
   for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return;
   rxMemAssign(adjointSweep, A.pairTan, tan, tan + (size_t)nDir * nBase);
@@ -1096,8 +1103,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   const bool pairs = A.pairNDir > 0, done = pc != NULL && pc->done;
   const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  const int nOut = pairs ? A.pairNOut : 0;
-  const bool all = pairs && pc != NULL && pc->all;
+  const bool all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
+  const int nOut = (pairs || all) ? A.pairNOut : 0;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)(all ? kMax : 1) * nObs * nOut);
   std::vector<double> grad, g(np), prow((size_t)(all ? kMax : 1) * npr), porow(npr);
   int nPrev = 0;
