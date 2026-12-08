@@ -288,27 +288,50 @@ rxTest({
   test_that("continuous pair quadratures: a layout over z = (x, S) is declined with one message, the gradient stays", {
     skip_if_not_installed("symengine")
     .k <- "exp(tcl+etacl-tv-etav)"
-    .s2 <- unlist(lapply(1:2, function(a) lapply(1:2, function(b) c(
-      sprintf("d/dt(s2_depot_%d_%d) = -exp(tka)*s2_depot_%d_%d", a, b, a, b),
-      sprintf("d/dt(s2_center_%d_%d) = exp(tka)*s2_depot_%d_%d - %s*(s2_center_%d_%d + 0.5*s_center_%d + 0.5*s_center_%d)", a, b, a, b, .k, a, b, a, b)
-    ))))
-    .xz <- .rxAdjointExpand(paste(c(.txt, .s2), collapse = "\n"), .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = 6L)
+    .s2 <- character(0)
+    for (a in 1:2) {
+      for (b in 1:2) {
+        .ab <- sprintf("%d_%d", a, b)
+        .dep <- sprintf("d/dt(s2_depot_%s) = -exp(tka)*s2_depot_%s", .ab, .ab)
+        .cen <- sprintf("d/dt(s2_center_%s) = exp(tka)*s2_depot_%s - %s*(s2_center_%s", .ab, .ab, .k, .ab)
+        .s2 <- c(.s2, .dep, sprintf("%s + 0.5*s_center_%d + 0.5*s_center_%d)", .cen, a, b))
+      }
+    }
+    .tzt <- paste(c(.txt, .s2), collapse = "\n")
+    .xz <- .rxAdjointExpand(.tzt, .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = 6L)
     .mz <- rxode2(.xz$text)
     .tz <- matrix(-1L, 2L, .xz$ns)
     for (l in 1:2) {
       for (c in .x0) {
         .tz[l, match(c, .xz$st)] <- match(sprintf("s_%s_%d", c, l), .xz$st) - 1L
-        for (k in 1:2) .tz[l, match(sprintf("s_%s_%d", c, k), .xz$st)] <- match(sprintf("s2_%s_%d_%d", c, k, l), .xz$st) - 1L
+        for (k in 1:2) {
+          .i <- match(sprintf("s_%s_%d", c, k), .xz$st)
+          .tz[l, .i] <- match(sprintf("s2_%s_%d_%d", c, k, l), .xz$st) - 1L
+        }
       }
     }
     .vz <- .rxAdjointVjpModel(.mz, .xz$vjpText)
     .pxz <- .rxAdjointVjpModel(.mz, .xz$pairXText)
     .cZ <- cbind(.cA, matrix(0, .nObs, .xz$ns - 6))
+    .seedZ <- function(meth) {
+      .rxAdjointSeeded(
+        .mz,
+        .prm,
+        .ev,
+        .cZ,
+        .xz$np,
+        vjp = .vz,
+        vjpPairX = .pxz,
+        method = meth,
+        atol = 1e-9,
+        rtol = 1e-9,
+        pairs = list(tan = .tz, par = 0:1, hess = TRUE)
+      )
+    }
     .rxContAdj(1)
     on.exit(.rxContAdj(0))
     for (.meth in c("dop853", "liblsoda")) {
-      .l <- .loud(.rxAdjointSeeded(.mz, .prm, .ev, .cZ, .xz$np, vjp = .vz, vjpPairX = .pxz, method = .meth, atol = 1e-9, rtol = 1e-9,
-                                   pairs = list(tan = .tz, par = 0:1, hess = TRUE)))
+      .l <- .loud(.seedZ(.meth))
       .r <- .l$r
       expect_equal(sum(grepl("pair rows declined: a tangent state is itself differentiated", .l$msgs)), 1L)
       expect_equal(.r$ok, 1L)
