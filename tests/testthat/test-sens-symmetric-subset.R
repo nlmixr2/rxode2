@@ -28,10 +28,10 @@ rxTest({
     expect_equal(length(.ssSens(.ssTxt, .ssVars, symmetric = TRUE)$s2), .full$n * 6L)
   })
 
-  test_that(".rxSens(symmetric = TRUE) over a vars2 subset keeps the full grid for modeled F", {
+  test_that(".rxSens(symmetric = TRUE) over a vars2 subset also drops pairs for modeled F", {
     skip_if_not_installed("symengine")
     .m <- paste0(.ssTxt, "\nf(depot) <- 1/(1+exp(-tf))")
-    expect_equal(
+    expect_lt(
       length(.ssSens(.m, .ssVars[1:2], symmetric = TRUE)$s2),
       length(.ssSens(.m, .ssVars[1:2])$s2)
     )

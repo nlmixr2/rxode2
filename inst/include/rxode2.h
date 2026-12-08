@@ -827,6 +827,8 @@ static inline double dabs2(double x) {
   // rxSensMatExp() emits from its already-known Jacobian).
   extern "C" t_calc_jac calc_jac;
   extern "C" int _rxEsUseCalcJac;
+  extern "C" int _rxEsSym;
+  extern "C" const int *_rxEsSymTab;
   extern "C" int _rxEsActive;
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
@@ -874,6 +876,8 @@ static inline double dabs2(double x) {
   extern t_dydt dydtEs;
   extern t_calc_jac calc_jac;
   extern int _rxEsUseCalcJac;
+  extern int _rxEsSym;
+  extern const int *_rxEsSymTab;
   extern int _rxEsActive;
   extern int _rxEsNState;
   extern int _rxEsNParam;
