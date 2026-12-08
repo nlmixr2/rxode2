@@ -22,8 +22,10 @@
 
 \item{vars3}{if present, 3 parameter sensitivity}
 
-\item{symmetric}{for 2nd order with \code{vars2 == vars}, only build each
-unordered pair once (\code{p} before \code{q} in \code{vars}).  The second-order
+\item{symmetric}{for 2nd order with \code{vars2} a subset of \code{vars}, only build each
+unordered pair of \code{vars2} once (\code{p} before \code{q} in \code{vars2}; a \code{p} outside
+\code{vars2} is kept; a proper subset keeps the full grid for models with modeled
+alag/F/rate/dur or mtime()).  The second-order
 sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
 delay models.}
