@@ -267,13 +267,10 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
-  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
-    const int *row = NULL, *col = NULL;
-    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
-    np = np_; ind = ind_; cSub = cSub_;
-    if (nz <= 0 || fn == NULL) return false;
+  // the Jacobian's value slots and the companion's state counts; false when the layout is not usable
+  bool jacLayout(const int *row, const int *col, int nBase, std::vector<int> &val) {
     const rk4sAdjSt &As = rk4sAdj();
-    std::vector<int> val(nz);
+    val.resize(nz);
     for (int k = 0; k < nz; ++k) val[k] = As.jacVal.empty() ? k : As.jacVal[k];
     nJ = 0; int nH = 0;
     for (int k = 0; k < nz; ++k) nJ = std::max(nJ, val[k] + 1);
@@ -291,9 +288,13 @@ struct lsAdjSp {
     }
     gate = nH > nUng ? nB + nJ + nUng : -1;
     for (int k = 0; k < nz; ++k) if (row[k] < 0 || row[k] >= nB || col[k] < 0 || col[k] >= nB + np || val[k] < 0) return false;
+    return true;
+  }
+  // the strongly connected components of the state coupling (Tarjan) as blocks
+  void sccBlocks(const int *row, const int *col, std::vector<int> &comp, std::vector<int> &loc) {
     std::vector<std::vector<int> > adj(nB);
     for (int k = 0; k < nz; ++k) if (col[k] < nB && col[k] != row[k]) adj[col[k]].push_back(row[k]);
-    std::vector<int> idx(nB, -1), low(nB, 0), comp(nB, -1), st, loc(nB, 0);
+    std::vector<int> idx(nB, -1), low(nB, 0), st;
     std::vector<char> onSt(nB, 0);
     int cnt = 0;
     std::function<void(int)> sc = [&](int v) {
@@ -314,6 +315,22 @@ struct lsAdjSp {
       blk.push_back(B);
     };
     for (int v = 0; v < nB; ++v) if (idx[v] < 0) sc(v);
+  }
+  // an earlier block with the same diagonal pattern (shares its factorization), else b itself
+  int blkRef(size_t b) const {
+    const Blk &B = blk[b];
+    for (size_t r = 0; r < b; ++r) {
+      const Blk &Rb = blk[r];
+      if (Rb.ref != (int)r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
+      bool same = true;
+      for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
+      if (same) return (int)r;
+    }
+    return (int)b;
+  }
+  // each block's diagonal and coupling entries and factor offset; returns the factor storage size
+  int blkEntries(const int *row, const int *col, const std::vector<int> &val, const std::vector<int> &comp,
+                 const std::vector<int> &loc) {
     int fO = 0;
     for (size_t b = 0; b < blk.size(); ++b) {
       Blk &B = blk[b];
@@ -324,16 +341,13 @@ struct lsAdjSp {
       for (int k = 0; k < nz; ++k) if (col[k] < nB && comp[col[k]] == (int)b && comp[row[k]] != (int)b) of.push_back({val[k], loc[col[k]], row[k]});
       B.o1 = (int)of.size();
       mMax = std::max(mMax, B.m);
-      B.ref = (int)b;
-      for (size_t r = 0; r < b && B.ref == (int)b; ++r) {
-        const Blk &Rb = blk[r];
-        if (Rb.ref != (int)r || Rb.m != B.m || Rb.d1 - Rb.d0 != B.d1 - B.d0) continue;
-        bool same = true;
-        for (int e = 0; same && e < B.d1 - B.d0; ++e) same = dg[Rb.d0 + e].a == dg[B.d0 + e].a && dg[Rb.d0 + e].b == dg[B.d0 + e].b;
-        if (same) B.ref = (int)r;
-      }
+      B.ref = blkRef(b);
       B.fO = fO; fO += B.m * B.m;
     }
+    return fO;
+  }
+  // the diagonal entries and the entries by row
+  void rowEntries(const int *row, const int *col, const std::vector<int> &val) {
     diagK.assign(nB, -1);
     for (int k = 0; k < nz; ++k) if (row[k] == col[k]) diagK[row[k]] = val[k];
     rowPtr.assign(nB + 1, 0);
@@ -341,6 +355,18 @@ struct lsAdjSp {
       for (int k = 0; k < nz; ++k) if (row[k] == i) rw.push_back({val[k], col[k], 0});
       rowPtr[i + 1] = (int)rw.size();
     }
+  }
+  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
+    const int *row = NULL, *col = NULL;
+    nz = rxAdjJacGet(&fn, &nComp, &row, &col);
+    np = np_; ind = ind_; cSub = cSub_;
+    if (nz <= 0 || fn == NULL) return false;
+    std::vector<int> val;
+    if (!jacLayout(row, col, nBase, val)) return false;
+    std::vector<int> comp(nB, -1), loc(nB, 0);
+    sccBlocks(row, col, comp, loc);
+    const int fO = blkEntries(row, col, val, comp, loc);
+    rowEntries(row, col, val);
     Fm.assign(fO, 0.0); M0.assign((size_t)mMax * mMax, 0.0); x.assign(mMax, 0.0); fac.assign(blk.size(), NULL);
     buf.assign(nComp, 0.0); out.assign(nComp, 0.0); ir.assign(nComp, 0.0); onv.assign(nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
