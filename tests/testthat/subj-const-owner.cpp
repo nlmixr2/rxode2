@@ -70,5 +70,7 @@ NumericMatrix advRun(List p, CharacterVector trA, CharacterVector trB, int nBloc
     else mod[k].lhs(0, 1.0, y, lhs);
     out(i, 0) = yd[0]; out(i, 1) = lhs[0]; out(i, 2) = lhs[1]; out(i, 3) = lhs[2];
   }
+  // D and I are freed on return: detach them
+  if (attach) setc(ind, NULL, 0, NULL);
   return out;
 }

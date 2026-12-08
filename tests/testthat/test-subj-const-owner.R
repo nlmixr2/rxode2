@@ -19,7 +19,7 @@ rxTest({
     C <- rxode2("z <- exp(p1 * 0 + eta1 * 0 + p2); a <- exp(p1 + eta1) + z; b <- 7 * p2; d/dt(x) <- -a * x + b; r <- a + 100 * b")
     ev <- et(amt = 1, cmt = "x") |> et(1) |> et(id = 1)
     pr <- c(p1 = 0.3, p2 = 1.7, eta1 = -0.2)
-    chk <- function(X, Y, nm) {
+    chk <- function(X, Y) {
       rxode2::rxSolve(X, ev, params = pr, .setupOnly = 1L)
       mvA <- rxModelVars(X)
       mvB <- rxModelVars(Y)
@@ -36,27 +36,34 @@ rxTest({
         }
       }
       ids <- c(deparse(substitute(X)), deparse(substitute(Y)))
-      # dydt x3, then the other model, alternating
-      ops <- c(0, 0, 0, 2, 3, 2, 0, 1, 3, 2, 2, 0, 1, 3, 3, 1, 0, 2, 0, 3)
+      # dydt x3, then the other model, alternating; and one model marking the
+      # block before the other fills it (the tag must not depend on the layout)
+      opsL <- list(
+        c(0, 0, 0, 2, 3, 2, 0, 1, 3, 2, 2, 0, 1, 3, 3, 1, 0, 2, 0, 3),
+        c(0, 2, 2, 0, 0, 1, 2, 3),
+        c(2, 0, 0, 2, 2, 3, 0, 1)
+      )
       bad <- 0L
       .ptrs <- .rxode2ptrs()
       .par <- unname(pr[mvA$params])
-      for (att in 0:1) {
-        o <- advRun(.ptrs, mvA$trans, mvB$trans, nb, as.integer(ops), .par, att, 0.5)
-        for (i in seq_along(ops)) {
-          k <- ops[i] %/% 2 + 1L
-          kind <- ops[i] %% 2
-          e <- f(ids[k])
-          got <- if (kind == 0) o[i, 1] else c(o[i, 2], o[i, 3], o[i, 4])
-          want <- if (kind == 0) e[["yd"]] else unname(e[c("a", "b", "r")])
-          if (!isTRUE(all.equal(unname(got), unname(want), tolerance = 1e-14))) bad <- bad + 1L
+      for (ops in opsL) {
+        for (att in 0:1) {
+          o <- advRun(.ptrs, mvA$trans, mvB$trans, nb, as.integer(ops), .par, att, 0.5)
+          for (i in seq_along(ops)) {
+            k <- ops[i] %/% 2 + 1L
+            kind <- ops[i] %% 2
+            e <- f(ids[k])
+            got <- if (kind == 0) o[i, 1] else c(o[i, 2], o[i, 3], o[i, 4])
+            want <- if (kind == 0) e[["yd"]] else unname(e[c("a", "b", "r")])
+            if (!isTRUE(all.equal(unname(got), unname(want), tolerance = 1e-14))) bad <- bad + 1L
+          }
         }
       }
       bad
     }
 
-    expect_identical(chk(A, B, "A/B same layout"), 0L)
-    expect_identical(chk(A, C, "A/C different layout"), 0L)
-    expect_identical(chk(C, A, "C/A"), 0L)
+    expect_identical(chk(A, B), 0L)
+    expect_identical(chk(A, C), 0L)
+    expect_identical(chk(C, A), 0L)
   })
 })
