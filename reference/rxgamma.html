@@ -219,14 +219,14 @@ results do not depend on the number of cores used.</p>
 <span class="r-in"><span><span class="co">## Use threefry engine</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxgamma</span><span class="op">(</span><span class="fl">0.5</span>, n <span class="op">=</span> <span class="fl">10</span><span class="op">)</span> <span class="co"># with rxgamma you have to explicitly state n</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 0.0532251522 0.0001763113 0.0429646760 2.5368492528 0.4151929174</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [6] 2.8647745273 0.0018374879 3.2386197408 0.0317310915 0.0077070619</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 0.01376577 0.03546197 2.18068628 0.74094210 1.08716182 0.96581847</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] 2.02151425 0.16319766 0.03054323 0.05166329</span>
 <span class="r-in"><span><span class="fu">rxgamma</span><span class="op">(</span><span class="fl">5</span>, n <span class="op">=</span> <span class="fl">10</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># You can parallelize the simulation using openMP</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 2.695448 4.912790 3.542526 6.308849 9.599768 4.025609 6.044835 3.100376</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [9] 7.140880 4.454616</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 3.310974 1.948220 5.170294 5.610255 8.367740 4.584917 7.118601 4.300687</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [9] 3.818899 5.743916</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxgamma</span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1.441234</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.196711</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This example uses `rxbeta` directly in the model</span></span></span>

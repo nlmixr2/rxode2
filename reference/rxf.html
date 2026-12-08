@@ -214,14 +214,14 @@ results do not depend on the number of cores used.</p>
 <span class="r-in"><span><span class="co">## Use threefry engine</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxf</span><span class="op">(</span><span class="fl">0.5</span>, <span class="fl">0.5</span>, n <span class="op">=</span> <span class="fl">10</span><span class="op">)</span> <span class="co"># with rxf you have to explicitly state n</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 7.531376e+00 1.244972e+05 5.209504e+01 1.076618e-01 4.615184e+00</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [6] 1.387084e+00 4.605012e-02 1.167081e-01 7.417469e+00 1.705296e-01</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 3.103560e-04 1.181808e+01 4.936650e+00 1.270548e-05 7.279232e-02</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [6] 1.018875e+00 9.835492e+02 6.927335e+01 3.411623e+00 1.375287e+07</span>
 <span class="r-in"><span><span class="fu">rxf</span><span class="op">(</span><span class="fl">5</span>, <span class="fl">1</span>, n <span class="op">=</span> <span class="fl">10</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># You can parallelize the simulation using openMP</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]  0.4556157  1.0240433  0.4978739  2.6673420 25.3250540  2.5222286</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]  1.1499945  1.9681612  4.9151595  1.7713089</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1]    2.462625    1.859616 1379.687490   22.595368    1.471401   21.125944</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7]    7.967290    1.563053    3.194242    2.241902</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxf</span><span class="op">(</span><span class="fl">1</span>, <span class="fl">3</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.7631966</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 0.3099126</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This example uses `rxf` directly in the model</span></span></span>

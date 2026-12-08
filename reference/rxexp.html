@@ -214,14 +214,14 @@ results do not depend on the number of cores used.</p>
 <span class="r-in"><span><span class="co">## Use threefry engine</span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxexp</span><span class="op">(</span><span class="fl">0.5</span>, n <span class="op">=</span> <span class="fl">10</span><span class="op">)</span> <span class="co"># with rxexp you have to explicitly state n</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 1.56647159 2.82262960 2.49812491 9.18397785 0.01707458 3.14019253</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] 0.03618646 0.24098607 0.17855533 1.14405953</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 1.2027330 2.4800323 3.6576092 3.7820299 0.1876652 0.9268572 0.2474450</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [8] 4.8047334 4.1113512 0.1099004</span>
 <span class="r-in"><span><span class="fu">rxexp</span><span class="op">(</span><span class="fl">5</span>, n <span class="op">=</span> <span class="fl">10</span>, ncores <span class="op">=</span> <span class="fl">2</span><span class="op">)</span> <span class="co"># You can parallelize the simulation using openMP</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 0.483649046 0.042263888 0.071703502 0.024976365 0.073355583 0.144235332</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] 0.001117829 0.379672523 0.203018107 0.024960954</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [1] 0.197361516 0.027188392 0.583348072 0.104831499 0.497594498 0.945846520</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  [7] 0.008086121 0.080237996 0.428631914 0.412814224</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="fu">rxexp</span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 2.316006</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 1.776581</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co">## This example uses `rxexp` directly in the model</span></span></span>
