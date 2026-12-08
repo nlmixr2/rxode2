@@ -2065,6 +2065,34 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   )
 }
 
+#' Count a `~` assignment of a reassigned lagged variable
+#'
+#' A `~` assignment is inlined rather than emitted, so a read before the
+#' variable's next assignment (eg in an earlier `d/dt()`) binds its snapshot
+#' symbol to the assigned value (#2149).
+#'
+#' @param var symengine name of the assigned variable
+#' @param value the assigned (loaded) value
+#' @param envir the symengine environment
+#' @return nothing
+#' @author Matthew Fidler
+#' @noRd
+.rxSElaggedTildeSnap <- function(var, value, envir) {
+  .name <- rxFromSE(var)
+  .n <- envir$..laggedAssignN[.name]
+  if (length(.n) != 1L || is.na(.n)) {
+    return(invisible(NULL))
+  }
+  .seen <- envir$..laggedAssignSeen
+  .i <- if (is.na(.seen[.name])) 1L else .seen[.name] + 1L
+  .seen[.name] <- .i
+  envir$..laggedAssignSeen <- .seen
+  if (.i < .n) {
+    assign(paste0("rx_lagv", .i, "_", .name), value, envir = envir)
+  }
+  invisible(NULL)
+}
+
 .rxToSEAssignOperators <- function(x, envir = NULL, progress = FALSE, isEnv = TRUE) {
   .rxSEstate$isLhs <- TRUE
   .var <- .rxToSE(x[[2]], envir = envir)
@@ -2334,6 +2362,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       # doConst=FALSE, which otherwise leaks as an undefined phantom parameter.
       .expr <- eval(parse(text = .expr))
       .rxSEassign(.var, .expr, envir)
+      .rxSElaggedTildeSnap(.var, .expr, envir)
       .rxSEreassignSnap(envir, x[[2]], .expr)
       .rx <- paste0(
         rxFromSE(.var),
@@ -5695,7 +5724,8 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
   unique(.acc)
 }
 
-#' Count the assignments of each lagged variable assigned more than once
+#' Count the assignments (`<-`, `=` and `~`) of each lagged variable assigned
+#' more than once
 #'
 #' @param expr a quoted model
 #' @param vars the lagged variables, from `.rxCollectLaggedVars()`
@@ -5710,7 +5740,7 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
       return(invisible())
     }
     .f <- e[[1]]
-    if (is.name(.f) && (identical(.f, quote(`<-`)) || identical(.f, quote(`=`)))) {
+    if (is.name(.f) && (identical(.f, quote(`<-`)) || identical(.f, quote(`=`)) || identical(.f, quote(`~`)))) {
       if (is.name(e[[2]]) && any(as.character(e[[2]]) == vars)) {
         .acc[[length(.acc) + 1L]] <<- as.character(e[[2]])
       }

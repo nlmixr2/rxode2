@@ -1033,6 +1033,10 @@
   before it is read, so models built from it (such as the nlmixr2est FOCEi
   `predOnly` model) no longer compute the dead first branch of an `if`/`else`
   (#2126).
+- A `d/dt()` that reads a `lag()`-ed variable assigned with `~` before a
+  later reassignment now reads the `~` value in `rxS()`, not the final value,
+  so the symbolic ODE, Jacobian and sensitivities match the compiled model
+  (#2149).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
