@@ -1103,6 +1103,28 @@ static inline void rk4sSeedKAllPairs(int K, int nObs, int nBase, int nOut, rk4sP
   runSets(obsI, cvs, grad.data());
   pc->row = NULL;
 }
+// one pass of K cover sets (rk4sSeedKSets); true when a pair row was formed
+template <class RunSet, class RunSets>
+static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge, int nObs, int nBase, int nOut,
+                             rk4sPairCtx *pc, const std::vector<int> &obsI, rxAdjVec &cover, rxAdjVec &cv,
+                             rxAdjVec &oseed, std::vector<double> &g, std::vector<double> &grad,
+                             std::vector<double> &prow, std::vector<double> &porow, RunSet &runSet, RunSets &runSets) {
+  if (!all) {
+    // the set that carries the pairs runs alone; without delay() the others share one sweep
+    if (merge) return rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets);
+    return rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+  }
+  pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
+  bool havePair = true;
+  if (pairSet == -2) {   // every set with its pair row, one sweep
+    rk4sSeedKAllPairs(K, nObs, nBase, nOut, pc, obsI, cover, oseed, prow, grad, runSets);
+  } else {
+    havePair = rk4sSeedKRunPass(K, pkSet, pairSet, false, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
+                                g, grad, prow, porow, runSet, runSets);
+  }
+  pc->oseed = NULL;
+  return havePair;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1131,16 +1153,8 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
-    if (all) pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
-    if (all && pairSet == -2) {   // every set with its pair row, one sweep
-      rk4sSeedKAllPairs(K, nObs, nBase, nOut, pc, obsI, cover, oseed, prow, grad, runSets);
-      havePair = true;
-    } else
-    // the set that carries the pairs runs alone; without delay() the others share one sweep
-    havePair = merge ?
-      rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
-      rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
-    if (all) pc->oseed = NULL;
+    havePair = rk4sSeedKRunPass(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
+                                g, grad, prow, porow, runSet, runSets);
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
     nPrev = K;
@@ -1324,6 +1338,23 @@ static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
   return 0;
 }
+// pass's K cover sets of the subject rows [off, off + nObs) into cover (set-major)
+static void rxAdjKFixCopyCovers(int pass, int K, int off, int nObs, int nBase, int tot, double *cover) {
+  for (int k = 0; k < K; ++k) {
+    const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
+    std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
+  }
+}
+// pass's K output-seed sets (every set with its pair row), set-major like the covers; -1 on a size mismatch
+static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, double *outSeed) {
+  const int nO = rk4sAdj().pairNOut, nPass = (int)_rxAdjKFixK.size();
+  if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
+  for (int k = 0; k < K; ++k) {
+    const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
+    std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
+  }
+  return 0;
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1340,20 +1371,9 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   }
   if (pass >= nPass) { _rxAdjKFixOk[cSub] = 1; return 0; }   // every pass done (a declined solve stops before)
   const int K = _rxAdjKFixK[pass], tot = _rxAdjKFixOff[nsub];
-  for (int k = 0; k < K; ++k) {
-    const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
-    std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
-  }
+  rxAdjKFixCopyCovers(pass, K, off, nObs, nBase, tot, cover);
   *pairSet = _rxAdjKFixPairSet[pass];
-  if (outSeed && *pairSet == -2) {   // seeds set-major like the covers
-    const int nO = rk4sAdj().pairNOut;
-    if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
-    for (int k = 0; k < K; ++k) {
-      const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
-      std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
-    }
-    return K;
-  }
+  if (outSeed && *pairSet == -2) return rxAdjKFixCopyAllSeeds(pass, K, off, nObs, tot, outSeed) < 0 ? -1 : K;
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
