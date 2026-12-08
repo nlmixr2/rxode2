@@ -780,30 +780,47 @@ static void dpScan(dpTok *tab, unsigned mask, const char *s, int b, int e) {
 // The identifier a prologue line declares ("  double X = NA_REAL;", kind 1),
 // silences ("  (void)X;", 2) or loads ("  X = _PL[..];", _PP[, __zzStateVar__[;
 // 3); 0 for any other line.
-static int dpLine(const char *l, int n, int *kind, const char **id, int *idn) {
-  if (n < 5 || l[0] != ' ' || l[1] != ' ') return 0;
-  const char *e = l + n, *q = l + 2, *c;
-  if (n > 9 && !strncmp(q, "double ", 7)) {
-    const char *b = q + 7;
-    c = b;
-    while (c < e && dpIdChar(*c)) ++c;
-    if (c == b || (e - c) != 11 || strncmp(c, " = NA_REAL;", 11)) return 0;
-    *kind = 1; *id = b; *idn = (int)(c - b); return 1;
-  }
-  if (!strncmp(q, "(void)", 6)) {
-    const char *b = q + 6;
-    c = b;
-    while (c < e && dpIdChar(*c)) ++c;
-    if (c == b || c + 1 != e || *c != ';') return 0;
-    *kind = 2; *id = b; *idn = (int)(c - b); return 1;
-  }
-  c = q;
+static int dpIdLen(const char *b, const char *e) {
+  const char *c = b;
   while (c < e && dpIdChar(*c)) ++c;
-  if (c == q || e - c < 4 || strncmp(c, " = ", 3)) return 0;
+  return (int)(c - b);
+}
+// "double X = NA_REAL;" (q is past the two-space indent)
+static int dpLineDecl(const char *q, const char *e, const char **id, int *idn) {
+  const char *b = q + 7;
+  int len = dpIdLen(b, e);
+  const char *c = b + len;
+  if (len == 0 || (e - c) != 11 || strncmp(c, " = NA_REAL;", 11)) return 0;
+  *id = b; *idn = len; return 1;
+}
+// "(void)X;"
+static int dpLineVoid(const char *q, const char *e, const char **id, int *idn) {
+  const char *b = q + 6;
+  int len = dpIdLen(b, e);
+  const char *c = b + len;
+  if (len == 0 || c + 1 != e || *c != ';') return 0;
+  *id = b; *idn = len; return 1;
+}
+// "X = _PL[..];", "X = _PP[..];" or "X = __zzStateVar__[..];"
+static int dpLineLoad(const char *q, const char *e, const char **id, int *idn) {
+  int len = dpIdLen(q, e);
+  const char *c = q + len;
+  if (len == 0 || e - c < 4 || strncmp(c, " = ", 3)) return 0;
   const char *r = c + 3;
   if (strncmp(r, "_PL[", 4) && strncmp(r, "_PP[", 4) && strncmp(r, "__zzStateVar__[", 15)) return 0;
   if (e[-1] != ';') return 0;
-  *kind = 3; *id = q; *idn = (int)(c - q); return 1;
+  *id = q; *idn = len; return 1;
+}
+static int dpLine(const char *l, int n, int *kind, const char **id, int *idn) {
+  if (n < 5 || l[0] != ' ' || l[1] != ' ') return 0;
+  const char *e = l + n, *q = l + 2;
+  if (n > 9 && !strncmp(q, "double ", 7)) {
+    *kind = 1; return dpLineDecl(q, e, id, idn);
+  }
+  if (!strncmp(q, "(void)", 6)) {
+    *kind = 2; return dpLineVoid(q, e, id, idn);
+  }
+  *kind = 3; return dpLineLoad(q, e, id, idn);
 }
 // The #define lines of the file so far (header macros such as _CMT and
 // _SYNC_simeps_ name model variables without the function body naming them).
@@ -816,7 +833,7 @@ static void dpMacAdd(const char *s, int o) {
     if (j - k > 8 && !strncmp(s + k, "#define ", 8)) {
       if (_dpMacN + (j - k) + 2 > _dpMacCap) {
         _dpMacCap = 2 * (_dpMacN + (j - k) + 2) + 4096;
-        _dpMac = (char*)realloc(_dpMac, _dpMacCap);
+        _dpMac = (char*)rxMemRealloc(fixed, _dpMac, _dpMacCap);
         if (_dpMac == NULL) { _dpMacN = _dpMacCap = 0; return; }
       }
       memcpy(_dpMac + _dpMacN, s + k, j - k); _dpMacN += j - k;
@@ -825,6 +842,42 @@ static void dpMacAdd(const char *s, int o) {
     k = j + 1;
   }
 }
+// Copy the prologue s[preBeg, preEnd) to out + w without its dead lines; the
+// body s[bodyBeg, bodyEnd) decides what is used.  Returns the new w, -1 when
+// out of memory.
+static int dpFilterPrologue(const char *s, int preBeg, int preEnd, int bodyBeg,
+                            int bodyEnd, char *out, int w) {
+  int cap = 1024;
+  while (cap < (bodyEnd - bodyBeg + _dpMacN) / 2 + 64) cap *= 2;
+  dpTok *used = (dpTok*)rxMemCalloc(fixed, cap, sizeof(dpTok));
+  dpTok *dec = (dpTok*)rxMemCalloc(fixed, cap, sizeof(dpTok));
+  if (used == NULL || dec == NULL) { free(used); free(dec); return -1; }
+  unsigned mask = (unsigned)cap - 1;
+  // used: every identifier after the prologue, and in the prologue lines
+  // that are not a declaration, a cast or a load
+  dpScan(used, mask, s, bodyBeg, bodyEnd);
+  if (_dpMacN > 0) dpScan(used, mask, _dpMac, 0, _dpMacN);
+  for (int k = preBeg; k < preEnd;) {
+    int j = k; while (j < preEnd && s[j] != '\n') ++j;
+    int kd, idn; const char *id;
+    if (!dpLine(s + k, j - k, &kd, &id, &idn)) dpScan(used, mask, s, k, j);
+    else if (kd == 1) dpAdd(dec, mask, id, idn);
+    k = j + 1;
+  }
+  for (int k = preBeg; k < preEnd;) {
+    int j = k; while (j < preEnd && s[j] != '\n') ++j;
+    int kd, idn; const char *id;
+    int drop = dpLine(s + k, j - k, &kd, &id, &idn) && dpHas(dec, mask, id, idn) &&
+      !dpHas(used, mask, id, idn);
+    if (!drop) {
+      int len = (j < preEnd ? j + 1 : j) - k;
+      memcpy(out + w, s + k, len); w += len;
+    }
+    k = j + 1;
+  }
+  free(used); free(dec);
+  return w;
+}
 static void dropDeadPrologue(void) {
   char *s = sbOut.s;
   int o = sbOut.o;
@@ -832,7 +885,7 @@ static void dropDeadPrologue(void) {
   s[o] = '\0';
   dpMacAdd(s, o);
   const int m0 = (int)strlen(RX_PRO0), m1 = (int)strlen(RX_PRO1);
-  char *out = (char*)malloc(o + 1);
+  char *out = (char*)rxMemMalloc(fixed, o + 1);
   if (out == NULL) return;
   int w = 0, pos = 0;
   while (pos < o) {
@@ -842,37 +895,9 @@ static void dropDeadPrologue(void) {
     if (b == NULL) break;
     char *nx = strstr(b + m1, RX_PRO0);
     int bodyBeg = (int)(b - s) + m1, bodyEnd = nx == NULL ? o : (int)(nx - s);
-    int preBeg = (int)(a - s) + m0, preEnd = (int)(b - s);
     memcpy(out + w, s + pos, (int)(a - s) - pos); w += (int)(a - s) - pos;
-    int cap = 1024;
-    while (cap < (bodyEnd - bodyBeg + _dpMacN) / 2 + 64) cap *= 2;
-    dpTok *used = (dpTok*)calloc(cap, sizeof(dpTok));
-    dpTok *dec = (dpTok*)calloc(cap, sizeof(dpTok));
-    if (used == NULL || dec == NULL) { free(used); free(dec); free(out); return; }
-    unsigned mask = (unsigned)cap - 1;
-    // used: every identifier after the prologue, and in the prologue lines
-    // that are not a declaration, a cast or a load
-    dpScan(used, mask, s, bodyBeg, bodyEnd);
-    if (_dpMacN > 0) dpScan(used, mask, _dpMac, 0, _dpMacN);
-    for (int k = preBeg; k < preEnd;) {
-      int j = k; while (j < preEnd && s[j] != '\n') ++j;
-      int kd, idn; const char *id;
-      if (!dpLine(s + k, j - k, &kd, &id, &idn)) dpScan(used, mask, s, k, j);
-      else if (kd == 1) dpAdd(dec, mask, id, idn);
-      k = j + 1;
-    }
-    for (int k = preBeg; k < preEnd;) {
-      int j = k; while (j < preEnd && s[j] != '\n') ++j;
-      int kd, idn; const char *id;
-      int drop = dpLine(s + k, j - k, &kd, &id, &idn) && dpHas(dec, mask, id, idn) &&
-        !dpHas(used, mask, id, idn);
-      if (!drop) {
-        int len = (j < preEnd ? j + 1 : j) - k;
-        memcpy(out + w, s + k, len); w += len;
-      }
-      k = j + 1;
-    }
-    free(used); free(dec);
+    w = dpFilterPrologue(s, (int)(a - s) + m0, (int)(b - s), bodyBeg, bodyEnd, out, w);
+    if (w < 0) { free(out); return; }
     memcpy(out + w, s + bodyBeg, bodyEnd - bodyBeg); w += bodyEnd - bodyBeg;
     pos = bodyEnd;
   }

@@ -1,12 +1,18 @@
 rxTest({
   test_that("the generated C does not carry every lhs variable into every helper", {
     n <- 200
-    txt <- paste0("cl <- exp(tcl); v <- exp(tv)\n",
-                  "d/dt(depot) = -ka*depot\n",
-                  "d/dt(cent) = ka*depot - cl/v*cent\n",
-                  "f(depot) <- 0.9\nalag(depot) <- 0.5\n",
-                  "cp = cent/v\n",
-                  paste(sprintf("y%d = cp*%d + cl", seq_len(n), seq_len(n)), collapse = "\n"), "\n")
+    txt <- paste0(
+      "cl <- exp(tcl); v <- exp(tv)\n",
+      "d/dt(depot) = -ka*depot\n",
+      "d/dt(cent) = ka*depot - cl/v*cent\n",
+      "f(depot) <- 0.9\nalag(depot) <- 0.5\n",
+      "cp = cent/v\n",
+      paste(
+        sprintf("y%d = cp*%d + cl", seq_len(n), seq_len(n)),
+        collapse = "\n"
+      ),
+      "\n"
+    )
     mod <- rxode2(txt, modName = "cgLhsLocals", wd = tempfile("rxcg"))
     cl <- readLines(rxC(mod))
     # before: about 50 lines for every lhs (declare, silence, load in each helper)
