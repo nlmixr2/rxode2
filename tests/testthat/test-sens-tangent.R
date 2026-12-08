@@ -133,4 +133,23 @@ test_that(".rxSensTangent: dose jumps apply to the tangent rows", {
     expect_identical(!is.null(rxode2(.r$g$model)$eventSensInfo$map$pruned), .c[[5]], label = .n)
   }
 })
+
+test_that(".rxSens symmetric over a vars2 subset keeps the full grid where jumps need it", {
+  skip_if_not_installed("symengine")
+  .n2 <- function(dose, ...) {
+    .m <- paste0("ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+      d/dt(depot) = -ka*depot; d/dt(center) = ka*depot - cl/v*center; cp = center/v\n", dose)
+    .v <- c("eta.cl", "eta.v", "tka")
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.m)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, .v)
+    .rxSens(.s, .v)
+    length(.rxSens(.s, .v, .v[1:2], ...))
+  }
+  ## bolus: the subset drops the mirrored eta pair; modeled F: full grid
+  expect_lt(.n2("", symmetric = TRUE), .n2(""))
+  expect_equal(.n2("f(depot) <- 1/(1+exp(-tf))", symmetric = TRUE), .n2("f(depot) <- 1/(1+exp(-tf))"))
+  ## the default is unchanged: no option, no symmetric grid
+  expect_null(getOption("rxode2.sensSymmetric"))
+  expect_equal(.n2(""), .n2("", symmetric = FALSE))
+})
 })

@@ -278,9 +278,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # symmetric: keep only d2/(dp dq) with p before q among the second parameters
 # `vars2` (`vars2` a subset of `vars`; a p outside `vars2` has no mirror and is
 # kept), every kept line references only kept states.  Delay models keep the
-# full grid for their augmentation.
+# full grid for their augmentation, and so does a proper subset on a model with
+# modeled alag/F/rate/dur or mtime() (as `.rxSensCanPrune()`).
 .rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
   if (!isTRUE(symmetric) || !all(vars2 %in% vars) || length(model$..delayedStates)) {
+    return(grd)
+  }
+  ## a proper subset has no event-jump guard of its own (the dense jump slots
+  ## of modeled alag/F/rate/dur and mtime() address the full grid): keep it
+  if (!setequal(vars, vars2) && !.rxSensCanPrune(model, state)) {
     return(grd)
   }
   .n1 <- length(state)
@@ -503,7 +509,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @param vars3 if present, 3 parameter sensitivity
 #' @param symmetric for 2nd order with `vars2` a subset of `vars`, only build each
 #'   unordered pair of `vars2` once (`p` before `q` in `vars2`; a `p` outside
-#'   `vars2` is kept).  The second-order
+#'   `vars2` is kept; a proper subset keeps the full grid for models with modeled
+#'   alag/F/rate/dur or mtime()).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
 #'   delay models.  Default `getOption("rxode2.sensSymmetric", FALSE)`.
