@@ -966,6 +966,19 @@
 #'   `min(3, compileCores)` build at once.  `NULL` (default) follows `cores`,
 #'   so the solving and compiling cores can be set separately.
 #'
+#' @param lsodaSensBlock When `TRUE`, `method = "liblsoda"` solves a
+#'   forward-sensitivity model (states `rx__sens_<state>_BY_<par>__`, from
+#'   `calcSens` or `calcSens2`) with a block iteration matrix: only the
+#'   `n` x `n` Jacobian of the original states is differenced and factored,
+#'   and each sensitivity block is solved with it (the diagonal block of
+#'   every sensitivity block is that matrix; the couplings between blocks
+#'   are dropped from the Newton matrix, not from the right-hand side).  The
+#'   solution is the same within the solver tolerance.  It needs far fewer
+#'   right-hand side calls and a smaller factorisation for models with many
+#'   sensitivities, at the price of more corrector work (more steps on small
+#'   stiff systems).  Models that are not in the sensitivity layout, and the
+#'   other methods, ignore it.  Default `FALSE` (the dense iteration matrix).
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1941,6 +1954,7 @@ rxSolve <- function(
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
   compileCores = NULL,
+  lsodaSensBlock = FALSE,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2133,6 +2147,7 @@ rxSolve <- function(
       checkmate::assertIntegerish(cores, lower = 0L, len = 1)
       cores <- as.integer(cores)
     }
+    checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2772,7 +2787,8 @@ rxSolve <- function(
       ssCmt = ssCmt,
       checkModeledRateDur = checkModeledRateDur,
       addlDropPastObs = addlDropPastObs,
-      compileCores = compileCores
+      compileCores = compileCores,
+      lsodaSensBlock = lsodaSensBlock
     )
     class(.ret) <- "rxControl"
     return(.ret)

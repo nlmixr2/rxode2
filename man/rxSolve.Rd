@@ -222,6 +222,7 @@ rxSolve(
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
   compileCores = NULL,
+  lsodaSensBlock = FALSE,
   envir = parent.frame()
 )
 
@@ -887,6 +888,19 @@ is equivalent to calling \code{\link[=setRxThreads]{setRxThreads()}}}
 the background (a nlmixr2est fit's setup) gives those compiles; at most
 \code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
 so the solving and compiling cores can be set separately.}
+
+\item{lsodaSensBlock}{When \code{TRUE}, \code{method = "liblsoda"} solves a
+forward-sensitivity model (states \verb{rx__sens_<state>_BY_<par>__}, from
+\code{calcSens} or \code{calcSens2}) with a block iteration matrix: only the
+\code{n} x \code{n} Jacobian of the original states is differenced and factored,
+and each sensitivity block is solved with it (the diagonal block of
+every sensitivity block is that matrix; the couplings between blocks
+are dropped from the Newton matrix, not from the right-hand side).  The
+solution is the same within the solver tolerance.  It needs far fewer
+right-hand side calls and a smaller factorisation for models with many
+sensitivities, at the price of more corrector work (more steps on small
+stiff systems).  Models that are not in the sensitivity layout, and the
+other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
 
 \item{covsInterpolation}{specifies the interpolation method for
 time-varying covariates. When solving ODEs it often samples

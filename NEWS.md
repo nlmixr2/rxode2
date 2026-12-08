@@ -2,6 +2,14 @@
 
 ## New features
 
+- `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
+  solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
+  block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
+  original states serve every sensitivity block (also the blocks `sensPrune`
+  shortens), instead of a dense `(n (1 + m))^2` one.  The right-hand side keeps
+  every coupling, so solutions agree within the solver tolerance; only the
+  corrector work changes (fewer right-hand side calls and a much smaller
+  factorisation, more steps on small stiff systems).
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
   fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion

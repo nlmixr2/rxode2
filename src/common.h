@@ -59,5 +59,6 @@ struct lsoda_common_t {
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
+	int      blkn; /* n of the block solve in use (0: dense), set by prja */
 };
 #define _rxC(x) (ctx->common->x)

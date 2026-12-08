@@ -18,11 +18,44 @@
 #include "rxPrintfFormat.h"
 void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 
+/* Forward-sensitivity layout of the model's states, set when the model is
+   loaded (rxData.cpp, rxLsodaSensLayout): the n plain states, then nb - 1
+   blocks of sensitivities; block b is the states [rxLsodaOff[b],
+   rxLsodaOff[b+1]), holding the rows rxLsodaRow[] (ascending) of the n
+   original states, and rxLsodaPat[b] is the first block with the same rows. */
+int rxLsodaN = 0, rxLsodaNb = 0;
+int *rxLsodaOff = NULL, *rxLsodaRow = NULL, *rxLsodaPat = NULL;
+
+/* The diagonal block of every sensitivity block is f_x restricted to the
+   block's rows, so the chord matrix keeps only those blocks (a simplified
+   Newton matrix: the residual still uses the full right-hand side).
+   Returns n when the block solve applies to this context, else 0 (dense). */
+int rxLsodaBlkN(struct lsoda_context_t * ctx)
+{
+	if (!ctx->opt->blockSens) return 0;
+	if (rxLsodaNb < 2 || rxLsodaN <= 0 || rxLsodaOff[rxLsodaNb] != ctx->neq) return 0;
+	return rxLsodaN;
+}
+
+/* Row offset (into wm and ipvt) of the factor of pruned block pattern b */
+int rxLsodaBlkWork(int b)
+{
+	int o = rxLsodaN;
+	for (int k = 1; k < b; k++) {
+		const int m = rxLsodaOff[k + 1] - rxLsodaOff[k];
+		if (rxLsodaPat[k] == k && m != rxLsodaN) o += m;
+	}
+	return o;
+}
+
 int prja(struct lsoda_context_t * ctx, double *y)
 {
 	int             i, ier, j;
 	double          fac, hl0, r, r0, yj;
-	const int neq = ctx->neq;
+	const int neq0 = ctx->neq;
+	const int blkn = rxLsodaBlkN(ctx);
+	_rxC(blkn) = blkn;
+	const int neq = blkn ? blkn : neq0; /* columns and LU size */
 /*
    prja is called by stoda to compute and process the matrix
    P = I - _rxC(h) * _rxC(el)[1] * J, where J is an approximation to the Jacobian.
@@ -75,6 +108,19 @@ int prja(struct lsoda_context_t * ctx, double *y)
 /*
    Do LU decomposition on P.
 */
+		for (int b = 1; blkn && b < rxLsodaNb; b++) {
+			/* pruned block: LU of the principal submatrix of its rows, kept
+			   below the n x n factor */
+			const int m = rxLsodaOff[b + 1] - rxLsodaOff[b];
+			if (rxLsodaPat[b] != b || m == blkn) continue;
+			const int o = rxLsodaBlkWork(b), *K = rxLsodaRow + rxLsodaOff[b];
+			for (i = 1; i <= m; i++)
+				for (j = 1; j <= m; j++)
+					_rxC(wm)[o + i][j] = _rxC(wm)[K[i - 1] + 1][K[j - 1] + 1];
+			dgefa0(_rxC(wm) + o, m, _rxC(ipvt) + o, &ier);
+			if (ier != 0)
+				return 0;
+		}
 		dgefa0(_rxC(wm), neq, _rxC(ipvt), &ier);
 		if (ier != 0)
 		return 0;
