@@ -7998,7 +7998,7 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
   std::vector<double> W(nBase*nBase); std::vector<int> piv(nBase);
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
-  if (T.rosAdapt && rk4sCtlOn && rec != NULL) {
+  if (T.rosAdapt && rk4sCtlOn && rec != NULL && !ind->delayHistOn) {   // (delay(): the anticipating term is first order in h, error control does not limit it: the fixed step)
     // error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
     // intervals like the explicit adaptive driver's
     double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
@@ -8176,7 +8176,7 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   (void)scratch;
-  if (T.rosAdapt && rk4sCtlOn && rec != NULL) { radau_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec); return; }
+  if (T.rosAdapt && rk4sCtlOn && rec != NULL && !ind->delayHistOn) { radau_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec); return; }
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     double cdt = dt; if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) cdt = xout - t;
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
