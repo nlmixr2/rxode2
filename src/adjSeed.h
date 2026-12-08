@@ -1083,6 +1083,19 @@ static inline int rk4sSeedKAsk(rk4sAdjSt &A, int kMax, int cSub, int pass, int n
                     nBase, np, cover.data(), nOut ? oseed.data() : NULL, pairSet, A.seedKCtx);
   return K > kMax ? kMax : K;
 }
+// every set of a pass with its pair row in one sweep (pairSet -2); returns true (the pair rows are filled)
+template <class RunSets>
+static bool rk4sSeedKPassAll(int K, int nObs, int nBase, int nOut, rk4sPairCtx *pc, std::vector<int> &obsI,
+                             rxAdjVec &cover, std::vector<double> &prow, rxAdjVec &oseed,
+                             std::vector<double> &grad, RunSets &runSets) {
+  std::vector<const double *> cvs(K);
+  for (int k = 0; k < K; ++k) cvs[k] = cover.data() + (size_t)k * nObs * nBase;
+  std::fill(prow.begin(), prow.end(), 0.0);
+  pc->row = prow.data(); pc->oseed = nOut ? oseed.data() : NULL;
+  runSets(obsI, cvs, grad.data());
+  pc->row = NULL;
+  return true;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1112,15 +1125,9 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
     if (all) pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
-    if (all && pairSet == -2) {   // every set with its pair row, one sweep
-      std::vector<const double *> cvs(K);
-      for (int k = 0; k < K; ++k) cvs[k] = cover.data() + (size_t)k * nObs * nBase;
-      std::fill(prow.begin(), prow.end(), 0.0);
-      pc->row = prow.data(); pc->oseed = nOut ? oseed.data() : NULL;
-      runSets(obsI, cvs, grad.data());
-      pc->row = NULL;
-      havePair = true;
-    } else
+    if (all && pairSet == -2)   // every set with its pair row, one sweep
+      havePair = rk4sSeedKPassAll(K, nObs, nBase, nOut, pc, obsI, cover, prow, oseed, grad, runSets);
+    else
     // the set that carries the pairs runs alone; without delay() the others share one sweep
     havePair = merge ?
       rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
@@ -1309,6 +1316,16 @@ static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
   return 0;
 }
+// every set's seeds of a pass (pairSet -2), set-major like the covers; K, or -1 on a mismatch
+static int rxAdjKFixCopySeedAll(int pass, int K, int tot, int off, int nObs, double *outSeed) {
+  const int nPass = (int)_rxAdjKFixK.size(), nO = rk4sAdj().pairNOut;
+  if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
+  for (int k = 0; k < K; ++k) {
+    const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
+    std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
+  }
+  return K;
+}
 static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, const double *pair,
                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
                              int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
@@ -1330,15 +1347,7 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
   *pairSet = _rxAdjKFixPairSet[pass];
-  if (outSeed && *pairSet == -2) {   // seeds set-major like the covers
-    const int nO = rk4sAdj().pairNOut;
-    if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
-    for (int k = 0; k < K; ++k) {
-      const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
-      std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
-    }
-    return K;
-  }
+  if (outSeed && *pairSet == -2) return rxAdjKFixCopySeedAll(pass, K, tot, off, nObs, outSeed);
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
