@@ -7565,16 +7565,27 @@ struct rk4s_rec {
   std::vector<int> method;   // per-step method code (rksGetTableau input)
   std::vector<size_t> aOff, JOff, kOff;  // per-step offsets into a/J/k (SIZE_MAX if none)
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
+  double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
+  int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
   void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); method.clear(); aOff.clear(); JOff.clear(); kOff.clear(); }
   size_t nStep() const { return h.size(); }
 };
 
 // Sets newind for a scope, as the forward pass saw it for the evaluation, and
-// restores it on exit.
+// restores it on exit; for a steady-state period record also the forward's ss
+// clock, so the period's covariates are read at its dose record, as the ss solve did.
 struct rk4sNewindScope {
-  rx_solving_options_ind *ind; int ni0;
+  rx_solving_options_ind *ind; int ni0, idx0 = 0; double ssT0 = 0.0; bool clk = false;
   rk4sNewindScope(rx_solving_options_ind *ind_, int ni) : ind(ind_), ni0(ind_->_newind) { ind->_newind = ni; }
-  ~rk4sNewindScope() { ind->_newind = ni0; }
+  rk4sNewindScope(rx_solving_options_ind *ind_, const rk4s_rec &R) : rk4sNewindScope(ind_, R.ni) {
+    if (ISNA(R.ssT)) return;
+    clk = true; idx0 = ind->idx; ssT0 = ind->ssTime;
+    ind->ssTime = R.ssT; ind->idx = R.ssIdx;
+  }
+  ~rk4sNewindScope() {
+    ind->_newind = ni0;
+    if (clk) { ind->idx = idx0; ind->ssTime = ssT0; }
+  }
 };
 
 // DDE history: record one accepted step [t0, t0+dt] as a cubic-Hermite dense
@@ -8315,6 +8326,7 @@ struct rk4s_ss1Ev {
 // its ON then OFF phase (onSteps = the ON->OFF step).
 static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt,
                                 int *neq, const rksTableau &T, int nAll, rk4s_ss1Ev &E) {
+  rk4sNewindScope _ni(ind, E.rec);
   std::vector<double> y(E.y.begin(), E.y.end()), scratch;
   if (E.inf) {
     double saved = ind->InfusionRate[E.infCmt], t = 0.0;
@@ -8604,6 +8616,7 @@ struct rk4sSsIc {
   // continuous-infusion steady state at E.y: S = -J^{-1} df/dp (empty if J is singular)
   void interiorContS(int cSub, rx_solving_options_ind *ind, std::vector<double> &Ascratch,
                      const rk4s_ss1Ev &E, rxAdjVec &S) {
+    rk4sNewindScope _ni(ind, E.rec);
     std::vector<double> J(nfx), FP(nfp); std::vector<int> piv(nBase);
     rk4s_eval_jac(cSub, 0.0, E.y.data(), nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, J.data(), FP.data());
     if (!luFactor(J.data(), nBase, piv.data())) return;
@@ -8618,6 +8631,7 @@ struct rk4sSsIc {
   void interiorPeriodS(int cSub, rx_solving_options_ind *ind, rx_solving_options *op,
                        std::vector<double> &Ascratch, rk4s_ss1Ev &E, rxAdjVec &S) {
     size_t N = E.rec.nStep();
+    rk4sNewindScope _ni(ind, E.rec);
     loadDF(cSub, ind, op, E.rec.t0[0], E.y.data(), Ascratch);
     int fCmt = (!E.inf && E.cmt >= 0) ? E.cmt : -1;
     SsForce F; bool haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
@@ -8676,7 +8690,7 @@ struct rk4sSsIc {
     // per-stage FX/FP table above.
     ssN = (ssRec ? ssRec->nStep() : 0);
     if (ssN > 0) {
-      rk4sNewindScope _ni(ind, ssRec->ni);
+      rk4sNewindScope _ni(ind, *ssRec);
       if (stiff()) {
         precomputeStiff(cSub, ind, op, ssRec, ssStiff, Ascratch);
       } else {
@@ -8706,6 +8720,7 @@ struct rk4sSsIc {
     } else {
       ss2N = (ss2Rec ? ss2Rec->nStep() : 0);
       if (ss2N > 0 && ss2Steps && !ss2Steps->empty()) {         // bolus / finite-infusion ss=2: monodromy
+        rk4sNewindScope _ni(ind, *ss2Rec);
         if (stiff()) {
           precomputeStiff(cSub, ind, op, ss2Rec, ss2Stiff, Ascratch);
           fillFixedPoint(ss2Rec, ss2FXs, ss2FPs, ss2N, S2, &ss2Stiff);
@@ -8722,7 +8737,7 @@ struct rk4sSsIc {
     // interior ss=1 events, each from its own regimen
     buildInterior(cSub, ind, op, Ascratch, ss1Steps_, boundarySs1_, ss1Evs, nStep);
     if (haveMono) {
-      rk4sNewindScope _ni(ind, ssRec->ni);   // the window-start ss record's newind
+      rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
       setWindowF(cSub, ind, op, ssRec->t0.empty() ? 0.0 : ssRec->t0[0], ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
       setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, !stiff());
     }
@@ -9237,7 +9252,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   std::vector<std::vector<double> > ssFXs, ssFPs;
   size_t ssN = (ssRec ? ssRec->nStep() : 0);
   if (ssN > 0) {
-    rk4sNewindScope _ni(ind, ssRec->ni);
+    rk4sNewindScope _ni(ind, *ssRec);
     ssFXs.resize(sN); ssFPs.resize(sN);
     for (int i = 0; i < sN; ++i) { ssFXs[i].resize(ssN * nfx); ssFPs[i].resize(ssN * nfp); }
     for (size_t n = 0; n < ssN; ++n) {
@@ -9286,6 +9301,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   } else if (ss2N > 0 && ss2Steps && !ss2Steps->empty()) {
     std::vector<std::vector<double> > ss2FXs(sN), ss2FPs(sN);
     for (int i = 0; i < sN; ++i) { ss2FXs[i].resize(ss2N * nfx); ss2FPs[i].resize(ss2N * nfp); }
+    rk4sNewindScope _ni(ind, *ss2Rec);
     for (size_t n = 0; n < ss2N; ++n) {
       double h = ss2Rec->h[n], t0s = ss2Rec->t0[n];
       for (int i = 0; i < sN; ++i)
@@ -9325,7 +9341,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   ssInt.init(op, fxOff, fpOff, eff, T, nBase, np);
   ssInt.buildInterior(cSub, ind, op, Ascratch, ss1Steps, boundarySs1, ss1Evs, nStep);
   if (ssN > 0) {
-    rk4sNewindScope _ni(ind, ssRec->ni);   // the window-start ss record's newind
+    rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
     ssInt.ssRec = ssRec;
     ssInt.setWindowF(cSub, ind, op, ssRec->t0[0], ss1Evs, ss1Steps, ssRec->a.data(), Ascratch);
     ssInt.setWindowForce(cSub, ind, op, ss1Evs, ss1Steps, Ascratch, true);
@@ -9706,6 +9722,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         if (_adjSS2 && (_ss2PendIi || _adjSSinfKind == 1)) {
           if (!ss2Active) {
             ss2Active = true; ss2Peak.assign(_adjSS2peak.begin(), _adjSS2peak.end());
+            ss2Rec.ni = ind->_newind; ss2Rec.ssT = xout; ss2Rec.ssIdx = i;
             if (_ss2PendIi) { ss2Ii = _ss2Ii; ss2Cmt = _ss2Cmt; ss2Amt = _ss2Amt; }
             else { ss2Inf = true; ss2InfCmt = _adjSSinfCmt; ss2InfDur = _adjSSinfDur;
                    ss2InfDur2 = _adjSSinfDur2; ss2InfRate = _adjSSinfRate; ss2InfRate2 = _adjSSinfRate2; }
@@ -9728,10 +9745,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rk4s_ss1Ev _e; _e.step = rec.nStep(); _e.cmt = _ssPendCmt; _e.amtRaw = _ssPendAmt; _e.ii = _ssPendIi;
           if (_e.step == 0 && !ssActive) {   // window start
             ssActive = true; ssCmt = _ssPendCmt; ssAmt = _ssPendAmt; ssIi = _ssPendIi;
-            ssRec.ni = ind->_newind;
+            ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
           } else {
             _e.kind = 1; rxAdjAssign(_e.y, yp, yp + eff);
+            _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           }
           ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
           _ssPendCmt = -1;
@@ -9746,10 +9764,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (_e.step == 0 && !ssActive) {   // window start
             ssActive = true; ssInf = true; ssInfCmt = _adjSSinfCmt;
             ssInfDur = _adjSSinfDur; ssInfDur2 = _adjSSinfDur2; ssInfRate = _adjSSinfRate; ssInfRate2 = _adjSSinfRate2;
-            ssRec.ni = ind->_newind;
+            ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
           } else {
             _e.kind = 1; rxAdjAssign(_e.y, yp, yp + eff);
+            _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           }
           ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
           _adjSSinfKind = 0;
@@ -9832,7 +9851,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // untouched; only for the table-driven explicit path (not composite/implicit/
   // Rosenbrock, which the ss IC term does not yet cover).
   if (adj && ssActive && !localBadSolve && ind->err == 0) {
-    rk4sNewindScope _ni(ind, ssRec.ni);
+    rk4sNewindScope _ni(ind, ssRec);
     std::vector<double> ytmp = ssTrough, ssScratch;
     if (ssInf) {
       // Two-phase steady-state infusion period from yp*: constant rate ssInfRate
@@ -9882,6 +9901,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     // nothing to record; ss2ContY drives the linear-solve S2 below.
   } else if (adj && ss2Active && !localBadSolve && ind->err == 0 &&
       (int)ss2Peak.size() >= op->adjNbase && (ss2Inf || ss2Ii > 0.0)) {
+    rk4sNewindScope _ni(ind, ss2Rec);
     std::vector<double> ytmp2 = ss2Peak, ss2Scratch;
     if (ss2Inf) {
       // Fixed-rate infusion regimen: two-phase period from Y_ss_new (the period

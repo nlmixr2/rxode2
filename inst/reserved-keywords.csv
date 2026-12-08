@@ -1,7 +1,7 @@
 Reserved Name,Meaning,Alias
 time,solver time,t
-podo,"In Transit compartment models, last dose amount",
-tlast,Time of Last dose,
+podo,Last dose amount (see podo() and podo0() in the supported functions),
+tlast,Time of the last dose,
 M_E,Exp(1),
 M_LOG2E,log2(e),
 M_LOG10E,log10(e),

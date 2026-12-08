@@ -616,6 +616,7 @@ static inline int handleFunctionCross(transFunctions *tf) {
 
 static inline int handleFunctionsDoseTime(transFunctions *tf) {
   return handleFunctionDosenum(tf) ||
+    handleFunctionTend(tf) ||
     handleFunctionDelay(tf) ||
     handleFunctionTad(tf) ||
     handleFunctionSum(tf) ||
