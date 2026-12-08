@@ -365,21 +365,27 @@ struct lsAdjSp {
     fn(neqC, t, buf.data(), out.data());
     ind->on = onSave; ind->InfusionRate = irSave; ind->_atEventTime = evSave;
   }
+  static bool inv2(const double *M, double *Mi) {
+    const double det = M[0] * M[3] - M[1] * M[2];
+    if (det == 0.0) return false;
+    const double d = 1.0 / det;
+    Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
+    return true;
+  }
+  // the partial pivot row of column k (rows k..N-1); -1: the column is zero
+  static int pivot(const double *M, int N, int k) {
+    int p = k; double mx = fabs(M[k * N + k]);
+    for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
+    return mx > 0.0 ? p : -1;
+  }
   static bool inv(double *M, double *Mi, int N) {
     if (N == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
-    if (N == 2) {
-      const double det = M[0] * M[3] - M[1] * M[2];
-      if (det == 0.0) return false;
-      const double d = 1.0 / det;
-      Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
-      return true;
-    }
+    if (N == 2) return inv2(M, Mi);
     for (int i = 0; i < N * N; ++i) Mi[i] = 0.0;
     for (int i = 0; i < N; ++i) Mi[i * N + i] = 1.0;
     for (int k = 0; k < N; ++k) {
-      int p = k; double mx = fabs(M[k * N + k]);
-      for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
-      if (!(mx > 0.0)) return false;
+      const int p = pivot(M, N, k);
+      if (p < 0) return false;
       double *Mk = M + k * N, *Ik = Mi + k * N;
       if (p != k) for (int j = 0; j < N; ++j) { std::swap(Mk[j], M[p * N + j]); std::swap(Ik[j], Mi[p * N + j]); }
       const double d = 1.0 / Mk[k];
@@ -1558,7 +1564,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               }
               prCur = NULL; knRows = NULL; wStore = NULL;
             }
-
           }
           else { for (int k = 0; k < nSet; ++k) expand(k); stepExec((size_t)n, lamPk.data(), muPk.data(), nSet); for (int k = 0; k < nSet; ++k) compress(k); }
         }
