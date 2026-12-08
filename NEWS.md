@@ -9,6 +9,12 @@
   without a covariate column.  It is constant for the subject and has zero
   derivative with respect to the parameters (#2136).
 - Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
+- `rxJacobianEval()` evaluates the symbolic ODE Jacobian of a model at a
+  parameter set, state and time (#2137).
+- `rxStiffness()` solves a model and reports the Jacobian eigenvalues, the
+  stiffness ratio and the fastest time scale along the trajectory, a
+  non-stiff / moderately stiff / stiff classification with a solver
+  recommendation, and the solve's `$counts` (#2137).
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model
   (the same operations in the same order, so solutions are bitwise
