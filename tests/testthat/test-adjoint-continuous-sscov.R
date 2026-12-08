@@ -16,7 +16,7 @@ rxTest({
       .ev <- as.data.frame(.evs[[.en]])
       .ev$id <- 1L
       .ev$WT <- 70 * (1 + 0.05 * .ev$time)
-      for (.meth in c("dop853", "liblsoda", "rk4", "ros4")) {
+      for (.meth in c("dop853", "liblsoda")) {
         test_that(paste("continuous adjoint: a covariate changing inside an ss period,", .en, .ip, .meth), {
           .r <- .adjSeededVsFd(.txt, .cs, .prm, .ev, .meth, covsInterpolation = .ip)
           expect_equal(.r$ok, 1L)

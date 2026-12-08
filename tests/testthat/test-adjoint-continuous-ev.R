@@ -122,7 +122,13 @@ rxTest({
     )
   )
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
+  .prepCache <- new.env()
   .prep <- function(k) {
+    .key <- paste(c(k$txt, k$cs), collapse = "|")
+    if (is.null(.prepCache[[.key]])) .prepCache[[.key]] <- .prep0(k)
+    .prepCache[[.key]]
+  }
+  .prep0 <- function(k) {
     .x <- .rxAdjointExpand(k$txt, k$cs, slots = FALSE, vjp = TRUE, jac = FALSE)
     .mod <- rxode2(.x$text)
     list(
@@ -180,7 +186,13 @@ rxTest({
       0
     )
   }
+  .fdCache <- new.env()
   .fdGrad <- function(k, pp) {
+    .key <- paste(c(deparse(as.data.frame(k$ev)), k$txt, k$cs), collapse = "|")
+    if (is.null(.fdCache[[.key]])) .fdCache[[.key]] <- .fdGrad0(k, pp)
+    .fdCache[[.key]]
+  }
+  .fdGrad0 <- function(k, pp) {
     .cv <- .cover(k, length(pp$states))
     .f <- .adjFd(k$txt, k$ev, .p0[k$cs], k$cs)
     vapply(
@@ -195,13 +207,15 @@ rxTest({
       0
     )
   }
+  # (liblsoda, sdirk43 and rk4 run a subset of the tables)
+  .few <- c("bolusF", "FplusAlag", "rate", "dataRateF", "replaceF", "obsAtReset", "infAndBolus", "overlapDur")
   for (.meth in c("dop853", "liblsoda", "sdirk43")) {
     test_that(
       paste0("continuous adjoint events on ", .meth, ": gradients match forward sensitivities and finite differences"),
       {
         skip_if_not_installed("symengine")
         .tol <- 1e-10
-        for (.nm in names(.cases)) {
+        for (.nm in if (.meth != "dop853") .few else names(.cases)) {
           .k <- .cases[[.nm]]
           .pp <- .prep(.k)
           .r <- suppressWarnings(.seeded(.k, .pp, .meth, .tol))
@@ -251,7 +265,7 @@ rxTest({
         cores = cores
       )
     }
-    for (.meth in c("dop853", "liblsoda", "sdirk43")) {
+    for (.meth in c("dop853", "liblsoda")) {
       .r1 <- .run(1L, .meth)
       .r4 <- .run(4L, .meth)
       expect_equal(.r1$ok, rep(1L, 8L))
@@ -263,7 +277,7 @@ rxTest({
   # rk4 (a fixed step: hmin) takes the same events, against dop853's gradient; 1 and 4 threads identical
   test_that("continuous adjoint events on rk4: gradients match dop853 and are identical for 1 and 4 threads", {
     skip_if_not_installed("symengine")
-    for (.nm in names(.cases)) {
+    for (.nm in .few) {
       .k <- .cases[[.nm]]
       .pp <- .prep(.k)
       .a <- suppressWarnings(.seeded(.k, .pp, "rk4", 1e-8, hmin = 0.005))

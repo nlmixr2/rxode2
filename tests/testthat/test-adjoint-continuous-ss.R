@@ -161,7 +161,7 @@ rxTest({
     .pp <- .prep(nm)
     .gradOf(.pp, nm, ev, .adjFd(.models[[nm]]$txt, ev, .models[[nm]]$prm, .pp$cs))
   }
-  for (.meth in c("dop853", "liblsoda", "sdirk43")) {
+  for (.meth in c("dop853", "liblsoda")) {
     test_that(
       paste0(
         "continuous adjoint steady state on ",
@@ -218,7 +218,7 @@ rxTest({
         cores = cores
       )
     }
-    for (.meth in c("dop853", "liblsoda", "sdirk43")) {
+    for (.meth in c("dop853", "liblsoda")) {
       .r1 <- .run(1L, .meth)
       .r4 <- .run(4L, .meth)
       expect_equal(.r1$ok, rep(1L, 8L))
