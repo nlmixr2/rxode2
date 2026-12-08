@@ -775,9 +775,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (sp.on) {   // one companion call, the block inverses; the dense lhs only for a modeled infusion's duals
       sp.eval(st.tn, st.y.data());
       if (!sp.factor(st.h * st.el[1])) spBad = true;
-      if (R_FINITE(aLim)) for (int c = 0; c < nBase; ++c) if (sp.diagK[c] >= 0 && st.h * sp.J()[sp.diagK[c]] < -aLim) lsUns.push_back(c);
+      if (R_FINITE(aLim)) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0 && st.h * sp.J()[sp.diagK[c]] < -aLim) lsUns.push_back(c);
       if (lsMode == 0 && st.meth == 1) {   // an Adams step (BDF damps what it does not resolve): a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of its scalar step above P1)
-        for (int c = 0; c < nBase; ++c) if (sp.diagK[c] >= 0) {
+        for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) {
           const double x = st.h * sp.J()[sp.diagK[c]];
           if (x < -lsP0 && std::find(lsUns.begin(), lsUns.end(), c) == lsUns.end() && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(c);
         }
@@ -1282,7 +1282,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             stepPrep((size_t)n);
             if (ruleExec((long)n)) {
               curP = -1; ++nExec;
-              if (sp.on) for (int c = 0; c < nBase; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
+              if (sp.on) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
               for (int k = 0; k < nSet; ++k) expand(k);
               stepExec((size_t)n, lamPk.data(), muPk.data(), nSet);
               for (int k = 0; k < nSet; ++k) compress(k);
