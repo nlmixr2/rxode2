@@ -310,20 +310,24 @@ struct rkContPair {
   std::vector<double> Hd, Wu, Hv;
   std::vector<int> obsP, prog[2];   // observation records; sandwich programs (all / without the role-1 structural zeros)
   rk4sPairCtx pc;
+  const char *why = NULL;   // why the subject's pair rows are given up (NULL: not given up)
   // the pair map fits the companion: each direction's parameter in its Hessian block, each tangent a state (on
   // the x-only route a leading one), and no tangent row (X) itself a tangent
   bool mapOk(const rk4sAdjSt &A) {
     rxMemAssign(adjointSweep, X, nBase, 0);
     for (int a = 0; a < nDir; ++a) {
-      if (A.pairPar[a] >= pv.nh) return false;
+      if (A.pairPar[a] >= pv.nh) { why = "a direction's parameter is outside the companion's Hessian block"; return false; }
       for (int c = 0; c < nBase; ++c) {
         const int ti = A.pairTan[a * nBase + c];
-        if (ti >= nBase || (ti >= 0 && c >= hbU)) return false;
+        if (ti >= nBase || (ti >= 0 && c >= hbU)) { why = "a tangent state is not a base state, or a tangent row is not a leading state"; return false; }
         if (ti >= 0) X[c] = 1;
       }
     }
     for (int a = 0; a < nDir; ++a)   // S rows are not themselves x rows
-      for (int c = 0; c < nBase; ++c) { const int ti = A.pairTan[a * nBase + c]; if (ti >= 0 && X[ti]) return false; }
+      for (int c = 0; c < nBase; ++c) {
+        const int ti = A.pairTan[a * nBase + c];
+        if (ti >= 0 && X[ti]) { why = "a tangent state is itself differentiated (pair rows over z = (x, S) are not supported)"; return false; }
+      }
     return true;
   }
   // no direction's parameter moves the states' rates through the companion's dO block
@@ -346,10 +350,13 @@ struct rkContPair {
   bool setup(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase_, int np, int eff, double t0, const double *a0) {
     const rk4sAdjSt &A = rk4sAdj();
     nBase = nBase_; nDir = rk4sSeedActive() ? A.pairNDir : 0;
-    if (nDir == 0 || A.pairNBase != nBase || A.pairNRec > nBase) return on = false;
+    why = NULL;
+    if (nDir == 0 || A.pairNBase != nBase || A.pairNRec > nBase) { why = "the pair layout does not match the model's base states"; return on = false; }
     pv.init(ind, cSub, nBase, np, eff, false);
     hbU = (pv.hb > 0 && pv.hb < nBase) ? pv.hb : nBase;
-    on = pv.on && pv.hess && pv.hb == hbU && mapOk(A) && parFree(A, t0, a0);
+    if (!(pv.on && pv.hess && pv.hb == hbU)) why = "no second-order companion of this layout is registered";
+    else if (mapOk(A) && parFree(A, t0, a0)) on = true;
+    else if (why == NULL) why = "a direction's parameter moves the states' rates through the companion's output block";
     if (!on) return false;
     bindOut(op, ind, cSub);
     bindX(ind, cSub, np, eff);
@@ -954,6 +961,7 @@ struct rkContSweepT {
   int ncmt = 0, nBase = 0, np = 0, nPr = 0;
   bool failedBwd = false;   // per cover set: fin clears it
   bool anyFail = false;     // some interval of the subject failed: the subject is declined once
+  bool pwarn = false;       // the pair rows were given up for a costate on rows without a tangent (one message)
   rkContSweepT(rkContBwd &B_, const rkContRecs &R_, const rkContDx0 &D_, const rkContSink &S_, rkContPair &pr_,
                const rx_solving_options *op_, rx_solving_options_ind *ind_, int ncmt_)
     : B(B_), R(R_), D(D_), S(S_), pr(pr_), op(op_), ind(ind_), ncmt(ncmt_), nBase(B_.nB), np(B_.np) {
@@ -999,7 +1007,10 @@ struct rkContSweepT {
   double *pairMode(const std::vector<double> &lam) {
     double *prow = pr.pc.row;   // the set that carries the pairs (its sweep points the row)
     if (prow != NULL && std::isnan(prow[0])) prow = NULL;   // pairs given up for this set
-    if (prow != NULL && !pr.xOnly(lam.data())) { std::fill(prow, prow + nPr, R_NaN); prow = NULL; }
+    if (prow != NULL && !pr.xOnly(lam.data())) {
+      std::fill(prow, prow + nPr, R_NaN); prow = NULL;
+      if (!pwarn) { pwarn = true; rxSolveWarnPush(ind->id, "adjoint pair rows declined: %s", "the costate is on a row without a tangent"); }
+    }
     pr.bad = false;
     B.mode = 0; B.nA = nBase; B.nP = 0;
     if (prow != NULL) {
@@ -1111,6 +1122,8 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
   vjp.lean = true;
   rkContPair pr;
   rkContPairSetup(pr, op, ind, cSub, nBase, np, eff, R, S->H);
+  // registered pair directions the subject cannot carry: NaN pair rows, the gradient stays, and one message
+  if (rk4sAdj().pairNDir > 0 && !pr.on && pr.why != NULL) rxSolveWarnPush(ind->id, "adjoint pair rows declined: %s", pr.why);
   rkContDx0 D;
   D.build(op, ind, cSub, eff, nBase, np, R);
   rkContBwd B;

@@ -563,6 +563,11 @@
 
 ## Bug fixes
 
+- A seeded continuous adjoint that cannot carry the registered pair directions of a subject (a tangent state that is itself
+  differentiated, as in a pair set over z = (x, S); a direction whose parameter moves the rates through the companion
+  output block; a costate on rows without a tangent) now says so with one `adjoint pair rows declined: ...` message.  The pair
+  rows were NaN and the gradient intact, silently.
+
 - `liblsoda` now completes a switch between the Adams and BDF methods that it
   decides on the last step of an `lsoda()` call (the step that reaches an
   output time).  Before, the next call reset the switch flag, so the solve

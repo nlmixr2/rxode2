@@ -60,6 +60,21 @@ rxTest({
     .rxAdjointSeeded(B$m, .prm, .ev, cover, B$x$np, vjp = B$v, method = method, atol = tol, rtol = tol, ...)
   }
   .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
+  # the result of `expr` and the warnings and messages the solve printed (declines are pushed as solve warnings)
+  .loud <- function(expr) {
+    .msgs <- character(0)
+    .o2 <- capture.output(
+      .o1 <- capture.output(
+        .r <- withCallingHandlers(expr, warning = function(w) {
+          .msgs <<- c(.msgs, conditionMessage(w))
+          invokeRestart("muffleWarning")
+        }),
+        type = "output"
+      ),
+      type = "message"
+    )
+    list(r = .r, msgs = c(.msgs, .o1, .o2))
+  }
 
   .fd <- .adjFd(.txt, .ev, .prm, .eta)
   .pairWant <- vapply(
@@ -93,7 +108,9 @@ rxTest({
       expect_lt(.rel(as.vector(.rx$pair), as.vector(.r$pair)), 1e-6)
       expect_lt(.rel(as.vector(.rx$grad), as.vector(.r$grad)), 1e-6)
       # a cover on the tangent states too: no pair terms (NaN), the gradient unchanged
-      .ra <- .seeded(Bh, .cA, .meth, .tol, pairs = .pairs(Bh, TRUE))
+      .l <- .loud(.seeded(Bh, .cA, .meth, .tol, pairs = .pairs(Bh, TRUE)))
+      .ra <- .l$r
+      expect_equal(sum(grepl("pair rows declined", .l$msgs)), 1L)
       expect_equal(.ra$ok, 1L)
       expect_true(all(is.nan(.ra$pair)))
       expect_identical(as.vector(.ra$grad), as.vector(.seeded(Bh, .cA, .meth, .tol)$grad))
@@ -266,6 +283,40 @@ rxTest({
     expect_identical(.r1$grad, .r4$grad)
   })
 
+  # a pair set over z = (x, S): the tangents of x are the states S, which are themselves differentiated (second-order states).  The
+  # engine does not carry that layout: the pair rows are NaN, the gradient stays, and the call says so (no silent NaN)
+  test_that("continuous pair quadratures: a layout over z = (x, S) is declined with one message, the gradient stays", {
+    skip_if_not_installed("symengine")
+    .k <- "exp(tcl+etacl-tv-etav)"
+    .s2 <- unlist(lapply(1:2, function(a) lapply(1:2, function(b) c(
+      sprintf("d/dt(s2_depot_%d_%d) = -exp(tka)*s2_depot_%d_%d", a, b, a, b),
+      sprintf("d/dt(s2_center_%d_%d) = exp(tka)*s2_depot_%d_%d - %s*(s2_center_%d_%d + 0.5*s_center_%d + 0.5*s_center_%d)", a, b, a, b, .k, a, b, a, b)
+    ))))
+    .xz <- .rxAdjointExpand(paste(c(.txt, .s2), collapse = "\n"), .cs, slots = FALSE, vjp = TRUE, jac = FALSE, hvp = .eta, hess = 6L)
+    .mz <- rxode2(.xz$text)
+    .tz <- matrix(-1L, 2L, .xz$ns)
+    for (l in 1:2) {
+      for (c in .x0) {
+        .tz[l, match(c, .xz$st)] <- match(sprintf("s_%s_%d", c, l), .xz$st) - 1L
+        for (k in 1:2) .tz[l, match(sprintf("s_%s_%d", c, k), .xz$st)] <- match(sprintf("s2_%s_%d_%d", c, k, l), .xz$st) - 1L
+      }
+    }
+    .vz <- .rxAdjointVjpModel(.mz, .xz$vjpText)
+    .pxz <- .rxAdjointVjpModel(.mz, .xz$pairXText)
+    .cZ <- cbind(.cA, matrix(0, .nObs, .xz$ns - 6))
+    .rxContAdj(1)
+    on.exit(.rxContAdj(0))
+    for (.meth in c("dop853", "liblsoda")) {
+      .l <- .loud(.rxAdjointSeeded(.mz, .prm, .ev, .cZ, .xz$np, vjp = .vz, vjpPairX = .pxz, method = .meth, atol = 1e-9, rtol = 1e-9,
+                                   pairs = list(tan = .tz, par = 0:1, hess = TRUE)))
+      .r <- .l$r
+      expect_equal(sum(grepl("pair rows declined: a tangent state is itself differentiated", .l$msgs)), 1L)
+      expect_equal(.r$ok, 1L)
+      expect_true(all(is.nan(.r$pair)))
+      expect_true(all(is.finite(.r$grad)))
+    }
+  })
+
   test_that("continuous pair quadratures: an initial condition reading a direction gives NaN pairs, the gradient stays", {
     skip_if_not_installed("symengine")
     .txtI <- paste(.txt, "center(0) = exp(etav)", sep = "\n")
@@ -278,7 +329,9 @@ rxTest({
       }
     }
     BI <- list(x = .x, m = .m, v = .rxAdjointVjpModel(.m, .x$vjpText), tan = .tan)
-    .r <- .seeded(BI, .cC, pairs = .pairs(BI, TRUE))
+    .l <- .loud(.seeded(BI, .cC, pairs = .pairs(BI, TRUE)))
+    .r <- .l$r
+    expect_equal(sum(grepl("pair rows declined", .l$msgs)), 1L)
     expect_equal(.r$ok, 1L)
     expect_true(all(is.nan(.r$pair)))
     expect_identical(as.vector(.r$grad), as.vector(.seeded(BI, .cC)$grad))
