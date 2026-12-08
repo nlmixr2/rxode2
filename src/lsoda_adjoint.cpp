@@ -461,6 +461,7 @@ struct lsAdjSp {
 // D2G[W_a, W_b] at the observations and the initial values' second derivatives are the same contraction.
 struct lsAdjPr {
   bool on = false;
+  int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
@@ -471,14 +472,15 @@ struct lsAdjPr {
     for (int t : A.pairTan) if (t >= nRec) return false;
     if (!sp.on || A.pairNDir <= 0 || A.h2Nb <= 0 || A.pairNBase != sp.nB || A.h2Nb > sp.nB || A.h2Dep != 0) return false;
     nB = sp.nB; nVar = nB + A.h2Nh; nDir = A.pairNDir; npr = rk4sPairN(nDir); nOut = A.h2NOut;
-    if (nOut != A.pairNOut) return false;
+    if (nOut > A.pairNOut) return false;   // (the seeds may cover further, gradient-only outputs)
+    nSeed = A.pairNOut;
     h2 = A.h2.data(); tan = A.pairTan.data(); e4 = (int)(A.h2.size() / 4);
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
     for (int e = 0; e < e4; ++e) {   // rows in order; variables in range
       const int *q = h2 + 4 * e;
-      if (q[1] < 0 || q[2] < q[1] || q[2] >= nVar || q[0] >= 2 * A.h2Nb + 2 * nOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB)) return false;
+      if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + sp.np)) return false;
     }
     dOff.assign(nVar + 1, 0);
     for (int v = 0; v < nVar; ++v) {
@@ -1421,16 +1423,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (evI != 0) continue;
         const lsObs O = obsAt(i, ind->timeThread[ind->ix[i]], getSolve(i));
         const bool rst = atReset(O, tReset);
+        const bool seedCov = pr.on && lsPc.oseed != NULL && rk4sAdj().pairSeedCover;
+        if (seedCov || (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL)) { sp.eval(O.t, getSolve(i)); pr.setW(getSolve(i)); }
         if (!prK.empty() && pr.nOut > 0 && lsPc.oseed != NULL) {   // sum_o seed_o D2G_o[W_a, W_b]
-          sp.eval(O.t, getSolve(i)); pr.setW(getSolve(i));
           const size_t nObsAll = obsI.size();
-          for (int k = 0; k < nSet; ++k) pr.quad(prK[k], 1.0, lsPc.oseed + ((size_t)k * nObsAll + o) * pr.nOut, pr.e1, pr.e2, rk4sAdj().h2Nb, sp.H2());
+          for (int k = 0; k < nSet; ++k) pr.quad(prK[k], 1.0, lsPc.oseed + ((size_t)k * nObsAll + o) * pr.nSeed, pr.e1, pr.e2, rk4sAdj().h2Nb, sp.H2());
         }
         for (int k = 0; k < nSet; ++k) {
           for (int c = 0; c < nBase; ++c) wS[c] = cv[k][(size_t)o * nBase + c];
-          if (!prK.empty() && lsPc.oseed != NULL && rk4sAdj().pairSeedCover) {   // the seeds' own cover: sum_o seed_o dG_o/dy (the companion's output gradients)
-            const double *sk = lsPc.oseed + ((size_t)k * obsI.size() + o) * pr.nOut, *Hv = sp.H2();
-            for (int e = pr.e3; e < pr.e4; ++e) { const int *q = pr.h2 + 4 * e; wS[q[1]] += sk[q[0] - 2 * rk4sAdj().h2Nb - pr.nOut] * Hv[q[3]]; }
+          if (seedCov) {   // the seeds' own cover and explicit terms: sum_o seed_o dG_o/d(y, p) (the companion's output gradients)
+            const double *sk = lsPc.oseed + ((size_t)k * obsI.size() + o) * pr.nSeed, *Hv = sp.H2();
+            for (int e = pr.e3; e < pr.e4; ++e) {
+              const int *q = pr.h2 + 4 * e; const double v = sk[q[0] - 2 * rk4sAdj().h2Nb - pr.nOut] * Hv[q[3]];
+              if (q[1] < sp.nB) wS[q[1]] += v; else muK[k][q[1] - sp.nB] += v;
+            }
           }
           if (rst) { rk4sAddIni(dx0P, wS.data(), muK[k].data(), nBase, np); iniPair(wS.data(), prow(k)); }
           else if (obsJump(O, getSolve(i), wS, muK[k], prow(k))) {

@@ -1105,24 +1105,27 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   for (int pass = 0;; ++pass) {
     int pairSet = -1;
     std::fill(cover.begin(), cover.end(), 0.0);
+    std::fill(oseed.begin(), oseed.end(), 0.0);
     const int K = rk4sSeedKAsk(A, kMax, cSub, pass, nPrev, grad, havePair, prow, porow, nOut, nObs, tObs, zObs,
                                neq, nBase, np, cover, oseed, &pairSet);
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
+    if (all) pc->oseed = nOut ? oseed.data() : NULL;   // (an engine that forms covers from output seeds reads them in every pass)
     if (all && pairSet == -2) {   // every set with its pair row, one sweep
       std::vector<const double *> cvs(K);
       for (int k = 0; k < K; ++k) cvs[k] = cover.data() + (size_t)k * nObs * nBase;
       std::fill(prow.begin(), prow.end(), 0.0);
       pc->row = prow.data(); pc->oseed = nOut ? oseed.data() : NULL;
       runSets(obsI, cvs, grad.data());
-      pc->row = NULL; pc->oseed = NULL;
+      pc->row = NULL;
       havePair = true;
     } else
     // the set that carries the pairs runs alone; without delay() the others share one sweep
     havePair = merge ?
       rk4sSeedKPassMerged(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet, runSets) :
       rk4sSeedKPass(K, pkSet, pairSet, pc, nOut, obsI, cover, cv, g, grad, prow, porow, oseed, runSet);
+    if (all) pc->oseed = NULL;
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
     nPrev = K;

@@ -515,6 +515,9 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
+#' @param outputs1 further output expressions whose gradients alone (over the base states and `calcSens`) join
+#'   the Jacobian companion (`jacComp`), after those of `outputs`: an engine then forms a seed set's cover and
+#'   explicit terms from output seeds
 #' @param vjpCols with `vjp`, an integer above 1 also returns `vjpKText`, the VJP companion
 #'   with that many costate columns (one kernel call transposes a stage for all of them).
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
@@ -534,7 +537,8 @@
   outputs = character(0),
   hess = FALSE,
   vjpCols = 1L,
-  jac = TRUE
+  jac = TRUE,
+  outputs1 = character(0)
 ) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   # Prune if/else branches first (rxS cannot differentiate conditional-dosing
@@ -770,6 +774,10 @@
       .dfLines <- c(.dfLines, sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, .expr))
     }
   }
+  # a companion-only expansion without a modeled F has no use for the all-zero block
+  if (identical(jac, FALSE) && !isTRUE(vjp) && !isTRUE(slots) && all(endsWith(.dfLines, "=0"))) {
+    .dfLines <- character(0)
+  }
   # dlag/dtheta of a per-compartment modeled lag time, as lhs (rx__adjDlag_k_p__),
   # for the dose-time transversality jump mu += -amt*dlag_c/dtheta*(lambda^T F_X[:,c]).
   .dlagLines <- character(0)
@@ -961,7 +969,7 @@
     stiff = isTRUE(stiff),
     fxOff = if (.jac) 0L else -1L,
     fpOff = if (.jac) .ns * .ns else -1L,
-    dfOff = .denseN,
+    dfOff = if (length(.dfLines)) .denseN else -1L,
     jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
     jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
@@ -990,7 +998,9 @@
               outputs = outputs,
               hess = if (is.numeric(hess)) hess else TRUE,
               tensor = TRUE,
-              ini = mget(.st[.hasIni], .iniEnv)
+              ini = mget(.st[.hasIni], .iniEnv),
+              outputs1 = outputs1,
+              calcSens = calcSens
             ),
             list(dep = .rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp))
           )
@@ -1219,7 +1229,9 @@
   hess = FALSE,
   hessOnly = FALSE,
   tensor = FALSE,
-  ini = list()
+  ini = list(),
+  outputs1 = character(0),
+  calcSens = character(0)
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1252,10 +1264,6 @@
         next
       }
       .jv <- c(.jv, sprintf("(%s)*%s", .d1s, .w[u]))
-      if (!is.na(.row) && .row >= .hb && .row < .hb + length(outputs) && u <= .ns) {
-        # an output's gradient over the states: row 2 hb + nOut + its index (the engine forms covers from seeds)
-        .ten[[length(.ten) + 1L]] <<- list(c(.hb + length(outputs) + .row, u - 1L, u - 1L), .d1s)
-      }
       for (r in if (is.na(.row)) seq_along(.vars) else .us[.us >= u]) {
         .d2 <- symengine::D(.d1, .sym[[r]])
         if (.rxSEisZero(.d2)) {
@@ -1290,6 +1298,21 @@
         .second(ini[[st[i]]], "", .row = .hb + length(outputs) + i - 1L, .us = .ns + seq_len(.nh))
       }
     }
+    # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
+    # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
+    .g1 <- c(.g, lapply(outputs1, function(.x) symengine::S(rxode2::rxToSE(.x))))
+    .v1 <- c(st, calcSens)
+    .s1 <- lapply(.rxSEres(.v1), symengine::S)
+    for (k in seq_along(.g1)) {
+      for (u in seq_along(.v1)) {
+        .d1 <- symengine::D(.g1[[k]], .s1[[u]])
+        if (.rxSEisZero(.d1)) {
+          next
+        }
+        .d1 <- rxode2::rxFromSE(.d1)
+        if (!.isZero(.d1)) .ten[[length(.ten) + 1L]] <- list(c(2L * .hb + length(outputs) + k - 1L, u - 1L, u - 1L), .d1)
+      }
+    }
     .ix <- vapply(.ten, function(.x) as.integer(.x[[1]]), integer(3))
     .ex <- vapply(.ten, function(.x) .x[[2]], character(1))
     .o <- order(.ix[1, ])
@@ -1304,7 +1327,8 @@
       val = match(.ex, .uq) - 1L,
       nb = .hb,
       nh = .nh,
-      nOut = length(outputs)
+      nOut = length(outputs),
+      nOutAll = length(.g1)
     ))
   }
   .terms <- vector("list", length(.vars))
@@ -2278,7 +2302,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     # pairs$outSeed then holds the output seeds like `passes` (per pass, per set, per subject)
     if (isTRUE(pairs$all)) {
       # pairs$seedCover: the output seeds also give their cover (added to the set's cover)
-      .dim[2:4] <- as.integer(c(jac$h2$nh, jac$h2$nOut, if (isTRUE(pairs$seedCover)) 2L else 0L))
+      .dim[2:4] <- as.integer(c(jac$h2$nh, jac$h2$nOutAll, if (isTRUE(pairs$seedCover)) 2L else 0L))
       .seed <- if (!is.null(pairs$outSeed)) {
         as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) lapply(.one(.s), function(m) as.vector(t(m))))))
       }
