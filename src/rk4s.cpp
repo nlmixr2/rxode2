@@ -9478,6 +9478,9 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   return r;
 }
 
+bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P);   // (lsoda_adjoint.cpp)
+const double *rk4sSpJv(void *p);
+void rk4sSpSkipFill(void *p, bool on);
 static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                                int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                                int fxOff, int fpOff, int dfOff, int sensOff,
@@ -9493,7 +9496,8 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
                                const std::vector<size_t> *ss1Steps = NULL,
                                const std::vector<size_t> *boundarySs1 = NULL,
                                const double *ss2ContY = NULL,
-                               std::vector<rk4s_ss1Ev> *ss1Evs = NULL) {
+                               std::vector<rk4s_ss1Ev> *ss1Evs = NULL,
+                               void *spH = NULL) {
   size_t nStep = rec.nStep();
   if (nStep == 0) {
     rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
@@ -9533,17 +9537,37 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   int nfx = nBase * nBase, nfp = nBase * np;
   int sN = T.s;
 
-  std::vector<std::vector<double> > FXs(sN), FPs(sN), FCs(sN);
+  std::vector<std::vector<double> > FXs(sN), FPs(sN), FCs(sN), JVs(sN);
   std::vector<double> Ascratch(eff, 0.0);
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
   const rk4sBlkLay blk = rk4sBlkDetect(nBase);
   bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL;   // a modeled lag reads the dense F_X at the jump
   const int nfc = nBase * blk.n;
+  // companion-only text: the stage Jacobians are the companion's value vectors (nJ per stage), read through the
+  // sparse pattern (no dense fill, no per-step block check)
+  rk4sSpPat spP;
+  const bool useSp = useBlk && spH != NULL && rk4sSpBlkPattern(spH, blk.n, blk.nb, np, spP);
+  const int nJ = useSp ? spP.nJ : 0;
   // Precompute each step's per-stage Jacobians: FXs[i] holds stage i for all
   // steps (n*nfx + ...), FPs[i] likewise.  Stage i of step n is at
   // &rec.a[(n*sN + i)*nBase], time t0 + c_i*h.  The block form keeps FCs[i] (the first n
   // columns, nBase x n) instead of FXs[i] and checks the block structure on the way.
+  if (useSp) {
+    for (int i = 0; i < sN; ++i) JVs[i].resize(nStep * nJ);
+    rk4sSpSkipFill(spH, true);
+    for (size_t n = 0; n < nStep; ++n) {
+      double h = rec.h[n], t0 = rec.t0[n];
+      rxAdjCovStepScope _cs(t0, h);
+      for (int i = 0; i < sN; ++i) {
+        const double *a = &rec.a[(n * sN + i) * nBase];
+        for (int j = 0; j < nBase; ++j) Ascratch[j] = a[j];
+        calc_lhs(cSub, t0 + T.c[i] * h, Ascratch.data(), ind->lhs);
+        std::copy(rk4sSpJv(spH), rk4sSpJv(spH) + nJ, &JVs[i][n * nJ]);
+      }
+    }
+    rk4sSpSkipFill(spH, false);
+  } else {
   for (int i = 0; i < sN; ++i) { FPs[i].resize(nStep * nfp); if (useBlk) FCs[i].resize(nStep * nfc); else FXs[i].resize(nStep * nfx); }
   std::vector<double> FXtmp(useBlk ? nfx : 0);
   for (size_t n = 0; n < nStep && useBlk; ++n) {
@@ -9556,8 +9580,9 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int r = 0; r < nBase; ++r) for (int j = 0; j < blk.n; ++j) FCs[i][n * nfc + r * blk.n + j] = FXtmp[r * nBase + j];
     }
   }
+  }
   rk4sBlkPat bpat;
-  if (useBlk) {
+  if (useBlk && !useSp) {
     bpat.init(blk, np);
     for (size_t n = 0; n < nStep; ++n) for (int i = 0; i < sN; ++i) bpat.add(&FCs[i][n * nfc], &FPs[i][n * nfp]);
     bpat.finish();
@@ -9630,9 +9655,9 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
       for (int i = 0; i < sN; ++i) for (int j = 0; j < nBase; ++j) kb0[i * nBase + j] = h * T.b[i] * lamR[j];
       std::vector<double> &muR = *muS[k];
       for (int i = sN - 1; i >= 0; --i) {
-        const double *fc = &FCs[i][n * nfc], *fp = &FPs[i][n * nfp];
         double *kb = kb0 + i * nBase;
-        rk4sBlkApply(bpat, fc, fp, kb, ac, bsc.abar.data(), muR.data());
+        if (useSp) rk4sBlkApplyJ(spP, &JVs[i][n * nJ], kb, ac, bsc.abar.data(), muR.data());
+        else rk4sBlkApply(bpat, &FCs[i][n * nfc], &FPs[i][n * nfp], kb, ac, bsc.abar.data(), muR.data());
         infM.forcing(n, kb, muR);
         rk4sBlkAxpy(Yb, bsc.abar.data(), 1.0, bn, nb, ac, allAct);
         for (int js = 0; js < i; ++js) {
@@ -10355,7 +10380,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                        ssCont ? ssContY.data() : NULL,
                        ss2Active ? &ss2Rec : NULL, &ss2Steps, &boundarySs2, &ss1Steps, &boundarySs1,
                        (ss2Active && ss2Cont) ? ss2ContY.data() : NULL,
-                       &ss1Evs);
+                       &ss1Evs, spGuard.h);
     _rxAdjLagDydt = NULL;
   }
 

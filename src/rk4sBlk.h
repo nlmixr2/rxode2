@@ -136,6 +136,34 @@ static inline void rk4sBlkApply(const rk4sBlkPat &P, const double *fc, const dou
     if (act[P.fpB[t]]) mu[P.fpP[t]] += fp[(size_t)a * P.np + P.fpP[t]] * kb[a];
   }
 }
+
+// The same pattern read from a Jacobian companion's sparse rows (the one-step engines on a companion-only
+// expansion): entries of J's first n columns and of F_p as slots into the companion's value vector Jv (the
+// slot is shared by equal entries, so the diagonal blocks equal f_x by construction).  No dense matrix is
+// built and no block check runs per step: rk4sSpBlkPattern (end of lsoda_adjoint.cpp) checks the structure once.
+struct rk4sSpPat {
+  int n = 0, nb = 0, np = 0, nJ = 0;
+  std::vector<int> fxA, fxJ, fxK, cpRow, cpJ, cpK, cpB, fpRow, fpP, fpK, fpB;
+};
+// abar = J^T kb over the active blocks; mu += F_p^T kb  (same order of terms as rk4sBlkApply)
+static inline void rk4sBlkApplyJ(const rk4sSpPat &P, const double *Jv, const double *kb,
+                                 const char *act, double *abar, double *mu) {
+  const int n = P.n, nb = P.nb, nBase = n * nb;
+  for (int j = 0; j < nBase; ++j) abar[j] = 0.0;
+  const size_t nfx = P.fxA.size();
+  for (size_t t = 0; t < nfx; ++t) {
+    const int a = P.fxA[t], j = P.fxJ[t]; const double v = Jv[P.fxK[t]];
+    for (int b = 0; b < nb; ++b) if (act[b]) abar[b * n + j] += v * kb[b * n + a];
+  }
+  const size_t ncp = P.cpRow.size();
+  for (size_t t = 0; t < ncp; ++t) {
+    if (act[P.cpB[t]]) abar[P.cpJ[t]] += Jv[P.cpK[t]] * kb[P.cpRow[t]];
+  }
+  const size_t nfp = P.fpRow.size();
+  for (size_t t = 0; t < nfp; ++t) {
+    if (act[P.fpB[t]]) mu[P.fpP[t]] += Jv[P.fpK[t]] * kb[P.fpRow[t]];
+  }
+}
 // dst += a * src over the active blocks (flat when all are active)
 static inline void rk4sBlkAxpy(double *__restrict dst, const double *__restrict src, double a, int n, int nb, const char *act, bool all) {
   if (all) { const int m = n * nb; for (int j = 0; j < m; ++j) dst[j] += a * src[j]; return; }

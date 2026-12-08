@@ -2091,16 +2091,20 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
 // this layout they are rows of the Jacobian companion: a stand-in buffer replaces ind->lhs for the solve and the
 // companion's rows (lsAdjSp, as liblsodaadj reads them) are scattered into it after every calc_lhs (rxAdjLhsFn).
 // dJ/dtheta and dJ/dy (stiff methods) are the companion's second-derivative rows (equation, state, state or parameter).
+#include "rk4sBlk.h"
 struct rk4sSpHold {
   lsAdjSp sp;
   struct Ten { int k, jp, jy; };
   std::vector<Ten> ten;
   std::vector<double> lhsV;
+  bool skipFill = false;   // the caller reads sp.J() itself: no dense scatter
   rx_solving_options_ind *ind = NULL; double *lhsSave = NULL;
   int jpOff = -1, jyOff = -1, nB = 0, np = 0;
   static void hook(void *c, double t, const double *y, double *lhs) {
     rk4sSpHold *h = (rk4sSpHold *)c;
-    h->sp.eval(t, y); h->sp.fill(lhs);
+    h->sp.eval(t, y);
+    if (h->skipFill) return;
+    h->sp.fill(lhs);
     if (!h->ten.empty()) {
       const double *H = h->sp.H2();
       for (const Ten &e : h->ten) { if (e.jp >= 0) lhs[e.jp] = H[e.k]; if (e.jy >= 0) lhs[e.jy] = H[e.k]; }
@@ -2139,6 +2143,42 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
   rxAdjLhsFn = rk4sSpHold::hook; rxAdjLhsCtx = h.get();
   return h.release();
 }
+// the block pattern of a companion-only z = (x, dx/deta) model (n plain states, nb blocks, np parameters) from the
+// companion's rows, or false when the entries are not block structured with shared value slots
+bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P) {
+  if (p == NULL) return false;
+  const lsAdjSp &sp = ((rk4sSpHold *)p)->sp;
+  if (sp.nB != n * nb || sp.np != np || sp.rowPtr.size() != (size_t)sp.nB + 1) return false;
+  P = rk4sSpPat(); P.n = n; P.nb = nb; P.np = np; P.nJ = sp.nJ;
+  // block 0's x-x entries (a, b) -> slot; every other block's diagonal entries must be the same set
+  std::vector<int> m0((size_t)n * n, -1);
+  for (int i = 0; i < n; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
+    const int t = sp.rw[e].a;
+    if (t < n) m0[(size_t)i * n + t] = sp.rw[e].k;
+    else if (t < sp.nB) return false;   // block 0 couples to no sensitivity block
+  }
+  for (int r = 0; r < nb; ++r) for (int a = 0; a < n; ++a) {
+    const int i = r * n + a;
+    int nd = 0;
+    for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
+      const int t = sp.rw[e].a, k = sp.rw[e].k;
+      if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r); continue; }
+      const int c = t / n, b = t % n;
+      if (c == 0) {
+        if (r == 0) { P.fxA.push_back(i); P.fxJ.push_back(b); P.fxK.push_back(k); }
+        else { P.cpRow.push_back(i); P.cpJ.push_back(b); P.cpK.push_back(k); P.cpB.push_back(r); }
+      } else if (c == r) {
+        if (m0[(size_t)a * n + b] != k) return false;
+        ++nd;
+      } else return false;
+    }
+    if (r >= 1) { int n0 = 0; for (int b = 0; b < n; ++b) n0 += m0[(size_t)a * n + b] >= 0; if (nd != n0) return false; }
+  }
+  return true;
+}
+// the stage Jacobian values (nJ) of the last companion call; the dense scatter off / on
+const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
+void rk4sSpSkipFill(void *p, bool on) { ((rk4sSpHold *)p)->skipFill = on; }
 extern "C" void rk4sSpClose(void *p) {
   if (p == NULL) return;
   rk4sSpHold *h = (rk4sSpHold *)p;
