@@ -2837,3 +2837,52 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   invisible(NULL)
 }
+
+#' The one-step and liblsoda adjoint methods next to the plain solvers they reverse
+#'
+#' For the rule that the solver the user chooses is the one that runs forward and backward: an adjoint
+#' solve of `method = "dop853"` is `"dop853s"`, and so on (`"liblsoda"` is `"liblsodaadj"`).  One row per
+#' adjoint method whose plain solver exists.
+#' @return data frame: `method` (the plain solver), `adjoint`, `code`, `exact` (the reversal is the exact
+#'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
+#'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
+#'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
+#'   `"embedded"`: error-controlled by the same family of estimate; `"adaptive"`: the plain solver is a
+#'   fixed-step one and the adjoint method is error-controlled with the option; `"fixed"`: a fixed-step
+#'   method; `"carried"`: the predicted step is carried across intervals, not the plain solver's controller;
+#'   `"own"`: liblsoda's own steps)
+#' @keywords internal
+#' @noRd
+.rxAdjointMethodMap <- function() {
+  .t <- odeMethodToInt(NULL)
+  .n <- names(.t)
+  .a <- .n[.t >= 200L]
+  .p <- ifelse(.a == "liblsodaadj", "liblsoda", sub("s$", "", .a))
+  .k <- .p %in% .n[.t < 200L]
+  .a <- .a[.k]
+  .p <- .p[.k]
+  .code <- as.integer(.t[.a])
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53")
+  data.frame(
+    method = .p,
+    adjoint = .a,
+    code = .code,
+    exact = TRUE,
+    stiff = vapply(.a, .rxAdjointMethodStiff, NA, USE.NAMES = FALSE),
+    companion = !(.code %in% c(208L, 221L, 231L:235L, 237L, 238L)),
+    steps = ifelse(
+      .p == "dop853",
+      "plain",
+      ifelse(
+        .p == "ros4",
+        "embedded",
+        ifelse(
+          .p == "radauiia5",
+          "adaptive",
+          ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried"))
+        )
+      )
+    ),
+    stringsAsFactors = FALSE
+  )
+}

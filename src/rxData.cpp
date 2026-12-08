@@ -10256,6 +10256,10 @@ static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
 static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
   // liblsodaadj, and the one-step discrete-adjoint methods (src/rk4s.cpp) that read the companion the same way
   if (method != 202 && method != 0 && !(method >= 200 && !rxAdjDenseOnly(method))) { if (why) *why = 3; return 2; }
+  if (method != 202 && method != 0) {   // a one-step method without a registered Jacobian companion has nothing to read
+    t_dydt _fn; int _n; const int *_r, *_c;
+    if (rxAdjJacGet(&_fn, &_n, &_r, &_c) <= 0) { if (why) *why = 3; return 2; }
+  }
   static const int _slot[4] = {5, 11, 12, 15};
   int _o = nLhs;
   lay[3] = _o; _o += nBase * nBase;
