@@ -10241,7 +10241,9 @@ static bool rxAdjDenseOnly(int method) {
     t_dydt fn; int n; const int *r, *c;
     return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
   }
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 208;
+  // ros4s (213) and radauiia5s (236) read their derivative tables from the companion (mask bit 4); the other
+  // stiff one-step methods still need the dense lhs
+  return method == 221 || (method >= 231 && method <= 238 && method != 236) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
@@ -10291,6 +10293,10 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
   const int _mask = _npVjp >= 0 ? rxAdjSpMask(_adjLhs) : -1;
+  if ((method == 213 || method == 236) && _npVjp >= 0 && (_mask < 0 || !(_mask & 16))) {   // needs dJ/dtheta, dJ/dy
+    if (why) *why = 3;
+    return 2;
+  }
   if (_mask >= 0) return rxAdjCompanionLayout(method, _mask, (int)_adjLhs.size(), _nBase, _np, lay, why);
   return 0;
 }

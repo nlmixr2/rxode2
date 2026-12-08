@@ -9005,7 +9005,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
   const rk4sBlkLay blk = rk4sBlkDetect(nBase);
-  bool useBlk = blk.on() && db.lag() == NULL && !rec.J.empty();
+  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL && !rec.J.empty();
   if (jpOff >= 0) Jp.resize(nStep*njp);
   if (jyOff >= 0) Jy.resize(nStep*njy);
   const int bn = blk.n, nfc = nBase * bn;
@@ -9198,7 +9198,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   // Block form (src/rk4sBlk.h): M^T z = r is block upper triangular in the sensitivity blocks with one
   // diagonal block, built from f_x(u_i) only: factor that (s bn x s bn) once per step for every block and set.
   const rk4sBlkLay blk = rk4sBlkDetect(n);
-  bool useBlk = blk.on() && db.lag() == NULL;
+  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL;
   const int bn = blk.n, sbn = s * blk.n, nfc = n * blk.n;
   std::vector<double> Mf, FX, FC, FP(nStep*s*nfp); std::vector<int> pivf;
   rk4sBlkPat bpat;
@@ -9532,7 +9532,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
   const rk4sBlkLay blk = rk4sBlkDetect(nBase);
-  bool useBlk = blk.on() && db.lag() == NULL;   // a modeled lag reads the dense F_X at the jump
+  bool useBlk = rk4sCtlOn && blk.on() && db.lag() == NULL;   // a modeled lag reads the dense F_X at the jump
   const int nfc = nBase * blk.n;
   // Precompute each step's per-stage Jacobians: FXs[i] holds stage i for all
   // steps (n*nfx + ...), FPs[i] likewise.  Stage i of step n is at
