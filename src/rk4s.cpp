@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <vector>
 #include <mutex>
+#include <map>
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"

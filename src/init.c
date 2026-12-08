@@ -330,6 +330,10 @@ SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
 SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLsCheckSet(SEXP, SEXP);
+SEXP _rxode2_rxAdjLsCheckStat(SEXP);
+int rxode2AdjCheckStat(int nsub, int *status);
+void rxode2AdjCheckSet(const int *tan, const int *par, int nE, int nB);
+static void rxode2AdjReserved137(void) {}
 SEXP _rxode2_rxAdjPairFixedGet(void);
 SEXP _rxode2_rxAdjOutHvpFixed(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLayoutOf(SEXP, SEXP);
@@ -764,8 +768,11 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjJacSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJacSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjJac2SetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJac2Set, R_NilValue, R_NilValue));
   SEXP rxode2AdjKnownRowsPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKnownRows, R_NilValue, R_NilValue));
+  SEXP rxode2AdjReserved137Ptr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjReserved137, R_NilValue, R_NilValue));
+  SEXP rxode2AdjCheckSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjCheckSet, R_NilValue, R_NilValue));
+  SEXP rxode2AdjCheckStatPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjCheckStat, R_NilValue, R_NilValue));
 
-#define nVec 137
+#define nVec 140
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -904,6 +911,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 134, rxode2AdjJacSetPtr);
   SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
   SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
+  SET_VECTOR_ELT(ret, 137, rxode2AdjReserved137Ptr);   // held for rxode2AdjPairPlan (another branch, slot 137)
+  SET_VECTOR_ELT(ret, 138, rxode2AdjCheckSetPtr);
+  SET_VECTOR_ELT(ret, 139, rxode2AdjCheckStatPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1051,6 +1061,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjJacSet"));
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
   SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
+  SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjReserved137"));
+  SET_STRING_ELT(retN, 138, Rf_mkChar("rxode2AdjCheckSet"));
+  SET_STRING_ELT(retN, 139, Rf_mkChar("rxode2AdjCheckStat"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1288,6 +1301,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjSeedKFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedGet, 0},
     {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 6},
     {"_rxode2_rxAdjLsCheckSet", (DL_FUNC) &_rxode2_rxAdjLsCheckSet, 2},
+    {"_rxode2_rxAdjLsCheckStat", (DL_FUNC) &_rxode2_rxAdjLsCheckStat, 1},
     {"_rxode2_rxAdjPairFixedGet", (DL_FUNC) &_rxode2_rxAdjPairFixedGet, 0},
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
     {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},

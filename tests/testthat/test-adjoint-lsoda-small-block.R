@@ -372,6 +372,46 @@ rxTest({
     expect_equal(.chk$ok == 0L, .chk$info[, 8] == 1)
   })
 
+  test_that("the per-subject outcome of the check is available to a C caller (slots 138, 139)", {
+    .p <- rxode2::.rxode2ptrs()
+    expect_identical(names(.p)[139:140], c("rxode2AdjCheckSet", "rxode2AdjCheckStat"))
+    .nz <- 6L
+    .evz <- do.call(
+      rbind,
+      lapply(seq_len(.nz), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+    set.seed(3)
+    .cz <- list(lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns)))
+    .zr <- function(chk) {
+      suppressWarnings(.rxAdjointSeeded(
+        .Z$m, .zmod$p, .evz, NULL, .Z$x$np,
+        method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, passes = list(.cz), jac = .Z$jl, check = chk
+      ))
+    }
+    .st <- function() .Call(`_rxode2_rxAdjLsCheckStat`, .nz, PACKAGE = "rxode2")
+    .def <- .zr(NULL)
+    .need <- .def$info[, 3] > 0 & .def$info[, 5] < -100
+    expect_true(any(.need))
+    # no check information: every subject that needs it is 3, the others 0
+    expect_equal(.st(), ifelse(.need, 3L, 0L))
+    # unverified values asked for: 4
+    .zr(FALSE)
+    expect_equal(.st(), ifelse(.need, 4L, 0L))
+    # with the check: 1 verified or 2 failed, and 2 is the subject whose gradient is NA
+    .chk <- .zr(.zcheck)
+    expect_equal(.st() > 0L, .need)
+    expect_equal(.st() == 2L, .chk$ok == 0L)
+    expect_equal(.st() == 1L, .need & .chk$ok == 1L)
+    # a solve of subjects that need nothing clears it
+    .zr(.zcheck)
+    .o <- .run(.S$oral, .mkev(.evs$bolus), .cov(.S$oral, 1L), 1e-8)
+    expect_equal(.Call(`_rxode2_rxAdjLsCheckStat`, .nsub, PACKAGE = "rxode2"), rep(0L, .nsub))
+  })
+
   test_that("the check does nothing on subjects whose steps are all in implicit-function form", {
     .Zo <- .Z
     .pzo <- c(lka = log(1.2), lcl = log(3), lv = log(30), eka = 0.1)

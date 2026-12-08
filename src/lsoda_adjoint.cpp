@@ -1844,11 +1844,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (!chkOn) {   // no check information: a subject with steps the check exists for is not verified
         if (!chkDone) {
           chkDone = true;
+          rxAdjChkStatPut(cSub, 0);
           if (nExec > e0 && lsXexMin < -chkXG) {
             double *inf = rxAdjKFixInfoRow(cSub);
-            if (_rxAdjChkRaw) { if (inf != NULL) inf[7] = 2.0; }   // check = FALSE: the raw values, flagged in info
+            if (_rxAdjChkRaw) { rxAdjChkStatPut(cSub, 4); if (inf != NULL) inf[7] = 2.0; }   // check = FALSE: the raw values, flagged in info
             else {
               chkBad = true;
+              rxAdjChkStatPut(cSub, 3);
               if (inf != NULL) inf[7] = 1.0;
 #pragma omp atomic
               lsAdjUnver_global++;
@@ -1860,10 +1862,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       if (!chkDone) {
         chkDone = true;
+        rxAdjChkStatPut(cSub, 0);
         if (nExec > e0 && lsXexMin < -chkXG) {
           const long n1 = nExec;
           chkBad = runChk(obsI);
           nExec = n1;
+          rxAdjChkStatPut(cSub, chkBad ? 2 : 1);
           if (chkBad) {
 #pragma omp atomic
             lsAdjFlag_global++;
