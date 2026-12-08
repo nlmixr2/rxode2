@@ -884,6 +884,20 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
 // carries the pairs (NULL in the others), sets pc->lean for a K-set set without pairs,
 // and reads pc->done (the engine covers this subject's pair terms) and pc->outPairs
 // (its output terms).  An engine without pairs passes NULL: its pair rows are NaN.
+// One reset sweep from record i's step: its covector is in lam (mu accumulates), the window-start IC
+// by fin.  The per-observation and the seeded route run this same sweep.
+template <class StepT, class SeedJ, class Interior, class Fin>
+static inline void rk4sSweepFrom(size_t from, int i, std::vector<double> &lam, std::vector<double> &mu, rk4s_dde &dde,
+                                 const std::vector<rk4s_dose> &doses, StepT &stepT, SeedJ &seedJ, Interior &interior,
+                                 Fin &fin) {
+  seedJ(i, from, lam, mu);
+  dde.beginSweep(from, lam);
+  for (size_t nn = from; nn >= 1; --nn) {
+    stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam); interior(nn - 1, lam, mu);
+  }
+  dde.applyDoseJumps(mu, doses);
+  fin(lam, mu);
+}
 struct rk4sNoBatch {};   // the engine transposes one set per call
 template <class StepT, class SeedJ, class Interior, class Fin, class StepK = rk4sNoBatch>
 static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep,
@@ -894,16 +908,7 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   if (!rk4sSeedActive()) return;
   std::vector<double> lam(nBase), mu(np);
   // one reset sweep from record i's step, costate lam, mu accumulated
-  auto sweep = [&](int i) {
-    size_t from = boundary[i];
-    seedJ(i, from, lam, mu);
-    dde.beginSweep(from, lam);
-    for (size_t nn = from; nn >= 1; --nn) {
-      stepT(nn - 1, lam, mu); dde.applyStep(nn - 1, lam); interior(nn - 1, lam, mu);
-    }
-    dde.applyDoseJumps(mu, doses);
-    fin(lam, mu);
-  };
+  auto sweep = [&](int i) { rk4sSweepFrom(boundary[i], i, lam, mu, dde, doses, stepT, seedJ, interior, fin); };
   // the sets' step transposes: the engine's batched one, or its single one set by set
   auto stepKf = [&](size_t n, std::vector<std::vector<double> > &l, std::vector<std::vector<double> > &m) {
     if constexpr (std::is_same<StepK, rk4sNoBatch>::value) { for (size_t k = 0; k < l.size(); ++k) stepT(n, l[k], m[k]); }
@@ -932,6 +937,29 @@ static void rk4sSeededSweep(rx_solving_options *op, rx_solving_options_ind *ind,
   };
   if (rk4sAdj().seedKFn == NULL) rk4sSeedFixedSet(op, ind, cSub, nBase, np, pc, runSet);
   else rk4sSeedKSets(op, ind, cSub, nBase, np, pc, runSet, runSets, !dde.active);
+}
+// The backward over a subject's observations, shared by every fill: with a seed set the one seeded
+// sweep (rk4sSeededSweep), else for each observation record and base state k a reset sweep from the
+// record's step with covector e_k, its gradient written to the rx__sens_ slot out[sensOff + k*np + p].
+template <class StepT, class SeedJ, class Interior, class Fin>
+static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, size_t nStep, int nBase,
+                          int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
+                          const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin) {
+  if (rk4sSeedActive()) {
+    rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin);
+    return;
+  }
+  std::vector<double> lam(nBase), mu(np);
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    if (!isObs(getEvid(ind, ind->ix[i]))) continue;
+    double *out = getSolve(i);
+    for (int k = 0; k < nBase; ++k) {
+      std::fill(lam.begin(), lam.end(), 0.0); lam[k] = 1.0;
+      std::fill(mu.begin(), mu.end(), 0.0);
+      rk4sSweepFrom(boundary[i], i, lam, mu, dde, doses, stepT, seedJ, interior, fin);
+      for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
+    }
+  }
 }
 // K-set driver: point the pair context at set k's zeroed pair row (pk) or none
 static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOut, std::vector<double> &prow,
