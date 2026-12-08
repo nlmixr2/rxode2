@@ -1,0 +1,123 @@
+## Dose jumps of the eta tangents of the adjoint's forward model.
+##
+## The forward model of the adjoint is z = (x, T), T_jk = dx_j/deta_k solved as
+## ordinary states.  A bolus into c with amount A, bioavailability F(theta, eta)
+## and lag time L(theta, eta) moves the tangents by
+##   T_jk += A * E_jck,   E_jck = [j == c] dF_c/deta_k - F_c dL_c/deta_k J_jc,
+## with J = df/dx (the lag term is -(f(x+) - f(x-)) dL/deta for a linear
+## right-hand side, f(x+) - f(x-) = J[, c] F A).  An infusion with a fixed or
+## modeled duration moves the tangent forcing by the same dF_c/deta_k.  Both are
+## the dose of the tangent state with its own f(): rxode2's splitBolus() /
+## splitInfusion() record that copy, and the engine's modeled-f() terms then
+## give the transposed jumps (amt dE/dp times the costate of T) with no engine
+## change.
+##
+## Returns list(lines, why): `lines` are the model lines to append (empty when
+## no eta is in f()/alag()), `why` the reason this case is not covered.
+.rxAdjointDoseTangents <- function(object, dirs, tangent, kind = c("bolus", "infusion")) {
+  kind <- match.arg(kind)
+  .no <- function(why) list(lines = character(0), why = why)
+  .mv <- rxode2::rxModelVars(object)
+  if (any(lengths(.mv[c("splitBolus", "splitInfusion", "splitInfusionBolus", "splitBolusInfusion")]) > 0L)) {
+    return(.no("a dose-splitting directive in the model"))
+  }
+  .model <- .rxLoadPrune(object, doConst = .mv$params, promoteLinSens = FALSE)
+  .st <- rxode2::rxStateOde(.model)
+  .get <- function(nm) get0(nm, envir = .model, inherits = FALSE)
+  .one <- symengine::S("1")
+  # rxFromSE() deparses its argument: hand it a bound symbol
+  .fromSE <- function(e) {
+    .e <- e
+    rxode2::rxFromSE(.e)
+  }
+  .d <- function(e, p) symengine::D(e, .rxSEres(p))
+  .dep <- function(e) {
+    # the dirs the expression moves with
+    if (!inherits(e, "Basic")) {
+      return(character(0))
+    }
+    dirs[vapply(dirs, function(p) !.rxSEisZero(.d(e, p)), logical(1))]
+  }
+  .dose <- list()
+  for (.c in .st) {
+    .f <- .get(paste0("rx_f_", .c, "_"))
+    .l <- .get(paste0("rx_lag_", .c, "_"))
+    .dose[[.c]] <- list(f = .f, lag = .l, dF = .dep(.f), dL = .dep(.l))
+  }
+  .act <- .st[vapply(.st, function(.c) length(.dose[[.c]]$dF) + length(.dose[[.c]]$dL) > 0L, logical(1))]
+  if (length(.act) == 0L) {
+    return(list(lines = character(0), why = NULL))
+  }
+  if (length(.act) > 1L) {
+    return(.no("an eta in the bioavailability or lag of more than one compartment"))
+  }
+  .c <- .act
+  .x <- .dose[[.c]]
+  .hasL <- length(.x$dL) > 0L
+  # a rate()/dur() that moves with an eta, or a rate() with a modeled F, is not a scaled copy
+  .rd <- character(0)
+  for (.s in .st) {
+    for (.w in c("rate", "dur")) {
+      .e <- .get(paste0("rx_", .w, "_", .s, "_"))
+      if (inherits(.e, "Basic")) .rd <- c(.rd, .w)
+    }
+  }
+  if (kind == "infusion") {
+    if (.hasL) {
+      return(.no("an eta in the lag of an infusion"))
+    }
+    for (.s in .st) {
+      if (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_"))))) {
+        return(.no("an eta in the bioavailability and in the rate or duration of an infusion"))
+      }
+    }
+    if ("rate" %in% .rd) {
+      return(.no("an eta in the bioavailability of a modeled-rate infusion"))
+    }
+  }
+  .F <- if (inherits(.x$f, "Basic")) .x$f else .one
+  .J <- NULL
+  if (.hasL) {
+    invisible(rxode2::.rxJacobian(.model, c(.st, dirs)))
+    .J <- lapply(.st, function(.j) {
+      .e <- .get(paste0("rx__df_", .j, "_dy_", .c, "__"))
+      if (is.null(.e)) symengine::S("0") else .e
+    })
+    names(.J) <- .st
+    for (.j in .st) {
+      for (.s in .st) {
+        if (!.rxSEisZero(.d(.J[[.j]], .s))) {
+          return(.no("an eta in the lag of a compartment whose Jacobian column moves with the states"))
+        }
+      }
+    }
+  }
+  .lines <- character(0)
+  .tg <- character(0)
+  for (.k in dirs) {
+    for (.j in .st) {
+      .E <- if (length(.x$dF) && .j == .c) .d(.F, .k) else symengine::S("0")
+      if (.hasL) {
+        .E <- .E - .F * .d(.x$lag, .k) * .J[[.j]]
+      }
+      .E <- symengine::expand(.E)
+      if (.rxSEisZero(.E)) {
+        next
+      }
+      .t <- tangent(.j, .k)
+      if (is.na(.t)) {
+        return(.no("a tangent state of the dose jump is not in the model"))
+      }
+      .tg <- c(.tg, .t)
+      .Es <- .fromSE(.E)
+      .lines <- c(.lines, sprintf("f(%s)=%s", .t, .Es))
+      if (.hasL) .lines <- c(.lines, sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
+      for (.w in c("dur", "rate")) {
+        .e <- .get(paste0("rx_", .w, "_", .c, "_"))
+        if (inherits(.e, "Basic")) .lines <- c(.lines, sprintf("%s(%s)=%s", .w, .t, .fromSE(.e)))
+      }
+    }
+  }
+  .dir <- if (kind == "bolus") "splitBolus" else "splitInfusion"
+  list(lines = c(sprintf("%s(%s)", .dir, paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL)
+}
