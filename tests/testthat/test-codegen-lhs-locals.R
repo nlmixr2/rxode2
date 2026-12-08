@@ -28,4 +28,20 @@ rxTest({
     expect_equal(s$cl, rep(exp(1), 3))
     expect_false(anyNA(s$y200))
   })
+
+  test_that("a user C macro naming a model variable keeps its declaration", {
+    # the name never appears in the function body, only in extraC.h
+    rxFunParse("MYMACLHS", 1, "#define MYMACLHS(x) ((x)*depot)")
+    on.exit(rxRmFunParse("MYMACLHS"), add = TRUE)
+    mod <- rxode2(
+      "d/dt(depot) = -ka*depot\nka <- 1\ncp = MYMACLHS(2)",
+      modName = "cgLhsMacro",
+      wd = tempfile("rxcg")
+    )
+    # compiling is the check: the macro names depot, undeclared if it was dropped
+    expect_no_error(
+      s <- rxSolve(mod, et(amt = 100, time = 0, cmt = "depot") |> et(c(1, 2)))
+    )
+    expect_equal(s$depot, 100 * exp(-c(1, 2)), tolerance = 1e-4)
+  })
 })

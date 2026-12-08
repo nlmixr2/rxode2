@@ -842,6 +842,20 @@ static void dpMacAdd(const char *s, int o) {
     k = j + 1;
   }
 }
+// used: every identifier after the prologue, and in the prologue lines that
+// are not a declaration, a cast or a load; dec: the names the prologue declares
+static void dpCollect(const char *s, int preBeg, int preEnd, int bodyBeg,
+                      int bodyEnd, dpTok *used, dpTok *dec, unsigned mask) {
+  dpScan(used, mask, s, bodyBeg, bodyEnd);
+  if (_dpMacN > 0) dpScan(used, mask, _dpMac, 0, _dpMacN);
+  for (int k = preBeg; k < preEnd;) {
+    int j = k; while (j < preEnd && s[j] != '\n') ++j;
+    int kd, idn; const char *id;
+    if (!dpLine(s + k, j - k, &kd, &id, &idn)) dpScan(used, mask, s, k, j);
+    else if (kd == 1) dpAdd(dec, mask, id, idn);
+    k = j + 1;
+  }
+}
 // Copy the prologue s[preBeg, preEnd) to out + w without its dead lines; the
 // body s[bodyBeg, bodyEnd) decides what is used.  Returns the new w, -1 when
 // out of memory.
@@ -853,17 +867,7 @@ static int dpFilterPrologue(const char *s, int preBeg, int preEnd, int bodyBeg,
   dpTok *dec = (dpTok*)rxMemCalloc(fixed, cap, sizeof(dpTok));
   if (used == NULL || dec == NULL) { free(used); free(dec); return -1; }
   unsigned mask = (unsigned)cap - 1;
-  // used: every identifier after the prologue, and in the prologue lines
-  // that are not a declaration, a cast or a load
-  dpScan(used, mask, s, bodyBeg, bodyEnd);
-  if (_dpMacN > 0) dpScan(used, mask, _dpMac, 0, _dpMacN);
-  for (int k = preBeg; k < preEnd;) {
-    int j = k; while (j < preEnd && s[j] != '\n') ++j;
-    int kd, idn; const char *id;
-    if (!dpLine(s + k, j - k, &kd, &id, &idn)) dpScan(used, mask, s, k, j);
-    else if (kd == 1) dpAdd(dec, mask, id, idn);
-    k = j + 1;
-  }
+  dpCollect(s, preBeg, preEnd, bodyBeg, bodyEnd, used, dec, mask);
   for (int k = preBeg; k < preEnd;) {
     int j = k; while (j < preEnd && s[j] != '\n') ++j;
     int kd, idn; const char *id;
@@ -878,10 +882,30 @@ static int dpFilterPrologue(const char *s, int preBeg, int preEnd, int bodyBeg,
   free(used); free(dec);
   return w;
 }
+// User C code (rxFunParse() functions, extraC) is written to extraC.h after this
+// runs, and its macros can name model variables a function body never names.
+// The macros visible to the generated file cannot be known here, so a model with
+// any user C keeps every prologue line (also when the R side cannot be asked).
+static int _dpKeepAll = 0;
+static void dpUserC(void) {
+  int err = 0;
+  SEXP fn = PROTECT(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
+  SEXP r = PROTECT(R_tryEvalSilent(Rf_lang1(fn), R_GlobalEnv, &err));
+  _dpKeepAll = 1;
+  if (!err && TYPEOF(r) == STRSXP) {
+    _dpKeepAll = 0;
+    for (int i = Rf_length(r); i--;) {
+      for (const char *c = CHAR(STRING_ELT(r, i)); *c; ++c) {
+        if (!isspace((unsigned char)*c)) { _dpKeepAll = 1; break; }
+      }
+    }
+  }
+  UNPROTECT(2);
+}
 static void dropDeadPrologue(void) {
   char *s = sbOut.s;
   int o = sbOut.o;
-  if (s == NULL || o <= 0) return;
+  if (_dpKeepAll || s == NULL || o <= 0) return;
   s[o] = '\0';
   dpMacAdd(s, o);
   const int m0 = (int)strlen(RX_PRO0), m1 = (int)strlen(RX_PRO1);
@@ -913,6 +937,7 @@ static void dropDeadPrologue(void) {
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
+  dpUserC();
   _rxode2parse_assignTranslation(getRxode2ParseDf());
   _rxode2parse_packages = getRxode2ParseGetPointerAssignment();
   if (show_ode == ode_printaux) {
