@@ -10251,6 +10251,24 @@ static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int n
   lay[0] = 2;
   return 0;
 }
+// np of a vjp expansion (no fx/fp blocks); -1 otherwise
+static int rxAdjVjpNpIf(const int *off, CharacterVector &lhs) {
+  if (off[0] >= 0 || off[1] >= 0) return -1;
+  return rxAdjVjpNp(lhs);
+}
+// the parameter count: vjp, forward-sensitivity states or slotless
+static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterVector &lhs, int *why) {
+  if (npVjp >= 0) return npVjp;
+  if (nSens > 0) return nSens / nBase;
+  return rxAdjSlotlessNp(method, lhs, why);
+}
+// a vjp expansion with companion-carried blocks fills their layout; otherwise 0
+static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
+  if (npVjp < 0) return 0;
+  const int mask = rxAdjSpMask(lhs);
+  if (mask < 0) return 0;
+  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
+}
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
 // lay[0..15] = adjoint, nBase, np, fxOff, fpOff, dfOff, jpOff, jyOff, fxdOff,
@@ -10267,19 +10285,17 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjCountStates(_adjSt, _nBase, _nCarry);
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-  const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
+  const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
   if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
-  const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
+  const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
   lay[13] = _nBase; lay[15] = _off[10];
   // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
   // method 0: a caller that only asks for the layout), adjoint = 2
-  const int _mask = _npVjp >= 0 ? rxAdjSpMask(_adjLhs) : -1;
-  if (_mask >= 0) return rxAdjCompanionLayout(method, _mask, (int)_adjLhs.size(), _nBase, _np, lay, why);
-  return 0;
+  return rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
 }
 
 // downstream C entry point: no C++ exception crosses it

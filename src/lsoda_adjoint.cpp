@@ -396,20 +396,28 @@ struct lsAdjSp {
     }
   }
   static void lhsFill(void *ctx, double t, const double *y, double *lhs) { lsAdjSp *s = (lsAdjSp *)ctx; s->eval(t, y); s->fill(lhs); }
-  static bool inv(double *M, double *Mi, int N) {
+  // closed-form inverse of a 1x1 or 2x2 block
+  static bool invSmall(const double *M, double *Mi, int N) {
     if (N == 1) { if (M[0] == 0.0) return false; Mi[0] = 1.0 / M[0]; return true; }
-    if (N == 2) {
-      const double det = M[0] * M[3] - M[1] * M[2];
-      if (det == 0.0) return false;
-      const double d = 1.0 / det;
-      Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
-      return true;
-    }
+    const double det = M[0] * M[3] - M[1] * M[2];
+    if (det == 0.0) return false;
+    const double d = 1.0 / det;
+    Mi[0] = M[3] * d; Mi[1] = -M[1] * d; Mi[2] = -M[2] * d; Mi[3] = M[0] * d;
+    return true;
+  }
+  // the row p >= k with the largest |M[p][k]|; mx its magnitude
+  static int pivot(const double *M, int N, int k, double &mx) {
+    int p = k; mx = fabs(M[k * N + k]);
+    for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
+    return p;
+  }
+  static bool inv(double *M, double *Mi, int N) {
+    if (N <= 2) return invSmall(M, Mi, N);
     for (int i = 0; i < N * N; ++i) Mi[i] = 0.0;
     for (int i = 0; i < N; ++i) Mi[i * N + i] = 1.0;
     for (int k = 0; k < N; ++k) {
-      int p = k; double mx = fabs(M[k * N + k]);
-      for (int i = k + 1; i < N; ++i) { const double v = fabs(M[i * N + k]); if (v > mx) { mx = v; p = i; } }
+      double mx;
+      const int p = pivot(M, N, k, mx);
       if (!(mx > 0.0)) return false;
       double *Mk = M + k * N, *Ik = Mi + k * N;
       if (p != k) for (int j = 0; j < N; ++j) { std::swap(Mk[j], M[p * N + j]); std::swap(Ik[j], Mi[p * N + j]); }
@@ -498,36 +506,55 @@ struct lsAdjPr {
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
   std::vector<double> W, M, P;
   std::vector<char> mOn;
+  // the entry ranges e1..e4 (the dose rows past e4 are lsAdjSp's)
+  void ranges(const rk4sAdjSt &A) {
+    e4 = (int)(A.h2.size() / 4);
+    while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
+    for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
+    for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
+    for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
+  }
+  // rows in order; variables in range
+  bool rowsOk(const rk4sAdjSt &A, int np) const {
+    for (int e = 0; e < e4; ++e) {
+      const int *q = h2 + 4 * e;
+      if (q[1] < 0 || q[2] < q[1] || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4])) return false;
+      if (e < e3 ? q[2] >= nVar : q[1] >= nB + np) return false;
+    }
+    return true;
+  }
+  // whether direction d has a tangent in variable v
+  bool hasTan(const rk4sAdjSt &A, int d, int v) const {
+    return v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB;
+  }
+  // dList/dOff: the directions with a tangent in each variable; vList/vOff: the variables of each direction
+  void dirLists(const rk4sAdjSt &A) {
+    dOff.assign(nVar + 1, 0);
+    for (int v = 0; v < nVar; ++v) {
+      for (int d = 0; d < nDir; ++d) if (hasTan(A, d, v)) dList.push_back(d);
+      dOff[v + 1] = (int)dList.size();
+    }
+    vOff.assign(nDir + 1, 0);
+    for (int d = 0; d < nDir; ++d) {
+      for (int v = 0; v < nVar; ++v) if (hasTan(A, d, v)) vList.push_back(v);
+      vOff[d + 1] = (int)vList.size();
+    }
+  }
   bool init(const lsAdjSp &sp, int nRec) {
     const rk4sAdjSt &A = rk4sAdj();
     if (!sp.on || A.pairNBase != sp.nB || A.h2Nb < 0 || A.h2Nb > sp.nB) return false;
     nB = sp.nB; nVar = nB + A.h2Nh; nOut = A.h2NOut;
     if (nOut > A.pairNOut) return false;   // (the seeds may cover further, gradient-only outputs)
     nSeed = A.pairNOut;
-    h2 = A.h2.data(); tan = A.pairTan.data(); e4 = (int)(A.h2.size() / 4);
-    while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;   // (the dose rows are lsAdjSp's)
-    for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
-    for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
-    for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
-    for (int e = 0; e < e4; ++e) {   // rows in order; variables in range
-      const int *q = h2 + 4 * e;
-      if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + sp.np)) return false;
-    }
+    h2 = A.h2.data(); tan = A.pairTan.data();
+    ranges(A);
+    if (!rowsOk(A, sp.np)) return false;
     bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && A.h2Dep == 0;
     for (int t : A.pairTan) if (t >= nRec) prOk = false;
     gOn = A.pairSeedCover && (prOk || A.pairNDir <= 0);
     if (!prOk) return false;
     nDir = A.pairNDir; npr = rk4sPairN(nDir);
-    dOff.assign(nVar + 1, 0);
-    for (int v = 0; v < nVar; ++v) {
-      for (int d = 0; d < nDir; ++d) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) dList.push_back(d);
-      dOff[v + 1] = (int)dList.size();
-    }
-    vOff.assign(nDir + 1, 0);
-    for (int d = 0; d < nDir; ++d) {
-      for (int v = 0; v < nVar; ++v) if (v < nB ? tan[(size_t)d * nB + v] >= 0 : A.pairPar[d] == v - nB) vList.push_back(v);
-      vOff[d + 1] = (int)vList.size();
-    }
+    dirLists(A);
     W.assign((size_t)nDir * nVar, 1.0); M.assign((size_t)nVar * nVar, 0.0); P.assign((size_t)nDir * nVar, 0.0); mOn.assign((size_t)nVar * nVar, 0);
     return on = true;
   }
