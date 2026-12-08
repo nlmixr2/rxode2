@@ -433,9 +433,12 @@ rxTest({
         .d
       })
     )
-    .naux <- 8L   # many trailing states: the old reads ran far past the table
+    .naux <- 8L # many trailing states: the old reads ran far past the table
     .x2 <- .rxAdjointExpand(
-      paste0(.zmod$txt, paste0("\nd/dt(aux", seq_len(.naux), ") = -", 0.1 * seq_len(.naux), "*aux", seq_len(.naux), collapse = "")),
+      paste0(
+        .zmod$txt,
+        paste0("\nd/dt(aux", seq_len(.naux), ") = -", 0.1 * seq_len(.naux), "*aux", seq_len(.naux), collapse = "")
+      ),
       .zmod$cs,
       slots = FALSE
     )
@@ -447,8 +450,16 @@ rxTest({
     .c2 <- lapply(.c1, function(m) cbind(m, matrix(0, nrow(m), .naux)))
     .go <- function(m, jl, np, cv, ev = .evz) {
       suppressWarnings(.rxAdjointSeeded(
-        m, .zmod$p, ev, NULL, np,
-        method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, passes = list(list(cv)), jac = jl
+        m,
+        .zmod$p,
+        ev,
+        NULL,
+        np,
+        method = "liblsodaadj",
+        atol = 1e-4,
+        rtol = 1e-4,
+        passes = list(list(cv)),
+        jac = jl
       ))
     }
     .a <- .go(.Z$m, .Z$jl, .Z$x$np, .c1)
