@@ -369,50 +369,67 @@ rxTest({
     }
   })
 
-  test_that("an adjoint method's sensitivities stay exact across a step", {
-    # the backward sweep re-evaluates the stages without their interval, so an
-    # adjoint method keeps the record's own value at both ends; its rx__sens_*
-    # columns must match central differences of the same RK4 map
-    withr::local_options(rxode2.useLinCmt = FALSE)
-    .mText <- "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl*wt/v)*center"
-    .cs <- c("ka", "cl", "v")
-    .p <- c(ka = 1.2, cl = 3.5, v = 25)
-    .ex <- .rxAdjointExpand(.mText, .cs)
-    .madj <- rxode2(.ex$text)
-    .mbase <- rxode2(.mText)
-    .d <- data.frame(
-      id = 1,
-      time = c(0, 1, 2, 4, 8, 12, 24),
-      evid = c(1, rep(0, 6)),
-      amt = c(100, rep(0, 6)),
-      cmt = "depot",
-      wt = c(1, 1, 2, 2, 0.5, 3, 3)
-    )
+  test_that("the adjoint methods are exact on a step covariate", {
+    .d <- .stepData("obs")
     for (.interp in c("locf", "nocb")) {
-      .sd <- as.data.frame(rxSolve(.madj, .d, params = .p, method = "rk4s", cores = 1, covsInterpolation = .interp))
-      .sb <- function(pp) {
-        as.matrix(as.data.frame(rxSolve(
-          .mbase,
-          .d,
-          params = pp,
-          method = "rk4s",
-          cores = 1,
-          covsInterpolation = .interp
-        ))[, c("depot", "center")])
+      for (.method in c("dop853s", "rk4s")) {
+        expect_lt(.stepError(.stepSolve(.d, .method, .interp), .interp), 1e-13, label = paste(.interp, .method))
       }
-      .err <- 0
-      for (.pn in .cs) {
-        .h <- .p[[.pn]] * 1e-5
-        .pp <- .p
-        .pm <- .p
-        .pp[.pn] <- .pp[.pn] + .h
-        .pm[.pn] <- .pm[.pn] - .h
-        .fd <- (.sb(.pp) - .sb(.pm)) / (2 * .h)
-        for (.k in seq_along(.ex$st)) {
-          .err <- max(.err, abs(.sd[[sprintf("rx__sens_%s_BY_%s__", .ex$st[.k], .pn)]] - .fd[, .k]))
-        }
-      }
-      expect_lt(.err, 1e-7, label = .interp)
+    }
+  })
+
+  test_that("a linear covariate interpolates across a record without a value of its own", {
+    # An infusion's stop (t = 8) and an observation with an NA wt (t = 3) have
+    # no wt of their own: inside a step wt is interpolated across them, as it
+    # is just before and after them, so a fixed-step solver evaluating a stage
+    # at their time sees the line through the records with a value.
+    .txt <- "d/dt(cc) = k * wt\nd/dt(inf) = 0"
+    .m <- rxode2(.txt)
+    .d <- data.frame(
+      id = 1L,
+      time = c(0, 2, 3, 4, 6, 10),
+      evid = c(0, 0, 0, 1, 0, 0),
+      amt = c(0, 0, 0, 40, 0, 0),
+      rate = c(0, 0, 0, 10, 0, 0),
+      cmt = c("cc", "cc", "cc", "inf", "cc", "cc"),
+      wt = c(10, 14, NA, 18, 30, 22)
+    )
+    .kt <- c(0, 2, 4, 6, 10)
+    .kw <- c(10, 14, 18, 30, 22)
+    .exact <- function(t) {
+      vapply(
+        t,
+        function(.t) {
+          stats::integrate(stats::approxfun(.kt, .kw), 0, .t, rel.tol = 1e-13)$value
+        },
+        numeric(1)
+      )
+    }
+    for (.method in c("rk4", "ros4", "ros6", "radauiia5", "dop853", "liblsoda")) {
+      .s <- rxSolve(
+        .m,
+        .d,
+        params = c(k = 1),
+        method = .method,
+        covsInterpolation = "linear",
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+      expect_equal(.s$cc, .exact(.s$time), tolerance = 1e-9, label = .method)
+    }
+    for (.method in c("rk4s", "ros4s", "ros6s", "radauiia5s", "dop853s")) {
+      .s <- rxSolveAdjointRk4(
+        .txt,
+        .d,
+        params = c(k = 1),
+        calcSens = "k",
+        method = .method,
+        covsInterpolation = "linear",
+        atol = 1e-12,
+        rtol = 1e-12
+      )
+      expect_equal(.s$cc, .exact(.s$time), tolerance = 1e-9, label = .method)
+      expect_equal(.s$rx__sens_cc_BY_k__, .exact(.s$time), tolerance = 1e-9, label = .method)
     }
   })
 })

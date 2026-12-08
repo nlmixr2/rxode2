@@ -159,6 +159,7 @@
 #define Rxc_ssCmt 155
 #define Rxc_checkModeledRateDur 156
 #define Rxc_addlDropPastObs 157
+#define Rxc_compileCores 158
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2
@@ -218,6 +219,7 @@
 #define RxMvFlag_gpuSafe 20
 #define RxMvFlag_timeDep 21
 #define RxMvFlag_subjConst 22
+#define RxMvFlag_nCross 23
 
 #define RxMvTrans_lib_name 0
 #define RxMvTrans_jac 1

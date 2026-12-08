@@ -219,8 +219,9 @@
 #'
 #' @param hmax The maximum absolute step size allowed.  When
 #'   `hmax=NA` (default), uses the average difference +
-#'   hmaxSd*sd in times and sampling events. The `hmaxSd` is a user
-#'   specified parameter and which defaults to zero.  When
+#'   hmaxSd*sd in times and sampling events of each subject, so a
+#'   subject's solution does not depend on the other subjects in the data.
+#'   The `hmaxSd` is a user specified parameter and which defaults to zero.  When
 #'   `hmax=NULL` rxode2 uses the maximum difference in times in
 #'   your sampling and events.  The value 0 is equivalent to infinite
 #'   maximum absolute step size.
@@ -268,12 +269,10 @@
 #'     not take effect until the next change of `H` is considered.
 #'     This option is only considered with `method="liblsoda"`.
 #'
-#' @param istateReset When `TRUE`, reset the `ISTATE` variable to 1 for
-#'     lsoda and liblsoda with doses, like `deSolve`, and restart the lsoda
-#'     family (`liblsoda`, `lsoda`, `lsode`, `bdf`) at an `mtime()` record;
-#'     When `FALSE`, do not reset the `ISTATE` variable with doses or at
-#'     `mtime()` records, so a time window that starts at an `mtime()`
-#'     record can be stepped over.
+#' @param istateReset Deprecated and ignored.  Solvers always restart
+#'     their integrator after a dose, an infusion start or stop, a reset,
+#'     replace or multiply (`evid` 3 to 6) and at an `mtime()` record, like
+#'     `deSolve`; `istateReset = FALSE` warns and is treated as `TRUE`.
 #'
 #' @param indLinMatExpType This is them matrix exponential type that
 #'     is use for rxode2.  Currently the following are supported:
@@ -962,6 +961,11 @@
 #' @param cores Number of cores used in parallel ODE solving.  This
 #'    is equivalent to calling [setRxThreads()]
 #'
+#' @param compileCores Number of cores a caller that compiles models in
+#'   the background (a nlmixr2est fit's setup) gives those compiles; at most
+#'   `min(3, compileCores)` build at once.  `NULL` (default) follows `cores`,
+#'   so the solving and compiling cores can be set separately.
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1173,8 +1177,10 @@
 #'   `nonmem = TRUE` the rate read with a record applies to the interval it
 #'   ends.  A re-read rate changes the rate and moves the end of the infusion
 #'   so the dose amount is kept.  Steady-state doses, doses added while
-#'   solving, event sensitivities and the adjoint always keep the rate of the
-#'   dose.
+#'   solving and event sensitivities always keep the rate of the dose.  The
+#'   adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+#'   rate can change (it reads time, a state, `newind`, a covariate or a statement
+#'   that does) and the data request a modeled rate, unless `rateAtDoseTime = TRUE`.
 #'
 #' @param durAtDoseTime Boolean that when `TRUE` keeps a modeled duration
 #'   (`dur()`, `RATE = -2`) at the value read at its dose.  When `FALSE` it is
@@ -1361,8 +1367,11 @@
 #'     Best for small to medium systems (typically fewer than ~50 compartments).
 #'     Requires `O(n^2)` storage and `O(n^3)` work per Newton iteration.
 #'
-#'   * `"band"` -- Currently aliases to `"dense"`.  Kept for compatibility
-#'     until rxode2 can determine model bandwidth safely during solve setup.
+#'   * `"band"` -- Banded LU factorization, with the bandwidth taken from
+#'     which states each `d/dt()` depends on (through the model's
+#'     assignments).  Suited to method-of-lines PDE models (see `rxPde()`),
+#'     whose Jacobian is banded; falls back to `"dense"` when the band is as
+#'     wide as the system.
 #'
 #'   * `"gmres"` -- Generalized Minimal Residual iterative Krylov solver.
 #'     Avoids explicit Jacobian formation, making it practical for large stiff
@@ -1468,11 +1477,13 @@
 #'
 #' @param chunkSize Integer; number of subjects per chunk when `file` is
 #'   set. If `NULL` (default), the chunk size is auto-computed from available
-#'   free RAM using `rxMemoryEstimate()`.
+#'   free RAM using `rxMemoryEstimate()`; with `parallel = n` that RAM is
+#'   shared among the `n` daemons, less a per-daemon session overhead.
 #'
 #' @param parallel Integer; number of `mirai` daemons to use for parallel
 #'   chunk solving when `file` is set. `0L` (default) uses serial solving.
-#'   Requires the `mirai` package.
+#'   Requires the `mirai` package.  Each daemon holds a chunk at once, so an
+#'   automatic `chunkSize` is sized for `1/n` of the free RAM.
 #'
 #' @return An \dQuote{rxSolve} solve object that stores the solved
 #'   value in a special data.frame or other type as determined by
@@ -1490,6 +1501,28 @@
 #'
 #'   You can call the [eventTable()] methods on the solved object to
 #'   update the event table and resolve the system of equations.
+#'
+#' @section Failed subjects:
+#'
+#' A subject the solver cannot finish (for example a step it cannot take,
+#' `maxsteps` exceeded, or a state that becomes non-finite) has `NA` for its
+#' states, and anything computed from them, in every row, and `rxSolve()` warns
+#' "some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+#' converge the inductive linearization" for `method = "indLin"`). This needs
+#' an `id`, `sim.id` or `resetno` column in the output to say which subject
+#' failed; even when every subject fails it is a warning. When the output has
+#' no such column (one subject, one simulation and no reset that restarts
+#' time) the failure is an error, "could not solve the system" ("inductive
+#' linearization did not converge" for `method = "indLin"`). Some failures are
+#' errors with or without these columns: a modeled `alag()`, `rate()`, `dur()`
+#' or `f()` that gives `NA`, a model `method = "vv"` cannot integrate, more
+#' than `maxExtra` `evid_()` pushes, and a duration given with a steady-state
+#' infusion. The per-subject reasons are printed before the warning or error,
+#' unless the most recent `rxode2()` compile ran under [suppressMessages()].
+#' There is no option to return `NA` rows for a lone subject; solve it together
+#' with a second subject (for example two rows of `params`) and keep its rows,
+#' or catch the error with [tryCatch()]. A package solving through rxode2's C
+#' interface gets the same answer from `rxDfSolveRefused()`.
 #'
 #' @references
 #'
@@ -1907,6 +1940,7 @@ rxSolve <- function(
   priorOmega = NULL,
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
+  compileCores = NULL,
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2099,6 +2133,10 @@ rxSolve <- function(
       checkmate::assertIntegerish(cores, lower = 0L, len = 1)
       cores <- as.integer(cores)
     }
+    if (!is.null(compileCores)) {
+      checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
+      compileCores <- as.integer(compileCores)
+    }
     if (inherits(sigma, "logical")) {
       .sigma <- sigma
     } else if (inherits(sigma, "character")) {
@@ -2165,6 +2203,8 @@ rxSolve <- function(
     if (checkmate::testNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)) {
       linCmtScale <- rep(linCmtScale, 7L)
     }
+    # 7 is RX_LINCMT_SCALE_N in rxode2parseStruct.h, the entries the solve
+    # copies and saves: one per linCmt() parameter
     checkmate::assertNumeric(linCmtScale, lower = 0, finite = TRUE, any.missing = FALSE, len = 7)
     checkmate::assertNumeric(linCmtSensH, lower = 0, finite = TRUE, any.missing = FALSE, len = 1)
     # a control list built by an earlier rxControl() hands this back as the
@@ -2335,6 +2375,10 @@ rxSolve <- function(
     mxhnil <- as.integer(mxhnil)
     checkmate::assertIntegerish(hmxi, lower = 0, any.missing = FALSE, len = 1)
     checkmate::assertLogical(istateReset, any.missing = TRUE, len = 1)
+    if (isFALSE(istateReset)) {
+      warning("'istateReset' is deprecated and ignored; the solver always restarts after an event", call. = FALSE)
+    }
+    istateReset <- TRUE
     checkmate::assertLogical(simVariability, len = 1)
     ## `usePrior=NA` is "auto" (use the priors when the model has them and
     ## variability is being simulated); the string spelling is accepted so
@@ -2727,7 +2771,8 @@ rxSolve <- function(
       .simNames = .simNames,
       ssCmt = ssCmt,
       checkModeledRateDur = checkModeledRateDur,
-      addlDropPastObs = addlDropPastObs
+      addlDropPastObs = addlDropPastObs,
+      compileCores = compileCores
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -3801,7 +3846,10 @@ rxSolveCacheEnv$.order <- character()
     }
   }
   .fc <- paste(.fc, collapse = "\n")
-  list(code = .fc, obj = rxode2(.fc))
+  .obj <- rxode2(.fc)
+  # the caller binds it at once (a background build would read as not loaded)
+  .rxCompileAsyncJoinModel(.obj)
+  list(code = .fc, obj = .obj)
 }
 
 #' The cached Jacobian-augmented model of a model
@@ -3885,6 +3933,37 @@ rxSolveCacheEnv$.order <- character()
     return(FALSE)
   }
   isTRUE(tryCatch(rxIsLoaded(cached$obj), error = function(e) FALSE))
+}
+
+# Does an event table have a steady-state dose (an ss column, or a classic
+# rxode2 EVID whose last two digits code one)?
+.rxEventsHaveSs <- function(events) {
+  .d <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.d) || nrow(.d) == 0L) {
+    return(FALSE)
+  }
+  .n <- tolower(names(.d))
+  .ss <- if ("ss" %in% .n) .d[[match("ss", .n)]]
+  if (!is.null(.ss) && any(suppressWarnings(as.numeric(.ss)) != 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .ev <- if ("evid" %in% .n) suppressWarnings(as.numeric(.d[[match("evid", .n)]]))
+  length(.ev) > 0L && any(.ev >= 100 & (.ev %% 100) %in% c(9, 10, 19, 20, 40), na.rm = TRUE)
+}
+
+# Stops a solve whose event table has no rows, with the error the event
+# translation gives, before the memory estimate (the max() of no subjects) and
+# the nesting expansion (a model with no levels for an occasion) read it.
+# `events` is the prepared event table, never an `et()`; `params` is read
+# instead when it holds the event table, as `rxSolve_()` takes it.  An `et()`
+# is left in `params` only when `events` is an event table too (a lone one is
+# moved into `events`), and then `events` is checked.
+.rxSolveStopEmptyEvents <- function(params, events) {
+  .ev <- if (!is.rxEt(params) && rxIs(params, "rx.event")) params else events
+  if ((is.data.frame(.ev) || is.matrix(.ev)) && NROW(.ev) == 0L) {
+    stop("no rows in event table or input data", call. = FALSE)
+  }
+  invisible(NULL)
 }
 
 #' @rdname rxSolve
@@ -4314,6 +4393,14 @@ rxSolve.default <- function(
       }
     }
   }
+  # the adjoint reads a modeled dur()/rate() at the dose only; refuse one the
+  # solve re-reads at later records and that can change
+  if (
+    .ctl$method >= 200L &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
+  ) {
+    .rxAdjointAssertReread(object, events, .ctl)
+  }
   # liblsodaadj (202) is the exact discrete adjoint of liblsoda's Nordsieck
   # multistep map (variable order/step, Adams<->BDF switch, and interior events --
   # multi-dose / reset / replace / multiply / modeled F / alag / const + modeled
@@ -4371,8 +4458,28 @@ rxSolve.default <- function(
       ))
     }
     # serves this solve's setup (and its ind_solve() re-solves); a solve set up
-    # without it, from C or for another model, uses the host counterpart
-    .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+    # without it, from C or for another model, uses the host counterpart.  A
+    # chunked solve (file=) installs per chunk, for that chunk's subjects
+    if (is.null(.ctl$file)) {
+      .ctl <- .rxGpuSolveInstall(object, .ctl, .rxGpuSolveCount(params, events, .ctl))
+    }
+  }
+  # the dose-time sensitivities of a modeled alag() (rx__tls_*) are not
+  # carried through a steady-state dose (the solver also fails such a subject,
+  # for callers that do not come through here)
+  # an event data frame given as params is swapped into events later
+  .tlEv <- if (is.null(events) && rxIs(params, "event.data.frame")) params else events
+  if (
+    !is.null(.tlEv) &&
+      any(startsWith(rxModelVars(object)$state, "rx__sens_")) &&
+      any(grepl("rx__tls_", rxNorm(object), fixed = TRUE)) &&
+      .rxEventsHaveSs(.tlEv)
+  ) {
+    stop(
+      "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+      "do not support steady-state doses",
+      call. = FALSE
+    )
   }
   .hasDelay <- isTRUE(rxModelVars(object)$flags[["hasDelay"]] == 1L)
   if (.hasDelay) {
@@ -5013,6 +5120,8 @@ rxSolve.default <- function(
   if (!is.null(.ctl$file)) {
     return(.rxSolveOom(object, params = params, events = events, inits = inits, .ctl = .ctl, .envir = envir))
   }
+  # after the chunked solve, which gives an empty result for an empty table
+  .rxSolveStopEmptyEvents(params, .eventsForSolve)
 
   if (is.null(.ctl$file) && !.serializeInput && .setupOnly == 0L) {
     .nStud <- if (is.null(.ctl$nStud)) 1 else as.numeric(.ctl$nStud)
@@ -5069,7 +5178,23 @@ rxSolve.default <- function(
     ## Event ("jump") sensitivities: push the model's runtime dims to the solver
     ## (active flag + nState/nParam) so handle_evid can inject the dosing-parameter
     ## jumps.  No-op (active=0) for fd / models without jump info.
+    ## rxSolve(model, events) passes the events as `params`
+    .guardEv <- if (inherits(.eventsForSolve, "data.frame")) {
+      .eventsForSolve
+    } else if (is.matrix(.eventsForSolve)) {
+      as.data.frame(.eventsForSolve)
+    } else if (is.rxEt(params)) {
+      as.data.frame(params)
+    } else if (inherits(params, "data.frame")) {
+      params
+    }
+    .rxSensSymmetricGuard(object, .guardEv)
+    .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
+    .band <- .rxSetCvodeBand(object, .ctl)
+    if (!is.null(.band)) {
+      on.exit(.rxRestoreCvodeBand(.band), add = TRUE)
+    }
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {
         .rxReadStateBundle(params)

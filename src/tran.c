@@ -12,6 +12,7 @@
 #include "parseLinCmt.h"
 #include "tran.h"
 #include "../inst/include/rxMemAlloc.h"
+#include "../inst/include/needSortDefines.h"
 #include "genModelVars.h"
 #include "print_node.h"
 #include <errno.h>
@@ -694,6 +695,7 @@ void reset(void) {
   tb.spAlloc    = MXSYM;
   tb.spStackN   = 0;
   tb.hasDelay   = 0;
+  tb.nCross     = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
   tb.strCmpCurType = -1;
@@ -711,6 +713,7 @@ void reset(void) {
 
   maxSumProdN = 0;
   SumProdLD = 0;
+  skipDouble = 0;
 
   foundDur=0;
   foundF0=0;
@@ -990,6 +993,9 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   int isStr = setupTrans(parse_file, prefix, model_md5, parseStr, isEscIn, inME, goodFuns, fullPrintIn);
   in = CHAR(STRING_ELT(parse_file,0));
   trans_internal(in, isStr);
+  if (foundLag && !rx_syntax_error && rxAlagReadsState()) {
+    needSort |= needSortAlagState;
+  }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
     rxUP(1);

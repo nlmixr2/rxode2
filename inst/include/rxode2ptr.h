@@ -360,6 +360,63 @@ extern "C" {
   // 1 + the thread slot the individual was last set up on, 0 = none
   typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
   extern rxode2IndSolveThread_t rxode2IndSolveThread;
+  // the linCmt() carry fields: ind->n_all_times, op->numLinCarry and
+  // &ind->linCmtCarryRow
+  typedef int (*rxode2IndNAllTimes_t)(rx_solving_options_ind *ind);
+  extern rxode2IndNAllTimes_t rxode2IndNAllTimes;
+  typedef int (*rxode2OpNumLinCarry_t)(rx_solving_options *op);
+  extern rxode2OpNumLinCarry_t rxode2OpNumLinCarry;
+  typedef int *(*rxode2IndLinCmtCarryRow_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 121-123): after each subject's forward
+  // solve the callback returns one covector per observation over the base
+  // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
+  // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
+  // OpenMP threads (thread safe, no R API); clear the setting even on an error.
+  typedef int (*rxAdjSeedCb_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                               int neq, double *cover, int nBase, void *ctx);
+  typedef void (*rxode2AdjSeedSet_t)(rxAdjSeedCb_t fn, void *ctx, double *out, int *ok);
+  extern rxode2AdjSeedSet_t rxode2AdjSeedSet;
+  // Discrete-adjoint layout of a model (rxModelVars) and its swap into a solve's
+  // options (src/rxData.cpp): lay[0..15], method in lay[14]; swapping twice restores.
+  typedef int (*rxode2AdjLayout_t)(SEXP mv, int method, int *lay);
+  extern rxode2AdjLayout_t rxode2AdjLayout;
+  typedef void (*rxode2AdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap;
+  // Per-thread adjoint state (see rxode2.h): the calling thread's seed setting and
+  // layout swap use its own copy until rxode2AdjTlsEnd(); 0 when it has none.
+  typedef int (*rxode2AdjTlsBegin_t)(int inherit);
+  extern rxode2AdjTlsBegin_t rxode2AdjTlsBegin;
+  typedef void (*rxode2AdjTlsEnd_t)(void);
+  extern rxode2AdjTlsEnd_t rxode2AdjTlsEnd;
+  // Vector-Jacobian-product companion, K-set passes and pair quadratures of the seeded
+  // adjoint (see rxode2.h)
+  typedef void (*rxode2AdjVjpSetModel_t)(SEXP trans, int nComp);
+  extern rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel;
+  typedef void (*rxode2AdjVjpSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpSet_t rxode2AdjVjpSet;
+  typedef int (*rxAdjSeedKCb_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*rxode2AdjSeedKSet_t)(rxAdjSeedKCb_t fn, void *ctx, int kMax);
+  extern rxode2AdjSeedKSet_t rxode2AdjSeedKSet;
+  typedef void (*rxode2AdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir,
+                                     int nBase, int nRec, int nh, int nOut, int hess);
+  extern rxode2AdjPairSet_t rxode2AdjPairSet;
+  typedef void (*rxode2AdjVjpLeanSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet;
+  typedef void (*rxode2AdjVjpPairXSet_t)(t_dydt fn, int nComp, int hb);
+  extern rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet;
+  // plain adjoint kernels (which 0 VJP-only, 1 x-only pair, 2 output block) with a hoisting pre kernel
+  typedef void (*rxAdjKSetP_t)(const double *par, const int *on, double curShift);
+  typedef void (*rxAdjKCallP_t)(double t, double *y, double *dy);
+  typedef void (*rxode2AdjVjpKernelSet_t)(int which, rxAdjKSetP_t kset, rxAdjKCallP_t kcall,
+                                          rxAdjKSetP_t pset, rxAdjKCallP_t pcall, int npar, int nh,
+                                          int nComp);
+  extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
+  typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
+  extern rxode2AdjKeep_t rxode2AdjKeep;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -558,6 +615,28 @@ extern "C" {
       rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
       rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
       rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
+      rxode2IndNAllTimes = (rxode2IndNAllTimes_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
+      rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
+      rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      if (Rf_length(p) > 123) {
+        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
+        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
+      }
+      if (Rf_length(p) > 125) {
+        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
+        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
+      }
+      if (Rf_length(p) > 132) {
+        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
+        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
+        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+        if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
+      }
     }
     return R_NilValue;
   }
@@ -681,6 +760,22 @@ extern "C" {
   rxSetIndCache_t rxSetIndCache = NULL;                 \
   rxSubjConstClear_t rxSubjConstClear = NULL;           \
   rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
+  rxode2IndNAllTimes_t rxode2IndNAllTimes = NULL;       \
+  rxode2OpNumLinCarry_t rxode2OpNumLinCarry = NULL;     \
+  rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
+  rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
+  rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
+  rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
+  rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
+  rxode2AdjTlsEnd_t rxode2AdjTlsEnd = NULL;             \
+  rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel = NULL;   \
+  rxode2AdjVjpSet_t rxode2AdjVjpSet = NULL;             \
+  rxode2AdjSeedKSet_t rxode2AdjSeedKSet = NULL;         \
+  rxode2AdjPairSet_t rxode2AdjPairSet = NULL;           \
+  rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet = NULL;     \
+  rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
+  rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
+  rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

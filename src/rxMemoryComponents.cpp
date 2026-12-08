@@ -9,7 +9,9 @@
 #include "invCdfMemo.h"
 #include "../inst/include/rxMemoryCalc.h" /* rx_mem_layout, rxFillMemLayout()             */
 #include "rx2api.h"                       /* getSolvingOptionsInd(), getIndNallTimes()    */
+#include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
 #include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
+#include "crossState.h"                 /* rxCrossState                                */
 
 extern "C" rx_solve *getRxSolve_(void);
 
@@ -283,22 +285,50 @@ NumericVector rxMemoryComponents_(
 //' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
 //' sized by the recorded period's steps, which take the heap.  Also reports
 //' \code{adjointSsState}, the per-thread heap copy of the state right after a
-//' steady-state dose (\code{neq} doubles per thread).
+//' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
+//' seeded sweep's per-thread state copies and work (0: a downstream caller turns
+//' them on and they do not scale with the solve).
 //'
 //' @param neq Number of ODE states (\code{op->neq}).
 //' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 //' @param np Number of sensitivity parameters (\code{op->adjNp}).
 //' @param cores Number of parallel OMP threads.
 //' @param maxAllTimes Maximum events for any single subject.
-//' @return Named numeric vector with \code{adjointWork} and
-//'   \code{adjointSsState} bytes.
+//' @return Named numeric vector with \code{adjointWork},
+//'   \code{adjointSsState} and \code{adjointSweep} bytes.
 //' @noRd
 // [[Rcpp::export]]
 NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
   const double per = (double)rxAdjWorkPerThread(neq, nBase, np, (int)maxAllTimes);
   const double nc = (double)(cores > 0 ? cores : 1);
   return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
-                               Named("adjointSsState") = nc * (double)neq * sizeof(double));
+                               Named("adjointSsState") = nc * (double)neq * sizeof(double),
+                               Named("adjointSweep") = 0.0);
+}
+
+//' Report the bytes of ros4's per-thread stepper scratch
+//'
+//' \code{rxRosenbrock4} (\code{src/ros4block.h}), used when ros4 is the method
+//' or the stiff secondary of a composite (\code{"dop853+ros4"}): per thread,
+//' two live steppers (the controller's and the copy the adaptive driver or the
+//' dense stepper holds), each with the neq x neq Jacobian, 13 neq-vectors and
+//' the permutation, plus the block solve's bn x bn LU (bn <= neq/2) and the
+//' entries left of the diagonal blocks (at most neq^2/2, a double and an index
+//' each).
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{ros4Work} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryRos4Components_(int neq, int cores) {
+  const double dneq = (double) neq;
+  const double perStepper = dneq * dneq * sizeof(double) +
+    13.0 * dneq * sizeof(double) + dneq * sizeof(size_t) +
+    0.25 * dneq * dneq * sizeof(double) + 2.0 * dneq * sizeof(size_t) +
+    0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
 }
 
 //' Report the byte sizes of the spline/pchip covariate knot buffers
@@ -315,6 +345,39 @@ NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, 
 NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
   return NumericVector::create(Named("splineCov") = static_cast<double>(ncov) * nallTotal *
                                (3.0 * sizeof(double) + sizeof(int)));
+}
+
+//' Report the bytes of the per-subject random-draw tapes
+//'
+//' A model that makes random draws (\code{rxnorm()} ...) keeps each subject's
+//' solve-pass draws for the output pass (rxode2#1812), sized by
+//' \code{rxDrawTapeBytes()} in \code{src/rxthreefry.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nallTotal Records of one simulation.
+//' @return Named numeric vector with \code{drawTape} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) {
+  return NumericVector::create(Named("drawTape") =
+                               rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
+}
+
+//' Report the bytes of the per-subject crossTime()/crossValue() state
+//'
+//' One \code{rxCrossState} per subject, simulation and crossing, sized by
+//' \code{rxCrossAlloc()} in \code{src/cross.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nCross Crossing call sites of the model.
+//' @return Named numeric vector with \code{crossState} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross) {
+  return NumericVector::create(Named("crossState") =
+                               (double)nsub * (nsim > 0 ? nsim : 1) * nCross * sizeof(rxCrossState));
 }
 
 //' Report the bytes of the subject-level values region of gsolve

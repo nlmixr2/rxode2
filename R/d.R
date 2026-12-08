@@ -669,6 +669,10 @@
 
 .rxD$tlast0 <- .rxD$tlast
 .rxD$tfirst0 <- .rxD$tfirst
+# tad0()/tafd0() stay calls in symengine: t - tlast0() would differ from
+# tad0() = 0 before the first dose
+.rxD$tad0 <- .rxD$tlast
+.rxD$tafd0 <- .rxD$tfirst
 
 .rxD$first <- list(function(a) {
   return("0")
@@ -679,6 +683,19 @@
 .rxD$diff <- list(function(a) {
   return("0")
 })
+## crossTime(g, dir, m, gW): only gW, g on the states frozen at the crossing
+## (see .rxCrossSE()), moves the crossing time: dtau/dp = -(dg/dp)/(dg/dt)
+.rxD$crossTime <- list(
+  function(g, dir, m, gw) "0",
+  function(g, dir, m, gw) "0",
+  function(g, dir, m, gw) "0",
+  function(g, dir, m, gw) paste0("-1/crossDot(", g, ",", dir, ")")
+)
+## crossValue(g, dir) is g until the crossing, then 0
+.rxD$crossValue <- list(
+  function(g, dir = "0") paste0("crossBefore(", g, ",", dir, ")"),
+  function(g, dir = "0") "0"
+)
 .rxD$is.nan <- list(function(a) {
   return("0")
 })

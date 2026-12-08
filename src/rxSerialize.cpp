@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "rxSbufFormat.h"
+#include "linCmtSensType.h"
 extern "C" void rxAdjWorkSet(double *base, int64_t per, int slots);
 
 using namespace Rcpp;
@@ -21,10 +22,15 @@ using namespace Rcpp;
 extern "C" rx_solve *getRxSolve_(void);
 extern "C" int rxSplineCovSetup(rx_solve *rx, int nSub);
 extern "C" void rxOptionsIniEnsure(int mx, int cores);
+extern "C" int rxSolveIsSetup(void);
 extern rx_globals _globals;
 
 static const char rxSerializeMagic[8] = {'R','X','O','D','E','2','S','Z'};
-static const uint32_t rxSerializeFormatVer = 13u;
+static const uint32_t rxSerializeFormatVer = 15u;
+// Format 15 writes all RX_LINCMT_SCALE_N entries of rx->linCmtScale; earlier
+// formats wrote only the first linCmtNcmt of them (see rxLinCmtScaleUpgrade()).
+// Format 14 appended each subject's ind->errExt (the extended solve-error
+// reasons) after addlParent.
 // Format 13 appended op->adjNbase and op->adjNp (the adjoint expansion, which
 // sizes the backward-work arena at the end of gsolve) after numLinCarry.
 // Format 12 appended op->numLinCarry (the linCmt() carry states) after
@@ -140,6 +146,13 @@ static void sWriteVLines(std::vector<uint8_t> *f, const vLines *vl, const char *
 //' @noRd
 // [[Rcpp::export]]
 SEXP rxSaveState_() {
+  // rxSolveFree() releases the subjects' arrays and the global slabs but
+  // leaves rx->nsub and the counts, so a save then would write a stream the
+  // restore refuses.  Checked before anything with a destructor is live.
+  if (!rxSolveIsSetup()) {
+    (Rf_error)("rxSaveState: no solve is set up (none has run, or rxSolveFree() "
+               "released it), so there is no state to save");
+  }
   std::vector<uint8_t> vec;
   std::vector<uint8_t> *f = &vec;
 
@@ -259,10 +272,12 @@ SEXP rxSaveState_() {
     uint64_t psn = (rx->par_sample != NULL) ? (uint64_t)rx->npars : 0u;
     sWriteIntBlob(f, rx->par_sample, psn, "par_sample");
   }
-  // linCmtScale: linCmtNcmt doubles
+  // linCmtScale: RX_LINCMT_SCALE_N doubles, rxControl()'s default (no
+  // scaling) when no solve has set it up
   {
-    uint64_t lcsn = (rx->linCmtScale != NULL) ? (uint64_t)rx->linCmtNcmt : 0u;
-    sWriteDoubleBlob(f, rx->linCmtScale, lcsn, "linCmtScale");
+    static const double noScale[RX_LINCMT_SCALE_N] = {0};
+    sWriteDoubleBlob(f, rx->linCmtScale != NULL ? rx->linCmtScale : noScale,
+                     (uint64_t)RX_LINCMT_SCALE_N, "linCmtScale");
   }
 
   // -- Section 6: gsolve meaningful subsections -----------------------------
@@ -500,6 +515,7 @@ SEXP rxSaveState_() {
     sWriteRecordIntBlob(f, ind->pkSkip, ind, "pkSkip");
     sWriteRecordIntBlob(f, ind->doseRow, ind, "doseRow");
     sWriteRecordIntBlob(f, ind->addlParent, ind, "addlParent");
+    sWriteI32(f, (int32_t)ind->errExt, "errExt");
   }
 
   // -- Section 9: op->indLin convergence set (format 3+) --------------------
@@ -570,6 +586,10 @@ static uint8_t sReadU8(MemReader *f, const char *what) {
 static void *sReadBlob(MemReader *f, uint64_t *n_out, size_t w, const char *what) {
   *n_out = sReadU64(f, what);
   if (*n_out == 0) return NULL;
+  // check the stream holds the blob before allocating it, so a truncated or
+  // corrupt count errors without leaking (or attempting) the allocation
+  if (*n_out > (uint64_t)((f->size - f->pos) / w))
+    (Rf_error)("rxRestoreState: read error reading %s (EOF)", what);
   void *buf = calloc((size_t)(*n_out), w);
   if (!buf) (Rf_error)("rxRestoreState: out of memory reading %s", what);
   sRead(f, buf, (size_t)(*n_out) * w, what);
@@ -667,8 +687,10 @@ static void sReadIntDirect(MemReader *f, int *dest, uint64_t expected_n, const c
 // vLines restore
 // ---------------------------------------------------------------------------
 
+// Frees what vl holds (a solve's factor lines, or a previous restore's)
+// before reading the saved lines into it
 static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
-  lineNull(vl);
+  lineFree(vl);
   uint32_t n = sReadU32(f, what);
   for (uint32_t i = 0; i < n; i++) {
     uint32_t len = sReadU32(f, what);
@@ -690,19 +712,157 @@ static void sReadVLines(MemReader *f, vLines *vl, const char *what) {
   }
 }
 
+// The per-subject arrays rxRestoreState_() allocates that a solve's own setup
+// points into global slabs instead (dv, cens, limit, cov_ptr, par_ptr,
+// mtime), so no per-subject free path owns them.  The restore keeps them
+// here, and rxSolveFree() releases them (rxRestoreFreeOwned()), whether or
+// not the restore finished and whatever the subjects point to by then.
+static std::vector<void *> _rxRestoreOwned;
+
+template <typename T> static inline T *rxRestoreKeep(T *buf) {
+  if (buf != NULL) _rxRestoreOwned.push_back((void *)buf);
+  return buf;
+}
+
+extern "C" void rxRestoreFreeOwned(void) {
+  for (size_t i = 0; i < _rxRestoreOwned.size(); ++i) free(_rxRestoreOwned[i]);
+  _rxRestoreOwned.clear();
+}
+
+// Test hook: the number of arrays restores kept that rxSolveFree() has not
+// released yet
+extern "C" SEXP _rxTestRestoreOwnedN(void) {
+  return Rf_ScalarInteger((int)_rxRestoreOwned.size());
+}
+
 // ---------------------------------------------------------------------------
 // rxRestoreState_: read binary and reconstruct live rx_solve state
 // ---------------------------------------------------------------------------
 
 extern "C" void rxSolveFreeC(void);
 
-//' Restore a pre-integration rxode2 solver state from binary file
-//'
-//' @param path File path written by rxSaveState_().
-//' @return Invisibly TRUE.
-//' @noRd
-// [[Rcpp::export]]
-SEXP rxRestoreState_(SEXP rawSexp) {
+// rx->linCmtScale from a format 14 or earlier stream, which kept only its
+// first n = linCmtNcmt entries, expanded to all RX_LINCMT_SCALE_N.
+//
+// Only finite-difference linCmtB() sensitivities read the scale, at the
+// entries of the parameters they differentiate (rx->ndiff, or every parameter
+// of the model when it is 0); those are the `used` entries.  rxControl()
+// gives every entry the same value unless it is handed seven, so when the
+// kept entries agree the others take that value, and a used one that was
+// filled so gets a warning naming it (with one kept entry the guess cannot be
+// checked).  Otherwise the others take rxControl()'s default, 0 (no scaling),
+// and a stream that needs a used one is refused.  Frees `kept`.
+//
+// The warning is recorded in rxLinCmtScaleWarnMsg and given by
+// rxLinCmtScaleWarn() only once the caller has nothing left to run on the
+// restored state (rxRestoreState_() right after the restore,
+// rxSolveFromRaw_() after its solve): a warning raised here could run R code
+// from a calling handler, or be an error under options(warn = 2), in a
+// half-installed state.  The
+// refusal is an Rf_error() like the restore's other refusals after the
+// version check, so it longjmps past rxRestoreStateRaw()'s two version
+// std::strings without running their destructors; the names it lists are in
+// a char buffer.  The warning goes through R's warning(), so its error under
+// warn = 2 unwinds as a C++ exception.
+static const char *rxLinCmtScaleName[RX_LINCMT_SCALE_N] = {"p1", "v1", "p2", "p3",
+                                                          "p4", "p5", "ka"};
+static char rxLinCmtScaleWarnMsg[512] = "";
+
+// Gives the warning rxLinCmtScaleUpgrade() recorded, if any, and clears it.
+// R's warning() rather than Rf_warningcall(): under options(warn = 2) the
+// error then unwinds as a C++ exception through the Rcpp export.
+void rxLinCmtScaleWarn(void) {
+  if (rxLinCmtScaleWarnMsg[0] == '\0') return;
+  std::string msg(rxLinCmtScaleWarnMsg);
+  rxLinCmtScaleWarnMsg[0] = '\0';
+  Function warningR = Environment::base_namespace()["warning"];
+  warningR(msg, Named("call.") = false);
+}
+
+static double *rxLinCmtScaleUpgrade(double *kept, uint64_t n, rx_solve *rx, uint32_t fmt) {
+  double *scale = (double *)rxMemCalloc(fixed, RX_LINCMT_SCALE_N, sizeof(double));
+  if (scale == NULL) {
+    if (kept != NULL) free(kept);
+    (Rf_error)("rxRestoreState: out of memory for linCmtScale");
+  }
+  uint64_t nk = n < RX_LINCMT_SCALE_N ? n : RX_LINCMT_SCALE_N;
+  bool agree = nk > 0;
+  for (uint64_t i = 0; i < nk; ++i) {
+    scale[i] = kept[i];
+    if (kept[i] != kept[0]) agree = false;
+  }
+  if (kept != NULL) free(kept);
+  // scale index -> the parameter's bit in the ndiff mask (linCmtDiffConstant.h)
+  static const int scaleBit[RX_LINCMT_SCALE_N] = {diffP1, diffV1, diffP2, diffP3,
+                                                  diffP4, diffP5, diffKa};
+  int used = 0;
+  if (rx->linB && !linCmtSensIsAD(rx->sensType)) {
+    int model = diffP1 | diffV1;
+    if (rx->linCmtNcmt >= 2) model |= diffP2 | diffP3;
+    if (rx->linCmtNcmt >= 3) model |= diffP4 | diffP5;
+    if (rx->linCmtOral0) model |= diffKa;
+    used = rx->ndiff == 0 ? model : (rx->ndiff & model);
+  }
+  // the used entries that were not kept, as "v1, ka" (at most seven names)
+  char missing[64] = "";
+  for (uint64_t i = nk; i < RX_LINCMT_SCALE_N; ++i) {
+    if (agree) scale[i] = scale[0];
+    if ((used & scaleBit[i]) != 0) {
+      if (missing[0] != '\0') strcat(missing, ", ");
+      strcat(missing, rxLinCmtScaleName[i]);
+    }
+  }
+  if (missing[0] == '\0') return scale;
+  if (agree) {
+    snprintf(rxLinCmtScaleWarnMsg, sizeof(rxLinCmtScaleWarnMsg),
+             "linCmtScale entries %s were not saved in this older state (format %u); "
+             "using p1's value %g, which is right when linCmtScale was a single "
+             "value or logical. Re-save the state to keep all seven.",
+             missing, fmt, scale[0]);
+    return scale;
+  }
+  free(scale);
+  (Rf_error)("rxRestoreState: this state was saved by an older rxode2 (format %u), "
+             "which kept %d of the %d 'linCmtScale' entries; its finite-difference "
+             "linCmt() sensitivities need the ones for %s, which cannot be rebuilt: "
+             "re-save the state with this version of rxode2",
+             fmt, (int)nk, RX_LINCMT_SCALE_N, missing);
+  return NULL;
+}
+
+// Test hook: rxLinCmtScaleUpgrade() of the kept entries `keptS` for a solve
+// with the given linB, sensType, linCmtNcmt, linCmtOral0 and ndiff, read from
+// a format `fmtS` stream; returns the expanded scale
+extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS, SEXP ncmtS,
+                                          SEXP oralS, SEXP ndiffS, SEXP fmtS) {
+  rx_solve rx;
+  memset(&rx, 0, sizeof(rx));
+  rx.linB = Rf_asInteger(linBS);
+  rx.sensType = Rf_asInteger(sensTypeS);
+  rx.linCmtNcmt = Rf_asInteger(ncmtS);
+  rx.linCmtOral0 = Rf_asInteger(oralS);
+  rx.ndiff = Rf_asInteger(ndiffS);
+  R_xlen_t n = Rf_xlength(keptS);
+  double *kept = n > 0 ? (double *)rxMemMalloc(fixed, (size_t)n * sizeof(double)) : NULL;
+  if (n > 0 && kept == NULL) (Rf_error)("out of memory for linCmtScale");
+  if (n > 0) memcpy(kept, REAL(keptS), (size_t)n * sizeof(double));
+  rxLinCmtScaleWarnMsg[0] = '\0';
+  double *scale = rxLinCmtScaleUpgrade(kept, (uint64_t)n, &rx, (uint32_t)Rf_asInteger(fmtS));
+  BEGIN_RCPP
+  NumericVector ret(RX_LINCMT_SCALE_N);
+  memcpy(ret.begin(), scale, RX_LINCMT_SCALE_N * sizeof(double));
+  free(scale);
+  scale = NULL;
+  rxLinCmtScaleWarn();
+  return ret;
+  VOID_END_RCPP
+  if (scale != NULL) free(scale);
+  return R_NilValue;
+}
+
+// Restores the state; the caller gives the restore's warning, if any, with
+// rxLinCmtScaleWarn() once it has nothing left to run on the restored state
+SEXP rxRestoreStateRaw(SEXP rawSexp) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
   }
@@ -764,8 +924,10 @@ SEXP rxRestoreState_(SEXP rawSexp) {
                sz_solve, (uint32_t)sizeof(rx_solve));
   }
 
-  // Start fresh
+  // Start fresh; rxSolveFree() also releases the arrays a restore that
+  // stopped part way kept
   rxSolveFreeC();
+  rxLinCmtScaleWarnMsg[0] = '\0';
 
   rx_solve *rx = getRxSolve_();
   rx_solving_options *op = rx->op;
@@ -902,7 +1064,15 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     if (rx->par_sample) free(rx->par_sample);
     rx->par_sample = tmp;
 
+    // rx->linCmtScale is always rxode2's own copy (see rxLinCmtScaleSet())
     double *dtmp = sReadDoubleBlob(f, &n, "linCmtScale");
+    if (fmt < 15u) {
+      dtmp = rxLinCmtScaleUpgrade(dtmp, n, rx, fmt);
+    } else if (n != RX_LINCMT_SCALE_N) {
+      if (dtmp != NULL) free(dtmp);
+      (Rf_error)("rxRestoreState: corrupt state (%llu linCmtScale entries, not %d)",
+                 (unsigned long long)n, RX_LINCMT_SCALE_N);
+    }
     if (rx->linCmtScale) free(rx->linCmtScale);
     rx->linCmtScale = dtmp;
   }
@@ -1274,12 +1444,12 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       ind->evid      = sReadIntBlobExpected(f, exp_nat, "evid");
       ind->ix        = sReadIntBlobExpected(f, exp_nat, "ix");
       ind->idose     = sReadIntBlobExpected(f, exp_nd, "idose");
-      ind->dv        = sReadDoubleBlobExpected(f, exp_nat, "dv");
-      ind->cens      = sReadIntBlobExpected(f, exp_nat, "cens");
-      ind->limit     = sReadDoubleBlobExpected(f, exp_nat, "limit");
+      ind->dv        = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_nat, "dv"));
+      ind->cens      = rxRestoreKeep(sReadIntBlobExpected(f, exp_nat, "cens"));
+      ind->limit     = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_nat, "limit"));
       
       uint64_t exp_cov = (uint64_t)(nat > 0 ? (int64_t)op->ncov * nat : 0);
-      ind->cov_ptr   = sReadDoubleBlobExpected(f, exp_cov, "cov_ptr");
+      ind->cov_ptr   = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_cov, "cov_ptr"));
 
       // solve: restore initial conditions into a fresh buffer
       int solveN = nat + EVID_EXTRA_SIZE;
@@ -1292,12 +1462,25 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       sReadDoubleDirect(f, ind->solve, exp_neq, "solve_init");
 
       uint64_t exp_npars = (uint64_t)(rx->npars > 0 ? rx->npars : 0);
-      ind->par_ptr = sReadDoubleBlobExpected(f, exp_npars, "par_ptr");
+      ind->par_ptr = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_npars, "par_ptr"));
 
       // mtime / mtime0
       uint64_t exp_mtime = (uint64_t)(rx->nMtime > 0 ? rx->nMtime : 0);
-      ind->mtime  = sReadDoubleBlobExpected(f, exp_mtime, "mtime");
-      ind->mtime0 = sReadDoubleBlobExpected(f, exp_mtime, "mtime0");
+      ind->mtime  = rxRestoreKeep(sReadDoubleBlobExpected(f, exp_mtime, "mtime"));
+      // mtime0 is per-thread scratch: _setIndPointersByThread() points it at
+      // the thread's slab and the solve fills it from mtime before reading it,
+      // so the saved values (none when the pointer was unset at save time,
+      // which is how the writer leaves it) are read past
+      {
+        uint64_t nm0;
+        double *m0 = sReadDoubleBlob(f, &nm0, "mtime0");
+        if (m0 != NULL) free(m0);
+        if (nm0 != 0 && nm0 != exp_mtime) {
+          (Rf_error)("rxRestoreState: mtime0 size mismatch (file: %llu, expected: 0 or %llu)",
+                     (unsigned long long)nm0, (unsigned long long)exp_mtime);
+        }
+        ind->mtime0 = NULL;
+      }
 
       // linH: 7 doubles per linB subject
       uint64_t exp_linH = (uint64_t)(rx->linB ? 7 : 0);
@@ -1321,6 +1504,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
       ind->subjConstUserI = NULL;
       ind->subjConstEpoch = 0;
       ind->solveThread = 0;
+      ind->covSeen = ind->covSame = 0;
       _globals.gSubjConst = NULL;
       _globals.gSubjConstI = NULL;
 
@@ -1336,6 +1520,7 @@ SEXP rxRestoreState_(SEXP rawSexp) {
     if (fmt >= 9u) sReadRecordIntBlob(f, ind, si, pkSkipAll, pkSkipOff, "pkSkip");
     if (fmt >= 10u) sReadRecordIntBlob(f, ind, si, doseRowAll, doseRowOff, "doseRow");
     if (fmt >= 11u) sReadRecordIntBlob(f, ind, si, addlParentAll, addlParentOff, "addlParent");
+    if (fmt >= 14u) ind->errExt = sReadI32(f, "errExt");
 
     // timeThread: not restored (recomputed from ix by solver)
     // Allocate a private timeThread buffer for this subject
@@ -1399,5 +1584,17 @@ SEXP rxRestoreState_(SEXP rawSexp) {
   if (!rxSplineCovSetup(rx, (int)rx->nsub)) {
     (Rf_error)("rxRestoreState: out of memory for the covariate splines");
   }
+  return R_NilValue;
+}
+
+//' Restore a pre-integration rxode2 solver state from binary file
+//'
+//' @param path File path written by rxSaveState_().
+//' @return Invisibly TRUE.
+//' @noRd
+// [[Rcpp::export]]
+SEXP rxRestoreState_(SEXP rawSexp) {
+  rxRestoreStateRaw(rawSexp);
+  rxLinCmtScaleWarn();
   return R_NilValue;
 }

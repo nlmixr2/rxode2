@@ -77,7 +77,7 @@ static double cvodeStopTime(rx_solving_options *op, rx_solving_options_ind *ind,
 
 extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                              t_update_inis u_inis) {
-  clock_t t0_clock = clock();
+  double t0_clock = rxSolveClock();
   int i;
   int istate = 1;
 
@@ -122,13 +122,13 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
     yp = getSolve(0);
     cvode_ctx = cvode_ctx_create(neqOde, yp, atol_ptr, rtol,
                                  xp, op->HMIN,
-                                 op->hmax2 > 0.0 ? op->hmax2 : 0.0,
+                                 rxIndHmax(ind),
                                  op->mxstep, cvode_rhs_trampoline,
                                  (void *)neq, cvodeLinSolver);
     if (!cvode_ctx) {
       ind->rc[0] = -2019;
       rxSolverFail(ind);
-      ind->solveTime += ((double)(clock() - t0_clock)) / CLOCKS_PER_SEC;
+      ind->solveTime += rxSolveClock() - t0_clock;
       return;
     }
   }
@@ -239,10 +239,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis,
                  cvode_ctx ? (void *)cvode_ctx : NULL);
-        if (ind->wh0 == EVID0_OFF) {
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -269,7 +266,7 @@ extern "C" void ind_cvode_0(rx_solve *rx, rx_solving_options *op, int solveid, i
   }
 
   if (cvode_ctx) cvode_ctx_destroy(cvode_ctx);
-  ind->solveTime += ((double)(clock() - t0_clock)) / CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0_clock;
 }
 
 extern "C" void ind_cvode_dense(rx_solve *rx, int solveid, t_update_inis u_inis);

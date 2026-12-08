@@ -92,12 +92,16 @@
 #define ode_past 35
 // _rxSubjConst(): the subject-level model values (codegenSubjConst.h)
 #define ode_subjConst 36
+// show_ode == 37 event-sensitivity moving mtime() tables: d(tau)/dp,
+// d2(tau)/dp/dq, tau and the right-hand side's time derivative (see
+// `.rxEventSensCLines()$mt` and _esMtJump())
+#define ode_dMt 37
 // True for any of the event-sensitivity dosing-derivative functions
 // (dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ);
 // they share the same codegen preamble (which also populates the second-
 // and third-order sensitivity locals) and emit only their R-generated
 // body lines.  Kept contiguous so this is a range test.
-#define ode_is_es_dcode(x) ((x) >= ode_dLag && (x) <= ode_dDurQ)
+#define ode_is_es_dcode(x) (((x) >= ode_dLag && (x) <= ode_dDurQ) || (x) == ode_dMt)
 
 // Scenarios
 #define print_double 0
@@ -446,7 +450,9 @@ static inline void printCModelVars(const char *prefix) {
   sAppendN(&sbOut, "}\n", 2);
 }
 
-static inline void printRInit(const char *libname, const char *libname2, const char *prefix) {
+// cross: register the model for its threshold crossings (_rxCrossReg(), see
+// printCrossReg() in codegen.c)
+static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross) {
   sAppend(&sbOut,"\n//Create function to call from R's main thread that assigns the required functions. Sometimes they don't get assigned.\nextern void %sassignFuns(void){\n  _assignFuns();\n}\n", prefix);
   sAppend(&sbOut,"\n//Initialize the dll to match rxode2's calls\nvoid R_init0_%s(void){\n  // Get C callables on load; Otherwise it isn't thread safe\n", libname2);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns2\", (DL_FUNC) __assignFuns2);\n", libname, prefix);
@@ -475,12 +481,14 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagJac\", (DL_FUNC) %sdLagJac);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagQ\", (DL_FUNC) %sdLagQ);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdDurQ\", (DL_FUNC) %sdDurQ);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdMt\", (DL_FUNC) %sdMt);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sRate\", (DL_FUNC) %sRate);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sDur\", (DL_FUNC) %sDur);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%smtime\", (DL_FUNC) %smtime);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sME\", (DL_FUNC) %sME);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sIndF\", (DL_FUNC) %sIndF);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt_liblsoda\", (DL_FUNC) %sdydt_liblsoda);\n", libname, prefix, prefix);
+  if (cross) sAppend(&sbOut, "  _rxCrossReg(1);\n");
   sAppend(&sbOut,"}\n//Initialize the dll to match rxode2's calls\nvoid R_init_%s(DllInfo *info){\n  // Get C callables on load; Otherwise it isn't thread safe\n  R_init0_%s();", libname2, libname2);
   sAppend(&sbOut, "\n  static const R_CallMethodDef callMethods[]  = {\n    {\"%smodel_vars\", (DL_FUNC) &%smodel_vars, 0},\n    {NULL, NULL, 0}\n  };\n",
   	  prefix, prefix);
@@ -489,7 +497,9 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppendN(&sbOut, "\n}\n", 3);
   sAppend(&sbOut, "\nvoid R_unload_%s (DllInfo *info){\n  // Free resources required for single subject solve.\n  SEXP _mv = PROTECT(_rxGetModelLib(\"%smodel_vars\"));\n",
 	  libname2, prefix);
-  sAppend(&sbOut, "  if (!Rf_isNull(_mv)){\n    _rxRmModelLib(\"%smodel_vars\");\n  }\n  UNPROTECT(1);\n}\n", prefix);
+  sAppend(&sbOut, "  if (!Rf_isNull(_mv)){\n    _rxRmModelLib(\"%smodel_vars\");\n  }\n  UNPROTECT(1);\n", prefix);
+  if (cross) sAppend(&sbOut, "  _rxCrossReg(0);\n");
+  sAppendN(&sbOut, "}\n", 2);
 }
 
 void print_aux_info(const char *prefix, const char *libname,
@@ -512,7 +522,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode);
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode);
 
 extern int fullPrint;
 #endif // __CODEGEN_H__

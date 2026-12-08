@@ -220,6 +220,10 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     # op->indOwnAlloc defaults to this parser flag (src/rxData.cpp), so the
     # MODEL decides it unless the control says otherwise
     indOwnAlloc = as.integer(.flags["evid_"]),
+    # a model calling the random-draw functions (src/parseFunsRandom.h)
+    draws = isTRUE(as.integer(.flags["thread"]) == 2L),
+    # crossTime()/crossValue() call sites (none in models parsed before them)
+    nCross = if (is.na(.flags["nCross"])) 0L else as.integer(.flags["nCross"]),
     adjNbase = .adj[1],
     adjNp = .adj[2]
   )
@@ -310,6 +314,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
   .nSub <- if (is.null(ctrl$nSub)) 1L else as.integer(ctrl$nSub)
   .nStud <- if (is.null(ctrl$nStud)) 1L else as.integer(ctrl$nStud)
   .stiff <- if (is.null(ctrl$method)) NA_integer_ else as.integer(ctrl$method)
+  # the stiff secondary of a composite ("dop853+ros4"), 0 for none
+  .stiff2 <- if (is.null(ctrl$stiff2)) 0L else as.integer(ctrl$stiff2)
   # rxControl() stores -1 for "not set"; rxSolve() then takes the model's flag
   .indOwn <- if (is.null(ctrl[["indOwnAlloc"]])) NA_integer_ else as.integer(ctrl[["indOwnAlloc"]])
   if (!is.na(.indOwn) && .indOwn < 0L) {
@@ -325,7 +331,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
     nLlikAlloc = ctrl$nLlikAlloc,
     nSub = .nSub,
     nStud = .nStud,
-    stiff = .stiff
+    stiff = .stiff,
+    stiff2 = .stiff2
   )
 }
 #' Detect total physical RAM in bytes
@@ -513,7 +520,8 @@ rxMemSummary <- function(nobs, ndoses, id = seq_along(nobs)) {
 #'   linCmt).
 #' @param numLin Number of linear compartment terms (FOCEi + linCmt).
 #' @param stiff Solving method as an integer (\code{\link{odeMethodToInt}});
-#'   only \code{3} (\code{"indLin"}) allocates anything extra.  Taken from
+#'   only \code{3} (\code{"indLin"}) and \code{13} (\code{"ros4"}, also as
+#'   the stiff secondary \code{control} gives) allocate anything extra.  Taken from
 #'   \code{control} when given, and overridden to \code{3} for any
 #'   \code{matExp()} model, since \code{rxSolve()} force-selects that method
 #'   for one whatever the control says.
@@ -775,6 +783,11 @@ rxMemoryEstimate <- function(
       )
     )
   }
+  # ros4's per-thread stepper scratch, as the method or a composite's stiff
+  # secondary ("dop853+ros4")
+  if (stiff == 13L || (!is.null(.ci) && .ci$stiff2 == 13L)) {
+    .sizes <- c(.sizes, rxMemoryRos4Components_(as.integer(neq), as.integer(cores)))
+  }
   # spline/pchip covariate knot buffers (src/approx.cpp)
   .covInterp <- if (is.null(control)) NULL else control$covsInterpolation
   if (
@@ -793,6 +806,20 @@ rxMemoryEstimate <- function(
     .sizes <- c(
       .sizes,
       rxMemorySubjConstComponents_(.mi$nSubjConst, as.integer(cores), as.integer(.mi$npars))
+    )
+  }
+  # each subject's solve-pass random draws (#1812)
+  if (!is.null(model) && .mi$draws) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryDrawTapeComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
+    )
+  }
+  # each subject's crossTime()/crossValue() state (src/cross.cpp)
+  if (!is.null(model) && .mi$nCross > 0L) {
+    .sizes <- c(
+      .sizes,
+      rxMemoryCrossComponents_(as.integer(.nsubPerSim), as.integer(nsim), .mi$nCross)
     )
   }
   .outputData <- .rxMemEstimateOutputData(
@@ -834,12 +861,24 @@ rxMemoryEstimate <- function(
   # device memory, not host RAM: an attribute, so the list keeps its shape
   if (!is.null(.gpuMem)) {
     attr(.ret, "gpuDeviceBytes") <- .gpuMem[["gpuDevice"]]
+    attr(.ret, "gpuBatch") <- attr(.gpuMem, "batch")
+    attr(.ret, "gpuSolves") <- .gpuN
   }
   attr(.ret, "summary") <- .summary
   .ret
 }
 
-.rxOomChunkSize <- function(model, summary, control, safetyFactor = 0.80) {
+# `nDaemons` mirai daemons each hold a chunk at once, so the free RAM is shared
+# among them; each also pays `daemonOverhead` bytes (its own R session and
+# loaded model) and its own fixed per-thread allocations.
+.rxOomChunkSize <- function(
+  model,
+  summary,
+  control,
+  safetyFactor = 0.80,
+  nDaemons = 0L,
+  daemonOverhead = 200e6
+) {
   .est <- rxMemoryEstimate(summary, model = model, control = control)
   if (is.na(.est$freeRamBytes) || .est$freeRamBytes <= 0 || .est$effectiveSubs <= 0) {
     return(1L)
@@ -849,25 +888,68 @@ rxMemoryEstimate <- function(
   # Dividing them by the subject count would understate the chunk, and would
   # keep understating it however small the chunks got.  Take them off the top.
   # A GPU method's per-slot buffers stop growing at gpuBatch slots, so they
-  # are fixed too.
+  # are fixed for a chunk of at least gpuBatch subjects.
   .fixedNames <- c(
     "indLinExpCache",
     "indLinWork",
+    "ros4Work",
     "extraDosing",
     "gpuHostWork",
     "gpuHostState",
     "gpuSlotWork",
     "gpuStage",
     # per thread, not per subject
-    "subjConst"
+    "subjConst",
+    "gInfusionRate",
+    "invCdfMemo",
+    "adjointWork",
+    "adjointSsState",
+    # per solve
+    "gomega",
+    "gsigma"
   )
-  .fixed <- sum(vapply(.est[intersect(names(.est), .fixedNames)], as.numeric, numeric(1)))
-  .memPerSub <- (as.numeric(.est$total) - .fixed) / max(1L, .est$effectiveSubs)
-  .avail <- .est$freeRamBytes * safetyFactor - .fixed
-  if (.memPerSub <= 0 || .avail <= 0) {
-    return(1L)
+  # a chunk is cut by subject id and solves every study of its ids, so the
+  # cost of one chunk subject is every study's copy of it
+  .nStud <- if (is.null(control$nStud) || is.na(control$nStud)) 1L else max(1L, as.integer(control$nStud))
+  .nProc <- max(1L, as.integer(nDaemons))
+  .overhead <- if (nDaemons > 0L) daemonOverhead else 0
+  # subjects that fit beside the fixed buffers of an estimate
+  .fit <- function(.e) {
+    .fixed <- sum(vapply(.e[intersect(names(.e), .fixedNames)], as.numeric, numeric(1)))
+    .memPerSub <- (as.numeric(.e$total) - .fixed) / max(1, .e$effectiveSubs / .nStud)
+    .avail <- .est$freeRamBytes * safetyFactor / .nProc - .fixed - .overhead
+    if (.memPerSub <= 0 || .avail <= 0) {
+      return(0)
+    }
+    floor(.avail / .memPerSub)
   }
-  max(1L, as.integer(floor(.avail / .memPerSub)))
+  .n <- .fit(.est)
+  # A chunk below gpuBatch allocates only its own slots (and threads), so the
+  # slot buffers scale with it there: find the largest such chunk that fits
+  # with its buffers sized for it.  Each chunk subject is `.r` solves (nsim,
+  # nStud).
+  .batch <- attr(.est, "gpuBatch")
+  if (!is.null(.batch)) {
+    .r <- max(1, attr(.est, "gpuSolves") / max(1, .est$effectiveSubs / .nStud))
+    .slots <- function(.k) min(.batch, ceiling(.k * .r))
+    if (.slots(.n) < .batch) {
+      # .hi needs the full batch, which is known not to fit
+      .lo <- 0
+      .hi <- ceiling(.batch / .r)
+      while (.hi - .lo > 1) {
+        .mid <- (.lo + .hi) %/% 2
+        .ctl <- control
+        .ctl$gpuBatch <- .slots(.mid)
+        if (.fit(rxMemoryEstimate(summary, model = model, control = .ctl)) >= .mid) {
+          .lo <- .mid
+        } else {
+          .hi <- .mid
+        }
+      }
+      .n <- .lo
+    }
+  }
+  max(1L, as.integer(min(.n, .Machine$integer.max)))
 }
 
 #' @export
@@ -929,6 +1011,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     inds_global = "inds_global (per-subject structs)",
     indLinExpCache = "indLinExpCache (per-thread exponential cache)",
     indLinWork = "indLinWork (per-thread indLin scratch)",
+    ros4Work = "ros4Work (per-thread ros4 stepper scratch)",
     indOwnAlloc = "indOwnAlloc (per-individual event/solve arrays)",
     gSampleCov = "gSampleCov (resampled covariate index)",
     gEtaPre = "gEtaPre (pre-generated eta draws)",
@@ -938,8 +1021,11 @@ print.rxMemoryEstimate <- function(x, ...) {
     invCdfMemo = "invCdfMemo (per-thread inverse-CDF memo)",
     adjointWork = "adjointWork (per-thread adjoint backward-work arena)",
     adjointSsState = "adjointSsState (per-thread adjoint steady-state snapshot)",
+    adjointSweep = "adjointSweep (seeded adjoint per-thread state, when on)",
     splineCov = "splineCov (spline/pchip covariate knots)",
     subjConst = "subjConst (subject-level model values, per thread)",
+    drawTape = "drawTape (per-subject solve-pass random draws)",
+    crossState = "crossState (per-subject crossTime() state)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",

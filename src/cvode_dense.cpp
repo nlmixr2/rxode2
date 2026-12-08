@@ -27,7 +27,7 @@ static int rxCvodeDelaySegment(void *ctx_ptr, rx_solving_options *op,
     cvode_ctx_dense_reinit(ctx, yp, xp);
     *init = true;
   }
-  double hmax = op->hmax2 > 0.0 ? op->hmax2 : 0.0;
+  double hmax = rxIndHmax(ind);
   if (R_FINITE(ind->delayMinT)) {
     double cap = rxDelayStepCap(ind);
     if (hmax <= 0.0 || cap < hmax) hmax = cap;
@@ -79,7 +79,7 @@ static int rxCvodeDelayInterval(void *ctx, rx_solving_options *op,
 
 extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                                    t_update_inis u_inis) {
-  clock_t t0_clock = clock();
+  double t0_clock = rxSolveClock();
   int i;
   int istate = 1;
 
@@ -138,13 +138,13 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
     yp = getSolve(0);
     cvode_ctx = cvode_ctx_create(neqOde, yp, atol_ptr, rtol,
                                  xp, op->HMIN,
-                                 op->hmax2 > 0.0 ? op->hmax2 : 0.0,
+                                 rxIndHmax(ind),
                                  op->mxstep, cvode_rhs_trampoline,
                                  (void *)neq, cvodeLinSolver);
     if (!cvode_ctx) {
       ind->rc[0] = -2019;
       rxSolverFail(ind);
-      ind->solveTime += ((double)(clock() - t0_clock)) / CLOCKS_PER_SEC;
+      ind->solveTime += rxSolveClock() - t0_clock;
       return;
     }
   }
@@ -152,24 +152,7 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx  = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw  = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -227,8 +210,8 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
               // an observation continues the solve; any other event re-starts it
               istate = rxCvodeDelayInterval(cvode_ctx, op, ind, neq, xp, xout, yp,
                                             &dense_initialized);
-              if (!isPassObs(getEvid(ind, ind->ix[i]))) dense_initialized = false;
-            } else if (op->useDense && isPassObs(getEvid(ind, ind->ix[i]))) {
+              if (!isPassObsEs(getEvid(ind, ind->ix[i]))) dense_initialized = false;
+            } else if (op->useDense && isPassObsEs(getEvid(ind, ind->ix[i]))) {
               if (!dense_initialized) {
                 cvode_ctx_dense_reinit(cvode_ctx, yp, xp);
                 dense_initialized = true;
@@ -282,10 +265,7 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis,
                       cvode_ctx ? (void *)cvode_ctx : NULL);
-        if (ind->wh0 == EVID0_OFF) {
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         dense_initialized = false;
       }
@@ -309,7 +289,7 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
   }
 
   if (cvode_ctx) cvode_ctx_destroy(cvode_ctx);
-  ind->solveTime += ((double)(clock() - t0_clock)) / CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0_clock;
 }
 
 extern "C" void ind_cvode_dense(rx_solve *rx, int solveid, t_update_inis u_inis) {

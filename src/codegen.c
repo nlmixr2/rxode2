@@ -64,6 +64,7 @@ char *_es_dFQCode = NULL;
 char *_es_dLagJacCode = NULL;
 char *_es_dLagQCode = NULL;
 char *_es_dDurQCode = NULL;
+char *_es_dMtCode = NULL;
 
 static void _es_freeCode(void) {
   if (_es_dLagCode != NULL) { free(_es_dLagCode); _es_dLagCode = NULL; }
@@ -79,6 +80,7 @@ static void _es_freeCode(void) {
   if (_es_dLagJacCode != NULL) { free(_es_dLagJacCode); _es_dLagJacCode = NULL; }
   if (_es_dLagQCode != NULL) { free(_es_dLagQCode); _es_dLagQCode = NULL; }
   if (_es_dDurQCode != NULL) { free(_es_dDurQCode); _es_dDurQCode = NULL; }
+  if (_es_dMtCode != NULL) { free(_es_dMtCode); _es_dMtCode = NULL; }
 }
 
 // Persistent copy of an R string (malloc, not R_alloc: must survive past the
@@ -190,122 +192,132 @@ void _rxode2parse_unprotect(void) {
 }
 
 #include "codegen2.h"
-// Device lines computed once per interval (rxg_pre()): _rxgHoist[i] is the
-// slot of line i in rxg_ctx.pre, -1 when it stays in rxg_dydt()/rxg_jac();
-// _rxgPreMode emits rxg_pre() itself
-static int *_rxgHoist = NULL;
-static int _rxgNPre = 0;
-static int _rxgPreMode = 0;
 #include "pkTime.h"
 #include "codegenSlice.h"
+#include "parseSubjConst.h"
+#include "subjConst.h"
 #include "../inst/include/rxMemAlloc.h"
 
-// may a hoisted right-hand side read identifier id[0..len)?  Not time, the
-// solver's arrays and context, delay() or a state; the line's own variable
-// lhs (whose earlier value is the same in rxg_pre()) and variables not
-// assigned or already hoisted are fine
-static int rxgHoistIdOk(const char *id, int len, const char *lhs, int lhsLen,
-                        pkTimeVars *assigned, pkTimeVars *hoisted,
-                        pkTimeVars *states) {
-  if (len == 1 && id[0] == 't') return 0;
-  if (len >= 2 && id[0] == '_' && id[1] == '_') return 0;
-  if (len >= 4 && !strncmp(id, "_rxg", 4)) return 0;
-  if (len == 8 && !strncmp(id, "_rxDelay", 8)) return 0;
-  if (pkTimeHasVar(states, id, len)) return 0;
-  if (len == lhsLen && !strncmp(id, lhs, len)) return 1;
-  return !pkTimeHasVar(assigned, id, len) || pkTimeHasVar(hoisted, id, len);
+int rxAlagReadsState(void) {
+  return cslAlagReadsState();
 }
 
-// Does the right-hand side of line s (after its `=` at k) read only
-// parameters, literals, functions and the variables already in hoisted (or
-// the line's own variable, whose earlier value is the same in rxg_pre())?
-static int rxgHoistRhs(const char *s, int k, const char *lhs, int lhsLen,
-                       pkTimeVars *assigned, pkTimeVars *hoisted,
-                       pkTimeVars *states) {
-  while (s[k] != '\0') {
-    int j = pkTimeSkipLiteral(s, k);
-    if (j != k) {
-      k = j;
-      continue;
-    }
-    if (!pkTimeIdStart(s[k])) {
-      k++;
-      continue;
-    }
-    j = k;
-    while (pkTimeIdChar(s[j])) j++;
-    if (!rxgHoistIdOk(s + k, j - k, lhs, lhsLen, assigned, hoisted, states)) return 0;
-    k = j;
-  }
-  return 1;
+// Device units computed by rxg_pre() (#1901): the subject-level units of
+// subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
+// stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
+// rxg_ctx.pre, _rxgUnitSame[u] 1 when rxg_jac() emits the same lines;
+// _rxgPreMode emits rxg_pre() itself
+static int *_rxgUnitK = NULL;
+static int *_rxgUnitVal = NULL;
+static int *_rxgUnitSame = NULL;
+static int _rxgNPre = 0;  // values
+static int _rxgNPreU = 0; // units
+static int _rxgPreMode = 0;
+static int _rxgOpenEnd = -1; // last line of the unit whose else branch is open
+
+static inline void rxgPreReset(void) {
+  _rxgUnitK = _rxgUnitVal = _rxgUnitSame = NULL;
+  _rxgNPre = _rxgNPreU = 0;
+  _rxgPreMode = 0;
+  _rxgOpenEnd = -1;
 }
 
-// inChain[i] (fresh, zeroed): line i belongs to an if/else or while group
-static int *rxgHoistChains(int n) {
-  pkTimeGroups g;
-  pkTimeGroupsFind(&g, n);
-  int *inChain = (int*)rxMemRalloc(fixed, n, sizeof(int));
-  for (int i = 0; i < n; ++i) inChain[i] = 0;
-  for (int k = 0; k < g.n; ++k) {
-    for (int i = g.first[k]; i <= g.last[k]; ++i) inChain[i] = 1;
-  }
-  return inChain;
-}
-
-// the variables assigned once and those assigned more than once
-static void rxgHoistAssigned(int n, pkTimeVars *once, pkTimeVars *twice) {
-  for (int i = 0; i < n; ++i) {
-    int start = 0;
-    int len = pkTimeLhs(sbPm.line[i], &start);
-    if (len <= 0) continue;
-    if (pkTimeHasVar(once, sbPm.line[i] + start, len)) {
-      pkTimeAddVar(twice, sbPm.line[i] + start, len);
-    } else {
-      pkTimeAddVar(once, sbPm.line[i] + start, len);
+// the transform-both-sides values come from the request, not the parameters
+static inline int rxgUnitReadsTbs(int u) {
+  static const char *tbs[] = {"rx_lambda_", "rx_yj_", "rx_hi_", "rx_low_", NULL};
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    for (int r = tb.lnR0[l]; r < tb.lnR0[l] + tb.lnRn[l]; ++r) {
+      for (int k = 0; tbs[k] != NULL; ++k) {
+        if (!strcmp(tb.ss.line[tb.lnRef[r]], tbs[k])) return 1;
+      }
     }
   }
+  return 0;
 }
 
-// can line i (an assignment outside if/else and while) go to rxg_pre()?
-// Adds its variable to hoisted when it can.
-static int rxgHoistLine(int i, pkTimeVars *once, pkTimeVars *twice,
-                        pkTimeVars *hoisted, pkTimeVars *states) {
-  const char *s = sbPm.line[i];
-  int start = 0;
-  int len = pkTimeLhs(s, &start);
-  if (len <= 0) return 0;
-  if (pkTimeHasVar(twice, s + start, len) ||
-      pkTimeHasVar(states, s + start, len)) return 0;
-  int k = start + len;
-  while (s[k] == ' ' || s[k] == '\t') k++;
-  if (s[k] != '=') return 0;
-  if (!rxgHoistRhs(s, k + 1, s + start, len, once, hoisted, states)) return 0;
-  pkTimeAddVar(hoisted, s + start, len);
-  return 1;
-}
-
-// Classify the device lines for rxg_pre(): an assignment outside if/else and
-// while, of a variable assigned only there, that reads no state or time and
-// only variables classified before it.  Fills _rxgHoist; returns the count.
-static int rxgHoistClassify(void) {
+// Classify the device units for rxg_pre(); returns the number of values
+static int rxgPreClassify(void) {
+  rxgPreReset();
   int n = sbPm.n;
-  _rxgHoist = NULL;
-  _rxgNPre = 0;
   if (n <= 0) return 0;
-  _rxgHoist = (int*)rxMemRalloc(fixed, n, sizeof(int));
-  for (int i = 0; i < n; ++i) _rxgHoist[i] = -1;
-  int *inChain = rxgHoistChains(n);
-  pkTimeVars states, once, twice, hoisted;
-  pkTimeSeedStates(&states);
-  once.v = twice.v = hoisted.v = NULL;
-  once.n = twice.n = hoisted.n = 0;
-  once.nAlloc = twice.nAlloc = hoisted.nAlloc = 0;
-  rxgHoistAssigned(n, &once, &twice);
-  for (int i = 0; i < n; ++i) {
-    if (sbPm.lType[i] != TASSIGN || inChain[i]) continue;
-    if (rxgHoistLine(i, &once, &twice, &hoisted, &states)) _rxgHoist[i] = _rxgNPre++;
+  scClassify(1);
+  int nu = scInfo.nUnit;
+  _rxgUnitK = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  _rxgUnitVal = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  _rxgUnitSame = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  for (int u = 0; u < nu; ++u) {
+    _rxgUnitK[u] = -1;
+    _rxgUnitVal[u] = 0;
+    _rxgUnitSame[u] = 1;
+    if (!scInfo.uCand[u] || scInfo.uOutN[u] == 0 || rxgUnitReadsTbs(u)) continue;
+    _rxgUnitK[u] = _rxgNPreU++;
+    _rxgUnitVal[u] = _rxgNPre;
+    _rxgNPre += scInfo.uOutN[u];
+    for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+      if (strcmp(sbPm.line[l], sbPmDt.line[l])) _rxgUnitSame[u] = 0;
+    }
   }
   return _rxgNPre;
+}
+
+// the hoisted unit starting on line i, -1 when none
+static inline int rxgPreUnitAt(int i) {
+  if (_rxgUnitK == NULL || i >= scInfo.nLine) return -1;
+  int u = scInfo.unit[i];
+  if (scInfo.uStart[u] != i || _rxgUnitK[u] < 0) return -1;
+  return u;
+}
+
+// rxg_preOk(): a unit's rxg_pre() value holds over the interval when none of
+// its leaf parameters (a time-varying covariate) moves within it
+static void rxgPreOkFn(sbuf *out) {
+  sAppend(out, "// which units' rxg_pre() values hold over the interval\n"
+          "RXG_FN void rxg_preOk(rxg_ctx *c)\n{\n  int _c0 = (c->covType == 0);\n  (void)_c0;\n");
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    int k = _rxgUnitK[u];
+    if (k < 0) continue;
+    sAppend(out, "  c->preOk[%d] = _c0 || (1", k);
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + j];
+      sAppend(out, " && c->p0[%d] == c->p1[%d]", p, p);
+    }
+    sAppendN(out, ");\n", 3);
+  }
+  sAppendN(out, "}\n\n", 3);
+}
+
+// The leaf parameters of the hoisted units: the key of a subject's rxg_pre()
+// values (rxg_round.h).  Writes RXG_NKEY, rxg_preKeySame() and
+// rxg_preKeySave(); a NaN key never matches, so its values are recomputed.
+static void rxgPreKeyFns(sbuf *hdr, sbuf *out) {
+  int npar = 0;
+  for (int k = 0; k < NV; ++k) {
+    if (scInfo.parIdx[k] >= 0) npar++;
+  }
+  char *isKey = (char*)rxMemRalloc(fixed, npar + 1, sizeof(char));
+  memset(isKey, 0, npar + 1);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_rxgUnitK[u] < 0) continue;
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) isKey[scInfo.leafPar[scInfo.uLeaf0[u] + j]] = 1;
+  }
+  sbuf same, save;
+  sNull(&same); sIni(&same);
+  sNull(&save); sIni(&save);
+  int nKey = 0;
+  for (int p = 0; p < npar; ++p) {
+    if (!isKey[p]) continue;
+    sAppend(&same, " && c->p0[%d] == k[%d]", p, nKey);
+    sAppend(&save, "  k[%d] = c->p0[%d];\n", nKey, p);
+    nKey++;
+  }
+  sAppend(hdr, "#define RXG_NKEY %d\n", nKey);
+  sAppend(out, "// the parameters a subject's rxg_pre() values were computed from\n"
+          "RXG_FN int rxg_preKeySame(const rxg_ctx *c, RXG_GLOBAL const double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n  return 1%s;\n}\n\n"
+          "RXG_FN void rxg_preKeySave(const rxg_ctx *c, RXG_GLOBAL double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n%s}\n\n", same.s, save.s);
+  sFree(&same);
+  sFree(&save);
 }
 
 // Lines that read `time` as the record time (see pkTime.h); NULL when
@@ -343,16 +355,57 @@ static int rxgDevOpen(int show_ode) {
 static int rxgDevClose(int show_ode) {
   if (!_rxgDev) return 0;
   if (show_ode != ode_dydt && show_ode != ode_jac) return 0;
-  if (_rxgPreMode && show_ode == ode_dydt) {
-    for (int i = 0; i < sbPm.n; ++i) {
-      if (_rxgHoist == NULL || _rxgHoist[i] < 0) continue;
-      int start = 0;
-      int len = pkTimeLhs(sbPm.line[i], &start);
-      sAppend(&sbOut, "  _rxgPre[%d] = %.*s;\n", _rxgHoist[i], len, sbPm.line[i] + start);
-    }
-  }
   sAppendN(&sbOut,  "}\n\n", 3);
   return 1;
+}
+
+static inline void appendModelLine(int i, const char *line);
+
+// does the function being generated keep a line of unit u (codegenSlice.h)?
+static inline int rxgPreUnitKept(int u) {
+  if (_cslKeep == NULL) return 1;
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    if (_cslKeep[l]) return 1;
+  }
+  return 0;
+}
+
+// Device code, before line i.  rxg_pre() emits only the hoisted units' lines
+// and stores each unit's values after its last line; rxg_dydt()/rxg_jac()
+// load a hoisted unit's values when rxg_pre() computed them for the interval
+// and otherwise run its lines:
+//   if (_rxg->preOk[k]) { x = _rxg->pre[v]; ... } else { <the lines> }
+// Returns 1 when line i is handled.
+static int rxgPreLine(int i, int show_ode) {
+  if (!_rxgDev || _rxgUnitK == NULL) return 0;
+  if (_rxgOpenEnd >= 0 && i > _rxgOpenEnd) {
+    sAppendN(&sbOut, "  }\n", 4);
+    _rxgOpenEnd = -1;
+  }
+  if (i >= sbPm.n) return 1;
+  int u = scInfo.unit[i];
+  if (_rxgPreMode) {
+    if (_rxgUnitK[u] < 0) return 1;
+    appendModelLine(i, sbPm.line[i]);
+    if (i != scInfo.uEnd[u]) return 1;
+    for (int j = 0; j < scInfo.uOutN[u]; ++j) {
+      sAppend(&sbOut, "  _rxgPre[%d] = ", _rxgUnitVal[u] + j);
+      doDot(&sbOut, tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + j]]);
+      sAppendN(&sbOut, ";\n", 2);
+    }
+    return 1;
+  }
+  u = rxgPreUnitAt(i);
+  if (u < 0 || (show_ode == ode_jac && !_rxgUnitSame[u]) || !rxgPreUnitKept(u)) return 0;
+  sAppend(&sbOut, "  if (_rxg->preOk[%d]) {\n", _rxgUnitK[u]);
+  for (int j = 0; j < scInfo.uOutN[u]; ++j) {
+    sAppendN(&sbOut, "    ", 4);
+    doDot(&sbOut, tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + j]]);
+    sAppend(&sbOut, " = _rxg->pre[%d];\n", _rxgUnitVal[u] + j);
+  }
+  sAppendN(&sbOut, "  } else {\n", 11);
+  _rxgOpenEnd = scInfo.uEnd[u];
+  return 0;
 }
 
 // Device code: the transform-both-sides values; the model may assign them,
@@ -377,13 +430,150 @@ static int rxgDevSkipLine(int lType) {
   }
 }
 
+// The functions the integrator calls between records (dydt, its Jacobian, the
+// matrix exponential, inductive linearization) interpolate only the covariates
+// they read: rdSplice() replaces their parameter update by
+// _update_par_ptr_rd() with the parameters their emitted body names.
+static int _rdPos = -1, _rdLen = 0, _rdPopA = 0, _rdPopB = 0;
+static const char *_rdT = "__t";
+
+static inline int rdIdStart(char c) {
+  return isalpha((unsigned char)c) || c == '_';
+}
+
+static inline int rdIdChar(char c) {
+  return isalnum((unsigned char)c) || c == '_';
+}
+
+// The parameter assignments `  name = _PP[j];` in s[a..b): names into nm/nl, j into jj
+static int rdPopulated(const char *s, int a, int b, const char **nm, int *nl, int *jj, int mx) {
+  int n = 0, k = a;
+  while (k < b && n < mx) {
+    int e = k;
+    while (e < b && s[e] != '\n') e++;
+    int i = k;
+    while (i < e && s[i] == ' ') i++;
+    int i0 = i;
+    while (i < e && rdIdChar(s[i])) i++;
+    int j = -1;
+    if (i > i0 && sscanf(s + i, " = _PP[%d];", &j) == 1 && j >= 0) {
+      nm[n] = s + i0; nl[n] = i - i0; jj[n] = j; n++;
+    }
+    k = e + 1;
+  }
+  return n;
+}
+
+// 1 when s[a..b) reads parameters other than through their names
+static int rdDirect(const char *s, int a, int b) {
+  for (int k = a; k + 4 <= b; ++k) {
+    if (!strncmp(s + k, "_PP[", 4) || !strncmp(s + k, "_SYNC_sim", 9) ||
+        !strncmp(s + k, "_update_par_ptr", 15)) return 1;
+  }
+  return 0;
+}
+
+// rd[i] = 1 for the names nm[i] that occur as an identifier in s[a..b)
+static void rdMark(const char *s, int a, int b, const char **nm, const int *nl, int n, int *rd) {
+  int k = a;
+  while (k < b) {
+    if (!rdIdStart(s[k]) || (k > 0 && rdIdChar(s[k - 1]))) {
+      k++;
+      continue;
+    }
+    int e = k;
+    while (e < b && rdIdChar(s[e])) e++;
+    // the _CMT macro reads CMT
+    int k0 = (e - k == 4 && !strncmp(s + k, "_CMT", 4)) ? k + 1 : k;
+    for (int i = 0; i < n; ++i) {
+      if (nl[i] == e - k0 && !strncmp(nm[i], s + k0, nl[i])) rd[i] = 1;
+    }
+    k = e;
+  }
+}
+
+// The masked update for the read flags rd of parameters jj; 0 when all are read
+static int rdCall(sbuf *r, const int *rd, const int *jj, int n) {
+  int nrd = 0, all = 1;
+  for (int i = 0; i < n; ++i) {
+    if (rd[i] && jj[i] + 1 > nrd) nrd = jj[i] + 1;
+    if (!rd[i]) all = 0;
+  }
+  if (all) return 0;
+  if (nrd == 0) {
+    sAppend(r, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", _rdT);
+    return 1;
+  }
+  char *f = (char *)rxMemRalloc(fixed, nrd, sizeof(char));
+  memset(f, 0, nrd);
+  for (int i = 0; i < n; ++i) if (rd[i]) f[jj[i]] = 1;
+  sAppend(r, "  static const unsigned char _rxRd[%d] = {", nrd);
+  for (int j = 0; j < nrd; ++j) sAppend(r, j ? ",%d" : "%d", (int)f[j]);
+  sAppend(r, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", _rdT, nrd);
+  return 1;
+}
+
+// Replaces the parameter update of the function just written by the masked one
+static void rdSplice(void) {
+  if (_rdPos < 0) return;
+  int pos = _rdPos, end = sbOut.o;
+  _rdPos = -1;
+  const char *s = sbOut.s;
+  if (rdDirect(s, _rdPopB, end)) return;
+  int mx = 0;
+  for (int k = _rdPopA; k < _rdPopB; ++k) if (s[k] == '\n') mx++;
+  if (mx == 0) return;
+  const char **nm = (const char **)rxMemRalloc(fixed, mx, sizeof(char *));
+  int *nl = (int *)rxMemRalloc(fixed, mx, sizeof(int));
+  int *jj = (int *)rxMemRalloc(fixed, mx, sizeof(int));
+  int *rd = (int *)rxMemRalloc(fixed, mx, sizeof(int));
+  int n = rdPopulated(s, _rdPopA, _rdPopB, nm, nl, jj, mx);
+  if (n == 0) return;
+  memset(rd, 0, n * sizeof(int));
+  rdMark(s, _rdPopB, end, nm, nl, n, rd);
+  sbuf r;
+  sNull(&r);
+  sIni(&r);
+  if (rdCall(&r, rd, jj, n)) {
+    int tl = end - pos - _rdLen;
+    char *tail = (char *)rxMemRalloc(fixed, tl + 1, sizeof(char));
+    memcpy(tail, s + pos + _rdLen, tl);
+    tail[tl] = '\0';
+    sbOut.o = pos;
+    sbOut.s[pos] = '\0';
+    sAppendN(&sbOut, r.s, r.o);
+    sAppendN(&sbOut, tail, tl);
+  }
+  sFree(&r);
+}
+
+// Marks the parameter update about to be written for rdSplice()
+static void rdBegin(int show_ode) {
+  if (show_ode == ode_dydt || show_ode == ode_jac || show_ode == ode_mexp ||
+      show_ode == ode_indLinVec) {
+    _rdPos = sbOut.o;
+    _rdT = (show_ode == ode_mexp || show_ode == ode_indLinVec) ? "_t" : "__t";
+  }
+}
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
+  _rdPos = -1;
   if (_rxgDev) {
     sAppend(&sbOut, "  double _rxgPP[RXG_NPAR1];\n  const double *_PP = rxg_par(_rxg, __t, _rxgPP);\n  (void)_PP;\n");
     return;
   }
-  if (ode_is_es_dcode(show_ode)) show_ode = ode_lag;
+  rdBegin(show_ode);
+  if (show_ode == ode_dMt) {
+    // the record's covariates, or those at __t when _esMtJump() flags an
+    // evaluation beside the moving time (_dMtSave[-1])
+    sAppend(&sbOut, "  _update_par_ptr(_dMtSave[-1] != 0.0 ? __t : NA_REAL, _cSub, _solveData, _idx);\n");
+    return;
+  }
+  // dLagJac differentiates the right-hand side, so it reads the covariates
+  // the right-hand side reads at its time; the other event-sensitivity
+  // functions read them at the dose record, as alag()/F() do
+  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) show_ode = ode_lag;
   switch (show_ode) {
   case ode_ini:
     sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
@@ -493,6 +683,27 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
 
 
 
+// The model's states and lhs count, for the threshold-crossing registration
+static SEXP _rxCrossState = NULL;
+static int _rxCrossNlhs = 0;
+
+// A model with crossTime()/crossValue() tells rxode2 its dydt()/calc_lhs()
+// and states when it loads (on = 1) and unloads (on = 0), so the solver probes
+// the model it is solving even when a caller swaps models (src/cross.cpp)
+static void printCrossReg(const char *prefix) {
+  int n = _rxCrossState == NULL ? 0 : Rf_length(_rxCrossState);
+  sAppend(&sbOut, "\nstatic void _rxCrossReg(int on) {\n  static const char *_st[] = {");
+  for (int i = 0; i < n; i++) {
+    sAppend(&sbOut, "%s\"%s\"", i == 0 ? "" : ", ", CHAR(STRING_ELT(_rxCrossState, i)));
+  }
+  if (n == 0) sAppend(&sbOut, "\"\"");
+  sAppend(&sbOut, "};\n");
+  sAppend(&sbOut, "  typedef void (*_rxCrossReg_t)(int, DL_FUNC, DL_FUNC, DL_FUNC, int, const char **, int);\n");
+  sAppend(&sbOut, "  _rxCrossReg_t f = (_rxCrossReg_t) R_GetCCallable(\"rxode2\", \"_rxCrossRegister\");\n");
+  sAppend(&sbOut, "  f(on, (DL_FUNC) %sdydt_liblsoda, (DL_FUNC) %sdydt, (DL_FUNC) %scalc_lhs, %d, _st, %d);\n}\n",
+          prefix, prefix, prefix, _rxCrossNlhs, n);
+}
+
 void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
@@ -508,7 +719,8 @@ void print_aux_info(const char *prefix, const char *libname,
   sAppend(&sbOut,"extern void %scalc_jac_lsoda(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd){\n  %scalc_jac(neq, *t, A, JAC, *nrowpd);\n  int _n = neq[0], _r = *nrowpd;\n  for (int _i = 0; _i < _n; _i++) {\n    for (int _j = _i + 1; _j < _n; _j++) {\n      double _tmp = JAC[_i*_r + _j];\n      JAC[_i*_r + _j] = JAC[_j*_r + _i];\n      JAC[_j*_r + _i] = _tmp;\n    }\n  }\n}\n",
           prefix, prefix);
 
-  printRInit(libname, libname2, prefix);
+  if (tb.nCross > 0) printCrossReg(prefix);
+  printRInit(libname, libname2, prefix, tb.nCross > 0);
 
   sFree(&bufw);
 }
@@ -754,7 +966,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "d3(F)/dp/dq/dr" :
         (show_ode == ode_dFQ)  ? "d(F)/dq" :
         (show_ode == ode_dLagJac) ? "d(f_k)/dq" :
-        (show_ode == ode_dLagQ) ? "d(alag)/dq" : "d(dur)/dq";
+        (show_ode == ode_dLagQ) ? "d(alag)/dq" :
+        (show_ode == ode_dMt) ? "moving mtime()" : "d(dur)/dq";
       const char *_esFun =
         (show_ode == ode_dLag) ? "dLag" :
         (show_ode == ode_dF)   ? "dF" :
@@ -767,7 +980,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "d3F" :
         (show_ode == ode_dFQ)  ? "dFQ" :
         (show_ode == ode_dLagJac) ? "dLagJac" :
-        (show_ode == ode_dLagQ) ? "dLagQ" : "dDurQ";
+        (show_ode == ode_dLagQ) ? "dLagQ" :
+        (show_ode == ode_dMt) ? "dMt" : "dDurQ";
       const char *_esBuf =
         (show_ode == ode_dLag) ? "_dLagSave" :
         (show_ode == ode_dF)   ? "_dFSave" :
@@ -780,7 +994,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_d3F)  ? "_d3FSave" :
         (show_ode == ode_dFQ)  ? "_dFQSave" :
         (show_ode == ode_dLagJac) ? "_dLagJacSave" :
-        (show_ode == ode_dLagQ) ? "_dLagQSave" : "_dDurQSave";
+        (show_ode == ode_dLagQ) ? "_dLagQSave" :
+        (show_ode == ode_dMt) ? "_dMtSave" : "_dDurQSave";
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
@@ -835,8 +1050,11 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       rxgDevTbs();
       prnt_vars(print_lastLhsValue, 0,"","\n", 12);
       writeUpdateParPtr(show_ode);
+      if (_rdPos >= 0) _rdLen = sbOut.o - _rdPos;
       writePkTime(show_ode);
+      _rdPopA = sbOut.o;
       prnt_vars(print_populateParameters, 1, "", "\n",show_ode);                   /* pass system pars */
+      _rdPopB = sbOut.o;
       if (show_ode != ode_past){
         // past() history is a function of t and parameters only (no states); its
         // __zzStateVar__ is NULL, so state-var population is skipped for ode_past.
@@ -877,10 +1095,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // Event-sensitivity dLag/dF emit no model statements here (preamble
         // only); their body comes from the end switch below.
         if (ode_is_es_dcode(show_ode)) break;
-        if (_rxgDev && _rxgPreMode) {
-          if (_rxgHoist != NULL && _rxgHoist[i] >= 0) appendModelLine(i, sbPm.line[i]);
-          continue;
-        }
+        if (rxgPreLine(i, show_ode)) continue;
         // a statement this function's outputs do not depend on (codegenSlice.h)
         if (_cslKeep != NULL && !_cslKeep[i]) continue;
         if (rxgDevSkipLine(sbPm.lType[i])) continue;
@@ -923,15 +1138,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             // past() is a function of t and parameters only, and rxOptExpr can
             // hoist delay() into a common-subexpression assignment -- emitting it
             // into _rxPast would recurse (_rxDelay -> _rxPast -> _rxDelay ...).
-            if (_rxgDev && _rxgHoist != NULL && _rxgHoist[i] >= 0 &&
-                !strcmp(_taLine, sbPm.line[i])) {
-              // computed once per interval by rxg_pre()
-              int start = 0;
-              int len = pkTimeLhs(_taLine, &start);
-              sAppend(&sbOut, "  if (_rxg->preOk) %.*s = _rxg->pre[%d];\n  else", len,
-                      _taLine + start, _rxgHoist[i]);
-              appendModelLine(i, _taLine);
-            } else if (!(show_ode == ode_past && strstr(_taLine, "_rxDelay") != NULL)) {
+            if (!(show_ode == ode_past && strstr(_taLine, "_rxDelay") != NULL)) {
               appendModelLine(i, _taLine);
             }
           }
@@ -1012,6 +1219,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
       }
       scCgLine(sbPm.n, show_ode);
+      rxgPreLine(sbPm.n, show_ode); // closes a unit left open
       _cslKeep = NULL;
       // End statements
       switch (show_ode){
@@ -1114,6 +1322,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           sAppend(&sbOut, "\n%s\n", _es_dDurQCode);
         }
         break;
+      case ode_dMt:
+        // Event-sensitivity moving mtime() lines (may be empty)
+        if (_es_dMtCode != NULL && _es_dMtCode[0] != '\0') {
+          sAppend(&sbOut, "\n%s\n", _es_dMtCode);
+        }
+        break;
       }
     }
     if (rxgDevClose(show_ode)) {
@@ -1214,6 +1428,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "}\n", 2);
     }
   }
+  rdSplice();
   _rxode2parse_unprotect();
 }
 
@@ -1303,8 +1518,11 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
   if (fp == NULL) return;
   sbuf body; sNull(&body); sIni(&body);
   _rxgDev = 1;
-  rxgHoistClassify();
+  rxgPreClassify();
+  sbuf keyHdr; sNull(&keyHdr); sIni(&keyHdr);
   if (_rxgNPre > 0) {
+    rxgPreOkFn(&body);
+    rxgPreKeyFns(&keyHdr, &body);
     _rxgPreMode = 1;
     sbOut.s[0] = '\0'; sbOut.o = 0;
     codegen(ode_dydt, prefix, libname, pMd5, libname2);
@@ -1318,7 +1536,9 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
   codegen(ode_jac, prefix, libname, pMd5, libname2);
   sAppend(&body, "%s", sbOut.s);
   _rxgDev = 0;
-  _rxgHoist = NULL;
+  int nPre = _rxgNPre, nPreU = _rxgNPreU;
+  scInfoFree();
+  rxgPreReset();
   sbOut.s[0] = '\0'; sbOut.o = 0;
   sAppend(&sbOut, "// rxode2 device (OpenCL C) model code\n");
   sAppend(&sbOut, "#define RXG_NEQ %d\n#define RXG_NLHS %d\n#define RXG_NPAR %d\n",
@@ -1327,7 +1547,8 @@ static void writeRxgDevice(const char *cfile, const char *prefix,
           nState > 0 ? nState : 1, nLhs > 0 ? nLhs : 1, nPar > 0 ? nPar : 1);
   sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (found_jac == 1 && good_jac == 1) ? 1 : 0);
   sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
-  sAppend(&sbOut, "#define RXG_NPRE %d\n", _rxgNPre);
+  sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
+  sFree(&keyHdr);
   // delay() reads the history at t - T: time dependent too
   sAppend(&sbOut, "#define RXG_TIME %d\n", (tb.hasDelay || rxgUsesTime(sbNrm.s)) ? 1 : 0);
   if (tb.hasDelay) {
@@ -1363,11 +1584,9 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode) {
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
   _rxgDev = 0; // host code, even after an error left the device mode set
-  _rxgPreMode = 0;
-  _rxgHoist = NULL;
-  _rxgNPre = 0;
+  rxgPreReset();
   // Event ("jump") sensitivities: the dLag/dF/dRate/dDur body lines are passed as
   // arguments (not a module global) so the setter and the codegen always run in
   // the same package instance -- the global channel was unreliable under
@@ -1387,6 +1606,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   _es_dLagJacCode = _es_dup(esDLagJacCode);
   _es_dLagQCode = _es_dup(esDLagQCode);
   _es_dDurQCode = _es_dup(esDDurQCode);
+  _es_dMtCode = _es_dup(esDMtCode);
   _goodFuns = _rxode2parse_preserve(goodFuns);
   rxGoodFunsBuild();
   cslReset();
@@ -1609,7 +1829,11 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(ode_dLagJac);// event-sensitivity d(f_k)/dq (Phase H1 dtau/lag row)
   gCode(ode_dLagQ);  // event-sensitivity d(alag)/dq (Phase H1 dtau/lag row guard)
   gCode(ode_dDurQ);  // event-sensitivity d(dur)/dq (modeled-DUR continuous-forcing 2nd order)
+  gCode(ode_dMt);    // event-sensitivity moving mtime() tables
+  _rxCrossState = VECTOR_ELT(mvLast, RxMv_state);
+  _rxCrossNlhs = Rf_length(VECTOR_ELT(mvLast, RxMv_lhs));
   gCode(4); // Registration
+  _rxCrossState = NULL;
   scCgFree();
   writeFooter(); // undef
   fclose(fpIO);

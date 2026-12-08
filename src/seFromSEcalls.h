@@ -6,7 +6,7 @@
  *
  *   1. lag/lead/lag0/lead0, delay/rxDelayD*, polygamma
  *   2. .SEsingle (rxNot, loggamma, abs0) and .SEdouble (lbeta, rxEq, R_pow, ...)
- *   3. one argument: f(NaN) for a dual variable/function, log(beta(a, b))
+ *   3. one argument: f(NaN) for a dual variable/function or no-argument function, log(beta(a, b))
  *   4. every argument is converted (.ret0), so an argument R cannot convert
  *      makes the whole call decline exactly where R would raise
  *   5. .SEeq = c(.rxSEeq, .rxSEeqUsr()), passed in from R: .SE1p (log ->
@@ -38,7 +38,8 @@ enum {
   SE_K_DERIVATIVE,
   SE_K_SUBS,
   SE_K_MAXMIN,
-  SE_K_DOSE          /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0 */
+  SE_K_DOSE,         /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
+  SE_K_CROSS         /* .rxCrossFuns: passed through with their arguments */
 };
 
 /* properties that cut across the branches */
@@ -46,6 +47,7 @@ enum {
 #define SE_F_ZEROD 2   /* .rxSEzeroD: every Derivative() of it is 0 */
 #define SE_F_1P    4   /* .SE1p: name(1 + x) -> p(x) */
 #define SE_F_1M    8   /* .SE1m: name(pi*x) -> p(x) */
+#define SE_F_NOARG 16  /* .rxSEnoArgFunction: f(NaN) comes back as f() */
 
 typedef struct {
   const char *name;
@@ -55,8 +57,8 @@ typedef struct {
   const char *p;           /* .SE1p / .SE1m target */
 } seFnInfo;
 
-/* Mirrors .SEsingle, .SEdouble, .SE1p, .SE1m, .rxSEzeroD and
-   .rxToSEDualVarFunction in R/symengine.R; test-symengine-c-tables.R checks
+/* Mirrors .SEsingle, .SEdouble, .SE1p, .SE1m, .rxSEzeroD, .rxCrossFuns,
+   .rxToSEDualVarFunction and .rxSEnoArgFunction in R/symengine.R; test-symengine-c-tables.R checks
    them against the R objects.  A name appears once. */
 static const seFnInfo seFnTab[] = {
   {"lag",       SE_K_LAG,   SE_F_ZEROD, NULL, NULL, NULL, NULL},
@@ -99,6 +101,11 @@ static const seFnInfo seFnTab[] = {
   {"max",       SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
   {"min",       SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
   {"clamp",     SE_K_MAXMIN, 0, NULL, NULL, NULL, NULL},
+  /* .rxCrossFuns (crossDot/crossBefore are also in .rxSEzeroD) */
+  {"crossTime",   SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
+  {"crossValue",  SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
+  {"crossDot",    SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"crossBefore", SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"tlast",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst",    SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dose",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
@@ -107,14 +114,16 @@ static const seFnInfo seFnTab[] = {
   {"first0",    SE_K_DOSE, 0, NULL, NULL, NULL, NULL},
   {"dose0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"podo0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  {"tad0",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  {"tafd0",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   /* the rest of .rxToSEDualVarFunction */
   {"tad",       SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
-  {"tad0",      SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tafd",      SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
-  {"tafd0",     SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst0",   SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dosenum",   SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dosenum0",  SE_K_NONE, SE_F_DUAL, NULL, NULL, NULL, NULL},
+  /* .rxSEnoArgFunction */
+  {"tend",      SE_K_NONE, SE_F_NOARG | SE_F_ZEROD, NULL, NULL, NULL, NULL},
   /* the rest of .rxSEzeroD (.rxSElocallyConstant) */
   {"floor",     SE_K_NONE, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"ceil",      SE_K_NONE, SE_F_ZEROD, NULL, NULL, NULL, NULL},
@@ -834,12 +843,12 @@ static const char *seCallEarly(seCtx *ctx, const seCall *c) {
 }
 
 /* 2. the one-argument forms keyed on the argument: f(NaN) for a dual
-   variable/function (R parses NaN as a number; this grammar as a name), and
+   variable/function or a function of no argument (R parses NaN as a number; this grammar as a name), and
    log(beta(a, b)) -> lbeta(a, b).  NULL when neither applies. */
 static const char *seCallOneArg(seCtx *ctx, const seCall *c) {
   if (c->nargs != 1) return NULL;
   D_ParseNode *a0 = seCore(ctx, c->args[0]);
-  if (c->fi != NULL && (c->fi->flags & SE_F_DUAL) && seNiIs(a0, symbol) &&
+  if (c->fi != NULL && (c->fi->flags & (SE_F_DUAL | SE_F_NOARG)) && seNiIs(a0, symbol) &&
       strcmp(seNodeText(ctx, a0), "NaN") == 0) {
     return seCat(ctx, c->name, "()", NULL, NULL, NULL, NULL);
   }
@@ -894,6 +903,7 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
     return seDerivative(ctx, c->args, c->nargs);
   case SE_K_SUBS:
     return seSubs(ctx, c->args, c->nargs);
+  case SE_K_CROSS:
   case SE_K_MAXMIN:
     return seCat(ctx, c->name, "(", seJoin(ctx, c->ret0, c->nargs, ","), ")", NULL, NULL);
   case SE_K_DOSE:

@@ -3,6 +3,8 @@
 #undef max
 #include "odeinter.h"
 #include "odeintDense.h"
+#include "ode_nonautonomous.h"
+#include "ros4block.h"
 
 #include <boost/numeric/odeint/stepper/rosenbrock4.hpp>
 #include <boost/numeric/odeint/stepper/rosenbrock4_controller.hpp>
@@ -10,6 +12,19 @@
 #include <boost/numeric/ublas/vector.hpp>
 #include <boost/numeric/ublas/matrix.hpp>
 
+
+// ros4's system; with the model's analytic Jacobian, its sensitivity layout
+// for the block solve
+static inline std::pair<rxode2_system, rxode2_system_ros4_second>
+rxRos4System(rx_solving_options_ind *ind, t_dydt c_dydt, int *neq, int neqOde) {
+  t_calc_jac jac = rxJacFor(c_dydt);
+  auto sys = make_rxode2_system_ros4(ind, c_dydt, jac, neq, neqOde);
+  if (jac != NULL) {
+    sys.second.blkN = rxRos4BlkN;
+    sys.second.blkMax = rxRos4BlkMax;
+  }
+  return sys;
+}
 
 extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
@@ -19,7 +34,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind_dop0_dense(rx, op, solveid, neq, c_dydt, u_inis);
     return;
   }
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -41,7 +56,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
 
   typedef boost::numeric::ublas::vector<double> state_type;
   typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0]);
 
@@ -55,31 +70,14 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // a kept step far longer than the relaxation it skips (Robertson)
   keep.acrossDoses = false;
 
-  auto sys = make_rxode2_system_ros4(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde);
   
   double *yp;
   
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -104,6 +102,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                   if (ind->extraDoseNewXout < xp) dt = -dt;
                   sys.first.xout_ = ind->extraDoseNewXout;
                   sys.first.sign_ = (dt > 0) ? 1 : -1;
+                  sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, ind->extraDoseNewXout);
                   try {
                       std::copy(yp, yp + neqOde, state.begin());
                       rxIntegrateAdaptive(
@@ -125,16 +124,8 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               xp = ind->extraDoseNewXout;
             }
             if (!localBadSolve) {
-              int idx = ind->idx;
-              int ixds = ind->ixds;
-              int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-              ind->idx = -1-trueIdx;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+              rxApplyNextExtraDose(ind, neq, yp, xout);
               istate = 1;
-              ind->ixds = ixds;
-              ind->idx = idx;
-              ind->idxExtra++;
               // the dose changed the state; restart the dense stepper from it
               stepper_initialized = false;
               keep.stateChanged();
@@ -152,8 +143,9 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (xout < xp) dt = -dt;
               sys.first.xout_ = xout;
               sys.first.sign_ = (dt > 0) ? 1 : -1;
+              sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, xout);
               try {
-                  if (op->useDense && isPassObs(getEvid(ind, ind->ix[i]))) {
+                  if (op->useDense && isPassObsEs(getEvid(ind, ind->ix[i]))) {
                     keep.reset();
                       if (!stepper_initialized) {
                           std::copy(yp, yp + neqOde, state.begin());
@@ -209,10 +201,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         stepper_initialized = false;
       }
@@ -239,7 +228,7 @@ extern "C" void ind_ros4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // after the solve (rxode2_df), so an lhs reading delay() still needs to
   // interpolate it.  rxFreeInd() releases it with the other per-subject
   // buffers; the next solve resets delayHistN and reuses the allocation.
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_ros4(rx_solve *rx, int solveid,
@@ -287,11 +276,11 @@ extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
 
   typedef boost::numeric::ublas::vector<double> state_type;
   typedef boost::numeric::ublas::matrix<double> matrix_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], stepper_base_type());
   
-  auto sys = make_rxode2_system_ros4(ind, dydt, rxJacFor(dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, dydt, neq, neqOde);
   
   
   if (neqOde > 0) {
@@ -301,6 +290,7 @@ extern "C" void ros4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
       if (xout < *xp) dt = -dt;
       sys.first.xout_ = xout;
       sys.first.sign_ = (dt > 0) ? 1 : -1;
+      sys.second.nonAuto = implicit_nonautonomous(ind, op, *xp, xout);
       try {
           std::copy(yp, yp + neqOde, state.begin());
           boost::numeric::odeint::integrate_adaptive(
@@ -335,16 +325,17 @@ int rxRos4DenseSegment(rx_solve *rx, rx_solving_options *op, rx_solving_options_
   if (maxdt < 0.0) maxdt = 0.0;
 
   typedef boost::numeric::ublas::vector<double> state_type;
-  typedef boost::numeric::odeint::rosenbrock4<double> stepper_base_type;
+  typedef rxRosenbrock4 stepper_base_type;
   typedef boost::numeric::odeint::rosenbrock4_controller<stepper_base_type> error_stepper_type;
   typedef boost::numeric::odeint::rosenbrock4_dense_output<error_stepper_type> dense_stepper_type;
   error_stepper_type stepper(ind->atol2[0], ind->rtol2[0], maxdt, stepper_base_type());
   dense_stepper_type dense_stepper(stepper);
-  auto sys = make_rxode2_system_ros4(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
+  auto sys = rxRos4System(ind, c_dydt, neq, neqOde);
 
   double dt = (ind->autoHcur > 0.0) ? ind->autoHcur : (op->HMIN > 0.0 ? op->HMIN : 1e-4);
   sys.first.xout_ = xout;
   sys.first.sign_ = (xout >= xp) ? 1 : -1;
+  sys.second.nonAuto = implicit_nonautonomous(ind, op, xp, xout);
   // no step limit, as before the segment was shared
   return rxOdeintDenseSegment<dense_stepper_type, decltype(sys), state_type>(
     dense_stepper, sys, op, ind, neqOde, xp, xout, dt, yp, obs_first, obs_last, solveid,

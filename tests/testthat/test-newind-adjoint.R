@@ -3,8 +3,10 @@ rxTest({
   # modeled infusion duration) read newind: 1 at the first dose, 2 after it
   .newindAdj <- function(.m, .cs, .p, .ev, .methods) {
     .mf <- rxode2(.m)
+    # the adjoint methods read a modeled duration only at its dose, so the
+    # reference does as well
     .center <- function(p) {
-      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12))$center
+      as.data.frame(rxSolve(.mf, .ev, params = p, atol = 1e-12, rtol = 1e-12, durAtDoseTime = TRUE))$center
     }
     .base <- .center(.p)
     .fd <- vapply(
@@ -18,7 +20,16 @@ rxTest({
     )
     .madj <- rxode2(.rxAdjointExpand(.m, .cs)$text)
     for (.meth in .methods) {
-      .s <- as.data.frame(rxSolve(.madj, .ev, params = .p, method = .meth, cores = 1, atol = 1e-10, rtol = 1e-10))
+      .s <- as.data.frame(rxSolve(
+        .madj,
+        .ev,
+        params = .p,
+        method = .meth,
+        cores = 1,
+        atol = 1e-10,
+        rtol = 1e-10,
+        durAtDoseTime = TRUE
+      ))
       for (.pn in .cs) {
         expect_equal(
           .s[[sprintf("rx__sens_center_BY_%s__", .pn)]],

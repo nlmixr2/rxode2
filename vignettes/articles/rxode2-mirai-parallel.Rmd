@@ -38,7 +38,6 @@ mirai chunk-level parallelism is most beneficial when:
 - Each chunk requires enough RAM that the solve is I/O-bound on a single core.
 - You have more physical cores than OpenMP threads per solve (e.g., a 48-core
   machine solving 4-thread chunks gives 12 chunks in parallel).
-- You want to distribute chunks across compute nodes on a cluster or HPC.
 - You want true memory isolation between chunks so one chunk's peak usage does
   not interfere with another.
 
@@ -99,31 +98,13 @@ head(as.data.frame(res))
 two daemons solve chunks concurrently (chunks 1 and 2 run together, then 3
 and 4).
 
-### Persistent daemons
+### Daemons are started and stopped by each solve
 
-When you call `rxSolve()` with `parallel > 0`, rxode2 creates **and destroys**
-daemons around the solve.  If you run many consecutive chunked solves, spinning
-daemons up and down for each one adds overhead.  Instead, start them yourself
-before the first solve:
-
-```{r persistent-daemons, eval = requireNamespace("mirai", quietly = TRUE)}
-mirai::daemons(2)
-
-res1 <- rxSolve(pkModel, ev,
-                file      = tempfile("rxPar1"),
-                chunkSize = 3,
-                parallel  = 2)
-
-res2 <- rxSolve(pkModel, ev,
-                file      = tempfile("rxPar2"),
-                chunkSize = 3,
-                parallel  = 2)
-
-mirai::daemons(0)  # shut down when done
-```
-
-When daemons are already running rxode2 reuses them rather than creating new
-ones.
+Every `rxSolve()` call with `parallel > 0` starts its own `parallel` local
+daemons and shuts them down when it returns.  Daemons you started yourself with
+`mirai::daemons()` are not reused: they are replaced by the solve's daemons and
+are no longer running after it (#1983).  Each solve therefore pays the daemon
+start-up cost, and a pool you need afterwards has to be started again.
 
 ## Custom mirai workflows
 
@@ -208,12 +189,27 @@ tasks <- lapply(seq_along(reps), function(i) {
 | Guideline | Reasoning |
 |-----------|-----------|
 | Chunk size ~ total_subjects / (2 x ndaemons) | Keeps daemons busy without under-utilizing them |
-| Start with `parallel = 4` for 4-core machines | Match physical cores; OpenMP within each chunk uses 1 thread by default in daemon processes |
+| Omit `chunkSize` to size chunks from free RAM | The automatic size shares the free RAM among the `parallel` daemons, each also paying for its own R session |
+| Set `cores =` so that `parallel` x `cores` is at most the physical core count | Each daemon solves its chunk with the same number of OpenMP threads as the parent (`getRxThreads()`), so `parallel = 4` alone runs 4 x `getRxThreads()` threads; `cores =` is forwarded to every chunk |
 | Avoid `chunkSize = 1` | Per-chunk mirai overhead outweighs any parallelism gain |
 | Profile before tuning | `system.time(rxSolve(...))` is the fastest way to find the sweet spot |
 
-For cluster / HPC use, see `mirai::daemons()` with the `url` and `remote`
-arguments; the rxode2 `parallel` path works unchanged with remote daemons.
+For example, on an 8-core machine:
+
+```r
+res <- rxSolve(pkModel, ev,
+               file      = tempfile("rxPar"),
+               chunkSize = 3,
+               parallel  = 4,
+               cores     = 2)
+```
+
+The `parallel` path runs on local daemons only: it replaces any remote daemons
+set up with `mirai::daemons(url =, remote =)`, and each daemon writes its chunk
+to the parent's `tempdir()`, which remote workers could only reach through a
+shared filesystem.  For cluster / HPC use, dispatch the solves yourself as in
+[Custom mirai workflows](#custom-mirai-workflows), returning the results to
+the parent instead of writing files.
 
 ## Session information
 

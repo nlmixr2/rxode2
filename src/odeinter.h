@@ -148,6 +148,23 @@ static inline void rxFdJac(t_dydt dydt, int *neq, double t, const double *x, dou
   if (ind->err != 0) std::fill(J, J + (size_t)n * (size_t)n, 0.0);
 }
 
+// The dense df/dy a Boost implicit stepper takes (n x n, the ODE states):
+// calc_jac writes only the structurally nonzero entries (a sparse analytic
+// Jacobian, as the adjoint / forward-sensitivity expansions emit), and Boost
+// reuses the matrix across steps without clearing it, so it is zeroed first;
+// a skipped entry would otherwise keep a stale value and corrupt the
+// W = 1/(h*gamma) I - J solve.  With no calc_jac, a finite difference of dydt.
+static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, double t,
+                                   const double *x, double *J, int n,
+                                   rx_solving_options_ind *ind) {
+  std::fill(J, J + (size_t)n * (size_t)n, 0.0);
+  if (calc_jac != NULL) {
+    calc_jac(neq, t, const_cast<double*>(x), J, (unsigned int)n);
+  } else if (dydt != NULL) {
+    rxFdJac(dydt, neq, t, x, J, n, ind);
+  }
+}
+
 struct rxode2_system_jac_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
@@ -167,18 +184,7 @@ struct rxode2_system_jac_second {
 
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
-    unsigned int nrowpd = neqOde;
-    // Same rationale as rxode2_system_ros4_second: calc_jac writes only the
-    // structurally nonzero df/dy entries (a SPARSE analytic Jacobian, as the
-    // adjoint / forward-sensitivity expansions emit).  Boost reuses this matrix
-    // object across steps without clearing it, so zero it first to keep the
-    // omitted entries from carrying stale values into the implicit solve.
-    std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
-    if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
-    } else if (dydt != NULL) {
-      rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
-    }
+    rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
   }
 };
 
@@ -188,31 +194,28 @@ struct rxode2_system_ros4_second {
   t_dydt dydt;
   int *neq;
   int neqOde;
+  // forward-sensitivity layout for rxRosenbrock4's block solve: blkN states,
+  // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
+  int blkN;
+  int blkMax;
   
+  // whether d/dt() can depend on t over the interval being integrated
+  // (implicit_nonautonomous()); rxRosenbrock4 evaluates df/dt only then
+  bool nonAuto;
+
   // neqOde_in and dydt_in as for rxode2_system_jac_second
   rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
                             int *neq_in, int neqOde_in) :
-    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in),
+    blkN(0), blkMax(0), nonAuto(true) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t, DfdtType& dfdt) const {
-    unsigned int nrowpd = neqOde;
-    // rxode2's calc_jac writes ONLY the nonzero df/dy entries (a sparse analytic
-    // Jacobian -- e.g. the adjoint / forward-sensitivity expansions emit just the
-    // structurally nonzero block and leave the rest implicitly zero).  Boost's
-    // rosenbrock4 reuses this matrix object across steps and does NOT clear it,
-    // so any entry calc_jac skips would keep a STALE value from a previous step
-    // and corrupt the W = 1/(h*gamma) I - J solve (wrong steps / divergence).
-    // Zero it first so the omitted entries are a true 0.
-    std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
-    if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
-    } else if (dydt != NULL) {
-      rxFdJac(dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
-    }
+    rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     
-    // Set dfdt to zero because rxode2 doesn't calculate explicit time derivatives
+    // rxode2 has no analytic df/dt: rxRosenbrock4 takes a forward difference
+    // in time when nonAuto is set, reusing the f(t, x) it already has
     for(size_t i=0; i<dfdt.size(); ++i) {
       dfdt[i] = 0.0;
     }
@@ -273,6 +276,8 @@ inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
   return count;
 }
 
+bool rkContModeOn(void);
+void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.h)
 struct error_checker {
     rx_solving_options_ind *ind_;
     int* rc_;
@@ -288,6 +293,7 @@ struct error_checker {
     template <class State>
     void operator()(const State& x, const double t) {
         steps_++;
+        if (rkContModeOn()) rkContAccN(t, &x[0], (int)std::distance(x.begin(), x.end()));
         bool finite = true;
         for (auto it = x.begin(); it != x.end(); ++it) {
             if (!std::isfinite(*it)) {

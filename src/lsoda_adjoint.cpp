@@ -42,16 +42,17 @@ struct lsAdjStep {
   int seg;                    // segment index (a fresh liblsoda init starts a segment)
 };
 // A segment is a maximal run of accepted steps between liblsoda re-initialisations.
-// istateReset (default) resets ctx->state=1 after every interior dose/reset, so the
+// liblsoda resets ctx->state=1 after every interior dose/reset, so the
 // Nordsieck history restarts at order 1 with a fresh (t0,y0,h0) at each event -- the
 // trajectory is a chain of segments joined by state jumps.
 // A state-jump event at a segment start, reconstructed from the event table:
 //   0 additive bolus (dPhi/dy=I) | 3 reset (y:=inits, dPhi/dy=0) | 8 ss=1 (y:=Y_ss(p),
 //   dPhi/dy=0, adds lambda^T dY_ss/dp) | 5 replace (y[cmt]:=val, row cmt 0) |
-//   6 multiply (y[cmt]*=factor).  amt is the raw dose (modeled-F mu), amtF = F*amt,
-//   the amount that lands (modeled-alag mu).
+//   6 multiply (y[cmt]*=factor).  amt is the raw dose or value (modeled-F mu), amtF =
+//   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
+//   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; };
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; };
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -131,6 +132,62 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   lsAdjSteps.push_back(std::move(s));
 }
 
+// ---- stability of the transpose -------------------------------------------------
+// The transpose of a step has the spectrum of the step.  An Adams step on a fast state
+// below atol (h J_ii ~ -10) passes LSODA's error and stiffness tests, whose weighted
+// norms ignore that state, while it is an unstable map on it; over many such steps the
+// exact transpose amplifies that mode without bound and the sensitivities are far from
+// the solution's (forward sensitivities, finite differences).  Per diagonal entry of J
+// (a decoupled mode, invariant under the scaling of the states), a step with h J_ii
+// below the real stability limit of its method and order adds the log of its scalar
+// step's spectral radius to the mode's growth; above lsAdjGrowMax the subject is solved
+// with dop853s instead.  A few such steps late in a dosing interval (growth < 1e2 on
+// theo-like data) are reversed correctly and keep liblsodaadj.
+//
+// The scalar Nordsieck step at x = h lambda (order q, el[1..q+1]): PREDICT (Pascal),
+// the converged corrector acor = (x zp0 - zp1) / (1 - x el1), rows += el acor; its
+// spectral radius from its 2^nSq-th power (normalised squarings).
+static double lsAdjStepRho(int q, const double *el, double x, int nSq) {
+  const int n = q + 1;
+  double P[14 * 14] = {0.0}, C[14 * 14], M[14 * 14];
+  for (int j = 0; j < n; ++j) { P[j] = 1.0; for (int i = 1; i <= j; ++i) P[i * n + j] = P[i * n + j - 1] + P[(i - 1) * n + j - 1]; }
+  const double d = 1.0 - x * el[1], g0 = x / d, g1 = -1.0 / d;
+  for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) C[i * n + j] = P[i * n + j] + el[i + 1] * (g0 * P[j] + g1 * P[n + j]);
+  double lg = 0.0;
+  for (int s = 0; s <= nSq; ++s) {
+    double mx = 0.0;
+    for (int k = 0; k < n * n; ++k) mx = std::max(mx, fabs(C[k]));
+    if (mx == 0.0) return 0.0;
+    for (int k = 0; k < n * n; ++k) C[k] /= mx;
+    lg += log(mx) / ldexp(1.0, s);
+    if (s == nSq) break;
+    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) { double a = 0.0; for (int k = 0; k < n; ++k) a += C[i * n + k] * C[k * n + j]; M[i * n + j] = a; }
+    std::copy(M, M + n * n, C);
+  }
+  return exp(lg);
+}
+// The real stability limit a of a method and order (stable for -a < x <= 0; infinity
+// when stable on the whole negative axis, as BDF and Adams orders 1-2), once per thread
+// per (order, el1), i.e. per LSODA method and order.
+static double lsAdjStabLimit(int q, const double *el) {
+  struct Lim { int q; double el1, a; };
+  static thread_local Lim cache[32];
+  static thread_local int nc = 0;
+  for (int i = 0; i < nc; ++i) if (cache[i].q == q && cache[i].el1 == el[1]) return cache[i].a;
+  const double rhoMax = 1.0 + 1e-3;
+  double a = R_PosInf, xs = 0.0;
+  for (double x = -1e-2; x > -1e8; x *= 1.5) {
+    if (lsAdjStepRho(q, el, x, 16) <= rhoMax) { xs = x; continue; }
+    double xu = x;   // bisect between the last stable and the first unstable point
+    for (int it = 0; it < 40; ++it) { double m = 0.5 * (xs + xu); if (lsAdjStepRho(q, el, m, 16) <= rhoMax) xs = m; else xu = m; }
+    a = -xs;
+    break;
+  }
+  if (nc < 32) cache[nc++] = {q, el[1], a};
+  return a;
+}
+static const double lsAdjGrowMax = 1e4;
+
 // ---- backward transpose driver -------------------------------------------------
 
 // Evaluate J (F_X) and F_p at (t, base state yBase) via calc_lhs, like cvodesadj.
@@ -192,7 +249,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // ---- forward: run the ordinary liblsoda solve, with recording hooks on -------
   lsAdjSteps.clear();
   lsAdjSegs.clear();
-  _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsCmt = -1; _lsSsT = 0.0;   // reset the sticky ss snapshot
+  _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
@@ -242,14 +299,29 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
       } else if (_whI == EVIDF_REPLACE) {
-        evs.push_back({5, _cmt, 0.0, 0.0, 0.0});
+        evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0});
       } else if (_whI == EVIDF_MULT) {
-        evs.push_back({6, _cmt, getDose(ind, ind->ix[i]), 0.0, 0.0});
+        double raw = getDose(ind, ind->ix[i]);
+        evs.push_back({6, _cmt, getAmt(ind, ind->id, _cmt, raw, t, _y.data()), raw, 0.0});
       }
       // (modeled rate/dur infusion on/off open a segment but are not a state jump;
       //  their dR/dp dual is reconstructed as windows below, not here.)
     }
+    rxAdjJumpPre(evs, y, nBase);
     return evs;
+  };
+  // A replace (5) or multiply (6) transpose: its value v = F*amt adds
+  // mu += lam[c] * dv/dp (amt*dF/dp, times the pre-event y[c] for a multiply),
+  // then lam[c] := 0 or *= F*amt.  lhs holds calc_lhs at the event's time.
+  auto lsAdjJumpDf = [&](const lsAdjEv &E, const double *lh, double *w, double *m) {
+    int c = E.cmt;
+    if (op->adjDfOff >= 0) {
+      const double *dF = &lh[op->adjDfOff];
+      double sc = (E.type == 6 ? E.pre : 1.0) * E.amt * w[c];
+      for (int p = 0; p < np; ++p) m[p] += sc * dF[c * np + p];
+    }
+    if (E.type == 5) w[c] = 0.0;
+    else w[c] *= E.factor;
   };
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
@@ -378,6 +450,43 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   piv.assign(nBase, 0);
   std::vector<double> mu(np, 0.0);
   double *lhs = ind->lhs;
+
+  // recorded steps whose transpose amplifies a mode without bound (see lsAdjStepRho):
+  // solve the subject with dop853s (rk4s.cpp) instead
+  {
+    std::vector<double> grow(nBase, 0.0);
+    bool unstable = false;
+    for (size_t n = 0; n < nStep && !unstable; ++n) {
+      const lsAdjStep &st = lsAdjSteps[n];
+      const double a = lsAdjStabLimit(st.nq, st.el);
+      if (!R_FINITE(a)) continue;
+      const double *fx, *fp;
+      lsAdjEval(cSub, st.tn, st.y.data(), nBase, eff, fxOff, fpOff, A.data(), lhs, &fx, &fp);
+      for (int c = 0; c < nBase && !unstable; ++c) {
+        const double x = st.h * fx[c * nBase + c];
+        if (x < -a) { grow[c] += log(lsAdjStepRho(st.nq, st.el, x, 10)); unstable = grow[c] > log(lsAdjGrowMax); }
+      }
+    }
+    if (unstable) {
+      rx_solving_options opS = *op;
+      opS.stiff = 200;   // dop853s
+      int neqS[2] = {op->neq, 0};
+      ind_rk4s_0(rx, &opS, cSub, neqS, c_dydt, u_inis);
+      ind->op = op;      // (iniSubject pointed it at the local copy)
+#pragma omp atomic
+      lsAdjFallback_global++;   // warned after the solve
+      // the solve flags it set on the copy belong to the solve
+      if (opS.badSolve) {
+#pragma omp atomic write
+        op->badSolve = 1;
+      }
+      if (opS.naTimeInputWarn) {
+#pragma omp atomic write
+        op->naTimeInputWarn = 1;
+      }
+      return;
+    }
+  }
 
   // Transpose one recorded step n in place on lamFlat (TRANSITION^T -> STEP^T ->
   // BRIDGE^T), accumulating the parameter quadrature into mu.  hPrevEnd for the
@@ -517,10 +626,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             for (int b = 0; b < nBase; ++b) wSeed[b] = 0.0;
           }
           break;
-        } else if (E.type == 5) {
-          wSeed[E.cmt] = 0.0;
-        } else if (E.type == 6) {
-          wSeed[E.cmt] *= E.factor;
+        } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
+          lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         }
       }
       if (seg == 0) break;
@@ -608,6 +715,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::vector<double> y0(ssY0, ssY0 + nBase), ssScr;
     y0.resize(eff, 0.0);
     bool recorded = false; size_t lsSsOnSteps = 0;
+    lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
+    rk4sNewindScope _ni(ind, lsSsRec);
     if (_lsSsBolusIi > 0.0) {                        // bolus: flow from peak over ii
       rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, _lsSsBolusIi, &lsSsRec, ssScr);
       recorded = true;
@@ -700,8 +809,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
             applySsIc(wSeed, mu);
             atIni = true;
-          } else if (E.type == 5) { wSeed[E.cmt] = 0.0; }
-          else if (E.type == 6) { wSeed[E.cmt] *= E.factor; }
+          } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
         }
       }
       if (atIni) {
@@ -767,10 +875,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjEv &E = Sg.ev[k];
         if (E.type == 3 && sg > 0) {
           for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] = dx0P ? dx0P[c * np + p] : 0.0;
-        } else if (E.type == 5) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] = 0.0;
-        } else if (E.type == 6) {
-          for (int p = 0; p < np; ++p) YHS[IDX(1, E.cmt, p)] *= E.factor;
+        } else if (E.type == 5 || E.type == 6) {
+          const double *dF = op->adjDfOff >= 0 ? &lhs[op->adjDfOff] : NULL;
+          for (int p = 0; p < np; ++p) {
+            double v = (E.type == 6) ? E.factor * YHS[IDX(1, E.cmt, p)] : 0.0;
+            if (dF) v += (E.type == 6 ? E.pre : 1.0) * E.amt * dF[E.cmt * np + p];
+            YHS[IDX(1, E.cmt, p)] = v;
+          }
         }
         else if (E.type == 0) {
           int c = E.cmt;

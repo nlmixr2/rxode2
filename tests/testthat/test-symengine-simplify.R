@@ -83,4 +83,137 @@ rxTest({
     )
     expect_equal(.withC, .withR)
   })
+
+  test_that("rxS() folds comparisons and ifelse() of numbers", {
+    .s <- rxS(
+      paste(
+        "kbase <- 5",
+        "tb <- ifelse(kbase > 1, 3, 4)",
+        "q <- 4*(1-(kbase>1))+3*(kbase>1)",
+        "w <- (kbase == 5) && (2 < 1.5)",
+        "n <- !(kbase > 7)",
+        "e1 <- ifelse(kbase < 1, a, a^2)",
+        "m <- (a > 1) * 2",
+        "e2 <- ifelse(a > 1, 3, 4)",
+        "d/dt(x) <- -tb*x",
+        sep = "\n"
+      ),
+      TRUE
+    )
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("tb"), "3")
+    expect_equal(.v("q"), "3")
+    expect_equal(.v("w"), "0")
+    expect_equal(.v("n"), "1")
+    expect_equal(.v("e1"), "Rx_pow_di(a,2)")
+    # a comparison that reads a symbol is kept
+    expect_equal(.v("m"), "2*(a>1)")
+    expect_equal(.v("e2"), "ifelse((a>1), 3, 4)")
+  })
+
+  test_that("rxS() folds the indicator blends rxPrune() writes (#2110)", {
+    .m <- paste(
+      "k <- a*b",
+      "if (x > 2) {v <- k} else {v <- a*b}",
+      "if (x > 2) {v2 <- a} else {v2 <- b}",
+      "if (x > 3) {u <- 1} else if (x > 4) {u <- 2} else {u <- 1}",
+      "if (x > 3) {u2 <- a} else if (x > 1) {u2 <- b} else {u2 <- a*b}",
+      "w <- ifelse(x > 1, a, b) + ifelse(x > 1, k, a*b)",
+      "z <- (1-(x>1))*(x>1)*a + (x>1)^2*b",
+      "h <- 1-(1-(x>1))*a",
+      "y2 <- 1-(1-(x>1))",
+      "y <- ifelse(x > 1, k, a*b)",
+      "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
+      sep = "\n"
+    )
+    .p <- rxPrune(.m)
+    .s <- rxS(.p, TRUE)
+    .v <- function(n) {
+      .txt <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", n, ")")), envir = .s))
+      rxFromSE(.txt)
+    }
+    expect_equal(.v("y"), "a*b")
+    expect_equal(.v("v"), "a*b")
+    expect_equal(.v("w"), "a*b+a*(x>1)+b*(1-(x>1))")
+    expect_equal(.v("z"), "b*(x>1)+a*(1-(x>1))*(x>1)")
+    expect_equal(.v("y2"), "(x>1)")
+    # every comparison and logical operator is an indicator
+    .s4 <- rxS(
+      rxPrune(paste(
+        "k <- a*b",
+        "y1 <- ifelse(x >= 1, k, a*b)",
+        "y2 <- ifelse(x <= 1, k, a*b)",
+        "y3 <- ifelse(x == 1, k, a*b)",
+        "y4 <- ifelse(x != 1, k, a*b)",
+        "y5 <- ifelse(x > 1 && x < 3, k, a*b)",
+        "y6 <- ifelse(x > 1 || x < 3, k, a*b)",
+        "y7 <- ifelse(!(x > 1), k, a*b)",
+        "k2 <- a + b",
+        "y8 <- ifelse(x > 1, k2, a + b)*a*b",
+        "y9 ~ ifelse(x > 1, k, a*b)",
+        sep = "\n"
+      )),
+      TRUE
+    )
+    .t <- paste(eval(parse(text = "assign(\"rxtmp1\", y8)"), envir = .s4))
+    expect_equal(rxFromSE(.t), "a*b*(a+b)")
+    for (.n in c(paste0("y", 1:7), "y9")) {
+      .t <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", .n, ")")), envir = .s4))
+      expect_equal(rxFromSE(.t), "a*b", info = .n)
+    }
+    # the power and double-complement rules need an indicator and a positive
+    # integer power
+    .f <- function(txt) as.character(.rxSEfoldBlend(symengine::S(txt)))
+    expect_equal(.f("rxGt(x, 1)^2"), "rxGt(x, 1)")
+    expect_equal(.f("(1 - rxGt(x, 1))^3"), "1 - rxGt(x, 1)")
+    expect_equal(.f("rxGt(x, 1)^0.5"), "rxGt(x, 1)^0.5")
+    expect_equal(.f("rxGt(x, 1)^(-1)"), "rxGt(x, 1)^(-1)")
+    expect_equal(.f("q^2"), "q^2")
+    expect_equal(.f("1 - (1 - q)"), as.character(symengine::S("1 - (1 - q)")))
+    # only an indicator is folded: q*A+(1-q)*A is not A at q = Inf
+    .s3 <- rxS("y3 <- q*a + (1-q)*a", TRUE)
+    .txt3 <- paste(eval(parse(text = "assign(\"rxtmp1\", y3)"), envir = .s3))
+    expect_equal(rxFromSE(.txt3), "a*q+a*(1-q)")
+    .jac <- .rxJacobian(.s)
+    expect_setequal(
+      .jac,
+      c("df(c)/dy(c)=-a*b", "df(c)/dy(a)=-b*c", "df(c)/dy(b)=-a*c", "df(c)/dy(x)=0")
+    )
+    # the model builder prunes before loading, so it folds too
+    for (.calc in list(list(calcJac = TRUE), list(calcSens = "a"))) {
+      .mod <- rxNorm(do.call(
+        rxGetModel,
+        c(
+          list("k <- a*b\nif (x > 2) {v <- k} else {v <- a*b}\nd/dt(c) <- -ifelse(x > 1, k, a*b)*v*c"),
+          .calc,
+          list(collapseModel = FALSE)
+        )
+      ))
+      .ode <- grep("^(d/dt|df)", strsplit(.mod, "\n")[[1]], value = TRUE)
+      expect_false(any(grepl("x>", .ode, fixed = TRUE)), info = names(.calc))
+    }
+    # every folded expression has the value of the pruned model
+    .vars <- c("v", "v2", "u", "u2", "w", "z", "h", "y")
+    .txt <- vapply(.vars, .v, character(1))
+    for (.x in c(0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5)) {
+      for (.a in c(0.3, 2)) {
+        for (.b in c(-1, 7)) {
+          .e <- list2env(list(x = .x, a = .a, b = .b, c = 1, u = NA, u2 = NA, v = NA, v2 = NA))
+          for (.l in strsplit(.p, "\n")[[1]]) {
+            if (!startsWith(.l, "d/dt")) eval(parse(text = .l), .e)
+          }
+          for (.n in .vars) {
+            expect_equal(
+              eval(parse(text = .txt[[.n]]), list(x = .x, a = .a, b = .b)),
+              get(.n, .e),
+              info = paste(.n, .x, .a, .b)
+            )
+          }
+        }
+      }
+    }
+  })
 })

@@ -236,8 +236,29 @@ rxTest({
       "Unsupported inductive linearization code; the model's 'indLin' descriptor does not match the solver",
       "Inductive linearization failed with an unhandled exception (most likely out of memory)",
       "the ODE solver failed (an exception, or a step it could not take)",
-      "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i"
+      "method='vv' needs coordinate-momentum state pairs with d/dt(q_i) = p_i",
+      "an extended solve error with no reason recorded"
     )
+    # the extended reasons: bit k of errExt, pushed with rxErrExt (2^30) in err
+    .extTexts <- c(
+      paste0(
+        "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated ",
+        "covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled ",
+        "time that changes within the subject, a covariate in the right-hand side that changes at the switch, a ",
+        "calcSens2 parameter not in calcSens, or a ",
+        "modeled time that does not match"
+      ),
+      paste0(
+        "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() ",
+        "do not support steady-state doses"
+      ),
+      paste0(
+        "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
+        "falls at the same time and does not move with it (a kink); move one of the two switch times"
+      )
+    )
+    # bits 0-28, then rxErrExt (2^30): 2^29 is free
+    .want <- 2^c(0:28, 30)
     # every rxErr bit in the installed header has a text: the NA-time codes
     # (rxErrNaTime*, 1-5) are not bits
     .hdr <- system.file("include", "rxode2dataErr.h", package = "rxode2")
@@ -247,14 +268,40 @@ rxTest({
     .def <- .def[lengths(.def) == 3L]
     .bits <- setNames(as.numeric(vapply(.def, `[`, "", 3L)), vapply(.def, `[`, "", 2L))
     .bits <- sort(.bits[!grepl("^rxErrNaTime", names(.bits))])
-    expect_identical(unname(.bits), 2^(seq_along(.texts) - 1))
+    expect_identical(unname(.bits), .want)
     for (.k in seq_along(.bits)) {
       .line <- .errPush(.bits[[.k]])
       expect_false(grepl("^\\[solve error: code [0-9]+\\]", .line), label = names(.bits)[.k])
       expect_identical(.line, paste0("[solve error: ", .texts[.k], "]: 1 warning(s)"), label = names(.bits)[.k])
     }
-    # a bit with no text is pushed as its code
-    expect_identical(.errPush(bitwShiftL(1L, 29L)), "[solve error: code 536870912]: 1 warning(s)")
+    .ext <- regmatches(.l, regexec("^#define +(rxExtErr[A-Za-z0-9]+) +([0-9]+)", .l))
+    .ext <- .ext[lengths(.ext) == 3L]
+    .extBits <- sort(setNames(as.numeric(vapply(.ext, `[`, "", 3L)), vapply(.ext, `[`, "", 2L)))
+    expect_identical(unname(.extBits), 2^(seq_along(.extTexts) - 1))
+    .rxErrExt <- bitwShiftL(1L, 30L)
+    for (.k in seq_along(.extBits)) {
+      expect_identical(
+        .errPush(c(.rxErrExt, as.integer(.extBits[[.k]]))),
+        paste0("[solve error: ", .extTexts[.k], "]: 1 warning(s)"),
+        label = names(.extBits)[.k]
+      )
+    }
+    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
+    # an extended reason comes with the other bits' reasons (the lines are sorted)
+    expect_identical(
+      .errPush(c(.rxErrExt + 2L, 1L)),
+      c(
+        "[solve error: Rate is zero/negative]: 1 warning(s)",
+        paste0("[solve error: ", .extTexts[1L], "]: 1 warning(s)")
+      )
+    )
+    # a bit with no text is pushed as its code: bits 0-30 of err all have one, so an
+    # unassigned extended bit
+    expect_identical(
+      .errPush(c(.rxErrExt, bitwShiftL(1L, 29L))),
+      "[solve error: extended code 536870912]: 1 warning(s)"
+    )
+    expect_identical(.errPush(NA_integer_), "[solve error: code -2147483648]: 1 warning(s)")
     # bits that share a text push it once
     expect_identical(
       .errPush(bitwShiftL(1L, 20L) + bitwShiftL(1L, 21L) + bitwShiftL(1L, 22L)),
@@ -277,7 +324,7 @@ rxTest({
         recursive = TRUE
       )
     )
-    expect_true(all(c("odeinter.h", "implicit_euler_rxode2.hpp") %in% basename(.f)))
+    expect_true(all(c("odeinter.h", "implicit_euler_rxode2.h") %in% basename(.f)))
     expect_true(any(grepl("/ode/", .f, fixed = TRUE)))
     # = 1, |= 1, += 1, = 1u, = (1) or = rxErrCorruptETSort on an err field
     .gate <- "(->|\\.)err *(\\|=|\\+=|=) *(1u?\\b|\\(1\\))|(->|\\.)err *= *rxErrCorruptETSort\\b"

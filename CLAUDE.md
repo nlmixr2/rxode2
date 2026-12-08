@@ -305,6 +305,13 @@ arguments`. When manipulating symengine objects programmatically:
 - C files use `#define STRICT_R_HEADERS` and `#define USE_FC_LEN_T`
 - C++ files use `#define R_NO_REMAP` to avoid R API name pollution
 - OpenMP support is conditional via `rxomp.h`
+- **Every header or `#include`d file in `src/` or `inst/include/` ends in `.h`**
+  (Writing R Extensions; CRAN): never `.inc`, `.hpp`, `.hh`, `.ipp` or `.tcc`,
+  even for a C++-only file, a body `#include`d into one translation unit, or a
+  file generated at configure time (`src/implicit_euler_rxode2.h`).  Give it an
+  include guard.  The `HEADERS` list in `src/Makevars` is built from `src/*.h`,
+  and CodeFactor, `test-mem-alloc-tags.R` and `check-protect.sh` see only
+  `.c`/`.cpp`/`.h`, so any other extension also escapes their checks.
 - **Never write raw `PROTECT()`/`UNPROTECT()` (or `Rf_protect`/`Rf_unprotect`)
   in C or C++.** CI fails on it (`.github/scripts/check-protect.sh`, run it
   locally before pushing); this includes one-line fixes to existing code.
@@ -397,7 +404,8 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
   rxode2's struct headers.
 
 > [!IMPORTANT]
-> - Never put linCmt entries in `_rxode2_rxode2Ptr`.
+> - Never put linCmt kernel entries in `_rxode2_rxode2Ptr`; only accessors
+>   rxode2lincmt reads from rxode2 go there (see below).
 > - Both tables and the X-macro field list are APPEND-ONLY and never validated
 >   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter).
 > - Never add a row to `RXLC_HOST_FIELDS` or `RXLC_HOST_FNS` after an
@@ -408,7 +416,7 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
 >   appended to rxode2's own pointer table (`_rxode2_rxode2Ptr()`), which
 >   rxode2lincmt reads in `.rxode2lincmtIniHost()` through `.rxode2ptrs()` when
 >   the table is long enough, falling back otherwise (as slot 117,
->   `rxode2IndSolveThread`, does).  Never rename or retype a field the list
+>   `rxode2IndSolveThread`, and the carry slots 118-120 do).  Never rename or retype a field the list
 >   names (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
 > - Memory rxode2lincmt allocates is freed only through `_p_linCmtFreeInd` /
 >   `_p_linCmtBindFree`; thread slots come only from `rxode2LinCmtThread`

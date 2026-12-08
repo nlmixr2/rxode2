@@ -49,6 +49,7 @@ gammapInva(1:3, 1:3 / 3.1)
 \seealso{
 Other Special functions:
 \code{\link[=boxCox]{boxCox()}},
+\code{\link[=crossTime]{crossTime()}},
 \code{\link[=delay]{delay()}},
 \code{\link[=erf]{erf()}},
 \code{\link[=etaBoxCox]{etaBoxCox()}},

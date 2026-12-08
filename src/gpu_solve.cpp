@@ -24,18 +24,24 @@ extern "C" void setRxThreadId(int id);
 extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
 extern "C" double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 
-// rxg_host_round() of the model's host library (rxode2gpu/rxg_host.h)
-typedef void (*rxGpuHostRound_t)(int *n, int *nthreads, double *y, double *rd,
-                                 int *ri, double *p0, double *p1, double *pl,
-                                 double *ir, int *on, double *ad, int *ai,
-                                 double *hs, double *hrec, double *od, int *oi);
+// The request rows and host state the model's host library
+// (rxode2gpu/rxg_host.h) takes, in its order: the parameters, and the
+// arguments from a request q and host state st.
+#define RXG_HOST_PARAMS                                                     \
+  double *y, double *rd, int *ri, double *p0, double *p1, double *pl,       \
+    double *ir, int *on, double *ad, int *ai, double *hs, double *hrec,     \
+    double *od, int *oi
+#define RXG_HOST_ARGS(q, st)                                                \
+  (q).y.data(), (q).rd.data(), (q).ri.data(), (q).p0.data(), (q).p1.data(), \
+    (q).pl.data(), (q).ir.data(), (q).on.data(), (st).ad.data(),            \
+    (st).ai.data(), (st).hs.data(), (st).hrec.data(),                       \
+    rxGpuSolveCfg.od.data(), rxGpuSolveCfg.oi.data()
+
+// rxg_host_round() of the model's host library
+typedef void (*rxGpuHostRound_t)(int *n, int *nthreads, RXG_HOST_PARAMS);
 
 // rxg_host_timeline() of the model's host library: n subjects' timelines
-typedef void (*rxGpuHostTimeline_t)(int *n, int *nthreads, int *off, double *y,
-                                    double *rd, int *ri, double *p0, double *p1,
-                                    double *pl, double *ir, int *on, double *ad,
-                                    int *ai, double *hs, double *hrec, double *od,
-                                    int *oi);
+typedef void (*rxGpuHostTimeline_t)(int *n, int *nthreads, int *off, RXG_HOST_PARAMS);
 
 // The request layout of rxode2gpu/rxg_round.h
 #define RXGS_RD_T0 0
@@ -327,11 +333,7 @@ static int rxGpuHostOne(rxGpuReq &q, rxGpuHostState &st, double *yp,
                         int neq, double *h) {
   const int *d = rxGpuSolveCfg.dims;
   int n = 1, nt = 1;
-  rxGpuSolveCfg.round(&n, &nt, q.y.data(), q.rd.data(), q.ri.data(),
-                      q.p0.data(), q.p1.data(), q.pl.data(), q.ir.data(),
-                      q.on.data(), st.ad.data(), st.ai.data(), st.hs.data(),
-                      st.hrec.data(), rxGpuSolveCfg.od.data(),
-                      rxGpuSolveCfg.oi.data());
+  rxGpuSolveCfg.round(&n, &nt, RXG_HOST_ARGS(q, st));
   if (neq > d[RXG_D_NEQ1]) neq = d[RXG_D_NEQ1];
   for (int j = 0; j < neq; j++) yp[j] = q.y[j];
   if (h != NULL) *h = q.rd[RXGS_RD_H];
@@ -429,26 +431,6 @@ static int rxGpuStInit(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
   return RXGA_NEXT;
 }
 
-// re-sort the rest of the timeline from record i after modeled times moved
-static void rxGpuResort(rx_solving_options_ind *ind, int i) {
-  double *_rtime = ind->timeThread;
-  for (int _j = i; _j < ind->n_all_times; _j++) {
-    int _raw = ind->ix[_j];
-    int _evid = getEvid(ind, _raw);
-    if (_evid >= 10 && _evid <= 99) {
-      _rtime[_raw] = ind->mtime[_evid - 10];
-    } else if (!isObs(_evid)) {
-      int _wh, _cmt, _wh100, _whI, _wh0;
-      getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-      if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-        _rtime[_raw] = getAllTimes(ind, _raw);
-      }
-    }
-  }
-  reSortMainTimeline(ind, i);
-  ind->mainSorted = 1;
-}
-
 static int rxGpuStTop(rx_solving_options *op, rxGpuSub *s,
                       rx_solving_options_ind *ind) {
   if (s->i >= ind->n_all_times) {
@@ -458,7 +440,7 @@ static int rxGpuStTop(rx_solving_options *op, rxGpuSub *s,
   int i = s->i;
   ind->idx = i;
   ind->linSS = 0;
-  if (ind->mainSorted == 0) rxGpuResort(ind, i);
+  if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
   _growSolveIfNeeded(ind, op, i, 1);
   s->yp = getSolve(i);
   s->xout = ind->timeThread[ind->ix[i]];
@@ -508,16 +490,8 @@ static void rxGpuStResult(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
 
 static void rxGpuStExtraEv(rxGpuSub *s, rx_solving_options_ind *ind) {
   if (!s->bad) {
-    int idx = ind->idx;
-    int ixds = ind->ixds;
-    int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-    ind->idx = -1 - trueIdx;
-    handle_evid(ind->extraDoseEvid[trueIdx], s->neq[0], ind->BadDose,
-                ind->InfusionRate, ind->dose, s->yp, s->xout, s->neq[1], ind);
+    rxApplyNextExtraDose(ind, s->neq, s->yp, s->xout);
     s->istate = 1;
-    ind->ixds = ixds;
-    ind->idx = idx;
-    ind->idxExtra++;
     s->xp = ind->extraDoseNewXout;
   }
   s->st = RXGS_EXTRA;
@@ -548,10 +522,9 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
     handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, s->yp,
              s->xout, s->xp, ind->id, &(s->i), ind->n_all_times,
              &(s->istate), op, ind, update_inis, NULL);
-    if (ind->wh0 == EVID0_OFF) {
-      ind->solve[ind->cmt] = op->inits[ind->cmt];
-    }
-    if (rx->istateReset) s->istate = 1;
+    // the event changed the state or the right-hand side, so the integrator
+    // restarts here
+    s->istate = 1;
     s->xp = s->xout;
   }
 }
@@ -809,12 +782,7 @@ static int rxGpuTlLaunch(rxGpuWork &w, int m, int rows, int threads) {
                            tl.rd.data(), tl.ri.data(), tl.p0.data(), tl.p1.data(),
                            tl.pl.data(), tl.ir.data(), tl.on.data()) != 0;
   }
-  rxGpuHostState &hst = w.st;
-  rxGpuSolveCfg.timeline(&m, &threads, w.off.data(), tl.y.data(), tl.rd.data(),
-                         tl.ri.data(), tl.p0.data(), tl.p1.data(), tl.pl.data(),
-                         tl.ir.data(), tl.on.data(), hst.ad.data(), hst.ai.data(),
-                         hst.hs.data(), hst.hrec.data(), rxGpuSolveCfg.od.data(),
-                         rxGpuSolveCfg.oi.data());
+  rxGpuSolveCfg.timeline(&m, &threads, w.off.data(), RXG_HOST_ARGS(tl, w.st));
   return 0;
 }
 
@@ -1002,12 +970,7 @@ static int rxGpuRunRound(rxGpuWork &w, rxGpuReq &q, int n, int threads) {
                         q.ri.data(), q.p0.data(), q.p1.data(), q.pl.data(),
                         q.ir.data(), q.on.data()) != 0;
   }
-  rxGpuHostState &hst = w.st;
-  rxGpuSolveCfg.round(&n, &threads, q.y.data(), q.rd.data(), q.ri.data(),
-                      q.p0.data(), q.p1.data(), q.pl.data(), q.ir.data(),
-                      q.on.data(), hst.ad.data(), hst.ai.data(), hst.hs.data(),
-                      hst.hrec.data(), rxGpuSolveCfg.od.data(),
-                      rxGpuSolveCfg.oi.data());
+  rxGpuSolveCfg.round(&n, &threads, RXG_HOST_ARGS(q, w.st));
   return 0;
 }
 

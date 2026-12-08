@@ -23,9 +23,13 @@
 #define RXG_NDLY 0
 #endif
 #ifndef RXG_NPRE
-#define RXG_NPRE 0 // lines rxg_pre() computes once per interval
+#define RXG_NPRE 0 // values rxg_pre() computes once per interval
+#endif
+#ifndef RXG_NPREU
+#define RXG_NPREU 0 // the model units they come from
 #endif
 #define RXG_NPRE1 (RXG_NPRE > 0 ? RXG_NPRE : 1)
+#define RXG_NPREU1 (RXG_NPREU > 0 ? RXG_NPREU : 1)
 #define RXG_NDLY1 (RXG_NDLY > 0 ? RXG_NDLY : 1)
 // Degree of the history interpolant: 7 for vern76, 4 otherwise
 #ifndef RXG_HDEG
@@ -73,9 +77,14 @@ typedef struct rxg_ctx {
   double lambda, yj;    // transform-both-sides values (rx_lambda_, rx_yj_)
   double logitHi, logitLow; // (rx_hi_, rx_low_)
   rxg_hist *hist;       // delay() history (models with delay() only)
-  double pre[RXG_NPRE1]; // rxg_pre() values, read when preOk
-  int preOk;
+  double pre[RXG_NPRE1]; // rxg_pre() values; a unit's are read when preOk[unit]
+  int preOk[RXG_NPREU1];
 } rxg_ctx;
+
+// every unit computes its own values
+RXG_FN void rxg_preOff(rxg_ctx *c) {
+  for (int k = 0; k < RXG_NPREU1; k++) c->preOk[k] = 0;
+}
 
 #define _IR (_rxg->ir)
 #define _ON (_rxg->on)

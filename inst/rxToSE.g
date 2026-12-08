@@ -16,6 +16,15 @@ translation_unit : expression ;
 
 expression : or_expression ;
 
+// Levels follow R's precedence, loosest first: | ||, & &&, !, comparisons
+// (not chained: R rejects a == b == c), + -, * /, %%, unary - +, ^.
+//
+// R's `!` takes everything binding tighter than & and |, so a right operand
+// that is a `!` swallows the rest of the comparison: a + !b == c is
+// a + !(b == c).  The *_open productions are those ending in such a `!`;
+// nothing binding tighter than & may follow one, which keeps the grammar
+// unambiguous.
+
 or_expression
   : or_expression '||' and_expression
   | or_expression '|' and_expression
@@ -23,14 +32,23 @@ or_expression
   ;
 
 and_expression
-  : and_expression '&&' rel_expression
-  | and_expression '&' rel_expression
-  | rel_expression
+  : and_expression '&&' not_expression
+  | and_expression '&' not_expression
+  | not_expression
   ;
 
+not_expression : rel_expression | rel_open ;
+
+bang_expression : '!' not_expression ;
+
 rel_expression
-  : rel_expression rel_op add_expression
+  : add_expression rel_op add_expression
   | add_expression
+  ;
+
+rel_open
+  : add_expression rel_op add_open
+  | add_open
   ;
 
 rel_op : '==' | '!=' | '<=' | '>=' | '<' | '>' ;
@@ -41,18 +59,45 @@ add_expression
   | mul_expression
   ;
 
+add_open
+  : add_expression '+' mul_open
+  | add_expression '-' mul_open
+  | mul_open
+  ;
+
 mul_expression
-  : mul_expression '*' unary_expression
-  | mul_expression '/' unary_expression
-  | mul_expression '%%' unary_expression
+  : mul_expression '*' mod_expression
+  | mul_expression '/' mod_expression
+  | mod_expression
+  ;
+
+mul_open
+  : mul_expression '*' mod_open
+  | mul_expression '/' mod_open
+  | mod_open
+  ;
+
+mod_expression
+  : mod_expression '%%' unary_expression
   | unary_expression
+  ;
+
+mod_open
+  : mod_expression '%%' unary_open
+  | unary_open
   ;
 
 unary_expression
   : '-' unary_expression
   | '+' unary_expression
-  | '!' unary_expression
   | power_expression
+  ;
+
+unary_open
+  : '-' unary_open
+  | '+' unary_open
+  | power_open
+  | bang_expression
   ;
 
 // right associative through unary_expression, so a^-b parses
@@ -60,6 +105,11 @@ power_expression
   : primary_expression '**' unary_expression
   | primary_expression '^' unary_expression
   | primary_expression
+  ;
+
+power_open
+  : primary_expression '**' unary_open
+  | primary_expression '^' unary_open
   ;
 
 primary_expression

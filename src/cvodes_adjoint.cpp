@@ -426,8 +426,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // seq: forward processing order; y: offset in evY of the primal just after
   // this event's own jump (-1: none), so same-time events see their own state;
   // an additive bolus (type 0, factor = raw amt) follows it with its
-  // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F.
-  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; };
+  // vector-field jump F(y+)-F(y-); raw: a rate() off boundary's dose before F,
+  // or a replace's or multiply's value before F; pre: a multiply's y[cmt]-.
+  struct cvEvent { double t; int cmt; int type; double factor; int seq; int y; double raw; double pre; };
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
@@ -459,24 +460,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -559,11 +543,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
           if (_cmt >= 0 && _cmt < nBase) {
-            if (_whI == EVIDF_REPLACE) {
-              evJumps.push_back({xout, _cmt, 5, 0.0, seq, -1});
-            } else if (_whI == EVIDF_MULT) {
-              evJumps.push_back({xout, _cmt, 6,
-                getAmt(ind, ind->id, _cmt, getDoseIndex(ind, ind->idx), xout, yp), seq, -1});
+            if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
+              // the value F*raw: its f() term needs dF at the post-event primal
+              if (op->adjDfOff >= 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
+              double _raw = getDoseIndex(ind, ind->idx);
+              double _a = (_whI == EVIDF_MULT) ? getAmt(ind, ind->id, _cmt, _raw, xout, yp) : 0.0;
+              evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, _a, seq, _yOff, _raw, yp[_cmt]});
             } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
               // additive bolus: record the (lagged) dose time and raw amount so the
               // backward can add the modeled-F dual mu += amt*dF/dtheta*lambda_c and
@@ -611,15 +596,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) {
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
         didEvent = 1;
       }
       // state jumps of a dose (not a steady state, which rebuilds the history)
-      if (recJumps && didEvent && _evNow != 3 && isDose(_evNow) && !rxDelayIsSSDose(ind)) {
+      if (recJumps && didEvent && isCmtDose(_evNow) && !rxDelayIsSSDose(ind)) {
         int _wh, _cmt, _wh100, _whI, _wh0;
         getWh(_evNow, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         for (int c = 0; c < nBase; ++c)
@@ -818,9 +800,23 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           tCur = te;
         }
         int c = evJumps[segEv[s]].cmt; int ty = evJumps[segEv[s]].type;
-        if (ty == 5) NV_Ith_S(B, c) = 0.0;                             // replace
-        else if (ty == 6) NV_Ith_S(B, c) *= evJumps[segEv[s]].factor;  // multiply
-        else if (ty == 0) {                                            // additive bolus duals
+        if (ty == 5 || ty == 6) {                                      // replace, multiply
+          // value v = F*raw: mu += lambda_c * dv/dtheta (raw*dF/dtheta, times
+          // y_c- for a multiply), then lambda_c := 0 or *= F*raw
+          const cvEvent &ev = evJumps[segEv[s]];
+          if (op->adjDfOff >= 0 && ev.y >= 0) {
+            double *yq = bu.yq.data(), *A = bu.A.data();
+            std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
+            for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
+            for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
+            calc_lhs(cSub, (double)te, A, ind->lhs);
+            const double *dFp = &ind->lhs[op->adjDfOff];
+            double sc = (ty == 6 ? ev.pre : 1.0) * ev.raw * NV_Ith_S(B, c);
+            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += sc * dFp[c * np + p];
+          }
+          if (ty == 5) NV_Ith_S(B, c) = 0.0;
+          else NV_Ith_S(B, c) *= ev.factor;
+        } else if (ty == 0) {                                            // additive bolus duals
           // dF/dtheta and dlag at the primal just after this dose; lambda
           // unchanged (dPhi/dy=I).  factor = raw amt.
           double *yq = bu.yq.data(), *A = bu.A.data();
@@ -1004,7 +1000,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
 extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solveid,
                                 int *neq, t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
-  clock_t tclk = clock();
+  double tclk = rxSolveClock();
   neq[1] = solveid; // subject id, not an rx->ordId position
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   neq[0] = rxEffNeq(ind, op);
@@ -1024,7 +1020,7 @@ extern "C" void ind_cvodesadj_0(rx_solve *rx, rx_solving_options *op, int solvei
     int _i = 0; badSolveExit(_i); (void)_i;
   }
   SUNContext_Free(&sunctx);
-  ind->solveTime += ((double)(clock() - tclk)) / CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - tclk;
 }
 
 extern "C" void ind_cvodesadj(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis) {

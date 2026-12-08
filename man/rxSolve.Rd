@@ -221,6 +221,7 @@ rxSolve(
   priorOmega = NULL,
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
+  compileCores = NULL,
   envir = parent.frame()
 )
 
@@ -835,8 +836,9 @@ and `maxsteps`.
 
 \item{hmax}{The maximum absolute step size allowed.  When
 \code{hmax=NA} (default), uses the average difference +
-hmaxSd*sd in times and sampling events. The \code{hmaxSd} is a user
-specified parameter and which defaults to zero.  When
+hmaxSd*sd in times and sampling events of each subject, so a
+subject's solution does not depend on the other subjects in the data.
+The \code{hmaxSd} is a user specified parameter and which defaults to zero.  When
 \code{hmax=NULL} rxode2 uses the maximum difference in times in
 your sampling and events.  The value 0 is equivalent to infinite
 maximum absolute step size.
@@ -880,6 +882,11 @@ like NONMEM.}
 
 \item{cores}{Number of cores used in parallel ODE solving.  This
 is equivalent to calling \code{\link[=setRxThreads]{setRxThreads()}}}
+
+\item{compileCores}{Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+\code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
+so the solving and compiling cores can be set separately.}
 
 \item{covsInterpolation}{specifies the interpolation method for
 time-varying covariates. When solving ODEs it often samples
@@ -1252,12 +1259,10 @@ problems occur is considered the steady state, even though
 either \code{atol}, \code{rtol} or \code{maxSS} have not
 been achieved.}
 
-\item{istateReset}{When \code{TRUE}, reset the \code{ISTATE} variable to 1 for
-lsoda and liblsoda with doses, like \code{deSolve}, and restart the lsoda
-family (\code{liblsoda}, \code{lsoda}, \code{lsode}, \code{bdf}) at an \code{mtime()} record;
-When \code{FALSE}, do not reset the \code{ISTATE} variable with doses or at
-\code{mtime()} records, so a time window that starts at an \code{mtime()}
-record can be stepped over.}
+\item{istateReset}{Deprecated and ignored.  Solvers always restart
+their integrator after a dose, an infusion start or stop, a reset,
+replace or multiply (\code{evid} 3 to 6) and at an \code{mtime()} record, like
+\code{deSolve}; \code{istateReset = FALSE} warns and is treated as \code{TRUE}.}
 
 \item{subsetNonmem}{subset to NONMEM compatible EVIDs only.  By
 default \code{TRUE}.}
@@ -1553,8 +1558,10 @@ delivered: the rate read at a record holds until the next one, or with
 \code{nonmem = TRUE} the rate read with a record applies to the interval it
 ends.  A re-read rate changes the rate and moves the end of the infusion
 so the dose amount is kept.  Steady-state doses, doses added while
-solving, event sensitivities and the adjoint always keep the rate of the
-dose.}
+solving and event sensitivities always keep the rate of the dose.  The
+adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+rate can change (it reads time, a state, \code{newind}, a covariate or a statement
+that does) and the data request a modeled rate, unless \code{rateAtDoseTime = TRUE}.}
 
 \item{durAtDoseTime}{Boolean that when \code{TRUE} keeps a modeled duration
 (\code{dur()}, \code{RATE = -2}) at the value read at its dose.  When \code{FALSE} it is
@@ -1800,8 +1807,11 @@ Available choices and when to use them:
 \item \code{"dense"} (default) -- Direct LU factorization of the full Jacobian.
 Best for small to medium systems (typically fewer than ~50 compartments).
 Requires \code{O(n^2)} storage and \code{O(n^3)} work per Newton iteration.
-\item \code{"band"} -- Currently aliases to \code{"dense"}.  Kept for compatibility
-until rxode2 can determine model bandwidth safely during solve setup.
+\item \code{"band"} -- Banded LU factorization, with the bandwidth taken from
+which states each \code{d/dt()} depends on (through the model's
+assignments).  Suited to method-of-lines PDE models (see \code{rxPde()}),
+whose Jacobian is banded; falls back to \code{"dense"} when the band is as
+wide as the system.
 \item \code{"gmres"} -- Generalized Minimal Residual iterative Krylov solver.
 Avoids explicit Jacobian formation, making it practical for large stiff
 systems (tens to hundreds of compartments) where LU factorization would
@@ -1905,11 +1915,13 @@ event table has.}
 
 \item{chunkSize}{Integer; number of subjects per chunk when \code{file} is
 set. If \code{NULL} (default), the chunk size is auto-computed from available
-free RAM using \code{rxMemoryEstimate()}.}
+free RAM using \code{rxMemoryEstimate()}; with \code{parallel = n} that RAM is
+shared among the \code{n} daemons, less a per-daemon session overhead.}
 
 \item{parallel}{Integer; number of \code{mirai} daemons to use for parallel
 chunk solving when \code{file} is set. \code{0L} (default) uses serial solving.
-Requires the \code{mirai} package.}
+Requires the \code{mirai} package.  Each daemon holds a chunk at once, so an
+automatic \code{chunkSize} is sized for \code{1/n} of the free RAM.}
 
 \item{zeroVarParamHandle}{Determines what happens when \code{params}
 supplies a value for an omega/sigma item whose variance is zero
@@ -2065,6 +2077,30 @@ handling options, rxode2's numerical stability options, rxode2's
 output options, and finally internal rxode2 options or compatibility
 options.
 }
+\section{Failed subjects}{
+
+
+A subject the solver cannot finish (for example a step it cannot take,
+\code{maxsteps} exceeded, or a state that becomes non-finite) has \code{NA} for its
+states, and anything computed from them, in every row, and \code{rxSolve()} warns
+"some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+converge the inductive linearization" for \code{method = "indLin"}). This needs
+an \code{id}, \code{sim.id} or \code{resetno} column in the output to say which subject
+failed; even when every subject fails it is a warning. When the output has
+no such column (one subject, one simulation and no reset that restarts
+time) the failure is an error, "could not solve the system" ("inductive
+linearization did not converge" for \code{method = "indLin"}). Some failures are
+errors with or without these columns: a modeled \code{alag()}, \code{rate()}, \code{dur()}
+or \code{f()} that gives \code{NA}, a model \code{method = "vv"} cannot integrate, more
+than \code{maxExtra} \code{evid_()} pushes, and a duration given with a steady-state
+infusion. The per-subject reasons are printed before the warning or error,
+unless the most recent \code{rxode2()} compile ran under \code{\link[=suppressMessages]{suppressMessages()}}.
+There is no option to return \code{NA} rows for a lone subject; solve it together
+with a second subject (for example two rows of \code{params}) and keep its rows,
+or catch the error with \code{\link[=tryCatch]{tryCatch()}}. A package solving through rxode2's C
+interface gets the same answer from \code{rxDfSolveRefused()}.
+}
+
 \examples{
 \donttest{
 mod <- function() {

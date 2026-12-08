@@ -19,6 +19,7 @@ extern "C" {
 #include "rxThreadData.h"
 #include "rxode2lincmtLink.h"
 #include "solveDiag.h"
+#include "rxDrawTape.h"
 
 void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
 // rxSolve(resetCancelsPending=) (rxData.cpp)
@@ -123,14 +124,26 @@ extern "C" void cvode_solveWith1Pt(int *neq, double *yp, double *xp_ptr, double 
   extern double maxAtolRtolFactor;
 
 
+  // The subject's evaluated linCmt() initial amounts (cmt(0) may depend on
+  // its parameters and covariates), from a state x right after u_inis() and
+  // before any dose: rxode2lincmt's per-origin decomposition keeps them out of
+  // the doses (ind->linCmtIni).
+  static inline void linCmtIniSet(rx_solving_options_ind *ind,
+                                  rx_solving_options *op, const double *x) {
+    if (op->numLin <= 0) return;
+    for (int j = 0; j < RX_LINCMT_ORIGIN_MAX; ++j) {
+      ind->linCmtIni[j] = (j < op->numLin && x != NULL) ? x[op->linOffset + j] : 0.0;
+    }
+  }
+
   // Forget every dose the per-origin decomposition of the linCmt() amounts
   // has attributed (linCmtB which1 = -9/-10, src/linCmt.cpp), so the next
   // advance starts from a system nothing has been given yet.  Both callers
   // mean exactly that: a fresh subject, and an EVID 3 reset, which
-  // re-establishes the compartments from op->inits -- initial conditions,
-  // not a dose, and so not something a delay moves.  Clearing `seeded` is
-  // what tells that first advance to subtract op->inits rather than book it
-  // as a phantom dose.
+  // re-establishes the compartments from cmt(0) -- initial conditions, not a
+  // dose, and so not something a delay moves.  Clearing `seeded` is what
+  // tells that first advance to subtract the initial amounts
+  // (ind->linCmtIni) rather than book them as a phantom dose.
   // The subject's solve starts: its subject-level values are recomputed on the
 // model's first call (#1726).
 extern "C" void rxSubjConstClear(rx_solving_options_ind *ind);
@@ -201,6 +214,25 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     }
     pushIgnoredDose(l, ind);
   }
+  // tend(): the largest record time of the subject as given.  Modeled
+  // infusion stops (moved in place by updateDur()), mtime records (placed
+  // by the model) and the hidden evid 9 start record are skipped.
+  static inline void iniSubjectTend(rx_solving_options_ind *ind) {
+    double tend = NA_REAL;
+    for (int i = 0; i < ind->n_all_times_orig; ++i) {
+      int evid = ind->evid[i];
+      if (evid == 9 || (evid >= 10 && evid <= 99)) continue;
+      if (evid >= 100) {
+        int wh, cmt, wh100, whI, wh0;
+        getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+        if (whI == EVIDF_MODEL_DUR_OFF || whI == EVIDF_MODEL_RATE_OFF) continue;
+      }
+      double t = ind->all_times[i];
+      if (ISNAN(t)) continue;
+      if (ISNAN(tend) || t > tend) tend = t;
+    }
+    ind->tend = tend;
+  }
   // Final dose-tracking reset and sort of iniSubject()
   static inline void iniSubjectFinish(int inLhs, int ncmt,
                                       rx_solving_options_ind *ind,
@@ -245,7 +277,11 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     ind->linSSbolusCmt=0;
     ind->linCmtAlast = NULL;
     ind->ssTime = NA_REAL;
+    // before u_inis() and mtime(), which may read tend(); the output pass
+    // keeps the solve pass's value (tte re-times records in place)
+    if (inLhs == 0 || op->neq == 0 || ISNAN(ind->tend)) iniSubjectTend(ind);
     _setIndPointersByThread(ind);
+    if (_rxEsActive) _esSSClear(0); // no armed ss dose of the last subject
     // This individual's sticky tolerance factor, applied to the thread-local
     // tolerance arrays.  Derived from the solve's base tolerances
     // (op->atol2 ...) rather than from what the arrays hold: they belong to
@@ -264,6 +300,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 			ind->llikSave[i] = 0.0;
 		}
 		ind->ixds = ind->idx = ind->_update_par_ptr_in = 0; // reset dosing
+    ind->covSeen = ind->covSame = 0; // constant-covariate scan
     ind->nPushedExtra = 0; // reset per-solve evid_() push counter
     // Reset n_all_times to the original event-table size for the ODE solve
     // pass.  _rxPushDose() grows n_all_times during the solve; the LHS output
@@ -271,11 +308,16 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     // interleave with original observations are not silently dropped.
     if (inLhs == 0) ind->n_all_times = ind->n_all_times_orig;
 		ind->id=solveid;
+    // In-model draws are kept from the solve pass to the output pass; a solve
+    // (or an output pass with no solve before it) starts a fresh tape.
+    if (inLhs == 0 || op->neq == 0) rxDrawTapeReset(ind);
+    else rxDrawKeyClear(ind);
     // A solve's failure marks are its own: nothing else clears them between two
     // solves of one subject (nlmixr2est solves a subject again on the same ind)
     if (inLhs == 0 && ind->rc != NULL) {
       ind->rc[0] = 0;
       ind->err = 0;
+      ind->errExt = 0;
     }
     // AutoSwitch state is per subject solve.  It lives here rather than in
     // setupRxInd() because op (and therefore the autoSwitch* controls) is only
@@ -305,6 +347,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     if (ind->esPendingJump != NULL) {
       memset(ind->esPendingJump, 0, rxEffNeq(ind, op)*sizeof(double));
     }
+    if (ind->esTlS != NULL) memset(ind->esTlS, 0, (size_t)ind->esTlSCap*sizeof(double));
 		// neq[0] = op->neq
     int ncmt = (op->neq + op->extraCmt);
 		for (int j = ncmt; j--;) {
@@ -334,13 +377,21 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // predNeq, so writing op->neq doubles into slot 0 would clobber the
         // start of slot 1 (which sits at offset predNeq, not op->neq).
         if (inLhs == 0) memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
+        rxDrawKeySet(ind, -1, RX_DRAW_INIS);
         u_inis(solveid, ind->solve); // Update initial conditions @ current time
+        rxDrawKeyClear(ind);
         ind->isIni = 0;
       } else if (rx->nMtime && inLhs == 0 && op->neq > 0) {
         // No u_inis but state-dep mtime needs initial values in ind->solve
         memcpy(ind->solve, op->inits, rxEffNeq(ind, op)*sizeof(double));
       }
 		}
+    // The linCmt() initial amounts, as evaluated for this subject; kept for
+    // the lhs pass, which does not re-run u_inis().
+    if (inLhs == 0) {
+      linCmtIniSet(ind, op, (u_inis != NULL || (rx->nMtime && op->neq > 0)) ?
+                   ind->solve : op->inits);
+    }
     // delay() pre-history is the evaluated x(0), not the literal op->inits
     // (rxode2#1441); slot 0 holds it now, before handle_evid adds any dose.
     if (inLhs == 0) {
@@ -398,6 +449,8 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // ODE solve pass (inLhs==0) or LHS-only model (neq==0): initialise mtime.
         // Compute mtime with actual initial state -> mtime_init[k].
         double *_initState = (inLhs == 0 && op->neq > 0) ? ind->solve : op->inits;
+        // every evaluation of mtime() reuses the subject's same draws
+        rxDrawKeySet(ind, -1, RX_DRAW_MTIME);
         if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, ind->mtime, _initState);
 
         // Compute mtime with zero state -> base (state-independent) time mtime_base[k].
@@ -408,6 +461,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         // If base > init (e.g. negative initial offset shifts event earlier), keep init
         // so the event fires at the correct earlier time (old behaviour preserved).
         double _baseMtime[90];
+        rxDrawKeySet(ind, -1, RX_DRAW_MTIME); // replay from the first draw
         if (op->neq > 0) {
           double *_zeroState = new double[op->neq]();  // zero-initialised
           if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, _baseMtime, _zeroState);
@@ -415,6 +469,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
         } else {
           if (ind->fns && ind->fns->mtime) ind->fns->mtime(solveid, _baseMtime, _initState);
         }
+        rxDrawKeyClear(ind);
         std::fill_n(ind->mtime0, rx->nMtime, R_NegInf);
         for (int k = 0; k < rx->nMtime; k++) {
           if (_baseMtime[k] <= ind->mtime[k]) {
@@ -482,7 +537,7 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     cancelRunningInfusionStops(ind, rx, op, ind->idx, neq[0], -1);
     cancelPendingPriorDoses(ind, rx, op, ind->idx, neq[0]);
     // the modeled steady-state off these mark was cancelled with the rest
-    if (_rxEsActive) { _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; }
+    if (_rxEsActive) _esSSClear(0);
     resetInfusionRatesAndOn(ind, neq[0]);
     cancelInfusionsThatHaveStarted(ind, neq[1], *xout);
     cancelPendingDoses(ind, neq[1]);
@@ -491,15 +546,20 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
     // it (rxode2#1587); _inis() would otherwise reload them at t = 0
     _update_par_ptr(NA_REAL, neq[1], rx, ind->idx);
     ind->_update_par_ptr_in = 1;
+    rxDrawKeySet(ind, ind->ix[ind->idx], RX_DRAW_INIS);
     u_inis(neq[1], yp);
+    rxDrawKeyClear(ind);
     ind->_update_par_ptr_in = 0;
-    if (rx->istateReset) *idid = 1;
+    // the state was reset, so the integrator restarts
+    *idid = 1;
     *xout -= rx->maxShift;
     *xp = *xout;
     ind->linCmtAlast = yp ;
+    linCmtIniSet(ind, op, yp);
     linCmtOriginReset(ind);
     ind->ixds++;
     resetDoseTracking(ind, op);
+    _esTlReset(ind, neq[0]);
   }
 
 #if defined(__cplusplus)
@@ -509,6 +569,12 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
 // observation (0) or the time-0 placeholder (9).  An mtime() record (10-99)
 // or an evid 2 record can mark a model-time or right-hand-side discontinuity,
 // so the step restarts there as it does at a dose.
+// The subject's own maximum step (hmax=NA: its mean time difference +
+// hmaxSd*sd), 0 for no limit; never a dataset-wide value (#2120).
+static inline double rxIndHmax(const rx_solving_options_ind *ind) {
+  return (ind->HMAX > 0.0 && std::isfinite(ind->HMAX)) ? ind->HMAX : 0.0;
+}
+
 static inline bool rxKeepsStep(int evid) { return evid == 0 || evid == 9; }
 
 // The kept step, within [hmin, hmax] (a bound <= 0 is no bound).

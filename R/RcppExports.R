@@ -101,7 +101,7 @@ omegaListRse <- function(omegaIn) {
 
 #' Set the CVODE linear solver
 #'
-#' @param type Integer: 1=dense (default), 2=band (currently aliases to dense),
+#' @param type Integer: 1=dense (default), 2=band (dense when the bandwidth is unknown),
 #'   3=gmres, 4=bicgstab, 5=tfqmr
 #' @return NULL (invisibly)
 #' @export
@@ -1211,18 +1211,38 @@ rxMemoryComponents_ <- function(neq, stateSize, nlhs, npars, neta, neps, ncov, n
 #' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
 #' sized by the recorded period's steps, which take the heap.  Also reports
 #' \code{adjointSsState}, the per-thread heap copy of the state right after a
-#' steady-state dose (\code{neq} doubles per thread).
+#' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
+#' seeded sweep's per-thread state copies and work (0: a downstream caller turns
+#' them on and they do not scale with the solve).
 #'
 #' @param neq Number of ODE states (\code{op->neq}).
 #' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
 #' @param np Number of sensitivity parameters (\code{op->adjNp}).
 #' @param cores Number of parallel OMP threads.
 #' @param maxAllTimes Maximum events for any single subject.
-#' @return Named numeric vector with \code{adjointWork} and
-#'   \code{adjointSsState} bytes.
+#' @return Named numeric vector with \code{adjointWork},
+#'   \code{adjointSsState} and \code{adjointSweep} bytes.
 #' @noRd
 rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
     .Call(`_rxode2_rxMemoryAdjointComponents_`, neq, nBase, np, cores, maxAllTimes)
+}
+
+#' Report the bytes of ros4's per-thread stepper scratch
+#'
+#' \code{rxRosenbrock4} (\code{src/ros4block.h}), used when ros4 is the method
+#' or the stiff secondary of a composite (\code{"dop853+ros4"}): per thread,
+#' two live steppers (the controller's and the copy the adaptive driver or the
+#' dense stepper holds), each with the neq x neq Jacobian, 13 neq-vectors and
+#' the permutation, plus the block solve's bn x bn LU (bn <= neq/2) and the
+#' entries left of the diagonal blocks (at most neq^2/2, a double and an index
+#' each).
+#'
+#' @param neq Number of ODE states, sensitivities included.
+#' @param cores Number of parallel OMP threads.
+#' @return Named numeric vector with \code{ros4Work} bytes.
+#' @noRd
+rxMemoryRos4Components_ <- function(neq, cores) {
+    .Call(`_rxode2_rxMemoryRos4Components_`, neq, cores)
 }
 
 #' Report the byte sizes of the spline/pchip covariate knot buffers
@@ -1237,6 +1257,35 @@ rxMemoryAdjointComponents_ <- function(neq, nBase, np, cores, maxAllTimes) {
 #' @noRd
 rxMemorySplineCovComponents_ <- function(ncov, nallTotal) {
     .Call(`_rxode2_rxMemorySplineCovComponents_`, ncov, nallTotal)
+}
+
+#' Report the bytes of the per-subject random-draw tapes
+#'
+#' A model that makes random draws (\code{rxnorm()} ...) keeps each subject's
+#' solve-pass draws for the output pass (rxode2#1812), sized by
+#' \code{rxDrawTapeBytes()} in \code{src/rxthreefry.cpp}.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nallTotal Records of one simulation.
+#' @return Named numeric vector with \code{drawTape} bytes.
+#' @noRd
+rxMemoryDrawTapeComponents_ <- function(nsub, nsim, nallTotal) {
+    .Call(`_rxode2_rxMemoryDrawTapeComponents_`, nsub, nsim, nallTotal)
+}
+
+#' Report the bytes of the per-subject crossTime()/crossValue() state
+#'
+#' One \code{rxCrossState} per subject, simulation and crossing, sized by
+#' \code{rxCrossAlloc()} in \code{src/cross.cpp}.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nCross Crossing call sites of the model.
+#' @return Named numeric vector with \code{crossState} bytes.
+#' @noRd
+rxMemoryCrossComponents_ <- function(nsub, nsim, nCross) {
+    .Call(`_rxode2_rxMemoryCrossComponents_`, nsub, nsim, nCross)
 }
 
 #' Report the bytes of the subject-level values region of gsolve
