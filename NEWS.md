@@ -571,6 +571,12 @@
   `radauiia5` and the discrete adjoint drivers) carried that point value across
   a whole step, so its states were off by up to 3e-3; the ends now read the
   mean.
+- A `covsInterpolation = "linear"` covariate read at a record without a value
+  of its own (an infusion's stop, a row with an `NA` covariate) took the
+  previous record's value at that time instead of the line through it.  A
+  fixed-step solve (`rk4`, `ros6`, `radauiia5` and the discrete adjoint
+  drivers) carried that value across a step, so its states were off by up to
+  1e-3; inside a step such a record is now interpolated across.
 - `liblsoda` now completes a switch between the Adams and BDF methods that it
   decides on the last step of an `lsoda()` call (the step that reaches an
   output time).  Before, the next call reset the switch flag, so the solve
