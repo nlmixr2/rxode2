@@ -288,6 +288,20 @@ rxTest({
           .nb <- .fun(.obs_times[pmin(pmax(.k + .side, 1L), length(.obs_times))])
           ifelse(!is.na(.k) & .c == .nb, .c, .cov_approx(.t, .c, .fun))
         }
+        ## A midpoint covariate at an end of the interval being integrated
+        ## takes the interval's value: the mean of the knot and its neighbor.
+        .cov_approx_mid <- function(.t, .c, .fun) {
+          .k <- match(.snap_to_obs(.t), .obs_times)
+          .n <- length(.obs_times)
+          .own <- .fun(.obs_times[pmax(.k, 1L)])
+          .lo <- (.own + .fun(.obs_times[pmax(.k - 1L, 1L)])) / 2
+          .hi <- (.own + .fun(.obs_times[pmin(.k + 1L, .n)])) / 2
+          ifelse(
+            !is.na(.k) & (abs(.c - .lo) < 1e-12 | abs(.c - .hi) < 1e-12),
+            .c,
+            .cov_approx(.t, .c, .fun)
+          )
+        }
 
         cov.lin <- approxfun(et$time, et$c, yleft = et$c[1], yright = et$c[length(cov$c)])
 
@@ -427,7 +441,7 @@ rxTest({
           f = 0.5
         )
 
-        lin.interp$c2 <- .cov_approx(lin.interp$t, lin.interp$c, cov.lin)
+        lin.interp$c2 <- .cov_approx_mid(lin.interp$t, lin.interp$c, cov.lin)
 
         test_that(paste0("midpoint Approximation similar to approxfun (", meth, ";", .homogenous, ")"), {
           expect_equal(lin.interp$c, lin.interp$c2)
@@ -458,7 +472,7 @@ rxTest({
           f = 0.5
         )
 
-        lin.interp$c2 <- .cov_approx(lin.interp$t, lin.interp$c, cov.lin)
+        lin.interp$c2 <- .cov_approx_mid(lin.interp$t, lin.interp$c, cov.lin)
 
         test_that(
           paste0(
