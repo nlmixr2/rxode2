@@ -1,0 +1,376 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  # The small-block reversal of liblsoda (method "liblsodaadj", `jac =` the Jacobian companion): the same
+  # transpose as the dense one to round-off, the seeded sweep against forward sensitivities, K sets in one
+  # pass against K single calls, thread-independence, the recorded corrector kind, and both branches of the
+  # step rule (implicit-function form / transposed as executed).
+  .mods <- list(
+    oral = list(
+      txt = "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central",
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30))
+    ),
+    three = list(
+      txt = paste(
+        "d/dt(depot) = -exp(lka)*depot",
+        "d/dt(central) = exp(lka)*depot - (exp(lcl-lv) + exp(lq-lv))*central + exp(lq-lv2)*periph",
+        "d/dt(periph) = exp(lq-lv)*central - exp(lq-lv2)*periph",
+        sep = "\n"
+      ),
+      cs = c("lka", "lcl", "lv"),
+      p = c(lka = log(1.2), lcl = log(3), lv = log(30), lq = log(2), lv2 = log(40))
+    )
+  )
+  .obs <- c(0.5, 1, 2, 4, 6, 8, 12, 16, 24)
+  .evs <- list(
+    bolus = function(i) et(amt = 100 * (1 + 0.1 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs),
+    infusion = function(i) et(amt = 100 * (1 + 0.1 * i), rate = 25, cmt = "central", ii = 12, addl = 1) |> et(.obs),
+    ss = function(i) et(amt = 100 * (1 + 0.1 * i), cmt = "depot", ii = 12, ss = 1) |> et(.obs)
+  )
+  .nsub <- 3L
+  .mkev <- function(f, nsub = .nsub) {
+    do.call(
+      rbind,
+      lapply(seq_len(nsub), function(i) {
+        .d <- as.data.frame(f(i))
+        .d$id <- i
+        .d
+      })
+    )
+  }
+  .setup <- function(md) {
+    .x <- .rxAdjointExpand(md$txt, md$cs, slots = FALSE)
+    .m <- rxode2(.x$text)
+    .jm <- .rxAdjointVjpModel(.m, .x$jacComp$text)
+    list(
+      md = md,
+      x = .x,
+      m = .m,
+      fwd = rxode2(md$txt, calcSens = md$cs),
+      jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col)
+    )
+  }
+  .cov <- function(S, K, seed = 11) {
+    set.seed(seed)
+    lapply(seq_len(K), function(k) {
+      lapply(seq_len(.nsub), function(i) matrix(rnorm(length(.obs) * S$x$ns), length(.obs), S$x$ns))
+    })
+  }
+  .run <- function(S, ev, cov, tol, dense = FALSE, ...) {
+    suppressWarnings(.rxAdjointSeeded(
+      S$m,
+      S$md$p,
+      ev,
+      NULL,
+      S$x$np,
+      method = "liblsodaadj",
+      atol = tol,
+      rtol = tol,
+      passes = list(cov),
+      jac = if (dense) NULL else S$jl,
+      ...
+    ))
+  }
+  # sum_o cover_o . dx(t_o)/dp from dop853 forward sensitivities at 1e-12
+  .ref <- function(S, ev, cov1) {
+    t(vapply(
+      seq_along(cov1),
+      function(i) {
+        .f <- as.data.frame(rxSolve(
+          S$fwd,
+          S$md$p,
+          ev[ev$id == i, ],
+          method = "dop853",
+          atol = 1e-12,
+          rtol = 1e-12,
+          atolSens = 1e-12,
+          rtolSens = 1e-12
+        ))
+        .f <- .f[match(.obs, .f$time), ]
+        vapply(
+          S$md$cs,
+          function(p) {
+            sum(vapply(
+              seq_along(S$x$st),
+              function(k) sum(cov1[[i]][, k] * .f[[sprintf("rx__sens_%s_BY_%s__", S$x$st[k], p)]]),
+              0
+            ))
+          },
+          0
+        )
+      },
+      numeric(length(S$md$cs))
+    ))
+  }
+  .rel <- function(a, b) max(abs(a - b)) / max(abs(b))
+  .S <- lapply(.mods, .setup)
+
+  test_that("the small-block reversal equals the dense one to round-off (oral, 3 states / 3 etas, infusion, ss)", {
+    for (.mn in names(.mods)) {
+      for (.en in names(.evs)) {
+        .ev <- .mkev(.evs[[.en]])
+        .cv <- .cov(.S[[.mn]], 2L)
+        .sb <- .run(.S[[.mn]], .ev, .cv, 1e-8)
+        .dn <- .run(.S[[.mn]], .ev, .cv, 1e-8, dense = TRUE)
+        expect_equal(.sb$ok, rep(1L, .nsub), label = paste(.mn, .en))
+        for (.k in 1:2) {
+          expect_lt(.rel(.sb$grad[[1]][[.k]], .dn$grad[[1]][[.k]]), 1e-10, label = paste(.mn, .en, .k))
+        }
+      }
+    }
+  })
+
+  test_that("the seeded sweep equals forward sensitivities at a tight tolerance", {
+    for (.mn in names(.mods)) {
+      for (.en in names(.evs)) {
+        .ev <- .mkev(.evs[[.en]])
+        .cv <- .cov(.S[[.mn]], 2L)
+        .r <- .run(.S[[.mn]], .ev, .cv, 1e-10)
+        for (.k in 1:2) {
+          .ref <- .ref(.S[[.mn]], .ev, .cv[[.k]])
+          expect_lt(.rel(.r$grad[[1]][[.k]], .ref), 1e-6, label = paste(.mn, .en, .k))
+        }
+      }
+    }
+  })
+
+  test_that("K cover sets in one pass equal K single calls", {
+    .ev <- .mkev(.evs$bolus)
+    for (.mn in names(.mods)) {
+      .cv <- .cov(.S[[.mn]], 3L)
+      .all <- .run(.S[[.mn]], .ev, .cv, 1e-8)
+      for (.k in 1:3) {
+        .one <- .run(.S[[.mn]], .ev, .cv[.k], 1e-8)
+        expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-12, label = paste(.mn, .k))
+      }
+    }
+  })
+
+  test_that("one and four threads give identical gradients", {
+    .nsub4 <- 8L
+    .ev <- .mkev(.evs$bolus, .nsub4)
+    .S1 <- .S$three
+    set.seed(5)
+    .cv <- list(lapply(seq_len(.nsub4), function(i) matrix(rnorm(length(.obs) * .S1$x$ns), length(.obs), .S1$x$ns)))
+    .g <- function(cores) {
+      suppressWarnings(.rxAdjointSeeded(
+        .S1$m,
+        .S1$md$p,
+        .ev,
+        NULL,
+        .S1$x$np,
+        method = "liblsodaadj",
+        atol = 1e-8,
+        rtol = 1e-8,
+        passes = list(.cv),
+        jac = .S1$jl,
+        cores = cores
+      ))$grad[[1]][[1]]
+    }
+    expect_identical(.g(1L), .g(4L))
+  })
+
+  # the fast-absorption cell (ka = 2000) at 1e-6: liblsoda runs chord passes on steps it labels Adams, and
+  # takes steps past the stability limit of the formula on the absorbed depot
+  .fast <- local({
+    .md <- list(txt = .mods$oral$txt, cs = .mods$oral$cs, p = c(lka = log(2000), lcl = log(3), lv = log(30)))
+    .s <- .setup(.md)
+    .s$ev <- .mkev(
+      function(i) {
+        et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |>
+          et(c(0.5, 1, 2, 3, 4, 6, 8, 10, 12, 16, 24))
+      },
+      4L
+    )
+    .s
+  })
+  .selfchk <- function(conv, id) {
+    withr::local_envvar(c(RX_LSADJ_SELFCHECK = conv))
+    .xs <- .rxAdjointExpand(.fast$md$txt, .fast$md$cs)
+    .ms <- rxode2(.xs$text)
+    .msg <- utils::capture.output(
+      invisible(rxSolve(
+        .ms,
+        .fast$md$p,
+        .fast$ev[.fast$ev$id == id, ],
+        method = "liblsodaadj",
+        atol = 1e-6,
+        rtol = 1e-6,
+        returnType = "data.frame"
+      )),
+      type = "message"
+    )
+    .l <- grep("max\\|adjoint - discrete_forward_sens\\|", .msg, value = TRUE)
+    .c <- grep("chord-flagged", .msg, value = TRUE)
+    list(
+      adj = as.numeric(sub(".*discrete_forward_sens\\| = ([0-9.e+-]+) .*", "\\1", .l)),
+      primal = as.numeric(sub(".*primal_replay_err = ([0-9.e+-]+) .*", "\\1", .l)),
+      chordAdams = as.integer(sub(".*Adams steps [0-9]+ \\(chord-flagged ([0-9]+),.*", "\\1", .c))
+    )
+  }
+
+  test_that("the recorded corrector kind (miter) is the one liblsoda executed", {
+    # replaying the recorded passes reproduces liblsoda's states and the reversal is the exact transpose of the same
+    # steps; the label of the step (Adams / BDF) is not the corrector kind: chord passes run on Adams-labelled steps
+    for (.id in 1:2) {
+      .r <- .selfchk("executed", .id)
+      expect_gt(.r$chordAdams, 10L)
+      expect_lt(.r$primal, 1e-6)
+      expect_lt(.r$adj, 1e-6)
+    }
+    # the converged-corrector model of the same steps is not what liblsoda ran (on at least one of the subjects)
+    .c <- vapply(1:4, function(.id) .selfchk("converged", .id)$primal, 0)
+    expect_gt(max(.c), 1e-3)
+  })
+
+  test_that("both branches of the step rule are exercised", {
+    .ev <- .fast$ev
+    set.seed(3)
+    .cv <- list(lapply(seq_len(4), function(i) {
+      matrix(rnorm(nrow(.ev[.ev$id == 1 & .ev$evid == 0, ]) * .fast$x$ns), , .fast$x$ns)
+    }))
+    .g <- function(conv) {
+      withr::local_envvar(c(RX_LSADJ_SELFCHECK = if (nzchar(conv)) conv else NA_character_))
+      .out <- utils::capture.output(
+        .r <- .rxAdjointSeeded(
+          .fast$m,
+          .fast$md$p,
+          .ev,
+          NULL,
+          .fast$x$np,
+          method = "liblsodaadj",
+          atol = 1e-6,
+          rtol = 1e-6,
+          passes = list(.cv),
+          jac = .fast$jl
+        ),
+        type = "message"
+      )
+      .r
+    }
+    .rule <- suppressWarnings(.g(""))
+    # the rule transposes some steps as executed here, and the others in implicit-function form
+    expect_true(any(.rule$info[, 3] > 0))
+    expect_true(all(.rule$info[, 3] < .rule$info[, 1]))
+    expect_true(all(is.finite(.rule$grad[[1]][[1]][.rule$ok == 1, ])))
+    # a subject with no step past the limit is the implicit-function form on every step: identical to it
+    .conv <- suppressWarnings(.g("converged"))
+    .none <- which(.rule$info[, 3] == 0 & .rule$ok == 1 & .conv$ok == 1)
+    for (.i in .none) {
+      expect_equal(.rule$grad[[1]][[1]][.i, ], .conv$grad[[1]][[1]][.i, ], tolerance = 1e-12)
+    }
+    # the non-stiff cells never leave the implicit-function form
+    .o <- .run(.S$oral, .mkev(.evs$bolus), .cov(.S$oral, 1L), 1e-8)
+    expect_equal(.o$info[, 3], rep(0, .nsub))
+  })
+
+  # the a-posteriori check: a z model (x and its tangent along eta = eka) on the fast-absorption cell
+  .zmod <- list(
+    txt = paste(
+      "d/dt(depot) = -exp(lka+eka)*depot",
+      "d/dt(central) = exp(lka+eka)*depot - exp(lcl-lv)*central",
+      "d/dt(s_depot) = -exp(lka+eka)*depot - exp(lka+eka)*s_depot",
+      "d/dt(s_central) = exp(lka+eka)*depot + exp(lka+eka)*s_depot - exp(lcl-lv)*s_central",
+      sep = "\n"
+    ),
+    cs = c("eka", "lcl", "lv"),
+    p = c(lka = log(2000), lcl = log(3), lv = log(30), eka = 0.1)
+  )
+  .Z <- .setup(.zmod)
+  .zcheck <- list(tan = matrix(c(2L, 3L, -1L, -1L), nrow = 1), par = 0L)
+  test_that("the reversal check flags the subjects whose reversed gradient cannot be trusted and no others", {
+    .nz <- 6L
+    .evz <- do.call(
+      rbind,
+      lapply(seq_len(.nz), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+    set.seed(3)
+    .cz <- lapply(1:2, function(k) {
+      lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns))
+    })
+    .zr <- function(chk, tol) {
+      suppressWarnings(.rxAdjointSeeded(
+        .Z$m,
+        .zmod$p,
+        .evz,
+        NULL,
+        .Z$x$np,
+        method = "liblsodaadj",
+        atol = tol,
+        rtol = tol,
+        passes = list(.cz),
+        jac = .Z$jl,
+        check = chk
+      ))
+    }
+    .S6 <- .Z
+    .S6$nsub <- .nz
+    .ref6 <- .ref(.S6, .evz, .cz[[1]])
+    .sc <- apply(abs(.ref6), 2, max)
+    for (.tol in c(1e-4, 1e-6)) {
+      .off <- .zr(NULL, .tol)
+      .on <- .zr(.zcheck, .tol)
+      .err <- apply(abs(.off$grad[[1]][[1]] - .ref6), 1, function(v) max(v / .sc))
+      # every subject whose reversed gradient is off by more than 1e-3 (scaled) is flagged ...
+      expect_true(all(.on$ok[.err > 1e-3] == 0L), label = paste("flagged when wrong, tol", .tol))
+      # ... a flagged subject has NA gradients and the info row says why, an unflagged one is unchanged
+      expect_true(all(is.na(.on$grad[[1]][[1]][.on$ok == 0L, ])))
+      expect_equal(.on$grad[[1]][[1]][.on$ok == 1L, ], .off$grad[[1]][[1]][.on$ok == 1L, ])
+      expect_equal(.on$info[, 8] == 1, .on$ok == 0L)
+    }
+    # the tight tolerance has no gross error: nothing flagged
+    expect_equal(.zr(.zcheck, 1e-10)$ok, rep(1L, .nz))
+  })
+
+  test_that("the check does nothing on subjects whose steps are all in implicit-function form", {
+    .Zo <- .Z
+    .pzo <- c(lka = log(1.2), lcl = log(3), lv = log(30), eka = 0.1)
+    .evo <- .mkev(.evs$bolus, 3L)
+    set.seed(4)
+    .cvo <- list(lapply(1:3, function(i) matrix(rnorm(length(.obs) * .Zo$x$ns), length(.obs), .Zo$x$ns)))
+    .o <- suppressWarnings(.rxAdjointSeeded(
+      .Zo$m,
+      .pzo,
+      .evo,
+      NULL,
+      .Zo$x$np,
+      method = "liblsodaadj",
+      atol = 1e-6,
+      rtol = 1e-6,
+      passes = list(.cvo),
+      jac = .Zo$jl,
+      check = .zcheck
+    ))
+    expect_equal(.o$ok, rep(1L, 3L))
+    expect_equal(.o$info[, 3], rep(0, 3))
+  })
+  test_that("the forward solve of liblsodaadj is identical to liblsoda (the recording hooks change nothing)", {
+    .m <- rxode2({
+      d / dt(depot) <- -ka * depot
+      d / dt(central) <- ka * depot - cl / v * central
+      cp <- central / v
+    })
+    .ev <- et(amt = 320, ii = 12, addl = 2) |>
+      et(c(0.5, 1, 2, 4, 8, 12, 16, 24, 30, 36)) |>
+      et(id = 1:3)
+    for (.tol in c(1e-4, 1e-6, 1e-10)) {
+      .f <- function(me) {
+        as.data.frame(suppressWarnings(rxSolve(
+          .m,
+          c(ka = 1.3, cl = 3, v = 30),
+          .ev,
+          method = me,
+          atol = .tol,
+          rtol = .tol,
+          cores = 1
+        )))
+      }
+      expect_identical(.f("liblsodaadj"), .f("liblsoda"))
+    }
+  })
+})

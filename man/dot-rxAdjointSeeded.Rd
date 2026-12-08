@@ -15,7 +15,9 @@
   pairs = NULL,
   passes = NULL,
   vjpLean = NULL,
-  vjpPairX = NULL
+  vjpPairX = NULL,
+  jac = NULL,
+  check = NULL
 )
 }
 \arguments{
@@ -66,6 +68,16 @@ used for the sets without pairs.}
 \item{vjpPairX}{companion from \code{pairXText} (x-only VJP plus scalar
 Hessian over the leading \code{hess} states): the pair set's stages whose
 costate is zero beyond those states use it.}
+
+\item{jac}{list(model, row, col): the Jacobian companion (\code{jacComp}), the small-block reversal of \code{"liblsodaadj"}}
+
+\item{check}{list(tan, par): the a-posteriori check of the \code{"liblsodaadj"} reversal.  \code{tan} is an nEta x nBase
+integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
+model (-1: none), \code{par} the 0-based parameter index of each eta.  A subject that has steps transposed as
+executed with h J_cc below -100 is checked: the reversal of a unit seed on each x state must reproduce the
+forward tangents summed over the observations.  A subject that disagrees comes back with NA gradients (\code{ok} 0)
+and a warning, so the caller uses the forward sensitivities of the same solver for it; no other solver is
+substituted.  Without \code{check} the reversal is not verified.}
 }
 \value{
 list with \code{grad} (subjects x \code{np}), \code{ok} (1 for a subject the
@@ -73,7 +85,9 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and \code{nObs}
 (observations the engine passed to the seed callback, \code{-1} if none);
 with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
-\code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}.
+\code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
+row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
+over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged.
 }
 \description{
 Entry of the seeded adjoint: solves an adjoint-expanded model (built by
@@ -86,6 +100,16 @@ through the seed callback (\code{rxode2AdjSeedSet()}, or the K-set driver
 \code{rxode2AdjSeedKSet()} when \code{passes} is given); the engine reverses the
 subject's forward solve once per cover set and writes the contraction.  A
 solve with no engine active refuses every subject (\code{ok} is 0).
+}
+\details{
+With \code{"liblsodaadj"} the solver runs forward as chosen and the backward sweep reverses its own recorded steps; the
+dop853s substitution of the per-observation interface (a subject whose recorded Adams steps are unstable) does
+not apply to a seeded solve.  A step is transposed in implicit-function form, except a step on which liblsoda's
+corrector was converged only in a norm that ignores an unresolved fast mode (past the stability limit of its
+formula, or Adams-labelled with h J_cc < -5 on a mode the formula keeps): that step is transposed as the
+corrector passes liblsoda executed.  The environment variable \code{RX_LSADJ_SELFCHECK} is a debugging switch: it prints
+the replay of the transposed steps against the recorded solve, and the values \code{converged} / \code{executed} force one
+form on every step (for a per-observation solve this also skips the dop853s fallback).
 }
 \examples{
 \donttest{

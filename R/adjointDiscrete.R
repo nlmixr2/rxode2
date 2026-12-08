@@ -1425,9 +1425,8 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' slots, so no `nBase * np` extra states), then runs [.rxAdjointSeeded()] with the
 #' requested method: the solver the user chose runs forward at the user's tolerance, and
 #' ONE backward sweep over its recorded steps adds every seed set's covector as it passes
-#' each observation.  With `"liblsodaadj"`, a subject whose recorded Adams steps are unstable is solved
-#' with `dop853s` as the per-observation interface does; an unsupported event is declined
-#' (`ok = 0`).
+#' each observation.  With `"liblsodaadj"` the recorded steps are reversed as they were taken (no other solver
+#' is substituted); an unsupported event, or a subject that fails the reversal check, is declined (`ok = 0`).
 #'
 #' @inheritParams rxSolveAdjointRk4
 #' @param sets list of cover sets, each a list (one matrix per subject) of `nObs x nBase`
@@ -1945,12 +1944,31 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @param vjpPairX companion from `pairXText` (x-only VJP plus scalar
 #'   Hessian over the leading `hess` states): the pair set's stages whose
 #'   costate is zero beyond those states use it.
+#' @param jac list(model, row, col): the Jacobian companion (`jacComp`), the small-block reversal of `"liblsodaadj"`
+#' @param check list(tan, par): the a-posteriori check of the `"liblsodaadj"` reversal.  `tan` is an nEta x nBase
+#'   integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
+#'   model (-1: none), `par` the 0-based parameter index of each eta.  A subject that has steps transposed as
+#'   executed with h J_cc below -100 is checked: the reversal of a unit seed on each x state must reproduce the
+#'   forward tangents summed over the observations.  A subject that disagrees comes back with NA gradients (`ok` 0)
+#'   and a warning, so the caller uses the forward sensitivities of the same solver for it; no other solver is
+#'   substituted.  Without `check` the reversal is not verified.
 #' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
 #'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
 #'   (observations the engine passed to the seed callback, `-1` if none);
 #'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
-#'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`.
+#'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`; with `"liblsodaadj"` also `info`, a matrix
+#'   with one row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most
+#'   negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged.
+#' @details
+#' With `"liblsodaadj"` the solver runs forward as chosen and the backward sweep reverses its own recorded steps; the
+#' dop853s substitution of the per-observation interface (a subject whose recorded Adams steps are unstable) does
+#' not apply to a seeded solve.  A step is transposed in implicit-function form, except a step on which liblsoda's
+#' corrector was converged only in a norm that ignores an unresolved fast mode (past the stability limit of its
+#' formula, or Adams-labelled with h J_cc < -5 on a mode the formula keeps): that step is transposed as the
+#' corrector passes liblsoda executed.  The environment variable `RX_LSADJ_SELFCHECK` is a debugging switch: it prints
+#' the replay of the transposed steps against the recorded solve, and the values `converged` / `executed` force one
+#' form on every step (for a per-observation solve this also skips the dop853s fallback).
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
@@ -1981,8 +1999,14 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   passes = NULL,
   vjpLean = NULL,
   vjpPairX = NULL,
-  jac = NULL
+  jac = NULL,
+  check = NULL
 ) {
+  if (!is.null(check)) {
+    storage.mode(check$tan) <- "integer"
+    .Call(`_rxode2_rxAdjLsCheckSet`, check$tan, as.integer(check$par), PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
+  }
   # jac: list(model, row, col), the Jacobian companion of `jacComp`: the small-block reversal of liblsodaadj
   if (!is.null(jac)) {
     .Call(

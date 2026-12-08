@@ -40,9 +40,8 @@ Expands the model once (cached by model text, \code{calcSens} and the stiff flag
 slots, so no \code{nBase * np} extra states), then runs \code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}} with the
 requested method: the solver the user chose runs forward at the user's tolerance, and
 ONE backward sweep over its recorded steps adds every seed set's covector as it passes
-each observation.  With \code{"liblsodaadj"}, a subject whose recorded Adams steps are unstable is solved
-with \code{dop853s} as the per-observation interface does; an unsupported event is declined
-(\code{ok = 0}).
+each observation.  With \code{"liblsodaadj"} the recorded steps are reversed as they were taken (no other solver
+is substituted); an unsupported event, or a subject that fails the reversal check, is declined (\code{ok = 0}).
 }
 \author{
 Matthew L. Fidler
