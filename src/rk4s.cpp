@@ -8015,7 +8015,7 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
       const size_t nJ = rec->J.size(), nA = rec->a.size(), nK = rec->k.size();
       for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
       if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
-      ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec);
+      ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec, ft);
       if (ind->err != 0 || ind->rc[0] != 0) break;
       const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
       double e2 = 0.0;
@@ -9819,6 +9819,12 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
 }
 
 
+// a companion-only expansion (layout adjoint = 2): the derivative blocks are filled into a stand-in lhs from the
+// Jacobian companion (end of lsoda_adjoint.cpp)
+extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff);
+extern "C" void rk4sSpClose(void *h);
+struct rk4sSpGuard { void *h = NULL; ~rk4sSpGuard() { rk4sSpClose(h); } };
+
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -9837,6 +9843,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   int localBadSolve = 0;
 
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
+  rk4sSpGuard spGuard;
+  if (op->adjoint == 2) {
+    spGuard.h = rk4sSpOpen(op, ind, neq[1], op->adjNbase, op->adjNp, eff);
+    if (spGuard.h == NULL && rxAdjLhsFn == NULL) {
+      rk4sRefuse(op, ind, op->adjNbase, op->adjNp, op->adjSensOff, "the expansion has no Jacobian companion registered (jac =)");
+      return;
+    }
+  }
 
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;

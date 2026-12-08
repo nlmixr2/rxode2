@@ -509,6 +509,11 @@
 #'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
 #'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
 #'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3).
+#' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the one-step stiff methods
+#'   (`"ros4s"`, `"radauiia5s"`, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
+#'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
+#'   state or parameter), like `"liblsodaadj"` reads its Jacobian: the expansion then has no derivative
+#'   table as an lhs and no `df()/dy()` line.
 #' @param hvp parameter names (need not be in `calcSens`) for the second-order
 #'   (Hessian-, Jacobian-vector-product) block of the `vjp` companion, used by
 #'   the pair quadratures of [.rxAdjointSeeded()].
@@ -542,7 +547,8 @@
   hess = FALSE,
   vjpCols = 1L,
   jac = TRUE,
-  outputs1 = character(0)
+  outputs1 = character(0),
+  stiffSp = FALSE
 ) {
   # (a quadrature parameter may be one only the outputs read)
   calcSens <- .rxSensVarNames(
@@ -608,7 +614,9 @@
   # df()/dy() lines so codegen fills calc_jac; the sens block is zero (d/dt==0)
   # and the solver zero-inits the Jacobian, so it stays 0.
   .jacLines <- character(0)
-  if (isTRUE(stiff)) {
+  # stiffSp: the Jacobian and its derivatives are rows of the Jacobian companion, not lines of the model
+  .spStiff <- isTRUE(stiffSp) && isTRUE(stiff) && identical(jac, FALSE) && !isTRUE(slots) && !isTRUE(vjp)
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .je <- .fromSE(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"))
@@ -905,7 +913,10 @@
   # and rx__adjJy_ = dJ/dy (d2f/dy2, zero for state-linear f).
   .jpLines <- character(0)
   .jyLines <- character(0)
-  if (isTRUE(stiff)) {
+  if (.spStiff && .hasDelayAdj) {
+    stop("`stiffSp` does not cover a model with delay()", call. = FALSE)
+  }
+  if (isTRUE(stiff) && !.spStiff) {
     for (i in seq_len(.ns)) {
       for (j in seq_len(.ns)) {
         .dfx <- get0(paste0("rx__df_", .st[i], "_dy_", .st[j], "__"), envir = .model, inherits = FALSE)
@@ -935,7 +946,7 @@
   # [drate], [dx0]; the carried output columns follow
   # jac = FALSE: no dense F_X/F_p lhs, only the marker rx__adjVjp_<np>__; the reverse
   # stages then go through the VJP companion (.rxAdjointVjpModel())
-  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && !isTRUE(stiff))
+  .jac <- !(identical(jac, FALSE) && !isTRUE(slots) && !.hasDelayAdj && (!isTRUE(stiff) || .spStiff))
   # companion-only expansion (liblsodaadj's small-block reversal): the dose and initial-condition blocks are
   # rows of the Jacobian companion (their nonzero entries), not lhs; the marker's second number says which exist
   .sp <- !.jac && !isTRUE(vjp)
@@ -943,7 +954,7 @@
   .spMask <- 0L
   if (.sp) {
     .bl <- list(.dfLines, .dlagLines, .drateLines, .dx0Lines)
-    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]))
+    .spMask <- as.integer(sum(2^(0:3)[lengths(.bl) > 0L]) + (if (.spStiff) 16L else 0L))
     .dose <- do.call(
       rbind,
       lapply(seq_along(.bl), function(.b) {
@@ -1031,8 +1042,8 @@
     fxOff = if (.jac) 0L else -1L,
     fpOff = if (.jac) .ns * .ns else -1L,
     dfOff = if (length(.dfLines)) .denseN else -1L,
-    jpOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np else -1L,
-    jyOff = if (isTRUE(stiff)) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
+    jpOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np else -1L,
+    jyOff = if (isTRUE(stiff) && !.spStiff) .ns * .ns + 2L * .ns * .np + .ns * .ns * .np else -1L,
     fxdOff = if (.hasDelayAdj) .afterStiff else -1L,
     tauOff = if (.hasDelayAdj) .afterStiff + .ns * .ns else -1L,
     dtauOff = if (.hasDelayAdj) .afterStiff + 2L * .ns * .ns else -1L,
@@ -1051,7 +1062,13 @@
         .st,
         .fxE,
         .fpE,
-        if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
+        if (.spStiff) {
+          # dJ/dtheta and dJ/dy: the second derivatives of each equation over (state, state or parameter)
+          .tn <- .rxAdjointHvpText(.model, .st, calcSens, outputs = character(0), hess = .ns, tensor = TRUE)
+          .kp <- which(.tn$u < .ns)
+          .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
+          c(.tn, list(dep = logical(length(calcSens))))
+        } else if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
           c(
             .rxAdjointHvpText(
               .model,
