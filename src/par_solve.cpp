@@ -1249,6 +1249,10 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
   return ne;
 }
 
+static bool _rxEsPrNeedsDense(const rxEsPrEntry *e, int sym) {
+  return (e == NULL) ? sym > 0 : (e->n != 0 || e->sym != sym);
+}
+
 // Register (and install) a model's pruned layout and symmetric-grid size sym
 // (0 = full grid); off = NULL means dense.  A changed layout for a known prefix
 // gets a new entry, the old one is kept (saved shapes may point at it).
@@ -1264,7 +1268,7 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
   rxEsPrEntry *e = _rxEsPrFind(p);
   if (dense) {
     // a known pruned or differently-symmetric prefix gets a dense entry so later lookups see it
-    if ((e == NULL) ? sym > 0 : (e->n != 0 || e->sym != sym)) {
+    if (_rxEsPrNeedsDense(e, sym)) {
       e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
       if (e == NULL) (Rf_error)("[eventSensSetPruned]: out of memory");
     }
