@@ -666,7 +666,7 @@ static void rksTableauRos4(rksTableau &T) {
 // Radau IIA, 3-stage, 5th order, L-stable, stiffly accurate (rxode2 "radauiia5").
 // Fully-implicit: A is the full 3x3 matrix; b = last A row (stiffly accurate).
 static void rksTableauRadau5(rksTableau &T) {
-  const int s = 3; T.s = s; T.implicitRK = 1;
+  const int s = 3; T.s = s; T.implicitRK = 1; T.rosAdapt = 1; T.errOrder = 3;   // rosAdapt: Hairer-Wanner Radau5 error estimate
   double q = sqrt(6.0);
   T.c[0]=(4.0-q)/10.0; T.c[1]=(4.0+q)/10.0; T.c[2]=1.0;
   T.A[0*s+0]=(88.0-7.0*q)/360.0;    T.A[0*s+1]=(296.0-169.0*q)/1800.0; T.A[0*s+2]=(-2.0+3.0*q)/225.0;
@@ -8055,11 +8055,12 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
 static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
                                      int cSub, int fxOff, int nAll, int nBase, int nRec,
                                      double t, double dt, double *y, rx_solving_options_ind *ind,
-                                     rk4s_rec *rec) {
+                                     rk4s_rec *rec, double *Kout = NULL, bool *conv = NULL) {
   int s = T.s, n = nBase, sn = s*n;
   std::vector<double> K(sn, 0.0), G(sn), u(nAll, 0.0), fbuf(nAll), M(sn*sn);
   std::vector<int> piv(sn);
-  const int maxit = 50; const double tol = 1e-12;
+  const int maxit = conv ? 20 : 50; const double tol = 1e-12;   // conv != NULL: adaptive driver, which rejects a non-converged step
+  bool ok = conv == NULL;
   for (int it = 0; it < maxit; ++it) {
     for (int i = 0; i < s; ++i) {
       for (int m = 0; m < nAll; ++m) u[m] = y[m];
@@ -8075,9 +8076,12 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
     if (!luFactor(M.data(), sn, piv.data())) { rxSolverFail(ind); if (ind->rc[0]==0) ind->rc[0] = -2019; return; }
     for (int q = 0; q < sn; ++q) G[q] = -G[q];              // solve M dK = -G
     luSolve(M.data(), sn, piv.data(), G.data());            // G is now dK
-    double nrm = 0; for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a; }
-    if (nrm < tol) break;
+    double nrm = 0, kmx = 0; for (int q = 0; q < sn; ++q) { K[q] += G[q]; double a = fabs(G[q]); if (a > nrm) nrm = a; if (fabs(K[q]) > kmx) kmx = fabs(K[q]); }
+    if (nrm < tol || (conv && nrm < 1e-13 * kmx)) { ok = true; break; }   // adaptive: also stop at round-off of large slopes
+    if (conv && !(nrm < 1e300)) break;
   }
+  if (conv) { *conv = ok; if (!ok) return; }
+  if (Kout) for (int q = 0; q < sn; ++q) Kout[q] = K[q];
   // record converged stages u_i (recompute) + advance y_new = y + h sum b_i k_i.
   if (rec) {
     for (int i = 0; i < s; ++i) {
@@ -8088,6 +8092,75 @@ static inline void radau_step_record(t_dydt dydt, int *neq, const rksTableau &T,
     rec->t0.push_back(t); rec->h.push_back(dt);
   }
   for (int i = 0; i < s; ++i) { double bi = T.b[i]; for (int m = 0; m < n; ++m) y[m] += dt*bi*K[i*n+m]; }
+}
+
+// Radau5 embedded error estimate (Hairer-Wanner II, IV.8): err = (g/h I - J)^-1 (f0 + (1/h) sum_i DD_i Z_i), Z_i = h sum_j A_ij K_j,
+// g the real eigenvalue of A^-1; if >= 1 filtered once more with f(y0 + err).  Needs J(y0), f(y0) and one n x n LU.
+static inline double radau_err(t_dydt dydt, int *neq, const rksTableau &T, int cSub, int fxOff, int nAll, int n,
+                               double t, double h, const double *y0, const double *K, const double *ynew,
+                               double atol, double rtol, rx_solving_options_ind *ind) {
+  const double q = sqrt(6.0), g = 3.637834252744496, DD[3] = {-(13.0 + 7.0*q) / 3.0, (-13.0 + 7.0*q) / 3.0, -1.0 / 3.0};
+  std::vector<double> y(y0, y0 + nAll), f(nAll), F2(n, 0.0), c(n), W(n * n); std::vector<int> piv(n);
+  for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) { double w = DD[i] * T.A[i*3+j]; for (int m = 0; m < n; ++m) F2[m] += w * K[j*n+m]; }
+  dydt(neq, t, y.data(), f.data());
+  calc_lhs(cSub, t, y.data(), ind->lhs);
+  for (int a = 0; a < n; ++a) for (int b = 0; b < n; ++b) W[a*n+b] = (a == b ? g / h : 0.0) - ind->lhs[fxOff + a*n + b];
+  if (!luFactor(W.data(), n, piv.data())) return R_PosInf;
+  double err = 0.0;
+  for (int pass = 0; pass < 2; ++pass) {
+    for (int m = 0; m < n; ++m) c[m] = f[m] + F2[m];
+    luSolve(W.data(), n, piv.data(), c.data());
+    double e2 = 0.0;
+    for (int m = 0; m < n; ++m) { double sc = atol + rtol * fmax(fabs(y0[m]), fabs(ynew[m])), e = c[m] / sc; e2 += e * e; }
+    err = sqrt(e2 / (n > 0 ? n : 1));
+    if (!(err >= 1.0) || pass == 1) break;
+    for (int m = 0; m < n; ++m) y[m] = y0[m] + c[m];
+    dydt(neq, t, y.data(), f.data());
+  }
+  return err;
+}
+
+// Error-controlled Radau IIA5 (.rxOneStepCtl): accepted steps are what the transpose sees (their converged stages u_i and h are
+// recorded); rejected steps are rolled back, so the estimator needs no transpose.  Same controller as the explicit driver.
+static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
+                                           const rksTableau &T, int nAll, int nRec, double *yp, double xp, double xout,
+                                           rk4s_rec *rec) {
+  int n = op->adjNbase, fxOff = op->adjFxOff, cSub = neq[1], sn = T.s * n;
+  double t = xp, atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
+  double span = fabs(xout - xp); if (span == 0.0) return;
+  int sign = (xout > xp) ? 1 : -1;
+  double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
+  if (dta > span) dta = span;
+  dta = rk4s_hist_cap(ind, sign * dta, sign);
+  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+  error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
+  std::vector<double> y0h, ytry(nAll), K(sn); if (ind->delayHistOn) y0h.resize(nAll);
+  int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
+  while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
+    hTrunc = 0.0; double cdt = dta;
+    if ((sign > 0 && t + cdt > xout) || (sign < 0 && t + cdt < xout)) { hTrunc = fabs(cdt); cdt = xout - t; }
+    const size_t nA = rec->a.size();
+    for (int m = 0; m < nAll; ++m) ytry[m] = yp[m];
+    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+    bool conv = true;
+    radau_step_record(dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, ytry.data(), ind, rec, K.data(), &conv);
+    if (ind->err != 0 || ind->rc[0] != 0) break;
+    double err = conv ? radau_err(dydt, neq, T, cSub, fxOff, nAll, n, t, cdt, yp, K.data(), ytry.data(), atol, rtol, ind) : R_PosInf;
+    double fac = (err > 0.0) ? SAFE * pow(err, -0.25) : FACMAX;
+    if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
+    if (err <= 1.0) {
+      for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
+      rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
+      t += cdt; check(chk, t); if (ind->err != 0) break;
+      dta = rk4s_hist_cap(ind, cdt * fac, sign); nrej = 0;
+      hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
+    } else {
+      if (conv) { rec->a.resize(nA); rec->t0.pop_back(); rec->h.pop_back(); }
+      dta = cdt * (conv && R_FINITE(err) ? fac : 0.5);
+      if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
+    }
+  }
+  if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
 }
 
 static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_options *op,
@@ -8103,6 +8176,7 @@ static inline void radau_do_steps(rx_solving_options_ind *ind, rx_solving_option
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   (void)scratch;
+  if (T.rosAdapt && rk4sCtlOn && rec != NULL) { radau_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec); return; }
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
     double cdt = dt; if ((sign > 0 && t + dt > xout) || (sign < 0 && t + dt < xout)) cdt = xout - t;
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
