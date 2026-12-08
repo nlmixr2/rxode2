@@ -262,7 +262,7 @@ struct lsAdjSp {
   double hl = 0.0;
   t_dydt fn = NULL;
   rx_solving_options_ind *ind = NULL;
-  std::vector<int> node, onv, rowPtr, diagK;   // diagK: the entry dF_c/dy_c (-1: zero)
+  std::vector<int> node, onv, rowPtr, rowMid, diagK;   // rowMid: the first entry of a row on a parameter (the entries on states come first)   // diagK: the entry dF_c/dy_c (-1: zero)
   std::vector<Blk> blk;
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
@@ -353,6 +353,7 @@ struct lsAdjSp {
     rowPtr.assign(nB + 1, 0);
     for (int i = 0; i < nB; ++i) {
       for (int k = 0; k < nz; ++k) if (row[k] == i) rw.push_back({val[k], col[k], 0});
+      rowMid.push_back((int)(std::stable_partition(rw.begin() + rowPtr[i], rw.end(), [&](const Ent &e) { return e.a < nB; }) - rw.begin()));
       rowPtr[i + 1] = (int)rw.size();
     }
   }
@@ -510,10 +511,9 @@ struct lsAdjSp {
       const int i = ac[ci];
       const double hw = h * w[i];
       if (hw == 0.0) continue;
-      for (int e = rowPtr[i]; e < rowPtr[i + 1]; ++e) {
-        const int t = rw[e].a;
-        if (t < nB) p1[t] += Jv[rw[e].k] * hw; else mu[t - nB] += Jv[rw[e].k] * hw;
-      }
+      const int e1 = rowMid[i], e2 = rowPtr[i + 1];
+      for (int e = rowPtr[i]; e < e1; ++e) p1[rw[e].a] += Jv[rw[e].k] * hw;
+      for (int e = e1; e < e2; ++e) mu[rw[e].a - nB] += Jv[rw[e].k] * hw;
     }
   }
 };
