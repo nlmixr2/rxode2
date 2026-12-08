@@ -104,149 +104,54 @@ static inline void freeExtraDosing() {
   _globals.extraDoseCores = 0;
 }
 
+// An allocation of the extra-dose tables, or stop: rxSolveFree() releases
+// what was already assigned to _globals.
+static inline void *rxExtraDoseOrStop(void *p) {
+  if (p == NULL) {
+    rxSolveFree();
+    stop(_("ran out of memory"));
+  }
+  return p;
+}
+
 static inline void allocExtraDosing(int ncores) {
 
   freeExtraDosing();
 
-  int *tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseN = tmpI;
+  size_t nI = (size_t)ncores * sizeof(int);
+  _globals.extraDoseN = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
+  _globals.extraDoseAllocN = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
+  _globals.nPendingDoses = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
+  _globals.nAllocPendingDoses = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
+  _globals.nIgnoredDoses = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
+  _globals.nAllocIgnoredDoses = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, nI));
 
-  tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseAllocN = tmpI;
-
-  tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.nPendingDoses = tmpI;
-
-  tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.nAllocPendingDoses = tmpI;
-
-
-  tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.nIgnoredDoses = tmpI;
-
-
-  tmpI = (int*)rxMemMalloc(extraDosing, (ncores) * sizeof(int));
-  if (tmpI == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.nAllocIgnoredDoses = tmpI;
-
-
-  int **tmpII = (int**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(int*));
-  if (tmpII == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.pendingDoses = tmpII;
-
-  tmpII = (int**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(int*));
-  if (tmpII == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.ignoredDoses = tmpII;
-
-  tmpII = (int**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(int*));
-  if (tmpII == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseTimeIdx = tmpII;
-
-  tmpII = (int**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(int*));
-  if (tmpII == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseEvid = tmpII;
-
-  double **tmpDD = (double**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(double*));
-  if (tmpDD == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseTime = tmpDD;
-
-  tmpDD = (double**)rxMemCalloc(extraDosing, (size_t)ncores + 1, sizeof(double*));
-  if (tmpDD == NULL) {
-    rxSolveFree();
-    stop(_("ran out of memory"));
-  }
-  _globals.extraDoseDose = tmpDD;
+  // per-core tables, NULL-terminated
+  size_t nT = (size_t)ncores + 1;
+  _globals.pendingDoses = (int**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(int*)));
+  _globals.ignoredDoses = (int**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(int*)));
+  _globals.extraDoseTimeIdx = (int**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(int*)));
+  _globals.extraDoseEvid = (int**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(int*)));
+  _globals.extraDoseTime = (double**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(double*)));
+  _globals.extraDoseDose = (double**)rxExtraDoseOrStop(rxMemCalloc(extraDosing, nT, sizeof(double*)));
 
   // the tables start NULL and count every slot, so a failed allocation below
   // leaves freeExtraDosing() everything allocated so far
   _globals.extraDoseCores = ncores;
-  double *tmpD;
+  size_t eI = EVID_EXTRA_SIZE * sizeof(int), eD = EVID_EXTRA_SIZE * sizeof(double);
   for (int i = 0; i < ncores; i++) {
-    tmpI = (int*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(int));
-    if (tmpI == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.pendingDoses[i] = tmpI;
-
+    _globals.pendingDoses[i] = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eI));
     _globals.nPendingDoses[i] = 0;
     _globals.nAllocPendingDoses[i] = EVID_EXTRA_SIZE;
 
-    tmpI = (int*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(int));
-    if (tmpI == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.ignoredDoses[i] =  tmpI;
-
+    _globals.ignoredDoses[i] = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eI));
     _globals.nIgnoredDoses[i] = 0;
     _globals.nAllocIgnoredDoses[i] = EVID_EXTRA_SIZE;
-    tmpI = (int*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(int));
 
-    if (tmpI == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.extraDoseTimeIdx[i] = tmpI;
-
-    tmpI = (int*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(int));
-    if (tmpI == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.extraDoseEvid[i] = tmpI;
-
-    tmpD = (double*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(double));
-    if (tmpD == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.extraDoseTime[i] = tmpD;
-
-    tmpD = (double*)rxMemMalloc(extraDosing, EVID_EXTRA_SIZE * sizeof(double));
-    if (tmpD == NULL) {
-      rxSolveFree();
-      stop(_("ran out of memory"));
-    }
-    _globals.extraDoseDose[i] = tmpD;
+    _globals.extraDoseTimeIdx[i] = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eI));
+    _globals.extraDoseEvid[i] = (int*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eI));
+    _globals.extraDoseTime[i] = (double*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eD));
+    _globals.extraDoseDose[i] = (double*)rxExtraDoseOrStop(rxMemMalloc(extraDosing, eD));
     _globals.extraDoseAllocN[i] = EVID_EXTRA_SIZE;
     _globals.extraDoseN[i] = 0;
   }
