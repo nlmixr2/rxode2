@@ -1,8 +1,7 @@
 rxTest({
   # A modeled rate()/dur() infusion into a, which loses nothing, stops one
-  # duration after its lagged start.  alag(a) <- s reads a decaying state: at
-  # the dose's data time where the solve stops there (addlKeepsCov = FALSE),
-  # otherwise from the initial state.
+  # duration after its lagged start.  alag(a) <- s reads a decaying state at
+  # the dose's data time, addl repeats and addlKeepsCov = TRUE included.
   .mil <- function(.lag) {
     rxode2(paste0(
       "s(0) <- 4\nd/dt(s) <- -0.5 * s\nd/dt(a) <- 0\n",
@@ -46,13 +45,31 @@ rxTest({
 
   test_that("a modeled infusion with a state-dependent lag stops one duration after its start", {
     .m <- .mil("s")
-    .s2 <- 2 + 4 * exp(-1)
+    .on <- function(t) t + 4 * exp(-0.5 * t)
     for (.rate in c(-1, -2)) {
       .lab <- if (.rate == -1) "rate()" else "dur()"
-      .milCheck(.m, .milData(.rate, 0), .s2, FALSE, paste(.lab, "one dose"))
-      .milCheck(.m, .milData(.rate, 0), 6, TRUE, paste(.lab, "one dose"))
-      .milCheck(.m, .milData(.rate, 1), c(.s2, 9), FALSE, paste(.lab, "addl"))
-      .milCheck(.m, .milData(.rate, 1), c(6, 9), TRUE, paste(.lab, "addl"))
+      for (.keep in c(FALSE, TRUE)) {
+        .milCheck(.m, .milData(.rate, 0), .on(2), .keep, paste(.lab, "one dose"))
+        .milCheck(.m, .milData(.rate, 1), .on(c(2, 5)), .keep, paste(.lab, "addl"))
+      }
+    }
+  })
+
+  test_that("a modeled infusion with a state-dependent lag written with rxode2 evid codes", {
+    # the translated records carry no covariates and no stops; translated
+    # again, each start still reads the lag at its data time
+    .m <- .mil("s")
+    .mv <- rxModelVars(.m)
+    .old <- .mv
+    .old$needSort <- bitwAnd(.mv$needSort, bitwNot(32L))
+    .on <- function(t) t + 4 * exp(-0.5 * t)
+    for (.rate in c(-1, -2)) {
+      .d <- as.data.frame(etTrans(.milData(.rate, 1), .old, addlKeepsCov = TRUE))
+      .d <- .d[.d$EVID != 8L, c("ID", "TIME", "EVID", "AMT", "II")]
+      names(.d) <- tolower(names(.d))
+      for (.keep in c(FALSE, TRUE)) {
+        .milCheck(.m, .d, .on(c(2, 5)), .keep, paste(if (.rate == -1) "rate()" else "dur()", "rxode2 evid"))
+      }
     }
   })
 
@@ -99,7 +116,7 @@ rxTest({
         rtol = 1e-10,
         returnType = "data.frame"
       )
-      .on <- if (.keep) 2 + c(4, 2) else 2 + c(4, 2) * exp(-1)
+      .on <- 2 + c(4, 2) * exp(-1)
       expect_equal(.s2$a, c(.milInf(.obs, .on[1]), .milInf(.obs, .on[2])), tolerance = 1e-7, label = .keep)
       expect_equal(.s2$a[.s2$time == 20], c(10, 10), tolerance = 1e-10, label = paste(.keep, "infused"))
     }
