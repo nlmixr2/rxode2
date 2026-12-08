@@ -508,7 +508,7 @@
 #'   Without `vjp` as well (the expansion liblsodaadj reverses through `jacComp`) no derivative
 #'   block is an lhs: the dose and initial-condition blocks are rows of `jacComp$h2` (nonzero
 #'   entries only, rows `.rxAdjDoseRow` + block), and the one marker lhs is
-#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3).
+#'   `rx__adjVjp_<np>_<spMask>__` (`spMask`: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with `stiffSp`).
 #' @param stiffSp with `stiff`, `jac = FALSE`, `slots = FALSE` and no `vjp`: the one-step stiff methods
 #'   (`"ros4s"`, `"radauiia5s"`, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
 #'   companion too (`jacComp$h2`, the second derivatives of the equations with respect to a state and a
@@ -2654,9 +2654,12 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' @param on `TRUE`: ros4s takes error-controlled steps (embedded estimate), dop853s uses dop853's own error
-#'   combination, step limits and initial step, the other adaptive methods carry the predicted step across
-#'   intervals; `FALSE` (default) keeps every driver as it was; `NULL` only reports.
+#' @param on `TRUE`: ros4s and radauiia5s take error-controlled steps (ros4s: the embedded estimate; radauiia5s:
+#'   the Radau5 estimate), dop853s uses dop853's own error combination, step limits and initial step, the other
+#'   adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of
+#'   `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets); `2` also drops dop853s'
+#'   stability cap (tests only).  `FALSE` (default) keeps every driver and every sum as it was (identical
+#'   results); `NULL` only reports.
 #' @return the previous setting
 #' @keywords internal
 #' @noRd
