@@ -2,6 +2,7 @@
 
 ## New features
 
+- Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.  `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars`.
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
   fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
