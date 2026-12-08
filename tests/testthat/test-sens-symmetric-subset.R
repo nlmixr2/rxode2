@@ -36,12 +36,16 @@ rxTest({
       length(.ssSens(.m, .ssVars[1:2])$s2)
     )
   })
-  .ssSens3 <- function(sym) {
-    .s <- .rxLoadPrune(rxModelVars(rxode2(.ssTxt)), FALSE, pkTime = TRUE)
-    .rxJacobian(.s, .ssVars)
-    .rxSens(.s, .ssVars)
-    .rxSens(.s, .ssVars, .ssVars[1:2], symmetric = sym)
-    list(s3 = .rxSens(.s, .ssVars, .ssVars[1:2], .ssVars[1:2], symmetric = sym), n = length(rxStateOde(.s)))
+  .ssSens3 <- function(sym, txt = .ssTxt, vars = .ssVars, vars2 = .ssVars[1:2]) {
+    .s <- .rxLoadPrune(rxModelVars(rxode2(txt)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, vars)
+    .rxSens(.s, vars, prune = FALSE)
+    .s2 <- .rxSens(.s, vars, vars2, symmetric = sym, prune = FALSE)
+    list(
+      s2 = .s2,
+      s3 = .rxSens(.s, vars, vars2, vars2, symmetric = sym, prune = FALSE),
+      n = length(rxStateOde(.s))
+    )
   }
 
   test_that(".rxSens(symmetric = TRUE) with vars3 stores each unordered triple once", {
@@ -54,6 +58,25 @@ rxTest({
     expect_equal(unname(.sym$s3), unname(.full$s3[names(.sym$s3)]))
     expect_false(any(grepl("_BY_eta.v_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
     expect_true(any(grepl("^d/dt\\(rx__sens_center_BY_tka_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
+  })
+
+  test_that(".rxSens(symmetric = TRUE) with vars3 follows the second-order grid for modeled F", {
+    skip_if_not_installed("symengine")
+    .m <- paste0(.ssTxt, "\nf(depot) <- 1/(1+exp(-eta.cl))")
+    .e <- .ssVars[1:2]
+    ## vars2 == vars: the second order is symmetric, so the third order is too
+    .sym <- .ssSens3(TRUE, .m, .e, .e)
+    expect_equal(length(.sym$s2), .sym$n * 3L)
+    expect_equal(length(.sym$s3), .sym$n * 4L)
+    ## every second-order state a kept third-order line reads is kept
+    .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sym$s2)
+    .rd <- unique(unlist(regmatches(.sym$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sym$s3))))
+    expect_true(all(.rd %in% .k2))
+    ## a proper subset keeps both grids full
+    .sub <- .ssSens3(TRUE, .m)
+    .full <- .ssSens3(FALSE, .m)
+    expect_equal(length(.sub$s2), length(.full$s2))
+    expect_equal(length(.sub$s3), length(.full$s3))
   })
 
   test_that("a vars2-subset symmetric model solves like the full grid, with replace/multiply/off jumps", {

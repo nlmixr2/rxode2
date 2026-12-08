@@ -280,13 +280,17 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # kept), every kept line references only kept states.  Delay models keep the
 # full grid for their augmentation, and so does a proper subset on a model with
 # modeled alag/F/rate/dur or mtime() (as `.rxSensCanPrune()`).
-.rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
+.rxSensSymUse <- function(model, state, vars, vars2, symmetric) {
   if (!isTRUE(symmetric) || !all(vars2 %in% vars) || length(model$..delayedStates)) {
-    return(grd)
+    return(FALSE)
   }
   ## a proper subset has no event-jump guard of its own (the dense jump slots
   ## of modeled alag/F/rate/dur and mtime() address the full grid): keep it
-  if (!setequal(vars, vars2) && !.rxSensCanPrune(model, state)) {
+  setequal(vars, vars2) || .rxSensCanPrune(model, state)
+}
+
+.rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
+  if (!.rxSensSymUse(model, state, vars, vars2, symmetric)) {
     return(grd)
   }
   .n1 <- length(state)
@@ -299,12 +303,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # symmetric third order: `vars2` and `vars3` the same parameters, a subset of `vars`.
 # Keep d3/(dpa dpb dpc) with pb before or equal to pc, and, for a pa in `vars2`,
 # pa before or equal to pb; a pa outside `vars2` is kept.  The kept rows then
-# read only second-order states a symmetric `.rxSensSymGrid()` keeps.  Delay
-# models and models with modeled alag/F/rate/dur or mtime() keep the full grid.
+# read only second-order states a symmetric `.rxSensSymGrid()` keeps, so the
+# third order is filtered exactly when the second order is (same guard).
 .rxSensSymGrid3 <- function(model, grd, state, vars, vars2, vars3, symmetric) {
   if (
-    !isTRUE(symmetric) || !identical(as.character(vars2), as.character(vars3)) ||
-      !all(vars2 %in% vars) || !.rxSensCanPrune(model, state)
+    !identical(as.character(vars2), as.character(vars3)) ||
+      !.rxSensSymUse(model, state, vars, vars2, symmetric)
   ) {
     return(grd)
   }
