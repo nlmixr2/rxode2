@@ -1431,13 +1431,16 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' @inheritParams rxSolveAdjointRk4
 #' @param sets list of cover sets, each a list (one matrix per subject) of `nObs x nBase`
 #'   covectors over the model's states at the subject's observation records (`evid = 0`)
+#' @param check passed to [.rxAdjointSeeded()]: `NULL` (default) verifies nothing, so a `"liblsodaadj"` subject whose
+#'   reversal needs the check is returned as not verified (`ok = 0`, `NA`, one warning); `FALSE` returns the
+#'   unverified values
 #' @param ... passed to [rxSolve()] (`atol`, `rtol`, `cores`, ...)
 #' @return list with `grad` (per set, subjects x `calcSens` matrix of
 #'   sum_o cover_o . dY(t_o)/dp), `ok` (per subject; 0 declined) and `nObs`
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", ...) {
+rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", check = NULL, ...) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
   .stiff <- .rxAdjointMethodStiff(method)
   .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
@@ -1448,7 +1451,17 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .hit <- list(model = rxode2::rxode2(.ex$text), np = .ex$np)
     assign(.key, .hit, envir = .rxAdjointModelCache)
   }
-  .r <- .rxAdjointSeeded(.hit$model, params, events, NULL, .hit$np, passes = list(sets), method = method, ...)
+  .r <- .rxAdjointSeeded(
+    .hit$model,
+    params,
+    events,
+    NULL,
+    .hit$np,
+    passes = list(sets),
+    method = method,
+    check = check,
+    ...
+  )
   .r$grad <- .r$grad[[1]]
   .r
 }
@@ -1951,7 +1964,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   executed with h J_cc below -100 is checked: the reversal of a unit seed on each x state must reproduce the
 #'   forward tangents summed over the observations.  A subject that disagrees comes back with NA gradients (`ok` 0)
 #'   and a warning, so the caller uses the forward sensitivities of the same solver for it; no other solver is
-#'   substituted.  Without `check` the reversal is not verified.
+#'   substituted.  With `check = NULL` (the default) a subject that needs the check (steps transposed as executed
+#'   with h J_cc below -100) cannot be verified: it comes back with `NA` gradients (`ok` 0, info flag 1) and one
+#'   warning that says how many subjects could not be verified.  `check = FALSE` returns those unverified values,
+#'   with info flag 2.  Subjects without such steps are never affected.
 #' @return list with `grad` (subjects x `np`), `ok` (1 for a subject the
 #'   sweep covered, 0 otherwise: a refused cover, a method without the seeded
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
@@ -1959,7 +1975,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
 #'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`; with `"liblsodaadj"` also `info`, a matrix
 #'   with one row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most
-#'   negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged.
+#'   negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was
+#'   flagged or could not be verified, 2 when `check = FALSE` returned its unverified values.
 #' @details
 #' With `"liblsodaadj"` the solver runs forward as chosen and the backward sweep reverses its own recorded steps; the
 #' dop853s substitution of the per-observation interface (a subject whose recorded Adams steps are unstable) does
@@ -2002,7 +2019,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   jac = NULL,
   check = NULL
 ) {
-  if (!is.null(check)) {
+  if (isFALSE(check)) {
+    .Call(`_rxode2_rxAdjLsCheckSet`, FALSE, NULL, PACKAGE = "rxode2")
+    on.exit(.Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)
+  } else if (!is.null(check)) {
     storage.mode(check$tan) <- "integer"
     .Call(`_rxode2_rxAdjLsCheckSet`, check$tan, as.integer(check$par), PACKAGE = "rxode2")
     on.exit(.Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2"), add = TRUE)

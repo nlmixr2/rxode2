@@ -77,7 +77,10 @@ model (-1: none), \code{par} the 0-based parameter index of each eta.  A subject
 executed with h J_cc below -100 is checked: the reversal of a unit seed on each x state must reproduce the
 forward tangents summed over the observations.  A subject that disagrees comes back with NA gradients (\code{ok} 0)
 and a warning, so the caller uses the forward sensitivities of the same solver for it; no other solver is
-substituted.  Without \code{check} the reversal is not verified.}
+substituted.  With \code{check = NULL} (the default) a subject that needs the check (steps transposed as executed
+with h J_cc below -100) cannot be verified: it comes back with \code{NA} gradients (\code{ok} 0, info flag 1) and one
+warning that says how many subjects could not be verified.  \code{check = FALSE} returns those unverified values,
+with info flag 2.  Subjects without such steps are never affected.}
 }
 \value{
 list with \code{grad} (subjects x \code{np}), \code{ok} (1 for a subject the
@@ -87,7 +90,8 @@ sweep, or a subject whose records are all at the first time) and \code{nObs}
 with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
 \code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
 row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
-over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged.
+over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
+verified, 2 when \code{check = FALSE} returned its unverified values.
 }
 \description{
 Entry of the seeded adjoint: solves an adjoint-expanded model (built by

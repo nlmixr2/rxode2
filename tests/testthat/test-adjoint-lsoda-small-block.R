@@ -243,7 +243,8 @@ rxTest({
           atol = 1e-6,
           rtol = 1e-6,
           passes = list(.cv),
-          jac = .fast$jl
+          jac = .fast$jl,
+          check = FALSE
         ),
         type = "message"
       )
@@ -313,7 +314,7 @@ rxTest({
     .ref6 <- .ref(.S6, .evz, .cz[[1]])
     .sc <- apply(abs(.ref6), 2, max)
     for (.tol in c(1e-4, 1e-6)) {
-      .off <- .zr(NULL, .tol)
+      .off <- .zr(FALSE, .tol)
       .on <- .zr(.zcheck, .tol)
       .err <- apply(abs(.off$grad[[1]][[1]] - .ref6), 1, function(v) max(v / .sc))
       # every subject whose reversed gradient is off by more than 1e-3 (scaled) is flagged ...
@@ -325,6 +326,50 @@ rxTest({
     }
     # the tight tolerance has no gross error: nothing flagged
     expect_equal(.zr(.zcheck, 1e-10)$ok, rep(1L, .nz))
+  })
+
+  test_that("without check information a subject that needs the check is not verified", {
+    .nz <- 6L
+    .evz <- do.call(
+      rbind,
+      lapply(seq_len(.nz), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+    set.seed(3)
+    .cz <- list(lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns)))
+    .zr <- function(chk) {
+      .rxAdjointSeeded(
+        .Z$m,
+        .zmod$p,
+        .evz,
+        NULL,
+        .Z$x$np,
+        method = "liblsodaadj",
+        atol = 1e-4,
+        rtol = 1e-4,
+        passes = list(.cz),
+        jac = .Z$jl,
+        check = chk
+      )
+    }
+    expect_warning(.def <- .zr(NULL), "could not be verified")
+    .need <- .def$info[, 3] > 0 & .def$info[, 5] < -100
+    expect_true(any(.need))
+    expect_true(all(.def$ok[.need] == 0L))
+    expect_true(all(is.na(.def$grad[[1]][[1]][.need, ])))
+    expect_true(all(.def$ok[!.need] == 1L))
+    # the opt-out returns the unverified values, marked in info
+    .raw <- expect_no_warning(.zr(FALSE))
+    expect_true(all(.raw$ok == 1L))
+    expect_true(all(.raw$info[.need, 8] == 2))
+    expect_equal(.raw$grad[[1]][[1]][!.need, ], .def$grad[[1]][[1]][!.need, ])
+    # with the check information every such subject is verified or flagged
+    .chk <- suppressWarnings(.zr(.zcheck))
+    expect_true(all(.chk$info[.need, 8] %in% c(0, 1)))
+    expect_equal(.chk$ok == 0L, .chk$info[, 8] == 1)
   })
 
   test_that("the check does nothing on subjects whose steps are all in implicit-function form", {

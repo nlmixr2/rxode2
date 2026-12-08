@@ -450,6 +450,7 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
   return ret;
 }
 
+extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
                                   t_update_inis u_inis) {
@@ -1329,7 +1330,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     auto runSetsChk = [&](const std::vector<int> &obsI, const std::vector<const double *> &cv, double *g) {
       const long e0 = nExec;
       runSets(obsI, cv, g);
-      if (!chkOn) return;
+      if (!chkOn) {   // no check information: a subject with steps the check exists for is not verified
+        if (!chkDone) {
+          chkDone = true;
+          if (nExec > e0 && lsXexMin < -chkXG) {
+            double *inf = rxAdjKFixInfoRow(cSub);
+            if (_rxAdjChkRaw) { if (inf != NULL) inf[7] = 2.0; }   // check = FALSE: the raw values, flagged in info
+            else {
+              chkBad = true;
+              if (inf != NULL) inf[7] = 1.0;
+#pragma omp atomic
+              lsAdjUnver_global++;
+            }
+          }
+        }
+        if (chkBad) for (size_t q = 0; q < cv.size() * (size_t)np; ++q) g[q] = NA_REAL;
+        return;
+      }
       if (!chkDone) {
         chkDone = true;
         if (nExec > e0 && lsXexMin < -chkXG) {

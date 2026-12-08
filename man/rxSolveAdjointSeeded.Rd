@@ -11,6 +11,7 @@ rxSolveAdjointSeeded(
   calcSens,
   sets,
   method = "liblsodaadj",
+  check = NULL,
   ...
 )
 }
@@ -28,6 +29,10 @@ covectors over the model's states at the subject's observation records (\code{ev
 
 \item{method}{adjoint solve method (default \code{"liblsodaadj"}).  May be a composite
 (\code{"dop853s+ros4s"}).}
+
+\item{check}{passed to \code{\link[=.rxAdjointSeeded]{.rxAdjointSeeded()}}: \code{NULL} (default) verifies nothing, so a \code{"liblsodaadj"} subject whose
+reversal needs the check is returned as not verified (\code{ok = 0}, \code{NA}, one warning); \code{FALSE} returns the
+unverified values}
 
 \item{...}{passed to \code{\link[=rxSolve]{rxSolve()}} (\code{atol}, \code{rtol}, \code{cores}, ...)}
 }

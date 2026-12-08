@@ -1343,9 +1343,10 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedGet(void) {
 // index of the tangent dx_c/deta_l of the forward solve (-1 none; the column c is the x state), chkPar the parameter index of eta_l.
 // Read-only during a solve.  NULL clears it.
 static std::vector<int> _rxAdjChkTan, _rxAdjChkPar;
-static int _rxAdjChkNE = 0, _rxAdjChkNB = 0;
+static int _rxAdjChkNE = 0, _rxAdjChkNB = 0, _rxAdjChkRaw = 0;   // _rxAdjChkRaw: check = FALSE, the unverified values are returned
 extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
-  _rxAdjChkTan.clear(); _rxAdjChkPar.clear(); _rxAdjChkNE = 0; _rxAdjChkNB = 0;
+  _rxAdjChkTan.clear(); _rxAdjChkPar.clear(); _rxAdjChkNE = 0; _rxAdjChkNB = 0; _rxAdjChkRaw = 0;
+  if (Rf_isLogical(tanS) && Rf_length(tanS) == 1 && LOGICAL(tanS)[0] == 0) { _rxAdjChkRaw = 1; return R_NilValue; }
   if (Rf_isNull(tanS) || Rf_isNull(parS)) return R_NilValue;
   const int nE = Rf_length(parS);
   if (nE <= 0 || Rf_length(tanS) % nE != 0) Rf_error("bad check map");
