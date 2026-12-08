@@ -1069,18 +1069,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<double> p1F(nBase, 0.0);
   double *wStore = NULL;   // where stepApply keeps the set's solve of the step
   std::fill(adjAcor.begin(), adjAcor.end(), 0.0); std::fill(w.begin(), w.end(), 0.0);
-  auto stepApply = [&](size_t n, double *lam, int na, const int *ac, const std::vector<int> &bk, std::vector<double> &mu) {
+  auto stepApply = [&](size_t n, double *lam, int na, const int *ac, const std::vector<int> &bk, std::vector<double> &mu, int ld) {
     const lsAdjStep &st = LSs[n];
     const int nq = st.nq; const double h = st.h;
     double *aA = adjAcor.data(), *wv = w.data();
     // TRANSITION^T: scaleh^T then order^T
     if (st.rh != 1.0) { double rp = st.rh;
-      for (int j = 2; j <= st.nqNext + 1; ++j) { double *lamj = lam + (size_t)j * na; for (int ci = 0; ci < na; ++ci) lamj[ci] *= rp; rp *= st.rh; } }
-    if (st.dOrder == 1) { double *top = lam + (size_t)(nq + 2) * na; for (int ci = 0; ci < na; ++ci) { aA[ac[ci]] = st.rInc * top[ci]; top[ci] = 0.0; } }
-    else if (st.dOrder == -1) { double *drop = lam + (size_t)(nq + 1) * na; for (int ci = 0; ci < na; ++ci) drop[ci] = 0.0; }
+      for (int j = 2; j <= st.nqNext + 1; ++j) { double *lamj = lam + (size_t)j * ld; for (int ci = 0; ci < na; ++ci) lamj[ci] *= rp; rp *= st.rh; } }
+    if (st.dOrder == 1) { double *top = lam + (size_t)(nq + 2) * ld; for (int ci = 0; ci < na; ++ci) { aA[ac[ci]] = st.rInc * top[ci]; top[ci] = 0.0; } }
+    else if (st.dOrder == -1) { double *drop = lam + (size_t)(nq + 1) * ld; for (int ci = 0; ci < na; ++ci) drop[ci] = 0.0; }
     // STEP^T: UPDATE^T -> CORRECT^T -> PREDICT^T
-    for (int j = 1; j <= nq + 1; ++j) { const double *lamj = lam + (size_t)j * na; const double ej = st.el[j]; for (int ci = 0; ci < na; ++ci) aA[ac[ci]] += ej * lamj[ci]; }
-    double *p1 = lam + (size_t)1 * na, *p2 = lam + (size_t)2 * na;
+    for (int j = 1; j <= nq + 1; ++j) { const double *lamj = lam + (size_t)j * ld; const double ej = st.el[j]; for (int ci = 0; ci < na; ++ci) aA[ac[ci]] += ej * lamj[ci]; }
+    double *p1 = lam + (size_t)1 * ld, *p2 = lam + (size_t)2 * ld;
     if (sp.on) {
       if (knRows != NULL) {   // the known rows' solves first: the integrated blocks read them through their couplings
         const lsAdjTlsT &Tk = lsAdjTls;
@@ -1117,14 +1117,81 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (int p = 0; p < np; ++p) mu[p] += h * dfm * dF[ic * np + p] * wv[ic]; } } }
     if (sp.on) for (int ci = 0; ci < na; ++ci) wv[ac[ci]] = 0.0;   // (w stays zero outside a set's states)
     for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
-      double *dst = lam + (size_t)(i1 + 1) * na; const double *src = lam + (size_t)i1 * na;
+      double *dst = lam + (size_t)(i1 + 1) * ld; const double *src = lam + (size_t)i1 * ld;
       #pragma omp simd
       for (int ci = 0; ci < na; ++ci) dst[ci] += src[ci];
     }
     // BRIDGE^T (segment-aware)
     const double hPrevEnd = (n == LSg[st.seg].stepBegin) ? LSg[st.seg].h0 : LSs[n - 1].hNext;
     const double rhB = h / hPrevEnd;
-    if (rhB != 1.0) { double rp = rhB; for (int j = 2; j <= nq + 1; ++j) { double *lamj = lam + (size_t)j * na; for (int ci = 0; ci < na; ++ci) lamj[ci] *= rp; rp *= rhB; } }
+    if (rhB != 1.0) { double rp = rhB; for (int j = 2; j <= nq + 1; ++j) { double *lamj = lam + (size_t)j * ld; for (int ci = 0; ci < na; ++ci) lamj[ci] *= rp; rp *= rhB; } }
+  };
+  // all K sets of a step in one buffer cA (rows of nT = the sets' states side by side; set k at column off[k]): the row
+  // operations of the transpose (transition, update, Pascal, bridge) are the same for every set and run once over
+  // all columns; only the block solve and the products are per set.  Same arithmetic per entry as stepApply.
+  std::vector<double> aCvec;
+  auto stepApplyAll = [&](size_t n, double *cA, int nT, const std::vector<int> &off, int nSet, int knKk, const std::vector<int> *knL,
+                          const std::vector<std::vector<int> > &actS, const std::vector<std::vector<int> > &bkS,
+                          std::vector<std::vector<double> > &muS, const std::vector<double *> &prS, bool keepW) {
+    const lsAdjStep &st = LSs[n];
+    const int nq = st.nq; const double h = st.h;
+    double *aA = adjAcor.data(), *wv = w.data();
+    if ((int)aCvec.size() < nT) aCvec.resize(nT);
+    double *aC = aCvec.data();
+    // TRANSITION^T
+    if (st.rh != 1.0) { double rp = st.rh;
+      for (int j = 2; j <= st.nqNext + 1; ++j) { double *lamj = cA + (size_t)j * nT; for (int c = 0; c < nT; ++c) lamj[c] *= rp; rp *= st.rh; } }
+    if (st.dOrder == 1) { double *top = cA + (size_t)(nq + 2) * nT; for (int c = 0; c < nT; ++c) { aC[c] = st.rInc * top[c]; top[c] = 0.0; } }
+    else {
+      for (int c = 0; c < nT; ++c) aC[c] = 0.0;
+      if (st.dOrder == -1) { double *drop = cA + (size_t)(nq + 1) * nT; for (int c = 0; c < nT; ++c) drop[c] = 0.0; }
+    }
+    // UPDATE^T
+    for (int j = 1; j <= nq + 1; ++j) { const double *lamj = cA + (size_t)j * nT; const double ej = st.el[j]; for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c]; }
+    for (int k = 0; k < nSet; ++k) {
+      const int na = (int)actS[k].size(); const int *ac = actS[k].data(); const std::vector<int> &bk = bkS[k]; std::vector<double> &mu = muS[k];
+      double *lam = cA + off[k];
+      double *p1 = lam + (size_t)1 * nT, *p2 = lam + (size_t)2 * nT;
+      const double *ak = aC + off[k];
+      for (int ci = 0; ci < na; ++ci) aA[ac[ci]] = ak[ci];
+      prCur = prS.empty() ? NULL : prS[k]; knRows = k == knKk ? knL : NULL;
+      wStore = keepW ? &wNow[((size_t)n * nSet + k) * sp.nB] : NULL;
+      if (knRows != NULL) {
+        const lsAdjTlsT &Tk = lsAdjTls;
+        const double *wp = &wPrev[n * (size_t)kPrev * sp.nB];
+        for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) {
+          double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
+          for (int kk = 0; kk < kPrev; ++kk) { const double cf = Tk.knCoef[(size_t)b * kPrev + kk]; if (cf != 0.0) v += cf * wp[(size_t)kk * sp.nB + sI]; }
+          wv[Tk.knDst[(size_t)b * Tk.knM + i]] = v;
+        }
+      }
+      sp.solve(aA, wv, bk);
+      sp.prod(h, wv, p1F.data(), mu.data(), ac, na);
+      if (knRows != NULL) { sp.prod(h, wv, p1F.data(), mu.data(), knRows->data(), (int)knRows->size()); for (int c : *knRows) p1F[c] = 0.0; }
+      if (prCur != NULL) { if (prShared) pr.addG(prCur, h, wv, ac, na); else pr.quad(prCur, h, wv, 0, pr.e1, 0, sp.H2()); }
+      for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p1[ci] += p1F[c]; p1F[c] = 0.0; }
+      if (wStore != NULL) std::copy(wv, wv + sp.nB, wStore);
+      if (knRows != NULL) for (int c : *knRows) wv[c] = 0.0;
+      for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p2[ci] -= wv[c]; aA[c] = 0.0; }
+      { const lsAdjSeg &Sw = LSg[st.seg];
+        if (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) { const double *dR = &lhs[op->adjDrateOff];
+          for (int ic = 0; ic < nBase; ++ic) { double dm = Sw.infDurMult[ic]; if (dm == 0.0) continue;
+            for (int p = 0; p < np; ++p) mu[p] += h * dm * dR[ic * np + p] * wv[ic]; } }
+        if (op->adjDfOff >= 0 && !Sw.infDfMult.empty()) { const double *dF = &lhs[op->adjDfOff];
+          for (int ic = 0; ic < nBase; ++ic) { double dfm = Sw.infDfMult[ic]; if (dfm == 0.0) continue;
+            for (int p = 0; p < np; ++p) mu[p] += h * dfm * dF[ic * np + p] * wv[ic]; } } }
+      for (int ci = 0; ci < na; ++ci) wv[ac[ci]] = 0.0;
+    }
+    prCur = NULL; knRows = NULL; wStore = NULL;
+    // PREDICT^T (the Pascal matrix), rows j .. nq into j + 1 .. nq + 1 at once, highest first
+    for (int j = 1; j <= nq; ++j) {
+      const double *src = cA + (size_t)j * nT; double *dst = cA + (size_t)(j + 1) * nT;
+      for (long t = (long)(nq - j + 1) * nT - 1; t >= 0; --t) dst[t] += src[t];
+    }
+    // BRIDGE^T
+    const double hPrevEnd = (n == LSg[st.seg].stepBegin) ? LSg[st.seg].h0 : LSs[n - 1].hNext;
+    const double rhB = h / hPrevEnd;
+    if (rhB != 1.0) { double rp = rhB; for (int j = 2; j <= nq + 1; ++j) { double *lamj = cA + (size_t)j * nT; for (int c = 0; c < nT; ++c) lamj[c] *= rp; rp *= rhB; } }
   };
   // The step as liblsoda executed it, for nSet Nordsieck costates at once: TRANSITION^T and UPDATE^T per set, then
   // the corrector passes in reverse (one J, F_p evaluation per recorded pass, shared by the sets): functional
@@ -1197,7 +1264,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto stepTransposeN = [&](size_t n) {
     if (lsConv) {
       stepPrep(n);
-      if (!ruleExec((long)n)) { stepApply(n, lamFlat.data(), (int)actAll.size(), actAll.data(), blkAll, mu); return; }
+      if (!ruleExec((long)n)) { stepApply(n, lamFlat.data(), (int)actAll.size(), actAll.data(), blkAll, mu, (int)actAll.size()); return; }
       curP = -1; ++nExec;
     }
     std::vector<double> *lp = &lamFlat, *mp = &mu;
@@ -1560,7 +1627,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // each set's nonzero states: where a seed is nonzero, closed under the Jacobian's pattern (state i feeds
       // the costate of every state its right-hand side reads); a carried costate outside it widens it to all
       std::vector<std::vector<int> > actK(nSet, actAll), bkK(nSet, blkAll);
-      std::vector<std::vector<double> > cK(nSet);
+      std::vector<double> cAll; std::vector<int> cOff(nSet + 1, 0); int naTot = 0;   // the sets' compact costates side by side (rows of naTot)
       // K-set passes over the same steps: keep the steps' linearizations and this pass's solves; a set with known
       // rows (rxode2AdjKnownRows) takes them from the previous pass's
       lsAdjTlsT &Tk = lsAdjTls;
@@ -1612,16 +1679,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (it.empty()) continue;
         std::stable_sort(it.begin(), it.end(), [](const lsSeed &a, const lsSeed &b) { return a.S > b.S; });
         const size_t nRow = (size_t)maxRows + 2;
-        for (int k = 0; k < nSet; ++k) { cK[k].assign(nRow * actK[k].size(), 0.0); }
+        for (int k = 0; k < nSet; ++k) cOff[k + 1] = cOff[k] + (int)actK[k].size();
+        naTot = cOff[nSet];
+        cAll.assign(nRow * (size_t)naTot, 0.0);
         // the compact costates <-> the full ones (a step transposed as executed works on the full layout)
         auto expand = [&](int k) {
           const int na = (int)actK[k].size(); const int *ac = actK[k].data();
           std::fill(lamK[k].begin(), lamK[k].end(), 0.0);
-          for (size_t j = 0; j < nRow; ++j) for (int ci = 0; ci < na; ++ci) lamK[k][j * nBase + ac[ci]] = cK[k][j * na + ci];
+          for (size_t j = 0; j < nRow; ++j) for (int ci = 0; ci < na; ++ci) lamK[k][j * nBase + ac[ci]] = cAll[j * (size_t)naTot + cOff[k] + ci];
         };
         auto compress = [&](int k) {
           const int na = (int)actK[k].size(); const int *ac = actK[k].data();
-          for (size_t j = 0; j < nRow; ++j) for (int ci = 0; ci < na; ++ci) cK[k][j * na + ci] = lamK[k][j * nBase + ac[ci]];
+          for (size_t j = 0; j < nRow; ++j) for (int ci = 0; ci < na; ++ci) cAll[j * (size_t)naTot + cOff[k] + ci] = lamK[k][j * nBase + ac[ci]];
         };
         size_t at = 0;
         for (long n = (long)it[0].S; n >= (long)LSg[seg].stepBegin; --n) {
@@ -1630,7 +1699,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int na = (int)actK[sd.k].size(); const int *ac = actK[sd.k].data();
             const int nqSeed = LSs[sd.S].nqNext; const double sS = (sd.t - LSs[sd.S].tn) / LSs[sd.S].hNext;
             double spw = 1.0;
-            for (int j = 0; j <= nqSeed; ++j) { double *row = &cK[sd.k][(size_t)(j + 1) * na]; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
+            for (int j = 0; j <= nqSeed; ++j) { double *row = &cAll[(size_t)(j + 1) * naTot + cOff[sd.k]]; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
           }
           if (lsConv) {
             stepPrep((size_t)n);
@@ -1658,10 +1727,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               stepExec((size_t)n, lamPk.data(), muPk.data(), nSet);
               for (int k = 0; k < nSet; ++k) compress(k);
             } else {
+              if (sp.on) stepApplyAll((size_t)n, cAll.data(), naTot, cOff, nSet, knK, &knList, actK, bkK, muK, prK, keep);
+              else
               for (int k = 0; k < nSet; ++k) {
                 prCur = prow(k); knRows = k == knK ? &knList : NULL;
                 wStore = keep ? &wNow[((size_t)n * nSet + k) * sp.nB] : NULL;
-                stepApply((size_t)n, cK[k].data(), (int)actK[k].size(), actK[k].data(), bkK[k], muK[k]);
+                stepApply((size_t)n, cAll.data() + cOff[k], (int)actK[k].size(), actK[k].data(), bkK[k], muK[k], naTot);
               }
               prCur = NULL; knRows = NULL; wStore = NULL;
             }
