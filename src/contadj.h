@@ -1954,6 +1954,7 @@ struct rkContSweepT {
   rk4sSsFn ssFn;                     // the ss dose transpose (rk4sApplyEventJumps)
   int ncmt = 0, nBase = 0, np = 0, nPr = 0;
   bool failedBwd = false;   // per cover set: fin clears it
+  bool anyFail = false;     // some interval of the subject failed: the subject is declined once
   rkContSweepT(rkContBwd &B_, const rkContRecs &R_, const rkContDx0 &D_, const rkContSink &S_, rkContPair &pr_,
                rkContEvMaps &M_, const std::vector<rk4s_dose> &doses_, const rk4sSJump *sjB_,
                const rx_solving_options *op_, rx_solving_options_ind *ind_, int ncmt_)
@@ -1975,7 +1976,7 @@ struct rkContSweepT {
   }
   // a failed interval: the set's costate and gradient are NA, and its pair row (prow, NULL: none) NaN
   void fail(std::vector<double> &lam, std::vector<double> &mu, double *prow = NULL) {
-    failedBwd = true;
+    failedBwd = anyFail = true;
     std::fill(lam.begin(), lam.begin() + nBase, NA_REAL);
     std::fill(mu.begin(), mu.begin() + np, NA_REAL);
     if (prow != NULL) std::fill(prow, prow + nPr, R_NaN);
@@ -1994,7 +1995,9 @@ struct rkContSweepT {
     rkContDoseSet(ind, ncmt, dsAt(ta));
     bwd.step(B, ta, tb, z.data());
     rkContDoseSet(ind, ncmt, dsEnd.data());
-    return !B.bad && std::isfinite(z[0]);
+    if (B.bad) return false;
+    for (int i = 0; i < B.nA + B.np; ++i) if (!std::isfinite(z[i])) return false;   // costates and gradients
+    return true;
   }
   // interval k of the subject's history with its windows (win)
   bool march(size_t k, const std::vector<int> *win) {
@@ -2250,6 +2253,7 @@ void rkContEnd(rx_solve *rx, rx_solving_options *op0, rx_solving_options_ind *in
     [&](std::vector<double> &l, std::vector<double> &m) { T.fin(l, m); },
     pr.on ? &pr.pc : NULL,
     [&](size_t k, std::vector<std::vector<double> > &L, std::vector<std::vector<double> > &Mu) { T.stepK(k, L, Mu); });
+  if (T.anyFail) rkContDeclined(op, ind, nBase, np, "continuous adjoint: the backward walk could not step an interval");
 }
 
 // ---- control: rxode2AdjKeep ----

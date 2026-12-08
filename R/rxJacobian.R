@@ -361,8 +361,12 @@ rxExpandGrid <- function(x, y, type = 0L) {
 
 # tlast()/tfirst() calls (tad() and tafd() load as t - tlast() and t -
 # tfirst()), and tad0()/tafd0() calls if symengine keeps them, in a symengine
-# expression, named by their printed form.
+# expression, named by their printed form.  A constant right-hand side
+# (d/dt(x) <- 0) is stored as a plain number and has none.
 .rxTlCalls <- function(e, acc = list()) {
+  if (is.numeric(e)) {
+    return(acc)
+  }
   if (symengine::get_type(e) == "FunctionSymbol") {
     .nm <- as.character(e)
     if (sub("\\(.*$", "", .nm) %in% c("tlast", "tlast0", "tfirst", "tfirst0", "tad0", "tafd0")) {

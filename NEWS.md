@@ -2,6 +2,12 @@
 
 ## New features
 
+- New model function `tend()` gives the largest time among the current
+  subject's records as given (doses, observations, `addl` repeats, the stops of
+  fixed-rate/duration infusions and `evid` 2/3 records; not modeled infusion
+  stops or `mtime()` times), so a model can read the end of the subject's timeline
+  without a covariate column.  It is constant for the subject and has zero
+  derivative with respect to the parameters (#2136).
 - Background model compiles (`options(rxode2.compile.async)`) are now on by default.  They only run inside a caller's scope (a nlmixr2est fit's setup), and at most `min(3, cores)` builds run at once, `cores` being what the caller passes from its control (`getRxThreads()` when none), so a fit limited to one core runs one background build at a time.  `rxControl(compileCores=)` sets the compile cores apart from the solving `cores` (by default it follows `cores`).  `options(rxode2.compile.jobs)` still overrides the count and `options(rxode2.compile.async = FALSE)` restores the old behaviour.
 - `method = "ros4"` factors and solves its stage matrix with a small
   in-place LU in place of ublas' expression-template LU, for every model
@@ -590,12 +596,48 @@
 
 ## Bug fixes
 
+- `liblsoda` now completes a switch between the Adams and BDF methods that it
+  decides on the last step of an `lsoda()` call (the step that reaches an
+  output time).  Before, the next call reset the switch flag, so the solve
+  went on with the BDF Newton iteration but kept the Adams coefficients
+  until the next order change or restart; `method = "liblsoda"` now agrees
+  with `method = "lsoda"` (Fortran LSODA) to roundoff in that case.  A
+  pending switch is also kept when the step is shortened to reach `tcrit`.
+- Second-order event sensitivities (`calcSens2`, `eventSens = "jump"`) of a
+  right-hand side that reads `tad0(x)` or `tafd0(x)` at a dose with a modeled
+  `alag()` are now exact.  Those two stay opaque calls in symengine, so their
+  explicit time derivative (1 once the dose has landed, 0 before the first
+  dose) was missing from the time partial the moving-lag row reads, and the
+  jump at the first dose lacked the `tau_p tau_q d(f)/d(tad0)` term.
+  The added term stays finite before the first dose (`tad0(x)^0.5` of an
+  undosed `x`) and compiles for a compartment named `e`.
+- `calcSens2` on a subset of `calcSens` (a rectangular second-order grid, e.g.
+  `calcSens = c("tlag", "WT")`, `calcSens2 = "tlag"`) is no longer mistaken for
+  a symmetric second-order layout, which refused a modeled `alag()`/`f()`/
+  `rate()`/`dur()` with "symmetric second-order sensitivities".
+- The discrete adjoint (`dop853s`, `liblsodaadj` and the other `rk4s` solvers,
+  also when `rxSolve()` upgrades a model built by `rxSolveAdjointRk4()`) re-solves
+  and differentiates a steady-state period with the covariates of its dose record,
+  as the steady-state solve does.  It read them at the period's own times, so a
+  covariate that changes inside the period gave wrong sensitivities after an
+  `ss = 1` (or `ss = 2`) dose.
 - Forward event sensitivities (`eventSens = "jump"`) of a steady-state
   (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
   `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
   exact.  `f()` moves the infusion stop, and that boundary jump was skipped for
   the steady-state infusion, so the sensitivity wrt the `f()` parameter was
   wrong after the stop (e.g. 0.54 instead of 5.0 in a FOCEi gradient).
+- Forward event sensitivities of a steady-state infusion longer than `ii`
+  (`dur > ii`, overlapping windows) are now exact for a parameter of `f()`, a
+  modeled `dur()` or a modeled `rate()`; the stops that end the overlapping
+  windows carried no sensitivity jump or forcing removal.  This holds too for an
+  `ss = 2` dose given while an earlier regimen's stops are pending, and an
+  ordinary infusion stopping inside a steady-state window keeps its `f()` jump.
+- Forward event sensitivities of a steady-state infusion combined with a
+  modeled `alag()` (lagged pushed start/stop pairs, any `dur` relative to `ii`)
+  are now exact for a parameter of `f()`, a modeled `dur()` or `rate()`, and
+  second-order (`calcSens2`) sensitivities of a steady-state fixed-duration or
+  lagged infusion close each window as the kind it is.
 - Second-order event ("jump") sensitivities of overlapping modeled-rate or
   modeled-duration infusions into one compartment are exact again: the stop of
   the earlier infusion used the amount of the later one (the last dose into the
@@ -995,6 +1037,15 @@
   `approxfun(method = "constant", f = 0.5)` gives, not a step at the
   midpoint (#1654).
 
+- The syntax function table now lists `podo()`, `podo0()`, `dose()` and
+  `dose0()`, says `tafd0()` is 0 with no dose, describes `tlast()` and
+  `tfirst()` as the time of the dose, and notes that the `0` forms are the
+  ones to use in ODEs for a compartment some subjects never dose (#2118).
+
+- `?rxSolve` gained a "Failed subjects" section: a subject the solver cannot
+  finish gives `NA` states and a warning when the output has an `id`,
+  `sim.id` or `resetno` column, and an error otherwise (#2119).
+
 ### Symbolic translation
 
 - The C translator from rxode2 to symengine text now follows R's precedence
@@ -1003,6 +1054,10 @@
   (chained comparisons, `NULL` and other keywords), so the result no longer
   depends on `options(rxode2.symengineC=)`.  `rxToSE("...", envir = e)` now
   binds the expression's symbols in `e` while still translating in C (#2038).
+- `rxS()` no longer keeps an lhs assignment that a later line overwrites
+  before it is read, so models built from it (such as the nlmixr2est FOCEi
+  `predOnly` model) no longer compute the dead first branch of an `if`/`else`
+  (#2126).
 - The mirai parallel article no longer says `rxSolve(parallel =)` reuses
   running or remote daemons or gives each daemon one OpenMP thread; it now
   recommends `cores =` so that `parallel` x `cores` fits the machine (#1984).
@@ -1100,6 +1155,12 @@
 
 ### Solving
 
+- While the solver integrates, an `addl` repeat without covariate values of
+  its own is now interpolated across, as a record pushed while solving is.  At
+  the repeat's exact time a linear covariate read the previous record's value,
+  so `addl` dosing (and its forward and adjoint sensitivities) solved
+  differently from the same doses given as data records.  The dose, `f()` and
+  `alag()` at the repeat still read it as `addlCovAtTime` says.
 - With the default `hmax = NA`, `method = "liblsoda"` (the default),
   `"liblsodaadj"` and `"cvode"` cap the step at the subject's own mean time
   difference (plus `hmaxSd` standard deviations), as the other methods do,
