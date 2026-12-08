@@ -507,10 +507,16 @@ struct lsAdjPr {
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
     for (int e = 0; e < e4; ++e) {
-      const int *q = h2 + 4 * e;
-      if (q[1] < 0 || q[2] < q[1] || (e < e3 && q[2] >= nVar) || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut || (e > 0 && q[0] < q[-4]) || (e >= e3 && q[1] >= nB + np)) return false;
+      if (!entryOk(A, np, e)) return false;
     }
     return true;
+  }
+  // entry e: variables in range, rows in order
+  bool entryOk(const rk4sAdjSt &A, int np, int e) const {
+    const int *q = h2 + 4 * e;
+    if (q[1] < 0 || q[2] < q[1] || q[0] >= 2 * A.h2Nb + nOut + A.pairNOut) return false;
+    if (e > 0 && q[0] < q[-4]) return false;
+    return e < e3 ? q[2] < nVar : q[1] < nB + np;
   }
   // direction d has a tangent in variable v
   bool hasTan(const rk4sAdjSt &A, int d, int v) const {
