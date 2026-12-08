@@ -6597,7 +6597,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
+  // (the discrete adjoint, liblsodaadj, reverses its own recording: no second, continuous one)
+  const bool _contRec = !lsAdjIsActive() && rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
   rkContScope _contScope{_contRec};
   lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {

@@ -21,12 +21,21 @@
 // One recorded accepted step: the linearisation point + step metadata + the
 // post-step transition (order change + scaleh) that stoda applied before the next
 // step / before an observation interpolated in this step's interval.
+// A step's converged state and corrector iterates live in one arena per thread (lsAdjTlsT::yArena / itArena); the
+// step holds views into it, set once the forward has finished (the arena may move while it grows)
+struct lsAdjSpan {
+  const double *p = NULL; size_t n = 0;
+  const double *data() const { return p; }
+  size_t size() const { return n; }
+  const double &operator[](size_t i) const { return p[i]; }
+};
 struct lsAdjStep {
   double tn, h;               // end-time and step size actually USED (hu)
   int nq;                     // order USED (nqu)
   double el[14];              // el[1..nq+1] for the USED order (from the elco table,
                               // NOT _rxC(el) which is already reset for the next step)
-  std::vector<double> y;      // converged base states at tn (yh[1][1..nBase])
+  lsAdjSpan y;                // converged base states at tn (yh[1][1..nBase])
+  size_t yOff = 0, itOff = 0; // where they and the iterates sit in the arenas
   // transition applied AFTER update, BEFORE step n+1 (and before any obs interp):
   //   dOrder = nq_next - nq  (+1 order increase adds a Nordsieck row = acor*rInc,
   //            -1 decrease drops the top row, 0 none); then scaleh: yh[j]*=rh^(j-1).
@@ -44,7 +53,7 @@ struct lsAdjStep {
   // it[0] the predicted state); chord: Newton passes through the matrix P of snapshot pIdx (else
   // functional iteration)
   int nIt = 0, pIdx = -1; bool chord = false;
-  std::vector<double> it;
+  lsAdjSpan it;
 };
 // P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild
 struct lsAdjP { double t, hl0; std::vector<double> y; };
@@ -92,7 +101,8 @@ struct lsAdjTlsT {
   bool active = false; int nbase = 0;
   std::vector<lsAdjStep> steps; std::vector<lsAdjSeg> segs; std::vector<lsAdjP> ps;
   rx_solving_options_ind *ind = NULL;   // for the InfusionRate snapshot
-  std::vector<double> curIt;            // the running corrector's iterates
+  std::vector<double> yArena, itArena;  // the steps' states and corrector iterates (rows of nbase), in step order
+  size_t itCommitted = 0;               // itArena size at the last accepted step; the running corrector's iterates follow
   int curN = 0, curMiter = 0;
   bool passes = false;                  // record the corrector passes (a seeded solve, or the debugging switch)
   // known rows of a set of the next pass (rxode2AdjKnownRows): w[knDst[b * knM + i]] = sum_k knCoef[b * knPrev + k]
@@ -119,10 +129,8 @@ extern "C" void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, con
 extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active || !T.passes) return;   // only a seeded solve (or the debugging switch) reverses the executed passes
-  if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); }
-  const size_t nb = (size_t)T.nbase;
-  if (T.curIt.size() < (size_t)(T.curN + 1) * nb) T.curIt.resize((size_t)(T.curN + 1) * nb);
-  for (size_t i = 0; i < nb; ++i) T.curIt[(size_t)T.curN * nb + i] = y[i + 1];
+  if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); T.itArena.resize(T.itCommitted); }
+  T.itArena.insert(T.itArena.end(), y + 1, y + 1 + T.nbase);
   ++T.curN;
 }
 extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
@@ -170,8 +178,8 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
   // has already been reset to the next step's order by resetcoeff.
   for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = _rxC(elco)[s.nq][j];
-  s.y.resize(T.nbase);
-  for (int i = 1; i <= T.nbase; ++i) s.y[i - 1] = _rxC(yh)[1][i];
+  s.yOff = T.yArena.size();
+  T.yArena.insert(T.yArena.end(), _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.nqNext = _rxC(nq);
   s.hNext  = _rxC(h);
   s.dOrder = s.nqNext - s.nq;
@@ -180,7 +188,8 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.meth   = _rxC(mused);     // method used in this (just-accepted) step
   s.seg    = T.segs.empty() ? 0 : (int)(T.segs.size() - 1);
   s.nIt = T.curN; s.chord = T.curMiter != 0; s.pIdx = (int)T.ps.size() - 1;
-  s.it.assign(T.curIt.begin(), T.curIt.begin() + (size_t)T.curN * T.nbase);
+  s.itOff = T.itCommitted; s.it.n = (size_t)T.curN * T.nbase;
+  T.itCommitted = T.itArena.size();
   T.steps.push_back(std::move(s));
 }
 
@@ -663,6 +672,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.steps.clear();
   T.segs.clear();
   T.ps.clear(); T.curN = 0;
+  T.yArena.clear(); T.itArena.clear(); T.itCommitted = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0;
@@ -681,6 +691,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
 
   // (the thread's recording through plain references: every use of a thread_local in a shared library is a call)
   std::vector<lsAdjStep> &LSs = T.steps; std::vector<lsAdjSeg> &LSg = T.segs; std::vector<lsAdjP> &LSp = T.ps;
+  for (lsAdjStep &st : LSs) { st.y.p = T.yArena.data() + st.yOff; st.y.n = (size_t)nBase; st.it.p = T.itArena.data() + st.itOff; }
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return;
   if (LSs.empty() || LSg.empty()) {   // no step taken: still at the initial conditions
