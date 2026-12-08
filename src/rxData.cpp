@@ -10178,9 +10178,9 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 
 // No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded sweep
 // (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
-// adjoints that are not rk4s sweeps
+// adjoints with no seeded sweep
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 202 || method == 208 || method == 221) {
+  if (method == 208 || method == 221) {
     if (why) *why = 3;
     return -1;
   }

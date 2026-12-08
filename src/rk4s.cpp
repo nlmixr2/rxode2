@@ -273,6 +273,7 @@ static inline void rk4sIniOnlyDf(rx_solving_options *op, rx_solving_options_ind 
 // initial condition depends on a calcSens parameter), a reset restores dX0/dp
 // and a dose applies through rk4sIniOnlyDose.  Each observation reads the
 // running value.
+static inline bool rk4sSeedActive();   // (adjSeed.h)
 static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
                                    int nBase, int np, int sensOff) {
   if (rk4sSeedActive()) return;   // (a seeded solve has no output slots; the subject stays declined)
