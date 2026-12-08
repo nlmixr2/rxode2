@@ -512,6 +512,7 @@ static void rxSolveErrPush(int id, int err, int errExt) {
 rx_solving_options op_global;
 extern int nPastEvid_global;
 extern int ssNotConv_global;
+extern int lsAdjFallback_global;
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -2100,6 +2101,43 @@ static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
          if (ea != eb) return ea > eb;
          return a < b;
        });
+}
+
+// Re-sorts the main timeline from sorted record startI once modeled times
+// moved: an mtime() record takes its new time, and a modeled rate/duration
+// stop the absolute time updateDur()/updateRate() stored.
+static inline void rxResortMainTimeline(rx_solving_options_ind *ind, int startI) {
+  double *_rtime = ind->timeThread;
+  for (int _j = startI; _j < ind->n_all_times; _j++) {
+    int _raw = ind->ix[_j];
+    int _evid = getEvid(ind, _raw);
+    if (_evid >= 10 && _evid <= 99) {
+      _rtime[_raw] = ind->mtime[_evid - 10];
+    } else if (!isObs(_evid)) {
+      int _wh, _cmt, _wh100, _whI, _wh0;
+      getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
+        _rtime[_raw] = getAllTimes(ind, _raw);
+      }
+    }
+  }
+  reSortMainTimeline(ind, startI);
+  ind->mainSorted = 1;
+}
+
+// Applies the next extra (pushed) dose at xout: handle_evid() reads it through
+// ind->idx = -1 - its index, and the solver's record position is kept.
+static inline void rxApplyNextExtraDose(rx_solving_options_ind *ind, int *neq,
+                                        double *yp, double xout) {
+  int idx = ind->idx;
+  int ixds = ind->ixds;
+  int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
+  ind->idx = -1 - trueIdx;
+  handle_evid(ind->extraDoseEvid[trueIdx], neq[0], ind->BadDose, ind->InfusionRate,
+              ind->dose, yp, xout, neq[1], ind);
+  ind->ixds = ixds;
+  ind->idx = idx;
+  ind->idxExtra++;
 }
 
 // Re-sorts ind->idose[startDose..ndoses-1] by time (for pushed future doses).
@@ -5932,24 +5970,7 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
   for (i=0; i<ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);  // absolute time stored by updateDur/updateRate
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     xout = ind->timeThread[ind->ix[i]];
     _growSolveIfNeeded(ind, op, i, 1);
     yp = getSolve(i);
@@ -5986,16 +6007,8 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
             xp = ind->extraDoseNewXout;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             idid = 1;
-            ind->ixds = ixds;
-            ind->idx = idx;
-            ind->idxExtra++;
             xp = ind->extraDoseNewXout;
           }
         }
@@ -7199,16 +7212,8 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
             if (*(ind->rc) < 0) localBadSolve = 1;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             istate = 1;
-            ind->ixds = ixds; // This is a fake dose, real dose stays in place
-            ind->idx = idx;
-            ind->idxExtra++;
             xp = ind->extraDoseNewXout;
           }
         }
@@ -7604,24 +7609,7 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
   for(i=0; i<nx; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);  // absolute time stored by updateDur/updateRate
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -7856,24 +7844,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   for(i=0; i<nx; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);  // absolute time stored by updateDur/updateRate
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -7898,15 +7869,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
             xp = ind->extraDoseNewXout;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
-            ind->idx = idx;
-            ind->ixds = ixds;
-            ind->idxExtra++;
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             xp = ind->extraDoseNewXout;
           }
         }
@@ -8388,24 +8351,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   for(i=0; i<ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);  // absolute time stored by updateDur/updateRate
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     yp = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
     _tte.start(xp, yp);
@@ -9202,24 +9148,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
     ind->linSS = 0;
 
     // mainSorted re-sort -- identical to ind_dop0
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw  = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
 
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];

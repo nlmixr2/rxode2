@@ -44,6 +44,22 @@ rxTest({
     expect_setequal(.tab$name[bitwAnd(.tab$flags, 16L) != 0L], .rxSEnoArgFunction)
   })
 
+  test_that("C has .rxCrossFuns and converts them as the R walker does", {
+    expect_setequal(.tab$name[.tab$kind == 10L], .rxCrossFuns) # SE_K_CROSS
+    .rTxt <- function(s) {
+      .rxFromSE(eval(parse(text = paste0("quote({", s, "})"))))
+    }
+    for (.s in c(
+      "crossTime(a - 1, b, 2)",
+      "crossValue(a, b, 2)",
+      "Derivative(crossDot(a, b, 2), a)",
+      "Derivative(crossBefore(a, b, 2), b)",
+      "Derivative(crossDot(a, b, 2), a, a)"
+    )) {
+      expect_identical(.rxFromSEC(.s, 1L), .rTxt(.s), info = .s)
+    }
+  })
+
   test_that("C writes numbers exactly as as.character() does", {
     .x <- c(
       0,
