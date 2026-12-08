@@ -218,8 +218,8 @@ rxTest({
   test_that("continuous adjoint: a decline gives one message and no gradient", {
     .m <- .models$oral
     .pp <- .prep(.m)
-    # steady state doses are not supported by the engine
-    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(.m$obs))
+    # turning a compartment off is not a jump the engine differentiates
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot") |> et(time = 3, cmt = "-depot") |> et(.m$obs))
     .ev$id <- 1L
     .msgs <- character(0)
     .rxContAdj(1)

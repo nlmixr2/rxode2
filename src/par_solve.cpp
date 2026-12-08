@@ -2665,7 +2665,7 @@ bool rkContRecOn(void);
 extern std::atomic<int> _rkContModeA;   // the mode flag, tested inline: a plain solve never calls into the hooks
 static inline bool rkContRec(void) { return _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContRecOn(); }
 int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind);
+bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model);
 bool rkContNative(void);
 void rkContAcc(double t, const double *y);
 void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
@@ -2676,16 +2676,32 @@ void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth)
 void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
 void rkContDrop(void);
 void rkContDoseState(rx_solving_options_ind *ind, double t);
+void rkContEvPre(rx_solving_options_ind *ind, int i, double xout, double *yp);
+void rkContEvPost(rx_solving_options_ind *ind, int i, double xout, double *yp);
+void *rkContSsPause(void);
+void rkContSsResume(void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t, const double *yp);
 // frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
 struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
 // the record loops' hooks, each a no-op when the subject is not recorded
-static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
-  const bool on = rkContBegin(op, ind, kind);
+static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind, int solveid, t_dydt model) {
+  const bool on = rkContBegin(op, ind, kind, solveid, model);
   if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
   return on;
 }
 static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
   if (on) rkContDoseState(ind, t);
+}
+// the events: the state before / after record i, and the steady-state pre-solve left out of the history
+static inline void rkContEvPreIf(bool on, rx_solving_options_ind *ind, int i, double xout, double *yp) {
+  if (on) rkContEvPre(ind, i, xout, yp);
+}
+static inline void rkContEvPostIf(bool on, rx_solving_options_ind *ind, int i, double xout, double *yp) {
+  if (on) rkContEvPost(ind, i, xout, yp);
+}
+static inline void *rkContSsPauseIf(bool on) { return on ? rkContSsPause() : NULL; }
+static inline void rkContSsResumeIf(bool on, void *saved, rx_solving_options_ind *ind, int *neq, int rec, double t,
+                                    const double *yp) {
+  if (on) rkContSsResume(saved, ind, neq, rec, t, yp);
 }
 static inline void rkContEndIf(bool on, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
                                bool failed) {
@@ -6589,7 +6605,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
+  const bool _contRec = rkContStart(op, ind, 2, neq[1], dydt);   // continuous adjoint: record the Nordsieck history
   rkContScope _contScope{_contRec};
   lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
@@ -6688,6 +6704,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6697,8 +6714,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
         if (_lsWasActive) lsAdjSetActive(0);
+        void *_ssPause = rkContSsPauseIf(_contRec);   // (the continuous adjoint's history leaves the pre-solve out too)
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
@@ -6712,6 +6731,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
+      rkContEvPostIf(_contRec, ind, i, xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -8314,7 +8334,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContStart(op, ind, 0);   // continuous adjoint: record the history
+  const bool _contRec = rkContStart(op, ind, 0, neq[1], c_dydt);   // continuous adjoint: record the history
   rkContScope _contScope{_contRec};
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
@@ -8422,13 +8442,17 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve) {
       ind->idx = i;
+      rkContEvPreIf(_contRec, ind, i, xout, yp);   // continuous adjoint: record the event
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(idid), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
+        void *_ssPause = rkContSsPauseIf(_contRec);
         handleSSDelay(neq, ind->BadDose, InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+        rkContSsResumeIf(_contRec, _ssPause, ind, neq, i, xout, yp);
         xp = xout;
       }
+      rkContEvPostIf(_contRec, ind, i, xout, yp);
       keep.record(getEvid(ind, ind->ix[i]));
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {

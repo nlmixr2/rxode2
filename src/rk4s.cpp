@@ -41,14 +41,17 @@
 // state, for the f() term of its transpose.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
 // first record, else 2).
+// 8 / 10: a steady-state dose (ss = 1 / 2; the continuous sweep's marker, ev its event); idx: its place in the dose
+// list; rec: its event-table record (-1: unknown).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
-                   double raw = 0.0, pre = 0.0; int ni = 2; };
+                   double raw = 0.0, pre = 0.0; int ni = 2; int ev = -1; int idx = -1, rec = -1; };
 
 // dF/dtheta and dlag/dtheta blocks (c*np + p) for the dose-parameter jumps.  dF
 // is read with newind = 2 and, when a dose came from the subject's first record,
 // with newind = 1 as well, since a modeled f() may read newind.
 struct rk4s_doseBlocks {
   std::vector<double> dF[2], dlag;
+  std::vector<std::vector<double> > dFd;   // dF at the covariates each dose's own record saw, by rk4s_dose::idx (else dF)
   bool haveDf = false, haveLag = false;
   void fill(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, double t,
             double *A, const std::vector<rk4s_dose> &doses, int dfOff, int len) {
@@ -66,7 +69,9 @@ struct rk4s_doseBlocks {
     }
     ind->_newind = ni0;
   }
-  const double *F(const rk4s_dose &d) const { return dF[d.ni == 1 ? 0 : 1].data(); }
+  const double *F(const rk4s_dose &d) const {
+    return d.idx >= 0 && (size_t)d.idx < dFd.size() && !dFd[d.idx].empty() ? dFd[d.idx].data() : dF[d.ni == 1 ? 0 : 1].data();
+  }
   const double *lag() const { return haveLag ? dlag.data() : NULL; }
 };
 
@@ -327,6 +332,9 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
   }
 }
 
+// A caller's transpose of a steady-state dose (type 8 / 10): costate and gradient at the dose (the continuous sweep).
+typedef std::function<void(const rk4s_dose &, std::vector<double> &, std::vector<double> &)> rk4sSsFn;
+
 // Apply the transpose event jumps at backward step n.  On entry lamR = lambda_n+
 // (post-RK-transpose, pre-jump); on exit lamR = lambda_n (= (dPhi/dy)^T lambda_n+).
 // Events recorded at the same step are transposed in reverse order (a reset
@@ -358,7 +366,8 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
     const double *fx0, const double *dx0,
-    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL) {
+    size_t maxIdx = (size_t)-1, const double *lagDf = NULL, const double *S2 = NULL,
+    const rk4sSsFn *ssFn = NULL) {
   size_t nRec = doses.size() < maxIdx ? doses.size() : maxIdx;   // only doses recorded before this point
   const double *dlag = db.lag();
   for (size_t di = nRec; di-- > 0;) {
@@ -386,9 +395,11 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       if (dlag) rk4sMuAdd(muR, dlag + d.cmt * np, np, -d.amt, lamR[d.cmt]);
       break;
     case 8:
+      if (ssFn) (*ssFn)(d, lamR, muR);
       return;
     case 10:
       if (S2) rk4sMuAddSs2(muR, lamR, S2, nBase, np);
+      else if (ssFn) (*ssFn)(d, lamR, muR);
       break;
     }
   }
@@ -8136,18 +8147,21 @@ struct rk4sInfusMaps {
   rxAdjHeapVec fMult, fDf, oFac, oDf;           // per step: the heap kind
   rxAdjHeapVecC fAny, oAny;
   size_t at(size_t n, int k, int c) const { return (n * nBlk + k) * nBase + c; }
-  // mu += sum_k sum_c (fMult dR_c + fDf dF_c) * w[c], w the stage's costate weight
-  void forcing(size_t n, const double *w, std::vector<double> &mu) const {
+  // mu += sum_k sum_c (fMult dR_c + fDf dF_c) * w[c], w the stage's costate weight (nw: the leading states w
+  // holds; the continuous sweep's x-only costate is shorter than nBase)
+  void forcing(size_t n, const double *w, int nw, double *mu) const {
     if (fAny.empty() || !fAny[n]) return;
     for (int k = 0; k < nBlk; ++k) {
       size_t b = (size_t)k * nBase * np;
-      for (int c = 0; c < nBase; ++c) {
+      for (int c = 0; c < nw; ++c) {
         double fm = fMult[at(n, k, c)], fd = fDf[at(n, k, c)];
         if (dRate && fm != 0.0) for (int p = 0; p < np; ++p) mu[p] += fm * dRate[b + c * np + p] * w[c];
         if (dF && fd != 0.0) for (int p = 0; p < np; ++p) mu[p] += fd * dF[b + c * np + p] * w[c];
       }
     }
   }
+  bool active(size_t n) const { return !fAny.empty() && fAny[n]; }   // forcing() adds terms at interval n
+  void forcing(size_t n, const double *w, std::vector<double> &mu) const { forcing(n, w, nBase, mu.data()); }
   // mu += sum_k sum_c (oFac dR_c + oDf dF_c) * lam[c] at an off-boundary step
   void offBoundary(size_t n, const double *lam, std::vector<double> &mu) const {
     if (oAny.empty() || !oAny[n]) return;
@@ -8984,11 +8998,11 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
 static thread_local t_dydt _rxAdjLagDydt = NULL;
 // base rows of the model's f at (t, z) (other states 0)
 static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, double t, const double *z,
-                       double *out, rxAdjVec &y, rxAdjVec &dy) {
+                       double *out, rxAdjVec &y, rxAdjVec &dy, t_dydt fn = _rxAdjLagDydt) {
   rxAdjAssign(y, (size_t)eff, 0.0); rxAdjAssign(dy, (size_t)eff, 0.0);
   for (int c = 0; c < nb; ++c) y[c] = z[c];
   int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
-  _rxAdjLagDydt(neqA, t, y.data(), dy.data());
+  fn(neqA, t, y.data(), dy.data());
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }

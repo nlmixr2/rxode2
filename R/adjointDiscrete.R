@@ -2105,10 +2105,10 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 #' interpolation of the accepted step points of every other solver; ros6, iiic6 and
 #' radauiia5 take steps too long for it and decline) and one explicit
 #' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
-#' expansion is solved forward only, as before.
+#' solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+#' reversed (`.rxContAdjCovers()` lists what is covered); a subject it cannot reverse is
+#' declined with one message.  With the switch off the expansion is solved forward only,
+#' as before.
 #'
 #' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
 #' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
@@ -2133,6 +2133,53 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     as.integer(quadErr),
     as.double(decTol),
     PACKAGE = "rxode2"
+  )
+}
+
+#' What the continuous seeded adjoint covers
+#'
+#' The one table of the model and event features the continuous seeded adjoint reverses
+#' (`covered = TRUE`) and of those it declines (`covered = FALSE`).  A subject with a
+#' declined feature gets `ok = 0` and one message (the table's `message`), never a wrong
+#' or partial gradient; callers that route on the adjoint read this table instead of
+#' repeating the list.  The covered jumps are first order: the costate crosses an event
+#' with the transpose of the forward's jump (identity for a bolus or a constant infusion;
+#' the parameter terms of a modeled F, lag, rate or duration; zero for a reset; the
+#' replacement or the factor of a replace / multiply), and a steady state is the fixed
+#' point of its period map.
+#'
+#' @return a data frame with the columns `feature`, `covered` and `message` (the decline
+#'   message of an uncovered feature, `NA` otherwise)
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+.rxContAdjCovers <- function() {
+  .p <- "continuous adjoint: "
+  .f <- function(feature, message = NA_character_) {
+    data.frame(feature = feature, covered = is.na(message), message = if (is.na(message)) message else paste0(.p, message))
+  }
+  rbind(
+    .f("bolus, with a modeled F or alag()"),
+    .f("data and modeled rate() / dur() infusions, with a modeled F or alag()"),
+    .f("reset (evid 3), also with an observation at the reset time"),
+    .f("replace and multiply (evid 5 / 6), with a modeled F"),
+    .f("time-varying covariates (in the model, and in F, rate, dur read at each dose)"),
+    .f("steady state (ss = 1 / 2): bolus, infusion, continuous infusion"),
+    .f("delay()", "delay()"),
+    .f("mtime()", "mtime()"),
+    .f("linCmt()", "linCmt()"),
+    .f("pushed (lagged / repeated) extra doses", "extra (lagged / repeated) doses"),
+    .f("an on / off record or an unsupported dose type", "an on/off record or an unsupported dose type"),
+    .f("a steady state with alag()", "a steady state with a lag time"),
+    .f("a steady state with a modeled F, lag, rate or duration", "a steady state with a modeled F, lag, rate or duration"),
+    .f("a steady state with a modeled rate() / dur() infusion or ssCmt", "a steady state with a modeled rate/duration or ssCmt"),
+    .f("an unsupported steady-state dose", "an unsupported steady-state dose"),
+    .f("a steady state whose period does not close", "the steady-state period does not close (state not converged)"),
+    .f("an alag() dose that shares its time with another event", "a modeled lag dose shares its time with another event of a kind this fill cannot split"),
+    .f("a lag, rate or duration that varies between dose records", "a modeled lag, rate or duration that varies between dose records"),
+    .f("an observation at the stop of a moving infusion", "an observation at the stop of a moving infusion"),
+    .f("a modeled alag() with replace / multiply or tad() / tlast() / dose()", "a modeled lag with replace / multiply or tad() / tlast() / dose()"),
+    .f("pair directions with a dose modifier, replace / multiply or steady state (no pair terms or tangent-row jumps)", "an event jump (dose modifier, replace / multiply, steady state) with pair directions")
   )
 }
 
