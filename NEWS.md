@@ -567,6 +567,26 @@
 
 ## Bug fixes
 
+- The implicit and Rosenbrock drivers of the discrete adjoint (`radauiia5s`,
+  `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`, `ros43s`,
+  `ros6s`) evaluate each stage at its own time, and the Rosenbrock ones add the
+  df/dt term (`ros4s` as `ros4` does).
+  They read every stage at the step start, so with a linearly interpolated
+  covariate or a model reading `t` the solution and its sensitivities were
+  first order in time.  The `dop853s+ros4s` backward also reads its explicit
+  steps' stages at their own times now.
+- A `covsInterpolation = "midpoint"` covariate read at an end of an
+  integration interval took the value of the record there instead of the mean
+  of the interval's two records.  A fixed-step solve (`rk4`, `ros6`,
+  `radauiia5` and the discrete adjoint drivers) carried that point value across
+  a whole step, so its states were off by up to 3e-3; the ends now read the
+  mean.
+- A `covsInterpolation = "linear"` covariate read at a record without a value
+  of its own (an infusion's stop, a row with an `NA` covariate) took the
+  previous record's value at that time instead of the line through it.  A
+  fixed-step solve (`rk4`, `ros6`, `radauiia5` and the discrete adjoint
+  drivers) carried that value across a step, so its states were off by up to
+  1e-3; inside a step such a record is now interpolated across.
 - `liblsoda` now completes a switch between the Adams and BDF methods that it
   decides on the last step of an `lsoda()` call (the step that reaches an
   output time).  Before, the next call reset the switch flag, so the solve
@@ -591,7 +611,8 @@
   and differentiates a steady-state period with the covariates of its dose record,
   as the steady-state solve does.  It read them at the period's own times, so a
   covariate that changes inside the period gave wrong sensitivities after an
-  `ss = 1` (or `ss = 2`) dose.
+  `ss = 1` (or `ss = 2`) dose.  A continuous or full-interval steady-state
+  infusion after the first record read them at time 0 or at the first record.
 - Forward event sensitivities (`eventSens = "jump"`) of a steady-state
   (`ss = 1`/`2`) fixed-rate or fixed-duration infusion whose bioavailability
   `f()` depends on a sensitivity parameter (a theta or eta in `f()`) are now
