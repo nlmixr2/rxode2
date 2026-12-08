@@ -124,10 +124,22 @@
   collapse = "\n"
 )
 .adjPairSeeded <- function(ev, method, tol, ...) {
-  .x <- .rxAdjointExpand(.adjPairTxt, c("etaka", "etacl", "tka"), slots = FALSE, vjp = TRUE, jac = FALSE, hvp = c("etaka", "etacl"), hess = TRUE)
+  .x <- .rxAdjointExpand(
+    .adjPairTxt,
+    c("etaka", "etacl", "tka"),
+    slots = FALSE,
+    vjp = TRUE,
+    jac = FALSE,
+    hvp = c("etaka", "etacl"),
+    hess = TRUE
+  )
   .m <- rxode2(.x$text)
   .tan <- matrix(-1L, 2L, .x$ns)
-  for (l in 1:2) for (c in 1:2) .tan[l, c] <- match(sprintf("s_%s_%d", c("depot", "center")[c], l), .x$st) - 1L
+  for (l in 1:2) {
+    for (c in 1:2) {
+      .tan[l, c] <- match(sprintf("s_%s_%d", c("depot", "center")[c], l), .x$st) - 1L
+    }
+  }
   .v <- .rxAdjointVjpModel(.m, .x$vjpText)
   .px <- if (!is.null(.x$pairXText)) .rxAdjointVjpModel(.m, .x$pairXText)
   .nO <- sum(as.data.frame(ev)$evid == 0)

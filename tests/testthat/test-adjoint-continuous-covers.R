@@ -9,7 +9,10 @@ rxTest({
     expect_false(anyDuplicated(.t$feature) > 0L)
     expect_identical(is.na(.t$message), .t$covered)
     expect_true(all(startsWith(.t$message[!.t$covered], "continuous adjoint: ")))
-    expect_true(all(c("bolus, with a modeled F or alag()", "steady state (ss = 1 / 2): bolus, infusion, continuous infusion") %in% .t$feature))
+    expect_true(all(
+      c("bolus, with a modeled F or alag()", "steady state (ss = 1 / 2): bolus, infusion, continuous infusion") %in%
+        .t$feature
+    ))
   })
 
   .declined <- function(msgs) {
@@ -22,14 +25,24 @@ rxTest({
   .obs <- c(0.5, 1, 2, 4, 6, 8, 11, 13, 16, 24)
   .cases <- list(
     onOff = list(.oral, .cs, et(amt = 100, cmt = "depot") |> et(time = 3, cmt = "-depot") |> et(.obs)),
-    ssLag = list(paste0("alag(depot) = exp(llag)\n", .oral), c(.cs, "llag"), et(amt = 100, ii = 24, ss = 1, cmt = "depot") |> et(.obs)),
-    ssF = list(paste0("f(depot) = exp(lF)\n", .oral), c(.cs, "lF"), et(amt = 100, ii = 24, ss = 1, cmt = "depot") |> et(.obs)),
+    ssLag = list(
+      paste0("alag(depot) = exp(llag)\n", .oral),
+      c(.cs, "llag"),
+      et(amt = 100, ii = 24, ss = 1, cmt = "depot") |> et(.obs)
+    ),
+    ssF = list(
+      paste0("f(depot) = exp(lF)\n", .oral),
+      c(.cs, "lF"),
+      et(amt = 100, ii = 24, ss = 1, cmt = "depot") |> et(.obs)
+    ),
     ssRate = list(
-      paste0("rate(central) = exp(lR)\n", .oral), c(.cs, "lR"),
+      paste0("rate(central) = exp(lR)\n", .oral),
+      c(.cs, "lR"),
       et(amt = 100, rate = -1, ii = 24, ss = 1, cmt = "central") |> et(.obs)
     ),
     lagReplace = list(
-      paste0("alag(depot) = exp(llag)\n", .oral), c(.cs, "llag"),
+      paste0("alag(depot) = exp(llag)\n", .oral),
+      c(.cs, "llag"),
       et(amt = 100, cmt = "depot") |> et(amt = 20, cmt = "depot", evid = 5, time = 6) |> et(.obs)
     ),
     lagTad = list(
@@ -38,7 +51,8 @@ rxTest({
       et(amt = 100, cmt = "depot") |> et(amt = 60, cmt = "depot", time = 9) |> et(.obs)
     ),
     movingStop = list(
-      paste0("f(central) = exp(lF)\n", .oral), c(.cs, "lF"),
+      paste0("f(central) = exp(lF)\n", .oral),
+      c(.cs, "lF"),
       et(amt = 100, cmt = "central", rate = 25) |> et(c(1, 2, 3.2, 5, 8, 12))
     )
   )

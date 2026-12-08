@@ -2156,7 +2156,11 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
 .rxContAdjCovers <- function() {
   .p <- "continuous adjoint: "
   .f <- function(feature, message = NA_character_) {
-    data.frame(feature = feature, covered = is.na(message), message = if (is.na(message)) message else paste0(.p, message))
+    data.frame(
+      feature = feature,
+      covered = is.na(message),
+      message = if (is.na(message)) message else paste0(.p, message)
+    )
   }
   rbind(
     .f("bolus, with a modeled F or alag()"),
@@ -2171,15 +2175,33 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     .f("pushed (lagged / repeated) extra doses", "extra (lagged / repeated) doses"),
     .f("an on / off record or an unsupported dose type", "an on/off record or an unsupported dose type"),
     .f("a steady state with alag()", "a steady state with a lag time"),
-    .f("a steady state with a modeled F, lag, rate or duration", "a steady state with a modeled F, lag, rate or duration"),
-    .f("a steady state with a modeled rate() / dur() infusion or ssCmt", "a steady state with a modeled rate/duration or ssCmt"),
+    .f(
+      "a steady state with a modeled F, lag, rate or duration",
+      "a steady state with a modeled F, lag, rate or duration"
+    ),
+    .f(
+      "a steady state with a modeled rate() / dur() infusion or ssCmt",
+      "a steady state with a modeled rate/duration or ssCmt"
+    ),
     .f("an unsupported steady-state dose", "an unsupported steady-state dose"),
     .f("a steady state whose period does not close", "the steady-state period does not close (state not converged)"),
-    .f("an alag() dose that shares its time with another event", "a modeled lag dose shares its time with another event of a kind this fill cannot split"),
-    .f("a lag, rate or duration that varies between dose records", "a modeled lag, rate or duration that varies between dose records"),
+    .f(
+      "an alag() dose that shares its time with another event",
+      "a modeled lag dose shares its time with another event of a kind this fill cannot split"
+    ),
+    .f(
+      "a lag, rate or duration that varies between dose records",
+      "a modeled lag, rate or duration that varies between dose records"
+    ),
     .f("an observation at the stop of a moving infusion", "an observation at the stop of a moving infusion"),
-    .f("a modeled alag() with replace / multiply or tad() / tlast() / dose()", "a modeled lag with replace / multiply or tad() / tlast() / dose()"),
-    .f("pair directions with a dose modifier, replace / multiply or steady state (no pair terms or tangent-row jumps)", "an event jump (dose modifier, replace / multiply, steady state) with pair directions")
+    .f(
+      "a modeled alag() with replace / multiply or tad() / tlast() / dose()",
+      "a modeled lag with replace / multiply or tad() / tlast() / dose()"
+    ),
+    .f(
+      "pair directions with a dose modifier, replace / multiply or steady state (no pair terms or tangent-row jumps)",
+      "an event jump (dose modifier, replace / multiply, steady state) with pair directions"
+    )
   )
 }
 

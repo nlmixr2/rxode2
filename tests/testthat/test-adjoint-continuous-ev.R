@@ -125,7 +125,9 @@ rxTest({
   .prepCache <- new.env()
   .prep <- function(k) {
     .key <- paste(c(k$txt, k$cs), collapse = "|")
-    if (is.null(.prepCache[[.key]])) .prepCache[[.key]] <- .prep0(k)
+    if (is.null(.prepCache[[.key]])) {
+      .prepCache[[.key]] <- .prep0(k)
+    }
     .prepCache[[.key]]
   }
   .prep0 <- function(k) {
@@ -189,7 +191,9 @@ rxTest({
   .fdCache <- new.env()
   .fdGrad <- function(k, pp) {
     .key <- paste(c(deparse(as.data.frame(k$ev)), k$txt, k$cs), collapse = "|")
-    if (is.null(.fdCache[[.key]])) .fdCache[[.key]] <- .fdGrad0(k, pp)
+    if (is.null(.fdCache[[.key]])) {
+      .fdCache[[.key]] <- .fdGrad0(k, pp)
+    }
     .fdCache[[.key]]
   }
   .fdGrad0 <- function(k, pp) {
@@ -304,8 +308,19 @@ rxTest({
     .run <- function(cores) {
       .rxContAdj(1)
       on.exit(.rxContAdj(0))
-      .rxAdjointSeeded(.pp$mod, .p0[.k$cs], .ev8, .cv, .pp$x$np, method = "rk4", vjp = .pp$vjp, atol = 1e-8, rtol = 1e-8,
-                       hmin = 0.005, cores = cores)
+      .rxAdjointSeeded(
+        .pp$mod,
+        .p0[.k$cs],
+        .ev8,
+        .cv,
+        .pp$x$np,
+        method = "rk4",
+        vjp = .pp$vjp,
+        atol = 1e-8,
+        rtol = 1e-8,
+        hmin = 0.005,
+        cores = cores
+      )
     }
     .r1 <- .run(1L)
     .r4 <- .run(4L)
