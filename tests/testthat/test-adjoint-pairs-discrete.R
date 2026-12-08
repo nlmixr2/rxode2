@@ -160,4 +160,52 @@ rxTest({
     # an undeclared parameter in a companion stops
     expect_error(.rxAdjointVjpModel(.m, c(.x$jacComp$text, "d/dt(rx__zz__)=notAParameter")), "does not declare")
   })
+
+  test_that("the companion's output rows read the observation's record", {
+    # an output that reads covariates of the record (a weight, and the endpoint's CMT): they change between the
+    # records, so the value read at an observation is that record's
+    .eta <- c("eka", "ecl")
+    .tm <- c(0.5, 1, 2, 4, 8, 12.5, 16, 24)
+    .out <- c(o1 = "wt*(CMT==2)*central^2")
+    .x <- .rxAdjointExpand(.zm(), .eta, slots = FALSE, jac = FALSE, hvp = .eta, hess = 2L, outputs = .out)
+    .m <- rxode2(.x$text)
+    .ev <- as.data.frame(et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(.tm))
+    .ev$wt <- ifelse(.ev$evid == 0, 1 + seq_len(nrow(.ev)) / 5, 7)
+    .ev$cmt <- as.character(.ev$cmt)
+    .ev$cmt[.ev$evid == 0] <- rep(c("central", "depot"), 4)
+    .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05)
+    set.seed(11)
+    .sd <- matrix(rnorm(8), 8, 1)
+    .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st)) - 1L
+    .tan <- cbind(.tan, matrix(-1L, 2, 4))
+    .r <- .rxAdjointSeeded(
+      .m, .p, .ev, NULL, .x$np, method = "liblsodaadj", atol = 1e-10, rtol = 1e-10, jac = .jac(.m, .x),
+      passes = list(list(matrix(0, 8, 4))), pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(list(.sd)))
+    )
+    .z <- as.data.frame(rxSolve(.m, .p, .ev, method = "liblsoda", atol = 1e-10, rtol = 1e-10))
+    .z <- .z[match(.tm, .z$time), ]
+    .w <- .ev$wt[.ev$evid == 0] * (.ev$cmt[.ev$evid == 0] == "central")
+    # d2 (w (CMT == 2) c^2) [W_a, W_b] = 2 w (CMT == 2) s_a s_b
+    expect_equal(
+      as.vector(.r$pairK[[1]][[1]]),
+      c(
+        sum(.sd[, 1] * 2 * .w * .z$s_central_eka^2), sum(.sd[, 1] * 2 * .w * .z$s_central_eka * .z$s_central_ecl),
+        sum(.sd[, 1] * 2 * .w * .z$s_central_ecl^2)
+      ),
+      tolerance = 1e-7
+    )
+  })
+
+  test_that("a companion reads CMT as its solve model does (sensitivity states shift an endpoint's number)", {
+    .o <- rxode2("param(k, CMT)\nd/dt(y) = -k*y\nd/dt(rx__sens_y_BY_k__) = -y - k*rx__sens_y_BY_k__\ncmt(ep)")
+    .c <- .rxAdjointVjpModel(.o, c("d/dt(y)=0", "d/dt(rx__jac_0__)=-k", "d/dt(rx__h2_0__)=(CMT==2)*y"))
+    .n <- gsub("[[:space:]]", "", rxNorm(.c))
+    expect_true(grepl("rx__cmt__~CMT-", .n, fixed = TRUE))
+    expect_false(grepl("(CMT==2)", .n, fixed = TRUE))
+    expect_true(grepl("(rx__cmt__==2)*y", .n, fixed = TRUE))
+    # without sensitivity states the number is the data's
+    .o0 <- rxode2("param(k, CMT)\nd/dt(y) = -k*y\ncmt(ep)")
+    .c0 <- .rxAdjointVjpModel(.o0, c("d/dt(y)=0", "d/dt(rx__jac_0__)=-k", "d/dt(rx__h2_0__)=(CMT==2)*y"))
+    expect_false(grepl("rx__cmt__", rxNorm(.c0), fixed = TRUE))
+  })
 })
