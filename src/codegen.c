@@ -727,6 +727,162 @@ void print_aux_info(const char *prefix, const char *libname,
 
 extern SEXP getRxode2ParseDf(void);
 
+
+// Dead-declaration pass: every generated function declares each model
+// variable, silences it with (void) and loads it from _PL / _PP / the state
+// vector, whether or not the function body reads it.  The helper functions
+// (dose modifiers, event sensitivities, mtime, ...) read few of them, and on a
+// model with many lhs these lines dominate the C file and its compile time.
+// The prologue is bracketed by the markers below; once the function is
+// written, the declarations, (void) casts and loads of the variables the
+// function never names afterwards are dropped.  The body is unchanged.
+#define RX_PRO0 "//__rxPro0__\n"
+#define RX_PRO1 "//__rxPro1__\n"
+typedef struct { const char *p; int n; } dpTok;
+static inline int dpIdChar(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+static inline int dpIdStart(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+static unsigned dpHash(const char *p, int n) {
+  unsigned h = 2166136261u;
+  for (int i = 0; i < n; ++i) h = (h ^ (unsigned char)p[i]) * 16777619u;
+  return h;
+}
+static void dpAdd(dpTok *tab, unsigned mask, const char *p, int n) {
+  unsigned h = dpHash(p, n) & mask;
+  while (tab[h].p != NULL) {
+    if (tab[h].n == n && !memcmp(tab[h].p, p, n)) return;
+    h = (h + 1) & mask;
+  }
+  tab[h].p = p; tab[h].n = n;
+}
+static int dpHas(const dpTok *tab, unsigned mask, const char *p, int n) {
+  unsigned h = dpHash(p, n) & mask;
+  while (tab[h].p != NULL) {
+    if (tab[h].n == n && !memcmp(tab[h].p, p, n)) return 1;
+    h = (h + 1) & mask;
+  }
+  return 0;
+}
+// add every identifier of s[b, e) to the table
+static void dpScan(dpTok *tab, unsigned mask, const char *s, int b, int e) {
+  for (int k = b; k < e;) {
+    if (dpIdStart(s[k])) {
+      int j = k; while (j < e && dpIdChar(s[j])) ++j;
+      dpAdd(tab, mask, s + k, j - k); k = j;
+    } else if (s[k] >= '0' && s[k] <= '9') {
+      while (k < e && dpIdChar(s[k])) ++k;
+    } else ++k;
+  }
+}
+// The identifier a prologue line declares ("  double X = NA_REAL;", kind 1),
+// silences ("  (void)X;", 2) or loads ("  X = _PL[..];", _PP[, __zzStateVar__[;
+// 3); 0 for any other line.
+static int dpLine(const char *l, int n, int *kind, const char **id, int *idn) {
+  if (n < 5 || l[0] != ' ' || l[1] != ' ') return 0;
+  const char *e = l + n, *q = l + 2, *c;
+  if (n > 9 && !strncmp(q, "double ", 7)) {
+    const char *b = q + 7;
+    c = b;
+    while (c < e && dpIdChar(*c)) ++c;
+    if (c == b || (e - c) != 11 || strncmp(c, " = NA_REAL;", 11)) return 0;
+    *kind = 1; *id = b; *idn = (int)(c - b); return 1;
+  }
+  if (!strncmp(q, "(void)", 6)) {
+    const char *b = q + 6;
+    c = b;
+    while (c < e && dpIdChar(*c)) ++c;
+    if (c == b || c + 1 != e || *c != ';') return 0;
+    *kind = 2; *id = b; *idn = (int)(c - b); return 1;
+  }
+  c = q;
+  while (c < e && dpIdChar(*c)) ++c;
+  if (c == q || e - c < 4 || strncmp(c, " = ", 3)) return 0;
+  const char *r = c + 3;
+  if (strncmp(r, "_PL[", 4) && strncmp(r, "_PP[", 4) && strncmp(r, "__zzStateVar__[", 15)) return 0;
+  if (e[-1] != ';') return 0;
+  *kind = 3; *id = q; *idn = (int)(c - q); return 1;
+}
+// The #define lines of the file so far (header macros such as _CMT and
+// _SYNC_simeps_ name model variables without the function body naming them).
+static char *_dpMac = NULL;
+static int _dpMacN = 0, _dpMacCap = 0;
+static void dpMacReset(void) { _dpMacN = 0; }
+static void dpMacAdd(const char *s, int o) {
+  for (int k = 0; k < o;) {
+    int j = k; while (j < o && s[j] != '\n') ++j;
+    if (j - k > 8 && !strncmp(s + k, "#define ", 8)) {
+      if (_dpMacN + (j - k) + 2 > _dpMacCap) {
+        _dpMacCap = 2 * (_dpMacN + (j - k) + 2) + 4096;
+        _dpMac = (char*)realloc(_dpMac, _dpMacCap);
+        if (_dpMac == NULL) { _dpMacN = _dpMacCap = 0; return; }
+      }
+      memcpy(_dpMac + _dpMacN, s + k, j - k); _dpMacN += j - k;
+      _dpMac[_dpMacN++] = '\n';
+    }
+    k = j + 1;
+  }
+}
+static void dropDeadPrologue(void) {
+  char *s = sbOut.s;
+  int o = sbOut.o;
+  if (s == NULL || o <= 0) return;
+  s[o] = '\0';
+  dpMacAdd(s, o);
+  const int m0 = (int)strlen(RX_PRO0), m1 = (int)strlen(RX_PRO1);
+  char *out = (char*)malloc(o + 1);
+  if (out == NULL) return;
+  int w = 0, pos = 0;
+  while (pos < o) {
+    char *a = strstr(s + pos, RX_PRO0);
+    if (a == NULL) break;
+    char *b = strstr(a + m0, RX_PRO1);
+    if (b == NULL) break;
+    char *nx = strstr(b + m1, RX_PRO0);
+    int bodyBeg = (int)(b - s) + m1, bodyEnd = nx == NULL ? o : (int)(nx - s);
+    int preBeg = (int)(a - s) + m0, preEnd = (int)(b - s);
+    memcpy(out + w, s + pos, (int)(a - s) - pos); w += (int)(a - s) - pos;
+    int cap = 1024;
+    while (cap < (bodyEnd - bodyBeg + _dpMacN) / 2 + 64) cap *= 2;
+    dpTok *used = (dpTok*)calloc(cap, sizeof(dpTok));
+    dpTok *dec = (dpTok*)calloc(cap, sizeof(dpTok));
+    if (used == NULL || dec == NULL) { free(used); free(dec); free(out); return; }
+    unsigned mask = (unsigned)cap - 1;
+    // used: every identifier after the prologue, and in the prologue lines
+    // that are not a declaration, a cast or a load
+    dpScan(used, mask, s, bodyBeg, bodyEnd);
+    if (_dpMacN > 0) dpScan(used, mask, _dpMac, 0, _dpMacN);
+    for (int k = preBeg; k < preEnd;) {
+      int j = k; while (j < preEnd && s[j] != '\n') ++j;
+      int kd, idn; const char *id;
+      if (!dpLine(s + k, j - k, &kd, &id, &idn)) dpScan(used, mask, s, k, j);
+      else if (kd == 1) dpAdd(dec, mask, id, idn);
+      k = j + 1;
+    }
+    for (int k = preBeg; k < preEnd;) {
+      int j = k; while (j < preEnd && s[j] != '\n') ++j;
+      int kd, idn; const char *id;
+      int drop = dpLine(s + k, j - k, &kd, &id, &idn) && dpHas(dec, mask, id, idn) &&
+        !dpHas(used, mask, id, idn);
+      if (!drop) {
+        int len = (j < preEnd ? j + 1 : j) - k;
+        memcpy(out + w, s + k, len); w += len;
+      }
+      k = j + 1;
+    }
+    free(used); free(dec);
+    memcpy(out + w, s + bodyBeg, bodyEnd - bodyBeg); w += bodyEnd - bodyBeg;
+    pos = bodyEnd;
+  }
+  memcpy(out + w, s + pos, o - pos); w += o - pos;
+  memcpy(s, out, w);
+  s[w] = '\0';
+  sbOut.o = w;
+  free(out);
+}
+
 #include "codegenSubjConst.h"
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
@@ -744,6 +900,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else if (show_ode == ode_dydt){
       const char *extra = "";
       if (strncmp("rx_", libname, 3) != 0) extra = libname;
+      dpMacReset();
       writeHeader(pMd5, extra);
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
         sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n",
@@ -1027,6 +1184,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_mtime && nmtime) ||
         (show_ode == ode_mexp && (tb.matn || tb.isMexp)) ||
         (show_ode == ode_indLinVec && (tb.matnf || tb.isMexp))){
+      sAppend(&sbOut, RX_PRO0);
       prnt_vars(print_double, 0, "", "\n",show_ode);     /* declare all used vars */
       if (maxSumProdN > 0 || SumProdLD > 0){
         int mx = maxSumProdN;
@@ -1070,6 +1228,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
         sAppendN(&sbOut, "\n", 1);
       }
+      sAppend(&sbOut, RX_PRO1);
       scCgFetch(show_ode);
     }
     if ((foundDur && show_ode == ode_dur) ||
@@ -1429,6 +1588,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     }
   }
   rdSplice();
+  dropDeadPrologue();
   _rxode2parse_unprotect();
 }
 
@@ -1815,6 +1975,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   (&sbOut)->s[0] = '\0';
   (&sbOut)->o = 0;
   scCgWriteFn();
+  dropDeadPrologue();
   writeSb(&sbOut, fpIO);
   gCode(ode_dLag); // event-sensitivity d(alag)/dp
   gCode(ode_dF);   // event-sensitivity d(F)/dp

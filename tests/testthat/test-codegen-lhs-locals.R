@@ -1,0 +1,25 @@
+rxTest({
+  test_that("the generated C does not carry every lhs variable into every helper", {
+    n <- 200
+    txt <- paste0("cl <- exp(tcl); v <- exp(tv)\n",
+                  "d/dt(depot) = -ka*depot\n",
+                  "d/dt(cent) = ka*depot - cl/v*cent\n",
+                  "f(depot) <- 0.9\nalag(depot) <- 0.5\n",
+                  "cp = cent/v\n",
+                  paste(sprintf("y%d = cp*%d + cl", seq_len(n), seq_len(n)), collapse = "\n"), "\n")
+    mod <- rxode2(txt, modName = "cgLhsLocals", wd = tempfile("rxcg"))
+    cl <- readLines(rxC(mod))
+    # before: about 50 lines for every lhs (declare, silence, load in each helper)
+    expect_lt(length(cl), 3000 + 15 * n)
+    # a helper that never reads the lhs variable does not mention it
+    dy <- cl[grep("_dydt\\(int \\*_neq", cl)[1]:length(cl)]
+    dy <- dy[seq_len(grep("^}", dy)[1])]
+    expect_false(any(grepl("\\by150\\b", dy)))
+    # the solution is as the model says
+    ev <- et(amt = 100, time = 0, cmt = "depot") |> et(c(1, 2, 4))
+    s <- rxSolve(mod, c(tcl = 1, tv = 3, ka = 1), ev)
+    expect_equal(s$y150, 150 * s$cp + s$cl)
+    expect_equal(s$cl, rep(exp(1), 3))
+    expect_false(anyNA(s$y200))
+  })
+})

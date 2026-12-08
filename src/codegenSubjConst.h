@@ -228,6 +228,7 @@ static inline void scCgWriteFn(void) {
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch) {\n"
           "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0.0;\n  (void)t;\n"
           "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n");
+  sAppend(&sbOut, RX_PRO0);
   prnt_vars(print_double, 0, "", "\n", ode_subjConst);
   if (maxSumProdN > 0 || SumProdLD > 0) {
     int mx = maxSumProdN;
@@ -242,6 +243,7 @@ static inline void scCgWriteFn(void) {
   prnt_vars(print_void, 0, "", "\n", ode_subjConst);
   prnt_vars(print_lastLhsValue, 0, "", "\n", 12);
   prnt_vars(print_populateParameters, 1, "", "\n", ode_subjConst);
+  sAppend(&sbOut, RX_PRO1);
   // Each leaf parameter's kind for this solve (rx->subjConstParKind): a
   // step-interpolated time-varying covariate (locf, nocb, midpoint) is a key
   // compared per call; one that changes at every call (smooth covariate,
