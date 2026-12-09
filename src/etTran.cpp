@@ -3573,14 +3573,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
-      if (splitThis && j + splitN - 1 < (int)evid.size()) {
-        // a table that is already split (a translated table translated again) has the copies right behind their source: the
-        // directive is not applied a second time (it would dose the targets twice)
+      if (splitThis) {
+        // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
+        // them before or after it): the directive is not applied a second time (it would dose the targets twice)
         bool done = true;
         for (int k = 1; k < splitN && done; ++k) {
-          int q = j + k, wq, cq, w100q, wIq, w0q;
-          getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-          done = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && wIq == whIJ && w0q == wh0J;
+          bool found = false;
+          for (int q = std::max(0, j - splitN); q < std::min((int)evid.size(), j + splitN + 1) && !found; ++q) {
+            if (q == j) continue;
+            int wq, cq, w100q, wIq, w0q;
+            getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
+            found = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && wIq == whIJ && w0q == wh0J;
+          }
+          done = found;
         }
         if (done) splitThis = false;
       }
@@ -3718,6 +3723,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     addlCovDose.swap(addlCovDose2);
     recImplied.swap(recImplied2);
     doseRow.swap(doseRow2);
+  }
+  // The stop of a modeled infusion into a compartment that declares BOTH rate() and dur() (the infusion copy of an adjoint tangent of a
+  // moving window) is marked ii = -1: the engine takes the infused amount back there.  Property driven, so a table translated again
+  // (or never split by this model's own directive) keeps the mark.
+  if (hasModeledRateDur && statePropSplit.size() > 0) {
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if ((wIq == EVIDF_MODEL_DUR_OFF || wIq == EVIDF_MODEL_RATE_OFF) && cq >= 0 && cq < (int)statePropSplit.size() &&
+          (statePropSplit[cq] & 8) && (statePropSplit[cq] & 16)) ii[j] = -1.0;
+    }
   }
   if (hasReset && isSorted) {
     // Here EVID=3 resets time
