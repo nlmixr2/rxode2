@@ -9639,8 +9639,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               bool _xFix = adj && op->adjDfOff >= 0 && _xCmt >= 0 && _xCmt < op->adjNbase &&
                 (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR);
               double _xPre = _xFix ? ind->InfusionRate[_xCmt] : 0.0;
+              double _xPreR = (_xCmt >= 0 && _xCmt < op->adjNbase) ? ind->InfusionRate[_xCmt] : 0.0;
               handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                           ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+              if (adj && op->adjDlagOff >= 0 && _xCmt >= 0 && _xCmt < op->adjNbase && (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR) &&
+                  ind->InfusionRate[_xCmt] != _xPreR) {
+                // a start / stop the steady-state solve pushed (a lagged ss infusion): its time moves with the lag
+                rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->InfusionRate[_xCmt] - _xPreR; _d.type = 9;
+                doseRec.push_back(_d);
+              }
               if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
@@ -9862,8 +9869,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             ssActive = true; ssInf = true; ssInfCmt = _adjSSinfCmt;
             ssInfDur = _adjSSinfDur; ssInfDur2 = _adjSSinfDur2; ssInfRate = _adjSSinfRate; ssInfRate2 = _adjSSinfRate2;
             ssInfLag = _adjSSinfLag;
-            // a lagged ss infusion: the pushed starts / stops carry the lag too, and the one-step drivers do not record them yet: stop
-            if (ssInfLag >= 0.0) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }
+            // a lagged ss infusion: its period is recorded from the record's state with the starts and stops inside, and the starts / stops
+            // pushed after the steady state carry the lag dual (type 9, below)
             if (ssInfLag >= 0.0) { _e.lag = ssInfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; }
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
@@ -9963,6 +9970,37 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // B=dPhi/dp come entirely from the recorded flow (same monodromy as the
       // bolus; the infusion only shifts WHERE the model Jacobian is sampled).
       double _savedR = ind->InfusionRate[ssInfCmt], _t = 0.0;
+      if (ssInfLag >= 0.0) {
+        // The record's state X0 is the periodic one at phase 0; the infusion runs on [lag, lag + dur) of each period (and, when that
+        // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
+        const int nB = op->adjNbase;
+        const double ii = ssInfDur + ssInfDur2, lag = ssInfLag, R = ssInfRate, eps = 1e-12 * std::max(1.0, ii);
+        bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
+        if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < nB) {
+          std::vector<double> yv(eff, 0.0); for (int j = 0; j < nB; ++j) yv[j] = ssTrough[j];
+          calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
+          for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
+        }
+        if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
+          // overlapping with itself, a modeled rate()/dur() or F: no term yet
+          rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; ssActive = false;
+        } else {
+          double tS = lag + ssInfDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
+          std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
+          evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
+          std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
+          double cur = wrap ? R : 0.0; _t = 0.0;
+          for (size_t e = 0; e < evs.size(); ++e) {
+            if (evs[e].first > _t + eps) { ind->InfusionRate[ssInfCmt] = cur;
+              rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp.data(), _t, evs[e].first, &ssRec, ssScratch); _t = evs[e].first; }
+            ssLagHook.push_back(ssRec.nStep());
+            rxMemResize(adjointSweep, ssLagFd, ssLagFd.size() + nB, 0.0); ssLagFd[ssLagFd.size() - nB + ssInfCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
+            cur += evs[e].second;
+          }
+          if (ii > _t + eps) { ind->InfusionRate[ssInfCmt] = cur;
+            rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp.data(), _t, ii, &ssRec, ssScratch); }
+        }
+      } else {
       if (ssInfDur > 0.0) {
         ind->InfusionRate[ssInfCmt] = ssInfRate;
         rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, op->adjNbase, ytmp.data(), _t, _t + ssInfDur, &ssRec, ssScratch);
@@ -9972,6 +10010,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (ssInfDur2 > 0.0) {
         ind->InfusionRate[ssInfCmt] = ssInfRate2;
         rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, op->adjNbase, ytmp.data(), _t, _t + ssInfDur2, &ssRec, ssScratch);
+      }
       }
       ind->InfusionRate[ssInfCmt] = _savedR;
     } else if (ssIi > 0.0 && ssLag >= 0.0) {

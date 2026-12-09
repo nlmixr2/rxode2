@@ -265,4 +265,109 @@ rxTest({
     .check(.bR, "eta.F", .evR, .pS, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", multi = TRUE)
     .check(.bD, "eta.F", .evD, .pS, c("tcl", "tv", "tF", "tdur", "eta.F"), .t, kind = "infusion", multi = TRUE)
   })
+
+  # (4) the one-step methods: a lagged steady-state infusion, ss = 2 with a lag
+  .base4 <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
+  .p04 <- c(lka = log(1.2), lcl = log(3), lv = log(30))
+  .mk4 <- function(extra, cs, p, stiff = FALSE) {
+    .txt <- paste0(.base4, extra)
+    .x <- .rxAdjointExpand(.txt, cs, slots = FALSE, stiff = stiff)
+    .m <- rxode2(.x$text)
+    .jm <- .rxAdjointVjpModel(.m, .x$jacComp$text)
+    list(
+      txt = .txt,
+      cs = cs,
+      p = p,
+      x = .x,
+      m = .m,
+      plain = rxode2(.txt),
+      jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col, val = .x$jacComp$val)
+    )
+  }
+  .fd4 <- function(S, ev, cv, obs) {
+    .f <- function(p) {
+      .s <- as.data.frame(rxSolve(
+        S$plain,
+        p,
+        ev,
+        atol = 1e-13,
+        rtol = 1e-13,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 100000L
+      ))
+      .s <- .s[.s$time %in% obs, ]
+      sum(cv * as.matrix(.s[, c("depot", "central")]))
+    }
+    vapply(
+      S$cs,
+      function(n) {
+        .h <- 1e-4 * max(1, abs(S$p[[n]]))
+        .d <- function(h) {
+          .a <- S$p
+          .b <- S$p
+          .a[n] <- .a[n] + h
+          .b[n] <- .b[n] - h
+          (.f(.a) - .f(.b)) / (2 * h)
+        }
+        (4 * .d(.h / 2) - .d(.h)) / 3
+      },
+      numeric(1)
+    )
+  }
+  # every parameter column against the central differences, on data that really activates the modifier
+  .check4 <- function(S, ev, tol = 1e-6, active = NULL, method = "liblsodaadj") {
+    .ev <- as.data.frame(ev)
+    .ev$id <- 1L
+    obs <- .ev$time[.ev$evid == 0]
+    set.seed(2)
+    .cv <- matrix(rnorm(length(obs) * 2), length(obs), 2)
+    .r <- suppressWarnings(.rxAdjointSeeded(
+      S$m,
+      S$p,
+      .ev,
+      NULL,
+      S$x$np,
+      method = method,
+      atol = 1e-10,
+      rtol = 1e-10,
+      ssAtol = 1e-10,
+      ssRtol = 1e-10,
+      maxSS = 100000L,
+      passes = list(list(list(.cv))),
+      jac = if (identical(method, "liblsodaadj")) S$jl else NULL
+    ))
+    expect_equal(as.integer(.r$ok), 1L)
+    .g <- as.numeric(.r$grad[[1]][[1]])
+    .ref <- .fd4(S, .ev, .cv, obs)
+    if (!is.null(active)) {
+      # the modifier's parameter changes the solution: its FD column is not zero
+      expect_true(abs(.ref[[active]]) > 1e-3 * max(abs(.ref)))
+    }
+    expect_equal(.g, unname(.ref), tolerance = tol, info = paste(method, S$p[["tlag"]]))
+    invisible(.g)
+  }
+  test_that("one-step methods: a lagged steady-state infusion", {
+    .oD <- c(0.3, 0.9, 1.6, 2.4, 3.7, 5.2, 7.7, 9.3, 14.1, 20.3, 23.4)
+    for (.m in c("dop853s", "ros4s")) {
+      # (the Rosenbrock method gets the analytic Jacobian, as rxSolveAdjoint() emits it: with a numerical one its own solution has an error
+      # of 4e-6 whatever the tolerance)
+      .tl <- if (.m == "ros4s") 1e-7 else 1e-6
+      for (.lag in c(0.7, 11, 20)) {
+        .S <- .mk4(
+          "\nalag(central) = exp(tlag)",
+          c(names(.p04), "tlag"),
+          c(.p04, tlag = log(.lag)),
+          stiff = .m == "ros4s"
+        )
+        .check4(
+          .S,
+          et(amt = 320, rate = 40, cmt = "central", ii = 24, ss = 1) |> et(.oD),
+          active = "tlag",
+          method = .m,
+          tol = .tl
+        )
+      }
+    }
+  })
 })
