@@ -61,8 +61,9 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
 //   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
-//   covariates, whatever time the dose lands at.
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; };   // ss2: an ss = 2 bolus (read as the bolus it is here)
+//   covariates, whatever time the dose lands at.  amtFt: d(F*amt)/dt at the landing time through the covariates F reads
+//   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; double amtFt = 0.0; };   // ss2: an ss = 2 bolus (read as the bolus it is here)
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -740,6 +741,14 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
   return ret;
 }
 
+// d(F*amt)/dt at time t through the covariates f() reads (fourth order: Richardson over central differences); 0 for a
+// piecewise constant covariate.  A modeled lag moves the landing time, where f() is read.
+static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y) {
+  const double h = 1e-3 * (1.0 + fabs(t));
+  auto d = [&](double hh) { return (lsAdjDoseAmtF(ind, ni, cmt, amt, t + hh, y) - lsAdjDoseAmtF(ind, ni, cmt, amt, t - hh, y)) / (2.0 * hh); };
+  return (4.0 * d(0.5 * h) - d(h)) / 3.0;
+}
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -833,6 +842,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni, 0.0, false, i});
+        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) evs.back().amtFt = lsAdjDoseAmtFt(ind, ni, _cmt, amt, t, _y.data());
         evs.back().ss2 = _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20;
       } else if (lsSs2Ev && _wh0 == EVID0_SS2 && getDose(ind, ind->ix[i]) > 0) {
         evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
@@ -1088,6 +1098,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // dlag/dp (nBase*np) of a bolus as the forward solve read its alag(): at the dose's own record (ind->idx there, no
   // time: its covariates), not at the landing time the segment's lhs holds.  Evaluating it moves lhs, so the segment's blocks are
   // evaluated again after, at (tBack, yBack), the point the caller's J and dose blocks belong to.
+  // a covariate interpolated in time (linear, spline): the right-hand side then depends on time at a fixed state
+  bool lsCovMoves = false;
+  for (int k = 0; k < op->ncov; ++k) if (op->par_cov[k]) {
+    int ip = op->par_cov_interp[k]; if (ip == -1) ip = op->is_locf;
+    if (ip == 0 || ip >= 4) lsCovMoves = true;
+  }
   std::vector<double> lgdKeep;
   auto lsAdjLagDual = [&](const lsAdjEv &E, double tBack, const double *yBack, rxAdjVec &out, const double **fx0, const double **fp0) -> const double * {
     if (op->adjDlagOff < 0) return NULL;
@@ -1124,13 +1140,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
     // (lagPair's second time derivative of the state is J f: covariates that are not piecewise constant add f_t)
-    if (rk4sAdj().h2Dep == 3 && op->ncov > 0 && op->is_locf == 0) prEvBad = true;
+    // (an infusion's moving start / stop reads the same z'' without the covariates' time derivative: not formed)
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ev = getEvid(ind, ind->ix[i]);
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_ONDOSE) continue;   // (switches a compartment on: no jump)
       if (_wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
+      if (rk4sAdj().h2Dep == 3 && lsCovMoves && _whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) prEvBad = true;
       // ss = 2 adds the regimen's own steady state Y(p) to the state: the costate's map is the identity and the row
       // gains nu' Y_ab (ss2Pair).  Its first-order parameter term is not formed by this reversal, so only for a
       // layout without parameters (np = 0), and without dosing modifiers that read a direction
@@ -1467,6 +1484,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       else if (j % nrw <= nh) any = true;
     }
     if (!any) return true;   // this compartment's lag reads no direction
+    // the amount that lands reads a covariate that is interpolated where it lands, which the lag moves: its composite
+    // second and third derivatives need the covariate's time derivatives of the companion's bioavailability rows
+    // (not formed): no rows, not wrong ones
+    if (E.amtFt != 0.0) return false;
     if (nEv <= 0) return false;   // (an event of another kind at this time: the states between the events are not recorded)
     // the state before the bundle of events at this time (nEv boluses into this compartment: they land together and
     // add up, so they move as one): the first record at this time
@@ -1489,11 +1510,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       c_dydt(neqD, t, yA.data(), fA.data());
       std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
       rxMemAssign(adjointSweep, lgF[s], fA.begin(), fA.begin() + nBase);
-      // z'' = J F on the companion's states; the total derivatives dZ_d and the tangents' rates z'_d
+      // z'' = J F (+ F_t: a covariate interpolated in time moves the right-hand side, fourth-order central differences
+      // of the right-hand side in time) on the companion's states; the total derivatives dZ_d and the tangents' rates z'_d
       const double *Jv = lgO[s].data() + nb;
       rxMemAssign(adjointSweep, lgZdd[s], nb, 0.0); rxMemAssign(adjointSweep, lgZ[s], (size_t)nd * nb, 0.0); rxMemAssign(adjointSweep, lgZd[s], (size_t)nd * nb, 0.0);
       for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
         if (sp.rw[e].a < nb) lgZdd[s][i] += Jv[sp.rw[e].k] * lgF[s][sp.rw[e].a];
+      if (lsCovMoves) {
+        const double h = 1e-3 * (1.0 + fabs(t));
+        std::vector<double> fp(eff, 0.0), fm(eff, 0.0), dh(nBase, 0.0);
+        auto dRhs = [&](double hh) {
+          for (int sg = 0; sg < 2; ++sg) {
+            std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
+            if (irate != NULL) std::copy(irate, irate + nBase, ind->InfusionRate);
+            c_dydt(neqD, t + (sg == 0 ? hh : -hh), yA.data(), sg == 0 ? fp.data() : fm.data());
+            std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
+          }
+        };
+        dRhs(0.5 * h); for (int i = 0; i < nBase; ++i) dh[i] = 4.0 * (fp[i] - fm[i]) / h;   // 4 D(h/2) = 4 (f+ - f-) / h
+        dRhs(h); for (int i = 0; i < nBase; ++i) dh[i] = (dh[i] - (fp[i] - fm[i]) / (2.0 * h)) / 3.0;
+        for (int i = 0; i < nb; ++i) lgZdd[s][i] += dh[i];
+      }
       for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
         const int ti = pr.tan[(size_t)d * nb + v];
         lgZ[s][(size_t)d * nb + v] = (ti >= 0 ? y[ti] : 0.0) + lgF[s][v] * td[d];
@@ -1561,12 +1598,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // The boluses into one compartment at one time move together under a lag time (the compartment's alag() is one
   // value) and add up: they are one bundle for lagPair.  n: the bundle's boluses (every event at the time, none an
   // ss = 2 dose), amt their sum, last the index of the last of them.
-  struct lsBundle { int n = 0; double amt = 0.0; size_t last = 0; };
+  struct lsBundle { int n = 0; double amt = 0.0, amtFt = 0.0; size_t last = 0; };
   auto bundleOf = [&](const std::vector<lsAdjEv> &evs, size_t k) -> lsBundle {
     lsBundle b;
     for (size_t m = 0; m < evs.size(); ++m) {
       if (evs[m].type != 0 || evs[m].ss2 || evs[m].cmt != evs[k].cmt) return lsBundle();
-      ++b.n; b.amt += evs[m].amt; b.last = m;
+      ++b.n; b.amt += evs[m].amt; b.amtFt += evs[m].amtFt; b.last = m;
     }
     return b;
   };
@@ -2014,14 +2051,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (bd.n > 1) {   // boluses into one compartment landing together (a lag time moves them as one)
           if (k != bd.last) continue;   // (done with the last of them, the first met here)
           for (size_t m = 0; m < Sg.ev.size(); ++m) dosePair(Sg.ev[m], Sg.t0, Sg.y0.data(), wSeed.data(), prow);
-          lsAdjEv Es = E; Es.amt = bd.amt;
+          lsAdjEv Es = E; Es.amt = bd.amt; Es.amtFt = bd.amtFt;
           if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(Es, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), bd.n, wSeed.data(), prow)) prBad = spBad = true;
           for (size_t m = 0; m < Sg.ev.size(); ++m) {
             const lsAdjEv &Em = Sg.ev[m]; const int c = Em.cmt;
             if (op->adjDfOff >= 0) { const double *dF = Em.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += Em.amt * dF[c * np + p] * wSeed[c]; }
             if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(Em, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
               double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
-              for (int p = 0; p < np; ++p) mu[p] += -Em.amtF * dlag[c * np + p] * sc; }
+              for (int p = 0; p < np; ++p) mu[p] += -Em.amtF * dlag[c * np + p] * sc + Em.amtFt * dlag[c * np + p] * wSeed[c]; }
           }
           continue;
         }
@@ -2034,7 +2071,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
-            for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
+            for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc + E.amtFt * dlag[c * np + p] * wSeed[c]; }
         } else if (E.type == 3) {             // reset restores the initial conditions
           if (seg > 0) {
             rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np);
@@ -2308,14 +2345,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (bd.n > 1) {   // boluses into one compartment landing together (a lag time moves them as one)
         if (e != bd.last) continue;
         for (size_t m = 0; m < O.evAt.size(); ++m) dosePair(O.evAt[m], ti, out, wSeed.data(), prow);
-        lsAdjEv Es = E; Es.amt = bd.amt;
+        lsAdjEv Es = E; Es.amt = bd.amt; Es.amtFt = bd.amtFt;
         if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(Es, ti, out, NULL, bd.n, wSeed.data(), prow)) prBad = spBad = true;
         for (size_t m = 0; m < O.evAt.size(); ++m) {
           const lsAdjEv &Em = O.evAt[m]; const int c = Em.cmt;
           if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += Em.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(Em, ti, out, dlE, &fxT, &fpT);
             double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];
-            for (int p = 0; p < np; ++p) mu[p] += -Em.amtF * dlag[c * np + p] * sc; }
+            for (int p = 0; p < np; ++p) mu[p] += -Em.amtF * dlag[c * np + p] * sc + Em.amtFt * dlag[c * np + p] * wSeed[c]; }
         }
         continue;
       }
@@ -2327,7 +2364,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
         if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, ti, out, dlE, &fxT, &fpT);
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];
-          for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
+          for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc + E.amtFt * dlag[c * np + p] * wSeed[c]; }
       } else if (E.type == 3) {
         rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np);
         iniPair(wSeed.data(), prow);
@@ -2729,7 +2766,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           int c = E.cmt;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += E.amt * dF[c * np + p]; }
           if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
-            for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p]; }
+            for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p] + (i == c ? E.amtFt * dlag[c * np + p] : 0.0); }
         }
       }
       for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) {

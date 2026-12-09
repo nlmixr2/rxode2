@@ -117,6 +117,11 @@ rxTest({
       c(.p0, tf = -0.3, tlag = log(0.7))
     )
     .expectGrad(.S, function(t) ifelse(t < 1, 60, 90))
+    # the landing time moves with the lag: f() is read where the dose lands, so an interpolated covariate's slope there
+    # adds to the derivative of the amount that lands
+    for (.ip in c("locf", "nocb", "linear", "midpoint")) {
+      .expectGrad(.S, function(t) 60 + 3 * t, covsInterpolation = .ip)
+    }
   })
 
   test_that("the gradient with a changing lag covariate is the same on 1 and 4 threads", {
