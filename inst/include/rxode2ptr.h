@@ -429,7 +429,7 @@ extern "C" {
   // the known rows of a final K set
   typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
   extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
-  // slot 137 is held for rxode2AdjPairPlan (the pair kernel plan); nothing to call yet
+  // (slot 137 is rxode2AdjJacSet, declared above with the Jacobian companion)
   // the a-posteriori check's tangent map of the seeded solve (tan NULL clears it)
   typedef void (*rxode2AdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
   extern rxode2AdjCheckSet_t rxode2AdjCheckSet;
