@@ -521,17 +521,18 @@ rxTest({
       },
       add = TRUE
     )
-    .sv <- function(...) {
+    .sv <- function(ev = .evz) {
       suppressWarnings(try(
-        rxode2::rxSolve(.Z$m, .zmod$p, .evz, method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, ...),
+        rxode2::rxSolve(.Z$m, .zmod$p, ev, method = "liblsodaadj", atol = 1e-4, rtol = 1e-4),
         silent = TRUE
       ))
     }
     .sv()
     .s1 <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")$status
     expect_true(any(.s1 > 0L))
-    # every subject fails at once (too few steps): none runs the check, none needs it
-    .sv(maxsteps = 2L)
+    # a second solve in which no subject takes a step (every record at time 0: the reversal returns at the initial
+    # conditions): none runs the check, none needs it, and none keeps its status from the first solve
+    .sv(data.frame(id = rep(seq_len(.nz), each = length(.obs)), time = 0, evid = 0, amt = 0, cmt = "central"))
     .s2 <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")$status
     expect_equal(.s2, rep(0L, .nz))
   })
