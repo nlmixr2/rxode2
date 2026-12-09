@@ -100,6 +100,8 @@ struct lsAdjTlsT {
   // (the previous pass's set k's w)[knSrc[b * knM + i]]
   int knSet = -1, knBlk = 0, knM = 0, knPrev = 0;
   std::vector<int> knDst, knSrc; std::vector<double> knCoef;
+  // the state right before each record's events (kept when a lag time reads a direction: lagPair)
+  bool keepPre = false; std::vector<double> preT; std::vector<std::vector<double> > preY;
 };
 static thread_local lsAdjTlsT lsAdjTls;
 // From the K-set callback, for set `set` of the pass it is about to return: the costate rows dst (nBlk x m states)
@@ -135,6 +137,12 @@ extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
 }
 
 extern "C" int lsAdjIsActive(void) { return lsAdjTls.active ? 1 : 0; }
+// the state the solve reached at a record, before the record's events are applied
+extern "C" void lsAdjPreEvent(double t, const double *y, int n) {
+  lsAdjTlsT &T = lsAdjTls;
+  if (!T.active || !T.keepPre) return;
+  T.preT.push_back(t); T.preY.emplace_back(y, y + n);
+}
 
 // Called at every state==1 init (yh[1]=y0, yh[2]=h0*f(y0)) -- once at t0 and once
 // after each interior event that reset the integrator -- opening a new segment.
@@ -273,8 +281,9 @@ struct lsAdjSp {
     int nUng = 0;   // the states every call evaluates come first
     for (size_t e = 0; e < As.h2.size() / 4; ++e) {
       const int *q = &As.h2[4 * e];
-      if (q[0] >= RXADJ_FROW) {   // a bolus's bioavailability rows (lsAdjPr reads them), on request
-        if (q[0] - RXADJ_FROW >= nB * (As.h2Nh + 1) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
+      if (q[0] >= RXADJ_FROW) {   // a bolus's bioavailability and lag rows (lsAdjPr reads them), on request
+        const int lim = q[0] >= RXADJ_LROW ? RXADJ_LROW + nB * (As.h2Nh + 2) : RXADJ_FROW + nB * (As.h2Nh + 1);
+        if (q[0] >= lim || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
         continue;
       }
       if (q[0] >= RXADJ_DROW) {
@@ -542,7 +551,7 @@ struct lsAdjSp {
 struct lsAdjPr {
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
-  int eF0 = 0, eF1 = 0;   // [eF0, eF1): the bioavailability rows (RXADJ_FROW)
+  int eF0 = 0, eF1 = 0, eL1 = 0;   // [eF0, eF1): the bioavailability rows (RXADJ_FROW); [eF1, eL1): the lag rows (RXADJ_LROW)
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
@@ -552,7 +561,8 @@ struct lsAdjPr {
   void ranges(const rk4sAdjSt &A) {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
-    for (eF0 = eF1 = e4; eF1 < (int)(A.h2.size() / 4) && h2[4 * eF1] >= RXADJ_FROW; ++eF1) {}
+    for (eF0 = eF1 = e4; eF1 < (int)(A.h2.size() / 4) && h2[4 * eF1] >= RXADJ_FROW && h2[4 * eF1] < RXADJ_LROW; ++eF1) {}
+    for (eL1 = eF1; eL1 < (int)(A.h2.size() / 4) && h2[4 * eL1] >= RXADJ_LROW; ++eL1) {}
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
@@ -592,7 +602,7 @@ struct lsAdjPr {
     h2 = A.h2.data(); tan = A.pairTan.data();
     ranges(A);
     if (!rowsOk(A, sp.np)) return false;
-    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && (A.h2Dep == 0 || A.h2Dep == 2);
+    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && (A.h2Dep == 0 || A.h2Dep == 2 || A.h2Dep == 3);
     for (int t : A.pairTan) if (t >= nRec) prOk = false;
     gOn = A.pairSeedCover && (prOk || A.pairNDir <= 0);
     if (!prOk) return false;
@@ -741,6 +751,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
+  T.keepPre = lsSeeded && rk4sAdj().h2Dep == 3; T.preT.clear(); T.preY.clear();
   T.nbase = nBase;
   T.knSet = -1; T.knBlk = 0;
   T.active = true;                 // ind_liblsoda0 installs the ctx hooks
@@ -1012,13 +1023,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       }
     }
+    // (lagPair's second time derivative of the state is J f: covariates that are not piecewise constant add f_t)
+    if (rk4sAdj().h2Dep == 3 && op->ncov > 0 && op->is_locf == 0) prEvBad = true;
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ev = getEvid(ind, ind->ix[i]);
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
       // a bioavailability that reads a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta)
-      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      if (rk4sAdj().h2Dep >= 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      // a lag time that reads a direction: the bolus terms of lagPair, not at steady state
+      if (rk4sAdj().h2Dep == 3 && _wh0 == EVID0_SS) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -1298,6 +1313,129 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_FROW, sp.H2());
     sp.out = dpKeep;
   };
+  // A bolus whose landing time tau = t + lag(p) reads a direction.  With Z+- = z(tau(p)+-; p) and Z+ = K(Z-, p):
+  //   z_ab+ = K_z z_ab- + D2K[dZ-_a, dZ-_b] + K_z (z'_a- tau_b + z'_b- tau_a + z''- tau_a tau_b + F- tau_ab)
+  //                                         -     (z'_a+ tau_b + z'_b+ tau_a + z''+ tau_a tau_b + F+ tau_ab)
+  // (dZ_a = z_a + F tau_a the total derivative, z'_a the tangent's rate, z'' = J F), and K of z = (x, S):
+  // x+ = x- + b, S_l+ = S_l- + b_l + (f(x-) - f(x+)) tau_l.  The row gains nu+' of that forcing; the costate goes back by
+  // nu- = K_z' nu+ = nu+ + (f_x(x-) - f_x(x+))' omega on x, omega = sum_l tau_l nu+_{S_l}.  The S rows' second
+  // derivative reads f_x, D2f on both sides: with g = f(x-) - f(x+), Dg[a] = (z'_a + z'' tau_a)- - (same)+ on x,
+  //   sum_l nu_{S_l}' D2(g tau_l) = sum_l tau_lab nu_{S_l}' g + omega_a' Dg[b] + omega_b' Dg[a]
+  //                                 + omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b]) - (omega' f_x(x+) e_c) b_ab.
+  // The bioavailability's own terms (b_ab, b_lab) are dosePair's.  yM / yP: the solve's state before / after the
+  // event (every state: the tangents among them); w: nu+ in, nu- out.  false: the term cannot be formed (NA rows).
+  std::vector<double> lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgW, lgOm, lgOmA, lgDg, lgNu, lgA, lgKeep;
+  auto lagPair = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, bool single, double *w, double *row) -> bool {
+    if (pr.eL1 == pr.eF1 || E.cmt < 0 || E.cmt >= pr.nB) return true;
+    const int c = E.cmt, nb = pr.nB, nh = pr.nVar - pr.nB, nd = pr.nDir, nrw = nh + 2;
+    const std::vector<int> &par = rk4sAdj().pairPar;
+    lsAdjTlsT &Tp = lsAdjTls;
+    lgKeep = sp.out;
+    struct Back { lsAdjSp &s; std::vector<double> &k; ~Back() { s.out = k; } } back{sp, lgKeep};
+    rk4sNewindScope _ni(ind, E.ni);
+    // the lag's derivatives over the parameters (rows of c): gradient, second derivatives
+    sp.eval(t, yP, true); lgO[1] = sp.out;
+    const double *HP = lgO[1].data() + nb + sp.nJ;
+    lgL1.assign(nh, 0.0); lgL2.assign((size_t)nh * nh, 0.0);
+    bool any = false;
+    for (int e = pr.eF1; e < pr.eL1; ++e) {
+      const int *q = pr.h2 + 4 * e; const int j = q[0] - RXADJ_LROW;
+      if (j / nrw != c) continue;
+      const double v = HP[q[3]]; const int u = q[1] - nb, r = q[2] - nb;
+      if (j % nrw == nh + 1) { lgL1[u] = v; any = any || v != 0.0; }
+      else if (j % nrw == 0) { lgL2[(size_t)u * nh + r] = v; lgL2[(size_t)r * nh + u] = v; any = true; }
+      else any = true;
+    }
+    if (!any) return true;   // this compartment's lag reads no direction
+    if (row == NULL || !single) return false;   // (the states between two events at one time are not recorded)
+    // the state before the event: the one record at this time
+    const double *yM = NULL; int cnt = 0;
+    for (size_t i = 0; i < Tp.preT.size(); ++i) if (fabs(Tp.preT[i] - t) < 1e-8) { yM = Tp.preY[i].data(); ++cnt; }
+    if (cnt != 1 || (int)Tp.preY[0].size() < nBase) return false;
+    std::vector<double> td(nd, 0.0);
+    for (int d = 0; d < nd; ++d) {
+      td[d] = par[d] >= 0 && par[d] < nh ? lgL1[par[d]] : 0.0;
+      if (td[d] != 0.0) for (int v = 0; v < nb; ++v) if (pr.tan[(size_t)d * nb + v] < 0) return false;   // a tangent the solve does not carry
+    }
+    sp.eval(t, yM, false); lgO[0] = sp.out;
+    // the solve's rates on both sides, with the infusions running at the event
+    std::vector<double> irSave(ind->InfusionRate, ind->InfusionRate + nBase), yA(eff, 0.0), fA(eff, 0.0);
+    int neqD[2] = {eff, cSub};
+    for (int s = 0; s < 2; ++s) {
+      const double *y = s == 0 ? yM : yP;
+      std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
+      if (irate != NULL) std::copy(irate, irate + nBase, ind->InfusionRate);
+      c_dydt(neqD, t, yA.data(), fA.data());
+      std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
+      lgF[s].assign(fA.begin(), fA.begin() + nBase);
+      // z'' = J F on the companion's states; the total derivatives dZ_d and the tangents' rates z'_d
+      const double *Jv = lgO[s].data() + nb;
+      lgZdd[s].assign(nb, 0.0); lgZ[s].assign((size_t)nd * nb, 0.0); lgZd[s].assign((size_t)nd * nb, 0.0);
+      for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
+        if (sp.rw[e].a < nb) lgZdd[s][i] += Jv[sp.rw[e].k] * lgF[s][sp.rw[e].a];
+      for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
+        const int ti = pr.tan[(size_t)d * nb + v];
+        lgZ[s][(size_t)d * nb + v] = (ti >= 0 ? y[ti] : 0.0) + lgF[s][v] * td[d];
+        lgZd[s][(size_t)d * nb + v] = ti >= 0 ? lgF[s][ti] : 0.0;
+      }
+    }
+    // omega = sum_l tau_l nu_{S_l}, omega_a = sum_l tau_la nu_{S_l}; the weights of the lag's own rows
+    lgOm.assign(nb, 0.0); lgOmA.assign((size_t)nd * nb, 0.0); lgW.assign((size_t)nb * nrw, 0.0);
+    for (int l = 0; l < nd; ++l) {
+      if (par[l] < 0 || par[l] >= nh) continue;
+      double cl = 0.0;
+      for (int v = 0; v < nb; ++v) {
+        const int m = pr.tan[(size_t)l * nb + v];
+        if (m < 0 || m >= nb || w[m] == 0.0) continue;
+        lgOm[v] += td[l] * w[m];
+        cl += w[m] * (lgF[0][v] - lgF[1][v]);
+        for (int a = 0; a < nd; ++a) if (par[a] >= 0 && par[a] < nh) lgOmA[(size_t)a * nb + v] += lgL2[(size_t)par[l] * nh + par[a]] * w[m];
+      }
+      lgW[(size_t)c * nrw + 1 + par[l]] += cl;
+    }
+    // nu- = nu+ + (J- - J+)' omega
+    lgNu.assign(w, w + nb);
+    for (int s = 0; s < 2; ++s) {
+      const double *Jv = lgO[s].data() + nb; const double sg = s == 0 ? 1.0 : -1.0;
+      for (int i = 0; i < nb; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
+        if (sp.rw[e].a < nb) lgNu[sp.rw[e].a] += sg * Jv[sp.rw[e].k] * lgOm[i];
+    }
+    // tau_ab (nu-' F- - nu+' F+) and the third-order lag terms: one contraction of the lag rows
+    double sF = 0.0;
+    for (int u = 0; u < nb; ++u) sF += lgNu[u] * lgF[0][u] - w[u] * lgF[1][u];
+    lgW[(size_t)c * nrw] = sF;
+    pr.quad(row, 1.0, lgW.data(), pr.eF1, pr.eL1, RXADJ_LROW, HP);
+    // - (omega' f_x(x+) e_c) b_ab: the bioavailability's second derivatives (b = amt F e_c)
+    if (pr.eF1 > pr.eF0 && E.amt != 0.0) {
+      double oj = 0.0; const double *Jv = lgO[1].data() + nb;
+      for (int i = 0; i < nb; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
+        if (sp.rw[e].a == c) oj += Jv[sp.rw[e].k] * lgOm[i];
+      lgA.assign((size_t)nb * (nh + 1), 0.0); lgA[(size_t)c * (nh + 1)] = -oj * E.amt;
+      pr.quad(row, 1.0, lgA.data(), pr.eF0, pr.eF1, RXADJ_FROW, HP);
+    }
+    // omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b])
+    for (int s = 0; s < 2; ++s) {
+      for (int d = 0; d < nd; ++d) std::copy(lgZ[s].begin() + (size_t)d * nb, lgZ[s].begin() + (size_t)(d + 1) * nb, pr.W.begin() + (size_t)d * pr.nVar);
+      pr.quad(row, s == 0 ? 1.0 : -1.0, lgOm.data(), 0, pr.e1, 0, lgO[s].data() + nb + sp.nJ);
+    }
+    // Dg[d] = (z'_d + z'' tau_d)- - (the same)+
+    lgDg.assign((size_t)nd * nb, 0.0);
+    for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v)
+      lgDg[(size_t)d * nb + v] = (lgZd[0][(size_t)d * nb + v] + lgZdd[0][v] * td[d]) - (lgZd[1][(size_t)d * nb + v] + lgZdd[1][v] * td[d]);
+    for (int a = 0, k = 0; a < nd; ++a) for (int b2 = a; b2 < nd; ++b2, ++k) {
+      double sm = 0.0;
+      const double *oa = &lgOmA[(size_t)a * nb], *ob = &lgOmA[(size_t)b2 * nb], *ga = &lgDg[(size_t)a * nb], *gb = &lgDg[(size_t)b2 * nb];
+      const double *zaM = &lgZd[0][(size_t)a * nb], *zbM = &lgZd[0][(size_t)b2 * nb], *zaP = &lgZd[1][(size_t)a * nb], *zbP = &lgZd[1][(size_t)b2 * nb];
+      for (int v = 0; v < nb; ++v) {
+        sm += oa[v] * gb[v] + ob[v] * ga[v];
+        sm += lgNu[v] * (zaM[v] * td[b2] + zbM[v] * td[a] + lgZdd[0][v] * td[a] * td[b2]);
+        sm -= w[v] * (zaP[v] * td[b2] + zbP[v] * td[a] + lgZdd[1][v] * td[a] * td[b2]);
+      }
+      row[k] += sm;
+    }
+    std::copy(lgNu.begin(), lgNu.end(), w);
+    return true;
+  };
   // ---- pair rows of a steady state: lam' d2 Y_ss / da db ----
   // Y_ss = Phi(Y_ss, p), Phi one period of the regimen (lsSsRec: the period from Y_ss, every state of the solve, so
   // its stage states hold the tangents along the period).  Then (I - M)' z = lam with M = Phi_y, and the term is
@@ -1449,6 +1587,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (E.type == 0) {
           int c = E.cmt;
           dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);
+          if (prow != NULL && pr.eL1 > pr.eF1 && !lagPair(E, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), Sg.ev.size() == 1, wSeed.data(), prow)) prBad = true;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
@@ -1644,6 +1783,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (E.type == 0) {
         int c = E.cmt;
         dosePair(E, ti, out, wSeed.data(), prow);
+        if (prow != NULL && pr.eL1 > pr.eF1 && !lagPair(E, ti, out, NULL, O.evAt.size() == 1, wSeed.data(), prow)) prBad = true;
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
         if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];

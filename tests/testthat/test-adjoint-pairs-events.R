@@ -275,9 +275,9 @@ rxTest({
     # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
     .evB <- et(amt = 100, cmt = "depot", ii = 12, ss = 1, addl = 1) |> et(c(0, 1, 4, 8, 12, 13, 20))
     .expectPairs(.run(.M, .p3[2, ], .evB))
-    # a lag that reads a direction: no pair rows at all (the engine is not asked: `dep` without `depBolus`)
+    # a duration that reads a direction: no pair rows at all (the engine is not asked: `dep` without `depBolus`)
     .xl <- .rxAdjointExpand(
-      rxModelVars(.zText("alag(depot) = exp(eka)")),
+      rxModelVars(.zText("dur(depot) = exp(eka)")),
       character(0),
       slots = FALSE,
       jac = FALSE,
@@ -287,6 +287,40 @@ rxTest({
     )
     expect_true(any(.xl$jacComp$h2$dep))
     expect_false(isTRUE(.xl$jacComp$h2$depBolus))
+  })
+
+  test_that("a lag time that reads the directions (bolus): the landing time moves", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    # into the depot (linear in the dosed state)
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    expect_true(isTRUE(.M$x$jacComp$h2$depLag))
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    .r4 <- .run(.M, .p3, .ev, cores = 4L)
+    expect_identical(.r4$pair, .r$pair)
+    # into the central compartment (its equation is not linear in the dosed state)
+    .Mc <- .mk(sprintf("alag(central) = %s", .lag))
+    .evc <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
+    .expectPairs(.run(.Mc, .p3, .evc))
+    # a lag and a bioavailability, both reading the directions
+    .Mb <- .mk(c(sprintf("alag(central) = %s", .lag), "f(central) = exp(0.5*eka - 0.3*ecl*ecl)", "f(depot) = exp(0.2*ecl)"))
+    .expectPairs(.run(.Mb, .p3, .evc))
+    # at steady state the rows are not formed
+    .evS <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    # equations that read time: no lag rows (the second time derivative of the state would need f_t)
+    .xt <- .rxAdjointExpand(
+      rxModelVars(paste0(.zText(sprintf("alag(depot) = %s", .lag)), "\nd/dt(tm) = t*exp(eka)")),
+      character(0),
+      slots = FALSE,
+      jac = FALSE,
+      hvp = .eta,
+      outputs = c(o1 = "central"),
+      hess = TRUE
+    )
+    expect_false(isTRUE(.xt$jacComp$h2$depLag))
+    expect_true(any(.xt$jacComp$h2$dep))
   })
 
   test_that("records the reversal does not transpose give NA pair rows, not numbers", {

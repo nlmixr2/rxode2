@@ -32,6 +32,10 @@ struct rk4sKern {
 // bioavailability (m = 0) and of its derivative along parameter m - 1 (m > 0): the pair term of a bolus whose f()
 // reads a direction (h2Dep = 2: only such modifiers depend on a direction, and they read no state)
 #define RXADJ_FROW (RXADJ_DROW + 16)
+// rows RXADJ_LROW + c (h2Nh + 2) + m: the same for state c's lag time (m <= h2Nh), and its gradient over the parameters
+// (m = h2Nh + 1, entries (u, u)): the terms of a bolus whose landing time reads a direction (h2Dep = 3: bioavailabilities
+// and lag times read directions, no state and no time)
+#define RXADJ_LROW (RXADJ_DROW + 524288)
 struct rk4sAdjSt {
   rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
   // K-set driver (rxode2AdjSeedKSet)

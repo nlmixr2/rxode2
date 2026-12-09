@@ -990,8 +990,23 @@
     logical(length(hvp))
   }
   .depBolus <- any(.depHvp) &&
-    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("lag", "rate", "dur"))) &&
-    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), .st, kinds = "f"))
+    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = c("rate", "dur"))) &&
+    !any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), .st, kinds = c("f", "lag")))
+  # `.depLag`: a lag time reads a direction too (the bolus's landing time moves); the equations must not read time
+  .depLag <- .depBolus && any(.rxAdjointHvpDep(.model, .st, new.env(), logical(.ns), hvp, kinds = "lag"))
+  if (.depLag) {
+    .tDep <- vapply(
+      mget(paste0("rx__d_dt_", .st, "__"), .model, ifnotfound = list(NULL)),
+      function(.e) {
+        inherits(.e, "Basic") &&
+          any(vapply(symengine::free_symbols(.e), as.character, character(1)) %in% c("t", "time", "rx_time_pk"))
+      },
+      logical(1)
+    )
+    if (any(.tDep)) {
+      .depBolus <- .depLag <- FALSE
+    }
+  }
   .outPar <- unique(c(
     hvp,
     calcSens,
@@ -1080,10 +1095,12 @@
               ini = mget(.st[.hasIni], .iniEnv),
               outputs1 = outputs1,
               calcSens = calcSens,
-              fmod = if (.depBolus) mget(paste0("rx_f_", .st, "_"), .model, ifnotfound = list(NULL)) |> stats::setNames(.st)
+              fmod = if (.depBolus) mget(paste0("rx_f_", .st, "_"), .model, ifnotfound = list(NULL)) |> stats::setNames(.st),
+              lmod = if (.depLag) mget(paste0("rx_lag_", .st, "_"), .model, ifnotfound = list(NULL)) |> stats::setNames(.st)
             ),
-            # depBolus: only bioavailabilities read a direction, and they read no state: their rows are in the table
-            list(dep = .depHvp, depBolus = .depBolus)
+            # depBolus: only bioavailabilities (depLag: and lag times) read a direction, none of them a state: their
+            # rows are in the table
+            list(dep = .depHvp, depBolus = .depBolus, depLag = .depLag)
           )
         },
         .dose
@@ -1255,6 +1272,8 @@
 .rxAdjDoseRow <- 1048576L
 # first row of the bioavailability rows (src/adjSeed.h RXADJ_FROW): on request, like the outputs' rows
 .rxAdjBioRow <- .rxAdjDoseRow + 16L
+# first row of the lag-time rows (src/adjSeed.h RXADJ_LROW)
+.rxAdjLagRow <- .rxAdjDoseRow + 524288L
 
 #' Put the on-request rows of a Jacobian companion back in their `if` block
 #'
@@ -1387,7 +1406,8 @@
   ini = list(),
   outputs1 = character(0),
   calcSens = character(0),
-  fmod = list()
+  fmod = list(),
+  lmod = list()
 ) {
   .ns <- length(st)
   .nh <- length(hvp)
@@ -1471,6 +1491,30 @@
         .G <- if (m == 0L) .F else symengine::D(.F, .sym[[.ns + m]])
         if (!.rxSEisZero(.G)) {
           .second(.G, "", .row = .rxAdjBioRow + (i - 1L) * (.nh + 1L) + m, .us = .ns + seq_len(.nh))
+        }
+      }
+    }
+    # a bolus's lag time (`lmod`, by state): rows .rxAdjLagRow + (state) (nh + 2) + m, m <= nh as for `fmod`;
+    # m = nh + 1: its gradient over `hvp` (entries (u, u))
+    for (i in seq_len(.hb)) {
+      .L <- lmod[[st[i]]]
+      if (!inherits(.L, "Basic")) {
+        next
+      }
+      for (m in 0L:.nh) {
+        .G <- if (m == 0L) .L else symengine::D(.L, .sym[[.ns + m]])
+        if (.rxSEisZero(.G)) {
+          next
+        }
+        .second(.G, "", .row = .rxAdjLagRow + (i - 1L) * (.nh + 2L) + m, .us = .ns + seq_len(.nh))
+        if (m > 0L) {
+          .g1 <- rxode2::rxFromSE(.G)
+          if (!.isZero(.g1)) {
+            .ten[[length(.ten) + 1L]] <- list(
+              c(.rxAdjLagRow + (i - 1L) * (.nh + 2L) + .nh + 1L, .ns + m - 1L, .ns + m - 1L),
+              .g1
+            )
+          }
         }
       }
     }
@@ -2440,10 +2484,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       `_rxode2_rxAdjJac2SetModel`,
       as.integer(jac$val),
       if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
-      # 2: only bioavailabilities read a direction (their rows are in the table: the bolus term is formed)
+      # 2: only bioavailabilities read a direction (their rows are in the table: the bolus term is formed); 3: lag times too
       as.integer(c(
         if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L),
-        if (isTRUE(.h$depBolus)) 2L else any(.h$dep)
+        if (isTRUE(.h$depLag)) 3L else if (isTRUE(.h$depBolus)) 2L else any(.h$dep)
       )),
       PACKAGE = "rxode2"
     )
