@@ -1733,6 +1733,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (TYPEOF(mv[RxMv_stateProp]) == INTSXP) {
     statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
   }
+  // an adjoint tangent copy of a moving infusion window: the state is named rx_as_<state>_<eta> and declares BOTH rate() and dur()
+  // (a user's own model may declare both for one compartment; only a tangent state is marked)
+  auto tangentNetZero = [&](int cmt0) {   // cmt0: 0-based compartment
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!((statePropSplit[cmt0] & 8) && (statePropSplit[cmt0] & 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
     // a shallow copy of the class, which holds the translation's list: the
@@ -3647,8 +3656,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           amt2.push_back(amt[j]);
           // the stop of a modeled infusion copied into a target that declares BOTH rate() and dur() (an adjoint tangent of a
           // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
-          bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) &&
-            statePropSplit.size() >= curCmt && (statePropSplit[curCmt - 1] & 8) && (statePropSplit[curCmt - 1] & 16);
+          bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) && tangentNetZero(curCmt - 1);
           ii2.push_back(netZeroStop ? -1.0 : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
@@ -3734,8 +3742,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     for (int j = 0; j < (int)evid.size(); ++j) {
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
-      if ((wIq == EVIDF_MODEL_DUR_OFF || wIq == EVIDF_MODEL_RATE_OFF) && cq >= 0 && cq < (int)statePropSplit.size() &&
-          (statePropSplit[cq] & 8) && (statePropSplit[cq] & 16)) ii[j] = -1.0;
+      if ((wIq == EVIDF_MODEL_DUR_OFF || wIq == EVIDF_MODEL_RATE_OFF) && tangentNetZero(cq)) ii[j] = -1.0;
     }
   }
   if (hasReset && isSorted) {
