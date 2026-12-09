@@ -135,4 +135,50 @@ rxTest({
       .check(.SD, et(amt = 320, rate = -2, cmt = "central", ii = .ii, ss = 1) |> et(.o[.o < .ii]), active = "tdu")
     }
   })
+
+  test_that("one and four threads give the same gradient, several subjects (lagged ss bolus, ss = 2, modeled ss infusion)", {
+    .multi <- function(S, mk) {
+      .ev <- do.call(
+        rbind,
+        lapply(1:6, function(i) {
+          .e <- as.data.frame(mk(i))
+          .e$id <- i
+          .e
+        })
+      )
+      set.seed(5)
+      .cv <- lapply(1:6, function(i) matrix(rnorm(sum(.ev$id == i & .ev$evid == 0) * 2), ncol = 2))
+      .f <- function(.c) {
+        .rxAdjointSeeded(
+          S$m,
+          S$p,
+          .ev,
+          NULL,
+          S$x$np,
+          method = "liblsodaadj",
+          atol = 1e-10,
+          rtol = 1e-10,
+          ssAtol = 1e-10,
+          ssRtol = 1e-10,
+          maxSS = 100000L,
+          passes = list(list(.cv)),
+          jac = S$jl,
+          cores = .c
+        )
+      }
+      .a <- .f(1L)
+      .b <- .f(4L)
+      expect_identical(.a$ok, rep(1L, 6L))
+      expect_identical(.a$grad, .b$grad)
+    }
+    .o <- c(0.45, 1.1, 2.2, 4.3, 6.7, 11.3, 16.4, 23.2)
+    .multi(.SL(0.9), function(i) et(amt = 100 + 30 * i, cmt = "depot", ii = 24, ss = 1) |> et(.o))
+    .multi(.SL(0.9), function(i) {
+      et(amt = 50, cmt = "depot") |>
+        et(time = 6, amt = 100 + 30 * i, cmt = "depot", ii = 24, ss = 2) |>
+        et(c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1))
+    })
+    .SD <- .mk("\ndur(central) = exp(tdu)", c(names(.p0), "tdu"), c(.p0, tdu = log(3.2)))
+    .multi(.SD, function(i) et(amt = 100 + 30 * i, rate = -2, cmt = "central", ii = 24, ss = 1) |> et(.o))
+  })
 })
