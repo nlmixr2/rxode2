@@ -730,9 +730,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.steps.clear();
   T.segs.clear();
   T.ps.clear(); T.curN = 0;
-  _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
+  _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
-  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0;
+  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
@@ -777,11 +777,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_whI == 0 && _wh0 == EVID0_PHANTOM) continue;   // a phantom dose is not applied
       // an ss = 1 dose (a bolus, or an infusion's start, not its stop) replaces
       // the state with Y_ss(p)
-      if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
+      if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
         evs.push_back({8, _cmt, 1.0, 0.0, 0.0});
         continue;
       }
-      if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) continue;
+      // an ss = 2 dose adds the added regimen's steady state to the state (type 9)
+      if ((_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
+        evs.push_back({9, _cmt, 1.0, 0.0, 0.0});
+        continue;
+      }
+      if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SS2) continue;   // an ss record into a lagged compartment (SS0) is not itself a dose: its plain record carries the lag
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
@@ -794,6 +799,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       // (modeled rate/dur infusion on/off open a segment but are not a state jump;
       //  their dR/dp dual is reconstructed as windows below, not here.)
+    }
+    // the doses the steady-state solve pushed itself (a lag longer than ii: the earlier intervals' boluses arriving in this one)
+    for (int j = 0; j < ind->extraDoseN[0]; ++j) {
+      int cur = -1 - j;
+      if (isIgnoredExtraDose(ind, j)) continue;
+      int ev = getEvid(ind, cur);
+      if (!isDose(ev) || fabs(getAllTimes(ind, cur) - t) > 1e-8) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_cmt < 0 || _cmt >= nBase || _whI != 0 || _wh0 != EVID0_REGULAR) continue;
+      double amt = getDose(ind, cur);
+      evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, 2, _cmt, amt, t, _y.data()), 2});
     }
     rxAdjJumpPre(evs, y, nBase);
     return evs;
@@ -878,6 +894,22 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
       }
     }
+    // the infusion starts / stops the steady-state solve pushed itself (a lagged ss infusion): their times move with the lag too
+    if (op->adjDlagOff >= 0)
+      for (size_t sg = 0; sg < LSg.size(); ++sg) {
+        lsAdjSeg &Sg = LSg[sg];
+        if ((int)Sg.infRate.size() != nBase) continue;
+        for (int j = 0; j < ind->extraDoseN[0]; ++j) {
+          int cur = -1 - j;
+          if (isIgnoredExtraDose(ind, j) || fabs(getAllTimes(ind, cur) - Sg.t0) > 1e-8) continue;
+          // (a stop the ss solve keeps for itself is a rate-adjust record: any infusion flag counts here)
+          int _wh, c, _wh100, _whI, _wh0; getWh(getEvid(ind, cur), &_wh, &c, &_wh100, &_whI, &_wh0);
+          if (c < 0 || c >= nBase || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;
+          double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
+          double dR = Sg.infRate[c] - prev;
+          if (dR != 0.0) { if (Sg.lagRate.empty()) rxAdjAssign(Sg.lagRate, nBase, 0.0); Sg.lagRate[c] = dR; }
+        }
+      }
     // a fixed-dur window still open when the solve ends (its stop lies past the
     // last record solved) forces every remaining segment
     for (size_t w = 0; w < fxOpen.size(); ++w)
@@ -973,6 +1005,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt))) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
+    return;
+  }
+  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // overlapping / full-interval / continuous modeled infusions: no term yet
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported");
     return;
   }
   std::vector<double> lhsV;
@@ -1306,7 +1342,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
         pr.setW(Sg.y0.data());
         pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
-        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
+        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 9 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
       for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx0[a * nBase + b] * lam2[a]; wSeed[b] = lam1[b] + Sg.h0 * s; }
@@ -1355,6 +1391,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             for (int b = 0; b < nBase; ++b) wSeed[b] = 0.0;
           }
           break;
+        } else if (E.type == 9) {             // ss=2: the state gains Y_ss_new(p); the costate goes on through it (the window start adds it in windowIc)
+          if (seg > 0) applySsIc(wSeed, mu);
         } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
           lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         }
@@ -1399,8 +1437,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (lsSsSeg > 0) {
     std::vector<lsAdjEv> &E = LSg[lsSsSeg].ev;
     bool has8 = false;
-    for (size_t k = 0; k < E.size(); ++k) has8 = has8 || E[k].type == 8;
-    if (!has8) E.insert(E.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
+    for (size_t k = 0; k < E.size(); ++k) has8 = has8 || E[k].type == (_lsSsIs2 ? 9 : 8);
+    if (!has8) E.insert(E.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
   }
   // An ss = 1 fixed infusion longer than ii: the infusions of the n earlier
   // periods are still running at the ss time and end at t_ss + offTime + (k-1)*ii,
@@ -1454,8 +1492,84 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     bool recorded = false; size_t lsSsOnSteps = 0;
     lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
     rk4sNewindScope _ni(ind, lsSsRec);
-    if (_lsSsBolusIi > 0.0) {                        // bolus: flow from peak over ii
+    // the dose of an ss bolus: the last one at that time sets the steady state
+    if (_lsSsBolusIi <= 0.0) {
+      // an ss infusion: one start per time.  Several (the copies of a split ss infusion, a tangent state's dose) would be ONE grouped
+      // regimen, which the period record does not dose together: stop instead of a wrong gradient
+      int nStart = 0;
+      for (int i = 0; i < ind->n_all_times; ++i) {
+        int ev = getEvid(ind, ind->ix[i]);
+        if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+        int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+        if ((_wh0 == EVID0_SS || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF) && _whI != 0 && getDose(ind, ind->ix[i]) > 0) ++nStart;
+      }
+      if (nStart > 1) {
+        rk4sRefuse(op, ind, nBase, np, sensOff, "several steady-state infusions of one time (a grouped regimen, e.g. the copies of a split dose) are not recorded together");
+        return;
+      }
+    }
+    int ssBCmt = -1; double ssBAmt = 0.0;
+    if (_lsSsBolusIi > 0.0) {
+      for (int i = 0; i < ind->n_all_times; ++i) {
+        int ev = getEvid(ind, ind->ix[i]);
+        if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+        int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+        if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
+        if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]); }
+        else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) ssBCmt = -1;   // a later ss infusion start
+      }
+    }
+    std::vector<double> lagFd; size_t lagStep = 0;   // the dose's f jump(s) and step boundary(ies)
+    std::vector<size_t> lagHookStep;
+    if (_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0 && ssBCmt >= 0) {
+      // lagged bolus: the record's state X0 is the periodic solution BEFORE the dose, which arrives lag later:
+      // X0 = Phi_{ii-lag}(Phi_lag(X0) + dose).  Record that period (flow lag, dose, flow ii - lag).
+      const double lag = _lsSsBolusLag;
+      if (lag > 0.0) rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, lag, &lsSsRec, ssScr);
+      lagStep = lsSsRec.nStep();
+      std::vector<double> fq(eff, 0.0), fp2(eff, 0.0);
+      c_dydt(neq2, lag, y0.data(), fq.data());
+      y0[ssBCmt] += getAmt(ind, ind->id, ssBCmt, ssBAmt, lag, y0.data());
+      c_dydt(neq2, lag, y0.data(), fp2.data());
+      rxMemAssign(adjointSweep, lagFd, nBase, 0.0); for (int j = 0; j < nBase; ++j) lagFd[j] = fp2[j] - fq[j];
+      rxMemAssign(adjointSweep, lagHookStep, 1, lagStep);
+      rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), lag, _lsSsBolusIi, &lsSsRec, ssScr);
+      recorded = true;
+    } else if (_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0) {
+      rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state bolus whose dose compartment is not found among the model states");
+      return;
+    } else if (_lsSsBolusIi > 0.0) {                 // bolus: flow from peak over ii
       rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, _lsSsBolusIi, &lsSsRec, ssScr);
+      recorded = true;
+    } else if (_lsSsInfLag >= 0.0) {                 // lagged periodic infusion: events inside the period
+      // The record's state X0 is the periodic one at phase 0; the infusion runs on [lag, lag + dur) of each period (and, when that
+      // passes ii, on [0, lag + dur - ii) from the earlier dose).  Record the phases from X0 with a lag hook at each start / stop.
+      const double ii = _lsSsDur + _lsSsDur2, lag = _lsSsInfLag, R = _lsSsRate, eps = 1e-12 * std::max(1.0, ii);
+      bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
+      if (op->adjDfOff >= 0 && _lsSsCmt >= 0 && _lsSsCmt < nBase) {
+        std::vector<double> yv(eff, 0.0); for (int j = 0; j < nBase; ++j) yv[j] = ssY0[j];
+        calc_lhs(cSub, _lsSsT, yv.data(), ind->lhs);
+        for (int p = 0; p < np; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + _lsSsCmt * np + p] != 0.0;
+      }
+      if (_lsSsRate2 != 0.0 || _lsSsDur <= 0.0 || _lsSsDur >= ii - eps || _lsSsCmt < 0 || _lsSsCmt >= nBase || _lsSsMdl != 0 || fMoves) {
+        rk4sRefuse(op, ind, nBase, np, sensOff, "a lagged steady-state infusion that overlaps itself, or has a modeled rate()/dur() or F, has no term yet");
+        return;
+      }
+      double tS = lag + _lsSsDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
+      std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
+      evs.push_back(std::make_pair(lag, R)); evs.push_back(std::make_pair(tS, -R));
+      std::stable_sort(evs.begin(), evs.end(), [](const std::pair<double, double> &a, const std::pair<double, double> &b) { return a.first < b.first; });
+      double savedR = ind->InfusionRate[_lsSsCmt], cur = wrap ? R : 0.0, t = 0.0;
+      for (size_t e = 0; e < evs.size(); ++e) {
+        if (evs[e].first > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
+          rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, evs[e].first, &lsSsRec, ssScr); t = evs[e].first; }
+        lagHookStep.push_back(lsSsRec.nStep());
+        rxMemResize(adjointSweep, lagFd, lagFd.size() + nBase, 0.0); lagFd[lagFd.size() - nBase + _lsSsCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
+        cur += evs[e].second;
+      }
+      if (ii > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
+        rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, ii, &lsSsRec, ssScr); }
+      ind->InfusionRate[_lsSsCmt] = savedR;
       recorded = true;
     } else {                                         // periodic/large-dur infusion: two-phase from trough
       double savedR = ind->InfusionRate[_lsSsCmt], t = 0.0;
@@ -1467,34 +1581,38 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       ind->InfusionRate[_lsSsCmt] = savedR;
       recorded = true;
     }
+    if (recorded && ((_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0) || (_lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0))) {
+      // a lagged period must close on the record's state (the periodic solution): a mismatch means the recorded map is not the
+      // solve's own, and its fixed point would be wrong
+      double dmax = 0.0, sc = 1e-300;
+      for (int j = 0; j < nBase; ++j) { dmax = std::max(dmax, fabs(y0[j] - ssY0[j])); sc = std::max(sc, fabs(ssY0[j])); }
+      if (dmax > 1e-3 * sc) {
+        rk4sRefuse(op, ind, nBase, np, sensOff, "the steady-state period of a lagged dose does not close on the record's state");
+        return;
+      }
+    }
     if (recorded && lsSsRec.nStep() > 0) {
       std::vector<double> Asc(eff, 0.0);
       lsIc.build(cSub, ind, op, lsSsRec, virt ? fxV : fxOff, virt ? fpV : fpOff, eff, Asc,
                  &lsSsRec, NULL, NULL, NULL, NULL, NULL, NULL, NULL, Tss, nBase, np, 0);
       lsMono = lsIc.haveMono;
       // a fixed-rate/duration ss infusion with a modeled F: the period's dF terms
-      if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsFixed != 0) {
+      if (lsMono && _lsSsBolusIi <= 0.0 && (_lsSsFixed != 0 || _lsSsMdl > 0)) {
         rk4s_ss1Ev E; E.inf = true; E.infCmt = _lsSsCmt; E.onSteps = lsSsOnSteps;
         E.fixed = _lsSsFixed; E.fixW = _lsSsFixW; E.fixW2 = _lsSsFixW2;
-        lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC, false);
+        E.mdl = _lsSsMdl; E.mdlAmt = _lsSsMdlAmt; E.mdlAmtRaw = _lsSsMdlAmtRaw; E.rate = _lsSsRate;   // a modeled rate()/dur(): dR/dp forcing and the moving ON->OFF boundary
+        lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC, true);
       }
+      if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0)   // the lagged infusion's start / stop times move with the lag
+        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, _lsSsCmt, 0, 0.0, lagHookStep, lagFd, Asc, lsIc.wsFC);
       // an ss bolus's bioavailability enters every period's dose (no separate
       // dose term here, so from the first)
-      // (the last ss bolus at that time sets the steady state)
-      if (lsMono && _lsSsBolusIi > 0.0) {
-        int ssBCmt = -1; double ssBAmt = 0.0;
-        for (int i = 0; i < ind->n_all_times; ++i) {
-          int ev = getEvid(ind, ind->ix[i]);
-          if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
-          int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_wh0 != EVID0_SS && _wh0 != EVID0_SSINF) continue;
-          if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]); }
-          else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) ssBCmt = -1;   // a later ss infusion start
-        }
-        if (ssBCmt >= 0) {
-          lsIc.loadDF(cSub, ind, op, _lsSsT, ssY0, Asc);
-          if (!lsIc.dFv.empty()) { lsIc.fFrom = 0; lsIc.wsFCmt = ssBCmt; lsIc.wsFAmt = ssBAmt; }
-        }
+      if (lsMono && _lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0 && ssBCmt >= 0) {
+        // the lagged dose sits inside the period: its dF and its lag term enter at that boundary
+        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, ssBCmt, lagStep, ssBAmt, lagHookStep, lagFd, Asc, lsIc.wsFC);
+      } else if (lsMono && _lsSsBolusIi > 0.0 && ssBCmt >= 0) {
+        lsIc.loadDF(cSub, ind, op, _lsSsT, ssY0, Asc);
+        if (!lsIc.dFv.empty()) { lsIc.fFrom = 0; lsIc.wsFCmt = ssBCmt; lsIc.wsFAmt = ssBAmt; }
       }
     }
   }
@@ -1510,8 +1628,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (LSg[O.seg].t0 < ti - 1e-9) {
       O.evAt = lsEventsAt(ti, i, out);
       bool has8 = false;
-      for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == 8;
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
+      for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
+      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
     }
     return O;
   };
@@ -1541,13 +1659,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
         applySsIc(wSeed, mu);
         return false;
+      } else if (E.type == 9) {         // ss=2: the state gains Y_ss_new(p)
+        applySsIc(wSeed, mu);
       } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
     }
     return true;
   };
   // the window start t0: the steady-state or initial-condition term of the costate left in wSeed
   auto windowIc = [&](std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
-    if (ssAtStart) applySsIc(wSeed, mu);   // window-start steady-state IC term
+    if (ssAtStart && _lsSsIs2) { applySsIc(wSeed, mu); rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np); iniPair(wSeed.data(), prow); }   // ss = 2 at the start: the initial conditions too
+    else if (ssAtStart) applySsIc(wSeed, mu);   // window-start steady-state IC term
     else { rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np); iniPair(wSeed.data(), prow); }   // window start t0
   };
   const bool seeded = rk4sSeedActive();
@@ -1680,7 +1801,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int na = (int)actK[sd.k].size(); const int *ac = actK[sd.k].data();
             const int nqSeed = LSs[sd.S].nqNext; const double sS = (sd.t - LSs[sd.S].tn) / LSs[sd.S].hNext;
             double spw = 1.0;
-            for (int j = 0; j <= nqSeed; ++j) { double *row = &cK[sd.k][(size_t)(j + 1) * na]; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
+            for (int j = 0; j <= nqSeed; ++j) { double *row = cK[sd.k].data() + (size_t)(j + 1) * na; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
           }
           if (lsConv) {
             stepPrep((size_t)n);
