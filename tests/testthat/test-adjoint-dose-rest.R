@@ -370,4 +370,27 @@ rxTest({
       }
     }
   })
+
+  test_that("one-step methods: ss = 2 with a lag, and with a modeled bioavailability", {
+    .o <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1)
+    .ev <- et(amt = 50, cmt = "depot") |> et(time = 6, amt = 100, cmt = "depot", ii = 24, ss = 2) |> et(.o)
+    for (.m in c("dop853s", "ros4s")) {
+      .tl <- if (.m == "ros4s") 1e-7 else 1e-6
+      .st <- .m == "ros4s"
+      for (.lag in c(0.9, 30.5)) {
+        .S <- .mk4("\nalag(depot) = exp(tlag)", c(names(.p04), "tlag"), c(.p04, tlag = log(.lag)), stiff = .st)
+        .check4(.S, .ev, active = "tlag", method = .m, tol = .tl)
+        .S <- .mk4(
+          "\nf(depot) = expit(tF)\nalag(depot) = exp(tlag)",
+          c(names(.p04), "tF", "tlag"),
+          c(.p04, tF = 0.4, tlag = log(.lag)),
+          stiff = .st
+        )
+        .check4(.S, .ev, method = .m, tol = .tl)
+      }
+      # (a modeled bioavailability of an ss = 2 bolus without a lag: the period was recorded with the raw amount and S2 had no dF term)
+      .S <- .mk4("\nf(depot) = expit(tF)", c(names(.p04), "tF"), c(.p04, tF = 0.4), stiff = .st)
+      .check4(.S, .ev, active = "tF", method = .m, tol = .tl)
+    }
+  })
 })

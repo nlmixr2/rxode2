@@ -8356,6 +8356,11 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
 // ss1 IC terms.  All ss-period Jacobians are transposed with the tableau Tss used
 // to RECORD the ss period (for a composite solve that is the primary explicit
 // tableau, e.g. dop853 -- a stiff/implicit primary never reaches this fill).
+// The lag of an ss = 2 bolus into a compartment with a modeled alag(): its added regimen's period is recorded from the record's state with the
+// dose inside (flow lag, dose, flow ii - lag), and the dose's F and lag terms sit at that boundary (set by the driver for its backward fill).
+struct rk4sSs2Lag { double lag = -1.0; int cmt = -1; double amtRaw = 0.0; std::vector<size_t> hook; std::vector<double> fd; };
+static thread_local rk4sSs2Lag _rk4sSs2Lag;
+
 struct rk4sSsIc {
   int nBase = 0, np = 0, sN = 0, nfx = 0, nfp = 0, maxGeo = 0;
   const rk4s_rec *ssRec = NULL, *ss2Rec = NULL; rksTableau Tss;
@@ -8674,6 +8679,35 @@ struct rk4sSsIc {
     forceWeights(op, E, mdl, F);
     return true;
   }
+  // the lag and F terms of an ss = 2 bolus into a lagged compartment (see rk4sSs2Lag), on the ss = 2 record's clock
+  // the bioavailability of a (not lagged) ss = 2 bolus: the added state is the peak, peak = D(F) + Phi(peak), so dF enters at every power j >= 0
+  void ss2FTerm(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch, int &fCmt, double &fAmt) {
+    fCmt = -1; fAmt = 0.0;
+    if (_rk4sSs2Lag.lag >= 0.0 || _rk4sSs2Lag.cmt < 0 || ss2Rec == NULL || ss2Rec->nStep() == 0) return;
+    loadDF(cSub, ind, op, ss2Rec->t0[0], ss2Rec->a.data(), Ascratch);
+    if (dFv.empty()) return;
+    fCmt = _rk4sSs2Lag.cmt; fAmt = _rk4sSs2Lag.amtRaw; fFrom = 0;
+  }
+  bool ss2LagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch, SsForce &F) {
+    if (_rk4sSs2Lag.lag < 0.0 || ss2Rec == NULL) return false;
+    return makeLagForce(cSub, ind, op, *ss2Rec, _rk4sSs2Lag.cmt, _rk4sSs2Lag.hook.empty() ? 0 : _rk4sSs2Lag.hook[0], _rk4sSs2Lag.amtRaw,
+                        _rk4sSs2Lag.hook, _rk4sSs2Lag.fd, Ascratch, F);
+  }
+  // S2 of a lagged ss = 2 bolus by the explicit period transpose (the explicit fill's own inline version has no hooks)
+  void ss2FixedExplicit(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch) {
+    size_t N = ss2Rec ? ss2Rec->nStep() : 0;
+    if (N == 0) return;
+    rk4sNewindScope _ni(ind, *ss2Rec);
+    SsForce F; bool haveF = ss2LagForce(cSub, ind, op, Ascratch, F);
+    int fCmt; double fAmt; ss2FTerm(cSub, ind, op, Ascratch, fCmt, fAmt);
+    rxAdjTape FXs(sN), FPs(sN);
+    for (int i = 0; i < sN; ++i) { rxAdjResize(FXs[i], N*nfx); rxAdjResize(FPs[i], N*nfp); }
+    for (size_t n = 0; n < N; ++n) { double h = ss2Rec->h[n], t0s = ss2Rec->t0[n];
+      for (int i = 0; i < sN; ++i)
+        rk4s_eval_jac(cSub, t0s + Tss.c[i]*h, &ss2Rec->a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, &FXs[i][n*nfx], &FPs[i][n*nfp]); }
+    fillFixedPoint(ss2Rec, FXs, FPs, N, S2, NULL, haveF ? &F : NULL, fCmt, fAmt);
+    fFrom = 1;
+  }
   // Forcing of a grouped ss infusion period (the source's and its tangent copies' infusions, recorded in R from its period boundary:
   // ON phase onSteps steps, then the stop): one weight set per member
   bool makeGroupForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, const std::vector<ssInfMember> &Ms,
@@ -8846,17 +8880,20 @@ struct rk4sSsIc {
       ss2N = (ss2Rec ? ss2Rec->nStep() : 0);
       if (ss2N > 0 && ss2Steps && !ss2Steps->empty()) {         // bolus / finite-infusion ss=2: monodromy
         rk4sNewindScope _ni(ind, *ss2Rec);
+        SsForce F2; bool haveF2 = ss2LagForce(cSub, ind, op, Ascratch, F2);
+        int f2Cmt; double f2Amt; ss2FTerm(cSub, ind, op, Ascratch, f2Cmt, f2Amt);
         if (stiff()) {
           precomputeStiff(cSub, ind, op, ss2Rec, ss2Stiff, Ascratch);
-          fillFixedPoint(ss2Rec, ss2FXs, ss2FPs, ss2N, S2, &ss2Stiff);
+          fillFixedPoint(ss2Rec, ss2FXs, ss2FPs, ss2N, S2, &ss2Stiff, haveF2 ? &F2 : NULL, f2Cmt, f2Amt);
         } else {
           ss2FXs.resize(sN); ss2FPs.resize(sN);
           for (int i = 0; i < sN; ++i) { ss2FXs[i].resize(ss2N*nfx); ss2FPs[i].resize(ss2N*nfp); }
           for (size_t n = 0; n < ss2N; ++n) { double h = ss2Rec->h[n], t0s = ss2Rec->t0[n];
             for (int i = 0; i < sN; ++i)
               rk4s_eval_jac(cSub, t0s + Tss.c[i]*h, &ss2Rec->a[(n*sN+i)*nBase], nBase, np, fxOff, fpOff, Ascratch.data(), eff, ind, &ss2FXs[i][n*nfx], &ss2FPs[i][n*nfp]); }
-          fillFixedPoint(ss2Rec, ss2FXs, ss2FPs, ss2N, S2);
+          fillFixedPoint(ss2Rec, ss2FXs, ss2FPs, ss2N, S2, NULL, haveF2 ? &F2 : NULL, f2Cmt, f2Amt);
         }
+        fFrom = 1;
       }
     }
     // interior ss=1 events, each from its own regimen
@@ -9408,6 +9445,10 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
         for (int p = 0; p < np; ++p) { double s = 0; for (int j = 0; j < nBase; ++j) s += z[j] * FP2[j * np + p]; S2[(size_t)k * np + p] = -s; }
       }
     }
+  } else if (ss2N > 0 && ss2Steps && !ss2Steps->empty() && _rk4sSs2Lag.cmt >= 0) {
+    rk4sSsIc t2; t2.init(op, fxOff, fpOff, eff, T, nBase, np); t2.ss2Rec = ss2Rec;
+    t2.ss2FixedExplicit(cSub, ind, op, Ascratch);
+    S2 = t2.S2;
   } else if (ss2N > 0 && ss2Steps && !ss2Steps->empty()) {
     std::vector<std::vector<double> > ss2FXs(sN), ss2FPs(sN);
     for (int i = 0; i < sN; ++i) { ss2FXs[i].resize(ss2N * nfx); ss2FPs[i].resize(ss2N * nfp); }
@@ -9583,7 +9624,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // the new regimen's steady-state period (flow over ss2Ii from the peak Y_ss_new
   // captured by handleSS); ss2Steps marks each interior ss2 event step where the
   // backward sweep adds lambda^T dY_ss_new/dp (the superposition IC term).
-  bool ss2Active = false; double ss2Ii = 0.0; int ss2Cmt = -1; double ss2Amt = 0.0;
+  bool ss2Active = false; double ss2Ii = 0.0; int ss2Cmt = -1; double ss2Amt = 0.0; double ss2Lag = -1.0;
+  std::vector<size_t> ss2LagHook; std::vector<double> ss2LagFd;   // a lagged ss = 2 bolus: the dose's boundary in the recorded period
   bool ss2Inf = false; int ss2InfCmt = -1;
   double ss2InfDur = 0.0, ss2InfDur2 = 0.0, ss2InfRate = 0.0, ss2InfRate2 = 0.0;
   // CONTINUOUS / full-interval ss==2 infusion: the added regimen reaches a
@@ -9710,7 +9752,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // the stop-only copy of a fixed-rate window (an eta in f()): its bolus moves with the stop, which the one-step records carry no term for
             rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
           }
-          if (_wh0 == EVID0_SS20 || (_wh0 == EVID0_SS0 && rec.nStep() != 0 && _whI != 0)) {
+          if ((_wh0 == EVID0_SS20 && _whI != 0) || (_wh0 == EVID0_SS0 && rec.nStep() != 0 && _whI != 0)) {
             // an ss = 2 dose or an interior ss infusion into a compartment with a modeled alag(): the record's state is the periodic one
             // before the dose; only a ss bolus records that period map here, so stop instead of a wrong gradient
             rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
@@ -9824,7 +9866,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if (!ss2Active) {
             ss2Active = true; ss2Peak.assign(_adjSS2peak.begin(), _adjSS2peak.end());
             ss2Rec.ni = ind->_newind; ss2Rec.ssT = xout; ss2Rec.ssIdx = i;
-            if (_ss2PendIi) { ss2Ii = _ss2Ii; ss2Cmt = _ss2Cmt; ss2Amt = _ss2Amt; }
+            if (_ss2PendIi) { ss2Ii = _ss2Ii; ss2Cmt = _ss2Cmt; ss2Amt = _ss2Amt; ss2Lag = _adjSSbolusLag; }
             else { ss2Inf = true; ss2InfCmt = _adjSSinfCmt; ss2InfDur = _adjSSinfDur;
                    ss2InfDur2 = _adjSSinfDur2; ss2InfRate = _adjSSinfRate; ss2InfRate2 = _adjSSinfRate2; }
           }
@@ -10075,14 +10117,36 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // Bolus: ss2Peak is the period-boundary TROUGH, so apply the dose to reach
       // the peak = dose(trough) and record the flow FROM there (the trajectory
       // the monodromy M=dPhi/dY, B=dPhi/dp are evaluated along).
-      if (ss2Cmt >= 0 && ss2Cmt < eff) ytmp2[ss2Cmt] += ss2Amt;
+      if (ss2Lag >= 0.0 && ss2Cmt >= 0 && ss2Cmt < op->adjNbase) {
+        // a LAGGED bolus: ss2Peak is the added regimen's periodic state before the dose, which arrives lag later:
+        // X0 = Phi_{ii-lag}(Phi_lag(X0) + dose); record flow lag, dose, flow ii - lag (as for an ss = 1 lagged bolus)
+        const int nB = op->adjNbase;
+        if (ss2Lag > 0.0) rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp2.data(), 0.0, ss2Lag, &ss2Rec, ss2Scratch);
+        std::vector<double> fq(eff, 0.0), fp2(eff, 0.0);
+        c_dydt(neq, ss2Lag, ytmp2.data(), fq.data());
+        ytmp2[ss2Cmt] += getAmt(ind, ind->id, ss2Cmt, ss2Amt, ss2Lag, ytmp2.data());
+        c_dydt(neq, ss2Lag, ytmp2.data(), fp2.data());
+        ss2LagHook.push_back(ss2Rec.nStep());
+        rxMemResize(adjointSweep, ss2LagFd, nB, 0.0); for (int j = 0; j < nB; ++j) ss2LagFd[j] = fp2[j] - fq[j];
+        rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, nB, ytmp2.data(), ss2Lag, ss2Ii, &ss2Rec, ss2Scratch);
+        double dmax = 0.0, sc = 1e-300;
+        for (int j = 0; j < nB; ++j) { dmax = std::max(dmax, fabs(ytmp2[j] - ss2Peak[j])); sc = std::max(sc, fabs(ss2Peak[j])); }
+        if (dmax > 1e-3 * sc) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; ss2Active = false; }
+      } else {
+      if (ss2Cmt >= 0 && ss2Cmt < eff) ytmp2[ss2Cmt] += getAmt(ind, ind->id, ss2Cmt, ss2Amt, 0.0, ytmp2.data());   // F * amt (a modeled F scales the dose)
       rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, op->adjNbase, ytmp2.data(), 0.0, ss2Ii, &ss2Rec, ss2Scratch);
+      }
     }
   } else {
     ss2Active = false;
   }
 
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
+  _rk4sSs2Lag = rk4sSs2Lag();
+  if (adj && ss2Active && ss2Ii > 0.0 && ss2Cmt >= 0) {
+    _rk4sSs2Lag.cmt = ss2Cmt; _rk4sSs2Lag.amtRaw = ss2Amt;
+    if (ss2Lag >= 0.0 && !ss2LagHook.empty()) { _rk4sSs2Lag.lag = ss2Lag; _rk4sSs2Lag.hook = ss2LagHook; _rk4sSs2Lag.fd = ss2LagFd; }
+  }
   if (adj && !localBadSolve && ind->err == 0) {
     _rxAdjLagDydt = c_dydt;
     rk4s_backward_fill(rx, op, ind, neq[1], rec, T, op->adjNbase, op->adjNp,
@@ -10094,6 +10158,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                        &ss1Evs);
     _rxAdjLagDydt = NULL;
   }
+  _rk4sSs2Lag = rk4sSs2Lag();
 
   ind->solveTime += rxSolveClock() - t0;
 }
