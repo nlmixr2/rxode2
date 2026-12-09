@@ -567,6 +567,14 @@
 
 ## Bug fixes
 
+- Forward event sensitivities of a steady-state dose into a compartment with a
+  modeled `alag()` now include the jump of the other states' sensitivities at
+  the arrival of the lagged dose when the steady-state dose is not the first
+  record at time 0 (a steady-state dose after another dose, `ss = 2`, a second
+  `ss` dose of a multi-dose subject) and when `alag()` is longer than `ii`.  The
+  sensitivity with respect to the lag parameters of every state but the dosed
+  one was wrong there; the states and all other sensitivities were not
+  affected.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are

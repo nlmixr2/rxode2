@@ -2617,6 +2617,13 @@ static inline int handle_evid(int evid, int neq,
                               double xout, int id,
                               rx_solving_options_ind *ind) {
   if (isObs(evid)) return 0;
+  // A pushed (extra) dose, e.g. the earlier-interval doses of a steady state
+  // with a modeled lag longer than ii, is applied from the solver loop with the
+  // time of the NEXT record as xout.  The forward event sensitivities need the
+  // time the dose arrives at: the jump of the non-dosed compartments is
+  // deferred to that time (preSolve() flushes it when the solver restarts
+  // there), and alag()/f() are read there.
+  if (_rxEsActive && ind->idx < 0) xout = getAllTimes(ind, ind->idx);
   if (isIgnoredDose(ind, ind->ixds)) {
     // REprintf("ignored evid %d dose at time %f is value %f (ind->ixds: %d: ind->idx: %d)\n",
     //          evid, xout, getDoseIndex(ind, ind->idx), ind->ixds, ind->idx);
