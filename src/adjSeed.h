@@ -1459,9 +1459,9 @@ extern "C" int rxode2AdjCheckStat(int nsub, int *status) {
 }
 extern "C" SEXP _rxode2_rxAdjLsCheckStat(SEXP nsubS) {
   const int nsub = Rf_asInteger(nsubS);
-  SEXP r = PROTECT(Rf_allocVector(INTSXP, nsub > 0 ? nsub : 0));
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(INTSXP, nsub > 0 ? nsub : 0));
   if (nsub > 0) rxode2AdjCheckStat(nsub, INTEGER(r));
-  UNPROTECT(1);
   return r;
 }
 static std::vector<int> _rxAdjChkTan, _rxAdjChkPar;

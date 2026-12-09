@@ -388,8 +388,17 @@ rxTest({
     .cz <- list(lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns)))
     .zr <- function(chk) {
       suppressWarnings(.rxAdjointSeeded(
-        .Z$m, .zmod$p, .evz, NULL, .Z$x$np,
-        method = "liblsodaadj", atol = 1e-4, rtol = 1e-4, passes = list(.cz), jac = .Z$jl, check = chk
+        .Z$m,
+        .zmod$p,
+        .evz,
+        NULL,
+        .Z$x$np,
+        method = "liblsodaadj",
+        atol = 1e-4,
+        rtol = 1e-4,
+        passes = list(.cz),
+        jac = .Z$jl,
+        check = chk
       ))
     }
     .st <- function() .Call(`_rxode2_rxAdjLsCheckStat`, .nz, PACKAGE = "rxode2")
