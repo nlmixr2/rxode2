@@ -1064,8 +1064,18 @@
         .fpE,
         if (.spStiff) {
           # dJ/dtheta and dJ/dy: the second derivatives of each equation over (state, state or parameter)
-          .tn <- .rxAdjointHvpText(.model, .st, calcSens, outputs = character(0), hess = .ns, tensor = TRUE)
-          .kp <- which(.tn$u < .ns)
+          .tn <- .rxAdjointHvpText(
+            .model,
+            .st,
+            calcSens,
+            outputs = character(0),
+            hess = .ns,
+            tensor = TRUE,
+            outputs1 = outputs1,
+            calcSens = calcSens
+          )
+          # (the output gradients' rows, 2 ns + nOut + output, are kept whole: an engine forms the covers of output seeds)
+          .kp <- which(.tn$u < .ns | .tn$row >= 2L * .ns)
           .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
           c(.tn, list(dep = logical(length(calcSens))))
         } else if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
@@ -2515,7 +2525,12 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   if (!is.null(pairs)) {
     # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures: the pair rows would be NaN
     .meth <- .dots$method
-    if (is.character(.meth) && length(.meth) == 1L && .meth %in% .rxAdjointOneStepMethods()) {
+    if (
+      is.character(.meth) &&
+        length(.meth) == 1L &&
+        .meth %in% .rxAdjointOneStepMethods() &&
+        length(pairs$par) > 0L # (output seeds without directions: the one-step engines form their covers)
+    ) {
       stop(
         sprintf(
           "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\" or the continuous adjoint (a plain method name with .rxContAdj(1))",
@@ -2524,7 +2539,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         call. = FALSE
       )
     }
-    .tan <- pairs$tan
+    .tan <- if (is.null(pairs$tan)) integer(0) else pairs$tan
     if (!is.matrix(.tan)) {
       .tan <- matrix(.tan, nrow = length(pairs$par))
     }
@@ -2693,8 +2708,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
-#' @param on `TRUE`: ros4s and radauiia5s take error-controlled steps (ros4s: the embedded estimate; radauiia5s:
-#'   the Radau5 estimate), dop853s uses dop853's own error combination, step limits and initial step, the other
+#' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
+#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits and initial step, the other
 #'   adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of
 #'   `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets); `2` also drops dop853s'
 #'   stability cap (tests only).  `FALSE` (default) keeps every driver and every sum as it was (identical
@@ -2877,6 +2892,17 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   invisible(NULL)
 }
 
+#' Do the one-step adjoint engines form the covers of output seeds?
+#'
+#' The one-step engines (`"dop853s"`, `"ros4s"`, `"radauiia5s"`, ...) take the K sets of a seeded sweep as output seeds
+#' (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`) like `"liblsodaadj"`: the cover and the explicit
+#' terms of each set are formed from the Jacobian companion's output gradients.  A caller that seeds outputs (nlmixr2est's
+#' `adjointGrad`) checks for this function.
+#' @return `TRUE`
+#' @keywords internal
+#' @noRd
+.rxAdjointOneStepOutputSeeds <- function() TRUE
+
 #' The one-step and liblsoda adjoint methods next to the plain solvers they reverse
 #'
 #' For the rule that the solver the user chooses is the one that runs forward and backward: an adjoint
@@ -2886,9 +2912,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   discrete adjoint of the recorded steps of the solve: all rows), `stiff` (needs the stiff expansion),
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
 #'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
-#'   `"embedded"`: error-controlled by the same family of estimate; `"adaptive"`: the plain solver is a
-#'   fixed-step one and the adjoint method is error-controlled with the option; `"fixed"`: a fixed-step
-#'   method; `"carried"`: the predicted step is carried across intervals, not the plain solver's controller;
+#'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
+#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the predicted step is carried across intervals, not the plain solver's controller;
 #'   `"own"`: liblsoda's own steps)
 #' @keywords internal
 #' @noRd
@@ -2901,7 +2926,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .a <- .a[.k]
   .p <- .p[.k]
   .code <- as.integer(.t[.a])
-  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53")
+  .fixed <- c("rk4", "euler", "midpoint", "heun", "rk3", "ssp22", "ssp33", "ssp53", "radauiia5")
   data.frame(
     method = .p,
     adjoint = .a,
@@ -2912,15 +2937,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     steps = ifelse(
       .p == "dop853",
       "plain",
-      ifelse(
-        .p == "ros4",
-        "embedded",
-        ifelse(
-          .p == "radauiia5",
-          "adaptive",
-          ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried"))
-        )
-      )
+      ifelse(.p == "ros4", "embedded", ifelse(.p == "liblsoda", "own", ifelse(.p %in% .fixed, "fixed", "carried")))
     ),
     stringsAsFactors = FALSE
   )

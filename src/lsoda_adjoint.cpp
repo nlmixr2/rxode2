@@ -2319,6 +2319,18 @@ struct rk4sSpHold {
   std::vector<Ten> ten;
   std::vector<double> lhsV;
   bool skipFill = false;   // the caller reads sp.J() itself: no dense scatter
+  struct Cov { int o, to, k; };   // output seed o, target (a state, or nBase + parameter), the companion state of the gradient entry
+  std::vector<Cov> cov;
+  bool hooked = true;   // false: only the output covers are read (the model carries its dense lhs)
+  // the output gradients (rows 2 h2Nb + nOut ..): the covers and explicit terms of output seeds (rk4sSpCover)
+  void covList() {
+    const rk4sAdjSt &As = rk4sAdj();
+    for (size_t e = 0; As.pairSeedCover && e < As.h2.size() / 4; ++e) {
+      const int *q = &As.h2[4 * e];
+      const int o = q[0] - 2 * As.h2Nb - As.h2NOut;
+      if (q[0] < RXADJ_DROW && o >= 0 && o < As.pairNOut) cov.push_back({o, q[1], q[3]});
+    }
+  }
   rx_solving_options_ind *ind = NULL; double *lhsSave = NULL;
   int jpOff = -1, jyOff = -1, nB = 0, np = 0;
   static void hook(void *c, double t, const double *y, double *lhs) {
@@ -2332,6 +2344,7 @@ struct rk4sSpHold {
     }
   }
 };
+static thread_local rk4sSpHold *rk4sSpCur = NULL;   // this thread's open companion
 extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
   if (rxAdjLhsFn != NULL) return NULL;   // a liblsodaadj reversal already holds the hook
   std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
@@ -2358,10 +2371,22 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
       }
     }
   }
+  h->covList();
   rxMemAssign(adjointSweep, h->lhsV, (size_t)mx + 1, 0.0);
   h->ind = ind; h->lhsSave = ind->lhs;
+  rk4sSpCur = h.get();
   ind->lhs = h->lhsV.data();
   rxAdjLhsFn = rk4sSpHold::hook; rxAdjLhsCtx = h.get();
+  return h.release();
+}
+// A model that carries its dense derivative blocks (adjoint = 1) keeps its lhs: only the output seeds' covers read the
+// companion (rk4sSpCover)
+extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
+  std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
+  if (!h->sp.init(ind, cSub, nBase, np, eff) || h->sp.nB != nBase) return NULL;
+  h->nB = nBase; h->np = np; h->ind = ind; h->hooked = false;
+  h->covList();
+  rk4sSpCur = h.get();
   return h.release();
 }
 // the block pattern of a companion-only z = (x, dx/deta) model (n plain states, nb blocks, np parameters) from the
@@ -2411,10 +2436,26 @@ const double *rk4sSpHv(void *p) { return ((rk4sSpHold *)p)->sp.H2(); }
 // the stage Jacobian values (nJ) of the last companion call; the dense scatter off / on
 const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
 void rk4sSpSkipFill(void *p, bool on) { ((rk4sSpHold *)p)->skipFill = on; }
+// The cover and explicit terms of one observation's output seeds: cov[state] += sum_o seed_o dG_o/d state,
+// mu[p] += sum_o seed_o dG_o/d p at the record's state z (the record's covariates are read); 0 without a companion
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu) {
+  rk4sSpHold *h = rk4sSpCur;
+  if (h == NULL) return 0;
+  const int idx0 = h->ind->idx; h->ind->idx = rec;
+  h->sp.eval(t, z, true);
+  h->ind->idx = idx0;
+  const double *H = h->sp.H2();
+  for (const rk4sSpHold::Cov &c : h->cov) {
+    const double v = seed[c.o] * H[c.k];
+    if (c.to < h->nB) cov[c.to] += v; else mu[c.to - h->nB] += v;
+  }
+  return 1;
+}
 extern "C" void rk4sSpClose(void *p) {
   if (p == NULL) return;
   rk4sSpHold *h = (rk4sSpHold *)p;
-  h->ind->lhs = h->lhsSave; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL;
+  if (h->hooked) { h->ind->lhs = h->lhsSave; rxAdjLhsFn = NULL; rxAdjLhsCtx = NULL; }
+  rk4sSpCur = NULL;
   delete h;
 }
 

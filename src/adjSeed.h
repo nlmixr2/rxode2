@@ -1147,6 +1147,21 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
   pc->oseed = NULL;
   return havePair;
 }
+// The covers and explicit parameter terms of the K sets' output seeds (nObs x nOut each) at the observations:
+// sum_o seed_o dG_o/d(state, parameter), the companion's output gradients (rk4sSpCover, lsoda_adjoint.cpp).  false when
+// the engine holds no companion.
+extern "C" int rk4sSpCover(int rec, double t, const double *z, const double *seed, double *cov, double *mu);
+static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const std::vector<int> &obsI,
+                             const rxAdjVec &tObs, const rxAdjVec &zObs, const rxAdjVec &oseed, int nOut,
+                             rxAdjVec &cover, rxAdjVec &exMu) {
+  std::fill(exMu.begin(), exMu.begin() + (size_t)K * np, 0.0);
+  for (int k = 0; k < K; ++k)
+    for (int o = 0; o < nObs; ++o) {
+      if (!rk4sSpCover(obsI[o], tObs[o], &zObs[(size_t)o * neq], &oseed[((size_t)k * nObs + o) * nOut],
+                       &cover[((size_t)k * nObs + o) * nBase], &exMu[(size_t)k * np])) return false;
+    }
+  return true;
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1161,8 +1176,11 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
   const bool all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
-  const int nOut = (pairs || all) ? A.pairNOut : 0;
-  rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)(all ? kMax : 1) * nObs * nOut);
+  // an engine without pair state (the one-step engines) forms the covers of output seeds itself (rk4sSpCover)
+  const bool outCov = pc == NULL && A.pairSeedCover && A.pairNOut > 0 && !pairs;
+  const int nOut = (pairs || all || outCov) ? A.pairNOut : 0;
+  rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)(all || outCov ? kMax : 1) * nObs * nOut);
+  rxAdjVec exMu((size_t)(outCov ? kMax : 0) * np);   // the output seeds' explicit parameter terms, per set
   std::vector<double> grad, g(np), prow((size_t)(all ? kMax : 1) * npr), porow(npr);
   int nPrev = 0;
   bool havePair = false;
@@ -1175,8 +1193,13 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
+    if (outCov && !rk4sSeedOutCover(K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) {
+      rxSolveWarnPush(ind->id, "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
+      break;   // the subject stays not ok (the callback is not told)
+    }
     havePair = rk4sSeedKRunPass(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
                                 g, grad, prow, porow, runSet, runSets);
+    if (outCov) for (size_t q = 0; q < (size_t)K * np; ++q) grad[q] += exMu[q];
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
     nPrev = K;
@@ -1508,6 +1531,11 @@ extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP 
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
+  if (nDir == 0 && nsub > 0 && Rf_length(dimS) == 4 && INTEGER(dimS)[3] == 2 && INTEGER(dimS)[2] > 0) {
+    // output seeds only: no pair rows, the K sets' covers come from the seeds (rxode2AdjPairSet with nDir = 0, hess = 2)
+    rxode2AdjPairSet(NULL, NULL, NULL, 0, INTEGER(dimS)[0], INTEGER(dimS)[0], 0, INTEGER(dimS)[2], 2);
+    return R_NilValue;
+  }
   if (nDir <= 0 || nsub <= 0 || Rf_length(tanS) % nDir != 0 || Rf_length(dimS) != 4) return R_NilValue;
   const int nBase = Rf_length(tanS) / nDir;
   const int *t = INTEGER(tanS), *dm = INTEGER(dimS);
