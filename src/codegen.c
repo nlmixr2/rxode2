@@ -722,6 +722,38 @@ static void cgUserC(void) {
 // (an f() that reads a covariate moves with the arrival time a modeled alag() moves,
 // .rxEventSensDerivs()): each is declared as the slope of that parameter's covariate
 // at the arrival time, 0 for a parameter that is not a covariate.
+
+// The populated-parameter index of name (dots written as _DoT_), or -1.
+static int esSlopeParIndex(const char *name) {
+  int j = 0;
+  for (int i = 0; i < NV; i++) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    char cn[512];
+    size_t m = 0;
+    for (const char *q = tb.ss.line[i]; *q && m + 6 < sizeof(cn); q++) {
+      if (*q == '.') { memcpy(cn + m, "_DoT_", 5); m += 5; } else cn[m++] = *q;
+    }
+    cn[m] = '\0';
+    if (!strcmp(cn, name)) return j;
+    j++;
+  }
+  return -1;
+}
+
+// Declares rxEsSlope_<name> once; seen holds the names already declared.
+static void esSlopeDecl1(const char *name, char *seen, size_t seenSize) {
+  char key[272];
+  snprintf(key, sizeof(key), "|%s|", name);
+  if (strstr(seen, key) != NULL || strlen(seen) + strlen(key) >= seenSize) return;
+  strcat(seen, key);
+  int found = esSlopeParIndex(name);
+  if (found >= 0) {
+    sAppend(&sbOut, "  double rxEsSlope_%s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d);\n", name, found);
+  } else {
+    sAppend(&sbOut, "  double rxEsSlope_%s = 0.0;\n", name);
+  }
+}
+
 static void esSlopeDecls(const char *code) {
   const char *tok = "rxEsSlope_";
   size_t nt = strlen(tok);
@@ -734,30 +766,10 @@ static void esSlopeDecls(const char *code) {
     while (isalnum((unsigned char)*e) || *e == '_') e++;
     char name[256];
     size_t n = (size_t)(e - (p + nt));
-    if (n == 0 || n >= sizeof(name)) { p = e; continue; }
-    memcpy(name, p + nt, n);
-    name[n] = '\0';
-    char key[272];
-    snprintf(key, sizeof(key), "|%s|", name);
-    if (strstr(seen, key) == NULL && strlen(seen) + strlen(key) < sizeof(seen)) {
-      strcat(seen, key);
-      int j = 0, found = -1;
-      for (int i = 0; i < NV; i++) {
-        if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
-        char cn[512];
-        size_t m = 0;
-        for (const char *q = tb.ss.line[i]; *q && m + 6 < sizeof(cn); q++) {
-          if (*q == '.') { memcpy(cn + m, "_DoT_", 5); m += 5; } else cn[m++] = *q;
-        }
-        cn[m] = '\0';
-        if (!strcmp(cn, name)) { found = j; break; }
-        j++;
-      }
-      if (found >= 0) {
-        sAppend(&sbOut, "  double rxEsSlope_%s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d);\n", name, found);
-      } else {
-        sAppend(&sbOut, "  double rxEsSlope_%s = 0.0;\n", name);
-      }
+    if (n > 0 && n < sizeof(name)) {
+      memcpy(name, p + nt, n);
+      name[n] = '\0';
+      esSlopeDecl1(name, seen, sizeof(seen));
     }
     p = e;
   }
