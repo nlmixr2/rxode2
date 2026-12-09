@@ -824,7 +824,9 @@ rxMemoryEstimate <- function(
   }
   # each simulated subject's tte() record copies (src/tte.cpp), when configured
   .tte <- rxMemoryTteComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
-  if (.tte[["tteRecords"]] > 0) .sizes <- c(.sizes, .tte)
+  if (.tte[["tteRecords"]] > 0) {
+    .sizes <- c(.sizes, .tte)
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
