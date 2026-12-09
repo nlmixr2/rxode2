@@ -6697,7 +6697,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
-      lsAdjPreEvent(xout, yp, neq[0]);   // (the reversal's pair rows of a moving event time read the state before it)
+      // (the reversal's pair rows of a moving event time read the state before the event)
+      if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0]);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {

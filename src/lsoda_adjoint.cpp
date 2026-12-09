@@ -281,16 +281,16 @@ struct lsAdjSp {
     int nUng = 0;   // the states every call evaluates come first
     for (size_t e = 0; e < As.h2.size() / 4; ++e) {
       const int *q = &As.h2[4 * e];
-      if (q[0] >= RXADJ_FROW) {   // a bolus's bioavailability and lag rows (lsAdjPr reads them), on request
-        const int lim = q[0] >= RXADJ_LROW ? RXADJ_LROW + nB * (As.h2Nh + 2) : RXADJ_FROW + nB * (As.h2Nh + 1);
-        if (q[0] >= lim || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
+      if (q[0] >= RXADJ_MROW) {   // the dosing modifiers' rows (lsAdjPr reads them), on request
+        const int j = q[0] - RXADJ_MROW;
+        if (j / RXADJ_MSTEP > 3 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
         continue;
       }
       if (q[0] >= RXADJ_DROW) {
         if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return -1;
         ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
       }
-      if (q[0] < As.h2Nb || (q[0] >= RXADJ_DROW && q[0] < RXADJ_FROW)) nUng = std::max(nUng, q[3] + 1);
+      if (q[0] < As.h2Nb || (q[0] >= RXADJ_DROW && q[0] < RXADJ_MROW)) nUng = std::max(nUng, q[3] + 1);
     }
     return nUng;
   }
@@ -551,7 +551,8 @@ struct lsAdjSp {
 struct lsAdjPr {
   bool on = false, gOn = false;   // gOn: the output gradients [e3, e4) form the sets' covers from output seeds (pairs or not)
   int nSeed = 0;   // outputs with seeds (the first nOut also have second derivatives)
-  int eF0 = 0, eF1 = 0, eL1 = 0;   // [eF0, eF1): the bioavailability rows (RXADJ_FROW); [eF1, eL1): the lag rows (RXADJ_LROW)
+  int eM[5] = {0, 0, 0, 0, 0};   // [eM[k], eM[k + 1]): the rows of the dosing modifiers of kind k (RXADJ_MROW: f, lag, rate, dur)
+  int eF0 = 0, eF1 = 0, eL1 = 0;   // (the bioavailability rows [eF0, eF1), the lag rows [eF1, eL1))
   int nB = 0, nVar = 0, nDir = 0, npr = 0, nOut = 0, e1 = 0, e2 = 0, e3 = 0, e4 = 0;   // entries: [0, e1) equations, [e1, e2) outputs, [e2, e3) initial values, [e3, e4) the outputs' gradients (row, state)
   const int *h2 = NULL, *tan = NULL;
   std::vector<int> dOff, dList, vOff, vList, mU;   // the directions with a tangent in variable v; the variables of direction d
@@ -561,8 +562,10 @@ struct lsAdjPr {
   void ranges(const rk4sAdjSt &A) {
     e4 = (int)(A.h2.size() / 4);
     while (e4 > 0 && h2[4 * (e4 - 1)] >= RXADJ_DROW) --e4;
-    for (eF0 = eF1 = e4; eF1 < (int)(A.h2.size() / 4) && h2[4 * eF1] >= RXADJ_FROW && h2[4 * eF1] < RXADJ_LROW; ++eF1) {}
-    for (eL1 = eF1; eL1 < (int)(A.h2.size() / 4) && h2[4 * eL1] >= RXADJ_LROW; ++eL1) {}
+    eM[0] = e4;
+    for (int k = 0; k < 4; ++k)
+      for (eM[k + 1] = eM[k]; eM[k + 1] < (int)(A.h2.size() / 4) && h2[4 * eM[k + 1]] >= RXADJ_MROW && h2[4 * eM[k + 1]] < RXADJ_MROW + (k + 1) * RXADJ_MSTEP; ++eM[k + 1]) {}
+    eF0 = eM[0]; eF1 = eM[1]; eL1 = eM[2];
     for (e1 = 0; e1 < e4 && h2[4 * e1] < A.h2Nb; ++e1) {}
     for (e2 = e1; e2 < e4 && h2[4 * e2] < A.h2Nb + nOut; ++e2) {}
     for (e3 = e2; e3 < e4 && h2[4 * e3] < 2 * A.h2Nb + nOut; ++e3) {}
@@ -1030,10 +1033,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
-      // a bioavailability that reads a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta)
-      if (rk4sAdj().h2Dep >= 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
-      // a lag time that reads a direction: the bolus terms of lagPair, not at steady state
-      if (rk4sAdj().h2Dep == 3 && _wh0 == EVID0_SS) prEvBad = true;
+      // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta)
+      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      // every dosing modifier may read a direction: boluses (dosePair, lagPair; at steady state only when the lag
+      // time reads none, ssPairBuild) and infusions (infBuild), no replace / multiply
+      if (rk4sAdj().h2Dep == 3 && (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT ||
+                                   !(_wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL)))) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -1132,6 +1137,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<double> p1F(nBase, 0.0);
   double *wStore = NULL;   // where stepApply keeps the set's solve of the step
   std::fill(adjAcor.begin(), adjAcor.end(), 0.0); std::fill(w.begin(), w.end(), 0.0);
+  std::function<void(int, double *, double, const double *)> prRate = [](int, double *, double, const double *) {};   // an infusion window's pair forcing (set below)
   auto stepApply = [&](size_t n, double *lam, int na, const int *ac, const std::vector<int> &bk, std::vector<double> &mu) {
     const lsAdjStep &st = LSs[n];
     const int nq = st.nq; const double h = st.h;
@@ -1157,7 +1163,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       sp.solve(aA, wv, bk);
       sp.prod(h, wv, p1F.data(), mu.data(), ac, na);
       if (knRows != NULL) { sp.prod(h, wv, p1F.data(), mu.data(), knRows->data(), (int)knRows->size()); for (int c : *knRows) p1F[c] = 0.0; }
-      if (prCur != NULL) { if (prShared) pr.addG(prCur, h, wv, ac, na); else pr.quad(prCur, h, wv, 0, pr.e1, 0, sp.H2()); }
+      if (prCur != NULL) { if (prShared) pr.addG(prCur, h, wv, ac, na); else pr.quad(prCur, h, wv, 0, pr.e1, 0, sp.H2()); prRate(st.seg, prCur, h, wv); }
       for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p1[ci] += p1F[c]; p1F[c] = 0.0; }
       if (wStore != NULL) std::copy(wv, wv + sp.nB, wStore);
       if (knRows != NULL) for (int c : *knRows) wv[c] = 0.0;
@@ -1241,6 +1247,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int ks = 0; ks < nSet; ++ks) {
       std::vector<double> &lamFlat = *lamP[ks];
       double *pred = exPred[ks].data(), *m = muP[ks]->data(); const double *w = exW[ks].data();
+      if (!prK.empty()) prRate(st.seg, prK[ks], h, w);
       { const lsAdjSeg &Sw = LSg[st.seg];
         if (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) { const double *dR = &lhs[op->adjDrateOff];
           for (int ic = 0; ic < nBase; ++ic) { double dm = Sw.infDurMult[ic]; if (dm == 0.0) continue;
@@ -1294,23 +1301,22 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   rk4sSsIc lsIc; bool lsMono = false; rk4s_rec lsSsRec;
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   bool ssCont = false; std::vector<double> ssFXc, ssFP; std::vector<int> ssPiv;
-  // lam^T dY_ss/dp of the subject's ss=1 steady state
   // A bolus whose bioavailability F reads a direction: the jump of z is amt (F e_c on x_c, dF/dp_d on the tangent of
   // c along d), at a fixed time, so the row gains nu(t+)' D2K[e_a, e_b] =
-  // amt [nu_c D2F[e_a, e_b] + sum_d nu_tan(d, c) D2(dF/dp_d)[e_a, e_b]]   (the companion's rows RXADJ_FROW ..)
+  // amt [nu_c D2F[e_a, e_b] + sum_d nu_tan(d, c) D2(dF/dp_d)[e_a, e_b]]   (the companion's rows RXADJ_MROW ..)
   std::vector<double> dpW, dpKeep;
   auto dosePair = [&](const lsAdjEv &E, double t, const double *y, const double *w, double *row) {
     if (row == NULL || pr.eF1 == pr.eF0 || E.cmt < 0 || E.cmt >= pr.nB || E.amt == 0.0) return;
-    const int c = E.cmt, nh1 = pr.nVar - pr.nB + 1;
+    const int c = E.cmt, nh1 = pr.nVar - pr.nB + 3;
     dpW.assign((size_t)pr.nB * nh1, 0.0);
     dpW[(size_t)c * nh1] = E.amt * w[c];
     for (int d = 0; d < pr.nDir; ++d) {
       const int m = pr.tan[(size_t)d * pr.nB + c], pd = rk4sAdj().pairPar[d];
-      if (m >= 0 && m < pr.nB && pd >= 0 && pd < nh1 - 1) dpW[(size_t)c * nh1 + 1 + pd] += E.amt * w[m];
+      if (m >= 0 && m < pr.nB && pd >= 0 && pd < nh1 - 3) dpW[(size_t)c * nh1 + 1 + pd] += E.amt * w[m];
     }
     dpKeep = sp.out;
     { rk4sNewindScope _ni(ind, E.ni); sp.eval(t, y, true); }
-    pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_FROW, sp.H2());
+    pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_MROW, sp.H2());
     sp.out = dpKeep;
   };
   // A bolus whose landing time tau = t + lag(p) reads a direction.  With Z+- = z(tau(p)+-; p) and Z+ = K(Z-, p):
@@ -1327,7 +1333,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<double> lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgW, lgOm, lgOmA, lgDg, lgNu, lgA, lgKeep;
   auto lagPair = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, bool single, double *w, double *row) -> bool {
     if (pr.eL1 == pr.eF1 || E.cmt < 0 || E.cmt >= pr.nB) return true;
-    const int c = E.cmt, nb = pr.nB, nh = pr.nVar - pr.nB, nd = pr.nDir, nrw = nh + 2;
+    const int c = E.cmt, nb = pr.nB, nh = pr.nVar - pr.nB, nd = pr.nDir, nrw = nh + 3;
     const std::vector<int> &par = rk4sAdj().pairPar;
     lsAdjTlsT &Tp = lsAdjTls;
     lgKeep = sp.out;
@@ -1339,12 +1345,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lgL1.assign(nh, 0.0); lgL2.assign((size_t)nh * nh, 0.0);
     bool any = false;
     for (int e = pr.eF1; e < pr.eL1; ++e) {
-      const int *q = pr.h2 + 4 * e; const int j = q[0] - RXADJ_LROW;
+      const int *q = pr.h2 + 4 * e; const int j = q[0] - RXADJ_MROW - RXADJ_MSTEP;
       if (j / nrw != c) continue;
       const double v = HP[q[3]]; const int u = q[1] - nb, r = q[2] - nb;
       if (j % nrw == nh + 1) { lgL1[u] = v; any = any || v != 0.0; }
       else if (j % nrw == 0) { lgL2[(size_t)u * nh + r] = v; lgL2[(size_t)r * nh + u] = v; any = true; }
-      else any = true;
+      else if (j % nrw <= nh) any = true;
     }
     if (!any) return true;   // this compartment's lag reads no direction
     if (row == NULL || !single) return false;   // (the states between two events at one time are not recorded)
@@ -1404,14 +1410,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     double sF = 0.0;
     for (int u = 0; u < nb; ++u) sF += lgNu[u] * lgF[0][u] - w[u] * lgF[1][u];
     lgW[(size_t)c * nrw] = sF;
-    pr.quad(row, 1.0, lgW.data(), pr.eF1, pr.eL1, RXADJ_LROW, HP);
+    pr.quad(row, 1.0, lgW.data(), pr.eF1, pr.eL1, RXADJ_MROW + RXADJ_MSTEP, HP);
     // - (omega' f_x(x+) e_c) b_ab: the bioavailability's second derivatives (b = amt F e_c)
     if (pr.eF1 > pr.eF0 && E.amt != 0.0) {
       double oj = 0.0; const double *Jv = lgO[1].data() + nb;
       for (int i = 0; i < nb; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
         if (sp.rw[e].a == c) oj += Jv[sp.rw[e].k] * lgOm[i];
-      lgA.assign((size_t)nb * (nh + 1), 0.0); lgA[(size_t)c * (nh + 1)] = -oj * E.amt;
-      pr.quad(row, 1.0, lgA.data(), pr.eF0, pr.eF1, RXADJ_FROW, HP);
+      lgA.assign((size_t)nb * nrw, 0.0); lgA[(size_t)c * nrw] = -oj * E.amt;
+      pr.quad(row, 1.0, lgA.data(), pr.eF0, pr.eF1, RXADJ_MROW, HP);
     }
     // omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b])
     for (int s = 0; s < 2; ++s) {
@@ -1436,6 +1442,238 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     std::copy(lgNu.begin(), lgNu.end(), w);
     return true;
   };
+  // ---- infusions whose rate or times read a direction (h2Dep = 3) ----
+  // In its window an infusion adds R(p) e_c to the right-hand side of x and dR/dp_l e_c to that of S_l: the pair
+  // forcing gains R_ab on x_c and R_lab on the tangent of c along l, a plain sum over the window's steps (rateAdd).
+  // At its start and stop the state is continuous (K = identity) and the right-hand side jumps; when that time
+  // tau(p) moves (a lag, a modeled duration, a rate or bioavailability that sets the duration) the S rows of K are
+  // S_l+ = S_l- - dR tau_l e_c (dR the rate change), and the row gains (the moving-time formula of lagPair)
+  //   nu' { -(dR tau_l)_ab on the tangents of c  +  (z'_a- - z'_a+) tau_b + (z'_b- - z'_b+) tau_a
+  //         + (z''- - z''+) tau_a tau_b + (F- - F+) tau_ab }.
+  // Rates and times are composed from the modifiers' derivatives (the companion's rows) by the product / quotient
+  // rules up to third order: fixed rate: R = rate, duration F amt / rate; fixed duration: R = F amt / dur; modeled
+  // rate: R = rate(p), duration F amt / R; modeled duration: dur(p), R = F amt / dur; start t + lag, stop + duration.
+  struct lsJet { double v = 0.0; std::vector<double> g, H, T; };
+  const int jN = pr.on ? pr.nVar - pr.nB : 0;
+  auto jetC = [&](lsJet &J, double v) { J.v = v; J.g.assign(jN, 0.0); J.H.assign((size_t)jN * jN, 0.0); J.T.assign((size_t)jN * jN * jN, 0.0); };
+  auto jetRead = [&](int kind, int c, const double *H, lsJet &J) -> bool {
+    const int nb = pr.nB, n = jN, st = n + 3; bool have = false;
+    jetC(J, 0.0);
+    for (int e = pr.eM[kind]; e < pr.eM[kind + 1]; ++e) {
+      const int *q = pr.h2 + 4 * e; const int j = q[0] - RXADJ_MROW - kind * RXADJ_MSTEP;
+      if (j / st != c) continue;
+      const int m = j % st, u = q[1] - nb, r = q[2] - nb; const double v = H[q[3]];
+      if (m == n + 2) { J.v = v; have = true; }
+      else if (m == n + 1) J.g[u] = v;
+      else if (m == 0) { J.H[(size_t)u * n + r] = v; J.H[(size_t)r * n + u] = v; }
+      else { J.T[((size_t)(m - 1) * n + u) * n + r] = v; J.T[((size_t)(m - 1) * n + r) * n + u] = v; }
+    }
+    return have;
+  };
+  auto jetMul = [&](const lsJet &A, const lsJet &B, lsJet &C) {
+    const int n = jN; jetC(C, A.v * B.v);
+    for (int a = 0; a < n; ++a) {
+      C.g[a] = A.g[a] * B.v + A.v * B.g[a];
+      for (int b = 0; b < n; ++b) {
+        C.H[(size_t)a * n + b] = A.H[(size_t)a * n + b] * B.v + A.g[a] * B.g[b] + A.g[b] * B.g[a] + A.v * B.H[(size_t)a * n + b];
+        for (int c = 0; c < n; ++c)
+          C.T[((size_t)a * n + b) * n + c] = A.T[((size_t)a * n + b) * n + c] * B.v + A.v * B.T[((size_t)a * n + b) * n + c] +
+            A.H[(size_t)a * n + b] * B.g[c] + A.H[(size_t)a * n + c] * B.g[b] + A.H[(size_t)b * n + c] * B.g[a] +
+            A.g[a] * B.H[(size_t)b * n + c] + A.g[b] * B.H[(size_t)a * n + c] + A.g[c] * B.H[(size_t)a * n + b];
+      }
+    }
+  };
+  auto jetInv = [&](const lsJet &A, lsJet &C) {
+    const int n = jN; const double u = 1.0 / A.v, u2 = u * u, u3 = u2 * u, u4 = u3 * u; jetC(C, u);
+    for (int a = 0; a < n; ++a) {
+      C.g[a] = -A.g[a] * u2;
+      for (int b = 0; b < n; ++b) {
+        C.H[(size_t)a * n + b] = -A.H[(size_t)a * n + b] * u2 + 2.0 * A.g[a] * A.g[b] * u3;
+        for (int c = 0; c < n; ++c)
+          C.T[((size_t)a * n + b) * n + c] = -A.T[((size_t)a * n + b) * n + c] * u2 +
+            2.0 * u3 * (A.H[(size_t)a * n + b] * A.g[c] + A.H[(size_t)a * n + c] * A.g[b] + A.H[(size_t)b * n + c] * A.g[a]) -
+            6.0 * u4 * A.g[a] * A.g[b] * A.g[c];
+      }
+    }
+  };
+  auto jetAxpy = [&](double sc, const lsJet &A, lsJet &C) {   // C += sc A
+    C.v += sc * A.v;
+    for (size_t i = 0; i < A.g.size(); ++i) C.g[i] += sc * A.g[i];
+    for (size_t i = 0; i < A.H.size(); ++i) C.H[i] += sc * A.H[i];
+    for (size_t i = 0; i < A.T.size(); ++i) C.T[i] += sc * A.T[i];
+  };
+  auto jetFlat = [](const lsJet &A) { for (double x : A.g) if (x != 0.0) return false; for (double x : A.H) if (x != 0.0) return false; for (double x : A.T) if (x != 0.0) return false; return true; };
+  struct lsInfEv { int seg, cmt; double sgn; lsJet R, tau; };   // a start (sgn 1) or stop (-1) at a segment's start
+  struct lsRateF { int m; std::vector<double> v; };              // the window's forcing of state m, per pair
+  std::vector<lsInfEv> infEv;
+  std::vector<std::vector<lsRateF> > rateF;
+  bool infBuilt = false;
+  auto segAt = [&](double t) -> int { for (size_t sg = 0; sg < LSg.size(); ++sg) if (fabs(LSg[sg].t0 - t) < 1e-8) return (int)sg; return -1; };
+  auto infBuild = [&]() {
+    infBuilt = true;
+    rateF.assign(LSg.size(), std::vector<lsRateF>());
+    if (!pr.on || rk4sAdj().h2Dep != 3 || pr.eM[4] == pr.eM[0] || prEvBad) return;
+    const int nb = pr.nB, n = jN, nd = pr.nDir;
+    const std::vector<int> &par = rk4sAdj().pairPar;
+    struct Win { int cmt, kind, key, ni; double tOn, tOff, raw; };
+    std::vector<Win> wins, open;
+    for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ix = ind->ix[i], ev = getEvid(ind, ix);
+      if (isObs(ev) || !isDose(ev)) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_whI == EVIDF_NORMAL || _whI == EVIDF_REPLACE || _whI == EVIDF_MULT) continue;
+      if (_wh0 != EVID0_REGULAR || _cmt < 0 || _cmt >= nb) { prEvBad = true; return; }   // an infusion record of a kind not reconstructed here
+      const double t = ind->timeThread[ix], raw = getDose(ind, ix);
+      const int ni = 2 - (i == _first);
+      if (_whI == EVIDF_INF_RATE || _whI == EVIDF_INF_DUR) {
+        const int key = rk4sInfusionStartKey(ind, ix);
+        if (raw > 0.0) { open.push_back({_cmt, _whI, key, ni, t, R_PosInf, raw}); continue; }
+        int wi = -1;   // the window this stop closes: its own start, else the most recent one
+        for (size_t w = open.size(); w-- > 0;) {
+          if (open[w].cmt != _cmt) continue;
+          if (key >= 0 && open[w].key == key) { wi = (int)w; break; }
+          if (wi < 0) wi = (int)w;
+        }
+        if (wi < 0) { prEvBad = true; return; }
+        Win W = open[wi]; open.erase(open.begin() + wi);
+        W.tOff = t; wins.push_back(W);
+      } else if (_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) {
+        double tOff = R_PosInf;   // its stop: the record right after the start, else the next stop into the compartment
+        const int ixOff = ix + 1;
+        if (ixOff < ind->n_all_times) {
+          int _wh2, _cmt2, _wh1002, _whI2, _wh02; getWh(getEvid(ind, ixOff), &_wh2, &_cmt2, &_wh1002, &_whI2, &_wh02);
+          if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt) tOff = ind->timeThread[ixOff];
+        }
+        for (int j = 0; !R_FINITE(tOff) && j < ind->n_all_times; ++j) {
+          const int ej = getEvid(ind, ind->ix[j]); if (isObs(ej) || !isDose(ej)) continue;
+          int _wh2, _cmt2, _wh1002, _whI2, _wh02; getWh(ej, &_wh2, &_cmt2, &_wh1002, &_whI2, &_wh02);
+          if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt && ind->timeThread[ind->ix[j]] > t + 1e-9) tOff = ind->timeThread[ind->ix[j]];
+        }
+        if (!R_FINITE(tOff)) { prEvBad = true; return; }
+        wins.push_back({_cmt, _whI, -1, ni, t, tOff, raw});
+      }
+    }
+    for (const Win &W : open) wins.push_back(W);   // (still running when the solve ends)
+    std::vector<double> keep = sp.out;
+    for (const Win &W : wins) {
+      const int c = W.cmt, sOn = segAt(W.tOn), sOff = R_FINITE(W.tOff) ? segAt(W.tOff) : -1;
+      if (sOn < 0) continue;   // it starts at the last record time: nothing after it
+      lsJet F, L, M, Fa, Mi, R, d, tOn, tOff;
+      { rk4sNewindScope _ni(ind, W.ni); sp.eval(W.tOn, LSg[sOn].y0.data(), true); }
+      const double *H = sp.H2();
+      if (!jetRead(0, c, H, F)) jetC(F, 1.0);
+      if (!jetRead(1, c, H, L)) jetC(L, 0.0);
+      jetC(R, 0.0); jetC(d, 0.0);
+      const bool mdl = W.kind == EVIDF_MODEL_RATE_ON || W.kind == EVIDF_MODEL_DUR_ON;
+      if (mdl && !jetRead(W.kind == EVIDF_MODEL_RATE_ON ? 2 : 3, c, H, M)) { prEvBad = true; break; }
+      if (W.kind == EVIDF_INF_RATE) {            // R = rate; duration F amt / rate
+        R.v = W.raw;
+        if (R_FINITE(W.tOff) && F.v != 0.0) jetAxpy((W.tOff - W.tOn) / F.v, F, d);
+      } else if (W.kind == EVIDF_INF_DUR) {      // R = F amt / dur; fixed duration
+        jetAxpy(W.raw, F, R); d.v = W.tOff - W.tOn;
+      } else {                                   // modeled rate: R = rate(p), duration F amt / R; modeled duration: the converse
+        jetInv(M, Mi); jetC(Fa, 0.0); jetAxpy(W.raw, F, Fa);
+        if (W.kind == EVIDF_MODEL_RATE_ON) { R = M; jetMul(Fa, Mi, d); } else { d = M; jetMul(Fa, Mi, R); }
+      }
+      // the rate the solve used: a kind read wrongly here gives NA rows, not numbers
+      { const double prev = sOn > 0 && (int)LSg[sOn - 1].infRate.size() == nBase ? LSg[sOn - 1].infRate[c] : 0.0;
+        const double got = (int)LSg[sOn].infRate.size() == nBase ? LSg[sOn].infRate[c] - prev : R_NaN;
+        if (LSg[sOn].ev.empty() && !(fabs(got - R.v) <= 1e-7 * std::max(1.0, fabs(R.v)))) { prEvBad = true; break; } }
+      tOn = L; tOff = L; jetAxpy(1.0, d, tOff);
+      infEv.push_back({sOn, c, 1.0, R, tOn});
+      if (sOff >= 0) infEv.push_back({sOff, c, -1.0, R, tOff});
+      if (jetFlat(R)) continue;
+      // the window's forcing: R_ab on c, R_lab on the tangent of c along l
+      std::vector<lsRateF> fs;
+      fs.push_back({c, std::vector<double>(pr.npr, 0.0)});
+      for (int a = 0, k = 0; a < nd; ++a) for (int b = a; b < nd; ++b, ++k)
+        if (par[a] >= 0 && par[a] < n && par[b] >= 0 && par[b] < n) fs[0].v[k] = R.H[(size_t)par[a] * n + par[b]];
+      for (int l = 0; l < nd; ++l) {
+        const int m = pr.tan[(size_t)l * nb + c];
+        if (m < 0 || m >= nb || par[l] < 0 || par[l] >= n) continue;
+        fs.push_back({m, std::vector<double>(pr.npr, 0.0)});
+        for (int a = 0, k = 0; a < nd; ++a) for (int b = a; b < nd; ++b, ++k)
+          if (par[a] >= 0 && par[a] < n && par[b] >= 0 && par[b] < n) fs.back().v[k] = R.T[((size_t)par[l] * n + par[a]) * n + par[b]];
+      }
+      for (size_t sg = 0; sg < LSg.size(); ++sg)
+        if (LSg[sg].t0 >= W.tOn - 1e-8 && LSg[sg].t0 < W.tOff - 1e-8) rateF[sg].insert(rateF[sg].end(), fs.begin(), fs.end());
+    }
+    sp.out = keep;
+  };
+  // row += sc sum_m w[m] (the forcing of m in segment seg)
+  auto rateAdd = [&](int seg, double *row, double sc, const double *w) {
+    if (rateF.empty()) return;
+    for (const lsRateF &f : rateF[seg]) {
+      const double x = sc * w[f.m];
+      if (x != 0.0) for (int k = 0; k < pr.npr; ++k) row[k] += x * f.v[k];
+    }
+  };
+  // the start / stop terms of the infusions at segment seg's start (w: the costate there); false: cannot be formed
+  auto infPair = [&](int seg, const double *w, double *row) -> bool {
+    const int nb = pr.nB, n = jN, nd = pr.nDir;
+    const std::vector<int> &par = rk4sAdj().pairPar;
+    lsAdjTlsT &Tp = lsAdjTls;
+    for (const lsInfEv &V : infEv) {
+      if (V.seg != seg || jetFlat(V.tau)) continue;   // (a time that does not move: no term)
+      const lsAdjSeg &Sg = LSg[seg];
+      if (!Sg.ev.empty()) return false;               // (with a jump at the same time the states in between are not recorded)
+      int nAt = 0;
+      for (const lsInfEv &V2 : infEv) if (V2.seg == seg) ++nAt;
+      const double *yM = NULL; int cnt = 0;
+      for (size_t i = 0; i < Tp.preT.size(); ++i) if (fabs(Tp.preT[i] - Sg.t0) < 1e-8) { yM = Tp.preY[i].data(); ++cnt; }
+      if (nAt != 1 || cnt != 1) return false;
+      std::vector<double> td(nd, 0.0);
+      for (int d = 0; d < nd; ++d) {
+        td[d] = par[d] >= 0 && par[d] < n ? V.tau.g[par[d]] : 0.0;
+        if (td[d] != 0.0) for (int v = 0; v < nb; ++v) if (pr.tan[(size_t)d * nb + v] < 0) return false;
+      }
+      lgKeep = sp.out;
+      struct Back { lsAdjSp &s; std::vector<double> &k; ~Back() { s.out = k; } } back{sp, lgKeep};
+      std::vector<double> irSave(ind->InfusionRate, ind->InfusionRate + nBase), yA(eff, 0.0), fA(eff, 0.0);
+      int neqD[2] = {eff, cSub};
+      for (int s2 = 0; s2 < 2; ++s2) {
+        const double *y = s2 == 0 ? yM : Sg.y0.data();
+        const lsAdjSeg *Sr = s2 == 1 ? &Sg : (seg > 0 ? &LSg[seg - 1] : NULL);
+        sp.eval(Sg.t0, y, false);
+        std::fill(yA.begin(), yA.end(), 0.0); std::copy(y, y + nBase, yA.begin());
+        if (Sr != NULL && (int)Sr->infRate.size() == nBase) std::copy(Sr->infRate.begin(), Sr->infRate.end(), ind->InfusionRate);
+        else std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
+        c_dydt(neqD, Sg.t0, yA.data(), fA.data());
+        std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
+        lgF[s2].assign(fA.begin(), fA.begin() + nBase);
+        const double *Jv = sp.J();
+        lgZdd[s2].assign(nb, 0.0); lgZd[s2].assign((size_t)nd * nb, 0.0);
+        for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
+          if (sp.rw[e].a < nb) lgZdd[s2][i] += Jv[sp.rw[e].k] * lgF[s2][sp.rw[e].a];
+        for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
+          const int ti = pr.tan[(size_t)d * nb + v];
+          lgZd[s2][(size_t)d * nb + v] = ti >= 0 ? lgF[s2][ti] : 0.0;
+        }
+      }
+      const int c = V.cmt; const double sg = V.sgn;
+      for (int a = 0, k = 0; a < nd; ++a) for (int b = a; b < nd; ++b, ++k) {
+        const int pa = par[a], pb = par[b];
+        const bool ok = pa >= 0 && pa < n && pb >= 0 && pb < n;
+        const double tab = ok ? V.tau.H[(size_t)pa * n + pb] : 0.0, Rab = ok ? V.R.H[(size_t)pa * n + pb] : 0.0;
+        const double Ra = pa >= 0 && pa < n ? V.R.g[pa] : 0.0, Rb = pb >= 0 && pb < n ? V.R.g[pb] : 0.0;
+        double sm = 0.0;
+        for (int u = 0; u < nb; ++u) {
+          if (w[u] == 0.0) continue;
+          sm += w[u] * ((lgZd[0][(size_t)a * nb + u] - lgZd[1][(size_t)a * nb + u]) * td[b] + (lgZd[0][(size_t)b * nb + u] - lgZd[1][(size_t)b * nb + u]) * td[a] +
+                        (lgZdd[0][u] - lgZdd[1][u]) * td[a] * td[b] + (lgF[0][u] - lgF[1][u]) * tab);
+        }
+        for (int l = 0; l < nd; ++l) {   // -(dR tau_l)_ab on the tangent of c along l
+          const int m = pr.tan[(size_t)l * nb + c], pl = par[l];
+          if (m < 0 || m >= nb || pl < 0 || pl >= n || w[m] == 0.0 || !ok) continue;
+          sm -= w[m] * sg * (Rab * V.tau.g[pl] + Ra * V.tau.H[(size_t)pl * n + pb] + Rb * V.tau.H[(size_t)pl * n + pa] +
+                             V.R.v * V.tau.T[((size_t)pl * n + pa) * n + pb]);
+        }
+        row[k] += sm;
+      }
+    }
+    return true;
+  };
+  prRate = rateAdd;
   // ---- pair rows of a steady state: lam' d2 Y_ss / da db ----
   // Y_ss = Phi(Y_ss, p), Phi one period of the regimen (lsSsRec: the period from Y_ss, every state of the solve, so
   // its stage states hold the tangents along the period).  Then (I - M)' z = lam with M = Phi_y, and the term is
@@ -1505,6 +1743,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { ssPbCmt = _cmt; ssPbAmt = getDose(ind, ind->ix[i]); }
       else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) ssPbCmt = -1;
     }
+    if (ssPbCmt >= 0 && pr.eM[2] > pr.eM[1]) {   // a lag time that reads a direction moves the period's dose: not formed
+      lsJet L; std::vector<double> keep = sp.out;
+      { rk4sNewindScope _ni(ind, lsSsRec); sp.eval(_lsSsT, y0, true); }
+      const bool mv = jetRead(1, ssPbCmt, sp.H2(), L) && !jetFlat(L);
+      sp.out = keep;
+      if (mv) return;
+    }
     // I - M, row j from M' e_j
     std::vector<double> nu(nb);
     for (int j = 0; j < nb; ++j) {
@@ -1530,6 +1775,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (ssPbCmt >= 0) { rk4sNewindScope _ni(ind, lsSsRec); lsAdjEv E{0, ssPbCmt, 1.0, ssPbAmt, 0.0, _lsSsNi}; dosePair(E, _lsSsT, ssPy0, z.data(), row); }
     ssPeriodT(z.data(), row);
   };
+  // lam^T dY_ss/dp of the subject's ss=1 steady state (prow: and its pair row)
   auto applySsIc = [&](std::vector<double> &lam, std::vector<double> &muA, double *prow = NULL) {
     if (prow != NULL) ssPair(lam.data(), prow);
     if (ssCont) {
@@ -1558,10 +1804,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
         pr.setW(Sg.y0.data());
         pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
+        rateAdd(seg, prow, Sg.h0, lam2);
         if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 && fabs(Sg.t0 - _lsSsT) > 1e-8) prBad = true;   // a second steady state: not recorded
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
       for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx0[a * nBase + b] * lam2[a]; wSeed[b] = lam1[b] + Sg.h0 * s; }
+      if (prow != NULL && !infEv.empty() && !infPair(seg, wSeed.data(), prow)) prBad = true;   // an infusion's moving start / stop
       // modeled rate()/dur() OFF-boundary transversality: the off time t_on+amt/R shifts
       // with R -> mu += (-amt/R*durMult)*dR/dp[cmt]*lam_cmt(t_off).  (lhs holds calc_lhs
       // at this off segment's (t0,y0); lam_cmt(t_off) = lam_y0[cmt].)
@@ -1822,6 +2070,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // pair rows of this pass (the K-set driver's, one per set): output terms at the observations here, the
       // quadratures along the sweep
       prK.clear(); prBad = false;
+      if (pr.on && lsPc.row != NULL && !infBuilt) infBuild();
       if (pr.on && lsPc.row != NULL) {
         for (int k = 0; k < nSet; ++k) prK.push_back(lsPc.row + (size_t)k * pr.npr);
         sp.eval(LSg[0].t0, LSg[0].y0.data(), true);
