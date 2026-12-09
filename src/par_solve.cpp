@@ -6075,6 +6075,15 @@ extern "C" void ind_indLin(rx_solve *rx,
   // and skip it under a team.  `getRxThreadId() >= 0` is the external driver's
   // own signal, and is what `omp_in_parallel()` cannot see: rxode2's statically
   // linked libgomp does not know about another DLL's team.
+  if (rxDydtLlsSwap != NULL) {
+    // a PEER model (ind_solve() with the functions of a model that is not the installed one): indLin reads the
+    // installed model's matrix-exponential functions and linearization descriptor, which are not the peer's, and
+    // would return the installed model's solution (or none) as if it were the peer's.  Declined.
+    rx_solving_options_ind *indP = &(rx->subjects[solveid]);
+    indP->err |= rxErrIndLinCode;
+    indP->rc[0] = -1;
+    return;
+  }
 #ifdef _OPENMP
   if (getRxThreadId() < 0 && !omp_in_parallel()) assignFuns();
 #else
