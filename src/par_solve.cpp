@@ -5739,7 +5739,7 @@ void handleSS(int *neq,
       } else {
         // Infusion
         dur2 = curIi-dur;
-        if (isModeled && !isSsLag && !doSS2) ssInfCompFind(ind, infFixds, curIi);
+        if (isModeled && !isSsLag && !doSS2 && !_rxEsActive) ssInfCompFind(ind, infFixds, curIi);
         if (isModeled && isSsLag) {
           // adjust start time for modeled w/ssLag
           startTimeD = (ind->fns ? ind->fns->gettime(ind->idose[infFixds],ind) : getTime(ind->idose[infFixds],ind));

@@ -158,4 +158,73 @@ rxTest({
   "
   .pR <- c(tcl = -1, tv = 1, trate = log(40), tdur = 0.2, eta.r = 0.2, eta.d = -0.1)
 
+  # (1) steady state with an eta in a modeled rate() / dur(): the tangent copies of the infusion run in the same ss cycle as the source
+  test_that("an eta in the rate or duration of a steady-state infusion (grouped ss infusion)", {
+    .t <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
+    for (.ii in c(12, 24)) {
+      .to <- .t[.t < .ii]
+      .check(
+        .infR,
+        "eta.r",
+        et(amt = 100, cmt = "cent", rate = -1, ii = .ii, ss = 1) |> et(.to),
+        .pR,
+        c("tcl", "tv", "trate", "eta.r"),
+        .to,
+        kind = "infusion",
+        multi = (.ii == 24)
+      )
+      .check(
+        .infD,
+        "eta.d",
+        et(amt = 100, cmt = "cent", rate = -2, ii = .ii, ss = 1) |> et(.to),
+        .pR,
+        c("tcl", "tv", "tdur", "eta.d"),
+        .to,
+        kind = "infusion",
+        multi = (.ii == 24)
+      )
+    }
+    # an ss infusion after a plain one, and with ADDL
+    .t2 <- c(0.7, 2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .check(
+      .infR,
+      "eta.r",
+      et(amt = 60, cmt = "cent", rate = -1) |>
+        et(amt = 100, time = 6, cmt = "cent", rate = -1, ii = 24, ss = 1) |>
+        et(.t2),
+      .pR,
+      c("tcl", "tv", "trate", "eta.r"),
+      .t2,
+      kind = "infusion"
+    )
+    .t3 <- c(0.7, 2.2, 5.3, 13.9, 17.1, 25.5, 31.2)
+    .check(
+      .infD,
+      "eta.d",
+      et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1, addl = 2) |> et(.t3),
+      .pR,
+      c("tcl", "tv", "tdur", "eta.d"),
+      .t3,
+      kind = "infusion"
+    )
+  })
+
+  # (2) a fixed-RATE infusion (RATE > 0 in the data) with an eta in the bioavailability: the window ends at ton + F D0, so the input
+  # derivative is the bolus A F_k at the stop and nothing else
+  .infF <- "
+    cl <- exp(tcl); v <- exp(tv)
+    d/dt(cent) <- -cl / v * cent
+    f(cent) <- exp(tF + eta.F)
+  "
+  .pF <- c(tcl = -1, tv = 1, tF = -0.3, eta.F = 0.2)
+  test_that("an eta in the bioavailability of a fixed-rate infusion: a bolus at the moving stop", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.5, 7, 8.3, 12, 14.5, 17, 24)
+    .ev <- et(amt = 100, cmt = "cent", rate = 40) |>
+      et(amt = 50, time = 6, cmt = "cent", rate = 30, addl = 1, ii = 8) |>
+      et(.t)
+    .check(.infF, "eta.F", .ev, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion", multi = TRUE)
+    # fixed-rate and fixed-duration records in one data set
+    .ev2 <- et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 50, time = 6, cmt = "cent", dur = 3) |> et(.t)
+    .check(.infF, "eta.F", .ev2, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion")
+  })
 })

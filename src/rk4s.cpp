@@ -8695,7 +8695,7 @@ struct rk4sSsIc {
         sm.nzAmt = -m.amt; sm.nzRaw = -m.amtRaw; sm.offR = m.rate;
         std::vector<double> FX(nfx), FP(nfp);
         rk4s_eval_jac(cSub, R.t0[onSteps], &R.a[(onSteps*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, FX.data(), FP.data());
-        sm.nzJcol.resize(nBase);
+        rxMemResize(adjointSweep, sm.nzJcol, nBase);
         for (int j = 0; j < nBase; ++j) sm.nzJcol[j] = FX[j*nBase + m.cmt];
       }
       F.more.push_back(sm);
@@ -9694,6 +9694,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
+          if (_whI == EVIDF_INF_RATE && getIi(ind, ind->ix[i]) < 0.0) {
+            // the stop-only copy of a fixed-rate window (an eta in f()): its bolus moves with the stop, which the one-step records carry no term for
+            rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
+          }
           if (_wh0 == EVID0_SS20 || (_wh0 == EVID0_SS0 && rec.nStep() != 0 && _whI != 0)) {
             // an ss = 2 dose or an interior ss infusion into a compartment with a modeled alag(): the record's state is the periodic one
             // before the dose; only a ss bolus records that period map here, so stop instead of a wrong gradient

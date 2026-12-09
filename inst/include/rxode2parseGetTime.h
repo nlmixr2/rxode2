@@ -765,7 +765,12 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
     int oIdx = ind->idx;
     ind->idx = getDoseRecordIdx(ind, ind->idose[infBidx]);
+    // the stop of an adjoint tangent copy of a fixed-rate window (ii = -(source compartment + 1)) moves with the SOURCE's f()
+    int oCmt = ind->cmt;
+    double iiStop = getIi(ind, idx);
+    if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
     double f = getAmtAtRecord(ind, ind->idose[infBidx], 1.0, rxp->ypNA);
+    ind->cmt = oCmt;
     ind->idx = oIdx;
     if (ISNA(f)){
       rx_solving_options *opp = ind->op;

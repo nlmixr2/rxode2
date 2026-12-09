@@ -3016,6 +3016,23 @@ static inline int handle_evid(int evid, int neq,
       // rate remains constant.  rate = amt/dur
       ind->on[cmt] = 1;
       tmp = getDoseIndex(ind, ind->idx);
+      if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
+        // an adjoint tangent copy of a fixed-rate window for an eta in f() (etTran marks it ii < 0): the input is the bolus f(T) amt at the
+        // stop, amt = rate * the table's duration, and nothing else
+        if (tmp < 0.0) {
+          int _fS = -1, _fE = -1, _fRec = ind->ix[ind->idx];
+          double _fAmt = tmp;
+          rx_solve *_fRx = (ind->rx ? ind->rx : &rx_global);
+          rx_solving_options *_fOp = (ind->op ? ind->op : &op_global);
+          handleInfusionGetStartOfInfusionIndex(&_fS, &_fE, &_fAmt, &_fRec, _fRx, _fOp, ind);
+          if (_fS >= 0 && _fS < ind->ndoses && _fE >= 0 && _fE < ind->ndoses) {
+            double _fDur = getAllTimes(ind, ind->idose[_fE]) - getAllTimes(ind, ind->idose[_fS]);
+            yp[cmt] += getAmt(ind, id, cmt, -tmp * _fDur, xout, yp);
+          }
+        }
+        ind->cacheME = 0;
+        break;
+      }
       if (tmp > 0) {
         ind->curDose = tmp;
         ind->curDoseS[cmt] = ind->curDose;

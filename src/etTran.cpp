@@ -1846,6 +1846,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     CharacterVector nmS = statePropSplit.attr("names");
     return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
   };
+  // an adjoint tangent copy of a FIXED-RATE infusion for an eta in the bioavailability: the state is named rx_as_*, declares f() (and no
+  // alag(), rate() or dur()).  The window of a fixed-rate infusion ends at ton + F D0, so d/deta of its input is the bolus A F_k at the stop and
+  // nothing else: the copy's start and stop records (ii = -(source compartment + 1), the compartment whose F moves the stop) do no infusion; the
+  // stop gives the bolus.
+  auto tangentFOnly = [&](int cmt0) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 8 | 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
     // a shallow copy of the class, which holds the translation's list: the
@@ -3761,7 +3772,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // the stop of a modeled infusion copied into a target that declares BOTH rate() and dur() (an adjoint tangent of a
           // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
           bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) && tangentNetZero(curCmt - 1);
-          ii2.push_back(netZeroStop ? -1.0 : ii[j]);
+          bool fOnlyStop = splitKind == 1 && whIJ == EVIDF_INF_RATE && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
+          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
           cens2.push_back(cens[j]);
@@ -3854,6 +3866,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
       if ((wIq == EVIDF_INF_RATE || wIq == EVIDF_INF_DUR) && tangentLagBolus(cq))
         evid[j] = ((cq / 100) * 100000) + ((cq % 100) + 1) * 100 + w0q;
+    }
+  }
+  if (statePropSplit.size() > 0 && splitInfusion.size() >= 2) {
+    // (again at every translation: a table translated before the target's properties were known)
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if (wIq == EVIDF_INF_RATE && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)splitInfusion[0];
     }
   }
   if (hasModeledRateDur && statePropSplit.size() > 0) {
