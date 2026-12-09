@@ -125,6 +125,7 @@ Other Developer API:
 \code{\link[=rxParseSuppressMsg]{rxParseSuppressMsg()}},
 \code{\link[=rxPreferredDistributionName]{rxPreferredDistributionName()}},
 \code{\link[=rxRateDur]{rxRateDur()}},
+\code{\link[=rxSparseRich]{rxSparseRich()}},
 \code{\link[=rxSyncOptions]{rxSyncOptions()}},
 \code{\link[=rxUiDeparse]{rxUiDeparse()}},
 \code{\link[=rxUiDevelop]{rxUiDevelop()}},
