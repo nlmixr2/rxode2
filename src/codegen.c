@@ -729,6 +729,35 @@ extern SEXP getRxode2ParseDf(void);
 
 #include "codegenSubjConst.h"
 
+// A model with linCmt() compartments AND ODE states reads the linCmt amounts as
+// states.  linCmtA() has just advanced them to the time t of this evaluation
+// (into ind->linCmtSave, in the order depot (oral only), central, peripheral1,
+// peripheral2); the state vector holds the amounts at the start of the
+// interval, so re-read the amounts after the linCmtA() statement and the
+// right-hand side sees the amount at t (the analytic solution), not the frozen
+// start-of-interval one.
+static inline void linCmtRefreshAmounts(const char *line) {
+  if (!tb.linCmt || line == NULL || strstr(line, "linCmtA(") == NULL) return;
+  static const char *nm[4] = {"depot", "central", "peripheral1", "peripheral2"};
+  int k = 0, nOde = 0;
+  for (int i = 0; i < tb.de.n; i++) {
+    int lin = 0;
+    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], nm[j])) lin = 1;
+    if (!lin) nOde++;
+  }
+  if (nOde == 0) return;
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < tb.de.n; i++) {
+      if (strcmp(tb.de.line[i], nm[j])) continue;
+      sAppendN(&sbOut, "  ", 2);
+      doDot(&sbOut, tb.ss.line[tb.di[i]]);
+      sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
+      k++;
+      break;
+    }
+  }
+}
+
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
@@ -1113,6 +1142,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             sAppend(&sbOut,"  %s",
                     (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
                     sbPm.line[i] : sbPmDt.line[i]);
+            if (show_ode == ode_dydt) linCmtRefreshAmounts(sbPm.line[i]);
           }
           break;
         case TMTIME:

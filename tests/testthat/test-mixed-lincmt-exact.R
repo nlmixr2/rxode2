@@ -1,0 +1,40 @@
+test_that("a mixed linCmt() + ODE model reads the linCmt amount at the current time", {
+  # d/dt(eff) uses the linCmt() central amount; the same model written as
+  # three ODEs is the truth.  The amount must be the one at the time of each
+  # right-hand-side call, so the answer cannot depend on the observation grid.
+  ode <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  mix <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  .dose <- function(scen, cmt) {
+    .l <- function(...) {
+      .a <- list(...)
+      if (!is.null(cmt)) {
+        .a$cmt <- cmt
+      }
+      do.call(et, .a)
+    }
+    switch(
+      scen,
+      bolus = .l(amt = 100, time = 0),
+      infusion = .l(amt = 100, rate = 25, time = 0),
+      twodose = .l(amt = 100, time = 0) |>
+        et(amt = 60, time = 2, cmt = if (is.null(cmt)) "depot" else cmt)
+    )
+  }
+  for (scen in c("bolus", "infusion", "twodose")) {
+    for (obs in list(seq(0.25, 24, by = 0.25), seq(1, 24, by = 4), 24)) {
+      ref <- rxSolve(ode, p, .dose(scen, "depot") |> et(obs), atol = 1e-12, rtol = 1e-12)
+      for (meth in c("liblsoda", "lsoda", "dop853", "ros4")) {
+        got <- rxSolve(mix, p, .dose(scen, NULL) |> et(obs), method = meth, atol = 1e-12, rtol = 1e-12)
+        expect_equal(got$eff, ref$eff, tolerance = 1e-7, info = paste(scen, length(obs), meth))
+      }
+    }
+  }
+})
