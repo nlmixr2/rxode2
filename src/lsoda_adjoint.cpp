@@ -1592,7 +1592,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (!pr.on || rk4sAdj().h2Dep != 3 || pr.eM[4] == pr.eM[0] || prEvBad) return;
     const int nb = pr.nB, n = jN, nd = pr.nDir;
     const std::vector<int> &par = rk4sAdj().pairPar;
-    struct Win { int cmt, kind, key, ni; double tOn, tOff, raw; };
+    struct Win { int cmt, kind, key, ni; double tOn, tOff, raw; int rec; int recOff = -1; };   // rec: the start's record (its alag() is read there); recOff: the stop's
     std::vector<Win> wins, open;
     for (int i = 0; i < ind->n_all_times; ++i) {
       const int ix = ind->ix[i], ev = getEvid(ind, ix);
@@ -1604,7 +1604,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int ni = 2 - (i == _first);
       if (_whI == EVIDF_INF_RATE || _whI == EVIDF_INF_DUR) {
         const int key = rk4sInfusionStartKey(ind, ix);
-        if (raw > 0.0) { open.push_back({_cmt, _whI, key, ni, t, R_PosInf, raw}); continue; }
+        if (raw > 0.0) { open.push_back({_cmt, _whI, key, ni, t, R_PosInf, raw, i}); continue; }
         int wi = -1;   // the window this stop closes: its own start, else the most recent one
         for (size_t w = open.size(); w-- > 0;) {
           if (open[w].cmt != _cmt) continue;
@@ -1613,7 +1613,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         if (wi < 0) { prEvBad = true; return; }
         Win W = open[wi]; open.erase(open.begin() + wi);
-        W.tOff = t; wins.push_back(W);
+        W.tOff = t; W.recOff = rx->doseAtRecord ? W.rec : i;   // (a stop is the start's lagged time plus the duration, alag() read at the stop's own record)
+        wins.push_back(W);
       } else if (_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) {
         double tOff = R_PosInf;   // its stop: the record right after the start, else the next stop into the compartment
         const int ixOff = ix + 1;
@@ -1627,7 +1628,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt && ind->timeThread[ind->ix[j]] > t + 1e-9) tOff = ind->timeThread[ind->ix[j]];
         }
         if (!R_FINITE(tOff)) { prEvBad = true; return; }
-        wins.push_back({_cmt, _whI, -1, ni, t, tOff, raw});
+        wins.push_back({_cmt, _whI, -1, ni, t, tOff, raw, i});
       }
     }
     for (const Win &W : open) wins.push_back(W);   // (still running when the solve ends)
@@ -1643,11 +1644,29 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       jetC(R, 0.0); jetC(d, 0.0);
       const bool mdl = W.kind == EVIDF_MODEL_RATE_ON || W.kind == EVIDF_MODEL_DUR_ON;
       if (mdl && !jetRead(W.kind == EVIDF_MODEL_RATE_ON ? 2 : 3, c, H, M)) { prEvBad = true; break; }
+      // the lag time was read by the forward solve at the start's record (its covariates), the other rows at the landing
+      if (W.rec >= 0) {
+        const int idx0 = ind->idx;
+        ind->idx = W.rec;
+        { rk4sNewindScope _ni(ind, W.ni); sp.eval(NA_REAL, LSg[sOn].y0.data(), true); }
+        ind->idx = idx0;
+        if (!jetRead(1, c, sp.H2(), L)) jetC(L, 0.0);
+      }
+      lsJet Ls = L;   // the lag the stop moves with
+      if (W.recOff >= 0 && W.recOff != W.rec) {
+        const int idx0 = ind->idx;
+        ind->idx = W.recOff;
+        { rk4sNewindScope _ni(ind, W.ni); sp.eval(NA_REAL, LSg[sOn].y0.data(), true); }
+        ind->idx = idx0;
+        if (!jetRead(1, c, sp.H2(), Ls)) jetC(Ls, 0.0);
+      }
+      // the duration: the landing times' difference less the two lags' (they differ when a covariate changed between the records)
+      const double durT = (W.tOff - W.tOn) - (Ls.v - L.v);
       if (W.kind == EVIDF_INF_RATE) {            // R = rate; duration F amt / rate
         R.v = W.raw;
-        if (R_FINITE(W.tOff) && F.v != 0.0) jetAxpy((W.tOff - W.tOn) / F.v, F, d);
+        if (R_FINITE(W.tOff) && F.v != 0.0) jetAxpy(durT / F.v, F, d);
       } else if (W.kind == EVIDF_INF_DUR) {      // R = F amt / dur; fixed duration
-        jetAxpy(W.raw, F, R); d.v = W.tOff - W.tOn;
+        jetAxpy(W.raw, F, R); d.v = durT;
       } else {                                   // modeled rate: R = rate(p), duration F amt / R; modeled duration: the converse
         jetInv(M, Mi); jetC(Fa, 0.0); jetAxpy(W.raw, F, Fa);
         if (W.kind == EVIDF_MODEL_RATE_ON) { R = M; jetMul(Fa, Mi, d); } else { d = M; jetMul(Fa, Mi, R); }
@@ -1656,7 +1675,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       { const double prev = sOn > 0 && (int)LSg[sOn - 1].infRate.size() == nBase ? LSg[sOn - 1].infRate[c] : 0.0;
         const double got = (int)LSg[sOn].infRate.size() == nBase ? LSg[sOn].infRate[c] - prev : R_NaN;
         if (LSg[sOn].ev.empty() && !(fabs(got - R.v) <= 1e-7 * std::max(1.0, fabs(R.v)))) { prEvBad = true; break; } }
-      tOn = L; tOff = L; jetAxpy(1.0, d, tOff);
+      tOn = L; tOff = Ls; jetAxpy(1.0, d, tOff);
       infEv.push_back({sOn, c, 1.0, R, tOn});
       if (sOff >= 0) infEv.push_back({sOff, c, -1.0, R, tOff});
       if (jetFlat(R)) continue;

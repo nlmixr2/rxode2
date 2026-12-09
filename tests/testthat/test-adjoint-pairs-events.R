@@ -403,6 +403,11 @@ rxTest({
     # a lag time on an infusion (start and stop move)
     .Ml <- .mk(sprintf("alag(central) = %s", sprintf(.mod, "-0.7")))
     .expectPairs(.run(.Ml, .p3, .evI("central", rate = 40)))
+    # ... reading a covariate that changes between the record and the landing
+    .Mlw <- .mk(sprintf("alag(central) = %s*(1+0.05*WT)", sprintf(.mod, "-0.7")))
+    .evw <- .evI("central", rate = 40)
+    .evw$WT <- 60 + 3 * .evw$time
+    .expectPairs(.run(.Mlw, .p3, .evw))
     # all of them: modeled duration with a bioavailability and a lag time
     .Ma <- .mk(c(
       sprintf("dur(depot) = %s", sprintf(.mod, "0.5")),
