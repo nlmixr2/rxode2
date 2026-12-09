@@ -192,6 +192,8 @@ int rxode2IndSolveThread(rx_solving_options_ind *ind);
 int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+// slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
+double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
 // subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
 // record) and returns 0 (else the subject is refused); the backward sweep then
@@ -827,6 +829,8 @@ static inline double dabs2(double x) {
   // rxSensMatExp() emits from its already-known Jacobian).
   extern "C" t_calc_jac calc_jac;
   extern "C" int _rxEsUseCalcJac;
+  extern "C" int _rxEsSym;
+  extern "C" const int *_rxEsSymTab;
   extern "C" int _rxEsActive;
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
@@ -874,6 +878,8 @@ static inline double dabs2(double x) {
   extern t_dydt dydtEs;
   extern t_calc_jac calc_jac;
   extern int _rxEsUseCalcJac;
+  extern int _rxEsSym;
+  extern const int *_rxEsSymTab;
   extern int _rxEsActive;
   extern int _rxEsNState;
   extern int _rxEsNParam;

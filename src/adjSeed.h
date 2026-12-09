@@ -106,6 +106,9 @@ static inline bool rk4sSeedActive() {
   return A.seedKFn != NULL || (A.seedFn != NULL && A.seedOut != NULL);
 }
 
+// Test hook: is a seed callback registered (process-global state, or this thread's own)?
+extern "C" SEXP _rxode2_rxAdjSeedRegistered(void) { return Rf_ScalarLogical(rk4sSeedActive()); }
+
 // VJP companion (.rxAdjointVjpModel): its dydt at (Y, v, 0) gives (J^T v, F_p^T v)
 static std::atomic<long> _rxAdjVjpUsed(0);   // subjects reversed through the companion
 extern "C" int rxDydtForceN(void);
@@ -589,6 +592,12 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op);
   rxAdjAssign(cover, (size_t)nObs * nBase, 0.0);
   const rk4sAdjSt &A = rk4sAdj();
+  // no callback registered (a plain solve that reached the seeded sweep): the subject is declined, the
+  // pointer is never called
+  if (A.seedFn == NULL) {
+    rxSolveWarnPush(ind->id, "adjoint sensitivities declined: no seed callback is registered");
+    return false;
+  }
   return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
@@ -1342,13 +1351,13 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
 static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   if (_rxAdjKFixSeed.empty()) return 0;
   if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
-  std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  std::copy(_rxAdjKFixSeed.data() + (size_t)off * _rxAdjKFixNOut, _rxAdjKFixSeed.data() + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
   return 0;
 }
 // pass's K cover sets of the subject rows [off, off + nObs) into cover (set-major)
 static void rxAdjKFixCopyCovers(int pass, int K, int off, int nObs, int nBase, int tot, double *cover) {
   for (int k = 0; k < K; ++k) {
-    const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
+    const double *src = _rxAdjKFixCov.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase;
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
 }
@@ -1357,7 +1366,7 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
   const int nO = rk4sAdj().pairNOut, nPass = (int)_rxAdjKFixK.size();
   if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
   for (int k = 0; k < K; ++k) {
-    const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
+    const double *src = _rxAdjKFixSeed.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO;
     std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
   }
   return 0;
@@ -1645,6 +1654,43 @@ static rx_solve *rk4sDriveSetup(SEXP specs, SEXP nThreadsS, int *nsolve, int *nt
   if (rx->op->cores > 0 && *nt > rx->op->cores) *nt = rx->op->cores;
   return rx;
 }
+// Solves each subject of a per-thread driver on its own team thread: solveOne(id)
+template <class SolveOne>
+static void rk4sDriveTeam(rx_solve *rx, int nsolve, int nt, SolveOne solveOne) {
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nt)
+#endif
+  {
+#ifdef _OPENMP
+    setRxThreadId(omp_get_thread_num());
+#pragma omp for schedule(static, 1)
+#endif
+    for (int pos = 0; pos < nsolve; ++pos) solveOne(rxDriveTeamId(rx, pos));
+#ifdef _OPENMP
+    setRxThreadId(-1);
+#endif
+  }
+  (void)nt;
+}
+// A per-thread driver's return value: result(pr, i) for every subject
+template <class Result>
+static SEXP rk4sDriveCollect(int nsolve, Result result) {
+  rxProtect pr;
+  SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
+  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, result(prI, i)); }
+  return ret;
+}
+// The scalar seed callback of a test subject (Sub: id, nBase, cov, nObs): its covers
+template <class Sub>
+static int rk4sCoverCb(int cSub, int nObs, const double *tObs, const double *zObs, int neq,
+                       double *cover, int nBase, void *ctx) {
+  (void)tObs; (void)zObs; (void)neq;
+  Sub &S = *(Sub *)ctx;
+  if (cSub != S.id || nBase != S.nBase || S.cov.size() != (size_t)nObs * nBase) return 1;
+  S.nObs = nObs;
+  std::copy(S.cov.begin(), S.cov.end(), cover);
+  return 0;
+}
 // Per-thread probe (rxode2AdjTlsBegin / rxode2AdjTlsEnd).  specs[[id + 1]]:
 // list(cover = one subject's covers, row-major nObs x nBase, np, lay = NULL or the
 // RXADJ_LAY_N layout of that thread).  Each subject is solved plain on a team thread
@@ -1658,15 +1704,6 @@ struct rk4sTlsSub {
   bool layOn = false;
   int lay[RXADJ_LAY_N] = {0};
 };
-static int rk4sTlsCb(int cSub, int nObs, const double *tObs, const double *zObs, int neq,
-                     double *cover, int nBase, void *ctx) {
-  (void)tObs; (void)zObs; (void)neq;
-  rk4sTlsSub &S = *(rk4sTlsSub *)ctx;
-  if (cSub != S.id || nBase != S.nBase || S.cov.size() != (size_t)nObs * nBase) return 1;
-  S.nObs = nObs;
-  std::copy(S.cov.begin(), S.cov.end(), cover);
-  return 0;
-}
 static void rk4sTlsParse(SEXP e, rk4sTlsSub &s, int i, int nsolve) {
   SEXP v;
   s.id = i;
@@ -1700,7 +1737,7 @@ static void rk4sTlsSolveOne(rx_solve *rx, rx_solving_options *op, rk4sTlsSub &s,
 #endif
   // a thread past the slots would set the global seed to this call's buffers
   if (!rxode2AdjTlsBegin(inherit)) return;
-  rxode2AdjSeedSet(rk4sTlsCb, &s, s.grad.data(), okv);
+  rxode2AdjSeedSet(rk4sCoverCb<rk4sTlsSub>, &s, s.grad.data(), okv);
   int lay[RXADJ_LAY_N];
   if (s.layOn) { std::copy(s.lay, s.lay + RXADJ_LAY_N, lay); rxode2AdjLayoutSwap(op, lay); }
   ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
@@ -1722,33 +1759,15 @@ extern "C" SEXP _rxode2_rxAdjTlsDrive(SEXP specs, SEXP nThreadsS, SEXP inheritS)
   for (int i = 0; i < nsolve; ++i) rk4sTlsParse(VECTOR_ELT(specs, i), S[i], i, nsolve);
   std::vector<int> okv(nsolve, 0);
   assignFuns();
-#ifdef _OPENMP
-#pragma omp parallel num_threads(nt)
-#endif
-  {
-#ifdef _OPENMP
-    setRxThreadId(omp_get_thread_num());
-#pragma omp for schedule(static, 1)
-#endif
-    for (int pos = 0; pos < nsolve; ++pos) {
-      const int id = rxDriveTeamId(rx, pos);
-      rk4sTlsSolveOne(rx, op, S[id], id, inherit, okv.data());
-    }
-#ifdef _OPENMP
-    setRxThreadId(-1);
-#endif
-  }
-  rxProtect pr;
-  SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sTlsResult(prI, S[i], i, okv[i])); }
-  return ret;
+  rk4sDriveTeam(rx, nsolve, nt, [&](int id) { rk4sTlsSolveOne(rx, op, S[id], id, inherit, okv.data()); });
+  return rk4sDriveCollect(nsolve, [&](rxProtect &pr, int i) { return rk4sTlsResult(pr, S[i], i, okv[i]); });
 }
 // ---- Euler test engine ----
 // Euler step grid: m equal substeps per interval from t0 to each observation time;
 // boundary[i] is the step count reached at observation record i.
 static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &obsI, const rxAdjVec &tObs,
-                          double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
-                          std::vector<size_t> &boundary) {
+                        double t0, int m, std::vector<double> &ts, std::vector<double> &hs,
+                        std::vector<size_t> &boundary) {
   rxMemAssign(adjointSweep, ts, 1, t0); hs.clear();
   rxMemAssign(adjointSweep, boundary, ind->n_all_times, 0);
   for (size_t o = 0; o < obsI.size(); ++o) {
@@ -1759,8 +1778,8 @@ static void rk4sEulerGrid(rx_solving_options_ind *ind, const std::vector<int> &o
 }
 // forward Euler states at the nodes: f from the solved model's own right-hand side
 static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int eff, const double *z0,
-                           const std::vector<double> &ts, const std::vector<double> &hs,
-                           std::vector<double> &Z) {
+                         const std::vector<double> &ts, const std::vector<double> &hs,
+                         std::vector<double> &Z) {
   const size_t nStep = hs.size();
   std::vector<double> y(eff, 0.0), dy(eff, 0.0);
   rxMemAssign(adjointSweep, Z, (nStep + 1) * nBase, 0.0);
@@ -1783,7 +1802,7 @@ static void rk4sEulerNodes(rx_solving_options_ind *ind, int cSub, int nBase, int
 // With pc given, every step adds its width to the pair row of the set that carries the
 // pairs, which tests the K-set routing of pair rows.
 static void rk4sEulerEngine(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
-                            const double *z0, double t0, int m, bool pairRows) {
+                          const double *z0, double t0, int m, bool pairRows) {
   if (!rk4sSeedActive() || nBase <= 0 || np <= 0 || m < 1) return;
   const int eff = rxEffNeq(ind, op);
   std::vector<int> obsI;
@@ -1829,20 +1848,10 @@ struct rk4sEulSub {
   double t0 = 0.0;
   bool pairOn = false, scalar = false;
 };
-// the scalar callback: set 0 of the first pass
-static int rk4sEulScalarCb(int cSub, int nObs, const double *tObs, const double *zObs, int neq,
-                           double *cover, int nBase, void *ctx) {
-  (void)tObs; (void)zObs; (void)neq;
-  rk4sEulSub &S = *(rk4sEulSub *)ctx;
-  if (cSub != S.id || nBase != S.nBase || S.cov.size() != (size_t)nObs * nBase) return 1;
-  S.nObs = nObs;
-  std::copy(S.cov.begin(), S.cov.end(), cover);
-  return 0;
-}
 static int rk4sEulCb(int cSub, int pass, int nPrev, const double *grad, const double *pair,
-                     const double *pairOut, int nObs, const double *tObs, const double *zObs,
-                     int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
-                     void *ctx) {
+                   const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                   int neq, int nBase, int np, double *cover, double *outSeed, int *pairSet,
+                   void *ctx) {
   (void)tObs; (void)zObs; (void)neq; (void)pairOut; (void)outSeed;
   rk4sEulSub &S = *(rk4sEulSub *)ctx;
   const int nPass = (int)S.k.size();
@@ -1854,13 +1863,13 @@ static int rk4sEulCb(int cSub, int pass, int nPrev, const double *grad, const do
   } else {
     const int p0 = pass - 1;
     for (int k = 0; k < nPrev && k < S.k[p0]; ++k)
-      std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
+    std::copy(grad + (size_t)k * np, grad + (size_t)(k + 1) * np, S.grad.begin() + (size_t)(S.koff[p0] + k) * np);
     if (pair && S.pairOn) rxMemAssign(adjointSweep, S.pair, pair, pair + S.par.size() * (S.par.size() + 1) / 2);
   }
   if (pass >= nPass) { S.ok = 1; return 0; }   // every pass done (a declined solve stops before)
   const int K = S.k[pass];
   std::copy(S.cov.begin() + (size_t)S.koff[pass] * nObs * nBase,
-            S.cov.begin() + (size_t)(S.koff[pass] + K) * nObs * nBase, cover);
+          S.cov.begin() + (size_t)(S.koff[pass] + K) * nObs * nBase, cover);
   *pairSet = S.pairSet[pass];
   return K;
 }
@@ -1887,7 +1896,7 @@ static void rk4sEulParse(SEXP e, rk4sEulSub &s, int i) {
   }
 }
 static SEXP rk4sEulResult(rxProtect &pr, rk4sEulSub &s, int i, const std::vector<double> &outAll,
-                          const std::vector<int> &okAll) {
+                        const std::vector<int> &okAll) {
   SEXP x[5];
   if (s.scalar) {
     x[0] = pr.protect(Rf_allocVector(REALSXP, s.np));
@@ -1917,40 +1926,24 @@ extern "C" SEXP _rxode2_rxAdjEulerDrive(SEXP specs, SEXP nThreadsS) {
   for (int i = 1; i < nsolve; ++i) if (S[i].np != npAll) (Rf_error)("every spec needs the same np");
   std::vector<double> outAll((size_t)nsolve * npAll, R_NaN);
   std::vector<int> okAll(nsolve, 0);
+  rk4sDriveTeam(rx, nsolve, nt, [&](int id) {
+    rk4sEulSub &s = S[id];
 #ifdef _OPENMP
-#pragma omp parallel num_threads(nt)
+    s.tid = omp_get_thread_num();
 #endif
-  {
-#ifdef _OPENMP
-    setRxThreadId(omp_get_thread_num());
-#pragma omp for schedule(static, 1)
-#endif
-    for (int pos = 0; pos < nsolve; ++pos) {
-      const int id = rxDriveTeamId(rx, pos);
-      rk4sEulSub &s = S[id];
-#ifdef _OPENMP
-      s.tid = omp_get_thread_num();
-#endif
-      // a thread past the slots would set the global seed to this call's buffers
-      if (!rxode2AdjTlsBegin(1)) continue;
-      if (s.scalar) rxode2AdjSeedSet(rk4sEulScalarCb, &s, outAll.data(), okAll.data());
-      else rxode2AdjSeedKSet(rk4sEulCb, &s, s.kMax);
-      if (s.pairOn) {
-        std::vector<int> kind(s.par.size(), 0);
-        rxode2AdjPairSet(s.tan.data(), s.par.data(), kind.data(), (int)s.par.size(), s.nBase, s.nBase, 0, 0, 0);
-      }
-      ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
-      rk4sEulerEngine(op, &(rx->subjects[id]), id, s.nBase, s.np, s.z0.data(), s.t0, s.m, s.pairOn);
-      rxode2AdjTlsEnd();
+    // a thread past the slots would set the global seed to this call's buffers
+    if (!rxode2AdjTlsBegin(1)) return;
+    if (s.scalar) rxode2AdjSeedSet(rk4sCoverCb<rk4sEulSub>, &s, outAll.data(), okAll.data());
+    else rxode2AdjSeedKSet(rk4sEulCb, &s, s.kMax);
+    if (s.pairOn) {
+      std::vector<int> kind(s.par.size(), 0);
+      rxode2AdjPairSet(s.tan.data(), s.par.data(), kind.data(), (int)s.par.size(), s.nBase, s.nBase, 0, 0, 0);
     }
-#ifdef _OPENMP
-    setRxThreadId(-1);
-#endif
-  }
-  rxProtect pr;
-  SEXP ret = pr.protect(Rf_allocVector(VECSXP, nsolve));
-  for (int i = 0; i < nsolve; ++i) { rxProtect prI; SET_VECTOR_ELT(ret, i, rk4sEulResult(prI, S[i], i, outAll, okAll)); }
-  return ret;
+    ind_solve(rx, (unsigned int)id, dydt_liblsoda, dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
+    rk4sEulerEngine(op, &(rx->subjects[id]), id, s.nBase, s.np, s.z0.data(), s.t0, s.m, s.pairOn);
+    rxode2AdjTlsEnd();
+  });
+  return rk4sDriveCollect(nsolve, [&](rxProtect &pr, int i) { return rk4sEulResult(pr, S[i], i, outAll, okAll); });
 }
 // Test hook: the set-up solve's global adjoint layout (RXADJ_LAY_N ints)
 extern "C" SEXP _rxode2_rxAdjOpLay(void) {

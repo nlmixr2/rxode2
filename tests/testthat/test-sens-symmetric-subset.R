@@ -28,10 +28,10 @@ rxTest({
     expect_equal(length(.ssSens(.ssTxt, .ssVars, symmetric = TRUE)$s2), .full$n * 6L)
   })
 
-  test_that(".rxSens(symmetric = TRUE) over a vars2 subset keeps the full grid for modeled F", {
+  test_that(".rxSens(symmetric = TRUE) over a vars2 subset also drops pairs for modeled F", {
     skip_if_not_installed("symengine")
     .m <- paste0(.ssTxt, "\nf(depot) <- 1/(1+exp(-tf))")
-    expect_equal(
+    expect_lt(
       length(.ssSens(.m, .ssVars[1:2], symmetric = TRUE)$s2),
       length(.ssSens(.m, .ssVars[1:2])$s2)
     )
@@ -72,11 +72,33 @@ rxTest({
     .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sym$s2)
     .rd <- unique(unlist(regmatches(.sym$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sym$s3))))
     expect_true(all(.rd %in% .k2))
-    ## a proper subset keeps both grids full
+    ## a proper subset filters both grids too
     .sub <- .ssSens3(TRUE, .m)
     .full <- .ssSens3(FALSE, .m)
-    expect_equal(length(.sub$s2), length(.full$s2))
-    expect_equal(length(.sub$s3), length(.full$s3))
+    expect_lt(length(.sub$s2), length(.full$s2))
+    expect_lt(length(.sub$s3), length(.full$s3))
+    .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sub$s2)
+    .rd <- unique(unlist(regmatches(.sub$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sub$s3))))
+    expect_true(all(.rd %in% .k2))
+  })
+
+  test_that(".rxEventSensSymLayout() reads a symmetric layout and rejects inconsistent ones", {
+    .st <- c("x", "y")
+    .sp <- c("a", "b")
+    ## pairs (a,a), (a,b), (b,b) at ordinals 0, 1, 2; state k inner
+    .m2 <- data.frame(
+      state = rep(.st, 3),
+      p = rep(c("a", "a", "b"), each = 2),
+      q = rep(c("a", "b", "b"), each = 2),
+      sensCmt = 2L * 3L + seq_len(6)
+    )
+    expect_equal(.rxEventSensSymLayout(list(map2 = .m2), .st, .sp), c(3L, 0L, 1L, -1L, 2L))
+    ## the full grid and a pair stored at different ordinals per state are not read
+    .swap <- .m2
+    .swap$sensCmt[c(2, 4)] <- .swap$sensCmt[c(4, 2)]
+    expect_null(.rxEventSensSymLayout(list(map2 = .swap), .st, .sp))
+    .full <- rbind(.m2, data.frame(state = .st, p = "b", q = "a", sensCmt = 13:14))
+    expect_null(.rxEventSensSymLayout(list(map2 = .full), .st, .sp))
   })
 
   test_that("a vars2-subset symmetric model solves like the full grid, with replace/multiply/off jumps", {

@@ -1143,7 +1143,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (sp.on) {
       if (knRows != NULL) {   // the known rows' solves first: the integrated blocks read them through their couplings
         const lsAdjTlsT &Tk = lsAdjTls;
-        const double *wp = &wPrev[n * (size_t)kPrev * sp.nB];
+        const double *wp = (wPrev.data() + (n * (size_t)kPrev * sp.nB));
         for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) {
           double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
           for (int k = 0; k < kPrev; ++k) { const double cf = Tk.knCoef[(size_t)b * kPrev + k]; if (cf != 0.0) v += cf * wp[(size_t)k * sp.nB + sI]; }
@@ -1214,10 +1214,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const double *ak = aC + off[k];
       for (int ci = 0; ci < na; ++ci) aA[ac[ci]] = ak[ci];
       prCur = prS.empty() ? NULL : prS[k]; knRows = k == knKk ? knL : NULL;
-      wStore = keepW ? &wNow[((size_t)n * nSet + k) * sp.nB] : NULL;
+      wStore = keepW ? (wNow.data() + (((size_t)n * nSet + k) * sp.nB)) : NULL;
       if (knRows != NULL) {
         const lsAdjTlsT &Tk = lsAdjTls;
-        const double *wp = &wPrev[n * (size_t)kPrev * sp.nB];
+        const double *wp = (wPrev.data() + (n * (size_t)kPrev * sp.nB));
         for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) {
           double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
           for (int kk = 0; kk < kPrev; ++kk) { const double cf = Tk.knCoef[(size_t)b * kPrev + kk]; if (cf != 0.0) v += cf * wp[(size_t)kk * sp.nB + sI]; }
@@ -1843,7 +1843,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int na = (int)actK[sd.k].size(); const int *ac = actK[sd.k].data();
             const int nqSeed = LSs[sd.S].nqNext; const double sS = (sd.t - LSs[sd.S].tn) / LSs[sd.S].hNext;
             double spw = 1.0;
-            for (int j = 0; j <= nqSeed; ++j) { double *row = &cAll[(size_t)(j + 1) * naTot + cOff[sd.k]]; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
+            for (int j = 0; j <= nqSeed; ++j) { double *row = (cAll.data() + ((size_t)(j + 1) * naTot + cOff[sd.k])); for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
           }
           if (lsConv) {
             stepPrep((size_t)n);
@@ -1875,7 +1875,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
               else
               for (int k = 0; k < nSet; ++k) {
                 prCur = prow(k); knRows = k == knK ? &knList : NULL;
-                wStore = keep ? &wNow[((size_t)n * nSet + k) * sp.nB] : NULL;
+                wStore = keep ? (wNow.data() + (((size_t)n * nSet + k) * sp.nB)) : NULL;
                 stepApply((size_t)n, cAll.data() + cOff[k], (int)actK[k].size(), actK[k].data(), bkK[k], muK[k], naTot);
               }
               prCur = NULL; knRows = NULL; wStore = NULL;
@@ -1886,9 +1886,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int k = 0; k < nSet; ++k) expand(k);
         for (int k = 0; k < nSet; ++k) {
           if (keep) {   // rows 1, 2 at the segment's head: kept; a set's known rows are the previous pass's combination
-            double *hs = &hNow[((size_t)seg * nSet + k) * 2 * sp.nB];
+            double *hs = (hNow.data() + (((size_t)seg * nSet + k) * 2 * sp.nB));
             if (k == knK) {
-              const double *hp = &hPrev[(size_t)seg * kPrev * 2 * sp.nB];
+              const double *hp = (hPrev.data() + ((size_t)seg * kPrev * 2 * sp.nB));
               for (int b = 0; b < Tk.knBlk; ++b) for (int i = 0; i < Tk.knM; ++i) for (int j = 0; j < 2; ++j) {
                 double v = 0.0; const int sI = Tk.knSrc[(size_t)b * Tk.knM + i];
                 for (int kk = 0; kk < kPrev; ++kk) v += Tk.knCoef[(size_t)b * kPrev + kk] * hp[((size_t)kk * 2 + j) * sp.nB + sI];

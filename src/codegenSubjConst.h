@@ -171,6 +171,32 @@ static inline int scCgNeeded(int show_ode) {
   return 0;
 }
 
+// The values a function fetches assign every output of a kept unit
+static inline void scCgUseOuts(int show_ode, int *use) {
+  if (!scCgUses(show_ode)) return;
+  cslForFunction(show_ode);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] < 0 || !scCgUnitKept(u, show_ode)) continue;
+    for (int k = 0; k < scInfo.uOutN[u]; ++k) use[scInfo.outSym[scInfo.uOut0[u] + k]] = 1;
+  }
+}
+
+// The variables _rxSubjConst() names: its units' lines and outputs
+static inline int *scCgUseFill(void) {
+  if (_cgKeepAll || !_csl.ok) return NULL;
+  int *idf = cslZeros(_csl.h.n);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] < 0) continue;
+    for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) cslMarkLine(l, idf);
+  }
+  int *use = cslUseOfIds(idf);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_scK[u] < 0) continue;
+    for (int k = 0; k < scInfo.uOutN[u]; ++k) use[scInfo.outSym[scInfo.uOut0[u] + k]] = 1;
+  }
+  return use;
+}
+
 // In a function's preamble, after the parameters are loaded.
 static inline void scCgFetch(int show_ode) {
   _scFetched = 0;
@@ -238,6 +264,7 @@ static inline void scCgWriteFn(void) {
           "static void _rxSubjConst(int _cSub, double *_sc, int *_si, const char *_ch) {\n"
           "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0.0;\n  (void)t;\n"
           "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n");
+  _cgUse = scCgUseFill();
   prnt_vars(print_double, 0, "", "\n", ode_subjConst);
   if (maxSumProdN > 0 || SumProdLD > 0) {
     int mx = maxSumProdN;
@@ -252,6 +279,7 @@ static inline void scCgWriteFn(void) {
   prnt_vars(print_void, 0, "", "\n", ode_subjConst);
   prnt_vars(print_lastLhsValue, 0, "", "\n", 12);
   prnt_vars(print_populateParameters, 1, "", "\n", ode_subjConst);
+  _cgUse = NULL;
   // Each leaf parameter's kind for this solve (rx->subjConstParKind): a
   // step-interpolated time-varying covariate (locf, nocb, midpoint) is a key
   // compared per call; one that changes at every call (smooth covariate,
