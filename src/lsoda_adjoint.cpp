@@ -1797,7 +1797,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             const int na = (int)actK[sd.k].size(); const int *ac = actK[sd.k].data();
             const int nqSeed = LSs[sd.S].nqNext; const double sS = (sd.t - LSs[sd.S].tn) / LSs[sd.S].hNext;
             double spw = 1.0;
-            for (int j = 0; j <= nqSeed; ++j) { double *row = &cK[sd.k][(size_t)(j + 1) * na]; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
+            for (int j = 0; j <= nqSeed; ++j) { double *row = cK[sd.k].data() + (size_t)(j + 1) * na; for (int ci = 0; ci < na; ++ci) row[ci] += spw * sd.w[ac[ci]]; spw *= sS; }
           }
           if (lsConv) {
             stepPrep((size_t)n);
