@@ -1330,7 +1330,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   //   sum_l nu_{S_l}' D2(g tau_l) = sum_l tau_lab nu_{S_l}' g + omega_a' Dg[b] + omega_b' Dg[a]
   //                                 + omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b]) - (omega' f_x(x+) e_c) b_ab.
   // The bioavailability's own terms (b_ab, b_lab) are dosePair's.  yM / yP: the solve's state before / after the
-  // event (every state: the tangents among them); w: nu+ in, nu- out.  false: the term cannot be formed (NA rows).
+  // event (every state: the tangents among them); w: nu+ in, nu- out (also without a row: the costate's map is the
+  // set's first-order transpose of the event).  false: it cannot be formed.
   std::vector<double> lgO[2], lgF[2], lgZdd[2], lgZ[2], lgZd[2], lgL1, lgL2, lgW, lgOm, lgOmA, lgDg, lgNu, lgA, lgKeep;
   auto lagPair = [&](const lsAdjEv &E, double t, const double *yP, const double *irate, bool single, double *w, double *row) -> bool {
     if (pr.eL1 == pr.eF1 || E.cmt < 0 || E.cmt >= pr.nB) return true;
@@ -1354,7 +1355,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       else if (j % nrw <= nh) any = true;
     }
     if (!any) return true;   // this compartment's lag reads no direction
-    if (row == NULL || !single) return false;   // (the states between two events at one time are not recorded)
+    if (!single) return false;   // (the states between two events at one time are not recorded)
     // the state before the event: the one record at this time
     const double *yM = NULL; int cnt = 0;
     for (size_t i = 0; i < Tp.preT.size(); ++i) if (fabs(Tp.preT[i] - t) < 1e-8) { yM = Tp.preY[i].data(); ++cnt; }
@@ -1411,6 +1412,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     double sF = 0.0;
     for (int u = 0; u < nb; ++u) sF += lgNu[u] * lgF[0][u] - w[u] * lgF[1][u];
     lgW[(size_t)c * nrw] = sF;
+    if (row == NULL) { std::copy(lgNu.begin(), lgNu.end(), w); return true; }
     pr.quad(row, 1.0, lgW.data(), pr.eF1, pr.eL1, RXADJ_MROW + RXADJ_MSTEP, HP);
     // - (omega' f_x(x+) e_c) b_ab: the bioavailability's second derivatives (b = amt F e_c)
     if (pr.eF1 > pr.eF0 && E.amt != 0.0) {
@@ -1859,7 +1861,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (E.type == 0) {
           int c = E.cmt;
           dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);
-          if (prow != NULL && pr.eL1 > pr.eF1 && !lagPair(E, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), Sg.ev.size() == 1, wSeed.data(), prow)) prBad = true;
+          // (a seeded set's costate goes through the lagged bolus's map whether or not it has a pair row)
+          if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), Sg.ev.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
@@ -2053,7 +2056,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (E.type == 0) {
         int c = E.cmt;
         dosePair(E, ti, out, wSeed.data(), prow);
-        if (prow != NULL && pr.eL1 > pr.eF1 && !lagPair(E, ti, out, NULL, O.evAt.size() == 1, wSeed.data(), prow)) prBad = true;
+        if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, ti, out, NULL, O.evAt.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
         if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];
