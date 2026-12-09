@@ -368,7 +368,10 @@ extern "C" {
   extern rxode2OpNumLinCarry_t rxode2OpNumLinCarry;
   typedef int *(*rxode2IndLinCmtCarryRow_t)(rx_solving_options_ind *ind);
   extern rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow;
-  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 121-123): after each subject's forward
+  // slot 121 belongs to rxode2lincmt (host.c, LC_RXODE2_PTR_IND_LIN_CMT_INI): never reuse it
+  typedef double *(*rxode2IndLinCmtIni_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtIni_t rxode2IndLinCmtIni;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 134 (set) and 122-123): after each subject's forward
   // solve the callback returns one covector per observation over the base
   // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
   // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
@@ -427,8 +430,6 @@ extern "C" {
   typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
   extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
   // slot 137 is held for rxode2AdjPairPlan (the pair kernel plan); nothing to call yet
-  typedef void (*rxode2AdjReserved137_t)(void);
-  extern rxode2AdjReserved137_t rxode2AdjReserved137;
   // the a-posteriori check's tangent map of the seeded solve (tan NULL clears it)
   typedef void (*rxode2AdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
   extern rxode2AdjCheckSet_t rxode2AdjCheckSet;
@@ -636,8 +637,8 @@ extern "C" {
       rxode2IndNAllTimes = (rxode2IndNAllTimes_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
       rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
       rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      if (Rf_length(p) > 121) rxode2IndLinCmtIni = (rxode2IndLinCmtIni_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
       if (Rf_length(p) > 123) {
-        rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
         rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
         rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
       }
@@ -653,11 +654,11 @@ extern "C" {
         rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
         rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
         rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+        if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
         if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
-        if (Rf_length(p) > 134) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
         if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
         if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
-        if (Rf_length(p) > 137) rxode2AdjReserved137 = (rxode2AdjReserved137_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+        if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
         if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
         if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
       }
@@ -788,6 +789,7 @@ extern "C" {
   rxode2OpNumLinCarry_t rxode2OpNumLinCarry = NULL;     \
   rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
   rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
+  rxode2IndLinCmtIni_t rxode2IndLinCmtIni = NULL;       \
   rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
   rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
   rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
@@ -803,7 +805,6 @@ extern "C" {
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
   rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
   rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
-  rxode2AdjReserved137_t rxode2AdjReserved137 = NULL;   \
   rxode2AdjCheckSet_t rxode2AdjCheckSet = NULL;         \
   rxode2AdjCheckStat_t rxode2AdjCheckStat = NULL;       \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
