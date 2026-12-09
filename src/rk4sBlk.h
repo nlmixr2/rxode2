@@ -9,6 +9,7 @@
 #include <string>
 #include <cmath>
 #include <cstddef>
+#include "../inst/include/rxMemAlloc.h"
 
 extern int rxAdjBlkN, rxAdjBlkNb;   // set at model load (rxData.cpp); 0 = not a block layout
 
@@ -103,7 +104,7 @@ struct rk4sBlkPat {
   int n = 0, nb = 0, np = 0;
   std::vector<char> fc, fp;                     // nonzero seen
   std::vector<int> fxA, fxJ, cpRow, cpJ, cpB, fpRow, fpP, fpB;
-  void init(const rk4sBlkLay &l, int np_) { n = l.n; nb = l.nb; np = np_; fc.assign((size_t)n * nb * n, 0); fp.assign((size_t)n * nb * np, 0); }
+  void init(const rk4sBlkLay &l, int np_) { n = l.n; nb = l.nb; np = np_; rxMemAssign(adjointSweep, fc, (size_t)n * nb * n, 0); rxMemAssign(adjointSweep, fp, (size_t)n * nb * np, 0); }
   void add(const double *fcv, const double *fpv) {
     for (size_t i = 0; i < fc.size(); ++i) if (fcv[i] != 0.0) fc[i] = 1;
     for (size_t i = 0; i < fp.size(); ++i) if (fpv[i] != 0.0) fp[i] = 1;

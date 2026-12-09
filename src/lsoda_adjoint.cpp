@@ -2137,7 +2137,7 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
       }
     }
   }
-  h->lhsV.assign((size_t)mx + 1, 0.0);
+  rxMemAssign(adjointSweep, h->lhsV, (size_t)mx + 1, 0.0);
   h->ind = ind; h->lhsSave = ind->lhs;
   ind->lhs = h->lhsV.data();
   rxAdjLhsFn = rk4sSpHold::hook; rxAdjLhsCtx = h.get();
