@@ -172,7 +172,13 @@ rxTest({
           atol = 1e-10,
           rtol = 1e-10,
           hmin = if (.m == "rk4s") 0.001 else 0,
-          hmax = if (.m == "rk4s") NULL else if (.m == "ros4s") 0.025 else 0.1,
+          hmax = if (.m == "rk4s") {
+            NULL
+          } else if (.m == "ros4s") {
+            0.025
+          } else {
+            0.1
+          },
           ssAtol = 1e-13,
           ssRtol = 1e-13,
           maxSS = 50000
