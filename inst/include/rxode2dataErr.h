@@ -50,6 +50,8 @@
 #define rxExtErrEsTlSs        2
 // two switches at the same moving time that do not move together (_esMtJump())
 #define rxExtErrMtimeSame     4
+// the covariate slope of f() through a modeled alag() at second or third order (_esAmtDt())
+#define rxExtErrEsFSlope      8
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

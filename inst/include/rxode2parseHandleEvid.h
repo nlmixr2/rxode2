@@ -3509,6 +3509,8 @@ static inline int handle_evid(int evid, int neq,
                   for (int _p = 0; _p < _np; _p++) {
                     yp[_ns + _p * _ns + cmt] += _esDt * _esDLagT[cmt * _np + _p];
                   }
+                  // the higher orders do not carry the slope: refuse, not wrong numbers
+                  if (_rxEsNParam2 > 0) rxErrSetExt(ind, rxExtErrEsFSlope);
                 }
               }
               free(_esDLagT);

@@ -111,4 +111,15 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     assign("done", NULL, envir = rxode2:::.rxEsRereadWarned)
     expect_no_warning(rxSolve(.m, .p, .evr, rateAtDoseTime = TRUE))
   })
+  test_that("second order with the covariate slope through the lag is refused, not wrong", {
+    .txt <- paste0(.base, "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)")
+    .cs <- c("tf", "b", "tl")
+    .m2 <- rxode2(.txt, calcSens = .cs, calcSens2 = .cs)
+    expect_error(
+      suppressWarnings(rxSolve(.m2, .p, .ev, covsInterpolation = "linear")),
+      "could not solve the system"
+    )
+    # a step covariate has no slope: it solves
+    expect_no_warning(rxSolve(.m2, .p, .ev, covsInterpolation = "locf"))
+  })
 })
