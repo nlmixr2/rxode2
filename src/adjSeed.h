@@ -541,6 +541,12 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op);
   rxAdjAssign(cover, (size_t)nObs * nBase, 0.0);
   const rk4sAdjSt &A = rk4sAdj();
+  // no callback registered (a plain solve that reached the seeded sweep): the subject is declined, the
+  // pointer is never called
+  if (A.seedFn == NULL) {
+    rxSolveWarnPush(ind->id, "adjoint sensitivities declined: no seed callback is registered");
+    return false;
+  }
   return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
