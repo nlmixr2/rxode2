@@ -8356,6 +8356,7 @@ struct rk4sSsIc {
   // bioavailability of an ss bolus: dY_ss/dp gains sum_j (M^T)^j e_cmt * amtRaw *
   // dF[cmt] over j >= fFrom (rk4s: j = 0 is the dose record at the event step).
   int fFrom = 1, wsFCmt = -1; double wsFAmt = 0.0; rxAdjVec dFv;
+  std::vector<std::pair<int, double> > extraF;   // the other doses of a grouped ss bolus (a split dose's copies), same powers j
   // modeled rate()/dur() ss infusion in an explicit period: ON-phase forcing and
   // the ON->OFF transversality (the period analogue of rk4sBuildInfusMaps).
   // lagCmt >= 0: the period holds events of a lagged dose (its bolus, or its infusion's start and stop) whose times move with
@@ -8363,7 +8364,8 @@ struct rk4sSsIc {
   // f(after the event) - f(before it).
   struct SsForce { int cmt = -1; size_t onSteps = 0; double durMult = 0.0, offFac = 0.0,
                    dfFMult = 0.0, dfOFac = 0.0, dfFMult2 = 0.0; rxAdjVec dRate, dF;
-                   int lagCmt = -1; rxAdjVec dLag; std::vector<size_t> hookStep; std::vector<double> hookFd; };
+                   int lagCmt = -1; rxAdjVec dLag; std::vector<size_t> hookStep; std::vector<double> hookFd;
+                   std::vector<std::pair<int, double> > dfExtra; };   // dfExtra: more doses at the same boundary (their dF terms)
   SsForce wsFC; bool haveWsFC = false;                             // window-start period forcing
   bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv;  // continuous ss=1
   std::vector<double> Ybar, kbar, abar;                            // period-transpose scratch
@@ -8499,6 +8501,8 @@ struct rk4sSsIc {
     int rc = F.cmt;
     if (F.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.offFac*F.dRate[rc*np+p]*nu[rc];
     if (F.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfOFac*F.dF[rc*np+p]*nu[rc];
+    if (!F.dF.empty()) for (size_t q = 0; q < F.dfExtra.size(); ++q)
+      for (int p = 0; p < np; ++p) muAcc[p] += F.dfExtra[q].second*F.dF[F.dfExtra[q].first*np+p]*nu[F.dfExtra[q].first];
   }
   // the lag terms of the events at the boundary before step n
   void lagHooks(const SsForce &F, size_t n, const std::vector<double> &nu, std::vector<double> &muAcc) {
@@ -8538,6 +8542,8 @@ struct rk4sSsIc {
   void addFTerm(int j, int fCmt, double fAmt, const std::vector<double> &nu, std::vector<double> &muAcc) {
     if (fCmt < 0 || j < fFrom || dFv.empty()) return;
     for (int p = 0; p < np; ++p) muAcc[p] += fAmt*dFv[fCmt*np+p]*nu[fCmt];
+    if (fCmt == wsFCmt) for (size_t q = 0; q < extraF.size(); ++q)
+      for (int p = 0; p < np; ++p) muAcc[p] += extraF[q].second*dFv[extraF[q].first*np+p]*nu[extraF[q].first];
   }
   // materialize the fixed-point sensitivity (I-M)^{-1}B row-by-row (geometric series).
   template <class Tape, class V>
@@ -8624,14 +8630,15 @@ struct rk4sSsIc {
   // hookStep), whose times move with the lag.
   bool makeLagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, int cmt, size_t step,
                     double amtRaw, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd,
-                    std::vector<double> &Ascratch, SsForce &F) {
+                    std::vector<double> &Ascratch, SsForce &F, const std::vector<std::pair<int, double> > *doses = NULL) {
     if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return false;
     size_t st = std::min(step, R.nStep() - 1);
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[st*sN*nBase + i];
     calc_lhs(cSub, R.t0[st], Ascratch.data(), ind->lhs);
     F = SsForce(); F.cmt = cmt; F.onSteps = (amtRaw != 0.0) ? step : (size_t)-1;
-    if (amtRaw != 0.0 && op->adjDfOff >= 0) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = amtRaw; }
+    if (amtRaw != 0.0 && op->adjDfOff >= 0) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = amtRaw;
+      if (doses != NULL && doses->size() > 1) rxMemAssign(adjointSweep, F.dfExtra, doses->begin() + 1, doses->end()); }
     if (op->adjDlagOff >= 0) { F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
       rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np); }
     return true;
