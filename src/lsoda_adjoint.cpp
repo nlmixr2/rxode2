@@ -276,18 +276,26 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
+  // a dosing modifier's row (lsAdjPr reads them) out of range
+  bool badModRow(const rk4sAdjSt &As, const int *q) const {
+    const int j = q[0] - RXADJ_MROW;
+    return j / RXADJ_MSTEP > 3 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0;
+  }
+  // a dose / initial-condition row out of range
+  bool badDoseRow(const int *q) const {
+    return q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0;
+  }
   // the dose / initial-condition rows into ds; the number of states every call evaluates (-1: a row out of range)
   int jacDoseRows(const rk4sAdjSt &As) {
     int nUng = 0;   // the states every call evaluates come first
     for (size_t e = 0; e < As.h2.size() / 4; ++e) {
       const int *q = &As.h2[4 * e];
-      if (q[0] >= RXADJ_MROW) {   // the dosing modifiers' rows (lsAdjPr reads them), on request
-        const int j = q[0] - RXADJ_MROW;
-        if (j / RXADJ_MSTEP > 3 || j % RXADJ_MSTEP >= nB * (As.h2Nh + 3) || q[1] < nB || q[2] < q[1] || q[2] >= nB + As.h2Nh || q[3] < 0) return -1;
+      if (q[0] >= RXADJ_MROW) {   // the dosing modifiers' rows, on request
+        if (badModRow(As, q)) return -1;
         continue;
       }
       if (q[0] >= RXADJ_DROW) {
-        if (q[0] > RXADJ_DROW + 3 || q[1] < 0 || q[1] >= nB || q[2] < nB || q[2] >= nB + np || q[3] < 0) return -1;
+        if (badDoseRow(q)) return -1;
         ds.push_back({q[3], q[0] - RXADJ_DROW, q[1] * np + q[2] - nB});
       }
       if (q[0] < As.h2Nb || (q[0] >= RXADJ_DROW && q[0] < RXADJ_MROW)) nUng = std::max(nUng, q[3] + 1);
@@ -596,6 +604,12 @@ struct lsAdjPr {
       vOff[d + 1] = (int)vList.size();
     }
   }
+  // the pair directions apply: a supported dependence and every tangent a recorded state
+  static bool pairOk(const rk4sAdjSt &A, int nRec) {
+    if (A.pairNDir <= 0 || A.h2Nb <= 0 || !(A.h2Dep == 0 || A.h2Dep == 2 || A.h2Dep == 3)) return false;
+    for (int t : A.pairTan) if (t >= nRec) return false;
+    return true;
+  }
   bool init(const lsAdjSp &sp, int nRec) {
     const rk4sAdjSt &A = rk4sAdj();
     if (!sp.on || A.pairNBase != sp.nB || A.h2Nb < 0 || A.h2Nb > sp.nB) return false;
@@ -605,8 +619,7 @@ struct lsAdjPr {
     h2 = A.h2.data(); tan = A.pairTan.data();
     ranges(A);
     if (!rowsOk(A, sp.np)) return false;
-    bool prOk = A.pairNDir > 0 && A.h2Nb > 0 && (A.h2Dep == 0 || A.h2Dep == 2 || A.h2Dep == 3);
-    for (int t : A.pairTan) if (t >= nRec) prOk = false;
+    bool prOk = pairOk(A, nRec);
     gOn = A.pairSeedCover && (prOk || A.pairNDir <= 0);
     if (!prOk) return false;
     nDir = A.pairNDir; npr = rk4sPairN(nDir);

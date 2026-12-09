@@ -4066,13 +4066,25 @@ static thread_local std::vector<double> _adjSS2peak;
 // ss2: the added regimen's own steady state of an ss = 2 dose (the state is that plus what was there)
 struct lsSsSnap { int kind = 0, cmt = -1, idx = -1, ni = 2; bool ss2 = false; double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0; std::vector<double> y; };
 static thread_local std::vector<lsSsSnap> _lsSsAll;
+// the current infusion steady state's compartment, durations and rates into a snapshot
+static inline void lsSsSnapInf(lsSsSnap &S) {
+  S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2;
+}
+// the reversal's steady-state kind and period from the ss dose just handled
+static inline void lsAdjSsKindSet() {
+  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
+  else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
+    _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
+    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
+  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
+}
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
   if (_adjSS2 && (int)_adjSS2peak.size() >= n) {   // ss = 2: the regimen alone (ii2: a bolus's interval, from its record)
     lsSsSnap S;
     S.ss2 = true; S.kind = _adjSSinfKind == 2 ? 2 : 1; S.t = t; S.idx = rec; S.ni = ni;
-    if (_adjSSinfKind == 1) { S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2; }
+    if (_adjSSinfKind == 1) lsSsSnapInf(S);
     else if (_adjSSinfKind == 2) S.cmt = _adjSSinfCmt;
     else S.bolusIi = ii2;
     rxMemAssign(adjointSsState, S.y, _adjSS2peak.data(), _adjSS2peak.data() + n);
@@ -4081,7 +4093,7 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
     lsSsSnap S;
     S.kind = _adjSSbolusIi > 0.0 || _adjSSinfKind == 1 ? 1 : 2; S.t = t; S.idx = rec; S.ni = ni;
     if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
-    else { S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2; }
+    else lsSsSnapInf(S);
     rxMemAssign(adjointSsState, S.y, yp, yp + n);
     if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
   }
@@ -4090,11 +4102,7 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
     rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
     _lsSsIdx = rec; _lsSsNi = ni;
   }
-  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
-  else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
-    _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
-    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
-  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
+  lsAdjSsKindSet();
 }
 
 // steady-state infusion from the linear solution; returns 1 when it applies
