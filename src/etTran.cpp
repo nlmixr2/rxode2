@@ -3566,6 +3566,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
+      if (splitThis && j + splitN - 1 < (int)evid.size()) {
+        // a table that is already split (a translated table translated again) has the copies right behind their source: the
+        // directive is not applied a second time (it would dose the targets twice)
+        bool done = true;
+        for (int k = 1; k < splitN && done; ++k) {
+          int q = j + k, wq, cq, w100q, wIq, w0q;
+          getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
+          done = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && wIq == whIJ && w0q == wh0J;
+        }
+        if (done) splitThis = false;
+      }
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
       bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);

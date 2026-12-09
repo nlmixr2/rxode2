@@ -199,6 +199,20 @@ rxTest({
     .check(.infD, "eta.d", .ev, .pR, c("tcl", "tv", "tdur", "eta.d"), .t, kind = "infusion", multi = TRUE)
   })
 
+  test_that("the split expansion is applied once: a table translated again keeps its dose records", {
+    .z <- .zText(paste0(.oral, "\nf(depot) <- expit(tF + eta.F)"), "eta.F")
+    .m <- rxode2(.z$txt)
+    .tr <- function(x) {
+      as.data.frame(rxode2::etTrans(x, .m, addCmt = TRUE, dropUnits = TRUE, allTimeVar = TRUE, keepDosingOnly = FALSE))
+    }
+    .t1 <- .tr(as.data.frame(et(amt = 100, cmt = "depot") |> et(amt = 50, time = 4, cmt = "depot") |> et(c(1, 2, 6))))
+    .t2 <- .tr(.t1)
+    .d1 <- .t1[.t1$EVID >= 100, c("TIME", "EVID", "AMT", "CMT")]
+    .d2 <- .t2[.t2$EVID >= 100, c("TIME", "EVID", "AMT", "CMT")]
+    expect_gt(nrow(.d1), 2L)
+    expect_equal(.d2, .d1, ignore_attr = TRUE)
+  })
+
   test_that("no eta in f() or alag() adds nothing; the uncovered cases say why", {
     expect_identical(
       .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$lines,
