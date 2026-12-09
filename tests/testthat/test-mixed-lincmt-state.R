@@ -1,0 +1,42 @@
+test_that("a mixed linCmt() + ODE model reads the same linCmt amounts on every method", {
+  # The model's d/dt() uses the linCmt() central amount.  Every method must give
+  # that model the interval-start amount liblsoda/lsoda read (never memory
+  # beyond the ODE work vector), so they agree.
+  mod <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  e <- et(amt = 100, time = 0) |>
+    et(amt = 50, time = 18) |>
+    et(seq(0, 24, by = 1))
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  .sol <- function(meth) {
+    rxSolve(mod, p, e, method = meth, atol = 1e-10, rtol = 1e-10)
+  }
+  ref <- .sol("liblsoda")
+  expect_true(all(ref$eff[ref$time > 0] > 0.1))
+  for (meth in c("lsoda", "dop853", "dop5", "bs", "rk4", "ros4")) {
+    got <- .sol(meth)
+    expect_equal(got$eff, ref$eff, tolerance = 1e-5, info = meth)
+    expect_equal(got$cp, ref$cp, tolerance = 1e-8, info = meth)
+  }
+})
+
+test_that("in-model condition on a linCmt() amount agrees between dop853 and liblsoda", {
+  mod <- rxode2({
+    mtime(replaceAt) <- 12
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (cp - eff)
+    if (t >= replaceAt && t < replaceAt + 0.5 && depot > 0) {
+      replace(25, depot)
+    }
+  })
+  e <- et(amt = 100, time = 0) |>
+    et(amt = 50, time = 18) |>
+    et(seq(0, 24, by = 1))
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  ref <- rxSolve(mod, p, e, method = "liblsoda", atol = 1e-10, rtol = 1e-10)
+  got <- rxSolve(mod, p, e, method = "dop853", atol = 1e-10, rtol = 1e-10)
+  expect_equal(got$cp, ref$cp, tolerance = 1e-6)
+  expect_equal(got$eff, ref$eff, tolerance = 1e-6)
+})

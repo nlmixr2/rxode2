@@ -940,9 +940,53 @@ static void rxDydtSwapReset(void) {
   rxDydtLsodaSwap = NULL;
 }
 
+// A model with linCmt() compartments AND ODE states (numLin > 0, linOffset ODE
+// states first) reads the whole state vector, linCmt amounts included, whatever
+// the model uses them for.  liblsoda/lsoda integrate in the subject's own
+// full-length row, whose linCmt tail holds the amounts at the start of the
+// interval (ind->linCmtAlast, set by preSolve()).  Every other method steps a
+// work vector of the ODE states only, so the model read past its end: out of
+// bounds (heap-buffer-overflow in dop853's hinit and the boost/rk4s/implicit
+// stages) and, when the model uses such an amount, a wrong or non-reproducible
+// result.  A vector that is not one of the subject's full-length buffers is
+// completed here with the interval-start tail, the values liblsoda reads.
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+  if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
+  if (ind->solve != NULL && ind->n_all_times > 0) {
+    const double *lo = ind->solve;
+    const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
+    if (A >= lo && A < hi) return true;
+  }
+  return false;
+}
+
+static void dydtPadded(int *neq, double t, double *A, double *DADT) {
+  rx_solve *rx = &rx_global;
+  rx_solving_options *op = &op_global;
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  if (rxDydtFullVector(rx, ind, A)) {
+    dydt_global(neq, t, A, DADT);
+    return;
+  }
+  static thread_local std::vector<double> full;
+  const int nAll = op->neq, nOde = op->linOffset;
+  if ((int)full.size() < nAll) full.resize(nAll);
+  std::copy(A, A + nOde, full.begin());
+  if (ind->linCmtAlast != NULL) {
+    std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
+  } else {
+    std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
+  }
+  dydt_global(neq, t, full.data(), DADT);
+}
+
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
     rxDydtSwap(neq, t, A, DADT);
+    return;
+  }
+  if (op_global.numLin > 0 && op_global.linOffset > 0) {
+    dydtPadded(neq, t, A, DADT);
     return;
   }
   dydt_global(neq, t, A, DADT);
