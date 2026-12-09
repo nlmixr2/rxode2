@@ -138,9 +138,9 @@
       }
       .ek <- .d(.x$rd$e, .k)
       if (!.rxSEisZero(.ek) && .k %in% .x$dF) {
-        # the same eta in the bioavailability and in the rate or duration: the window is the source's, the copy infuses at r_T over it and
-        # at the stop gets the bolus f(T) A less what it infused (f(T) = F_k).  A modeled rate: r_T = R_k (absolute).  A modeled duration D:
-        # F A / D on the window moves by (A F_k - F A D_k / D) / D, so r_T = (F_k - F D_k / D) / D per unit amount.
+        # the same eta in the bioavailability and in the rate or duration: the window is the source's, the copy
+        # infuses at r_T over it and at the stop gets the bolus f(T) A less what it infused (f(T) = F_k).
+        # A modeled rate: r_T = R_k (absolute).  A modeled duration D: F A / D on the window moves by (A F_k - F A D_k / D) / D, so r_T = (F_k - F D_k / D) / D per unit amount.
         .Fk <- .d(.F, .k)
         .tg <- c(.tg, .t)
         .rT <- if (.x$rd$w == "rate") .ek else (.Fk - .F * .ek / .x$rd$e) / .x$rd$e
@@ -148,8 +148,8 @@
         next
       }
       if (.rxSEisZero(.ek)) {
-        # an eta in the bioavailability only: a modeled rate moves the stop with F (the copy is a bolus at the stop, f() only, the window is
-        # the source's); a modeled duration keeps the window, so F scales the infusion
+        # an eta in the bioavailability only: a modeled rate moves the stop with F (the copy is a bolus at the
+        # stop, f() only, the window is the source's); a modeled duration keeps the window, so F scales the infusion
         if (.k %in% .x$dF) {
           .Fk <- .d(.F, .k)
           .tg <- c(.tg, .t)

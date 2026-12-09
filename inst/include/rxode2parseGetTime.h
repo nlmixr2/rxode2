@@ -171,35 +171,20 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
   return getLaggedStartAtRecord(ind, oldIdx, t, yp);
 }
 
-// started: 1 when the modeled infusion's start runs, 0 while the timeline is
-// sorted
-static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started){
-  double t = getAllTimes(ind, idx);
-  double dur, amt;
-  // The duration and f cannot depend on state values; f() and dur() are read
-  // at the start's record, and alag() too with doseAtRecord
-  int oldIdx = ind->idx;
-  ind->idx = getDoseRecordIdx(ind, idx);
-  // the F-only / window-of-the-source copy (see updateRate()): f(), dur() and alag() are the source's; its own rate() is per unit raw amount
-  int oCmt = ind->cmt;
-  double iiS = getIi(ind, idx);
-  bool win = rxIiFOnly(iiS);
-  if (win) ind->cmt = rxIiSrc(iiS);
-  amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
-  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
-  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
-  ind->cmt = oCmt;
-  double rateT = (dur > 0) ? amt/dur : 0.0;
-  if (win) {
-    rateT = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, oCmt, getDose(ind, idx), t, yp) : 0.0;
-    if (ISNA(rateT) || rateT < 0.0) rateT = 0.0;
-  }
-  if (dur > 0) {
-    setDoseP1(ind, idx, -rateT);
-    setAllTimesP1(ind, idx, laggedStart + dur);
-  } else if (dur == 0 && ind->whI == EVIDF_MODEL_DUR_ON) {
+// Rate of the F-only / window-of-the-source copy at record idx (see updateRate()):
+// its own rate() per unit raw amount, 0 when it has none
+static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
+                                      double iiS, double t, double *yp) {
+  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
+  return (ISNA(r) || r < 0.0) ? 0.0 : r;
+}
+
+// A modeled duration <= 0 at record idx: a zero duration while sorting gives a
+// zero-length window; otherwise the error is flagged
+static inline void updateDurNonPositive(int idx, rx_solving_options_ind *ind, double dur,
+                                        double laggedStart) {
+  if (dur == 0 && ind->whI == EVIDF_MODEL_DUR_ON) {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-    rx_solving_options *op = (ind->op ? ind->op : &op_global);
     if (rx->needSort & needSortDur) {
       setDoseP1(ind, idx, 0.0);
       setAllTimesP1(ind, idx, laggedStart);
@@ -225,6 +210,33 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
         return;
       }
     }
+  }
+}
+
+// started: 1 when the modeled infusion's start runs, 0 while the timeline is
+// sorted
+static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started){
+  double t = getAllTimes(ind, idx);
+  double dur, amt;
+  // The duration and f cannot depend on state values; f() and dur() are read
+  // at the start's record, and alag() too with doseAtRecord
+  int oldIdx = ind->idx;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  // the F-only / window-of-the-source copy (see updateRate()): f(), dur() and alag() are the source's; its own rate() is per unit raw amount
+  int oCmt = ind->cmt;
+  double iiS = getIi(ind, idx);
+  bool win = rxIiFOnly(iiS);
+  if (win) ind->cmt = rxIiSrc(iiS);
+  amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
+  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->cmt = oCmt;
+  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
+  if (dur > 0) {
+    setDoseP1(ind, idx, -rateT);
+    setAllTimesP1(ind, idx, laggedStart + dur);
+  } else {
+    updateDurNonPositive(idx, ind, dur, laggedStart);
   }
 }
 
