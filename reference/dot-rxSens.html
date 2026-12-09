@@ -167,7 +167,11 @@ unordered pair of <code>vars2</code> once (<code>p</code> before <code>q</code> 
 alag/F/rate/dur or mtime()).  The second-order
 sensitivity is symmetric (<code>S_pq == S_qp</code>), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
-delay models.</p></dd>
+delay models.
+With <code>vars3</code>, <code>vars2</code> and <code>vars3</code> the same parameters (a subset of <code>vars</code>):
+each unordered triple is built once, for <code>pa</code> before <code>pb</code> before <code>pc</code> among
+<code>vars2</code> (a <code>pa</code> outside <code>vars2</code> is kept with <code>pb</code> before <code>pc</code>); it reads
+only the second-order states the symmetric second-order grid keeps.</p></dd>
 
 
 <dt id="arg-prune">prune<a class="anchor" aria-label="anchor" href="#arg-prune"></a></dt>
