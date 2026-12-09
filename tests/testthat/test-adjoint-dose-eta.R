@@ -291,15 +291,34 @@ rxTest({
     .check(.fl, c("eta.F", "eta.lag"), .ev2, .pOral, c("tka", "tF", "tlag", "eta.F", "eta.lag"), .t2, fwdTan = FALSE)
   })
 
+  test_that("an eta in the lag of a fixed infusion: the tangent gets a bolus at the start and the opposite one at the stop", {
+    .base <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      alag(cent) <- exp(tlag + eta.lag)
+    "
+    .p <- c(tcl = -1, tv = 1, tlag = -0.3, eta.lag = 0.1)
+    .t <- c(0.4, 0.9, 1.3, 2.1, 3.3, 4.4, 6.2, 7.5, 9.3, 12.1)
+    .ev <- et(amt = 100, cmt = "cent", dur = 2) |> et(amt = 50, time = 6, cmt = "cent", dur = 3) |> et(.t)
+    .check(.base, "eta.lag", .ev, .p, c("tcl", "tlag", "eta.lag"), .t, kind = "infusion", multi = TRUE)
+    .ev2 <- et(amt = 100, cmt = "cent", rate = 40, ii = 8, addl = 1) |> et(.t)
+    .check(.base, "eta.lag", .ev2, .p, c("tcl", "tlag", "eta.lag"), .t, kind = "infusion")
+  })
+
   test_that("no eta in f() or alag() adds nothing; the uncovered cases say why", {
     expect_identical(
       .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$lines,
       character(0)
     )
     expect_null(.rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$why)
-    # a lag with an infusion
+    # a lag with an infusion together with a modeled F is still declined
     expect_match(
-      .rxAdjointDoseTangents(paste0(.inf, "\nalag(cent) <- exp(tlag + eta.lag)"), "eta.lag", .tan, "infusion")$why,
+      .rxAdjointDoseTangents(
+        paste0(.inf, "\nalag(cent) <- exp(tlag + eta.lag)"),
+        c("eta.lag", "eta.F"),
+        .tan,
+        "infusion"
+      )$why,
       "lag of an infusion"
     )
     # etas in the bioavailability of two compartments

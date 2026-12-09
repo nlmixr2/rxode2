@@ -81,7 +81,38 @@
   }
   if (kind == "infusion") {
     if (.hasL) {
-      return(.no("an eta in the lag of an infusion"))
+      # start and stop of a FIXED infusion move together with the lag L: d/deta_k of R 1[t0 + L, t0 + L + D) is -R L_k at the start and
+      # +R L_k at the stop: the tangent state gets the start and the stop record as boluses (of the rate, minus the rate) with
+      # f(T) = -L_k and the same lag (etTran turns the copies of a rx_as_* state that declares alag() and f() into boluses)
+      if (
+        length(.x$dF) ||
+          length(.x$rd) ||
+          any(vapply(
+            .st,
+            function(.s) {
+              inherits(.get(paste0("rx_rate_", .s, "_")), "Basic") ||
+                inherits(.get(paste0("rx_dur_", .s, "_")), "Basic")
+            },
+            logical(1)
+          ))
+      ) {
+        return(.no("an eta in the lag of an infusion together with a modeled F, rate or duration"))
+      }
+      .lines <- character(0)
+      .tg <- character(0)
+      for (.k in dirs) {
+        .t <- tangent(.c, .k)
+        if (is.na(.t)) {
+          return(.no("a tangent state of the dose jump is not in the model"))
+        }
+        .lk <- .d(.x$lag, .k)
+        if (.rxSEisZero(.lk)) {
+          next
+        }
+        .tg <- c(.tg, .t)
+        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.lk)), sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
+      }
+      return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
     }
     for (.s in .st) {
       if (

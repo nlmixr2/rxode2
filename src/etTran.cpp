@@ -1735,6 +1735,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   // an adjoint tangent copy of a moving infusion window: the state is named rx_as_<state>_<eta> and declares BOTH rate() and dur()
   // (a user's own model may declare both for one compartment; only a tangent state is marked)
+  // an adjoint tangent copy of a LAGGED fixed infusion: the state is named rx_as_*, declares alag() and f() (and no rate() / dur()): its
+  // copies of the start and stop records are boluses (the input derivative of a moving window is a bolus at each end)
+  auto tangentLagBolus = [&](int cmt0) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!((statePropSplit[cmt0] & 4) && (statePropSplit[cmt0] & 2)) || (statePropSplit[cmt0] & (8 | 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
   auto tangentNetZero = [&](int cmt0) {   // cmt0: 0-based compartment
     if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
     if (!((statePropSplit[cmt0] & 8) && (statePropSplit[cmt0] & 16))) return false;
@@ -3689,6 +3698,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // a phantom source keeps the phantom copy on itself; the other
           // targets are ordinary boluses
           pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
+        } else if (splitKind == 1 && whIJ != 0 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(curCmt - 1)) {
+          // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the tangent state
+          int c0 = curCmt - 1;
+          pushRow(((c0 / 100) * 100000) + 0 * 10000 + ((c0 % 100) + 1) * 100 + wh0J);
         } else {
           pushRow(_rxEncodeEventCmt(evid[j], curCmt));
         }
