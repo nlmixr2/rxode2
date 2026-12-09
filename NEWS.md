@@ -2,6 +2,7 @@
 
 ## New features
 
+- The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
   sensitivities for a subset of the first-order directions, each unordered pair stored once); a
   model with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()` keeps the full grid for a proper subset.
