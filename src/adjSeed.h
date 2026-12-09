@@ -90,6 +90,9 @@ static inline bool rk4sSeedActive() {
   return A.seedKFn != NULL || (A.seedFn != NULL && A.seedOut != NULL);
 }
 
+// Test hook: is a seed callback registered (process-global state, or this thread's own)?
+extern "C" SEXP _rxode2_rxAdjSeedRegistered(void) { return Rf_ScalarLogical(rk4sSeedActive()); }
+
 // VJP companion (.rxAdjointVjpModel): its dydt at (Y, v, 0) gives (J^T v, F_p^T v)
 static std::atomic<long> _rxAdjVjpUsed(0);   // subjects reversed through the companion
 extern "C" int rxDydtForceN(void);
@@ -557,6 +560,12 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op);
   rxAdjAssign(cover, (size_t)nObs * nBase, 0.0);
   const rk4sAdjSt &A = rk4sAdj();
+  // no callback registered (a plain solve that reached the seeded sweep): the subject is declined, the
+  // pointer is never called
+  if (A.seedFn == NULL) {
+    rxSolveWarnPush(ind->id, "adjoint sensitivities declined: no seed callback is registered");
+    return false;
+  }
   return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
