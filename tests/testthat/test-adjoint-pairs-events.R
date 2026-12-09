@@ -174,9 +174,10 @@ rxTest({
     ecl = c(-0.05, 0.15, 0.1)
   )
   # three subjects: the record at, between and before observations, and repeated
-  .ev3 <- function(rec) {
+  # (`at`: the records' times per subject; the default has none at a subject's last observation)
+  .ev3 <- function(rec, at = list(c(4, 12), 3, c(0.5, 7))) {
     .tm <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
-    .at <- list(c(4, 12), 3, c(0.5, 7))
+    .at <- at
     do.call(rbind, lapply(1:3, function(.i) {
       .d <- as.data.frame(et(amt = 100, cmt = "depot") |> et(.tm[[.i]]))
       .d <- .d[, c("time", "evid", "amt", "cmt")]
@@ -221,6 +222,12 @@ rxTest({
     # 1 and 4 threads: identical
     .r4 <- .run(.M, .p3, .evB, cores = 4L)
     expect_identical(.r4$pair, .r$pair)
+    # at the last observation's time (no solver segment opens after it)
+    .evL <- .ev3(
+      function(t) data.frame(time = t, evid = c(6, 5), amt = c(0.6, 20), cmt = c("central", "depot")),
+      at = list(16, 14, 20)
+    )
+    .expectPairs(.run(.M, .p3, .evL))
   })
 
   test_that("steady-state doses (ss = 1 bolus, infusion, continuous infusion): the period's pair quadrature", {
@@ -254,6 +261,11 @@ rxTest({
     # continuous infusion (amt = 0, rate > 0)
     .evC <- .mkEv(function(.i) et(amt = 0, rate = c(10, 5, 20)[.i], cmt = "central", ss = 1))
     .expectPairs(.run(.M, .p3, .evC))
+    # a steady-state dose at the last observation's time
+    .evL <- .mkEv(function(.i) {
+      et(amt = 50, cmt = "depot") |> et(time = c(16, 14, 20)[.i], amt = 100, cmt = "depot", ii = 12, ss = 1)
+    })
+    .expectPairs(.run(.M, .p3, .evL))
     # several steady states in one subject, each with its own regimen: bolus, then infusion, then continuous
     .evM <- .mkEv(function(.i) {
       et(amt = 100, cmt = "depot", ii = 12, ss = 1) |>
@@ -275,6 +287,9 @@ rxTest({
     .expectPairs(.r)
     .r4 <- .run(.M, .p3, .ev, cores = 4L)
     expect_identical(.r4$pair, .r$pair)
+    # at the last observation's time
+    .evL <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"), at = list(16, 14, 20))
+    .expectPairs(.run(.M, .p3, .evL))
     # a replace record sets the compartment to F amt: the same term
     .evP <- .ev3(function(t) data.frame(time = t, evid = 5, amt = 30, cmt = "depot"))
     .expectPairs(.run(.M, .p3, .evP))
