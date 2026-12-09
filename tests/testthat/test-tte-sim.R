@@ -54,6 +54,35 @@ rxTest({
     expect_equal(.s1$sim, .s$sim)
   })
 
+  test_that(".rxTteSimSolve() simulates a ui with its compiled model (#2210)", {
+    f <- function() {
+      ini({
+        lh <- log(0.05)
+        eta.h ~ 0.01
+      })
+      model({
+        haz <- exp(lh + eta.h)
+        ev ~ tte(haz, maxEventNumber = 1)
+      })
+    }
+    .ui <- f()
+    .m <- .ui$simulationModel
+    .d <- et(c(0, 20)) |> et(id = 1:200)
+    .s <- withr::with_seed(
+      5,
+      as.data.frame(.rxTteSimSolve(
+        .ui,
+        list(.m, params = c(lh = log(0.05)), events = .d, omega = lotri::lotri(eta.h ~ 0.01), nStud = 2)
+      ))
+    )
+    for (.k in 1:2) {
+      .ev <- .s[.s$sim.id == .k & .s$sim == 1, ]
+      expect_equal(nrow(.ev) / 200, 1 - exp(-1), tolerance = 0.15)
+    }
+    # the configuration does not outlive the solve
+    expect_equal(nrow(as.data.frame(rxSolve(.m, params = c(lh = log(0.05), eta.h = 0), events = .d))), 400L)
+  })
+
   test_that("tte() event times invert the cumulative hazard", {
     f <- function() {
       ini({

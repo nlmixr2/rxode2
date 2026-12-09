@@ -76,7 +76,7 @@ static void rxTteAlloc(rx_solve *rx) {
 }
 
 // Point the subject at its own copy of the records (a re-solve restarts
-// from the shared originals)
+// from the originals)
 static void rxTteOwnRecords(rx_solving_options_ind *ind, int subj) {
   if (subj < 0 || (size_t)subj >= _rxTteRec.size()) return;
   rxTteRecords &r = _rxTteRec[subj];
@@ -114,7 +114,7 @@ static void rxTteReset(rxTteState *st, int subj, int k) {
 // Widen an endpoint's observation window to cover record r
 static void rxTteWindowRecord(rx_solving_options_ind *ind, int subj, int r) {
   int k;
-  int role = rxTteRole(ind->dv[r], &k);
+  int role = rxTteRoleAt(ind, r, &k);
   rxTteState *st = role == 0 ? NULL : rxTteGet(subj, k);
   if (st == NULL || role == RXTTE_EVENT || role == RXTTE_USED ||
       role == RXTTE_DATA) return;
@@ -126,6 +126,16 @@ static void rxTteWindowRecord(rx_solving_options_ind *ind, int subj, int r) {
   }
 }
 
+// Before the subject is initialized (and its records sorted): its own copy
+// of the records, restored to the originals
+void rxTteSubjectRecords(rx_solving_options_ind *ind, int subj) {
+  if (_rxTteEps.empty()) return;
+  rx_solve *rx = getRxSolve2_();
+#pragma omp critical(rxTteAllocCrit)
+  rxTteAlloc(rx);
+  rxTteOwnRecords(ind, subj);
+}
+
 void rxTteSubjectInit(rx_solving_options_ind *ind, int subj) {
   if (_rxTteEps.empty()) return;
   rx_solve *rx = getRxSolve2_();
@@ -135,7 +145,6 @@ void rxTteSubjectInit(rx_solving_options_ind *ind, int subj) {
     rxTteState *st = rxTteGet(subj, k);
     if (st != NULL) rxTteReset(st, subj, k);
   }
-  rxTteOwnRecords(ind, subj);
   for (int r = 0; r < ind->n_all_times; r++) rxTteWindowRecord(ind, subj, r);
 }
 
@@ -162,7 +171,7 @@ void rxTteSetDone(int subj, int k) {
 void rxTteSubjectFinish(rx_solving_options_ind *ind) {
   for (int r = 0; r < ind->n_all_times; r++) {
     int k;
-    int role = rxTteRole(ind->dv[r], &k);
+    int role = rxTteRoleAt(ind, r, &k);
     if (role == RXTTE_FREE || role == RXTTE_USED || role == RXTTE_DATA ||
         role == RXTTE_ORIGIN) ind->evid[r] = 9;
   }
