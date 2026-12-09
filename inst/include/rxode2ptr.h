@@ -150,6 +150,13 @@ extern "C" {
                               t_dydt c_dydt, t_update_inis u_inis, int jt);
   extern ind_solve_t ind_solve;
 
+  // ind_solve() with the model's own dosing-modifier functions and output function (see rx_peer_fns);
+  // NULL `peer` is ind_solve().  Slot RXODE2_PEER_SOLVE_SLOT of the pointer table.
+  typedef void (*ind_solve_peer_t)(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
+                                   t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                                   t_dydt c_dydt, t_update_inis u_inis, int jt, const rx_peer_fns *peer);
+  extern ind_solve_peer_t ind_solve_peer;
+
   typedef double (*getTime_t)(int idx, rx_solving_options_ind *ind);
   extern getTime_t getTime;
 
@@ -652,6 +659,8 @@ extern "C" {
         if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
         if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
         if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+        if (Rf_length(p) > RXODE2_PEER_SOLVE_SLOT && VECTOR_ELT(p, RXODE2_PEER_SOLVE_SLOT) != R_NilValue)
+          ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, RXODE2_PEER_SOLVE_SLOT));
       }
     }
     return R_NilValue;
@@ -796,6 +805,7 @@ extern "C" {
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
   rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
   rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
+  ind_solve_peer_t ind_solve_peer = NULL;               \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

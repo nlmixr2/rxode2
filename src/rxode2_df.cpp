@@ -54,7 +54,7 @@ using namespace arma;
 #include "rxData.h"
 
 extern t_update_inis update_inis;
-extern t_calc_lhs calc_lhs;
+extern void calc_lhs(int cSub, double t, double *A, double *lhs);
 extern "C" uint32_t getRxLastSeed(void);
 extern "C" void setSeedEngLhs(uint32_t seed0, int solveid);
 

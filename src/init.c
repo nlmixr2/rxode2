@@ -422,6 +422,9 @@ int par_progress(int c, int n, int d, int cores, clock_t t0, int stop);
 void ind_solve(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
                t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                t_dydt c_dydt, t_update_inis u_inis, int jt);
+void ind_solve_peer(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
+                    t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                    t_dydt c_dydt, t_update_inis u_inis, int jt, const rx_peer_fns *peer);
 void par_solve(rx_solve *rx);
 int isRstudio(void);
 
@@ -766,8 +769,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjJacSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJacSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjJac2SetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJac2Set, R_NilValue, R_NilValue));
   SEXP rxode2AdjKnownRowsPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKnownRows, R_NilValue, R_NilValue));
+  SEXP rxode2IndSolvePeerPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&ind_solve_peer, R_NilValue, R_NilValue));
 
-#define nVec 138
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 1)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -907,6 +911,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
   SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
   SET_VECTOR_ELT(ret, 137, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1055,6 +1060,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
   SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
   SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjJacSet"));
+  SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT, Rf_mkChar("rxode2IndSolvePeer"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1491,6 +1497,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "par_progress", (DL_FUNC) &par_progress);
   R_RegisterCCallable("rxode2", "isRstudio", (DL_FUNC) &isRstudio);
   R_RegisterCCallable("rxode2", "ind_solve", (DL_FUNC) &ind_solve);
+  R_RegisterCCallable("rxode2", "ind_solve_peer", (DL_FUNC) &ind_solve_peer);
   R_RegisterCCallable("rxode2", "par_solve", (DL_FUNC) &par_solve);
   R_RegisterCCallable("rxode2", "_update_par_ptr", (DL_FUNC) &_update_par_ptr);
   R_RegisterCCallable("rxode2", "_update_par_ptr_rd", (DL_FUNC) &_update_par_ptr_rd);

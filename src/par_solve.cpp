@@ -932,11 +932,21 @@ static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
 static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
+// ind_solve_peer(): the output function and the dosing-modifier table of the model being solved when that
+// is not the installed one.  rxPeerFnsTls is read by iniSubject() (par_solve.h) for the subject's ind->fns.
+// thread_local, like the dydt switch: another thread's solve of another model is not touched.
+static thread_local t_calc_lhs rxCalcLhsSwap = NULL;
+thread_local rx_fn_pointers *rxPeerFnsTls = NULL;
+// the lhs row of a peer wider than the pool's, read by _setIndPointersByThread() (rxData.cpp)
+thread_local double *rxPeerLhsTls = NULL;
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
   rxDydtLlsSwap = NULL;
+  rxCalcLhsSwap = NULL;
+  rxPeerFnsTls = NULL;
+  rxPeerLhsTls = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -968,7 +978,19 @@ t_calc_jac calc_jac = NULL;
 int rxRos4BlkN = 0;
 int rxRos4BlkMax = 0;
 
-t_calc_lhs calc_lhs = NULL;
+t_calc_lhs calc_lhs_global = NULL;   // the installed model's per-record output function
+
+// The per-record output function (updateSolve's firing point of evid_(), the steady-state, adjoint and
+// dense-output replays all call it by this name).  ind_solve_peer() routes it to the model that is being
+// solved when that is not the installed one; the switch is thread_local, so another thread's solve of
+// another model is not touched.
+void calc_lhs(int cSub, double t, double *A, double *lhs) {
+  if (rxCalcLhsSwap != NULL) {
+    rxCalcLhsSwap(cSub, t, A, lhs);
+    return;
+  }
+  calc_lhs_global(cSub, t, A, lhs);
+}
 
 // Event ("jump") sensitivities: model-generated total-derivative functions for
 // the modeled alag / F fractions (resolved by name from the model lib, like
@@ -1964,7 +1986,7 @@ void rxUpdateFuns(SEXP trans){
     global_jt = 2;
     global_mf = 22;
   }
-  calc_lhs =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
+  calc_lhs_global =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
   dydt_global =(t_dydt) R_GetCCallable(lib, s_dydt);
   calc_jac =(t_calc_jac) R_GetCCallable(lib, s_calc_jac);
   // Event ("jump") sensitivity helpers: names are <prefix>dLag / <prefix>dF.
@@ -2060,7 +2082,7 @@ void rxUpdateFuns(SEXP trans){
 }
 
 extern "C" void rxClearFuns(){
-  calc_lhs		= NULL;
+  calc_lhs_global	= NULL;
   dydt_global		= NULL;
   calc_jac		= NULL;
   update_inis		= NULL;
@@ -10595,7 +10617,12 @@ static inline int rxEsIsForeign(t_dydt c_dydt) {
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
-extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
+static void ind_solve_impl(rx_solve *rx, unsigned int cid,
+                           t_dydt_liblsoda dydt_lls,
+                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                           t_dydt c_dydt, t_update_inis u_inis,
+                           int jt, const rx_peer_fns *peer);
+static void ind_solve_swap(rx_solve *rx, unsigned int cid,
                           t_dydt_liblsoda dydt_lls,
                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                           t_dydt c_dydt, t_update_inis u_inis,
@@ -10633,6 +10660,79 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
+}
+
+// The lhs row of a peer wider than the pool's: ind_solve_peer() points ind->lhs at a per-thread buffer
+// of the peer's width for the solve.  A buffer is replaced by a larger one, never freed, so a pointer an
+// error exit left in ind->lhs stays valid.
+static double *rxPeerLhsBuf(int n) {
+  static thread_local double *buf = NULL;
+  static thread_local int bufN = 0;
+  if (n > bufN) {
+    buf = (double*) calloc((size_t)n, sizeof(double));
+    bufN = buf == NULL ? 0 : n;
+  }
+  return buf;
+}
+
+// ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
+// Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
+// function are the peer's own for this subject's solve and put back after it; a nested call always
+// sets all of them, so it never inherits the outer call's model.
+static void ind_solve_impl(rx_solve *rx, unsigned int cid,
+                           t_dydt_liblsoda dydt_lls,
+                           t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                           t_dydt c_dydt, t_update_inis u_inis,
+                           int jt, const rx_peer_fns *peer) {
+  rx_solving_options_ind *ind = &(rx->subjects[cid]);
+  rx_fn_pointers *prevTab = rxPeerFnsTls;
+  t_calc_lhs prevLhs = rxCalcLhsSwap;
+  double *prevLhsRow = ind->lhs;
+  double *prevLhsTls = rxPeerLhsTls;
+  static thread_local rx_fn_pointers tab;
+  if (peer != NULL) {
+    tab = rx->fns;
+    if (peer->fns.f != NULL) tab.f = peer->fns.f;
+    if (peer->fns.lag != NULL) tab.lag = peer->fns.lag;
+    if (peer->fns.rate != NULL) tab.rate = peer->fns.rate;
+    if (peer->fns.dur != NULL) tab.dur = peer->fns.dur;
+    if (peer->fns.mtime != NULL) tab.mtime = peer->fns.mtime;
+    rxPeerFnsTls = &tab;
+    rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
+    if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
+      double *w = rxPeerLhsBuf(peer->nlhs);
+      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; }
+    } else {
+      rxPeerLhsTls = NULL;
+    }
+  } else {
+    rxPeerFnsTls = NULL;
+    rxCalcLhsSwap = NULL;
+    rxPeerLhsTls = NULL;
+  }
+  ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
+  ind_solve_swap(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  rxPeerFnsTls = prevTab;
+  rxCalcLhsSwap = prevLhs;
+  rxPeerLhsTls = prevLhsTls;
+  ind->lhs = prevLhsRow;
+  ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
+}
+
+extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
+                          t_dydt_liblsoda dydt_lls,
+                          t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                          t_dydt c_dydt, t_update_inis u_inis,
+                          int jt) {
+  ind_solve_impl(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt, NULL);
+}
+
+extern "C" void ind_solve_peer(rx_solve *rx, unsigned int cid,
+                               t_dydt_liblsoda dydt_lls,
+                               t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                               t_dydt c_dydt, t_update_inis u_inis,
+                               int jt, const rx_peer_fns *peer) {
+  ind_solve_impl(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt, peer);
 }
 
 extern "C" void setRxThreadId(int id);

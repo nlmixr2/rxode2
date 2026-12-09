@@ -1988,6 +1988,8 @@ extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
   return ind->linCmtIni;
 }
 
+extern thread_local double *rxPeerLhsTls;
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
@@ -2060,7 +2062,8 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
     ind->timeThread = _globals.timeThread + rx->maxAllTimes*t;
   }
   ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*t;
-  ind->lhs = _globals.glhs+op->nlhs*t;
+  // a peer wider than the pool is solved on its own lhs row (ind_solve_peer(), par_solve.cpp)
+  ind->lhs = rxPeerLhsTls != NULL ? rxPeerLhsTls : _globals.glhs+op->nlhs*t;
   rxSubjConstPoint(ind, rx->nSubjConst, t);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
