@@ -780,7 +780,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       // an ss = 2 dose adds the added regimen's steady state to the state (type 9)
       if ((_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
-        evs.push_back({9, _cmt, 1.0, 0.0, 0.0});
+        bool has9 = false;   // (a grouped ss = 2 dose: one record per compartment, one state jump)
+        for (size_t q = 0; q < evs.size(); ++q) has9 = has9 || evs[q].type == 9;
+        if (!has9) evs.push_back({9, _cmt, 1.0, 0.0, 0.0});
         continue;
       }
       if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SS2) continue;   // an ss record into a lagged compartment (SS0) is not itself a dose: its plain record carries the lag
