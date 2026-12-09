@@ -20,7 +20,6 @@
 #include "timsort.h"
 #include "strncmpi.h"
 #include "../inst/include/needSortDefines.h"
-#include "../inst/include/rxMemAlloc.h"
 #define SORT gfx::timsort
 
 #define min2( a , b )  ( (a) < (b) ? (a) : (b) )
@@ -1078,46 +1077,70 @@ struct etTransObsWelford {
 
 // Observations per subject overall and per endpoint (observation cmt); an
 // endpoint only counts the subjects with at least one of its observations.
+// Endpoints are kept in a short slot list (no table indexed by cmt), so an
+// arbitrary cmt number costs one slot.
 struct etTransObsDensity {
   etTransObsWelford all;
-  std::vector<etTransObsWelford> byCmt;
-  std::vector<int> curCmt;
-  std::vector<int> touched;
-  int cur = 0;
+  std::vector<int> cmts;                // endpoint cmt of each slot
+  std::vector<int> cnt;                 // current subject's count per slot
+  std::vector<etTransObsWelford> stat;  // per-slot Welford accumulator
+  std::vector<int> touched;             // slots seen for the current subject
+  int cur = 0, last = -1;
   void obs(int cmt) {
     cur++;
     if (cmt < 1) return;
-    if (cmt >= (int)curCmt.size()) {
-      // one slot per observed compartment: does not scale with the data
-      rxMemResize(fixed, curCmt, cmt + 1, 0);
-      rxMemResize(fixed, byCmt, cmt + 1);
+    int s = last;
+    if (s < 0 || cmts[s] != cmt) {
+      s = -1;
+      for (int k = 0; k < (int)cmts.size(); ++k) {
+        if (cmts[k] == cmt) { s = k; break; }
+      }
+      if (s < 0) {
+        s = (int)cmts.size();
+        cmts.push_back(cmt);
+        cnt.push_back(0);
+        stat.push_back(etTransObsWelford());
+      }
+      last = s;
     }
-    if (curCmt[cmt]++ == 0) touched.push_back(cmt);
+    if (cnt[s]++ == 0) touched.push_back(s);
   }
   void endSubject(double w) {
     all.add(cur, w);
     cur = 0;
-    for (int c : touched) {
-      byCmt[c].add(curCmt[c], w);
-      curCmt[c] = 0;
+    for (int s : touched) {
+      stat[s].add(cnt[s], w);
+      cnt[s] = 0;
     }
     touched.clear();
   }
-  // data.frame(cmt, nid, mean, sd) of the endpoints that were observed
-  List byCmtDf() const {
-    std::vector<int> cmt;
-    std::vector<double> nid, mean, sd;
-    for (int c = 1; c < (int)byCmt.size(); ++c) {
-      if (byCmt[c].n <= 0.0) continue;
-      cmt.push_back(c);
-      nid.push_back(byCmt[c].n);
-      mean.push_back(byCmt[c].mean);
-      sd.push_back(byCmt[c].sd());
+  // data.frame(endpoint, cmt, nid, mean, sd) of the observed endpoints, by cmt;
+  // `names` are the compartment names (cmt 1 first)
+  List byCmtDf(const CharacterVector& names) const {
+    int n = (int)cmts.size();
+    std::vector<int> ord(n);
+    for (int k = 0; k < n; ++k) ord[k] = k;
+    std::sort(ord.begin(), ord.end(),
+              [this](int a, int b) { return cmts[a] < cmts[b]; });
+    CharacterVector endpoint(n);
+    IntegerVector cmt(n);
+    NumericVector nid(n), mean(n), sd(n);
+    for (int k = 0; k < n; ++k) {
+      int s = ord[k];
+      cmt[k] = cmts[s];
+      if (cmts[s] <= names.size()) {
+        endpoint[k] = names[cmts[s] - 1];
+      } else {
+        endpoint[k] = NA_STRING;
+      }
+      nid[k] = stat[s].n;
+      mean[k] = stat[s].mean;
+      sd[k] = stat[s].sd();
     }
-    List ret = List::create(_["cmt"] = wrap(cmt), _["nid"] = wrap(nid),
-                            _["mean"] = wrap(mean), _["sd"] = wrap(sd));
+    List ret = List::create(_["endpoint"] = endpoint, _["cmt"] = cmt,
+                            _["nid"] = nid, _["mean"] = mean, _["sd"] = sd);
     ret.attr("class") = "data.frame";
-    ret.attr("row.names") = IntegerVector::create(NA_INTEGER, -(int)cmt.size());
+    ret.attr("row.names") = IntegerVector::create(NA_INTEGER, -n);
     return ret;
   }
 };
@@ -4669,7 +4692,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   Rf_setAttrib(lst1F, R_ClassSymbol, wrap("data.frame"));
   Rf_setAttrib(lst1F, R_RowNamesSymbol,
                IntegerVector::create(NA_INTEGER, -nid));
-  List e(34);
+  List e(35);
   RxTransNames;
   e[RxTrans_ndose] = IntegerVector::create(ndose);
   e[RxTrans_nobs]  = IntegerVector::create(nobs);
@@ -4733,7 +4756,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   e[RxTrans_mixUnif] = mixUnif;
   e[RxTrans_nobsMean] = obsD.all.mean;
   e[RxTrans_nobsSd] = obsD.all.sd();
-  e[RxTrans_nobsCmt] = obsD.byCmtDf();
+  e[RxTrans_nobsCmt] = obsD.byCmtDf(Rf_isNull(cmtInfo) ? state
+                                     : as<CharacterVector>(cmtInfo));
+  e[RxTrans_nobsN] = obsD.all.n;
   Rf_setAttrib(e, R_ClassSymbol, wrap("rxHidden"));
   cls.attr(".rxode2.lst") = e;
   tmp = lstF[0];

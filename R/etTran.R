@@ -337,7 +337,11 @@ etTrans <- function(
 
 # "sparse", "mixed" or "rich" from the mean and sd of observations per subject
 .rxSparseRichType <- function(mean, sd, sparse) {
-  ifelse(mean < sparse, "sparse", ifelse(mean - sd < sparse, "mixed", "rich"))
+  as.character(ifelse(
+    mean < sparse,
+    "sparse",
+    ifelse(mean - sd < sparse, "mixed", "rich")
+  ))
 }
 
 #' Classify a translated dataset as sparse or rich sampling
@@ -371,18 +375,12 @@ rxSparseRich <- function(x, sparse = 4) {
   .mean <- .lst$nobsMean
   .sd <- .lst$nobsSd
   .cmt <- .lst$nobsCmt
-  if (is.null(.mean) || is.null(.sd) || is.null(.cmt)) {
+  .nid <- .lst$nobsN
+  if (is.null(.mean) || is.null(.sd) || is.null(.cmt) || is.null(.nid)) {
     stop("'x' was translated without observation-density information", call. = FALSE)
   }
-  .groups <- attr(x, "rxHomGroups", exact = TRUE)
-  .nid <- if (is.null(.groups)) {
-    .lst$nid
-  } else {
-    sum(lengths(.groups))
-  }
-  .cmtInfo <- as.character(.lst$cmtInfo)
   .endpoint <- data.frame(
-    endpoint = .cmtInfo[.cmt$cmt],
+    endpoint = .cmt$endpoint,
     cmt = .cmt$cmt,
     nid = as.integer(round(.cmt$nid)),
     mean = .cmt$mean,
@@ -391,7 +389,7 @@ rxSparseRich <- function(x, sparse = 4) {
     stringsAsFactors = FALSE
   )
   list(
-    nid = as.integer(.nid),
+    nid = as.integer(round(.nid)),
     mean = .mean,
     sd = .sd,
     type = .rxSparseRichType(.mean, .sd, sparse),
