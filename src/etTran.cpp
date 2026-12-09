@@ -322,6 +322,9 @@ void getLinInfo(List mv, int &numLinSens,
   depotLin = std::floor((linCmtFlg - numLinSens*100- numLin*10));
 }
 
+// The sensitivity compartments of the model last translated: the data's compartment numbers past the model's are
+// shifted past them (getCmtNum()), which a warning about such a dose undoes to name the user's number.
+int rxEtSensShift = 0;
 // The linCmt() carry states (flag linCmtCarry) end the state list after the
 // linCmt() sensitivities; compartment numbering counts them with those.
 static inline int getLinCarryN(List mv) {
@@ -1786,6 +1789,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int nCarry = getLinCarryN(mv);
   numLinSens += nCarry;
   int numSens = Rf_length(mv[RxMv_sens]) + nCarry;
+  rxEtSensShift = numSens;
   int cmt1 = getCmtNum(1, numLin, numLinSens, depotLin, numCmt,
                        numSens, false);
   bool hasIcov = false;

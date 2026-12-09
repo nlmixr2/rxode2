@@ -983,6 +983,11 @@ t_dF dF = NULL;
 // state count and first-order sensitivity-parameter count (sens compartment for
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
+// Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
+// The shape's owner is the model whose dydt rxode2EventSensLoad() / rxUpdateFuns() installed (dydtEs); a direct
+// ind_solve() caller solving another model leaves the shape installed, and its dims must not act on that model's
+// compartments.
+thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
 int _rxEsNParam2 = 0;
@@ -1145,7 +1150,7 @@ static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *d
 static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                              int extraN0, double dur, double t0, double xout,
                              double *yp) {
-  if (!_rxEsActive) return;
+  if (!_esOn()) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
   int n = esSSCountOffs(ind, cmt, extraN0);
@@ -1930,6 +1935,7 @@ void rxUpdateFuns(SEXP trans){
     *s_DUR, *s_mtime, *s_assignFuns,
     *s_ME, *s_IndF;
   rxDydtSwapReset();
+  _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
   s_calc_jac = CHAR(STRING_ELT(trans, 4));
@@ -5111,7 +5117,7 @@ void handleSS(int *neq,
     ind->doSS=1;
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
-    if (_rxEsActive) {
+    if (_esOn()) {
       _esSSClear((ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) && !rx->ss2cancelAllPending);
     }
     ind->ixds--; // This dose stays in place; Reverse dose
@@ -10590,6 +10596,12 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
+  // the installed event-sensitivity shape acts only on the model it belongs to
+  const int prevForeign = _rxEsForeign;
+  {
+    t_dydt solved = (c_dydt == dydt) ? dydt_global : c_dydt;
+    _rxEsForeign = (_rxEsActive && dydtEs != NULL && solved != NULL && solved != dydtEs) ? 1 : 0;
+  }
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
   bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
                 dydt_lsoda != dydt_lsoda_dum_global);
@@ -10608,6 +10620,7 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtLsodaSwap = prevLsoda;
   }
   rxDydtLlsSwap = prevLls;
+  _rxEsForeign = prevForeign;
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
