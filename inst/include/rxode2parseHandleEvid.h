@@ -1384,6 +1384,28 @@ static inline double *_esRm2Init(_esRm2 *s, double *buf, int ns, int np, int np2
   return s->fm + ns;
 }
 
+// Second-order compartment of (state k, params p, q) after the states and the
+// first-order block.  Full grid: q-outer/p-inner (matExp p-outer/q-inner).  A
+// symmetric grid (_rxEsSym kept pairs per state) addresses the layout .rxSens
+// built through _rxEsSymTab[p * np2 + q] (the kept pair's ordinal, -1 for a
+// dropped pair): the mirror pair holds the same increment, so callers skip it.
+static inline int _esIdx2(int ns, int np, int np2, int p, int q, int k) {
+  if (_rxEsSym > 0) {
+    int o = _rxEsSymTab[p * np2 + q];
+    return o < 0 ? -1 : ns * (1 + np) + ns * o + k;
+  }
+  return _rxEsUseCalcJac ? ns * (1 + np) + k + ns * (p * np2 + q) : ns * (1 + np) + k + ns * (p + q * np);
+}
+// Compartments needed through the second-order block.
+static inline int _esNeed2(int ns, int np, int np2) {
+  return ns * (1 + np) + ns * (_rxEsSym > 0 ? _rxEsSym : np * np2);
+}
+// yp[second-order slot] += v (a dropped mirror swallows it).
+static inline void _esAdd2(double *yp, int ns, int np, int np2, int p, int q, int k, double v) {
+  int c = _esIdx2(ns, np, np2, p, q, k);
+  if (c >= 0) yp[c] += v;
+}
+
 // Does any calcSens2 parameter move this event's time?
 static inline int _esRm2AnyLagQ(const _esRm2 *s) {
   for (int _q = 0; _q < s->np2; _q++) {
@@ -1411,9 +1433,7 @@ static inline void _esRm2Apply(const _esRm2 *s, double *yp, int hasRow) {
         if (_k == s->cmt) _t += _esRm2Value(s, _p, _q, _pq);
         if (hasRow) _t += _esRm2Lag(s, _p, _q, _pq, _k);
         if (_t == 0.0) continue;
-        int _c2 = _rxEsUseCalcJac ? (ns * (1 + np) + _k + ns * (_p * np2 + _q)) :
-          (ns * (1 + np) + _k + ns * (_p + _q * np));
-        yp[_c2] += _t;
+        _esAdd2(yp, ns, np, np2, _p, _q, _k, _t);
       }
     }
   }
@@ -1433,7 +1453,7 @@ static inline void _esReplMult2(int id, double xout, double *yp, double *yPre,
                                 double xcPost, double rawAmt, int isMult,
                                 double *row, rx_solving_options_ind *ind) {
   int np2 = _rxEsNParam2;
-  if (np2 <= 0 || dLagJacEs == NULL || ns * (1 + np) + ns * np * np2 > neq) return;
+  if (np2 <= 0 || dLagJacEs == NULL || _esNeed2(ns, np, np2) > neq) return;
   double *_esBuf = (double*) calloc(_esRm2Size(ns, np, np2, neq), sizeof(double));
   double *_esMap = _esRhsQ(id, xout, yPre, ns, np2);
   if (_esBuf != NULL && _esMap != NULL) {
@@ -2229,7 +2249,7 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
                                double *pre) {
   int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
   if (pre == NULL || !_rxEsActive || np <= 0 || np2 <= 0 || cmt < 0 || cmt >= ns ||
-      ns * (1 + np) + ns * np * np2 > neq || dLagJacEs == NULL) return 0;
+      _esNeed2(ns, np, np2) > neq || dLagJacEs == NULL) return 0;
   if (_rxEsUseCalcJac ? (calc_jac == NULL) : (dydtEs == NULL)) return 0;
   return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
 }
@@ -2272,8 +2292,8 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
       _esWin2Second(kind, stop, a, af, Q, Fpq[i2], Lpq[i2], Qpq[i2],
                     Fp[cmt * np + p], Fp[cmt * np + qp], Qp[cmt * np + p],
                     Qp[cmt * np + qp], &tpq, &rpq);
-      int base = _rxEsUseCalcJac ? (ns * (1 + np) + ns * (p * np2 + q)) :
-        (ns * (1 + np) + ns * (p + q * np));
+      int base = _esIdx2(ns, np, np2, p, q, 0);
+      if (base < 0) continue;
       _esWin2Leibniz(yp, base, ns, p, cmt, tau[qp], dr[p], jac, post, pre);
       yp[base + cmt] += -(dr[qp] * tau[p] + sgn * R * tpq);
       InfusionRate[base + cmt] += sgn * rpq;
@@ -2349,7 +2369,7 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
 // 2*(ns + 1)*np + k*np*np2 + p*np2 + q (second order, calcSens2 index q).
 static inline int _esTlNp2(int ns, int np, int neq) {
   int np2 = _rxEsNParam2;
-  return (np2 > 0 && ns * (1 + np) + ns * np * np2 <= neq) ? np2 : 0;
+  return (np2 > 0 && _esNeed2(ns, np, np2) <= neq) ? np2 : 0;
 }
 
 // EVID 3 clears tlast (not tfirst): zero its slots.
@@ -2450,7 +2470,7 @@ static inline void _esTlJump2(_esTl *s, const double *dF, const double *rPost,
         int i = ns + p * ns + k;
         double v = tq * (s->rPre[i] - rS[i]) + tp * tq * dFt[k] + dF[k] * tpq;
         if (pq >= 0) v += tp * (s->rPre[ns + pq * ns + k] - rPost[ns + pq * ns + k]);
-        s->yp[ns * (1 + np) + k + ns * (p + q * np)] += v;
+        _esAdd2(s->yp, ns, np, np2, p, q, k, v);
       }
     }
   }
@@ -3217,12 +3237,12 @@ static inline int handle_evid(int evid, int neq,
         // compartment for the replaced state, same rxExpandSens2_ layout as
         // the additive-bolus d2F row.
         if (d2FEs != NULL && _rxEsNParam2 > 0 &&
-            _ns * (1 + _np) + _ns * _np * _rxEsNParam2 <= neq) {
+            _esNeed2(_ns, _np, _rxEsNParam2) <= neq) {
           int _np2 = _rxEsNParam2;
           for (int _i2 = 0; _i2 < _np; _i2++) {
             for (int _i3 = 0; _i3 < _np2; _i3++) {
-              int _c2 = _ns * (1 + _np) + cmt + _ns * (_i2 + _i3 * _np);
-              yp[_c2] = 0.0;
+              int _c2 = _esIdx2(_ns, _np, _np2, _i2, _i3, cmt);
+              if (_c2 >= 0) yp[_c2] = 0.0;
             }
           }
         }
@@ -3307,12 +3327,12 @@ static inline int handle_evid(int evid, int neq,
           // multiplied state scales by the same alpha, same rxExpandSens2_
           // layout as the additive-bolus d2F row.
           if (d2FEs != NULL && _rxEsNParam2 > 0 &&
-              _ns * (1 + _np) + _ns * _np * _rxEsNParam2 <= neq) {
+              _esNeed2(_ns, _np, _rxEsNParam2) <= neq) {
             int _np2 = _rxEsNParam2;
             for (int _i2 = 0; _i2 < _np; _i2++) {
               for (int _i3 = 0; _i3 < _np2; _i3++) {
-                int _c2 = _ns * (1 + _np) + cmt + _ns * (_i2 + _i3 * _np);
-                yp[_c2] *= _esAlpha;
+                int _c2 = _esIdx2(_ns, _np, _np2, _i2, _i3, cmt);
+                if (_c2 >= 0) yp[_c2] *= _esAlpha;
               }
             }
           }
@@ -3413,7 +3433,7 @@ static inline int handle_evid(int evid, int neq,
           double *_esGPost = NULL;
           if (d2LagEs != NULL && dLagJacEs != NULL && dLagEs != NULL &&
               _rxEsNParam2 > 0 &&
-              _ns * (1 + _np) + _ns * _np * _rxEsNParam2 <= neq) {
+              _esNeed2(_ns, _np, _rxEsNParam2) <= neq) {
             _esGPre = _esRhsQ(id, xout, yp, _ns, _rxEsNParam2);
             _esGOverlay(id, xout, yp, _ns, _np, _rxEsNParam2, neq, cmt, _esGPre, ind);
           }
@@ -3454,17 +3474,15 @@ static inline int handle_evid(int evid, int neq,
           // i2<->i3 too -- a doubly-coincidental false negative that a
           // calcSens2==calcSens test alone would never catch.
           if (d2FEs != NULL && _rxEsNParam2 > 0 &&
-              _ns * (1 + _np) + _ns * _np * _rxEsNParam2 <= neq) {
+              _esNeed2(_ns, _np, _rxEsNParam2) <= neq) {
             int _np2 = _rxEsNParam2;
             double *_d2FB = (double*) calloc((size_t)_ns * _np * _np2, sizeof(double));
             if (_d2FB != NULL) {
               d2FEs(id, xout, yp, _d2FB);
               for (int _i2 = 0; _i2 < _np; _i2++) {
                 for (int _i3 = 0; _i3 < _np2; _i3++) {
-                  int _c2 = _rxEsUseCalcJac ?
-                    (_ns * (1 + _np) + cmt + _ns * (_i2 * _np2 + _i3)) :
-                    (_ns * (1 + _np) + cmt + _ns * (_i2 + _i3 * _np));
-                  yp[_c2] += _esRawAmt * _d2FB[cmt * (_np * _np2) + _i2 * _np2 + _i3];
+                  _esAdd2(yp, _ns, _np, _np2, _i2, _i3, cmt,
+                          _esRawAmt * _d2FB[cmt * (_np * _np2) + _i2 * _np2 + _i3]);
                 }
               }
               free(_d2FB);
@@ -3681,9 +3699,7 @@ static inline int handle_evid(int evid, int neq,
                     // Compartment layout is model-type-specific -- see the
                     // note above (rxSensMatExp: p-outer/q-inner; ordinary
                     // ODE models via rxExpandSens2_: q-outer/p-inner).
-                    int _c2 = _rxEsUseCalcJac ?
-                      (_ns * (1 + _np) + _esK + _ns * (_p * _np2 + _q)) :
-                      (_ns * (1 + _np) + _esK + _ns * (_p + _q * _np));
+                    if (_esIdx2(_ns, _np, _np2, _p, _q, _esK) < 0) continue;
                     double _esTerm = _esDSaltQ * _esDLagP2 + _esSalt[_esK] * _esD2LagPQ;
                     if (_esDLagQq != 0.0) {
                       if (_esDSaltDt != NULL) {
@@ -3697,7 +3713,7 @@ static inline int handle_evid(int evid, int neq,
                         _esTerm += -_esGdiff[_esK] * _esDLagQq;
                       }
                     }
-                    yp[_c2] += _esTerm;
+                    _esAdd2(yp, _ns, _np, _np2, _p, _q, _esK, _esTerm);
                   }
                 }
                 if (_esDydtPostP != NULL) free(_esDydtPostP);

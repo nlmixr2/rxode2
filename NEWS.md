@@ -2,9 +2,9 @@
 
 ## New features
 
+- The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
-  sensitivities for a subset of the first-order directions, each unordered pair stored once); a
-  model with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()` keeps the full grid for a proper subset.
+  sensitivities for a subset of the first-order directions, each unordered pair stored once).
 - The discrete adjoint's forward model z = (x, dx/deta) now covers a random effect in a modeled bioavailability `f()` or lag time `alag()`: `.rxAdjointDoseTangents()` writes the dose jump of the tangent states `dx_j/deta_k` (`dF/deta_k * amt`, and for a lag `-(f(x+) - f(x-)) dalag/deta_k`) as a `splitBolus()` / `splitInfusion()` dose of the tangent state with its own `f()`, so the engine's modeled-`f()` terms give the transposed jumps and the engine itself is unchanged.  Bolus and fixed/modeled-duration infusion records are covered (a lag only for a bolus into a model linear in the states); steady-state doses, fixed-rate infusions and several dosed compartments with such an eta stay with the forward sensitivities.
 - The discrete adjoint of `liblsodaadj` is now exact for steady-state doses the engine used to differentiate wrongly without saying so: a steady-state bolus or infusion into a compartment with a modeled `alag()` (the record's state is the periodic solution before the lagged dose: the period is recorded as flow lag, dose, flow `ii - lag`, and the lag enters at the dose boundary as `-(f(after) - f(before)) dlag/dp`), `ss = 2` superposition doses, and a steady-state infusion with a modeled `rate()` or `dur()`.  A random effect in a modeled `rate()` or `dur()` of an infusion (without steady state) is exact in the eta-tangent block: the tangent gets an infusion of the moving window plus the opposite bolus at its stop; with an eta in `f()` / `alag()` of a steady-state bolus the copies of the record are dosed in the same steady-state cycle.  `.rxAdjointDoseFixes()` reports what the engine gets right.  The one-step adjoint methods handle a window-start lagged steady-state bolus; the other lagged steady-state records stop with an error instead of a wrong gradient.
 - A dose record into a sensitivity compartment of an active event-sensitivity shape is ignored like a dose into a compartment the model does not have, in a model without `delay()` (a `delay()` model's translated event table carries its own records into its sensitivity compartments), so the records that dose the adjoint's tangent states (`.rxAdjointDoseTangents()`) do not reach the sensitivity states of a model solved on the same event table.
@@ -108,10 +108,11 @@
   of `q^2` states per base state.  The kept states keep their names and
   equations.  Off by default; delay models keep the full grid.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off act on the kept
-  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
-  `mtime()` addresses the full second-order grid, so a model with symmetric
-  second-order states solved with one stops with an error instead of returning
-  wrong second-order sensitivities.
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()`, an
+  `mtime()` and steady-state doses with them address the symmetric grid, and
+  the `vars2`-subset grid, too (each kept pair gets the one increment its mirror
+  shares), equal to the full grid to the solver tolerance.  A layout the jumps
+  cannot address (a dropped pair whose mirror is not kept) is still refused.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
