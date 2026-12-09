@@ -4082,7 +4082,8 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
     rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
-    _lsSsIdx = rec; _lsSsNi = ni;
+    if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) _lsSsY[j] -= _adjSS2add[j];   // ss = 2: the added regimen's own state
+    _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
   }
   if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; _lsSsBolusLag = _adjSSbolusLag; }
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
@@ -5334,6 +5335,7 @@ void handleSS(int *neq,
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+        if (op->adjoint) _adjSS2add = ssAdd;
         for (j = neq[0];j--;) yp[j]+=ssAdd[j];
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
@@ -5783,6 +5785,7 @@ void handleSS(int *neq,
       if (op->adjoint) { _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]); }
       // Add at the end
       std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+      if (op->adjoint) _adjSS2add = ssAdd;
       for (j = neq[0];j--;) yp[j]+=ssAdd[j];
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){

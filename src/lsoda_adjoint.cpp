@@ -1279,7 +1279,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (fxOff >= 0) sp.eval(Sg.t0, Sg.y0.data());
         pr.setW(Sg.y0.data());
         pr.quad(prow, Sg.h0, lam2, 0, pr.e1, 0, sp.H2());
-        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
+        if (!Sg.ev.empty()) for (const lsAdjEv &E : Sg.ev) if (E.type == 8 || E.type == 9 || E.type == 5 || E.type == 6) prBad = true;   // no pair terms for these jumps
       }
       // costate of y0 (pre-Nordsieck-init): lam_y0 = lam1 + h0*J0^T lam2.
       for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx0[a * nBase + b] * lam2[a]; wSeed[b] = lam1[b] + Sg.h0 * s; }
@@ -1324,6 +1324,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             for (int b = 0; b < nBase; ++b) wSeed[b] = 0.0;
           }
           break;
+        } else if (E.type == 9) {             // ss=2: the state gains Y_ss_new(p); the costate goes on through it (the window start adds it in windowIc)
+          if (seg > 0) applySsIc(wSeed, mu);
         } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
           lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         }
@@ -1368,8 +1370,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (lsSsSeg > 0) {
     std::vector<lsAdjEv> &E = LSg[lsSsSeg].ev;
     bool has8 = false;
-    for (size_t k = 0; k < E.size(); ++k) has8 = has8 || E[k].type == 8;
-    if (!has8) E.insert(E.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
+    for (size_t k = 0; k < E.size(); ++k) has8 = has8 || E[k].type == (_lsSsIs2 ? 9 : 8);
+    if (!has8) E.insert(E.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
   }
   // An ss = 1 fixed infusion longer than ii: the infusions of the n earlier
   // periods are still running at the ss time and end at t_ss + offTime + (k-1)*ii,
@@ -1512,8 +1514,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (LSg[O.seg].t0 < ti - 1e-9) {
       O.evAt = lsEventsAt(ti, i, out);
       bool has8 = false;
-      for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == 8;
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
+      for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
+      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
     }
     return O;
   };
@@ -1543,13 +1545,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
         applySsIc(wSeed, mu);
         return false;
+      } else if (E.type == 9) {         // ss=2: the state gains Y_ss_new(p)
+        applySsIc(wSeed, mu);
       } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
     }
     return true;
   };
   // the window start t0: the steady-state or initial-condition term of the costate left in wSeed
   auto windowIc = [&](std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
-    if (ssAtStart) applySsIc(wSeed, mu);   // window-start steady-state IC term
+    if (ssAtStart && _lsSsIs2) { applySsIc(wSeed, mu); rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np); iniPair(wSeed.data(), prow); }   // ss = 2 at the start: the initial conditions too
+    else if (ssAtStart) applySsIc(wSeed, mu);   // window-start steady-state IC term
     else { rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np); iniPair(wSeed.data(), prow); }   // window start t0
   };
   const bool seeded = rk4sSeedActive();
