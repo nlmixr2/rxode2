@@ -928,11 +928,13 @@ static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
+static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
+  rxDydtLlsSwap = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -1644,7 +1646,6 @@ t_dydt_liblsoda dydt_liblsoda = NULL;
 // model it was given when that is not the installed one (a pool of models, as in nlmixr2est), so
 // a solver that reaches the right-hand side through a trampoline (CVODE) integrates its own model
 // and not the one loaded last.
-static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;
 static inline t_dydt_liblsoda rxCurDydtLiblsoda(void) {
   return rxDydtLlsSwap != NULL ? rxDydtLlsSwap : dydt_liblsoda;
 }

@@ -44,4 +44,13 @@ rxTest({
       })
     }
   }
+
+  test_that("a solve that errors does not leave the previous model's right-hand side installed", {
+    .bad <- tryCatch(rxSolve(pool, p[-1], evs$bolus, method = "cvode"), error = function(e) "error")
+    .ref <- as.data.frame(rxSolve(peer, p, evs$bolus, method = "cvode", atol = 1e-10, rtol = 1e-10))
+    invisible(rxSolve(pool, p, evs$bolus, method = "cvode", atol = 1e-10, rtol = 1e-10))
+    .got <- .peerSolve(peer, 2L)
+    .got <- .got[.got[, 2] == 0, , drop = FALSE]
+    expect_equal(.got[, 4], .ref$center, tolerance = 1e-6)
+  })
 })
