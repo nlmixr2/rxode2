@@ -105,7 +105,7 @@ extern "C" void ind_cvode_dense_0(rx_solve *rx, rx_solving_options *op, int solv
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
 
-  int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   double *yp;
 
   double  rtol      = (ind->rtol2 != NULL) ? ind->rtol2[0]
