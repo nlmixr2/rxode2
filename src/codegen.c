@@ -873,6 +873,14 @@ static int *cgIdsOf(int show_ode) {
   return idf;
 }
 
+// linCmtRefreshAmounts() assigns every linCmt amount after linCmtA()
+static void cgUseLinCmtAmounts(int *use) {
+  if (!linCmtMixedModel()) return;
+  for (int i = 0; i < tb.de.n; ++i) {
+    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], linCmtNm[j])) use[tb.di[i]] = 1;
+  }
+}
+
 static void cgUseBegin(int show_ode) {
   _cgUse = _cgRead = NULL;
   _cgDirect = 1;
@@ -887,12 +895,7 @@ static void cgUseBegin(int show_ode) {
   if (show_ode == ode_ini) {
     for (int i = 0; i < tb.de.n; ++i) use[tb.di[i]] = 1;
   }
-  if (show_ode == ode_dydt && linCmtMixedModel()) {
-    // linCmtRefreshAmounts() assigns every linCmt amount after linCmtA()
-    for (int i = 0; i < tb.de.n; ++i) {
-      for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], linCmtNm[j])) use[tb.di[i]] = 1;
-    }
-  }
+  if (show_ode == ode_dydt) cgUseLinCmtAmounts(use);
   scCgUseOuts(show_ode, use);
   _cgRead = use;
   if (!_cgKeepAll) _cgUse = use;
