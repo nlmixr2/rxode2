@@ -106,6 +106,9 @@ static inline bool rk4sSeedActive() {
   return A.seedKFn != NULL || (A.seedFn != NULL && A.seedOut != NULL);
 }
 
+// Test hook: is a seed callback registered (process-global state, or this thread's own)?
+extern "C" SEXP _rxode2_rxAdjSeedRegistered(void) { return Rf_ScalarLogical(rk4sSeedActive()); }
+
 // VJP companion (.rxAdjointVjpModel): its dydt at (Y, v, 0) gives (J^T v, F_p^T v)
 static std::atomic<long> _rxAdjVjpUsed(0);   // subjects reversed through the companion
 extern "C" int rxDydtForceN(void);
@@ -589,6 +592,12 @@ static bool rk4sSeedCover(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op);
   rxAdjAssign(cover, (size_t)nObs * nBase, 0.0);
   const rk4sAdjSt &A = rk4sAdj();
+  // no callback registered (a plain solve that reached the seeded sweep): the subject is declined, the
+  // pointer is never called
+  if (A.seedFn == NULL) {
+    rxSolveWarnPush(ind->id, "adjoint sensitivities declined: no seed callback is registered");
+    return false;
+  }
   return A.seedFn(cSub, nObs, tObs.data(), zObs.data(), neq, cover.data(), nBase, A.seedCtx) == 0;
 }
 
@@ -1342,13 +1351,13 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
 static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   if (_rxAdjKFixSeed.empty()) return 0;
   if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
-  std::copy(&_rxAdjKFixSeed[(size_t)off * _rxAdjKFixNOut], &_rxAdjKFixSeed[(size_t)(off + nObs) * _rxAdjKFixNOut], outSeed);
+  std::copy(_rxAdjKFixSeed.data() + (size_t)off * _rxAdjKFixNOut, _rxAdjKFixSeed.data() + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
   return 0;
 }
 // pass's K cover sets of the subject rows [off, off + nObs) into cover (set-major)
 static void rxAdjKFixCopyCovers(int pass, int K, int off, int nObs, int nBase, int tot, double *cover) {
   for (int k = 0; k < K; ++k) {
-    const double *src = &_rxAdjKFixCov[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase];
+    const double *src = _rxAdjKFixCov.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase;
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
 }
@@ -1357,7 +1366,7 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
   const int nO = rk4sAdj().pairNOut, nPass = (int)_rxAdjKFixK.size();
   if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
   for (int k = 0; k < K; ++k) {
-    const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
+    const double *src = _rxAdjKFixSeed.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO;
     std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
   }
   return 0;
