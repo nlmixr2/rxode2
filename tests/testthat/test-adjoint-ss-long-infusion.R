@@ -152,7 +152,7 @@ rxTest({
     # hmax = 0.1 (the cap of the equilibrium) the bioavailability sensitivity is
     # 8e-10 off for dop853s (p = 8), 2.5e-7 for radauiia5s (p = 5) and 1e-5 for
     # ros4s (p = 4); ros4s at hmax = 0.05 is 6e-7 and at 0.025 4e-8.  With
-    # .rxOneStepCtl() off the fixed step is small and every method is 1e-9.
+    # .rxOneStepCtl() off the fixed step is small and the same cap passes for all.
     .pM <- c(.p0, fd = 0.5)
     .mult <- list(
       D24 = .ss(amt = 192, rate = 4) |> et(c(1, 3, 6, 11, 13, 18, 23)),
