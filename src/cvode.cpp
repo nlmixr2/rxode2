@@ -5,10 +5,10 @@
 
 extern "C" int getCvodeLinearSolver();
 
-// dydt_liblsoda is the global RHS function pointer defined in par_solve.cpp's TU.
+// rxCurDydtLiblsoda() is the solved model's RHS (par_solve.cpp's TU): ind_solve()'s own, else the installed one.
 // It is accessible here because cvode.cpp is #included inside par_solve.cpp.
 static int cvode_rhs_trampoline(double t, double *y, double *ydot, void *data) {
-  return dydt_liblsoda(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, y, ydot, data);
 }
 
 // Called from the handleSS dispatch (case 21), which sets only rc on a
