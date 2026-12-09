@@ -2370,7 +2370,7 @@ rxSolve <- function(
       maxordn <- as.integer(order)
     }
     checkmate::assertIntegerish(maxords, lower = 1, upper = 5, any.missing = FALSE, len = 1)
-    maxods <- as.integer(maxords)
+    maxords <- as.integer(maxords)
     checkmate::assertIntegerish(mxhnil, lower = 0, any.missing = FALSE, len = 1)
     mxhnil <- as.integer(mxhnil)
     checkmate::assertIntegerish(hmxi, lower = 0, any.missing = FALSE, len = 1)
