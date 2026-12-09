@@ -34,7 +34,12 @@ rxTest({
     .sj <- as.data.frame(rxSolve(.z$mj, p, ev, atol = 1e-13, rtol = 1e-13))
     for (.k in dirs) {
       for (.j in rxModelVars(.z$mj)$state[!startsWith(rxModelVars(.z$mj)$state, "rx__sens_")]) {
-        expect_equal(.sz[[.tan(.j, .k)]], .sj[[sprintf("rx__sens_%s_BY_%s__", .j, .k)]], tolerance = 1e-9, info = paste(.j, .k))
+        expect_equal(
+          .sz[[.tan(.j, .k)]],
+          .sj[[sprintf("rx__sens_%s_BY_%s__", .j, .k)]],
+          tolerance = 1e-9,
+          info = paste(.j, .k)
+        )
       }
     }
     .ev <- ev
@@ -51,28 +56,55 @@ rxTest({
       .s <- as.data.frame(rxSolve(.m, q, ev, atol = 1e-13, rtol = 1e-13))
       as.matrix(.s[.s$time %in% tobs, .st])
     }
-    .fd <- vapply(cs, function(.n) {
-      .h <- 1e-3
-      .w <- function(d) {
-        .q <- p
-        .q[.n] <- .q[.n] + d
-        sum(.cov[[1]][[1]] * .Y(.q))
-      }
-      (-.w(2 * .h) + 8 * .w(.h) - 8 * .w(-.h) + .w(-2 * .h)) / (12 * .h)
-    }, numeric(1))
+    .fd <- vapply(
+      cs,
+      function(.n) {
+        .h <- 1e-3
+        .w <- function(d) {
+          .q <- p
+          .q[.n] <- .q[.n] + d
+          sum(.cov[[1]][[1]] * .Y(.q))
+        }
+        (-.w(2 * .h) + 8 * .w(.h) - 8 * .w(-.h) + .w(-2 * .h)) / (12 * .h)
+      },
+      numeric(1)
+    )
     expect_equal(unname(.r$grad[[1]][1, ]), unname(.fd), tolerance = 1e-7)
     if (multi) {
       # one and four threads, several subjects
       .n <- 6L
-      .e <- do.call(rbind, lapply(seq_len(.n), function(i) {
-        .d <- as.data.frame(ev)
-        .d$id <- i
-        .d$amt <- .d$amt * (1 + 0.1 * i)
-        .d
-      }))
+      .e <- do.call(
+        rbind,
+        lapply(seq_len(.n), function(i) {
+          .d <- as.data.frame(ev)
+          .d$id <- i
+          .d$amt <- .d$amt * (1 + 0.1 * i)
+          .d
+        })
+      )
       .cv <- lapply(seq_len(.n), function(i) matrix(stats::rnorm(.no * length(.st)), .no, length(.st)))
-      .a <- rxSolveAdjointSeeded(.z$txt, .e, p, cs, list(.cv), method = "liblsodaadj", cores = 1L, atol = 1e-11, rtol = 1e-11)
-      .b <- rxSolveAdjointSeeded(.z$txt, .e, p, cs, list(.cv), method = "liblsodaadj", cores = 4L, atol = 1e-11, rtol = 1e-11)
+      .a <- rxSolveAdjointSeeded(
+        .z$txt,
+        .e,
+        p,
+        cs,
+        list(.cv),
+        method = "liblsodaadj",
+        cores = 1L,
+        atol = 1e-11,
+        rtol = 1e-11
+      )
+      .b <- rxSolveAdjointSeeded(
+        .z$txt,
+        .e,
+        p,
+        cs,
+        list(.cv),
+        method = "liblsodaadj",
+        cores = 4L,
+        atol = 1e-11,
+        rtol = 1e-11
+      )
       expect_identical(.a$grad, .b$grad)
       expect_equal(.a$ok, rep(1L, .n))
     }
@@ -121,9 +153,19 @@ rxTest({
   .pInf <- c(tcl = -1, tv = 1, tF = -0.3, tdur = 0.2, eta.F = 0.2)
 
   test_that("an eta in the bioavailability of an infusion with a data duration", {
-    .ev <- et(amt = 100, cmt = "cent", dur = 2) |> et(amt = 50, time = 6, cmt = "cent", dur = 3, addl = 1, ii = 8) |>
+    .ev <- et(amt = 100, cmt = "cent", dur = 2) |>
+      et(amt = 50, time = 6, cmt = "cent", dur = 3, addl = 1, ii = 8) |>
       et(c(0.5, 1, 2, 4, 6, 7, 8, 12, 14, 16, 24))
-    .check(.inf, "eta.F", .ev, .pInf, c("tcl", "tF", "eta.F"), c(0.5, 1, 2, 4, 6, 7, 8, 12, 14, 16, 24), kind = "infusion", multi = TRUE)
+    .check(
+      .inf,
+      "eta.F",
+      .ev,
+      .pInf,
+      c("tcl", "tF", "eta.F"),
+      c(0.5, 1, 2, 4, 6, 7, 8, 12, 14, 16, 24),
+      kind = "infusion",
+      multi = TRUE
+    )
   })
 
   test_that("an eta in the bioavailability of an infusion with a modeled duration", {
@@ -134,7 +176,10 @@ rxTest({
   })
 
   test_that("no eta in f() or alag() adds nothing; the uncovered cases say why", {
-    expect_identical(.rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$lines, character(0))
+    expect_identical(
+      .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$lines,
+      character(0)
+    )
     expect_null(.rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$why)
     # a lag with an infusion
     expect_match(
@@ -145,7 +190,8 @@ rxTest({
     expect_match(
       .rxAdjointDoseTangents(
         paste0(.oral, "\nf(depot) <- expit(tF + eta.F)\nf(cent) <- expit(tF + eta.lag)"),
-        c("eta.F", "eta.lag"), .tan
+        c("eta.F", "eta.lag"),
+        .tan
       )$why,
       "more than one compartment"
     )
@@ -153,20 +199,24 @@ rxTest({
     expect_match(
       .rxAdjointDoseTangents(
         "d/dt(depot) <- -vm * depot / (km + depot)\nd/dt(cent) <- vm * depot / (km + depot) - k * cent\nalag(depot) <- exp(tlag + eta.lag)",
-        "eta.lag", .tan
+        "eta.lag",
+        .tan
       )$why,
       "Jacobian column"
     )
     # a tangent state the model does not have
     expect_match(
-      .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF + eta.F)"), "eta.F", function(j, k) NA_character_)$why,
+      .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF + eta.F)"), "eta.F", function(j, k) {
+        NA_character_
+      })$why,
       "not in the model"
     )
     # a dose-splitting directive of the model's own
     expect_match(
       .rxAdjointDoseTangents(
         paste0("splitBolus(depot, depot, cent)\n", .oral, "\nf(depot) <- expit(tF + eta.F)"),
-        "eta.F", .tan
+        "eta.F",
+        .tan
       )$why,
       "dose-splitting"
     )

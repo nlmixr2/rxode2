@@ -111,7 +111,9 @@
       .tg <- c(.tg, .t)
       .Es <- .fromSE(.E)
       .lines <- c(.lines, sprintf("f(%s)=%s", .t, .Es))
-      if (.hasL) .lines <- c(.lines, sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
+      if (.hasL) {
+        .lines <- c(.lines, sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
+      }
       for (.w in c("dur", "rate")) {
         .e <- .get(paste0("rx_", .w, "_", .c, "_"))
         if (inherits(.e, "Basic")) .lines <- c(.lines, sprintf("%s(%s)=%s", .w, .t, .fromSE(.e)))
