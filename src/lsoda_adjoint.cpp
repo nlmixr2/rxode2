@@ -1033,11 +1033,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
-      // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta)
-      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta; a
+      // replace record's, whose value is F amt)
+      if (rk4sAdj().h2Dep == 2 && ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE) || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
       // every dosing modifier may read a direction: boluses (dosePair, lagPair; at steady state only when the lag
-      // time reads none, ssPairBuild) and infusions (infBuild), no replace / multiply
-      if (rk4sAdj().h2Dep == 3 && (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT ||
+      // time reads none, ssPairBuild), infusions (infBuild) and replace records (dosePair), no multiply
+      if (rk4sAdj().h2Dep == 3 && (_whI == EVIDF_MULT ||
                                    !(_wh0 == EVID0_REGULAR || (_wh0 == EVID0_SS && _whI == EVIDF_NORMAL)))) prEvBad = true;
     }
   }
@@ -1877,6 +1878,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
           break;
         } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
+          if (E.type == 5) dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);   // (a replace sets x_c = F amt: the bolus's term)
           lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         }
       }
@@ -2063,7 +2065,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       } else if (E.type == 8) {         // ss=1: the state is Y_ss(p)
         applySsIc(wSeed, mu, prow, ti);
         return false;
-      } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
+      } else if (E.type == 5 || E.type == 6) {
+        if (E.type == 5) dosePair(E, ti, out, wSeed.data(), prow);
+        lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
+      }
     }
     return true;
   };
