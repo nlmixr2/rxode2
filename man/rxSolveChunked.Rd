@@ -26,7 +26,8 @@ rxSolveChunked(
 
 \item{...}{additional arguments passed to \code{rxControl()}}
 
-\item{chunkSize}{number of subjects per chunk (auto-computed from free RAM if omitted)}
+\item{chunkSize}{number of subjects per chunk (auto-computed from free RAM if
+omitted, shared among the \code{parallel} daemons)}
 
 \item{seed}{random seed (sets before solving if not NULL)}
 
@@ -52,3 +53,33 @@ controlled by the \code{rxode2.oom.backend} option:
 A requested engine that is not installed silently degrades
 (duckdb \eqn{\to} arrow \eqn{\to} rds).
 }
+\examples{
+\donttest{
+mod <- function() {
+  ini({
+    k <- 0.1
+  })
+  model({
+    d/dt(A) <- -k * A
+  })
+}
+# 6 subjects solved 3 at a time; chunks are written to tempdir()
+s <- rxSolveChunked(mod, et(amt = 100) |> et(0:24) |> et(id = 1:6), chunkSize = 3)
+dim(s)
+head(as.data.frame(s))
+}
+}
+\seealso{
+Other Solving:
+\code{\link[=as.arrow]{as.arrow()}},
+\code{\link[=rxCbindStudyIndividual]{rxCbindStudyIndividual()}},
+\code{\link[=rxForcedPars]{rxForcedPars()}},
+\code{\link[=rxInjectedPars]{rxInjectedPars()}},
+\code{\link[=rxParLoader]{rxParLoader()}},
+\code{\link[=rxRegisterUiAssembled]{rxRegisterUiAssembled()}},
+\code{\link[=rxRegisterUiPrep]{rxRegisterUiPrep()}},
+\code{\link[=rxSetActiveParLoader]{rxSetActiveParLoader()}},
+\code{\link[=rxSetIni0]{rxSetIni0()}},
+\code{\link[=rxSolve]{rxSolve()}}
+}
+\concept{Solving}

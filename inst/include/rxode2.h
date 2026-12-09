@@ -1,5 +1,9 @@
 #pragma once
 #define STRICT_R_HEADERS
+// size of the rxode2AdjLayout()/rxode2AdjLayoutSwap() layout array (also for pointer-table users)
+#ifndef RXADJ_LAY_N
+#define RXADJ_LAY_N 16
+#endif
 #ifndef __rxode2_H__
 #define __rxode2_H__
 
@@ -21,7 +25,14 @@
 
 
 #define isDose(evid) ((evid) == 3 || (evid) >= 100)
-#define isObs(evid) ((evid) == 0 || (evid) == 2 || ((evid) >= 9 && (evid) <= 99))
+// a dose into a compartment: a dose record other than a reset (evid 3)
+#define isCmtDose(evid) (isDose(evid) && (evid) != 3)
+// evid 8: hidden covariate knot at a lagged dose's data time (#1584)
+#define isObs(evid) ((evid) == 0 || (evid) == 2 || ((evid) >= 8 && (evid) <= 99))
+#define isHiddenEvid(evid) ((evid) == 8 || (evid) == 9)
+// an observation-like record an integrator may step past (a lagged-dose knot
+// and an mtime() record are stops: the RHS can switch there)
+#define isPassObs(evid) (isObs(evid) && (evid) != 8 && ((evid) < 10 || (evid) > 99))
 
 #include "rxode2_control.h"
 #include "rxode2prior.h"
@@ -99,7 +110,7 @@ typedef void (*t_set_solve)(rx_solve *);
 
 typedef rx_solve *(*t_get_solve)(void);
 
-typedef void *(*t_assignFuns)(void);
+typedef void (*t_assignFuns)(void);
 
 // External parameter-block loader hook signature.  A package registers a
 // callback (via the rxode2 function-pointer table) that rxode2 invokes once per
@@ -113,6 +124,144 @@ typedef void (*t_rxParLoader)(rx_solve *rx, double *gpars, int npars, int ncols)
 // dydt forcing hook: add forcing to state derivatives from generated model dydt.
 // Defined outside the __RXODE2PTR_H__ guard so downstream packages see the typedef.
 typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
+
+// Status codes of the multivariate t sampler (rxRmvtSetup/rxRmvtDraw); >0 are
+// warnings (the handle is usable), <0 are errors.  Outside the __RXODE2PTR_H__
+// guard so downstream packages see them.
+#define RXMVT_OK 0
+#define RXMVT_WARN_INFEASIBLE 1
+#define RXMVT_WARN_SINGULAR 2
+#define RXMVT_BAD_ARGS -1
+#define RXMVT_BAD_BOUNDS -2
+#define RXMVT_NOT_PD -3
+#define RXMVT_BAD_DF -4
+#define RXMVT_NLEQ_FAIL -5
+#define RXMVT_ACCEPT_FAIL -6
+#define RXMVT_NO_ENGINE -7
+#define RXMVT_ALLOC_FAIL -8
+
+// The output-record walk rxSolve()'s data frame is built with (rxDfWalkInit,
+// rxDfWalkStep and rxDfWalkDull in src/rxode2_df.cpp), so a package solving
+// through rxode2 lays out the same rows.  rxDfWalkStep() returns one of these
+// for a record and fills `out` with the RXDF_OUT_* fields.  Outside the
+// __RXODE2PTR_H__ guard so downstream packages see them.
+#define RXDF_BAD -2  // the state or `out` buffer was rejected
+#define RXDF_SKIP -1 // no calc_lhs, no row (EVID 9)
+#define RXDF_LHS 0   // calc_lhs at RXDF_OUT_LHS_TIME, no row
+#define RXDF_ROW 1   // calc_lhs at RXDF_OUT_LHS_TIME, then a row
+#define RXDF_KNOT 2  // a lagged dose's knot: calc_lhs only
+#define RXDF_OUT_LHS_TIME 0 // time calc_lhs is called with
+#define RXDF_OUT_TIME 1     // the row's time column
+#define RXDF_OUT_RESETNO 2  // the row's resetno column (resets so far + 1)
+#define RXDF_OUT_EVID 3     // the evid column (NONMEM code when addDosing=TRUE)
+#define RXDF_OUT_CMT 4      // cmt, ss, rate, dur, ii: addDosing=TRUE only
+#define RXDF_OUT_SS 5
+#define RXDF_OUT_AMT 6      // amt: addDosing=TRUE or NA
+#define RXDF_OUT_RATE 7
+#define RXDF_OUT_DUR 8
+#define RXDF_OUT_II 9
+#define RXDF_OUT_SIMERR 10  // 1 when the record takes a simulated residual row
+#define RXDF_OUT_NEWIND 11  // 1 when the subject's newind is 2 after it
+#define RXDF_OUT_N 12
+// rxDfSolveRefused(): why rxSolve() refuses a solve instead of returning it
+#define RXDF_REFUSE_NONE 0       // returned (failed subjects NA, with a warning)
+#define RXDF_REFUSE_NA_TIME 1    // an alag()/rate()/dur()/amt() gave NA
+#define RXDF_REFUSE_VV 2         // method='vv' cannot integrate the model
+#define RXDF_REFUSE_EXTRA_PUSH 3 // evid_() pushed past maxExtra
+#define RXDF_REFUSE_SS_INF_DUR 4 // duration with a steady-state infusion
+#define RXDF_REFUSE_INDLIN 5     // one subject; indLin did not converge
+#define RXDF_REFUSE_UNSOLVED 6   // one subject; it could not be solved
+
+#ifndef __RXODE2PTR_H__
+int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
+                 rx_solving_options_ind *ind, int doDose, int countOnly);
+int rxDfWalkStep(void *state, int i, double *out, int nOut);
+void rxDfWalkDull(const void *state, int *dull);
+int rxDfKeepSetup(rx_solve *rx);
+int rxDfKeepFirst(rx_solve *rx, int solveid);
+void rxDfKeepRow(rx_solve *rx, rx_solving_options_ind *ind, int solveid,
+                 int fid, int i, double t, double *out);
+SEXP rxDfKeepCols(SEXP vals);
+SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow);
+int rxDfSolveRefused(rx_solve *rx);
+typedef void (*rxSubjConstEnableFn_t)(int gen);
+rxSubjConstEnableFn_t rxSubjConstEnable(SEXP trans);
+void rxSetIndCache(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+void rxSubjConstClear(rx_solving_options_ind *ind);
+int rxode2IndSolveThread(rx_solving_options_ind *ind);
+int rxode2IndNAllTimes(rx_solving_options_ind *ind);
+int rxode2OpNumLinCarry(rx_solving_options *op);
+int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+// slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
+double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
+// rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
+// subject's forward solve fn fills cover (nObs x nBase, one covector per evid 0
+// record) and returns 0 (else the subject is refused); the backward sweep then
+// writes sum_o cover_o . dY(t_o)/dp to out[cSub*np] and sets ok[cSub] = 1 when it
+// is finite (0: the backward failed, the subject is declined).
+// fn = NULL turns it off.  One setting serves the whole solve: out and ok are
+// indexed by solve id (sized nsub*nsim*np and nsub*nsim), and fn is called from
+// the solver's OpenMP threads, so it must be thread safe and must not call the R
+// API.  The setting outlives the solve: clear it also when the solve errors.
+typedef int (*rxAdjSeedFn_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                             int neq, double *cover, int nBase, void *ctx);
+void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *ok);
+// discrete-adjoint layout of a model (src/rxData.cpp); lay has RXADJ_LAY_N ints
+int rxode2AdjLayout(SEXP mv, int method, int *lay);
+void rxode2AdjLayoutSwap(rx_solving_options *op, int *lay);
+// per-thread adjoint state (src/rk4s.cpp): from rxode2AdjTlsBegin() to
+// rxode2AdjTlsEnd() the seed setting, the layout swap and the rk4s-family solves on
+// the calling thread use the thread's own copy (inherit != 0: a copy of the global
+// one, else empty), so the threads of a caller's team can run seeded subject solves
+// (ind_solve) with different callbacks and layouts.  The copy is kept by the
+// thread's rxode2 id: an external team sets it (setRxThreadId) before Begin.
+// Returns 0, and the thread keeps the global state, when its id is past the slots.
+int rxode2AdjTlsBegin(int inherit);
+void rxode2AdjTlsEnd(void);
+// Vector-Jacobian-product companion of an adjoint expansion (src/rk4s.cpp;
+// .rxAdjointVjpModel()): in seeded mode the explicit rk4s-family reverse stages call it
+// for (J^T v, F_p^T v) instead of the dense lhs.  NULL trans / fn unsets.
+void rxode2AdjVjpSetModel(SEXP trans, int nComp);
+void rxode2AdjVjpSet(t_dydt fn, int nComp);
+// K-set seeded adjoint (src/rk4s.cpp): one forward pass, then backward passes over its
+// stored steps.  Per subject fn is called with pass = 0, 1, ...; it fills K <= kMax cover
+// sets (cover: K x nObs x nBase) and returns K (0: done, < 0 at pass 0: refused); pairs
+// run on set *pairSet (-1 none) with output seeds outSeed (nObs x nOut).  The next call
+// gets that pass's grad (K x np) and pair / pairOut (npr each; NULL unless pairs ran);
+// a pass whose grad is not finite (a failed backward) ends the subject without that call.
+// It takes precedence over rxode2AdjSeedSet(); fn = NULL turns it off.
+typedef int (*rxAdjSeedKFn_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                              const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                              int neq, int nBase, int np, double *cover, double *outSeed,
+                              int *pairSet, void *ctx);
+void rxode2AdjSeedKSet(rxAdjSeedKFn_t fn, void *ctx, int kMax);
+// pair quadratures of the K-set pair set (src/rk4s.cpp): tan nDir x nBase
+// (direction-major) recorded-state indices of each direction's tangent (-1 zero), par its
+// hvp parameter (-1 none), kind 0 (reserved), nRec = nBase, nh / nOut the companion's
+// hvp parameters and outputs, hess = 1 for the scalar-Hessian stage pairs; npr =
+// nDir (nDir + 1) / 2 pairs a <= b, row-major.  nDir = 0 turns pairs off.
+void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
+                      int nRec, int nh, int nOut, int hess);
+// VJP-only companion of the same expansion for the K-set sets without pairs; NULL unsets
+void rxode2AdjVjpLeanSet(t_dydt fn, int nComp);
+// x-only pair companion (VJP over the leading hb states plus their scalar Hessian); NULL unsets
+void rxode2AdjVjpPairXSet(t_dydt fn, int nComp, int hb);
+// plain adjoint kernels (device code compiled as host C, parameter-only terms hoisted
+// into a pre kernel): which 0 replaces the VJP-only companion, 1 the x-only pair
+// companion, 2 the full companion's output block; kset(par, on, shift) once per
+// parameter change, kcall per stage; NULL unsets
+typedef void (*rxAdjKSet_t)(const double *par, const int *on, double curShift);
+typedef void (*rxAdjKCall_t)(double t, double *y, double *dy);
+void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t kcall, rxAdjKSet_t pset,
+                           rxAdjKCall_t pcall, int npar, int nh, int nComp);
+// pointer-table slot 133: an inert stub (the continuous adjoint's keep / replay store was removed)
+void rxode2AdjKeep(int what, t_dydt model, int n);
+int rxRmvtSetup(void **handle, int d, const double *mu, const double *sigma,
+                int isChol, const double *lower, const double *upper, double nu,
+                double a, double tol, double nlTol, int nlMaxiter);
+int rxRmvtDraw(void *handle, double *out, int n);
+void rxRmvtFree(void *handle);
+#endif
 
 // Adjoint objective-gradient backward sweep (src/adjoint.cpp).  Its address is
 // exported to downstream packages through the rxode2 function-pointer table
@@ -195,6 +344,9 @@ static inline double erfinv(double x) {
 #define rxDistributionOrdinal 15
 #define rxDistributionN2ll    16
 #define rxDistributionDnorm   17
+#define rxDistributionNbinom  18
+#define rxDistributionNbinomMu 19
+#define rxDistributionTte     20
 
 static inline void _splitYj(int *yj, int *dist,  int *trans) {
   *dist  = *yj/10;
@@ -284,10 +436,8 @@ static inline double _powerD(double x, double lambda, int yj0, double low, doubl
     /* REprintf("%f %f %f\n", x, p, -log(1/p-1)); */
     return Rf_qnorm5(p, 0, 1, 1, 0);
   case 5: // logit followed by yeo-johnson
-    p = (x-low)/(high-low);
-    if (p >= 1) return R_NaN;
-    if (p <= 0) return R_NaN;
-    p = -log(1/p-1);
+    if (!(x > low && x < high)) return R_NaN;
+    p = log(x-low) - log(high-x);
     if (lambda == 1.0) return p;
     if (p >= 0){
       if (lambda == 0) return log1p(p);
@@ -298,11 +448,8 @@ static inline double _powerD(double x, double lambda, int yj0, double low, doubl
       return (1.0 - pow(1.0 - p, l2))/l2;
     }
   case 4: // logitNorm
-    p = (x-low)/(high-low);
-    if (p >= 1) return R_NaN;
-    if (p <= 0) return R_NaN;
-    /* REprintf("%f %f %f\n", x, p, -log(1/p-1)); */
-    return -log(1/p-1);
+    if (!(x > low && x < high)) return R_NaN;
+    return log(x-low) - log(high-x);
   case 3: // logNorm
     if (x <= _eps) x0= _eps;
     return log(x0);
@@ -479,7 +626,7 @@ static inline double _powerDLambda(double x, double lambda, int yj0, double low,
   case 1: return _yjDL(x, lambda);                     // yeoJohnson
   case 2: case 3: case 4: case 6: return 0.0;          // norm/logNorm/logit/probit: no lambda
   case 5: // logit then yeoJohnson
-    p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = -log(1/p-1);
+    if (!(x > low && x < high)) return R_NaN; p = log(x-low) - log(high-x);
     return _yjDL(p, lambda);
   case 7: // probit then yeoJohnson
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
@@ -498,7 +645,7 @@ static inline double _powerDLambda2(double x, double lambda, int yj0, double low
   case 1: return _yjDL2(x, lambda);
   case 2: case 3: case 4: case 6: return 0.0;
   case 5:
-    p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = -log(1/p-1);
+    if (!(x > low && x < high)) return R_NaN; p = log(x-low) - log(high-x);
     return _yjDL2(p, lambda);
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
@@ -518,7 +665,7 @@ static inline double _powerDLambdaX(double x, double lambda, int yj0, double low
   case 1: return _yjDLx(x, lambda);
   case 2: case 3: case 4: case 6: return 0.0;
   case 5:
-    p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = -log(1/p-1);
+    if (!(x > low && x < high)) return R_NaN; p = log(x-low) - log(high-x);
     return _yjDLx(p, lambda)*_powerDD(x, lambda, 4, low, high);
   case 7:
     p = (x-low)/(high-low); if (p >= 1 || p <= 0) return R_NaN; p = Rf_qnorm5(p, 0, 1, 1, 0);
@@ -670,6 +817,7 @@ static inline double dabs2(double x) {
   extern "C" t_dLag dLagJacEs;
   extern "C" t_dLag dLagQEs;
   extern "C" t_dDur dDurQEs;
+  extern "C" t_dLag dMtEs;
   extern "C" t_DUR durEsFn;
   extern "C" t_dydt dydtEs;
   // matExp()/indLin() models have no functional dydt() (the primal system is
@@ -681,13 +829,32 @@ static inline double dabs2(double x) {
   // rxSensMatExp() emits from its already-known Jacobian).
   extern "C" t_calc_jac calc_jac;
   extern "C" int _rxEsUseCalcJac;
+  extern "C" int _rxEsSym;
+  extern "C" const int *_rxEsSymTab;
   extern "C" int _rxEsActive;
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;
   extern "C" int _rxEsNParam3;
+  extern "C" int _rxEsPrN;
+  extern "C" const int *_rxEsPrOff;
+  extern "C" const int *_rxEsPrCmt;
   extern "C" int _esSSDurOffCmt;
   extern "C" int _esSSRateOffCmt;
+  extern "C" int _esSSFOffCmt;
+  extern "C" int _esSSDDurOffCmt;
+  extern "C" double _esSSAmt;
+  extern "C" double _esSSFDur;
+  extern "C" double _esSSFT0;
+  extern "C" int _esSSOffN;
+  extern "C" int _esSSIdx0;
+  extern "C" int _esSSIdx1;
+  extern "C" double _esSSF;
+  extern "C" double *_esSSdF;
+  extern "C" void _esSSClear(int keep);
+  extern "C" void _esSSClearCmt(int cmt);
+  extern "C" int _esSSSelect(rx_solving_options_ind *ind);
+  extern "C" void _esSSStore(void);
 #else
   extern rx_solve rx_global;
   extern rx_solving_options op_global;
@@ -706,17 +873,37 @@ static inline double dabs2(double x) {
   extern t_dLag dLagJacEs;
   extern t_dLag dLagQEs;
   extern t_dDur dDurQEs;
+  extern t_dLag dMtEs;
   extern t_DUR durEsFn;
   extern t_dydt dydtEs;
   extern t_calc_jac calc_jac;
   extern int _rxEsUseCalcJac;
+  extern int _rxEsSym;
+  extern const int *_rxEsSymTab;
   extern int _rxEsActive;
   extern int _rxEsNState;
   extern int _rxEsNParam;
   extern int _rxEsNParam2;
   extern int _rxEsNParam3;
+  extern int _rxEsPrN;
+  extern const int *_rxEsPrOff;
+  extern const int *_rxEsPrCmt;
   extern int _esSSDurOffCmt;
   extern int _esSSRateOffCmt;
+  extern int _esSSFOffCmt;
+  extern int _esSSDDurOffCmt;
+  extern double _esSSAmt;
+  extern double _esSSFDur;
+  extern double _esSSFT0;
+  extern int _esSSOffN;
+  extern int _esSSIdx0;
+  extern int _esSSIdx1;
+  extern double _esSSF;
+  extern double *_esSSdF;
+  void _esSSClear(int keep);
+  void _esSSClearCmt(int cmt);
+  int _esSSSelect(rx_solving_options_ind *ind);
+  void _esSSStore(void);
 #endif
 
 

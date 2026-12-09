@@ -4,6 +4,9 @@
 #include "odeint_bsd.h"
 #include <boost/numeric/odeint.hpp>
 #include <vector>
+#include <cmath>
+#include <cfloat>
+#include <algorithm>
 #include <stdexcept>
 
 struct zero_copy_state {
@@ -124,59 +127,95 @@ struct rxode2_system {
     }
 };
 
+// Forward-difference Jacobian of dydt, row-major (J[r*n + c] = df_r/dy_c), for a
+// model whose analytic calc_jac is not available (see rxJacFor())
+static inline void rxFdJac(t_dydt dydt, int *neq, double t, const double *x, double *J, int n,
+                           rx_solving_options_ind *ind) {
+  if (n <= 0) return;
+  size_t nb = (size_t)(neq[0] > n ? neq[0] : n);
+  std::vector<double> y(nb, 0.0), f0(nb, 0.0), f1(nb, 0.0);
+  std::copy(x, x + n, y.begin());
+  dydt(neq, t, y.data(), f0.data());
+  for (int c = 0; c < n; c++) {
+    double yc = y[c];
+    double h = sqrt(DBL_EPSILON) * (fabs(yc) > 1.0 ? fabs(yc) : 1.0);
+    y[c] = yc + h;
+    h = y[c] - yc;
+    dydt(neq, t, y.data(), f1.data());
+    for (int r = 0; r < n; r++) J[(size_t)r * n + c] = (f1[r] - f0[r]) / h;
+    y[c] = yc;
+  }
+  if (ind->err != 0) std::fill(J, J + (size_t)n * (size_t)n, 0.0);
+}
+
+// The dense df/dy a Boost implicit stepper takes (n x n, the ODE states):
+// calc_jac writes only the structurally nonzero entries (a sparse analytic
+// Jacobian, as the adjoint / forward-sensitivity expansions emit), and Boost
+// reuses the matrix across steps without clearing it, so it is zeroed first;
+// a skipped entry would otherwise keep a stale value and corrupt the
+// W = 1/(h*gamma) I - J solve.  With no calc_jac, a finite difference of dydt.
+static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, double t,
+                                   const double *x, double *J, int n,
+                                   rx_solving_options_ind *ind) {
+  std::fill(J, J + (size_t)n * (size_t)n, 0.0);
+  if (calc_jac != NULL) {
+    calc_jac(neq, t, const_cast<double*>(x), J, (unsigned int)n);
+  } else if (dydt != NULL) {
+    rxFdJac(dydt, neq, t, x, J, n, ind);
+  }
+}
+
 struct rxode2_system_jac_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
+  t_dydt dydt;
   int *neq;
   int neqOde;
   int nRowPd;
 
-  rxode2_system_jac_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, int *neq_in) : 
-    ind(ind_in), calc_jac(calc_jac_in), neq(neq_in), neqOde(neq_in[0]) {
+  // neqOde_in is the number of ODE states, the size of the stepper's state and
+  // Jacobian; neq_in[0] also counts linCmt() states, which those leave out.
+  // With no calc_jac the Jacobian is a finite difference of dydt.
+  rxode2_system_jac_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
+                           int *neq_in, int neqOde_in) :
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in) {
     nRowPd = neqOde; 
   }
 
   template<class StateType, class MatrixType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t) const {
-    unsigned int nrowpd = neqOde;
-    // Same rationale as rxode2_system_ros4_second: calc_jac writes only the
-    // structurally nonzero df/dy entries (a SPARSE analytic Jacobian, as the
-    // adjoint / forward-sensitivity expansions emit).  Boost reuses this matrix
-    // object across steps without clearing it, so zero it first to keep the
-    // omitted entries from carrying stale values into the implicit solve.
-    std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
-    if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
-    }
+    rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
   }
 };
 
 struct rxode2_system_ros4_second {
   rx_solving_options_ind *ind;
   t_calc_jac calc_jac;
+  t_dydt dydt;
   int *neq;
   int neqOde;
+  // forward-sensitivity layout for rxRosenbrock4's block solve: blkN states,
+  // then up to blkMax - 1 sensitivity blocks of blkN (0: dense solve)
+  int blkN;
+  int blkMax;
   
-  rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, int *neq_in) :
-    ind(ind_in), calc_jac(calc_jac_in), neq(neq_in), neqOde(neq_in[0]) {
+  // whether d/dt() can depend on t over the interval being integrated
+  // (implicit_nonautonomous()); rxRosenbrock4 evaluates df/dt only then
+  bool nonAuto;
+
+  // neqOde_in and dydt_in as for rxode2_system_jac_second
+  rxode2_system_ros4_second(rx_solving_options_ind *ind_in, t_calc_jac calc_jac_in, t_dydt dydt_in,
+                            int *neq_in, int neqOde_in) :
+    ind(ind_in), calc_jac(calc_jac_in), dydt(dydt_in), neq(neq_in), neqOde(neqOde_in),
+    blkN(0), blkMax(0), nonAuto(true) {
   }
 
   template<class StateType, class MatrixType, class DfdtType>
   void operator()(const StateType& x, MatrixType& jacobi, const double t, DfdtType& dfdt) const {
-    unsigned int nrowpd = neqOde;
-    // rxode2's calc_jac writes ONLY the nonzero df/dy entries (a sparse analytic
-    // Jacobian -- e.g. the adjoint / forward-sensitivity expansions emit just the
-    // structurally nonzero block and leave the rest implicitly zero).  Boost's
-    // rosenbrock4 reuses this matrix object across steps and does NOT clear it,
-    // so any entry calc_jac skips would keep a STALE value from a previous step
-    // and corrupt the W = 1/(h*gamma) I - J solve (wrong steps / divergence).
-    // Zero it first so the omitted entries are a true 0.
-    std::fill(&jacobi.data()[0], &jacobi.data()[0] + (size_t)neqOde * (size_t)neqOde, 0.0);
-    if (calc_jac != NULL) {
-      calc_jac(neq, t, const_cast<double*>(&x[0]), &jacobi.data()[0], nrowpd);
-    }
+    rxJacobianDense(calc_jac, dydt, neq, t, &x[0], &jacobi.data()[0], neqOde, ind);
     
-    // Set dfdt to zero because rxode2 doesn't calculate explicit time derivatives
+    // rxode2 has no analytic df/dt: rxRosenbrock4 takes a forward difference
+    // in time when nonAuto is set, reusing the f(t, x) it already has
     for(size_t i=0; i<dfdt.size(); ++i) {
       dfdt[i] = 0.0;
     }
@@ -184,23 +223,61 @@ struct rxode2_system_ros4_second {
 };
 
 inline std::pair<rxode2_system, rxode2_system_ros4_second>
-make_rxode2_system_ros4(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq) {
+make_rxode2_system_ros4(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq,
+                        int neqOde) {
     return std::make_pair(
         rxode2_system(calc_dydt, neq, ind),
-        rxode2_system_ros4_second(ind, calc_jac, neq)
+        rxode2_system_ros4_second(ind, calc_jac, calc_dydt, neq, neqOde)
     );
 }
 
 // For implicit_euler, the Jacobian is called with 3 args: (state, matrix, time)
 // rxode2_system_jac_second already has this signature.
 inline std::pair<rxode2_system, rxode2_system_jac_second>
-make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq) {
+make_rxode2_system_iem(rx_solving_options_ind* ind, t_dydt calc_dydt, t_calc_jac calc_jac, int* neq,
+                       int neqOde) {
     return std::make_pair(
         rxode2_system(calc_dydt, neq, ind),
-        rxode2_system_jac_second(ind, calc_jac, neq)
+        rxode2_system_jac_second(ind, calc_jac, calc_dydt, neq, neqOde)
     );
 }
 
+// odeint's integrate_adaptive() for a controlled stepper, with the step size
+// passed by reference: on return dt is the step to take next, the larger of
+// the one the controller proposes after the last step and the one it
+// proposed before that step was cut to end at t1 (unless the cut step was
+// rejected).  The stepper is taken by
+// value, as integrate_adaptive() takes it, so each call starts it afresh.
+template <class Stepper, class System, class State, class Observer>
+inline size_t rxIntegrateAdaptive(Stepper stepper, System sys, State &x,
+                                  double t, double t1, double &dt, Observer obs) {
+  using boost::numeric::odeint::detail::less_with_sign;
+  boost::numeric::odeint::failed_step_checker failChecker;
+  size_t count = 0;
+  double dtCut = 0.0;
+  while (less_with_sign(t, t1, dt)) {
+    obs(x, t);
+    if (less_with_sign(t1, t + dt, dt)) {
+      dtCut = dt;
+      dt = t1 - t;
+    }
+    boost::numeric::odeint::controlled_step_result res;
+    do {
+      res = stepper.try_step(sys, x, t, dt);
+      // a rejected step: the step it was cut from was too large
+      if (res == boost::numeric::odeint::fail) dtCut = 0.0;
+      failChecker();
+    } while (res == boost::numeric::odeint::fail);
+    failChecker.reset();
+    ++count;
+  }
+  obs(x, t);
+  if (std::fabs(dtCut) > std::fabs(dt)) dt = dtCut;
+  return count;
+}
+
+bool rkContModeOn(void);
+void rkContAccN(double t, const double *y, int n);   // the continuous adjoint's accepted-step hook (contadj.h)
 struct error_checker {
     rx_solving_options_ind *ind_;
     int* rc_;
@@ -209,12 +286,24 @@ struct error_checker {
 
     error_checker(rx_solving_options_ind* ind, int* rc, int max_steps) : ind_(ind), rc_(rc), max_steps_(max_steps), steps_(0) {}
 
+    // Called after every accepted step: a step limit, or a state that is no
+    // longer finite, is the solver's own failure.  A trial stage's
+    // non-finite right-hand side is not: rosenbrock4's error control rejects
+    // that step and retries a smaller one.
     template <class State>
     void operator()(const State& x, const double t) {
         steps_++;
-        if (steps_ > max_steps_) {
+        if (rkContModeOn()) rkContAccN(t, &x[0], (int)std::distance(x.begin(), x.end()));
+        bool finite = true;
+        for (auto it = x.begin(); it != x.end(); ++it) {
+            if (!std::isfinite(*it)) {
+                finite = false;
+                break;
+            }
+        }
+        if (steps_ > max_steps_ || !finite) {
             *rc_ = -2019;
-            ind_->err = 1;
+            rxSolverFail(ind_);
         } else if (ind_->err != 0) {
             *rc_ = -2019;
         }

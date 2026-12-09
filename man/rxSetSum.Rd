@@ -15,3 +15,31 @@ nothing
 \description{
 Defunct setting of sum
 }
+\examples{
+# defunct: choose the summation with rxSolve(..., sumType=) instead
+try(rxSetSum("kahan"))
+}
+\seealso{
+Other Solver options and performance:
+\code{\link[=forderForceBase]{forderForceBase()}},
+\code{\link[=getRxThreads]{getRxThreads()}},
+\code{\link[=odeMethodToInt]{odeMethodToInt()}},
+\code{\link[=rxGpuInfo]{rxGpuInfo()}},
+\code{\link[=rxIndLinState]{rxIndLinState()}},
+\code{\link[=rxIndLinStrategy]{rxIndLinStrategy()}},
+\code{\link[=rxIsAutoSwitch]{rxIsAutoSwitch()}},
+\code{\link[=rxIsDense]{rxIsDense()}},
+\code{\link[=rxIsImplicit]{rxIsImplicit()}},
+\code{\link[=rxIsNonStiff]{rxIsNonStiff()}},
+\code{\link[=rxIsStiff]{rxIsStiff()}},
+\code{\link[=rxJacobianEval]{rxJacobianEval()}},
+\code{\link[=rxMemSummary]{rxMemSummary()}},
+\code{\link[=rxMemoryEstimate]{rxMemoryEstimate()}},
+\code{\link[=rxOptExpr]{rxOptExpr()}},
+\code{\link[=rxProgress]{rxProgress()}},
+\code{\link[=rxSetProd]{rxSetProd()}},
+\code{\link[=rxSetProgressBar]{rxSetProgressBar()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
+\code{\link[=rxSumProdModel]{rxSumProdModel()}}
+}
+\concept{Solver options and performance}

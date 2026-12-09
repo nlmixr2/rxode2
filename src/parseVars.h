@@ -55,6 +55,25 @@ static inline int assertForbiddenVariables(const char *s) {
   }
   return 1;
 }
+// exact-match reserved variables: internal pointers, M_ constants, rxFlag,
+// rxSsAdvance and newind/t
+static const char *const reservedVariableNames[] = {
+  "rx__PTR__", "rx__isObs__", "tlast",
+  "M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2",
+  "M_PI_4", "M_1_PI", "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2",
+  "M_SQRT_3", "M_SQRT_32", "M_LOG10_2", "M_2PI", "M_SQRT_PI",
+  "M_1_SQRT_2PI", "M_SQRT_2dPI", "M_LN_SQRT_PI", "M_LN_SQRT_2PI",
+  "M_LN_SQRT_PId2",
+  "rxFlag", "rxSsAdvance",
+  "newind", "NEWIND", "t"
+};
+static inline int isReservedVariableName(const char *s) {
+  int n = (int)(sizeof(reservedVariableNames)/sizeof(reservedVariableNames[0]));
+  for (int i = 0; i < n; i++) {
+    if (!strcmp(reservedVariableNames[i], s)) return 1;
+  }
+  return 0;
+}
 static inline int isReservedVariable(const char *s) {
   return !rxstrcmpi("amt", s) ||
     !rxstrcmpi("time", s) ||
@@ -62,37 +81,7 @@ static inline int isReservedVariable(const char *s) {
     !rxstrcmpi("mixest", s) ||
     !rxstrcmpi("mixunif", s) ||
     mixSelNum(s, NULL) != 0 ||
-    !strcmp("rx__PTR__", s) ||
-    !strcmp("tlast", s) ||
-    // Ignore M_ constants
-    !strcmp("M_E", s) ||
-    !strcmp("M_LOG2E", s) ||
-    !strcmp("M_LOG10E", s) ||
-    !strcmp("M_LN2", s) ||
-    !strcmp("M_LN10", s) ||
-    !strcmp("M_PI", s) ||
-    !strcmp("M_PI_2", s) ||
-    !strcmp("M_PI_4", s) ||
-    !strcmp("M_1_PI", s) ||
-    !strcmp("M_2_PI", s) ||
-    !strcmp("M_2_SQRTPI", s) ||
-    !strcmp("M_SQRT2", s) ||
-    !strcmp("M_SQRT1_2", s) ||
-    !strcmp("M_SQRT_3", s) ||
-    !strcmp("M_SQRT_32", s) ||
-    !strcmp("M_LOG10_2", s) ||
-    !strcmp("M_2PI", s) ||
-    !strcmp("M_SQRT_PI", s) ||
-    !strcmp("M_1_SQRT_2PI", s) ||
-    !strcmp("M_SQRT_2dPI", s) ||
-    !strcmp("M_LN_SQRT_PI", s) ||
-    !strcmp("M_LN_SQRT_2PI", s) ||
-    !strcmp("M_LN_SQRT_PId2", s) ||
-    !strcmp("rxFlag", s) ||
-    // newind/t
-    !strcmp("newind", s) ||
-    !strcmp("NEWIND", s) ||
-    !strcmp("t", s);
+    isReservedVariableName(s);
 }
 
 
@@ -132,6 +121,60 @@ static inline int skipReservedVariables(const char *s) {
   return 1;
 }
 
+// String -> index of tb.ss (first occurrence), so a lookup does not scan every
+// symbol.  Filled lazily from tb.ss; symHashReset() when tb.ss is reset.
+static int *_symHash = NULL;
+static int _symHashCap = 0, _symHashN = 0;
+
+static inline void symHashReset(void) {
+  if (_symHash != NULL) R_Free(_symHash);
+  _symHash = NULL;
+  _symHashCap = 0;
+  _symHashN = 0;
+}
+
+static inline unsigned int symHashStr(const char *s) {
+  unsigned int h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)(*s)) * 16777619u;
+  return h;
+}
+
+static inline void symHashPut(int i) {
+  unsigned int m = (unsigned int)_symHashCap - 1u;
+  unsigned int k = symHashStr(tb.ss.line[i]) & m;
+  while (_symHash[k] >= 0) {
+    if (!strcmp(tb.ss.line[_symHash[k]], tb.ss.line[i])) return;
+    k = (k + 1u) & m;
+  }
+  _symHash[k] = i;
+}
+
+static inline void symHashSync(void) {
+  if (NV < _symHashN) symHashReset();
+  if (2 * NV >= _symHashCap) {
+    int cap = 1024;
+    while (cap <= 2 * NV) cap *= 2;
+    if (_symHash != NULL) R_Free(_symHash);
+    _symHash = rxMemTag(fixed, R_Calloc(cap, int));
+    for (int k = 0; k < cap; k++) _symHash[k] = -1;
+    _symHashCap = cap;
+    _symHashN = 0;
+  }
+  for (; _symHashN < NV; _symHashN++) symHashPut(_symHashN);
+}
+
+// index of s in tb.ss, or -1
+static inline int symHashFind(const char *s) {
+  symHashSync();
+  unsigned int m = (unsigned int)_symHashCap - 1u;
+  unsigned int k = symHashStr(s) & m;
+  while (_symHash[k] >= 0) {
+    if (!strcmp(tb.ss.line[_symHash[k]], s)) return _symHash[k];
+    k = (k + 1u) & m;
+  }
+  return -1;
+}
+
 /* new symbol? if no, find it's ith */
 static inline int new_or_ith(const char *s) {
   int i;
@@ -147,40 +190,53 @@ static inline int new_or_ith(const char *s) {
   if (strstr("[", s) != NULL) {tb.ix=-2;return 0;}
   if (!strcmp("rxlin___", s)) return 0;
 
-  for (i=0; i<NV; i++) {
-    if (!strcmp(tb.ss.line[i], s)) {
-      tb.ix = i;
-      // if currently defining an interpolation and
-      // this variable has not been assigned an interpolation
-      // then assign it.
-      if (tb.interpC != 0) {
-        if (tb.interp[tb.ix] == 0) {
-          tb.interp[tb.ix] = tb.interpC;
-        } else {
-          // It this variable has already been assigned an
-          // interpolation error
-          sPrint(&_gbuf,"'%s' cannot have more than one interpolation method", s);
-          updateSyntaxCol();
-          trans_syntax_error_report_fn(_gbuf.s);
-        }
+  i = symHashFind(s);
+  if (i >= 0) {
+    tb.ix = i;
+    // if currently defining an interpolation and
+    // this variable has not been assigned an interpolation
+    // then assign it.
+    if (tb.interpC != 0) {
+      if (tb.interp[tb.ix] == 0) {
+        tb.interp[tb.ix] = tb.interpC;
+      } else {
+        // It this variable has already been assigned an
+        // interpolation error
+        sPrint(&_gbuf,"'%s' cannot have more than one interpolation method", s);
+        updateSyntaxCol();
+        trans_syntax_error_report_fn(_gbuf.s);
       }
-      return 0;
     }
+    return 0;
   }
-  if (NV+1 > tb.allocS){
-    tb.allocS += MXSYM;
-    tb.lh = R_Realloc(tb.lh, tb.allocS, int);
-    tb.lho = R_Realloc(tb.lho, tb.allocS, int);
-    tb.interp = R_Realloc(tb.interp, tb.allocS, int);
-    tb.lag = R_Realloc(tb.lag, tb.allocS, int);
-    tb.alag = R_Realloc(tb.alag, tb.allocS, int);
-    tb.ini= R_Realloc(tb.ini, tb.allocS, int);
-    tb.mtime=R_Realloc(tb.mtime, tb.allocS, int);
-    tb.iniv=R_Realloc(tb.iniv, tb.allocS, double);
-    tb.ini0=R_Realloc(tb.ini0, tb.allocS, int);
-    tb.df=R_Realloc(tb.df, tb.allocS, int);
-    tb.dy=R_Realloc(tb.dy, tb.allocS, int);
-    tb.sdfdy=R_Realloc(tb.sdfdy, tb.allocS, int);
+  if (NV+1 > tb.allocNV){
+    int oldNV = tb.allocNV;
+    tb.allocNV += MXSYM;
+    tb.lh = R_Realloc(tb.lh, tb.allocNV, int);
+    tb.lho = R_Realloc(tb.lho, tb.allocNV, int);
+    tb.interp = R_Realloc(tb.interp, tb.allocNV, int);
+    tb.lag = R_Realloc(tb.lag, tb.allocNV, int);
+    tb.alag = R_Realloc(tb.alag, tb.allocNV, int);
+    tb.ini = R_Realloc(tb.ini, tb.allocNV, int);
+    tb.mtime = R_Realloc(tb.mtime, tb.allocNV, int);
+    tb.iniv = R_Realloc(tb.iniv, tb.allocNV, double);
+    tb.ini0 = R_Realloc(tb.ini0, tb.allocNV, int);
+    tb.df = R_Realloc(tb.df, tb.allocNV, int);
+    tb.dy = R_Realloc(tb.dy, tb.allocNV, int);
+    tb.sdfdy = R_Realloc(tb.sdfdy, tb.allocNV, int);
+    // R_Realloc does not zero; the first block is R_Calloc'd and read as 0
+    memset(tb.lh + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.lho + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.interp + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.lag + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.alag + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.ini + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.mtime + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.iniv + oldNV, 0, MXSYM*sizeof(double));
+    memset(tb.ini0 + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.df + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.dy + oldNV, 0, MXSYM*sizeof(int));
+    memset(tb.sdfdy + oldNV, 0, MXSYM*sizeof(int));
   }
   return 1;
 }

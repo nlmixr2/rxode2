@@ -8,7 +8,7 @@ static inline int handleCmtPropertyFbio(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_f[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "f(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundF == 0) needSort+=1;// & 1 when F
+    if (foundF == 0) needSort |= 1; // & 1 when F (or mtime())
     foundF=1;
     aType(FBIO);
     return 1;
@@ -26,7 +26,7 @@ static inline int handleCmtPropertyAlag(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_alag[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "alag(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundLag == 0) needSort+=2; // & 2 when alag
+    if (foundLag == 0) needSort |= 2; // & 2 when alag
     foundLag=1;
     aType(ALAG);
     int lagP = tb.id+1;
@@ -56,7 +56,7 @@ static inline int handleCmtPropertyDur(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_dur[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "dur(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundDur == 0) needSort+=4;// & 4 when dur
+    if (foundDur == 0) needSort |= 4; // & 4 when dur
     foundDur=1;
     aType(DUR);
     return 1;
@@ -74,7 +74,7 @@ static inline int handleCmtPropertyRate(nodeInfo ni, char *name, char *v) {
     sAppend(&sbDt, "_rate[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "rate(%s)=", v);
     tb.curPropN=tb.id;
-    if (foundRate == 0) needSort+=8;// & 8 when rate
+    if (foundRate == 0) needSort |= 8; // & 8 when rate
     foundRate=1;
     aType(RATE);
     return 1;
@@ -97,7 +97,7 @@ static inline int handleCmtPropertyPast(nodeInfo ni, char *name, char *v, D_Pars
     sAppend(&sbDt, "_past[__DDT%d__] = ", tb.id);
     sAppend(&sbt, "past(%s,%s)=", v, tau);
     tb.curPropN=tb.id;
-    if (foundPast == 0) needSort+=16; // & 16 when past
+    if (foundPast == 0) needSort |= 16; // & 16 when past
     foundPast=1;
     aType(PAST);
     return 1;
@@ -163,13 +163,20 @@ static inline int handleCmtPropertyCmtOrder(nodeInfo ni, char *name, char *v) {
   return 0;
 }
 
+// A compartment property statement (f(), alag(), dur(), rate(), past(),
+// indLin()) or a cmt() statement; *isCmt is set for the latter.
+static inline int isCmtPropertyNode(nodeInfo ni, char *name, int *isCmt) {
+  *isCmt = 0;
+  if (nodeHas(fbio) || nodeHas(alag) || nodeHas(dur) || nodeHas(rate) ||
+      nodeHas(past) || nodeHas(indLin_prop)) {
+    return 1;
+  }
+  return (*isCmt = nodeHas(cmt_statement));
+}
+
 static inline int handleCmtProperty(nodeInfo ni, char *name, int i, D_ParseNode *pn, D_ParseNode *xpn) {
   int isCmt = 0;
-  if ((nodeHas(fbio) || nodeHas(alag) ||
-       nodeHas(dur) || nodeHas(rate) || nodeHas(past) ||
-       nodeHas(indLin_prop) ||
-       (isCmt = nodeHas(cmt_statement))) &&
-      i==2) {
+  if (i == 2 && isCmtPropertyNode(ni, name, &isCmt)) {
     char *v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
     int hasLhs=isCmtLhsStatement(ni, name, v);
     int from = (isCmt || nodeHas(indLin_prop)) ? fromCMT : fromCMTprop;
@@ -260,6 +267,7 @@ static inline int handleRemainingAssignmentsCalcPropComplexAssign(nodeInfo ni, c
     // Cleared by ENDLINE.
     tb.curLhs = tb.ix;
     tb.curStmt = (tb.ix >= 0) ? pushIndLinStmt(tb.ix, 0) : -1;
+    if (tb.ix >= 0) scMarkLhs(tb.ix);
     if (tb.ix+1 == NV && tb.NEnd != NV){
       // New assignment
       tb.ixL = tb.ix;
@@ -462,6 +470,14 @@ static inline int finalizeLineInterp(nodeInfo ni, char *name) {
     case 4: // midpoint
       sAppend(&sbNrm, "midpoint%s;\n", sbt.s);
       addLine(&sbNrmL, "midpoint%s;\n", sbt.s);
+      break;
+    case 5: // spline
+      sAppend(&sbNrm, "spline%s;\n", sbt.s);
+      addLine(&sbNrmL, "spline%s;\n", sbt.s);
+      break;
+    case 6: // pchip
+      sAppend(&sbNrm, "pchip%s;\n", sbt.s);
+      addLine(&sbNrmL, "pchip%s;\n", sbt.s);
       break;
     }
     tb.interpC=0; // reset to default

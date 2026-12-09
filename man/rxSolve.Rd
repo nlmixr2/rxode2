@@ -37,25 +37,27 @@ rxSolve(
   method = c("liblsoda", "lsoda", "dop853", "indLin", "f78", "rk4", "ck54", "ab", "abm",
     "dop5", "bs", "ros4", "iem", "sem", "sb3a", "sb3am4", "vv", "mm", "em", "cvode",
     "trapz", "ssp3", "f32", "rk43", "dop54", "vern65", "vern76", "dop87", "vern98",
-    "ros43", "ros6", "backwardEuler", "gauss6", "iiic6", "radauiia5", "geng5", "sdirk43",
-    "euler", "midpoint", "heun", "ssp22", "rk3", "ssp53", "s4", "r4", "ls44", "ls54",
-    "ssp54", "s5", "rk5", "c5", "l5", "lk5a", "lk5b", "b6", "s7", "s8_10", "cv8",
-    "s8_12", "s10", 
-     "z10", "o10", "h10", "dp54", "v65e", "v76e", "dp87", "v98e",
-    "ssp33", "bs32", "ssp43", "f45", "t54", "s54", "pp54", "pp54b", "bs54", "ss54",
-    "dp65", "c65", "tp64", "v65r", "v65", "dverk65", "tf65", "tp75", "tmy7", "tmy7s",
-    "v76r", "ss76", "v78", "dverk78", "dp85", "tp86", "v87e", "v87r", "ev87", "k87",
-    "f89", "v89", "t98a", "v98r", "s98", "f108", "c108", "b109", "s1110a", "f1210",
-    "o129", "f1412", "lsode", "bdf", "rk4s", "eulers", "midpoints", "heuns", "dop5s",
-    "dop853s", "ck54s", "bs32s", "vern65s", 
-     "vern76s", "dop87s", "f78s", "ros4s",
-    "radauiia5s", "backwardEulers", "gauss6s", "sdirk43s", "iiic6s", "ros43s", "ros6s",
-    "geng5s", "rk3s", "rk43s", "cvodesadj", "liblsodaadj", "abs", "dop54s", "dp54s",
-    "vern98s", "f45s", "t54s", "pp54s", "pp54bs", "bs54s", "ss54s", "dp65s", "c65s",
-    "tp64s", "v65rs", "dverk65s", "tf65s", "tp75s", "tmy7sadj", "tmy7adj", "v76rs",
-    "ss76s", "v78s", "dverk78s", "dp85s", "tp86s", "v87es", "v87rs", "ev87s", "k87s",
-    "v89s", "t98as", "v98rs", "s98s", "c108s", "b109s", 
-     "s1110as", "o129s"),
+    "ros43", "ros6", "ros54p", "gpuT54", "gpuVern76", "gpuRos54p",
+    "gpuT54+gpuRos54p", "gpuVern76+gpuRos54p", "backwardEuler", "gauss6", "iiic6",
+    "radauiia5", "geng5", "sdirk43", "euler", "midpoint", "heun", "ssp22", "rk3",
+    "ssp53", "s4", "r4", "ls44", "ls54", "ssp54", 
+     "s5", "rk5", "c5", "l5", "lk5a",
+    "lk5b", "b6", "s7", "s8_10", "cv8", "s8_12", "s10", "z10", "o10", "h10", "dp54",
+    "v65e", "v76e", "dp87", "v98e", "ssp33", "bs32", "ssp43", "f45", "t54", "s54",
+    "pp54", "pp54b", "bs54", "ss54", "dp65", "c65", "tp64", "v65r", "v65", "dverk65",
+    "tf65", "tp75", "tmy7", "tmy7s", "v76r", "ss76", "v78", "dverk78", "dp85", "tp86",
+    "v87e", "v87r", "ev87", "k87", "f89", "v89", "t98a", "v98r", "s98", "f108", "c108",
+    "b109", "s1110a", "f1210", "o129", "f1412", "lsode", "bdf", 
+     "rk4s", "eulers",
+    "midpoints", "heuns", "dop5s", "dop853s", "ck54s", "bs32s", "vern65s", "vern76s",
+    "dop87s", "f78s", "ros4s", "radauiia5s", "backwardEulers", "gauss6s", "sdirk43s",
+    "iiic6s", "ros43s", "ros6s", "geng5s", "rk3s", "rk43s", "cvodesadj", "liblsodaadj",
+    "abs", "dop54s", "dp54s", "vern98s", "f45s", "t54s", "pp54s", "pp54bs", "bs54s",
+    "ss54s", "dp65s", "c65s", "tp64s", "v65rs", "dverk65s", "tf65s", "tp75s", "tmy7sadj",
+    "tmy7adj", "v76rs", "ss76s", "v78s", "dverk78s", "dp85s", "tp86s", 
+     "v87es",
+    "v87rs", "ev87s", "k87s", "v89s", "t98as", "v98rs", "s98s", "c108s", "b109s",
+    "s1110as", "o129s"),
   sigdig = NULL,
   atol = 1e-08,
   rtol = 1e-06,
@@ -69,7 +71,7 @@ rxSolve(
   order = 5L,
   ...,
   cores,
-  covsInterpolation = c("locf", "linear", "nocb", "midpoint"),
+  covsInterpolation = c("locf", "linear", "nocb", "midpoint", "spline", "pchip"),
   naInterpolation = c("locf", "nocb"),
   keepInterpolation = c("na", "locf", "nocb"),
   addCov = TRUE,
@@ -79,7 +81,7 @@ rxSolve(
   sigmaUpper = Inf,
   nCoresRV = 1L,
   sigmaIsChol = FALSE,
-  sigmaSeparation = c("auto", "lkj", "separation", "tnpri"),
+  sigmaSeparation = c("auto", "lkj", "separation", "tnpri", "invchol"),
   sigmaXform = c("identity", "variance", "log", "nlmixrSqrt", "nlmixrLog",
     "nlmixrIdentity"),
   nDisplayProgress = 10000L,
@@ -95,7 +97,7 @@ rxSolve(
   omega = NULL,
   omegaDf = NULL,
   omegaIsChol = FALSE,
-  omegaSeparation = c("auto", "lkj", "separation", "tnpri"),
+  omegaSeparation = c("auto", "lkj", "separation", "tnpri", "invchol"),
   omegaXform = c("variance", "identity", "log", "nlmixrSqrt", "nlmixrLog",
     "nlmixrIdentity"),
   omegaLower = -Inf,
@@ -162,6 +164,21 @@ rxSolve(
     "endpointH5", "forwardG"),
   linCmtSensH = 1e-04,
   linCmtSensPhi = TRUE,
+  nonmem = FALSE,
+  tieOrder = NULL,
+  rateAtDoseTime = FALSE,
+  durAtDoseTime = NULL,
+  doseAtRecord = NULL,
+  addlCovAtTime = NULL,
+  ssCmt = NULL,
+  resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = TRUE,
+  ssMethod = c("anderson", "iterate"),
+  gpuBackend = c("auto", "opencl", "cpu"),
+  gpuDevice = NULL,
+  gpuPrecision = c("double", "float"),
+  gpuBatch = 16384L,
   linCmtGillFtol = 0,
   linCmtGillK = 20L,
   linCmtGillStep = 4,
@@ -188,7 +205,7 @@ rxSolve(
   autoSwitchStiffFirst = FALSE,
   autoSwitchSwitchMax = 5L,
   stiff2 = 0L,
-  useLinCmt = getOption("rxode2.useLinCmt", TRUE),
+  useLinCmt = getOption("rxode2.useLinCmt", FALSE),
   file = NULL,
   chunkSize = NULL,
   parallel = 0L,
@@ -204,6 +221,7 @@ rxSolve(
   priorOmega = NULL,
   priorOmegaEl = NULL,
   priorSigmaEl = NULL,
+  compileCores = NULL,
   envir = parent.frame()
 )
 
@@ -224,7 +242,7 @@ rxSolve(
   events = NULL,
   inits = NULL,
   ...,
-  useLinCmt = TRUE,
+  useLinCmt = getOption("rxode2.useLinCmt", FALSE),
   theta = NULL,
   eta = NULL,
   envir = parent.frame()
@@ -236,7 +254,7 @@ rxSolve(
   events = NULL,
   inits = NULL,
   ...,
-  useLinCmt = TRUE,
+  useLinCmt = getOption("rxode2.useLinCmt", FALSE),
   theta = NULL,
   eta = NULL,
   envir = parent.frame()
@@ -270,7 +288,7 @@ rxSolve(
   events = NULL,
   inits = NULL,
   ...,
-  indOwnAlloc = TRUE,
+  indOwnAlloc = NA,
   theta = NULL,
   eta = NULL,
   envir = parent.frame()
@@ -334,7 +352,14 @@ model specification.}
 
 \item{params}{a numeric named vector with values for every
 parameter in the ODE system; the names must correspond to the
-parameter identifiers used in the ODE specification;}
+parameter identifiers used in the ODE specification.  A data
+frame or matrix gives one row per subject (or per subject and
+simulation), matched to the subjects by position in data order;
+an \code{id} column is not used to match them, but one out of data
+order is warned about (see \code{warnIdSort}).  A one-row data frame
+or matrix is used for every subject, unless it has an \code{id}
+column and the data has more than one subject, which is an
+error;}
 
 \item{events}{an \code{eventTable} object describing the input
 (e.g., doses) to the dynamic system and observation sampling
@@ -382,6 +407,20 @@ Requires an analytical Jacobian (auto-computed from the model when not provided)
 falls back to \code{liblsoda} if Jacobian generation fails.
 \item \code{"ros6"} \strong{(implicit)} -- Kaps-Wanner 6th-order A-stable Rosenbrock method (ROW6A) from libode.
 Fixed step size (set with \code{hmin}). Requires Jacobian; falls back to \code{liblsoda} if unavailable.
+\item \code{"ros54p"} \strong{(implicit)} -- Steinebach's 8-stage L-stable Rosenbrock 5(4) method (Rodas5P).
+Adaptive step size via its embedded 4th-order solution.  Requires an analytical
+Jacobian (auto-computed from the model when not provided); falls back to
+\code{liblsoda} if Jacobian generation fails.  \code{"t54+ros54p"} and \code{"vern76+ros54p"}
+are its AutoSwitch composites.
+\item \code{"gpuT54"}, \code{"gpuVern76"}, \code{"gpuRos54p"}, \code{"gpuT54+gpuRos54p"},
+\code{"gpuVern76+gpuRos54p"} -- the same integrators (Tsitouras 5(4) as
+\code{"t54"}, Verner 7(6) as \code{"vern76"}, Rodas5P as \code{"ros54p"} with the
+analytical Jacobian, and their AutoSwitch composites) as device code: each
+round integrates every waiting subject at once, one subject per OpenCL
+work-item, or on \code{cores} threads with the CPU build (\code{gpuBackend}).
+Events stay on the host.  The model's \code{d/dt()} must be able to run as
+device code; otherwise \code{gpuBackend = "auto"} solves with the host method
+named above.  Supports \code{delay()}.
 \item \code{"backwardEuler"} \strong{(implicit)} -- Backward Euler (BDF-1), 1st-order L-stable fully implicit method from libode.
 Fixed step size (set with \code{hmin}). Requires Jacobian; falls back to \code{liblsoda} if unavailable.
 \item \code{"gauss6"} \strong{(implicit)} -- Gauss-Legendre 6th-order A-stable fully-implicit method (3 stages) from libode.
@@ -413,9 +452,12 @@ state into coordinate-momentum pairs (and automatically pads
 odd-dimensional systems).  Is a fixed-step method (step size
 controlled by \code{hmin}).
 \item \code{"vv"} -- Velocity Verlet stepper using Boost's odeint library.
-Requires splitting the state into coordinate-momentum pairs (and
-automatically pads odd-dimensional systems).  Is a fixed-step
-method (step size controlled by \code{hmin}).
+Requires the ODE states to be coordinate-momentum pairs: with
+\code{N = ceiling(nstates/2)}, \verb{d/dt(state i)} must equal \verb{state N+i}
+(an odd last coordinate must have a zero derivative).  Other models,
+or an infusion or turning off of a coordinate that breaks this, are
+refused with an error.  Is a fixed-step method (step size controlled
+by \code{hmin}).
 \item \code{"mm"} -- Modified Midpoint stepper using Boost's odeint library.
 Is a fixed-step method (step size controlled by \code{hmin}) and uses
 the \code{order} parameter to configure the number of intermediate
@@ -742,7 +784,8 @@ against a default \code{rtol = 1e-6}.  Raise \code{sigdig}, or set
 \item{atol}{a numeric absolute tolerance (1e-8 by default) used
 by the ODE solver to determine if a good solution has been
 achieved;  This is also used in the solved linear model to check
-if prior doses do not add anything to the solution.}
+if prior doses do not add anything to the solution.  Must be
+\verb{> 0}.}
 
 \item{rtol}{a numeric relative tolerance (\code{1e-6} by default) used
 by the ODE solver to determine if a good solution has been
@@ -776,7 +819,7 @@ between closely spaced doses) are always handled correctly.
 
 For the adaptive methods `"f78"`, `"ck54"`, `"dop5"`, `"bs"`, `"f32"`,
 `"rk43"`, `"dop54"`, `"vern65"`, `"vern76"`, `"dop87"`, `"vern98"`,
-`"ros43"`, `"sdirk43"`, and all libode adaptive methods (`"bs32"`,
+`"ros43"`, `"ros54p"`, `"sdirk43"`, the GPU methods, and all libode adaptive methods (`"bs32"`,
 `"ssp43"`, `"f45"`, `"t54"`, `"s54"`, `"pp54"`, `"pp54b"`,
 `"bs54"`, `"ss54"`, `"dp65"`, `"c65"`, `"tp64"`, `"v65r"`,
 `"v65"`, `"dverk65"`, `"tf65"`, `"tp75"`, `"tmy7"`, `"tmy7s"`,
@@ -793,14 +836,15 @@ and `maxsteps`.
 
 \item{hmax}{The maximum absolute step size allowed.  When
 \code{hmax=NA} (default), uses the average difference +
-hmaxSd*sd in times and sampling events. The \code{hmaxSd} is a user
-specified parameter and which defaults to zero.  When
+hmaxSd*sd in times and sampling events of each subject, so a
+subject's solution does not depend on the other subjects in the data.
+The \code{hmaxSd} is a user specified parameter and which defaults to zero.  When
 \code{hmax=NULL} rxode2 uses the maximum difference in times in
 your sampling and events.  The value 0 is equivalent to infinite
 maximum absolute step size.
 
 Note that for dense output methods (\code{"dop853"}, \code{"dop5"}, \code{"bs"},
-\code{"ros4"}), \code{hmax} defaults to \code{NULL} to allow the solvers to
+\code{"ros4"}, \code{"cvode"}, \code{"liblsoda"}), \code{hmax} defaults to \code{NULL} to allow the solvers to
 determine the step size when \code{dense=TRUE}
 
 For \code{method="indLin"}, \code{hmax} caps how long an interval is treated
@@ -839,6 +883,11 @@ like NONMEM.}
 \item{cores}{Number of cores used in parallel ODE solving.  This
 is equivalent to calling \code{\link[=setRxThreads]{setRxThreads()}}}
 
+\item{compileCores}{Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+\code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
+so the solving and compiling cores can be set separately.}
+
 \item{covsInterpolation}{specifies the interpolation method for
 time-varying covariates. When solving ODEs it often samples
 times outside the sampling time specified in \code{events}.
@@ -847,12 +896,24 @@ interpolated.  Currently this can be:
 \itemize{
 \item \code{"linear"} interpolation, which interpolates the covariate
 by solving the line between the observed covariates and extrapolating the new
-covariate value.
+covariate value.  A \code{linCmt()} model refuses it for a covariate
+that varies within a subject and feeds the \code{linCmt()} parameters,
+since its closed form cannot follow the ramp; use another method or
+write the model as ODEs.
 \item \code{"locf"} -- Last observation carried forward (the default).
 \item \code{"nocb"} -- Next Observation Carried Backward.  This is the same method
 that NONMEM uses.
-\item \code{"midpoint"} Last observation carried forward to midpoint; Next observation
-carried backward to midpoint.
+\item \code{"midpoint"} -- the mean of the two neighboring records over the whole
+interval between them, as \code{stats::approxfun(method = "constant", f = 0.5)}
+gives.
+\item \code{"spline"} -- a natural cubic spline through the subject's covariate
+values, so the covariate and its first two derivatives are continuous
+in time.  \code{"pchip"} -- a monotone piecewise cubic Hermite interpolant
+(as Matlab's \code{pchip()}), which does not overshoot the data.  Both use
+the records with a value at their data times (the last record's value
+at a tied time), hold the first/last value outside them, and are linear
+with two values.  Like \code{"linear"}, a \code{linCmt()} model refuses them for a
+covariate that varies within a subject and feeds its parameters.
 
 For time-varying covariates where a missing value is present, the
 interpolation method will use either "locf" or "nocb" throughout
@@ -936,7 +997,10 @@ size is greater or equal to 10
 matrix is less than 10 and \code{"separation"} when greater
 than equal to 10.
 \item \code{"tnpri"} draws the sigma entries jointly from the \code{thetaMat}, the
-same way \code{omegaSeparation="tnpri"} does for the omega.
+same way \code{omegaSeparation="tnpri"} does for the omega; \code{dfObs} is
+not used.
+\item \code{"invchol"} draws them on the inverse Cholesky scale, the same way
+\code{omegaSeparation="invchol"} does for the omega.
 }}
 
 \item{sigmaXform}{When taking \code{sigma} values from the \code{thetaMat}
@@ -1069,7 +1133,16 @@ the omega entries, which the strategies above redraw or discard.
 \code{thetaMat} columns are matched to entries by name -- \code{om.eta.cl} or
 \code{eta.cl} for a diagonal, and \code{cov.eta.cl.eta.v} or \code{omega2.1} for an
 off diagonal.  A drawn matrix that is not positive definite is
-redrawn, see \code{priorPdRetry}.
+redrawn, see \code{priorPdRetry}.  \code{dfSub} is not used: an entry the
+\code{thetaMat} gives no variance stays at its estimate.
+\item \code{"invchol"} draws the same entries jointly with the thetas, but on the
+scale of the inverse Cholesky decomposition of the omega (with a log
+diagonal), so every drawn omega is positive definite and none is
+redrawn.  The \code{thetaMat} covariance of the entries is moved to that
+scale by the delta method at the \code{omega} estimate, which has to be
+positive definite.  Only the blocks of \code{omega} holding a drawn entry
+change, and an entry of such a block that the \code{thetaMat} gives no
+variance can move with the others.
 }}
 
 \item{omegaXform}{When taking \code{omega} values from the \code{thetaMat}
@@ -1141,15 +1214,32 @@ created by reference (ie \code{setDt()}), which should be fast.
 }}
 
 \item{seed}{an object specifying if and how the random number
-generator should be initialized}
+generator should be initialized; when given, it takes precedence
+over an active \code{\link[=rxSetSeed]{rxSetSeed()}} stream for this solve, and the
+caller's \code{.Random.seed} is restored afterwards.  \code{\link[=rxControl]{rxControl()}} only
+stores it; the seed is applied when the control is used by a solve.
+Re-solving a result by assignment (eg \code{s$params <- p}) reapplies its
+seed, while \code{update()} uses only a \code{seed} it is given}
 
 \item{nsim}{represents the number of simulations.  For rxode2, if
 you supply single subject event tables (created with
 \verb{[eventTable()]})}
 
-\item{minSS}{Minimum number of iterations for a steady-state dose}
+\item{minSS}{Minimum number of doses given before a steady-state dose,
+counting the extra dose a lag time adds; the steady state stops once
+this many doses are given and \code{ssAtol}/\code{ssRtol} are met.  It is raised
+to the fewest doses the regimen needs (2 with a lag time, more with
+overlapping infusions or a lag longer than \code{ii}).  \code{minSS = maxSS = n}
+gives exactly the state after \code{n} prior doses (Monolix
+\code{nbdoses = n}).  \code{linCmt()} models follow both, stopping at \code{minSS}
+doses when converged there and otherwise using their exact steady
+state.  A constant infusion (\code{ii = 0}), which has no doses, takes at
+least 5 and up to \code{max(maxSS, 10000)} convergence steps.}
 
-\item{maxSS}{Maximum number of iterations for a steady-state dose}
+\item{maxSS}{Maximum number of doses given before a steady-state dose (at
+least \code{minSS}).  When \code{minSS < maxSS} and \code{ssAtol}/\code{ssRtol} are still
+unmet after \code{maxSS} doses, the last iterate is used and \code{rxSolve()}
+warns once.}
 
 \item{infSSstep}{Step size for determining if a constant infusion
 has reached steady state.  By default this is large value,
@@ -1169,9 +1259,10 @@ problems occur is considered the steady state, even though
 either \code{atol}, \code{rtol} or \code{maxSS} have not
 been achieved.}
 
-\item{istateReset}{When \code{TRUE}, reset the \code{ISTATE} variable to 1 for
-lsoda and liblsoda with doses, like \code{deSolve}; When \code{FALSE}, do
-not reset the \code{ISTATE} variable with doses.}
+\item{istateReset}{Deprecated and ignored.  Solvers always restart
+their integrator after a dose, an infusion start or stop, a reset,
+replace or multiply (\code{evid} 3 to 6) and at an \code{mtime()} record, like
+\code{deSolve}; \code{istateReset = FALSE} warns and is treated as \code{TRUE}.}
 
 \item{subsetNonmem}{subset to NONMEM compatible EVIDs only.  By
 default \code{TRUE}.}
@@ -1244,15 +1335,16 @@ value is 0 (or infinite).}
 \item{hmxi}{inverse of the maximum absolute value of \code{H} to are used.
 hmxi = 0.0 is allowed and corresponds to an infinite \verb{hmax1 (default).  }hmin\code{and}hmxi\verb{may be changed at any time, but will not take effect until the next change of}H\verb{is considered. This option is only considered with}method="liblsoda"`.}
 
-\item{warnIdSort}{Warn if the ID is not present and rxode2 assumes
-the order of the parameters/iCov are the same as the order of
-the parameters in the input dataset.}
+\item{warnIdSort}{Warn when a multi-row \code{params} data frame or
+matrix has an \code{id} column that does not list the data's
+subjects in data order (rows are used by position, not by
+\code{id}).  Data with one subject is exempt.}
 
 \item{warnDrop}{Warn if column(s) were supposed to be dropped, but
 were not present.}
 
 \item{ssAtol}{Steady state atol convergence factor.  Can be
-a vector based on each state.}
+a vector based on each state.  Must be \verb{> 0}.}
 
 \item{ssRtol}{Steady state rtol convergence factor.  Can be a
 vector based on each state.}
@@ -1260,7 +1352,11 @@ vector based on each state.}
 \item{safeZero}{Use safe zero divide. By default
 this is turned on but you may turn it off if you wish.}
 
-\item{safeLog}{Use safe log.  When enabled (\code{TRUE}, the default) if your value that you are taking log() of is negative or zero, this will return \verb{log(machine epsilon)}.  With \code{FALSE} both return the usual \code{NaN}/\code{-Inf}.  With \code{2} only zero is floored to \verb{log(machine epsilon)}; a \emph{negative} argument is treated as a domain error and returns \code{NaN}.  Use \code{2} when a hand-written likelihood takes \code{log()} of a parameter that must stay positive, so an invalid value propagates as \code{NaN} instead of a large finite number the optimizer could mistake for a good fit.}
+\item{safeLog}{Use safe log.  When enabled (\code{TRUE}, the default) if your value that you are taking log() of is
+negative or zero, this will return \verb{log(machine epsilon)}.  With \code{FALSE} both return the usual \code{NaN}/\code{-Inf}.  With
+\code{2} only zero is floored to \verb{log(machine epsilon)}; a \emph{negative} argument is treated as a domain error and returns
+\code{NaN}.  Use \code{2} when a hand-written likelihood takes \code{log()} of a parameter that must stay positive, so an invalid
+value propagates as \code{NaN} instead of a large finite number the optimizer could mistake for a good fit.}
 
 \item{safePow}{Use safe powers.  When enabled if your power is
 negative and your base is zero, this will return the \verb{machine epsilon^(negative power)}.  By default this is turned on.}
@@ -1303,13 +1399,15 @@ Hence the default is \code{resampleID=TRUE}.}
 evaluated before exiting.  By default this is 100000}
 
 \item{atolSens}{Sensitivity atol, can be different than atol with
-liblsoda.  This allows a less accurate solve for gradients (if desired)}
+liblsoda.  This allows a less accurate solve for gradients (if
+desired).  Must be \verb{> 0}.}
 
 \item{rtolSens}{Sensitivity rtol, can be different than rtol with
 liblsoda.  This allows a less accurate solve for gradients (if desired)}
 
 \item{ssAtolSens}{Sensitivity absolute tolerance (atol) for
-calculating if steady state has been achieved for sensitivity compartments.}
+calculating if steady state has been achieved for sensitivity
+compartments.  Must be \verb{> 0}.}
 
 \item{ssRtolSens}{Sensitivity relative tolerance (rtol) for
 calculating if steady state has been achieved for sensitivity compartments.}
@@ -1336,9 +1434,12 @@ solve, but continues solving passing through the \code{NA} time
 solved ODE (otherwise stopping can crash R)
 }}
 
-\item{addlKeepsCov}{This determines if the additional dosing items
-repeats the dose only (\code{FALSE}) or keeps the covariates at the
-record of the dose (\code{TRUE})}
+\item{addlKeepsCov}{This determines if a dose given at a time other
+than its record's (an additional dosing item or a dose moved by
+\code{alag()}) takes the time-varying covariates imputed at its actual
+dosing time (\code{FALSE}) or keeps the covariates at the record of the
+dose (\code{TRUE}, as NONMEM does).  By default \code{FALSE}, or \code{TRUE} with
+\code{nonmem = TRUE}.}
 
 \item{addlDropSs}{When there are steady state doses with an \code{addl}
 specification the steady state flag is dropped with repeated
@@ -1420,6 +1521,145 @@ form row by row in the order earlier versions used.  All three are the
 same exact closed-form solution evaluated in a different order, so they
 can differ in the last few digits; use \code{FALSE} to reproduce earlier
 results digit for digit.}
+
+\item{nonmem}{Boolean that when \code{TRUE} evaluates statements that do not
+depend on a state (like NONMEM's \verb{$PK}) with \code{time} set to the time of
+the data record that ends the interval being integrated, the way NONMEM
+calls \verb{$PK} at its records.  \code{d/dt()} and state-dependent statements keep
+the continuous time (like \verb{$DES}).  \code{addl} repeats, infusion ends,
+lagged doses and doses added while solving do not end an interval;
+\code{mtime()} times do.  \code{f()}, \code{rate()} and \code{dur()} of an \code{addl} repeat
+read the time of the first data record at or after it (NONMEM's \code{F1},
+\code{R1} and \code{D1}), and \code{alag()} the time of the dose record it repeats
+(\code{ALAG1}).  A modeled rate (\code{rate()}, \code{RATE = -1}) is re-read on
+each interval from the record that ends it, like NONMEM's \code{R1} (see
+\code{rateAtDoseTime}).  Covariate interpolation is still set by
+\code{covsInterpolation}.  It also sets the default \code{tieOrder} to \code{"data"}
+and turns on \code{addlKeepsCov}, \code{durAtDoseTime} and \code{doseAtRecord}, and
+turns off \code{addlCovAtTime}, unless
+they are given.
+By default \code{FALSE}, when \code{f()}, \code{rate()} and \code{dur()} of an \code{addl} repeat
+read the actual time of the \code{addl} dose.}
+
+\item{tieOrder}{How records of a subject that share a time are processed:
+\code{"evid"} processes resets first, then doses, then observations, so the
+result does not depend on the row order of the data; \code{"data"} processes
+them in the order of the rows in the data, the way NONMEM does (records
+a row expands to, like the reset of an \code{evid=4} dose or \code{addl} repeats,
+follow that row).  Doses added while solving follow the records at the
+same time.  An event table already translated by \code{\link[=etTrans]{etTrans()}} keeps the
+order it was translated with.  By default (\code{NULL}) this is \code{"data"}
+when \code{nonmem = TRUE} and \code{"evid"} otherwise.}
+
+\item{rateAtDoseTime}{Boolean that when \code{TRUE} keeps a modeled rate
+(\code{rate()}, \code{RATE = -1}) at the value read at its dose.  When \code{FALSE} (the
+default) the rate is re-read at each data record until the dose is
+delivered: the rate read at a record holds until the next one, or with
+\code{nonmem = TRUE} the rate read with a record applies to the interval it
+ends.  A re-read rate changes the rate and moves the end of the infusion
+so the dose amount is kept.  Steady-state doses, doses added while
+solving and event sensitivities always keep the rate of the dose.  The
+adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+rate can change (it reads time, a state, \code{newind}, a covariate or a statement
+that does) and the data request a modeled rate, unless \code{rateAtDoseTime = TRUE}.}
+
+\item{durAtDoseTime}{Boolean that when \code{TRUE} keeps a modeled duration
+(\code{dur()}, \code{RATE = -2}) at the value read at its dose.  When \code{FALSE} it is
+re-read at each data record like a modeled rate (see \code{rateAtDoseTime}):
+the infusion then ends at its start plus the new duration, delivering
+what is left evenly, or stops delivering when that end has passed.  By
+default (\code{NULL}) this is \code{TRUE} with \code{nonmem = TRUE}, as NONMEM fixes
+\code{D1} at the dose, and \code{FALSE} otherwise.}
+
+\item{doseAtRecord}{Boolean that when \code{TRUE} reads a dose's \code{f()},
+\code{alag()}, \code{rate()} and \code{dur()} at the dose's own data record, the way
+NONMEM reads \code{F}, \code{ALAG}, \code{R} and \code{D} from the one record a dose has: an
+infusion's stop removes the rate its start added and ends at the start's
+lagged time plus the duration, and the records a dose expands to (an
+infusion's stop, a steady-state dose's companions) read the dose
+record's covariates, also when \code{alag()} moves the records.  When \code{FALSE}
+rxode2 reads each of these records at its own time, so a covariate or
+\code{t} that changes during an infusion changes what its stop reads.  By
+default (\code{NULL}) this is \code{TRUE} with \code{nonmem = TRUE} and \code{FALSE}
+otherwise.}
+
+\item{addlCovAtTime}{Boolean that sets what an \code{addl} repeat that does
+not keep its covariates (\code{addlKeepsCov = FALSE}) reads for \code{alag()} and
+\code{f()} when a data record falls at exactly its time and the covariate is
+filled from earlier records (\code{locf}, or \code{midpoint}/\code{linear} with
+\code{naInterpolation = "locf"}).  When \code{TRUE} that record counts, so the
+repeat reads the covariate value in effect at its time, as
+\code{addlKeepsCov = FALSE} imputes it.  When \code{FALSE} only the records before
+the repeat count, as NONMEM does.  By default (\code{NULL}) this is \code{TRUE},
+or \code{FALSE} with \code{nonmem = TRUE}.}
+
+\item{ssCmt}{Character vector naming the compartments the steady-state
+advance solves; names starting with \code{-} instead name the compartments
+it leaves out (eg \code{ssCmt = "-auc"} for an accumulating AUC).  A
+compartment left out (with its sensitivities) is not tested for
+convergence and keeps the value it had just before the steady-state
+dose.  The other compartments still see it change during the advance;
+to hold it there too, use the model variable \code{rxSsAdvance}.  By
+default (\code{NULL}) every compartment is advanced.}
+
+\item{resetCancelsPending}{When \code{TRUE} (default), a reset (\code{evid} 3 or
+4) cancels the doses of the records processed before it that have not
+yet entered: the remaining \code{addl} repeats and lagged (\code{alag()}) doses,
+as NONMEM does.  When \code{FALSE} they are given after the reset.  A dose
+added while solving is cancelled only when it is lagged past the reset,
+a reset added while solving cancels lagged doses but not \code{addl}
+repeats, and an event table already translated by \code{\link[=etTrans]{etTrans()}} keeps the
+\code{addl} repeats it was translated with.}
+
+\item{checkModeledRateDur}{When \code{TRUE} (default), translating the data
+warns when a bolus dose goes into a compartment with a modeled
+\code{rate()}/\code{dur()} (data \code{rate} is not \code{-1}/\code{-2}, so the model value is
+ignored), and when a dose requests a modeled rate (\code{-1}) or duration
+(\code{-2}) the model does not define.  \code{FALSE} turns the check off.}
+
+\item{addlDropPastObs}{When \code{TRUE} (default) and only observations are
+returned (\code{addDosing} is \code{FALSE} or \code{NULL}), an \code{addl} series of a
+subject with observations stops after its first repeat past the
+subject's last record, as later repeats cannot change the output.  It is off with \code{resample}, and doses
+into an \code{alag()} compartment, subjects whose time moves back, models
+with model times, \code{evid_()} pushes, \code{lead()}, \code{last()} or a negative
+\code{lag()}, and an event table already translated by \code{\link[=etTrans]{etTrans()}} keep every
+repeat.}
+
+\item{ssMethod}{How an iterated steady state is found: \code{"anderson"} (the
+default) finds the fixed point of the one-cycle map with Anderson
+acceleration (Anderson 1965, \doi{10.1145/321296.321305}; in the form of
+Walker and Ni 2011, \doi{10.1137/10078356X}); \code{"iterate"} repeats the
+dosing cycle until its trough converges, as rxode2 did before.
+It applies to steady-state boluses and infusions once \code{minSS} doses are
+given and stops only when both the cycle residual and the change of the
+cycle's starting state meet \code{ssAtol}/\code{ssRtol}, so a slowly accumulating
+state (a long half-life against the dosing interval, a slow peripheral
+compartment or saturable elimination) converges in far fewer cycles and
+closer to the true steady state.  When the accelerated iteration stalls,
+diverges or reaches \code{maxSS} (eg. dosing above the elimination capacity,
+with no steady state) it restarts plain iteration from where acceleration
+began, so the result is that of \code{"iterate"}.  A fixed dose count
+(\code{minSS = maxSS}) and a \code{delay()} model always iterate.  See
+\code{bench/ss_anderson_1762.R} in the package sources for the benchmark
+behind the default.}
+
+\item{gpuBackend}{Where the GPU methods (\code{"gpuT54"}, \code{"gpuVern76"},
+\code{"gpuRos54p"}, \code{"gpuT54+gpuRos54p"}, \code{"gpuVern76+gpuRos54p"})
+integrate: \code{"opencl"} on an OpenCL device through the suggested
+\code{OpenCL} package, \code{"cpu"} with the same integrators built as host C on
+\code{cores} threads (at most \code{\link[=getRxThreads]{getRxThreads()}}), or \code{"auto"} (the default) for OpenCL when a device with
+the requested precision is available and the CPU otherwise
+(\code{options(rxode2.gpuBackend=)} pins what \code{"auto"} picks).  See
+\code{\link[=rxGpuInfo]{rxGpuInfo()}}.}
+
+\item{gpuDevice}{OpenCL device (its \code{index} in \code{rxGpuInfo()$devices});
+\code{NULL} (the default) prefers a GPU with the requested precision.}
+
+\item{gpuPrecision}{\code{"double"} (the default) or \code{"float"} (OpenCL only).}
+
+\item{gpuBatch}{The most subjects the GPU methods integrate in one round
+(default 16384).  Each needs its own scratch while it waits.}
 
 \item{linCmtGillFtol}{The gillFtol is the gradient error tolerance that
 is acceptable before issuing a warning/error about the gradient estimates.}
@@ -1548,8 +1788,9 @@ controls.}
 \item{dense}{Logical; when \code{TRUE} and the method supports dense output,
 enables continuous interpolation so the solver can take large internal
 steps and reconstruct the solution cheaply at each observation time.
-Dense-capable single methods are \code{"dop853"}, \code{"dop5"}, \code{"bs"}, and
-\code{"ros4"}.  \code{"dop853+ros4"} is the only dense AutoSwitch composite: the
+Dense-capable single methods are \code{"dop853"}, \code{"dop5"}, \code{"bs"}, \code{"ros4"},
+\code{"cvode"} and \code{"liblsoda"} (which interpolates between its own steps
+either way; \code{dense = TRUE} lifts the \code{hmax} default).  \code{"dop853+ros4"} is the only dense AutoSwitch composite: the
 secondary must be dense too (\code{"ros4"} is the only stiff method that is),
 and handing a dense segment from the primary to the secondary mid-segment
 is implemented for a \code{"dop853"} primary.  Other composites solve densely
@@ -1566,8 +1807,11 @@ Available choices and when to use them:
 \item \code{"dense"} (default) -- Direct LU factorization of the full Jacobian.
 Best for small to medium systems (typically fewer than ~50 compartments).
 Requires \code{O(n^2)} storage and \code{O(n^3)} work per Newton iteration.
-\item \code{"band"} -- Currently aliases to \code{"dense"}.  Kept for compatibility
-until rxode2 can determine model bandwidth safely during solve setup.
+\item \code{"band"} -- Banded LU factorization, with the bandwidth taken from
+which states each \code{d/dt()} depends on (through the model's
+assignments).  Suited to method-of-lines PDE models (see \code{rxPde()}),
+whose Jacobian is banded; falls back to \code{"dense"} when the band is as
+wide as the system.
 \item \code{"gmres"} -- Generalized Minimal Residual iterative Krylov solver.
 Avoids explicit Jacobian formation, making it practical for large stiff
 systems (tens to hundreds of compartments) where LU factorization would
@@ -1636,16 +1880,22 @@ causes the solver to run as a plain non-composite method.  Dense output
 that does not support dense output; \code{"ros4"} (code \code{13L}) is the only
 stiff secondary that does support it.}
 
-\item{useLinCmt}{Logical; when \code{TRUE} and the model contains
-linear-compartment ODEs that can be solved analytically,
+\item{useLinCmt}{Logical; when \code{TRUE} and a function-style
+(\code{ini()}/\code{model()}) model contains linear-compartment ODEs that can be solved analytically,
 automatically convert them to a \code{linCmt()} call before solving.
 The detection and conversion use \code{\link[=odeToLin]{odeToLin()}}; the converted
-model is cached so the compilation cost is paid only once.  Set
-to \code{FALSE} to keep the original ODE solver.  This flag is also
+model is cached so the compilation cost is paid only once.  A
+model whose ODEs carry a term \code{linCmt()} cannot represent (an
+exogenous input such as \code{transit()} absorption, a zero-order or
+endogenous production rate, or a dose carried in a covariate
+column), or whose rates \code{linCmt()} would not rebuild exactly from
+the parameter names, or whose compartments it would renumber
+under event data addressing them by index, is solved with its
+original ODEs.  Set to \code{FALSE} to keep the original ODE solver.  This flag is also
 stored in the returned \code{\link[=rxControl]{rxControl()}} object so that downstream
-hooks (e.g. in nlmixr2) can read and apply it.  The default is to
-use the value of \code{rxode2.useLinCmt} option (which when specified
-is \code{TRUE} by default).}
+hooks (e.g. in nlmixr2) can read and apply it.  The default is a
+\code{useLinCmt} set in the model's meta block, else the
+\code{rxode2.useLinCmt} option, or \code{FALSE} when it is unset.}
 
 \item{file}{Character string giving a file path prefix for out-of-memory
 chunk solving. When set, \code{rxSolve()} splits subjects into chunks, writes
@@ -1665,11 +1915,13 @@ event table has.}
 
 \item{chunkSize}{Integer; number of subjects per chunk when \code{file} is
 set. If \code{NULL} (default), the chunk size is auto-computed from available
-free RAM using \code{rxMemoryEstimate()}.}
+free RAM using \code{rxMemoryEstimate()}; with \code{parallel = n} that RAM is
+shared among the \code{n} daemons, less a per-daemon session overhead.}
 
 \item{parallel}{Integer; number of \code{mirai} daemons to use for parallel
 chunk solving when \code{file} is set. \code{0L} (default) uses serial solving.
-Requires the \code{mirai} package.}
+Requires the \code{mirai} package.  Each daemon holds a chunk at once, so an
+automatic \code{chunkSize} is sized for \code{1/n} of the free RAM.}
 
 \item{zeroVarParamHandle}{Determines what happens when \code{params}
 supplies a value for an omega/sigma item whose variance is zero
@@ -1758,9 +2010,14 @@ the default) uses them whenever the model has them and variability is
 being simulated (\code{nStud > 1}, or whatever \code{simVariability} forces);
 \code{TRUE} requires them, and is an error when the model has none or when
 no variability would be simulated; \code{FALSE} ignores them and falls back
-to a supplied \code{thetaMat}/\code{dfSub}.  The priors take precedence over a
-\code{thetaMat}/\code{dfSub} carried in the model's \code{meta} block, with a warning;
-one given at the call site wins over the priors instead.}
+to a supplied \code{thetaMat}/\code{dfSub}.  In auto mode a \code{thetaMat} given at
+the call site, carried in the model's \code{meta} block, or from an nlmixr2
+fit's covariance takes precedence over the priors on the population
+parameters, which are then not read, so an estimate that is not its
+prior mean (a MAP estimate) still simulates; a prior entry it does not
+draw is named in a warning.  \code{TRUE} makes the priors replace it.  The prior degrees of
+freedom take precedence over a \code{dfSub} carried in \code{meta}, with a
+warning; one given at the call site wins over them instead.}
 
 \item{priorPdRetry}{How many times a prior draw of a covariance matrix is
 retried when it is not positive definite.  After that many tries the
@@ -1820,6 +2077,55 @@ handling options, rxode2's numerical stability options, rxode2's
 output options, and finally internal rxode2 options or compatibility
 options.
 }
+\section{Failed subjects}{
+
+
+A subject the solver cannot finish (for example a step it cannot take,
+\code{maxsteps} exceeded, or a state that becomes non-finite) has \code{NA} for its
+states, and anything computed from them, in every row, and \code{rxSolve()} warns
+"some ID(s) could not solve the ODEs correctly" ("some ID(s) did not
+converge the inductive linearization" for \code{method = "indLin"}). This needs
+an \code{id}, \code{sim.id} or \code{resetno} column in the output to say which subject
+failed; even when every subject fails it is a warning. When the output has
+no such column (one subject, one simulation and no reset that restarts
+time) the failure is an error, "could not solve the system" ("inductive
+linearization did not converge" for \code{method = "indLin"}). Some failures are
+errors with or without these columns: a modeled \code{alag()}, \code{rate()}, \code{dur()}
+or \code{f()} that gives \code{NA}, a model \code{method = "vv"} cannot integrate, more
+than \code{maxExtra} \code{evid_()} pushes, and a duration given with a steady-state
+infusion. The per-subject reasons are printed before the warning or error,
+unless the most recent \code{rxode2()} compile ran under \code{\link[=suppressMessages]{suppressMessages()}}.
+There is no option to return \code{NA} rows for a lone subject; solve it together
+with a second subject (for example two rows of \code{params}) and keep its rows,
+or catch the error with \code{\link[=tryCatch]{tryCatch()}}. A package solving through rxode2's C
+interface gets the same answer from \code{rxDfSolveRefused()}.
+}
+
+\examples{
+\donttest{
+mod <- function() {
+  ini({
+    tka <- log(1); tcl <- log(0.1); tv <- log(10)
+    eta.cl ~ 0.1
+  })
+  model({
+    ka <- exp(tka); cl <- exp(tcl + eta.cl); v <- exp(tv)
+    d/dt(depot) <- -ka * depot
+    d/dt(center) <- ka * depot - cl / v * center
+    cp <- center / v
+  })
+}
+ev <- et(amt = 100, ii = 24, addl = 2) |> et(0:72)
+# typical subject (between-subject variability removed)
+s <- rxSolve(mod, ev, omega = NA)
+head(s)
+# change a parameter on the solved object; it re-solves
+s$tka <- log(2)
+head(s)
+# 10 subjects with between-subject variability
+s2 <- rxSolve(mod, ev, nSub = 10, seed = 42)
+}
+}
 \references{
 "New Scaling and Squaring Algorithm for the Matrix Exponential", by
 Awad H. Al-Mohy and Nicholas J. Higham, August 2009
@@ -1845,7 +2151,20 @@ Springer-Verlag (1993).
 }
 \seealso{
 \code{\link[=rxode2]{rxode2()}}
+
+Other Solving:
+\code{\link[=as.arrow]{as.arrow()}},
+\code{\link[=rxCbindStudyIndividual]{rxCbindStudyIndividual()}},
+\code{\link[=rxForcedPars]{rxForcedPars()}},
+\code{\link[=rxInjectedPars]{rxInjectedPars()}},
+\code{\link[=rxParLoader]{rxParLoader()}},
+\code{\link[=rxRegisterUiAssembled]{rxRegisterUiAssembled()}},
+\code{\link[=rxRegisterUiPrep]{rxRegisterUiPrep()}},
+\code{\link[=rxSetActiveParLoader]{rxSetActiveParLoader()}},
+\code{\link[=rxSetIni0]{rxSetIni0()}},
+\code{\link[=rxSolveChunked]{rxSolveChunked()}}
 }
 \author{
 Matthew Fidler, Melissa Hallow and  Wenping Wang
 }
+\concept{Solving}

@@ -133,9 +133,18 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
 
     t += current_dt;
     steps_taken++;
-    if (steps_taken > max_steps) {
+    // a state that is no longer finite (a non-finite right-hand side) is the
+    // solver's failure, as is the step limit
+    bool finite = true;
+    for (int i = 0; i < neq; i++) {
+      if (!std::isfinite(y[i])) {
+        finite = false;
+        break;
+      }
+    }
+    if (steps_taken > max_steps || !finite) {
       ind->rc[0] = -2019;
-      ind->err = 1;
+      rxSolverFail(ind);
       break;
     }
     if (ind->err != 0) { ind->rc[0] = -2019; break; }
@@ -155,7 +164,7 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
 
 extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -173,31 +182,14 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;
   
-  int neqOde = op->neq - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   rxode2_system sys(c_dydt, neq, ind);
   double *yp;
   
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -208,8 +200,9 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         badSolveExit(i);
         localBadSolve = 1;
       } else {
-        if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+        while (!localBadSolve &&
+               handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                               xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
             if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
               preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
 
@@ -225,30 +218,8 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               xp = ind->extraDoseNewXout;
             }
             if (!localBadSolve) {
-              int idx = ind->idx;
-              int ixds = ind->ixds;
-              int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-              ind->idx = -1-trueIdx;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+              rxApplyNextExtraDose(ind, neq, yp, xout);
               istate = 1;
-              ind->ixds = ixds;
-              ind->idx = idx;
-              ind->idxExtra++;
-              if (!isSameTime(xout, ind->extraDoseNewXout)) {
-                preSolve(op, ind, ind->extraDoseNewXout, xout, yp);
-
-                if (neqOde > 0) {
-                    zero_copy_state state(yp, neqOde);
-                    ab_do_steps(ind, op, sys, state, ind->extraDoseNewXout, xout);
-                }
-
-                copyLinCmt(neq, ind, op, yp);
-                const char* err_msg = "ab failed";
-                postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 9, false, ind, op, rx);
-                if (*(ind->rc) < 0) localBadSolve = 1;
-                ind->extraDoseNewXout = xout;
-              }
               xp = ind->extraDoseNewXout;
             }
         }
@@ -268,7 +239,6 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
     }
-    ind->_newind = 2;
     if (!localBadSolve){
       ind->idx = i;
       // a compartment-off record and a phantom (evid 7) record change what the right-hand side reads (on flags, dose
@@ -284,10 +254,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -305,9 +272,10 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
+    rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_ab(rx_solve *rx, int solveid,
@@ -330,8 +298,6 @@ extern "C" void par_ab(rx_solve *rx){
   int nsolve = (int)(nsim*nsub);
   
   uint32_t seed0 = getRxSeed1(cores);
-  int abort = 0;
-
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores)
 #endif
@@ -339,24 +305,10 @@ extern "C" void par_ab(rx_solve *rx){
     int neq[2];
     neq[0] = op->neq;
     neq[1] = 0;
-    int localAbort;
-#ifdef _OPENMP
-#pragma omp atomic read
-#endif
-    localAbort = abort;
-    if (localAbort == 0){
-      // rx->ordId walks positions (sortIds); the drivers take subject ids.
-      int _id = rx->ordId[solveid] - 1;
-      setSeedEng1(seed0 + _id);
-      ind_ab_0(rx, op, _id, neq, dydt, update_inis);
-      
-      if (op->badSolve) {
-#ifdef _OPENMP
-#pragma omp atomic write
-#endif
-        abort = 1;
-      }
-    }
+    // rx->ordId walks positions (sortIds); the drivers take subject ids.
+    int _id = rx->ordId[solveid] - 1;
+    setSeedEng1(seed0 + _id);
+    ind_ab_0(rx, op, _id, neq, dydt, update_inis);
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
@@ -365,7 +317,7 @@ extern "C" void par_ab(rx_solve *rx){
 
 extern "C" void ab_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
 
   rxode2_system sys(dydt, neq, ind);
 

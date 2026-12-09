@@ -88,7 +88,8 @@ linCmt).}
 \item{numLin}{Number of linear compartment terms (FOCEi + linCmt).}
 
 \item{stiff}{Solving method as an integer (\code{\link{odeMethodToInt}});
-only \code{3} (\code{"indLin"}) allocates anything extra.  Taken from
+only \code{3} (\code{"indLin"}) and \code{13} (\code{"ros4"}, also as
+the stiff secondary \code{control} gives) allocate anything extra.  Taken from
 \code{control} when given, and overridden to \code{3} for any
 \code{matExp()} model, since \code{rxSolve()} force-selects that method
 for one whatever the control says.}
@@ -155,3 +156,27 @@ rxMemoryEstimate(as.data.frame(ev), model = mod, control = ctrl)
 
 }
 }
+\seealso{
+Other Solver options and performance:
+\code{\link[=forderForceBase]{forderForceBase()}},
+\code{\link[=getRxThreads]{getRxThreads()}},
+\code{\link[=odeMethodToInt]{odeMethodToInt()}},
+\code{\link[=rxGpuInfo]{rxGpuInfo()}},
+\code{\link[=rxIndLinState]{rxIndLinState()}},
+\code{\link[=rxIndLinStrategy]{rxIndLinStrategy()}},
+\code{\link[=rxIsAutoSwitch]{rxIsAutoSwitch()}},
+\code{\link[=rxIsDense]{rxIsDense()}},
+\code{\link[=rxIsImplicit]{rxIsImplicit()}},
+\code{\link[=rxIsNonStiff]{rxIsNonStiff()}},
+\code{\link[=rxIsStiff]{rxIsStiff()}},
+\code{\link[=rxJacobianEval]{rxJacobianEval()}},
+\code{\link[=rxMemSummary]{rxMemSummary()}},
+\code{\link[=rxOptExpr]{rxOptExpr()}},
+\code{\link[=rxProgress]{rxProgress()}},
+\code{\link[=rxSetProd]{rxSetProd()}},
+\code{\link[=rxSetProgressBar]{rxSetProgressBar()}},
+\code{\link[=rxSetSum]{rxSetSum()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
+\code{\link[=rxSumProdModel]{rxSumProdModel()}}
+}
+\concept{Solver options and performance}

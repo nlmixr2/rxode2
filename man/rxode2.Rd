@@ -165,7 +165,8 @@ sensitivities into the sensitivity states at each dosing event,
 \code{"fd"} keeps the legacy finite-difference behavior (the
 backward-compatible opt-out), and \code{"both"} computes both for
 cross-checking.  \code{NULL} (the default) uses
-\code{getOption("rxode2.eventSens", "fd")}.  When not \code{"fd"} and
+\code{getOption("rxode2.eventSens", "jump")} for any model with
+sensitivities.  When not \code{"fd"} and
 \code{calcSens} is supplied, \code{calcJac} is forced to \code{TRUE} so the
 Jacobian is available for the jump injection.}
 
@@ -260,68 +261,22 @@ suggest the package emphasis on pharmacometrics modeling, including
 pharmacokinetics (PK), pharmacodynamics (PD), disease progression,
 drug-disease modeling, etc.
 
+Each generated C function (the ODE right-hand side, the calculated
+variables, \code{f()}/\code{alag()}/\code{rate()}/\code{dur()}, ...) evaluates only the model
+statements its own outputs depend on; \code{options(rxode2.fullOpt = "none")}
+evaluates every statement in every function instead.  Statements whose
+value cannot change within a subject (no time, state, random draw or
+smoothly interpolated covariate) are computed once per subject, and again
+when a locf/nocb/midpoint covariate they read changes;
+\code{options(rxode2.subjConst = FALSE)} computes them on every call instead.
+
 \subsection{Creating rxode2 models}{
 
-The ODE-based model specification may be coded inside four places:
-\itemize{
-\item Inside a \code{rxode2({})} block statements:
-}
+The recommended way to write an \code{rxode2} model is a model function with
+an \code{ini({})} block (parameter values) and a \code{model({})} block
+(equations):
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{library(rxode2)
-mod <- rxode2(\{
-  # simple assignment
-  C2 <- centr/V2
-
-  # time-derivative assignment
-  d/dt(centr) <- F*KA*depot - CL*C2 - Q*C2 + Q*C3;
-\})
-}\if{html}{\out{</div>}}
-\itemize{
-\item Inside a \code{rxode2("")} string statement:
-}
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{mod <- rxode2("
-  # simple assignment
-  C2 <- centr/V2
-
-  # time-derivative assignment
-  d/dt(centr) <- F*KA*depot - CL*C2 - Q*C2 + Q*C3;
-")
-}\if{html}{\out{</div>}}
-\itemize{
-\item In a file name to be loaded by rxode2:
-}
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{writeLines("
-  # simple assignment
-  C2 <- centr/V2
-
-  # time-derivative assignment
-  d/dt(centr) <- F*KA*depot - CL*C2 - Q*C2 + Q*C3;
-", "modelFile.rxode2")
-mod <- rxode2(filename='modelFile.rxode2')
-unlink("modelFile.rxode2")
-}\if{html}{\out{</div>}}
-\itemize{
-\item In a model function which can be parsed by \code{rxode2}:
-}
-
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{mod <- function() \{
-  model(\{
-    # simple assignment
-    C2 <- centr/V2
-
-    # time-derivative assignment
-    d/dt(centr) <- F*KA*depot - CL*C2 - Q*C2 + Q*C3;
-  \})
-\}
-
-mod <- rxode2(mod) # or simply mod() if the model is at the end of the function
-
-# These model functions often have residual components and initial
-# (`ini(\{\})`) conditions attached as well. For example the
-# theophylline model can be written as:
-
 one.compartment <- function() \{
   ini(\{
     tka <- 0.45 # Log Ka
@@ -343,19 +298,17 @@ one.compartment <- function() \{
   \})
 \}
 
-# after parsing the model
-mod <- one.compartment()
+# parse the model into a rxode2 ui object
+mod <- one.compartment() # or rxode2(one.compartment)
 }\if{html}{\out{</div>}}
 
-For the block statement, character string or text file an internal
-\code{rxode2} compilation manager translates the ODE system into C, compiles
-it and loads it into the R session. The call to \code{rxode2} produces an
-object of class \code{rxode2} which consists of a list-like structure
-(environment) with various member functions.
+The parameter values in \code{ini({})} are used when solving, so the model
+can be solved directly with \code{rxSolve(mod, events)}. Initial conditions
+of the states can be set in the model block with \code{state(0) <- value}.
 
-For the last type of model (a model function), a call to \code{rxode2}
-creates a parsed \code{rxode2} ui that can be translated to the \code{rxode2}
-compilation model.
+Calling the function creates a parsed \code{rxode2} user interface object
+(\code{rxUi}) which is translated into an \code{rxode2} compiled model when
+solved:
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{mod$simulationModel
 
@@ -364,8 +317,21 @@ mod$simulationIniModel
 }\if{html}{\out{</div>}}
 
 This is the same type of function required for \code{nlmixr2} estimation and
-can be extended and modified by model piping. For this reason will be
-focused on in the documentation.
+can be extended and modified by model piping. For this reason it is the
+form used throughout the documentation.
+
+The model equations can also be given directly to \code{rxode2()}, without an
+\code{ini({})} block:
+\itemize{
+\item a \code{rxode2({})} block of statements;
+\item a \code{rxode2("")} character string;
+\item a file, \code{rxode2(filename="modelFile.rxode2")}.
+}
+
+These low-level forms create an \code{rxode2} compiled model object; the
+parameters are then supplied when solving with \verb{params=}. See
+\url{https://nlmixr2.github.io/rxode2/articles/rxode2-classic-models.html}
+for these forms and when to use them.
 }
 
 This basic model specification consists of one or more statements
@@ -432,8 +398,9 @@ by \code{param(par1, par2,...)}
 for specific covariates. These include \code{locf(cov1,     cov2, ...)} for
 last observation carried forward, \code{nocb(cov1,     cov2, ...)} for next
 observation carried backward, \code{linear(cov1,     cov2, ...)} for linear
-interpolation and \code{midpoint(cov1, cov2,     ...)} for midpoint
-interpolation.
+interpolation, \code{midpoint(cov1, cov2,     ...)} for midpoint
+interpolation, \code{spline(cov1, cov2, ...)} for a natural cubic spline
+and \code{pchip(cov1, cov2, ...)} for a monotone cubic Hermite interpolant.
 }
 
 An example model is shown below:
@@ -466,9 +433,11 @@ Identifiers in a model specification can refer to:
 \itemize{
 \item State variables in the dynamic system (e.g., compartments in a
 pharmacokinetics model).
-\item Implied input variable, \code{t} (time), \code{tlast} (last time point), and
-\code{podo} (oral dose, in the undocumented case of absorption transit
-models).
+\item Implied input variable, \code{t} (time), \code{tlast} (time of the last dose),
+and \code{podo} (amount of the last dose; see \code{podo()} and \code{podo0()}
+below).
+\item \code{tend()}, the largest time among the current subject's records
+(doses and observations, including \code{addl} repeats).
 \item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
 \item Model parameters (e.g., \code{ka} rate of absorption, \code{CL} clearance, etc.)
 \item Others, as created by assignments as part of the model specification;
@@ -572,9 +541,10 @@ table:\tabular{lll}{
    lfactorial(x) \tab log(factorial(x)) \tab  \cr
    log10(x) \tab log base 10 \tab  \cr
    log2(x) \tab log base 2 \tab  \cr
-   pnorm(x) \tab Normal CDF of x \tab normcdf, phi \cr
-   qnorm(x) \tab Normal pdf of x \tab norminv \cr
-   probit(x, low=0, hi=1) \tab Probit (normal pdf) of x transforming into a range \tab  \cr
+   dnorm(x, mean=0, sd=1) \tab Normal density (pdf) of x \tab  \cr
+   pnorm(q, mean=0, sd=1) \tab Normal CDF of q \tab normcdf, phi \cr
+   qnorm(p, mean=0, sd=1) \tab Normal quantile function (inverse CDF) of p \tab norminv \cr
+   probit(x, low=0, hi=1) \tab Probit (normal quantile function) of x transforming into a range \tab  \cr
    probitInv(q, low=0, hi=1) \tab Inverse probit of x transforming into a range \tab  \cr
    acos(x) \tab Inverse cosine \tab  \cr
    asin(x) \tab Inverse sine \tab  \cr
@@ -593,6 +563,27 @@ table:\tabular{lll}{
    gammap(a, z) \tab Normalized lower incomplete gamma from boost \tab  \cr
    gammapInv(a, p) \tab Inverse of Normalized lower incomplete gamma from boost \tab  \cr
    gammapInva(x, p) \tab Inverse of Normalized lower incomplete gamma from boost \tab  \cr
+   gammapDer(a, z) \tab Derivative of gammap(a, z) with respect to z; the gamma density with rate one \tab  \cr
+   gammapDera(a, z) \tab Derivative of gammap(a, z) with respect to the shape a. No elementary closed form; a central difference with one Richardson extrapolation \tab  \cr
+   phiU(q) \tab Normal CDF of q bounded away from 0 and 1 by 1e-15, so an inverse CDF of it cannot return an infinity. phi() saturates to exactly 0 or 1 around |q| = 8.3 \tab  \cr
+   ibeta(a, b, x) \tab Regularized incomplete beta function I_x(a, b), ie pbeta(x, a, b) \tab  \cr
+   ibetaDer(a, b, x) \tab Derivative of ibeta with respect to x, ie dbeta(x, a, b) \tab  \cr
+   ibetaInv(a, b, p) \tab Inverse of ibeta, ie qbeta(p, a, b) \tab  \cr
+   ibetaDera(a, b, x) \tab Derivative of ibeta with respect to the shape a. No elementary closed form; a central difference with one Richardson extrapolation \tab  \cr
+   ibetaDerb(a, b, x) \tab Derivative of ibeta with respect to the shape b. No elementary closed form; a central difference with one Richardson extrapolation \tab  \cr
+   studentTDen(x, nu) \tab Student t density with nu degrees of freedom, ie dt(x, nu) \tab  \cr
+   studentTCdf(x, nu) \tab Student t CDF, ie pt(x, nu) \tab  \cr
+   studentTCdfDnu(x, nu) \tab Derivative of studentTCdf with respect to nu. No elementary closed form; a central difference with one Richardson extrapolation \tab  \cr
+   studentTInv(p, nu) \tab Student t quantile, ie qt(p, nu); exactly the inverse of studentTCdf \tab  \cr
+   etaBoxCox(eta, lambda) \tab Box-Cox shape transform of a random effect, (exp(eta)^lambda-1)/lambda; eta at lambda=0, smooth through it \tab  \cr
+   etaJohnDraper(eta, lambda) \tab John-Draper (modulus) shape transform of a random effect, sign(eta)*((abs(eta)+1)^lambda-1)/lambda; eta at lambda=1 \tab  \cr
+   etaYeoJohnson(eta, lambda) \tab Yeo-Johnson shape transform of a random effect; ((eta+1)^lambda-1)/lambda for eta >= 0, -((1-eta)^(2-lambda)-1)/(2-lambda) below; eta at lambda=1 \tab  \cr
+   etaHeavyTail(eta, theta) \tab Heavy-tailed shape transform of a random effect, eta*abs(eta)^theta; eta at theta=0 \tab  \cr
+   etaLogit(eta, theta1, theta2) \tab Logit shape transform of a random effect, (expit(logit(theta1)+eta)-theta1)*theta2; theta1 in (0, 1), theta2 > 0 \tab  \cr
+   etaSinhAsinh(eta, eps, delta) \tab Sinh-arcsinh shape transform of a random effect, sinh(delta*asinh(eta)-eps)+sinh(eps); eta at eps=0, delta=1 \tab  \cr
+   etaTukeyGH(eta, g, h) \tab Tukey g-and-h shape transform of a random effect, (exp(g\emph{eta)-1)/g}exp(h*eta^2/2); eta at g=0, h=0 \tab  \cr
+   absPowLog(x, p, k) \tab abs(x)^p*log(abs(x))^k with its limit at x=0; the derivative helper for etaHeavyTail() \tab  \cr
+   exprelD(z, n) \tab n-th derivative of (exp(z)-1)/z, finite at z=0; the derivative helper for the eta shape transforms \tab  \cr
    rxnorm(x) \tab Generate one deviate of from a normal distribution for each observation scale \tab  \cr
    rxnormV(x) \tab Generate one deviate from low discrepancy normal for each observation \tab  \cr
    rxcauchy \tab Generate one deviate from the cauchy distribution for each observation \tab  \cr
@@ -607,25 +598,38 @@ table:\tabular{lll}{
    tad() or tad(x) \tab Time after dose (tad()) or time after dose for a compartment tad(cmt); no dose=NA \tab  \cr
    tad0() or tad0(x) \tab Time after dose (tad0()) or time after dose for a compartment tad0(cmt); no dose=0 \tab  \cr
    tafd() or tafd(x) \tab Time after first dose (tafd()) or time after first dose for a compartment tafd(cmt); no dose=NA \tab  \cr
-   tafd0() or tafd0(x) \tab Time after first dose (tafd()) or time after first dose for a compartment tafd(cmt); no dose=NA \tab  \cr
+   tafd0() or tafd0(x) \tab Time after first dose (tafd0()) or time after first dose for a compartment tafd0(cmt); no dose=0 \tab  \cr
    dosenum() \tab Dose Number \tab  \cr
-   tlast() or tlast(cmt) \tab Time of Last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) calculates the time since last dose of a compartment; no dose=NA \tab  \cr
-   tlast0() or tlast0(cmt) \tab Time of Last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) calculates the time since last dose of a compartment; no dose=0 \tab  \cr
-   tfirst() or tfirst(cmt) \tab Time since first dose or time since first dose of a compartment; no dose=NA \tab  \cr
-   tfirst0() or tfirst0(cmt) \tab Time since first dose or time since first dose of a compartment; no dose=0 \tab  \cr
+   tend() \tab Largest time among the current subject's records (doses and observations, including addl repeats); constant for the subject \tab  \cr
+   tlast() or tlast(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) is the time of the last dose of a compartment (tad(cmt) is the time since it); no dose=NA \tab  \cr
+   tlast0() or tlast0(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast0(cmt) is the time of the last dose of a compartment (tad0(cmt) is the time since it); no dose=0 \tab  \cr
+   tfirst() or tfirst(cmt) \tab Time of the first dose or time of the first dose of a compartment (tafd(cmt) is the time since it); no dose=NA \tab  \cr
+   tfirst0() or tfirst0(cmt) \tab Time of the first dose or time of the first dose of a compartment (tafd0(cmt) is the time since it); no dose=0 \tab  \cr
+   podo() or podo(cmt) \tab Amount of the last dose or amount of the last dose of a compartment; no dose=NA \tab  \cr
+   podo0() or podo0(cmt) \tab Amount of the last dose or amount of the last dose of a compartment; no dose=0 \tab  \cr
+   dose() or dose(cmt) \tab Amount of the last dose or amount of the last dose of a compartment (same as podo()); no dose=NA \tab  \cr
+   dose0() or dose0(cmt) \tab Amount of the last dose or amount of the last dose of a compartment (same as podo0()); no dose=0 \tab  \cr
    prod(…) \tab product of terms; This uses PreciseSums so the product will not have as much floating point errors (though it will take longer) \tab  \cr
    sum(…) \tab sum of terms; This uses PreciseSums so the product will not have as much floating point errors (though it will take longer) \tab  \cr
    max(…) \tab maximum of a group of numbers \tab  \cr
    min(…) \tab Min of a group of numbers \tab  \cr
+   clamp(x, lo, hi) \tab Bound x into [lo, hi]: lo when x <= lo, hi when x >= hi, otherwise x; the same as min(max(x, lo), hi), and differentiable in the same way \tab  \cr
    lag(parameter, number=1) \tab Get the lag of an input parameter; You can specify a number of lagged observations \tab  \cr
    lead(parameter, number=2) \tab Get the lead of an input parameter; You can specify a number of lead observation \tab  \cr
    diff(par, number=1) \tab Get the difference between the current parameter and the last parameter; Can change the parameter number \tab  \cr
    lag0(parameter, number=1) \tab Like lag() but returns 0 instead of NA when there is no prior value (the first record) \tab  \cr
    lead0(parameter, number=1) \tab Like lead() but returns 0 instead of NA when there is no following value (the last record) \tab  \cr
    diff0(par, number=1) \tab Like diff() but returns the value itself (previous value treated as 0) when there is no prior value \tab  \cr
+   tteTime(ev) \tab Time of the last event of the tte() endpoint ev (the observation window start before the first event) \tab  \cr
+   tteCount(ev) \tab Number of events of the tte() endpoint ev so far \tab  \cr
+   crossTime(expr, direction=0) \tab First time expr crosses 0 (direction 1 rising, -1 falling, 0 either), located by root finding; NA before it \tab  \cr
+   crossValue(expr, direction=0) \tab 0 once expr has crossed 0 (see crossTime()), otherwise expr \tab  \cr
+   crossDot(expr, direction=0) \tab d(expr)/dt at its crossing of 0, used by crossTime() sensitivities \tab  \cr
+   crossBefore(expr, direction=0) \tab 1 until expr crosses 0, then 0; used by crossValue() sensitivities \tab  \cr
    first(par) \tab Get the first value of an input parameter \tab  \cr
    last(par) \tab Get the last value of an input parameter \tab  \cr
    transit() \tab The transit compartment pseudo function \tab  \cr
+   transitDose(cmt) \tab Bolus doses into cmt become phantom doses: they drive transit() but are not added to the compartment \tab  \cr
    delay(state, T) \tab Value of an ODE state delayed by T time units (delay differential equations); requires a dense solver \tab  \cr
    is.na() \tab Determine if a value is NA \tab  \cr
    is.nan() \tab Determine if a value is NaN \tab  \cr
@@ -641,13 +645,130 @@ table:\tabular{lll}{
    rigeom \tab Generate one deviate from the geometric distribution for each individual \tab  \cr
    ropois \tab Generate one deviate from the poission distribution for each individual \tab  \cr
    rit \tab Generate one deviate from the t distribution for each individual \tab  \cr
-   simeps \tab Simulate EPS from possibly truncated sigma matrix. Will take sigma matrix from the current study. Simulated at the very last moment. \tab  \cr
-   simeta \tab Simulate ETA from possibly truncated omega matrix. Will take the omega matrix from the current study. Simulated at the initialization of the ODE system or the intialization of lhs \tab  \cr
+   simeps \tab Simulate EPS from possibly truncated sigma matrix. Will take sigma matrix from the current study. Simulated at the very last moment. simeps(n) re-simulates only the n-th EPS. \tab  \cr
+   simeta \tab Simulate ETA from possibly truncated omega matrix. Will take the omega matrix from the current study. Simulated at the initialization of the ODE system or the intialization of lhs. simeta(n) re-simulates only the n-th ETA. \tab  \cr
 }
 
 
+The dose-history functions (\code{tad()}, \code{tafd()}, \code{tlast()}, \code{tfirst()},
+\code{podo()} and \code{dose()}) return \code{NA} for a compartment that has not been
+dosed, while their \code{0} forms (\code{tad0()}, \code{tafd0()}, \code{tlast0()},
+\code{tfirst0()}, \code{podo0()} and \code{dose0()}) return \code{0}. An \code{NA} inside
+\code{d/dt()} makes the state non-finite, which fails the subject, so use the
+\code{0} form in ODEs for a compartment that some subjects never dose.
+
 Note that \verb{lag(cmt) =} is equivalent to \verb{alag(cmt) =} and not the same
 as \verb{= lag(wt)}
+
+\code{clamp(x, lo, hi)} bounds a value into an interval, for example a
+fraction kept inside \verb{(0, 1)} with \code{fr <- clamp(f0, 0.01, 0.99)}. It is
+\code{min(max(x, lo), hi)}, so its derivative is 1 inside the interval and 0
+outside. It takes exactly three arguments, and literal bounds must have
+\code{lo <= hi}.
+\subsection{Inverse CDFs}{
+
+A group of these deserves a word, because they exist for one purpose:
+giving a random effect a distribution other than normal. The technique
+(Bauer, NONMEM 7.5.1) keeps the latent random effect standard normal and
+changes the CDF,
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{z   ~ N(0, 1)
+u   = phiU(z)
+eta = Q(u; args)
+}\if{html}{\out{</div>}}
+
+where \code{Q} is the inverse CDF of the family you want. \code{phiU()} is the
+normal CDF bounded away from 0 and 1, since \code{phi()} saturates to exactly
+0 or 1 around \verb{|q| = 8.3} and an inverse CDF of that would return an
+infinity.
+
+Most families need nothing beyond ordinary arithmetic for \code{Q} – a
+Weibull random effect is \code{scale*(-log1p(-phiU(z)))^(1/shape)}, a
+lognormal one is just \code{exp(meanlog + sdlog*z)}. The three that are not
+elementary are served by \code{gammapInv()} (gamma, chi-square, inverse
+gamma), \code{ibetaInv()} (beta) and \code{studentTInv()} (Student t).
+
+Every one of these is differentiable through rxode2’s symbolic
+machinery, which is what lets such a random effect be \emph{estimated} and
+not merely simulated. The derivative with respect to the probability
+argument – the one an inner (eta) problem needs – is exact and
+elementary, one over the density at the quantile. The derivatives with
+respect to the shape parameters have no elementary closed form, so
+\code{gammapDera()}, \code{ibetaDera()}, \code{ibetaDerb()} and \code{studentTCdfDnu()}
+supply them as central differences with one Richardson extrapolation.
+They exist so the derivative table is \emph{complete}: a missing rule does
+not error, it silently substitutes a one sided finite difference, which
+is precisely wrong in the tails where an inverse CDF is steepest.
+
+You rarely write any of this by hand. Declaring the distribution in an
+\code{ini({})} block writes it for you:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{ini(\{
+  lclm  <- log(5)
+  lclrv <- log(0.09)
+  dist(eta.cl) ~ dgamma(shape=1/exp(lclrv), rate=1/(exp(lclrv)*exp(lclm)))
+\})
+}\if{html}{\out{</div>}}
+
+The declaration fixes the random effect’s marginal, and the latent scale
+it is built on is standard normal, so no variance is written for it – a
+\code{dist()} implies \code{~ 1}. A block is written out only when there is a
+correlation between two declared random effects, since that has nowhere
+else to go:
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{ini(\{
+  lclm  <- log(5);  lclrv <- log(0.09)
+  lvm   <- log(50); lvrv  <- log(0.09)
+  eta.cl + eta.v ~ c(1,
+                     0.5, 1)
+  dist(eta.cl) ~ dgamma(shape=1/exp(lclrv), rate=1/(exp(lclrv)*exp(lclm)))
+  dist(eta.v)  ~ dgamma(shape=1/exp(lvrv),  rate=1/(exp(lvrv)*exp(lvm)))
+\})
+}\if{html}{\out{</div>}}
+}
+
+\subsection{That correlation is on the LATENT scale}{
+
+The \code{0.5} above is \strong{not} the correlation you will measure between
+\code{eta.cl} and \code{eta.v}. Two declared random effects are joined by a
+Gaussian copula: each is built as \code{Q(Phi(z))} from its own quantile
+function, and the number you write is the correlation of the \emph{latent}
+normals \code{z}, not of the random effects themselves.
+
+Those two agree only when both marginals are normal. For anything else
+the correlation you observe is smaller in magnitude, by an amount that
+depends on the two families \strong{and on their parameters} – a heavier tail
+loses more of it. Simulating 200,000 pairs from a latent correlation of
+\code{0.50}:\tabular{lr}{
+   marginals \tab observed \cr
+   \code{dnorm} with \code{dnorm} \tab 0.500 \cr
+   \verb{dgamma(shape 2)} with \verb{dgamma(shape 2)} \tab 0.474 \cr
+   \verb{dgamma(shape 2)} with \verb{dlnorm(sdlog 0.7)} \tab 0.454 \cr
+   \verb{dlnorm(sdlog 0.7)} with \verb{dlnorm(sdlog 0.7)} \tab 0.441 \cr
+   \verb{dgamma(shape 2)} with \verb{dgamma(shape 0.5)} \tab 0.437 \cr
+}
+
+
+Read those as illustrations, not as constants for the families: change a
+shape or an \code{sdlog} and the number moves. The one row that holds
+generally is the first – normal with normal is the only case where the
+latent correlation and the observed one coincide.
+
+So writing \code{0.5} and then measuring \code{0.44} on the fitted random effects
+is the construction working, not a bug. A fit reports the same latent
+quantity it was given – in \verb{$etaDistCor}, and as a \code{cor()} row in
+\verb{$parFixed} – so the value you read back is comparable with the value
+you wrote.
+
+If you need a target correlation \emph{between the random effects}, simulate
+from the declaration and adjust: there is no closed form for the mapping
+except in the all-normal case, because it depends on both quantile
+functions.
+
+See \code{lotri::lotriEtaDists()} for the families that can be declared this
+way, and \code{rxEtaDistExpand()} for the model such a declaration becomes.
+}
+
 }
 
 \subsection{Reserved keywords}{
@@ -656,8 +777,8 @@ There are a few reserved keywords in a rxode2 model. They are in the
 following table:\tabular{lll}{
    Reserved Name \tab Meaning \tab Alias \cr
    time \tab solver time \tab t \cr
-   podo \tab In Transit compartment models, last dose amount \tab  \cr
-   tlast \tab Time of Last dose \tab  \cr
+   podo \tab Last dose amount (see podo() and podo0() in the supported functions) \tab  \cr
+   tlast \tab Time of the last dose \tab  \cr
    M_E \tab Exp(1) \tab  \cr
    M_LOG2E \tab log2(e) \tab  \cr
    M_LOG10E \tab log10(e) \tab  \cr
@@ -686,12 +807,17 @@ following table:\tabular{lll}{
    Inf \tab Infinite Value \tab  \cr
    newind \tab 1: First record of individual; 2: Subsequent record of individual \tab NEWIND \cr
    rxFlag \tab Flag for what part of the rxode2 model is being run; 1: ddt; 2: jac; 3: ini; 4: F; 5: lag; 6: rate; 7: dur; 8: mtime; 9: matrix exponential; 10: inductive linearization; 11: lhs \tab  \cr
+   rxSsAdvance \tab 1 while the solver advances to steady state (the ss dose); otherwise 0 \tab  \cr
 }
 
 
 Note that \code{rxFlag} will always output \code{11} or \code{calc_lhs} since that is
 where the final variables are calculated, though you can tweak or test
 certain parts of \code{rxode2} by using this flag.
+
+\code{rxSsAdvance} is \code{1} while the solver advances a steady-state dose and
+\code{0} otherwise, so \code{d/dt(auc) <- (1 - rxSsAdvance)*cp} keeps the
+steady-state history out of an accumulating compartment.
 }
 
 \subsection{Residual functions when using rxode2 functions}{
@@ -871,6 +997,49 @@ probabilities remain the same:\tabular{ll}{
    3 \tab 1-p0-p1-p2 \cr
 }
 
+}
+
+\subsection{Time-to-event endpoints}{
+
+A time-to-event endpoint is specified by its hazard:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{ev ~ tte(haz, eventType = "exact", maxEventNumber = Inf,
+         rightCensoringTime = 120, intervalLength = 10, dropout = FALSE)
+}\if{html}{\out{</div>}}
+
+The cumulative hazard is added to the model as a hidden state
+(\code{rx_tteH_ev}), and event times solve \code{H(t) - H(t_last) = -log(u)} with
+a root finder. Only the hazard is required; the options are:\tabular{lll}{
+   Option \tab Default \tab Meaning \cr
+   \code{eventType} \tab \code{"exact"} \tab \code{"exact"} or \code{"intervalCensored"} event times \cr
+   \code{maxEventNumber} \tab \code{Inf} \tab maximum number of events (\code{1} for one-off) \cr
+   \code{rightCensoringTime} \tab last record of the endpoint \tab end of the observation window \cr
+   \code{intervalLength} \tab tenth of the observation window \tab interval length for \code{"intervalCensored"} \cr
+   \code{dropout} \tab \code{FALSE} \tab the event ends all observations (needs \code{maxEventNumber = 1}) \cr
+   \code{origin} \tab \code{FALSE} \tab observe from the subject’s start, with no start row \cr
+}
+
+
+Simulated rows follow the Monolix/NONMEM layout: \code{sim = 0} at the start
+of the window, \code{sim = 1} at each event (or at the end of each interval
+holding an event) and \code{sim = 0} at right censoring. In model lines,
+\code{tteTime(ev)} is the time of the last event of \code{ev} (the window start
+before the first) and \code{tteCount(ev)} is the number of events so far, so
+renewal and count-dependent hazards can be written. Every ODE solving
+\code{method} except the adjoint sensitivity methods simulates \code{tte()}
+endpoints, since the root finding only re-solves intervals with the
+chosen method; a hazard using \code{delay()} is solved with the dense
+\code{delay()} solvers. A steady-state dose holds the cumulative hazard
+fixed, so a \code{delay()} of the cumulative hazard (\code{rx_tteH_ev}) cannot be
+combined with steady-state doses.
+
+In estimation each record of the endpoint scores the events and survival
+since the endpoint’s previous record: \code{log(h) - dH} for an event,
+\code{log(1 - exp(-dH))} for an interval holding one and \code{-dH} otherwise,
+with \code{dH} the change of the cumulative hazard. The first record of a
+subject is the start of observation and scores nothing (\code{origin = TRUE}
+counts from the subject’s start instead), and \code{tteTime()}/\code{tteCount()}
+come from the endpoint’s \code{DV = 1} records.
 }
 
 \subsection{General table of supported residual distributions}{
@@ -1060,6 +1229,7 @@ In general all the that are supported are in the following table
    negative binomial form #1 \tab  \tab none \tab cmt ~ dnbinom(n, p) \tab  \tab compartment specification \cr
    negative binomial form #2 \tab  \tab none \tab cmt ~ dnbinomMu(size, mu) \tab  \tab compartment specification \cr
    ordinal probability \tab  \tab none \tab cmt ~ c(p0=0, p1=1, p2=2, 3) \tab  \tab compartment specification \cr
+   time-to-event \tab  \tab none \tab cmt ~ tte(hazard, eventType=, maxEventNumber=, rightCensoringTime=, intervalLength=, dropout=) \tab  \tab compartment specification \cr
    log-likelihood \tab  \tab none \tab ll(cmt) ~ log likelihood expression \tab  \tab likelihood + compartment expression \cr
 }
 
@@ -1594,10 +1764,25 @@ Plevyak, J.
 }
 \seealso{
 \code{\link[=eventTable]{eventTable()}}, \code{\link[=et]{et()}}, \code{\link[=add.sampling]{add.sampling()}}, \code{\link[=add.dosing]{add.dosing()}}
+
+Other Model definition:
+\code{\link[=rxClean]{rxClean()}},
+\code{\link[=rxCompile]{rxCompile()}},
+\code{\link[=rxCreateCache]{rxCreateCache()}},
+\code{\link[=rxDelete]{rxDelete()}},
+\code{\link[=rxLastCompile]{rxLastCompile()}},
+\code{\link[=rxNorm]{rxNorm()}},
+\code{\link[=rxPde]{rxPde()}},
+\code{\link{rxReservedKeywords}},
+\code{\link[=rxSupportedFuns]{rxSupportedFuns()}},
+\code{\link{rxSyntaxFunctions}},
+\code{\link[=rxUnloadAll]{rxUnloadAll()}},
+\code{\link[=summary.rxode2]{summary.rxode2()}}
 }
 \author{
 Melissa Hallow, Wenping Wang and Matthew Fidler
 }
+\concept{Model definition}
 \concept{Nonlinear regression}
 \concept{ODE models}
 \concept{Ordinary differential equations}

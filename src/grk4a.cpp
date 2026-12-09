@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "ode_grk4a_bridge.h"
+#include "ode_nonautonomous.h"
 
 static inline void grk4a_do_steps(RxGRK4A *solver, rx_solving_options_ind *ind, rx_solving_options *op,
                                     t_dydt c_dydt, t_calc_jac c_jac, int *neq, double *yp,
@@ -17,17 +18,18 @@ static inline void grk4a_do_steps(RxGRK4A *solver, rx_solving_options_ind *ind, 
   solver->reset_counters();
   solver->set_sol_external(yp);
   solver->set_t(xp);
+  solver->set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
 try {
     solver->solve_adaptive(std::fabs(tint), std::fabs(dt), true);
   } catch (...) {
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
-    ind->err = 1;
+    rxSolverFail(ind);
   }
 }
 
 extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                               t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -45,37 +47,20 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;
 
-  int neqOde = op->neq - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   RxGRK4A *solver = NULL;
   if (neqOde > 0) {
-    solver = new RxGRK4A(c_dydt, calc_jac, neq, neqOde, ind, getSolve(0), (long unsigned)op->mxstep);
+    solver = new RxGRK4A(c_dydt, rxJacFor(c_dydt), neq, neqOde, ind, getSolve(0), (long unsigned)op->mxstep);
       solver->set_quiet(true);
-      if (op->atol2 != NULL) solver->set_abstol(op->ATOL);
-      if (op->rtol2 != NULL) solver->set_reltol(op->RTOL);
+      if (op->atol2 != NULL) solver->set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
+      if (op->rtol2 != NULL) solver->set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
   }
   double *yp;
 
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -86,12 +71,13 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
         badSolveExit(i);
         localBadSolve = 1;
       } else {
-        if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+        while (!localBadSolve &&
+               handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                               xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
             if (neqOde > 0)
-              grk4a_do_steps(solver, ind, op, c_dydt, calc_jac, neq, yp, xp, ind->extraDoseNewXout);
+              grk4a_do_steps(solver, ind, op, c_dydt, rxJacFor(c_dydt), neq, yp, xp, ind->extraDoseNewXout);
             copyLinCmt(neq, ind, op, yp);
             const char* err_msg = "grk4a failed";
             postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 7, true, ind, op, rx);
@@ -99,33 +85,15 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
             xp = ind->extraDoseNewXout;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             istate = 1;
-            ind->ixds = ixds;
-            ind->idx = idx;
-            ind->idxExtra++;
-            if (!isSameTime(xout, ind->extraDoseNewXout)) {
-              preSolve(op, ind, ind->extraDoseNewXout, xout, yp);
-              if (neqOde > 0)
-                grk4a_do_steps(solver, ind, op, c_dydt, calc_jac, neq, yp, ind->extraDoseNewXout, xout);
-              copyLinCmt(neq, ind, op, yp);
-              const char* err_msg = "grk4a failed";
-              postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 9, false, ind, op, rx);
-              if (*(ind->rc) < 0) localBadSolve = 1;
-              ind->extraDoseNewXout = xout;
-            }
             xp = ind->extraDoseNewXout;
           }
         }
         if (!localBadSolve && !isSameTime(xout, xp)) {
           preSolve(op, ind, xp, xout, yp);
           if (neqOde > 0)
-            grk4a_do_steps(solver, ind, op, c_dydt, calc_jac, neq, yp, xp, xout);
+            grk4a_do_steps(solver, ind, op, c_dydt, rxJacFor(c_dydt), neq, yp, xp, xout);
           copyLinCmt(neq, ind, op, yp);
           const char* err_msg = "grk4a failed";
           postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 7, true, ind, op, rx);
@@ -134,7 +102,6 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
         xp = xout;
       }
     }
-    ind->_newind = 2;
     if (!localBadSolve) {
       ind->idx = i;
       if (getEvid(ind, ind->ix[i]) == 3) {
@@ -142,8 +109,7 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -159,10 +125,11 @@ extern "C" void ind_grk4a_0(rx_solve *rx, rx_solving_options *op, int solveid, i
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
+    rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
   if (solver != NULL) delete solver;
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_grk4a(rx_solve *rx, int solveid,
@@ -182,29 +149,15 @@ extern "C" void par_grk4a(rx_solve *rx) {
   uint32_t nsub = rx->nsub, nsim = rx->nsim;
   int nsolve = (int)(nsim * nsub);
   uint32_t seed0 = getRxSeed1(cores);
-  int abort = 0;
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores)
 #endif
   for (int solveid = 0; solveid < nsolve; solveid++) {
     int neq[2] = { op->neq, 0 };
-    int localAbort;
-#ifdef _OPENMP
-#pragma omp atomic read
-#endif
-    localAbort = abort;
-    if (localAbort == 0) {
-      // rx->ordId walks positions (sortIds); the drivers take subject ids.
-      int _id = rx->ordId[solveid] - 1;
-      setSeedEng1(seed0 + _id);
-      ind_grk4a_0(rx, op, _id, neq, dydt, update_inis);
-      if (op->badSolve) {
-#ifdef _OPENMP
-#pragma omp atomic write
-#endif
-        abort = 1;
-      }
-    }
+    // rx->ordId walks positions (sortIds); the drivers take subject ids.
+    int _id = rx->ordId[solveid] - 1;
+    setSeedEng1(seed0 + _id);
+    ind_grk4a_0(rx, op, _id, neq, dydt, update_inis);
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
@@ -215,13 +168,13 @@ extern "C" void grk4a_solveWith1Pt(int *neq, double *yp, double *xp, double xout
                                      int *istate, rx_solving_options *op,
                                      rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     if (neqOde > 0) {
-    RxGRK4A solver(dydt, calc_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
+    RxGRK4A solver(dydt, rxJacFor(dydt), neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
-    if (op->atol2 != NULL) solver.set_abstol(op->ATOL);
-    if (op->rtol2 != NULL) solver.set_reltol(op->RTOL);
-    grk4a_do_steps(&solver, ind, op, dydt, calc_jac, neq, yp, *xp, xout);
+    if (op->atol2 != NULL) solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
+    if (op->rtol2 != NULL) solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
+    grk4a_do_steps(&solver, ind, op, dydt, rxJacFor(dydt), neq, yp, *xp, xout);
 
     if (ind->rc[0] < 0) { *istate = -1; return; }
   }

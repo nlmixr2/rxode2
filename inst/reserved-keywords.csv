@@ -1,7 +1,7 @@
 Reserved Name,Meaning,Alias
 time,solver time,t
-podo,"In Transit compartment models, last dose amount",
-tlast,Time of Last dose,
+podo,Last dose amount (see podo() and podo0() in the supported functions),
+tlast,Time of the last dose,
 M_E,Exp(1),
 M_LOG2E,log2(e),
 M_LOG10E,log10(e),
@@ -30,3 +30,4 @@ NaN,Not a Number Value,
 Inf,Infinite Value,
 newind,1: First record of individual; 2: Subsequent record of individual,NEWIND
 rxFlag,Flag for what part of the rxode2 model is being run; 1: ddt; 2: jac; 3: ini; 4: F; 5: lag; 6: rate; 7: dur; 8: mtime; 9: matrix exponential; 10: inductive linearization; 11: lhs,
+rxSsAdvance,1 while the solver advances to steady state (the ss dose); otherwise 0,

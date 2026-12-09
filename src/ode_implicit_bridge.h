@@ -8,8 +8,13 @@
 // autonomous APIs so time-dependent models remain correct.
 
 #include <stdexcept>
+#include "rxSolveClock.h"
 #include <vector>
 #include <cmath>
+#include <type_traits>
+#include "ode/ode_rodas5p.h"
+
+#include "ode_nonautonomous.h"
 
 template <class OdeSolver>
 class RxImplicit : public OdeSolver {
@@ -65,7 +70,8 @@ protected:
         dydt_(full_neq_, eval_time, solin, fout);
         for (unsigned long i = 0; i < this->neq_; i++) {
             if (!std::isfinite(fout[i])) {
-                ind_->err = 1;
+                rxSolveDiagDydt(ind_->id, (int)this->neq_, eval_time, solin, fout);
+                rxSolverFail(ind_);
                 for (unsigned long j = 0; j < this->neq_; j++) fout[j] = 0.0;
                 return;
             }
@@ -91,7 +97,7 @@ protected:
         if (ind_->err != 0) throw std::runtime_error("implicit solver: ode error");
         if (this->nstep_ > max_steps_) {
             if (ind_->rc[0] == 0) ind_->rc[0] = -2019;
-            ind_->err = 1;
+            rxSolverFail(ind_);
             throw std::runtime_error("implicit solver: max steps exceeded");
         }
     }
@@ -129,19 +135,22 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
     if (dt > std::fabs(tint)) dt = std::fabs(tint);
     if (tint < 0.0) dt = -dt;
 
-    int neqOde = neq[0] - op->numLin - op->numLinSens;
+    int neqOde = neq[0] - op->numLin - op->numLinSens - op->numLinCarry;
 
     RxImplicit<OdeSolver> solver(c_dydt, c_jac, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
     solver.set_t(xp);
     solver.prime_dt(std::fabs(dt));
-    solver.set_abstol(op->ATOL);
-    solver.set_reltol(op->RTOL);
+    solver.set_abstol(ind->atol2 != NULL ? ind->atol2[0] : op->ATOL);
+    solver.set_reltol(ind->rtol2 != NULL ? ind->rtol2[0] : op->RTOL);
+    if constexpr (std::is_base_of<ode::OdeRosenbrock, OdeSolver>::value) {
+        solver.set_nonautonomous(implicit_nonautonomous(ind, op, xp, xout));
+    }
     try {
         solver.solve_adaptive(std::fabs(tint), std::fabs(dt), true);
     } catch (...) {
         if (ind->rc[0] == 0) ind->rc[0] = -2019;
-        ind->err = 1;
+        rxSolverFail(ind);
     }
     // Copy final state back to yp (required because we used set_sol instead of
     // set_sol_external to avoid Newton bridge cache staleness).
@@ -152,7 +161,7 @@ static inline void implicit_do_steps(rx_solving_options_ind *ind, rx_solving_opt
 template <class OdeSolver>
 static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                              t_dydt c_dydt, t_update_inis u_inis, const char *err_msg) {
-    clock_t t0 = clock();
+    double t0 = rxSolveClock();
     int i;
     int istate = 1;
     void* ctx = NULL;
@@ -170,30 +179,13 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     double xp = getAllTimes(ind, 0);
     ind->solvedIdx = 0;
 
-    int neqOde = op->neq - op->numLin - op->numLinSens;
+    int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     double *yp;
 
     for (i = 0; i < ind->n_all_times; i++) {
         ind->idx = i;
         ind->linSS = 0;
-        if (ind->mainSorted == 0) {
-            double *_rtime = ind->timeThread;
-            for (int _j = i; _j < ind->n_all_times; _j++) {
-                int _raw = ind->ix[_j];
-                int _evid = getEvid(ind, _raw);
-                if (_evid >= 10 && _evid <= 99) {
-                    _rtime[_raw] = ind->mtime[_evid - 10];
-                } else if (!isObs(_evid)) {
-                    int _wh, _cmt, _wh100, _whI, _wh0;
-                    getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-                    if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-                        _rtime[_raw] = getAllTimes(ind, _raw);
-                    }
-                }
-            }
-            reSortMainTimeline(ind, i);
-            ind->mainSorted = 1;
-        }
+        if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
         _growSolveIfNeeded(ind, op, i, 1);
         yp   = getSolve(i);
         xout = ind->timeThread[ind->ix[i]];
@@ -204,44 +196,28 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 badSolveExit(i);
                 localBadSolve = 1;
             } else {
-                if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                                    xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+                while (!localBadSolve &&
+                       handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
                     if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
                         preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
                         if (neqOde > 0)
-                            implicit_do_steps<OdeSolver>(ind, op, c_dydt, calc_jac, neq, yp, xp, ind->extraDoseNewXout);
+                            implicit_do_steps<OdeSolver>(ind, op, c_dydt, rxJacFor(c_dydt), neq, yp, xp, ind->extraDoseNewXout);
                         copyLinCmt(neq, ind, op, yp);
                         postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 7, true, ind, op, rx);
                         if (*(ind->rc) < 0) localBadSolve = 1;
                         xp = ind->extraDoseNewXout;
                     }
                     if (!localBadSolve) {
-                        int idx = ind->idx;
-                        int ixds = ind->ixds;
-                        int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-                        ind->idx = -1-trueIdx;
-                        handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                                    ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+                        rxApplyNextExtraDose(ind, neq, yp, xout);
                         istate = 1;
-                        ind->ixds = ixds;
-                        ind->idx = idx;
-                        ind->idxExtra++;
-                        if (!isSameTime(xout, ind->extraDoseNewXout)) {
-                            preSolve(op, ind, ind->extraDoseNewXout, xout, yp);
-                            if (neqOde > 0)
-                                implicit_do_steps<OdeSolver>(ind, op, c_dydt, calc_jac, neq, yp, ind->extraDoseNewXout, xout);
-                            copyLinCmt(neq, ind, op, yp);
-                            postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 9, false, ind, op, rx);
-                            if (*(ind->rc) < 0) localBadSolve = 1;
-                            ind->extraDoseNewXout = xout;
-                        }
                         xp = ind->extraDoseNewXout;
                     }
                 }
                 if (!localBadSolve && !isSameTime(xout, xp)) {
                     preSolve(op, ind, xp, xout, yp);
                     if (neqOde > 0)
-                        implicit_do_steps<OdeSolver>(ind, op, c_dydt, calc_jac, neq, yp, xp, xout);
+                        implicit_do_steps<OdeSolver>(ind, op, c_dydt, rxJacFor(c_dydt), neq, yp, xp, xout);
                     copyLinCmt(neq, ind, op, yp);
                     postSolve(neq, &istate, ind->rc, &i, yp, &err_msg, 7, true, ind, op, rx);
                     if (*(ind->rc) < 0) localBadSolve = 1;
@@ -249,16 +225,14 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                 xp = xout;
             }
         }
-        ind->_newind = 2;
         if (!localBadSolve) {
             ind->idx = i;
             if (getEvid(ind, ind->ix[i]) == 3) {
                 handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
             } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
-                handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                         xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-                if (ind->wh0 == EVID0_OFF) ind->solve[ind->cmt] = op->inits[ind->cmt];
-                if (rx->istateReset) istate = 1;
+                handleSSTte(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
+                istate = 1;
                 xp = xout;
             }
             int _mtime_requeued = 0;
@@ -274,9 +248,10 @@ static void ind_implicit_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             updateSolve(ind, op, neq, xout, i, ind->n_all_times);
             if (_mtime_requeued) i--;
         }
+        rxNewindAfterRecord(ind, i);
         ind->solvedIdx = i;
     }
-    ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+    ind->solveTime += rxSolveClock() - t0;
 }
 
 #endif // ODE_IMPLICIT_BRIDGE_H_

@@ -6,12 +6,8 @@ test_that("rxSolveChunked is reproducible with the same seed", {
     })
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:20)
 
-    chnk1 <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42,
-                             omega = lotri::lotri(eta.k ~ 0.09),
-                             chunkSize = 5)
-    chnk2 <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42,
-                             omega = lotri::lotri(eta.k ~ 0.09),
-                             chunkSize = 5)
+    chnk1 <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42, omega = lotri::lotri(eta.k ~ 0.09), chunkSize = 5)
+    chnk2 <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42, omega = lotri::lotri(eta.k ~ 0.09), chunkSize = 5)
     expect_s3_class(chnk1, "rxSolveOom")
     expect_equal(nrow(chnk1), 20L * 25L)
 
@@ -30,11 +26,8 @@ test_that("rxSolveChunked matches rxSolve with same rxSetSeed", {
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:20)
 
     rxSetSeed(42)
-    full <- rxSolve(mod, c(lk = log(0.1)), et_pop,
-                    omega = lotri::lotri(eta.k ~ 0.09))
-    chnk <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42,
-                            omega = lotri::lotri(eta.k ~ 0.09),
-                            chunkSize = 5)
+    full <- rxSolve(mod, c(lk = log(0.1)), et_pop, omega = lotri::lotri(eta.k ~ 0.09))
+    chnk <- rxSolveChunked(mod, c(lk = log(0.1)), et_pop, seed = 42, omega = lotri::lotri(eta.k ~ 0.09), chunkSize = 5)
 
     full_df <- as.data.frame(full)
     chnk_df <- as.data.frame(chnk)
@@ -52,14 +45,218 @@ test_that("rxSolve with file returns rxSolveOom and manifest is written", {
     et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
 
     .prefix <- tempfile("oomsim")
-    out <- rxSolve(mod, c(k = 0.1), et_pop,
-                   file = .prefix, chunkSize = 5L)
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
     expect_s3_class(out, "rxSolveOom")
     expect_true(file.exists(paste0(.prefix, "_manifest.rds")))
 
     print_out <- capture.output(print(out))
     expect_true(any(grepl("rxSolveOom", print_out)))
   })
+})
+
+test_that("rxSolve with file creates a missing prefix directory (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oomdir"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    expect_false(dir.exists(.dir))
+    .prefix <- file.path(.dir, "pk")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(paste0(.prefix, "_manifest.rds")))
+    expect_equal(nrow(as.data.frame(out)), 10L * 25L)
+  })
+})
+
+test_that("rxSolve with file creates a prefix directory given with a trailing slash (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .dir <- file.path(tempfile("oomslash"), "nested")
+    on.exit(unlink(dirname(.dir), recursive = TRUE), add = TRUE)
+    .prefix <- paste0(.dir, "/")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_true(file.exists(file.path(.dir, "_manifest.rds")))
+  })
+})
+
+test_that("rxSolve with file refuses an unwritable manifest before solving any chunk (#1969)", {
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    # chunks are written to tempdir(); none may appear when the solve is refused
+    .refused <- function(prefix, msg) {
+      .before <- list.files(tempdir())
+      expect_error(
+        rxSolve(mod, c(k = 0.1), et_pop, file = prefix, chunkSize = 5L),
+        msg
+      )
+      expect_identical(setdiff(list.files(tempdir()), .before), character(0))
+    }
+
+    # a regular file where the directory should be cannot become a directory
+    .notDir <- tempfile("oomfile")
+    writeLines("x", .notDir)
+    on.exit(unlink(.notDir), add = TRUE)
+    .refused(file.path(.notDir, "sub", "pk"), "cannot create the directory")
+
+    # a directory sitting at the manifest path
+    .dirManifest <- tempfile("oomdm")
+    dir.create(paste0(.dirManifest, "_manifest.rds"))
+    on.exit(unlink(paste0(.dirManifest, "_manifest.rds"), recursive = TRUE), add = TRUE)
+    .refused(.dirManifest, "is a directory")
+
+    skip_on_os("windows")
+    .ro <- tempfile("oomro")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    # an existing read-only manifest in a writable directory
+    .roManifest <- file.path(.ro, "old")
+    writeLines("x", paste0(.roManifest, "_manifest.rds"))
+    Sys.chmod(paste0(.roManifest, "_manifest.rds"), "0444")
+    skip_if(
+      file.access(paste0(.roManifest, "_manifest.rds"), 2L) == 0L,
+      "file still writable (running as root)"
+    )
+    .refused(.roManifest, "cannot write the manifest")
+    # not truncated by the check
+    expect_identical(readLines(paste0(.roManifest, "_manifest.rds")), "x")
+
+    Sys.chmod(.ro, "0555")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+    expect_identical(list.files(.ro), "old_manifest.rds")
+
+    # write bit but no search bit: file.access(dir, 2) alone passes this
+    Sys.chmod(.ro, "0600")
+    .refused(file.path(.ro, "pk"), "cannot write the manifest")
+  })
+})
+
+test_that("rxSolve with file overwrites a writable manifest in a read-only directory (#1969)", {
+  skip_on_os("windows")
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+
+    .ro <- tempfile("oomrom")
+    dir.create(.ro)
+    on.exit(
+      {
+        Sys.chmod(.ro, "0755")
+        unlink(.ro, recursive = TRUE)
+      },
+      add = TRUE
+    )
+    .prefix <- file.path(.ro, "pk")
+    saveRDS(list(), paste0(.prefix, "_manifest.rds"))
+    Sys.chmod(.ro, "0555")
+    skip_if(file.access(.ro, 2L) == 0L, "directory still writable (running as root)")
+    out <- rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L)
+    expect_s3_class(out, "rxSolveOom")
+    expect_identical(list.files(.ro), "pk_manifest.rds")
+    expect_equal(readRDS(paste0(.prefix, "_manifest.rds"))$prefix, .prefix)
+  })
+})
+
+test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
+  .root <- tempfile("oomprobe")
+  dir.create(.root)
+  on.exit(unlink(.root, recursive = TRUE), add = TRUE)
+
+  # a new manifest is created to probe and removed again; a bracketed
+  # directory is not globbed
+  for (.dir in file.path(.root, c("plain", "study[1]"))) {
+    .rxOomPrefixDir(file.path(.dir, "pk"))
+    expect_true(dir.exists(.dir))
+    expect_identical(list.files(.dir), character(0))
+  }
+
+  # an existing manifest is checked without truncating it
+  .old <- file.path(.root, "plain", "old")
+  writeLines("x", paste0(.old, "_manifest.rds"))
+  .rxOomPrefixDir(.old)
+  expect_identical(readLines(paste0(.old, "_manifest.rds")), "x")
+
+  # nor is a manifest left behind when the solve stops after the check
+  rxTest({
+    mod <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    et_pop <- et(seq(0, 24, by = 1)) |> et(amt = 100) |> et(id = 1:10)
+    .prefix <- file.path(.root, "nsub", "pk")
+    expect_error(
+      rxSolve(mod, c(k = 0.1), et_pop, file = .prefix, chunkSize = 5L, nSub = 20L),
+      "nSub"
+    )
+    expect_true(dir.exists(dirname(.prefix)))
+    expect_identical(list.files(dirname(.prefix)), character(0))
+  })
+
+  # a failed check removes the directories it created
+  .long <- file.path(.root, "made", "nested")
+  expect_error(
+    .rxOomPrefixDir(file.path(.long, strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_false(dir.exists(file.path(.root, "made")))
+
+  # including a missing directory a ".." passes through (#2001)
+  .dotdot <- file.path(.root, "dd", "missing", "..", "out")
+  expect_error(
+    .rxOomPrefixDir(file.path(.dotdot, strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_false(dir.exists(file.path(.root, "dd")))
+
+  # and leaves a directory that was already there
+  dir.create(file.path(.root, "kept"))
+  expect_error(
+    .rxOomPrefixDir(file.path(.root, "kept", "gone", "..", "new", strrep("a", 300))),
+    "cannot write the manifest"
+  )
+  expect_identical(list.files(file.path(.root, "kept")), character(0))
+
+  # a successful check keeps what it created
+  .rxOomPrefixDir(file.path(.root, "ok", "missing", "..", "out", "pk"))
+  expect_true(dir.exists(file.path(.root, "ok", "out")))
+
+  # a symlink with no target (dangling, chained, looped) is refused untouched
+  skip_on_os("windows")
+  .link <- file.path(.root, "link")
+  dir.create(.link)
+  file.symlink("target.rds", file.path(.link, "pk_manifest.rds"))
+  file.symlink("hop.rds", file.path(.link, "chain_manifest.rds"))
+  file.symlink("target2.rds", file.path(.link, "hop.rds"))
+  file.symlink("loop_manifest.rds", file.path(.link, "loop_manifest.rds"))
+  .links <- sort(list.files(.link))
+  for (.p in c("pk", "chain", "loop")) {
+    expect_error(.rxOomPrefixDir(file.path(.link, .p)), "symlink with no target")
+  }
+  expect_identical(sort(list.files(.link)), .links)
+  expect_identical(Sys.readlink(file.path(.link, "hop.rds")), "target2.rds")
+  # one whose target exists is written through
+  writeLines("x", file.path(.link, "target3.rds"))
+  file.symlink("target3.rds", file.path(.link, "ok_manifest.rds"))
+  .rxOomPrefixDir(file.path(.link, "ok"))
+  expect_identical(readLines(file.path(.link, "target3.rds")), "x")
 })
 
 test_that("$.rxSolveOom extracts a column across all chunks", {
@@ -106,9 +303,9 @@ test_that("as.arrow.rxSolveOom returns a lazy Arrow Dataset", {
     expect_true(inherits(ds, "Dataset"))
 
     collected <- dplyr::collect(ds)
-    full_df   <- as.data.frame(chnk)
+    full_df <- as.data.frame(chnk)
     collected <- collected[order(collected$id, collected$time), ]
-    full_df   <- full_df[order(full_df$id, full_df$time), ]
+    full_df <- full_df[order(full_df$id, full_df$time), ]
     expect_equal(collected$A, full_df$A, tolerance = 1e-6)
   })
 })
@@ -200,8 +397,7 @@ test_that("rxEtFile is recognized as events when passed positionally", {
     .etf <- rxEventTableFile(.tf, format = "rds")
 
     # positional (params slot) must swap to events like rxEt/data.frame do
-    .res <- rxSolve(mod, .etf, params = c(k = 0.1),
-                    file = tempfile("rxPos"), chunkSize = 2)
+    .res <- rxSolve(mod, .etf, params = c(k = 0.1), file = tempfile("rxPos"), chunkSize = 2)
     expect_s3_class(.res, "rxSolveOom")
     .df <- as.data.frame(.res)
     expect_equal(sort(unique(.df$id)), 1:4)
@@ -233,15 +429,13 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
       cp           <- center / v
     })
     et_pop <- et(amt = 100) |> et(seq(0, 24, by = 4)) |> et(id = 1:6)
-    pars   <- c(tka = log(0.5), tcl = log(4), tv = log(70))
-    omega  <- lotri::lotri(eta.ka ~ 0.09, eta.cl ~ 0.04)
+    pars <- c(tka = log(0.5), tcl = log(4), tv = log(70))
+    omega <- lotri::lotri(eta.ka ~ 0.09, eta.cl ~ 0.04)
 
     rxSetSeed(42)
-    ser <- rxSolve(mod, pars, et_pop, omega = omega,
-                   file = tempfile("rxSer"), chunkSize = 2)
+    ser <- rxSolve(mod, pars, et_pop, omega = omega, file = tempfile("rxSer"), chunkSize = 2)
     rxSetSeed(42)
-    par <- rxSolve(mod, pars, et_pop, omega = omega,
-                   file = tempfile("rxPar"), chunkSize = 2, parallel = 2)
+    par <- rxSolve(mod, pars, et_pop, omega = omega, file = tempfile("rxPar"), chunkSize = 2, parallel = 2)
 
     expect_s3_class(par, "rxSolveOom")
     ser_df <- as.data.frame(ser)
@@ -252,6 +446,105 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
     expect_equal(sort(unique(par_df$id)), 1:6)
     # parallel chunking must not change the eta draws -> identical solve
     expect_equal(par_df$cp, ser_df$cp, tolerance = 1e-8)
+  })
+})
+
+test_that("each mirai task is sent only its own chunk (#1987)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # a closure made inside .rxSolveOom() would carry its frame (the whole
+    # event table) to every daemon; the namespace serializes by name
+    expect_identical(environment(.rxOomMiraiTask), asNamespace("rxode2"))
+    withr::local_options(rxode2.oom.backend = getOption("rxode2.oom.backend"))
+    mod <- rxode2({
+      cl <- exp(lcl + eta.cl)
+      v <- exp(lv)
+      d/dt(central) <- -cl / v * central
+      cp <- central / v
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$sent <- list()
+    local_mocked_bindings(
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        do.call(.rxOomMiraiTask, .args, quote = TRUE)
+      }
+    )
+    .res <- rxSolve(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      e,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      file = tempfile("rxOwnChunk"),
+      chunkSize = 2,
+      parallel = 2
+    )
+    expect_equal(sort(unique(as.data.frame(.res)$id)), 1:6)
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_length(.a$.chunkIds, 2L)
+      expect_setequal(unique(.a$.chunkEv$id), .a$.chunkIds)
+      expect_equal(nrow(.a$.chunkParams), 2L)
+    }
+  })
+})
+
+test_that(".rxOomMiraiRun keeps at most two tasks per daemon in flight", {
+  .st <- new.env()
+  .st$submitted <- 0L
+  .st$inFlight <- integer(0)
+  local_mocked_bindings(daemons = function(...) invisible(NULL), .package = "mirai")
+  local_mocked_bindings(
+    .rxOomMiraiSubmit = function(.args) {
+      .st$submitted <- .st$submitted + 1L
+      .args
+    },
+    .rxOomMiraiValue = function(i, task) {
+      .st$inFlight <- c(.st$inFlight, .st$submitted - i + 1L)
+      list(file = task$i)
+    }
+  )
+  .res <- .rxOomMiraiRun(7L, 2L, function(.i) list(i = .i))
+  expect_equal(vapply(.res, `[[`, integer(1), "file"), 1:7)
+  expect_equal(max(.st$inFlight), 4L)
+  expect_identical(.rxOomMiraiRun(1L, 3L, function(.i) list(i = .i))[[1]]$file, 1L)
+})
+
+test_that("the daemon helpers filter controls and report the dropped ones", {
+  .ctl <- .rxOomDaemonCtl(list(atol = 1e-6, notAControl = 1))
+  expect_identical(names(.ctl$args), "atol")
+  expect_identical(.ctl$dropped, "notAControl")
+  .res <- list(
+    list(dropped = character(0), rxVersion = "1.0"),
+    list(dropped = c("a", "b"), rxVersion = "1.0")
+  )
+  expect_warning(.rxOomWarnDropped(.res), "ignored 'a', 'b'.*\\(1.0\\) does not have them")
+  expect_silent(.rxOomWarnDropped(.res[1]))
+  expect_identical(.rxOomFirstInits(list(list(inits = NULL), list(inits = c(a = 1)))), c(a = 1))
+  expect_identical(.rxOomWriteChunk(NULL, FALSE, tempdir()), NA_character_)
+})
+
+test_that("an automatic chunk size is sized for the parallel daemons (#1970)", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    skip_if_not_installed("arrow")
+    mod <- rxode2({
+      d/dt(center) <- -cl / v * center
+      cp <- center / v
+    })
+    et_pop <- et(amt = 100) |> et(seq(0, 24, by = 4)) |> et(id = 1:4)
+    pars <- c(cl = 4, v = 70)
+    .seen <- integer(0)
+    local_mocked_bindings(.rxOomChunkSize = function(model, summary, control, nDaemons = 0L, ...) {
+      .seen <<- c(.seen, as.integer(nDaemons))
+      2L
+    })
+    ser <- rxSolve(mod, pars, et_pop, file = tempfile("rxSer"))
+    # daemons may load an older installed rxode2, which warns about controls
+    par <- suppressWarnings(rxSolve(mod, pars, et_pop, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(.seen, c(0L, 2L))
+    expect_equal(nrow(as.data.frame(par)), nrow(as.data.frame(ser)))
   })
 })
 
@@ -276,9 +569,15 @@ test_that("a control the daemons accept still reaches them", {
     })
     e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:4)
     .rows <- function(...) {
-      nrow(as.data.frame(rxSolve(mod, c(lcl = 1, lv = 3.45), e,
-                                 file = tempfile("rxFwd"), chunkSize = 2,
-                                 parallel = 2, ...)))
+      nrow(as.data.frame(rxSolve(
+        mod,
+        c(lcl = 1, lv = 3.45),
+        e,
+        file = tempfile("rxFwd"),
+        chunkSize = 2,
+        parallel = 2,
+        ...
+      )))
     }
     expect_gt(.rows(addDosing = TRUE), .rows(addDosing = FALSE))
   })
@@ -296,9 +595,15 @@ test_that("rxode2.oom.backend option is forwarded to the mirai workers", {
     })
     et_pop <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:4)
 
-    par <- rxSolve(mod, c(lcl = 1, lv = 3.45), et_pop,
-                   omega = lotri::lotri(eta.cl ~ 0.04),
-                   file = tempfile("rxParRds"), chunkSize = 2, parallel = 2)
+    par <- rxSolve(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      et_pop,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      file = tempfile("rxParRds"),
+      chunkSize = 2,
+      parallel = 2
+    )
 
     expect_s3_class(par, "rxSolveOom")
     m <- attr(par, "manifest")
@@ -320,12 +625,11 @@ test_that("rxSolveOom persists params and inits like an rxSolve object", {
       d/dt(central) <-  ka * depot - cl / v * central
       cp <- central / v
     })
-    pars   <- c(lka = 0.45, lcl = 1, lv = 3.45)
+    pars <- c(lka = 0.45, lcl = 1, lv = 3.45)
     et_pop <- et(amt = 100) |> et(seq(0, 24, 4)) |> et(id = 1:6)
-    omega  <- lotri::lotri(eta.ka ~ 0.09, eta.cl ~ 0.04)
+    omega <- lotri::lotri(eta.ka ~ 0.09, eta.cl ~ 0.04)
 
-    chnk <- rxSolveChunked(mod, pars, et_pop, seed = 7,
-                            omega = omega, chunkSize = 2)
+    chnk <- rxSolveChunked(mod, pars, et_pop, seed = 7, omega = omega, chunkSize = 2)
 
     # res$params: one row per subject, NOT NULL
     .pars <- chnk$params
@@ -365,8 +669,14 @@ test_that("rxSolveOom print mirrors rxSolve output with a chunk footer", {
       cp <- central / v
     })
     et_pop <- et(amt = 100) |> et(seq(0, 24, 4)) |> et(id = 1:6)
-    chnk <- rxSolveChunked(mod, c(lcl = 1, lv = 3.45), et_pop, seed = 3,
-                            omega = lotri::lotri(eta.cl ~ 0.04), chunkSize = 2)
+    chnk <- rxSolveChunked(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      et_pop,
+      seed = 3,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      chunkSize = 2
+    )
 
     out <- capture.output(print(chnk))
     expect_true(any(grepl("Solved rxode2 object", out)))
@@ -385,7 +695,9 @@ for (.oomBackend in c("rds", "arrow", "duckdb")) {
     .backend <- .oomBackend
     test_that(sprintf("rxSolveOom round-trips through the '%s' backend", .backend), {
       rxTest({
-        if (.backend %in% c("arrow", "duckdb")) skip_if_not_installed("arrow")
+        if (.backend %in% c("arrow", "duckdb")) {
+          skip_if_not_installed("arrow")
+        }
         if (.backend == "duckdb") {
           skip_if_not_installed("duckdb")
           skip_if_not_installed("DBI")
@@ -399,8 +711,14 @@ for (.oomBackend in c("rds", "arrow", "duckdb")) {
           cp <- central / v
         })
         et_pop <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:4)
-        chnk <- rxSolveChunked(mod, c(lcl = 1, lv = 3.45), et_pop, seed = 5,
-                                omega = lotri::lotri(eta.cl ~ 0.04), chunkSize = 2)
+        chnk <- rxSolveChunked(
+          mod,
+          c(lcl = 1, lv = 3.45),
+          et_pop,
+          seed = 5,
+          omega = lotri::lotri(eta.cl ~ 0.04),
+          chunkSize = 2
+        )
 
         # chunks are written in the format the active backend dictates
         m <- attr(chnk, "manifest")
@@ -491,8 +809,14 @@ test_that("dplyr group_by/summarise on rxSolveOom is pushed to the arrow backend
       cp <- central / v
     })
     et_pop <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
-    chnk <- rxSolveChunked(mod, c(lcl = 1, lv = 3.45), et_pop, seed = 11,
-                            omega = lotri::lotri(eta.cl ~ 0.04), chunkSize = 2)
+    chnk <- rxSolveChunked(
+      mod,
+      c(lcl = 1, lv = 3.45),
+      et_pop,
+      seed = 11,
+      omega = lotri::lotri(eta.cl ~ 0.04),
+      chunkSize = 2
+    )
 
     agg <- as.arrow(chnk) |>
       dplyr::group_by(id) |>
@@ -502,8 +826,8 @@ test_that("dplyr group_by/summarise on rxSolveOom is pushed to the arrow backend
 
     out <- dplyr::collect(agg)
     out <- out[order(out$id), ]
-    expect_equal(nrow(out), 6L)              # one row per subject, not per record
-    expect_true(all(out$n == 4L))            # 4 time points each
+    expect_equal(nrow(out), 6L) # one row per subject, not per record
+    expect_true(all(out$n == 4L)) # 4 time points each
 
     ref <- as.data.frame(chnk)
     ref <- tapply(ref$cp, ref$id, mean)
@@ -537,12 +861,11 @@ test_that("rxSolveOom supports lazy dplyr queries through a DuckDB connection", 
     got <- dplyr::collect(q)
     expect_lt(nrow(got), nrow(chnk))
     expect_true(all(got$time == 0))
-    expect_equal(nrow(got), 6L)              # one t=0 row per subject
+    expect_equal(nrow(got), 6L) # one t=0 row per subject
   })
 })
 
 rxTest({
-
   test_that("a chunked solve simulates omega uncertainty like an unchunked one", {
     skip_on_cran()
 
@@ -556,9 +879,9 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
     .solve <- function(...) {
       ## the omega draw runs on R's RNG while the etas run on rxode2's, so
@@ -566,17 +889,15 @@ rxTest({
       ## comparable at all
       set.seed(42)
       rxSetSeed(1234)
-      rxSolve(.m, .ev, params=.p, omega=.om, nStud=3, dfSub=10, ...)
+      rxSolve(.m, .ev, params = .p, omega = .om, nStud = 3, dfSub = 10, ...)
     }
     .key <- function(d) d[order(d$sim.id, d$id, d$time), ]
 
-    .full  <- .solve()
-    .chunk <- .solve(file=tempfile(fileext=".parquet"), chunkSize=2)
+    .full <- .solve()
+    .chunk <- .solve(file = tempfile(fileext = ".parquet"), chunkSize = 2)
 
     ## the whole point: the chunked solve is the unchunked solve
-    expect_equal(.key(as.data.frame(.chunk))$cp,
-                 .key(as.data.frame(.full))$cp,
-                 tolerance=1e-8)
+    expect_equal(.key(as.data.frame(.chunk))$cp, .key(as.data.frame(.full))$cp, tolerance = 1e-8)
 
     ## and the drawn omegas are reported, not just used
     expect_equal(length(.chunk$omegaList), 3L)
@@ -602,22 +923,23 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
     .solve <- function(...) {
       set.seed(42)
       rxSetSeed(1234)
-      rxSolve(.m, .ev, params=.p, omega=.om, nStud=3, dfSub=10, ...)
+      rxSolve(.m, .ev, params = .p, omega = .om, nStud = 3, dfSub = 10, ...)
     }
     .key <- function(d) d[order(d$sim.id, d$id, d$time), ]
 
     .ref <- .key(as.data.frame(.solve()))
     for (.cs in c(1L, 2L, 3L, 6L)) {
       .got <- .key(as.data.frame(
-        .solve(file=tempfile(fileext=".parquet"), chunkSize=.cs)))
-      expect_equal(.got$cp, .ref$cp, tolerance=1e-8)
+        .solve(file = tempfile(fileext = ".parquet"), chunkSize = .cs)
+      ))
+      expect_equal(.got$cp, .ref$cp, tolerance = 1e-8)
     }
   })
 
@@ -632,28 +954,35 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
-    set.seed(42); rxSetSeed(1234)
-    .full <- rxSolve(.m, .ev, params=.p, omega=.om, nStud=3, dfSub=10)
-    set.seed(42); rxSetSeed(1234)
-    .chunk <- rxSolve(.m, .ev, params=.p, omega=.om, nStud=3, dfSub=10,
-                      file=tempfile(fileext=".parquet"), chunkSize=2)
+    set.seed(42)
+    rxSetSeed(1234)
+    .full <- rxSolve(.m, .ev, params = .p, omega = .om, nStud = 3, dfSub = 10)
+    set.seed(42)
+    rxSetSeed(1234)
+    .chunk <- rxSolve(
+      .m,
+      .ev,
+      params = .p,
+      omega = .om,
+      nStud = 3,
+      dfSub = 10,
+      file = tempfile(fileext = ".parquet"),
+      chunkSize = 2
+    )
 
     .cp <- .chunk$params
     expect_equal(nrow(.cp), nrow(.full$params))
     expect_equal(as.integer(.cp$sim.id), as.integer(.full$params$sim.id))
-    expect_equal(as.integer(as.character(.cp$id)),
-                 as.integer(as.character(.full$params$id)))
-    expect_equal(.cp$eta.ka, .full$params$eta.ka, tolerance=1e-8)
+    expect_equal(as.integer(as.character(.cp$id)), as.integer(as.character(.full$params$id)))
+    expect_equal(.cp$eta.ka, .full$params$eta.ka, tolerance = 1e-8)
   })
-
 })
 
 rxTest({
-
   test_that("a chunked solve simulates parameter uncertainty like an unchunked one", {
     skip_on_cran()
 
@@ -667,25 +996,23 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.01, 0.001, 0.01, 0.001, 0.001, 0.01))
 
     .solve <- function(...) {
       set.seed(42)
       rxSetSeed(1234)
-      rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=3, ...)
+      rxSolve(.m, .ev, params = .p, omega = .om, thetaMat = .tm, nStud = 3, ...)
     }
     .key <- function(d) d[order(d$sim.id, d$id, d$time), ]
 
-    .full  <- .solve()
-    .chunk <- .solve(file=tempfile(fileext=".parquet"), chunkSize=2)
+    .full <- .solve()
+    .chunk <- .solve(file = tempfile(fileext = ".parquet"), chunkSize = 2)
 
-    expect_equal(.key(as.data.frame(.chunk))$cp,
-                 .key(as.data.frame(.full))$cp,
-                 tolerance=1e-8)
+    expect_equal(.key(as.data.frame(.chunk))$cp, .key(as.data.frame(.full))$cp, tolerance = 1e-8)
 
     ## the drawn thetas are reported, not just used
     expect_equal(.chunk$thetaMat, .full$thetaMat)
@@ -698,9 +1025,13 @@ rxTest({
     ## in different chunks in different studies, which shows up as the
     ## answer depending on the chunk size
     for (.cs in c(1L, 2L, 3L, 6L)) {
-      expect_equal(.key(as.data.frame(
-        .solve(file=tempfile(fileext=".parquet"), chunkSize=.cs)))$cp,
-        .key(as.data.frame(.full))$cp, tolerance=1e-8)
+      expect_equal(
+        .key(as.data.frame(
+          .solve(file = tempfile(fileext = ".parquet"), chunkSize = .cs)
+        ))$cp,
+        .key(as.data.frame(.full))$cp,
+        tolerance = 1e-8
+      )
     }
   })
 
@@ -716,9 +1047,9 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.25, 0.01, 0.25, 0.01, 0.01, 0.25))
     .chol <- chol(.tm)
@@ -728,24 +1059,22 @@ rxTest({
     .chunked <- function(...) {
       set.seed(42)
       rxSetSeed(1234)
-      rxSolve(.m, .ev, params=.p, omega=.om, nStud=4, ...,
-              file=tempfile(fileext=".parquet"), chunkSize=2)
+      rxSolve(.m, .ev, params = .p, omega = .om, nStud = 4, ..., file = tempfile(fileext = ".parquet"), chunkSize = 2)
     }
 
     ## unbounded the draw straddles zero, so all-positive below is the bound
     ## being honoured rather than a coincidence
-    expect_true(any(.chunked(thetaMat=.tm)$thetaMat < 0))
-    expect_true(all(.chunked(thetaMat=.tm, thetaLower=0)$thetaMat > 0))
+    expect_true(any(.chunked(thetaMat = .tm)$thetaMat < 0))
+    expect_true(all(.chunked(thetaMat = .tm, thetaLower = 0)$thetaMat > 0))
 
     ## a cholesky thetaMat is read as one -- read as a covariance it would
     ## draw a visibly different spread, and here it reproduces the
     ## unchunked solve exactly
-    set.seed(42); rxSetSeed(1234)
-    .full <- rxSolve(.m, .ev, params=.p, omega=.om, nStud=4,
-                     thetaMat=.chol, thetaIsChol=TRUE)
-    .chunk <- .chunked(thetaMat=.chol, thetaIsChol=TRUE)
-    expect_equal(.key(as.data.frame(.chunk))$cp,
-                 .key(as.data.frame(.full))$cp, tolerance=1e-8)
+    set.seed(42)
+    rxSetSeed(1234)
+    .full <- rxSolve(.m, .ev, params = .p, omega = .om, nStud = 4, thetaMat = .chol, thetaIsChol = TRUE)
+    .chunk <- .chunked(thetaMat = .chol, thetaIsChol = TRUE)
+    expect_equal(.key(as.data.frame(.chunk))$cp, .key(as.data.frame(.full))$cp, tolerance = 1e-8)
     expect_equal(.chunk$thetaMat, .full$thetaMat)
   })
 
@@ -760,8 +1089,8 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.01, 0.001, 0.01, 0.001, 0.001, 0.01))
 
@@ -769,16 +1098,15 @@ rxTest({
       set.seed(42)
       rxSetSeed(1234)
       suppressWarnings(
-        rxSolve(.m, .ev, params=.p, thetaMat=.tm, nStud=3, ...))
+        rxSolve(.m, .ev, params = .p, thetaMat = .tm, nStud = 3, ...)
+      )
     }
     .key <- function(d) d[order(d$sim.id, d$id, d$time), ]
 
-    .full  <- .solve()
-    .chunk <- .solve(file=tempfile(fileext=".parquet"), chunkSize=2)
+    .full <- .solve()
+    .chunk <- .solve(file = tempfile(fileext = ".parquet"), chunkSize = 2)
 
-    expect_equal(.key(as.data.frame(.chunk))$cp,
-                 .key(as.data.frame(.full))$cp,
-                 tolerance=1e-8)
+    expect_equal(.key(as.data.frame(.chunk))$cp, .key(as.data.frame(.full))$cp, tolerance = 1e-8)
     expect_equal(.chunk$thetaMat, .full$thetaMat)
   })
 
@@ -793,9 +1121,9 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.01, 0.001, 0.01, 0.001, 0.001, 0.01))
 
@@ -803,16 +1131,15 @@ rxTest({
       set.seed(42)
       rxSetSeed(1234)
       suppressWarnings(
-        rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=1, ...))
+        rxSolve(.m, .ev, params = .p, omega = .om, thetaMat = .tm, nStud = 1, ...)
+      )
     }
     .key <- function(d) d[order(d$id, d$time), ]
 
-    .full  <- .solve()
-    .chunk <- .solve(file=tempfile(fileext=".parquet"), chunkSize=3)
+    .full <- .solve()
+    .chunk <- .solve(file = tempfile(fileext = ".parquet"), chunkSize = 3)
 
-    expect_equal(.key(as.data.frame(.chunk))$cp,
-                 .key(as.data.frame(.full))$cp,
-                 tolerance=1e-8)
+    expect_equal(.key(as.data.frame(.chunk))$cp, .key(as.data.frame(.full))$cp, tolerance = 1e-8)
     ## nothing drawn, nothing reported
     expect_null(.chunk$thetaMat)
   })
@@ -828,20 +1155,38 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.01, 0.001, 0.01, 0.001, 0.001, 0.01))
 
-    set.seed(42); rxSetSeed(1234)
-    .drew <- rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=3,
-                     file=tempfile(fileext=".parquet"), chunkSize=2)
+    set.seed(42)
+    rxSetSeed(1234)
+    .drew <- rxSolve(
+      .m,
+      .ev,
+      params = .p,
+      omega = .om,
+      thetaMat = .tm,
+      nStud = 3,
+      file = tempfile(fileext = ".parquet"),
+      chunkSize = 2
+    )
     expect_false(is.null(.drew$thetaMat))
 
-    set.seed(42); rxSetSeed(1234)
-    .none <- rxSolve(.m, .ev, params=.p, omega=.om, nStud=3, dfSub=10,
-                     file=tempfile(fileext=".parquet"), chunkSize=2)
+    set.seed(42)
+    rxSetSeed(1234)
+    .none <- rxSolve(
+      .m,
+      .ev,
+      params = .p,
+      omega = .om,
+      nStud = 3,
+      dfSub = 10,
+      file = tempfile(fileext = ".parquet"),
+      chunkSize = 2
+    )
     expect_null(.none$thetaMat)
   })
 
@@ -862,7 +1207,7 @@ rxTest({
     })
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
     .sg <- lotri::lotri(prop.err + add.err ~ c(0.1, 0, 0.5))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     ## nStud = 1 has no sim.id column
     .key <- function(d) {
       d <- as.data.frame(d)
@@ -880,40 +1225,42 @@ rxTest({
       .solve <- function(...) {
         withr::with_seed(42, {
           rxSetSeed(1234)
-          rxSolve(.m, .ev, params=.p, omega=.om, sigma=.sg, ...)
+          rxSolve(.m, .ev, params = .p, omega = .om, sigma = .sg, ...)
         })
       }
-      .full  <- .key(.solve(...))
-      .chunk <- .key(.solve(file=tempfile(fileext=".parquet"), chunkSize=2, ...))
+      .full <- .key(.solve(...))
+      .chunk <- .key(.solve(file = tempfile(fileext = ".parquet"), chunkSize = 2, ...))
       expect_equal(.chunk, .full)
-      expect_false(exists(".sigma", envir=rxModels_(), inherits=FALSE))
+      expect_false(exists(".sigma", envir = rxModels_(), inherits = FALSE))
     }
 
     ## a homogeneous event table -- one representative record set expanded to
     ## every subject
-    .cmp(et(et(amt=100, id=1:6), seq(0, 24, by=8)), nStud=3, dfSub=10)
+    .cmp(et(et(amt = 100, id = 1:6), seq(0, 24, by = 8)), nStud = 3, dfSub = 10)
     ## one study, so nothing is drawn per study at all
-    .cmp(et(et(amt=100, id=1:6), seq(0, 24, by=8)))
+    .cmp(et(et(amt = 100, id = 1:6), seq(0, 24, by = 8)))
 
     ## subjects with different numbers of observations, so the residual slice
     ## is not a constant stride
-    .uneven <- do.call(rbind, lapply(1:6, function(.i) {
-      .d <- as.data.frame(et(et(amt=100), seq(0, 8 * .i, by=8)))
-      .d <- .d[, c("time", "evid", "amt")]
-      .d$id <- .i
-      .d
-    }))
-    .cmp(.uneven, nStud=3, dfSub=10)
+    .uneven <- do.call(
+      rbind,
+      lapply(1:6, function(.i) {
+        .d <- as.data.frame(et(et(amt = 100), seq(0, 8 * .i, by = 8)))
+        .d <- .d[, c("time", "evid", "amt")]
+        .d$id <- .i
+        .d
+      })
+    )
+    .cmp(.uneven, nStud = 3, dfSub = 10)
 
     ## `addl` expands doses in the translated table, and `addDosing` changes
     ## which records read a residual at all
-    .addl <- as.data.frame(et(et(amt=100, ii=12, addl=3, id=1:5),
-                              seq(0, 48, by=6)))
-    .cmp(.addl, nStud=3, dfSub=10)
-    .cmp(.addl, nStud=3, dfSub=10, addDosing=TRUE)
-    .cmp(.addl, nStud=3, dfSub=10, addDosing=NA)
-    .cmp(.addl, nStud=3, dfSub=10, addDosing=NULL)
-    .cmp(.addl, nStud=3, dfSub=10, addDosing=FALSE)
+    .addl <- as.data.frame(et(et(amt = 100, ii = 12, addl = 3, id = 1:5), seq(0, 48, by = 6)))
+    .cmp(.addl, nStud = 3, dfSub = 10)
+    .cmp(.addl, nStud = 3, dfSub = 10, addDosing = TRUE)
+    .cmp(.addl, nStud = 3, dfSub = 10, addDosing = NA)
+    .cmp(.addl, nStud = 3, dfSub = 10, addDosing = NULL)
+    .cmp(.addl, nStud = 3, dfSub = 10, addDosing = FALSE)
   })
 
   test_that("a chunked solve says so when it cannot share the residual draw", {
@@ -930,15 +1277,25 @@ rxTest({
       cp <- linCmt()
       cp2 <- cp * (1 + prop.err)
     })
-    .ev <- as.data.frame(et(amt=100, id=1:4))
+    .ev <- as.data.frame(et(amt = 100, id = 1:4))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
     .sg <- lotri::lotri(prop.err ~ 0.1)
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
     expect_warning(
-      rxSolve(.m, .ev, params=.p, omega=.om, sigma=.sg, nStud=3, dfSub=10,
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "no sampling times of its own")
+      rxSolve(
+        .m,
+        .ev,
+        params = .p,
+        omega = .om,
+        sigma = .sg,
+        nStud = 3,
+        dfSub = 10,
+        file = tempfile(fileext = ".parquet"),
+        chunkSize = 2
+      ),
+      "no sampling times of its own"
+    )
   })
 
   test_that("the chunked residual count expands a homogeneous event table", {
@@ -956,10 +1313,9 @@ rxTest({
       cp <- linCmt()
       cp2 <- cp * (1 + prop.err)
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
 
-    expect_equal(.rxOomObsPerSubject(.m, as.data.frame(.ev), rxControl(), 1:6),
-                 rep(4L, 6))
+    expect_equal(.rxOomObsPerSubject(.m, as.data.frame(.ev), rxControl(), 1:6), rep(4L, 6))
     ## and the same when the event table itself is handed over
     expect_equal(.rxOomObsPerSubject(.m, .ev, rxControl(), 1:6), rep(4L, 6))
   })
@@ -977,10 +1333,10 @@ rxTest({
       cp <- linCmt()
       cp2 <- cp * (1 + prop.err)
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
     .sg <- lotri::lotri(prop.err ~ 0.1)
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .key <- function(d) {
       d <- as.data.frame(d)
       d <- d[order(d$sim.id, d$id, d$time), ]
@@ -990,13 +1346,10 @@ rxTest({
     .solve <- function(...) {
       withr::with_seed(42, {
         rxSetSeed(1234)
-        rxSolve(.m, .ev, params=.p, omega=.om, sigma=.sg, nStud=3, dfSub=10,
-                ...)
+        rxSolve(.m, .ev, params = .p, omega = .om, sigma = .sg, nStud = 3, dfSub = 10, ...)
       })
     }
-    expect_equal(.key(.solve(file=tempfile(fileext=".parquet"), chunkSize=2,
-                             parallel=2)),
-                 .key(.solve()))
+    expect_equal(.key(.solve(file = tempfile(fileext = ".parquet"), chunkSize = 2, parallel = 2)), .key(.solve()))
   })
 
   test_that("a chunked solve refuses sigma uncertainty it cannot share", {
@@ -1013,21 +1366,42 @@ rxTest({
       cp <- linCmt()
       cp2 <- cp * (1 + prop.err)
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
     .sg <- lotri::lotri(prop.err ~ 0.1)
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
     expect_error(
-      rxSolve(.m, .ev, params=.p, omega=.om, sigma=.sg, nStud=3, dfSub=10,
-              dfObs=20, file=tempfile(fileext=".parquet"), chunkSize=2),
-      "sigma uncertainty")
+      rxSolve(
+        .m,
+        .ev,
+        params = .p,
+        omega = .om,
+        sigma = .sg,
+        nStud = 3,
+        dfSub = 10,
+        dfObs = 20,
+        file = tempfile(fileext = ".parquet"),
+        chunkSize = 2
+      ),
+      "sigma uncertainty"
+    )
 
     ## a fixed sigma is not refused -- there is nothing per study to share
     expect_s3_class(
-      rxSolve(.m, .ev, params=.p, omega=.om, sigma=.sg, nStud=3, dfSub=10,
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "rxSolveOom")
+      rxSolve(
+        .m,
+        .ev,
+        params = .p,
+        omega = .om,
+        sigma = .sg,
+        nStud = 3,
+        dfSub = 10,
+        file = tempfile(fileext = ".parquet"),
+        chunkSize = 2
+      ),
+      "rxSolveOom"
+    )
   })
 
   test_that("a chunked solve refuses an nSub it cannot replicate", {
@@ -1041,21 +1415,21 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
 
     expect_error(
-      rxSolve(.m, .ev, params=.p, omega=.om, nSub=6,
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "'nSub'")
+      rxSolve(.m, .ev, params = .p, omega = .om, nSub = 6, file = tempfile(fileext = ".parquet"), chunkSize = 2),
+      "'nSub'"
+    )
 
     ## the same subjects spelled in the event table are fine
-    .ev6 <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev6 <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     expect_s3_class(
-      rxSolve(.m, .ev6, params=.p, omega=.om, nSub=6,
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "rxSolveOom")
+      rxSolve(.m, .ev6, params = .p, omega = .om, nSub = 6, file = tempfile(fileext = ".parquet"), chunkSize = 2),
+      "rxSolveOom"
+    )
   })
 
   test_that("a chunked solve says why it cannot draw from a parameter table", {
@@ -1070,17 +1444,17 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka ~ 0.09)
-    .pdf <- data.frame(id=1:6, tka=0.45, tcl=1, tv=3.45)
+    .pdf <- data.frame(id = 1:6, tka = 0.45, tcl = 1, tv = 3.45)
 
     expect_error(
-      rxSolve(.m, .ev, params=.pdf, omega=.om,
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "named parameter vector")
+      rxSolve(.m, .ev, params = .pdf, omega = .om, file = tempfile(fileext = ".parquet"), chunkSize = 2),
+      "named parameter vector"
+    )
 
     ## unchunked it solves, so the message has to name the chunking
-    expect_s3_class(rxSolve(.m, .ev, params=.pdf, omega=.om), "rxSolve")
+    expect_s3_class(rxSolve(.m, .ev, params = .pdf, omega = .om), "rxSolve")
   })
 
   test_that("a chunked solve refuses a joint (tnpri) thetaMat draw", {
@@ -1095,9 +1469,9 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv + om.eta.ka + om.eta.cl ~
                           c(0.01,
                             0.001, 0.01,
@@ -1106,23 +1480,32 @@ rxTest({
                             0, 0, 0, 0, 0.001))
 
     expect_error(
-      rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=3,
-              omegaSeparation="tnpri",
-              file=tempfile(fileext=".parquet"), chunkSize=2),
-      "tnpri")
+      rxSolve(
+        .m,
+        .ev,
+        params = .p,
+        omega = .om,
+        thetaMat = .tm,
+        nStud = 3,
+        omegaSeparation = "tnpri",
+        file = tempfile(fileext = ".parquet"),
+        chunkSize = 2
+      ),
+      "tnpri"
+    )
 
     ## `rxSolveChunked()` builds its own control and never resolves the
     ## separation into 'priorOmegaEl', so the guard has to ask for it directly
     expect_error(
-      rxSolveChunked(.m, .p, .ev, omega=.om, thetaMat=.tm, nStud=3,
-                     omegaSeparation="tnpri", chunkSize=2),
-      "tnpri")
+      rxSolveChunked(.m, .p, .ev, omega = .om, thetaMat = .tm, nStud = 3, omegaSeparation = "tnpri", chunkSize = 2),
+      "tnpri"
+    )
 
     ## and it is refused, not merely unsupported: the unchunked solve does
     ## draw a different omega per study
-    set.seed(42); rxSetSeed(1234)
-    .full <- rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=3,
-                     omegaSeparation="tnpri")
+    set.seed(42)
+    rxSetSeed(1234)
+    .full <- rxSolve(.m, .ev, params = .p, omega = .om, thetaMat = .tm, nStud = 3, omegaSeparation = "tnpri")
     expect_false(isTRUE(all.equal(.full$omegaList[[1]], .full$omegaList[[2]])))
   })
 
@@ -1138,26 +1521,50 @@ rxTest({
       v <- exp(tv)
       cp <- linCmt()
     })
-    .ev <- et(et(amt=100, id=1:6), seq(0, 24, by=8))
+    .ev <- et(et(amt = 100, id = 1:6), seq(0, 24, by = 8))
     .om <- lotri::lotri(eta.ka + eta.cl ~ c(0.1, 0.01, 0.1))
-    .p <- c(tka=0.45, tcl=1, tv=3.45)
+    .p <- c(tka = 0.45, tcl = 1, tv = 3.45)
     .tm <- lotri::lotri(tka + tcl + tv ~
                           c(0.01, 0.001, 0.01, 0.001, 0.001, 0.01))
 
     .solve <- function(...) {
       set.seed(42)
       rxSetSeed(1234)
-      rxSolve(.m, .ev, params=.p, omega=.om, thetaMat=.tm, nStud=3, ...)
+      rxSolve(.m, .ev, params = .p, omega = .om, thetaMat = .tm, nStud = 3, ...)
     }
     .key <- function(d) d[order(d$sim.id, d$id, d$time), ]
 
-    .ser <- .solve(file=tempfile("rxSer"), chunkSize=2)
-    .par <- .solve(file=tempfile("rxPar"), chunkSize=2, parallel=2)
+    .ser <- .solve(file = tempfile("rxSer"), chunkSize = 2)
+    .par <- .solve(file = tempfile("rxPar"), chunkSize = 2, parallel = 2)
 
-    expect_equal(.key(as.data.frame(.par))$cp,
-                 .key(as.data.frame(.ser))$cp,
-                 tolerance=1e-8)
+    expect_equal(.key(as.data.frame(.par))$cp, .key(as.data.frame(.ser))$cp, tolerance = 1e-8)
     expect_equal(.par$thetaMat, .ser$thetaMat)
   })
+})
 
+test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1988)", {
+  rxTest({
+    .m <- rxode2({
+      d/dt(A) <- -k * A
+    })
+    .ev <- et(seq(0, 24, by = 4)) |> et(amt = 100) |> et(id = 1:6)
+    .nsolve <- numeric(0)
+    .cores <- numeric(0)
+    .install <- .rxGpuSolveInstall
+    local_mocked_bindings(.rxGpuSolveInstall = function(object, ctl, nsolve, ...) {
+      .nsolve <<- c(.nsolve, nsolve)
+      .cores <<- c(.cores, ctl$cores)
+      .install(object, ctl, nsolve, ...)
+    })
+    .solve <- function(...) {
+      suppressMessages(rxSolve(.m, c(k = 0.1), .ev, method = "gpuT54", gpuBackend = "cpu", cores = 1L, ...))
+    }
+    .chunk <- .solve(file = tempfile("rxGpuChunk"), chunkSize = 2)
+    ## each chunk sized for its own 2 subjects, with the caller's cores
+    expect_equal(.nsolve, c(2, 2, 2))
+    expect_equal(.cores, c(1, 1, 1))
+    .full <- .solve()
+    .d <- as.data.frame(.chunk)
+    expect_equal(.d$A, .full$A, tolerance = 1e-8)
+  })
 })

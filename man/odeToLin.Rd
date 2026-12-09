@@ -22,7 +22,13 @@ preserving all other model lines.  Detection requires linear ODE
 right-hand sides, 1-4 compartments in a standard depot/central/peripheral
 topology, and one output line of the form \code{var <- central_cmt / v_expr}.
 Named parameter assignments are retained so \code{linCmt()} can infer the
-parameterization.
+parameterization.  Every right-hand side term must be proportional to a
+compartment; an exogenous input (\code{transit()} absorption, a zero-order or
+endogenous production rate, a dose carried in a covariate column) has no
+\code{linCmt()} representation and declines the conversion.  So does a rate
+coefficient, or a concentration line, that is not what its named parameters
+imply -- a scale factor, an inverted ratio or a covariate factor written into
+the ODE -- since \code{linCmt()} rebuilds the rates from those names alone.
 }
 \examples{
 oneCmtOde <- function() {
@@ -47,7 +53,35 @@ linCmtModel <- odeToLin(oneCmtOde)
 }
 \seealso{
 \code{\link{linToOde}} for the inverse transformation.
+
+Other Model UI and piping:
+\code{\link[=as.ini]{as.ini()}},
+\code{\link[=as.model]{as.model()}},
+\code{\link[=as.rxUi]{as.rxUi()}},
+\code{\link[=coef.rxUi]{coef.rxUi()}},
+\code{\link[=indLin]{indLin()}},
+\code{\link[=ini.rxUi]{ini.rxUi()}},
+\code{\link[=ini<-]{ini<-()}},
+\code{\link[=linCmtMicro]{linCmtMicro()}},
+\code{\link[=linToOde]{linToOde()}},
+\code{\link[=model.function]{model.function()}},
+\code{\link[=model<-]{model<-()}},
+\code{\link[=modelExtract]{modelExtract()}},
+\code{\link[=rxAppendModel]{rxAppendModel()}},
+\code{\link[=rxFixPop]{rxFixPop()}},
+\code{\link[=rxFixRes]{rxFixRes()}},
+\code{\link[=rxGetControl]{rxGetControl()}},
+\code{\link[=rxRemoveControl]{rxRemoveControl()}},
+\code{\link[=rxRename]{rxRename()}},
+\code{\link[=rxSetControl]{rxSetControl()}},
+\code{\link[=rxSetCovariateNamesForPiping]{rxSetCovariateNamesForPiping()}},
+\code{\link[=rxSetPipingAuto]{rxSetPipingAuto()}},
+\code{\link[=rxUiDecompress]{rxUiDecompress()}},
+\code{\link[=rxode2<-]{rxode2<-()}},
+\code{\link[=update.rxUi]{update.rxUi()}},
+\code{\link[=zeroRe]{zeroRe()}}
 }
 \author{
 Matthew Fidler
 }
+\concept{Model UI and piping}

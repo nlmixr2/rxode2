@@ -15,7 +15,7 @@
 #include "../inst/include/rxode2parse.h"
 #include "../inst/include/rxode2_control.h"
 #include "tran.h"
-#include "../inst/include/rxode2parseSbuf.h"
+#include "rxSbufFormat.h"
 
 // show_ode = 1 dydt
 #define ode_dydt 1
@@ -69,10 +69,11 @@
 // show_ode == 31 event-sensitivity d(F)/dq, q in calcSens2's index space
 // (Phase H1's dtau/lag row: feeds d(delta)/dq = amt*dFQ[c][q])
 #define ode_dFQ 31
-// show_ode == 32 event-sensitivity d(J[k][c])/dq -- total derivative of the
-// PHYSICAL Jacobian column wrt a calcSens2 parameter (Phase H1's dtau/lag
-// row).  Buffer is (nState x nState x np2), NOT the usual (nState x nParam)
-// dosing-parameter shape -- see `.rxEventSensCLines()$lagJacQ`.
+// show_ode == 32 event-sensitivity d(f_k)/dq -- total derivative of the
+// PHYSICAL right-hand side wrt a calcSens2 parameter (Phase H1's dtau/lag
+// row; the name dLagJac is historical).  Buffer is (nState x nState x np2)
+// plus the calcSens2 -> calcSens map and a completeness flag -- see
+// `.rxEventSensCLines()$lagRhsQ`.
 #define ode_dLagJac 32
 // show_ode == 33 event-sensitivity d(alag)/dq, q in calcSens2's index space
 // (Phase H1's dtau/lag row SAFETY GUARD: nonzero here means q ALSO drives
@@ -89,12 +90,18 @@
 // emitted as the dedicated _rxPast() history function (its own _past[] array,
 // independent of the modeled-lag _alag[] function)
 #define ode_past 35
+// _rxSubjConst(): the subject-level model values (codegenSubjConst.h)
+#define ode_subjConst 36
+// show_ode == 37 event-sensitivity moving mtime() tables: d(tau)/dp,
+// d2(tau)/dp/dq, tau and the right-hand side's time derivative (see
+// `.rxEventSensCLines()$mt` and _esMtJump())
+#define ode_dMt 37
 // True for any of the event-sensitivity dosing-derivative functions
 // (dLag/dF/dRate/dDur/d2F/d2Lag/d2Rate/d2Dur/d3F/dFQ/dLagJac/dLagQ/dDurQ);
 // they share the same codegen preamble (which also populates the second-
 // and third-order sensitivity locals) and emit only their R-generated
 // body lines.  Kept contiguous so this is a range test.
-#define ode_is_es_dcode(x) ((x) >= ode_dLag && (x) <= ode_dDurQ)
+#define ode_is_es_dcode(x) (((x) >= ode_dLag && (x) <= ode_dDurQ) || (x) == ode_dMt)
 
 // Scenarios
 #define print_double 0
@@ -129,11 +136,15 @@ static inline void printPDStateVar(int show_ode, int scenario) {
       buf2 = tb.ss.line[tb.dy[i]];
       // This is for dydt/ LHS/ or jacobian for df(state)/dy(parameter)
       if (show_ode == ode_dydt || show_ode == ode_lhs || tb.sdfdy[i] == 1){
-	if (scenario == print_double){
-	  sAppend(&sbOut,"  double __PDStateVar_%s_SeP_%s__;\n",buf1,buf2);
+	if (scenario == print_double) {
+	  sAppendN(&sbOut, "  double __PDStateVar_", 22);
 	} else {
-	  sAppend(&sbOut,"  (void)__PDStateVar_%s_SeP_%s__;\n",buf1,buf2);
+	  sAppendN(&sbOut, "  (void)__PDStateVar_", 21);
 	}
+	doDot(&sbOut, buf1);
+	sAppendN(&sbOut, "_SeP_", 5);
+	doDot(&sbOut, buf2);
+	sAppendN(&sbOut, "__;\n", 4);
       }
     }
   }
@@ -285,6 +296,29 @@ static inline void printParamLags(char *buf, int *j, int i) {
   j[0]=j[0]+1;
 }
 
+// lag()/lead()/diff()/first()/last() of time: the time of another record of
+// the current subject (NA outside the records or on the evid=9 start record)
+static inline void printTimeLags(void) {
+  if (!tb.lagTime) return;
+  sAppend(&sbOut, "#define _rxRecTime(k) (((k) < 0 || (k) >= (&_solveData->subjects[_cSub])->n_all_times || getEvid((&_solveData->subjects[_cSub]), (&_solveData->subjects[_cSub])->ix[(k)]) == 9) ? NA_REAL : getAllTimes((&_solveData->subjects[_cSub]), (&_solveData->subjects[_cSub])->ix[(k)]))\n");
+  sAppend(&sbOut, "#define _rxRecTimeIdx (&_solveData->subjects[_cSub])->idx\n");
+  sAppend(&sbOut, "#define _rxRecTime0(k) (ISNA(_rxRecTime(k)) ? 0.0 : _rxRecTime(k))\n");
+  sAppend(&sbOut, "#define lag_t1(x) _rxRecTime(_rxRecTimeIdx - 1)\n");
+  sAppend(&sbOut, "#define lag_t(x,y) _rxRecTime(_rxRecTimeIdx - (y))\n");
+  sAppend(&sbOut, "#define lead_t1(x) _rxRecTime(_rxRecTimeIdx + 1)\n");
+  sAppend(&sbOut, "#define lead_t(x,y) _rxRecTime(_rxRecTimeIdx + (y))\n");
+  sAppend(&sbOut, "#define diff_t1(x) ((x) - _rxRecTime(_rxRecTimeIdx - 1))\n");
+  sAppend(&sbOut, "#define diff_t(x,y) ((x) - _rxRecTime(_rxRecTimeIdx - (y)))\n");
+  sAppend(&sbOut, "#define first_t1(x) _rxRecTime(((&_solveData->subjects[_cSub])->n_all_times > 0 && getEvid((&_solveData->subjects[_cSub]), (&_solveData->subjects[_cSub])->ix[0]) == 9) ? 1 : 0)\n");
+  sAppend(&sbOut, "#define last_t1(x) _rxRecTime((&_solveData->subjects[_cSub])->n_all_times - 1)\n");
+  sAppend(&sbOut, "#define lag0_t1(x) _rxRecTime0(_rxRecTimeIdx - 1)\n");
+  sAppend(&sbOut, "#define lag0_t(x,y) _rxRecTime0(_rxRecTimeIdx - (y))\n");
+  sAppend(&sbOut, "#define lead0_t1(x) _rxRecTime0(_rxRecTimeIdx + 1)\n");
+  sAppend(&sbOut, "#define lead0_t(x,y) _rxRecTime0(_rxRecTimeIdx + (y))\n");
+  sAppend(&sbOut, "#define diff0_t1(x) ((x) - _rxRecTime0(_rxRecTimeIdx - 1))\n");
+  sAppend(&sbOut, "#define diff0_t(x,y) ((x) - _rxRecTime0(_rxRecTimeIdx - (y)))\n");
+}
+
 static inline void printLhsLag(char *buf, int *j, int i) {
   // *j is the lhs ordinal (matches the _lhs[_LHS_*_] write-back and the
   // sticky-variable _PL[_LHS_*_] load).  _PL (= _ind->lhs) holds the PREVIOUS
@@ -416,13 +450,16 @@ static inline void printCModelVars(const char *prefix) {
   sAppendN(&sbOut, "}\n", 2);
 }
 
-static inline void printRInit(const char *libname, const char *libname2, const char *prefix) {
+// cross: register the model for its threshold crossings (_rxCrossReg(), see
+// printCrossReg() in codegen.c)
+static inline void printRInit(const char *libname, const char *libname2, const char *prefix, int cross) {
   sAppend(&sbOut,"\n//Create function to call from R's main thread that assigns the required functions. Sometimes they don't get assigned.\nextern void %sassignFuns(void){\n  _assignFuns();\n}\n", prefix);
   sAppend(&sbOut,"\n//Initialize the dll to match rxode2's calls\nvoid R_init0_%s(void){\n  // Get C callables on load; Otherwise it isn't thread safe\n", libname2);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns2\", (DL_FUNC) __assignFuns2);\n", libname, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sassignFuns\", (DL_FUNC) %sassignFuns);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sinis\",(DL_FUNC) %sinis);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt\",(DL_FUNC) %sdydt);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%ssubjConstEnable\",(DL_FUNC) %ssubjConstEnable);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%scalc_lhs\",(DL_FUNC) %scalc_lhs);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%scalc_jac\",(DL_FUNC) %scalc_jac);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt_lsoda\", (DL_FUNC) %sdydt_lsoda);\n", libname, prefix, prefix);
@@ -444,12 +481,14 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagJac\", (DL_FUNC) %sdLagJac);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdLagQ\", (DL_FUNC) %sdLagQ);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdDurQ\", (DL_FUNC) %sdDurQ);\n", libname, prefix, prefix);
+  sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdMt\", (DL_FUNC) %sdMt);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sRate\", (DL_FUNC) %sRate);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sDur\", (DL_FUNC) %sDur);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%smtime\", (DL_FUNC) %smtime);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sME\", (DL_FUNC) %sME);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sIndF\", (DL_FUNC) %sIndF);\n", libname, prefix, prefix);
   sAppend(&sbOut, "  R_RegisterCCallable(\"%s\",\"%sdydt_liblsoda\", (DL_FUNC) %sdydt_liblsoda);\n", libname, prefix, prefix);
+  if (cross) sAppend(&sbOut, "  _rxCrossReg(1);\n");
   sAppend(&sbOut,"}\n//Initialize the dll to match rxode2's calls\nvoid R_init_%s(DllInfo *info){\n  // Get C callables on load; Otherwise it isn't thread safe\n  R_init0_%s();", libname2, libname2);
   sAppend(&sbOut, "\n  static const R_CallMethodDef callMethods[]  = {\n    {\"%smodel_vars\", (DL_FUNC) &%smodel_vars, 0},\n    {NULL, NULL, 0}\n  };\n",
   	  prefix, prefix);
@@ -458,31 +497,32 @@ static inline void printRInit(const char *libname, const char *libname2, const c
   sAppendN(&sbOut, "\n}\n", 3);
   sAppend(&sbOut, "\nvoid R_unload_%s (DllInfo *info){\n  // Free resources required for single subject solve.\n  SEXP _mv = PROTECT(_rxGetModelLib(\"%smodel_vars\"));\n",
 	  libname2, prefix);
-  sAppend(&sbOut, "  if (!Rf_isNull(_mv)){\n    _rxRmModelLib(\"%smodel_vars\");\n  }\n  UNPROTECT(1);\n}\n", prefix);
+  sAppend(&sbOut, "  if (!Rf_isNull(_mv)){\n    _rxRmModelLib(\"%smodel_vars\");\n  }\n  UNPROTECT(1);\n", prefix);
+  if (cross) sAppend(&sbOut, "  _rxCrossReg(0);\n");
+  sAppendN(&sbOut, "}\n", 2);
 }
 
-void print_aux_info(char *model, const char *prefix, const char *libname, const char *pMd5, const char *timeId,
+void print_aux_info(const char *prefix, const char *libname,
 		    const char *libname2);
 
-void codegen(char *model, int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *timeId, const char *libname2);
+void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2);
 void writeSb(sbuf *sbb, FILE *fp);
 
 #define gCode(i) (&sbOut)->s[0]='\0';		\
   (&sbOut)->o=0;				\
-  codegen(gBuf, i, CHAR(STRING_ELT(prefix,0)),	\
+  codegen(i, CHAR(STRING_ELT(prefix,0)),	\
 	  CHAR(STRING_ELT(libname, 0)),		\
 	  CHAR(STRING_ELT(pMd5,0)),		\
-	  CHAR(STRING_ELT(timeId, 0)),		\
 	  CHAR(STRING_ELT(libname, 1)));					\
   writeSb(&sbOut, fpIO);
 
 SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
-                          SEXP pMd5, SEXP timeId, SEXP mvLast, SEXP goodFuns,
+                          SEXP pMd5, SEXP mvLast, SEXP goodFuns,
                           SEXP esDLagCode, SEXP esDFCode,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode);
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode);
 
 extern int fullPrint;
 #endif // __CODEGEN_H__

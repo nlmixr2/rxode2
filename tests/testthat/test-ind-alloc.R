@@ -10,7 +10,7 @@ rxTest({
   test_that("indOwnAlloc=TRUE gives same results as indOwnAlloc=FALSE (single subject)", {
     .r1 <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
     .r2 <- rxSolve(.m, .p, .e, indOwnAlloc = FALSE)
-    expect_equal(.r1$cp,    .r2$cp,    tolerance = 1e-8)
+    expect_equal(.r1$cp, .r2$cp, tolerance = 1e-8)
     expect_equal(.r1$depot, .r2$depot, tolerance = 1e-8)
   })
 
@@ -32,8 +32,26 @@ rxTest({
       .r <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
       gc()
     }
-    .r    <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
+    .r <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
     .rref <- rxSolve(.m, .p, .e, indOwnAlloc = FALSE)
     expect_equal(.r$cp, .rref$cp, tolerance = 1e-8)
+  })
+
+  test_that("rxSolve() lets the model decide indOwnAlloc by default (#1745)", {
+    expect_true(is.na(formals(rxSolve.default)$indOwnAlloc))
+    .r <- rxSolve(.m, .p, .e)
+    .rref <- rxSolve(.m, .p, .e, indOwnAlloc = TRUE)
+    # -1 asks rxSolve_() to take the model's evid_ flag; TRUE forces the arrays
+    expect_identical(as.integer(.r$.args$indOwnAlloc), -1L)
+    expect_identical(as.integer(.rref$.args$indOwnAlloc), 1L)
+    expect_equal(.r$cp, .rref$cp, tolerance = 1e-8)
+    # a model that pushes doses still gets its own arrays
+    .mp <- rxode2({
+      d/dt(central) <- -kel * central
+      if (t >= 1 && t < 1.5) bolus(10, 1, 0, 0, 0)
+    })
+    .ep <- et(seq(0, 4, by = 1))
+    .dflt <- rxSolve(.mp, c(kel = 0.1), .ep, inits = c(central = 0))
+    expect_gt(.dflt$central[.dflt$time == 4], 0)
   })
 })

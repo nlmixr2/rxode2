@@ -22,13 +22,13 @@ try {
     solver->solve_fixed(std::fabs(tint), std::fabs(dt), false);
   } catch (...) {
     if (ind->rc[0] == 0) ind->rc[0] = -2019;
-    ind->err = 1;
+    rxSolverFail(ind);
   }
 }
 
 extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                              t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -46,7 +46,7 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;
 
-  int neqOde = op->neq - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   RxRkr4 *solver = NULL;
   if (neqOde > 0) {
     solver = new RxRkr4(c_dydt, neq, neqOde, ind, getSolve(0));
@@ -57,24 +57,7 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   for (i = 0; i < ind->n_all_times; i++) {
     ind->idx = i;
     ind->linSS = 0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -85,8 +68,9 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         badSolveExit(i);
         localBadSolve = 1;
       } else {
-        if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+        while (!localBadSolve &&
+               handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                               xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
           if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
             preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
 
@@ -100,28 +84,8 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             xp = ind->extraDoseNewXout;
           }
           if (!localBadSolve) {
-            int idx = ind->idx;
-            int ixds = ind->ixds;
-            int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-            ind->idx = -1-trueIdx;
-            handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                        ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            rxApplyNextExtraDose(ind, neq, yp, xout);
             istate = 1;
-            ind->ixds = ixds;
-            ind->idx = idx;
-            ind->idxExtra++;
-            if (!isSameTime(xout, ind->extraDoseNewXout)) {
-              preSolve(op, ind, ind->extraDoseNewXout, xout, yp);
-
-              if (neqOde > 0)
-                rkr4_do_steps(solver, ind, op, c_dydt, neq, yp, ind->extraDoseNewXout, xout);
-
-              copyLinCmt(neq, ind, op, yp);
-              const char* err_msg = "rkr4 failed";
-              postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 9, false, ind, op, rx);
-              if (*(ind->rc) < 0) localBadSolve = 1;
-              ind->extraDoseNewXout = xout;
-            }
             xp = ind->extraDoseNewXout;
           }
         }
@@ -139,7 +103,6 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         xp = xout;
       }
     }
-    ind->_newind = 2;
     if (!localBadSolve) {
       ind->idx = i;
       if (getEvid(ind, ind->ix[i]) == 3) {
@@ -147,10 +110,7 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF) {
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -168,10 +128,11 @@ extern "C" void ind_rkr4_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
+    rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
   if (solver != NULL) delete solver;
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_rkr4(rx_solve *rx, int solveid,
@@ -194,8 +155,6 @@ extern "C" void par_rkr4(rx_solve *rx) {
   int nsolve = (int)(nsim * nsub);
 
   uint32_t seed0 = getRxSeed1(cores);
-  int abort = 0;
-
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores)
 #endif
@@ -203,24 +162,10 @@ extern "C" void par_rkr4(rx_solve *rx) {
     int neq[2];
     neq[0] = op->neq;
     neq[1] = 0;
-    int localAbort;
-#ifdef _OPENMP
-#pragma omp atomic read
-#endif
-    localAbort = abort;
-    if (localAbort == 0) {
-      // rx->ordId walks positions (sortIds); the drivers take subject ids.
-      int _id = rx->ordId[solveid] - 1;
-      setSeedEng1(seed0 + _id);
-      ind_rkr4_0(rx, op, _id, neq, dydt, update_inis);
-
-      if (op->badSolve) {
-#ifdef _OPENMP
-#pragma omp atomic write
-#endif
-        abort = 1;
-      }
-    }
+    // rx->ordId walks positions (sortIds); the drivers take subject ids.
+    int _id = rx->ordId[solveid] - 1;
+    setSeedEng1(seed0 + _id);
+    ind_rkr4_0(rx, op, _id, neq, dydt, update_inis);
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
@@ -231,7 +176,7 @@ extern "C" void rkr4_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
                                     int *istate, rx_solving_options *op,
                                     rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
 
     if (neqOde > 0) {
     RxRkr4 solver(dydt, neq, neqOde, ind, yp);

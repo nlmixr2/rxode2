@@ -22,6 +22,26 @@ static inline int handleFunctionDosenum(transFunctions *tf) {
   return 0;
 }
 
+// tend(): the largest time among the current subject's records
+// (ind->tend, set in iniSubject())
+static inline int handleFunctionTend(transFunctions *tf) {
+  if (!strcmp("tend", tf->v)) {
+    int ii = d_get_number_of_children(d_get_child(tf->pn,3))+1;
+    D_ParseNode *xpn = d_get_child(tf->pn, 2);
+    char *v2 = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
+    if (ii == 1 && allSpaces(v2)) {
+      aAppendN("(_solveData->subjects[_cSub].tend)", 34);
+      sAppendN(&sbt, "tend()", 6);
+    } else {
+      updateSyntaxCol();
+      trans_syntax_error_report_fn(_("'tend' does not take arguments 'tend()'"));
+    }
+    tf->i[0] = tf->nch;
+    return 1;
+  }
+  return 0;
+}
+
 static inline int isFunctionTadType(transFunctions *tf) {
 	return (tf->isTad = !strcmp("tad", tf->v)) ||
 		(tf->isTad0 = !strcmp("tad0", tf->v)) ||
@@ -193,6 +213,11 @@ static inline int handleFunctionTad(transFunctions *tf) {
       tf->i[0] = tf->nch;
       return 1;
     }
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("'%s' takes 0 or 1 arguments"), tf->v);
+    trans_syntax_error_report_fn(_gbuf.s);
+    tf->i[0] = tf->nch;
+    return 1;
   }
   return 0;
 }

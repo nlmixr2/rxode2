@@ -9,8 +9,18 @@
  * output on worker threads so the model can compile printf() statements
  * safely even when subjects are solved in parallel. */
 #include <stdarg.h>
+/* the format of a model's printf() is a string literal, so -Wformat checks its
+ * arguments; R_PRINTF_FORMAT is R's (R_ext/Print.h) */
+#ifndef R_PRINTF_FORMAT
+#define R_PRINTF_FORMAT(M, N)
+#endif
+static inline void _rxPrintf(const char *fmt, ...) R_PRINTF_FORMAT(1, 2);
 #ifdef _OPENMP
+/* R's `match` macro breaks the `declare variant match(...)` pragma in LLVM's omp.h */
+#pragma push_macro("match")
+#undef match
 #include <omp.h>
+#pragma pop_macro("match")
 static inline void _rxPrintf(const char *fmt, ...) {
   if (omp_get_thread_num() == 0) {
     va_list args;
@@ -30,6 +40,7 @@ static inline void _rxPrintf(const char *fmt, ...) {
 
 #define _evid getEvid(_ind, _ind->ix[_ind->idx])
 #define amt (isDose(_evid) ?  getDose(_ind,_ind->ixds) : NA_REAL)
+#define _rxIsObs ((double)(_evid == 0))
 #define JAC_Rprintf _rxPrintf
 #define _idx (_solveData->subjects[_cSub]).idx
 #define JAC0_Rprintf if ((_solveData->subjects[_cSub]).jac_counter == 0) _rxPrintf
@@ -107,6 +118,13 @@ static inline double ceiling(double a) {
 static inline double loggamma(double a) {
   return lgamma(a);
 }
+
+// clamp(x, lo, hi): min(max(x, lo), hi); a NaN x passes through
+static inline double _clamp(double x, double lo, double hi) {
+  if (x <= lo) return lo;
+  if (x >= hi) return hi;
+  return x;
+}
 #define abs_log1p(x) (((x) + 1.0 > 0.0) ? log1p(x) : (((x) + 1.0 > 0.0) ? log1p(-x) : 0.0))
 #define abs_log(x) ((&_solveData->safeZero && fabs(x) <= sqrt(DBL_EPSILON)) ? log(sqrt(DBL_EPSILON)) : (((x) > 0.0) ? log(x) ? (((x) == 0) ? 0.0 : log(-x))))
 #define _IR (_ind->InfusionRate)
@@ -117,6 +135,7 @@ static inline double loggamma(double a) {
 #define NEWIND ((double)_ind->_newind)
 #define newind ((double)_ind->_newind)
 #define rxFlag ((double)_ind->_rxFlag)
+#define rxSsAdvance ((double)_ind->doSS)
 #define rx_lambda_ _ind->lambda
 #define rx_yj_ _ind->yj
 #define rx_hi_ _ind->logitHi
@@ -170,6 +189,8 @@ static inline double loggamma(double a) {
 #define riunif1(id, x) riunif(id, x,1.0)
 #undef rweibull
 #define rweibull(x,y) rxweibull(x,y)
+#define rlnorm(x,y) rxlnorm(x,y)
+#define rxlnorm1(x) rxlnorm( x, 1.0)
 #define rxweibull1(x) rxweibull( x, 1.0)
 #define riweibull1(id, x) riweibull( id, x, 1.0)
 #define rweibull1(x) rxweibull( x, 1.0)
@@ -260,6 +281,9 @@ static inline double loggamma(double a) {
 #define _qnorm1(x) qnorm(x, 0.0, 1.0, 1, 0)
 #define _qnorm2(x, mu) qnorm(x, mu, 1.0, 1, 0)
 #define _qnorm3(x, mu, sd) qnorm(x, mu, sd, 1, 0)
+#define _dnorm1(x) dnorm(x, 0.0, 1.0, 0)
+#define _dnorm2(x, mu) dnorm(x, mu, 1.0, 0)
+#define _dnorm3(x, mu, sd) dnorm(x, mu, sd, 0)
 #define norminv(x) qnorm(x, 0.0, 1.0, 1, 0)
 #define probitt(x) qnorm(x, 0.0, 1.0, 1, 0)
 #define _logit1(x) logit(x, 0.0, 1.0)
@@ -294,10 +318,17 @@ static inline double loggamma(double a) {
 #define _tafd00()  (ISNA(_ind->tfirst) ? 0 : (t- _ind->tfirst))
 #define _tafd1(x) (t-_ind->tfirstS[x])
 #define _tafd01(x) (ISNA(_ind->tfirstS[x]) ? 0 : (t- _ind->tfirstS[x]))
+// d(tad0(x))/dt, d(tafd0(x))/dt: 1 once a dose landed, 0 before (event sensitivities)
+#define _tadOn0() (ISNA(_ind->tlast) ? 0.0 : 1.0)
+#define _tadOn1(x) (ISNA(_ind->tlastS[x]) ? 0.0 : 1.0)
+#define _tafdOn0() (ISNA(_ind->tfirst) ? 0.0 : 1.0)
+#define _tafdOn1(x) (ISNA(_ind->tfirstS[x]) ? 0.0 : 1.0)
 #define _tlast0() _ind->tlast
 #define _tlast1(x) _ind->tlastS[x]
 #define _tlast00() (ISNA(_ind->tlast) ? 0 : _ind->tlast)
 #define _tlast01(x) (ISNA(_ind->tlastS[x]) ? 0 : _ind->tlastS[x])
+// dose-time sensitivity slot i of tlast()/tfirst() (rxode2parseHandleEvid.h)
+#define _rxTlS(i) (_ind->esTlUsed = 1, (_ind->esTlS != NULL && (i) < _ind->esTlSCap) ? _ind->esTlS[i] : 0.0)
 #define _tfirst0()  _ind->tfirst
 #define _tfirst00()  (ISNA(_ind->tfirst) ? 0 : _ind->tfirst)
 #define _tfirst1(x) _ind->tfirstS[x]
@@ -362,7 +393,7 @@ typedef double (*rxode2i_fn2i) (double x, int i);
 
 typedef int (*rxode2i2_fn0i) (int id);
 typedef double (*rxode2i2_fn) (int id, double x);
-typedef int (*rxode2i2_ifn) (int id, double x);
+typedef double (*rxode2i2_ifn) (int id, double x);
 typedef double (*rxode2i2_fn2) (int id, double x, double y);
 typedef double (*rxode2i2_fn3i) (int id, double x, double y, int i);
 typedef double (*rxode2i2_fn2i) (int id, double x, int i);
@@ -377,9 +408,10 @@ typedef SEXP (*_rxGetModelLibType)(const char *s);
 typedef  SEXP (*_rx_asgn) (SEXP objectSEXP);
 typedef int(*_rxIsCurrentC_type)(SEXP);
 typedef double(*_rxSumType)(double *, int, double *, int, int);
-typedef double(*_udf_type)(const char *fun, int, double *);
+typedef double(*_udf_type)(const char *fun, int, const double *);
 
-typedef void(*_simfun)(int id);
+typedef void(*_simfun)(void);
+typedef void(*_simfunI)(int);
 
 typedef double(*_rxProdType)(double*, double*, int, int);
 
@@ -405,6 +437,15 @@ typedef double (*linCmtB_p) (rx_solve *rx, int id,
                              double ka);
 
 typedef void (*_update_par_ptr_p)(double t, unsigned int id, rx_solve *rx, int idx);
+// covariates only at the parameter positions p < nrd with rd[p] != 0
+typedef void (*_update_par_ptr_rd_p)(double t, unsigned int id, rx_solve *rx, int idx,
+                                     const unsigned char *rd, int nrd);
+// record time PK-type statements read under nocb (rxode2#1429)
+typedef double (*_rxPkTime_p)(double t, unsigned int id, rx_solve *rx);
+// time f()/rate()/dur() read with nonmem = TRUE (rxode2#1583)
+typedef double (*_rxDoseTime_p)(double t, unsigned int id, rx_solve *rx);
+// time alag() reads with nonmem = TRUE (rxode2#1583)
+typedef double (*_rxLagTime_p)(double t, unsigned int id, rx_solve *rx);
 
 /* dydt forcing hook: generated model calls this at the end of its RHS (dydt) so a
    plugin can add forcing to state derivatives (e.g. b_j for NN-weight variational
@@ -439,6 +480,14 @@ typedef void (*_setThreadInd_t) (int);
 typedef int  (*_rxPushDose_t)(rx_solving_options_ind *, double,
                                double, int, double, int,
                                double, double, int, int, int);
+// time-to-event helper: what 0 = sim, 1 = H0, 2 = tteTime, 3 = tteCount
+typedef double (*_rxTte_t)(int, double, int, int, int, double);
+// threshold crossing: what 0 = crossTime, 1 = crossValue, 2 = crossDot,
+// 3 = crossBefore, plus 16 * the frozen-state group; k the call site
+typedef double (*_rxCross_t)(int, double, int, int, double, double);
+#define _rxCross1(cSub, t, what, k, g) _rxCross(cSub, t, what, k, g, 0.0)
+#define _rxCross3(cSub, t, what, k, g, dir, m) _rxCross(cSub, t, (what) + 16 * (int)(m), k, g, dir)
+#define _rxCross4(cSub, t, what, k, g, dir, m, gw) ((void)(gw), _rxCross3(cSub, t, what, k, g, dir, m))
 typedef void (*rxode2_assignFuns2_t)(rx_solve, rx_solving_options, t_F, t_LAG, t_RATE, t_DUR,t_calc_mtime, t_ME, t_IndF, t_getTime, t_locateTimeIndex, t_handle_evidL,t_getDur);
 
 #endif // __rxode2_model_shared_H__

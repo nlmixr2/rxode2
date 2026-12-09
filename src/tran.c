@@ -7,10 +7,12 @@
 #include <stdint.h>   /* dj: import intptr_t */
 //#include "ode.h"
 #include "../inst/include/rxode2.h"
-#include "../inst/include/rxode2parseSbuf.h"
+#include "rxSbufFormat.h"
 #include "getOption.h"
 #include "parseLinCmt.h"
 #include "tran.h"
+#include "../inst/include/rxMemAlloc.h"
+#include "../inst/include/needSortDefines.h"
 #include "genModelVars.h"
 #include "print_node.h"
 #include <errno.h>
@@ -26,6 +28,19 @@
 #include <dparserPtr.h>
 
 dparserPtrIni
+
+/* dparser before 1.3.2 shared one static vector across dparse() calls, so
+   parsing on several threads at once crashed (#1427).  Set at load. */
+int rxDparserParallel = 0;
+
+/* set the flag from a non-NA logical; returns the previous value */
+SEXP _rxode2_rxDparserParallel(SEXP set) {
+  int old = rxDparserParallel;
+  if (TYPEOF(set) == LGLSXP && Rf_xlength(set) == 1 && LOGICAL(set)[0] != NA_LOGICAL) {
+    rxDparserParallel = LOGICAL(set)[0];
+  }
+  return Rf_ScalarLogical(old);
+}
 
 
 #include "tran.g.d_parser.h"
@@ -57,7 +72,61 @@ const char *lastStr;
 int lastStrLoc=0;
 
 SEXP _goodFuns;
-vLines _dupStrs;
+static int _gfCap = 0;
+static char **_gfKey = NULL;
+
+static inline unsigned int gfHash(const char *s) {
+  unsigned int h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)(*s)) * 16777619u;
+  return h;
+}
+
+// hash set of _goodFuns, rebuilt (own copies) right after each assignment
+void rxGoodFunsBuild(void) {
+  int n = Rf_length(_goodFuns), cap = 64;
+  while (cap <= 2 * n) cap *= 2;
+  if (_gfKey != NULL) {
+    for (int j = 0; j < _gfCap; j++) if (_gfKey[j] != NULL) R_Free(_gfKey[j]);
+    R_Free(_gfKey);
+  }
+  _gfKey = rxMemTag(fixed, R_Calloc(cap, char *));
+  _gfCap = cap;
+  for (int j = 0; j < n; j++) {
+    const char *k = CHAR(STRING_ELT(_goodFuns, j));
+    unsigned int m = (unsigned int)cap - 1u, i = gfHash(k) & m;
+    while (_gfKey[i] != NULL && strcmp(_gfKey[i], k)) i = (i + 1u) & m;
+    if (_gfKey[i] == NULL) {
+      size_t l = strlen(k);
+      _gfKey[i] = rxMemTag(fixed, R_Calloc(l + 1, char));
+      memcpy(_gfKey[i], k, l + 1);
+    }
+  }
+}
+
+// is s one of _goodFuns?  (instead of a scan per printed node)
+int rxGoodFun(const char *s) {
+  if (_gfKey == NULL) return 0;
+  unsigned int m = (unsigned int)_gfCap - 1u, i = gfHash(s) & m;
+  while (_gfKey[i] != NULL) {
+    if (!strcmp(_gfKey[i], s)) return 1;
+    i = (i + 1u) & m;
+  }
+  return 0;
+}
+
+// rxImpureFun() names (and their C spellings) for the subject-level tags
+SEXP _rxScImpure = NULL;
+// rc_dup_str() copies: each its own allocation, so a copy held while more are
+// made stays valid (a vLines buffer moves when it grows, which left an
+// earlier copy dangling)
+static char **_dupStr = NULL;
+static int _dupStrN = 0, _dupStrCap = 0;
+static void dupStrFree(void) {
+  for (int i = 0; i < _dupStrN; i++) R_Free(_dupStr[i]);
+  R_Free(_dupStr);
+  _dupStr = NULL;
+  _dupStrN = _dupStrCap = 0;
+}
 
 int rx_syntax_error = 0, rx_suppress_syntax_info=0;
 
@@ -101,10 +170,26 @@ sbuf sbNrm;
 sbuf sbExtra;
 vLines depotLines, centralLines;
 
+// Owned copies: codegen reads md5/me_code in a later .Call, after the argument
+// CHARSXPs they came from may have been collected (#1421).
 const char *model_prefix = NULL;
 const char *me_code = NULL;
 const char *md5 = NULL;
 int badMd5 = 0;
+
+static void setOwnedStr(const char **dst, const char *src) {
+  size_t n = strlen(src) + 1;
+  char *cp = (char*)malloc(n);
+  if (cp == NULL) (Rf_error)("out of memory copying parser string");
+  memcpy(cp, src, n);
+  if (*dst != NULL) free((void*)(*dst));
+  *dst = cp;
+}
+
+static void freeOwnedStr(const char **dst) {
+  if (*dst != NULL) free((void*)(*dst));
+  *dst = NULL;
+}
 int foundF=0,foundLag=0, foundRate=0, foundDur=0, foundPast=0, foundF0=0, needSort=0;
 
 sbuf sbOut;
@@ -113,10 +198,13 @@ int lastSyntaxErrorLine=0;
 void updateSyntaxCol(void);
 
 #include "parseVars.h"
+#include "parseSubjConst.h"
 
 char *gBuf;
 int gBufFree=0;
 int gBufLast = 0;
+// set once a model line has been echoed, so gBufLast ends that line
+int gBufLastPrinted = 0;
 D_Parser *curP=NULL;
 D_ParseNode *_pn = 0;
 
@@ -174,6 +262,10 @@ static inline int parseNodePossiblySkipRecursion(nodeInfo ni, char *name, D_Pars
       handleSimFunctions(ni, name, i, nch, pn) ||
       handleObsStatement(ni, name, i, nch, pn) ||
       handleSplitBolusStatement(ni, name, i, nch, pn) ||
+      handleSplitInfusionStatement(ni, name, i, nch, pn) ||
+      handleSplitInfusionBolusStatement(ni, name, i, nch, pn) ||
+      handleSplitBolusInfusionStatement(ni, name, i, nch, pn) ||
+      handleTransitDoseStatement(ni, name, i, nch, pn) ||
       // evid_() dose-push
       handleEvidStatement(ni, name, i, nch, pn) ||
       handleBolusStatement(ni, name, i, nch, pn) ||
@@ -217,7 +309,53 @@ static inline int parseNodeAfterRecursion(nodeInfo ni, char *name, D_ParseNode *
   return 0;
 }
 
+// Precedence-chain nonterminals (logical_or_expression ... primary_expression and
+// their subrules) that no handler reacts to: walking one only resets tb.fn before
+// each child (setFunctionFlag) and visits its children, so do just that.
+static D_Symbol *_chainSym = NULL;
+static signed char *_chainIs = NULL;
+static unsigned int _chainN = 0;
+
+static inline int isChainName(const char *name) {
+  static const char *base[] = {"logical_or_expression", "logical_and_expression",
+    "equality_expression", "relational_expression", "additive_expression",
+    "multiplicative_expression", "unary_expression", "exponent_expression",
+    "primary_expression"};
+  if (!strcmp(name, "equality_expression0")) return 1;
+  for (int k = 0; k < (int)(sizeof(base)/sizeof(base[0])); k++) {
+    size_t n = strlen(base[k]);
+    if (!strncmp(name, base[k], n) && (name[n] == 0 || (name[n] == '_' && name[n + 1] == '_'))) return 1;
+  }
+  return 0;
+}
+
+static inline int isChainSym(D_ParserTables pt, int sym) {
+  if (_chainSym != pt.symbols || _chainN != pt.nsymbols) {
+    if (_chainIs != NULL) R_Free(_chainIs);
+    _chainIs = rxMemTag(fixed, R_Calloc(pt.nsymbols, signed char));
+    for (unsigned int k = 0; k < pt.nsymbols; k++) _chainIs[k] = -1;
+    _chainSym = pt.symbols;
+    _chainN = pt.nsymbols;
+  }
+  if (sym < 0 || (unsigned int)sym >= _chainN) return 0;
+  if (_chainIs[sym] < 0) {
+    _chainIs[sym] = (pt.symbols[sym].kind != D_SYMBOL_STRING &&
+                     pt.symbols[sym].kind != D_SYMBOL_REGEX &&
+                     pt.symbols[sym].kind != D_SYMBOL_TOKEN &&
+                     isChainName(pt.symbols[sym].name)) ? 1 : 0;
+  }
+  return _chainIs[sym];
+}
+
 void wprint_parsetree(D_ParserTables pt, D_ParseNode *pn, int depth, print_node_fn_t fn, void *client_data) {
+  if (isChainSym(pt, pn->symbol)) {
+    int nch0 = d_get_number_of_children(pn);
+    for (int k = 0; k < nch0; k++) {
+      tb.fn = 0;
+      wprint_parsetree(pt, d_get_child(pn, k), depth, fn, client_data);
+    }
+    return;
+  }
   char *name = (char*)pt.symbols[pn->symbol].name;
   nodeInfo ni;
   niReset(&ni);
@@ -276,6 +414,9 @@ void parseFreeLast(void) {
   freeP();
   sFree(&_bufw);
   sFree(&_bufw2);
+  freeOwnedStr(&model_prefix);
+  freeOwnedStr(&me_code);
+  freeOwnedStr(&md5);
 }
 
 sbuf sbErr1;
@@ -303,6 +444,7 @@ void parseFree(int last) {
   lineFree(&sbDoseArgVar);
   lineFree(&sbDoseArgCtx);
   lineFree(&(tb.ss));
+  symHashReset();
   lineFree(&(tb.de));
   lineFree(&(tb.str));
   lineFree(&(tb.strVal));
@@ -310,7 +452,7 @@ void parseFree(int last) {
   lineFree(&(tb.strCmpVal));
   lineFree(&depotLines);
   lineFree(&centralLines);
-  lineFree(&_dupStrs);
+  dupStrFree();
   linCmtGenFree(&_linCmtGenStruct);
   R_Free(tb.lh);
   // tb.lho is R_Calloc'd beside tb.lh in reset(); freeing one and not the other
@@ -320,6 +462,10 @@ void parseFree(int last) {
   R_Free(tb.lag);
   R_Free(tb.alag);
   R_Free(tb.splitBolus);
+  R_Free(tb.splitInfusion);
+  R_Free(tb.splitInfusionBolus);
+  R_Free(tb.splitBolusInfusion);
+  R_Free(tb.transitDose);
   R_Free(tb.ini);
   R_Free(tb.mtime);
   R_Free(tb.iniv);
@@ -333,6 +479,16 @@ void parseFree(int last) {
   R_Free(tb.stmtR0);
   R_Free(tb.stmtRn);
   R_Free(tb.stmtRef);
+  R_Free(tb.lnTime);
+  R_Free(tb.lnR0);
+  R_Free(tb.lnRn);
+  R_Free(tb.lnLhs);
+  R_Free(tb.lnRef);
+  R_Free(tb.spC);
+  R_Free(tb.spElse);
+  R_Free(tb.spE);
+  R_Free(tb.spW);
+  R_Free(tb.spStack);
   R_Free(tb.si);
   R_Free(tb.sin);
   R_Free(tb.strValI);
@@ -397,9 +553,10 @@ void reset(void) {
   lineIni(&sbDoseArgCtx);
   lineIni(&depotLines);
   lineIni(&centralLines);
-  lineIni(&_dupStrs);
+  dupStrFree();
 
   lineIni(&(tb.ss));
+  symHashReset();
   lineIni(&(tb.de));
   lineIni(&(tb.str));
 
@@ -421,6 +578,17 @@ void reset(void) {
   tb.stmtR0  = R_Calloc(MXSYM, int);
   tb.stmtRn  = R_Calloc(MXSYM, int);
   tb.stmtRef = R_Calloc(MXSYM, int);
+  tb.lnTime  = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnR0    = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnRn    = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.lnLhs   = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  for (int _i = 0; _i < MXSYM; ++_i) tb.lnLhs[_i] = -1;
+  tb.lnRef   = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spC     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spElse  = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spE     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spW     = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.spStack = rxMemTag(fixed, R_Calloc(MXSYM, int));
   tb.didxn  = 1;
   tb.si     = R_Calloc(MXDER, int);
   tb.sin    = R_Calloc(MXDER, int);
@@ -436,8 +604,17 @@ void reset(void) {
   tb.alagn  = 0;
   tb.splitBolus = R_Calloc(MXSYM, int);
   tb.splitBolusN = 0;
+  tb.splitInfusion = R_Calloc(MXSYM, int);
+  tb.splitInfusionN = 0;
+  tb.splitInfusionBolus = R_Calloc(MXSYM, int);
+  tb.splitInfusionBolusN = 0;
+  tb.splitBolusInfusion = R_Calloc(MXSYM, int);
+  tb.splitBolusInfusionN = 0;
+  tb.transitDose = rxMemTag(fixed, R_Calloc(MXSYM, int));
+  tb.transitDoseN = 0;
   tb.dvid	= R_Calloc(MXDER, int);
   tb.thread     = 1; // Thread safe flag
+  tb.gpu        = 1; // GPU safe flag
   tb.dvidn      = 0;
   tb.ix		= 0;
   tb.id         = 0;
@@ -455,6 +632,7 @@ void reset(void) {
   tb.pi		= 0;
   tb.isPi       = 0;
   tb.isNA       = 0;
+  tb.lagTime    = 0;
   tb.linCmt     = 0;
   tb.linCmtCmt  = 0;
   tb.linCmtN    = -100;
@@ -470,7 +648,7 @@ void reset(void) {
   tb.hasDepotCmt = 0;
   tb.hasCentralCmt = 0;
   tb.hasKa      = 0;
-  tb.allocS	= MXSYM;
+  tb.allocNV	= MXSYM;
   tb.allocD	= MXDER;
   tb.allocS = MXDER;
   tb.allocSV = MXDER;
@@ -481,6 +659,7 @@ void reset(void) {
   tb.ncmt	= 0;
   tb.ndiff  = 0;
   tb.linCmtBraw = 0;
+  tb.linCmtCarryN = 0;
   tb.linB	= 0;
   tb.curPropN	= 0;
   tb.depotN	= -1;
@@ -490,7 +669,9 @@ void reset(void) {
   tb.dummyLhs   = 0;
   tb.nInd       = 0;
   tb.simflg     = 0;
+  tb.rng        = 0;
   tb.nLlik      = 0;
+  tb.nInvCdf    = 0;
   tb.hasMix     = 0;
   tb.mixSel     = 0;
   tb.evid_      = 0;
@@ -506,7 +687,15 @@ void reset(void) {
   tb.curIndLin  = 0;
   tb.curLhs     = -1;
   tb.nCond      = 0;
+  tb.lnAlloc    = MXSYM;
+  tb.lnRefN     = 0;
+  tb.lnRefAlloc = MXSYM;
+  tb.inCond     = 0;
+  tb.spN        = 0;
+  tb.spAlloc    = MXSYM;
+  tb.spStackN   = 0;
   tb.hasDelay   = 0;
+  tb.nCross     = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
   tb.strCmpCurType = -1;
@@ -524,6 +713,7 @@ void reset(void) {
 
   maxSumProdN = 0;
   SumProdLD = 0;
+  skipDouble = 0;
 
   foundDur=0;
   foundF0=0;
@@ -535,6 +725,7 @@ void reset(void) {
   foundRate=0;
   foundPast=0;
   gBufLast=0;
+  gBufLastPrinted=0;
   lastStrLoc=0;
   lastSyntaxErrorLine=0;
   needSort=0;
@@ -708,6 +899,15 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
      see the comment on _rxode2parse_preserve() in codegen.c for why this
      cannot be a PROTECT */
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
+  {
+    rxProtectGuard;
+    SEXP ns = rxP(R_FindNamespace(rxP(Rf_mkString("rxode2"))));
+    SEXP call = rxP(Rf_lang1(Rf_install(".rxScImpureNames")));
+    SEXP res = rxP(Rf_eval(call, ns));
+    _rxScImpure = (TYPEOF(res) == STRSXP) ? _rxode2parse_preserve(res) : NULL;
+    rxUPAll();
+  }
   // Make sure buffers are initialized.
   isEsc=INTEGER(isEscIn)[0];
   fullPrint=INTEGER(fullPrintIn)[0];
@@ -721,14 +921,14 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
   set_d_verbose_level(0);
 
   if (Rf_isString(prefix) && Rf_length(prefix) == 1){
-    model_prefix = CHAR(STRING_ELT(prefix,0));
+    setOwnedStr(&model_prefix, CHAR(STRING_ELT(prefix,0)));
   } else {
     _rxode2parse_unprotect();
     err_trans("model prefix must be specified");
   }
 
   if (Rf_isString(inME) && Rf_length(inME) == 1){
-    me_code = CHAR(STRING_ELT(inME,0));
+    setOwnedStr(&me_code, CHAR(STRING_ELT(inME,0)));
   } else {
     freeP();
     _rxode2parse_unprotect();
@@ -736,12 +936,13 @@ static inline int setupTrans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP 
   }
 
   if (Rf_isString(model_md5) && Rf_length(model_md5) == 1){
-    md5 = CHAR(STRING_ELT(model_md5,0));
+    setOwnedStr(&md5, CHAR(STRING_ELT(model_md5,0)));
     badMd5 = 0;
     if (strlen(md5)!= 32){
       badMd5=1;
     }
   } else {
+    setOwnedStr(&md5, "");
     badMd5=1;
   }
   return isStr;
@@ -751,7 +952,9 @@ static inline void finalizeSyntaxError(void) {
   if (rx_syntax_error){
     if(!rx_suppress_syntax_info){
       if (gBuf[gBufLast] != '\0'){
-	gBufLast++;
+	// skip the newline ending the last echoed line; when only a post-parse
+	// error (no line echoed yet) was reported, start at the first character
+	if (gBufLastPrinted) gBufLast++;
 	RSprintf("\n:%03d: ", lastSyntaxErrorLine);
 	for (; gBuf[gBufLast] != '\0'; gBufLast++){
 	  if (gBuf[gBufLast] == '\n'){
@@ -790,6 +993,9 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   int isStr = setupTrans(parse_file, prefix, model_md5, parseStr, isEscIn, inME, goodFuns, fullPrintIn);
   in = CHAR(STRING_ELT(parse_file,0));
   trans_internal(in, isStr);
+  if (foundLag && !rx_syntax_error && rxAlagReadsState()) {
+    needSort |= needSortAlagState;
+  }
   SEXP lst = rxP(generateModelVars());
   if (rx_syntax_error) {
     rxUP(1);
@@ -798,6 +1004,74 @@ SEXP _rxode2_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
   rxUP(1);
   _rxode2parse_unprotect();
   return lst;
+}
+
+#include "subjConst.h"
+
+// The subject-level classification (#1726) of the model parsed last, for tests.
+SEXP _rxode2_rxSubjConstInfo(void) {
+  rxProtectGuard;
+  if (!sbPm.o) {
+    _rxode2parse_unprotect();
+    err_trans("model no longer loaded in memory");
+  }
+  scClassify(1);
+  int nu = scInfo.nUnit;
+  SEXP lines = rxP(Rf_allocVector(STRSXP, sbPm.n));
+  SEXP unit = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    SET_STRING_ELT(lines, i, Rf_mkChar(sbPm.line[i]));
+    INTEGER(unit)[i] = scInfo.unit[i] + 1;
+  }
+  SEXP cand = rxP(Rf_allocVector(LGLSXP, nu));
+  SEXP out = rxP(Rf_allocVector(VECSXP, nu));
+  SEXP leaf = rxP(Rf_allocVector(VECSXP, nu));
+  for (int u = 0; u < nu; ++u) {
+    LOGICAL(cand)[u] = scInfo.uCand[u];
+    SEXP o = rxP(Rf_allocVector(STRSXP, scInfo.uOutN[u]));
+    for (int k = 0; k < scInfo.uOutN[u]; ++k) {
+      SET_STRING_ELT(o, k, Rf_mkChar(tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + k]]));
+    }
+    SET_VECTOR_ELT(out, u, o);
+    SEXP l = rxP(Rf_allocVector(STRSXP, scInfo.uLeafN[u]));
+    for (int k = 0; k < scInfo.uLeafN[u]; ++k) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + k];
+      for (int v = 0; v < NV; ++v) {
+        if (scInfo.parIdx[v] == p) {
+          SET_STRING_ELT(l, k, Rf_mkChar(tb.ss.line[v]));
+          break;
+        }
+      }
+    }
+    SET_VECTOR_ELT(leaf, u, l);
+    rxUP(2);
+  }
+  SEXP ret = rxP(Rf_allocVector(VECSXP, 7));
+  SEXP nm = rxP(Rf_allocVector(STRSXP, 7));
+  SEXP ltime = rxP(Rf_allocVector(LGLSXP, sbPm.n));
+  SEXP ltype = rxP(Rf_allocVector(INTSXP, sbPm.n));
+  for (int i = 0; i < sbPm.n; ++i) {
+    LOGICAL(ltime)[i] = tb.lnTime[i];
+    INTEGER(ltype)[i] = sbPm.lType[i];
+  }
+  SET_VECTOR_ELT(ret, 5, ltime);
+  SET_STRING_ELT(nm, 5, Rf_mkChar("time"));
+  SET_VECTOR_ELT(ret, 6, ltype);
+  SET_STRING_ELT(nm, 6, Rf_mkChar("type"));
+  SET_VECTOR_ELT(ret, 0, lines);
+  SET_STRING_ELT(nm, 0, Rf_mkChar("line"));
+  SET_VECTOR_ELT(ret, 1, unit);
+  SET_STRING_ELT(nm, 1, Rf_mkChar("unit"));
+  SET_VECTOR_ELT(ret, 2, cand);
+  SET_STRING_ELT(nm, 2, Rf_mkChar("cand"));
+  SET_VECTOR_ELT(ret, 3, out);
+  SET_STRING_ELT(nm, 3, Rf_mkChar("out"));
+  SET_VECTOR_ELT(ret, 4, leaf);
+  SET_STRING_ELT(nm, 4, Rf_mkChar("leaf"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  scInfoFree();
+  rxUPAll();
+  return ret;
 }
 
 SEXP _rxode2_parseModel(SEXP type){
@@ -889,13 +1163,21 @@ char * rc_dup_str(const char *s, const char *e) {
     l = (int)sLen;
   }
   syntaxErrorExtra=min(l-1, 40);
-  addLine(&_dupStrs, "%.*s", l, s);
-  return _dupStrs.line[_dupStrs.n-1];
+  if (_dupStrN == _dupStrCap) {
+    _dupStrCap = _dupStrCap ? 2 * _dupStrCap : 64;
+    _dupStr = rxMemTag(fixed, R_Realloc(_dupStr, _dupStrCap, char *));
+  }
+  char *c = rxMemTag(fixed, R_Calloc(l + 1, char));
+  memcpy(c, s, (size_t)l);
+  c[l] = '\0';
+  _dupStr[_dupStrN++] = c;
+  return c;
 }
 
 void transIniNull(void) {
   sNull(&(s_inits));
   lineNull(&(tb.ss));
+  symHashReset();
   lineNull(&(tb.de));
   lineNull(&(tb.str));
   lineNull(&(tb.strVal));
@@ -921,7 +1203,8 @@ void transIniNull(void) {
   sNull(&(_mv));
   sNull(&(_bufw));
   sNull(&(_bufw2));
-  lineNull(&(_dupStrs));
+  _dupStr = NULL;
+  _dupStrN = _dupStrCap = 0;
 }
 
 #include "parseLinCmtApplyCmts.h"

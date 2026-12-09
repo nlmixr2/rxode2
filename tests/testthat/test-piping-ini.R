@@ -1,7 +1,6 @@
 rxTest({
   if (!.Call(`_rxode2_isIntel`)) {
     test_that("back transformation piping", {
-
       mod1 <- function() {
         ini({
           # central
@@ -39,7 +38,7 @@ rxTest({
 
       expect_equal(p1$iniDf$backTransform[ui$iniDf$name == "KA"], "log")
 
-      p2 <-ui |>
+      p2 <- ui |>
         ini(
           KA <- backTransform(log)
         )
@@ -51,9 +50,11 @@ rxTest({
 
       expect_equal(p3$iniDf$backTransform[ui$iniDf$name == "KA"], NA_character_)
 
-      expect_error(ui |>
-                     ini(KA <- backTransform(matt)), "matt")
-
+      expect_error(
+        ui |>
+          ini(KA <- backTransform(matt)),
+        "matt"
+      )
     })
 
     test_that("piping with ini can update labels (rxode2/issues#351)", {
@@ -75,7 +76,6 @@ rxTest({
     })
 
     test_that("piping with ini can remove labels (#627)", {
-
       mod <- function() {
         ini({
           a <- 1
@@ -151,7 +151,6 @@ rxTest({
       )
     })
 
-
     test_that(".iniSimplifyFixUnfix", {
       expect_equal(
         .iniSimplifyFixUnfix(str2lang("fix")),
@@ -222,7 +221,6 @@ rxTest({
     })
 
     test_that("piping with ini can update reorder parameters (rxode2/issues#352)", {
-
       mod <- function() {
         ini({
           a <- 1
@@ -265,14 +263,14 @@ rxTest({
 
       expect_error(
         ini(ui, b <- 1, append = d/dt(fun)),
-        "append")
+        "append"
+      )
 
       # Invalid parameter is correctly caught
       expect_error(
         ini(ui, b <- 1, append = "foo"),
         "append"
       )
-
     })
 
     test_that(".iniAddCovarianceBetweenTwoEtaValues", {
@@ -314,7 +312,8 @@ rxTest({
           ini(mod, {
             d ~ 1
             e ~ c(0.5, 3)})
-        ))
+        )
+      )
 
       # Non-existent correlated eta
       suppressMessages(
@@ -331,7 +330,6 @@ rxTest({
         )
       )
 
-
       # Update eta order
       suppressMessages(
         expect_equal(
@@ -346,7 +344,6 @@ rxTest({
           c("a", "b", "c", "addSd", "h", "d", "(h,d)")
         )
       )
-
     })
 
     test_that(".iniHandleLabel", {
@@ -413,7 +410,6 @@ rxTest({
     })
 
     test_that("ini tests for different types of expressions", {
-
       mod <- function() {
         ini({
           a <- 1
@@ -436,7 +432,6 @@ rxTest({
       expect_error(mod |> ini("h~3;4*"))
 
       expect_error(mod |> ini(factor("A")))
-
     })
 
     test_that("zeroRe", {
@@ -583,18 +578,22 @@ rxTest({
       expect_equal(newMod$iniDf$est, c(1, 0))
 
       suppressMessages(
-        expect_warning(expect_warning(
-          newMod <- zeroRe(modNone, which = c("omega", "sigma")),
-          regexp = "No omega parameters in the model"),
+        expect_warning(
+          expect_warning(
+            newMod <- zeroRe(modNone, which = c("omega", "sigma")),
+            regexp = "No omega parameters in the model"
+          ),
           regexp = "No sigma parameters in the model"
-          )
+        )
       )
       suppressMessages(
-        expect_warning(expect_warning(
-          newUi <- zeroRe(uiNone, which = c("omega", "sigma")),
-          regexp = "No omega parameters in the model"),
+        expect_warning(
+          expect_warning(
+            newUi <- zeroRe(uiNone, which = c("omega", "sigma")),
+            regexp = "No omega parameters in the model"
+          ),
           regexp = "No sigma parameters in the model"
-          )
+        )
       )
       expect_equal(newMod$iniDf, newUi$iniDf)
       # detect no change
@@ -624,13 +623,12 @@ rxTest({
         })
       }
       ui <- rxode2(mod)
-      expect_equal(ui$iniDf$est[!is.na(ui$iniDf$neta1)], (1:6)/10)
+      expect_equal(ui$iniDf$est[!is.na(ui$iniDf$neta1)], (1:6) / 10)
       suppressMessages(zeroUi <- zeroRe(mod))
       expect_equal(zeroUi$iniDf$est[!is.na(zeroUi$iniDf$neta1)], c(0, 0, 0))
     })
 
     test_that("Piping outside the boundaries", {
-
       m1 <- function() {
         ini({
           x2 <- c(0, 1)
@@ -643,15 +641,15 @@ rxTest({
 
       suppressMessages({
         f2 <- m1 |> ini(x2=-1)
-        expect_equal(f2$iniDf[f2$iniDf$name == "x2","lower"], -Inf)
+        expect_equal(f2$iniDf[f2$iniDf$name == "x2", "lower"], -Inf)
       })
       suppressMessages({
         f2 <- m1 |> ini(x3=4)
-        expect_equal(f2$iniDf[f2$iniDf$name == "x3","upper"], Inf)
+        expect_equal(f2$iniDf[f2$iniDf$name == "x3", "upper"], Inf)
       })
       suppressMessages({
         f2 <- m1 |> ini(x3=c(0,3))
-        expect_equal(f2$iniDf[f2$iniDf$name == "x3","upper"], Inf)
+        expect_equal(f2$iniDf[f2$iniDf$name == "x3", "upper"], Inf)
       })
     })
 
@@ -693,7 +691,6 @@ rxTest({
     })
 
     test_that("change ini type with ~", {
-
       mod <- function() {
         ini({
           lka <- 0.45
@@ -768,9 +765,11 @@ rxTest({
 
       mod2 <- mod |> ini( ~ lka)
 
-      expect_equal(mod2$omega, lotri(lcl + lvc ~ c(1,
-                                                   -0.01, 3.45)))
-
+      expect_equal(
+        mod2$omega,
+        lotri(lcl + lvc ~ c(1,
+                                                   -0.01, 3.45))
+      )
 
       # negative and zero
 
@@ -806,13 +805,9 @@ rxTest({
       mod4 <- mod3 |> ini( ~ lvc)
 
       expect_equal(mod4$omega, lotri(lvc ~ 1))
-
     })
 
-
-
     test_that("change ini variable to covariate with -", {
-
       mod <- function() {
         ini({
           lka + lcl + lvc ~
@@ -856,8 +851,6 @@ rxTest({
       mod2 <- mod |> ini(-lka)
 
       expect_equal(mod2$allCovs, "lka")
-
-
     })
   }
 
@@ -911,7 +904,6 @@ rxTest({
   })
 
   test_that("ini(diag) and ini(-cov()) tests", {
-
     mod2 <- function() {
       ini({
         lka ~ 0.45
@@ -941,73 +933,86 @@ rxTest({
     )
 
     tmp <- mod2 |> ini(-cov(lcl, lvc))
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lvc ~ 3.45
                    lfun ~ c(0.01, 4)
                    lka ~ c(-0.01, -0.1, 0.45)
                    lcl ~ c(0, 0.1, 0.01, 1)
-                 }))
+                 })
+    )
 
     tmp <- mod2 |> ini(-cor(lcl, lvc))
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lvc ~ 3.45
                    lfun ~ c(0.01, 4)
                    lka ~ c(-0.01, -0.1, 0.45)
                    lcl ~ c(0, 0.1, 0.01, 1)
-                 }))
+                 })
+    )
 
     tmp <- mod2 |> ini(cor(lcl, lvc) <- NULL)
 
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lvc ~ 3.45
                    lfun ~ c(0.01, 4)
                    lka ~ c(-0.01, -0.1, 0.45)
                    lcl ~ c(0, 0.1, 0.01, 1)
-                 }))
+                 })
+    )
 
     tmp <- mod2 |> ini(cor(lcl, lvc) ~ NULL)
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lvc ~ 3.45
                    lfun ~ c(0.01, 4)
                    lka ~ c(-0.01, -0.1, 0.45)
                    lcl ~ c(0, 0.1, 0.01, 1)
-                 }))
+                 })
+    )
 
-    expect_error(mod2 |> ini(diag(matt)),
-                 "matt")
+    expect_error(mod2 |> ini(diag(matt)), "matt")
 
     # Will reorder
     tmp <- mod2 |> ini(diag(lcl, lvc))
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lfun ~ 4
                    lka ~ c(-0.1, 0.45)
                    lvc ~ 3.45
                    lcl ~ 1
-                 }))
+                 })
+    )
 
     tmp <- mod2 |> ini(diag)
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lka ~ 0.45
                    lcl ~ 1
                    lvc ~ 3.45
                    lfun ~ 4
-                 }))
+                 })
+    )
 
     tmp <- mod2 |> ini(diag(lvc))
 
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lfun ~ 4
                    lcl ~ c(0.1, 1)
                    lka ~ c(-0.1, 0.01, 0.45)
                    lvc ~ 3.45
-                 }))
+                 })
+    )
 
     mod <- function() {
       ini({
@@ -1026,25 +1031,27 @@ rxTest({
       })
     }
 
-
     tmp <- mod |> ini(diag)
 
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lka ~ 0.45
                    lcl ~ 1
                    lvc ~ 3.45
-                 }))
+                 })
+    )
 
     tmp <- mod |> ini(diag())
 
-    expect_equal(tmp$omega,
-                 lotri({
+    expect_equal(
+      tmp$omega,
+      lotri({
                    lka ~ 0.45
                    lcl ~ 1
                    lvc ~ 3.45
-                 }))
-
+                 })
+    )
   })
 
   test_that("piping a ui's ini() keeps an eta when only one is shared", {
@@ -1279,6 +1286,8 @@ rxTest({
     .piped <- .toUi |> ini(.fromUi)
     .iniDf <- as.data.frame(.piped$iniDf)
     expect_equal(.iniDf$condition[.iniDf$name == "(eta.a,eta.b)"], "occ")
+    # a single non-id level only comes back as a named omega with lotri >= 1.0.5
+    skipIfOldLotri()
     # every eta here is at the `occ` level, so the omega comes back keyed by
     # that level rather than as a bare matrix -- a bare one would read as an
     # ID level (between subject) omega, which is not what was written
@@ -1313,10 +1322,7 @@ rxTest({
     expect_false(.unfixed$iniDf$fix[.unfixed$iniDf$name == "eta.occ"])
   })
 
-  test_that("ini() piping says so when a condition does not match the eta level", {
-    # piping an estimate does not restructure the model, so the level the eta
-    # already sits at is kept -- but silently discarding the piped condition
-    # would leave no way to tell
+  test_that("ini() piping moves an eta to the level the condition names (#1773)", {
     .to <- function() {
       ini({
         tka <- 0.1
@@ -1332,14 +1338,258 @@ rxTest({
       })
     }
     .toUi <- rxode2(.to)
-    expect_message(.moved <- .toUi |> ini(eta.ka ~ 0.5 | occ),
-                   "keeping .*eta.ka.* at level")
+    expect_message(.moved <- .toUi |> ini(eta.ka ~ 0.5 | occ), "change .*eta.ka.* to vary by .*occ")
     expect_equal(.moved$iniDf$est[.moved$iniDf$name == "eta.ka"], 0.5)
-    expect_equal(.moved$iniDf$condition[.moved$iniDf$name == "eta.ka"], "id")
+    expect_equal(.moved$iniDf$condition[.moved$iniDf$name == "eta.ka"], "occ")
+    # and back to id
+    expect_message(.back <- .moved |> ini(eta.ka ~ 0.2 | id), "change .*eta.ka.* to vary by .*id")
+    expect_equal(.back$iniDf$condition[.back$iniDf$name == "eta.ka"], "id")
+    expect_equal(.back$iniDf$est[.back$iniDf$name == "eta.ka"], 0.2)
     # a matching condition says nothing
     .msgs <- testthat::capture_messages(.same <- .toUi |> ini(eta.occ ~ 0.3 | occ))
-    expect_false(any(grepl("keeping", .msgs)))
+    expect_false(any(grepl("vary by", .msgs)))
     expect_equal(.same$iniDf$est[.same$iniDf$name == "eta.occ"], 0.3)
+    # no condition keeps the level
+    .keep <- .toUi |> ini(eta.occ ~ 0.3)
+    expect_equal(.keep$iniDf$condition[.keep$iniDf$name == "eta.occ"], "occ")
+  })
+
+  test_that("a piped `| id` line between other eta lines is kept (#1773)", {
+    .f <- function() {
+      ini({
+        t1 <- 1
+        t2 <- 1
+        t3 <- 1
+        add.sd <- 0.1
+        eta.a ~ 0.1
+        eta.b ~ 0.2 | occ
+        eta.c ~ 0.3
+      })
+      model({
+        a <- exp(t1 + eta.a)
+        b <- exp(t2 + eta.b)
+        c <- exp(t3 + eta.c)
+        cp <- a + b + c
+        cp ~ add(add.sd)
+      })
+    }
+    .r <- suppressMessages(
+      rxode2(.f) |>
+        ini({
+      eta.a ~ 0.5
+      eta.b ~ 0.6 | id
+      eta.c ~ 0.7
+    })
+    )
+    .i <- .r$iniDf
+    expect_equal(.i$est[match(c("eta.a", "eta.b", "eta.c"), .i$name)], c(0.5, 0.6, 0.7))
+    expect_equal(unique(.i$condition[!is.na(.i$neta1)]), "id")
+  })
+
+  test_that("piping a block keeps the etas numbered level by level (#1773)", {
+    .f <- function() {
+      ini({
+        t1 <- 1
+        t2 <- 1
+        t3 <- 1
+        t4 <- 1
+        add.sd <- 0.1
+        eta.c ~ 0.3
+        eta.a + eta.b ~ c(0.1, 0.01, 0.2) | occ
+        eta.d ~ 0.4 | occ
+      })
+      model({
+        a <- exp(t1 + eta.a)
+        b <- exp(t2 + eta.b)
+        c <- exp(t3 + eta.c)
+        d <- exp(t4 + eta.d)
+        cp <- a + b + c + d
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2(.f)
+    .byLevel <- function(ui) {
+      .i <- ui$iniDf
+      expect_true(all(.i$neta1 >= .i$neta2, na.rm = TRUE))
+      .i <- .i[!is.na(.i$neta1) & .i$neta1 == .i$neta2, ]
+      .i <- .i[order(.i$neta1), ]
+      expect_equal(.i$neta1, seq_along(.i$neta1))
+      .i$name[.i$condition == "id"]
+    }
+    .back <- suppressMessages(.ui |> ini(eta.a + eta.b ~ c(0.2, 0.05, 0.2) | id))
+    expect_equal(.byLevel(.back), c("eta.c", "eta.a", "eta.b"))
+    expect_equal(unname(.back$omega$id["eta.a", "eta.b"]), 0.05)
+    expect_equal(dimnames(.back$omega$occ)[[1]], "eta.d")
+    .moved <- suppressMessages(.ui |> ini(eta.c ~ 0.1 | occ))
+    expect_equal(.byLevel(.moved), character(0))
+    .same <- suppressMessages(.ui |> ini(eta.a + eta.b ~ c(0.2, 0.05, 0.2)))
+    expect_equal(.byLevel(.same), "eta.c")
+  })
+
+  test_that("a kept `| id` line ends the row-form block before it (#1773)", {
+    .f <- function() {
+      ini({
+        t1 <- 1
+        t2 <- 1
+        add.sd <- 0.1
+        eta.a ~ 0.1
+        eta.b ~ 0.2 | occ
+      })
+      model({
+        a <- exp(t1 + eta.a)
+        b <- exp(t2 + eta.b)
+        cp <- a + b
+        cp ~ add(add.sd)
+      })
+    }
+    # a covariance with the line above can not reach past the `| id` line to
+    # eta.a, so it is an error rather than a covariance with the wrong eta
+    expect_error(suppressMessages(
+      rxode2(.f) |>
+        ini({
+      eta.a ~ 0.5
+      eta.b ~ 0.6 | id
+      t2 ~ c(0.01, 0.7)
+    })
+    ))
+  })
+
+  test_that("an eta added by model() becomes IOV through ini() (#1773)", {
+    .f <- function() {
+      ini({
+        tcl <- log(3)
+        eta.cl ~ 0.1
+        add.sd <- 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl)
+        cp <- 100 / cl
+        cp ~ add(add.sd)
+      })
+    }
+    .direct <- function() {
+      ini({
+        tcl <- log(3)
+        eta.cl ~ 0.1
+        iov.cl ~ 0.02 | OCC
+        add.sd <- 0.1
+      })
+      model({
+        cl <- exp(tcl + eta.cl + iov.cl)
+        cp <- 100 / cl
+        cp ~ add(add.sd)
+      })
+    }
+    .a <- suppressMessages(.f |> model(cl <- exp(tcl + eta.cl + iov.cl)) |> ini(iov.cl ~ 0.02 | OCC))
+    .d <- rxode2(.direct)
+    expect_equal(.a$iniDf$condition[.a$iniDf$name == "iov.cl"], "OCC")
+    expect_equal(.a$iniDf$est[.a$iniDf$name == "iov.cl"], 0.02)
+    expect_equal(.a$omega, .d$omega)
+    expect_equal(.a$props$group, .d$props$group)
+    .ev <- data.frame(id = rep(1:2, each = 3), time = rep(0:2, 2), OCC = rep(c(1, 1, 2), 2))
+    set.seed(42)
+    .sa <- rxSolve(.a, .ev, addDosing = FALSE)
+    set.seed(42)
+    .sd <- rxSolve(.d, .ev, addDosing = FALSE)
+    expect_equal(.sa$cp, .sd$cp)
+  })
+
+  test_that("ini() piping refuses to move a correlated or repeated eta alone (#1773)", {
+    .to <- function() {
+      ini({
+        tka <- 0.1
+        tcl <- 0.2
+        eta.ka + eta.cl ~ c(0.1, 0.01, 0.1)
+        add.sd <- 0.2
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        cl <- exp(tcl + eta.cl)
+        d/dt(depot) <- -ka * depot - cl * depot
+        cp <- depot
+        cp ~ add(add.sd)
+      })
+    }
+    .toUi <- rxode2(.to)
+    expect_error(.toUi |> ini(eta.ka ~ 0.5 | occ), "correlated with 'eta.cl'")
+    # the whole block can move together
+    .moved <- suppressMessages(.toUi |> ini(eta.ka + eta.cl ~ c(0.2, 0.02, 0.3) | occ))
+    expect_equal(unique(.moved$iniDf$condition[!is.na(.moved$iniDf$neta1)]), "occ")
+    expect_equal(unname(.moved$omega$occ["eta.ka", "eta.cl"]), 0.02)
+  })
+
+  test_that("ini() piping refuses to move an eta in a same() block (#1773)", {
+    skipIfOldLotri()
+    .f <- function() {
+      ini({
+        tka <- 0.45
+        t1 <- 1
+        t2 <- 1
+        t3 <- 1
+        t4 <- 1
+        add.sd <- 0.7
+        iov.a1 + iov.b1 ~ c(0.1, 0, 0.2)
+        iov.a2 + iov.b2 ~ same()
+        eta.ka ~ 0.6
+      })
+      model({
+        ka <- exp(tka + eta.ka)
+        k1 <- exp(t1 + iov.a1)
+        k2 <- exp(t2 + iov.b1)
+        k3 <- exp(t3 + iov.a2)
+        k4 <- exp(t4 + iov.b2)
+        d/dt(depot) <- -(ka + k1 + k2 + k3 + k4) * depot
+        depot ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2(.f)
+    expect_error(.ui |> ini(iov.b1 ~ 0.3 | occ), "same()")
+    expect_error(.ui |> ini(iov.a2 ~ 0.3 | occ), "same()")
+    .moved <- suppressMessages(.ui |> ini(eta.ka ~ 0.3 | occ))
+    expect_equal(.moved$iniDf$condition[.moved$iniDf$name == "eta.ka"], "occ")
+  })
+
+  test_that("piping part of a correlated block drops its covariances with the rest", {
+    .f <- function() {
+      ini({
+        t1 <- 1
+        t2 <- 1
+        t3 <- 1
+        add.sd <- 0.1
+        eta.a + eta.b + eta.c ~ c(0.1, 0.01, 0.2, 0.02, 0.03, 0.3)
+      })
+      model({
+        a <- exp(t1 + eta.a)
+        b <- exp(t2 + eta.b)
+        c <- exp(t3 + eta.c)
+        cp <- a + b + c
+        cp ~ add(add.sd)
+      })
+    }
+    .ui <- rxode2(.f)
+    for (.cond in list(NULL, "occ")) {
+      .line <- if (is.null(.cond)) {
+        quote(eta.a + eta.b ~ c(0.2, 0.05, 0.2))
+      } else {
+        quote(eta.a + eta.b ~ c(0.2, 0.05, 0.2) | occ)
+      }
+      expect_message(
+        .r <- eval(bquote(ini(.ui, .(.line)))),
+        "correlations may have been dropped"
+      )
+      .i <- .r$iniDf
+      .e <- .i[!is.na(.i$neta1), ]
+      expect_false(anyNA(.e$neta2))
+      expect_setequal(.e$name, c("eta.a", "eta.b", "eta.c", "(eta.a,eta.b)"))
+      .om <- .r$omega
+      if (is.null(.cond)) {
+        expect_equal(unname(.om["eta.a", "eta.b"]), 0.05)
+        expect_equal(unname(.om["eta.a", "eta.c"]), 0)
+      } else {
+        expect_equal(unname(.om$occ["eta.a", "eta.b"]), 0.05)
+        expect_equal(dimnames(.om$id)[[1]], "eta.c")
+      }
+    }
   })
 
   test_that("piping a ui's ini() keeps the covariance of two shared etas", {
@@ -1422,7 +1672,7 @@ rxTest({
     }
     .fromUi <- rxode2(.from)
     .toUi <- rxode2(.to)
-    withr::with_options(list(rxode2.ignoreLabels=FALSE), {
+    withr::with_options(list(rxode2.ignoreLabels = FALSE), {
       .piped <- .toUi |> ini(.fromUi)
     })
     .iniDf <- as.data.frame(.piped$iniDf)
@@ -1430,9 +1680,7 @@ rxTest({
     expect_equal(.iniDf$label[.iniDf$name == "eta.ka"], "ka BSV")
   })
 
-  test_that("ini() piping does not build a covariance across two levels", {
-    # the etas keep their own levels, so a covariance bridging them cannot be
-    # assembled into an omega at all
+  test_that("ini() piping a block with a condition moves every eta to it (#1773)", {
     .to <- function() {
       ini({
         tka <- 0.1
@@ -1448,32 +1696,37 @@ rxTest({
       })
     }
     .toUi <- rxode2(.to)
-    expect_message(.piped <- .toUi |> ini(eta.a + eta.b ~ c(0.1, 0.01, 0.2) | occ),
-                   "not adding a covariance")
-    expect_false("(eta.a,eta.b)" %in% .piped$iniDf$name)
-    # the omega assembles, which it cannot do with a cross level covariance
+    expect_message(.piped <- .toUi |> ini(eta.a + eta.b ~ c(0.1, 0.01, 0.2) | occ), "change .*eta.a.* to vary by")
+    expect_equal(.piped$iniDf$condition[.piped$iniDf$name == "(eta.a,eta.b)"], "occ")
     .omega <- .piped$omega
-    expect_equal(.omega$id, lotri::lotri(eta.a ~ 0.1))
-    expect_equal(.omega$occ, lotri::lotri(eta.b ~ 0.2))
+    expect_equal(names(.omega), "occ")
+    expect_equal(.omega$occ, lotri::lotri(eta.a + eta.b ~ c(0.1, 0.01, 0.2) | occ)$occ)
   })
-
 })
 
 rxTest({
-
   .manyEtaMod <- function(extra, extraModel) {
     .ini <- paste0("      t", 1:8, " <- ", 1:8, "\n", collapse = "")
     .eta <- paste0("      e", 1:8, " ~ ", (1:8) / 100, "\n", collapse = "")
-    .mdl <- paste0("      p", 1:8, " <- exp(t", 1:8, " + e", 1:8, ")\n",
-                   collapse = "")
-    eval(parse(text = sprintf('function() {
+    .mdl <- paste0("      p", 1:8, " <- exp(t", 1:8, " + e", 1:8, ")\n", collapse = "")
+    eval(parse(
+      text = sprintf(
+        'function() {
   ini({
 %s%s%s  })
   model({
 %s%s    cp <- %s
     cp ~ add(0.1)
   })
-}', .ini, .eta, extra, .mdl, extraModel, paste0("p", 1:8, collapse = " + "))))
+}',
+        .ini,
+        .eta,
+        extra,
+        .mdl,
+        extraModel,
+        paste0("p", 1:8, collapse = " + ")
+      )
+    ))
   }
 
   test_that("piping keeps the surviving etas in their declared order", {
@@ -1491,8 +1744,7 @@ rxTest({
     .piped <- suppressMessages(ini(.ui, e1 + e2 ~ c(0.9, 0.05, 0.8)))
     .om <- .piped$omega
     # the ten untouched etas keep their order; the piped block goes last
-    expect_equal(dimnames(.om)[[1]],
-                 c(paste0("e", 3:12), "e1", "e2"))
+    expect_equal(dimnames(.om)[[1]], c(paste0("e", 3:12), "e1", "e2"))
     # and every one of them keeps its own variance
     expect_equal(unname(diag(.om)[paste0("e", 3:12)]), (3:12) / 100)
   })
@@ -1516,6 +1768,7 @@ rxTest({
   })
 
   test_that("piping keeps a same() copy after the block it repeats", {
+    skipIfOldLotri()
     # A repetition is stored as a RELATIVE OFFSET BACKWARDS, so a copy that
     # is renumbered ahead of its master has no representation at all --
     # `$omega` errored with "must refer to an earlier parameter".
@@ -1528,7 +1781,8 @@ rxTest({
 ")))
     expect_equal(.ui$omegaSameMap, c(rep(0L, 10), 9L, 10L))
     .piped <- suppressWarnings(suppressMessages(
-      ini(.ui, e1 + e2 ~ c(0.9, 0.05, 0.8))))
+      ini(.ui, e1 + e2 ~ c(0.9, 0.05, 0.8))
+    ))
     .i <- .piped$iniDf
     .n <- function(x) .i$neta1[.i$name == x]
     expect_true(.n("a1") < .n("b1"))
@@ -1541,5 +1795,4 @@ rxTest({
     expect_equal(unname(.om["b1", "b1"]), unname(.om["a1", "a1"]))
     expect_equal(unname(.om["b1", "b2"]), unname(.om["a1", "a2"]))
   })
-
 })

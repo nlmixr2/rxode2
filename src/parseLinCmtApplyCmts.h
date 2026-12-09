@@ -58,7 +58,9 @@ static inline void addLinCmt(nodeInfo ni, char *cmt, int *linCmtErr, int depotCe
   }
   int prop = tb.dprop[tb.id];
 
-  if ((prop & prop0) != 0) {
+  // depot, central and the peripherals take initial amounts (cmt(0)); the
+  // sensitivity and carry states are filled by linCmt() itself
+  if (depotCentral == 0 && (prop & prop0) != 0) {
     sAppend(&sbt2, "'%s(0)', ", cmt);
     if ((linCmtErr[0] & 4) == 0) {
       linCmtErr[0] += 4;
@@ -83,11 +85,7 @@ static inline void addLinCmt(nodeInfo ni, char *cmt, int *linCmtErr, int depotCe
   }
   if (depotCentral == 2) return;
 
-  // All linear sensitivities should not have any properties (except
-  // maybe initial conditions since they depend on initial conditions)
-  /* if ((prop & prop0) != 0) { */
-  /*   sAppend(&sbt2, "'%s(0)', ", cmt); */
-  /* } */
+  // The linear sensitivity and carry states take no properties
   if ((prop & propF) != 0) {
     sAppend(&sbt2, "'f(%s)', ", cmt);
     if ((linCmtErr[0] & 2) == 0) {
@@ -279,6 +277,16 @@ extern void calcLinCmt(void) {
         }
         break;
       }
+    }
+    // The linCmt() carry (rxode2lincmt's linCmtB which1 = -5/-6/-7) is kept
+    // in ind->solve as the last states, after the sensitivities: state
+    // rx__carry_<k>__ is carry entry k = row + m*pair.  Ignored like
+    // d/dt(x) ~ so they are not output columns.
+    for (int k = 0; k < tb.linCmtCarryN; ++k) {
+      char carryName[32];
+      snprintf(carryName, sizeof(carryName), "rx__carry_%d__", k);
+      addLinCmt(ni, carryName, &linCmtErr, 0);
+      tb.idi[tb.id] = 1;
     }
     // Take off trailing "',
     if (linCmtErr) {

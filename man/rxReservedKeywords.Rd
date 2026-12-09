@@ -5,7 +5,7 @@
 \alias{rxReservedKeywords}
 \title{A list and description of rxode2 supported reserved keywords}
 \format{
-A data frame with 3 columns and 31 rows
+A data frame with 3 columns and 32 rows
 \describe{
 \item{Reserved Name}{Reserved Keyword Name}
 \item{Meaning}{Reserved Keyword Meaning}
@@ -18,4 +18,23 @@ rxReservedKeywords
 \description{
 A list and description of rxode2 supported reserved keywords
 }
+\examples{
+head(rxReservedKeywords)
+}
+\seealso{
+Other Model definition:
+\code{\link[=rxClean]{rxClean()}},
+\code{\link[=rxCompile]{rxCompile()}},
+\code{\link[=rxCreateCache]{rxCreateCache()}},
+\code{\link[=rxDelete]{rxDelete()}},
+\code{\link[=rxLastCompile]{rxLastCompile()}},
+\code{\link[=rxNorm]{rxNorm()}},
+\code{\link[=rxPde]{rxPde()}},
+\code{\link[=rxSupportedFuns]{rxSupportedFuns()}},
+\code{\link{rxSyntaxFunctions}},
+\code{\link[=rxUnloadAll]{rxUnloadAll()}},
+\code{\link[=rxode2]{rxode2()}},
+\code{\link[=summary.rxode2]{summary.rxode2()}}
+}
+\concept{Model definition}
 \keyword{datasets}

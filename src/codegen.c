@@ -1,8 +1,10 @@
 #define USE_FC_LEN_T
 #define STRICT_R_HEADERS
 #include "codegen.h"
+#include "rxProtect.h"
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 /**
  * Generates a random string of 4 alphanumeric characters.
@@ -32,6 +34,8 @@ SEXP _rxode2parse_functionPackageFunction;
 SEXP _rxode2parse_functionArgMin;
 SEXP _rxode2parse_functionArgMax;
 SEXP _rxode2parse_functionThreadSafe;
+SEXP _rxode2parse_functionGpuSafe = NULL;
+SEXP _rxode2parse_funNameGpuSafe = NULL;
 
 SEXP _rxode2parse_funName;
 SEXP _rxode2parse_funNameInt;
@@ -60,6 +64,7 @@ char *_es_dFQCode = NULL;
 char *_es_dLagJacCode = NULL;
 char *_es_dLagQCode = NULL;
 char *_es_dDurQCode = NULL;
+char *_es_dMtCode = NULL;
 
 static void _es_freeCode(void) {
   if (_es_dLagCode != NULL) { free(_es_dLagCode); _es_dLagCode = NULL; }
@@ -75,6 +80,28 @@ static void _es_freeCode(void) {
   if (_es_dLagJacCode != NULL) { free(_es_dLagJacCode); _es_dLagJacCode = NULL; }
   if (_es_dLagQCode != NULL) { free(_es_dLagQCode); _es_dLagQCode = NULL; }
   if (_es_dDurQCode != NULL) { free(_es_dDurQCode); _es_dDurQCode = NULL; }
+  if (_es_dMtCode != NULL) { free(_es_dMtCode); _es_dMtCode = NULL; }
+}
+
+// The event-sensitivity code of function show_ode (NULL for any other)
+static const char *esCodeFor(int show_ode) {
+  switch (show_ode) {
+  case ode_dLag: return _es_dLagCode;
+  case ode_dF: return _es_dFCode;
+  case ode_dRate: return _es_dRateCode;
+  case ode_dDur: return _es_dDurCode;
+  case ode_d2F: return _es_d2FCode;
+  case ode_d2Lag: return _es_d2LagCode;
+  case ode_d2Rate: return _es_d2RateCode;
+  case ode_d2Dur: return _es_d2DurCode;
+  case ode_d3F: return _es_d3FCode;
+  case ode_dFQ: return _es_dFQCode;
+  case ode_dLagJac: return _es_dLagJacCode;
+  case ode_dLagQ: return _es_dLagQCode;
+  case ode_dDurQ: return _es_dDurQCode;
+  case ode_dMt: return _es_dMtCode;
+  }
+  return NULL;
 }
 
 // Persistent copy of an R string (malloc, not R_alloc: must survive past the
@@ -101,7 +128,7 @@ static char *_es_dup(SEXP s) {
 
    R_PreserveObject is not undone by an unwind, so the objects and the count
    stay in step across an error and releasing them stays correct either way.
-   The list is fixed and short (8 + 2 translation entries, plus _goodFuns). */
+   The list is fixed and short (9 + 3 translation entries, plus _goodFuns). */
 #define RXP_MAX_PRESERVED 32
 static SEXP _rxode2parse_pres[RXP_MAX_PRESERVED];
 int _rxode2parse_protected = 0;
@@ -115,13 +142,48 @@ SEXP _rxode2parse_preserve(SEXP x) {
   return x;
 }
 
+/* The getters' frames may be unreferenced (the builtin one is rebuilt per call)
+   and _rxode2parse_preserve() allocates, so protect each frame until its columns
+   are claimed; the protection is released before returning, never crossing the
+   parse. */
+// The optional gpuSafe column, found by name and returned as an integer
+// vector; NULL (no function is gpu safe) when it is missing or not numeric
+static SEXP rxgGpuSafeColumn(SEXP df) {
+  SEXP nm = Rf_getAttrib(df, R_NamesSymbol);
+  if (TYPEOF(nm) != STRSXP) return NULL;
+  for (int i = Rf_length(nm); i--;) {
+    if (strcmp(CHAR(STRING_ELT(nm, i)), "gpuSafe")) continue;
+    SEXP col = VECTOR_ELT(df, i);
+    switch (TYPEOF(col)) {
+    case INTSXP:
+      return _rxode2parse_preserve(col);
+    case LGLSXP:
+    case REALSXP: {
+      // R_PreserveObject() allocates, so hold the copy until it is preserved
+      rxProtectGuard;
+      SEXP ret = _rxode2parse_preserve(rxP(Rf_coerceVector(col, INTSXP)));
+      rxUPAll();
+      return ret;
+    }
+    default:
+      return NULL;
+    }
+  }
+  return NULL;
+}
+
 void _rxode2parse_assignTranslationBuiltin(void) {
-  SEXP df = getRxode2ParseDfBuiltin();
+  rxProtectGuard;
+  SEXP df = rxP(getRxode2ParseDfBuiltin());
   _rxode2parse_funName = _rxode2parse_preserve(VECTOR_ELT(df, 0));
   _rxode2parse_funNameInt = _rxode2parse_preserve(VECTOR_ELT(df, 1));
+  _rxode2parse_funNameGpuSafe = rxgGpuSafeColumn(df);
+  rxUP(1);
 }
 
 void _rxode2parse_assignTranslation(SEXP df) {
+  rxProtectGuard;
+  rxP(df);
   _rxode2parse_unprotect();
   _rxode2parse_rxFunctionName = _rxode2parse_preserve(VECTOR_ELT(df, 0));
   _rxode2parse_functionName = _rxode2parse_preserve(VECTOR_ELT(df, 1));
@@ -131,7 +193,10 @@ void _rxode2parse_assignTranslation(SEXP df) {
   _rxode2parse_functionArgMin = _rxode2parse_preserve(VECTOR_ELT(df, 5));
   _rxode2parse_functionArgMax = _rxode2parse_preserve(VECTOR_ELT(df, 6));
   _rxode2parse_functionThreadSafe = _rxode2parse_preserve(VECTOR_ELT(df, 7));
+  // gpuSafe is optional: without it no registered function is gpu safe
+  _rxode2parse_functionGpuSafe = rxgGpuSafeColumn(df);
   _rxode2parse_assignTranslationBuiltin();
+  rxUP(1);
 }
 
 void _rxode2parse_unprotect(void) {
@@ -148,6 +213,357 @@ void _rxode2parse_unprotect(void) {
 }
 
 #include "codegen2.h"
+#include "pkTime.h"
+#include "codegenSlice.h"
+#include "parseSubjConst.h"
+#include "subjConst.h"
+#include "../inst/include/rxMemAlloc.h"
+
+int rxAlagReadsState(void) {
+  return cslAlagReadsState();
+}
+
+// Device units computed by rxg_pre() (#1901): the subject-level units of
+// subjConst.h.  _rxgUnitK[u] is unit u's flag in rxg_ctx.preOk (-1 when it
+// stays in rxg_dydt()/rxg_jac()), _rxgUnitVal[u] its first value in
+// rxg_ctx.pre, _rxgUnitSame[u] 1 when rxg_jac() emits the same lines;
+// _rxgPreMode emits rxg_pre() itself
+static int *_rxgUnitK = NULL;
+static int *_rxgUnitVal = NULL;
+static int *_rxgUnitSame = NULL;
+static int _rxgNPre = 0;  // values
+static int _rxgNPreU = 0; // units
+static int _rxgPreMode = 0;
+static int _rxgOpenEnd = -1; // last line of the unit whose else branch is open
+
+static inline void rxgPreReset(void) {
+  _rxgUnitK = _rxgUnitVal = _rxgUnitSame = NULL;
+  _rxgNPre = _rxgNPreU = 0;
+  _rxgPreMode = 0;
+  _rxgOpenEnd = -1;
+}
+
+// the transform-both-sides values come from the request, not the parameters
+static inline int rxgUnitReadsTbs(int u) {
+  static const char *tbs[] = {"rx_lambda_", "rx_yj_", "rx_hi_", "rx_low_", NULL};
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    for (int r = tb.lnR0[l]; r < tb.lnR0[l] + tb.lnRn[l]; ++r) {
+      for (int k = 0; tbs[k] != NULL; ++k) {
+        if (!strcmp(tb.ss.line[tb.lnRef[r]], tbs[k])) return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// Classify the device units for rxg_pre(); returns the number of values
+static int rxgPreClassify(void) {
+  rxgPreReset();
+  int n = sbPm.n;
+  if (n <= 0) return 0;
+  scClassify(1);
+  int nu = scInfo.nUnit;
+  _rxgUnitK = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  _rxgUnitVal = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  _rxgUnitSame = (int*)rxMemRalloc(fixed, nu + 1, sizeof(int));
+  for (int u = 0; u < nu; ++u) {
+    _rxgUnitK[u] = -1;
+    _rxgUnitVal[u] = 0;
+    _rxgUnitSame[u] = 1;
+    if (!scInfo.uCand[u] || scInfo.uOutN[u] == 0 || rxgUnitReadsTbs(u)) continue;
+    _rxgUnitK[u] = _rxgNPreU++;
+    _rxgUnitVal[u] = _rxgNPre;
+    _rxgNPre += scInfo.uOutN[u];
+    for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+      if (strcmp(sbPm.line[l], sbPmDt.line[l])) _rxgUnitSame[u] = 0;
+    }
+  }
+  return _rxgNPre;
+}
+
+// the hoisted unit starting on line i, -1 when none
+static inline int rxgPreUnitAt(int i) {
+  if (_rxgUnitK == NULL || i >= scInfo.nLine) return -1;
+  int u = scInfo.unit[i];
+  if (scInfo.uStart[u] != i || _rxgUnitK[u] < 0) return -1;
+  return u;
+}
+
+// rxg_preOk(): a unit's rxg_pre() value holds over the interval when none of
+// its leaf parameters (a time-varying covariate) moves within it
+static void rxgPreOkFn(sbuf *out) {
+  sAppend(out, "// which units' rxg_pre() values hold over the interval\n"
+          "RXG_FN void rxg_preOk(rxg_ctx *c)\n{\n  int _c0 = (c->covType == 0);\n  (void)_c0;\n");
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    int k = _rxgUnitK[u];
+    if (k < 0) continue;
+    sAppend(out, "  c->preOk[%d] = _c0 || (1", k);
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) {
+      int p = scInfo.leafPar[scInfo.uLeaf0[u] + j];
+      sAppend(out, " && c->p0[%d] == c->p1[%d]", p, p);
+    }
+    sAppendN(out, ");\n", 3);
+  }
+  sAppendN(out, "}\n\n", 3);
+}
+
+// The leaf parameters of the hoisted units: the key of a subject's rxg_pre()
+// values (rxg_round.h).  Writes RXG_NKEY, rxg_preKeySame() and
+// rxg_preKeySave(); a NaN key never matches, so its values are recomputed.
+static void rxgPreKeyFns(sbuf *hdr, sbuf *out) {
+  int npar = 0;
+  for (int k = 0; k < NV; ++k) {
+    if (scInfo.parIdx[k] >= 0) npar++;
+  }
+  char *isKey = (char*)rxMemRalloc(fixed, npar + 1, sizeof(char));
+  memset(isKey, 0, npar + 1);
+  for (int u = 0; u < scInfo.nUnit; ++u) {
+    if (_rxgUnitK[u] < 0) continue;
+    for (int j = 0; j < scInfo.uLeafN[u]; ++j) isKey[scInfo.leafPar[scInfo.uLeaf0[u] + j]] = 1;
+  }
+  sbuf same, save;
+  sNull(&same); sIni(&same);
+  sNull(&save); sIni(&save);
+  int nKey = 0;
+  for (int p = 0; p < npar; ++p) {
+    if (!isKey[p]) continue;
+    sAppend(&same, " && c->p0[%d] == k[%d]", p, nKey);
+    sAppend(&save, "  k[%d] = c->p0[%d];\n", nKey, p);
+    nKey++;
+  }
+  sAppend(hdr, "#define RXG_NKEY %d\n", nKey);
+  sAppend(out, "// the parameters a subject's rxg_pre() values were computed from\n"
+          "RXG_FN int rxg_preKeySame(const rxg_ctx *c, RXG_GLOBAL const double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n  return 1%s;\n}\n\n"
+          "RXG_FN void rxg_preKeySave(const rxg_ctx *c, RXG_GLOBAL double *k)\n{\n"
+          "  (void)c;\n  (void)k;\n%s}\n\n", same.s, save.s);
+  sFree(&same);
+  sFree(&save);
+}
+
+// Lines that read `time` as the record time (see pkTime.h); NULL when
+// the function being generated never does.
+static int *_pkLine = NULL;
+
+// GPU (OpenCL C) device code: while _rxgDev is set, codegen(ode_dydt/ode_jac)
+// emits rxg_dydt()/rxg_jac(), which read only their arguments (see
+// inst/include/rxode2gpu/rxg_model.h).  _rxgHdr keeps the __DDT/_LHS_
+// defines.  Whether a model can run as device code is decided while parsing
+// (rxModelVars()$flags["gpuSafe"]); the lines skipped here only occur in
+// models that are not.
+static int _rxgDev = 0;
+static sbuf _rxgHdr;
+
+// Device code: opens rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
+static int rxgDevOpen(int show_ode) {
+  if (!_rxgDev) return 0;
+  if (show_ode == ode_dydt && _rxgPreMode) {
+    sAppend(&sbOut, "// the lines that depend only on parameters, once per interval\nRXG_FN void rxg_pre(double __t, double *__zzStateVar__, double *__DDtStateVar__, const rxg_ctx *_rxg, double *_rxgPre)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = 0;\n  (void)_cSub;\n  double t = __t + _rxg->curShift;\n  (void)t;\n  (void)__DDtStateVar__;\n");
+    return 1;
+  }
+  if (show_ode == ode_dydt) {
+    sAppend(&sbOut, "RXG_FN void rxg_dydt(double __t, double *__zzStateVar__, double *__DDtStateVar__, const rxg_ctx *_rxg)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = 0;\n  (void)_cSub;\n  double t = __t + _rxg->curShift;\n  (void)t;\n");
+    return 1;
+  }
+  if (show_ode == ode_jac) {
+    sAppend(&sbOut, "RXG_FN void rxg_jac(double __t, double *__zzStateVar__, double *__PDStateVar__, int __NROWPD__, const rxg_ctx *_rxg)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = 0;\n  (void)_cSub;\n  double t = __t + _rxg->curShift;\n  (void)t;\n  (void)__PDStateVar__;\n  (void)__NROWPD__;\n");
+    return 1;
+  }
+  return 0;
+}
+
+// Device code: closes rxg_pre()/rxg_dydt()/rxg_jac(); 1 when it did
+static int rxgDevClose(int show_ode) {
+  if (!_rxgDev) return 0;
+  if (show_ode != ode_dydt && show_ode != ode_jac) return 0;
+  sAppendN(&sbOut,  "}\n\n", 3);
+  return 1;
+}
+
+static inline void appendModelLine(int i, const char *line);
+
+// does the function being generated keep a line of unit u (codegenSlice.h)?
+static inline int rxgPreUnitKept(int u) {
+  if (_cslKeep == NULL) return 1;
+  for (int l = scInfo.uStart[u]; l <= scInfo.uEnd[u]; ++l) {
+    if (_cslKeep[l]) return 1;
+  }
+  return 0;
+}
+
+// Device code, before line i.  rxg_pre() emits only the hoisted units' lines
+// and stores each unit's values after its last line; rxg_dydt()/rxg_jac()
+// load a hoisted unit's values when rxg_pre() computed them for the interval
+// and otherwise run its lines:
+//   if (_rxg->preOk[k]) { x = _rxg->pre[v]; ... } else { <the lines> }
+// Returns 1 when line i is handled.
+static int rxgPreLine(int i, int show_ode) {
+  if (!_rxgDev || _rxgUnitK == NULL) return 0;
+  if (_rxgOpenEnd >= 0 && i > _rxgOpenEnd) {
+    sAppendN(&sbOut, "  }\n", 4);
+    _rxgOpenEnd = -1;
+  }
+  if (i >= sbPm.n) return 1;
+  int u = scInfo.unit[i];
+  if (_rxgPreMode) {
+    if (_rxgUnitK[u] < 0) return 1;
+    appendModelLine(i, sbPm.line[i]);
+    if (i != scInfo.uEnd[u]) return 1;
+    for (int j = 0; j < scInfo.uOutN[u]; ++j) {
+      sAppend(&sbOut, "  _rxgPre[%d] = ", _rxgUnitVal[u] + j);
+      doDot(&sbOut, tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + j]]);
+      sAppendN(&sbOut, ";\n", 2);
+    }
+    return 1;
+  }
+  u = rxgPreUnitAt(i);
+  if (u < 0 || (show_ode == ode_jac && !_rxgUnitSame[u]) || !rxgPreUnitKept(u)) return 0;
+  sAppend(&sbOut, "  if (_rxg->preOk[%d]) {\n", _rxgUnitK[u]);
+  for (int j = 0; j < scInfo.uOutN[u]; ++j) {
+    sAppendN(&sbOut, "    ", 4);
+    doDot(&sbOut, tb.ss.line[scInfo.outSym[scInfo.uOut0[u] + j]]);
+    sAppend(&sbOut, " = _rxg->pre[%d];\n", _rxgUnitVal[u] + j);
+  }
+  sAppendN(&sbOut, "  } else {\n", 11);
+  _rxgOpenEnd = scInfo.uEnd[u];
+  return 0;
+}
+
+// Device code: the transform-both-sides values; the model may assign them,
+// so per-call copies seeded from the context
+static void rxgDevTbs(void) {
+  if (!_rxgDev) return;
+  sAppend(&sbOut, "  double _rxgLambda = _rxg->lambda, _rxgYj = _rxg->yj, _rxgHi = _rxg->logitHi, _rxgLow = _rxg->logitLow;\n");
+  sAppend(&sbOut, "  (void)_rxgLambda; (void)_rxgYj; (void)_rxgHi; (void)_rxgLow;\n");
+}
+
+// Device code skips lines that read host solver state or print
+static int rxgDevSkipLine(int lType) {
+  if (!_rxgDev) return 0;
+  switch (lType) {
+  case TLIN:
+  case TMTIME:
+  case TEVID:
+  case PPRN:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+// The functions the integrator calls between records (dydt, its Jacobian, the
+// matrix exponential, inductive linearization) interpolate only the covariates
+// they read: _update_par_ptr_rd() with the parameters _cgRead names
+// (cgUseBegin()), unless the function reads _PP directly.
+static int *_cgRead = NULL;
+static int _cgDirect = 1;
+
+static int rdIsPopulated(int i) {
+  return tb.lh[i] != isLHS && !(tb.lh[i] == isLHSparam && tb.ini[i] == 1);
+}
+
+static void rdWriteUpdate(const char *tt) {
+  int nrd = 0, all = 1, j = 0;
+  if (_cgRead != NULL && !_cgDirect) {
+    for (int i = 0; i < NV; ++i) {
+      if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+      if (rdIsPopulated(i)) {
+        if (_cgRead[i]) nrd = j + 1;
+        else all = 0;
+      }
+      j++;
+    }
+  }
+  if (all) {
+    sAppend(&sbOut, "  _update_par_ptr(%s, _cSub, _solveData, _idx);\n", tt);
+    return;
+  }
+  if (nrd == 0) {
+    sAppend(&sbOut, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", tt);
+    return;
+  }
+  sAppend(&sbOut, "  static const unsigned char _rxRd[%d] = {", nrd);
+  j = 0;
+  for (int i = 0; i < NV && j < nrd; ++i) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    sAppend(&sbOut, j ? ",%d" : "%d", rdIsPopulated(i) && _cgRead[i]);
+    j++;
+  }
+  sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
+}
+
+// The parameter update at the top of each generated function
+static void writeUpdateParPtr(int show_ode) {
+  if (_rxgDev) {
+    sAppend(&sbOut, "  double _rxgPP[RXG_NPAR1];\n  const double *_PP = rxg_par(_rxg, __t, _rxgPP);\n  (void)_PP;\n");
+    return;
+  }
+  if (show_ode == ode_dMt) {
+    // the record's covariates, or those at __t when _esMtJump() flags an
+    // evaluation beside the moving time (_dMtSave[-1])
+    sAppend(&sbOut, "  _update_par_ptr(_dMtSave[-1] != 0.0 ? __t : NA_REAL, _cSub, _solveData, _idx);\n");
+    return;
+  }
+  // dLagJac differentiates the right-hand side, so it reads the covariates
+  // the right-hand side reads at its time; the other event-sensitivity
+  // functions read them at the dose record, as alag()/F() do
+  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) show_ode = ode_lag;
+  switch (show_ode) {
+  case ode_ini:
+    sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
+    break;
+  case ode_lag:
+  case ode_rate:
+  case ode_dur:
+  case ode_mtime:
+  case ode_past:
+    // functional lag, rate, duration, mtime, past-history, event-sensitivity dLag/dF
+    sAppendN(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n", 53);
+    break;
+  case ode_indLinVec:
+  case ode_mexp:
+    rdWriteUpdate("_t");
+    break;
+  case ode_dydt:
+  case ode_jac:
+    rdWriteUpdate("__t");
+    break;
+  default:
+    sAppendN(&sbOut, "  _update_par_ptr(__t, _cSub, _solveData, _idx);\n", 49);
+  }
+}
+
+// _tPK: the time PK-type statements read (pkTime.h); only the functions
+// the integrator calls between records read the record time
+static void writePkTime(int show_ode) {
+  _pkLine = NULL;
+  switch (show_ode) {
+  case ode_dydt:
+  case ode_jac:
+  case ode_mexp:
+  case ode_indLinVec:
+    break;
+  default:
+    return;
+  }
+  int *pkLine = (int*)R_alloc(sbPm.n > 0 ? sbPm.n : 1, sizeof(int));
+  if (pkTimeClassify(pkLine) <= 0) return;
+  _pkLine = pkLine;
+  if (_rxgDev) {
+    sAppend(&sbOut, "  double _tPK = (_rxg->nonmem ? _rxg->tpk : t);\n  (void)_tPK;\n");
+  } else {
+    sAppend(&sbOut, "  double _tPK = _rxPkTime(t, _cSub, _solveData);\n  (void)_tPK;\n");
+  }
+}
+
+static inline void appendModelLine(int i, const char *line) {
+  if (_pkLine != NULL && _pkLine[i]) {
+    sAppendN(&sbOut, "  ", 2);
+    pkTimeAppendLine(&sbOut, line);
+  } else {
+    sAppend(&sbOut, "  %s", line);
+  }
+}
 
 SEXP _rxode2_rxQs(SEXP);
 SEXP _rxode2_rxQr(SEXP);
@@ -155,6 +571,22 @@ SEXP getRxode2ParseDf(void);
 SEXP getRxode2ParseGetPointerAssignment(void);
 
 static FILE *fpIO;
+
+// A variable the function does not name (_cgUse) is not declared, silenced
+// or loaded; its load still counts its _PL/_PP index
+static inline int cgSkipVar(int scenario, int i, int *j) {
+  if (_cgUse == NULL || _cgUse[i]) return 0;
+  switch (scenario) {
+  case print_lastLhsValue:
+  case print_populateParameters:
+    (*j)++;
+    return 1;
+  case print_double:
+  case print_void:
+    return 1;
+  }
+  return 0;
+}
 
 /* when prnt_vars() is called, user defines the behavior in "case" */
 void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str, int show_ode) {
@@ -166,7 +598,7 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
     printPDStateVar(show_ode, scenario);
   }
   for (i=0, j=0; i<NV; i++) {
-    if (shouldSkipPrintLhsI(scenario, lhs, i)) continue;
+    if (shouldSkipPrintLhsI(scenario, lhs, i) || cgSkipVar(scenario, i, &j)) continue;
     buf = tb.ss.line[i];
     switch(scenario) {
     case print_paramLags: // Case 5 is for using #define lag_var(x)
@@ -205,7 +637,28 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
 
 
 
-void print_aux_info(char *model, const char *prefix, const char *libname, const char *pMd5, const char *timeId,
+// The model's states and lhs count, for the threshold-crossing registration
+static SEXP _rxCrossState = NULL;
+static int _rxCrossNlhs = 0;
+
+// A model with crossTime()/crossValue() tells rxode2 its dydt()/calc_lhs()
+// and states when it loads (on = 1) and unloads (on = 0), so the solver probes
+// the model it is solving even when a caller swaps models (src/cross.cpp)
+static void printCrossReg(const char *prefix) {
+  int n = _rxCrossState == NULL ? 0 : Rf_length(_rxCrossState);
+  sAppend(&sbOut, "\nstatic void _rxCrossReg(int on) {\n  static const char *_st[] = {");
+  for (int i = 0; i < n; i++) {
+    sAppend(&sbOut, "%s\"%s\"", i == 0 ? "" : ", ", CHAR(STRING_ELT(_rxCrossState, i)));
+  }
+  if (n == 0) sAppend(&sbOut, "\"\"");
+  sAppend(&sbOut, "};\n");
+  sAppend(&sbOut, "  typedef void (*_rxCrossReg_t)(int, DL_FUNC, DL_FUNC, DL_FUNC, int, const char **, int);\n");
+  sAppend(&sbOut, "  _rxCrossReg_t f = (_rxCrossReg_t) R_GetCCallable(\"rxode2\", \"_rxCrossRegister\");\n");
+  sAppend(&sbOut, "  f(on, (DL_FUNC) %sdydt_liblsoda, (DL_FUNC) %sdydt, (DL_FUNC) %scalc_lhs, %d, _st, %d);\n}\n",
+          prefix, prefix, prefix, _rxCrossNlhs, n);
+}
+
+void print_aux_info(const char *prefix, const char *libname,
                     const char *libname2){
   sbuf bufw;
   sNull(&bufw);
@@ -216,32 +669,105 @@ void print_aux_info(char *model, const char *prefix, const char *libname, const 
   sAppend(&sbOut,"extern void %sdydt_lsoda(int *neq, double *t, double *A, double *DADT)\n{\n  %sdydt(neq, *t, A, DADT);\n}\n", prefix, prefix);
   sAppend(&sbOut, "extern int %sdydt_liblsoda(double __t, double *y, double *ydot, void *data)\n{\n  int *neq = (int*)(data);\n  %sdydt(neq, __t, y, ydot);\n  return(0);\n}\n",
           prefix,prefix);
-  sAppend(&sbOut,"extern void %scalc_jac_lsoda(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd){\n  // Update all covariate parameters\n  %scalc_jac(neq, *t, A, JAC, *nrowpd);\n}\n",
+  // calc_jac is row major; DLSODA/DLSODE read PD(nrowpd, neq) column major.
+  sAppend(&sbOut,"extern void %scalc_jac_lsoda(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd){\n  %scalc_jac(neq, *t, A, JAC, *nrowpd);\n  int _n = neq[0], _r = *nrowpd;\n  for (int _i = 0; _i < _n; _i++) {\n    for (int _j = _i + 1; _j < _n; _j++) {\n      double _tmp = JAC[_i*_r + _j];\n      JAC[_i*_r + _j] = JAC[_j*_r + _i];\n      JAC[_j*_r + _i] = _tmp;\n    }\n  }\n}\n",
           prefix, prefix);
 
-  printRInit(libname, libname2, prefix);
+  if (tb.nCross > 0) printCrossReg(prefix);
+  printRInit(libname, libname2, prefix, tb.nCross > 0);
 
   sFree(&bufw);
 }
 
 extern SEXP getRxode2ParseDf(void);
 
-void codegen(char *model, int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *timeId, const char *libname2) {
+
+// User C code (rxFunParse() functions, extraC) is written to extraC.h after this
+// runs, and its macros can name model variables a function body never names.
+// The macros visible to the generated file cannot be known here, so a model with
+// any user C keeps every prologue line (also when the R side cannot be asked).
+static int _cgKeepAll = 0;
+static void cgUserC(void) {
+  rxProtectGuard;
+  int err = 0;
+  SEXP fn = rxP(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
+  SEXP call = rxP(Rf_lang1(fn));
+  SEXP r = rxP(R_tryEvalSilent(call, R_GlobalEnv, &err));
+  _cgKeepAll = 1;
+  if (!err && TYPEOF(r) == STRSXP) {
+    _cgKeepAll = 0;
+    for (int i = Rf_length(r); i--;) {
+      for (const char *c = CHAR(STRING_ELT(r, i)); *c; ++c) {
+        if (!isspace((unsigned char)*c)) { _cgKeepAll = 1; break; }
+      }
+    }
+  }
+  rxUPAll();
+}
+#include "codegenSubjConst.h"
+
+// Before the prologue of function show_ode: _cgRead, the model variables it
+// names (those of the model lines it emits, the slice it keeps; of its
+// epilogue; of the subject-level values it fetches; of its event-sensitivity
+// code), and _cgUse, the ones it declares: _cgRead, or every variable (NULL)
+// with user C.  Both NULL for device code and a model that was not analyzed.
+// The identifiers of the model lines function show_ode emits (or of its
+// event-sensitivity code)
+static int *cgIdsOf(int show_ode) {
+  int *idf = cslZeros(_csl.h.n);
+  if (ode_is_es_dcode(show_ode)) {
+    cslMarkText(esCodeFor(show_ode), idf);
+    return idf;
+  }
+  cslForFunction(show_ode);
+  for (int i = 0; i < _csl.n; ++i) {
+    if ((_cslKeep == NULL || _cslKeep[i]) && cslEmitted(show_ode, i)) cslMarkLine(i, idf);
+  }
+  return idf;
+}
+
+static void cgUseBegin(int show_ode) {
+  _cgUse = _cgRead = NULL;
+  _cgDirect = 1;
+  if (_rxgDev || !_csl.ok || show_ode == ode_printaux) return;
+  int *idf = cgIdsOf(show_ode);
+  int pp = cslIdStr(&_csl.h, "_PP");
+  _cgDirect = cslIdsSync(idf) || (pp >= 0 && idf[pp]);
+  int *use = cslUseOfIds(idf);
+  for (int i = 0; i < NV; ++i) {
+    if (cslEpilogueVar(show_ode, i)) use[i] = 1;
+  }
+  if (show_ode == ode_ini) {
+    for (int i = 0; i < tb.de.n; ++i) use[tb.di[i]] = 1;
+  }
+  scCgUseOuts(show_ode, use);
+  _cgRead = use;
+  if (!_cgKeepAll) _cgUse = use;
+}
+
+
+void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
+  _pkLine = NULL;
+  _scFetched = 0;
+  cgUserC();
+  _cslKeepFor = -1;
   _rxode2parse_assignTranslation(getRxode2ParseDf());
   _rxode2parse_packages = getRxode2ParseGetPointerAssignment();
   if (show_ode == ode_printaux) {
-    print_aux_info(model, prefix, libname, pMd5, timeId, libname2);
+    print_aux_info(prefix, libname, libname2);
   } else {
     int i, j;
     char *buf;
-    if (show_ode == ode_dydt){
+    if (rxgDevOpen(show_ode)) {
+      // device code: rxg_pre()/rxg_dydt()/rxg_jac() have no host header
+    } else if (show_ode == ode_dydt){
       const char *extra = "";
       if (strncmp("rx_", libname, 3) != 0) extra = libname;
-      writeHeader(md5, extra);
+      writeHeader(pMd5, extra);
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
         sAppend(&sbOut, "#define %s _rx%s%s%ld_%s_%s\n",
                 R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
-                extra, md5, __timeId++,
+                extra, pMd5, __timeId++,
                 R_CHAR(STRING_ELT(_rxode2parse_functionName, i)),
                 genRandomChar());
       }
@@ -249,21 +775,27 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
       int mx = maxSumProdN;
       if (SumProdLD > mx) mx = SumProdLD;
       sAppend(&sbOut,"#define __MAX_PROD__ %d\n", mx);
-      int baseSize = tb.statei-tb.nExtra+extraCmt - tb.sensi;
-      if (tb.sensi > 0){
+      // the linCmt() carry states are numbered with the sensitivities
+      int sensOff = tb.sensi + tb.linCmtCarryN;
+      int baseSize = tb.statei-tb.nExtra+extraCmt - sensOff;
+      if (sensOff > 0){
         // This converts CMT to user CMT in model
         // Hence CMT = 4 could translate in data to 44 with sensi=10
         // Then cmt=44 translates back to cmt-10 or 4.
         // This makes the sensitivity equations insensitive to CMT changes that occur in FOCEi
         sAppend(&sbOut,"#define _CMT ((fabs(CMT)<=%d) ? CMT : ((CMT<0) ? CMT+%d: CMT-%d))\n",
-                baseSize, tb.sensi, tb.sensi);
+                baseSize, sensOff, sensOff);
       } else {
         sAppendN(&sbOut,"#define _CMT CMT\n", 17);
       }
+      // the same remap for tte() data lookups of other records' CMT
+      sAppend(&sbOut,"#define _RXTTE_CMTB %d\n#define _RXTTE_CMTS %d\n",
+              baseSize, sensOff);
       // Now define lhs lags
       prnt_vars(print_lhsLags, 1, "", "", 13);
       // And covariate/parameter lags
       prnt_vars(print_paramLags, 1, "", "", 15);
+      printTimeLags();
       // Add sync PP define
       prnt_vars(print_simeps, 1, "#define _SYNC_simeps_ for (int _svari=_solveData->neps; _svari--;){", "}\n", 15);
       prnt_vars(print_simeta, 1, "#define _SYNC_simeta_ for (int _ovari=_solveData->neta; _ovari--;){", "}\n", 16);
@@ -278,6 +810,10 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         }
       }
       sAppendN(&sbOut,"#include \"extraC.h\"\n", 20);
+      // Only the random-number helpers read the slot _setThreadInd() names;
+      // user C code (extraC.h defines _rxNeedThreadInd) may call them too.
+      sAppend(&sbOut, "#if %d || defined(_rxNeedThreadInd)\n#define _rxSetThreadInd(x) _setThreadInd(x)\n#else\n#define _rxSetThreadInd(x) (void)(x)\n#endif\n", tb.rng);
+      scCgHeader(prefix);
       writeBody1();
       for (int i = Rf_length(_rxode2parse_functionName); i--;) {
         sAppend(&sbOut,"  %s = (%s) R_GetCCallable(\"%s\", \"%s\");\n",
@@ -309,11 +845,11 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
               "#endif\nvoid ");
-      sAppend(&sbOut, "%sdydt(int *_neq, double __t, double * __restrict__ __zzStateVar__, double * __restrict__ __DDtStateVar__)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = _neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=1;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0;\n  (void)_wasAtEventTime;\n", prefix);
+      sAppend(&sbOut, "%sdydt(int *_neq, double __t, double * __restrict__ __zzStateVar__, double * __restrict__ __DDtStateVar__)\n{\n  int _itwhile = 0;\n  (void)_itwhile;\n  int _cSub = _neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=1;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0;\n  (void)_wasAtEventTime;\n", prefix);
     } else if (show_ode == ode_jac){
-      sAppend(&sbOut, "// Jacobian derived vars\nvoid %scalc_jac(int *_neq, double __t, double *__zzStateVar__, double *__PDStateVar__, unsigned int __NROWPD__) {\n  int _itwhile = 0;\n  (void)_itwhile;\n    int _cSub=_neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=2;\n", prefix);
+      sAppend(&sbOut, "// Jacobian derived vars\nvoid %scalc_jac(int *_neq, double __t, double *__zzStateVar__, double *__PDStateVar__, unsigned int __NROWPD__) {\n  int _itwhile = 0;\n  (void)_itwhile;\n    int _cSub=_neq[1];\n  double t = __t + _solveData->subjects[_neq[1]].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=2;\n", prefix);
     } else if (show_ode == ode_ini){
-      sAppend(&sbOut,  "// Functional based initial conditions.\nvoid %sinis(int _cSub, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  \n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n _ind->_rxFlag=3;\n", prefix);
+      sAppend(&sbOut,  "// Functional based initial conditions.\nvoid %sinis(int _cSub, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  \n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n _ind->_rxFlag=3;\n", prefix);
       if (foundF0){
         sAppendN(&sbOut, "  double t=0;\n", 14);
       }
@@ -327,7 +863,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Functional based bioavailability (returns amount)\ndouble %sF(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _f[%d];\n  (void)_f;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n    rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=4;\n",
+        sAppend(&sbOut,  "// Functional based bioavailability (returns amount)\ndouble %sF(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _f[%d];\n  (void)_f;\n  double t = _rxDoseTime(__t + _solveData->subjects[_cSub].curShift, _cSub, _solveData);\n  (void)t;\n    rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=4;\n",
                 prefix, nnn);
         for (int jjj = nnn; jjj--;){
           sAppend(&sbOut, "  _f[%d]=1.0;\n",jjj);
@@ -346,7 +882,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Functional based absorption lag\ndouble %sLag(int _cSub,  int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _alag[%d];\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=5;\n",
+        sAppend(&sbOut,  "// Functional based absorption lag\ndouble %sLag(int _cSub,  int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _alag[%d];\n  double _tDose = __t + _solveData->subjects[_cSub].curShift;\n  double t = _rxLagTime(_tDose, _cSub, _solveData);\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=5;\n",
                 prefix, nnn);
         for (int jjj = nnn; jjj--;){
           sAppend(&sbOut, "  _alag[%d]=0.0;\n",jjj);
@@ -365,7 +901,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Modeled zero-order rate\ndouble %sRate(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n    int _itwhile = 0;\n  (void)_itwhile;\n  double _rate[%d];\n   double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=6;\n",
+        sAppend(&sbOut,  "// Modeled zero-order rate\ndouble %sRate(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n    int _itwhile = 0;\n  (void)_itwhile;\n  double _rate[%d];\n   double t = _rxDoseTime(__t + _solveData->subjects[_cSub].curShift, _cSub, _solveData);\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=6;\n",
                 prefix, nnn);
         for (int jjj = nnn; jjj--;){
           sAppend(&sbOut, "  _rate[%d]=0.0;\n",jjj);
@@ -384,7 +920,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Modeled zero-order duration\ndouble %sDur(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n double _dur[%d];\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n    rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=7;\n",
+        sAppend(&sbOut,  "// Modeled zero-order duration\ndouble %sDur(int _cSub,  int _cmt, double _amt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n double _dur[%d];\n  double t = _rxDoseTime(__t + _solveData->subjects[_cSub].curShift, _cSub, _solveData);\n  (void)t;\n    rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=7;\n",
                 prefix, nnn);
         for (int jjj = nnn; jjj--;){
           sAppend(&sbOut, "  _dur[%d]=0.0;\n",jjj);
@@ -405,30 +941,30 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             nnn+=1;
           }
         }
-        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _past[%d];\n  (void)_past;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=11;\n",
+        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double _past[%d];\n  (void)_past;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=11;\n",
                 nnn);
         // default: the constant initial condition (states with no past() keep
         // the previous constant-history behavior)
         for (int jjj = nnn; jjj--;){
-          sAppend(&sbOut, "  _past[%d]=_solveData->op->inits[%d];\n", jjj, jjj);
+          sAppend(&sbOut, "  _past[%d]=_rxDelayIni(_ind, %d);\n", jjj, jjj);
         }
       } else {
         // body left open; the catch-all close ("}\n") at the end finishes it
-        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  (void)_cSub; (void)__t; (void)__zzStateVar__;\n  return _solveData->op->inits[_cmt];\n");
+        sAppend(&sbOut,  "// Non-constant delay() pre-history\ndouble _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__){\n  (void)__t; (void)__zzStateVar__;\n  return _rxDelayIni(&(_solveData->subjects[_cSub]), _cmt);\n");
       }
     } else if (show_ode == ode_mtime){
       if (nmtime){
-        sAppend(&sbOut,  "// Model Times\nvoid %smtime(int _cSub, double *_mtime, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=8;\n",
+        sAppend(&sbOut,  "// Model Times\nvoid %smtime(int _cSub, double *_mtime, double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double t = 0;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=8;\n",
                 prefix);
       } else {
         sAppend(&sbOut,  "// Model Times\nvoid %smtime(int _cSub, double *_mtime, double *__zzStateVar__){\n",
                 prefix);
       }
     } else if (show_ode == ode_mexp){
-      sAppend(&sbOut, "// Matrix Exponential (%d)\nvoid %sME(int _cSub, double _t, double __t, double *_mat, const double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=9;\n",
+      sAppend(&sbOut, "// Matrix Exponential (%d)\nvoid %sME(int _cSub, double _t, double __t, double *_mat, const double *__zzStateVar__){\n  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=9;\n",
               tb.matn, prefix);
     } else if (show_ode == ode_indLinVec) {
-      sAppend(&sbOut, "// Inductive linearization Matf\nvoid %sIndF(int _cSub, double _t, double __t, double *_matf, const double *__zzStateVar__){\n int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=10;\n", prefix);
+      sAppend(&sbOut, "// Inductive linearization Matf\nvoid %sIndF(int _cSub, double _t, double __t, double *_matf, const double *__zzStateVar__){\n int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=10;\n", prefix);
     } else if (ode_is_es_dcode(show_ode)) {
       // Event ("jump") sensitivities: total derivative of the modeled
       // alag / F / rate / dur wrt each first-order sensitivity parameter,
@@ -448,8 +984,9 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         (show_ode == ode_d2Dur)?"d2(dur)/dp/dq" :
         (show_ode == ode_d3F)  ? "d3(F)/dp/dq/dr" :
         (show_ode == ode_dFQ)  ? "d(F)/dq" :
-        (show_ode == ode_dLagJac) ? "d(J[k][c])/dq" :
-        (show_ode == ode_dLagQ) ? "d(alag)/dq" : "d(dur)/dq";
+        (show_ode == ode_dLagJac) ? "d(f_k)/dq" :
+        (show_ode == ode_dLagQ) ? "d(alag)/dq" :
+        (show_ode == ode_dMt) ? "moving mtime()" : "d(dur)/dq";
       const char *_esFun =
         (show_ode == ode_dLag) ? "dLag" :
         (show_ode == ode_dF)   ? "dF" :
@@ -462,7 +999,8 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         (show_ode == ode_d3F)  ? "d3F" :
         (show_ode == ode_dFQ)  ? "dFQ" :
         (show_ode == ode_dLagJac) ? "dLagJac" :
-        (show_ode == ode_dLagQ) ? "dLagQ" : "dDurQ";
+        (show_ode == ode_dLagQ) ? "dLagQ" :
+        (show_ode == ode_dMt) ? "dMt" : "dDurQ";
       const char *_esBuf =
         (show_ode == ode_dLag) ? "_dLagSave" :
         (show_ode == ode_dF)   ? "_dFSave" :
@@ -475,18 +1013,19 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         (show_ode == ode_d3F)  ? "_d3FSave" :
         (show_ode == ode_dFQ)  ? "_dFQSave" :
         (show_ode == ode_dLagJac) ? "_dLagJacSave" :
-        (show_ode == ode_dLagQ) ? "_dLagQSave" : "_dDurQSave";
+        (show_ode == ode_dLagQ) ? "_dLagQSave" :
+        (show_ode == ode_dMt) ? "_dMtSave" : "_dDurQSave";
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
-              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=5;\n  (void)%s;\n",
+              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=5;\n  (void)%s;\n",
               _esDesc, prefix, _esFun, _esBuf, _esBuf);
     } else {
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
               "__attribute__((hot))\n"
               "#endif\n"
-              "void %scalc_lhs(int _cSub, double __t, double * __restrict__ __zzStateVar__, double *_lhs) {\n    int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _setThreadInd(_cSub);\n  _ind->_rxFlag=11;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0; (void)_wasAtEventTime;\n", prefix);
+              "void %scalc_lhs(int _cSub, double __t, double * __restrict__ __zzStateVar__, double *_lhs) {\n    int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=11;\n  int _wasAtEventTime = _ind->_atEventTime; _ind->_atEventTime = 0; (void)_wasAtEventTime;\n", prefix);
     }
     if ((show_ode == ode_jac && found_jac == 1 && good_jac == 1) ||
         (show_ode != ode_jac && show_ode != ode_ini && show_ode != ode_fbio &&
@@ -507,6 +1046,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         (show_ode == ode_mtime && nmtime) ||
         (show_ode == ode_mexp && (tb.matn || tb.isMexp)) ||
         (show_ode == ode_indLinVec && (tb.matnf || tb.isMexp))){
+      cgUseBegin(show_ode);
       prnt_vars(print_double, 0, "", "\n",show_ode);     /* declare all used vars */
       if (maxSumProdN > 0 || SumProdLD > 0){
         int mx = maxSumProdN;
@@ -527,25 +1067,17 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         }
       }
 
+      rxgDevTbs();
       prnt_vars(print_lastLhsValue, 0,"","\n", 12);
-      if (show_ode == ode_ini){
-        sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
-      } else if (show_ode == ode_lag || show_ode == ode_rate || show_ode == ode_dur ||
-                 show_ode == ode_mtime || show_ode == ode_past || ode_is_es_dcode(show_ode)){
-        // functional lag, rate, duration, mtime, past-history, event-sensitivity dLag/dF
-        sAppendN(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n", 53);
-      } else if (show_ode == ode_indLinVec || show_ode == ode_mexp){
-        sAppendN(&sbOut, "  _update_par_ptr(_t, _cSub, _solveData, _idx);\n", 48);
-      } else {
-        sAppendN(&sbOut, "  _update_par_ptr(__t, _cSub, _solveData, _idx);\n", 49);
-      }
+      writeUpdateParPtr(show_ode);
+      writePkTime(show_ode);
       prnt_vars(print_populateParameters, 1, "", "\n",show_ode);                   /* pass system pars */
       if (show_ode != ode_past){
         // past() history is a function of t and parameters only (no states); its
         // __zzStateVar__ is NULL, so state-var population is skipped for ode_past.
         for (i=0; i<tb.de.n; i++) {                   /* name state vars */
           buf = tb.ss.line[tb.di[i]];
-          if (tb.idu[i] == 0) {
+          if (tb.idu[i] == 0 || (_cgUse != NULL && !_cgUse[tb.di[i]])) {
           } else {
             // Rate/Dur/F/Lag functions: populate state vars from __zzStateVar__
             sAppendN(&sbOut, "  ", 2);
@@ -555,6 +1087,8 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         }
         sAppendN(&sbOut, "\n", 1);
       }
+      _cgUse = _cgRead = NULL;
+      scCgFetch(show_ode);
     }
     if ((foundDur && show_ode == ode_dur) ||
         (foundRate && show_ode == ode_rate) ||
@@ -572,10 +1106,17 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
          show_ode != ode_rate && show_ode != ode_dur &&
          show_ode != ode_past &&
          !ode_is_es_dcode(show_ode))){
+      cslForFunction(show_ode);
       for (i = 0; i < sbPm.n; i++){
+        // values computed once per subject (codegenSubjConst.h)
+        scCgLine(i, show_ode);
         // Event-sensitivity dLag/dF emit no model statements here (preamble
         // only); their body comes from the end switch below.
         if (ode_is_es_dcode(show_ode)) break;
+        if (rxgPreLine(i, show_ode)) continue;
+        // a statement this function's outputs do not depend on (codegenSlice.h)
+        if (_cslKeep != NULL && !_cslKeep[i]) continue;
+        if (rxgDevSkipLine(sbPm.lType[i])) continue;
         switch(sbPm.lType[i]){
         case TLIN:
           // Same routing as TASSIGN -- a linCmt()-bearing assignment is still an
@@ -616,7 +1157,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
             // hoist delay() into a common-subexpression assignment -- emitting it
             // into _rxPast would recurse (_rxDelay -> _rxPast -> _rxDelay ...).
             if (!(show_ode == ode_past && strstr(_taLine, "_rxDelay") != NULL)) {
-              sAppend(&sbOut, "  %s", _taLine);
+              appendModelLine(i, _taLine);
             }
           }
           break;
@@ -627,7 +1168,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
               tb.ix = sbPm.lProp[i];
               if (tb.lh[tb.ix] == isLHS || tb.lh[tb.ix] == isLHSstr ||
                   tb.lh[tb.ix] == isLHSparam){
-                sAppend(&sbOut,"  %s",show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
+                appendModelLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
               }
             }
           }
@@ -672,7 +1213,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
           break;
         case TLOGIC:
           if (tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)){
-            sAppend(&sbOut,"  %s",(show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ? sbPm.line[i] : sbPmDt.line[i]);
+            appendModelLine(i, (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case TMAT0:
@@ -695,6 +1236,9 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
           RSprintf("Prop: %d\n", sbPm.lProp[i]);
         }
       }
+      scCgLine(sbPm.n, show_ode);
+      rxgPreLine(sbPm.n, show_ode); // closes a unit left open
+      _cslKeep = NULL;
       // End statements
       switch (show_ode){
       case ode_dur:
@@ -707,7 +1251,7 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         break;
       case ode_lag:
         // Alag
-        sAppendN(&sbOut, "\n  return t + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n", 66);
+        sAppend(&sbOut, "\n  return _tDose + _alag[_cmt] - _solveData->subjects[_cSub].curShift;\n");
         break;
       case ode_fbio:
         sAppendN(&sbOut, "\n  return _f[_cmt]*_amt;\n", 25);
@@ -718,87 +1262,18 @@ void codegen(char *model, int show_ode, const char *prefix, const char *libname,
         // header already emitted a complete self-contained function.
         if (foundPast) sAppendN(&sbOut, "\n  return _past[_cmt];\n", 22);
         break;
-      case ode_dLag:
-        // Event-sensitivity d(alag)/dp assignment lines (may be empty)
-        if (_es_dLagCode != NULL && _es_dLagCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagCode);
-        }
-        break;
-      case ode_dF:
-        // Event-sensitivity d(F)/dp assignment lines (may be empty)
-        if (_es_dFCode != NULL && _es_dFCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dFCode);
-        }
-        break;
-      case ode_dRate:
-        // Event-sensitivity d(rate)/dp assignment lines (may be empty)
-        if (_es_dRateCode != NULL && _es_dRateCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dRateCode);
-        }
-        break;
-      case ode_dDur:
-        // Event-sensitivity d(dur)/dp assignment lines (may be empty)
-        if (_es_dDurCode != NULL && _es_dDurCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dDurCode);
-        }
-        break;
-      case ode_d2F:
-        // Second-order event-sensitivity d2(F)/dp/dq assignment lines (may be empty)
-        if (_es_d2FCode != NULL && _es_d2FCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2FCode);
-        }
-        break;
-      case ode_d2Lag:
-        // Second-order event-sensitivity d2(alag)/dp/dq assignment lines (may be empty)
-        if (_es_d2LagCode != NULL && _es_d2LagCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2LagCode);
-        }
-        break;
-      case ode_d2Rate:
-        // Second-order event-sensitivity d2(rate)/dp/dq assignment lines (may be empty)
-        if (_es_d2RateCode != NULL && _es_d2RateCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2RateCode);
-        }
-        break;
-      case ode_d2Dur:
-        // Second-order event-sensitivity d2(dur)/dp/dq assignment lines (may be empty)
-        if (_es_d2DurCode != NULL && _es_d2DurCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2DurCode);
-        }
-        break;
-      case ode_d3F:
-        // Third-order event-sensitivity d3(F)/dp/dq/dr assignment lines (may be empty)
-        if (_es_d3FCode != NULL && _es_d3FCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d3FCode);
-        }
-        break;
-      case ode_dFQ:
-        // Event-sensitivity d(F)/dq assignment lines (may be empty)
-        if (_es_dFQCode != NULL && _es_dFQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dFQCode);
-        }
-        break;
-      case ode_dLagJac:
-        // Event-sensitivity d(J[k][c])/dq assignment lines (may be empty)
-        if (_es_dLagJacCode != NULL && _es_dLagJacCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagJacCode);
-        }
-        break;
-      case ode_dLagQ:
-        // Event-sensitivity d(alag)/dq assignment lines (may be empty)
-        if (_es_dLagQCode != NULL && _es_dLagQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagQCode);
-        }
-        break;
-      case ode_dDurQ:
-        // Event-sensitivity d(dur)/dq assignment lines (may be empty)
-        if (_es_dDurQCode != NULL && _es_dDurQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dDurQCode);
+      default:
+        // event-sensitivity assignment lines (may be empty)
+        if (ode_is_es_dcode(show_ode)) {
+          const char *es = esCodeFor(show_ode);
+          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
         }
         break;
       }
     }
-    if (show_ode == ode_dydt){
+    if (rxgDevClose(show_ode)) {
+      // device code: rxg_pre()/rxg_dydt()/rxg_jac() are closed
+    } else if (show_ode == ode_dydt){
       sAppendN(&sbOut,  "  if (_rxDydtForceCb != NULL) _rxDydtForceCb(_neq, __t, __zzStateVar__, __DDtStateVar__);\n", 90);
       sAppendN(&sbOut,  "  (&_solveData->subjects[_cSub])->dadt_counter[0]++;\n}\n\n", 56);
     } else if (show_ode == ode_jac){
@@ -921,14 +1396,137 @@ void writeSb(sbuf *sbb, FILE *fp){
 }
 
 extern SEXP _goodFuns;
+void rxGoodFunsBuild(void);
+
+static inline int rxgIsIdChar(char c) {
+  return isalnum((unsigned char)c) || c == '_' || c == '.';
+}
+
+// is the identifier b[0..n) t, or time in any case?
+static inline int rxgIsTimeId(const char *b, size_t n) {
+  if (n == 1) return b[0] == 't';
+  if (n != 4) return 0;
+  return tolower((unsigned char)b[0]) == 't' && tolower((unsigned char)b[1]) == 'i' &&
+    tolower((unsigned char)b[2]) == 'm' && tolower((unsigned char)b[3]) == 'e';
+}
+
+// is the identifier b[0..n) one whose value moves with time: t/time,
+// linCmt*() or one of the NULL-terminated names fns?
+static inline int rxgIsTimeDepId(const char *b, size_t n, const char *const *fns) {
+  if (rxgIsTimeId(b, n)) return 1;
+  if (n >= 6 && strncmp(b, "linCmt", 6) == 0) return 1;
+  for (int k = 0; fns[k] != NULL; k++) {
+    if (strlen(fns[k]) == n && strncmp(b, fns[k], n) == 0) return 1;
+  }
+  return 0;
+}
+
+// 1 when the normalized model reads time: t/time, or a function whose value
+// moves with time between records (tad(), tafd(), transit(), delay(),
+// past(), linCmt()); rxModelVars()$flags["timeDep"]
+int rxgUsesTime(const char *s) {
+  static const char *const fns[] = {"tad", "tad0", "tafd", "tafd0", "transit",
+                                    "delay", "past", NULL};
+  const char *p = s;
+  while (*p) {
+    if (isalpha((unsigned char)*p) || *p == '_' || *p == '.') {
+      const char *b = p;
+      while (*p && rxgIsIdChar(*p)) p++;
+      if (rxgIsTimeDepId(b, (size_t)(p - b), fns)) return 1;
+    } else if (isdigit((unsigned char)*p)) {
+      while (*p && (isalnum((unsigned char)*p) || *p == '.')) p++;
+    } else {
+      p++;
+    }
+  }
+  return 0;
+}
+
+// Writes <c_file>l (eg model.cl): OpenCL C for rxg_dydt()/rxg_jac() for a
+// model whose flags["gpuSafe"] is 1.  nState counts the solved states only:
+// a cmt() without d/dt() (nlmixr2's endpoint compartments) comes after them
+// and is never integrated.
+static void writeRxgDevice(const char *cfile, const char *prefix,
+                           const char *libname, const char *pMd5,
+                           const char *libname2, int nState, int nLhs,
+                           int nPar, int gpuSafe) {
+  if (!gpuSafe) return;
+  sbuf path; sNull(&path); sIni(&path);
+  sAppend(&path, "%sl", cfile);
+  FILE *fp = fopen(path.s, "wb");
+  sFree(&path);
+  if (fp == NULL) return;
+  sbuf body; sNull(&body); sIni(&body);
+  _rxgDev = 1;
+  rxgPreClassify();
+  sbuf keyHdr; sNull(&keyHdr); sIni(&keyHdr);
+  if (_rxgNPre > 0) {
+    rxgPreOkFn(&body);
+    rxgPreKeyFns(&keyHdr, &body);
+    _rxgPreMode = 1;
+    sbOut.s[0] = '\0'; sbOut.o = 0;
+    codegen(ode_dydt, prefix, libname, pMd5, libname2);
+    sAppend(&body, "%s", sbOut.s);
+    _rxgPreMode = 0;
+  }
+  sbOut.s[0] = '\0'; sbOut.o = 0;
+  codegen(ode_dydt, prefix, libname, pMd5, libname2);
+  sAppend(&body, "%s", sbOut.s);
+  sbOut.s[0] = '\0'; sbOut.o = 0;
+  codegen(ode_jac, prefix, libname, pMd5, libname2);
+  sAppend(&body, "%s", sbOut.s);
+  _rxgDev = 0;
+  int nPre = _rxgNPre, nPreU = _rxgNPreU;
+  scInfoFree();
+  rxgPreReset();
+  sbOut.s[0] = '\0'; sbOut.o = 0;
+  sAppend(&sbOut, "// rxode2 device (OpenCL C) model code\n");
+  sAppend(&sbOut, "#define RXG_NEQ %d\n#define RXG_NLHS %d\n#define RXG_NPAR %d\n",
+          nState, nLhs, nPar);
+  sAppend(&sbOut, "#define RXG_NEQ1 %d\n#define RXG_NLHS1 %d\n#define RXG_NPAR1 %d\n",
+          nState > 0 ? nState : 1, nLhs > 0 ? nLhs : 1, nPar > 0 ? nPar : 1);
+  sAppend(&sbOut, "#define RXG_HAS_JAC %d\n", (found_jac == 1 && good_jac == 1) ? 1 : 0);
+  sAppend(&sbOut, "#define RXG_HAS_DELAY %d\n", tb.hasDelay ? 1 : 0);
+  sAppend(&sbOut, "#define RXG_NPRE %d\n#define RXG_NPREU %d\n%s", nPre, nPreU, keyHdr.s);
+  sFree(&keyHdr);
+  // delay() reads the history at t - T: time dependent too
+  sAppend(&sbOut, "#define RXG_TIME %d\n", (tb.hasDelay || rxgUsesTime(sbNrm.s)) ? 1 : 0);
+  if (tb.hasDelay) {
+    // the delay() history keeps only the states delay() reads: column of a
+    // state (RXG_DCOL) and state of a column (RXG_DSTATE)
+    int nd = 0;
+    sbuf dc, ds;
+    sNull(&dc); sIni(&dc);
+    sNull(&ds); sIni(&ds);
+    for (int k = 0; k < tb.de.n; k++) {
+      if ((tb.dprop[k] & propDelay) == 0) continue;
+      sAppend(&dc, "(i) == __DDT%d__ ? %d : ", k, nd);
+      sAppend(&ds, "(j) == %d ? __DDT%d__ : ", nd, k);
+      nd++;
+    }
+    sAppend(&sbOut, "#define RXG_NDLY %d\n#define RXG_DCOL(i) (%s-1)\n#define RXG_DSTATE(j) (%s0)\n",
+            nd, dc.s, ds.s);
+    sFree(&dc);
+    sFree(&ds);
+  }
+  sAppend(&sbOut, "%s", _rxgHdr.s);
+  sAppend(&sbOut, "%s", "#include \"rxode2gpu/rxg_model.h\"\n");
+  sAppend(&sbOut, "%s", body.s);
+  writeSb(&sbOut, fp);
+  fclose(fp);
+  sFree(&body);
+  sbOut.s[0] = '\0'; sbOut.o = 0;
+}
 
 SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
-                          SEXP pMd5, SEXP timeId, SEXP mvLast,
+                          SEXP pMd5, SEXP mvLast,
                           SEXP goodFuns, SEXP esDLagCode, SEXP esDFCode,
                           SEXP esDRateCode, SEXP esDDurCode, SEXP esD2FCode,
                           SEXP esD2LagCode, SEXP esD2RateCode, SEXP esD2DurCode,
                           SEXP esD3FCode, SEXP esDFQCode, SEXP esDLagJacCode,
-                          SEXP esDLagQCode, SEXP esDDurQCode) {
+                          SEXP esDLagQCode, SEXP esDDurQCode, SEXP esDMtCode) {
+  _rxgDev = 0; // host code, even after an error left the device mode set
+  rxgPreReset();
   // Event ("jump") sensitivities: the dLag/dF/dRate/dDur body lines are passed as
   // arguments (not a module global) so the setter and the codegen always run in
   // the same package instance -- the global channel was unreliable under
@@ -948,7 +1546,10 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   _es_dLagJacCode = _es_dup(esDLagJacCode);
   _es_dLagQCode = _es_dup(esDLagQCode);
   _es_dDurQCode = _es_dup(esDDurQCode);
+  _es_dMtCode = _es_dup(esDMtCode);
   _goodFuns = _rxode2parse_preserve(goodFuns);
+  rxGoodFunsBuild();
+  cslReset();
   if (!sbPm.o || !sbNrm.o){
     _rxode2parse_unprotect();
     err_trans("nothing in output queue to write");
@@ -964,14 +1565,14 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   fpIO = fopen(CHAR(STRING_ELT(c_file,0)), "wb");
   err_msg((intptr_t) fpIO, "error opening output c file\n", -2);
 
-  if (badMd5){
+  if (badMd5 || md5 == NULL){
     SET_STRING_ELT(VECTOR_ELT(mvLast, RxMv_md5), 0, Rf_mkChar(""));
   } else {
     SET_STRING_ELT(VECTOR_ELT(mvLast, RxMv_md5), 0, Rf_mkChar(md5));
   }
-  SET_STRING_ELT(VECTOR_ELT(mvLast, RxMv_model), 1, Rf_mkChar(me_code));
-  int pro = 0;
-  SEXP trans = PROTECT(VECTOR_ELT(mvLast, RxMv_trans)); pro++;
+  SET_STRING_ELT(VECTOR_ELT(mvLast, RxMv_model), 1, Rf_mkChar(me_code == NULL ? "" : me_code));
+  rxProtectGuard;
+  SEXP trans = rxP(VECTOR_ELT(mvLast, RxMv_trans));
   sbuf buf; sNull(&buf);
   sIni(&buf);
   if (strcmp(CHAR(STRING_ELT(trans, 0)), CHAR(STRING_ELT(libname, 0)))) {
@@ -1018,7 +1619,7 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
     SET_STRING_ELT(trans, 21, Rf_mkChar(buf.s)); // IndF
   }
   //sPrint(&_mv, "%s", CHAR(STRING_ELT(PROTECT(_rxode2_rxQs(mvLast)), 0))); pro++;
-  SEXP rawMV = PROTECT(_rxode2_rxQs(mvLast)); pro++;
+  SEXP rawMV = rxP(_rxode2_rxQs(mvLast));
   sPrint(&_mv,"   SEXP rw    = PROTECT(Rf_allocVector(RAWSXP, %d));pro++;\n", Rf_length(rawMV));
   unsigned char *raw = RAW(rawMV);
   sAppendN(&_mv, "    unsigned char r[]={", 23);
@@ -1036,11 +1637,13 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   //SET_STRING_ELT(tran, 0, Rf_mkChar());
   sFree(&sbOut);
   sIniTo(&sbOut, (int)((sbPm.sN)*5.3));
+  sFree(&_rxgHdr);
+  sIni(&_rxgHdr);
 
-  SEXP stateOrd = PROTECT(VECTOR_ELT(mvLast, RxMv_stateOrd)); pro++;
+  SEXP stateOrd = rxP(VECTOR_ELT(mvLast, RxMv_stateOrd));
   int nOrd = Rf_length(stateOrd);
   if (nOrd > 0) {
-    SEXP stateOrdNames = PROTECT(Rf_getAttrib(stateOrd, R_NamesSymbol)); pro++;
+    SEXP stateOrdNames = rxP(Rf_getAttrib(stateOrd, R_NamesSymbol));
     int *stateOrdInt = INTEGER(stateOrd);
     sAppend(&sbOut, "// Define translation state order for %d states\n", Rf_length(stateOrd));
     // Re-key the __DDT defines by each state's actual tb.de index, so that
@@ -1107,29 +1710,35 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
         }
       }
     }
+    sAppend(&_rxgHdr, "%s", sbOut.s);
     writeSb(&sbOut, fpIO);
     sbOut.o = 0;
   }
-  SEXP lhsOrd = PROTECT(VECTOR_ELT(mvLast, RxMv_lhsOrd)); pro++;
+  SEXP lhsOrd = rxP(VECTOR_ELT(mvLast, RxMv_lhsOrd));
   int  nLhs  =  Rf_length(lhsOrd);
   if (nLhs > 0) {
-    SEXP lhsOrdNames = PROTECT(Rf_getAttrib(lhsOrd, R_NamesSymbol)); pro++;
+    SEXP lhsOrdNames = rxP(Rf_getAttrib(lhsOrd, R_NamesSymbol));
     int *lhsOrdInt = INTEGER(lhsOrd);
     sAppend(&sbOut, "// Define %d LHS values\n", nLhs);
     for (int i = 0; i < nLhs; i++){
       sAppend(&sbOut, "#define _LHS_%d_ %d // %s\n", lhsOrdInt[i], i,
               CHAR(STRING_ELT(lhsOrdNames, i)));
     }
+    sAppend(&_rxgHdr, "%s", sbOut.s);
     writeSb(&sbOut, fpIO);
     sbOut.o = 0;
   }
-  UNPROTECT(pro);
+  int nPar = Rf_length(VECTOR_ELT(mvLast, RxMv_params));
+  int gpuSafe = INTEGER(VECTOR_ELT(mvLast, RxMv_flags))[RxMvFlag_gpuSafe];
+  rxUPAll();
+  cslSetup();
   // show_ode = 1 dydt
   // show_ode = 2 Jacobian
   // show_ode = 3 Ini statement
   // show_ode = 0 LHS
   // show_ode = 5 functional bioavailibility
   // show_ode = 6 functional rate
+  scCgSetup(); // the subject-level units, before the header uses them
   gCode(1); // d/dt()
   gCode(2); // jac
   gCode(3); // ini()
@@ -1142,6 +1751,11 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(10); //mat
   gCode(11); //matF
   gCode(ode_past); // non-constant delay() pre-history _rxPast()
+  // _rxSubjConst(), the subject-level values (codegenSubjConst.h)
+  (&sbOut)->s[0] = '\0';
+  (&sbOut)->o = 0;
+  scCgWriteFn();
+  writeSb(&sbOut, fpIO);
   gCode(ode_dLag); // event-sensitivity d(alag)/dp
   gCode(ode_dF);   // event-sensitivity d(F)/dp
   gCode(ode_dRate);// event-sensitivity d(rate)/dp
@@ -1152,14 +1766,23 @@ SEXP _rxode2_codegen(SEXP c_file, SEXP prefix, SEXP libname,
   gCode(ode_d2Dur);  // second-order event-sensitivity d2(dur)/dp/dq
   gCode(ode_d3F);    // third-order event-sensitivity d3(F)/dp/dq/dr
   gCode(ode_dFQ);    // event-sensitivity d(F)/dq (Phase H1 dtau/lag row)
-  gCode(ode_dLagJac);// event-sensitivity d(J[k][c])/dq (Phase H1 dtau/lag row)
+  gCode(ode_dLagJac);// event-sensitivity d(f_k)/dq (Phase H1 dtau/lag row)
   gCode(ode_dLagQ);  // event-sensitivity d(alag)/dq (Phase H1 dtau/lag row guard)
   gCode(ode_dDurQ);  // event-sensitivity d(dur)/dq (modeled-DUR continuous-forcing 2nd order)
+  gCode(ode_dMt);    // event-sensitivity moving mtime() tables
+  _rxCrossState = VECTOR_ELT(mvLast, RxMv_state);
+  _rxCrossNlhs = Rf_length(VECTOR_ELT(mvLast, RxMv_lhs));
   gCode(4); // Registration
+  _rxCrossState = NULL;
+  scCgFree();
   writeFooter(); // undef
   fclose(fpIO);
+  writeRxgDevice(CHAR(STRING_ELT(c_file,0)), CHAR(STRING_ELT(prefix,0)),
+                 CHAR(STRING_ELT(libname, 0)), CHAR(STRING_ELT(pMd5,0)),
+                 CHAR(STRING_ELT(libname, 1)), nOrd - tb.nExtra, nLhs, nPar, gpuSafe);
   parseFree(0);
   reset();
   _es_freeCode(); // event-sensitivity code is single-use per model
+  cslReset();
   return R_NilValue;
 }

@@ -8,7 +8,8 @@
 #include <R.h>
 #include <Rinternals.h>
 
-void RSprintf(const char *format, ...);
+#include "rxPrintfFormat.h"
+void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 #include "solveWarn.h"
 
 /*
@@ -165,6 +166,10 @@ tam@wri.com
 	return ctx->state; \
 }
 
+/* An intdy() failure (tout outside the last step; intdy() pushes its
+   reason) is a hard failure, as in hardfailure(): the state at tout was
+   never computed, so returning success would pass the last step's state on
+   as tout's. */
 #define intdyreturn() \
 { \
 	int iflag = intdy(ctx, tout, 0, y);  \
@@ -173,6 +178,8 @@ tam@wri.com
 		for (i = 1; i <= neq; i++) \
 			y[i] = _rxC(yh)[1][i]; \
 		*t = _rxC(tn); \
+		ctx->state = -3; \
+		return ctx->state; \
 	} \
 	*t = tout; \
 	ctx->state = 2; \
@@ -187,8 +194,6 @@ static int check_opt(struct lsoda_context_t * ctx, struct lsoda_opt_t * opt) {
 	if (ctx->state == 0) ctx->state = 1;
 	if (ctx->state == 1) {
 		opt->h0 = 0.;
-		opt->mxordn = mord[1];
-		opt->mxords = mord[2];
 	}
 
 	if (ctx->neq <= 0) {
@@ -594,6 +599,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		if (ctx->state == 1) {
 			_rxC(meth) = 1;
 			_rxC(tn) = *t;
+			_rxC(nslast) = _rxC(nst); /* restart: maxsteps counts per call, as ODEPACK */
 			_rxC(tsw) = *t;
 			if (itask == 4 || itask == 5) {
 				tcrit = opt->tcrit;
@@ -696,7 +702,9 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 		   and is to check stop conditions before taking a step.
 		 */
 		if (ctx->state == 2 || ctx->state == 3) {
-			jstart = 1;
+			/* Fortran LSODA keeps JSTART in common: a switch decided on the last step of the previous call stays
+			   pending (-1), and state 3 keeps the -1 set above */
+			if (ctx->state == 2) jstart = _rxC(meth) != _rxC(mused) ? -1 : 1;
 			_rxC(nslast) = _rxC(nst);
 			switch (itask) {
 				case 1:
@@ -741,7 +749,8 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 					if ((tnext - tcrit) * _rxC(h) <= 0.)
 						break;
 					_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
-					if (ctx->state == 2)
+					/* -1 (pending switch or state 3) already rescales the history for the new h */
+					if (ctx->state == 2 && jstart >= 0)
 						jstart = -2;
 					break;
 			}		/* end switch   */
@@ -815,6 +824,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 				/* discrete-adjoint: record this accepted step's linearisation
 				   point (tn, converged y=yh[1]) + metadata (hu, nqu, el). */
 				if (ctx->common->adjPush) ctx->common->adjPush(ctx);
+				if (ctx->common->stepPush) ctx->common->stepPush(ctx);
 				if (_rxC(meth) != _rxC(mused)) {
 					_rxC(tsw) = _rxC(tn);
 					jstart = -1;
@@ -869,7 +879,7 @@ int lsoda(struct lsoda_context_t * ctx, double *y, double *t, double tout) {
 						if ((tnext - tcrit) * _rxC(h) <= 0.)
 							continue;
 						_rxC(h) = (tcrit - _rxC(tn)) * (1. - 4. * ETA);
-						jstart = -2;
+						if (jstart >= 0) jstart = -2; /* keep a switch decided on this step */
 						continue;
 					}
 				}	/* end if ( itask == 4 )   */

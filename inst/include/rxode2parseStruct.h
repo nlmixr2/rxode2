@@ -187,6 +187,15 @@ typedef struct {
      kernel evaluation per origin per step, so a model that cannot use it
      pays nothing.  Superset of linCmtLagMask. */
   int    linCmtOriginMask;
+  /* linCmt() carry states (rxode2lincmt's linCmtB which1 = -5/-6/-7): the
+     last numLinCarry states, after the linCmt() sensitivities, so
+     linOffset and every integrator's ODE count leave them out like the
+     rest of the linCmt() block.  Appended for downstream binaries. */
+  int    numLinCarry;
+  /* discrete adjoint: lhs index where the d(initial condition)/dtheta block
+     starts (k*np+p); -1 if no initial condition depends on a calcSens
+     parameter.  Appended last so every earlier field keeps its offset. */
+  int    adjDx0Off;
 } rx_solving_options;
 
 
@@ -461,13 +470,13 @@ struct rx_solving_options_ind_s {
   long int autoStiffNonsti; /* clean verdicts since the last stiff one */
   long int autoStiffNaccpt; /* accepted steps across the subject's intervals */
   int      autoBackoff;     /* re-probe wait multiplier while on the secondary */
-  // linCmtB()'s per-INDIVIDUAL carried state (src/linCmt.cpp): the theta-keyed
+  // linCmtB()'s per-INDIVIDUAL carried state (rxode2lincmt's linCmt.cpp): the theta-keyed
   // window of hoisted closed-form constants and the last-row value memo.  Both
   // are state whose value ACROSS calls is the whole point, so they belong to
   // the individual rather than to whichever thread happens to be running it --
   // owned by a thread they had to be keyed on the subject id and were thrown
   // away whenever another individual landed on the same slot.  Pure scratch
-  // (the Eigen work matrices and the kernel object) stays per thread; only the
+  // (the kernel work matrices and object, in rxode2lincmt) stays per thread; only the
   // carried state is here.
   //
   // Opaque on purpose: this is a C header and the state holds C++ members.
@@ -518,7 +527,131 @@ struct rx_solving_options_ind_s {
   double *linCmtOriginHist;   /* flat idx-indexed origin history, or NULL when unused */
   int     linCmtOriginHistCap; /* capacity in idx slots */
   int     linCmtOriginHistW;   /* doubles per idx slot (m*RX_LINCMT_ORIGIN_MAX) */
+  // Fixed rate/duration infusion pairing recorded by etTrans(): infPair[i] is
+  // the offset from record i to the record that starts/stops the same
+  // infusion, 0 when none is recorded.  NULL unless the start/stop scans would
+  // pair this subject's infusions wrongly (nlmixr2/rxode2#1348).  Covers the
+  // first n_all_times_orig records; pushed doses are never recorded here.
+  int    *infPair;
+  // Nonzero for a record that is not a data record (an addl repeat or a record
+  // a dose expands to), recorded by etTrans() only for a model whose PK-type
+  // statements read `time`, whose f()/alag()/rate()/dur() may, or that has
+  // modeled rates or durations; NULL otherwise.  _rxPkTime() skips these with
+  // rxControl(nonmem = TRUE) (rxode2#1429).  2 marks the dose of an addl
+  // repeat, for _rxDoseTime(), and 2 + n one whose dose record is n records
+  // back, for _rxLagTime() (rxode2#1583).  Covers the first n_all_times_orig
+  // records.
+  int    *pkSkip;
+  // delay() pre-history: this subject's evaluated initial state (after the
+  // x(0) <- expr assignments, before any dose), captured by iniSubject() for a
+  // delay() model so a parameter or computed x(0) is honored (rxode2#1441).
+  // Kept after the solve for the output pass; freed in rxFreeInd().
+  double *delayIni;
+  int     delayIniCap; /* allocated length of delayIni */
+  int     delayIniN;   /* valid entries; 0 = use op->inits */
+  // Steady-state delay() history (rxode2#1447): while handleSS() iterates a
+  // delay() model each sub-solve records history on a continuous virtual
+  // clock; delayTOff (virtual - solver time) is added to every delay() lookup
+  // and every recorded step.  0 outside the steady-state solve.
+  double  delayTOff;
+  double  delaySSClock; /* virtual time reached by the steady-state solve */
+  int     delaySS;      /* 1 while handleSS() records delay() history */
+  double  delaySSii;    /* dosing interval of that steady state (0 = constant) */
+  double  delayMaxT;    /* largest delay duration seen */
+  // Fixed-duration infusions in progress: (stop record, rate its start added,
+  // then the rate's forward sensitivities) entries, so the stop removes what
+  // its start added rather than re-evaluating a state-dependent f()
+  // (rxode2#1568).  Owned by the subject, freed in rxFreeInd().
+  double *infDurOn;
+  int     infDurOnCap; /* allocated doubles in infDurOn */
+  int     infDurOnN;   /* entries in use */
+  // 1 + the sorted position of the record whose covariates a time-based
+  // covariate update reads, whatever time it is at (0 = match by time):
+  // getAmtAtRecord() reads f() at a record's data time with its covariates.
+  int     recCovPos;
+  // For a record a dose row expands to (a steady-state companion, an
+  // infusion's stop), the offset to the record standing in for that dose row
+  // (negative), recorded by etTrans(); 0 for every other record, NULL when
+  // there are none.  The record-based covariate reads of such a record read
+  // its dose row.  Covers the first n_all_times_orig records.
+  int    *doseRow;
+  // Solve row of the linCmt() carry in use (the record last advanced by
+  // linCmtB which1 = -5), -1 before any; reset in iniSubject().  The carry
+  // itself is in ind->solve (op->numLinCarry).
+  int     linCmtCarryRow;
+  // For an addl repeat that does not keep its covariates (addlKeepsCov =
+  // FALSE), the offset from the repeat to the record of the dose it repeats
+  // (negative), recorded by etTrans(); 0 for every other record, NULL when
+  // there are none.  getLag() evaluates a repeat's alag() with that record's
+  // nocb covariates, as NONMEM does for ALAG1.  Covers the first
+  // n_all_times_orig records.
+  int    *addlParent;
+  // While getLag() evaluates an addl repeat's alag(): 1 + the sorted position
+  // of the dose record it repeats, whose covariates a nocb covariate is read
+  // at; 0 otherwise.
+  int    lagParent;
+  // Values of the model lines computed once per subject (#1726): the solving
+  // thread's slice of gsolve, set with the other per-thread pointers; NULL when
+  // the model has none.  subjConstN doubles.
+  double *subjConst;
+  int     subjConstN;
+  // A block the caller gave this individual for the model it runs next
+  // (rxSetIndCache: nlmixr2est's ODE pool models each have their own); used
+  // in place of the thread's slice from the next subject initialization on.
+  double *subjConstUser;
+  int     subjConstUserN;
+  // The int header of the block (RX_SC_IHEAD ints: the subject it was filled
+  // for + 1, 0 = not filled; the step covariates compared per call), from the
+  // end of the gon arena, or the caller's.
+  int    *subjConstI;
+  int    *subjConstUserI;
+  // Bumped by every subject initialization and rxSubjConstClear(): a block
+  // filled before the latest one is stale for every model, so each pool
+  // model's own block is invalidated without the caller tracking them.
+  int     subjConstEpoch;
+  // 1 + the rx_get_thread() slot of the thread this subject was last set up
+  // on (_setIndPointersByThread()), 0 = none: code called per record (eg
+  // linCmt()) can index its per-thread pools without a thread-local read.
+  int     solveThread;
+  // Covariates (the first 64) found to hold one value in every record of this
+  // subject, scanned on first use by _update_par_ptr() and cleared by every
+  // subject initialization: covSeen = scanned, covSame = constant.
+  unsigned long long covSeen;
+  unsigned long long covSame;
+  // Extended solve-error reasons (rxExtErr* bits, rxode2dataErr.h); set with
+  // rxErrSetExt(), which also sets err's rxErrExt bit, and cleared with err.
+  int    errExt;
+  // In-model random draws (rxnorm() ...) made while solving, kept so the
+  // output pass reuses them (rxode2#1812).  drawTape is opaque (C++ state in
+  // src/rxthreefry.cpp), freed in rxFreeInd(); drawKey names the record and
+  // context being evaluated (0 = none, see src/rxDrawTape.h) and drawPos the
+  // next draw within it.
+  void   *drawTape;
+  int    drawKey;
+  int    drawPos;
+  // Event ("jump") sensitivities: the dose-time sensitivities tlast()/tfirst()
+  // (tad()/tafd()) read in the sensitivity right-hand side as _rxTlS(i), set
+  // at each dose (handle_evid) and reset in iniSubject().  Owned by the
+  // subject, freed in rxFreeInd().
+  double *esTlS;
+  int     esTlSCap;    /* allocated doubles in esTlS */
+  int     esTlUsed;    /* set by the right-hand side when it reads esTlS */
+  // The subject's evaluated linCmt() initial amounts (cmt(0), which may
+  // depend on its parameters and covariates): the linCmt() block of the
+  // state right after u_inis() and before any dose, set in iniSubject() and
+  // again at an EVID 3 reset.  rxode2lincmt keeps them out of the per-origin
+  // decomposition (linCmtB which1 = -9/-10/-11).
+  double  linCmtIni[RX_LINCMT_ORIGIN_MAX];
+  // tend(): the largest time among the subject's records as given (addl
+  // repeats included; pushed doses, modeled infusion stops and mtime records
+  // excluded), set in iniSubject() on the solve pass; NA with no records.
+  double  tend;
 };
+
+// rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
+// checks in R/rxsolve.R): one finite-difference scale per linCmt() parameter,
+// p1, v1, p2, p3, p4, p5, ka; 0 is no scaling
+#define RX_LINCMT_SCALE_N 7
 
 typedef struct rx_solve_s {
   rx_solving_options_ind *subjects;
@@ -596,7 +729,7 @@ typedef struct rx_solve_s {
 
   double linCmtShiErr;
   int linCmtShiMax;
-  double *linCmtScale;
+  double *linCmtScale; // RX_LINCMT_SCALE_N entries
 
   int linCmtHcmt; // linear compartments used for H optimization
   int linCmtHmeanI; // Type of sum for each individual time point
@@ -623,7 +756,42 @@ typedef struct rx_solve_s {
   int ssInfDurAbort;
   int *splitBolus;
   int splitBolusN;
+  int *splitInfusionBolus;
+  int splitInfusionBolusN;
+  int *splitBolusInfusion;
+  int splitBolusInfusionN;
   rx_fn_pointers fns;
+  // rxControl(nonmem=TRUE): PK-type statements read the record time
+  // (_rxPkTime(), rxode2#1429)
+  int nonmem;
+  // rxControl(addlKeepsCov=TRUE): a dose moved by alag() carries its record's
+  // covariates; otherwise they are imputed at its actual dosing time (#1584)
+  int addlKeepsCov;
+  // hidden knots (evid 8) at lagged doses' record times, counted in nobs
+  int nknot;
+  // rxControl(rateAtDoseTime=TRUE): a modeled rate keeps the value read at its
+  // dose; otherwise it is re-read at each data record (rxode2#1586)
+  int rateAtDoseTime;
+  // rxControl(durAtDoseTime=TRUE): the same for a modeled duration
+  int durAtDoseTime;
+  // rxControl(doseAtRecord=TRUE): a dose's f(), alag(), rate() and dur(), and
+  // the covariates of the records it expands to, are read at its own data
+  // record, as NONMEM reads them; otherwise each record reads its own
+  int doseAtRecord;
+  // rxControl(addlCovAtTime=TRUE): an addl repeat that does not keep its
+  // covariates reads a record at its own time (the value in effect then);
+  // otherwise only the records before it, as NONMEM does
+  int addlCovAtTime;
+  // doubles per thread kept for the subject-level values (#1726): the solved
+  // model's, or the sum of every model registered in the pool
+  int nSubjConst;
+  // this solve's generation: a model reads its slice only when it was given
+  // its offset for this generation (rxSubjConstSetup)
+  int subjConstGen;
+  // per parameter, for this solve: 0 holds for the subject, 1 a step-
+  // interpolated (locf, nocb, midpoint) time-varying covariate, 2 changes at
+  // every call (a smooth covariate or a residual variable drawn per record)
+  int *subjConstParKind;
 } rx_solve;
 
 typedef void (*rxode2_assignFuns2_t)(rx_solve, rx_solving_options, t_F, t_LAG, t_RATE, t_DUR,t_calc_mtime, t_ME, t_IndF, t_getTime, t_locateTimeIndex, t_handle_evidL,t_getDur);

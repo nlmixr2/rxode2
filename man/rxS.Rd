@@ -4,18 +4,39 @@
 \alias{rxS}
 \title{Load a model into a symengine environment}
 \usage{
-rxS(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame())
+rxS(
+  x,
+  doConst = TRUE,
+  promoteLinSens = FALSE,
+  envir = parent.frame(),
+  pkTime = FALSE,
+  timeSwitch = FALSE
+)
 }
 \arguments{
 \item{x}{rxode2 object}
 
-\item{doConst}{Load constants into the environment as well.}
+\item{doConst}{Load constants into the environment as well; a character
+vector loads every constant except the named ones.}
 
 \item{promoteLinSens}{Promote solved linear compartment systems to
 sensitivity-based solutions.}
 
 \item{envir}{default is \code{NULL}; Environment to put symengine
 variables in.}
+
+\item{pkTime}{When \code{TRUE}, \code{time} in statements that do not depend on a
+state is loaded as \code{rx_time_pk}, defined by \code{rx_time_pk~t} in \code{..lhs0},
+so it stays separate from the \code{time} in \code{d/dt()} after those statements
+are inlined; \code{rxSolve(..., nonmem = TRUE)} then reads it as the record
+time.  Only for callers that write \code{..lhs0} into the model they build.}
+
+\item{timeSwitch}{When \code{TRUE}, a comparison of time with an expression of
+the parameters (\code{t >= exp(ltsw)}) is loaded as a comparison with an
+internal variable \verb{rx_tsw_<k>_} holding that expression, so a sensitivity
+model can declare it \code{mtime()} and add the exact jump at the switch (see
+\code{.rxTimeSwitchLines()}).  \code{"check"} only records such comparisons.  Only
+for callers that write those declarations into the model they build.}
 }
 \value{
 rxode2/symengine environment
@@ -23,6 +44,27 @@ rxode2/symengine environment
 \description{
 Load a model into a symengine environment
 }
+\examples{
+\donttest{
+pk <- function() {
+  model({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+  })
+}
+s <- rxS(pk)
+# the d/dt() lines as loaded
+s$..ddt
+# each derivative is a symengine expression; differentiate it in the env
+with(s, D(rx__d_dt_central__, ka))
+}
+}
+\seealso{
+Other Symbolic tools:
+\code{\link[=rxSymEngineCacheReset]{rxSymEngineCacheReset()}},
+\code{\link[=rxToSE]{rxToSE()}}
+}
 \author{
 Matthew Fidler
 }
+\concept{Symbolic tools}

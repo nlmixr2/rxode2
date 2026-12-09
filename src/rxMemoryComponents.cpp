@@ -6,8 +6,12 @@
 #include <RcppArmadillo.h>
 #include <cstring>
 #include "../inst/include/rxode2.h"       /* rxLlikSaveSize; pulls in rxode2parseStruct.h */
+#include "invCdfMemo.h"
 #include "../inst/include/rxMemoryCalc.h" /* rx_mem_layout, rxFillMemLayout()             */
 #include "rx2api.h"                       /* getSolvingOptionsInd(), getIndNallTimes()    */
+#include "rxDrawTape.h"                       /* rxDrawTapeBytes()                            */
+#include "gpu_opencl.h"                 /* RXG_D_*, rxGpuHostBytes(), rxGpuClBytes()   */
+#include "crossState.h"                 /* rxCrossState                                */
 
 extern "C" rx_solve *getRxSolve_(void);
 
@@ -123,6 +127,9 @@ NumericVector rxMemoryComponents_(
   /* Byte counts for allocations outside gsolve/gon */
   double b_gall_times  = 5.0  * nallTotal * sizeof(double);
   double b_gevid       = 3.0  * nallTotal * sizeof(int);
+  /* the per-record links etTrans() may attach (infPair, pkSkip, doseRow,
+     addlParent): nallTotal ints each, a bound since each is optional */
+  double b_gRecordLinks = 4.0 * nallTotal * sizeof(int);
   double b_gcov        = (double)ncov * nallTotal * sizeof(double);
   /* gpars is calloc'd at npars*max2(nsub, nPopPar) and inds_global at
      nPopPar, where nPopPar = nsub*nsim -- both are sized by the TOTAL
@@ -141,6 +148,13 @@ NumericVector rxMemoryComponents_(
      the per-thread infusion buffers themselves */
   double b_gInfRate    = (double)cores * (neq + extraCmt) * sizeof(double) +
     (double)cores * (sizeof(double*) + sizeof(int));
+  /* extraDosing (allocExtraDosing() in src/extraDosing.h): per thread, six
+     counters, six pointer-table slots and the evid_() push pools of
+     EVID_EXTRA_SIZE records (four int and two double arrays).  A pool that
+     fills grows by realloc during the solve; that growth is not counted. */
+  double b_extraDosing = (double)cores * (6.0 * sizeof(int) + 6.0 * sizeof(void*) +
+                                          EVID_EXTRA_SIZE * (4.0 * sizeof(int) + 2.0 * sizeof(double))) +
+    6.0 * sizeof(void*);
   /* gSampleCov: only when rxControl(resample=) asks for it */
   double b_gSampleCov  = sample ? (double)ncov * nsub * nsim * sizeof(int) : 0.0;
   /* geta_pre_alloc (rxPreGenEta in src/rxthreefry.cpp): every individual's eta
@@ -235,6 +249,7 @@ NumericVector rxMemoryComponents_(
     Named("gon")           = (double)_mem.gon_total    * sizeof(int),
     Named("gall_times")    = b_gall_times,
     Named("gevid")         = b_gevid,
+    Named("gRecordLinks")  = b_gRecordLinks,
     Named("gcov")          = b_gcov,
     Named("gpars")         = b_gpars,
     Named("gomega")        = b_gomega,
@@ -247,13 +262,182 @@ NumericVector rxMemoryComponents_(
     Named("indLinWork")    = b_indLinWork,
     Named("indOwnAlloc")   = b_indOwn,
     Named("gSampleCov")    = b_gSampleCov,
+    Named("extraDosing")   = b_extraDosing,
     Named("gEtaPre")       = b_gEtaPre,
     Named("delayHist")     = b_delayHist,
     Named("linCmtRateHist")= b_linRateHist,
     Named("sizeofInd")    = (double)sizeof(rx_solving_options_ind),
-    Named("rxLlikSaveSize")= (double)rxLlikSaveSize);
+    Named("rxLlikSaveSize")= (double)rxLlikSaveSize,
+    // Per-thread memo for the root-finding inverse CDFs (gammapInv, ibetaInv,
+    // studentTInv, ...).  Sized by the PARSER from what the model calls, so this
+    // is the exact cost, not a nominal one; a model calling none pays only the
+    // small default.
+    Named("invCdfMemo")    = rxInvCdfMemoBytes(cores));
 
   return out;
+}
+
+//' Report the byte sizes of an adjoint method's backward-work arena
+//'
+//' The arena that \code{rxSolve()} adds at the end of \code{gsolve} for an
+//' adjoint expansion: one slice per thread of \code{rxAdjWorkPerThread()}
+//' doubles (\code{inst/include/rxMemoryCalc.h}), the layout
+//' \code{src/rxData.cpp} carves.  Not counted: the per-period Jacobian tapes,
+//' sized by the recorded period's steps, which take the heap.  Also reports
+//' \code{adjointSsState}, the per-thread heap copy of the state right after a
+//' steady-state dose (\code{neq} doubles per thread), and \code{adjointSweep}, the
+//' seeded sweep's per-thread state copies and work (0: a downstream caller turns
+//' them on and they do not scale with the solve).
+//'
+//' @param neq Number of ODE states (\code{op->neq}).
+//' @param nBase Number of base (non-adjoint) states (\code{op->adjNbase}).
+//' @param np Number of sensitivity parameters (\code{op->adjNp}).
+//' @param cores Number of parallel OMP threads.
+//' @param maxAllTimes Maximum events for any single subject.
+//' @return Named numeric vector with \code{adjointWork},
+//'   \code{adjointSsState} and \code{adjointSweep} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes) {
+  const double per = (double)rxAdjWorkPerThread(neq, nBase, np, (int)maxAllTimes);
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("adjointWork") = nc * per * sizeof(double),
+                               Named("adjointSsState") = nc * (double)neq * sizeof(double),
+                               Named("adjointSweep") = 0.0);
+}
+
+//' Report the bytes of ros4's per-thread stepper scratch
+//'
+//' \code{rxRosenbrock4} (\code{src/ros4block.h}), used when ros4 is the method
+//' or the stiff secondary of a composite (\code{"dop853+ros4"}): per thread,
+//' two live steppers (the controller's and the copy the adaptive driver or the
+//' dense stepper holds), each with the neq x neq Jacobian, 13 neq-vectors and
+//' the permutation, plus the block solve's bn x bn LU (bn <= neq/2) and the
+//' entries left of the diagonal blocks (at most neq^2/2, a double and an index
+//' each).
+//'
+//' @param neq Number of ODE states, sensitivities included.
+//' @param cores Number of parallel OMP threads.
+//' @return Named numeric vector with \code{ros4Work} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryRos4Components_(int neq, int cores) {
+  const double dneq = (double) neq;
+  const double perStepper = dneq * dneq * sizeof(double) +
+    13.0 * dneq * sizeof(double) + dneq * sizeof(size_t) +
+    0.25 * dneq * dneq * sizeof(double) + 2.0 * dneq * sizeof(size_t) +
+    0.5 * dneq * dneq * (sizeof(double) + sizeof(size_t));
+  const double nc = (double)(cores > 0 ? cores : 1);
+  return NumericVector::create(Named("ros4Work") = nc * 2.0 * perStepper);
+}
+
+//' Report the byte sizes of the spline/pchip covariate knot buffers
+//'
+//' The knot times, values and derivatives (doubles) and knot counts (ints)
+//' that \code{rxSplineCovSetup()} (\code{src/approx.cpp}) lays out like
+//' \code{gcov}, one block per distinct covariate pointer.
+//'
+//' @param ncov Number of time-varying covariates.
+//' @param nallTotal Total events of one simulation across subjects.
+//' @return Named numeric vector with \code{splineCov} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal) {
+  return NumericVector::create(Named("splineCov") = static_cast<double>(ncov) * nallTotal *
+                               (3.0 * sizeof(double) + sizeof(int)));
+}
+
+//' Report the bytes of the per-subject random-draw tapes
+//'
+//' A model that makes random draws (\code{rxnorm()} ...) keeps each subject's
+//' solve-pass draws for the output pass (rxode2#1812), sized by
+//' \code{rxDrawTapeBytes()} in \code{src/rxthreefry.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nallTotal Records of one simulation.
+//' @return Named numeric vector with \code{drawTape} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal) {
+  return NumericVector::create(Named("drawTape") =
+                               rxDrawTapeBytes((double)nsub * nsim, nallTotal * nsim));
+}
+
+//' Report the bytes of the per-subject crossTime()/crossValue() state
+//'
+//' One \code{rxCrossState} per subject, simulation and crossing, sized by
+//' \code{rxCrossAlloc()} in \code{src/cross.cpp}.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nCross Crossing call sites of the model.
+//' @return Named numeric vector with \code{crossState} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross) {
+  return NumericVector::create(Named("crossState") =
+                               (double)nsub * (nsim > 0 ? nsim : 1) * nCross * sizeof(rxCrossState));
+}
+
+//' Report the bytes of the subject-level values region of gsolve
+//'
+//' The values of the model lines computed once per subject (#1726) take
+//' \code{nSubjConst} doubles per thread at the end of gsolve
+//' (\code{rxMemLayoutSubjConst()}), on top of what \code{rxMemoryComponents_()}
+//' reports.
+//'
+//' @param nSubjConst Doubles per thread (the model's \code{subjConst} flag).
+//' @param cores Number of parallel OMP threads.
+//' @param npars Number of model parameters.
+//' @return Named numeric vector with \code{subjConst} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemorySubjConstComponents_(int nSubjConst, int cores, int npars) {
+  rx_mem_layout _mem;
+  _mem.gsolve_total = 0;
+  _mem.gon_total = 0;
+  rxMemLayoutSubjConst(&_mem, nSubjConst, cores, npars);
+  return NumericVector::create(Named("subjConst") = (double)_mem.n12 * sizeof(double) +
+                               (double)_mem.n12i * sizeof(int));
+}
+
+//' Report the byte sizes of a GPU method's solve allocations
+//'
+//' The GPU methods (codes 110-114) allocate per slot (\code{gpuBatch}
+//' subjects in flight), not per subject, on top of what
+//' \code{rxMemoryComponents_()} reports.  Values come from the same layout
+//' the solve allocates with (\code{rxGpuHostBytes()} in
+//' \code{src/gpu_solve.cpp}, \code{rxGpuClBytes()} in
+//' \code{src/gpu_opencl.c}).
+//'
+//' @param dims  The run layout (\code{RXG_D_*}, \code{src/gpu_opencl.h});
+//'   \code{dims[1]} is the number of slots.
+//' @param single 1 for single-precision device buffers.
+//' @param opencl 1 for the OpenCL backend, 0 for the CPU backend.
+//' @param threads The OpenMP threads of the host work.
+//' @return Named numeric vector of bytes: \code{gpuHostWork},
+//'   \code{gpuHostState}, \code{gpuSlotWork}, \code{gpuTimeline} and
+//'   \code{gpuStage} on the host,
+//'   \code{gpuDevice} on the device (not host RAM); attribute
+//'   \code{gpuDeviceMaxBuffer} is the largest single device buffer.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryGpuComponents_(IntegerVector dims, int single, int opencl, int threads) {
+  if (dims.size() != RXG_D_N) Rcpp::stop("dims must have %d values", (int)RXG_D_N);
+  double host[4] = {0.0, 0.0, 0.0, 0.0}, cl[3] = {0.0, 0.0, 0.0};
+  rxGpuHostBytes(dims.begin(), opencl, threads < 1 ? 1 : threads, host);
+  if (opencl) rxGpuClBytes(dims.begin(), single, cl);
+  NumericVector ret = NumericVector::create(
+    Named("gpuHostWork")  = host[0],
+    Named("gpuHostState") = host[1],
+    Named("gpuSlotWork")  = host[2],
+    Named("gpuTimeline")  = host[3],
+    Named("gpuStage")     = cl[1],
+    Named("gpuDevice")    = cl[0]);
+  // the largest single device buffer (CL_DEVICE_MAX_MEM_ALLOC_SIZE bounds it)
+  ret.attr("gpuDeviceMaxBuffer") = cl[2];
+  return ret;
 }
 
 // Per-subject record counts read through the ABI, plus the two strides.

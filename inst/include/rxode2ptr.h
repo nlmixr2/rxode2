@@ -49,6 +49,21 @@ extern "C" {
   extern rxNormEng_t rxNormEng;
   typedef double (*rxUnifEng_t)(double low, double hi);
   extern rxUnifEng_t rxUnifEng;
+  // Multivariate t (truncated by Botev and L'Ecuyer 2015 tilting): rxRmvtSetup()
+  // solves the tilting once into *handle (sigma column-major d x d, the upper
+  // Cholesky factor when isChol; NULL mu/lower/upper mean 0/-Inf/Inf; truncation
+  // needs a finite nu >= 1).  rxRmvtDraw() writes n draws column-major (n x d)
+  // from the current thread's engine (setRxThreadId() + setSeedEng1() as for
+  // rxNormEng()); threads may share one handle.  Both return an RXMVT_* status
+  // (rxode2.h).  Free with rxRmvtFree().
+  typedef SEXP (*_rxode2_rxRmvtSEXP_t)(SEXP nS, SEXP muS, SEXP sigmaS, SEXP dfS, SEXP lowerS, SEXP upperS, SEXP ncoresS, SEXP isCholS, SEXP keepNamesS, SEXP aS, SEXP tolS, SEXP nlTolS, SEXP nlMaxiterS);
+  extern _rxode2_rxRmvtSEXP_t _rxode2_rxRmvtSEXP_;
+  typedef int (*rxRmvtSetup_t)(void **handle, int d, const double *mu, const double *sigma, int isChol, const double *lower, const double *upper, double nu, double a, double tol, double nlTol, int nlMaxiter);
+  extern rxRmvtSetup_t rxRmvtSetup;
+  typedef int (*rxRmvtDraw_t)(void *handle, double *out, int n);
+  extern rxRmvtDraw_t rxRmvtDraw;
+  typedef void (*rxRmvtFree_t)(void *handle);
+  extern rxRmvtFree_t rxRmvtFree;
   // Per-observation CMT.  Returns 1 when the model has no CMT covariate (every
   // observation is compartment 1) but NA_INTEGER when the covariate is present and
   // this row's value is missing -- so "no compartment recorded" is distinguishable
@@ -287,6 +302,125 @@ extern "C" {
   typedef void (*setIndMixest_t)(rx_solving_options_ind* ind, int mixest);
   extern setIndMixest_t setIndMixest;
 
+  // A subject's newind (the model's `newind`): 1 at its first record, 2 after.
+  // A walk over the records with calc_lhs sets it before each, as rxode2's does.
+  typedef void (*setIndNewind_t)(rx_solving_options_ind* ind, int newind);
+  extern setIndNewind_t setIndNewind;
+
+  // The record walk rxSolve()'s data frame is built with (RXDF_* in rxode2.h).
+  // rxDfWalkInit(NULL, 0, ...) gives the state size; a caller-owned buffer that
+  // large is then set up for one subject (returns 1, or 0 if too small), and
+  // rxDfWalkStep() walks its records in time order from position 0.  The state
+  // layout is opaque and may change between rxode2 versions.
+  typedef int (*rxDfWalkInit_t)(void *state, int stateSize, rx_solve *rx, rx_solving_options_ind *ind, int doDose, int countOnly);
+  extern rxDfWalkInit_t rxDfWalkInit;
+  typedef int (*rxDfWalkStep_t)(void *state, int i, double *out, int nOut);
+  extern rxDfWalkStep_t rxDfWalkStep;
+  typedef void (*rxDfWalkDull_t)(const void *state, int *dull);
+  extern rxDfWalkDull_t rxDfWalkDull;
+
+  // rxSolve()'s keep columns for rows a downstream package lays out itself:
+  // rxDfKeepSetup() readies the solve's keep store and gives the number of keep
+  // columns; rxDfKeepFirst() is a subject's first internal row; rxDfKeepRow()
+  // reads a row's values at its calc_lhs time (thread safe, like calc_lhs);
+  // rxDfKeepCols() (main thread) turns a numeric matrix of them into the named,
+  // typed columns rxSolve() returns.  getDfLevels() is the column template of a
+  // string lhs or factor covariate (a factor when it has levels).
+  typedef int (*rxDfKeepSetup_t)(rx_solve *rx);
+  extern rxDfKeepSetup_t rxDfKeepSetup;
+  typedef int (*rxDfKeepFirst_t)(rx_solve *rx, int solveid);
+  extern rxDfKeepFirst_t rxDfKeepFirst;
+  typedef void (*rxDfKeepRow_t)(rx_solve *rx, rx_solving_options_ind *ind, int solveid, int fid, int i, double t, double *out);
+  extern rxDfKeepRow_t rxDfKeepRow;
+  typedef SEXP (*rxDfKeepCols_t)(SEXP vals);
+  extern rxDfKeepCols_t rxDfKeepCols;
+  typedef SEXP (*getDfLevels_t)(const char *item, rx_solve *rx, R_xlen_t nrow);
+  extern getDfLevels_t getDfLevels;
+  // Whether rxSolve() refuses the current solve (an RXDF_REFUSE_* code, 0 when
+  // it returns it), for a package that solves through rxode2 to hand the same
+  // problem to rxSolve() for its error.
+  typedef int (*rxDfSolveRefused_t)(rx_solve *rx);
+  extern rxDfSolveRefused_t rxDfSolveRefused;
+  // subject-level values (#1726): enable a model (rxModelVars()$trans) for the
+  // current solve, and point an individual at that model's own block of
+  // flags["subjConst"] doubles and its 2-int header before running it
+  // defined from the rxode2 that has these (slots 114-116)
+#define RXODE2_SUBJCONST_API 1
+  // returns the model's enable function, to call as f(rx->subjConstGen) for a
+  // later solve (NULL when the model keeps no subject-level values)
+  typedef void (*rxSubjConstEnableFn_t)(int gen);
+  typedef rxSubjConstEnableFn_t (*rxSubjConstEnable_t)(SEXP trans);
+  extern rxSubjConstEnable_t rxSubjConstEnable;
+  typedef void (*rxSetIndCache_t)(rx_solving_options_ind *ind, double *ptr, int n, int *iptr);
+  extern rxSetIndCache_t rxSetIndCache;
+  // clear an individual's subject-level values (all models of the solve) after
+  // changing its parameters without re-initializing it
+  typedef void (*rxSubjConstClear_t)(rx_solving_options_ind *ind);
+  extern rxSubjConstClear_t rxSubjConstClear;
+  // 1 + the thread slot the individual was last set up on, 0 = none
+  typedef int (*rxode2IndSolveThread_t)(rx_solving_options_ind *ind);
+  extern rxode2IndSolveThread_t rxode2IndSolveThread;
+  // the linCmt() carry fields: ind->n_all_times, op->numLinCarry and
+  // &ind->linCmtCarryRow
+  typedef int (*rxode2IndNAllTimes_t)(rx_solving_options_ind *ind);
+  extern rxode2IndNAllTimes_t rxode2IndNAllTimes;
+  typedef int (*rxode2OpNumLinCarry_t)(rx_solving_options *op);
+  extern rxode2OpNumLinCarry_t rxode2OpNumLinCarry;
+  typedef int *(*rxode2IndLinCmtCarryRow_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow;
+  // slot 121 belongs to rxode2lincmt (host.c, LC_RXODE2_PTR_IND_LIN_CMT_INI): never reuse it
+  typedef double *(*rxode2IndLinCmtIni_t)(rx_solving_options_ind *ind);
+  extern rxode2IndLinCmtIni_t rxode2IndLinCmtIni;
+  // Seeded scalar discrete adjoint (src/rk4s.cpp, slots 134 (set) and 122-123): after each subject's forward
+  // solve the callback returns one covector per observation over the base
+  // states; the backward sweep writes sum_o cover_o . dY(t_o)/dp to out[cSub*np].
+  // out/ok are sized for every solve id (nsub*nsim); fn runs on the solver's
+  // OpenMP threads (thread safe, no R API); clear the setting even on an error.
+  typedef int (*rxAdjSeedCb_t)(int cSub, int nObs, const double *tObs, const double *zObs,
+                               int neq, double *cover, int nBase, void *ctx);
+  typedef void (*rxode2AdjSeedSet_t)(rxAdjSeedCb_t fn, void *ctx, double *out, int *ok);
+  extern rxode2AdjSeedSet_t rxode2AdjSeedSet;
+  // Discrete-adjoint layout of a model (rxModelVars) and its swap into a solve's
+  // options (src/rxData.cpp): lay[0..15], method in lay[14]; swapping twice restores.
+  typedef int (*rxode2AdjLayout_t)(SEXP mv, int method, int *lay);
+  extern rxode2AdjLayout_t rxode2AdjLayout;
+  typedef void (*rxode2AdjLayoutSwap_t)(rx_solving_options *op, int *lay);
+  extern rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap;
+  // Per-thread adjoint state (see rxode2.h): the calling thread's seed setting and
+  // layout swap use its own copy until rxode2AdjTlsEnd(); 0 when it has none.
+  typedef int (*rxode2AdjTlsBegin_t)(int inherit);
+  extern rxode2AdjTlsBegin_t rxode2AdjTlsBegin;
+  typedef void (*rxode2AdjTlsEnd_t)(void);
+  extern rxode2AdjTlsEnd_t rxode2AdjTlsEnd;
+  // Vector-Jacobian-product companion, K-set passes and pair quadratures of the seeded
+  // adjoint (see rxode2.h)
+  typedef void (*rxode2AdjVjpSetModel_t)(SEXP trans, int nComp);
+  extern rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel;
+  typedef void (*rxode2AdjVjpSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpSet_t rxode2AdjVjpSet;
+  typedef int (*rxAdjSeedKCb_t)(int cSub, int pass, int nPrev, const double *grad, const double *pair,
+                                const double *pairOut, int nObs, const double *tObs, const double *zObs,
+                                int neq, int nBase, int np, double *cover, double *outSeed,
+                                int *pairSet, void *ctx);
+  typedef void (*rxode2AdjSeedKSet_t)(rxAdjSeedKCb_t fn, void *ctx, int kMax);
+  extern rxode2AdjSeedKSet_t rxode2AdjSeedKSet;
+  typedef void (*rxode2AdjPairSet_t)(const int *tan, const int *par, const int *kind, int nDir,
+                                     int nBase, int nRec, int nh, int nOut, int hess);
+  extern rxode2AdjPairSet_t rxode2AdjPairSet;
+  typedef void (*rxode2AdjVjpLeanSet_t)(t_dydt fn, int nComp);
+  extern rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet;
+  typedef void (*rxode2AdjVjpPairXSet_t)(t_dydt fn, int nComp, int hb);
+  extern rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet;
+  // plain adjoint kernels (which 0 VJP-only, 1 x-only pair, 2 output block) with a hoisting pre kernel
+  typedef void (*rxAdjKSetP_t)(const double *par, const int *on, double curShift);
+  typedef void (*rxAdjKCallP_t)(double t, double *y, double *dy);
+  typedef void (*rxode2AdjVjpKernelSet_t)(int which, rxAdjKSetP_t kset, rxAdjKCallP_t kcall,
+                                          rxAdjKSetP_t pset, rxAdjKCallP_t pcall, int npar, int nh,
+                                          int nComp);
+  extern rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet;
+  typedef void (*rxode2AdjKeep_t)(int what, t_dydt model, int n);
+  extern rxode2AdjKeep_t rxode2AdjKeep;
+
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
 
@@ -335,6 +469,12 @@ extern "C" {
 
   typedef void (*setRxThreadId_t)(int id);
   extern setRxThreadId_t setRxThreadId;
+
+  // The id setRxThreadId() last set on the calling thread, or -1 when none
+  // is (rxode2 then takes omp_get_thread_num() from its own OpenMP runtime),
+  // so a caller can check the id rxode2 will use.
+  typedef int (*getRxThreadId_t)(void);
+  extern getRxThreadId_t getRxThreadId;
 
   // Register / remove an external parameter-block loader (t_rxParLoader from
   // rxode2.h); rxode2 calls registered loaders once per solve so a package can
@@ -459,6 +599,48 @@ extern "C" {
       rxRegisterParLoaderNamed = (rxRegisterParLoaderNamed_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 96));
       rxPriorLogDensityEval = (rxPriorLogDensityEval_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 97));
       rxPriorOmegaToCholOmegaInvGrad = (rxPriorOmegaToCholOmegaInvGrad_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 98));
+      getRxThreadId = (getRxThreadId_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 99));
+      _rxode2_rxRmvtSEXP_ = (_rxode2_rxRmvtSEXP_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 100));
+      rxRmvtSetup = (rxRmvtSetup_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 101));
+      rxRmvtDraw = (rxRmvtDraw_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 102));
+      rxRmvtFree = (rxRmvtFree_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 103));
+      setIndNewind = (setIndNewind_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 104));
+      rxDfWalkInit = (rxDfWalkInit_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 105));
+      rxDfWalkStep = (rxDfWalkStep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 106));
+      rxDfWalkDull = (rxDfWalkDull_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 107));
+      rxDfKeepSetup = (rxDfKeepSetup_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 108));
+      rxDfKeepFirst = (rxDfKeepFirst_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 109));
+      rxDfKeepRow = (rxDfKeepRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 110));
+      rxDfKeepCols = (rxDfKeepCols_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 111));
+      getDfLevels = (getDfLevels_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 112));
+      rxDfSolveRefused = (rxDfSolveRefused_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 113));
+      rxSubjConstEnable = (rxSubjConstEnable_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 114));
+      rxSetIndCache = (rxSetIndCache_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 115));
+      rxSubjConstClear = (rxSubjConstClear_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 116));
+      rxode2IndSolveThread = (rxode2IndSolveThread_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 117));
+      rxode2IndNAllTimes = (rxode2IndNAllTimes_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 118));
+      rxode2OpNumLinCarry = (rxode2OpNumLinCarry_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 119));
+      rxode2IndLinCmtCarryRow = (rxode2IndLinCmtCarryRow_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 120));
+      if (Rf_length(p) > 121) rxode2IndLinCmtIni = (rxode2IndLinCmtIni_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 121));
+      if (Rf_length(p) > 123) {
+        rxode2AdjLayout = (rxode2AdjLayout_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 122));
+        rxode2AdjLayoutSwap = (rxode2AdjLayoutSwap_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 123));
+      }
+      if (Rf_length(p) > 125) {
+        rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
+        rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
+      }
+      if (Rf_length(p) > 132) {
+        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
+        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
+        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+        if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
+        if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
+      }
     }
     return R_NilValue;
   }
@@ -563,6 +745,42 @@ extern "C" {
   rxRegisterParLoaderNamed_t rxRegisterParLoaderNamed = NULL; \
   rxPriorLogDensityEval_t rxPriorLogDensityEval = NULL; \
   rxPriorOmegaToCholOmegaInvGrad_t rxPriorOmegaToCholOmegaInvGrad = NULL; \
+  getRxThreadId_t getRxThreadId = NULL;                 \
+  _rxode2_rxRmvtSEXP_t _rxode2_rxRmvtSEXP_ = NULL;      \
+  rxRmvtSetup_t rxRmvtSetup = NULL;                     \
+  rxRmvtDraw_t rxRmvtDraw = NULL;                       \
+  rxRmvtFree_t rxRmvtFree = NULL;                       \
+  setIndNewind_t setIndNewind = NULL;                   \
+  rxDfWalkInit_t rxDfWalkInit = NULL;                   \
+  rxDfWalkStep_t rxDfWalkStep = NULL;                   \
+  rxDfWalkDull_t rxDfWalkDull = NULL;                   \
+  rxDfKeepSetup_t rxDfKeepSetup = NULL;                 \
+  rxDfKeepFirst_t rxDfKeepFirst = NULL;                 \
+  rxDfKeepRow_t rxDfKeepRow = NULL;                     \
+  rxDfKeepCols_t rxDfKeepCols = NULL;                   \
+  getDfLevels_t getDfLevels = NULL;                     \
+  rxDfSolveRefused_t rxDfSolveRefused = NULL;           \
+  rxSubjConstEnable_t rxSubjConstEnable = NULL;         \
+  rxSetIndCache_t rxSetIndCache = NULL;                 \
+  rxSubjConstClear_t rxSubjConstClear = NULL;           \
+  rxode2IndSolveThread_t rxode2IndSolveThread = NULL;   \
+  rxode2IndNAllTimes_t rxode2IndNAllTimes = NULL;       \
+  rxode2OpNumLinCarry_t rxode2OpNumLinCarry = NULL;     \
+  rxode2IndLinCmtCarryRow_t rxode2IndLinCmtCarryRow = NULL; \
+  rxode2AdjSeedSet_t rxode2AdjSeedSet = NULL;           \
+  rxode2IndLinCmtIni_t rxode2IndLinCmtIni = NULL;       \
+  rxode2AdjLayout_t rxode2AdjLayout = NULL;             \
+  rxode2AdjLayoutSwap_t rxode2AdjLayoutSwap = NULL;     \
+  rxode2AdjTlsBegin_t rxode2AdjTlsBegin = NULL;         \
+  rxode2AdjTlsEnd_t rxode2AdjTlsEnd = NULL;             \
+  rxode2AdjVjpSetModel_t rxode2AdjVjpSetModel = NULL;   \
+  rxode2AdjVjpSet_t rxode2AdjVjpSet = NULL;             \
+  rxode2AdjSeedKSet_t rxode2AdjSeedKSet = NULL;         \
+  rxode2AdjPairSet_t rxode2AdjPairSet = NULL;           \
+  rxode2AdjVjpLeanSet_t rxode2AdjVjpLeanSet = NULL;     \
+  rxode2AdjVjpPairXSet_t rxode2AdjVjpPairXSet = NULL;   \
+  rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
+  rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

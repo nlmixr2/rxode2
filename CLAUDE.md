@@ -13,6 +13,12 @@ C++, and Fortran code.
 ## Build and Development Commands
 
 ### Install/Build
+
+rxode2 Imports and LinkingTo rxode2lincmt (the Stan-based linCmt kernels), so
+rxode2lincmt must be installed in a library rxode2's build and `load_all` see.
+After reinstalling or `load_all()`-ing rxode2lincmt in a live session, rxode2
+re-links through a `packageEvent` hook; if in doubt restart R.
+
 ```r
 # Install development version (from within R)
 devtools::install()
@@ -54,6 +60,35 @@ rxValidate(FALSE)
 invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devtools::check()
 # Or: R CMD check .
 ```
+
+### CI (GitHub Actions)
+
+`.github/workflows/ci.yaml` runs in two tiers, chosen by its `gate` job;
+`result` is the single check to require.
+
+- **fast** (every push to a PR targeting main, push to main, a `/ci` PR
+  comment): the air format check, the rxProtect check
+  (`.github/scripts/check-protect.sh`), lint of the changed files, the CRAN-mirror
+  check (`_check.yaml`: one tarball, `R CMD check --as-cran` on
+  linux/windows/macOS release with `NOT_CRAN=false` and 2 OpenMP threads, so
+  `rxTest({})` blocks skip as on CRAN), and the core NOT_CRAN tests listed in
+  `tests/ci-core.txt`.
+- **full** (nightly when main changed, a `/cifull` PR comment, manual run):
+  fast plus R-devel/oldrel checks, every test file on all three OSes,
+  coverage and a pkgdown build.
+
+Comments count only from owners/members/collaborators. Stacked PRs,
+documentation-only PRs and draft PRs (until marked ready, or commented `/ci`)
+run nothing. Retargeting a stacked PR to main starts the fast tier via
+`ci-retarget.yaml`; other PR edits start no run. `/ci` reruns the PR's own run
+for its head commit rather than starting a second one. A test file that covers a
+major feature belongs in `tests/ci-core.txt`. Shards are balanced from
+`tests/ci-timings.csv`; refresh it from a full run's `junit-*` artifacts with
+`.github/scripts/ci-test-timings.R` (`.github/scripts/ci-shards.R` does the
+split). The shared setup (R, dependencies, ccache) is
+`.github/actions/setup-rxode2`. A failing run on main (push or nightly) opens
+or comments on a `ci-main-failure-<tier>` issue listing the commits since the
+last green run; the next green run closes it.
 
 ### Get generated C code and C code errors from model
 
@@ -166,10 +201,15 @@ devtools::document()
   specific evids documented
   https://nlmixr2.github.io/rxode2/articles/rxode2-events-classic.html
 
-**Linear Compartment Models** (`src/linCmt.cpp`, `R/linCmt.R`):
+**Linear Compartment Models** (rxode2lincmt, `src/rxode2lincmtLink.cpp`, `R/linCmt.R`):
 - Analytical solutions for 1-3 compartment PK models
 - Gradients computed via Stan math auto-differentiation (for FOCEi in nlmixr2)
 - Can be mixed with ODEs in the same model
+- The kernels (`linCmt.cpp`, `solComp`, `macros2micros`, `rxDerived`) live in the
+  separate package rxode2lincmt so rxode2 does not compile Stan.  rxode2 keeps
+  parsing/codegen (`parseLinCmt.c`), the per-individual state in
+  `rxode2parseStruct.h`, and `linCmtSensType.h` / `linCmtDiffConstant.h`, which are
+  duplicated verbatim in rxode2lincmt and must stay identical.
 
 **Sensitivity Analysis** (`R/rxJacobian.R`, `R/adjoint.R`, `src/expandGrid.cpp`, `src/adjoint.cpp`):
 - Forward sensitivities: `.rxJacobian()` builds the analytic Jacobian
@@ -207,7 +247,7 @@ devtools::document()
 | `src/codegen.c` | C code generation from parsed AST |
 | `src/par_solve.cpp` | Main parallel ODE solver (OpenMP) |
 | `src/rxData.cpp` | rx_solve data structure management |
-| `src/linCmt.cpp` | Analytical PK compartment solutions |
+| `src/rxode2lincmtLink.cpp` | Tables shared with rxode2lincmt; linCmtA/linCmtB forwarders |
 | `src/et.cpp` | Event table construction |
 | `R/rxode2.R` | `rxode2()` function entry point |
 | `R/rxsolve.R` | `rxSolve()` function |
@@ -265,17 +305,26 @@ arguments`. When manipulating symengine objects programmatically:
 - C files use `#define STRICT_R_HEADERS` and `#define USE_FC_LEN_T`
 - C++ files use `#define R_NO_REMAP` to avoid R API name pollution
 - OpenMP support is conditional via `rxomp.h`
-- Instead of using PROTECT/UNPROTECT:
-  - In C:
-    - begin functions that typically need PROTECT/UNPROTECT with `rxProtectGuard;`
-    - Use PROTECT->rxP()/UNPROTECT->rxUP()
-    - Use rxUPAll() to unprotect everything before returning since
-      `rxP()`/`rxUP()` counts the number of protected expressions in the functions
-  - in C++:
-    - For functions where protection is needed:
-    - Create a protection object `rxProtect rx_protect;`
-    - Use `rx_protect.protect()` instead of `PROTECT()`; `UNPROTECT`
-      will be handled when the object goes out of scope.
+- **Every header or `#include`d file in `src/` or `inst/include/` ends in `.h`**
+  (Writing R Extensions; CRAN): never `.inc`, `.hpp`, `.hh`, `.ipp` or `.tcc`,
+  even for a C++-only file, a body `#include`d into one translation unit, or a
+  file generated at configure time (`src/implicit_euler_rxode2.h`).  Give it an
+  include guard.  The `HEADERS` list in `src/Makevars` is built from `src/*.h`,
+  and CodeFactor, `test-mem-alloc-tags.R` and `check-protect.sh` see only
+  `.c`/`.cpp`/`.h`, so any other extension also escapes their checks.
+- **Never write raw `PROTECT()`/`UNPROTECT()` (or `Rf_protect`/`Rf_unprotect`)
+  in C or C++.** CI fails on it (`.github/scripts/check-protect.sh`, run it
+  locally before pushing); this includes one-line fixes to existing code.
+  - C++: declare `rxProtect rx_protect;` (`src/rxProtect.h`) and wrap each
+    allocation in `rx_protect.protect(x)`; it unprotects when it leaves scope,
+    so write no `UNPROTECT` and no unprotect before `return`.  Use
+    `rx_protect.unprotect(n)` only to release temporaries inside a loop.
+  - C: begin the function with `rxProtectGuard;`, use `rxP()`/`rxUP()` in place
+    of `PROTECT`/`UNPROTECT`, and `rxUPAll()` before returning, since
+    `rxP()`/`rxUP()` count the protected expressions in the function.
+  - Exempt: generated code (`RcppExports.cpp`, model C emitted as strings by
+    `codegen.h`).  A line that genuinely must stay raw ends with the comment
+    `// check-protect: allow (<reason>)`.
   - EXCEPTION -- objects that must outlive a `longjmp`: `rxProtectGuard`'s
     cleanup does NOT fire on `Rf_error`, so anything claimed by one function and
     released by another with an error possible in between (the parse translation
@@ -341,6 +390,42 @@ a full clean rebuild (`rm -f src/*.o && R CMD INSTALL .`).
 > change to code you cannot patch. Add a new entry point instead of changing an
 > existing one, and do not do either as an incidental "fix" -- ask first.
 
+#### rxode2lincmt tables (separate from `_rxode2_rxode2Ptr`)
+
+`src/rxode2lincmtLink.cpp` holds rxode2's side of two tables, both defined in
+rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
+
+- the **lincmt table** (`rxode2lincmtPtrs.h`): `linCmtA`, `linCmtB`,
+  `ensureLinCmtA/B`, `linCmtBindFree`, `linCmtScaleInitPar/N`, `linCmtZeroJac`,
+  `linCmtFreeInd`, called through `_p_*` pointers that start at harmless stubs;
+- the **host table** (`rxode2lincmtHost.h`): `offsetof()` of every solver-struct
+  field linCmt reads (the `RXLC_HOST_FIELDS` X-macro) plus `getTime`, rxode2's
+  thread-slot function and `getRxSolve_`.  rxode2lincmt never includes
+  rxode2's struct headers.
+
+> [!IMPORTANT]
+> - Never put linCmt kernel entries in `_rxode2_rxode2Ptr`; only accessors
+>   rxode2lincmt reads from rxode2 go there (see below).
+> - Both tables and the X-macro field list are APPEND-ONLY and never validated
+>   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter).
+> - Never add a row to `RXLC_HOST_FIELDS` or `RXLC_HOST_FNS` after an
+>   rxode2lincmt release: rxode2 compiles an `offsetof()` and a `static_assert`
+>   of every row from rxode2lincmt's header, so a released rxode2 rebuilt
+>   against the newer header (as CRAN does) fails to compile on a field its
+>   struct lacks.  Something new linCmt needs from rxode2 is an accessor
+>   appended to rxode2's own pointer table (`_rxode2_rxode2Ptr()`), which
+>   rxode2lincmt reads in `.rxode2lincmtIniHost()` through `.rxode2ptrs()` when
+>   the table is long enough, falling back otherwise (as slot 117,
+>   `rxode2IndSolveThread`, and the carry slots 118-120 do).  Never rename or retype a field the list
+>   names (`RXLC_HOST_STATIC_CHECKS` fails rxode2's compile if you do).
+> - Memory rxode2lincmt allocates is freed only through `_p_linCmtFreeInd` /
+>   `_p_linCmtBindFree`; thread slots come only from `rxode2LinCmtThread`
+>   (C++, so `rx_get_thread()` sees OpenMP -- rxode2's `.c` files are compiled
+>   without it).
+> - Compiled models keep binding `linCmtA`/`linCmtB` by name; the forwarders read
+>   the table pointer on every call.
+> - Invariants are asserted in `tests/testthat/test-lincmt-link.R`.
+
 #### `src/init.c` is the MANUAL `.Call` registration table (hardcoded arities)
 
 `src/init.c` hand-maintains the `R_registerRoutines` `callMethods[]` table and owns
@@ -374,6 +459,31 @@ nlmixr2est's `src/init.c`.)
 - Keep comments and documentation terse. Condense multi-line explanations to
   one-liners, and drop worked examples and numeric anecdotes (e.g. "matches to
   ~1e-6", "up to order 8"). State the fact, not the story behind it.
+- **Every new exported, user-facing roxygen topic gets exactly one `@family`**
+  (Rcpp exports: `//' @family` in `src/*.cpp`, then `Rcpp::compileAttributes()`).
+  The family both adds the "Other <family>:" See also links and files the topic
+  into the pkgdown reference index, whose sections select with
+  `has_concept("<family>")` in `_pkgdown.yml`. Reuse an existing family name
+  (`grep -rh "@family" R src | sort | uniq -c`); add a new family only together
+  with a matching `has_concept()` section. Developer-only exports (used by nlmixr2 and
+  extension packages) get `@family Developer API` and no examples.
+  `pkgdown::check_pkgdown()` fails on a topic in neither.
+- Every new article (`vignettes/*.Rmd`, `vignettes/articles/*.Rmd`) must be added
+  both to the `articles:` index and to a navbar menu in `_pkgdown.yml`. Keep
+  top-level navbar labels to one short word; long labels push the search box
+  off-screen.
+- Article titles: sentence case, task-oriented, no "rxode2" prefix unless it
+  disambiguates (comparisons are "Comparing rxode2 with X"), at most ~45
+  characters, set only in the YAML `title:` (and `VignetteIndexEntry`). The
+  navbar item text must equal the article title.
+- Every article ends with a `Next steps` section (2-3 links along the reading
+  path), written in the `.Rmd` wrapper, never in a shared `.Rmdh`/rmdhunk.
+- Examples, articles and rmdhunks use the function form
+  (`function() { ini({}); model({}) }`). Low-level `rxode2({})`/`rxode2("")`
+  models and classic event tables are documented only in
+  `vignettes/articles/rxode2-classic-models.Rmd` (and where a page is about
+  them, e.g. C functions from a package). Examples that compile a model go in
+  `\donttest{}`.
 - Shorten multi-paragraph roxygen descriptions to a single compact paragraph,
   but keep every `@param`, `@return`, `@author`, `@export`, and `@keywords` tag.
 - Organize `NEWS.md` per version (`# rxode2 X.Y.Z`): user-facing changes first
@@ -460,7 +570,7 @@ Evidence:
   is emitted once, before the series.
 - Regression tests: `test-etTrans.R` `"evid=4 expanded through addl only
   resets on the first dose (matches NONMEM, issue #1351)"` and
-  `test-evid-push-infusion.R` `"a pushed evid=4 dose repeated with addl resets
+  `test-evid-push-addl.R` `"a pushed evid=4 dose repeated with addl resets
   only once"`.
 
 ### There is ONE event translator -- keep it that way
@@ -510,3 +620,74 @@ Two verification gates, both cheap, both required after ANY change here:
   same events through the `rxTranslateOneEvent_()` `.Call` hook and requires
   them to agree record for record. There are no known divergences; the
   list may only shrink.
+
+## Memory: every allocation is estimated, and arenas come first
+
+`rxSolve()` refuses a solve its memory estimate (`rxMemoryEstimate()`) says will
+not fit, so the estimate must count everything rxode2 allocates.
+
+- **Allocate only through the tagged allocators** of `inst/include/rxMemAlloc.h`
+  (`rxMemMalloc`, `rxMemCalloc`, `rxMemRealloc`, `rxMemRalloc`, `rxMemNew`,
+  `rxMemAssign`, `rxMemResize`, `rxMemTag`). The first argument names the
+  component that counts the allocation: a name `rxMemoryComponents_()` or
+  `rxMemoryGpuComponents_()` (`src/rxMemoryComponents.cpp`) returns, or `fixed`
+  for memory that does not scale with subjects, events or threads.
+- **A new allocation that no component counts gets a component first**: add its
+  byte formula to `rxMemoryComponents_()` (a new named element; never change its
+  arguments, it is a released interface) or to a sibling function such as
+  `rxMemoryGpuComponents_()`, wire it into `rxMemoryEstimate()`
+  (`R/rxMemoryEstimate.R`, with a label in `print.rxMemoryEstimate`), then tag the
+  allocation with it. Compute the bytes from the same layout the allocator uses,
+  never from a separate guess.
+- `tests/testthat/test-mem-alloc-tags.R` fails on a raw allocator (`malloc`,
+  `calloc`, `realloc`, `R_alloc`, `R_Calloc`, `new T[]`, `std::vector`
+  `assign`/`resize`, `clCreateBuffer`) and on a tag that names no component.
+  Older allocations are listed per file in
+  `tests/testthat/mem-alloc-baseline.csv`, which may only shrink: tag them as you
+  touch them and lower the count (`RXODE2_MEM_ALLOC_BASELINE=write`).
+- **Use an arena whenever the size is known at solve setup.** Carve the buffer
+  from the `gsolve` (double) or `gon` (int) arena that `rxFillMemLayout()`
+  (`inst/include/rxMemoryCalc.h`) sizes, rather than allocating it on its own.
+  A new region must be added in all four places: `rxFillMemLayout()`, the carving
+  in `src/rxData.cpp`, the restore in `src/rxSerialize.cpp`, and the estimate.
+  Use a separate allocation only when the buffer grows during the solve (then
+  start it from the arena and move it to the heap on first growth, never
+  `realloc` an arena slice), outlives the solve (per-thread pools), or is
+  R-managed or device memory.
+- **Per-thread regions go at the END of the arena and start zeroed.** A region
+  sized `perThread * cores` (the subject-level values, the adjoint work arena)
+  is carved after every per-subject region, so the out-of-memory check and the
+  estimate count each per-thread item times the threads, in doubles (`gsolve`)
+  and ints (`gon`) separately; an integer belongs in `gon` (the subject-level
+  values keep their subject id and key count in a per-thread int header at the
+  end of `gon`). The `calloc` zero is its initial state (a zero subject id
+  means "not computed"); write no separate init pass.  Unlike the other
+  per-thread regions, the subject-level values differ per model, so each model
+  has its own individual cache: the slice belongs to the solved model, and a
+  caller that runs other models on the same solve (nlmixr2est's ODE pool of
+  inner, outer and pred models) gives each its own per-thread block --
+  `rxSubjConstEnable(trans)` (slot 114) enables the model for the solve, and
+  `rxSetIndCache(ind, ptr, n, iptr)` (115) points the individual at the active
+  model's block whenever it swaps models.  Every subject initialization and
+  `rxSubjConstClear(ind)` (116, for a parameter change without one) bump the
+  individual's epoch, which invalidates every model's block for it at once;
+  never a full `iniSubject()` per model.  The functions rxode2 always takes
+  from the solved model (`F`, `Lag`, `Rate`, `Dur`, `mtime`, `ME`, `IndF`) do
+  not read the cache.  A model not enabled for the solve computes every line
+  per call.  Asserted in `tests/testthat/test-subj-const-storage.R`.
+- Never allocate inside a per-interval or per-subject hot loop (for example
+  `R_Calloc` on every integrator call): size it once at setup, per thread.
+
+## CRAN tests: never assert on timing
+
+- Never put a wall-clock timing expectation in a test that can run on CRAN:
+  no `expect_lt()`/`expect_true()` on `Sys.time()` differences,
+  `system.time()`, `proc.time()`, `bench`/`microbenchmark` results, or any
+  other elapsed-time threshold. CRAN check machines are shared and heavily
+  loaded, so elapsed time there is random and a timing assertion fails at
+  random. Example: nlmixr2plot `test-model-diagram.R` asserted a
+  `modelGraph()` call took < 30 s; on CRAN it took 48.4 s and failed.
+- Test the result, not the speed. If a speed regression guard is really
+  needed, put it only in a test that starts with `skip_on_cran()` (or the
+  package's own CRAN skip helper), and never in examples or vignettes.
+- Tests that take more than a few seconds should also skip on CRAN.

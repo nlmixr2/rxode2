@@ -5,7 +5,16 @@
 
 #include <Rcpp.h>
 #include <algorithm>
+#include <tuple>
+#include <unordered_map>
 #include <unordered_set>
+#include <unordered_map>
+#include <climits>
+#include <regex>
+#include <set>
+#include <map>
+#include <string>
+#include <utility>
 #include "../inst/include/rxode2parse.h"
 #include "../inst/include/rxode2EventTranslate.h"
 #include "timsort.h"
@@ -32,6 +41,63 @@ using namespace Rcpp;
 extern int fastFactorDataHasNa;
 
 SEXP convertId_(SEXP x);
+
+// The first ten of `rows`, then "... (N more)", for a message naming rows
+static std::string etRowList(const std::vector<int> &rows) {
+  std::string ret;
+  size_t n = rows.size() < 10 ? rows.size() : 10;
+  for (size_t k = 0; k < n; ++k) {
+    if (k > 0) ret += ", ";
+    ret += std::to_string(rows[k]);
+  }
+  if (rows.size() > 10) {
+    ret += ", ... (" + std::to_string(rows.size() - 10) + " more)";
+  }
+  return ret;
+}
+
+// A rate or duration that is dose information, as the no-EVID-column path reads
+// it: positive, or modeled (-1, -2).  A NaN, 0 or other negative value is none.
+// An integer rxModelVars element looked up by name; 0 when absent or not integer
+static inline IntegerVector mvIntByName(List &mv, const char *name) {
+  SEXP nm = Rf_getAttrib(mv, R_NamesSymbol);
+  for (R_xlen_t i = 0; i < Rf_xlength(nm); ++i) {
+    if (!strcmp(CHAR(STRING_ELT(nm, i)), name)) {
+      SEXP cur = VECTOR_ELT(mv, i);
+      if (TYPEOF(cur) == INTSXP) return clone(as<IntegerVector>(cur));
+      break;
+    }
+  }
+  return IntegerVector::create(0);
+}
+
+static inline bool etTransitDoseCmt(const IntegerVector &v, int cmt) {
+  for (R_xlen_t i = 0; i < v.size(); ++i) {
+    if (v[i] == cmt) return true;
+  }
+  return false;
+}
+
+// a plain bolus into a transitDose() compartment is a phantom dose: the
+// record's amount drives transit(), but is not added to the state
+static inline int etTransitDoseFlg(const IntegerVector &v, int flg, int rateI, int cmt) {
+  if (flg == 1 && rateI == 0 && cmt > 0 && etTransitDoseCmt(v, cmt)) return EVID0_PHANTOM;
+  return flg;
+}
+
+static inline bool etRateDurIsDose(double x) {
+  return x > 0.0 || x == -1.0 || x == -2.0;
+}
+
+// as<IntegerVector>() maps a value in (-1, 0) to 0 and one below INT_MIN to
+// NA; keep it negative so the row loop rejects it like any negative 'addl'/'ss'.
+static inline void etKeepNegative(IntegerVector &out, SEXP in) {
+  if (TYPEOF(in) != REALSXP) return;
+  double *x = REAL(in);
+  for (R_xlen_t j = 0; j < out.size(); ++j) {
+    if (x[j] < 0.0 && (out[j] == 0 || out[j] == NA_INTEGER)) out[j] = -1;
+  }
+}
 
 static inline bool rxIsNumInt(RObject obj) {
   int type = obj.sexp_type();
@@ -130,15 +196,12 @@ IntegerVector convertDvid_(SEXP inCmt, int maxDvid=0){
   return id;
 }
 
+// Index of the model parameter `par` in the string-comparison table, or -1;
+// exact, since the model can compare case-distinct parameters (lvl, Lvl)
 static inline int getStrCmpParamIndex(CharacterVector strCmpNames,
-                                      std::string cov) {
-  std::string covLower = cov;
-  std::string covUpper = cov;
-  std::transform(covLower.begin(), covLower.end(), covLower.begin(), ::tolower);
-  std::transform(covUpper.begin(), covUpper.end(), covUpper.begin(), ::toupper);
+                                      std::string par) {
   for (int i = 0; i < strCmpNames.size(); ++i) {
-    std::string cur = as<std::string>(strCmpNames[i]);
-    if (cur == cov || cur == covLower || cur == covUpper) {
+    if (as<std::string>(strCmpNames[i]) == par) {
       return i;
     }
   }
@@ -168,6 +231,73 @@ static inline SEXP refactorStrCmpCovariate(SEXP cur, CharacterVector modelLevels
   return factor2(curChr, _["levels"] = fullLevels);
 }
 
+// Set by rxSolve around its etTrans passes without the 'iCov' it solves with
+bool rxEtTransStrCmpQuiet = false;
+// Parameters rxSolve's 'params' gives as character or factor columns; etTrans
+// does not warn that no data column was matched to them
+std::vector<std::string> rxEtTransStrCmpParams;
+
+// Warn for each model literal compared to `name` that no data value has
+// (the comparison then never matches); `cur` is the re-leveled factor.
+static inline void warnStrCmpMissingLevels(SEXP cur, CharacterVector modelLevels,
+                                           std::string name) {
+  if (rxEtTransStrCmpQuiet) return;
+  int nLvl = modelLevels.size();
+  std::vector<bool> seen(nLvl, false);
+  int *codes = INTEGER(cur);
+  R_xlen_t n = Rf_xlength(cur);
+  for (R_xlen_t k = 0; k < n; ++k) {
+    int c = codes[k];
+    if (c != NA_INTEGER && c >= 1 && c <= nLvl) seen[c - 1] = true;
+  }
+  for (int k = 0; k < nLvl; ++k) {
+    if (!seen[k]) {
+      Rf_warningcall(R_NilValue,
+                     _("'%s' is compared to \"%s\", which is not in the data, so it never matches"),
+                     name.c_str(), CHAR(STRING_ELT(modelLevels, k)));
+    }
+  }
+}
+
+// Warn for each string-compared model parameter that no character or factor
+// data column was re-leveled for; the comparison then uses positional codes.
+static inline void warnStrCmpNotReleveled(CharacterVector strCmpNames,
+                                          std::vector<bool> &releveled,
+                                          CharacterVector pars) {
+  if (rxEtTransStrCmpQuiet) return;
+  for (int k = 0; k < strCmpNames.size(); ++k) {
+    if (releveled[k]) continue;
+    std::string nm = as<std::string>(strCmpNames[k]);
+    if (std::find(rxEtTransStrCmpParams.begin(), rxEtTransStrCmpParams.end(), nm) !=
+        rxEtTransStrCmpParams.end()) continue;
+    for (int j = 0; j < pars.size(); ++j) {
+      if (nm == as<std::string>(pars[j])) {
+        Rf_warningcall(R_NilValue,
+                       _("'%s' is compared to strings, but no character or factor data column was matched to it; the comparison uses its value as a level code"),
+                       nm.c_str());
+        break;
+      }
+    }
+  }
+}
+
+// A character or factor 'params' column read by the model parameter `par`,
+// converted as etTrans() converts a data column: re-leveled to the model's
+// string literals when `par` is compared to strings, otherwise a factor
+SEXP rxStrCmpParamCol(SEXP cur, List mv, std::string par) {
+  List strCmpParams = mv[RxMv_strCmpParams];
+  CharacterVector strCmpParamNames = strCmpParams.names();
+  int strCmpIdx = getStrCmpParamIndex(strCmpParamNames, par);
+  if (strCmpIdx != -1) {
+    CharacterVector modelLevels = Rf_getAttrib(strCmpParams[strCmpIdx], R_LevelsSymbol);
+    RObject ret = refactorStrCmpCovariate(cur, modelLevels);
+    warnStrCmpMissingLevels(ret, modelLevels, par);
+    return ret;
+  }
+  if (TYPEOF(cur) == STRSXP) return convertId_(cur);
+  return cur;
+}
+
 /*
  * Get the linear compartment information from the model variables
  *
@@ -190,6 +320,13 @@ void getLinInfo(List mv, int &numLinSens,
   numLinSens = std::floor(linCmtFlg/100);
   numLin = std::floor((linCmtFlg - numLinSens*100)/10);
   depotLin = std::floor((linCmtFlg - numLinSens*100- numLin*10));
+}
+
+// The linCmt() carry states (flag linCmtCarry) end the state list after the
+// linCmt() sensitivities; compartment numbering counts them with those.
+static inline int getLinCarryN(List mv) {
+  IntegerVector flags = mv[RxMv_flags];
+  return flags.size() > RxMvFlag_linCmtCarry ? flags[RxMvFlag_linCmtCarry] : 0;
 }
 
 //' Get the Linear Compartment Information based on the model variables
@@ -326,13 +463,188 @@ IntegerVector getCmtNum_(IntegerVector cmt, List mv, bool sens=true) {
   int numLinSens, numLin, depotLin;
   getLinInfo(mv, numLinSens,
              numLin, depotLin);
+  int nCarry = getLinCarryN(mv);
+  numLinSens += nCarry;
   IntegerVector ret(cmt.size());
   CharacterVector state = mv[RxMv_state];
   CharacterVector sensCV = mv[RxMv_sens];
   for (int i = cmt.size(); i--;){
     ret[i] = getCmtNum(cmt[i], numLin, numLinSens, depotLin,
-                       state.size(), sensCV.size(), sens);
+                       state.size(), sensCV.size() + nCarry, sens);
   }
+  return ret;
+}
+
+// Strip a leading "-" (a compartment turned off); true when there was one
+static inline bool toCmtSplitNeg(std::string &cmt) {
+  if (cmt.substr(0, 1) == "-") {
+    cmt = cmt.substr(1, std::string::npos);
+    return true;
+  }
+  return false;
+}
+
+// 1-based index of the last state named `name`, 0 when there is none
+static inline int toCmtFindState(CharacterVector& state, const std::string &name) {
+  for (int j = state.size(); j--;) {
+    if (as<std::string>(state[j]) == name) return j + 1;
+  }
+  return 0;
+}
+
+static inline void toCmtStopNeg(const char *fmt, const std::string &cmt,
+                                const IntegerVector& inId, const CharacterVector& idLvl,
+                                int i) {
+  stop(fmt, cmt.c_str(), CHAR(idLvl[((inId.size() == 0) ? 1 : inId[i])-1]), i+1);
+}
+
+static inline void toCmtAppendExtra(List &extraCmt, const std::string &cmt) {
+  List tmpList(extraCmt.size()+1);
+  for (int i = extraCmt.size(); i--;) tmpList[i] = extraCmt[i];
+  tmpList[extraCmt.size()] = cmt;
+  extraCmt = tmpList;
+}
+
+// state names followed by the extra (non-ODE) compartments
+static inline CharacterVector toCmtNames(CharacterVector& state, List &extraCmt) {
+  CharacterVector newCmt(state.size()+extraCmt.size());
+  for (int j = state.size(); j--;) newCmt[j]=state[j];
+  for (int j = extraCmt.size(); j--;)
+    newCmt[j+state.size()] = as<std::string>(extraCmt[j]);
+  return newCmt;
+}
+
+static inline IntegerVector toCmtFactor(RObject inCmt, CharacterVector& state,
+                                        const IntegerVector& inId,
+                                        const CharacterVector& idLvl) {
+  List extraCmt;
+  CharacterVector lvl = Rf_getAttrib(as<SEXP>(inCmt), R_LevelsSymbol);
+  IntegerVector lvlI(lvl.size());
+  int k = 0;
+  for (int i = 0; i < lvlI.size(); i++){
+    std::string curLvl = as<std::string>(lvl[i]);
+    bool isNeg = toCmtSplitNeg(curLvl);
+    int j = toCmtFindState(state, curLvl);
+    if (j > 0) {
+      lvlI[i] = isNeg ? -j : j;
+    } else if (curLvl == "(default)" || curLvl == "(obs)"){
+      lvlI[i] = 1;
+    } else {
+      k++;
+      if (isNeg){
+        toCmtStopNeg(_("negative compartments on non-ode 'cmt' (%s) does not make sense (id: %s, row: %d)"),
+                     curLvl, inId, idLvl, i);
+      }
+      toCmtAppendExtra(extraCmt, curLvl);
+      lvlI[i] = state.size() + k;
+    }
+  }
+  IntegerVector cmtIn = IntegerVector(inCmt);
+  IntegerVector ret(cmtIn.size());
+  for (int j=ret.size(); j--;){
+    if (IntegerVector::is_na(cmtIn[j])){
+      ret[j] = NA_INTEGER;
+    } else {
+      ret[j] = lvlI[cmtIn[j]-1];
+    }
+  }
+  ret.attr("cmtNames") = toCmtNames(state, extraCmt);
+  return ret;
+}
+
+static inline void toCmtWarnDvid(std::vector<int> &warnDvid) {
+  if (warnDvid.size() <= 1) return;
+  std::string warn = "Undefined 'dvid' integer values in data: ";
+  SORT(warnDvid.begin(), warnDvid.end());
+  for (int i = 0; i < (int)(warnDvid.size()-1); i++){
+    warn = warn + std::to_string(warnDvid[i]) + ", ";
+  }
+  warn = warn + std::to_string(warnDvid[warnDvid.size()-1]);
+  Rf_warningcall(R_NilValue, "%s", warn.c_str());
+}
+
+// DVID to cmt; values that do not match become -9999
+static inline IntegerVector toCmtDvid(RObject inCmt, CharacterVector& state,
+                                      IntegerVector& curDvid) {
+  Environment rx = rxode2env();
+  IntegerVector in = convertDvid_(inCmt, curDvid.length());
+  IntegerVector out(in.size());
+  IntegerVector conv = curDvid;
+  std::vector<int> warnDvid;
+  std::vector<int> warnConvertDvid;
+  std::string warnC = "'dvid' were not numbered 1, 2, etc\nThey were converted from->to:";
+  IntegerVector cmtIn = IntegerVector(inCmt);
+  for (int i = in.size(); i--;){
+    if (in[i] != cmtIn[i] &&
+        std::find(warnConvertDvid.begin(), warnConvertDvid.end(), in[i]) == warnConvertDvid.end()){
+      warnConvertDvid.push_back(in[i]);
+      warnC = warnC + " " + std::to_string(cmtIn[i]) + "->" + std::to_string(in[i]);
+    }
+    if (in[i] > 0 && in[i] <= conv.size()){
+      int curConv = conv[in[i]-1];
+      out[i] = (curConv > 0) ? curConv : curConv + state.size() + 1;
+    } else {
+      if (std::find(warnDvid.begin(), warnDvid.end(), in[i]) == warnDvid.end()){
+        warnDvid.push_back(in[i]);
+      }
+      out[i] = -9999;
+    }
+  }
+  toCmtWarnDvid(warnDvid);
+  if (warnConvertDvid.size() > 0){
+    Rf_warningcall(R_NilValue, "%s", warnC.c_str());
+  }
+  return out;
+}
+
+// 1-based index among the extra compartments named so far, 0 when none
+static inline int toCmtFindExtra(List &extraCmt, int k, const std::string &name) {
+  for (int j = k; j--;) {
+    CharacterVector cur = extraCmt[j];
+    if (as<std::string>(cur) == name) return j + 1;
+  }
+  return 0;
+}
+
+// One character compartment to its number, naming a new extra compartment
+// when it is neither a state nor an extra compartment seen before
+static inline int toCmtCharOne(std::string strCmt, CharacterVector& state,
+                               List &extraCmt, int &k, int cmt1, bool isNa,
+                               const IntegerVector& inId, const CharacterVector& idLvl,
+                               int i) {
+  bool isNeg = toCmtSplitNeg(strCmt);
+  if (strCmt == "(default)" || strCmt == "(obs)" || isNa){
+    return cmt1;
+  }
+  int j = toCmtFindState(state, strCmt);
+  if (j > 0) return isNeg ? -j : j;
+  j = toCmtFindExtra(extraCmt, k, strCmt);
+  if (isNeg) {
+    toCmtStopNeg(_("negative compartments on non-ode 'cmt' (%s) does not make sense (id: %s row: %d)"),
+                 strCmt, inId, idLvl, i);
+  }
+  if (j > 0) return state.size() + j;
+  toCmtAppendExtra(extraCmt, strCmt);
+  k++;
+  return state.size() + k;
+}
+
+static inline IntegerVector toCmtChar(RObject inCmt, CharacterVector& state,
+                                      const IntegerVector& inId,
+                                      const CharacterVector& idLvl, int cmt1) {
+  List extraCmt;
+  RObject cmtInfo = R_NilValue;
+  CharacterVector iCmt = as<CharacterVector>(inCmt);
+  std::vector<int> newCmt;
+  newCmt.reserve(iCmt.size());
+  int k = 0;
+  for (int i = 0; i < iCmt.size(); i++){
+    newCmt.push_back(toCmtCharOne(as<std::string>(iCmt[i]), state, extraCmt, k, cmt1,
+                                  CharacterVector::is_na(iCmt[i]), inId, idLvl, i));
+  }
+  if (iCmt.size() > 0) cmtInfo = as<RObject>(toCmtNames(state, extraCmt));
+  IntegerVector ret = wrap(newCmt);
+  ret.attr("cmtNames") = cmtInfo;
   return ret;
 }
 
@@ -342,196 +654,18 @@ IntegerVector toCmt(RObject inCmt, CharacterVector& state,
                     const IntegerVector& inId, const CharacterVector& idLvl,
                     int &numLin, int &numLinSens, int &depotLin, int &numCmt,
                     int &numSens, int &cmt1){
-  RObject cmtInfo = R_NilValue;
-  List extraCmt;
   if (rxIsNumIntLgl(inCmt)) {
-    if (rxIsFactor(inCmt)) {
-      CharacterVector lvl = Rf_getAttrib(as<SEXP>(inCmt), R_LevelsSymbol);
-      IntegerVector lvlI(lvl.size());
-      int i, j, k=0;
-      std::string curLvl, curState,negSub;
-      bool foundState = false;
-      bool isNeg = false;
-      for (i = 0; i < lvlI.size(); i++){
-        curLvl = as<std::string>(lvl[i]);
-        negSub = curLvl.substr(0,1);
-        if (negSub == "-"){
-          isNeg = true;
-          curLvl = curLvl.substr(1, std::string::npos);
-        } else {
-          isNeg = false;
-        }
-        foundState=false;
-        for (j = state.size(); j--;){
-          curState = as<std::string>(state[j]);
-          if (curState == curLvl){
-            if (isNeg){
-              lvlI[i] = -j-1;
-            } else {
-              lvlI[i] = j+1;
-            }
-            foundState = true;
-            break;
-          }
-        }
-        if (!foundState){
-          if (curLvl == "(default)" || curLvl == "(obs)"){
-            lvlI[i] = 1;
-          } else {
-            k++;
-            if (isNeg){
-              stop(_("negative compartments on non-ode 'cmt' (%s) does not make sense (id: %s, row: %d)"),
-                   curLvl.c_str(), CHAR(idLvl[((inId.size() == 0) ? 1 : inId[i])-1]), i+1);
-            } else {
-              List tmpList(extraCmt.size()+1);
-              for (int i = extraCmt.size(); i--;) tmpList[i] = extraCmt[i];
-              tmpList[extraCmt.size()]= curLvl;
-              extraCmt = tmpList;
-              lvlI[i] = state.size() + k;
-            }
-          }
-        }
-      }
-      IntegerVector cmtIn = IntegerVector(inCmt);
-      IntegerVector ret(cmtIn.size());
-      for (j=ret.size(); j--;){
-        if (IntegerVector::is_na(cmtIn[j])){
-          ret[j] = NA_INTEGER;
-        } else {
-          ret[j] = lvlI[cmtIn[j]-1];
-        }
-      }
-      CharacterVector newCmt(state.size()+extraCmt.size());
-      for (int j = state.size(); j--;) newCmt[j]=state[j];
-      for (int j = extraCmt.size(); j--;)
-        newCmt[j+state.size()] = as<std::string>(extraCmt[j]);
-      ret.attr("cmtNames") = newCmt;
-      return ret;
-    } else {
-      if (isDvid) {
-        // This converts DVID to cmt; Things that don't match become -9999
-        Environment rx = rxode2env();
-        IntegerVector in = convertDvid_(inCmt, curDvid.length());
-        IntegerVector out(in.size());
-        IntegerVector conv = curDvid;
-        std::vector<int> warnDvid;
-        std::vector<int> warnConvertDvid;
-        std::string warnC = "'dvid' were not numbered 1, 2, etc\nThey were converted from->to:";
-        IntegerVector cmtIn = IntegerVector(inCmt);
-        int curConv;
-        for (int i = in.size(); i--;){
-          if (in[i] != cmtIn[i]){
-            if (std::find(warnConvertDvid.begin(), warnConvertDvid.end(), in[i]) == warnConvertDvid.end()){
-              warnConvertDvid.push_back(in[i]);
-              warnC = warnC + " " + std::to_string(cmtIn[i]) + "->" + std::to_string(in[i]);
-            }
-          }
-          if (in[i] > 0 && in[i] <= conv.size()){
-            curConv= conv[in[i]-1];
-            if (curConv > 0){
-              out[i] = curConv;
-            } else {
-              out[i] = curConv +state.size()+1;
-            }
-          } else {
-            if (std::find(warnDvid.begin(), warnDvid.end(), in[i]) == warnDvid.end()){
-              warnDvid.push_back(in[i]);
-            }
-            out[i] = -9999;
-          }
-        }
-        if (warnDvid.size() > 1){
-          std::string warn = "Undefined 'dvid' integer values in data: ";
-          SORT(warnDvid.begin(), warnDvid.end());
-          for (int i = 0; i < (int)(warnDvid.size()-1); i++){
-            warn = warn + std::to_string(warnDvid[i]) + ", ";
-          }
-          warn = warn + std::to_string(warnDvid[warnDvid.size()-1]);
-          Rf_warningcall(R_NilValue, "%s", warn.c_str());
-        }
-        if (warnConvertDvid.size() > 0){
-          Rf_warningcall(R_NilValue, "%s", warnC.c_str());
-        }
-        return out;
-      } else {
-        IntegerVector in = asIv(inCmt, "inCmt");
-        IntegerVector out(in.size());
-        for (int i = in.size(); i--;){
-          out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
-                             numSens, false);
-        }
-        return as<IntegerVector>(out);
-      }
+    if (rxIsFactor(inCmt)) return toCmtFactor(inCmt, state, inId, idLvl);
+    if (isDvid) return toCmtDvid(inCmt, state, curDvid);
+    IntegerVector in = asIv(inCmt, "inCmt");
+    IntegerVector out(in.size());
+    for (int i = in.size(); i--;){
+      out[i] = getCmtNum(in[i], numLin, numLinSens, depotLin, numCmt,
+                         numSens, false);
     }
+    return out;
   } else if (rxIsChar(inCmt)) {
-    CharacterVector iCmt = as<CharacterVector>(inCmt);
-    std::vector<int> newCmt;
-    newCmt.reserve(iCmt.size());
-    std::string strCmt, negSub;
-    bool foundState=false;
-    bool isNeg = false;
-    int i, j, k = 0;
-    for (i = 0; i < iCmt.size(); i++){
-      strCmt = as<std::string>(iCmt[i]);
-      negSub = strCmt.substr(0,1);
-      if (negSub == "-"){
-        isNeg = true;
-        strCmt = strCmt.substr(1, std::string::npos);
-      } else {
-        isNeg = false;
-      }
-      foundState=false;
-      if (strCmt == "(default)" || strCmt == "(obs)" || CharacterVector::is_na(iCmt[i])){
-        foundState=true;
-        newCmt.push_back(cmt1);
-      } else {
-        for (j = state.size(); j--;){
-          if (as<std::string>(state[j]) == strCmt){
-            foundState = true;
-            if (isNeg){
-              newCmt.push_back(-j-1);
-            } else {
-              newCmt.push_back(j+1);
-            }
-            break;
-          }
-        }
-        if (!foundState){
-          for (j = k; j--;){
-            CharacterVector cur = extraCmt[j];
-            if (as<std::string>(cur) == strCmt){
-              foundState = true;
-              if (isNeg){
-                stop(_("negative compartments on non-ode 'cmt' (%s) does not make sense (id: %s row: %d)"), strCmt.c_str(),
-                     CHAR(idLvl[((inId.size() == 0) ? 1 : inId[i])-1]), i+1);
-              } else {
-                newCmt.push_back(state.size()+j+1);
-              }
-              break;
-            }
-          }
-          if (!foundState){
-            if (isNeg){
-              stop(_("negative compartments on non-ode 'cmt' (%s) does not make sense (id: %s row: %d)"), strCmt.c_str(),
-                   CHAR(idLvl[((inId.size() == 0) ? 1 : inId[i])-1]), i+1);
-            } else {
-              List tmpList(extraCmt.size()+1);
-              for (int i = extraCmt.size(); i--;) tmpList[i] = extraCmt[i];
-              extraCmt = tmpList;
-              newCmt.push_back(state.size()+k+1);
-              extraCmt[k++] = strCmt;
-            }
-          }
-        }
-      }
-      CharacterVector newCmt(state.size()+extraCmt.size());
-      for (int j = state.size(); j--;) newCmt[j]=state[j];
-      for (int j = extraCmt.size(); j--;) newCmt[j+state.size()] = as<std::string>(extraCmt[j]);
-      cmtInfo = as<RObject>(newCmt);
-    }
-    IntegerVector ret = wrap(newCmt);
-    ret.attr("cmtNames") = cmtInfo;
-    return ret;
+    return toCmtChar(inCmt, state, inId, idLvl, cmt1);
   }
   stop(_("should not reach here"));
   return IntegerVector::create(0);
@@ -547,6 +681,12 @@ bool _ini0=true;
 //' @return the boolean ini0, though this is called for its side effects
 //'
 //' @export
+//' @family Solving
+//' @examples
+//' # initial conditions at the first record time rather than time zero
+//' rxSetIni0(FALSE)
+//' # restore the default
+//' rxSetIni0(TRUE)
 //[[Rcpp::export]]
 bool rxSetIni0(bool ini0 = true) {
   _ini0=ini0;
@@ -773,12 +913,14 @@ LogicalVector cmtSupportsInfusion_(IntegerVector cmt, List mv) {
   int numLinSens, numLin, depotLin;
   getLinInfo(mv, numLinSens,
              numLin, depotLin);
+  int nCarry = getLinCarryN(mv);
+  numLinSens += nCarry;
   LogicalVector ret(cmt.size());
   CharacterVector state = mv[RxMv_state];
   CharacterVector sens = mv[RxMv_sens];
   for (int i = cmt.size(); i--;){
     ret[i] = cmtSupportsInfusion(cmt[i], numLin, numLinSens, depotLin,
-                                 state.size(), sens.size());
+                                 state.size(), sens.size() + nCarry);
   }
   return ret;
 }
@@ -844,12 +986,14 @@ LogicalVector cmtSupportsOff_(IntegerVector cmt, List mv) {
   int numLinSens, numLin, depotLin;
   getLinInfo(mv, numLinSens,
              numLin, depotLin);
+  int nCarry = getLinCarryN(mv);
+  numLinSens += nCarry;
   LogicalVector ret(cmt.size());
   CharacterVector state = mv[RxMv_state];
   CharacterVector sens = mv[RxMv_sens];
   for (int i = cmt.size(); i--;){
     ret[i] = cmtSupportsOff(cmt[i], numLin, numLinSens, depotLin,
-                            state.size(), sens.size());
+                            state.size(), sens.size() + nCarry);
   }
   return ret;
 }
@@ -970,7 +1114,489 @@ static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
   }
 }
 
+// Fixed rate/duration infusion pairing (nlmixr2/rxode2#1348).  A fixed
+// infusion's records carry its RATE, so two infusions into one compartment at
+// the same rate emit start/stop records that differ only in time and the
+// solver's start/stop scans cannot tell which stop is whose.  The translator
+// knows, so it records each pair here as pre-sort record indices.
+static void etTransNoteInfPairs(const rx_translated_event& ev, int base,
+                                std::vector<std::pair<int,int>>& pairs) {
+  for (int k = 0; k < ev.n; ++k) {
+    if (ev.amt[k] <= 0) continue;
+    int wh, cmt, wh100, whI, wh0;
+    getWh(ev.evid[k], &wh, &cmt, &wh100, &whI, &wh0);
+    if (!_rxIsFixedInf(whI)) continue;
+    for (int j = k + 1; j < ev.n; ++j) {
+      if (ev.evid[j] == ev.evid[k] && ev.amt[j] == -ev.amt[k]) {
+        pairs.emplace_back(base + k, base + j);
+        break;
+      }
+    }
+  }
+}
+
+// The pairs as 1-based output rows (start, stop, start, stop, ...), kept only
+// for the (subject, evid, rate) groups where one of those scans would
+// pick the wrong record: the first stop after a start (_getDur()), the last
+// start before a stop, or the k-th start with the k-th stop
+// (handleInfusionGetEndOfInfusionIndex()/handleInfusionStartDefault()).
+// Everywhere else the scans are right and the output is left untouched.
+// A classic internal evid (>= 100) in the input data is emitted verbatim, so its
+// start and stop records are whatever the user wrote: they may pair up, and a
+// start may have no stop at all.  Note every such record; they are paired
+// first-in-first-out below, after the pairs the translator itself emitted, and a
+// start left over is recorded as having no stop so the scans do not hand it
+// another infusion's stop (nlmixr2/rxode2#1348).
+static void etTransNoteInfClassic(int evidK, double amtK, int base,
+                                  std::vector<int>& classic) {
+  if (amtK == 0 || evidK < 100) return;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evidK, &wh, &cmt, &wh100, &whI, &wh0);
+  if (!_rxIsFixedInf(whI)) return;
+  classic.push_back(base);
+}
+
+// The group's records seen from one scan's point of view.  `rows` holds every
+// output row a scan sees for the group, in dose index order.
+struct etTransInfScan {
+  // the stops after the first start, in order: the k-th start of the group is
+  // what handleInfusionGetEndOfInfusionIndex() pairs with the k-th of these
+  std::vector<int> ordinal;
+  const std::vector<int>* rows;
+  const std::vector<int>* outPre;
+  const std::vector<double>* amt;
+  bool isStart(size_t a) const { return (*amt)[(*outPre)[(*rows)[a]]] > 0; }
+  // the first stop after position `a`, which is what _getDur() takes
+  int firstStopAfter(size_t a) const {
+    for (size_t b = a + 1; b < rows->size(); ++b) {
+      if (!isStart(b)) return (*rows)[b];
+    }
+    return -1;
+  }
+  // the last start before position `a`, which is _getDur()'s backward scan
+  int lastStartBefore(size_t a) const {
+    for (size_t b = a; b-- > 0; ) {
+      if (isStart(b)) return (*rows)[b];
+    }
+    return -1;
+  }
+};
+
+static void etTransInfScanInit(etTransInfScan& sc, const std::vector<int>& rows,
+                               const std::vector<int>& outPre,
+                               const std::vector<double>& amt) {
+  sc.rows = &rows; sc.outPre = &outPre; sc.amt = &amt;
+  sc.ordinal.clear();
+  bool seenStart = false;
+  for (size_t a = 0; a < rows.size(); ++a) {
+    if (sc.isStart(a)) seenStart = true;
+    else if (seenStart) sc.ordinal.push_back(rows[a]);
+  }
+}
+
+// Would any start/stop scan mis-pair this group?  mate[] is the true pairing and
+// known[] says which records it is known for; a known record with no mate has no
+// stop at all, so a scan finding one for it is wrong too.
+// Infusions that start at the same time with the same rate are flagged even
+// though their records are indistinguishable and any pairing of them gives the
+// same duration; recording the pairing there is harmless.
+static bool etTransInfGroupMispaired(const std::vector<int>& rows,
+                                     const std::vector<int>& mate,
+                                     const std::vector<int>& known,
+                                     const std::vector<int>& outPre,
+                                     const std::vector<double>& amt) {
+  etTransInfScan sc;
+  etTransInfScanInit(sc, rows, outPre, amt);
+  int kStart = 0;
+  for (size_t a = 0; a < rows.size(); ++a) {
+    int r = rows[a];
+    if (!sc.isStart(a)) {
+      // a stop: the backward scan must find the start it belongs to
+      if (known[r] && sc.lastStartBefore(a) != mate[r]) return true;
+      continue;
+    }
+    int ord = kStart < (int)sc.ordinal.size() ? sc.ordinal[kStart] : -1;
+    kStart++;
+    if (!known[r]) continue;
+    int fwd = sc.firstStopAfter(a);
+    if (fwd != mate[r] || ord != mate[r]) return true;
+  }
+  return false;
+}
+
+// Output row of each pre-sort record (-1 when it is not in the output), and the
+// pre-sort record of each output row.
+static void etTransInfOutRows(const std::vector<int>& idxOutput, size_t nPre,
+                              std::vector<int>& outRow, std::vector<int>& outPre) {
+  outRow.assign(nPre, -1);
+  outPre.clear();
+  outPre.reserve(idxOutput.size());
+  for (size_t i = 0; i < idxOutput.size(); ++i) {
+    if (idxOutput[i] < 0) continue;
+    outRow[idxOutput[i]] = (int)outPre.size();
+    outPre.push_back(idxOutput[i]);
+  }
+}
+
+// This subject's records carrying +rate or -rate with this evid: everything a
+// scan of the group looks at.
+static void etTransInfGroupRows(std::vector<int>& rows, int seedRow, int nOut,
+                                const std::vector<int>& outPre,
+                                const std::vector<int>& id,
+                                const std::vector<int>& evid,
+                                const std::vector<double>& amt) {
+  int curId = id[outPre[seedRow]];
+  int curEvid = evid[outPre[seedRow]];
+  double rate = amt[outPre[seedRow]];
+  int lo = seedRow;
+  while (lo > 0 && id[outPre[lo - 1]] == curId) lo--;
+  rows.clear();
+  for (int r = lo; r < nOut && id[outPre[r]] == curId; ++r) {
+    if (evid[outPre[r]] == curEvid &&
+        (amt[outPre[r]] == rate || amt[outPre[r]] == -rate)) {
+      rows.push_back(r);
+    }
+  }
+}
+
+// Classic records the translator did not pair are paired first-in-first-out; a
+// start with no stop left is known to have none.
+static void etTransInfPairClassic(const std::vector<int>& rows,
+                                  const std::vector<int>& isClassic,
+                                  const std::vector<int>& outPre,
+                                  const std::vector<double>& amt,
+                                  std::vector<int>& mate, std::vector<int>& known) {
+  std::vector<int> pending;
+  for (int r : rows) {
+    if (!isClassic[r] || known[r]) continue;
+    if (amt[outPre[r]] > 0) {
+      pending.push_back(r);
+    } else if (!pending.empty()) {
+      int st = pending.front();
+      pending.erase(pending.begin());
+      mate[st] = r; mate[r] = st;
+      known[st] = known[r] = 1;
+    }
+  }
+  for (int r : pending) known[r] = 1;
+}
+
+// What the translator emitted, and the classic records it passed through, as
+// output rows.  `seed` names every group that has to be looked at.
+static void etTransInfSeed(const std::vector<std::pair<int,int>>& pairs,
+                           const std::vector<int>& classic,
+                           const std::vector<int>& outRow,
+                           const std::vector<int>& outPre,
+                           const std::vector<double>& amt,
+                           std::vector<int>& mate, std::vector<int>& known,
+                           std::vector<int>& isClassic, std::vector<int>& seed) {
+  for (const auto& pr : pairs) {
+    int s = outRow[pr.first], e = outRow[pr.second];
+    if (s < 0 || e < 0) continue;
+    mate[s] = e; mate[e] = s;
+    known[s] = known[e] = 1;
+    seed.push_back(s);
+  }
+  for (int c : classic) {
+    int r = outRow[c];
+    if (r < 0) continue;
+    isClassic[r] = 1;
+    if (amt[outPre[r]] > 0) seed.push_back(r);
+  }
+}
+
+static IntegerVector etTransInfPairAttr(const std::vector<std::pair<int,int>>& pairs,
+                                        const std::vector<int>& classic,
+                                        const std::vector<int>& idxOutput,
+                                        const std::vector<int>& id,
+                                        const std::vector<int>& evid,
+                                        const std::vector<double>& amt) {
+  std::vector<int> ret;
+  if (pairs.empty() && classic.empty()) return IntegerVector(0);
+  std::vector<int> outRow, outPre;
+  etTransInfOutRows(idxOutput, evid.size(), outRow, outPre);
+  int nOut = (int)outPre.size();
+  std::vector<int> mate(nOut, -1), known(nOut, 0), isClassic(nOut, 0), seed;
+  etTransInfSeed(pairs, classic, outRow, outPre, amt, mate, known, isClassic, seed);
+  if (seed.empty()) return IntegerVector(0);
+  // group by subject, evid and rate; the output is sorted by subject
+  auto key = [&](int row) {
+    return std::make_tuple(id[outPre[row]], evid[outPre[row]], amt[outPre[row]]);
+  };
+  std::sort(seed.begin(), seed.end(), [&](int a, int b) {
+    auto ka = key(a), kb = key(b);
+    if (ka != kb) return ka < kb;
+    return a < b;
+  });
+  std::vector<int> rows;
+  size_t g = 0;
+  while (g < seed.size()) {
+    size_t gEnd = g + 1;
+    while (gEnd < seed.size() && key(seed[gEnd]) == key(seed[g])) gEnd++;
+    etTransInfGroupRows(rows, seed[g], nOut, outPre, id, evid, amt);
+    etTransInfPairClassic(rows, isClassic, outPre, amt, mate, known);
+    if (etTransInfGroupMispaired(rows, mate, known, outPre, amt)) {
+      for (int r : rows) {
+        if (!known[r] || amt[outPre[r]] < 0) continue;
+        ret.push_back(r + 1);
+        ret.push_back(mate[r] + 1); // 0 = this start has no stop record
+      }
+    }
+    for (int r : rows) { mate[r] = -1; known[r] = 0; }
+    g = gEnd;
+  }
+  return wrap(ret);
+}
+
+// The dose row of the k-th record a steady-state dose row i expands to: none
+// (-1) for the dose itself, row i for its companions
+static inline int etTransCompanionDoseRow(int k, int i) {
+  return k == 0 ? -1 : i;
+}
+
+// A row that is a dose whatever its other columns hold; evidMode 0 reads
+// 'amt' alone, 1 an 'evid' column and 2 an 'mdv' column standing in for it
+static inline bool etTransRowSurelyDose(int i, const IntegerVector &inEvid,
+                                        int evidMode, const NumericVector &inAmt,
+                                        bool hasAmt) {
+  bool hasDoseAmt = hasAmt && !ISNAN(inAmt[i]) && inAmt[i] != 0.0;
+  if (evidMode == 0) return hasDoseAmt;
+  int e = inEvid[i];
+  if (IntegerVector::is_na(e)) return false;
+  if (evidMode == 2) return e == 1 && hasDoseAmt;
+  return e == 1 || (e >= 4 && e <= 7) || e >= 100;
+}
+
+// addlDropPastObs needs a model that reads no later record: no evid_()
+// pushes (a pushed observation can fall past the data) and no lead(),
+// last() or negative lag()
+static inline bool etTransAddlDropModelOk(const List &mv) {
+  IntegerVector flags = as<IntegerVector>(mv[RxMv_flags]);
+  if (flags[RxMvFlag_evid_] != 0) return false;
+  CharacterVector model = as<CharacterVector>(mv[RxMv_model]);
+  if (model.size() == 0) return false;
+  std::string norm = as<std::string>(model[0]);
+  static const std::regex laterRecord("(^|[^A-Za-z0-9_.])((lead0?|last)\\(|lag0?\\([^,()]*,\\s*-)");
+  return !std::regex_search(norm, laterRecord);
+}
+
+// addlDropPastObs: each subject's latest input row, after which addl repeats
+// cannot change any other record.  Only subjects with a row that is neither
+// surely a dose nor a reset (an observation, evid 2 or anything unsure) get one,
+// and not a subject whose time moves back (a time reset).
+static inline std::unordered_map<int, double>
+etTransLastOutTime(const NumericVector &inTime, const IntegerVector &inId,
+                   bool hasId, const IntegerVector &inEvid, int evidMode,
+                   const NumericVector &inAmt, bool hasAmt) {
+  std::unordered_map<int, double> ret;
+  std::unordered_set<int> movesBack, hasOut;
+  int lid = NA_INTEGER;
+  double lt = NA_REAL;
+  for (int i = 0; i < inTime.size(); ++i) {
+    double t = inTime[i];
+    if (ISNAN(t)) continue;
+    int cid0 = hasId ? inId[i] : 1;
+    if (lid == cid0 && t < lt) movesBack.insert(cid0);
+    lid = cid0;
+    lt = t;
+    // a reset is not an observation
+    bool isReset = evidMode == 1 && inEvid[i] == 3;
+    if (!isReset && !etTransRowSurelyDose(i, inEvid, evidMode, inAmt, hasAmt)) {
+      hasOut.insert(cid0);
+    }
+    auto it = ret.find(cid0);
+    if (it == ret.end()) ret[cid0] = t;
+    else if (t > it->second) it->second = t;
+  }
+  for (auto it = ret.begin(); it != ret.end(); ) {
+    if (movesBack.count(it->first) || !hasOut.count(it->first)) {
+      it = ret.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  return ret;
+}
+
+// The time after which an addl series stops (Inf: it does not).  A dose into
+// an alag() compartment never stops, as its lag could move a repeat earlier,
+// nor a classic infusion record, whose start and stop rows repeat apart.
+static inline double etTransAddlStop(const std::unordered_map<int, double> &lastOut,
+                                     int nOcc, int cid, bool classicEvid,
+                                     int cevid, int cmt,
+                                     const IntegerVector &curAlag,
+                                     const IntegerVector &knotSplit) {
+  if (nOcc <= 1 || lastOut.empty()) return R_PosInf;
+  auto it = lastOut.find(cid);
+  if (it == lastOut.end()) return R_PosInf;
+  int dcmt = cmt;
+  if (classicEvid) {
+    int wh, wCmt, wh100, whI, wh0;
+    getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+    if (whI != 0) return R_PosInf;
+    dcmt = wCmt + 1;
+  }
+  for (int jj = 0; jj < curAlag.size(); ++jj) {
+    if (dcmt == curAlag[jj]) return R_PosInf;
+    for (int kk = 1; kk < knotSplit.size(); ++kk) {
+      if (dcmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]) return R_PosInf;
+    }
+  }
+  return it->second;
+}
+
+// The dose row of a promoted infusion stop: its input row when it has one
+static inline int etTransPromotedDoseRow(int idxIn, int cur) {
+  return idxIn >= 0 ? idxIn : cur;
+}
+
+// (record, linked) 1-based output-row pairs from `link`, the input row each
+// record is linked to (-1 for none), to the record standing in for that input
+// row, which carries its covariates: the records a dose row expands to
+// (rxDoseRow) and the addl repeats that do not keep their covariates
+// (rxAddlCovDose)
+static IntegerVector etTransRowLinkAttr(const std::vector<int>& link,
+                                        const std::vector<int>& idxInput,
+                                        const std::vector<char>& recImplied,
+                                        const std::vector<int>& idxOutput) {
+  if (link.size() != idxInput.size()) return IntegerVector(0);
+  if (std::find_if(link.begin(), link.end(),
+                   [](int v) { return v >= 0; }) == link.end()) {
+    return IntegerVector(0);
+  }
+  std::vector<int> outRow, outPre;
+  etTransInfOutRows(idxOutput, idxInput.size(), outRow, outPre);
+  bool hasImplied = recImplied.size() == idxInput.size();
+  std::unordered_map<int, int> inputRow;
+  for (int r = 0; r < (int)outPre.size(); ++r) {
+    int q = outPre[r];
+    if (idxInput[q] < 0 || (hasImplied && recImplied[q])) continue;
+    inputRow.emplace(idxInput[q], r);
+  }
+  std::vector<int> ret;
+  for (int r = 0; r < (int)outPre.size(); ++r) {
+    int p = link[outPre[r]];
+    if (p < 0) continue;
+    auto it = inputRow.find(p);
+    if (it == inputRow.end() || it->second >= r) continue;
+    ret.push_back(r + 1);
+    ret.push_back(it->second + 1);
+  }
+  return wrap(ret);
+}
+
 List rxModelVars_(const RObject &obj); // model variables section
+
+// The ".rxode2.lst" of inData when it is a table etTrans() translated for the
+// model whose lib.name is libName, R_NilValue otherwise: an untranslated
+// table, or one translated for another model, whose columns and covariate
+// positions follow that model.  A list too short, or without a lib.name
+// string, gives R_NilValue too.
+static SEXP rxEtTranLstFor(SEXP inData, const std::string &libName) {
+  if (!Rf_inherits(inData, "rxEtTran")) return R_NilValue;
+  SEXP e0 = Rf_getAttrib(Rf_getAttrib(inData, R_ClassSymbol), Rf_install(".rxode2.lst"));
+  if (TYPEOF(e0) != VECSXP || Rf_xlength(e0) <= RxTrans_allTimeVar) return R_NilValue;
+  SEXP lib = VECTOR_ELT(e0, RxTrans_lib_name);
+  if (TYPEOF(lib) != STRSXP || Rf_xlength(lib) != 1 ||
+      STRING_ELT(lib, 0) == NA_STRING) return R_NilValue;
+  if (libName != CHAR(STRING_ELT(lib, 0))) return R_NilValue;
+  return e0;
+}
+
+// Whether etTrans(inData, obj, allTimeVar = FALSE) hands back inData as it
+// is: inData was translated for model obj, and not with allTimeVar (a table
+// etTrans() collapses).  A table of class "rxEtTran" that has lost its
+// ".rxode2.lst" gives false, so it goes to etTrans() like any other table.
+bool rxEtTranForModel(SEXP inData, const RObject &obj) {
+  if (!Rf_inherits(inData, "rxEtTran")) return false;
+  List mv = rxModelVars_(obj);
+  CharacterVector trans = mv[RxMv_trans];
+  SEXP e0 = rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name]));
+  if (Rf_isNull(e0)) return false;
+  SEXP atv = VECTOR_ELT(e0, RxTrans_allTimeVar);
+  if (TYPEOF(atv) != LGLSXP || Rf_xlength(atv) != 1 ||
+      LOGICAL(atv)[0] == NA_LOGICAL) return false;
+  return !LOGICAL(atv)[0];
+}
+
+// Test hook: rxEtTranForModel(inData, obj) for R
+extern "C" SEXP _rxTestEtTranForModel(SEXP inData, SEXP obj) {
+BEGIN_RCPP
+  return Rf_ScalarLogical(rxEtTranForModel(inData, RObject(obj)));
+END_RCPP
+}
+
+// Dose records whose modeled rate()/dur() request does not match the model
+// (rxSolve(checkModeledRateDur=)), counted per compartment (state index).
+struct etTransModeledCheck {
+  std::map<int, int> notRequested; // a bolus into a cmt with rate()/dur()
+  std::map<int, int> rateMissing;  // rate=-1 without rate(cmt)
+  std::map<int, int> durMissing;   // rate=-2 without dur(cmt)
+};
+
+static inline void etTransModeledCheckAdd(etTransModeledCheck& chk,
+                                          const IntegerVector& stateProp,
+                                          int cmt, int rateI, int splitSrc) {
+  // a split directive's source routes its own copies, so it is not checked
+  if (cmt < 1 || cmt > stateProp.size() || cmt == splitSrc) return;
+  int prop = stateProp[cmt - 1];
+  bool hasRate = (prop & 8) != 0, hasDur = (prop & 16) != 0;
+  if (rateI == 9) {
+    if (!hasRate) chk.rateMissing[cmt]++;
+  } else if (rateI == 8) {
+    if (!hasDur) chk.durMissing[cmt]++;
+  } else if (rateI == 0 && (hasRate || hasDur)) {
+    chk.notRequested[cmt]++;
+  }
+}
+
+static inline std::string etTransModeledCheckList(const std::map<int, int>& m,
+                                                  const IntegerVector& stateProp,
+                                                  bool showProp) {
+  CharacterVector nm = stateProp.attr("names");
+  std::string ret;
+  for (std::map<int, int>::const_iterator it = m.begin(); it != m.end(); ++it) {
+    if (!ret.empty()) ret += ", ";
+    ret += "'" + std::string(CHAR(nm[it->first - 1])) + "'";
+    if (showProp) {
+      int prop = stateProp[it->first - 1];
+      ret += (prop & 16) != 0 ? ((prop & 8) != 0 ? " (rate()/dur()" : " (dur()") : " (rate()";
+      ret += ", " + std::to_string(it->second) + (it->second == 1 ? " dose)" : " doses)");
+    } else {
+      ret += " (" + std::to_string(it->second) + (it->second == 1 ? " dose)" : " doses)");
+    }
+  }
+  return ret;
+}
+
+// R's warning() rather than Rf_warningcall(): with options(warn=2) the error
+// then unwinds as a C++ exception, so etTrans()'s allocations are freed
+static inline void etTransModeledCheckWarn1(const std::string& w) {
+  Function warningR = Environment::base_namespace()["warning"];
+  warningR(w, Named("call.") = false);
+}
+
+static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
+                                           const IntegerVector& stateProp) {
+  const char *off = _("use 'checkModeledRateDur=FALSE' to silence this");
+  if (!chk.notRequested.empty()) {
+    std::string w = std::string(_("bolus doses into compartments with a modeled 'rate()'/'dur()' ignore the model value: ")) +
+      etTransModeledCheckList(chk.notRequested, stateProp, true) + "; " +
+      _("give them 'rate=-1' for the modeled rate or 'rate=-2' for the modeled duration, or ") + off;
+    etTransModeledCheckWarn1(w);
+  }
+  if (!chk.rateMissing.empty()) {
+    std::string w = std::string(_("doses request a modeled rate ('rate=-1') but the model has no 'rate()' for: ")) +
+      etTransModeledCheckList(chk.rateMissing, stateProp, false) + "; " + off;
+    etTransModeledCheckWarn1(w);
+  }
+  if (!chk.durMissing.empty()) {
+    std::string w = std::string(_("doses request a modeled duration ('rate=-2') but the model has no 'dur()' for: ")) +
+      etTransModeledCheckList(chk.durMissing, stateProp, false) + "; " + off;
+    etTransModeledCheckWarn1(w);
+  }
+}
+
 //' Event translation for rxode2
 //'
 //' @param inData Data frame to translate
@@ -1006,6 +1632,29 @@ List rxModelVars_(const RObject &obj); // model variables section
 //'   steady concentration at the actual time of dose, otherwise when
 //'   `FALSE` the doses are shifted
 //'
+//' @param tieOrder How records that share a subject and time are ordered:
+//'   `"evid"` (the default) puts resets first, then doses, then
+//'   observations; `"data"` keeps the order of the rows in `inData`, the
+//'   way NONMEM processes its records.  Records a row expands to (the reset
+//'   of an `evid=4` dose, `addl` repeats, infusion ends) follow that row.
+//'
+//' @param resetCancelsPending When `TRUE` (default), the `addl` repeats of a
+//'   record that a later reset (`evid` 3 or 4) is processed after are
+//'   dropped from that reset's time on, as NONMEM cancels prior doses at a
+//'   reset.
+//'
+//' @param checkModeledRateDur When `TRUE` (default), warn when a bolus dose
+//'   goes into a compartment with a modeled `rate()`/`dur()` (data `rate` is
+//'   not `-1`/`-2`), or a dose requests a modeled rate/duration the model
+//'   does not define.
+//'
+//' @param addlDropPastObs When `TRUE`, the `addl` repeats of a subject with
+//'   observations stop after the first one past the subject's last record,
+//'   as later ones cannot change any record before it.  Doses into
+//'   an `alag()` compartment, subjects whose time moves back and models with
+//'   model times (`mtime()`), `evid_()` pushes, `lead()`, `last()` or a
+//'   negative `lag()` keep every repeat.  Default `FALSE`.
+//'
 //' @inheritParams rxSolve
 //'
 //' @return Object for solving in rxode2
@@ -1021,7 +1670,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
              bool addlKeepsCov=false,
              bool addlDropSs = true,
              bool ssAtDoseTime=true,
-             Nullable<List> iCov = R_NilValue) {
+             Nullable<List> iCov = R_NilValue,
+             std::string tieOrder = "evid",
+             bool resetCancelsPending = true,
+             bool checkModeledRateDur = true,
+             bool addlDropPastObs = false) {
 #ifdef rxSolveT
   clock_t _lastT0 = clock();
 #endif
@@ -1034,7 +1687,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   getLinInfo(mv, numLinSens,
              numLin, depotLin);
   int numCmt = Rf_length(mv[RxMv_state]);
-  int numSens = Rf_length(mv[RxMv_sens]);
+  // compartment numbering counts the carry states with the sensitivities
+  int nCarry = getLinCarryN(mv);
+  numLinSens += nCarry;
+  int numSens = Rf_length(mv[RxMv_sens]) + nCarry;
   int cmt1 = getCmtNum(1, numLin, numLinSens, depotLin, numCmt,
                        numSens, false);
   bool hasIcov = false;
@@ -1054,14 +1710,36 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   IntegerVector curDvid = clone(as<IntegerVector>(mv[RxMv_dvid]));
   IntegerVector curAlag = clone(as<IntegerVector>(mv[RxMv_alag]));
+  // the model's alag() reads a state: stop at the data time of every lagged
+  // dose, where the solve reads that lag again (a model saved without the bit
+  // stops only where a covariate knot does)
+  bool stateLag = Rf_length(mv[RxMv_needSort]) > 0 &&
+    (as<int>(mv[RxMv_needSort]) & needSortAlagState) != 0;
   IntegerVector splitBolus = clone(as<IntegerVector>(mv[RxMv_splitBolus]));
   int splitBolusN = splitBolus.size();
+  /* splitInfusion()/splitInfusionBolus()/splitBolusInfusion() are read by
+   * name: an rxModelVars saved by an older rxode2 may lack them or hold them
+   * at other indexes (5.1.8 had timeId at 31) */
+  IntegerVector splitInfusion = mvIntByName(mv, "splitInfusion");
+  IntegerVector splitInfBol = mvIntByName(mv, "splitInfusionBolus");
+  IntegerVector splitBolInf = mvIntByName(mv, "splitBolusInfusion");
+  // transitDose(cmt): bolus doses into cmt drive transit() only (phantom)
+  IntegerVector transitDoseCmt = mvIntByName(mv, "transitDose");
+  // the split directive's source then targets, for the lagged-dose knots
+  IntegerVector knotSplit = splitBolusN >= 2 ? splitBolus :
+    splitInfusion.size() >= 2 ? splitInfusion :
+    splitInfBol.size() >= 2 ? splitInfBol : splitBolInf;
+  IntegerVector statePropSplit = IntegerVector::create();
+  if (TYPEOF(mv[RxMv_stateProp]) == INTSXP) {
+    statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
+  }
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
-    CharacterVector cls = Rf_getAttrib(inData, R_ClassSymbol);
-    List e0 = cls.attr(".rxode2.lst");
-    if (as<std::string>(trans[RxMvTrans_lib_name]) ==
-        as<std::string>(e0[RxTrans_lib_name])){
+    // a shallow copy of the class, which holds the translation's list: the
+    // table returned below gets its own, and inData keeps the caller's
+    CharacterVector cls = Rf_shallow_duplicate(Rf_getAttrib(inData, R_ClassSymbol));
+    if (!Rf_isNull(rxEtTranLstFor(inData, as<std::string>(trans[RxMvTrans_lib_name])))) {
+      List e0 = cls.attr(".rxode2.lst");
       if (asBool(e0[RxTrans_allTimeVar], "allTimeVar") && !allTimeVar){
         LogicalVector sub0 = as<LogicalVector>(e0[RxTrans_sub0]);
         int baseSize = as<int>(e0[RxTrans_baseSize]);
@@ -1138,6 +1816,21 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     keepNameLc[j] = keepS;
   }
   bool needCmt = false;
+  bool hasAmtCol = false;
+  // a column named exactly 'cmt' is authoritative over the other
+  // compartment spellings ('CMT', 'ytype', 'state', 'var'; #1410)
+  int exactCmtCol = -1, nExactCmt = 0;
+  for (i = lName.size(); i--;) {
+    std::string nm = as<std::string>(lName[i]);
+    if (nm == "cmt") {
+      exactCmtCol = i;
+      nExactCmt++;
+    }
+    std::transform(nm.begin(), nm.end(), nm.begin(), ::tolower);
+    if (nm == "amt") hasAmtCol = true;
+  }
+  // two exact 'cmt' columns are still ambiguous
+  if (nExactCmt > 1) exactCmtCol = -1;
   // Here we are looking for the items needed
   for (i = lName.size(); i--;) {
     tmpS0= as<std::string>(lName[i]);
@@ -1152,10 +1845,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       amtCol=i;
       amtExplicit = true;
     }
-    else if (tmpS == "value" || tmpS == "dose"){
-      if (amtExplicit) continue;
+    else if ((tmpS == "value" || tmpS == "dose") && !hasAmtCol){
+      // without an 'amt' column, 'value'/'dose' is the dose alias (#1386)
       if (amtCol != -1) stop(_("can only specify either 'amt' or 'value'"));
       amtCol=i;
+    }
+    else if (exactCmtCol != -1 && (tmpS == "cmt" || tmpS == "ytype" || tmpS == "state" || tmpS == "var")) {
+      // the exact 'cmt' column wins; the other spellings stay ordinary columns
+      if (i == exactCmtCol) cmtCol=i;
     }
     else if (tmpS == "cmt" || tmpS == "ytype" || tmpS == "state" || tmpS == "var"){
       if (cmtCol != -1) stop(_("can only specify either 'cmt', 'ytype', 'state' or 'var'"));
@@ -1218,14 +1915,25 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
       }
     }
+    // with an exact 'cmt' column, keep="cmt" and keep="CMT" name different columns
+    bool keepExactCase = exactCmtCol != -1 && as<std::string>(lName[i]) == "cmt";
     for (j = keep.size(); j--;) {
-      if (as<std::string>(lName[i]) == as<std::string>(keepNameLc[j])){
+      if (keepExactCase ? tmpS0 == as<std::string>(keep[j]) :
+          as<std::string>(lName[i]) == as<std::string>(keepNameLc[j])){
         if (tmpS == "evid") stop(_("cannot keep 'evid'; try 'addDosing=TRUE'"));
         keepCol.push_back(i);
         keepI[j] = 1;
         break;
       }
     }
+  }
+  // A 'value'/'dose' amt alias that is also a covariate turns every
+  // record into a dose unless an evid/mdv/method column says otherwise
+  if (amtCol != -1 && !amtExplicit && evidCol == -1 && mdvCol == -1 &&
+      methodCol == -1 &&
+      std::find(covCol.begin(), covCol.end(), amtCol) != covCol.end()) {
+    stop(_("data column '%s' is read as the 'amt' alias, so it cannot be a covariate; rename it or add an 'amt' or 'evid' column"),
+         as<std::string>(dName[amtCol]).c_str());
   }
   if (hasIcov) {
     for (i = liName.size(); i--;) {
@@ -1353,6 +2061,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   List inDataF(covCol.size());
   List inDataLvlN(covCol.size()+strAssign.size());
   List inDataLvl(covCol.size()+strAssign.size());
+  std::vector<bool> strCmpReleveled(strCmpParamNames.size(), false);
   for (i = covCol.size(); i--;) {
     int covColi = covCol[i];
     if (covColi >= 0) {
@@ -1373,12 +2082,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       } else {
         cur = iCov_[-covColi-1];
       }
+      // Look up by the model parameter this column matched; the data name
+      // is lowercased and misses mixed-case model names (#1656).
       int strCmpIdx = getStrCmpParamIndex(strCmpParamNames,
-                                          as<std::string>(inDataLvlN[i]));
+                                          as<std::string>(pars[covParPos[i]]));
       if (strCmpIdx != -1 && (TYPEOF(cur) == STRSXP || Rf_inherits(cur, "factor"))) {
         CharacterVector modelLevels = Rf_getAttrib(strCmpParams[strCmpIdx], R_LevelsSymbol);
         cur = refactorStrCmpCovariate(cur, modelLevels);
         inDataF[i] = cur;
+        strCmpReleveled[strCmpIdx] = true;
+        warnStrCmpMissingLevels(cur, modelLevels,
+                                as<std::string>(strCmpParamNames[strCmpIdx]));
       }
       if (TYPEOF(cur) == INTSXP){
         RObject lvls = cur.attr("levels");
@@ -1402,6 +2116,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     covUnits[i] = nvTmp2;
   }
+  warnStrCmpNotReleveled(strCmpParamNames, strCmpReleveled, pars);
   for (i = 0; i < strAssign.size(); ++i) {
     inDataLvlN[i+covCol.size()] = strAssignN[i];
     inDataLvl[i+covCol.size()] = strAssign[i];
@@ -1413,6 +2128,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // EVID = 2; Non-observation, possibly covariate
   // EVID = 3; Reset ODE states to zero; Non-observation event
   // EVID = 4; Reset and then dose event;  Illegal
+  // EVID = 8; Hidden covariate knot at a lagged dose's record time (not output)
   // EVID = 9; Non-observation event to ini system at time zero; This is to set the INIs at the correct place.
   // EVID = 10-99; mtime events (from ODE system)
   // When EVID > 100
@@ -1449,10 +2165,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     state[i+state0.size()] = stateE[i];
   }
   // Now adjust the compartment numbers if needed.
-  int baseSize = state0.size() - stateS.size();
+  // the carry states sit with the sensitivities, before the extra cmt()s
+  int baseSize = state0.size() - stateS.size() - nCarry;
   for (int i = curDvid.size(); i--;){
     if (curDvid[i] > baseSize) {
-      curDvid[i] = stateS.size()+curDvid[i];
+      curDvid[i] = stateS.size()+nCarry+curDvid[i];
     }
   }
   if (timeCol== -1) {
@@ -1464,9 +2181,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   } else {
     List newInData = clone(inData);
     Function convDate = rx[".convertExtra"];
-    newInData =  convDate(newInData);
+    newInData =  convDate(newInData, tieOrder);
     return etTrans(newInData, mv, addCmt, dropUnits, allTimeVar, keepDosingOnly,
-                   combineDvid, CharacterVector(0), false, true, true, iCov);
+                   combineDvid, CharacterVector(0), false, true, true, iCov,
+                   tieOrder, resetCancelsPending, checkModeledRateDur,
+                   addlDropPastObs);
   }
   size_t resSize = inTime.size()+256;
   std::vector<int> id;
@@ -1487,6 +2206,28 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> zeroId;
   zeroId.reserve(resSize);
   std::unordered_set<int> zeroIdSet;
+  // (id, time) of every lagged-dose knot emitted, and its row, so a
+  // re-translated table's own knots and its dose records never emit the same
+  // knot twice
+  std::map<std::pair<int, double>, int> knotRow;
+  // does input row r carry time-varying covariate data (a covariate knot)?
+  // A translated table's implied records (addl repeats, steady-state
+  // companions, infusion stops) carry none.
+  auto rowHasCovData = [&](int r) -> bool {
+    for (size_t c = 0; c < covCol.size(); ++c) {
+      int cc = covCol[c];
+      if (cc < 0 || as<std::string>(lName[cc]) == "cmt") continue;
+      SEXP col = inData[cc];
+      switch (TYPEOF(col)) {
+      case REALSXP: if (!ISNA(REAL(col)[r])) return true; break;
+      case INTSXP: if (INTEGER(col)[r] != NA_INTEGER) return true; break;
+      case LGLSXP: if (LOGICAL(col)[r] != NA_LOGICAL) return true; break;
+      case STRSXP: if (STRING_ELT(col, r) != NA_STRING) return true; break;
+      default: return true;
+      }
+    }
+    return false;
+  };
   std::vector<int> doseId;
   doseId.reserve(resSize);
   std::unordered_set<int> doseIdSet;
@@ -1502,6 +2243,22 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   limit.reserve(resSize);
   std::vector<int> idxInput;
   idxInput.reserve(resSize);
+  // for an addl repeat without its covariates, the input row of the dose it
+  // repeats; -1 for every other record
+  std::vector<int> addlCovDose;
+  addlCovDose.reserve(resSize);
+  // 1 for a record that is not a data record (an addl repeat or a record a
+  // dose expands to); only read for PK-type time with nonmem=TRUE (rxode2#1429)
+  std::vector<char> recImplied;
+  recImplied.reserve(resSize);
+  // for a record a dose row expands to (a steady-state companion, an
+  // infusion's stop), that input row; -1 for every other record
+  std::vector<int> doseRow;
+  doseRow.reserve(resSize);
+  std::vector<std::pair<int,int>> infPairs; // see etTransNoteInfPairs()
+  // (addl repeat dose, the dose record it repeats) (rxode2#1583)
+  std::vector<std::pair<int,int>> addlParents;
+  std::vector<int> infClassic;               // see etTransNoteInfClassic()
   std::vector<int> cmtF; // Final compartment
   cmtF.reserve(resSize);
   std::vector<int> dvidF;
@@ -1513,6 +2270,34 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   std::vector<int> cens;
   cens.reserve(resSize);
   std::vector<int> nObsId;
+  // Adds the hidden record (internal evid 8) at (kid, ktime) once.  It carries
+  // the covariates of input row `row`, or none for -1; a knot first added
+  // without covariates, or read back from a translated table with none, takes
+  // those of a later call that has them.
+  auto addKnot = [&](int kid, double ktime, int row) {
+    std::pair<int, double> key = std::make_pair(kid, ktime);
+    std::map<std::pair<int, double>, int>::iterator it = knotRow.find(key);
+    if (it != knotRow.end()) {
+      if (row >= 0 && (idxInput[it->second] < 0 || !rowHasCovData(idxInput[it->second]))) {
+        idxInput[it->second] = row;
+      }
+      return;
+    }
+    knotRow[key] = (int)idxInput.size();
+    id.push_back(kid);
+    evid.push_back(8);
+    cmtF.push_back(0);
+    time.push_back(ktime);
+    amt.push_back(NA_REAL);
+    ii.push_back(0.0);
+    dv.push_back(NA_REAL);
+    limit.push_back(NA_REAL);
+    cens.push_back(0);
+    idxInput.push_back(row);
+    addlCovDose.push_back(-1);
+    recImplied.push_back(0);
+    doseRow.push_back(-1);
+  };
 
 #ifdef rxSolveT
   REprintf("  Time3: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
@@ -1588,6 +2373,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (rxIsNumIntLgl(inData[ssCol])) {
       // NA by default is NA_logical
       inSs = as<IntegerVector>(inData[ssCol]);
+      etKeepNegative(inSs, inData[ssCol]);
     } else {
       stop(_("steady state column ('ss') needs to be an integer"));
     }
@@ -1671,6 +2457,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (addlCol != -1) {
     if (rxIsNumIntLgl(inData[addlCol])) {
       inAddl = as<IntegerVector>(inData[addlCol]);
+      etKeepNegative(inAddl, inData[addlCol]);
     } else {
       stop(_("number of additional doses ('addl') needs to be an integer"));
     }
@@ -1708,6 +2495,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int cmt = 0;
   int rateI = 0;
   bool hasModeledRateDur = false; // any RATE=-1/-2 dose (needs start/stop re-pairing after the sort)
+  etTransModeledCheck modeledChk;
   int cmt100; //= amt[i]/100;
   int cmt99;  //= amt[i]-amt100*100;
   int cevid;
@@ -1722,6 +2510,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
 
   int ccens=0;
   bool warnCensNA=false;
+  // 1-based rows read differently from their face value, for the warnings
+  // after the loop
+  std::vector<int> obsAmtDoseRows, mdvNaNoDoseRows;
   bool censNone=true;
   bool swapDvLimit=false;
   // cens = NA_INTEGER with LIMIT is M2
@@ -1738,6 +2529,123 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   bool hasReset = false;
   double maxShift = 0;
   bool warnNaTime=false;
+  // resetCancelsPending: NONMEM cancels prior doses at a reset (rxode2#1720),
+  // so the addl repeats of a row stop at the first reset of its subject
+  // processed after it -- a later row at a later time, or at the same time
+  // when ties keep the data order (the evid order resets first).  The data
+  // order keeps a repeat at the reset's own time: it is processed before the
+  // reset, which wipes it.  A reset that moves time back cancels the repeats
+  // after the row before it.
+  std::vector<double> addlCap;
+  std::vector<char> addlCapStrict;
+  if (resetCancelsPending && hasEvid && !evidIsMDV && addlCol != -1) {
+    int nIn = inTime.size();
+    bool capDataOrder = (tieOrder == "data");
+    addlCap.assign(nIn, R_PosInf);
+    addlCapStrict.assign(nIn, 0);
+    std::vector<int> nextReset(nIn, -1);
+    std::vector<double> prevTime(nIn, NA_REAL);
+    std::unordered_map<int, int> upcoming;
+    std::unordered_map<int, double> lastT;
+    // each subject's resets as (time, row), and whether one moves time back
+    std::unordered_map<int, std::vector<std::pair<double, int> > > resets;
+    std::unordered_set<int> movesBack;
+    // resets ahead of every other record are dropped (evid 3) or given as
+    // plain doses (evid 4) below, so they cancel nothing
+    bool leading = true;
+    std::vector<char> dropped(nIn, 0);
+    for (int i = 0; i < nIn; ++i) {
+      if (leading && (inEvid[i] == 3 || inEvid[i] == 4)) dropped[i] = 1;
+      if (inEvid[i] != 3) leading = false;
+    }
+    // the previous row's time when it is the same subject's, as the
+    // time-reset test below compares adjacent rows
+    int capLastId = NA_INTEGER;
+    for (int i = 0; i < nIn; ++i) {
+      int cid0 = idCol == -1 ? 1 : inId[i];
+      auto it = lastT.find(cid0);
+      if (it != lastT.end() && capLastId == cid0) prevTime[i] = it->second;
+      if (ISNAN(inTime[i])) continue;
+      capLastId = cid0;
+      lastT[cid0] = inTime[i];
+      if ((inEvid[i] == 3 || inEvid[i] == 4) && !dropped[i]) {
+        resets[cid0].push_back(std::make_pair(inTime[i], i));
+        if (!ISNAN(prevTime[i]) && inTime[i] < prevTime[i]) movesBack.insert(cid0);
+      }
+    }
+    for (auto &r : resets) std::sort(r.second.begin(), r.second.end());
+    // as below, a reset only moves time back when the data are otherwise
+    // sorted; unsorted data are sorted by time instead
+    {
+      int lid = NA_INTEGER;
+      double lt = NA_REAL;
+      for (int i = 0; i < nIn && !movesBack.empty(); ++i) {
+        if (ISNAN(inTime[i])) continue;
+        int cid0 = idCol == -1 ? 1 : inId[i];
+        if (lid == cid0 && lt > inTime[i] && inEvid[i] != 3 && inEvid[i] != 4) {
+          movesBack.clear();
+        }
+        lid = cid0;
+        lt = inTime[i];
+      }
+    }
+    for (int i = nIn; i--;) {
+      int cid0 = idCol == -1 ? 1 : inId[i];
+      auto it = upcoming.find(cid0);
+      if (it != upcoming.end()) nextReset[i] = it->second;
+      if ((inEvid[i] == 3 || inEvid[i] == 4) && !dropped[i]) upcoming[cid0] = i;
+    }
+    for (int i = 0; i < nIn; ++i) {
+      if (IntegerVector::is_na(inAddl[i]) || inAddl[i] <= 0 || ISNAN(inTime[i])) continue;
+      int cid0 = idCol == -1 ? 1 : inId[i];
+      auto rs = resets.find(cid0);
+      if (rs == resets.end()) continue;
+      double ti = inTime[i];
+      if (movesBack.find(cid0) == movesBack.end()) {
+        // the records are processed by time, so the first reset after the
+        // row is the earliest later one, or a tied one listed after it in
+        // the data order; the input order of the rows does not matter
+        const std::vector<std::pair<double, int> > &v = rs->second;
+        auto lo = capDataOrder ?
+          std::lower_bound(v.begin(), v.end(), std::make_pair(ti, i + 1)) :
+          std::upper_bound(v.begin(), v.end(), std::make_pair(ti, INT_MAX));
+        if (lo != v.end()) {
+          addlCap[i] = lo->first;
+          // a repeat at the reset's time is emitted with its row, so the data
+          // order processes it before the reset only when the row comes first
+          addlCapStrict[i] = capDataOrder && i < lo->second;
+        }
+        continue;
+      }
+      // a reset that moves time back starts a new time frame: follow the
+      // input order
+      for (int j = nextReset[i]; j != -1; j = nextReset[j]) {
+        double tj = inTime[j];
+        if (ISNAN(tj)) continue;
+        if (!ISNAN(prevTime[j]) && tj < prevTime[j]) {
+          addlCap[i] = prevTime[j];
+          addlCapStrict[i] = 1;
+          break;
+        }
+        if (tj > ti || (tj == ti && capDataOrder)) {
+          addlCap[i] = tj;
+          addlCapStrict[i] = capDataOrder;
+          break;
+        }
+      }
+    }
+  }
+  // addlDropPastObs: an addl series stops after its first repeat past the
+  // subject's last input row, so the records up to it are solved as with the
+  // full series (the solver also looks one record ahead).  Model times may
+  // fall anywhere, so they turn it off.
+  std::unordered_map<int, double> addlLastOut;
+  if (addlDropPastObs && addlCol != -1 && nMtime == 0 &&
+      etTransAddlDropModelOk(mv)) {
+    int evidMode = !hasEvid ? 0 : (evidIsMDV ? 2 : 1);
+    addlLastOut = etTransLastOutTime(inTime, inId, idCol != -1, inEvid,
+                                     evidMode, inAmt, amtCol != -1);
+  }
   // This section of the code:
   // - Loops over the input dataset
   // - Changes nonmem-style evid to classic rxode events
@@ -1811,6 +2719,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         limit.push_back(NA_REAL);
 
         idxInput.push_back(-1);
+        addlCovDose.push_back(-1);
+        recImplied.push_back(0);
+        doseRow.push_back(-1);
       }
       nid++;
     }
@@ -1818,7 +2729,45 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     // Amt
     if (amtCol == -1) camt = 0.0;
     else camt = inAmt[i];
+    // An observation with no DV but a dose amount is read as that dose; its
+    // MDV, if any, describes the observation it is not.  Decided here, as
+    // the rate and duration below are read as a dose's only on a dose record;
+    // evidRow is the record's EVID as read, 1 for such a record.  A NaN DV
+    // or AMT counts as missing; a negative CMT turns a compartment off.
+    bool obsAmtDose = hasEvid && inEvid[i] == 0 && dvCol != -1 && ISNAN(inDv[i]) &&
+      !ISNAN(camt) && camt != 0.0 && !(mdvCol != -1 && inMdv[i] == 1) &&
+      !(cmtCol != -1 && !IntegerVector::is_na(inCmt[i]) && inCmt[i] < 0);
+    // A missing MDV standing in for the EVID is a dose, unless it has a zero
+    // amount and no rate or duration: then there is nothing to dose and it
+    // is EVID 2.  It is read as EVID 1 (so its rate or duration is read) when
+    // it has a nonzero amount or is a steady-state constant infusion; other
+    // doses keep the missing-EVID reading below.  A negative CMT is left alone.
+    bool mdvNaDose = false, mdvNaNoDose = false;
+    if (evidIsMDV && IntegerVector::is_na(inEvid[i]) &&
+        !(cmtCol != -1 && !IntegerVector::is_na(inCmt[i]) && inCmt[i] < 0)) {
+      bool rateDose = rateCol != -1 && etRateDurIsDose(inRate[i]);
+      if (amtCol != -1 && camt == 0.0 && !rateDose &&
+          !(durCol != -1 && etRateDurIsDose(inDur[i]))) {
+        mdvNaNoDose = true;
+        mdvNaNoDoseRows.push_back(i + 1);
+      } else if ((amtCol != -1 && !ISNAN(camt) && camt != 0.0) ||
+                 (camt == 0.0 && rateDose && ssCol != -1 && inSs[i] == 1 && cii == 0)) {
+        mdvNaDose = true;
+      }
+    }
+    int evidRow = evidCol == -1 ? NA_INTEGER :
+      ((obsAmtDose || mdvNaDose) ? 1 :
+       (mdvNaNoDose ? 2 : inEvid[i]));
+    if (obsAmtDose) obsAmtDoseRows.push_back(i + 1);
 
+    if (addlCol != -1 && !IntegerVector::is_na(inAddl[i]) && inAddl[i] < 0) {
+      stop(_("'addl' cannot be negative (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
+    }
+    // A positive 'ss' other than 1 or 2 (e.g. the 99 placeholder in
+    // nlmixr2data) stays an ordinary dose; only a negative one is rejected.
+    if (ssCol != -1 && !IntegerVector::is_na(inSs[i]) && inSs[i] < 0) {
+      stop(_("'ss' cannot be negative (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
+    }
     // SS flag
     flg=1;
     if (ssCol == -1) flg=1;
@@ -1909,7 +2858,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         //durModeled = true;
       } else if (rate > 0){
         // Rate is fixed
-        if (evidCol == -1 || inEvid[i] == 1 || inEvid[i] == 4) {
+        if (evidCol == -1 || evidRow == 1 || evidRow == 4) {
           if (cmtSupportsInfusion(cmt, numLin, numLinSens,
                                   depotLin, numCmt, numSens)) {
             rateI = 1;
@@ -1939,7 +2888,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       } else if (inDur[i] == -2.0){
         // duration is modeled
         if (flg == 40) {
-          stop(_("specifying duration with a steady state constant infusion makes no sense (id: %d row: %d)"), CHAR(idLvl[cid-1]), i+1);
+          stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
         if (cmtSupportsInfusion(cmt, numLin, numLinSens,
                                 depotLin, numCmt, numSens)) {
@@ -1950,9 +2899,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       } else if (inDur[i] > 0) {
         // Duration is fixed
         if (flg == 40){
-          stop(_("specifying duration with a steady state constant infusion makes no sense (id: %d row: %d)"), CHAR(idLvl[cid-1]), i+1);
+          stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
-        if (evidCol == -1 || inEvid[i] == 1 || inEvid[i] == 4) {
+        if (evidCol == -1 || evidRow == 1 || evidRow == 4) {
           if (cmtSupportsInfusion(cmt, numLin, numLinSens,
                                   depotLin, numCmt, numSens)) {
             rateI = 2;
@@ -1960,13 +2909,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             stop(_("specifying a fixed duration with a non-infusion compartment (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
           }
           rate = camt/inDur[i];
-        } else if (inEvid[i] > 4) {
+        } else if (evidRow > 4) {
           rateI=0;
           rate = 0.0;
         }
       }
     } else {
-      stop(_("'rate' and/or 'dur' are not specified correctly (id: %d row: %d)"), CHAR(idLvl[cid-1]), i+1);
+      stop(_("'rate' and/or 'dur' are not specified correctly (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
     }
     if (addlCol == -1) caddl=0;
     else caddl = inAddl[i];
@@ -1989,21 +2938,42 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           stop(_("'amt' or 'dur'/'rate' are non-zero therefore MDV cannot = 0 (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
         // For Rates and non-zero amts, assume dosing event
+        flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
         cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
         allBolus=false;
       }
     } else {
-      cevid = inEvid[i];
+      cevid = evidRow;
     }
-    if (evidIsMDV && cevid == 1 && camt == 0) {
+    if (evidIsMDV && cevid == 1 && camt == 0 && !mdvNaDose) {
       cevid=2;
     }
     if (IntegerVector::is_na(cevid)) {
       if (evidIsMDV) {
         cevid=1;
       } else {
+        // a missing EVID is an observation, which would silently drop the
+        // record's dose information, read as the no-EVID-column path reads it
+        // (there such a record is a dose): a nonzero amount (NaN too), or a rate
+        // or duration etRateDurIsDose() takes, as a constant infusion has
+        if (hasEvid &&
+            ((!ISNA(camt) && camt != 0.0) ||
+             (rateCol != -1 && etRateDurIsDose(inRate[i])) ||
+             (durCol != -1 && etRateDurIsDose(inDur[i])))) {
+          stop(_("'evid' is missing on a record with dose information ('amt', 'rate' or 'dur'); use 1 for a dose or 0 for an observation (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
+        }
         cevid=0;
       }
+    }
+    if (cevid == 8) {
+      // a knot from an earlier translation; addlKeepsCov needs none unless
+      // the lag reads a state, and then only as a stop without covariates
+      if (!addlKeepsCov) {
+        addKnot(cid, ctime, (int)i);
+      } else if (stateLag) {
+        addKnot(cid, ctime, -1);
+      }
+      continue;
     }
     if (cevid == 4 && nobs ==0 && ndose == 0) {
       // No reset here
@@ -2014,6 +2984,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
     if (cevid == 0 && flg == 30) {
       cevid = 2;
+    }
+    if (checkModeledRateDur && flg != 30 && flg != 40 &&
+        (evidCol == -1 ? cevid > 99 : (cevid == 1 || cevid == 4 || cevid == 7))) {
+      etTransModeledCheckAdd(modeledChk, statePropSplit, cmt, rateI,
+                             knotSplit.size() >= 2 ? knotSplit[0] : 0);
     }
     // set when the row carries a hand-encoded classic internal evid, which is
     // emitted verbatim rather than translated
@@ -2128,12 +3103,15 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         }
 
         idxInput.push_back(i);
+        addlCovDose.push_back(-1);
+        recImplied.push_back(0);
+        doseRow.push_back(-1);
         cevid = -1;
       }
       break;
     case 7:
     case 1:
-      if (mdvCol != -1 && (inMdv[i] == 0 || IntegerVector::is_na(inMdv[i]))){
+      if (!obsAmtDose && mdvCol != -1 && (inMdv[i] == 0 || IntegerVector::is_na(inMdv[i]))){
         stop(_("'mdv' cannot be 0 when 'evid'=%d id: %s row: %d"), cevid, CHAR(idLvl[cid-1]), i+1);
       }
       if (amtCol == -1) {
@@ -2143,6 +3121,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         flg = 50;
         cevid=1;
       }
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -2184,6 +3163,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         cens.push_back(0);
 
         idxInput.push_back(i);
+        addlCovDose.push_back(-1);
+        recImplied.push_back(0);
+        doseRow.push_back(-1);
         ndose++;
         // + cmt needs to turn on cmts.
         // This gives a zero dose to cmt
@@ -2200,6 +3182,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           cens.push_back(0);
 
           idxInput.push_back(i);
+          addlCovDose.push_back(-1);
+          recImplied.push_back(0);
+          doseRow.push_back(-1);
           ndose++;
         }
         cevid = -1;
@@ -2231,6 +3216,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cens.push_back(0);
 
       idxInput.push_back(i);
+      addlCovDose.push_back(-1);
+      recImplied.push_back(0);
+      doseRow.push_back(-1);
       ndose++;
       cevid = -1;
       break;
@@ -2273,8 +3261,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       cens.push_back(0);
 
       idxInput.push_back(-1);
+      addlCovDose.push_back(-1);
+      recImplied.push_back(1);
+      doseRow.push_back(-1);
       ndose++;
       // Now use the transformed compartment
+      flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
       else allBolus=false;
@@ -2355,15 +3347,59 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           stop(_("'amt' value NA for dose event; (id: %s, amt: %f, evid: %d rxode2 evid: %d, row: %d)"), CHAR(idLvl[cid-1]), camt, inEvid[i], cevid, (int)i+1);
         }
       }
-      if (rateI == 1 || rateI == 2) dur = camt/rate;
+      if (rateI == 1) {
+        dur = camt / rate;
+      } else if (rateI == 2) {
+        dur = inDur[i];
+      }
       // One pass per occurrence of the addl series (rep 0 is the record
       // itself).  What each occurrence carries, and what records it expands
       // to, comes from the shared translator in
       // inst/include/rxode2EventTranslate.h, which the runtime evid_() push
       // path uses as well, so the two cannot disagree.
+      // a data dose alag() moves off its record's time (not a compartment
+      // turn-off).  For its covariates a classic evid row needs a knot only
+      // when it carries covariate data: a translated table's implied records
+      // carry none.  A lag that reads a state needs a stop at every lagged
+      // dose's data time (not at a stop's).
+      bool lagCmt = false, lagState = false;
+      if (classicEvid) {
+        int wh, wCmt, wh100, whI, wh0;
+        getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+        bool lagged = false;
+        if (wh0 != EVID0_OFF) {
+          for (int jj = 0; jj < curAlag.size() && !lagged; ++jj) {
+            lagged = (wCmt + 1 == curAlag[jj]);
+          }
+        }
+        lagCmt = lagged && rowHasCovData((int)i);
+        // not a stop (a replacement or multiplication may set 0 or less); an
+        // infusion's stop, modeled rate()/dur() included, moves with its start
+        lagState = lagged && stateLag &&
+          (camt > 0 || whI == EVIDF_REPLACE || whI == EVIDF_MULT) &&
+          whI != EVIDF_MODEL_RATE_OFF && whI != EVIDF_MODEL_DUR_OFF;
+      } else if (flg != 30) {
+        for (int jj = 0; jj < curAlag.size() && !lagCmt; ++jj) {
+          lagCmt = (cmt == curAlag[jj]);
+          // a split dose lands in its targets, which may carry the alag()
+          for (int kk = 1; kk < knotSplit.size() && !lagCmt; ++kk) {
+            lagCmt = (cmt == knotSplit[0] && knotSplit[kk] == curAlag[jj]);
+          }
+        }
+        // every lagged dose: an infusion's stop, modeled rate()/dur()
+        // included, moves with its start
+        lagState = lagCmt && stateLag;
+      }
       int nOcc = _rxAddlCount(cii, caddl);
+      int addlParent = (int)evid.size();
+      double addlStop = etTransAddlStop(addlLastOut, nOcc, cid, classicEvid,
+                                        cevid, cmt, curAlag, knotSplit);
       for (int rep = 0; rep < nOcc; ++rep) {
         if (rep > 0) ctime += cii;
+        if (rep > 0 && !addlCap.empty() &&
+            (ctime > addlCap[i] || (ctime == addlCap[i] && !addlCapStrict[i]))) {
+          break;
+        }
         double occIi = 0.0;
         int occFlg = _rxAddlOccurrence(rep, flg, cii, caddl, addlDropSs, &occIi);
         rx_translated_event ev;
@@ -2397,24 +3433,90 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // only does when addlKeepsCov asks for it
           if (rep == 0) {
             idxInput.push_back(k == 0 ? (int)i : -1);
+            addlCovDose.push_back(-1);
+            recImplied.push_back(k == 0 ? 0 : 1);
+            doseRow.push_back(etTransCompanionDoseRow(k, (int)i));
           } else {
             idxInput.push_back(addlKeepsCov ? (int)i : -1);
+            // the dose it repeats, when it does not keep that dose's covariates
+            addlCovDose.push_back(addlKeepsCov ? -1 : (int)i);
+            // 2: the dose of an addl repeat (rxode2#1583)
+            recImplied.push_back(k == 0 ? 2 : 1);
+            doseRow.push_back(-1);
+            if (k == 0) addlParents.emplace_back((int)evid.size() - 1, addlParent);
           }
           ndose++;
+        }
+        if (classicEvid) {
+          etTransNoteInfClassic(ev.evid[0], ev.amt[0],
+                                (int)evid.size() - ev.n, infClassic);
+        } else {
+          etTransNoteInfPairs(ev, (int)evid.size() - ev.n, infPairs);
         }
         if (_rxAddlZeroLastIi(rep, flg, cii, caddl) && !ii.empty()) {
           ii[ii.size() - 1] = 0.0;
         }
+        // alag() moves the dose, but its record's time stays a covariate
+        // knot (#1584); a hidden record there makes every solve stop at it.
+        // A stop only for a state-dependent lag carries no covariates.
+        bool covKnot = rep == 0 && !addlKeepsCov && lagCmt;
+        if (covKnot || lagState) addKnot(cid, ctime, covKnot ? (int)i : -1);
         if (rep == 0 && ctime == 0){
           if (zeroIdSet.find(cid) == zeroIdSet.end()){
             zeroId.push_back(cid);
             zeroIdSet.insert(cid);
           }
         }
+        if (ctime > addlStop) break;
       }
     }
   }
+  // Dose-splitting directives: splitBolus() (bolus records), splitInfusion()
+  // (infusion records), splitInfusionBolus() and splitBolusInfusion() (either).
+  // Under the two mixed directives, a plain bolus record is split so the
+  // designated infusion target receives a modeled infusion start/stop pair
+  // and every other target receives a bolus copy: the FIRST target for
+  // splitInfusionBolus(), the LAST target for splitBolusInfusion().  The
+  // designated target must declare a modeled dur()/rate() property, otherwise
+  // its copies stay boluses.  The parser allows at most one splitting
+  // directive per model.  Translation time only: unlike splitBolus(),
+  // splitInfusion()/splitInfusionBolus()/splitBolusInfusion() do not rewrite
+  // doses pushed at solve time with evid_().
+  IntegerVector splitCmts;
+  int splitKind = -1; // 0 bolus, 1 infusion, 2 infusion-then-bolus, 3 bolus-then-infusion
   if (splitBolusN >= 2) {
+    splitKind = 0;
+    splitCmts = splitBolus;
+  } else if (splitInfusion.size() >= 2) {
+    splitKind = 1;
+    splitCmts = splitInfusion;
+  } else if (splitInfBol.size() >= 2) {
+    splitKind = 2;
+    splitCmts = splitInfBol;
+  } else if (splitBolInf.size() >= 2) {
+    splitKind = 3;
+    splitCmts = splitBolInf;
+  }
+  if (splitKind >= 0) {
+    const int splitSrc = splitCmts[0];
+    const int splitN = splitCmts.size();
+    // per-target promotion flag for the mixed directives: the designated
+    // infusion target (FIRST for splitInfusionBolus, LAST for
+    // splitBolusInfusion) gets modeled dur (16) or rate (8); any other
+    // target keeps its bolus copy even when it declares dur()/rate()
+    std::vector<int> promote(splitN, 0);
+    if (splitKind == 2 || splitKind == 3) {
+      int pick = (splitKind == 2) ? 1 : splitN - 1;
+      int curCmt = splitCmts[pick];
+      if (statePropSplit.size() >= curCmt) {
+        int prop = statePropSplit[curCmt - 1];
+        if (prop & 16) {
+          promote[pick] = EVIDF_MODEL_DUR_ON;
+        } else if (prop & 8) {
+          promote[pick] = EVIDF_MODEL_RATE_ON;
+        }
+      }
+    }
     std::vector<int> id2;
     std::vector<int> evid2;
     std::vector<int> cmtF2;
@@ -2425,6 +3527,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     std::vector<double> limit2;
     std::vector<int> cens2;
     std::vector<int> idxInput2;
+    std::vector<int> addlCovDose2;
+    std::vector<char> recImplied2;
+    std::vector<int> doseRow2;
     id2.reserve(id.size());
     evid2.reserve(evid.size());
     cmtF2.reserve(cmtF.size());
@@ -2435,14 +3540,47 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     limit2.reserve(limit.size());
     cens2.reserve(cens.size());
     idxInput2.reserve(idxInput.size());
+    addlCovDose2.reserve(addlCovDose.size());
+    recImplied2.reserve(recImplied.size());
+    doseRow2.reserve(doseRow.size());
+    // where each record's copies land, to carry infPairs across
+    std::vector<int> newFirst(evid.size(), 0), newCount(evid.size(), 0);
     ndose = 0;
     nobs = 0;
     mxCmt = 0;
+    bool ssPromoteWarned = false;
     for (int j = 0; j < (int)evid.size(); ++j) {
-      bool splitDose = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitBolus[0]);
-      if (isDose(evid[j])) ndose += splitDose ? splitBolusN - 1 : 1;
-      else if (isObs(evid[j])) nobs++;
-      if (!splitDose) {
+      bool splitBolusRec = _rxShouldSplitTranslatedBolus(evid[j], cmtF[j], amt[j], splitSrc);
+      if (!splitBolusRec && amt[j] > 0.0 && cmtF[j] == splitSrc &&
+          etTransitDoseCmt(transitDoseCmt, splitSrc)) {
+        // a phantom (transitDose) source splits too: its own copy stays
+        // phantom and the other targets become ordinary boluses
+        int _w, _c, _w100, _wI, _w0;
+        getWh(evid[j], &_w, &_c, &_w100, &_wI, &_w0);
+        splitBolusRec = _wI == 0 && _w0 == EVID0_PHANTOM;
+      }
+      bool splitInfRec = splitBolusRec ? false :
+        _rxShouldSplitTranslatedInfusion(evid[j], cmtF[j], amt[j], splitSrc);
+      bool splitThis = (splitKind == 0 && splitBolusRec) ||
+        (splitKind == 1 && splitInfRec) ||
+        ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
+      int whJ, eventCmtJ, wh100J, whIJ, wh0J;
+      getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
+      // does this record get promoted to modeled infusion pairs, and to how many targets
+      // a phantom (transitDose) source bolus promotes like a plain one
+      bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
+      bool canPromote = splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && plainBolusJ;
+      if (isDose(evid[j])) {
+        if (!splitThis) {
+          ndose += 1;
+        } else if (canPromote) {
+          for (int k = 1; k < splitN; ++k) ndose += promote[k] ? 2 : 1;
+        } else {
+          ndose += splitN - 1;
+        }
+      } else if (isObs(evid[j]) && evid[j] != 8) nobs++;
+      newFirst[j] = (int)id2.size();
+      if (!splitThis) {
         id2.push_back(id[j]);
         evid2.push_back(evid[j]);
         cmtF2.push_back(cmtF[j]);
@@ -2453,24 +3591,98 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         limit2.push_back(limit[j]);
         cens2.push_back(cens[j]);
         idxInput2.push_back(idxInput[j]);
+        addlCovDose2.push_back(addlCovDose[j]);
+        recImplied2.push_back(recImplied[j]);
+        doseRow2.push_back(doseRow[j]);
         mxCmt = max2(mxCmt, cmtF[j]);
+        newCount[j] = 1;
         continue;
       }
-      for (int k = 1; k < splitBolusN; ++k) {
-        int curCmt = splitBolus[k];
-        id2.push_back(id[j]);
-        evid2.push_back(_rxEncodeEventCmt(evid[j], curCmt));
-        cmtF2.push_back(curCmt);
-        time2.push_back(time[j]);
-        amt2.push_back(amt[j]);
-        ii2.push_back(ii[j]);
-        dv2.push_back(dv[j]);
-        limit2.push_back(limit[j]);
-        cens2.push_back(cens[j]);
-        idxInput2.push_back(idxInput[j]);
-        mxCmt = max2(mxCmt, curCmt);
+      if (splitThis && splitBolusRec && (splitKind == 2 || splitKind == 3) && !plainBolusJ) {
+        // steady-state boluses are copied as-is; warn once if the
+        // designated infusion target declares a modeled infusion it
+        // will not receive
+        if (!ssPromoteWarned) {
+          int pick = (splitKind == 2) ? 1 : splitN - 1;
+          if (pick >= 1 && pick < splitN && promote[pick]) {
+            Rf_warningcall(R_NilValue, "%s",
+                           _("splitInfusionBolus()/splitBolusInfusion(): steady-state bolus records are not converted to modeled infusions; targets with dur()/rate() receive bolus doses"));
+            ssPromoteWarned = true;
+          }
+        }
+      }
+      for (int k = 1; k < splitN; ++k) {
+        int curCmt = splitCmts[k];
+        auto pushRow = [&](int ev) {
+          id2.push_back(id[j]);
+          evid2.push_back(ev);
+          cmtF2.push_back(curCmt);
+          time2.push_back(time[j]);
+          amt2.push_back(amt[j]);
+          ii2.push_back(ii[j]);
+          dv2.push_back(dv[j]);
+          limit2.push_back(limit[j]);
+          cens2.push_back(cens[j]);
+          idxInput2.push_back(idxInput[j]);
+          addlCovDose2.push_back(addlCovDose[j]);
+          recImplied2.push_back(recImplied[j]);
+          doseRow2.push_back(doseRow[j]);
+          mxCmt = max2(mxCmt, curCmt);
+        };
+        int promotion = canPromote ? promote[k] : 0;
+        if (promotion) {
+          // modeled infusion start immediately followed by its stop,
+          // mirroring the translator's own RATE=-1/-2 record pairs
+          int stopFlag = promotion == EVIDF_MODEL_DUR_ON ? EVIDF_MODEL_DUR_OFF : EVIDF_MODEL_RATE_OFF;
+          // the promoted infusion is never phantom, even from a phantom source
+          int evJ = wh0J == EVID0_PHANTOM ? _rxEncodeEventCmtRegular(evid[j], curCmt) : evid[j];
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, promotion));
+          pushRow(_rxEncodeEventCmtInf(evJ, curCmt, stopFlag));
+          recImplied2.back() = 1;
+          // the promoted stop is a record its dose row expands to
+          doseRow2.back() = etTransPromotedDoseRow(idxInput[j], doseRow2.back());
+          hasModeledRateDur = true;
+        } else if (plainBolusJ && etTransitDoseCmt(transitDoseCmt, curCmt)) {
+          // a split plain bolus into a target that feeds transit() gets a
+          // phantom dose; steady-state and infusion records keep their
+          // flags, as they do when dosed there directly
+          pushRow(_rxEncodeEventCmtPhantom(evid[j], curCmt));
+        } else if (wh0J == EVID0_PHANTOM) {
+          // a phantom source keeps the phantom copy on itself; the other
+          // targets are ordinary boluses
+          pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
+        } else {
+          pushRow(_rxEncodeEventCmt(evid[j], curCmt));
+        }
+      }
+      newCount[j] = (int)id2.size() - newFirst[j];
+    }
+    // a split infusion's start and stop are copied to the same targets in the
+    // same order, so the m-th copies pair up
+    std::vector<std::pair<int,int>> infPairs2;
+    for (const auto& pr : infPairs) {
+      if (newCount[pr.first] != newCount[pr.second]) continue;
+      for (int m = 0; m < newCount[pr.first]; ++m) {
+        infPairs2.emplace_back(newFirst[pr.first] + m, newFirst[pr.second] + m);
       }
     }
+    infPairs.swap(infPairs2);
+    // a split repeat's m-th copy repeats the dose's m-th copy
+    std::vector<std::pair<int,int>> addlParents2;
+    for (const auto& pr : addlParents) {
+      int nP = newCount[pr.second];
+      if (nP == 0) continue;
+      for (int m = 0; m < newCount[pr.first]; ++m) {
+        addlParents2.emplace_back(newFirst[pr.first] + m,
+                                  newFirst[pr.second] + (m < nP ? m : nP - 1));
+      }
+    }
+    addlParents.swap(addlParents2);
+    std::vector<int> infClassic2;
+    for (int c : infClassic) {
+      for (int m = 0; m < newCount[c]; ++m) infClassic2.push_back(newFirst[c] + m);
+    }
+    infClassic.swap(infClassic2);
     id.swap(id2);
     evid.swap(evid2);
     cmtF.swap(cmtF2);
@@ -2481,6 +3693,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     limit.swap(limit2);
     cens.swap(cens2);
     idxInput.swap(idxInput2);
+    addlCovDose.swap(addlCovDose2);
+    recImplied.swap(recImplied2);
+    doseRow.swap(doseRow2);
   }
   if (hasReset && isSorted) {
     // Here EVID=3 resets time
@@ -2511,6 +3726,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   REprintf("  Time5: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
   _lastT0 = clock();
 #endif
+  if (checkModeledRateDur) etTransModeledCheckWarn(modeledChk, statePropSplit);
   bool redoId=false;
   if (!keepDosingOnly){
     if (obsId.size() != allId.size()){
@@ -2556,6 +3772,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             cens.push_back(0);
 
             idxInput.push_back(-1);
+            addlCovDose.push_back(-1);
+            recImplied.push_back(0);
+            doseRow.push_back(-1);
           }
         }
       }
@@ -2564,6 +3783,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (warnCensNA) Rf_warningcall(R_NilValue, "%s", _("censoring missing 'DV' values do not make sense"));
   if (warnNaTime) Rf_warningcall(R_NilValue, "%s", _("missing 'TIME' values do not make sense (ignored)"));
+  if (!obsAmtDoseRows.empty()) {
+    // with no evid column the mdv column stands in for it
+    std::string msg = std::string(evidIsMDV ?
+                                  _("'mdv' 0 with a missing 'dv' and a nonzero 'amt' is read as a dose") :
+                                  _("'evid' 0 with a missing 'dv' and a nonzero 'amt' is read as a dose")) +
+      "\nrows: " + etRowList(obsAmtDoseRows);
+    Rf_warningcall(R_NilValue, "%s", msg.c_str());
+  }
+  if (!mdvNaNoDoseRows.empty()) {
+    std::string msg = std::string(_("a missing 'mdv' with a zero 'amt' is read as 'evid' 2, not a dose")) +
+      "\nrows: " + etRowList(mdvNaNoDoseRows);
+    Rf_warningcall(R_NilValue, "%s", msg.c_str());
+  }
 #ifdef rxSolveT
   REprintf("  Time7: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
   _lastT0 = clock();
@@ -2572,8 +3804,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   NumericVector nvTime = wrap(time);
   IntegerVector ivEvid = clone(wrap(evid));
 
+  // tieOrder="data": a constant key, so the stable sort keeps the order the
+  // records were emitted in, which is the row order of inData
+  bool dataTieOrder = (tieOrder == "data");
   if (!keepDosingOnly && doseId.size() > 0) {
-#define sortID if (ivEvid[j]==3){               \
+#define sortID if (dataTieOrder) {              \
+      ivEvid[j] = 0;                            \
+    } else if (ivEvid[j]==3){                   \
       ivEvid[j] = NA_INTEGER+1;                 \
     } else if (amt[j] == 0){                    \
       ivEvid[j] = NA_INTEGER+2;                 \
@@ -2640,6 +3877,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
   if (idxOutput.size()-rmAmt <= 0) stop(_("empty data"));
+  IntegerVector infPairAttr = etTransInfPairAttr(infPairs, infClassic, idxOutput,
+                                                 id, evid, amt);
+  IntegerVector doseRowAttr = etTransRowLinkAttr(doseRow, idxInput, recImplied,
+                                                 idxOutput);
+  IntegerVector addlCovDoseAttr = etTransRowLinkAttr(addlCovDose, idxInput,
+                                                    recImplied, idxOutput);
   if (!keepDosingOnly) {
     nid = obsId.size();
   } else {
@@ -2994,9 +4237,40 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   int maxItemsPerId = 0;
   int curItems = 0;
+  // Output rows that are not data records, for a model whose PK-type
+  // statements read `time` (rxode2#1429) or that re-reads modeled rates and
+  // durations at data records (rxode2#1586), and the addl repeat doses among
+  // them, for a model whose f()/alag()/rate()/dur() may (rxode2#1583)
+  std::vector<int> pkSkipRows;
+  std::vector<int> addlRepRows;
+  std::vector<int> addlParentOff; // rows back to the dose each repeat repeats
+  IntegerVector mvFlags = mv[RxMv_flags];
+  int mvNeedSort = Rf_length(mv[RxMv_needSort]) > 0 ? as<int>(mv[RxMv_needSort]) : 0;
+  bool needAddlRep = mvFlags.size() > RxMvFlag_doseTime &&
+    mvFlags[RxMvFlag_doseTime] != 0;
+  std::vector<int> addlOutRow, addlParentOf;
+  if (needAddlRep) {
+    std::vector<int> outPre;
+    etTransInfOutRows(idxOutput, evid.size(), addlOutRow, outPre);
+    addlParentOf.assign(evid.size(), -1);
+    for (const auto& pr : addlParents) addlParentOf[pr.first] = pr.second;
+  }
+  bool needPkSkip = (needAddlRep ||
+                     (mvFlags.size() > RxMvFlag_pkTime && mvFlags[RxMvFlag_pkTime] != 0) ||
+                     (mvNeedSort & (needSortRate | needSortDur)) != 0) &&
+    recImplied.size() == idxInput.size();
   for (i =idxOutput.size(); i--;){
     if (idxOutput[i] != -1) {
       jj--;
+      if (needPkSkip && recImplied[idxOutput[i]]) {
+        pkSkipRows.push_back(jj + 1);
+        if (needAddlRep && recImplied[idxOutput[i]] == 2) {
+          addlRepRows.push_back(jj + 1);
+          int par = addlParentOf[idxOutput[i]];
+          int parRow = par >= 0 ? addlOutRow[par] : -1;
+          addlParentOff.push_back(parRow >= 0 && parRow < jj ? jj - parRow : 0);
+        }
+      }
       outId[jj] = id[idxOutput[i]];
       if (lastId != id[idxOutput[i]]) {
         maxItemsPerId = max2(curItems, maxItemsPerId);
@@ -3155,19 +4429,29 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     }
   }
   j=0;
-  if (hasMixest && (rxstrcmpi(CHAR(nme1[lst1.size()-1]), "mixest") != 0 ||
-                    !sub1[lst1.size()-1])) {
+  // covCol is filled walking the data columns backwards, so the mixest/mixunif
+  // column can sit anywhere in lst1; find it by name.
+  int mixIdx = -1;
+  if (hasMixest || hasMixUnif) {
+    const char *mixNm = hasMixest ? "mixest" : "mixunif";
+    for (i = 1; i < lst1.size(); i++) {
+      if (!rxstrcmpi(CHAR(nme1[i]), mixNm)) {
+        mixIdx = i;
+        break;
+      }
+    }
+  }
+  if (hasMixest && (mixIdx == -1 || !sub1[mixIdx])) {
     stop(_("mixest is time-varying but must be constant within an individual"));
   }
-  if (hasMixUnif && (rxstrcmpi(CHAR(nme1[lst1.size()-1]), "mixunif") != 0 ||
-                    !sub1[lst1.size()-1])) {
+  if (hasMixUnif && (mixIdx == -1 || !sub1[mixIdx])) {
     stop(_("mixunif is time-varying but must be constant within an individual"));
   }
   int rmExtra = 0;
   RObject mixUnif = R_NilValue;
   if (hasMixest || hasMixUnif) {
     rmExtra = 1;
-    NumericVector mixEst = as<NumericVector>(lst1[lst1.size()-1]);
+    NumericVector mixEst = as<NumericVector>(lst1[mixIdx]);
     NumericVector mixUnifNV(nid);
     for (i = 0; i < nid; i++) {
       if (hasMixest) {
@@ -3264,8 +4548,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   List lst1F(1+covCol.size()-nTv-rmExtra);
   CharacterVector nme1F(1+covCol.size()-nTv-rmExtra);
-  for (i = 0; i < lst1.size()-rmExtra;i++){
-    if (sub1[i]) {
+  j = 0;
+  for (i = 0; i < lst1.size();i++){
+    if (sub1[i] && i != mixIdx) {
       lst1F[j]=lst1[i];
       nme1F[j]=nme1[i];
       j++;
@@ -3391,6 +4676,25 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   }
   if (hasHomIdLevels) {
     Rf_setAttrib(lstF, Rf_install("rxHomIdLevels"), homIdLevelsS);
+  }
+  if (infPairAttr.size() > 0) {
+    Rf_setAttrib(lstF, Rf_install("rxInfPair"), infPairAttr);
+  }
+  if (pkSkipRows.size() > 0) {
+    std::reverse(pkSkipRows.begin(), pkSkipRows.end());
+    Rf_setAttrib(lstF, Rf_install("rxPkSkip"), wrap(pkSkipRows));
+  }
+  if (addlRepRows.size() > 0) {
+    std::reverse(addlRepRows.begin(), addlRepRows.end());
+    Rf_setAttrib(lstF, Rf_install("rxAddlRep"), wrap(addlRepRows));
+    std::reverse(addlParentOff.begin(), addlParentOff.end());
+    Rf_setAttrib(lstF, Rf_install("rxAddlParent"), wrap(addlParentOff));
+  }
+  if (doseRowAttr.size() > 0) {
+    Rf_setAttrib(lstF, Rf_install("rxDoseRow"), doseRowAttr);
+  }
+  if (addlCovDoseAttr.size() > 0) {
+    Rf_setAttrib(lstF, Rf_install("rxAddlCovDose"), addlCovDoseAttr);
   }
   Rf_setAttrib(lstF, R_NamesSymbol, nmeF);
   Rf_setAttrib(lstF, R_ClassSymbol, cls);

@@ -3,7 +3,6 @@
 
 #include <RcppArmadillo.h>
 #include "../inst/include/rxode2.h"
-#include <RcppEigen.h>
 #include <Rcpp.h>
 #include <string>
 #include <set>
@@ -275,8 +274,8 @@ BEGIN_RCPP
 END_RCPP
 }
 // etTrans
-List etTrans(List inData, const RObject& obj, bool addCmt, bool dropUnits, bool allTimeVar, bool keepDosingOnly, Nullable<LogicalVector> combineDvid, CharacterVector keep, bool addlKeepsCov, bool addlDropSs, bool ssAtDoseTime, Nullable<List> iCov);
-RcppExport SEXP _rxode2_etTrans(SEXP inDataSEXP, SEXP objSEXP, SEXP addCmtSEXP, SEXP dropUnitsSEXP, SEXP allTimeVarSEXP, SEXP keepDosingOnlySEXP, SEXP combineDvidSEXP, SEXP keepSEXP, SEXP addlKeepsCovSEXP, SEXP addlDropSsSEXP, SEXP ssAtDoseTimeSEXP, SEXP iCovSEXP) {
+List etTrans(List inData, const RObject& obj, bool addCmt, bool dropUnits, bool allTimeVar, bool keepDosingOnly, Nullable<LogicalVector> combineDvid, CharacterVector keep, bool addlKeepsCov, bool addlDropSs, bool ssAtDoseTime, Nullable<List> iCov, std::string tieOrder, bool resetCancelsPending, bool checkModeledRateDur, bool addlDropPastObs);
+RcppExport SEXP _rxode2_etTrans(SEXP inDataSEXP, SEXP objSEXP, SEXP addCmtSEXP, SEXP dropUnitsSEXP, SEXP allTimeVarSEXP, SEXP keepDosingOnlySEXP, SEXP combineDvidSEXP, SEXP keepSEXP, SEXP addlKeepsCovSEXP, SEXP addlDropSsSEXP, SEXP ssAtDoseTimeSEXP, SEXP iCovSEXP, SEXP tieOrderSEXP, SEXP resetCancelsPendingSEXP, SEXP checkModeledRateDurSEXP, SEXP addlDropPastObsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
@@ -292,7 +291,11 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< bool >::type addlDropSs(addlDropSsSEXP);
     Rcpp::traits::input_parameter< bool >::type ssAtDoseTime(ssAtDoseTimeSEXP);
     Rcpp::traits::input_parameter< Nullable<List> >::type iCov(iCovSEXP);
-    rcpp_result_gen = Rcpp::wrap(etTrans(inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov));
+    Rcpp::traits::input_parameter< std::string >::type tieOrder(tieOrderSEXP);
+    Rcpp::traits::input_parameter< bool >::type resetCancelsPending(resetCancelsPendingSEXP);
+    Rcpp::traits::input_parameter< bool >::type checkModeledRateDur(checkModeledRateDurSEXP);
+    Rcpp::traits::input_parameter< bool >::type addlDropPastObs(addlDropPastObsSEXP);
+    rcpp_result_gen = Rcpp::wrap(etTrans(inData, obj, addCmt, dropUnits, allTimeVar, keepDosingOnly, combineDvid, keep, addlKeepsCov, addlDropSs, ssAtDoseTime, iCov, tieOrder, resetCancelsPending, checkModeledRateDur, addlDropPastObs));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -580,131 +583,15 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// linCmtDeltaMemo
-int linCmtDeltaMemo(int on);
-RcppExport SEXP _rxode2_linCmtDeltaMemo(SEXP onSEXP) {
+// rxInvChol_
+SEXP rxInvChol_(SEXP x, int type);
+RcppExport SEXP _rxode2_rxInvChol_(SEXP xSEXP, SEXP typeSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< int >::type on(onSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtDeltaMemo(on));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtSeqStats
-IntegerVector linCmtSeqStats(bool reset);
-RcppExport SEXP _rxode2_linCmtSeqStats(SEXP resetSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtSeqStats(reset));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtModelDouble
-RObject linCmtModelDouble(double dt, double p1, double v1, double p2, double p3, double p4, double p5, double ka, NumericVector alastNV, NumericVector rateNV, const int ncmt, const int oral0, const int trans, bool deriv, int type, double tau, double tinf, double amt, int bolusCmt, int ndiff, int sensType, double sensH);
-RcppExport SEXP _rxode2_linCmtModelDouble(SEXP dtSEXP, SEXP p1SEXP, SEXP v1SEXP, SEXP p2SEXP, SEXP p3SEXP, SEXP p4SEXP, SEXP p5SEXP, SEXP kaSEXP, SEXP alastNVSEXP, SEXP rateNVSEXP, SEXP ncmtSEXP, SEXP oral0SEXP, SEXP transSEXP, SEXP derivSEXP, SEXP typeSEXP, SEXP tauSEXP, SEXP tinfSEXP, SEXP amtSEXP, SEXP bolusCmtSEXP, SEXP ndiffSEXP, SEXP sensTypeSEXP, SEXP sensHSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< double >::type dt(dtSEXP);
-    Rcpp::traits::input_parameter< double >::type p1(p1SEXP);
-    Rcpp::traits::input_parameter< double >::type v1(v1SEXP);
-    Rcpp::traits::input_parameter< double >::type p2(p2SEXP);
-    Rcpp::traits::input_parameter< double >::type p3(p3SEXP);
-    Rcpp::traits::input_parameter< double >::type p4(p4SEXP);
-    Rcpp::traits::input_parameter< double >::type p5(p5SEXP);
-    Rcpp::traits::input_parameter< double >::type ka(kaSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type alastNV(alastNVSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type rateNV(rateNVSEXP);
-    Rcpp::traits::input_parameter< const int >::type ncmt(ncmtSEXP);
-    Rcpp::traits::input_parameter< const int >::type oral0(oral0SEXP);
-    Rcpp::traits::input_parameter< const int >::type trans(transSEXP);
-    Rcpp::traits::input_parameter< bool >::type deriv(derivSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
     Rcpp::traits::input_parameter< int >::type type(typeSEXP);
-    Rcpp::traits::input_parameter< double >::type tau(tauSEXP);
-    Rcpp::traits::input_parameter< double >::type tinf(tinfSEXP);
-    Rcpp::traits::input_parameter< double >::type amt(amtSEXP);
-    Rcpp::traits::input_parameter< int >::type bolusCmt(bolusCmtSEXP);
-    Rcpp::traits::input_parameter< int >::type ndiff(ndiffSEXP);
-    Rcpp::traits::input_parameter< int >::type sensType(sensTypeSEXP);
-    Rcpp::traits::input_parameter< double >::type sensH(sensHSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtModelDouble(dt, p1, v1, p2, p3, p4, p5, ka, alastNV, rateNV, ncmt, oral0, trans, deriv, type, tau, tinf, amt, bolusCmt, ndiff, sensType, sensH));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtCarrySetFast
-LogicalVector linCmtCarrySetFast(bool enable);
-RcppExport SEXP _rxode2_linCmtCarrySetFast(SEXP enableSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< bool >::type enable(enableSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtCarrySetFast(enable));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtCarrySentinelMax
-IntegerVector linCmtCarrySentinelMax();
-RcppExport SEXP _rxode2_linCmtCarrySentinelMax() {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    rcpp_result_gen = Rcpp::wrap(linCmtCarrySentinelMax());
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtCarryFastStats
-NumericVector linCmtCarryFastStats(bool reset);
-RcppExport SEXP _rxode2_linCmtCarryFastStats(SEXP resetSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtCarryFastStats(reset));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtCarryLiveTest
-NumericVector linCmtCarryLiveTest(int id, NumericVector t, NumericVector tPrior, NumericMatrix theta, int ncmt, int oral0, int trans, IntegerVector which1, IntegerVector which2, Nullable<NumericVector> addVal);
-RcppExport SEXP _rxode2_linCmtCarryLiveTest(SEXP idSEXP, SEXP tSEXP, SEXP tPriorSEXP, SEXP thetaSEXP, SEXP ncmtSEXP, SEXP oral0SEXP, SEXP transSEXP, SEXP which1SEXP, SEXP which2SEXP, SEXP addValSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< int >::type id(idSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type t(tSEXP);
-    Rcpp::traits::input_parameter< NumericVector >::type tPrior(tPriorSEXP);
-    Rcpp::traits::input_parameter< NumericMatrix >::type theta(thetaSEXP);
-    Rcpp::traits::input_parameter< int >::type ncmt(ncmtSEXP);
-    Rcpp::traits::input_parameter< int >::type oral0(oral0SEXP);
-    Rcpp::traits::input_parameter< int >::type trans(transSEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type which1(which1SEXP);
-    Rcpp::traits::input_parameter< IntegerVector >::type which2(which2SEXP);
-    Rcpp::traits::input_parameter< Nullable<NumericVector> >::type addVal(addValSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtCarryLiveTest(id, t, tPrior, theta, ncmt, oral0, trans, which1, which2, addVal));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtBSensTypesSeen
-IntegerVector linCmtBSensTypesSeen(bool reset);
-RcppExport SEXP _rxode2_linCmtBSensTypesSeen(SEXP resetSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtBSensTypesSeen(reset));
-    return rcpp_result_gen;
-END_RCPP
-}
-// linCmtBThreadsSeen
-int linCmtBThreadsSeen(bool reset);
-RcppExport SEXP _rxode2_linCmtBThreadsSeen(SEXP resetSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< bool >::type reset(resetSEXP);
-    rcpp_result_gen = Rcpp::wrap(linCmtBThreadsSeen(reset));
+    rcpp_result_gen = Rcpp::wrap(rxInvChol_(x, type));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -1107,6 +994,39 @@ RcppExport SEXP _rxode2_rxSetupScale(SEXP objSEXP, SEXP scaleSEXP, SEXP extraArg
     {
         Rcpp::RNGScope rcpp_rngScope_gen;
         rcpp_result_gen = PROTECT(_rxode2_rxSetupScale_try(objSEXP, scaleSEXP, extraArgsSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxAdjWorkStats_
+NumericVector rxAdjWorkStats_();
+static SEXP _rxode2_rxAdjWorkStats__try() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    rcpp_result_gen = Rcpp::wrap(rxAdjWorkStats_());
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxAdjWorkStats_() {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxAdjWorkStats__try());
     }
     Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
     if (rcpp_isInterrupt_gen) {
@@ -2425,6 +2345,259 @@ RcppExport SEXP _rxode2_rxMemoryComponents_(SEXP neqSEXP, SEXP stateSizeSEXP, SE
     UNPROTECT(1);
     return rcpp_result_gen;
 }
+// rxMemoryAdjointComponents_
+NumericVector rxMemoryAdjointComponents_(int neq, int nBase, int np, int cores, double maxAllTimes);
+static SEXP _rxode2_rxMemoryAdjointComponents__try(SEXP neqSEXP, SEXP nBaseSEXP, SEXP npSEXP, SEXP coresSEXP, SEXP maxAllTimesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type neq(neqSEXP);
+    Rcpp::traits::input_parameter< int >::type nBase(nBaseSEXP);
+    Rcpp::traits::input_parameter< int >::type np(npSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    Rcpp::traits::input_parameter< double >::type maxAllTimes(maxAllTimesSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryAdjointComponents_(neq, nBase, np, cores, maxAllTimes));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryAdjointComponents_(SEXP neqSEXP, SEXP nBaseSEXP, SEXP npSEXP, SEXP coresSEXP, SEXP maxAllTimesSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryAdjointComponents__try(neqSEXP, nBaseSEXP, npSEXP, coresSEXP, maxAllTimesSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemoryRos4Components_
+NumericVector rxMemoryRos4Components_(int neq, int cores);
+static SEXP _rxode2_rxMemoryRos4Components__try(SEXP neqSEXP, SEXP coresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type neq(neqSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryRos4Components_(neq, cores));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryRos4Components_(SEXP neqSEXP, SEXP coresSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryRos4Components__try(neqSEXP, coresSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemorySplineCovComponents_
+NumericVector rxMemorySplineCovComponents_(int ncov, double nallTotal);
+static SEXP _rxode2_rxMemorySplineCovComponents__try(SEXP ncovSEXP, SEXP nallTotalSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type ncov(ncovSEXP);
+    Rcpp::traits::input_parameter< double >::type nallTotal(nallTotalSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemorySplineCovComponents_(ncov, nallTotal));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemorySplineCovComponents_(SEXP ncovSEXP, SEXP nallTotalSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemorySplineCovComponents__try(ncovSEXP, nallTotalSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemoryDrawTapeComponents_
+NumericVector rxMemoryDrawTapeComponents_(int nsub, int nsim, double nallTotal);
+static SEXP _rxode2_rxMemoryDrawTapeComponents__try(SEXP nsubSEXP, SEXP nsimSEXP, SEXP nallTotalSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type nsub(nsubSEXP);
+    Rcpp::traits::input_parameter< int >::type nsim(nsimSEXP);
+    Rcpp::traits::input_parameter< double >::type nallTotal(nallTotalSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryDrawTapeComponents_(nsub, nsim, nallTotal));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryDrawTapeComponents_(SEXP nsubSEXP, SEXP nsimSEXP, SEXP nallTotalSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryDrawTapeComponents__try(nsubSEXP, nsimSEXP, nallTotalSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemoryCrossComponents_
+NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross);
+static SEXP _rxode2_rxMemoryCrossComponents__try(SEXP nsubSEXP, SEXP nsimSEXP, SEXP nCrossSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type nsub(nsubSEXP);
+    Rcpp::traits::input_parameter< int >::type nsim(nsimSEXP);
+    Rcpp::traits::input_parameter< int >::type nCross(nCrossSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryCrossComponents_(nsub, nsim, nCross));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryCrossComponents_(SEXP nsubSEXP, SEXP nsimSEXP, SEXP nCrossSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryCrossComponents__try(nsubSEXP, nsimSEXP, nCrossSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemorySubjConstComponents_
+NumericVector rxMemorySubjConstComponents_(int nSubjConst, int cores, int npars);
+static SEXP _rxode2_rxMemorySubjConstComponents__try(SEXP nSubjConstSEXP, SEXP coresSEXP, SEXP nparsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< int >::type nSubjConst(nSubjConstSEXP);
+    Rcpp::traits::input_parameter< int >::type cores(coresSEXP);
+    Rcpp::traits::input_parameter< int >::type npars(nparsSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemorySubjConstComponents_(nSubjConst, cores, npars));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemorySubjConstComponents_(SEXP nSubjConstSEXP, SEXP coresSEXP, SEXP nparsSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemorySubjConstComponents__try(nSubjConstSEXP, coresSEXP, nparsSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
+// rxMemoryGpuComponents_
+NumericVector rxMemoryGpuComponents_(IntegerVector dims, int single, int opencl, int threads);
+static SEXP _rxode2_rxMemoryGpuComponents__try(SEXP dimsSEXP, SEXP singleSEXP, SEXP openclSEXP, SEXP threadsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< IntegerVector >::type dims(dimsSEXP);
+    Rcpp::traits::input_parameter< int >::type single(singleSEXP);
+    Rcpp::traits::input_parameter< int >::type opencl(openclSEXP);
+    Rcpp::traits::input_parameter< int >::type threads(threadsSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxMemoryGpuComponents_(dims, single, opencl, threads));
+    return rcpp_result_gen;
+END_RCPP_RETURN_ERROR
+}
+RcppExport SEXP _rxode2_rxMemoryGpuComponents_(SEXP dimsSEXP, SEXP singleSEXP, SEXP openclSEXP, SEXP threadsSEXP) {
+    SEXP rcpp_result_gen;
+    {
+        Rcpp::RNGScope rcpp_rngScope_gen;
+        rcpp_result_gen = PROTECT(_rxode2_rxMemoryGpuComponents__try(dimsSEXP, singleSEXP, openclSEXP, threadsSEXP));
+    }
+    Rboolean rcpp_isInterrupt_gen = Rf_inherits(rcpp_result_gen, "interrupted-error");
+    if (rcpp_isInterrupt_gen) {
+        UNPROTECT(1);
+        Rf_onintr();
+    }
+    bool rcpp_isLongjump_gen = Rcpp::internal::isLongjumpSentinel(rcpp_result_gen);
+    if (rcpp_isLongjump_gen) {
+        Rcpp::internal::resumeJump(rcpp_result_gen);
+    }
+    Rboolean rcpp_isError_gen = Rf_inherits(rcpp_result_gen, "try-error");
+    if (rcpp_isError_gen) {
+        SEXP rcpp_msgSEXP_gen = Rf_asChar(rcpp_result_gen);
+        UNPROTECT(1);
+        (Rf_error)("%s", CHAR(rcpp_msgSEXP_gen));
+    }
+    UNPROTECT(1);
+    return rcpp_result_gen;
+}
 // rxTestAbiSubjectCounts_
 List rxTestAbiSubjectCounts_();
 static SEXP _rxode2_rxTestAbiSubjectCounts__try() {
@@ -2494,13 +2667,47 @@ RcppExport SEXP _rxode2_rxTestAbiStrideProbe_(SEXP padSEXP, SEXP nSEXP) {
     return rcpp_result_gen;
 }
 // rxOptRep_
-RObject rxOptRep_(RObject input);
-RcppExport SEXP _rxode2_rxOptRep_(SEXP inputSEXP) {
+RObject rxOptRep_(RObject input, std::string prefix);
+RcppExport SEXP _rxode2_rxOptRep_(SEXP inputSEXP, SEXP prefixSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< RObject >::type input(inputSEXP);
-    rcpp_result_gen = Rcpp::wrap(rxOptRep_(input));
+    Rcpp::traits::input_parameter< std::string >::type prefix(prefixSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxOptRep_(input, prefix));
+    return rcpp_result_gen;
+END_RCPP
+}
+// rxRmvtTilt_
+List rxRmvtTilt_(arma::mat sigma, arma::vec lower, arma::vec upper, double df);
+RcppExport SEXP _rxode2_rxRmvtTilt_(SEXP sigmaSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP dfSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::mat >::type sigma(sigmaSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type upper(upperSEXP);
+    Rcpp::traits::input_parameter< double >::type df(dfSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxRmvtTilt_(sigma, lower, upper, df));
+    return rcpp_result_gen;
+END_RCPP
+}
+// rxRmvtTeamDraw_
+NumericVector rxRmvtTeamDraw_(arma::rowvec mu, arma::mat sigma, double df, arma::vec lower, arma::vec upper, int n, int nid, int nthreads, double seed);
+RcppExport SEXP _rxode2_rxRmvtTeamDraw_(SEXP muSEXP, SEXP sigmaSEXP, SEXP dfSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP nSEXP, SEXP nidSEXP, SEXP nthreadsSEXP, SEXP seedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< arma::rowvec >::type mu(muSEXP);
+    Rcpp::traits::input_parameter< arma::mat >::type sigma(sigmaSEXP);
+    Rcpp::traits::input_parameter< double >::type df(dfSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< arma::vec >::type upper(upperSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type nid(nidSEXP);
+    Rcpp::traits::input_parameter< int >::type nthreads(nthreadsSEXP);
+    Rcpp::traits::input_parameter< double >::type seed(seedSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxRmvtTeamDraw_(mu, sigma, df, lower, upper, n, nid, nthreads, seed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -2842,6 +3049,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// rxlnorm_
+NumericVector rxlnorm_(double meanlog, double sdlog, int n, int ncores);
+RcppExport SEXP _rxode2_rxlnorm_(SEXP meanlogSEXP, SEXP sdlogSEXP, SEXP nSEXP, SEXP ncoresSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< double >::type meanlog(meanlogSEXP);
+    Rcpp::traits::input_parameter< double >::type sdlog(sdlogSEXP);
+    Rcpp::traits::input_parameter< int >::type n(nSEXP);
+    Rcpp::traits::input_parameter< int >::type ncores(ncoresSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxlnorm_(meanlog, sdlog, n, ncores));
+    return rcpp_result_gen;
+END_RCPP
+}
 // rxbeta_
 NumericVector rxbeta_(double shape1, double shape2, int n, int ncores);
 RcppExport SEXP _rxode2_rxbeta_(SEXP shape1SEXP, SEXP shape2SEXP, SEXP nSEXP, SEXP ncoresSEXP) {
@@ -2977,6 +3198,29 @@ BEGIN_RCPP
     Rcpp::traits::input_parameter< SEXP >::type nlTolS(nlTolSSEXP);
     Rcpp::traits::input_parameter< SEXP >::type nlMaxiterS(nlMaxiterSSEXP);
     rcpp_result_gen = Rcpp::wrap(rxRmvnSEXP(nS, muS, sigmaS, lowerS, upperS, ncoresS, isCholS, keepNamesS, aS, tolS, nlTolS, nlMaxiterS));
+    return rcpp_result_gen;
+END_RCPP
+}
+// rxRmvtSEXP
+SEXP rxRmvtSEXP(SEXP nS, SEXP muS, SEXP sigmaS, SEXP dfS, SEXP lowerS, SEXP upperS, SEXP ncoresS, SEXP isCholS, SEXP keepNamesS, SEXP aS, SEXP tolS, SEXP nlTolS, SEXP nlMaxiterS);
+RcppExport SEXP _rxode2_rxRmvtSEXP(SEXP nSSEXP, SEXP muSSEXP, SEXP sigmaSSEXP, SEXP dfSSEXP, SEXP lowerSSEXP, SEXP upperSSEXP, SEXP ncoresSSEXP, SEXP isCholSSEXP, SEXP keepNamesSSEXP, SEXP aSSEXP, SEXP tolSSEXP, SEXP nlTolSSEXP, SEXP nlMaxiterSSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type nS(nSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type muS(muSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type sigmaS(sigmaSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type dfS(dfSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type lowerS(lowerSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type upperS(upperSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type ncoresS(ncoresSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type isCholS(isCholSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type keepNamesS(keepNamesSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type aS(aSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type tolS(tolSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type nlTolS(nlTolSSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type nlMaxiterS(nlMaxiterSSEXP);
+    rcpp_result_gen = Rcpp::wrap(rxRmvtSEXP(nS, muS, sigmaS, dfS, lowerS, upperS, ncoresS, isCholS, keepNamesS, aS, tolS, nlTolS, nlMaxiterS));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -3215,6 +3459,7 @@ static int _rxode2_RcppExport_validate(const char* sig) {
         signatures.insert("SEXP(*rxInits)(const RObject&,RObject,Nullable<CharacterVector>,double,bool,bool,bool)");
         signatures.insert("NumericVector(*rxSetupIni)(const RObject&,RObject)");
         signatures.insert("NumericVector(*rxSetupScale)(const RObject&,RObject,Nullable<List>)");
+        signatures.insert("NumericVector(*rxAdjWorkStats_)()");
         signatures.insert("void(*atolRtolFactor_)(double)");
         signatures.insert("List(*rxSimThetaOmega)(const Nullable<NumericVector>&,const RObject&,const Nullable<NumericVector>&,const NumericVector&,const NumericVector&,const bool&,std::string,const int,int,const Nullable<NumericMatrix>&,const NumericVector&,const NumericVector&,const Nullable<NumericVector>&,const bool&,int,const RObject,const NumericVector&,const NumericVector&,const Nullable<NumericVector>&,const bool&,std::string,const int,int,int,double,double,bool,const LogicalVector&)");
         signatures.insert("void(*rxSolveSetCurObj_)(SEXP)");
@@ -3251,6 +3496,13 @@ static int _rxode2_RcppExport_validate(const char* sig) {
         signatures.insert("RObject(*rxSymInvChol)(RObject,Nullable<NumericVector>,std::string,int)");
         signatures.insert("RObject(*rxSymInvCholEnvCalculate)(List,std::string,Nullable<NumericVector>)");
         signatures.insert("NumericVector(*rxMemoryComponents_)(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,double,double,double,int,int,int,int,int)");
+        signatures.insert("NumericVector(*rxMemoryAdjointComponents_)(int,int,int,int,double)");
+        signatures.insert("NumericVector(*rxMemoryRos4Components_)(int,int)");
+        signatures.insert("NumericVector(*rxMemorySplineCovComponents_)(int,double)");
+        signatures.insert("NumericVector(*rxMemoryDrawTapeComponents_)(int,int,double)");
+        signatures.insert("NumericVector(*rxMemoryCrossComponents_)(int,int,int)");
+        signatures.insert("NumericVector(*rxMemorySubjConstComponents_)(int,int,int)");
+        signatures.insert("NumericVector(*rxMemoryGpuComponents_)(IntegerVector,int,int,int)");
         signatures.insert("List(*rxTestAbiSubjectCounts_)()");
         signatures.insert("IntegerVector(*rxTestAbiStrideProbe_)(int,int)");
         signatures.insert("SEXP(*rxSaveState_)()");
@@ -3284,6 +3536,7 @@ RcppExport SEXP _rxode2_RcppExport_registerCCallable() {
     R_RegisterCCallable("rxode2", "_rxode2_rxInits", (DL_FUNC)_rxode2_rxInits_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSetupIni", (DL_FUNC)_rxode2_rxSetupIni_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSetupScale", (DL_FUNC)_rxode2_rxSetupScale_try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxAdjWorkStats_", (DL_FUNC)_rxode2_rxAdjWorkStats__try);
     R_RegisterCCallable("rxode2", "_rxode2_atolRtolFactor_", (DL_FUNC)_rxode2_atolRtolFactor__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSimThetaOmega", (DL_FUNC)_rxode2_rxSimThetaOmega_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSolveSetCurObj_", (DL_FUNC)_rxode2_rxSolveSetCurObj__try);
@@ -3320,6 +3573,13 @@ RcppExport SEXP _rxode2_RcppExport_registerCCallable() {
     R_RegisterCCallable("rxode2", "_rxode2_rxSymInvChol", (DL_FUNC)_rxode2_rxSymInvChol_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSymInvCholEnvCalculate", (DL_FUNC)_rxode2_rxSymInvCholEnvCalculate_try);
     R_RegisterCCallable("rxode2", "_rxode2_rxMemoryComponents_", (DL_FUNC)_rxode2_rxMemoryComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryAdjointComponents_", (DL_FUNC)_rxode2_rxMemoryAdjointComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryRos4Components_", (DL_FUNC)_rxode2_rxMemoryRos4Components__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemorySplineCovComponents_", (DL_FUNC)_rxode2_rxMemorySplineCovComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryDrawTapeComponents_", (DL_FUNC)_rxode2_rxMemoryDrawTapeComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryCrossComponents_", (DL_FUNC)_rxode2_rxMemoryCrossComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemorySubjConstComponents_", (DL_FUNC)_rxode2_rxMemorySubjConstComponents__try);
+    R_RegisterCCallable("rxode2", "_rxode2_rxMemoryGpuComponents_", (DL_FUNC)_rxode2_rxMemoryGpuComponents__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxTestAbiSubjectCounts_", (DL_FUNC)_rxode2_rxTestAbiSubjectCounts__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxTestAbiStrideProbe_", (DL_FUNC)_rxode2_rxTestAbiStrideProbe__try);
     R_RegisterCCallable("rxode2", "_rxode2_rxSaveState_", (DL_FUNC)_rxode2_rxSaveState__try);

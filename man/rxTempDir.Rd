@@ -10,5 +10,26 @@ rxTempDir()
 rxode2 temporary directory.
 }
 \description{
-Get the rxode2 temporary directory
+Compiled models are kept in this directory and are found again, by the
+md5 of the model, by any later R session that uses the same directory.  It
+is \code{Sys.getenv("rxTempDir")} when set, else \code{options(rxode2.cache.directory=)}
+(also when set after rxode2 was loaded), else the user cache directory made by
+\code{\link[=rxCreateCache]{rxCreateCache()}}, else a per-session temporary directory.
 }
+\examples{
+rxTempDir()
+}
+\seealso{
+Other Utilities:
+\code{\link[=rxDerived]{rxDerived()}},
+\code{\link[=rxGetDefaultSerialize]{rxGetDefaultSerialize()}},
+\code{\link[=rxHtml]{rxHtml()}},
+\code{\link[=rxInv]{rxInv()}},
+\code{\link[=rxIsCurrent]{rxIsCurrent()}},
+\code{\link[=rxLock]{rxLock()}},
+\code{\link[=rxNumLoaded]{rxNumLoaded()}},
+\code{\link[=rxOmegaVarCovDeriv]{rxOmegaVarCovDeriv()}},
+\code{\link[=rxSuppressMsg]{rxSuppressMsg()}},
+\code{\link[=rxSymInvChol]{rxSymInvChol()}}
+}
+\concept{Utilities}

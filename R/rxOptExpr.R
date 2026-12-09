@@ -1,7 +1,9 @@
 .addExpr <- function(.ret) {
   .new <- .rxOptEnv$.rep[[.ret]]
   if (!is.null(.new)) {
-    if (length(.rxOptEnv$.exclude) != 1) .rxOptEnv$.exclude <- ""
+    if (length(.rxOptEnv$.exclude) != 1) {
+      .rxOptEnv$.exclude <- ""
+    }
     if (.new == .rxOptEnv$.exclude) {
       return(.ret)
     } else {
@@ -35,26 +37,20 @@
       } else {
         .ret <- paste0(gsub(" ", "", sep), e1)
       }
-      if (regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end),
-        .ret,
-        perl = TRUE
-      ) != -1) {
+      if (regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end), .ret, perl = TRUE) != -1) {
         .add <- FALSE
       }
     } else {
-      if (sep == "^" && isTRUE(checkmate::checkIntegerish(suppressWarnings(as.numeric(e2)),
-        lower = 2, any.missing = FALSE
-      ))) {
+      if (
+        sep == "^" &&
+          isTRUE(checkmate::checkIntegerish(suppressWarnings(as.numeric(e2)), lower = 2, any.missing = FALSE))
+      ) {
         .ret <- paste0("(", paste(rep(paste0("(", e1, ")"), as.numeric(e2)), collapse = "*"), ")")
       } else {
-        if ((regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end),
-          paste0(e1),
-          perl = TRUE
-        ) != -1) &&
-          (regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end),
-            paste0(e2),
-            perl = TRUE
-          ) != -1)) {
+        if (
+          (regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end), paste0(e1), perl = TRUE) != -1) &&
+            (regexpr(rex::rex(start, any_spaces, regNum, any_spaces, end), paste0(e2), perl = TRUE) != -1)
+        ) {
           .add <- FALSE
         }
         .ret <- paste0(e1, sep, e2)
@@ -71,8 +67,10 @@
 .rxOptMod <- function(e1, e2) {
   .ret <- paste0(.rxModOperand(e1), "%%", .rxModOperand(e2))
   .num <- rex::rex(start, any_spaces, regNum, any_spaces, end)
-  if (regexpr(.num, paste0(e1), perl = TRUE) != -1 &&
-        regexpr(.num, paste0(e2), perl = TRUE) != -1) {
+  if (
+    regexpr(.num, paste0(e1), perl = TRUE) != -1 &&
+      regexpr(.num, paste0(e2), perl = TRUE) != -1
+  ) {
     # constants are left inline, as the other binary operators do; unlike them
     # `%%` is not folded here, since rxode2 truncates toward zero and R floors
     return(.ret)
@@ -187,7 +185,9 @@
       ## pick up the SAME rx_expr_ temporary the matching delay(state, tau) calls
       ## do, which .rxValidatePast() requires (it matches the two by text).
       .tau <- .rxOptExpr(x[[3]])
-      if (!is.character(.tau) || length(.tau) != 1L) .tau <- deparse1(x[[3]])
+      if (!is.character(.tau) || length(.tau) != 1L) {
+        .tau <- deparse1(x[[3]])
+      }
       paste0("past(", ..rxOptLhs(x[[2]]), ",", .tau, ")")
     } else if (identical(x[[1]], quote(`dy`))) {
       return(paste0("dy(", ..rxOptLhs(x[[2]]), ")"))
@@ -211,9 +211,7 @@
     if (identical(x[[1]], quote(`{`))) {
       if (progress) {
         rxProgress(length(.x2))
-        on.exit({
-          rxProgressAbort("stopped optimizing duplicate expressions")
-        })
+        on.exit(.rxProgressExit())
         .ret <- unlist(lapply(.x2, function(x) {
           rxTick()
           ..rxOpt(x)
@@ -240,28 +238,33 @@
       return(paste0("(", ..rxOpt(.x2), ")"))
     } else if (identical(x[[1]], quote(`%%`))) {
       return(paste0(
-        .rxModOperand(..rxOpt(x[[2]])), "%%",
+        .rxModOperand(..rxOpt(x[[2]])),
+        "%%",
         .rxModOperand(..rxOpt(x[[3]]))
       ))
-    } else if (identical(x[[1]], quote(`*`)) ||
-      identical(x[[1]], quote(`^`)) ||
-      identical(x[[1]], quote(`+`)) ||
-      identical(x[[1]], quote(`-`)) ||
-      identical(x[[1]], quote(`/`)) ||
-      identical(x[[1]], quote(`==`)) ||
-      identical(x[[1]], quote(`>=`)) ||
-      identical(x[[1]], quote(`<=`)) ||
-      identical(x[[1]], quote(`>`)) ||
-      identical(x[[1]], quote(`<`)) ||
-      identical(x[[1]], quote(`!=`)) ||
-      identical(x[[1]], quote(`&&`)) ||
-      identical(x[[1]], quote(`||`)) ||
-      identical(x[[1]], quote(`&`)) ||
-      identical(x[[1]], quote(`|`))) {
+    } else if (
+      identical(x[[1]], quote(`*`)) ||
+        identical(x[[1]], quote(`^`)) ||
+        identical(x[[1]], quote(`+`)) ||
+        identical(x[[1]], quote(`-`)) ||
+        identical(x[[1]], quote(`/`)) ||
+        identical(x[[1]], quote(`==`)) ||
+        identical(x[[1]], quote(`>=`)) ||
+        identical(x[[1]], quote(`<=`)) ||
+        identical(x[[1]], quote(`>`)) ||
+        identical(x[[1]], quote(`<`)) ||
+        identical(x[[1]], quote(`!=`)) ||
+        identical(x[[1]], quote(`&&`)) ||
+        identical(x[[1]], quote(`||`)) ||
+        identical(x[[1]], quote(`&`)) ||
+        identical(x[[1]], quote(`|`))
+    ) {
       if (length(x) == 3) {
         if (length(x[[2]]) == 2) {
-          if (identical(x[[2]][[1]], quote(`-`)) &&
-            is.atomic(x[[2]][[2]])) {
+          if (
+            identical(x[[2]][[1]], quote(`-`)) &&
+              is.atomic(x[[2]][[2]])
+          ) {
             if (is.atomic(x[[3]])) {
               if (identical(x[[1]], quote(`/`))) {
                 return(as.character(-x[[2]][[2]] / x[[3]]))
@@ -274,8 +277,11 @@
               }
             }
           }
-          if (x[[2]][[2]] == 1 &&
-            identical(x[[1]], quote(`*`))) {
+          if (
+            identical(x[[2]][[1]], quote(`-`)) &&
+              x[[2]][[2]] == 1 &&
+              identical(x[[1]], quote(`*`))
+          ) {
             return(paste0("-", ..rxOpt(x[[3]])))
           }
         }
@@ -327,7 +333,8 @@
           }
         }
         return(paste0(
-          ..rxOpt(x[[2]]), as.character(x[[1]]),
+          ..rxOpt(x[[2]]),
+          as.character(x[[1]]),
           ..rxOpt(x[[3]])
         ))
       } else {
@@ -337,9 +344,11 @@
           ..rxOpt(x[[2]])
         )
       }
-    } else if (identical(x[[1]], quote(`~`)) ||
-      identical(x[[1]], quote(`=`)) ||
-      identical(x[[1]], quote(`<-`))) {
+    } else if (
+      identical(x[[1]], quote(`~`)) ||
+        identical(x[[1]], quote(`=`)) ||
+        identical(x[[1]], quote(`<-`))
+    ) {
       .rxOptEnv$.new <- NULL
       .x3 <- .rxOptExpr(x[[3]])
       if (length(.x3) == 3) {
@@ -350,30 +359,42 @@
       if (length(.x3) != 1) {
         stop("error optimizing expression, try 'optExpression=FALSE'")
       }
+      if (length(.rxOptEnv$.rep) == 0L) {
+        ## the counting pass: a whole right-hand side (see expensive=)
+        .t <- .rxOptEnv$.top[[.x3]]
+        .rxOptEnv$.top[[.x3]] <- if (is.null(.t)) 1L else .t + 1L
+      }
       .ret <- paste0(
         ..rxOptLhs(x[[2]]),
-        ifelse(identical(x[[1]], quote(`<-`)),
-          "=", as.character(x[[1]])
-        ),
+        ifelse(identical(x[[1]], quote(`<-`)), "=", as.character(x[[1]])),
         .x3
       )
       .extra <- NULL
       if (length(.rxOptEnv$.new) > 0) {
         for (.i in seq_along(.rxOptEnv$.rep)) {
-          if (any(.rxOptEnv$.rep[[.i]] == .rxOptEnv$.new) &&
-            !any(.rxOptEnv$.rep[[.i]] == .rxOptEnv$.added)) {
+          if (
+            any(.rxOptEnv$.rep[[.i]] == .rxOptEnv$.new) &&
+              !any(.rxOptEnv$.rep[[.i]] == .rxOptEnv$.added)
+          ) {
             .cur <- .rxOptEnv$.rep[[.i]]
             if (.i != 1) {
               for (.j in seq(1, .i - 1)) {
-                while (!any(.rxOptEnv$.rep[[.j]] == .rxOptEnv$.added) &&
-                  regexpr(
-                    rex::rex(or(.cur)),
-                    names(.rxOptEnv$.rep)[.j]
-                  ) != -1) {
-                  .extra <- c(.extra, paste0(
-                    .rxOptEnv$.rep[[.j]],
-                    "~", names(.rxOptEnv$.rep)[.j]
-                  ))
+                while (
+                  !any(.rxOptEnv$.rep[[.j]] == .rxOptEnv$.added) &&
+                    regexpr(
+                      rex::rex(or(.cur)),
+                      names(.rxOptEnv$.rep)[.j]
+                    ) !=
+                      -1
+                ) {
+                  .extra <- c(
+                    .extra,
+                    paste0(
+                      .rxOptEnv$.rep[[.j]],
+                      "~",
+                      names(.rxOptEnv$.rep)[.j]
+                    )
+                  )
                   .rxOptEnv$.added <- c(
                     .rxOptEnv$.added,
                     .rxOptEnv$.rep[.j]
@@ -384,7 +405,8 @@
             .extra <- c(
               .extra,
               paste0(
-                .rxOptEnv$.rep[[.i]], "~",
+                .rxOptEnv$.rep[[.i]],
+                "~",
                 ..rxOpt(eval(parse(text = paste0("quote(", names(.rxOptEnv$.rep)[.i], ")"))))
               )
             )
@@ -401,7 +423,9 @@
     } else {
       .ret0 <- lapply(x, ..rxOpt)
       .ret <- paste0(.ret0[[1]], "(")
-      if (.ret == "((") .ret <- "("
+      if (.ret == "((") {
+        .ret <- "("
+      }
       .ret0 <- .ret0[-1]
       .ret <- paste0(.ret, paste(unlist(.ret0), collapse = ", "), ")")
       return(.ret)
@@ -418,7 +442,9 @@
 .rxBalancedChunks <- function(lines, targetChars) {
   .w <- pmax(1L, nchar(lines))
   .k <- max(1L, min(length(lines), as.integer(ceiling(sum(.w) / max(1, targetChars)))))
-  if (.k <= 1L) return(list(lines))
+  if (.k <= 1L) {
+    return(list(lines))
+  }
   unname(split(lines, findInterval(cumsum(.w), seq_len(.k - 1L) * sum(.w) / .k)))
 }
 
@@ -460,13 +486,16 @@
   .new <- .lhs
   .new[.icCan] <- paste0("rx__disg_ic__", sub("\\(0\\)$", "", .lhs[.icCan]), "__")
   .mm <- regmatches(.lhs[.modCan], regexec("^([a-zA-Z]+)\\((.*)\\)$", .lhs[.modCan]))
-  .new[.modCan] <- vapply(.mm, function(.m) paste0("rx__disg_mod__", .m[2L], "__", .m[3L], "__"),
-                          character(1))
-  .new[.hex] <- vapply(.lhs[.hex], function(.l) {
-    paste0("rx__disg_lhs__", paste(as.character(charToRaw(.l)), collapse = ""), "__")
-  }, character(1), USE.NAMES = FALSE)
-  paste(ifelse(.isIc | .isMod | .isPast, paste0(.lead, .new, .trail, .rhs), .ln),
-        collapse = "\n")
+  .new[.modCan] <- vapply(.mm, function(.m) paste0("rx__disg_mod__", .m[2L], "__", .m[3L], "__"), character(1))
+  .new[.hex] <- vapply(
+    .lhs[.hex],
+    function(.l) {
+      paste0("rx__disg_lhs__", paste(as.character(charToRaw(.l)), collapse = ""), "__")
+    },
+    character(1),
+    USE.NAMES = FALSE
+  )
+  paste(ifelse(.isIc | .isMod | .isPast, paste0(.lead, .new, .trail, .rhs), .ln), collapse = "\n")
 }
 
 # Reverse .rxDisguiseCmt().  Only the left-hand side is rewritten (split at the first
@@ -485,11 +514,14 @@
     .tok <- sub("^rx__disg_ic__(.*)__$", "\\1(0)", .tok)
     .tok <- sub("^rx__disg_mod__([a-zA-Z]+)__(.*)__$", "\\1(\\2)", .tok)
     .isHex <- grepl("^rx__disg_lhs__([0-9a-f][0-9a-f])+__$", .tok)
-    .tok[.isHex] <- vapply(sub("^rx__disg_lhs__([0-9a-f]+)__$", "\\1", .tok[.isHex]),
-                           function(.h) {
-                             rawToChar(as.raw(strtoi(substring(.h, seq(1L, nchar(.h), 2L),
-                                                               seq(2L, nchar(.h), 2L)), 16L)))
-                           }, character(1), USE.NAMES = FALSE)
+    .tok[.isHex] <- vapply(
+      sub("^rx__disg_lhs__([0-9a-f]+)__$", "\\1", .tok[.isHex]),
+      function(.h) {
+        rawToChar(as.raw(strtoi(substring(.h, seq(1L, nchar(.h), 2L), seq(2L, nchar(.h), 2L)), 16L)))
+      },
+      character(1),
+      USE.NAMES = FALSE
+    )
     .ln[.disg] <- paste0(.lead, .tok, .trail, .rest)
   }
   paste(.ln, collapse = "\n")
@@ -521,19 +553,21 @@
     .pos <- 1L
     repeat {
       .m <- regexpr(.fnRe, substr(.l, .pos, nchar(.l)), perl = TRUE)
-      if (.m == -1L) break
+      if (.m == -1L) {
+        break
+      }
       .start <- .pos + as.integer(.m) - 1L
       .open <- .start + attr(.m, "match.length") - 1L
       .ch <- strsplit(substr(.l, .open, nchar(.l)), "", fixed = TRUE)[[1]]
       .rel <- which(cumsum((.ch == "(") - (.ch == ")")) == 0L)[1L]
-      if (is.na(.rel)) { # no matching ")" on this line: leave the call alone
+      if (is.na(.rel)) {
+        # no matching ")" on this line: leave the call alone
         .pos <- .open + 1L
         next
       }
       .end <- .open + .rel - 1L
       .inner <- substr(.l, .open + 1L, .end - 1L)
-      .st <- regmatches(.inner,
-                        regexec("^[ \t]*([a-zA-Z][a-zA-Z0-9_.]*)[ \t]*,", .inner))[[1]]
+      .st <- regmatches(.inner, regexec("^[ \t]*([a-zA-Z][a-zA-Z0-9_.]*)[ \t]*,", .inner))[[1]]
       # keep scanning inside the arguments (nested calls) when this call stays
       if (length(.st) != 2L || .st[2L] %in% .ddt || !(.st[2L] %in% .allDdt)) {
         .pos <- .open + 1L
@@ -586,9 +620,13 @@
   .ch <- strsplit(code, "", fixed = TRUE)[[1]]
   .depth <- cumsum((.ch == "(") - (.ch == ")"))
   .at <- which(.ch == "," & .depth == 0L)[1L]
-  if (is.na(.at)) return(NULL)
+  if (is.na(.at)) {
+    return(NULL)
+  }
   .st <- trimws(substr(inner, 1L, .at - 1L))
-  if (!grepl("^[a-zA-Z.][a-zA-Z0-9_.]*$", .st)) return(NULL)
+  if (!grepl("^[a-zA-Z.][a-zA-Z0-9_.]*$", .st)) {
+    return(NULL)
+  }
   list(state = .st, tau = trimws(substr(inner, .at + 1L, nchar(inner))))
 }
 
@@ -605,7 +643,9 @@
 # Blanking rather than removing keeps every column where it was, so what the scan does read
 # it reads from the right place.
 .rxCodeOnly <- function(line) {
-  if (!grepl("[#\"']", line)) return(line)
+  if (!grepl("[#\"']", line)) {
+    return(line)
+  }
   .ch <- strsplit(line, "", fixed = TRUE)[[1]]
   .q <- ""
   .i <- 1L
@@ -613,11 +653,12 @@
     .c <- .ch[.i]
     if (nzchar(.q)) {
       .ch[.i] <- " "
-      if (.c == "\\") {                    # escaped: whatever follows is not a delimiter
+      if (.c == "\\") {
+        # escaped: whatever follows is not a delimiter
         .i <- .i + 1L
         if (.i <= length(.ch)) .ch[.i] <- " "
       } else if (.c == .q) {
-        .ch[.i] <- .c                      # keep the quote that closes it
+        .ch[.i] <- .c # keep the quote that closes it
         .q <- ""
       }
     } else if (.c == "\"" || .c == "'") {
@@ -655,23 +696,25 @@
     .pos <- 1L
     repeat {
       .m <- regexpr(.re, substr(.l, .pos, nchar(.l)), perl = TRUE)
-      if (.m == -1L) break
+      if (.m == -1L) {
+        break
+      }
       .open <- .pos + as.integer(.m) + attr(.m, "match.length") - 2L
       .end <- .rxMatchParen(.l, .open)
-      if (is.na(.end)) { # no matching ")" on this line: skip it and keep scanning
+      if (is.na(.end)) {
+        # no matching ")" on this line: skip it and keep scanning
         .incomplete <- TRUE
         .pos <- .open + 1L
         next
       }
-      .a <- .rxSplitStateTau(substr(.raw, .open + 1L, .end - 1L),
-                             substr(.l, .open + 1L, .end - 1L))
+      .a <- .rxSplitStateTau(substr(.raw, .open + 1L, .end - 1L), substr(.l, .open + 1L, .end - 1L))
       if (!is.null(.a)) {
         .prev <- .out[[.a$state]]
         if (!(.rxTauKey(.a$tau) %in% vapply(.prev, .rxTauKey, character(1)))) {
           .out[[.a$state]] <- c(.prev, .a$tau)
         }
       }
-      .pos <- .open + 1L   # keep scanning, including nested delay() calls
+      .pos <- .open + 1L # keep scanning, including nested delay() calls
     }
   }
   attr(.out, "incomplete") <- .incomplete
@@ -685,16 +728,23 @@
 # does not close the call.  The duration text still comes from the line itself.
 .rxPastLineParts <- function(line) {
   .m <- regexpr("^[ \t]*past[ \t]*\\(", line)
-  if (.m == -1L) return(NULL)
+  if (.m == -1L) {
+    return(NULL)
+  }
   .code <- .rxCodeOnly(line)
   .open <- attr(.m, "match.length")
   .end <- .rxMatchParen(.code, .open)
-  if (is.na(.end)) return(NULL)
+  if (is.na(.end)) {
+    return(NULL)
+  }
   .rest <- substr(line, .end + 1L, nchar(line))
-  if (!grepl("^[ \t]*(=|<-|~)", .rest)) return(NULL)
-  .a <- .rxSplitStateTau(substr(line, .open + 1L, .end - 1L),
-                         substr(.code, .open + 1L, .end - 1L))
-  if (is.null(.a)) return(NULL)
+  if (!grepl("^[ \t]*(=|<-|~)", .rest)) {
+    return(NULL)
+  }
+  .a <- .rxSplitStateTau(substr(line, .open + 1L, .end - 1L), substr(.code, .open + 1L, .end - 1L))
+  if (is.null(.a)) {
+    return(NULL)
+  }
   c(.a, list(lead = sub("^([ \t]*).*$", "\\1", line), rest = .rest))
 }
 
@@ -727,36 +777,54 @@
   .ln <- strsplit(txt, "\n", fixed = TRUE)[[1]]
   .parts <- lapply(.ln, .rxPastLineParts)
   .isPast <- which(!vapply(.parts, is.null, logical(1)))
-  if (length(.isPast) == 0L) return(txt)
+  if (length(.isPast) == 0L) {
+    return(txt)
+  }
   .opt <- .rxDelayDurs(txt)
   # a delay() the scan could not read -- one split over lines, say -- leaves an incomplete
   # picture, and nothing can be concluded from it: the durations it did read are not the
   # same calls, in the same order, as the ones optimizing produced, and a duration missing
   # from it may be there in the model.  Leave every line alone, which is what this pass did
   # before it existed: the validator still says whatever it would have said.
-  if (isTRUE(attr(.opt, "incomplete"))) return(txt)
+  if (isTRUE(attr(.opt, "incomplete"))) {
+    return(txt)
+  }
   .org <- .rxDelayDurs(orig)
-  if (isTRUE(attr(.org, "incomplete"))) return(txt)
+  if (isTRUE(attr(.org, "incomplete"))) {
+    return(txt)
+  }
   .did <- FALSE
   for (.i in .isPast) {
     .p <- .parts[[.i]]
     .o <- .opt[[.p$state]]
-    if (is.null(.o)) next
+    if (is.null(.o)) {
+      next
+    }
     .key <- .rxTauKey(.p$tau)
-    if (.key %in% vapply(.o, .rxTauKey, character(1))) next   # already matches
+    if (.key %in% vapply(.o, .rxTauKey, character(1))) {
+      next
+    } # already matches
     .g <- .org[[.p$state]]
     .gk <- if (is.null(.g)) character(0) else vapply(.g, .rxTauKey, character(1))
     # it did not match a delay() before optimizing either: not ours to rewrite
-    if (!(.key %in% .gk)) next
-    if (length(.g) != length(.o)) next   # a duration was dropped: nothing lines up
+    if (!(.key %in% .gk)) {
+      next
+    }
+    if (length(.g) != length(.o)) {
+      next
+    } # a duration was dropped: nothing lines up
     .j <- match(.key, .gk)
-    if (is.na(.j)) next
+    if (is.na(.j)) {
+      next
+    }
     .new <- .o[[.j]]
     # keep the caller's spacing: only the duration inside past(...) is rewritten
     .ln[.i] <- paste0(.p$lead, "past(", .p$state, ",", .new, ")", .p$rest)
     .did <- TRUE
   }
-  if (!.did) return(txt)
+  if (!.did) {
+    return(txt)
+  }
   paste(.ln, collapse = "\n")
 }
 
@@ -772,15 +840,58 @@
 #
 # Errors are deliberately not caught here: a chunk that cannot be optimized must reach
 # .rxOptExprChunked(), which falls back to the whole model.
-.rxOptExprChunk <- function(i, chunks, msg) {
+#' Does the model text already use a temporary named `prefix<digits>`?
+#'
+#' @param prefix Temporary prefix, eg "rx_expr_"
+#' @param txt Model text
+#' @return TRUE when an identifier `prefix<digits>` occurs in `txt`
+#' @noRd
+.rxOptHasTemps <- function(txt) {
+  .rxOptPrefixUsed("rx_expr_(c[0-9]+_)?(cse_)*", txt)
+}
+
+#' Warn when rxOptExpr() is given text it has already optimized
+#'
+#' Only the outermost rxOptExpr() call warns, so a chunked call warns once.
+#'
+#' @param txt Model text
+#' @return Nothing, called for the warning
+#' @noRd
+.rxOptWarnRepeat <- function(txt) {
+  if (identical(.rxOptEnv$.depth, 1L) && !isTRUE(.rxOptEnv$.iterating) && .rxOptHasTemps(txt)) {
+    warning(
+      "'rxOptExpr()' input already has common subexpression temporaries ",
+      "(rx_expr_*); the model was optimized more than once, so new ",
+      "temporaries get a distinct prefix",
+      call. = FALSE
+    )
+  }
+  invisible()
+}
+
+.rxOptPrefixUsed <- function(prefix, txt) {
+  any(grepl(
+    paste0("(^|[^A-Za-z0-9_.])", prefix, "[0-9]+($|[^A-Za-z0-9_.])"),
+    txt
+  ))
+}
+
+.rxOptExprChunk <- function(i, chunks, msg, impure = .rxImpureEnv$names, expensive = FALSE) {
+  # a mirai daemon has its own rxImpureFun() registry; use the caller's
+  .oldImpure <- .rxImpureEnv$names
+  .rxImpureEnv$names <- impure
+  on.exit(.rxImpureEnv$names <- .oldImpure, add = TRUE)
   .txt <- paste(chunks[[i]], collapse = "\n")
-  .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L))
-  .re <- "\\brx_expr_[0-9]+\\b"
-  .new <- setdiff(unique(regmatches(.o, gregexpr(.re, .o))[[1]]),
-                  unique(regmatches(.txt, gregexpr(.re, .txt))[[1]]))
+  .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive))
+  # whole identifiers only; `.` is part of a name, as in .rxOptPrefixUsed()
+  .b <- function(re) paste0("(?<![A-Za-z0-9_.])", re, "(?![A-Za-z0-9_.])")
+  .re <- .b("rx_expr_(cse_)*[0-9]+")
+  .new <- setdiff(
+    unique(regmatches(.o, gregexpr(.re, .o, perl = TRUE))[[1]]),
+    unique(regmatches(.txt, gregexpr(.re, .txt, perl = TRUE))[[1]])
+  )
   for (.v in .new) {
-    .o <- gsub(paste0("\\b", .v, "\\b"),
-               sub("^rx_expr_", sprintf("rx_expr_c%d_", i), .v), .o)
+    .o <- gsub(.b(.v), sub("^rx_expr_", sprintf("rx_expr_c%d_", i), .v), .o, perl = TRUE)
   }
   .o
 }
@@ -790,7 +901,7 @@
 # produce -- it carries more temporaries -- but it is an equivalent model, with the same
 # states and parameters and the same solution, and a malformed model still raises the same
 # error.  What is optimized changes; what the model *means* does not.
-.rxOptExprChunked <- function(x, msg = "model", chunkLines = 40L, parallel = 0L) {
+.rxOptExprChunked <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
   # Never rxNorm() the whole model here.  Normalizing (i.e. parsing) is itself strongly
   # superlinear in model size, and is what actually dominates optimizing a large model: on a
   # 275-line augmented model the whole-model call is ~113s, of which the common subexpression
@@ -801,14 +912,17 @@
   # Mirror how rxModelVars() reads a character, in its order: a length-1 string may be a
   # filename (the file holds the model text; read it) or a registered model name (it has no
   # "=", "<-" or "~"; only rxNorm() can resolve it); anything else is literal model text.
-  if (is.character(x) && length(x) == 1L &&
-        isTRUE(tryCatch(file.exists(x), error = function(e) FALSE,
-                        warning = function(w) FALSE))) {
+  if (
+    is.character(x) &&
+      length(x) == 1L &&
+      isTRUE(tryCatch(file.exists(x), error = function(e) FALSE, warning = function(w) FALSE))
+  ) {
     x <- readLines(x, warn = FALSE)
   } else if (is.character(x) && length(x) == 1L && !grepl("[=~]|<-", x)) {
     x <- rxNorm(x)
   }
   .txt <- if (is.character(x)) paste(x, collapse = "\n") else rxNorm(x)
+  .rxOptWarnRepeat(.txt)
   .ln <- strsplit(.txt, "\n", fixed = TRUE)[[1]]
   # Chunk only when it will actually pay.  What chunking buys is amortizing the
   # PARSE, whose cost tracks the model's total CHARACTERS -- not its line count,
@@ -826,9 +940,11 @@
   # below it against 3-9x gained above, so the threshold sits below the knee.
   # A model with few but enormous lines is chunked; one with many short lines is
   # not, which is the opposite of what the line count would have decided.
-  if (nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
-        length(.ln) <= chunkLines) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L))
+  if (
+    nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
+      length(.ln) <= chunkLines
+  ) {
+    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
   }
   # Chunking introduces names of its own into the model's namespace: rx_expr_c<i>_ for the
   # temporaries a chunk contributes, and rx__disg_ while a compartment-scoped line or a
@@ -836,12 +952,14 @@
   # have it silently captured --
   # renaming or restoring would rewrite the model's own variable -- so do not chunk it.
   if (grepl("rx_expr_c[0-9]", .txt) || grepl("rx__disg_", .txt, fixed = TRUE)) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L))
+    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
   }
 
   # Disguise compartment-scoped left-hand sides so that every chunk parses standalone.
-  .chunks <- .rxBalancedChunks(strsplit(.rxDisguiseCmt(.txt), "\n", fixed = TRUE)[[1]],
-                               mean(pmax(1L, nchar(.ln))) * chunkLines)
+  .chunks <- .rxBalancedChunks(
+    strsplit(.rxDisguiseCmt(.txt), "\n", fixed = TRUE)[[1]],
+    mean(pmax(1L, nchar(.ln))) * chunkLines
+  )
   # Disguise delay() calls that a chunk boundary separated from their d/dt().
   .delay <- .rxDisguiseDelayChunks(.chunks)
   .chunks <- .delay$chunks
@@ -853,8 +971,12 @@
   # there are chunks, nor more than that thread setting; a single daemon has no
   # parallelism to offer, only dispatch overhead, so 1 runs serially.
   .nDaemons <- as.integer(parallel)
-  if (is.na(.nDaemons) || .nDaemons < 0L) .nDaemons <- 0L
-  if (.nDaemons == 0L) .nDaemons <- max(1L, as.integer(rxCores()))
+  if (is.na(.nDaemons) || .nDaemons < 0L) {
+    .nDaemons <- 0L
+  }
+  if (.nDaemons == 0L) {
+    .nDaemons <- max(1L, as.integer(rxCores()))
+  }
   .nDaemons <- min(.nDaemons, .nChunks, max(1L, as.integer(rxCores())))
   .useMirai <- .nDaemons > 1L
   # A caller's existing mirai pool is used as-is and never shut down; a pool of our own
@@ -868,8 +990,12 @@
       .useMirai <- .ownDaemons
     }
   }
-  .malert(sprintf("optimizing duplicate expressions in %s (%d chunks%s)...", msg, .nChunks,
-                  if (.useMirai) sprintf(", %d daemons", .nDaemons) else ""))
+  .malert(sprintf(
+    "optimizing duplicate expressions in %s (%d chunks%s)...",
+    msg,
+    .nChunks,
+    if (.useMirai) sprintf(", %d daemons", .nDaemons) else ""
+  ))
 
   # Collect the chunks, then check them ONCE.  The two routes used to carry their own
   # acceptance rule -- the serial one vapply(character(1)), the parallel one merely
@@ -879,45 +1005,69 @@
   # difference showed up only where that case arose (a Windows check, where the serial
   # route fell back to the whole model and the parallel route did not).  One rule now
   # decides for both, and it is applied after collection rather than inside it.
-  .optRes <- tryCatch({
-    .res <- if (.useMirai) {
-      if (.ownDaemons) {
-        mirai::daemons(.nDaemons)
-        on.exit(mirai::daemons(0), add = TRUE)
-      }
-      # `.rxOptExprChunk` is passed as an argument, carrying the rxode2 namespace as its
-      # environment, so a chunk is optimized by the same code path serially and in parallel.
-      .tasks <- mirai::mirai_map(
-        seq_len(.nChunks),
-        function(.i, .chunks, .msg, .optOne) {
-          library(rxode2)
-          .optOne(.i, .chunks, .msg)
-        },
-        .args = list(.chunks = .chunks, .msg = msg, .optOne = .rxOptExprChunk)
-      )
-      # A chunk that failed in a daemon comes back as an error object rather than
-      # throwing, so it reaches the check below as a value like any other.
-      lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
-    } else {
-      lapply(seq_len(.nChunks), function(.i) {
-        tryCatch(.rxOptExprChunk(.i, .chunks, msg), error = function(e) e)
-      })
-    }
-    vapply(seq_len(.nChunks), function(.i) {
-      .r <- .res[[.i]]
-      if (inherits(.r, "miraiError") || inherits(.r, "errorValue") ||
-            inherits(.r, "condition") || !is.character(.r) || length(.r) != 1L ||
-            is.na(.r)) {
-        .what <- tryCatch(conditionMessage(.r), error = function(e) {
-          paste0(class(.r)[1], "[", length(.r), "]")
+  .optRes <- tryCatch(
+    {
+      .res <- if (.useMirai) {
+        if (.ownDaemons) {
+          mirai::daemons(.nDaemons)
+          on.exit(mirai::daemons(0), add = TRUE)
+        }
+        # `.rxOptExprChunk` is passed as an argument, carrying the rxode2 namespace as its
+        # environment, so a chunk is optimized by the same code path serially and in parallel.
+        .tasks <- mirai::mirai_map(
+          seq_len(.nChunks),
+          function(.i, .chunks, .msg, .optOne, .impure, .expensive) {
+            library(rxode2)
+            .optOne(.i, .chunks, .msg, .impure, .expensive)
+          },
+          .args = list(
+            .chunks = .chunks,
+            .msg = msg,
+            .optOne = .rxOptExprChunk,
+            .impure = .rxImpureEnv$names,
+            .expensive = expensive
+          )
+        )
+        # A chunk that failed in a daemon comes back as an error object rather than
+        # throwing, so it reaches the check below as a value like any other.
+        lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
+      } else {
+        lapply(seq_len(.nChunks), function(.i) {
+          tryCatch(.rxOptExprChunk(.i, .chunks, msg, expensive = expensive), error = function(e) e)
         })
-        stop(sprintf("chunk %d did not optimize to a single model string%s: %s", .i,
-                     if (.useMirai) " in a mirai daemon" else "", .what),
-             call. = FALSE)
       }
-      .r
-    }, character(1))
-  }, error = function(e) e)
+      vapply(
+        seq_len(.nChunks),
+        function(.i) {
+          .r <- .res[[.i]]
+          if (
+            inherits(.r, "miraiError") ||
+              inherits(.r, "errorValue") ||
+              inherits(.r, "condition") ||
+              !is.character(.r) ||
+              length(.r) != 1L ||
+              is.na(.r)
+          ) {
+            .what <- tryCatch(conditionMessage(.r), error = function(e) {
+              paste0(class(.r)[1], "[", length(.r), "]")
+            })
+            stop(
+              sprintf(
+                "chunk %d did not optimize to a single model string%s: %s",
+                .i,
+                if (.useMirai) " in a mirai daemon" else "",
+                .what
+              ),
+              call. = FALSE
+            )
+          }
+          .r
+        },
+        character(1)
+      )
+    },
+    error = function(e) e
+  )
   .failed <- inherits(.optRes, "condition")
   .opt <- if (.failed) NULL else .optRes
 
@@ -932,10 +1082,10 @@
     # Say why.  Falling back silently makes a chunked call that quietly stopped chunking
     # indistinguishable from one that never chunked, which is how the serial/parallel
     # divergence above went unnoticed until a platform surfaced it.
-    if (.failed)
-      .malert(sprintf("chunked optimization fell back to the whole %s: %s",
-                      msg, conditionMessage(.optRes)))
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L))
+    if (.failed) {
+      .malert(sprintf("chunked optimization fell back to the whole %s: %s", msg, conditionMessage(.optRes)))
+    }
+    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
   }
   .out <- .rxRestoreCmt(.rxRestoreDelay(paste(.opt, collapse = "\n"), .delay$map))
   .rxRealignPastTau(.out, .txt)
@@ -954,16 +1104,202 @@
 #' implementation, so declining is always safe.
 #'
 #' @param norm normalized model text, as `rxNorm()` returns it
+#' @param impure names of called functions that are never shared
+#' @param expensive give a single expensive call its own temporary
 #' @return optimized model text, or `NA_character_` to decline
 #' @author Matthew L. Fidler
 #' @noRd
-.rxOptExprC <- function(norm) {
-  if (!isTRUE(getOption("rxode2.optExprC", TRUE))) return(NA_character_)
-  if (!is.character(norm) || length(norm) != 1L || is.na(norm)) return(NA_character_)
+.rxOptExprC <- function(norm, impure = character(0), expensive = FALSE) {
+  if (!isTRUE(getOption("rxode2.optExprC", TRUE))) {
+    return(NA_character_)
+  }
+  if (!is.character(norm) || length(norm) != 1L || is.na(norm)) {
+    return(NA_character_)
+  }
   .l <- strsplit(norm, "\n", fixed = TRUE)[[1]]
   .l <- .l[nzchar(trimws(.l))]
-  if (length(.l) == 0L) return(NA_character_)
-  .Call(`_rxode2_rxCse`, .l)
+  if (length(.l) == 0L) {
+    return(NA_character_)
+  }
+  .Call(`_rxode2_rxCse`, .l, as.character(impure), isTRUE(expensive))
+}
+
+# History calls (lag()/lead()/diff()/first()/last() and their 0 variants) are
+# never hoisted: hoisting one could move a self-recursive `x = f(lag(x, 1))`
+# reference above the assignment of x, which the parser rejects.  Mirrored by
+# csHasHistCall() in src/rxCseSel.h.
+.rxOptHistRe <- "(^|[^A-Za-z0-9_.])(lag|lead|diff)0?\\(|(^|[^A-Za-z0-9_.])(first|last)\\("
+
+# Calls that are never shared, since each evaluation can differ: random draws,
+# simeta()/simeps(), mixtures, and functions registered with rxImpureFun().
+# Spelled as in the normalized model; R/rxFullOpt.R `.rxFullOptImpureBuiltin`
+# is the C spelling.
+.rxOptImpureBuiltin <- unique(c(
+  sub("_$", "", sub("^_", "", .rxFullOptImpureBuiltin)),
+  "rxord",
+  "rxTteSim"
+))
+
+#' Impure function names called in a normalized model
+#'
+#' @param norm normalized model text
+#' @return character vector of the impure names `norm` calls
+#' @author Matthew L. Fidler
+#' @noRd
+.rxOptImpureCalls <- function(norm) {
+  .calls <- unique(regmatches(norm, gregexpr("[A-Za-z_.][A-Za-z0-9_.]*(?=\\()", norm, perl = TRUE))[[1]])
+  .calls[.calls %in% c(.rxOptImpureBuiltin, .rxImpureFunNames())]
+}
+
+# linCmtB() is listed in .rxOptImpureBuiltin, so the CSE never shares it: its
+# value call computes the record and its sentinels change the kernel's state.
+# Most of the calls a generated model makes only read the record's computed
+# state: the value itself (which1 = which2 = -1, a memo hit after the first),
+# the kernel's stored Jacobian, amounts and concentration gradient (its
+# linCmtBread(): which1 >= 0 with which2 >= 0 or -2, and which1 = -2 with
+# which2 >= 0), the second-order reads (-20/-21) and the eta-space carry's
+# reads (-33 .. -36).  A FOCEi gradient model writes the same read many times
+# per record, and each call pays the kernel's entry.  So a state read is
+# renamed `linCmtBr<epoch>__(`, a name not in .rxOptImpureBuiltin, where the
+# epoch counts the statements with a state-changing linCmtB() call so far: two
+# reads with such a call between them are never merged, and a temporary is
+# defined at its first use, after the calls before it.
+# .rxOptLinCmtUnmarkStateReads() names them back.
+#' Is a linCmtB() call with these selectors a state read?
+#' @param w1,w2 the which1/which2 arguments (NA when not a number)
+#' @return logical, one per call
+#' @noRd
+.rxOptLinCmtIsStateRead <- function(w1, w2) {
+  !is.na(w1) &
+    !is.na(w2) &
+    ((w1 == -1 & w2 == -1) |
+      (w1 >= 0 & (w2 >= 0 | w2 == -2)) |
+      (w1 == -2 & w2 >= 0) |
+      w1 %in% c(-20, -21, -33, -34, -35, -36))
+}
+
+#' Mark the linCmtB() state reads of a normalized model shareable
+#' @param norm normalized model text
+#' @return `norm` with each state read renamed `linCmtBr<epoch>__(`
+#' @noRd
+.rxOptLinCmtMarkStateReads <- function(norm) {
+  if (!grepl("linCmtB(", norm, fixed = TRUE)) {
+    return(norm)
+  }
+  .l <- strsplit(norm, "\n", fixed = TRUE)[[1]]
+  .epoch <- 0L
+  for (.i in seq_along(.l)) {
+    if (!grepl("linCmtB(", .l[.i], fixed = TRUE)) {
+      next
+    }
+    .nCalls <- lengths(gregexpr("linCmtB(", .l[.i], fixed = TRUE))
+    .m <- gregexpr("linCmtB[(]([^,()]*,){7}", .l[.i], perl = TRUE)[[1]]
+    if (.m[1] < 0 || length(.m) != .nCalls) {
+      # a call whose selectors cannot be read may change state
+      .epoch <- .epoch + 1L
+      next
+    }
+    .calls <- regmatches(.l[.i], list(.m))[[1]]
+    .a <- lapply(.calls, function(.c) {
+      suppressWarnings(as.numeric(strsplit(.c, ",", fixed = TRUE)[[1]][6:7]))
+    })
+    .w1 <- vapply(.a, `[`, numeric(1), 1L)
+    .w2 <- vapply(.a, `[`, numeric(1), 2L)
+    if (all(.rxOptLinCmtIsStateRead(.w1, .w2))) {
+      .l[.i] <- gsub("linCmtB(", sprintf("linCmtBr%d__(", .epoch), .l[.i], fixed = TRUE)
+    } else {
+      # a state-changing call: the statement stays whole and a new epoch starts
+      .epoch <- .epoch + 1L
+    }
+  }
+  paste(.l, collapse = "\n")
+}
+
+#' Undo .rxOptLinCmtMarkStateReads()
+#' @param txt optimized model text
+#' @return `txt` with every `linCmtBr<epoch>__(` named `linCmtB(` again
+#' @noRd
+.rxOptLinCmtUnmarkStateReads <- function(txt) {
+  gsub("linCmtBr[0-9]+__[(]", "linCmtB(", txt, perl = TRUE)
+}
+
+# regular expression matching a call to any of `fns` (identifiers)
+.rxOptCallRe <- function(fns) {
+  paste0(
+    "(^|[^A-Za-z0-9_.])(",
+    paste(gsub(".", "\\.", fns, fixed = TRUE), collapse = "|"),
+    ")\\("
+  )
+}
+
+# Calls worth computing on their own line (rxOptExpr(expensive = TRUE))
+.rxOptExpensiveFuns <- c(
+  "exp",
+  "log",
+  "log10",
+  "log2",
+  "log1p",
+  "expm1",
+  "sqrt",
+  "gamma",
+  "lgamma",
+  "lgamma1p",
+  "digamma",
+  "trigamma",
+  "beta",
+  "lbeta",
+  "sin",
+  "cos",
+  "tan",
+  "asin",
+  "acos",
+  "atan",
+  "atan2",
+  "sinh",
+  "cosh",
+  "tanh",
+  "pnorm",
+  "qnorm",
+  "dnorm",
+  "erf",
+  "erfc",
+  "expit",
+  "logit",
+  "probit",
+  "probitInv",
+  "pow",
+  "R_pow"
+)
+
+#' Is each key one call `f(...)` of a function in `.rxOptExpensiveFuns`?
+#'
+#' Mirrors csIsExpensiveCall() in src/rxCseSel.h: the function's opening
+#' parenthesis closes at the last character, and no `delay()` is inside.
+#'
+#' @param keys subexpression texts
+#' @return logical
+#' @noRd
+#' @author Matthew L. Fidler
+.rxOptIsExpensiveCall <- function(keys) {
+  vapply(
+    keys,
+    function(.k) {
+      .m <- regexpr("^[A-Za-z_.][A-Za-z0-9_.]*[(]", .k)
+      if (.m == -1L) {
+        return(FALSE)
+      }
+      .fn <- substr(.k, 1L, attr(.m, "match.length") - 1L)
+      if (!(.fn %in% .rxOptExpensiveFuns) || grepl("delay(", .k, fixed = TRUE)) {
+        return(FALSE)
+      }
+      .ch <- strsplit(substring(.k, nchar(.fn) + 1L), "", fixed = TRUE)[[1]]
+      .d <- cumsum((.ch == "(") - (.ch == ")"))
+      .z <- which(.d == 0L)
+      length(.z) > 0L && .z[1] == length(.ch)
+    },
+    logical(1),
+    USE.NAMES = FALSE
+  )
 }
 
 #' Optimize rxode2 for computer evaluation
@@ -1005,6 +1341,17 @@
 #'     the model splits into at least 4 chunks, where the parallel win
 #'     covers the startup.
 #'
+#' @param expensive Logical; when `TRUE`, a call to an expensive function
+#'     (such as `exp()`, `log()`, `sqrt()` or `pnorm()`) inside a larger
+#'     expression gets its own temporary even when it appears only once; a
+#'     call that is a whole right-hand side stays where it is.  A temporary
+#'     that depends only on parameters is then a statement of its own, which
+#'     the subject-level values (`options(rxode2.subjConst)`) compute once per
+#'     subject even when the call sat inside `d/dt()`; the GPU methods compute
+#'     such temporaries once per interval.  Defaults to
+#'     `getOption("rxode2.optExprExpensive", TRUE)`, so estimation methods
+#'     that call `rxOptExpr()` follow the option.
+#'
 #' @return Optimized rxode2 model text.  The order and type lhs and
 #'     state variables is maintained while the evaluation is sped up.
 #'     While parameters names are maintained, their order may be
@@ -1012,37 +1359,128 @@
 #'
 #' @author Matthew L. Fidler
 #' @export
-rxOptExpr <- function(x, msg = "model", chunkLines = 40L,
-                      parallel = 0L) {
+#' @family Solver options and performance
+#' @examples
+#' \donttest{
+#' pk <- function() {
+#'   model({
+#'     d/dt(depot) <- -exp(lka) * depot
+#'     d/dt(central) <- exp(lka) * depot - exp(lcl) / exp(lv) * central
+#'     cp <- central / exp(lv)
+#'   })
+#' }
+#' # exp(lka) and exp(lv) are computed once
+#' writeLines(rxOptExpr(pk))
+#' }
+rxOptExpr <- function(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = getOption("rxode2.optExprExpensive", TRUE)
+) {
+  .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
+  if (.depth > 0L) {
+    # a chunk of an outer call: one pass, the outer call iterates
+    return(.rxOptExprOnce(x, msg = msg, chunkLines = chunkLines, parallel = parallel, expensive = expensive))
+  }
+  # One pass shares the innermost repeats only: an expression that repeats
+  # once its own repeated parts are temporaries (`f(exp(a+b))` written three
+  # times, a linCmtB() read whose arguments are expressions) is not a
+  # candidate until the next pass.  So pass until the text stops changing.
+  .cur <- .rxOptExprOnce(x, msg = msg, chunkLines = chunkLines, parallel = parallel, expensive = expensive)
+  # the later passes read text this call optimized itself: no repeat warning
+  .rxOptEnv$.iterating <- TRUE
+  on.exit(.rxOptEnv$.iterating <- FALSE, add = TRUE)
+  for (.i in seq_len(.rxOptMaxPasses - 1L)) {
+    if (!is.character(.cur) || length(.cur) != 1L) {
+      break
+    }
+    .nxt <- suppressMessages(.rxOptExprOnce(
+      .cur,
+      msg = msg,
+      chunkLines = chunkLines,
+      parallel = parallel,
+      expensive = expensive
+    ))
+    # keep a pass only when it shared something more; otherwise the text of
+    # the last productive pass stands as written
+    if (!is.character(.nxt) || .rxOptNTemps(.nxt) <= .rxOptNTemps(.cur)) {
+      break
+    }
+    .cur <- .nxt
+  }
+  .cur
+}
+
+# the most common-subexpression passes rxOptExpr() makes
+.rxOptMaxPasses <- 6L
+
+# how many common-subexpression temporaries a model text defines
+.rxOptNTemps <- function(txt) {
+  .m <- gregexpr("(?m)^rx_expr_[A-Za-z0-9_]*~", txt, perl = TRUE)[[1]]
+  sum(.m > 0L)
+}
+
+.rxOptExprOnce <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
+  .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
+  .expensive <- isTRUE(expensive)
+  .rxOptEnv$.depth <- .depth + 1L
+  on.exit(.rxOptEnv$.depth <- .depth)
   .chunkLines <- as.integer(chunkLines)
   if (!is.na(.chunkLines) && .chunkLines > 0L) {
-    return(.rxOptExprChunked(x, msg = msg, chunkLines = .chunkLines, parallel = parallel))
+    return(.rxOptExprChunked(x, msg = msg, chunkLines = .chunkLines, parallel = parallel, expensive = .expensive))
   }
   .oldOpts <- options()
   options(digits = 22)
-  on.exit(options(.oldOpts))
+  on.exit(options(.oldOpts), add = TRUE)
   .rxOptEnv$.list <- list()
+  .rxOptEnv$.top <- list()
   .rxOptEnv$.rep <- list()
   .rxOptEnv$.added <- NULL
   .rxOptEnv$.exclude <- ""
   .malert(sprintf("finding duplicate expressions in %s...", msg))
   .norm <- rxNorm(x)
+  .rxOptWarnRepeat(.norm)
+  ## Version reassigned variables so no temporary outlives one of its inputs (#1782)
+  .ssa <- .rxOptSsa(.norm)
+  if (!is.null(.ssa)) {
+    .norm <- .ssa$txt
+  }
   ## The C pass first; it returns NA when it will not reproduce the R walker
   ## exactly, and the R implementation below then runs.  Chunking calls this
   ## same whole-model path once per chunk, so chunks go through C too.
-  .cse <- .rxOptExprC(.norm)
+  .norm <- .rxOptLinCmtMarkStateReads(.norm)
+  .impure <- .rxOptImpureCalls(.norm)
+  .cse <- .rxOptExprC(.norm, .impure, .expensive)
   if (!is.na(.cse)) {
-    return(.cse)
+    return(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa))
   }
   .p <- eval(parse(text = paste0("quote({", .norm, "})")))
   .lines <- ..rxOpt(.p, progress = TRUE)
-  .rxOptEnv$.list <- .rxOptEnv$.list[which(unlist(.rxOptEnv$.list) > 1L)]
+  .cnt <- unlist(.rxOptEnv$.list)
+  .keep <- .cnt > 1L
+  if (.expensive && length(.cnt) > 0L) {
+    .top <- vapply(
+      names(.rxOptEnv$.list),
+      function(.n) {
+        .t <- .rxOptEnv$.top[[.n]]
+        if (is.null(.t)) 0L else .t
+      },
+      integer(1),
+      USE.NAMES = FALSE
+    )
+    .keep <- .keep | (.cnt > .top & .rxOptIsExpensiveCall(names(.rxOptEnv$.list)))
+  }
+  .rxOptEnv$.list <- .rxOptEnv$.list[which(.keep)]
   .exprs <- names(.rxOptEnv$.list)[order(nchar(names(.rxOptEnv$.list)))]
-  .exprs <- .exprs[regexpr(rex::rex(start, regNum, end), .exprs,
-    perl = TRUE
-  ) == -1]
+  .exprs <- .exprs[regexpr(rex::rex(start, regNum, end), .exprs, perl = TRUE) == -1]
   .thetaEtaR <- rex::rex(start, or("THETA[", "ETA["), any_numbers, "]", end)
   .exprs <- .exprs[regexpr(.thetaEtaR, .exprs, perl = TRUE) == -1]
+  .exprs <- .exprs[!grepl(.rxOptHistRe, .exprs, perl = TRUE)]
+  if (length(.impure) > 0L) {
+    .exprs <- .exprs[!grepl(.rxOptCallRe(.impure), .exprs, perl = TRUE)]
+  }
   if (length(.exprs) > 0) {
     ## Take out unary [-] that way
     ## expr1=-ka       #nolint
@@ -1052,13 +1490,17 @@ rxOptExpr <- function(x, msg = "model", chunkLines = 40L,
     if (length(.exprs) == 0) {
       return(x)
     }
-    .rp <- rxOptRep_(.exprs)
+    .prefix <- "rx_expr_"
+    while (.rxOptPrefixUsed(.prefix, .norm)) {
+      .prefix <- paste0(.prefix, "cse_")
+    }
+    .rp <- rxOptRep_(.exprs, .prefix)
     .rxOptEnv$.rep <- as.list(.rp[[1]])
     .rxOptEnv$.exclude <- ""
     .malert(sprintf("optimizing duplicate expressions in %s...", msg))
     .opt <- ..rxOpt(.p, progress = TRUE)
-    return(paste(.opt, collapse = "\n"))
+    .rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.opt, collapse = "\n")), .ssa)
   } else {
-    return(paste(.lines, collapse = "\n"))
+    .rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(paste(.lines, collapse = "\n")), .ssa)
   }
 }

@@ -10,7 +10,7 @@
 
 extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                             t_dydt c_dydt, t_update_inis u_inis) {
-  clock_t t0 = clock();
+  double t0 = rxSolveClock();
   int i;
   int istate = 1;
   void* ctx = NULL;
@@ -34,32 +34,15 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
   typedef boost::numeric::odeint::implicit_euler<double> stepper_type;
   stepper_type stepper(1e-6);
 
-  int neqOde = op->neq - op->numLin - op->numLinSens;
-  auto sys = make_rxode2_system_iem(ind, c_dydt, calc_jac, neq);
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
+  auto sys = make_rxode2_system_iem(ind, c_dydt, rxJacFor(c_dydt), neq, neqOde);
   state_type state(neqOde > 0 ? (size_t)neqOde : (size_t)1);
   double *yp;
 
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
-    if (ind->mainSorted == 0) {
-      double *_rtime = ind->timeThread;
-      for (int _j = i; _j < ind->n_all_times; _j++) {
-        int _raw = ind->ix[_j];
-        int _evid = getEvid(ind, _raw);
-        if (_evid >= 10 && _evid <= 99) {
-          _rtime[_raw] = ind->mtime[_evid - 10];
-        } else if (!isObs(_evid)) {
-          int _wh, _cmt, _wh100, _whI, _wh0;
-          getWh(_evid, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          if (_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) {
-            _rtime[_raw] = getAllTimes(ind, _raw);
-          }
-        }
-      }
-      reSortMainTimeline(ind, i);
-      ind->mainSorted = 1;
-    }
+    if (ind->mainSorted == 0) rxResortMainTimeline(ind, i);
     _growSolveIfNeeded(ind, op, i, 1);
     yp   = getSolve(i);
     xout = ind->timeThread[ind->ix[i]];
@@ -70,8 +53,9 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
         badSolveExit(i);
         localBadSolve = 1;
       } else {
-        if (handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
-                            xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
+        while (!localBadSolve &&
+               handleExtraDose(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
+                               xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx)) {
             if (!localBadSolve && !isSameTime(ind->extraDoseNewXout, xp)) {
               preSolve(op, ind, xp, ind->extraDoseNewXout, yp);
               if (neqOde > 0) {
@@ -103,47 +87,8 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
               xp = ind->extraDoseNewXout;
             }
             if (!localBadSolve) {
-              int idx = ind->idx;
-              int ixds = ind->ixds;
-              int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
-              ind->idx = -1-trueIdx;
-              handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
-                          ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+              rxApplyNextExtraDose(ind, neq, yp, xout);
               istate = 1;
-              ind->ixds = ixds;
-              ind->idx = idx;
-              ind->idxExtra++;
-              if (!isSameTime(xout, ind->extraDoseNewXout)) {
-                double _xp2 = ind->extraDoseNewXout;
-                preSolve(op, ind, _xp2, xout, yp);
-                if (neqOde > 0) {
-                    double dt = (ind->autoHcur > 0.0) ? ind->autoHcur
-                  : (op->HMIN > 0.0) ? op->HMIN : 1e-4;
-                    if (dt <= 0.0) dt = 1e-4;
-                    if (fabs(xout - ind->extraDoseNewXout) / dt >= (double)op->mxstep) {
-                        dt = fabs(xout - ind->extraDoseNewXout) / (double)(op->mxstep - 10);
-                    }
-                    if (xout < ind->extraDoseNewXout) dt = -dt;
-                    sys.first.xout_ = xout;
-                    sys.first.sign_ = (dt > 0) ? 1 : -1;
-                    try {
-                        std::copy(yp, yp + neqOde, state.begin());
-                        boost::numeric::odeint::integrate_const(
-                            stepper, sys, state, ind->extraDoseNewXout, xout, dt,
-                            error_checker(ind, ind->rc, op->mxstep));
-                        if (!ind->err) std::copy(state.begin(), state.end(), yp);
-                    } catch(const std::exception& e) {
-                        if (ind->rc[0] == 0) ind->rc[0] = -2019;
-                        istate = -1;
-                    }
-                }
-
-                copyLinCmt(neq, ind, op, yp);
-                const char* err_msg = "iem failed";
-                postSolve(neq, &istate, ind->rc, &idx, yp, &err_msg, 14, false, ind, op, rx);
-                if (*(ind->rc) < 0) localBadSolve = 1;
-                ind->extraDoseNewXout = xout;
-              }
               xp = ind->extraDoseNewXout;
             }
         }
@@ -179,7 +124,6 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
         xp = xout;
       }
     }
-    ind->_newind = 2;
     if (!localBadSolve){
       ind->idx = i;
       if (getEvid(ind, ind->ix[i]) == 3) {
@@ -187,10 +131,7 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
         handleSS(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                  xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
-        if (ind->wh0 == EVID0_OFF){
-          ind->solve[ind->cmt] = op->inits[ind->cmt];
-        }
-        if (rx->istateReset) istate = 1;
+        istate = 1;
         xp = xout;
       }
       int _mtime_requeued = 0;
@@ -208,9 +149,10 @@ extern "C" void ind_iem_0(rx_solve *rx, rx_solving_options *op, int solveid, int
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
+    rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
   }
-  ind->solveTime += ((double)(clock() - t0))/CLOCKS_PER_SEC;
+  ind->solveTime += rxSolveClock() - t0;
 }
 
 extern "C" void ind_iem(rx_solve *rx, int solveid,
@@ -233,8 +175,6 @@ extern "C" void par_iem(rx_solve *rx){
   int nsolve = (int)(nsim*nsub);
 
   uint32_t seed0 = getRxSeed1(cores);
-  int abort = 0;
-
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(cores)
 #endif
@@ -242,24 +182,10 @@ extern "C" void par_iem(rx_solve *rx){
     int neq[2];
     neq[0] = op->neq;
     neq[1] = 0;
-    int localAbort;
-#ifdef _OPENMP
-#pragma omp atomic read
-#endif
-    localAbort = abort;
-    if (localAbort == 0){
-      // rx->ordId walks positions (sortIds); the drivers take subject ids.
-      int _id = rx->ordId[solveid] - 1;
-      setSeedEng1(seed0 + _id);
-      ind_iem_0(rx, op, _id, neq, dydt, update_inis);
-
-      if (op->badSolve) {
-#ifdef _OPENMP
-#pragma omp atomic write
-#endif
-        abort = 1;
-      }
-    }
+    // rx->ordId walks positions (sortIds); the drivers take subject ids.
+    int _id = rx->ordId[solveid] - 1;
+    setSeedEng1(seed0 + _id);
+    ind_iem_0(rx, op, _id, neq, dydt, update_inis);
   }
   // close the per-subject seed block: the loop consumed nsolve seeds, not
   // cores, and the next solve must not re-use any of them
@@ -269,13 +195,13 @@ extern "C" void par_iem(rx_solve *rx){
 extern "C" void iem_solveWith1Pt(int *neq, double *yp, double *xp, double xout,
  int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
 
   typedef boost::numeric::ublas::vector<double> state_type;
   typedef boost::numeric::odeint::implicit_euler<double> stepper_type;
   stepper_type stepper(1e-6);
 
-  auto sys = make_rxode2_system_iem(ind, dydt, calc_jac, neq);
+  auto sys = make_rxode2_system_iem(ind, dydt, rxJacFor(dydt), neq, neqOde);
 
   if (neqOde > 0) {
       state_type state(neqOde);

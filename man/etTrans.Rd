@@ -16,7 +16,11 @@ etTrans(
   addlKeepsCov = FALSE,
   addlDropSs = TRUE,
   ssAtDoseTime = TRUE,
-  iCov = NULL
+  iCov = NULL,
+  tieOrder = c("evid", "data"),
+  resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
 )
 
 etTrans(
@@ -31,7 +35,11 @@ etTrans(
   addlKeepsCov = FALSE,
   addlDropSs = TRUE,
   ssAtDoseTime = TRUE,
-  iCov = NULL
+  iCov = NULL,
+  tieOrder = c("evid", "data"),
+  resetCancelsPending = TRUE,
+  checkModeledRateDur = TRUE,
+  addlDropPastObs = FALSE
 )
 }
 \arguments{
@@ -71,6 +79,29 @@ steady concentration at the actual time of dose, otherwise when
 \item{iCov}{A data frame of individual non-time varying covariates
 to combine with the \code{events} dataset.  The \code{iCov} dataset has one
 covariate per ID and should match the event table}
+
+\item{tieOrder}{How records that share a subject and time are ordered:
+\code{"evid"} (the default) puts resets first, then doses, then
+observations; \code{"data"} keeps the order of the rows in \code{inData}, the
+way NONMEM processes its records.  Records a row expands to (the reset
+of an \code{evid=4} dose, \code{addl} repeats, infusion ends) follow that row.}
+
+\item{resetCancelsPending}{When \code{TRUE} (default), the \code{addl} repeats of a
+record that a later reset (\code{evid} 3 or 4) is processed after are
+dropped from that reset's time on, as NONMEM cancels prior doses at a
+reset.}
+
+\item{checkModeledRateDur}{When \code{TRUE} (default), warn when a bolus dose
+goes into a compartment with a modeled \code{rate()}/\code{dur()} (data \code{rate} is
+not \code{-1}/\code{-2}), or a dose requests a modeled rate/duration the model
+does not define.}
+
+\item{addlDropPastObs}{When \code{TRUE}, the \code{addl} repeats of a subject with
+observations stop after the first one past the subject's last record,
+as later ones cannot change any record before it.  Doses into
+an \code{alag()} compartment, subjects whose time moves back and models with
+model times (\code{mtime()}), \code{evid_()} pushes, \code{lead()}, \code{last()} or a
+negative \code{lag()} keep every repeat.  Default \code{FALSE}.}
 }
 \value{
 Object for solving in rxode2

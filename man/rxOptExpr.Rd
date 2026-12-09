@@ -4,7 +4,13 @@
 \alias{rxOptExpr}
 \title{Optimize rxode2 for computer evaluation}
 \usage{
-rxOptExpr(x, msg = "model", chunkLines = 40L, parallel = 0L)
+rxOptExpr(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = getOption("rxode2.optExprExpensive", TRUE)
+)
 }
 \arguments{
 \item{x}{rxode2 model that can be accessed by rxNorm}
@@ -40,6 +46,17 @@ daemon pool is used as-is and left running; otherwise a pool is
 started for the call and shut down when it returns, and only when
 the model splits into at least 4 chunks, where the parallel win
 covers the startup.}
+
+\item{expensive}{Logical; when \code{TRUE}, a call to an expensive function
+(such as \code{exp()}, \code{log()}, \code{sqrt()} or \code{pnorm()}) inside a larger
+expression gets its own temporary even when it appears only once; a
+call that is a whole right-hand side stays where it is.  A temporary
+that depends only on parameters is then a statement of its own, which
+the subject-level values (\code{options(rxode2.subjConst)}) compute once per
+subject even when the call sat inside \code{d/dt()}; the GPU methods compute
+such temporaries once per interval.  Defaults to
+\code{getOption("rxode2.optExprExpensive", TRUE)}, so estimation methods
+that call \code{rxOptExpr()} follow the option.}
 }
 \value{
 Optimized rxode2 model text.  The order and type lhs and
@@ -51,6 +68,43 @@ modified.
 This optimizes rxode2 code for computer evaluation by only
 calculating redundant expressions once.
 }
+\examples{
+\donttest{
+pk <- function() {
+  model({
+    d/dt(depot) <- -exp(lka) * depot
+    d/dt(central) <- exp(lka) * depot - exp(lcl) / exp(lv) * central
+    cp <- central / exp(lv)
+  })
+}
+# exp(lka) and exp(lv) are computed once
+writeLines(rxOptExpr(pk))
+}
+}
+\seealso{
+Other Solver options and performance:
+\code{\link[=forderForceBase]{forderForceBase()}},
+\code{\link[=getRxThreads]{getRxThreads()}},
+\code{\link[=odeMethodToInt]{odeMethodToInt()}},
+\code{\link[=rxGpuInfo]{rxGpuInfo()}},
+\code{\link[=rxIndLinState]{rxIndLinState()}},
+\code{\link[=rxIndLinStrategy]{rxIndLinStrategy()}},
+\code{\link[=rxIsAutoSwitch]{rxIsAutoSwitch()}},
+\code{\link[=rxIsDense]{rxIsDense()}},
+\code{\link[=rxIsImplicit]{rxIsImplicit()}},
+\code{\link[=rxIsNonStiff]{rxIsNonStiff()}},
+\code{\link[=rxIsStiff]{rxIsStiff()}},
+\code{\link[=rxJacobianEval]{rxJacobianEval()}},
+\code{\link[=rxMemSummary]{rxMemSummary()}},
+\code{\link[=rxMemoryEstimate]{rxMemoryEstimate()}},
+\code{\link[=rxProgress]{rxProgress()}},
+\code{\link[=rxSetProd]{rxSetProd()}},
+\code{\link[=rxSetProgressBar]{rxSetProgressBar()}},
+\code{\link[=rxSetSum]{rxSetSum()}},
+\code{\link[=rxStiffness]{rxStiffness()}},
+\code{\link[=rxSumProdModel]{rxSumProdModel()}}
+}
 \author{
 Matthew L. Fidler
 }
+\concept{Solver options and performance}

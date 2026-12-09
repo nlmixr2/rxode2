@@ -1,6 +1,8 @@
 _getRxSolve_t _getRxSolve_;
 _simfun simeps;
 _simfun simeta;
+_simfunI simepsI;
+_simfunI simetaI;
 
 _udf_type _evalUdf = NULL;
 rx_solve *_solveData = NULL;
@@ -17,9 +19,15 @@ rxode2_fn0i _prodType = NULL;
 rxode2_fn0i _sumType = NULL;
 
 _update_par_ptr_p _update_par_ptr=NULL;
+_update_par_ptr_rd_p _update_par_ptr_rd=NULL;
+_rxPkTime_p _rxPkTime=NULL;
+_rxDoseTime_p _rxDoseTime=NULL;
+_rxLagTime_p _rxLagTime=NULL;
 _getParCov_p _getParCov=NULL;
 _setThreadInd_t _setThreadInd=NULL;
 _rxPushDose_t _rxPushDose=NULL;
+_rxTte_t _rxTte=NULL;
+_rxCross_t _rxCross=NULL;
 _rxDydtForce_t _rxDydtForceCb=NULL;
 linCmtA_p linCmtA;
 linCmtB_p linCmtB;
@@ -72,6 +80,30 @@ rxode2_fn2 gammapInva;
 rxode2_fn2 gammaqInv;
 rxode2_fn2 gammaqInva;
 
+/* inverse CDFs for declared non-normal random effects */
+rxode2_fn phiU;
+rxode2_fn2 gammapDera;
+rxode2_fn3 ibeta;
+rxode2_fn3 ibetaDer;
+rxode2_fn3 ibetaInv;
+rxode2_fn3 ibetaDera;
+rxode2_fn3 ibetaDerb;
+rxode2_fn2 studentTDen;
+rxode2_fn2 studentTCdf;
+rxode2_fn2 studentTCdfDnu;
+rxode2_fn2 studentTInv;
+
+/* eta shape transforms */
+rxode2_fn2 exprelD;
+rxode2_fn2 etaBoxCox;
+rxode2_fn2 etaJohnDraper;
+rxode2_fn2 etaYeoJohnson;
+rxode2_fn3 absPowLog;
+rxode2_fn2 etaHeavyTail;
+rxode2_fn3 etaLogit;
+rxode2_fn3 etaSinhAsinh;
+rxode2_fn3 etaTukeyGH;
+
 rxode2_fn2 rxnorm;
 rxode2i_rxbinom rxbinom;
 rxode2i_rxbinom rxnbinom;
@@ -87,6 +119,7 @@ rxode2_ifn rxpois;
 rxode2_fn rxt_;
 rxode2_fn2 rxunif;
 rxode2_fn2 rxweibull;
+rxode2_fn2 rxlnorm;
 
 rxode2i2_fn2 rinorm;
 rxode2i2_ribinom ribinom;
@@ -275,7 +308,7 @@ static double _mix(int _cSub, unsigned int n,  ...) {
 
 double _rxord(int _cSub, unsigned int n,  ...) {
   rx_solving_options_ind* ind = &(_solveData->subjects[_cSub]);
-  if (!ind->inLhs) {
+  if (!ind->inLhs && ind->drawKey == 0) {
     return 1.0;
   }
   va_list valist;
@@ -378,14 +411,33 @@ double _transit3P(int cmt, double t, unsigned int id, double n, double mtt){
 // the value is interpolated from the per-subject dense history recorded by the
 // solver, using the same 8th-order Dormand-Prince interpolant as dop853's
 // contd8(), so delayed states are obtained to the full accuracy of the solve.
+// Subject's evaluated initial state x(0) (rxode2#1441), else the literal one.
+static inline double _rxDelayIni(rx_solving_options_ind *_ind, int i) {
+  if (i < _ind->delayIniN) return _ind->delayIni[i];
+  return _solveData->op->inits[i];
+}
+// Lagged time t - T on the delay history's clock; also learns the smallest and
+// largest delays.  While handleSS() iterates (rxode2#1447) the clock is virtual
+// (delayTOff) and a delay longer than the dosing interval reads the previous
+// interval (the periodic orbit) rather than the start-up transient; for a
+// constant steady state (ii = 0) any recent interval (half the smallest delay).
+static inline double _rxDelayTd(rx_solving_options_ind *_ind, double t, double T) {
+  if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
+  if (T > _ind->delayMaxT) _ind->delayMaxT = T;
+  double td = t + _ind->delayTOff - T;
+  if (_ind->delaySS) {
+    double ii = _ind->delaySSii > 0.0 ? _ind->delaySSii : 0.5 * _ind->delayMinT;
+    if (ii > 0.0 && isfinite(ii) && T > ii) td += ii * (floor(T / ii) - 1.0);
+  }
+  return td;
+}
 // forward declaration of the model's non-constant pre-history (past()); the
 // default (no past()) returns the constant initial condition.
 double _rxPast(int _cSub, int _cmt, double __t, double *__zzStateVar__);
 double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = t - T;
-  // Learn the smallest delay so the solver can cap its step size and never
-  // step over the delay (keeping the lagged time inside recorded history).
-  if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
+  // also learns the smallest delay so the solver can cap its step size and
+  // never step over the delay (keeping the lagged time inside recorded history)
+  double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return _rxPast(_ind->id, i, td, (double*)0);   // pre-history: user past() or constant IC
   }
@@ -439,8 +491,7 @@ double _rxDelay(rx_solving_options_ind *_ind, int i, double t, double T) {
 // estimated parameter).  Before the start of integration the history is the
 // constant initial condition, so the derivative is 0.
 double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = t - T;
-  if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
+  double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;   // constant initial history -> zero time-derivative
   }
@@ -491,8 +542,7 @@ double _rxDelayD(rx_solving_options_ind *_ind, int i, double t, double T) {
 // second-order forward sensitivities of parameter-dependent delays.  Constant
 // initial history -> 0.
 double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = t - T;
-  if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
+  double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
   }
@@ -542,8 +592,7 @@ double _rxDelayD2(rx_solving_options_ind *_ind, int i, double t, double T) {
 // Used by the third-order forward sensitivities of parameter-dependent delays
 // (breaking-point jump terms).  Constant initial history -> 0.
 double _rxDelayD3(rx_solving_options_ind *_ind, int i, double t, double T) {
-  double td = t - T;
-  if (T > 0.0 && T < _ind->delayMinT) _ind->delayMinT = T;
+  double td = _rxDelayTd(_ind, t, T);
   if (!_ind->delayHistOn || _ind->delayHistN == 0 || td <= _ind->delayT0) {
     return 0.0;
   }
@@ -601,11 +650,36 @@ void _assignFuns0(void) {
   _compareFactorVal=(rxode2_compareFactorVal_fn) R_GetCCallable("rxode2", "compareFactorVal");
   _compareFactorInt=(rxode2_compareFactorInt_fn) R_GetCCallable("rxode2", "compareFactorInt");
   _update_par_ptr = (_update_par_ptr_p) R_GetCCallable("rxode2","_update_par_ptr");
+  _update_par_ptr_rd = (_update_par_ptr_rd_p) R_GetCCallable("rxode2","_update_par_ptr_rd");
+  _rxPkTime = (_rxPkTime_p) R_GetCCallable("rxode2","_rxPkTime");
+  _rxDoseTime = (_rxDoseTime_p) R_GetCCallable("rxode2","_rxDoseTime");
+  _rxLagTime = (_rxLagTime_p) R_GetCCallable("rxode2","_rxLagTime");
   _getParCov = (_getParCov_p) R_GetCCallable("rxode2","_getParCov");
   _setThreadInd = (_setThreadInd_t) R_GetCCallable("rxode2","_setThreadInd");
   _rxPushDose   = (_rxPushDose_t)   R_GetCCallable("rxode2","_rxPushDose");
+  _rxTte        = (_rxTte_t)        R_GetCCallable("rxode2","_rxTte");
+  _rxCross      = (_rxCross_t)      R_GetCCallable("rxode2","_rxCross");
   _rxDydtForceCb= (_rxDydtForce_t)  R_GetCCallable("rxode2","rxCallDydtForce");
   // dynamic start
+  // Flags, read by inst/tools/workaround.R to build the translation tables
+  // (defaults threadSafe=1, gpuSafe=0): a trailing '// gpuSafe' marks a
+  // function with a device (OpenCL) version in inst/include/rxode2gpu, and
+  // '// threadSafe=0' one that is not thread safe.  Builtin functions (C math
+  // and rxode2.h, not registered here) with a device version:
+  // builtin gpuSafe: round beta digamma trigamma logspace_add logspace_sub
+  // builtin gpuSafe: fmax2 fmin2 fsign fprec fround ftrunc erfinv dabs dabs2
+  // builtin gpuSafe: abs1 dabs1 phiU probit probitInv rxTBS rxTBSi rxTBSd
+  // builtin gpuSafe: rxTBSd2 rxTBSdL rxTBSdL2 rxTBSdLx gammap gammaq gammapDer
+  // builtin gpuSafe: gammapInv gammapInva gammaqInv gammaqInva lowergamma
+  // builtin gpuSafe: uppergamma gammapDera ibeta ibetaDer ibetaInv ibetaDera
+  // builtin gpuSafe: ibetaDerb studentTDen studentTCdf studentTCdfDnu
+  // builtin gpuSafe: studentTInv lgamma abs acos acosh asin asinh atan atan2
+  // builtin gpuSafe: atanh cos cosh erf erfc exp gamma log sin sinh sqrt tan
+  // builtin gpuSafe: tanh floor ceil ceiling trunc sign max min logit expit
+  // builtin gpuSafe: gammafn lgammafn loggamma log1p expm1 factorial lfactorial
+  // builtin gpuSafe: lgamma1p log10 log2 phi normcdf fabs pow R_pow R_pow_di
+  // builtin gpuSafe: Rx_pow_di Rx_pow is.nan is.na is.finite is.infinite ! ==
+  // builtin gpuSafe: != >= <= < > && || & |
   linCmtA=(linCmtA_p)R_GetCCallable("rxode2", "linCmtA");
   linCmtB=(linCmtB_p)R_GetCCallable("rxode2", "linCmtB");
   rxnorm = (rxode2i_fn2)R_GetCCallable("rxode2", "rxnorm");
@@ -623,6 +697,7 @@ void _assignFuns0(void) {
   rxt_ = (rxode2_fn)R_GetCCallable("rxode2","rxt_");
   rxunif = (rxode2_fn2)R_GetCCallable("rxode2","rxunif");
   rxweibull = (rxode2_fn2)R_GetCCallable("rxode2","rxweibull");
+  rxlnorm = (rxode2_fn2)R_GetCCallable("rxode2","rxlnorm");
   rinorm = (rxode2i2_fn2)R_GetCCallable("rxode2", "rinorm");
   ribinom = (rxode2i2_ribinom)R_GetCCallable("rxode2","ribinom");
   rinbinom = (rxode2i2_ribinom)R_GetCCallable("rxode2","rinbinom");
@@ -638,51 +713,73 @@ void _assignFuns0(void) {
   rit_ = (rxode2i2_fn)R_GetCCallable("rxode2","rit_");
   riunif = (rxode2i2_fn2)R_GetCCallable("rxode2","riunif");
   riweibull = (rxode2i2_fn2)R_GetCCallable("rxode2","riweibull");
-  ReLU = (rxode2_fn)R_GetCCallable("rxode2","ReLU");
-  dReLU = (rxode2_fn)R_GetCCallable("rxode2","dReLU");
-  GELU = (rxode2_fn)R_GetCCallable("rxode2","GELU");
-  dGELU = (rxode2_fn)R_GetCCallable("rxode2","dGELU");
-  d2GELU = (rxode2_fn)R_GetCCallable("rxode2","d2GELU");
-  d3GELU = (rxode2_fn)R_GetCCallable("rxode2","d3GELU");
-  d4GELU = (rxode2_fn)R_GetCCallable("rxode2","d4GELU");
-  softplus = (rxode2_fn)R_GetCCallable("rxode2","softplus");
-  dsoftplus = (rxode2_fn)R_GetCCallable("rxode2","dsoftplus");
-  d2softplus = (rxode2_fn)R_GetCCallable("rxode2","d2softplus");
-  d3softplus = (rxode2_fn)R_GetCCallable("rxode2","d3softplus");
-  d4softplus = (rxode2_fn)R_GetCCallable("rxode2","d4softplus");
-  SELU = (rxode2_fn)R_GetCCallable("rxode2","SELU");
-  dSELU = (rxode2_fn)R_GetCCallable("rxode2","dSELU");
-  lReLU = (rxode2_fn)R_GetCCallable("rxode2","lReLU");
-  dlReLU = (rxode2_fn)R_GetCCallable("rxode2","dlReLU");
-  Swish = (rxode2_fn)R_GetCCallable("rxode2","Swish");
-  dSwish = (rxode2_fn)R_GetCCallable("rxode2","dSwish");
-  PReLU = (rxode2_fn2)R_GetCCallable("rxode2","PReLU");
-  dPReLU = (rxode2_fn2)R_GetCCallable("rxode2","dPReLU");
-  dPReLUa = (rxode2_fn2)R_GetCCallable("rxode2","dPReLUa");
-  dPReLUa1 = (rxode2_fn2)R_GetCCallable("rxode2","dPReLUa1");
-  ELU = (rxode2_fn2)R_GetCCallable("rxode2","ELU");
-  dELU = (rxode2_fn2)R_GetCCallable("rxode2","dELU");
-  d2ELU = (rxode2_fn2)R_GetCCallable("rxode2","d2ELU");
-  d2aELU = (rxode2_fn2)R_GetCCallable("rxode2","d2aELU");
-  dELUa = (rxode2_fn2)R_GetCCallable("rxode2","dELUa");
-  d2ELUa = (rxode2_fn2)R_GetCCallable("rxode2","d2ELUa");
-  phi = (rxode2_fn)R_GetCCallable("rxode2","phi");
+  ReLU = (rxode2_fn)R_GetCCallable("rxode2","ReLU"); // gpuSafe
+  dReLU = (rxode2_fn)R_GetCCallable("rxode2","dReLU"); // gpuSafe
+  GELU = (rxode2_fn)R_GetCCallable("rxode2","GELU"); // gpuSafe
+  dGELU = (rxode2_fn)R_GetCCallable("rxode2","dGELU"); // gpuSafe
+  d2GELU = (rxode2_fn)R_GetCCallable("rxode2","d2GELU"); // gpuSafe
+  d3GELU = (rxode2_fn)R_GetCCallable("rxode2","d3GELU"); // gpuSafe
+  d4GELU = (rxode2_fn)R_GetCCallable("rxode2","d4GELU"); // gpuSafe
+  softplus = (rxode2_fn)R_GetCCallable("rxode2","softplus"); // gpuSafe
+  dsoftplus = (rxode2_fn)R_GetCCallable("rxode2","dsoftplus"); // gpuSafe
+  d2softplus = (rxode2_fn)R_GetCCallable("rxode2","d2softplus"); // gpuSafe
+  d3softplus = (rxode2_fn)R_GetCCallable("rxode2","d3softplus"); // gpuSafe
+  d4softplus = (rxode2_fn)R_GetCCallable("rxode2","d4softplus"); // gpuSafe
+  SELU = (rxode2_fn)R_GetCCallable("rxode2","SELU"); // gpuSafe
+  dSELU = (rxode2_fn)R_GetCCallable("rxode2","dSELU"); // gpuSafe
+  lReLU = (rxode2_fn)R_GetCCallable("rxode2","lReLU"); // gpuSafe
+  dlReLU = (rxode2_fn)R_GetCCallable("rxode2","dlReLU"); // gpuSafe
+  Swish = (rxode2_fn)R_GetCCallable("rxode2","Swish"); // gpuSafe
+  dSwish = (rxode2_fn)R_GetCCallable("rxode2","dSwish"); // gpuSafe
+  PReLU = (rxode2_fn2)R_GetCCallable("rxode2","PReLU"); // gpuSafe
+  dPReLU = (rxode2_fn2)R_GetCCallable("rxode2","dPReLU"); // gpuSafe
+  dPReLUa = (rxode2_fn2)R_GetCCallable("rxode2","dPReLUa"); // gpuSafe
+  dPReLUa1 = (rxode2_fn2)R_GetCCallable("rxode2","dPReLUa1"); // gpuSafe
+  ELU = (rxode2_fn2)R_GetCCallable("rxode2","ELU"); // gpuSafe
+  dELU = (rxode2_fn2)R_GetCCallable("rxode2","dELU"); // gpuSafe
+  d2ELU = (rxode2_fn2)R_GetCCallable("rxode2","d2ELU"); // gpuSafe
+  d2aELU = (rxode2_fn2)R_GetCCallable("rxode2","d2aELU"); // gpuSafe
+  dELUa = (rxode2_fn2)R_GetCCallable("rxode2","dELUa"); // gpuSafe
+  d2ELUa = (rxode2_fn2)R_GetCCallable("rxode2","d2ELUa"); // gpuSafe
+  phi = (rxode2_fn)R_GetCCallable("rxode2","phi"); // gpuSafe
 
-  gammap = (rxode2_fn2) R_GetCCallable("rxode2","gammap");
-  gammaq = (rxode2_fn2) R_GetCCallable("rxode2","gammaq");
-  gammapInv = (rxode2_fn2) R_GetCCallable("rxode2","gammapInv");
-  gammapInva = (rxode2_fn2) R_GetCCallable("rxode2","gammapInva");
-  gammaqInv = (rxode2_fn2) R_GetCCallable("rxode2","gammaqInv");
-  gammaqInva = (rxode2_fn2) R_GetCCallable("rxode2","gammaqInva");
-  uppergamma = (rxode2_fn2) R_GetCCallable("rxode2","uppergamma");
-  lowergamma = (rxode2_fn2) R_GetCCallable("rxode2","lowergamma");
-  gammapDer  = (rxode2_fn2) R_GetCCallable("rxode2","gammapDer");
-  logit = (rxode2_fn3) R_GetCCallable("rxode2", "logit");
-  probit = (rxode2_fn3) R_GetCCallable("rxode2", "probit");
-  expit = (rxode2_fn3) R_GetCCallable("rxode2", "expit");
-  probitInv = (rxode2_fn3) R_GetCCallable("rxode2", "probitInv");
+  gammap = (rxode2_fn2) R_GetCCallable("rxode2","gammap"); // gpuSafe
+  gammaq = (rxode2_fn2) R_GetCCallable("rxode2","gammaq"); // gpuSafe
+  gammapInv = (rxode2_fn2) R_GetCCallable("rxode2","gammapInv"); // gpuSafe
+  gammapInva = (rxode2_fn2) R_GetCCallable("rxode2","gammapInva"); // gpuSafe
+  gammaqInv = (rxode2_fn2) R_GetCCallable("rxode2","gammaqInv"); // gpuSafe
+  gammaqInva = (rxode2_fn2) R_GetCCallable("rxode2","gammaqInva"); // gpuSafe
+  uppergamma = (rxode2_fn2) R_GetCCallable("rxode2","uppergamma"); // gpuSafe
+  lowergamma = (rxode2_fn2) R_GetCCallable("rxode2","lowergamma"); // gpuSafe
+  gammapDer  = (rxode2_fn2) R_GetCCallable("rxode2","gammapDer"); // gpuSafe
+  phiU = (rxode2_fn) R_GetCCallable("rxode2","phiU"); // gpuSafe
+  gammapDera = (rxode2_fn2) R_GetCCallable("rxode2","gammapDera"); // gpuSafe
+  ibeta = (rxode2_fn3) R_GetCCallable("rxode2","ibeta"); // gpuSafe
+  ibetaDer = (rxode2_fn3) R_GetCCallable("rxode2","ibetaDer"); // gpuSafe
+  ibetaInv = (rxode2_fn3) R_GetCCallable("rxode2","ibetaInv"); // gpuSafe
+  ibetaDera = (rxode2_fn3) R_GetCCallable("rxode2","ibetaDera"); // gpuSafe
+  ibetaDerb = (rxode2_fn3) R_GetCCallable("rxode2","ibetaDerb"); // gpuSafe
+  studentTDen = (rxode2_fn2) R_GetCCallable("rxode2","studentTDen"); // gpuSafe
+  studentTCdf = (rxode2_fn2) R_GetCCallable("rxode2","studentTCdf"); // gpuSafe
+  studentTCdfDnu = (rxode2_fn2) R_GetCCallable("rxode2","studentTCdfDnu"); // gpuSafe
+  studentTInv = (rxode2_fn2) R_GetCCallable("rxode2","studentTInv"); // gpuSafe
+  exprelD = (rxode2_fn2) R_GetCCallable("rxode2","exprelD");
+  etaBoxCox = (rxode2_fn2) R_GetCCallable("rxode2","etaBoxCox");
+  etaJohnDraper = (rxode2_fn2) R_GetCCallable("rxode2","etaJohnDraper");
+  etaYeoJohnson = (rxode2_fn2) R_GetCCallable("rxode2","etaYeoJohnson");
+  absPowLog = (rxode2_fn3) R_GetCCallable("rxode2","absPowLog");
+  etaHeavyTail = (rxode2_fn2) R_GetCCallable("rxode2","etaHeavyTail");
+  etaLogit = (rxode2_fn3) R_GetCCallable("rxode2","etaLogit");
+  etaSinhAsinh = (rxode2_fn3) R_GetCCallable("rxode2","etaSinhAsinh");
+  etaTukeyGH = (rxode2_fn3) R_GetCCallable("rxode2","etaTukeyGH");
+  logit = (rxode2_fn3) R_GetCCallable("rxode2", "logit"); // gpuSafe
+  probit = (rxode2_fn3) R_GetCCallable("rxode2", "probit"); // gpuSafe
+  expit = (rxode2_fn3) R_GetCCallable("rxode2", "expit"); // gpuSafe
+  probitInv = (rxode2_fn3) R_GetCCallable("rxode2", "probitInv"); // gpuSafe
   simeta =(_simfun) R_GetCCallable("rxode2", "simeta");
   simeps =(_simfun) R_GetCCallable("rxode2", "simeps");
+  simetaI =(_simfunI) R_GetCCallable("rxode2", "simetaI");
+  simepsI =(_simfunI) R_GetCCallable("rxode2", "simepsI");
 
   _llikNorm=(rxode2_llikNormFun) R_GetCCallable("rxode2ll","rxLlikNorm");
   _llikNormDmean=(rxode2_llikNormFun) R_GetCCallable("rxode2ll","rxLlikNormDmean");

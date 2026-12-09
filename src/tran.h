@@ -2,12 +2,24 @@
 #define __TRAN_H__
 #include <stdio.h>
 #include <ctype.h>
+#include <string.h>
 #include <errno.h>
 extern int needSort;
+int rxAlagReadsState(void);
 void updateSyntaxCol(void);
 void trans_syntax_error_report_fn(char *err);
 void parseFree(int last);
-void RSprintf(const char *format, ...);
+#include "rxPrintfFormat.h"
+void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
+
+// rx__tls_<n>__: internal dose-time sensitivity slot n (C: _rxTlS(n)); returns
+// the number of digits, 0 when `s` is not such a name
+static inline int rxIsTlSlot(const char *s) {
+  if (strncmp(s, "rx__tls_", 8) != 0) return 0;
+  int n = 0;
+  while (s[8 + n] >= '0' && s[8 + n] <= '9') n++;
+  return (n > 0 && !strcmp(s + 8 + n, "__")) ? n : 0;
+}
 
 SEXP _rxode2parse_trans(SEXP parse_file, SEXP prefix, SEXP model_md5, SEXP parseStr,
                         SEXP isEscIn, SEXP inME, SEXP goodFuns, SEXP fullPrintIn);
@@ -46,6 +58,8 @@ lhs symbols?
   // 2 = constant/locf  via constant() or locf()
   // 3 = nocb via nocb()
   // 4 = midpoint via midpoint()
+  // 5 = natural cubic spline via spline()
+  // 6 = monotone cubic Hermite via pchip()
   int interpC;// = 0; // current interpolation method
   int *ini;        /* initial variable assignment =2 if there are two assignments */
   int *mtime;
@@ -81,6 +95,7 @@ lhs symbols?
   int pi; // # param
   int isPi; // # pi?
   int isNA; // # pi?
+  int lagTime; // lag()/lead()/diff()/first()/last() of time?
   int linCmt; // Unparsed linear compartment
   int linCmtCmt; // Are all non linear-system compartments derived from cmt()
   int linCmtN; // Unparsed linear compartment
@@ -98,6 +113,7 @@ lhs symbols?
   int hasCentralCmt;
   int hasKa;
   int allocS;
+  int allocNV;
   int allocSV;
   int allocSC;
   int allocSCV;
@@ -108,6 +124,7 @@ lhs symbols?
   int linB;
   int ndiff; // flag of the linCmtB derivatives requested
   int linCmtBraw; // model reads raw linCmtB amount-Jacobian rows (which1 >= 0)
+  int linCmtCarryN; // linCmt() carry states: m * the carry pairs the model uses
   // curPropN
   int curPropN;
   int depotN;
@@ -116,7 +133,10 @@ lhs symbols?
   int nwhile;
   int nInd;
   int simflg;
+  int rng;                    /* model may draw random numbers (keeps _setThreadInd() per call) */
+  int nInvCdf;                /* root-finding inverse CDF call sites, for the memo */
   int thread;
+  int gpu; // 1 when the model can run as device (OpenCL) code
   int lastDdt;
   int nLlik;
   int lvlStr;
@@ -126,6 +146,14 @@ lhs symbols?
   int evid_; // pushing evid_() flag
   int *splitBolus; // source then target de indexes (+1)
   int splitBolusN;
+  int *splitInfusion; // source then target de indexes (+1)
+  int splitInfusionN;
+  int *splitInfusionBolus; // source then target de indexes (+1)
+  int splitInfusionBolusN;
+  int *splitBolusInfusion; // source then target de indexes (+1)
+  int splitBolusInfusionN;
+  int *transitDose; // de indexes (+1) of phantom-dose compartments
+  int transitDoseN;
   int isMexp;
   int hasDdt;
   int curDdt; // currently parsing the RHS of a d/dt() statement
@@ -148,6 +176,28 @@ lhs symbols?
   int curLhs; // symbol index being assigned, -1 outside an assignment
   int nCond; // depth of the enclosing if/while/ifelse blocks
   int hasDelay; // Has delay() function (delay differential equation)
+  // Per sbPm line (#1726): whether it reads time or anything impure, and the
+  // symbols it reads (its right-hand side, or the condition it opens).
+  int *lnTime;
+  int *lnR0; // first lnRef index
+  int *lnRn; // number of lnRef entries
+  int *lnLhs; // the symbol the line assigns, -1 when none
+  int lnAlloc;
+  int *lnRef;
+  int lnRefN;
+  int lnRefAlloc;
+  int inCond; // parsing an if/while/ifelse condition
+  // if/while/ifelse blocks as sbPm line spans: condition line, else line (-1
+  // without one), closing line and whether it is a while loop
+  int *spC;
+  int *spElse;
+  int *spE;
+  int *spW;
+  int spN;
+  int spAlloc;
+  int *spStack; // open blocks, innermost last
+  int spStackN;
+  int nCross; // crossTime()/crossValue() call sites (threshold crossings)
 } symtab;
 
 extern symtab tb;
@@ -324,6 +374,10 @@ typedef struct nodeInfo {
   int theta;
   int cmt_statement;
   int splitBolus_statement;
+  int splitInfusion_statement;
+  int splitInfusionBolus_statement;
+  int splitBolusInfusion_statement;
+  int transitDose_statement;
   int param_statement;
   int interp_statement;
   int dvid_statementI;
@@ -401,6 +455,10 @@ static inline void niReset(nodeInfo *ni){
   ni->theta0_noout = -1;
   ni->cmt_statement = -1;
   ni->splitBolus_statement = -1;
+  ni->splitInfusion_statement = -1;
+  ni->splitInfusionBolus_statement = -1;
+  ni->splitBolusInfusion_statement = -1;
+  ni->transitDose_statement = -1;
   ni->param_statement = -1;
   ni->interp_statement = -1;
   ni->dvid_statementI = -1;
@@ -451,6 +509,7 @@ extern sbuf _gbuf, _mv;
 extern char *gBuf;
 extern int gBufFree;
 extern int gBufLast;
+extern int gBufLastPrinted;
 
 extern int maxSumProdN, SumProdLD, foundF0, foundF, foundLag, foundRate, foundDur,
   foundPast, good_jac, extraCmt, badMd5, maxUdf;
@@ -544,6 +603,7 @@ static inline int allSpaces(char *v2) {
       allSpace=0;
       break;
     }
+    iii++;
   }
   return allSpace;
 }
