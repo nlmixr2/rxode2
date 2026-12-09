@@ -65,4 +65,45 @@ rxTest({
       expect_equal(.grad(.m, stiff = TRUE, sp = TRUE), .g1, tolerance = 1e-10)
     }
   })
+
+  test_that("a modeled lag alone reaches the one-step engines' gradient on a companion expansion", {
+    skip_on_cran()
+    .txtL <- paste(
+      "param(tka, tcl, tv, tlag)",
+      "d/dt(depot) = -exp(tka)*depot",
+      "d/dt(central) = exp(tka)*depot - exp(tcl - tv)*central",
+      "alag(depot) = exp(tlag)",
+      sep = "\n"
+    )
+    .csL <- c("tka", "tcl", "tv", "tlag")
+    .pL <- c(tka = 0.3, tcl = 1, tv = 3, tlag = -1)
+    .evL <- et(amt = 100, cmt = "depot") |>
+      et(amt = 50, cmt = "depot", time = 6) |>
+      et(c(0.5, 1, 2, 4, 8, 12.5, 16, 24))
+    .gL <- function(method, sp = FALSE) {
+      .x <- .rxAdjointExpand(.txtL, .csL, slots = FALSE, jac = FALSE, stiff = sp, stiffSp = sp, outputs1 = .outs[1:2])
+      .m <- rxode2(.x$text)
+      .jac <- c(list(model = .rxAdjointVjpModel(.m, .x$jacComp$text)), .x$jacComp[c("row", "col", "val", "h2")])
+      set.seed(5)
+      .os <- lapply(1:2, function(k) matrix(rnorm(8 * 2), 8, 2))
+      .r <- .rxAdjointSeeded(
+        .m,
+        .pL,
+        .evL,
+        NULL,
+        .x$np,
+        method = method,
+        atol = 1e-11,
+        rtol = 1e-11,
+        passes = list(lapply(1:2, function(k) matrix(0, 8, 2))),
+        pairs = list(all = TRUE, seedCover = TRUE, tan = integer(0), par = integer(0), outSeed = list(.os)),
+        jac = .jac
+      )
+      do.call(rbind, .r$grad[[1]])
+    }
+    .g0 <- .gL("liblsodaadj")
+    expect_gt(max(abs(.g0[, 4])), 1e-3)
+    expect_equal(.gL("dop853s"), .g0, tolerance = 1e-6)
+    expect_equal(.gL("ros4s", sp = TRUE), .g0, tolerance = 1e-3)
+  })
 })
