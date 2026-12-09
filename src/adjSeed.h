@@ -87,6 +87,9 @@ static inline bool rk4sSeedActive() {
   return A.seedKFn != NULL || (A.seedFn != NULL && A.seedOut != NULL);
 }
 
+// Test hook: is a seed callback registered (process-global state, or this thread's own)?
+extern "C" SEXP _rxode2_rxAdjSeedRegistered(void) { return Rf_ScalarLogical(rk4sSeedActive()); }
+
 // VJP companion (.rxAdjointVjpModel): its dydt at (Y, v, 0) gives (J^T v, F_p^T v)
 static std::atomic<long> _rxAdjVjpUsed(0);   // subjects reversed through the companion
 extern "C" int rxDydtForceN(void);
