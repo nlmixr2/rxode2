@@ -653,13 +653,23 @@ static inline int cslIdsSync(const int *idf) {
   return (se >= 0 && idf[se]) || (so >= 0 && idf[so]);
 }
 
+// Does idf name CMT through a macro (_CMT, or the other spellings
+// rxode2_model_shared.h defines as CMT)?
+static inline int cslIdsCmt(const int *idf) {
+  static const char *alias[] = {"_CMT", "cmt", "Cmt", "cMt", "cmT", "CMt", "CmT", "cMT"};
+  for (int k = 0; k < 8; ++k) {
+    int v = cslIdStr(&_csl.h, alias[k]);
+    if (v >= 0 && idf[v]) return 1;
+  }
+  return 0;
+}
+
 // The model variables of the identifiers in idf, with those the header macros
-// name: every parameter for _SYNC_sim*, CMT for _CMT
+// name: every parameter for _SYNC_sim*, CMT for its aliases
 static inline int *cslUseOfIds(const int *idf) {
   int *use = cslZeros(NV);
   int sync = cslIdsSync(idf);
-  int cm = cslIdStr(&_csl.h, "_CMT");
-  int cmt = (cm >= 0 && idf[cm]) ? cslIdStr(&_csl.h, "CMT") : -1;
+  int cmt = cslIdsCmt(idf) ? cslIdStr(&_csl.h, "CMT") : -1;
   for (int i = 0; i < NV; ++i) {
     int v = _csl.nv[i];
     use[i] = (v >= 0 && (idf[v] || v == cmt)) ||

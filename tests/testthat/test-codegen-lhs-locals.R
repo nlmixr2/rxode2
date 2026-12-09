@@ -73,4 +73,20 @@ rxTest({
     expect_equal(nrow(s), 3L)
     expect_true(all(s$e >= 0))
   })
+
+  test_that("cmt (a header alias of CMT) keeps CMT declared and interpolated", {
+    mod <- rxode2(
+      "d/dt(depot) = -ka*depot\nw = 0\nif (cmt == 1) w = 1\nd/dt(c2) = w",
+      modName = "cgLhsCmt",
+      wd = tempfile("rxcg")
+    )
+    cl <- readLines(rxC(mod))
+    dy <- cl[grep("_dydt\\(int \\*_neq", cl)[1]:length(cl)]
+    dy <- dy[seq_len(grep("^}", dy)[1])]
+    expect_true(any(grepl("double CMT = NA_REAL;", dy, fixed = TRUE)))
+    # dydt reads CMT, so its covariates are not masked
+    expect_false(any(grepl("_update_par_ptr_rd", dy, fixed = TRUE)))
+    s <- rxSolve(mod, c(ka = 1), et(amt = 100, cmt = "depot") |> et(c(1, 2)))
+    expect_equal(nrow(s), 2L)
+  })
 })
