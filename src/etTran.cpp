@@ -3327,6 +3327,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+        // an already translated modeled rate/duration start or stop: the sort
+        // below can interleave tied starts and stops of several compartments,
+        // so they need the same re-pairing as a data RATE=-1/-2 dose (#2188)
+        if (whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF ||
+            whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF) {
+          hasModeledRateDur = true;
+        }
         if (wh0 == EVID0_SSINF && whI == EVIDF_INF_DUR) {
           stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
