@@ -1465,6 +1465,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
         if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
           ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]);
+          // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
+          // the regimen (the last one wins)
+          bool grp = false;
+          if (rx_global.splitBolus != NULL && rx_global.splitBolusN >= 2)
+            for (int k = 0; k < rx_global.splitBolusN; ++k) grp = grp || _cmt + 1 == rx_global.splitBolus[k];
+          if (!grp) ssDoses.clear();
           bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
           for (size_t q = 0; q < ssDoses.size(); ++q) if (ssDoses[q].first == _cmt) { ssDoses[q].second = ssBAmt; had = true; }
           if (!had) ssDoses.push_back(std::make_pair(_cmt, ssBAmt));
