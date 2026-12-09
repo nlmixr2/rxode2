@@ -743,6 +743,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
+  // this subject's outcome of the check (rxode2AdjCheckStat) is of this solve: a subject that returns early below, or needs
+  // no check, must not keep the status an earlier solve left (the K-set driver is cleared only when it is set)
+  if (lsSeeded) rxAdjChkStatPut(cSub, 0);
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
   T.passes = lsSeeded || lsForce;
@@ -1206,7 +1209,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (st.dOrder == -1) { double *drop = cA + (size_t)(nq + 1) * nT; for (int c = 0; c < nT; ++c) drop[c] = 0.0; }
     }
     // UPDATE^T
-    for (int j = 1; j <= nq + 1; ++j) { const double *lamj = cA + (size_t)j * nT; const double ej = st.el[j]; for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c]; }
+    for (int j = 1; j <= nq + 1; ++j) {
+      const double *__restrict__ lamj = cA + (size_t)j * nT; double *__restrict__ aCj = aC; const double ej = st.el[j];
+      #pragma omp simd
+      for (int c = 0; c < nT; ++c) aCj[c] += ej * lamj[c];
+    }
     for (int k = 0; k < nSet; ++k) {
       const int na = (int)actS[k].size(); const int *ac = actS[k].data(); const std::vector<int> &bk = bkS[k]; std::vector<double> &mu = muS[k];
       double *lam = cA + off[k];
@@ -1243,9 +1250,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     prCur = NULL; knRows = NULL; wStore = NULL;
     // PREDICT^T (the Pascal matrix), rows j .. nq into j + 1 .. nq + 1 at once, highest first
-    for (int j = 1; j <= nq; ++j) {
-      const double *src = cA + (size_t)j * nT; double *dst = cA + (size_t)(j + 1) * nT;
-      for (long t = (long)(nq - j + 1) * nT - 1; t >= 0; --t) dst[t] += src[t];
+    // (row by row, highest first; within a row the columns are independent and the two rows do not overlap, so the
+    // column loop vectorizes: the same additions per entry as one descending loop over the rows)
+    for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
+      const double *__restrict__ src = cA + (size_t)i1 * nT; double *__restrict__ dst = cA + (size_t)(i1 + 1) * nT;
+      #pragma omp simd
+      for (int c = 0; c < nT; ++c) dst[c] += src[c];
     }
     // BRIDGE^T
     const double hPrevEnd = (n == LSg[st.seg].stepBegin) ? LSg[st.seg].h0 : LSs[n - 1].hNext;
@@ -1523,7 +1533,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
   if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
-    int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+    int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
     rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
     std::vector<double> y0(ssY0, ssY0 + nBase), ssScr;

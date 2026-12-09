@@ -1838,6 +1838,35 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   INTEGER(ret)[1] = b;
   return ret;
 }
+// Test hooks: rxode2AdjCheckSet() and rxode2AdjCheckStat() called through the pointer table's slots 138 and 139, as a
+// package linking to rxode2 calls them.  Set: tan (nE x nB, column-major) and par, or both NULL to clear the check
+// information.  Stat: list(n = the subjects that needed the check, status = the per-subject outcome).
+extern "C" SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par) {
+  void (*set)(const int *, const int *, int, int) = (void (*)(const int *, const int *, int, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 138));
+  if (Rf_isNull(tan) || Rf_isNull(par)) {
+    set(NULL, NULL, 0, 0);
+  } else {
+    const int nE = Rf_length(par);
+    set(INTEGER(tan), INTEGER(par), nE, nE > 0 ? Rf_length(tan) / nE : 0);
+  }
+  return R_NilValue;
+}
+extern "C" SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub) {
+  int (*stat)(int, int *) = (int (*)(int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 139));
+  const int n = Rf_asInteger(nsub);
+  rxProtect rx_protect;
+  SEXP st = rx_protect.protect(Rf_allocVector(INTSXP, n > 0 ? n : 0));
+  SEXP nn = rx_protect.protect(Rf_allocVector(INTSXP, 1));
+  INTEGER(nn)[0] = stat(n, INTEGER(st));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(ret, 0, nn);
+  SET_VECTOR_ELT(ret, 1, st);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("n"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("status"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
 // This thread's id: the external driver's override, else OpenMP's.  The
 // override is thread_local in a dlopen()ed library, so each read calls
 // __tls_get_addr, which glibc can send down its slow path for the rest of the
