@@ -78,6 +78,7 @@ struct lsAdjSeg {
   // (per step, in a thread_local container: the arena's heap kind)
   rxAdjHeapVec infDurMult, infDfMult, offFac, offDfFac;
   rxAdjHeapVec infRate;  // InfusionRate[0..nBase) at segment start
+  rxAdjHeapVec stopAmt, stopRaw, offR;   // a net-zero tangent infusion stops here: the state jump -F*amt and -amt per cmt, the window's rate
   rxAdjHeapVec lagRate;  // rate change per cmt from a lagged infusion start/stop
                                 // opening this segment -> mu += -dR*dlag/dp*lam[cmt].
 };
@@ -921,16 +922,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // its OFF event: the record right after the start (as the forward solve pairs
       // them), else the next off time > tOn into the same cmt
       double tOff = R_PosInf;
-      int ixOff = ind->ix[i] + 1;
+      int ixOff = ind->ix[i] + 1, offRow = -1;
       if (ixOff < ind->n_all_times) {
         int _wh2, _cmt2, _wh1002, _whI2, _wh02; getWh(getEvid(ind, ixOff), &_wh2, &_cmt2, &_wh1002, &_whI2, &_wh02);
-        if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt) tOff = ind->timeThread[ixOff];
+        if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt) { tOff = ind->timeThread[ixOff]; offRow = ixOff; }
       }
       for (int j = 0; !R_FINITE(tOff) && j < ind->n_all_times; ++j) {
         int ej = getEvid(ind, ind->ix[j]); if (isObs(ej) || !isDose(ej)) continue;
         int _wh2, _cmt2, _wh1002, _whI2, _wh02; getWh(ej, &_wh2, &_cmt2, &_wh1002, &_whI2, &_wh02);
         if ((_whI2 == EVIDF_MODEL_RATE_OFF || _whI2 == EVIDF_MODEL_DUR_OFF) && _cmt2 == _cmt) {
-          double te = ind->timeThread[ind->ix[j]]; if (te > tOn + 1e-9) tOff = te;
+          double te = ind->timeThread[ind->ix[j]]; if (te > tOn + 1e-9) { tOff = te; offRow = ind->ix[j]; }
         }
       }
       if (!R_FINITE(tOff) || tOff - tOn < 1e-12) continue;
@@ -948,6 +949,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         } else if (fabs(t0s - tOff) < 1e-8) {
           lsAdjAddW(LSg[sg].offFac, nBase, _cmt, -(amt / R) * durMult);
           if (!isDur) lsAdjAddW(LSg[sg].offDfFac, nBase, _cmt, amtRaw);
+          if (offRow >= 0 && getIi(ind, offRow) < 0.0) {   // the stop of a net-zero tangent infusion: it takes -F*amt back
+            lsAdjAddW(LSg[sg].stopAmt, nBase, _cmt, -amt);
+            lsAdjAddW(LSg[sg].stopRaw, nBase, _cmt, -amtRaw);
+            lsAdjAddW(LSg[sg].offR, nBase, _cmt, R);
+          }
         }
       }
     }
@@ -1319,6 +1325,22 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDfOff >= 0 && !Sg.offDfFac.empty()) { const double *dF = &lhs[op->adjDfOff];
         for (int oc = 0; oc < nBase; ++oc) { if (Sg.offDfFac[oc] == 0.0) continue;
           for (int p = 0; p < np; ++p) mu[p] += Sg.offDfFac[oc] * dF[oc * np + p] * wSeed[oc]; } }
+      // a net-zero tangent infusion stops here (state jump -F*amt, a bolus whose time is the window's stop): its amount moves with
+      // F(theta) of the tangent (mu += -amt dF/dp lam[c]) and its time with the stop, dt_stop/dp = (offFac dR/dp + offDfFac dF/dp)/R:
+      // mu -= (lam^T J[:,c]) (jump) dt_stop/dp
+      if (!Sg.stopAmt.empty()) {
+        for (int c = 0; c < nBase; ++c) {
+          if (Sg.stopAmt[c] == 0.0) continue;
+          if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += Sg.stopRaw[c] * dF[c * np + p] * wSeed[c]; }
+          double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
+          for (int p = 0; p < np; ++p) {
+            double dt = 0;
+            if (op->adjDrateOff >= 0 && !Sg.offFac.empty()) dt += Sg.offFac[c] * lhs[op->adjDrateOff + c * np + p];
+            if (op->adjDfOff >= 0 && !Sg.offDfFac.empty()) dt += Sg.offDfFac[c] * lhs[op->adjDfOff + c * np + p];
+            mu[p] -= sc * Sg.stopAmt[c] * dt / Sg.offR[c];
+          }
+        }
+      }
       if (op->adjDlagOff >= 0 && !Sg.lagRate.empty()) { const double *dlag = &lhs[op->adjDlagOff];
         for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0)
           for (int p = 0; p < np; ++p) mu[p] += -Sg.lagRate[c] * dlag[c * np + p] * wSeed[c]; }

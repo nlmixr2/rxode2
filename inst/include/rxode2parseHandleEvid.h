@@ -2818,6 +2818,11 @@ static inline int handle_evid(int evid, int neq,
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       InfusionRate[cmt] += tmp;
+      // The stop of the infusion copy of an adjoint tangent (translated with ii = -1, see etTran's split directives): the tangent
+      // of a moving window gets a net-zero input, so the stop takes the infused amount back.
+      if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
+        yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+      }
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
       // [S] = -tmp*d(alag)/dp.  (Applies to MODEL_RATE_OFF and MODEL_DUR_OFF.)

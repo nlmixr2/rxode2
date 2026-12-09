@@ -44,8 +44,21 @@
     .l <- .get(paste0("rx_lag_", .c, "_"))
     .dose[[.c]] <- list(f = .f, lag = .l, dF = .dep(.f), dL = .dep(.l))
   }
-  .act <- .st[vapply(.st, function(.c) length(.dose[[.c]]$dF) + length(.dose[[.c]]$dL) > 0L, logical(1))]
+  # a modeled rate() / dur() that moves with an eta (an infusion: its window moves, the tangent gets the net-zero input below)
+  for (.c in .st) {
+    for (.w in c("rate", "dur")) {
+      .e <- .get(paste0("rx_", .w, "_", .c, "_"))
+      if (inherits(.e, "Basic") && length(.dep(.e))) {
+        .dose[[.c]]$rd <- list(w = .w, e = .e, dir = .dep(.e))
+      }
+    }
+  }
+  .act <- .st[vapply(.st, function(.c) length(.dose[[.c]]$dF) + length(.dose[[.c]]$dL) + length(.dose[[.c]]$rd) > 0L, logical(1))]
   if (length(.act) == 0L) {
+    return(list(lines = character(0), why = NULL))
+  }
+  if (kind == "bolus" && length(.act) == 1L && !length(.dose[[.act]]$dF) && !length(.dose[[.act]]$dL)) {
+    # an eta only in a rate or duration does nothing to a bolus
     return(list(lines = character(0), why = NULL))
   }
   if (length(.act) > 1L) {
@@ -67,15 +80,43 @@
       return(.no("an eta in the lag of an infusion"))
     }
     for (.s in .st) {
-      if (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_"))))) {
+      if (length(.x$dF) && (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_")))))) {
         return(.no("an eta in the bioavailability and in the rate or duration of an infusion"))
       }
     }
-    if ("rate" %in% .rd) {
+    if (length(.x$dF) && "rate" %in% .rd) {
       return(.no("an eta in the bioavailability of a modeled-rate infusion"))
     }
   }
   .F <- if (inherits(.x$f, "Basic")) .x$f else .one
+  if (kind == "infusion" && length(.x$rd)) {
+    if (length(.x$dF) || .hasL) {
+      return(.no("an eta in the bioavailability or lag and in the rate or duration of an infusion"))
+    }
+    # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k on the window (an infusion of the same
+    # window with amount F R_k / R) and, for the moving stop, a bolus -F R_k amt / R at the stop (the net amount is 0); for a
+    # modeled duration D: amount -F D_k / D over the same window D and the opposite bolus at the stop.  The infusion copy of
+    # the tangent declares rate() AND dur(): the translated stop record of such a copy carries the stop bolus.
+    .lines <- character(0)
+    .tg <- character(0)
+    for (.k in dirs) {
+      .t <- tangent(.c, .k)
+      if (is.na(.t)) {
+        return(.no("a tangent state of the dose jump is not in the model"))
+      }
+      .ek <- .d(.x$rd$e, .k)
+      if (.rxSEisZero(.ek)) {
+        next
+      }
+      .tg <- c(.tg, .t)
+      if (.x$rd$w == "rate") {
+        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(.F * .ek / .x$rd$e)), sprintf("rate(%s)=%s", .t, .fromSE(.ek)), sprintf("dur(%s)=1", .t))
+      } else {
+        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.F * .ek / .x$rd$e)), sprintf("dur(%s)=%s", .t, .fromSE(.x$rd$e)), sprintf("rate(%s)=1", .t))
+      }
+    }
+    return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
+  }
   .J <- NULL
   if (.hasL) {
     invisible(rxode2::.rxJacobian(.model, c(.st, dirs)))

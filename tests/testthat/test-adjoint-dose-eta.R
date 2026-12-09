@@ -175,6 +175,30 @@ rxTest({
     .check(.base, "eta.F", .ev, .pInf, c("tcl", "tdur", "tF", "eta.F"), .t, kind = "infusion")
   })
 
+  # an eta in a modeled rate() / dur(): the stop of the infusion moves with the eta, so the tangent's input is an infusion of the
+  # same window (F R_k / R, or -F D_k / D) and the opposite bolus at the stop (the stop of its copy is translated with ii = -1)
+  .infR <- "
+    cl <- exp(tcl); v <- exp(tv)
+    d/dt(cent) <- -cl / v * cent
+    rate(cent) <- exp(trate + eta.r)
+  "
+  .infD <- "
+    cl <- exp(tcl); v <- exp(tv)
+    d/dt(cent) <- -cl / v * cent
+    dur(cent) <- exp(tdur + eta.d)
+  "
+  .pR <- c(tcl = -1, tv = 1, trate = log(40), tdur = 0.2, eta.r = 0.2, eta.d = -0.1)
+  test_that("an eta in the rate of a modeled-rate infusion", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
+    .ev <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+    .check(.infR, "eta.r", .ev, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion", multi = TRUE)
+  })
+  test_that("an eta in the duration of a modeled-duration infusion", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
+    .ev <- et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 50, time = 6, cmt = "cent", rate = -2) |> et(.t)
+    .check(.infD, "eta.d", .ev, .pR, c("tcl", "tv", "tdur", "eta.d"), .t, kind = "infusion", multi = TRUE)
+  })
+
   test_that("no eta in f() or alag() adds nothing; the uncovered cases say why", {
     expect_identical(
       .rxAdjointDoseTangents(paste0(.oral, "\nf(depot) <- expit(tF)"), "eta.F", .tan)$lines,

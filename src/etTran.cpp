@@ -3619,7 +3619,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           cmtF2.push_back(curCmt);
           time2.push_back(time[j]);
           amt2.push_back(amt[j]);
-          ii2.push_back(ii[j]);
+          // the stop of a modeled infusion copied into a target that declares BOTH rate() and dur() (an adjoint tangent of a
+          // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
+          bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) &&
+            statePropSplit.size() >= curCmt && (statePropSplit[curCmt - 1] & 8) && (statePropSplit[curCmt - 1] & 16);
+          ii2.push_back(netZeroStop ? -1.0 : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
           cens2.push_back(cens[j]);
