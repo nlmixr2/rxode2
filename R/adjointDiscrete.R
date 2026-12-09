@@ -1086,7 +1086,8 @@
             outputs1 = outputs1,
             calcSens = calcSens
           )
-          # (the output gradients' rows, 2 ns + nOut + output, are kept whole: an engine forms the covers of output seeds)
+          # (the output gradients' rows, 2 ns + nOut + output, are kept whole:
+          # an engine forms the covers of output seeds)
           .kp <- which(.tn$u < .ns | .tn$row >= 2L * .ns)
           .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
           # (the entries as expressions, when they are shared, are kept with their rows)
@@ -2689,7 +2690,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
-    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures: the pair rows would be NaN
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures:
+    # the pair rows would be NaN
     .meth <- .dots$method
     if (
       is.character(.meth) &&
@@ -2699,7 +2701,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     ) {
       stop(
         sprintf(
-          "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\" or the continuous adjoint (a plain method name with .rxContAdj(1))",
+          paste0(
+            "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\" ",
+            "or the continuous adjoint (a plain method name with .rxContAdj(1))"
+          ),
           .meth
         ),
         call. = FALSE
@@ -2875,8 +2880,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Select the plain solvers' step control for the one-step 's' methods
 #'
 #' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
-#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits and initial step, the other
-#'   adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of
+#'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
+#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of
 #'   `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets); `2` also drops dop853s'
 #'   stability cap (tests only).  `FALSE` (default) keeps every driver and every sum as it was (identical
 #'   results); `NULL` only reports.
@@ -3062,8 +3067,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'
 #' The one-step engines (`"dop853s"`, `"ros4s"`, `"radauiia5s"`, ...) take the K sets of a seeded sweep as output seeds
 #' (`rxode2AdjPairSet(NULL, NULL, NULL, 0, nBase, nBase, 0, nOut, 2)`) like `"liblsodaadj"`: the cover and the explicit
-#' terms of each set are formed from the Jacobian companion's output gradients.  A caller that seeds outputs (nlmixr2est's
-#' `adjointGrad`) checks for this function.
+#' terms of each set are formed from the Jacobian companion's output gradients.  A caller that seeds outputs
+#' (nlmixr2est's `adjointGrad`) checks for this function.
 #' @return `TRUE`
 #' @keywords internal
 #' @noRd
@@ -3079,7 +3084,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   `companion` (reads the companion-only text: `.rxAdjointExpand(jac = FALSE)`, `stiffSp` for the stiff
 #'   ones), and `steps` (`"plain"`: with `.rxOneStepCtl(TRUE)` the forward steps are the plain solver's;
 #'   `"embedded"`: error-controlled by the same family of estimate; `"fixed"`: a fixed-step method (radauiia5 included:
-#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the predicted step is carried across intervals, not the plain solver's controller;
+#'   the plain solver takes no other step, and `.rxOneStepCtl(1)` leaves radauiia5s on it); `"carried"`: the
+#'   predicted step is carried across intervals, not the plain solver's controller;
 #'   `"own"`: liblsoda's own steps)
 #' @keywords internal
 #' @noRd

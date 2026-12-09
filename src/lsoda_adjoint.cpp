@@ -2406,6 +2406,22 @@ struct rk4sSpHold {
   }
 };
 static thread_local rk4sSpHold *rk4sSpCur = NULL;   // this thread's open companion
+// the second-derivative entries (dJ/dy at jyOff, dJ/dtheta at jpOff) the companion fills
+static void rk4sSpTenList(rk4sSpHold *h, int nBase, int np) {
+  const rk4sAdjSt &As = rk4sAdj();
+  for (size_t e = 0; e < As.h2.size() / 4; ++e) {
+    const int *q = &As.h2[4 * e];
+    if (q[0] < 0 || q[0] >= nBase || q[0] >= As.h2Nb || q[1] >= nBase) continue;
+    const int i = q[0], u = q[1], r = q[2];
+    if (r < nBase) {
+      if (h->jyOff < 0) continue;
+      h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + u) * nBase + r});
+      if (u != r) h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + r) * nBase + u});
+    } else if (r < nBase + np && h->jpOff >= 0) {
+      h->ten.push_back({q[3], h->jpOff + (i * nBase + u) * np + (r - nBase), -1});
+    }
+  }
+}
 extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np, int eff) {
   if (rxAdjLhsFn != NULL) return NULL;   // a liblsodaadj reversal already holds the hook
   std::unique_ptr<rk4sSpHold> h(new rk4sSpHold());
@@ -2417,21 +2433,7 @@ extern "C" void *rk4sSpOpen(rx_solving_options *op, rx_solving_options_ind *ind,
   h->jpOff = op->adjJpOff; h->jyOff = op->adjJyOff; h->nB = nBase; h->np = np;
   if (h->jpOff >= 0) mx = std::max(mx, h->jpOff + nBase * nBase * np);
   if (h->jyOff >= 0) mx = std::max(mx, h->jyOff + nBase * nBase * nBase);
-  if (h->jpOff >= 0 || h->jyOff >= 0) {
-    const rk4sAdjSt &As = rk4sAdj();
-    for (size_t e = 0; e < As.h2.size() / 4; ++e) {
-      const int *q = &As.h2[4 * e];
-      if (q[0] < 0 || q[0] >= nBase || q[0] >= As.h2Nb || q[1] >= nBase) continue;
-      const int i = q[0], u = q[1], r = q[2];
-      if (r < nBase) {
-        if (h->jyOff < 0) continue;
-        h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + u) * nBase + r});
-        if (u != r) h->ten.push_back({q[3], -1, h->jyOff + (i * nBase + r) * nBase + u});
-      } else if (r < nBase + np && h->jpOff >= 0) {
-        h->ten.push_back({q[3], h->jpOff + (i * nBase + u) * np + (r - nBase), -1});
-      }
-    }
-  }
+  if (h->jpOff >= 0 || h->jyOff >= 0) rk4sSpTenList(h.get(), nBase, np);
   h->covList();
   rxMemAssign(adjointSweep, h->lhsV, (size_t)mx + 1, 0.0);
   h->ind = ind; h->lhsSave = ind->lhs;
@@ -2450,6 +2452,25 @@ extern "C" void *rk4sSpCoverOpen(rx_solving_options_ind *ind, int cSub, int nBas
   rk4sSpCur = h.get();
   return h.release();
 }
+// row a of block r into the pattern P (m0: block 0's x-x slots), or false when it is not block structured
+static bool rk4sSpBlkRow(const lsAdjSp &sp, int n, int r, int a, const std::vector<int> &m0, rk4sSpPat &P) {
+  const int i = r * n + a;
+  int nd = 0;
+  for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
+    const int t = sp.rw[e].a, k = sp.rw[e].k;
+    if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r); continue; }
+    const int c = t / n, b = t % n;
+    if (c == 0) {
+      if (r == 0) { P.fxA.push_back(i); P.fxJ.push_back(b); P.fxK.push_back(k); }
+      else { P.cpRow.push_back(i); P.cpJ.push_back(b); P.cpK.push_back(k); P.cpB.push_back(r); }
+    } else if (c == r) {
+      if (m0[(size_t)a * n + b] != k) return false;
+      ++nd;
+    } else return false;
+  }
+  if (r >= 1) { int n0 = 0; for (int b = 0; b < n; ++b) n0 += m0[(size_t)a * n + b] >= 0; if (nd != n0) return false; }
+  return true;
+}
 // the block pattern of a companion-only z = (x, dx/deta) model (n plain states, nb blocks, np parameters) from the
 // companion's rows, or false when the entries are not block structured with shared value slots
 bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P) {
@@ -2465,21 +2486,7 @@ bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P) {
     else if (t < sp.nB) return false;   // block 0 couples to no sensitivity block
   }
   for (int r = 0; r < nb; ++r) for (int a = 0; a < n; ++a) {
-    const int i = r * n + a;
-    int nd = 0;
-    for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
-      const int t = sp.rw[e].a, k = sp.rw[e].k;
-      if (t >= sp.nB) { P.fpRow.push_back(i); P.fpP.push_back(t - sp.nB); P.fpK.push_back(k); P.fpB.push_back(r); continue; }
-      const int c = t / n, b = t % n;
-      if (c == 0) {
-        if (r == 0) { P.fxA.push_back(i); P.fxJ.push_back(b); P.fxK.push_back(k); }
-        else { P.cpRow.push_back(i); P.cpJ.push_back(b); P.cpK.push_back(k); P.cpB.push_back(r); }
-      } else if (c == r) {
-        if (m0[(size_t)a * n + b] != k) return false;
-        ++nd;
-      } else return false;
-    }
-    if (r >= 1) { int n0 = 0; for (int b = 0; b < n; ++b) n0 += m0[(size_t)a * n + b] >= 0; if (nd != n0) return false; }
+    if (!rk4sSpBlkRow(sp, n, r, a, m0, P)) return false;
   }
   return true;
 }
