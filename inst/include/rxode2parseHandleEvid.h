@@ -2746,6 +2746,7 @@ static inline int handle_evid(int evid, int neq,
         }
         ind->on[cmt] = 1;
         ind->cacheME = 0;
+        if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) break;   // the F-only copy of a modeled-rate infusion: no input at the start
         tmp = getDoseIndexPlus1(ind, ind->idx);
         if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0) {
           // a zero modeled duration is a bolus: take the bolus path, with its
@@ -2835,12 +2836,19 @@ static inline int handle_evid(int evid, int neq,
       // ind->curDose and ind->curDoseS[cmt] are handled when the modeled item is turned on.
       tmp = getDoseIndex(ind, ind->idx);
       if (tmp == 0.0) break;
+      if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {
+        // the F-only copy of a modeled-rate infusion (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): the input is the bolus
+        // f(T) amt at the source's stop and nothing else
+        yp[cmt] += getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+        ind->cacheME = 0;
+        break;
+      }
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       InfusionRate[cmt] += tmp;
       // The stop of the infusion copy of an adjoint tangent (translated with ii = -1, see etTran's split directives): the tangent
       // of a moving window gets a net-zero input, so the stop takes the infused amount back.
-      if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
+      if (ind->idx >= 0 && rxIiNetZero(getIi(ind, ind->ix[ind->idx]))) {
         yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
       } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
         // the same stop pushed by a steady-state solve (the copy's stop after its steady state)

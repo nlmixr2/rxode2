@@ -117,21 +117,18 @@
       }
       return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
     }
+    # the same eta in the bioavailability and in the rate or duration needs the stop jump A F_k - (infused amount) with F_k next to the
+    # infusion of the copy: a second expression per copy that the engine does not carry; different etas are separate tangent states
     for (.s in .st) {
-      if (
-        length(.x$dF) &&
-          (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_")))))
-      ) {
-        return(.no("an eta in the bioavailability and in the rate or duration of an infusion"))
+      .dr <- unique(c(.dep(.get(paste0("rx_dur_", .s, "_"))), .dep(.get(paste0("rx_rate_", .s, "_")))))
+      if (length(intersect(.x$dF, .dr))) {
+        return(.no("the same eta in the bioavailability and in the rate or duration of an infusion"))
       }
-    }
-    if (length(.x$dF) && "rate" %in% .rd) {
-      return(.no("an eta in the bioavailability of a modeled-rate infusion"))
     }
   }
   .F <- if (inherits(.x$f, "Basic")) .x$f else .one
   if (kind == "infusion" && length(.x$rd)) {
-    if (length(.x$dF) || .hasL) {
+    if (.hasL) {
       return(.no("an eta in the bioavailability or lag and in the rate or duration of an infusion"))
     }
     # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k
@@ -149,6 +146,16 @@
       }
       .ek <- .d(.x$rd$e, .k)
       if (.rxSEisZero(.ek)) {
+        # an eta in the bioavailability only: a modeled rate moves the stop with F (the copy is a bolus at the stop, f() only, the window is
+        # the source's); a modeled duration keeps the window, so F scales the infusion
+        if (.k %in% .x$dF) {
+          .Fk <- .d(.F, .k)
+          .tg <- c(.tg, .t)
+          .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(.Fk)))
+          if (.x$rd$w == "dur") {
+            .lines <- c(.lines, sprintf("dur(%s)=%s", .t, .fromSE(.x$rd$e)))
+          }
+        }
         next
       }
       .tg <- c(.tg, .t)
@@ -210,6 +217,10 @@
       }
       for (.w in c("dur", "rate")) {
         .e <- .get(paste0("rx_", .w, "_", .c, "_"))
+        # (a modeled rate: the copy declares f() only, its input is the bolus at the stop)
+        if (kind == "infusion" && .w == "rate" && !.hasL && length(.x$dF) && !length(.x$dL)) {
+          next
+        }
         if (inherits(.e, "Basic")) .lines <- c(.lines, sprintf("%s(%s)=%s", .w, .t, .fromSE(.e)))
       }
     }

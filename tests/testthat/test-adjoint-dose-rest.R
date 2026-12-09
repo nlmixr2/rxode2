@@ -227,4 +227,31 @@ rxTest({
     .ev2 <- et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 50, time = 6, cmt = "cent", dur = 3) |> et(.t)
     .check(.infF, "eta.F", .ev2, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion")
   })
+
+  # (3) a modeled-RATE infusion with an eta in the bioavailability: the stop moves with F, so the copy is the bolus f(T) A at the source's
+  # stop; an eta in the rate of the same infusion (another eta) is the net-zero copy next to it
+  .infFR <- paste0(.infF, "\nrate(cent) <- exp(trate + eta.r)")
+  .pFR <- c(.pF, trate = log(40), eta.r = 0.2)
+  test_that("an eta in the bioavailability of a modeled-rate infusion, alone and next to an eta in the rate", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.5, 7, 8.3, 12, 14.5, 17, 24)
+    .ev <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+    .check(.infFR, "eta.F", .ev, .pFR, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", multi = TRUE)
+    .check(
+      .infFR,
+      c("eta.F", "eta.r"),
+      .ev,
+      .pFR,
+      c("tcl", "tv", "tF", "trate", "eta.F", "eta.r"),
+      .t,
+      kind = "infusion"
+    )
+    # the same eta in both is declined, with the reason
+    .b <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- exp(tF + eta.F)
+      rate(cent) <- exp(trate + eta.F)
+    "
+    expect_match(.rxAdjointDoseTangents(.b, "eta.F", .tan, "infusion")$why, "the same eta")
+  })
 })

@@ -4010,7 +4010,7 @@ static inline void ssInfCompFind(rx_solving_options_ind *ind, int leadIxds, doub
   int w, c, w100, wI, w0;
   getWh(getEvid(ind, leadRaw), &w, &c, &w100, &wI, &w0);
   if (wI != EVIDF_MODEL_RATE_ON && wI != EVIDF_MODEL_DUR_ON) return;
-  _ssInfLeadNetZero = getIi(ind, ind->idose[leadIxds + 1]) < 0.0;
+  _ssInfLeadNetZero = rxIiNetZero(getIi(ind, ind->idose[leadIxds + 1]));
   bool anyNz = _ssInfLeadNetZero;
   double t0 = getAllTimes(ind, leadRaw);
   for (int k = 0; k + 1 < ind->ndoses; ++k) {
@@ -4025,7 +4025,7 @@ static inline void ssInfCompFind(rx_solving_options_ind *ind, int leadIxds, doub
     if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) continue;
     int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
     if (pos < 0 || offPos < 0) continue;
-    bool nz = getIi(ind, offRaw) < 0.0;
+    bool nz = rxIiNetZero(getIi(ind, offRaw));
     anyNz = anyNz || nz;
     _ssInfComp.push_back(ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), nz});
   }

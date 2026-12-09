@@ -3777,7 +3777,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
           bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) && tangentNetZero(curCmt - 1);
           bool fOnlyStop = splitKind == 1 && whIJ == EVIDF_INF_RATE && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
-          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : ii[j]);
+          bool fOnlyMdl = splitKind == 1 && (whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF) && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
+          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : fOnlyMdl ? -(double)(splitSrc + 1) : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
           cens2.push_back(cens[j]);
@@ -3878,6 +3879,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
       if (wIq == EVIDF_INF_RATE && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)splitInfusion[0];
+      if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF) && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)(splitInfusion[0] + 1);
     }
   }
   if (hasModeledRateDur && statePropSplit.size() > 0) {

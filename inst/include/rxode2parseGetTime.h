@@ -224,11 +224,17 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   int oldIdx = ind->idx;
   ind->idx = getDoseRecordIdx(ind, idx);
   double dur, rate, amt;
+  // the F-only copy of a modeled-rate infusion (an adjoint tangent for an eta in f(), ii <= -2, -(source compartment + 1)): its window is the
+  // source's, so f(), rate() and alag() are read for the source compartment
+  int oCmt = ind->cmt;
+  double iiS = getIi(ind, idx);
+  if (rxIiFOnly(iiS)) ind->cmt = (int)(-iiS + 0.5) - 2;
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
   rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->cmt = oCmt;
   if (rate > 0){
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rate);
@@ -328,6 +334,7 @@ static inline int modeledStopIgnored(rx_solving_options_ind *ind, int on) {
 static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int on,
                                         double tNow, int ncmt, int cmt) {
   if (cmt < 0 || cmt >= ncmt || !ind->on[cmt]) return 0.0;
+  if (rxIiFOnly(ind->ii[on + 1])) return 0.0;   // the F-only copy of a modeled-rate infusion runs no infusion
   double tOn = ind->timeThread[on];
   if (tOn > tNow && !isSameTime(tOn, tNow)) return 0.0;
   double tOff = ind->all_times[on + 1];
