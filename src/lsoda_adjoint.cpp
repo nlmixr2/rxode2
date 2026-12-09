@@ -885,8 +885,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int j = 0; j < ind->extraDoseN[0]; ++j) {
           int cur = -1 - j;
           if (isIgnoredExtraDose(ind, j) || fabs(getAllTimes(ind, cur) - Sg.t0) > 1e-8) continue;
-          int c = rk4sInfusionEventCmt(getEvid(ind, cur), nBase, true);
-          if (c < 0) continue;
+          // (a stop the ss solve keeps for itself is a rate-adjust record: any infusion flag counts here)
+          int _wh, c, _wh100, _whI, _wh0; getWh(getEvid(ind, cur), &_wh, &c, &_wh100, &_whI, &_wh0);
+          if (c < 0 || c >= nBase || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;
           double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
           double dR = Sg.infRate[c] - prev;
           if (dR != 0.0) { if (Sg.lagRate.empty()) rxAdjAssign(Sg.lagRate, nBase, 0.0); Sg.lagRate[c] = dR; }
