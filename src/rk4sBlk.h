@@ -16,10 +16,11 @@ struct rk4sBlkLay {
   int n = 0, nb = 0;
   bool on() const { return n > 0 && nb > 1; }
 };
-static inline rk4sBlkLay rk4sBlkDetect(int nBase) {
+static inline rk4sBlkLay rk4sBlkDetect(int nBase, bool sparse = false) {
   rk4sBlkLay l;
   // n = 2 stays dense: the block bookkeeping costs more than the n^2 products it saves
-  if (rxAdjBlkN >= 3 && rxAdjBlkNb > 1 && rxAdjBlkN * rxAdjBlkNb == nBase) { l.n = rxAdjBlkN; l.nb = rxAdjBlkNb; }
+  // (the companion-only route reads the pattern and shares its value slots: n = 2 is cheap there too)
+  if (rxAdjBlkN >= (sparse ? 2 : 3) && rxAdjBlkNb > 1 && rxAdjBlkN * rxAdjBlkNb == nBase) { l.n = rxAdjBlkN; l.nb = rxAdjBlkNb; }
   return l;
 }
 // the model's state names -> (n, nb): leading plain states, then whole blocks named
@@ -145,6 +146,9 @@ struct rk4sSpPat {
   int n = 0, nb = 0, np = 0, nJ = 0;
   std::vector<int> fxA, fxJ, fxK, cpRow, cpJ, cpK, cpB, fpRow, fpP, fpK, fpB;
 };
+// the companion's second-derivative entries (stiff methods): dJ/dtheta entry q = (i*nB + u)*np + p, dJ/dy entry
+// q = (i*nB + u)*nB + r, each with its slot k in the companion's second-derivative values (nH of them)
+struct rk4sSpTen { int nH = 0; std::vector<int> jpQ, jpK, jyQ, jyK; };
 // abar = J^T kb over the active blocks; mu += F_p^T kb  (same order of terms as rk4sBlkApply)
 static inline void rk4sBlkApplyJ(const rk4sSpPat &P, const double *Jv, const double *kb,
                                  const char *act, double *abar, double *mu) {

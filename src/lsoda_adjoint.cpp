@@ -2176,6 +2176,17 @@ bool rk4sSpBlkPattern(void *p, int n, int nb, int np, rk4sSpPat &P) {
   }
   return true;
 }
+// the second-derivative entries (dJ/dtheta, dJ/dy) as lhs-style indices with their value slots
+void rk4sSpTenGet(void *p, rk4sSpTen &T) {
+  const rk4sSpHold *h = (rk4sSpHold *)p;
+  T = rk4sSpTen();
+  for (const rk4sSpHold::Ten &e : h->ten) {
+    T.nH = std::max(T.nH, e.k + 1);
+    if (e.jp >= 0) { T.jpQ.push_back(e.jp - h->jpOff); T.jpK.push_back(e.k); }
+    if (e.jy >= 0) { T.jyQ.push_back(e.jy - h->jyOff); T.jyK.push_back(e.k); }
+  }
+}
+const double *rk4sSpHv(void *p) { return ((rk4sSpHold *)p)->sp.H2(); }
 // the stage Jacobian values (nJ) of the last companion call; the dense scatter off / on
 const double *rk4sSpJv(void *p) { return ((rk4sSpHold *)p)->sp.J(); }
 void rk4sSpSkipFill(void *p, bool on) { ((rk4sSpHold *)p)->skipFill = on; }
