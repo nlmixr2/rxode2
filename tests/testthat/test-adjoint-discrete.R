@@ -370,17 +370,7 @@ rxTest({
       method = "rk4s",
       cores = 1
     )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 (below) but NOT ss==2 or interior/multiple ss==1
-    expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(c(1, 2, 4)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
-      "steady-state"
-    )
+    # liblsodaadj covers single ss==1 (below) and ss==2 (test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
