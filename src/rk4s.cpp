@@ -9741,6 +9741,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rk4s_ss1Ev _e; _e.step = rec.nStep(); _e.cmt = _ssPendCmt; _e.amtRaw = _ssPendAmt; _e.ii = _ssPendIi;
           if (_e.step == 0 && !ssActive) {   // window start
             ssActive = true; ssCmt = _ssPendCmt; ssAmt = _ssPendAmt; ssIi = _ssPendIi; ssLag = _adjSSbolusLag;
+            if (ssLag >= 0.0 && _adjSSOverIi > 0) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }   // a lag over ii: pushed doses
             if (ssLag >= 0.0) { _e.lag = ssLag; _e.lagCmt = _ssPendCmt; _e.lagAmtRaw = _ssPendAmt; }
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
@@ -9762,6 +9763,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             ssActive = true; ssInf = true; ssInfCmt = _adjSSinfCmt;
             ssInfDur = _adjSSinfDur; ssInfDur2 = _adjSSinfDur2; ssInfRate = _adjSSinfRate; ssInfRate2 = _adjSSinfRate2;
             ssInfLag = _adjSSinfLag;
+            if (ssInfLag >= 0.0 && _adjSSOverIi > 0) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }
             if (ssInfLag >= 0.0) { _e.lag = ssInfLag; _e.lagCmt = _adjSSinfCmt; _e.lagAmtRaw = 0.0; }
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
@@ -9856,7 +9858,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // a LAGGED infusion: from the record's state the infusion runs on [lag, lag + dur) of each period (and on [0, lag + dur - ii) from
       // the earlier dose when that passes ii); record the phases with a hook at each start / stop (the lag moves them)
       const double ii = ssInfDur + ssInfDur2, eps = 1e-12 * std::max(1.0, ii);
-      if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || op->adjDfOff >= 0 || ssInfCmt < 0 || ssInfCmt >= op->adjNbase) {
+      bool fMoves = false;   // a modeled F of the dosed compartment moves the stop (fixed rate) or the rate (fixed dur)
+      if (op->adjDfOff >= 0 && ssInfCmt >= 0 && ssInfCmt < op->adjNbase) {
+        std::vector<double> yv(eff, 0.0); for (int j = 0; j < op->adjNbase; ++j) yv[j] = ssTrough[j];
+        calc_lhs(neq[1], ssRec.ssT, yv.data(), ind->lhs);
+        for (int p = 0; p < op->adjNp; ++p) fMoves = fMoves || ind->lhs[op->adjDfOff + ssInfCmt * op->adjNp + p] != 0.0;
+      }
+      if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || fMoves || ssInfCmt < 0 || ssInfCmt >= op->adjNbase) {
         rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; ssActive = false;
       } else {
         double tS = ssInfLag + ssInfDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
