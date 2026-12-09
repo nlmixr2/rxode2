@@ -53,7 +53,11 @@
       }
     }
   }
-  .act <- .st[vapply(.st, function(.c) length(.dose[[.c]]$dF) + length(.dose[[.c]]$dL) + length(.dose[[.c]]$rd) > 0L, logical(1))]
+  .act <- .st[vapply(
+    .st,
+    function(.c) length(.dose[[.c]]$dF) + length(.dose[[.c]]$dL) + length(.dose[[.c]]$rd) > 0L,
+    logical(1)
+  )]
   if (length(.act) == 0L) {
     return(list(lines = character(0), why = NULL))
   }
@@ -80,7 +84,10 @@
       return(.no("an eta in the lag of an infusion"))
     }
     for (.s in .st) {
-      if (length(.x$dF) && (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_")))))) {
+      if (
+        length(.x$dF) &&
+          (length(.dep(.get(paste0("rx_dur_", .s, "_")))) || length(.dep(.get(paste0("rx_rate_", .s, "_")))))
+      ) {
         return(.no("an eta in the bioavailability and in the rate or duration of an infusion"))
       }
     }
@@ -110,9 +117,19 @@
       }
       .tg <- c(.tg, .t)
       if (.x$rd$w == "rate") {
-        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(.F * .ek / .x$rd$e)), sprintf("rate(%s)=%s", .t, .fromSE(.ek)), sprintf("dur(%s)=1", .t))
+        .lines <- c(
+          .lines,
+          sprintf("f(%s)=%s", .t, .fromSE(.F * .ek / .x$rd$e)),
+          sprintf("rate(%s)=%s", .t, .fromSE(.ek)),
+          sprintf("dur(%s)=1", .t)
+        )
       } else {
-        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(-.F * .ek / .x$rd$e)), sprintf("dur(%s)=%s", .t, .fromSE(.x$rd$e)), sprintf("rate(%s)=1", .t))
+        .lines <- c(
+          .lines,
+          sprintf("f(%s)=%s", .t, .fromSE(-.F * .ek / .x$rd$e)),
+          sprintf("dur(%s)=%s", .t, .fromSE(.x$rd$e)),
+          sprintf("rate(%s)=1", .t)
+        )
       }
     }
     return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
