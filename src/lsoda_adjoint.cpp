@@ -1475,8 +1475,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       c_dydt(neq2, lag, y0.data(), fq.data());
       y0[ssBCmt] += getAmt(ind, ind->id, ssBCmt, ssBAmt, lag, y0.data());
       c_dydt(neq2, lag, y0.data(), fp2.data());
-      lagFd.assign(nBase, 0.0); for (int j = 0; j < nBase; ++j) lagFd[j] = fp2[j] - fq[j];
-      lagHookStep.assign(1, lagStep);
+      rxMemAssign(adjointSweep, lagFd, nBase, 0.0); for (int j = 0; j < nBase; ++j) lagFd[j] = fp2[j] - fq[j];
+      rxMemAssign(adjointSweep, lagHookStep, 1, lagStep);
       rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), lag, _lsSsBolusIi, &lsSsRec, ssScr);
       recorded = true;
     } else if (_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0) {
@@ -1508,7 +1508,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (evs[e].first > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
           rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, evs[e].first, &lsSsRec, ssScr); t = evs[e].first; }
         lagHookStep.push_back(lsSsRec.nStep());
-        lagFd.resize(lagFd.size() + nBase, 0.0); lagFd[lagFd.size() - nBase + _lsSsCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
+        rxMemResize(adjointSweep, lagFd, lagFd.size() + nBase, 0.0); lagFd[lagFd.size() - nBase + _lsSsCmt] = evs[e].second;   // f(after) - f(before) = dR e_c
         cur += evs[e].second;
       }
       if (ii > t + eps) { ind->InfusionRate[_lsSsCmt] = cur;
