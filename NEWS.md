@@ -3,6 +3,12 @@
 ## New features
 
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
+- `etTrans()` records the mean and standard deviation of the observations per
+  subject, overall and per endpoint (computed by Welford's method while the
+  dataset is built), and the new developer function `rxSparseRich()` uses them
+  to label the dataset and each endpoint as `"sparse"`, `"mixed"` or `"rich"`
+  so estimation methods such as SAEM can choose their defaults from the
+  sampling design.
 - The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
   sensitivities for a subset of the first-order directions, each unordered pair stored once),
