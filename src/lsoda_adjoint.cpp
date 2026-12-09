@@ -966,7 +966,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (c < 0 || c >= nBase || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;
           double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
           double dR = Sg.infRate[c] - prev;
-          if (dR != 0.0) { if (Sg.lagRate.empty()) rxAdjAssign(Sg.lagRate, nBase, 0.0); Sg.lagRate[c] = dR; }
+          if (dR != 0.0) { if (Sg.lagRate.empty()) { rxAdjAssign(Sg.lagRate, nBase, 0.0); rxAdjAssign(Sg.lagRec, nBase, -1.0); } Sg.lagRate[c] = dR; }
         }
       }
     // a fixed-dur window still open when the solve ends (its stop lies past the
@@ -2037,7 +2037,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDlagOff >= 0 && !Sg.lagRate.empty()) {
         for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0) {
           lsAdjEv Er{0, c, 1.0, 0.0, 0.0};
-          Er.rec = (int)Sg.lagRec[c];
+          Er.rec = Sg.lagRec.empty() ? -1 : (int)Sg.lagRec[c];   // (-1: no record known: the segment's)
           const double *dlag = lsAdjLagDual(Er, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
           for (int p = 0; p < np; ++p) mu[p] += -Sg.lagRate[c] * dlag[c * np + p] * wSeed[c];
         } }
