@@ -567,6 +567,19 @@
 
 ## Bug fixes
 
+- Forward event sensitivities now follow a modeled `f()` through a modeled `alag()` when
+  `f()` reads a covariate that is interpolated linearly: the lag moves the arrival time, and
+  with it the covariate value `f()` reads, so the lag column carries the covariate's slope.
+  An explicit `t` in `f()` was already handled; a step covariate (`locf`, `nocb`) has no such
+  term.  The sensitivities of a modeled `rate()` or `dur()` kept at the dose read the
+  covariates of the dose record when the infusion stops (a `nocb` covariate read the stop
+  record's own value), so every column now matches a solve with `rateAtDoseTime = TRUE` /
+  `durAtDoseTime = TRUE`.
+- A solve of a model with forward event sensitivities keeps a modeled `rate()`/`dur()` at the value
+  read at the dose, while the same model solved without them re-reads it at each data record
+  (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the
+  value can change during an infusion.  That is now a warning (once), and the adjoint's error
+  message no longer suggests forward sensitivities as the way around it.
 - Forward event sensitivities of a modeled `f()` now read the covariates the way
   `f()` itself does, at the time the dose arrives.  With a modeled `alag()` and a
   covariate that changes between the dose record and the arrival

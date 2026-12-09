@@ -2245,26 +2245,24 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   )
 }
 
-#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
-#'
-#' Called for an expanded adjoint model solved with an adjoint method.
+#' The modeled kinds a solve re-reads that can change during an infusion
 #'
 #' @param object the model
 #' @param events the event data
 #' @param ctl the solving control
-#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
-#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
-#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @return the kinds (`"dur"`, `"rate"`) the data request, the solve re-reads
+#'   (`durAtDoseTime = FALSE` / `rateAtDoseTime = FALSE`) and whose value can
+#'   change during an infusion; `character(0)` for none
 #' @noRd
 #' @author Matthew L. Fidler
-.rxAdjointAssertReread <- function(object, events, ctl) {
+.rxRereadBadKinds <- function(object, events, ctl) {
   # all = TRUE keeps the covariates an imported event table hides but solves with
   .evDf <- tryCatch(
     if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events),
     error = function(e) NULL
   )
   if (is.null(.evDf)) {
-    return(invisible(NULL))
+    return(character(0))
   }
   # event columns are matched without case, as etTrans() does
   .col <- function(.nm, .def) {
@@ -2286,9 +2284,25 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .rate == -1)) "rate"
   )
   if (length(.kinds) == 0L) {
-    return(invisible(NULL))
+    return(character(0))
   }
-  .bad <- .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+  .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+}
+
+#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
+#'
+#' Called for an expanded adjoint model solved with an adjoint method.
+#'
+#' @param object the model
+#' @param events the event data
+#' @param ctl the solving control
+#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
+#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
+#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @noRd
+#' @author Matthew L. Fidler
+.rxAdjointAssertReread <- function(object, events, ctl) {
+  .bad <- .rxRereadBadKinds(object, events, ctl)
   if (length(.bad) > 0L) {
     stop(
       sprintf(
@@ -2296,9 +2310,44 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
           "adjoint sensitivities do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
           "that does) while %s re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s, or for forward sensitivities ",
-          "build the model with rxode2(model, calcSens = <parameters>) and solve it ",
-          "with a non-adjoint method"
+          "adjoint reads it at the dose; set %s (forward sensitivities also keep ",
+          "it at the dose, see rxControl())"
+        ),
+        paste(.bad, collapse = "() and "),
+        paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),
+        paste0(.bad, "AtDoseTime = TRUE", collapse = " and ")
+      ),
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
+.rxEsRereadWarned <- new.env(parent = emptyenv())
+
+#' Warn once that forward event sensitivities keep a modeled dur()/rate() at the dose
+#'
+#' The forward event sensitivities (and the states of the solve that carries
+#' them) keep a modeled `dur()`/`rate()` at the value read at the dose, while a
+#' solve without them re-reads it at each data record (`durAtDoseTime = FALSE` /
+#' `rateAtDoseTime = FALSE`, the defaults), so the two solves differ when the
+#' value can change during the infusion.
+#'
+#' @inheritParams .rxAdjointAssertReread
+#' @return `NULL`, invisibly
+#' @noRd
+.rxEventSensWarnReread <- function(object, events, ctl) {
+  .bad <- tryCatch(.rxRereadBadKinds(object, events, ctl), error = function(e) character(0))
+  if (length(.bad) > 0L && is.null(.rxEsRereadWarned$done)) {
+    .rxEsRereadWarned$done <- TRUE
+    warning(
+      sprintf(
+        paste0(
+          "forward event sensitivities keep a modeled %s() at the value read at the dose, ",
+          "but a solve with %s re-reads it at each data record and it can change during ",
+          "an infusion (it reads time, a state, newind, a covariate or a statement that does): ",
+          "the states of this solve differ from the same model solved without sensitivities; ",
+          "set %s in both to compare (shown once)"
         ),
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),

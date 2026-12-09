@@ -1177,8 +1177,10 @@
 #'   `nonmem = TRUE` the rate read with a record applies to the interval it
 #'   ends.  A re-read rate changes the rate and moves the end of the infusion
 #'   so the dose amount is kept.  Steady-state doses, doses added while
-#'   solving and event sensitivities always keep the rate of the dose.  The
-#'   adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+#'   solving and event sensitivities always keep the rate of the dose (a solve
+#'   of a model with forward sensitivities then differs from the same model
+#'   without them, and warns once, when the rate can change during an
+#'   infusion).  The adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
 #'   rate can change (it reads time, a state, `newind`, a covariate or a statement
 #'   that does) and the data request a modeled rate, unless `rateAtDoseTime = TRUE`.
 #'
@@ -4400,6 +4402,12 @@ rxSolve.default <- function(
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
   ) {
     .rxAdjointAssertReread(object, events, .ctl)
+  } else if (
+    .ctl$method < 200L &&
+      isTRUE(tryCatch(!is.null(object$eventSensInfo), error = function(e) FALSE))
+  ) {
+    # forward event sensitivities keep a modeled dur()/rate() at the dose
+    .rxEventSensWarnReread(object, events, .ctl)
   }
   # liblsodaadj (202) is the exact discrete adjoint of liblsoda's Nordsieck
   # multistep map (variable order/step, Adams<->BDF switch, and interior events --
