@@ -1209,7 +1209,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (st.dOrder == -1) { double *drop = cA + (size_t)(nq + 1) * nT; for (int c = 0; c < nT; ++c) drop[c] = 0.0; }
     }
     // UPDATE^T
-    for (int j = 1; j <= nq + 1; ++j) { const double *lamj = cA + (size_t)j * nT; const double ej = st.el[j]; for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c]; }
+    for (int j = 1; j <= nq + 1; ++j) {
+      const double *__restrict__ lamj = cA + (size_t)j * nT; double *__restrict__ aCj = aC; const double ej = st.el[j];
+      #pragma omp simd
+      for (int c = 0; c < nT; ++c) aCj[c] += ej * lamj[c];
+    }
     for (int k = 0; k < nSet; ++k) {
       const int na = (int)actS[k].size(); const int *ac = actS[k].data(); const std::vector<int> &bk = bkS[k]; std::vector<double> &mu = muS[k];
       double *lam = cA + off[k];
@@ -1246,9 +1250,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     prCur = NULL; knRows = NULL; wStore = NULL;
     // PREDICT^T (the Pascal matrix), rows j .. nq into j + 1 .. nq + 1 at once, highest first
-    for (int j = 1; j <= nq; ++j) {
-      const double *src = cA + (size_t)j * nT; double *dst = cA + (size_t)(j + 1) * nT;
-      for (long t = (long)(nq - j + 1) * nT - 1; t >= 0; --t) dst[t] += src[t];
+    // (row by row, highest first; within a row the columns are independent and the two rows do not overlap, so the
+    // column loop vectorizes: the same additions per entry as one descending loop over the rows)
+    for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
+      const double *__restrict__ src = cA + (size_t)i1 * nT; double *__restrict__ dst = cA + (size_t)(i1 + 1) * nT;
+      #pragma omp simd
+      for (int c = 0; c < nT; ++c) dst[c] += src[c];
     }
     // BRIDGE^T
     const double hPrevEnd = (n == LSg[st.seg].stepBegin) ? LSg[st.seg].h0 : LSs[n - 1].hNext;
