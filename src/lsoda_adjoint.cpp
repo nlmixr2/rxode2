@@ -1487,7 +1487,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // the amount that lands reads a covariate that is interpolated where it lands, which the lag moves: its composite
     // second and third derivatives need the covariate's time derivatives of the companion's bioavailability rows
     // (not formed): no rows, not wrong ones
-    if (E.amtFt != 0.0) return false;
+    if (lsCovMoves && pr.eF1 > pr.eF0) {
+      std::vector<double> ye(eff, 0.0);
+      std::copy(yP, yP + nBase, ye.begin());
+      if (lsAdjDoseAmtFt(ind, E.ni, E.cmt, E.amt, t, ye.data()) != 0.0) return false;
+    }
     if (nEv <= 0) return false;   // (an event of another kind at this time: the states between the events are not recorded)
     // the state before the bundle of events at this time (nEv boluses into this compartment: they land together and
     // add up, so they move as one): the first record at this time
@@ -2051,7 +2055,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (bd.n > 1) {   // boluses into one compartment landing together (a lag time moves them as one)
           if (k != bd.last) continue;   // (done with the last of them, the first met here)
           for (size_t m = 0; m < Sg.ev.size(); ++m) dosePair(Sg.ev[m], Sg.t0, Sg.y0.data(), wSeed.data(), prow);
-          lsAdjEv Es = E; Es.amt = bd.amt; Es.amtFt = bd.amtFt;
+          lsAdjEv Es = E; Es.amt = bd.amt;
           if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(Es, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), bd.n, wSeed.data(), prow)) prBad = spBad = true;
           for (size_t m = 0; m < Sg.ev.size(); ++m) {
             const lsAdjEv &Em = Sg.ev[m]; const int c = Em.cmt;
@@ -2345,7 +2349,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (bd.n > 1) {   // boluses into one compartment landing together (a lag time moves them as one)
         if (e != bd.last) continue;
         for (size_t m = 0; m < O.evAt.size(); ++m) dosePair(O.evAt[m], ti, out, wSeed.data(), prow);
-        lsAdjEv Es = E; Es.amt = bd.amt; Es.amtFt = bd.amtFt;
+        lsAdjEv Es = E; Es.amt = bd.amt;
         if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(Es, ti, out, NULL, bd.n, wSeed.data(), prow)) prBad = spBad = true;
         for (size_t m = 0; m < O.evAt.size(); ++m) {
           const lsAdjEv &Em = O.evAt[m]; const int c = Em.cmt;

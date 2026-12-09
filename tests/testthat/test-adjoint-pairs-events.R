@@ -548,6 +548,91 @@ rxTest({
     # the other piecewise constant interpolation; a covariate that is not piecewise constant is refused (NA rows)
     .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "nocb"))
     .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "midpoint"))
-    expect_true(all(is.na(suppressWarnings(.run(.M, .p3, .ev, covsInterpolation = "linear")$pair[[1]]))))
+    # an interpolated covariate (linear): the lag's second time derivative gains the right-hand side's time derivative
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "linear"))
+    # ... but not an amount that lands (f() reads it where the lag moves the landing): NA rows, not numbers
+    .Mfl <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)*(1+0.05*WT)"))
+    expect_true(all(is.na(suppressWarnings(.run(.Mfl, .p3, .ev, covsInterpolation = "linear")$pair[[1]]))))
+  })
+  test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
+    skip_on_cran()
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .fOld <- .f
+    on.exit({
+      .f <<- .fOld
+      .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+    })
+    # clearance scaled by the covariate: the right-hand side depends on time at a fixed state
+    .f[["central"]] <<- "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1+0.01*WT)*central*(1 + central/(50 + central))"
+    .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .ex1 <- sprintf("alag(depot) = %s*(1+0.05*WT)", .lag)
+    .M <- .mk(.ex1)
+    .fw1 <- rxode2(.base(.ex1), calcSens = .eta)
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .ev$WT <- 60 + 3 * .ev$time
+    .r <- .run(.M, .p3, .ev, covsInterpolation = "locf")
+    .expectPairs(.r)
+    # the forward model's third order refuses a linear covariate in the right-hand side: the reference is the second
+    # derivative of the first-order forward model's x and tangents, by central differences in the directions
+    .e <- as.data.frame(.ev)
+    .nz <- length(.M$zn)
+    .obi <- split(.e$evid == 0, .e$id)
+    set.seed(7)
+    .cv <- list(lapply(.obi, function(.o) {
+      cbind(matrix(rnorm(sum(.o) * .nz), sum(.o), .nz), matrix(0, sum(.o), length(rxModelVars(.M$fw)$state) - .nz))
+    }))
+    .rl <- .rxAdjointSeeded(
+      .M$fw,
+      .p3,
+      .ev,
+      NULL,
+      0L,
+      method = "liblsodaadj",
+      atol = 1e-11,
+      rtol = 1e-11,
+      atolSens = 1e-11,
+      rtolSens = 1e-11,
+      passes = list(.cv),
+      jac = .M$jac,
+      pairs = list(
+        tan = .M$tan,
+        par = seq_along(.eta) - 1L,
+        all = TRUE,
+        outSeed = list(list(lapply(.obi, function(.o) matrix(0, sum(.o), 1))))
+      ),
+      allBase = TRUE,
+      covsInterpolation = "linear"
+    )
+    expect_true(all(is.finite(.rl$pairK[[1]][[1]])))
+    .h <- 2e-3
+    for (.i in 1:3) {
+      .ei <- .e[.e$id == .i, ]
+      .ot <- .ei$time[.ei$evid == 0]
+      .z <- function(da, db) {
+        .q <- .p3[.i, , drop = FALSE]
+        .q$eka <- .q$eka + da
+        .q$ecl <- .q$ecl + db
+        .s <- as.data.frame(rxSolve(
+          .fw1,
+          .q,
+          .ei,
+          atol = 1e-13,
+          rtol = 1e-13,
+          atolSens = 1e-13,
+          rtolSens = 1e-13,
+          covsInterpolation = "linear"
+        ))
+        as.matrix(.s[match(.ot, .s$time), .M$zn])
+      }
+      .f0 <- .z(0, 0)
+      .d2 <- list(
+        (-.z(2 * .h, 0) + 16 * .z(.h, 0) - 30 * .f0 + 16 * .z(-.h, 0) - .z(-2 * .h, 0)) / (12 * .h^2),
+        (.z(.h, .h) - .z(.h, -.h) - .z(-.h, .h) + .z(-.h, -.h)) / (4 * .h^2),
+        (-.z(0, 2 * .h) + 16 * .z(0, .h) - 30 * .f0 + 16 * .z(0, -.h) - .z(0, -2 * .h)) / (12 * .h^2)
+      )
+      .cvi <- .cv[[1]][[.i]][, seq_len(.nz), drop = FALSE]
+      .ref <- vapply(.d2, function(d) sum(.cvi * d), 0)
+      expect_lt(max(abs(.rl$pairK[[1]][[1]][.i, ] - .ref)) / max(abs(.ref)), 1e-4)
+    }
   })
 })
