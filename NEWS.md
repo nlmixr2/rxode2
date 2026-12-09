@@ -567,6 +567,11 @@
 
 ## Bug fixes
 
+- `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
+  modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
+  compartments tied at one time were sorted apart on the second translation, so the solve
+  stopped with "end of a modeled duration infusion is not preceded by its start" (#2188).
+
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are
