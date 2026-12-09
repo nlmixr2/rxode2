@@ -334,3 +334,65 @@ etTrans <- function(
     addlDropPastObs
   )
 }
+
+# "sparse", "mixed" or "rich" from the mean and sd of observations per subject
+.rxSparseRichType <- function(mean, sd, sparse) {
+  as.character(ifelse(
+    mean < sparse,
+    "sparse",
+    ifelse(mean - sd < sparse, "mixed", "rich")
+  ))
+}
+
+#' Classify a translated dataset as sparse or rich sampling
+#'
+#' Uses the mean and standard deviation of the observations (`evid=0`
+#' records) per subject, accumulated by Welford's method while [etTrans()]
+#' builds the dataset, to label the design overall and per endpoint
+#' (observation compartment): `"sparse"` when the mean is below `sparse`,
+#' `"mixed"` when the mean is at least `sparse` but the mean minus one
+#' standard deviation is not (a sizable share of subjects are sparsely
+#' sampled), and `"rich"` otherwise.  An endpoint counts only the subjects
+#' with at least one of its observations.  Estimation methods (eg the number
+#' of SAEM chains) can use it to pick their defaults.
+#'
+#' @param x translated dataset from [etTrans()]
+#' @param sparse mean number of observations per subject below which the
+#'   data are sparse
+#' @return list with the overall `nid` (subjects counted), `mean` and `sd`
+#'   of the observations per subject and `type` (`"sparse"`, `"mixed"` or
+#'   `"rich"`), and `endpoint`, a data frame with the same columns per
+#'   endpoint plus its name (`endpoint`) and compartment number (`cmt`)
+#' @family Developer API
+#' @author Matthew L. Fidler
+#' @export
+rxSparseRich <- function(x, sparse = 4) {
+  checkmate::assertNumber(sparse, lower = 0, finite = TRUE)
+  if (!inherits(x, "rxEtTran")) {
+    stop("'x' must be a translated dataset from 'etTrans()'", call. = FALSE)
+  }
+  .lst <- attr(class(x), ".rxode2.lst")
+  .mean <- .lst$nobsMean
+  .sd <- .lst$nobsSd
+  .cmt <- .lst$nobsCmt
+  .nid <- .lst$nobsN
+  if (is.null(.mean) || is.null(.sd) || is.null(.cmt) || is.null(.nid)) {
+    stop("'x' was translated without observation-density information", call. = FALSE)
+  }
+  .endpoint <- data.frame(
+    endpoint = .cmt$endpoint,
+    cmt = .cmt$cmt,
+    nid = as.integer(round(.cmt$nid)),
+    mean = .cmt$mean,
+    sd = .cmt$sd,
+    type = .rxSparseRichType(.cmt$mean, .cmt$sd, sparse),
+    stringsAsFactors = FALSE
+  )
+  list(
+    nid = as.integer(round(.nid)),
+    mean = .mean,
+    sd = .sd,
+    type = .rxSparseRichType(.mean, .sd, sparse),
+    endpoint = .endpoint
+  )
+}
