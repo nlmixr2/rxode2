@@ -611,6 +611,8 @@ double *getIndSolveLast2(rx_solving_options_ind* ind);
 void setIndSolveLast2(rx_solving_options_ind* ind, double* solveLast2);
 
 SEXP _rxTestThreadIdSlots(SEXP ptrs);
+SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par);
+SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub);
 SEXP _rxTestDfWalkSlots(SEXP ptrs, SEXP doDose);
 SEXP _rxTestDfKeepSlots(SEXP ptrs, SEXP doDose, SEXP lvlName);
 SEXP _rxTestDfRefusedSlot(SEXP ptrs);
@@ -1163,6 +1165,8 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_powerLDL", (DL_FUNC) &_rxode2_powerLDL, 6},
     {"_rxode2_rxode2Ptr", (DL_FUNC) &_rxode2_rxode2Ptr, 0},
     {"_rxTestThreadIdSlots", (DL_FUNC) &_rxTestThreadIdSlots, 1},
+    {"_rxTestAdjCheckSet", (DL_FUNC) &_rxTestAdjCheckSet, 3},
+    {"_rxTestAdjCheckStat", (DL_FUNC) &_rxTestAdjCheckStat, 2},
     {"_rxTestDfWalkSlots", (DL_FUNC) &_rxTestDfWalkSlots, 2},
     {"_rxTestDfKeepSlots", (DL_FUNC) &_rxTestDfKeepSlots, 3},
     {"_rxTestDfRefusedSlot", (DL_FUNC) &_rxTestDfRefusedSlot, 1},
