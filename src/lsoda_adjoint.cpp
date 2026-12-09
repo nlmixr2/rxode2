@@ -2113,7 +2113,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   }
 }
 
-extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis) {
+extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_lls, t_dydt c_dydt, t_update_inis u_inis) {
   rx_solving_options *op = rx->op;
   struct lsoda_opt_t opt = {0};
   opt.ixpr = 0;
@@ -2122,7 +2122,8 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt c_dydt, t_upda
   opt.mxstep = op->mxstep; opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN; opt.mxords = op->MXORDS;
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
-  ind_liblsodaadj_0(rx, op, opt, solveid, dydt_liblsoda, c_dydt, u_inis);
+  // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
+  ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
 }
 
 extern "C" void par_liblsodaadj(rx_solve *rx) {
@@ -2160,7 +2161,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
       // rx->ordId walks positions (sortIds); the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);
+      ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);   // par_*: the installed model
       if (displayProgress) {
 #pragma omp critical
         cur++;
