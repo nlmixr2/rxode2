@@ -1944,9 +1944,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (size_t k = 0; k < xs.size(); ++k) { for (int o = 0; o < nObsRec; ++o) cvU[k][(size_t)o * nBase + xs[k]] = 1.0; cvP[k] = cvU[k].data(); }
       std::vector<double> g2(xs.size() * (size_t)np, 0.0);
       double *rowSave = lsPc.row; lsPc.row = NULL;   // the check's sweeps carry no pair rows
-      const double *osSave = lsPc.oseed; lsPc.oseed = NULL;   // and only their own unit seeds, not the pass's output seeds
       runSets(obsI, cvP, g2.data());
-      lsPc.row = rowSave; lsPc.oseed = osSave;
+      lsPc.row = rowSave;
       std::vector<double> A((size_t)nE * xs.size(), 0.0), F((size_t)nE * xs.size(), 0.0);
       for (int i = 0; i < ind->n_all_times; ++i) {
         if (getEvid(ind, ind->ix[i]) != 0) continue;
