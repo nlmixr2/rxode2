@@ -117,14 +117,6 @@
       }
       return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
     }
-    # the same eta in the bioavailability and in the rate or duration needs the stop jump A F_k - (infused amount) with F_k next to the
-    # infusion of the copy: a second expression per copy that the engine does not carry; different etas are separate tangent states
-    for (.s in .st) {
-      .dr <- unique(c(.dep(.get(paste0("rx_dur_", .s, "_"))), .dep(.get(paste0("rx_rate_", .s, "_")))))
-      if (length(intersect(.x$dF, .dr))) {
-        return(.no("the same eta in the bioavailability and in the rate or duration of an infusion"))
-      }
-    }
   }
   .F <- if (inherits(.x$f, "Basic")) .x$f else .one
   if (kind == "infusion" && length(.x$rd)) {
@@ -145,6 +137,16 @@
         return(.no("a tangent state of the dose jump is not in the model"))
       }
       .ek <- .d(.x$rd$e, .k)
+      if (!.rxSEisZero(.ek) && .k %in% .x$dF) {
+        # the same eta in the bioavailability and in the rate or duration: the window is the source's, the copy infuses at r_T over it and
+        # at the stop gets the bolus f(T) A less what it infused (f(T) = F_k).  A modeled rate: r_T = R_k (absolute).  A modeled duration D:
+        # F A / D on the window moves by (A F_k - F A D_k / D) / D, so r_T = (F_k - F D_k / D) / D per unit amount.
+        .Fk <- .d(.F, .k)
+        .tg <- c(.tg, .t)
+        .rT <- if (.x$rd$w == "rate") .ek else (.Fk - .F * .ek / .x$rd$e) / .x$rd$e
+        .lines <- c(.lines, sprintf("f(%s)=%s", .t, .fromSE(.Fk)), sprintf("rate(%s)=%s", .t, .fromSE(.rT)))
+        next
+      }
       if (.rxSEisZero(.ek)) {
         # an eta in the bioavailability only: a modeled rate moves the stop with F (the copy is a bolus at the stop, f() only, the window is
         # the source's); a modeled duration keeps the window, so F scales the infusion

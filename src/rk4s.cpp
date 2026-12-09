@@ -9680,7 +9680,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         int _evCur = getEvid(ind, ind->ix[i]);
         if (!isObs(_evCur) && _evCur != 3) {
           int _wh, _c, _wh100, _wI, _w0; getWh(_evCur, &_wh, &_c, &_wh100, &_wI, &_w0);
-          if ((_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_RATE_OFF) && rxIiFOnly(getIi(ind, ind->ix[i]))) {
+          if ((_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_RATE_OFF || _wI == EVIDF_MODEL_DUR_ON || _wI == EVIDF_MODEL_DUR_OFF) && rxIiFOnly(getIi(ind, ind->ix[i]))) {
             // the F-only copy of a modeled-rate infusion: no one-step term for its moving stop yet
             rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
           }

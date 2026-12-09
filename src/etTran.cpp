@@ -1861,6 +1861,17 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     CharacterVector nmS = statePropSplit.attr("names");
     return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
   };
+  // an adjoint tangent copy of a MODELED infusion for an eta in the bioavailability: rx_as_*, declares f() and no alag() or dur() (rate() optional).
+  // Its window is the source's (the stop moves with the source's f, rate or dur); at the stop it gets the bolus f(T) A less what its own rate()
+  // infused (rate() per unit amount for a modeled duration).  The mark is ii = -(source + 1), minus another 1000 when it declares rate().
+  auto tangentWinMark = [&](int cmt0, int src1) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return 0.0;
+    if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 16))) return 0.0;
+    if (!statePropSplit.hasAttribute("names")) return 0.0;
+    CharacterVector nmS = statePropSplit.attr("names");
+    if (!(cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0)) return 0.0;
+    return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0));
+  };
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
     // a shallow copy of the class, which holds the translation's list: the
@@ -3777,8 +3788,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
           bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) && tangentNetZero(curCmt - 1);
           bool fOnlyStop = splitKind == 1 && whIJ == EVIDF_INF_RATE && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
-          bool fOnlyMdl = splitKind == 1 && (whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF) && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
-          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : fOnlyMdl ? -(double)(splitSrc + 1) : ii[j]);
+          bool mdlRow = splitKind == 1 && wh0J == EVID0_REGULAR && (whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF ||
+                                                                        whIJ == EVIDF_MODEL_DUR_ON || whIJ == EVIDF_MODEL_DUR_OFF);
+          double winMark = mdlRow ? tangentWinMark(curCmt - 1, splitSrc) : 0.0;
+          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : winMark != 0.0 ? winMark : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
           cens2.push_back(cens[j]);
@@ -3879,7 +3892,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
       if (wIq == EVIDF_INF_RATE && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)splitInfusion[0];
-      if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF) && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)(splitInfusion[0] + 1);
+      if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
+          w0q == EVID0_REGULAR) {
+        double wm = tangentWinMark(cq, splitInfusion[0]);
+        if (wm != 0.0) ii[j] = wm;
+      }
     }
   }
   if (hasModeledRateDur && statePropSplit.size() > 0) {

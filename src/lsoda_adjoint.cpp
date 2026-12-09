@@ -79,7 +79,7 @@ struct lsAdjSeg {
   rxAdjHeapVec infDurMult, infDfMult, offFac, offDfFac;
   rxAdjHeapVec infRate;  // InfusionRate[0..nBase) at segment start
   rxAdjHeapVec stopAmt, stopRaw, offR;   // a net-zero tangent infusion stops here: the state jump -F*amt and -amt per cmt, the window's rate
-  rxAdjHeapVec moveAmt, moveD0, moveCR, moveSrc;   // the stop-only copy of a fixed-rate window (an eta in f()) stops here: its bolus f(T) amt per cmt, the window length D0 and
+  rxAdjHeapVec moveAmt, moveD0, moveCR, moveSrc, moveW;   // the stop-only copy of a fixed-rate window (an eta in f()) stops here: its bolus f(T) amt per cmt, the window length D0 and
                                            // the compartment whose f() moves the stop: mu -= (lam^T J[:,T]) bolus (D0 dF[src]/dp + CR dR[src]/dp)
   rxAdjHeapVec lagRate;  // rate change per cmt from a lagged infusion start/stop
                                 // opening this segment -> mu += -dR*dlag/dp*lam[cmt].
@@ -783,7 +783,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       {
         // the stop of the F-only copy of a modeled-rate infusion (an eta in f()): a bolus f(T) amt at the stop (the start does nothing)
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-        if (_whI == EVIDF_MODEL_RATE_OFF && _cmt >= 0 && _cmt < nBase && rxIiFOnly(getIi(ind, ind->ix[i]))) {
+        if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmt >= 0 && _cmt < nBase && rxIiFOnly(getIi(ind, ind->ix[i]))) {
           double amt = getDoseM1(ind, ind->ix[i]);
           int ni = 2 - (i == _first);
           evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
@@ -950,7 +950,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         _whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON ||
         _whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) hasInfusion = true;
     if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && _cmt >= 0 && _cmt < nBase && op->adjDrateOff >= 0 &&
-        !rxIiFOnly(getIi(ind, ind->ix[i]))) {
+        rxIiFOnly(getIi(ind, ind->ix[i]))) {
+      // the copy over the source's window with an infusion of its own (rate(T)): the forcing dr_T/dp over the window (a modeled duration's
+      // rate is per unit raw amount); the window's end and the stop terms come from the move records below
+      if (rxIiHasRate(getIi(ind, ind->ix[i])) && ind->ix[i] + 1 < ind->n_all_times) {
+        double tOn = ind->timeThread[ind->ix[i]], tOff = ind->timeThread[ind->ix[i] + 1];
+        double durMult = (_whI == EVIDF_MODEL_DUR_ON) ? getDose(ind, ind->ix[i]) : 1.0;
+        for (size_t sg = 0; sg < LSg.size(); ++sg)
+          if (LSg[sg].t0 >= tOn - 1e-8 && LSg[sg].t0 < tOff - 1e-8) lsAdjAddW(LSg[sg].infDurMult, nBase, _cmt, durMult);
+      }
+      continue;
+    }
+    if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && _cmt >= 0 && _cmt < nBase && op->adjDrateOff >= 0) {
       double tOn = ind->timeThread[ind->ix[i]];
       double amtRaw = getDose(ind, ind->ix[i]);
       bool isDur = (_whI == EVIDF_MODEL_DUR_ON);
@@ -1001,15 +1012,18 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     double ii = getIi(ind, ind->ix[i]);
     if (_cmt < 0 || _cmt >= nBase) continue;
-    double tS = ind->timeThread[ind->ix[i]], D0 = 0.0, CR = 0.0, bolusRaw = 0.0;
+    double tS = ind->timeThread[ind->ix[i]], D0 = 0.0, CR = 0.0, bolusRaw = 0.0, RT = 0.0, moveW = 0.0;
     int src = -1;
+    bool isDurRow = false;
     if (_whI == EVIDF_INF_RATE && ii < 0.0 && getDose(ind, ind->ix[i]) < 0.0) {
       D0 = lsFOnlyD0(ind, ind->ix[i]);
       src = (int)(-ii + 0.5) - 1;
       bolusRaw = -getDose(ind, ind->ix[i]) * D0;
-    } else if (_whI == EVIDF_MODEL_RATE_OFF && rxIiFOnly(ii)) {
-      // the window of the source's modeled rate: t_stop - t_on = F_src A / R_src, d t_stop = (A dF_src - (t_stop - t_on) dR_src) / R_src
-      src = (int)(-ii + 0.5) - 2;
+    } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && rxIiFOnly(ii)) {
+      // the window of the source's modeled rate: t_stop - t_on = F_src A / R_src, d t_stop = (A dF_src - (t_stop - t_on) dR_src) / R_src;
+      // of its modeled duration: d t_stop = d dur = -dur^2 d(1/dur)
+      src = rxIiSrc(ii);
+      isDurRow = (_whI == EVIDF_MODEL_DUR_OFF);
       double tOn = ind->timeThread[ind->ix[i] - 1];
       bolusRaw = getDoseM1(ind, ind->ix[i]);
       double win = tS - tOn;
@@ -1017,7 +1031,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::vector<double> _y0(eff, 0.0);
         for (size_t sg = 0; sg < LSg.size(); ++sg) if (fabs(LSg[sg].t0 - tS) < 1e-8) { for (int b = 0; b < nBase; ++b) _y0[b] = LSg[sg].y0[b]; break; }
         double Rs = getAmt(ind, ind->id, src, bolusRaw, tOn, _y0.data()) / win;
-        if (Rs != 0.0) { D0 = bolusRaw / Rs; CR = -win / Rs; }
+        if (isDurRow) CR = -win * win;
+        else if (Rs != 0.0) { D0 = bolusRaw / Rs; CR = -win / Rs; }
+        RT = -getDose(ind, ind->ix[i]);   // the copy's own infusion rate over the window (0: it declares no rate())
+        if (RT != 0.0) moveW = (isDurRow ? bolusRaw : 1.0) * win;
       }
     }
     if (src < 0 || src >= nBase || (D0 == 0.0 && CR == 0.0)) continue;
@@ -1025,8 +1042,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (fabs(LSg[sg].t0 - tS) > 1e-8) continue;
       std::vector<double> _y(eff, 0.0);
       for (int b = 0; b < nBase; ++b) _y[b] = LSg[sg].y0[b];
-      double amtF = getAmt(ind, ind->id, _cmt, bolusRaw, tS, _y.data());
+      double amtF = getAmt(ind, ind->id, _cmt, bolusRaw, tS, _y.data()) - RT * (tS - ((_whI == EVIDF_INF_RATE) ? tS : ind->timeThread[ind->ix[i] - 1]));
       lsAdjAddW(LSg[sg].moveAmt, nBase, _cmt, amtF);
+      if (moveW != 0.0) lsAdjAddW(LSg[sg].moveW, nBase, _cmt, moveW);
       lsAdjAddW(LSg[sg].moveD0, nBase, _cmt, D0);
       lsAdjAddW(LSg[sg].moveCR, nBase, _cmt, CR);
       lsAdjAddW(LSg[sg].moveSrc, nBase, _cmt, (double)src);
@@ -1413,6 +1431,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (op->adjDfOff >= 0 && !Sg.offDfFac.empty()) dt += Sg.offDfFac[c] * lhs[op->adjDfOff + c * np + p];
             mu[p] -= sc * Sg.stopAmt[c] * dt / Sg.offR[c];
           }
+        }
+      }
+      if (op->adjDrateOff >= 0 && !Sg.moveW.empty()) {   // the own infusion of such a copy: its stop jump is less what it infused, W dr_T/dp
+        for (int c = 0; c < nBase; ++c) {
+          if (Sg.moveW[c] == 0.0) continue;
+          for (int p = 0; p < np; ++p) mu[p] -= Sg.moveW[c] * lhs[op->adjDrateOff + c * np + p] * wSeed[c];
         }
       }
       if (op->adjDfOff >= 0 && !Sg.moveAmt.empty()) {   // the stop-only bolus moves with the stop: mu -= (lam^T J[:,c]) bolus D0 dF[src]/dp

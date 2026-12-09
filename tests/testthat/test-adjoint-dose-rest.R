@@ -245,13 +245,24 @@ rxTest({
       .t,
       kind = "infusion"
     )
-    # the same eta in both is declined, with the reason
-    .b <- "
+    # the same eta in the bioavailability and in the rate or duration: the copy infuses at its own rate over the source's window and gets
+    # the bolus f(T) A less what it infused at the stop
+    .bR <- "
       cl <- exp(tcl); v <- exp(tv)
       d/dt(cent) <- -cl / v * cent
       f(cent) <- exp(tF + eta.F)
       rate(cent) <- exp(trate + eta.F)
     "
-    expect_match(.rxAdjointDoseTangents(.b, "eta.F", .tan, "infusion")$why, "the same eta")
+    .bD <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      f(cent) <- exp(tF + eta.F)
+      dur(cent) <- exp(tdur + eta.F)
+    "
+    .pS <- c(tcl = -1, tv = 1, tF = -0.3, eta.F = 0.2, trate = log(40), tdur = 0.2)
+    .evR <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+    .evD <- et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 50, time = 6, cmt = "cent", rate = -2) |> et(.t)
+    .check(.bR, "eta.F", .evR, .pS, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", multi = TRUE)
+    .check(.bD, "eta.F", .evD, .pS, c("tcl", "tv", "tF", "tdur", "eta.F"), .t, kind = "infusion", multi = TRUE)
   })
 })

@@ -2746,7 +2746,10 @@ static inline int handle_evid(int evid, int neq,
         }
         ind->on[cmt] = 1;
         ind->cacheME = 0;
-        if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) break;   // the F-only copy of a modeled-rate infusion: no input at the start
+        if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {   // the copy over the source's window: its own infusion (if any) starts
+          InfusionRate[cmt] -= getDoseIndexPlus1(ind, ind->idx);
+          break;
+        }
         tmp = getDoseIndexPlus1(ind, ind->idx);
         if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0) {
           // a zero modeled duration is a bolus: take the bolus path, with its
@@ -2835,14 +2838,16 @@ static inline int handle_evid(int evid, int neq,
       // Probably should throw an error if the infusion rate is on still.
       // ind->curDose and ind->curDoseS[cmt] are handled when the modeled item is turned on.
       tmp = getDoseIndex(ind, ind->idx);
-      if (tmp == 0.0) break;
       if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {
-        // the F-only copy of a modeled-rate infusion (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): the input is the bolus
-        // f(T) amt at the source's stop and nothing else
-        yp[cmt] += getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+        // the copy of a modeled infusion that stops with the source's window (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): its
+        // own infusion (tmp, if it declares rate()) ends, and the stop gives the bolus f(T) amt less what that infusion gave over the window
+        double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
+        InfusionRate[cmt] += tmp;
+        yp[cmt] += getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp) + tmp * _win;
         ind->cacheME = 0;
         break;
       }
+      if (tmp == 0.0) break;
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       InfusionRate[cmt] += tmp;

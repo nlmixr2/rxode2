@@ -180,11 +180,22 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   // at the start's record, and alag() too with doseAtRecord
   int oldIdx = ind->idx;
   ind->idx = getDoseRecordIdx(ind, idx);
+  // the F-only / window-of-the-source copy (see updateRate()): f(), dur() and alag() are the source's; its own rate() is per unit raw amount
+  int oCmt = ind->cmt;
+  double iiS = getIi(ind, idx);
+  bool win = rxIiFOnly(iiS);
+  if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
   dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->cmt = oCmt;
+  double rateT = (dur > 0) ? amt/dur : 0.0;
+  if (win) {
+    rateT = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, oCmt, getDose(ind, idx), t, yp) : 0.0;
+    if (ISNA(rateT) || rateT < 0.0) rateT = 0.0;
+  }
   if (dur > 0) {
-    setDoseP1(ind, idx, -amt/dur);
+    setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
   } else if (dur == 0 && ind->whI == EVIDF_MODEL_DUR_ON) {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
@@ -228,16 +239,22 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   // source's, so f(), rate() and alag() are read for the source compartment
   int oCmt = ind->cmt;
   double iiS = getIi(ind, idx);
-  if (rxIiFOnly(iiS)) ind->cmt = (int)(-iiS + 0.5) - 2;
+  bool win = rxIiFOnly(iiS);
+  if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
   rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
+  double rateT = rate;   // the infusion rate of the record: the copy's own rate() over the source's window
+  if (win) {
+    rateT = rxIiHasRate(iiS) ? getRate(ind, ind->id, oCmt, amt, t, yp) : 0.0;
+    if (ISNA(rateT) || rateT < 0.0) rateT = 0.0;
+  }
   if (rate > 0){
     dur = amt/rate; // mg/hr
-    setDoseP1(ind, idx, -rate);
+    setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
   } else {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
