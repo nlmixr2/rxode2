@@ -566,6 +566,10 @@
 
 ## Bug fixes
 
+- `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
+  The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
+  a solver context, so the values you passed were ignored.  The defaults are
+  unchanged.
 - The implicit and Rosenbrock drivers of the discrete adjoint (`radauiia5s`,
   `sdirk43s`, `gauss6s`, `iiic6s`, `geng5s`, `backwardEulers`, `ros4s`, `ros43s`,
   `ros6s`) evaluate each stage at its own time, and the Rosenbrock ones add the
