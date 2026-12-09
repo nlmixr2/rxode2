@@ -3577,7 +3577,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
         // them before or after it): the directive is not applied a second time (it would dose the targets twice)
         bool done = true;
+        int nOther = 0;   // (a target equal to the source is the source's own record)
         for (int k = 1; k < splitN && done; ++k) {
+          if (splitCmts[k] == splitSrc) continue;
+          ++nOther;
           bool found = false;
           for (int q = std::max(0, j - splitN); q < std::min((int)evid.size(), j + splitN + 1) && !found; ++q) {
             if (q == j) continue;
@@ -3587,7 +3590,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           }
           done = found;
         }
-        if (done) splitThis = false;
+        if (done && nOther > 0) splitThis = false;
       }
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
