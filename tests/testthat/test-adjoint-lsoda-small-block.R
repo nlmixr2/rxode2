@@ -340,7 +340,7 @@ rxTest({
     )
     set.seed(3)
     .cz <- list(lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns)))
-    .zr <- function(chk) {
+    .zr <- function(chk, jac = .Z$jl) {
       .rxAdjointSeeded(
         .Z$m,
         .zmod$p,
@@ -351,7 +351,7 @@ rxTest({
         atol = 1e-4,
         rtol = 1e-4,
         passes = list(.cz),
-        jac = .Z$jl,
+        jac = jac,
         check = chk
       )
     }
@@ -370,6 +370,13 @@ rxTest({
     .chk <- suppressWarnings(.zr(.zcheck))
     expect_true(all(.chk$info[.need, 8] %in% c(0, 1)))
     expect_equal(.chk$ok == 0L, .chk$info[, 8] == 1)
+    # the dense transpose (no companion) takes the same steps as executed and has the same check gate
+    expect_warning(.dense <- .zr(NULL, jac = NULL), "could not be verified")
+    expect_equal(.dense$ok, .def$ok)
+    expect_equal(.dense$info[, c(3, 8)], .def$info[, c(3, 8)])
+    expect_equal(.dense$info[, 5], .def$info[, 5], tolerance = 1e-12)
+    .rawD <- suppressWarnings(.zr(FALSE, jac = NULL))
+    expect_equal(.rawD$grad[[1]][[1]], .raw$grad[[1]][[1]], tolerance = 1e-8)
   })
 
   test_that("the check does nothing on subjects whose steps are all in implicit-function form", {
