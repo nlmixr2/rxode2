@@ -10,6 +10,9 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
 #include "rk4sBlk.h"
+// (-O2 does not vectorize before gcc 12; the reversal and the recorded forward are plain double loops, results as scalar)
+#pragma GCC push_options
+#pragma GCC optimize("O3")
 #include "dop853Tab.h"
 #include <R_ext/RS.h>      // F77_CALL, FCONE
 #include <R_ext/Lapack.h>  // dgetrf / dgetrs (robust LU for the Rosenbrock W)
@@ -10675,6 +10678,8 @@ extern "C" void par_rk4s(rx_solve *rx){
   // cores, and the next solve must not re-use any of them
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
+
+#pragma GCC pop_options
 
 #include "contadj.h"   // continuous seeded adjoint
 
