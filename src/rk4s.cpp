@@ -81,7 +81,7 @@ struct rk4s_doseBlocks {
       calc_lhs(cSub, t, A, ind->lhs);
       if (haveDf) dF[k].assign(ind->lhs + dfOff, ind->lhs + dfOff + len);
       if (haveLag && k == 1) dlag.assign(ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + len);
-      if (haveRate && k == 1) dRate.assign(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len);
+      if (haveRate && k == 1) rxMemAssign(adjointSweep, dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len);
     }
     ind->_newind = ni0;
   }
