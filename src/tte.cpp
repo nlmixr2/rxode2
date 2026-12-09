@@ -4,6 +4,7 @@
 #include "rxomp.h"
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <vector>
 #include "../inst/include/rxode2.h"
 #include "tte.h"
@@ -15,6 +16,20 @@ static std::vector<rxTteEndpoint> _rxTteEps;
 static uint64_t _rxTteSeed = 0;
 static std::vector<rxTteState> _rxTteSt;
 static uint32_t _rxTteNsub = 0;
+
+// A subject's records, which the simulation re-times and re-flags in place.
+// The simulated studies of one subject share the data subject's arrays, so
+// each simulated subject solves on its own working copy, restored from the
+// untouched records kept at its first solve.  A subject owning its arrays
+// (indOwnAlloc, freed by rxode2) is restored in place instead.  The copies
+// outlive the solve (the output reads them) and are released by the next
+// tte() configuration.
+struct rxTteRecords {
+  bool kept = false;
+  std::vector<double> dv0, at0, dv, at;
+  std::vector<int> evid0, evid;
+};
+static std::vector<rxTteRecords> _rxTteRec;
 
 extern "C" int rxTteN(void) {
   return (int)_rxTteEps.size();
@@ -56,7 +71,35 @@ static void rxTteAlloc(rx_solve *rx) {
   if (n == 0) n = rx->nsub;
   if (_rxTteNsub == n && _rxTteSt.size() == (size_t)n * _rxTteEps.size()) return;
   _rxTteSt.assign((size_t)n * _rxTteEps.size(), rxTteState());
+  _rxTteRec.assign(n, rxTteRecords());
   _rxTteNsub = n;
+}
+
+// Point the subject at its own copy of the records (a re-solve restarts
+// from the shared originals)
+static void rxTteOwnRecords(rx_solving_options_ind *ind, int subj) {
+  if (subj < 0 || (size_t)subj >= _rxTteRec.size()) return;
+  rxTteRecords &r = _rxTteRec[subj];
+  int n = ind->n_all_times;
+  if (!r.kept) {
+    r.dv0.assign(ind->dv, ind->dv + n);
+    r.at0.assign(ind->all_times, ind->all_times + n);
+    r.evid0.assign(ind->evid, ind->evid + n);
+    r.kept = true;
+  }
+  r.dv = r.dv0;
+  ind->dv = r.dv.data();
+  if (ind->indOwnAlloc) {
+    std::copy(r.at0.begin(), r.at0.end(), ind->all_times);
+    std::copy(r.evid0.begin(), r.evid0.end(), ind->evid);
+    return;
+  }
+  r.at = r.at0;
+  r.evid = r.evid0;
+  // getEvidP1() reads one guard element past the last record
+  r.evid.push_back(0);
+  ind->all_times = r.at.data();
+  ind->evid = r.evid.data();
 }
 
 static void rxTteReset(rxTteState *st, int subj, int k) {
@@ -92,6 +135,7 @@ void rxTteSubjectInit(rx_solving_options_ind *ind, int subj) {
     rxTteState *st = rxTteGet(subj, k);
     if (st != NULL) rxTteReset(st, subj, k);
   }
+  rxTteOwnRecords(ind, subj);
   for (int r = 0; r < ind->n_all_times; r++) rxTteWindowRecord(ind, subj, r);
 }
 
@@ -139,6 +183,7 @@ extern "C" SEXP _rxode2_rxTteSetup(SEXP cfg) {
   _rxTteEps.clear();
   _rxTteSt.clear();
   _rxTteNsub = 0;
+  if (!Rf_isNull(cfg)) _rxTteRec.clear();
   // the added tte() records carry no covariates
   rxSetNaCovNoValue(!Rf_isNull(cfg));
   if (Rf_isNull(cfg)) return R_NilValue;
