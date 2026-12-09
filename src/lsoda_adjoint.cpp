@@ -730,7 +730,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.ps.clear(); T.curN = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
-  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0;
+  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
@@ -1487,7 +1487,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         if ((_wh0 == EVID0_SS || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF) && _whI != 0 && getDose(ind, ind->ix[i]) > 0) ++nStart;
       }
-      if (nStart > 1) {
+      if (nStart > 1 && (_lsSsMembers.empty() || (size_t)nStart != _lsSsMembers.size())) {
         rk4sRefuse(op, ind, nBase, np, sensOff, "several steady-state infusions of one time (a grouped regimen, e.g. the copies of a split dose) are not recorded together");
         return;
       }
@@ -1569,12 +1569,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       recorded = true;
     } else {                                         // periodic/large-dur infusion: two-phase from trough
       double savedR = ind->InfusionRate[_lsSsCmt], t = 0.0;
+      // a grouped regimen (the source's and its tangent copies' infusions): every member runs its own rate over the ON phase, and a net-zero
+      // copy's stop takes its infused amount back at the ON->OFF boundary
+      std::vector<double> savedM;
+      for (size_t q = 0; q < _lsSsMembers.size(); ++q) savedM.push_back(ind->InfusionRate[_lsSsMembers[q].cmt]);
       if (_lsSsDur > 0.0) { ind->InfusionRate[_lsSsCmt] = _lsSsRate;
+        for (size_t q = 0; q < _lsSsMembers.size(); ++q) ind->InfusionRate[_lsSsMembers[q].cmt] = _lsSsMembers[q].rate;
         rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSsDur, &lsSsRec, ssScr); t += _lsSsDur; }
       lsSsOnSteps = lsSsRec.nStep();
+      for (size_t q = 0; q < _lsSsMembers.size(); ++q) if (_lsSsMembers[q].netZero) y0[_lsSsMembers[q].cmt] -= _lsSsMembers[q].amt;
       if (_lsSsDur2 > 0.0) { ind->InfusionRate[_lsSsCmt] = _lsSsRate2;
+        for (size_t q = 0; q < _lsSsMembers.size(); ++q) ind->InfusionRate[_lsSsMembers[q].cmt] = 0.0;
         rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSsDur2, &lsSsRec, ssScr); }
       ind->InfusionRate[_lsSsCmt] = savedR;
+      for (size_t q = 0; q < _lsSsMembers.size(); ++q) ind->InfusionRate[_lsSsMembers[q].cmt] = savedM[q];
       recorded = true;
     }
     if (recorded && ((_lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0) || (_lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0))) {
@@ -1593,7 +1601,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                  &lsSsRec, NULL, NULL, NULL, NULL, NULL, NULL, NULL, Tss, nBase, np, 0);
       lsMono = lsIc.haveMono;
       // a fixed-rate/duration ss infusion with a modeled F: the period's dF terms
-      if (lsMono && _lsSsBolusIi <= 0.0 && (_lsSsFixed != 0 || _lsSsMdl > 0)) {
+      if (lsMono && _lsSsBolusIi <= 0.0 && !_lsSsMembers.empty()) {
+        lsIc.haveWsFC = lsIc.makeGroupForce(cSub, ind, op, lsSsRec, _lsSsMembers, lsSsOnSteps, Asc, lsIc.wsFC);
+      } else if (lsMono && _lsSsBolusIi <= 0.0 && (_lsSsFixed != 0 || _lsSsMdl > 0)) {
         rk4s_ss1Ev E; E.inf = true; E.infCmt = _lsSsCmt; E.onSteps = lsSsOnSteps;
         E.fixed = _lsSsFixed; E.fixW = _lsSsFixW; E.fixW2 = _lsSsFixW2;
         E.mdl = _lsSsMdl; E.mdlAmt = _lsSsMdlAmt; E.mdlAmtRaw = _lsSsMdlAmtRaw; E.rate = _lsSsRate;   // a modeled rate()/dur(): dR/dp forcing and the moving ON->OFF boundary

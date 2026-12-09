@@ -2842,6 +2842,9 @@ static inline int handle_evid(int evid, int neq,
       // of a moving window gets a net-zero input, so the stop takes the infused amount back.
       if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
         yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+      } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
+        // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
+        yp[cmt] -= getAmt(ind, id, cmt, ind->curDoseS[cmt], xout, yp);
       }
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so

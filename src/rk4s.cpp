@@ -8377,10 +8377,16 @@ struct rk4sSsIc {
   // lagCmt >= 0: the period holds events of a lagged dose (its bolus, or its infusion's start and stop) whose times move with
   // the lag: at the boundary before step hookStep[h] the costate nu gives mu += -(nu . hookFd[h]) dlag[lagCmt]/dp, hookFd =
   // f(after the event) - f(before it).
+  // A grouped ss infusion (the source's and its tangent copies', one period): `more` holds the weights of every infusion (the
+  // single-infusion fields stay zero); a net-zero copy's stop is a state jump -F*amt into its compartment at the ON->OFF boundary, with
+  // nzJcol = J[:, cmt] there, whose amount moves with F and whose time moves with the stop.
+  struct SsMember { int cmt = -1; double durMult = 0.0, offFac = 0.0, dfFMult = 0.0, dfOFac = 0.0, nzAmt = 0.0, nzRaw = 0.0, offR = 0.0;
+                    std::vector<double> nzJcol; };
   struct SsForce { int cmt = -1; size_t onSteps = 0; double durMult = 0.0, offFac = 0.0,
                    dfFMult = 0.0, dfOFac = 0.0, dfFMult2 = 0.0; rxAdjVec dRate, dF;
                    int lagCmt = -1; rxAdjVec dLag; std::vector<size_t> hookStep; std::vector<double> hookFd;
-                   std::vector<std::pair<int, double> > dfExtra; };   // dfExtra: more doses at the same boundary (their dF terms)
+                   std::vector<std::pair<int, double> > dfExtra;   // dfExtra: more doses at the same boundary (their dF terms)
+                   std::vector<SsMember> more; };
   SsForce wsFC; bool haveWsFC = false;                             // window-start period forcing
   bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv;  // continuous ss=1
   std::vector<double> Ybar, kbar, abar;                            // period-transpose scratch
@@ -8512,6 +8518,11 @@ struct rk4sSsIc {
   }
   // ON-phase forcing (stage costate kb) and ON->OFF transversality (costate nu)
   void forceON(const SsForce &F, const double *kb, std::vector<double> &muAcc) {
+    for (size_t q = 0; q < F.more.size(); ++q) {
+      const SsMember &m = F.more[q]; int c = m.cmt;
+      if (m.durMult != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.durMult*F.dRate[c*np+p]*kb[c];
+      if (m.dfFMult != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.dfFMult*F.dF[c*np+p]*kb[c];
+    }
     int rc = F.cmt;
     if (F.durMult != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.durMult*F.dRate[rc*np+p]*kb[rc];
     if (F.dfFMult != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfFMult*F.dF[rc*np+p]*kb[rc];
@@ -8522,6 +8533,20 @@ struct rk4sSsIc {
     if (F.dfFMult2 != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfFMult2*F.dF[rc*np+p]*kb[rc];
   }
   void forceOff(const SsForce &F, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    for (size_t q = 0; q < F.more.size(); ++q) {
+      const SsMember &m = F.more[q]; int c = m.cmt;
+      if (m.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.offFac*F.dRate[c*np+p]*nu[c];
+      if (m.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.dfOFac*F.dF[c*np+p]*nu[c];
+      if (m.nzAmt != 0.0) {   // the stop of a net-zero copy: a jump of -F*amt whose amount moves with F and whose time moves with the stop
+        if (!F.dF.empty()) for (int p = 0; p < np; ++p) muAcc[p] += m.nzRaw*F.dF[c*np+p]*nu[c];
+        double sc = 0.0; for (int j = 0; j < nBase; ++j) sc += nu[j]*m.nzJcol[j];
+        for (int p = 0; p < np; ++p) {
+          double dt = m.offFac*F.dRate[c*np+p];
+          if (!F.dF.empty()) dt += m.dfOFac*F.dF[c*np+p];
+          muAcc[p] -= sc*m.nzAmt*dt/m.offR;
+        }
+      }
+    }
     int rc = F.cmt;
     if (F.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.offFac*F.dRate[rc*np+p]*nu[rc];
     if (F.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfOFac*F.dF[rc*np+p]*nu[rc];
@@ -8648,6 +8673,34 @@ struct rk4sSsIc {
     if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
     forceWeights(op, E, mdl, F);
     return true;
+  }
+  // Forcing of a grouped ss infusion period (the source's and its tangent copies' infusions, recorded in R from its period boundary:
+  // ON phase onSteps steps, then the stop): one weight set per member
+  bool makeGroupForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, const std::vector<ssInfMember> &Ms,
+                      size_t onSteps, std::vector<double> &Ascratch, SsForce &F) {
+    if (Ms.empty() || R.nStep() == 0 || onSteps >= R.nStep() || op->adjDrateOff < 0) return false;
+    for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
+    for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[i];
+    calc_lhs(cSub, R.t0[0], Ascratch.data(), ind->lhs);
+    F = SsForce(); F.cmt = Ms[0].cmt; F.onSteps = onSteps;
+    rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
+    if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
+    for (size_t q = 0; q < Ms.size(); ++q) {
+      const ssInfMember &m = Ms[q];
+      if (m.cmt < 0 || m.cmt >= nBase || m.rate == 0.0) continue;
+      rk4s_ss1Ev E; E.inf = true; E.infCmt = m.cmt; E.mdl = m.mdl; E.mdlAmt = m.amt; E.mdlAmtRaw = m.amtRaw; E.rate = m.rate;
+      SsForce w; forceWeights(op, E, true, w);
+      SsMember sm; sm.cmt = m.cmt; sm.durMult = w.durMult; sm.offFac = w.offFac; sm.dfFMult = w.dfFMult; sm.dfOFac = w.dfOFac;
+      if (m.netZero) {
+        sm.nzAmt = -m.amt; sm.nzRaw = -m.amtRaw; sm.offR = m.rate;
+        std::vector<double> FX(nfx), FP(nfp);
+        rk4s_eval_jac(cSub, R.t0[onSteps], &R.a[(onSteps*sN)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, FX.data(), FP.data());
+        sm.nzJcol.resize(nBase);
+        for (int j = 0; j < nBase; ++j) sm.nzJcol[j] = FX[j*nBase + m.cmt];
+      }
+      F.more.push_back(sm);
+    }
+    return !F.more.empty();
   }
   // Forcing of a period with the events of a LAGGED dose into cmt, recorded in R from the record's state: a bolus (its raw amount
   // amtRaw, dose boundary at R's step `step`, for its modeled F) and the events' f jumps hookFd (one nBase block per event, at
@@ -9735,7 +9788,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // not yet implemented for adjoint (large-duration / full-interval /
         // continuous, flagged _adjSSinfModeled < 0) -- error rather than return
         // silently-wrong sensitivities.  Only periodic modeled (dur<ii) is covered.
-        if (_adjSSinfModeled < 0) {
+        if (_adjSSinfModeled < 0 || !_adjSSinfMembers.empty()) {   // (a grouped ss infusion, the copies of a split dose: liblsodaadj only)
           rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
         }
         // ss=2 superposition (interior, bolus OR fixed-rate infusion).  Caught
