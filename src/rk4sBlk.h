@@ -225,6 +225,25 @@ static inline void rk4sSpSets(const rk4sSpPat &P, int sN, const double *A, const
   default: rk4sSpSetsStep<0>(P, sN, A, b, h, Jv, F, Y, MU, Y0, AB, KB); break;
   }
 }
+
+// W^T x = b for nc right-hand sides at once: row i of B at B + i*ldb, columns 0..nc-1 (dgetrs's steps; row swaps, unit lower,
+// upper; each column sees the operations luSolveT does)
+static inline void rk4sLuSolveTMulti(const double *W, int n, const int *piv, double *B, int ldb, int nc) {
+  for (int i = 0; i < n; ++i) {
+    const int ip = piv[i] - 1;
+    if (ip != i) { double *x = B + (size_t)i * ldb, *y = B + (size_t)ip * ldb; for (int q = 0; q < nc; ++q) { const double t = x[q]; x[q] = y[q]; y[q] = t; } }
+  }
+  for (int k = 0; k < n; ++k) {
+    const double *c = W + (size_t)k * n, *bk = B + (size_t)k * ldb;
+    for (int i = k + 1; i < n; ++i) { const double f = c[i]; double *bi = B + (size_t)i * ldb; for (int q = 0; q < nc; ++q) bi[q] -= bk[q] * f; }
+  }
+  for (int k = n - 1; k >= 0; --k) {
+    const double *c = W + (size_t)k * n; double *bk = B + (size_t)k * ldb;
+    const double d = c[k];
+    for (int q = 0; q < nc; ++q) bk[q] /= d;
+    for (int i = 0; i < k; ++i) { const double f = c[i]; double *bi = B + (size_t)i * ldb; for (int q = 0; q < nc; ++q) bi[q] -= bk[q] * f; }
+  }
+}
 // dst += a * src over the active blocks (flat when all are active)
 static inline void rk4sBlkAxpy(double *__restrict dst, const double *__restrict src, double a, int n, int nb, const char *act, bool all) {
   if (all) { const int m = n * nb; for (int j = 0; j < m; ++j) dst[j] += a * src[j]; return; }
