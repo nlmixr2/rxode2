@@ -8479,10 +8479,20 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i) { const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp]; const double *zi = &z[i*nBase];
         for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
         for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
-        if (FC && n < FC->onSteps) forceON(*FC, zi, muAcc); else if (FC) forceON2(*FC, zi, muAcc); }
-      if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);
-      if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
+        stageForce(FC, n, zi, muAcc); }
+      boundaryHooks(FC, n, nu, muAcc);
     }
+  }
+  // the ON-phase (n < onSteps) or second-phase forcing of one stage costate
+  void stageForce(const SsForce *FC, size_t n, const double *kb, std::vector<double> &muAcc) {
+    if (!FC) return;
+    if (n < FC->onSteps) forceON(*FC, kb, muAcc); else forceON2(*FC, kb, muAcc);
+  }
+  // the ON->OFF transversality and the lag terms at the boundary before step n
+  void boundaryHooks(const SsForce *FC, size_t n, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    if (!FC) return;
+    if (n == FC->onSteps) forceOff(*FC, nu, muAcc);
+    if (FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
   }
   // ON-phase forcing (stage costate kb) and ON->OFF transversality (costate nu)
   void forceON(const SsForce &F, const double *kb, std::vector<double> &muAcc) {
