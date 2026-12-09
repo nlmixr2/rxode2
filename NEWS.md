@@ -575,6 +575,7 @@
 
 ## Bug fixes
 
+- The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after.
 - The `liblsodaadj` gradient with respect to a modeled `alag()` is now exact when the dose goes into a compartment with nonlinear elimination: the jump of the state with the lag is `f(x-) - f(x+)` (before: `J(x+) * (x- - x+)`, right only for a right-hand side linear in the state), also in the self-check replay.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
