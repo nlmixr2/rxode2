@@ -35,6 +35,50 @@ rxTest({
     expect_equal(length(.sym$s2), .sym$n * (3L + 1L * 2L))
     expect_lt(length(.sym$s2), length(.ssSens(.m, .ssVars[1:2])$s2))
   })
+  .ssSens3 <- function(sym, txt = .ssTxt, vars = .ssVars, vars2 = .ssVars[1:2]) {
+    .s <- .rxLoadPrune(rxModelVars(rxode2(txt)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, vars)
+    .rxSens(.s, vars, prune = FALSE)
+    .s2 <- .rxSens(.s, vars, vars2, symmetric = sym, prune = FALSE)
+    list(
+      s2 = .s2,
+      s3 = .rxSens(.s, vars, vars2, vars2, symmetric = sym, prune = FALSE),
+      n = length(rxStateOde(.s))
+    )
+  }
+
+  test_that(".rxSens(symmetric = TRUE) with vars3 stores each unordered triple once", {
+    skip_if_not_installed("symengine")
+    .full <- .ssSens3(FALSE)
+    .sym <- .ssSens3(TRUE)
+    ## 3 x 2 x 2 rows per state become (theta x eta pairs p <= q) + (eta triples p <= q <= r)
+    expect_equal(length(.full$s3), .full$n * 12L)
+    expect_equal(length(.sym$s3), .sym$n * (3L + 4L))
+    expect_equal(unname(.sym$s3), unname(.full$s3[names(.sym$s3)]))
+    expect_false(any(grepl("_BY_eta.v_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
+    expect_true(any(grepl("^d/dt\\(rx__sens_center_BY_tka_BY_eta.cl_BY_eta.v__\\)=", .sym$s3)))
+  })
+
+  test_that(".rxSens(symmetric = TRUE) with vars3 follows the second-order grid for modeled F", {
+    skip_if_not_installed("symengine")
+    .m <- paste0(.ssTxt, "\nf(depot) <- 1/(1+exp(-eta.cl))")
+    .e <- .ssVars[1:2]
+    ## vars2 == vars: the second order is symmetric, so the third order is too
+    .sym <- .ssSens3(TRUE, .m, .e, .e)
+    expect_equal(length(.sym$s2), .sym$n * 3L)
+    expect_equal(length(.sym$s3), .sym$n * 4L)
+    ## every second-order state a kept third-order line reads is kept
+    .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sym$s2)
+    .rd <- unique(unlist(regmatches(.sym$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sym$s3))))
+    expect_true(all(.rd %in% .k2))
+    ## a proper subset filters both grids together
+    .sub <- .ssSens3(TRUE, .m)
+    expect_equal(length(.sub$s2), .sub$n * (3L + 1L * 2L))
+    expect_equal(length(.sub$s3), .sub$n * (3L + 4L))
+    .k2 <- sub("^d/dt\\((.*)\\)=.*$", "\\1", .sub$s2)
+    .rd <- unique(unlist(regmatches(.sub$s3, gregexpr("rx__sens_[a-z]+_BY_[a-z.]+_BY_[a-z.]+__", .sub$s3))))
+    expect_true(all(.rd %in% .k2))
+  })
 
   test_that("a vars2-subset symmetric model solves like the full grid, with replace/multiply/off jumps", {
     skip_if_not_installed("symengine")
@@ -74,6 +118,42 @@ rxTest({
       for (.c in c("cp", grep("^rx__sens_", names(.b), value = TRUE))) {
         expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
       }
+    }
+  })
+
+  test_that("a symmetric third-order model solves like the full grid", {
+    skip_if_not_installed("symengine")
+    .mod <- "
+    ka <- exp(tka + eta.ka); cl <- exp(tcl + eta.cl); v <- exp(tv + eta.v)
+    d/dt(depot) <- -ka*depot
+    d/dt(center) <- ka*depot - cl/v*center
+    cp <- center/v"
+    .v <- c("tka", "eta.ka", "eta.cl", "eta.v")
+    .e <- c("eta.ka", "eta.cl", "eta.v")
+    .p <- c(tka = 0.4, tcl = -2, tv = 2, eta.ka = 0.05, eta.cl = 0.05, eta.v = 0.05)
+    .s <- .rxLoadPrune(rxModelVars(rxode2(.mod)), FALSE, pkTime = TRUE)
+    .rxJacobian(.s, .v)
+    .rxSens(.s, .v, prune = FALSE)
+    .rxSens(.s, .v, .e, symmetric = TRUE, prune = FALSE)
+    .rxSens(.s, .v, .e, .e, symmetric = TRUE, prune = FALSE)
+    .keep <- vapply(strsplit(c(.s$..sens2, .s$..sens3), "=", fixed = TRUE), `[`, "", 1L)
+    .full <- rxode2(.mod, calcSens = .v, calcSens2 = .e, calcSens3 = .e)
+    .txt <- strsplit(rxNorm(.full), "\n")[[1]]
+    .isS <- grepl("^d/dt\\(rx__sens_.*_BY_.*_BY_.*__\\)", .txt)
+    .txt <- .txt[!.isS | vapply(.txt, function(x) any(startsWith(x, paste0(.keep, "="))), TRUE)]
+    .sym <- rxode2(paste(.txt, collapse = "\n"))
+    ## 2 states x (6 eta pairs + 3 tka x eta pairs + 10 eta triples + 6 tka x eta pairs)
+    expect_length(grep("_BY_.*_BY_", rxModelVars(.sym)$state), 2L * 25L)
+    .d <- data.frame(
+      time = c(0, 1:12),
+      evid = c(1, rep(0, 12)),
+      cmt = c("depot", rep("center", 12)),
+      amt = c(100, rep(0, 12))
+    )
+    .a <- rxSolve(.full, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    .b <- rxSolve(.sym, .p, .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    for (.c in c("cp", grep("^rx__sens_", names(.b), value = TRUE))) {
+      expect_equal(.b[[.c]], .a[[.c]], tolerance = 1e-10, info = .c)
     }
   })
 })
