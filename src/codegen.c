@@ -796,11 +796,16 @@ static inline void linCmtRefreshAmounts(const char *line) {
   }
 }
 
-// The linCmtA() statement, then the amounts at t.
+// The linCmtA() statement, then the amounts at t.  During a steady-state
+// iteration (doSS) linCmtA() advances the amounts over tout - tprior whatever
+// the time asked for, which freezes them at the end of the cycle for the ODE
+// states; give it the time of this evaluation as tout instead.
 static inline int linCmtEmitA(const char *line) {
   if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return 0;
+  sAppend(&sbOut, "%s", "  { double _lcTo = _ind->tout; if (_ind->doSS) _ind->tout = t;\n");
   sAppend(&sbOut, "  %s", line);
   linCmtRefreshAmounts(line);
+  sAppend(&sbOut, "%s", "  _ind->tout = _lcTo; }\n");
   return 1;
 }
 

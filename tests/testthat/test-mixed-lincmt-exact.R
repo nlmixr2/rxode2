@@ -39,6 +39,39 @@ test_that("a mixed linCmt() + ODE model reads the linCmt amount at the current t
   }
 })
 
+test_that("a mixed linCmt() + ODE model starts a steady state on the ODE periodic solution", {
+  ode <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  mix <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  obs <- c(1, 6, 12, 13, 30)
+  for (ii in c(12, 24)) {
+    for (rate in c(0, 25)) {
+      .d <- function(cmt) {
+        .a <- list(amt = 100, time = 0, ii = ii, ss = 1, addl = 1)
+        if (rate > 0) {
+          .a$rate <- rate
+        }
+        if (!is.null(cmt)) {
+          .a$cmt <- cmt
+        }
+        do.call(et, .a) |> et(obs)
+      }
+      ref <- rxSolve(ode, p, .d("depot"), atol = 1e-12, rtol = 1e-12)
+      for (meth in c("liblsoda", "dop853")) {
+        got <- rxSolve(mix, p, .d(NULL), method = meth, atol = 1e-12, rtol = 1e-12)
+        expect_equal(got$eff, ref$eff, tolerance = 1e-6, info = paste(ii, rate, meth))
+      }
+    }
+  }
+})
+
 test_that("a linCmt() amount used above the linCmt() line is the amount at t too", {
   ode <- rxode2({
     d/dt(depot) <- -ka * depot
