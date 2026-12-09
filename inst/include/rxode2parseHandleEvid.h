@@ -1329,6 +1329,9 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind);
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   ind->lagParent = getAddlParentPosition(ind) + 1;
+  // d3F, which holds both kinds of rows, reads the covariates of the rows read as
+  // alag() is read at the dose record (_rxFlag 15, see codegen.c)
+  ind->_rxFlag = 15;
   fn(id, t, y, out);
   ind->lagParent = 0;
 }

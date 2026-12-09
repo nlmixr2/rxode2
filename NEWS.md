@@ -572,7 +572,9 @@
   covariate that changes between the dose record and the arrival
   (`f(depot) <- exp(tf + b*WT)`), the derivative of the bioavailability used the
   record's covariate value, so the sensitivities with respect to the parameters of
-  `f()` were off by the ratio of the two values.
+  `f()` were off by the ratio of the two values.  The second- and third-order
+  sensitivities (`calcSens2`, `calcSens3`) read them the same way; the rows of an
+  `alag()` that reads a covariate keep the dose record's.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are

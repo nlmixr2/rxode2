@@ -571,12 +571,20 @@ static void writeUpdateParPtr(int show_ode) {
     return;
   }
   // dLagJac differentiates the right-hand side, so it reads the covariates
-  // the right-hand side reads at its time; the derivatives of F() read them
-  // as F() does (at the time the dose arrives); the others read them at the
-  // dose record, as alag()/rate()/dur() do
+  // the right-hand side reads at its time; the derivatives of a modeled F()
+  // read them as F() does (at the time the dose arrives; d3F, which also holds
+  // the rows read as alag() is read, takes either); the others, and the
+  // derivatives of a model without a modeled F() (nothing in them reads a
+  // covariate, so the update would only move the covariates other functions
+  // read), read them at the dose record, as alag()/rate()/dur() do
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
-    show_ode = (show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F ||
-                show_ode == ode_dFQ) ? ode_fbio : ode_lag;
+    if (foundF && show_ode == ode_d3F) {
+      // read as F() reads, or as alag() reads when rxEsLag() asks (the table has both)
+      sAppend(&sbOut, "  _update_par_ptr(_esAsLag ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
+      return;
+    }
+    show_ode = (foundF && (show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_dFQ)) ?
+      ode_fbio : ode_lag;
   }
   switch (show_ode) {
   case ode_ini:
@@ -1003,8 +1011,11 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
-              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=5;\n  (void)%s;\n",
-              _esDesc, prefix, _esFun, _esBuf, _esBuf);
+              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=5;\n  (void)%s;\n",
+              _esDesc, prefix, _esFun,  _esBuf,
+              // rxEsLag() marks a read as alag() is read (_rxFlag 15): d3F is read both ways
+              (show_ode == ode_d3F) ? "  int _esAsLag = (_ind->_rxFlag == 15);\n  (void)_esAsLag;\n" : "",
+              _esBuf);
     } else {
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
