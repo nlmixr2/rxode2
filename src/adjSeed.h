@@ -123,7 +123,7 @@ extern "C" void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, co
   A.jacFn = fn; A.jacN = (fn == NULL) ? 0 : nComp;
   A.jacRow.clear(); A.jacCol.clear();
   if (fn == NULL || nz <= 0) { A.jacFn = NULL; return; }
-  A.jacRow.assign(row, row + nz); A.jacCol.assign(col, col + nz);
+  rxMemAssign(adjointSweep, A.jacRow, row, row + nz); rxMemAssign(adjointSweep, A.jacCol, col, col + nz);
 }
 // the registration, for the engines outside this file: the number of entries (0: none)
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col) {
@@ -1351,8 +1351,8 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   const int nE = Rf_length(parS);
   if (nE <= 0 || Rf_length(tanS) % nE != 0) Rf_error("bad check map");
   _rxAdjChkNE = nE; _rxAdjChkNB = Rf_length(tanS) / nE;
-  _rxAdjChkTan.assign(INTEGER(tanS), INTEGER(tanS) + Rf_length(tanS));   // [l + nE * c]
-  _rxAdjChkPar.assign(INTEGER(parS), INTEGER(parS) + nE);
+  rxMemAssign(adjointSweep, _rxAdjChkTan, INTEGER(tanS), INTEGER(tanS) + Rf_length(tanS));   // [l + nE * c]
+  rxMemAssign(adjointSweep, _rxAdjChkPar, INTEGER(parS), INTEGER(parS) + nE);
   return R_NilValue;
 }
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based

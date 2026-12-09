@@ -105,7 +105,7 @@ extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m) {
   if (!T.active || !T.passes) return;   // only a seeded solve (or the debugging switch) reverses the executed passes
   if (m == 0) { T.curN = 0; T.curMiter = _rxC(miter); }
   const size_t nb = (size_t)T.nbase;
-  if (T.curIt.size() < (size_t)(T.curN + 1) * nb) T.curIt.resize((size_t)(T.curN + 1) * nb);
+  if (T.curIt.size() < (size_t)(T.curN + 1) * nb) rxMemResize(adjointSweep, T.curIt, (size_t)(T.curN + 1) * nb);
   for (size_t i = 0; i < nb; ++i) T.curIt[(size_t)T.curN * nb + i] = y[i + 1];
   ++T.curN;
 }
@@ -113,7 +113,7 @@ extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active || !T.passes) return;
   lsAdjP P; P.t = _rxC(tn); P.hl0 = _rxC(h) * _rxC(el)[1];
-  P.y.assign(y + 1, y + 1 + T.nbase);
+  rxMemAssign(adjointSweep, P.y, y + 1, y + 1 + T.nbase);
   T.ps.push_back(std::move(P));
 }
 
@@ -131,7 +131,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjSeg s;
   s.t0 = _rxC(tn);
   s.h0 = _rxC(h);
-  s.y0.resize(T.nbase);
+  rxMemResize(adjointSweep, s.y0, T.nbase);
   for (int i = 1; i <= T.nbase; ++i) s.y0[i - 1] = _rxC(yh)[1][i];
   s.stepBegin = T.steps.size();
   s.stepEnd = T.steps.size();
@@ -154,7 +154,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
   // has already been reset to the next step's order by resetcoeff.
   for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = _rxC(elco)[s.nq][j];
-  s.y.resize(T.nbase);
+  rxMemResize(adjointSweep, s.y, T.nbase);
   for (int i = 1; i <= T.nbase; ++i) s.y[i - 1] = _rxC(yh)[1][i];
   s.nqNext = _rxC(nq);
   s.hNext  = _rxC(h);
@@ -164,7 +164,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.meth   = _rxC(mused);     // method used in this (just-accepted) step
   s.seg    = T.segs.empty() ? 0 : (int)(T.segs.size() - 1);
   s.nIt = T.curN; s.chord = T.curMiter != 0; s.pIdx = (int)T.ps.size() - 1;
-  s.it.assign(T.curIt.begin(), T.curIt.begin() + (size_t)T.curN * T.nbase);
+  rxMemAssign(adjointSweep, s.it, T.curIt.begin(), T.curIt.begin() + (size_t)T.curN * T.nbase);
   T.steps.push_back(std::move(s));
 }
 
@@ -302,9 +302,9 @@ struct lsAdjSp {
   }
   // the entries by row (rowPtr, rw) and each state's diagonal entry (diagK)
   void rowEntries(const int *row, const int *col) {
-    diagK.assign(nB, -1);
+    rxMemAssign(adjointSweep, diagK, nB, -1);
     for (int k = 0; k < nz; ++k) if (row[k] == col[k]) diagK[row[k]] = k;
-    rowPtr.assign(nB + 1, 0);
+    rxMemAssign(adjointSweep, rowPtr, nB + 1, 0);
     for (int i = 0; i < nB; ++i) {
       for (int k = 0; k < nz; ++k) if (row[k] == i) rw.push_back({k, col[k], 0});
       rowPtr[i + 1] = (int)rw.size();
@@ -326,8 +326,8 @@ struct lsAdjSp {
       B.fO = fO; fO += B.m * B.m;
     }
     rowEntries(row, col);
-    Fm.assign(fO, 0.0); M0.assign((size_t)mMax * mMax, 0.0); x.assign(mMax, 0.0); fac.assign(blk.size(), NULL);
-    buf.assign(nComp, 0.0); out.assign(nComp, 0.0); ir.assign(nComp, 0.0); onv.assign(nComp, 1);
+    rxMemAssign(adjointSweep, Fm, fO, 0.0); rxMemAssign(adjointSweep, M0, (size_t)mMax * mMax, 0.0); rxMemAssign(adjointSweep, x, mMax, 0.0); rxMemAssign(adjointSweep, fac, blk.size(), NULL);
+    rxMemAssign(adjointSweep, buf, nComp, 0.0); rxMemAssign(adjointSweep, out, nComp, 0.0); rxMemAssign(adjointSweep, ir, nComp, 0.0); rxMemAssign(adjointSweep, onv, nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
     return on = true;
   }
@@ -798,7 +798,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // column ci the state ac[ci] (rows past the order are zero); bk the blocks of those states.
   std::vector<int> actAll(nBase), blkAll;
   for (int c = 0; c < nBase; ++c) actAll[c] = c;
-  if (sp.on) { blkAll.resize(sp.blk.size()); for (size_t b = 0; b < sp.blk.size(); ++b) blkAll[b] = (int)b; }
+  if (sp.on) { rxMemResize(adjointSweep, blkAll, sp.blk.size()); for (size_t b = 0; b < sp.blk.size(); ++b) blkAll[b] = (int)b; }
   std::vector<double> p1F(nBase, 0.0);
   std::fill(adjAcor.begin(), adjAcor.end(), 0.0); std::fill(w.begin(), w.end(), 0.0);
   auto stepApply = [&](size_t n, double *lam, int na, const int *ac, const std::vector<int> &bk, std::vector<double> &mu) {
@@ -855,7 +855,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto stepExec = [&](size_t n, std::vector<double> *const *lamP, std::vector<double> *const *muP, int nSet) {
     const lsAdjStep &st = LSs[n];
     const int nq = st.nq; const double h = st.h, el1 = st.el[1];
-    if ((int)exPred.size() < nSet) { exPred.resize(nSet, adjPred); exA.resize(nSet, adjAcor); exW.resize(nSet, adjAcor); }
+    if ((int)exPred.size() < nSet) { rxMemResize(adjointSweep, exPred, nSet, adjPred); rxMemResize(adjointSweep, exA, nSet, adjAcor); rxMemResize(adjointSweep, exW, nSet, adjAcor); }
     for (int ks = 0; ks < nSet; ++ks) {
       std::vector<double> &lamFlat = *lamP[ks];
       double *a = exA[ks].data(), *pred = exPred[ks].data();
@@ -1259,7 +1259,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (it.empty()) continue;
         std::stable_sort(it.begin(), it.end(), [](const lsSeed &a, const lsSeed &b) { return a.S > b.S; });
         const size_t nRow = (size_t)maxRows + 2;
-        for (int k = 0; k < nSet; ++k) { cK[k].assign(nRow * actK[k].size(), 0.0); }
+        for (int k = 0; k < nSet; ++k) { rxMemAssign(adjointSweep, cK[k], nRow * actK[k].size(), 0.0); }
         // the compact costates <-> the full ones (a step transposed as executed works on the full layout)
         auto expand = [&](int k) {
           const int na = (int)actK[k].size(); const int *ac = actK[k].data();
