@@ -6741,7 +6741,11 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     if (!localBadSolve){
       ind->idx = i;
       // (the reversal's pair rows of a moving event time read the state before the event)
-      if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0]);
+      if (!isObs(getEvid(ind, ind->ix[i]))) {
+        // (a compartment switched on by an EVID 2 record is no jump of the state: not an event of the reversal)
+        int _pw, _pc, _pw100, _pwI, _pw0; getWh(getEvid(ind, ind->ix[i]), &_pw, &_pc, &_pw100, &_pwI, &_pw0);
+        if (!(isCmtDose(getEvid(ind, ind->ix[i])) && _pw0 == EVID0_ONDOSE)) lsAdjPreEvent(xout, yp, neq[0]);
+      }
       const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);

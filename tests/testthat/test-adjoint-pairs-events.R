@@ -41,12 +41,12 @@ rxTest({
     }
     paste(c(.l, extra), collapse = "\n")
   }
-  .mk <- function(extra = character(0)) {
+  .mk <- function(extra = character(0), cs = character(0)) {
     .fw <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta)
     .fw3 <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta, calcSens3 = .eta)
     .x <- .rxAdjointExpand(
       rxModelVars(.zText(extra)),
-      character(0),
+      cs,
       slots = FALSE,
       jac = FALSE,
       hvp = .eta,
@@ -85,7 +85,7 @@ rxTest({
     .e$evid == 0
   }
   # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
-  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L) {
+  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, ...) {
     .e <- as.data.frame(ev)
     .ids <- if ("id" %in% names(.e)) .e$id else rep(1L, nrow(.e))
     .ob <- split(.e$evid == 0, .ids)
@@ -102,7 +102,7 @@ rxTest({
       p,
       ev,
       NULL,
-      0L,
+      np,
       method = "liblsodaadj",
       atol = tol,
       rtol = tol,
@@ -117,7 +117,8 @@ rxTest({
       passes = list(.cv),
       jac = M$jac,
       pairs = list(tan = M$tan, par = seq_along(.eta) - 1L, all = TRUE, outSeed = list(.sd)),
-      allBase = TRUE
+      allBase = TRUE,
+      ...
     )
     .s <- as.data.frame(rxSolve(
       M$fw3,
@@ -132,7 +133,8 @@ rxTest({
       ssRtol = 1e-13,
       ssAtolSens = 1e-13,
       ssRtolSens = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     .sid <- if ("id" %in% names(.s)) .s$id else rep(1L, nrow(.s))
     .pr <- list(c(1L, 1L), c(1L, 2L), c(2L, 2L))
@@ -463,5 +465,84 @@ rxTest({
       et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
       et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
+  })
+  test_that("an ss = 2 dose with parameters in the layout (np > 0) gives NA pair rows: its first-order parameter term is not formed", {
+    # the harness with a parameter (tka) as well as the directions
+    .Mp <- .mk(character(0), cs = "tka")
+    expect_identical(.Mp$x$np, 1L)
+    .evS <- et(amt = 100, cmt = "depot") |>
+      et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
+      et(c(1, 4, 8, 12))
+    .r <- suppressWarnings(.run(.Mp, .p3[1, ], .evS, np = 1L))
+    expect_true(all(is.na(.r$pair[[1]])))
+    # the same data with no parameter in the layout (np = 0) has its rows
+    .r0 <- .run(.mk(), .p3[1, ], .evS)
+    .expectPairs(.r0)
+    # a second-order dependence of the dosing (a bioavailability that reads a direction) also gives NA
+    .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
+    expect_true(all(is.na(.run(.Mf, .p3[1, ], .evS)$pair[[1]])))
+  })
+
+  test_that("a lag time that reads a direction with two boluses into the lagged compartment landing together", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    # they add up and move as one: the rows are those of the forward sensitivities
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = c(40, 20), cmt = "depot"))
+    .expectPairs(.run(.M, .p3, .ev))
+    # with a bioavailability that reads a direction as well
+    .Mf <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)"))
+    .expectPairs(.run(.Mf, .p3, .ev))
+    expect_identical(.run(.M, .p3, .ev, cores = 4L)$pair, .run(.M, .p3, .ev)$pair)
+  })
+
+  test_that("a lag time that reads a direction with another kind of event landing at the same time: NA rows, not numbers", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    # subject 1's lag, so that a dose into the central compartment at 4 + lag lands with the lagged bolus (the states
+    # between the two events are not recorded)
+    .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
+    .ev <- .ev3(
+      function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"),
+      at = list(4, 4, 4)
+    )
+    .ev <- rbind(.ev, data.frame(id = 1, time = 4 + .l1, evid = 1, amt = 15, cmt = "central"))
+    .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
+    .r <- suppressWarnings(.run(.M, .p3, .ev))
+    expect_true(all(is.na(.r$pair[[1]][1, ])))
+    expect_true(all(is.finite(.r$pair[[1]][-1, ])))
+  })
+
+  test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    .ev <- .ev3(function(t) data.frame(time = t, evid = c(1, 2), amt = c(40, 0), cmt = c("depot", "central")))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    # an EVID 2 record is no event: the rows are those of the data without it
+    .ev0 <- .ev[.ev$evid != 2, ]
+    expect_equal(.run(.M, .p3, .ev0)$pair, .r$pair, tolerance = 1e-9)
+  })
+  test_that("a lag time that reads a covariate changing between the dose record and its landing", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    # the forward solve reads alag() with the dose record's covariates: so do the lag's rows
+    .M <- .mk(sprintf("alag(depot) = %s*(1+0.05*WT)", .lag))
+    .ev0 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    for (.wt in list(
+      function(t) ifelse(t < 5, 60, 90),
+      function(t) 60 + 3 * t,
+      function(t) ifelse(t < 0.2, 60, 90)
+    )) {
+      .ev <- .ev0
+      .ev$WT <- .wt(.ev$time)
+      .expectPairs(.run(.M, .p3, .ev))
+    }
+    .ev <- .ev0
+    .ev$WT <- 60 + 3 * .ev$time
+    .r <- .run(.M, .p3, .ev)
+    expect_identical(.run(.M, .p3, .ev, cores = 4L)$pair, .r$pair)
+    # the other piecewise constant interpolation; a covariate that is not piecewise constant is refused (NA rows)
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "nocb"))
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "midpoint"))
+    expect_true(all(is.na(suppressWarnings(.run(.M, .p3, .ev, covsInterpolation = "linear")$pair[[1]]))))
   })
 })
