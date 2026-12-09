@@ -44,7 +44,8 @@
     .l <- .get(paste0("rx_lag_", .c, "_"))
     .dose[[.c]] <- list(f = .f, lag = .l, dF = .dep(.f), dL = .dep(.l))
   }
-  # a modeled rate() / dur() that moves with an eta (an infusion: its window moves, the tangent gets the net-zero input below)
+  # a modeled rate() / dur() that moves with an eta (an infusion: its window moves,
+  # the tangent gets the net-zero input below)
   for (.c in .st) {
     for (.w in c("rate", "dur")) {
       .e <- .get(paste0("rx_", .w, "_", .c, "_"))
@@ -81,9 +82,11 @@
   }
   if (kind == "infusion") {
     if (.hasL) {
-      # start and stop of a FIXED infusion move together with the lag L: d/deta_k of R 1[t0 + L, t0 + L + D) is -R L_k at the start and
-      # +R L_k at the stop: the tangent state gets the start and the stop record as boluses (of the rate, minus the rate) with
-      # f(T) = -L_k and the same lag (etTran turns the copies of a rx_as_* state that declares alag() and f() into boluses)
+      # start and stop of a FIXED infusion move together with the lag L: d/deta_k of
+      # R 1[t0 + L, t0 + L + D) is -R L_k at the start and +R L_k at the stop: the
+      # tangent state gets the start and the stop record as boluses (of the rate,
+      # minus the rate) with f(T) = -L_k and the same lag (etTran turns the copies of
+      # a rx_as_* state that declares alag() and f() into boluses)
       if (
         length(.x$dF) ||
           length(.x$rd) ||
@@ -131,10 +134,12 @@
     if (length(.x$dF) || .hasL) {
       return(.no("an eta in the bioavailability or lag and in the rate or duration of an infusion"))
     }
-    # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k on the window (an infusion of the same
-    # window with amount F R_k / R) and, for the moving stop, a bolus -F R_k amt / R at the stop (the net amount is 0); for a
-    # modeled duration D: amount -F D_k / D over the same window D and the opposite bolus at the stop.  The infusion copy of
-    # the tangent declares rate() AND dur(): the translated stop record of such a copy carries the stop bolus.
+    # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k
+    # on the window (an infusion of the same window with amount F R_k / R) and, for the
+    # moving stop, a bolus -F R_k amt / R at the stop (the net amount is 0); for a
+    # modeled duration D: amount -F D_k / D over the same window D and the opposite
+    # bolus at the stop.  The infusion copy of the tangent declares rate() AND dur():
+    # the translated stop record of such a copy carries the stop bolus.
     .lines <- character(0)
     .tg <- character(0)
     for (.k in dirs) {

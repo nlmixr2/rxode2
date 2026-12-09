@@ -3938,26 +3938,35 @@ private:
 // every dosing of the record in the cycles applies them too (and, once the steady state is found, the main loop skips them).
 struct ssCompRec { int pos, dose; };
 static thread_local std::vector<ssCompRec> _ssComp;
+// is the 0-based compartment c one of the splitBolus() targets
+static inline bool ssCompanionIsSplit(rx_solve *rx, int c) {
+  for (int k = 0; k < rx->splitBolusN; ++k) {
+    if (c + 1 == rx->splitBolus[k]) return true;
+  }
+  return false;
+}
+// is dose record r a bolus copy with the same steady-state flag and interval
+static inline bool ssCompanionMatches(rx_solve *rx, rx_solving_options_ind *ind, int r, int ev, int w0, double curIi) {
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, c2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  if (wI2 != 0 || w02 != w0 || getIi(ind, r) != curIi) return false;
+  return ssCompanionIsSplit(rx, c2);
+}
 static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, int i, double curIi) {
   _ssComp.clear();
   if (rx->splitBolus == NULL || rx->splitBolusN < 2) return;
   int w, c, w100, wI, w0;
   getWh(getEvid(ind, ind->ix[i]), &w, &c, &w100, &wI, &w0);
-  bool member = false;   // (the table sorts the copies before or after the source: the first of the group leads)
-  for (int k = 0; k < rx->splitBolusN; ++k) member = member || c + 1 == rx->splitBolus[k];
-  if (wI != 0 || !member) return;
+  // (the table sorts the copies before or after the source: the first of the group leads)
+  if (wI != 0 || !ssCompanionIsSplit(rx, c)) return;
   double t0 = getAllTimes(ind, ind->ix[i]);
   for (int p = i + 1; p < ind->n_all_times; ++p) {
     int r = ind->ix[p], ev = getEvid(ind, r);
     if (getAllTimes(ind, r) != t0) break;
-    if (isObs(ev) || !isDose(ev)) continue;
-    int w2, c2, w1002, wI2, w02;
-    getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
-    if (wI2 != 0 || w02 != w0 || getIi(ind, r) != curIi) continue;
-    bool target = false;
-    for (int k = 0; k < rx->splitBolusN; ++k) target = target || c2 + 1 == rx->splitBolus[k];
+    if (!ssCompanionMatches(rx, ind, r, ev, w0, curIi)) continue;
     int d = getDoseNumberFromIndex(ind, r);
-    if (target && d >= 0) _ssComp.push_back(ssCompRec{p, d});
+    if (d >= 0) _ssComp.push_back(ssCompRec{p, d});
   }
 }
 // dose the companions as the record itself is dosed

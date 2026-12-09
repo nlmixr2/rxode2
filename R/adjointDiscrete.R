@@ -829,7 +829,8 @@
       .rSE <- get0(paste0("rx_rate_", .st[k], "_"), envir = .model, inherits = FALSE)
       .dSE <- get0(paste0("rx_dur_", .st[k], "_"), envir = .model, inherits = FALSE)
       for (p in seq_len(.np)) {
-        # (an infusion copy of an adjoint tangent declares both: the dummy rate() = 1 / dur() = 1 marks it, the other is the real one)
+        # (an infusion copy of an adjoint tangent declares both: the dummy
+        # rate() = 1 / dur() = 1 marks it, the other is the real one)
         .useRate <- !is.null(.rSE) && !(!is.null(.dSE) && identical(rxode2::rxFromSE(.rSE), "1"))
         .expr <- if (.useRate) {
           # rate(): d(rate)/dtheta
