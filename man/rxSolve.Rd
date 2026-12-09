@@ -897,7 +897,7 @@ and each sensitivity block is solved with it (the diagonal block of
 every sensitivity block is that matrix; the couplings between blocks
 are dropped from the Newton matrix, not from the right-hand side).  The
 solution is the same within the solver tolerance.  It needs far fewer
-right-hand side calls and a smaller factorisation for models with many
+right-hand side calls and a smaller factorization for models with many
 sensitivities, at the price of more corrector work (more steps on small
 stiff systems).  Models that are not in the sensitivity layout, and the
 other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}

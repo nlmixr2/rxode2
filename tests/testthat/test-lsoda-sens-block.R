@@ -104,7 +104,7 @@ ka <- exp(lka); k <- exp(lk); q <- exp(lq)"
     expect_identical(.r(TRUE), .r(FALSE))
   })
 
-  test_that("an unrecognised sensitivity layout falls back to the dense solve", {
+  test_that("an unrecognized sensitivity layout falls back to the dense solve", {
     .m2 <- "d/dt(a) <- -1000*a + 0.001*b
 d/dt(b) <- 1000*a - 0.001*b
 d/dt(rx__sens_a_BY_p__) <- -1000*rx__sens_a_BY_p__
