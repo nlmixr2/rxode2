@@ -429,6 +429,13 @@ extern "C" {
   // the known rows of a final K set
   typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
   extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
+  // (slot 137 is rxode2AdjJacSet, declared above with the Jacobian companion)
+  // the a-posteriori check's tangent map of the seeded solve (tan NULL clears it)
+  typedef void (*rxode2AdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
+  extern rxode2AdjCheckSet_t rxode2AdjCheckSet;
+  // per-subject outcome of the last seeded solve: 0 needed no check, 1 verified, 2 failed, 3 needed it without check information, 4 returned unverified; returns the number that needed it
+  typedef int (*rxode2AdjCheckStat_t)(int nsub, int *status);
+  extern rxode2AdjCheckStat_t rxode2AdjCheckStat;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -652,6 +659,8 @@ extern "C" {
         if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
         if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
         if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+        if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
+        if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
       }
     }
     return R_NilValue;
@@ -796,6 +805,8 @@ extern "C" {
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
   rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
   rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
+  rxode2AdjCheckSet_t rxode2AdjCheckSet = NULL;         \
+  rxode2AdjCheckStat_t rxode2AdjCheckStat = NULL;       \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

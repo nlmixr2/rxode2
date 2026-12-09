@@ -6201,6 +6201,7 @@ extern "C" void par_indLin(rx_solve *rx){
 // #included lsoda_adjoint.cpp; ind_liblsoda0 installs them on the ctx common
 // block when recording is active for this thread.
 extern "C" int  lsAdjIsActive(void);
+extern "C" void *lsAdjUserPtr(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
@@ -6621,6 +6622,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     ctx->common->adjPush = lsAdjPushStep;
     ctx->common->adjIter = lsAdjIter;
     ctx->common->adjPrja = lsAdjPrja;
+    ctx->common->adjUser = lsAdjUserPtr();
   } else {
     ctx->common->adjInit = NULL;
     ctx->common->adjPush = NULL;
@@ -6637,7 +6639,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
+  // (the discrete adjoint, liblsodaadj, reverses its own recording: no second, continuous one)
+  const bool _contRec = !lsAdjIsActive() && rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
   rkContScope _contScope{_contRec};
   lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
