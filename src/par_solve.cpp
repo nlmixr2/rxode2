@@ -960,14 +960,14 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
   return false;
 }
 
-static void dydtPadded(int *neq, double t, double *A, double *DADT) {
-  rx_solve *rx = &rx_global;
+// The state vector to hand the model: `A` itself, or (mixed model, `A` one of
+// the solver's own ODE-length vectors) a thread-local full-length copy.
+static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
+  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapN.load(std::memory_order_relaxed) != 0) return A;
+  rx_solve *rx = &rx_global;
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
-  if (rxDydtFullVector(rx, ind, A)) {
-    dydt_global(neq, t, A, DADT);
-    return;
-  }
+  if (rxDydtFullVector(rx, ind, A)) return A;
   static thread_local std::vector<double> full;
   const int nAll = op->neq, nOde = op->linOffset;
   if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
@@ -977,7 +977,7 @@ static void dydtPadded(int *neq, double t, double *A, double *DADT) {
   } else {
     std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
   }
-  dydt_global(neq, t, full.data(), DADT);
+  return full.data();
 }
 
 void dydt(int *neq, double t, double *A, double *DADT) {
@@ -985,11 +985,7 @@ void dydt(int *neq, double t, double *A, double *DADT) {
     rxDydtSwap(neq, t, A, DADT);
     return;
   }
-  if (op_global.numLin > 0 && op_global.linOffset > 0) {
-    dydtPadded(neq, t, A, DADT);
-    return;
-  }
-  dydt_global(neq, t, A, DADT);
+  dydt_global(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -8258,7 +8254,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return dydt_liblsoda(t, y, ydot, data);
+  return dydt_liblsoda(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
