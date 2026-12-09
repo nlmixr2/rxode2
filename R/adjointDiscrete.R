@@ -1089,6 +1089,10 @@
           # (the output gradients' rows, 2 ns + nOut + output, are kept whole: an engine forms the covers of output seeds)
           .kp <- which(.tn$u < .ns | .tn$row >= 2L * .ns)
           .tn[c("row", "u", "r", "val")] <- lapply(.tn[c("row", "u", "r", "val")], function(.v) .v[.kp])
+          # (the entries as expressions, when they are shared, are kept with their rows)
+          if (!is.null(.tn$se)) {
+            .tn$se <- .tn$se[.kp]
+          }
           c(.tn, list(dep = logical(length(calcSens))))
         } else if ((length(hvp) || length(outputs1)) && !isTRUE(vjp)) {
           c(
