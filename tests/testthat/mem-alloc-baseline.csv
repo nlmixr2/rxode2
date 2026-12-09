@@ -48,7 +48,6 @@ src/rxode2_df.cpp,2
 src/rxthreefry.cpp,2
 src/sb3a.cpp,2
 src/sb3am4.cpp,2
-src/sbuf.c,15
 src/seBatch.h,3
 src/seFromSEarena.h,2
 src/seFromSEtables.h,4

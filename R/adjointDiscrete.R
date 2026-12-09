@@ -2486,7 +2486,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       # 2: the bioavailabilities' rows are in the table (a bolus's term is formed); 3: every dosing modifier's
       as.integer(c(
         if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L),
-        if (isTRUE(.h$depMove)) 3L else if (isTRUE(.h$depBolus)) 2L else any(.h$dep)
+        if (isTRUE(.h$depMove)) {
+          3L
+        } else if (isTRUE(.h$depBolus)) {
+          2L
+        } else {
+          any(.h$dep)
+        }
       )),
       PACKAGE = "rxode2"
     )

@@ -1026,7 +1026,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // this reversal does not have (ss = 2, compartment off) give NA pair rows.
   bool prEvBad = false;
   if (pr.on) {
-    lsFam.assign(nBase, std::vector<int>());
+    rxMemAssign(adjointSweep, lsFam, nBase, std::vector<int>());
     for (int c = 0; c < pr.nB; ++c) {
       std::vector<int> &fm = lsFam[c];
       for (size_t at = (size_t)-1; at == (size_t)-1 || at < fm.size(); ++at) {
@@ -1325,7 +1325,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto dosePair = [&](const lsAdjEv &E, double t, const double *y, const double *w, double *row) {
     if (row == NULL || pr.eF1 == pr.eF0 || E.cmt < 0 || E.cmt >= pr.nB || E.amt == 0.0) return;
     const int c = E.cmt, nh1 = pr.nVar - pr.nB + 3;
-    dpW.assign((size_t)pr.nB * nh1, 0.0);
+    rxMemAssign(adjointSweep, dpW, (size_t)pr.nB * nh1, 0.0);
     dpW[(size_t)c * nh1] = E.amt * w[c];
     for (int d = 0; d < pr.nDir; ++d) {
       const int m = pr.tan[(size_t)d * pr.nB + c], pd = rk4sAdj().pairPar[d];
@@ -1360,7 +1360,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // the lag's derivatives over the parameters (rows of c): gradient, second derivatives
     sp.eval(t, yP, true); lgO[1] = sp.out;
     const double *HP = lgO[1].data() + nb + sp.nJ;
-    lgL1.assign(nh, 0.0); lgL2.assign((size_t)nh * nh, 0.0);
+    rxMemAssign(adjointSweep, lgL1, nh, 0.0); rxMemAssign(adjointSweep, lgL2, (size_t)nh * nh, 0.0);
     bool any = false;
     for (int e = pr.eF1; e < pr.eL1; ++e) {
       const int *q = pr.h2 + 4 * e; const int j = q[0] - RXADJ_MROW - RXADJ_MSTEP;
@@ -1391,10 +1391,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (irate != NULL) std::copy(irate, irate + nBase, ind->InfusionRate);
       c_dydt(neqD, t, yA.data(), fA.data());
       std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
-      lgF[s].assign(fA.begin(), fA.begin() + nBase);
+      rxMemAssign(adjointSweep, lgF[s], fA.begin(), fA.begin() + nBase);
       // z'' = J F on the companion's states; the total derivatives dZ_d and the tangents' rates z'_d
       const double *Jv = lgO[s].data() + nb;
-      lgZdd[s].assign(nb, 0.0); lgZ[s].assign((size_t)nd * nb, 0.0); lgZd[s].assign((size_t)nd * nb, 0.0);
+      rxMemAssign(adjointSweep, lgZdd[s], nb, 0.0); rxMemAssign(adjointSweep, lgZ[s], (size_t)nd * nb, 0.0); rxMemAssign(adjointSweep, lgZd[s], (size_t)nd * nb, 0.0);
       for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
         if (sp.rw[e].a < nb) lgZdd[s][i] += Jv[sp.rw[e].k] * lgF[s][sp.rw[e].a];
       for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
@@ -1404,7 +1404,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
     // omega = sum_l tau_l nu_{S_l}, omega_a = sum_l tau_la nu_{S_l}; the weights of the lag's own rows
-    lgOm.assign(nb, 0.0); lgOmA.assign((size_t)nd * nb, 0.0); lgW.assign((size_t)nb * nrw, 0.0);
+    rxMemAssign(adjointSweep, lgOm, nb, 0.0); rxMemAssign(adjointSweep, lgOmA, (size_t)nd * nb, 0.0); rxMemAssign(adjointSweep, lgW, (size_t)nb * nrw, 0.0);
     for (int l = 0; l < nd; ++l) {
       if (par[l] < 0 || par[l] >= nh) continue;
       double cl = 0.0;
@@ -1418,7 +1418,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       lgW[(size_t)c * nrw + 1 + par[l]] += cl;
     }
     // nu- = nu+ + (J- - J+)' omega
-    lgNu.assign(w, w + nb);
+    rxMemAssign(adjointSweep, lgNu, w, w + nb);
     for (int s = 0; s < 2; ++s) {
       const double *Jv = lgO[s].data() + nb; const double sg = s == 0 ? 1.0 : -1.0;
       for (int i = 0; i < nb; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
@@ -1435,7 +1435,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       double oj = 0.0; const double *Jv = lgO[1].data() + nb;
       for (int i = 0; i < nb; ++i) if (lgOm[i] != 0.0) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
         if (sp.rw[e].a == c) oj += Jv[sp.rw[e].k] * lgOm[i];
-      lgA.assign((size_t)nb * nrw, 0.0); lgA[(size_t)c * nrw] = -oj * E.amt;
+      rxMemAssign(adjointSweep, lgA, (size_t)nb * nrw, 0.0); lgA[(size_t)c * nrw] = -oj * E.amt;
       pr.quad(row, 1.0, lgA.data(), pr.eF0, pr.eF1, RXADJ_MROW, HP);
     }
     // omega' (D2f-[dZ-_a, dZ-_b] - D2f+[dZ+_a, dZ+_b])
@@ -1444,7 +1444,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       pr.quad(row, s == 0 ? 1.0 : -1.0, lgOm.data(), 0, pr.e1, 0, lgO[s].data() + nb + sp.nJ);
     }
     // Dg[d] = (z'_d + z'' tau_d)- - (the same)+
-    lgDg.assign((size_t)nd * nb, 0.0);
+    rxMemAssign(adjointSweep, lgDg, (size_t)nd * nb, 0.0);
     for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v)
       lgDg[(size_t)d * nb + v] = (lgZd[0][(size_t)d * nb + v] + lgZdd[0][v] * td[d]) - (lgZd[1][(size_t)d * nb + v] + lgZdd[1][v] * td[d]);
     for (int a = 0, k = 0; a < nd; ++a) for (int b2 = a; b2 < nd; ++b2, ++k) {
@@ -1474,7 +1474,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // rate: R = rate(p), duration F amt / R; modeled duration: dur(p), R = F amt / dur; start t + lag, stop + duration.
   struct lsJet { double v = 0.0; std::vector<double> g, H, T; };
   const int jN = pr.on ? pr.nVar - pr.nB : 0;
-  auto jetC = [&](lsJet &J, double v) { J.v = v; J.g.assign(jN, 0.0); J.H.assign((size_t)jN * jN, 0.0); J.T.assign((size_t)jN * jN * jN, 0.0); };
+  auto jetC = [&](lsJet &J, double v) { J.v = v; rxMemAssign(adjointSweep, J.g, jN, 0.0); rxMemAssign(adjointSweep, J.H, (size_t)jN * jN, 0.0); rxMemAssign(adjointSweep, J.T, (size_t)jN * jN * jN, 0.0); };
   auto jetRead = [&](int kind, int c, const double *H, lsJet &J) -> bool {
     const int nb = pr.nB, n = jN, st = n + 3; bool have = false;
     jetC(J, 0.0);
@@ -1530,7 +1530,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto segAt = [&](double t) -> int { for (size_t sg = 0; sg < LSg.size(); ++sg) if (fabs(LSg[sg].t0 - t) < 1e-8) return (int)sg; return -1; };
   auto infBuild = [&]() {
     infBuilt = true;
-    rateF.assign(LSg.size(), std::vector<lsRateF>());
+    rxMemAssign(adjointSweep, rateF, LSg.size(), std::vector<lsRateF>());
     if (!pr.on || rk4sAdj().h2Dep != 3 || pr.eM[4] == pr.eM[0] || prEvBad) return;
     const int nb = pr.nB, n = jN, nd = pr.nDir;
     const std::vector<int> &par = rk4sAdj().pairPar;
@@ -1659,9 +1659,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         else std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
         c_dydt(neqD, Sg.t0, yA.data(), fA.data());
         std::copy(irSave.begin(), irSave.end(), ind->InfusionRate);
-        lgF[s2].assign(fA.begin(), fA.begin() + nBase);
+        rxMemAssign(adjointSweep, lgF[s2], fA.begin(), fA.begin() + nBase);
         const double *Jv = sp.J();
-        lgZdd[s2].assign(nb, 0.0); lgZd[s2].assign((size_t)nd * nb, 0.0);
+        rxMemAssign(adjointSweep, lgZdd[s2], nb, 0.0); rxMemAssign(adjointSweep, lgZd[s2], (size_t)nd * nb, 0.0);
         for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
           if (sp.rw[e].a < nb) lgZdd[s2][i] += Jv[sp.rw[e].k] * lgF[s2][sp.rw[e].a];
         for (int d = 0; d < nd; ++d) for (int v = 0; v < nb; ++v) {
@@ -1736,14 +1736,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const int nb = sp.nB;
     const double *y0 = S.y.data();
     ssPper = (size_t)(sp.gate >= 0 ? sp.gate : sp.nComp) - nb;   // the states every call evaluates
-    P.lu.assign((size_t)nb * nb, 0.0); P.piv.assign(nb, 0); ssPa.assign(nb, 0.0); ssPmu.assign(np + 1, 0.0);
+    rxMemAssign(adjointSweep, P.lu, (size_t)nb * nb, 0.0); rxMemAssign(adjointSweep, P.piv, nb, 0); rxMemAssign(adjointSweep, ssPa, nb, 0.0); rxMemAssign(adjointSweep, ssPmu, np + 1, 0.0);
     P.rec.ni = S.ni; P.rec.ssT = S.t; P.rec.ssIdx = S.idx;   // the ss solve's newind and clock
     if (S.kind == 2) {
       sp.eval(S.t, y0);
       const double *Jv = sp.J();
       for (int i = 0; i < nb; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e)
         if (sp.rw[e].a < nb) P.lu[(size_t)i * nb + sp.rw[e].a] = Jv[sp.rw[e].k];
-      P.pc.assign(sp.out.begin() + nb, sp.out.begin() + nb + ssPper);
+      rxMemAssign(adjointSweep, P.pc, sp.out.begin() + nb, sp.out.begin() + nb + ssPper);
       if (luFactor(P.lu.data(), nb, P.piv.data())) P.st = 1;
       return;
     }
@@ -1753,7 +1753,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
       P.tab = rksGetTableau(200);            // dop853 explicit tableau
       std::vector<double> y(y0, y0 + nBase), scr, irSave(ind->InfusionRate, ind->InfusionRate + nBase);
-      y.resize(eff, 0.0);
+      rxMemResize(adjointSweep, y, eff, 0.0);
       if (S.ss2 && S.bolusIi > 0.0 && addCmt >= 0 && addCmt < nBase) y[addCmt] += addAmt;
       rk4sNewindScope _ni(ind, P.rec);
       std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
@@ -1768,7 +1768,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const size_t N = P.rec.nStep();
     const int s = P.tab.s;
     if (N == 0 || s <= 0 || P.rec.composite || P.tab.rosenbrock || P.tab.implicitRK || P.rec.a.size() < N * s * (size_t)nBase) return;
-    P.pc.resize(N * s * ssPper); ssPk.assign((size_t)s * nb, 0.0);
+    rxMemResize(adjointSweep, P.pc, N * s * ssPper); rxMemAssign(adjointSweep, ssPk, (size_t)s * nb, 0.0);
     {
       rk4sNewindScope _ni(ind, P.rec);
       for (size_t n = 0; n < N; ++n) for (int i = 0; i < s; ++i) {

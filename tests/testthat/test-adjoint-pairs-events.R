@@ -26,7 +26,10 @@ rxTest({
   }
   # z as plain states (x, then per eta the tangents of x), the order of the solve's leading states
   .zText <- function(extra = character(0)) {
-    .l <- c(sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta), collapse = ", ")), sprintf("d/dt(%s) = %s", .st, .f))
+    .l <- c(
+      sprintf("param(%s)", paste(c("tka", "tcl", "tv", .eta), collapse = ", ")),
+      sprintf("d/dt(%s) = %s", .st, .f)
+    )
     for (.e in .eta) {
       for (.c in .st) {
         .t <- .dp(D(.ex[[.c]], .e))
@@ -178,15 +181,18 @@ rxTest({
   .ev3 <- function(rec, at = list(c(4, 12), 3, c(0.5, 7))) {
     .tm <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
     .at <- at
-    do.call(rbind, lapply(1:3, function(.i) {
-      .d <- as.data.frame(et(amt = 100, cmt = "depot") |> et(.tm[[.i]]))
-      .d <- .d[, c("time", "evid", "amt", "cmt")]
-      .d$cmt <- ifelse(.d$evid == 0, "central", "depot")
-      .r <- do.call(rbind, lapply(.at[[.i]], rec))
-      .d <- rbind(.d, .r[, names(.d)])
-      .d <- .d[order(.d$time, -.d$evid), ]
-      cbind(id = .i, .d)
-    }))
+    do.call(
+      rbind,
+      lapply(1:3, function(.i) {
+        .d <- as.data.frame(et(amt = 100, cmt = "depot") |> et(.tm[[.i]]))
+        .d <- .d[, c("time", "evid", "amt", "cmt")]
+        .d$cmt <- ifelse(.d$evid == 0, "central", "depot")
+        .r <- do.call(rbind, lapply(.at[[.i]], rec))
+        .d <- rbind(.d, .r[, names(.d)])
+        .d <- .d[order(.d$time, -.d$evid), ]
+        cbind(id = .i, .d)
+      })
+    )
   }
 
   test_that("pair rows without event records beyond a bolus agree with the forward sensitivities (the harness)", {
@@ -215,7 +221,12 @@ rxTest({
     .expectPairs(.run(.M, .p3, .evR))
     # both, on both compartments, with a dose at the same time
     .evB <- .ev3(function(t) {
-      data.frame(time = t, evid = c(6, 5, 1, 6), amt = c(1.5, 20, 30, 0.8), cmt = c("depot", "central", "depot", "central"))
+      data.frame(
+        time = t,
+        evid = c(6, 5, 1, 6),
+        amt = c(1.5, 20, 30, 0.8),
+        cmt = c("depot", "central", "depot", "central")
+      )
     })
     .r <- .run(.M, .p3, .evB)
     .expectPairs(.r)
@@ -234,15 +245,18 @@ rxTest({
     .M <- .mk()
     .obs <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0, 0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
     .mkEv <- function(dose) {
-      do.call(rbind, lapply(1:3, function(.i) {
-        .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
-        .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
-        for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
-          .d[[.n]] <- 0
-        }
-        .d[is.na(.d)] <- 0
-        cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
-      }))
+      do.call(
+        rbind,
+        lapply(1:3, function(.i) {
+          .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
+          .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
+          for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
+            .d[[.n]] <- 0
+          }
+          .d[is.na(.d)] <- 0
+          cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
+        })
+      )
     }
     # bolus at the window start, with later doses (addl); subject 2 observes at the dose time
     .evB <- .mkEv(function(.i) et(amt = 100, cmt = "depot", ii = c(12, 8, 24)[.i], ss = 1, addl = c(1, 2, 0)[.i]))
@@ -332,7 +346,11 @@ rxTest({
     .evc <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "central"))
     .expectPairs(.run(.Mc, .p3, .evc))
     # a lag and a bioavailability, both reading the directions
-    .Mb <- .mk(c(sprintf("alag(central) = %s", .lag), "f(central) = exp(0.5*eka - 0.3*ecl*ecl)", "f(depot) = exp(0.2*ecl)"))
+    .Mb <- .mk(c(
+      sprintf("alag(central) = %s", .lag),
+      "f(central) = exp(0.5*eka - 0.3*ecl*ecl)",
+      "f(depot) = exp(0.2*ecl)"
+    ))
     .expectPairs(.run(.Mb, .p3, .evc))
     # at steady state the rows are not formed
     .evS <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
@@ -356,12 +374,15 @@ rxTest({
     # three subjects, an infusion at the first record and a second one later; `rate`, `dur` as in the data
     .evI <- function(cmt, rate = 0, dur = 0, t2 = c(6, 7.5, 9)) {
       .tm <- list(c(0.5, 1, 2, 4, 6.2, 8, 12, 16), c(0, 0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
-      do.call(rbind, lapply(1:3, function(.i) {
-        .o <- data.frame(time = .tm[[.i]], evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0)
-        .d <- data.frame(time = c(0, t2[.i]), evid = 1, amt = c(100, 50), cmt = cmt, rate = rate, dur = dur)
-        .d <- rbind(.o, .d)
-        cbind(id = .i, .d[order(.d$time, -.d$evid), ])
-      }))
+      do.call(
+        rbind,
+        lapply(1:3, function(.i) {
+          .o <- data.frame(time = .tm[[.i]], evid = 0, amt = 0, cmt = "central", rate = 0, dur = 0)
+          .d <- data.frame(time = c(0, t2[.i]), evid = 1, amt = c(100, 50), cmt = cmt, rate = rate, dur = dur)
+          .d <- rbind(.o, .d)
+          cbind(id = .i, .d[order(.d$time, -.d$evid), ])
+        })
+      )
     }
     # modeled duration
     .Md <- .mk(sprintf("dur(depot) = %s", sprintf(.mod, "0.5")))
@@ -397,15 +418,18 @@ rxTest({
     .M <- .mk()
     .obs <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
     .mkEv <- function(dose) {
-      do.call(rbind, lapply(1:3, function(.i) {
-        .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
-        .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
-        for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
-          .d[[.n]] <- 0
-        }
-        .d[is.na(.d)] <- 0
-        cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
-      }))
+      do.call(
+        rbind,
+        lapply(1:3, function(.i) {
+          .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
+          .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
+          for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
+            .d[[.n]] <- 0
+          }
+          .d[is.na(.d)] <- 0
+          cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
+        })
+      )
     }
     # a bolus regimen added on what a first dose left: between observations, at one, at the last one
     .evB <- .mkEv(function(.i) {
