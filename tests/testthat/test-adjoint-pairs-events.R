@@ -254,6 +254,15 @@ rxTest({
     # continuous infusion (amt = 0, rate > 0)
     .evC <- .mkEv(function(.i) et(amt = 0, rate = c(10, 5, 20)[.i], cmt = "central", ss = 1))
     .expectPairs(.run(.M, .p3, .evC))
+    # several steady states in one subject, each with its own regimen: bolus, then infusion, then continuous
+    .evM <- .mkEv(function(.i) {
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+        et(time = c(5, 6, 8)[.i], amt = 60, rate = 30, cmt = "central", ii = 8, ss = 1) |>
+        et(time = c(11, 10, 15)[.i], amt = 0, rate = 7, cmt = "central", ss = 1)
+    })
+    .rM <- .run(.M, .p3, .evM)
+    .expectPairs(.rM)
+    expect_identical(.run(.M, .p3, .evM, cores = 4L)$pair, .rM$pair)
   })
 
   test_that("a bioavailability that reads the directions: the bolus's second-order jump term", {

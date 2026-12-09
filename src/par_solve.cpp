@@ -4051,9 +4051,21 @@ static thread_local double _lsSsFixW2 = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+// every steady state the solve established, one per ss dose time (the last ss dose at a time), for the reversal's
+// pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state
+struct lsSsSnap { int kind = 0, cmt = -1, idx = -1, ni = 2; double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0; std::vector<double> y; };
+static thread_local std::vector<lsSsSnap> _lsSsAll;
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
+  if (est) {
+    lsSsSnap S;
+    S.kind = _adjSSbolusIi > 0.0 || _adjSSinfKind == 1 ? 1 : 2; S.t = t; S.idx = rec; S.ni = ni;
+    if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
+    else { S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2; }
+    rxMemAssign(adjointSsState, S.y, yp, yp + n);
+    if (!_lsSsAll.empty() && _lsSsAll.back().t == t) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
+  }
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
     rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
