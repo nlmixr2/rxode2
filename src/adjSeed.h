@@ -1000,6 +1000,11 @@ static void rk4sObsSweeps(rx_solving_options *op, rx_solving_options_ind *ind, i
                           int np, int sensOff, const std::vector<size_t> &boundary, rk4s_dde &dde,
                           const std::vector<rk4s_dose> &doses, StepT stepT, SeedJ seedJ, Interior interior, Fin fin,
                           StepK stepK = StepK()) {
+  if (rk4sAdj().pairNDir > 0) {
+    // the one-step engines carry no pair state (pc = NULL below): refuse instead of returning NaN pair rows with ok = 1
+    rk4sRefuse(op, ind, nBase, np, sensOff, "pair quadratures are not computed by this adjoint method");
+    return;
+  }
   if (rk4sSeedActive()) {
     rk4sSeededSweep(op, ind, cSub, nStep, nBase, np, boundary, dde, doses, stepT, seedJ, interior, fin, NULL, stepK);
     return;

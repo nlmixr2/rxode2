@@ -2278,6 +2278,13 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .undo
 }
 
+## the adjoint methods whose engine is a one-step discrete one (every adjoint code but liblsodaadj and the CVODES ones)
+.rxAdjointOneStepMethods <- function() {
+  .t <- odeMethodToInt(NULL)
+  .a <- names(.t)[.t >= 200L]
+  .a[!(.a == "liblsodaadj" | startsWith(.a, "cvode"))]
+}
+
 #' Seeded scalar adjoint (one reverse sweep per subject)
 #'
 #' Entry of the seeded adjoint: solves an adjoint-expanded model (built by
@@ -2491,6 +2498,17 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .seed <- NULL
   if (!is.null(pairs)) {
+    # the one-step discrete engines (dop853s, ros4s, radauiia5s, ...) compute no pair quadratures: the pair rows would be NaN
+    .meth <- .dots$method
+    if (is.character(.meth) && length(.meth) == 1L && .meth %in% .rxAdjointOneStepMethods()) {
+      stop(
+        sprintf(
+          "method = \"%s\" does not compute pair quadratures ('pairs'); use \"liblsodaadj\" or the continuous adjoint (a plain method name with .rxContAdj(1))",
+          .meth
+        ),
+        call. = FALSE
+      )
+    }
     .tan <- pairs$tan
     if (!is.matrix(.tan)) {
       .tan <- matrix(.tan, nrow = length(pairs$par))
