@@ -2258,6 +2258,22 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
+        .prev <- .lst[[.var]]
+        if (!is.null(.prev) && grepl(.var, .expr, fixed = TRUE)) {
+          # rxPrune() writes d/dt() (or alag(), f(), ...) set in both branches
+          # of an if/else as a second line that reads the first one; bind
+          # the earlier expression to the variable the later one reads
+          .expr <- paste0(
+            "local({ .prev <- ",
+            .prev,
+            "; .envPrev <- new.env(parent = envir); ",
+            "assign(\"",
+            .var,
+            "\", .prev, envir = .envPrev); ",
+            gsub("with(envir,", "with(.envPrev,", .expr, fixed = TRUE),
+            " })"
+          )
+        }
         if (is.character(envir$..doConst)) {
           # a caller that re-emits the model (the adjoint expansion) needs the
           # values at the statement's position, not after later reassignments

@@ -567,6 +567,11 @@
 
 ## Bug fixes
 
+- A `d/dt()` (or `alag()`, `f()`, `rate()`, `dur()`) defined inside both branches of an `if`/`else`, or
+  in one branch after a default, no longer fails symbolic loading (`rxS()`, and so the `focei` inner model
+  and its sensitivities) with `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the
+  value of the first, and the first was dropped.
+
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are
