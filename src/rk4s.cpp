@@ -8633,21 +8633,25 @@ struct rk4sSsIc {
     int rc = F.cmt;
     if (F.dfFMult2 != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfFMult2*F.dF[rc*np+p]*kb[rc];
   }
-  void forceOff(const SsForce &F, const std::vector<double> &nu, std::vector<double> &muAcc) {
-    for (size_t q = 0; q < F.more.size(); ++q) {
-      const SsMember &m = F.more[q]; int c = m.cmt;
-      if (m.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.offFac*F.dRate[c*np+p]*nu[c];
-      if (m.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.dfOFac*F.dF[c*np+p]*nu[c];
-      if (m.nzAmt != 0.0) {   // the stop of a net-zero copy: a jump of -F*amt whose amount moves with F and whose time moves with the stop
-        if (!F.dF.empty()) for (int p = 0; p < np; ++p) muAcc[p] += m.nzRaw*F.dF[c*np+p]*nu[c];
-        double sc = 0.0; for (int j = 0; j < nBase; ++j) sc += nu[j]*m.nzJcol[j];
-        for (int p = 0; p < np; ++p) {
-          double dt = m.offFac*F.dRate[c*np+p];
-          if (!F.dF.empty()) dt += m.dfOFac*F.dF[c*np+p];
-          muAcc[p] -= sc*m.nzAmt*dt/m.offR;
-        }
-      }
+  // the stop of a net-zero copy: a jump of -F*amt whose amount moves with F and whose time moves with the stop
+  void forceOffNetZero(const SsForce &F, const SsMember &m, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    int c = m.cmt;
+    if (!F.dF.empty()) for (int p = 0; p < np; ++p) muAcc[p] += m.nzRaw*F.dF[c*np+p]*nu[c];
+    double sc = 0.0; for (int j = 0; j < nBase; ++j) sc += nu[j]*m.nzJcol[j];
+    for (int p = 0; p < np; ++p) {
+      double dt = m.offFac*F.dRate[c*np+p];
+      if (!F.dF.empty()) dt += m.dfOFac*F.dF[c*np+p];
+      muAcc[p] -= sc*m.nzAmt*dt/m.offR;
     }
+  }
+  void forceOffMember(const SsForce &F, const SsMember &m, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    int c = m.cmt;
+    if (m.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.offFac*F.dRate[c*np+p]*nu[c];
+    if (m.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += m.dfOFac*F.dF[c*np+p]*nu[c];
+    if (m.nzAmt != 0.0) forceOffNetZero(F, m, nu, muAcc);
+  }
+  void forceOff(const SsForce &F, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    for (size_t q = 0; q < F.more.size(); ++q) forceOffMember(F, F.more[q], nu, muAcc);
     int rc = F.cmt;
     if (F.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.offFac*F.dRate[rc*np+p]*nu[rc];
     if (F.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfOFac*F.dF[rc*np+p]*nu[rc];
