@@ -60,7 +60,9 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
 //   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here)
+//   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
+//   covariates, whatever time the dose lands at.
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; int rec = -1; };   // ss2: an ss = 2 bolus (read as the bolus it is here)
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -823,7 +825,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
-        evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
+        evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni, 0.0, false, i});
         evs.back().ss2 = _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20;
       } else if (lsSs2Ev && _wh0 == EVID0_SS2 && getDose(ind, ind->ix[i]) > 0) {
         evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
@@ -1030,6 +1032,24 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     sp.eval(t, y); sp.dense(fxD, fpD, nBase);
     *fxo = fxD.data(); *fpo = fpD.data();
+  };
+  // dlag/dp (nBase*np) of a bolus as the forward solve read its alag(): at the dose's own record (ind->idx there, no
+  // time: its covariates), not at the landing time the segment's lhs holds.  Evaluating it moves lhs, so the segment's blocks are
+  // evaluated again after, at (tBack, yBack), the point the caller's J and dose blocks belong to.
+  std::vector<double> lgdKeep;
+  auto lsAdjLagDual = [&](const lsAdjEv &E, double tBack, const double *yBack, rxAdjVec &out, const double **fx0, const double **fp0) -> const double * {
+    if (op->adjDlagOff < 0) return NULL;
+    if (E.rec < 0) return &lhs[op->adjDlagOff];   // (no record of its own: the segment's)
+    const double *fxT, *fpT;
+    lgdKeep = sp.out;   // (the companion's last evaluation: the pair rows read it)
+    const int idx0 = ind->idx;
+    ind->idx = E.rec;
+    evalJ(NA_REAL, yBack, &fxT, &fpT);   // (the functional read the forward's alag() does: the record's covariates)
+    ind->idx = idx0;
+    rxAdjAssign(out, lhs + op->adjDlagOff, lhs + op->adjDlagOff + (size_t)nBase * np);
+    evalJ(tBack, yBack, fx0, fp0);
+    sp.out = lgdKeep;
+    return out.data();
   };
   lsAdjPr pr; pr.init(sp, nBase);
   // Pair rows and events.  An event with a state map linear in the state and no dependence on a direction
@@ -1324,6 +1344,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // (then the event jump's dPhi/dy^T).
   std::vector<double> wSeed(nBase);
   rxAdjVec dF1;                                     // first-record bolus dF/dp (newind = 1)
+  rxAdjVec dlE;                                     // a bolus's dlag/dp at its own record
   rxAdjVec dx0V;                                   // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, LSg[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -1897,7 +1918,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           // (a seeded set's costate goes through the lagged bolus's map whether or not it has a pair row)
           if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), Sg.ev.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
-          if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
+          if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
             for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
         } else if (E.type == 3) {             // reset restores the initial conditions
@@ -2093,7 +2114,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         dosePair(E, ti, out, wSeed.data(), prow);
         if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, ti, out, NULL, O.evAt.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
-        if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
+        if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, ti, out, dlE, &fxT, &fpT);
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];
           for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
       } else if (E.type == 3) {
@@ -2493,7 +2514,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         else if (E.type == 0) {
           int c = E.cmt;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += E.amt * dF[c * np + p]; }
-          if (op->adjDlagOff >= 0) { const double *dlag = &lhs[op->adjDlagOff];
+          if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
             for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p]; }
         }
       }

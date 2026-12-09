@@ -1,0 +1,131 @@
+rxTest({
+  # A modeled lag time that reads a covariate which changes between the dose record and the dose's landing: the forward
+  # solve reads alag() at the dose's own record (its covariates), so the derivative of the landing time must read the
+  # same values.  The seeded liblsodaadj gradient against fourth-order central differences of the plain model.
+  .base <- "d/dt(depot) = -exp(lka)*depot\nd/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
+  .p0 <- c(lka = log(1.2), lcl = log(3), lv = log(30))
+  .obs <- c(0.5, 1, 2, 4, 6, 8, 12, 16, 23)
+  .mkS <- function(extra, cs, p) {
+    .txt <- paste0(.base, extra)
+    .x <- .rxAdjointExpand(.txt, cs, slots = FALSE)
+    .m <- rxode2(.x$text)
+    .jm <- .rxAdjointVjpModel(.m, .x$jacComp$text)
+    list(
+      txt = .txt,
+      cs = cs,
+      p = p,
+      x = .x,
+      m = .m,
+      plain = rxode2(.txt),
+      jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col, val = .x$jacComp$val)
+    )
+  }
+  .evFun <- function(wt, nsub = 1L) {
+    do.call(
+      rbind,
+      lapply(seq_len(nsub), function(i) {
+        .d <- as.data.frame(
+          et(amt = 320 * (1 + 0.05 * i), cmt = "depot") |> et(time = 8, amt = 160, cmt = "depot") |> et(.obs)
+        )
+        .d$WT <- wt(.d$time)
+        .d$id <- i
+        .d
+      })
+    )
+  }
+  .cover <- function(n, nsub = 1L) {
+    set.seed(2)
+    lapply(seq_len(nsub), function(i) matrix(rnorm(n * 2), n, 2))
+  }
+  .seeded <- function(S, ev, cv, ...) {
+    .rxAdjointSeeded(
+      S$m,
+      S$p,
+      ev,
+      NULL,
+      S$x$np,
+      method = "liblsodaadj",
+      atol = 1e-10,
+      rtol = 1e-10,
+      ssAtol = 1e-10,
+      ssRtol = 1e-10,
+      maxSS = 100000L,
+      passes = list(list(cv)),
+      jac = S$jl,
+      ...
+    )
+  }
+  # the gradient of sum(cover * (depot, central)) over the observations by central differences (Richardson, 4th order)
+  .fd <- function(S, ev, cv, ...) {
+    .f <- function(p) {
+      .s <- as.data.frame(rxSolve(S$plain, p, ev, atol = 1e-13, rtol = 1e-13, ...))
+      .s <- .s[.s$time %in% .obs, ]
+      sum(cv * as.matrix(.s[, c("depot", "central")]))
+    }
+    vapply(
+      S$cs,
+      function(n) {
+        .h <- 1e-4 * max(1, abs(S$p[[n]]))
+        .d <- function(h) {
+          .a <- S$p
+          .b <- S$p
+          .a[n] <- .a[n] + h
+          .b[n] <- .b[n] - h
+          (.f(.a) - .f(.b)) / (2 * h)
+        }
+        (4 * .d(.h / 2) - .d(.h)) / 3
+      },
+      numeric(1)
+    )
+  }
+  .expectGrad <- function(S, wt, ...) {
+    .ev <- .evFun(wt)
+    .cv <- .cover(length(.obs))
+    .r <- .seeded(S, .ev, .cv, ...)
+    expect_identical(as.integer(.r$ok), 1L)
+    .g <- as.numeric(.r$grad[[1]][[1]])
+    .ref <- .fd(S, .ev, .cv[[1]], ...)
+    expect_lt(max(abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))), 1e-5)
+  }
+  .SW <- .mkS("\nalag(depot) = exp(tlag)*(1+0.05*WT)", c(names(.p0), "tlag"), c(.p0, tlag = log(0.7)))
+
+  test_that("a modeled lag time reading a covariate that changes before the dose lands", {
+    skip_on_cran()
+    for (.ip in c("locf", "nocb", "linear", "midpoint")) {
+      # the dose at 0 lands near 3.6, after the covariate changes at 1; the second dose lands after t = 10
+      .expectGrad(.SW, function(t) ifelse(t < 1, 60, 90), covsInterpolation = .ip)
+      .expectGrad(.SW, function(t) 60 + 0 * t, covsInterpolation = .ip)
+    }
+    # the change before the record, and at every record
+    .expectGrad(.SW, function(t) ifelse(t < 0.2, 60, 90))
+    .expectGrad(.SW, function(t) 60 + 3 * t)
+  })
+
+  test_that("a modeled lag time reading a covariate, with a bioavailability that reads one too", {
+    skip_on_cran()
+    .S <- .mkS(
+      "\nf(depot) = exp(tf)*(1+0.05*WT)\nalag(depot) = exp(tlag)*(1+0.05*WT)",
+      c(names(.p0), "tf", "tlag"),
+      c(.p0, tf = -0.3, tlag = log(0.7))
+    )
+    .expectGrad(.S, function(t) ifelse(t < 1, 60, 90))
+  })
+
+  test_that("the gradient with a changing lag covariate is the same on 1 and 4 threads", {
+    skip_on_cran()
+    .ev <- .evFun(function(t) ifelse(t < 1, 60, 90), 4L)
+    .cv <- .cover(length(.obs), 4L)
+    .g1 <- .seeded(.SW, .ev, .cv, cores = 1L)
+    .g4 <- .seeded(.SW, .ev, .cv, cores = 4L)
+    expect_identical(.g4$grad, .g1$grad)
+    expect_identical(.g4$ok, .g1$ok)
+  })
+
+  test_that("a modeled rate or duration reading a changing covariate is refused, not computed", {
+    skip_on_cran()
+    .S <- .mkS("\ndur(depot) = exp(tdur)*(1+0.05*WT)", c(names(.p0), "tdur"), c(.p0, tdur = log(0.6)))
+    .ev <- .evFun(function(t) ifelse(t < 1, 60, 90))
+    .ev$rate <- ifelse(.ev$evid == 0, 0, -2)
+    expect_error(.seeded(.S, .ev, .cover(length(.obs))), "modeled dur\\(\\) that can change during an infusion")
+  })
+})
