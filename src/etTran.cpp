@@ -3751,6 +3751,16 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // The stop of a modeled infusion into a compartment that declares BOTH rate() and dur() (the infusion copy of an adjoint tangent of a
   // moving window) is marked ii = -1: the engine takes the infused amount back there.  Property driven, so a table translated again
   // (or never split by this model's own directive) keeps the mark.
+  // the start / stop records of a fixed infusion into a tangent state of a lagged window (rx_as_*, declares alag() and f()) are boluses of the
+  // rate and of minus the rate, at every translation (the first translation may not know the target's properties)
+  if (statePropSplit.size() > 0) {
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if ((wIq == EVIDF_INF_RATE || wIq == EVIDF_INF_DUR) && tangentLagBolus(cq))
+        evid[j] = ((cq / 100) * 100000) + ((cq % 100) + 1) * 100 + w0q;
+    }
+  }
   if (hasModeledRateDur && statePropSplit.size() > 0) {
     for (int j = 0; j < (int)evid.size(); ++j) {
       int wq, cq, w100q, wIq, w0q;
