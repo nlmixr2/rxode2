@@ -930,11 +930,13 @@ static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
+static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
+  rxDydtLlsSwap = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -1646,7 +1648,6 @@ t_dydt_liblsoda dydt_liblsoda = NULL;
 // model it was given when that is not the installed one (a pool of models, as in nlmixr2est), so
 // a solver that reaches the right-hand side through a trampoline (CVODE) integrates its own model
 // and not the one loaded last.
-static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;
 static inline t_dydt_liblsoda rxCurDydtLiblsoda(void) {
   return rxDydtLlsSwap != NULL ? rxDydtLlsSwap : dydt_liblsoda;
 }
@@ -6098,6 +6099,15 @@ extern "C" void ind_indLin(rx_solve *rx,
   // and skip it under a team.  `getRxThreadId() >= 0` is the external driver's
   // own signal, and is what `omp_in_parallel()` cannot see: rxode2's statically
   // linked libgomp does not know about another DLL's team.
+  if (rxDydtLlsSwap != NULL) {
+    // a PEER model (ind_solve() with the functions of a model that is not the installed one): indLin reads the
+    // installed model's matrix-exponential functions and linearization descriptor, which are not the peer's, and
+    // would return the installed model's solution (or none) as if it were the peer's.  Declined.
+    rx_solving_options_ind *indP = &(rx->subjects[solveid]);
+    indP->err |= rxErrIndLinCode;
+    indP->rc[0] = -1;
+    return;
+  }
 #ifdef _OPENMP
   if (getRxThreadId() < 0 && !omp_in_parallel()) assignFuns();
 #else

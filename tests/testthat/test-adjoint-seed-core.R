@@ -182,13 +182,14 @@ rxTest({
     expect_equal(.g$nObs, rep(-1L, .nsub))
   })
 
-  test_that("the per-thread entries are pointer-table slots 121-125", {
+  test_that("slot 121 is rxode2lincmt's accessor, the seed setter is appended (slot 134), the per-thread entries are 122-125", {
     .n <- names(.rxode2ptrs())
-    expect_gte(length(.n), 126L)
-    expect_identical(
-      .n[122:126],
-      c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap", "rxode2AdjTlsBegin", "rxode2AdjTlsEnd")
-    )
+    expect_gte(length(.n), 135L)
+    # rxode2lincmt (host.c LC_RXODE2_PTR_IND_LIN_CMT_INI) calls slot 121 as double *f(ind): a seed setter there
+    # was written to with an ind pointer and left a heap address in the seed callback of every later solve
+    expect_identical(.n[122], "rxode2IndLinCmtIni")
+    expect_identical(.n[123:126], c("rxode2AdjLayout", "rxode2AdjLayoutSwap", "rxode2AdjTlsBegin", "rxode2AdjTlsEnd"))
+    expect_identical(.n[135], "rxode2AdjSeedSet")
   })
 
   test_that("the seeded sweep's memory component is reported and off by default", {
