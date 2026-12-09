@@ -267,11 +267,14 @@ rxTest({
     .r4 <- .run(.M, .p3, .ev, cores = 4L)
     expect_identical(.r4$pair, .r$pair)
     # with replace / multiply records of another compartment's kind the rows are not formed (NA): the value of
-    # such a record is its own bioavailability's; so are infusions and steady-state doses
+    # such a record is its own bioavailability's; so are infusions (also at steady state)
     .evI <- et(amt = 100, cmt = "depot") |> et(time = 2, amt = 30, rate = 10, cmt = "depot") |> et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.M, .p3[1, ], .evI)$pair[[1]])))
-    .evS <- et(amt = 100, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
+    .evS <- et(amt = 100, rate = 50, cmt = "depot", ii = 12, ss = 1) |> et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.M, .p3[1, ], .evS)$pair[[1]])))
+    # a steady-state bolus: the period's dose term with the fixed point's costate, then later doses
+    .evB <- et(amt = 100, cmt = "depot", ii = 12, ss = 1, addl = 1) |> et(c(0, 1, 4, 8, 12, 13, 20))
+    .expectPairs(.run(.M, .p3[2, ], .evB))
     # a lag that reads a direction: no pair rows at all (the engine is not asked: `dep` without `depBolus`)
     .xl <- .rxAdjointExpand(
       rxModelVars(.zText("alag(depot) = exp(eka)")),

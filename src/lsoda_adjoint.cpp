@@ -1017,8 +1017,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
-      // a bioavailability that reads a direction: only the bolus term is formed (dosePair)
-      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
+      // a bioavailability that reads a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta)
+      if (rk4sAdj().h2Dep == 2 && (_whI != EVIDF_NORMAL || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
     }
   }
   rk4sPairCtx lsPc; lsPc.done = pr.on; lsPc.all = pr.on || pr.gOn;
@@ -1280,6 +1280,24 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // continuous-infusion steady state: dY_ss/dp = -J^{-1} df/dp at Y_ss
   bool ssCont = false; std::vector<double> ssFXc, ssFP; std::vector<int> ssPiv;
   // lam^T dY_ss/dp of the subject's ss=1 steady state
+  // A bolus whose bioavailability F reads a direction: the jump of z is amt (F e_c on x_c, dF/dp_d on the tangent of
+  // c along d), at a fixed time, so the row gains nu(t+)' D2K[e_a, e_b] =
+  // amt [nu_c D2F[e_a, e_b] + sum_d nu_tan(d, c) D2(dF/dp_d)[e_a, e_b]]   (the companion's rows RXADJ_FROW ..)
+  std::vector<double> dpW, dpKeep;
+  auto dosePair = [&](const lsAdjEv &E, double t, const double *y, const double *w, double *row) {
+    if (row == NULL || pr.eF1 == pr.eF0 || E.cmt < 0 || E.cmt >= pr.nB || E.amt == 0.0) return;
+    const int c = E.cmt, nh1 = pr.nVar - pr.nB + 1;
+    dpW.assign((size_t)pr.nB * nh1, 0.0);
+    dpW[(size_t)c * nh1] = E.amt * w[c];
+    for (int d = 0; d < pr.nDir; ++d) {
+      const int m = pr.tan[(size_t)d * pr.nB + c], pd = rk4sAdj().pairPar[d];
+      if (m >= 0 && m < pr.nB && pd >= 0 && pd < nh1 - 1) dpW[(size_t)c * nh1 + 1 + pd] += E.amt * w[m];
+    }
+    dpKeep = sp.out;
+    { rk4sNewindScope _ni(ind, E.ni); sp.eval(t, y, true); }
+    pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_FROW, sp.H2());
+    sp.out = dpKeep;
+  };
   // ---- pair rows of a steady state: lam' d2 Y_ss / da db ----
   // Y_ss = Phi(Y_ss, p), Phi one period of the regimen (lsSsRec: the period from Y_ss, every state of the solve, so
   // its stage states hold the tangents along the period).  Then (I - M)' z = lam with M = Phi_y, and the term is
@@ -1290,6 +1308,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   int ssPst = 0;   // 0 not built, 1 ready, 2 cannot be formed
   std::vector<double> ssPc, ssPlu, ssPk, ssPa, ssPmu; std::vector<int> ssPpiv;
   size_t ssPper = 0;
+  int ssPbCmt = -1; double ssPbAmt = 0.0;
   // one transposed period on the companion's states: nu := M' nu; row (when given) += the stages' pair terms
   auto ssPeriodT = [&](double *nu, double *row) {
     const int s = ssTab.s, nb = sp.nB; const size_t nq = (size_t)nBase;
@@ -1339,6 +1358,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         std::copy(sp.out.begin() + nb, sp.out.begin() + nb + ssPper, ssPc.begin() + (n * s + i) * ssPper);
       }
     }
+    // the steady state's bolus (the last ss bolus at that time; an ss infusion has none)
+    if (_lsSsBolusIi > 0.0) for (int i = 0; i < ind->n_all_times; ++i) {
+      const int ev = getEvid(ind, ind->ix[i]);
+      if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+      int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+      if (_wh0 != EVID0_SS && _wh0 != EVID0_SSINF) continue;
+      if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { ssPbCmt = _cmt; ssPbAmt = getDose(ind, ind->ix[i]); }
+      else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) ssPbCmt = -1;
+    }
     // I - M, row j from M' e_j
     std::vector<double> nu(nb);
     for (int j = 0; j < nb; ++j) {
@@ -1358,7 +1386,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (_lsSsKind == 2) {
       std::copy(ssPc.begin(), ssPc.end(), sp.out.begin() + nb);
       pr.setW(ssPy0); pr.quad(row, -1.0, z.data(), 0, pr.e1, 0, sp.H2());
-    } else ssPeriodT(z.data(), row);
+      return;
+    }
+    // the period's own dose is part of Phi: its bioavailability's term with zeta (on the ss solve's clock)
+    if (ssPbCmt >= 0) { rk4sNewindScope _ni(ind, lsSsRec); lsAdjEv E{0, ssPbCmt, 1.0, ssPbAmt, 0.0, _lsSsNi}; dosePair(E, _lsSsT, ssPy0, z.data(), row); }
+    ssPeriodT(z.data(), row);
   };
   auto applySsIc = [&](std::vector<double> &lam, std::vector<double> &muA, double *prow = NULL) {
     if (prow != NULL) ssPair(lam.data(), prow);
@@ -1374,24 +1406,6 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the initial values' second derivatives along the pairs: row += w' x0''_ab
   // (the entries read parameters only: the companion's states of any evaluation hold them)
   auto iniPair = [&](const double *w, double *row) { if (row != NULL) pr.quad(row, 1.0, w, pr.e2, pr.e3, rk4sAdj().h2Nb + pr.nOut, sp.H2()); };
-  // A bolus whose bioavailability F reads a direction: the jump of z is amt (F e_c on x_c, dF/dp_d on the tangent of
-  // c along d), at a fixed time, so the row gains nu(t+)' D2K[e_a, e_b] =
-  // amt [nu_c D2F[e_a, e_b] + sum_d nu_tan(d, c) D2(dF/dp_d)[e_a, e_b]]   (the companion's rows RXADJ_FROW ..)
-  std::vector<double> dpW, dpKeep;
-  auto dosePair = [&](const lsAdjEv &E, double t, const double *y, const double *w, double *row) {
-    if (row == NULL || pr.eF1 == pr.eF0 || E.cmt < 0 || E.cmt >= pr.nB || E.amt == 0.0) return;
-    const int c = E.cmt, nh1 = pr.nVar - pr.nB + 1;
-    dpW.assign((size_t)pr.nB * nh1, 0.0);
-    dpW[(size_t)c * nh1] = E.amt * w[c];
-    for (int d = 0; d < pr.nDir; ++d) {
-      const int m = pr.tan[(size_t)d * pr.nB + c], pd = rk4sAdj().pairPar[d];
-      if (m >= 0 && m < pr.nB && pd >= 0 && pd < nh1 - 1) dpW[(size_t)c * nh1 + 1 + pd] += E.amt * w[m];
-    }
-    dpKeep = sp.out;
-    { rk4sNewindScope _ni(ind, E.ni); sp.eval(t, y, true); }
-    pr.quad(row, 1.0, dpW.data(), pr.eF0, pr.eF1, RXADJ_FROW, sp.H2());
-    sp.out = dpKeep;
-  };
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
       const lsAdjSeg &Sg = LSg[seg];
       // lamFlat is now the costate of the segment's initial Nordsieck [y0, h0*f(y0)].
