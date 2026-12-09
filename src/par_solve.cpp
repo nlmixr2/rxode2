@@ -3892,7 +3892,7 @@ private:
 
 // iterate steady-state boluses until converged between minSS and maxSS doses
 // An ss bolus of a model with splitBolus(): the copies of the record into the other targets (the dose of an adjoint's tangent
-// states) sit right behind it, one dose each, with the same flag and interval.  They are part of the same steady-state cycle, so
+// states) sit next to it (the table sorts them before or after), one dose each, with the same flag and interval.  They are part of the same steady-state cycle, so
 // every dosing of the record in the cycles applies them too (and, once the steady state is found, the main loop skips them).
 struct ssCompRec { int pos, dose; };
 static thread_local std::vector<ssCompRec> _ssComp;
@@ -3901,7 +3901,9 @@ static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, i
   if (rx->splitBolus == NULL || rx->splitBolusN < 2) return;
   int w, c, w100, wI, w0;
   getWh(getEvid(ind, ind->ix[i]), &w, &c, &w100, &wI, &w0);
-  if (wI != 0 || c + 1 != rx->splitBolus[0]) return;
+  bool member = false;   // (the table sorts the copies before or after the source: the first of the group leads)
+  for (int k = 0; k < rx->splitBolusN; ++k) member = member || c + 1 == rx->splitBolus[k];
+  if (wI != 0 || !member) return;
   double t0 = getAllTimes(ind, ind->ix[i]);
   for (int p = i + 1; p < ind->n_all_times; ++p) {
     int r = ind->ix[p], ev = getEvid(ind, r);
@@ -3911,7 +3913,7 @@ static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, i
     getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
     if (wI2 != 0 || w02 != w0 || getIi(ind, r) != curIi) continue;
     bool target = false;
-    for (int k = 1; k < rx->splitBolusN; ++k) target = target || c2 + 1 == rx->splitBolus[k];
+    for (int k = 0; k < rx->splitBolusN; ++k) target = target || c2 + 1 == rx->splitBolus[k];
     int d = getDoseNumberFromIndex(ind, r);
     if (target && d >= 0) _ssComp.push_back(ssCompRec{p, d});
   }
