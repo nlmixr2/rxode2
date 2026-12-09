@@ -1184,8 +1184,7 @@ void OdeRosenbrock::prep_jac (double **Jac, unsigned long n, double dt, int *p) 
 // -- OdeGRK4A -----------------------------------------------------------------
 
 OdeGRK4A::OdeGRK4A (unsigned long neq) :
-    OdeEmbedded (neq, true, 3),
-    OdeRosenbrock (neq, 4) {
+    OdeEmbeddedRosenbrock (neq, 3, 4) {
 
     method_ = "GRK4A";
     gam = 0.395;
@@ -1483,8 +1482,7 @@ void OdeROW6A::step_ (double dt) {
 // evaluation at t + delta.
 
 OdeRODAS5P::OdeRODAS5P (unsigned long neq) :
-    OdeEmbedded (neq, true, 4),
-    OdeRosenbrock (neq, 8) {
+    OdeEmbeddedRosenbrock (neq, 4, 8) {
 
     method_ = "RODAS5P";
     gam = 0.21193756319429014;

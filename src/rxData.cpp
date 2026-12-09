@@ -214,8 +214,12 @@ RObject rxLock(RObject obj);
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-// the methods whose seeded engine reverses an expansion without output slots (none yet)
-static inline bool rxAdjEngineSlotless(int method) { (void)method; return false; }
+bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
+// the methods whose seeded engine reverses an expansion without output slots
+// (a seeded solve on every discrete method but the Adams-Bashforth and CVODES ones)
+static inline bool rxAdjEngineSlotless(int method) {
+  return method >= 200 && method != 208 && method != 221 && rxAdjSeedActive();
+}
 // the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
@@ -1966,6 +1970,12 @@ extern "C" int rxode2OpNumLinCarry(rx_solving_options *op) {
 
 extern "C" int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind) {
   return &ind->linCmtCarryRow;
+}
+
+// the subject's evaluated initial amounts of the linCmt() blocks (pointer-table slot 121, read by
+// rxode2lincmt: its host.c LC_RXODE2_PTR_IND_LIN_CMT_INI)
+extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
+  return ind->linCmtIni;
 }
 
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
@@ -10168,9 +10178,9 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 
 // No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded sweep
 // (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
-// adjoints that are not rk4s sweeps
+// adjoints with no seeded sweep
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 202 || method == 208 || method == 221) {
+  if (method == 208 || method == 221) {
     if (why) *why = 3;
     return -1;
   }

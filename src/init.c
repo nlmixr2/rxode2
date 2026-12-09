@@ -78,7 +78,7 @@ SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
 SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
 SEXP _rxode2_eventSensDeactivate(void);
-SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt);
+SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP sym);
 SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
 SEXP _rxode2_eventSensShapeSave(void);
 SEXP _rxode2_eventSensShapeRestore(SEXP buf);
@@ -313,6 +313,7 @@ SEXP _rxode2_rxAdjSeedFixedSet(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedFixedGet(void);
 SEXP _rxode2_rxAdjProbe(SEXP);
 SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjSeedRegistered(void);
 SEXP _rxode2_rxAdjOpLay(void);
 SEXP _rxode2_rxAdjEulerDrive(SEXP, SEXP);
 SEXP _rxode2_rxAdjSJumpProbe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -741,6 +742,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2IndNAllTimesP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndNAllTimes, R_NilValue, R_NilValue));
   SEXP rxode2OpNumLinCarryP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2OpNumLinCarry, R_NilValue, R_NilValue));
   SEXP rxode2IndLinCmtCarryRowP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndLinCmtCarryRow, R_NilValue, R_NilValue));
+  SEXP rxode2IndLinCmtIniP = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2IndLinCmtIni, R_NilValue, R_NilValue));
   SEXP rxode2AdjSeedSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjSeedSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayout, R_NilValue, R_NilValue));
   SEXP rxode2AdjLayoutSwapPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjLayoutSwap, R_NilValue, R_NilValue));
@@ -755,7 +757,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjVjpKernelSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpKernelSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjKeepPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKeep, R_NilValue, R_NilValue));
 
-#define nVec 134
+#define nVec 135
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -878,7 +880,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 118, rxode2IndNAllTimesP);
   SET_VECTOR_ELT(ret, 119, rxode2OpNumLinCarryP);
   SET_VECTOR_ELT(ret, 120, rxode2IndLinCmtCarryRowP);
-  SET_VECTOR_ELT(ret, 121, rxode2AdjSeedSetPtr);
+  SET_VECTOR_ELT(ret, 121, rxode2IndLinCmtIniP);   // rxode2lincmt reads slot 121: do not reuse
   SET_VECTOR_ELT(ret, 122, rxode2AdjLayoutPtr);
   SET_VECTOR_ELT(ret, 123, rxode2AdjLayoutSwapPtr);
   SET_VECTOR_ELT(ret, 124, rxode2AdjTlsBeginPtr);
@@ -891,6 +893,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 131, rxode2AdjVjpPairXSetPtr);
   SET_VECTOR_ELT(ret, 132, rxode2AdjVjpKernelSetPtr);   // unused downstream (set through .Call)
   SET_VECTOR_ELT(ret, 133, rxode2AdjKeepPtr);
+  SET_VECTOR_ELT(ret, 134, rxode2AdjSeedSetPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1022,7 +1025,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 118, Rf_mkChar("rxode2IndNAllTimes"));
   SET_STRING_ELT(retN, 119, Rf_mkChar("rxode2OpNumLinCarry"));
   SET_STRING_ELT(retN, 120, Rf_mkChar("rxode2IndLinCmtCarryRow"));
-  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2AdjSeedSet"));
+  SET_STRING_ELT(retN, 121, Rf_mkChar("rxode2IndLinCmtIni"));
   SET_STRING_ELT(retN, 122, Rf_mkChar("rxode2AdjLayout"));
   SET_STRING_ELT(retN, 123, Rf_mkChar("rxode2AdjLayoutSwap"));
   SET_STRING_ELT(retN, 124, Rf_mkChar("rxode2AdjTlsBegin"));
@@ -1035,6 +1038,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 131, Rf_mkChar("rxode2AdjVjpPairXSet"));
   SET_STRING_ELT(retN, 132, Rf_mkChar("rxode2AdjVjpKernelSet"));
   SET_STRING_ELT(retN, 133, Rf_mkChar("rxode2AdjKeep"));
+  SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjSeedSet"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1193,7 +1197,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
     {"_rxode2_rxPeerSolveTest", (DL_FUNC) &_rxode2_rxPeerSolveTest, 2},
     {"_rxode2_eventSensDeactivate", (DL_FUNC) &_rxode2_eventSensDeactivate, 0},
-    {"_rxode2_eventSensSetPruned", (DL_FUNC) &_rxode2_eventSensSetPruned, 3},
+    {"_rxode2_eventSensSetPruned", (DL_FUNC) &_rxode2_eventSensSetPruned, 4},
     {"_rxode2_dop853PairsMin", (DL_FUNC) &_rxode2_dop853PairsMin, 1},
     {"_rxode2_eventSensShapeSave", (DL_FUNC) &_rxode2_eventSensShapeSave, 0},
     {"_rxode2_eventSensShapeRestore", (DL_FUNC) &_rxode2_eventSensShapeRestore, 1},
@@ -1258,6 +1262,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjSeedFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedFixedGet, 0},
     {"_rxode2_rxAdjProbe", (DL_FUNC) &_rxode2_rxAdjProbe, 1},
     {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 3},
+    {"_rxode2_rxAdjSeedRegistered", (DL_FUNC) &_rxode2_rxAdjSeedRegistered, 0},
     {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
     {"_rxode2_rxAdjEulerDrive", (DL_FUNC) &_rxode2_rxAdjEulerDrive, 2},
     {"_rxode2_rxAdjSJumpProbe", (DL_FUNC) &_rxode2_rxAdjSJumpProbe, 9},
