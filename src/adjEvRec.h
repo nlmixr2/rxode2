@@ -159,28 +159,26 @@ struct rk4sSJump {
   bool winStart(int c, int whI, double dR, double t, size_t step, double *y, double *rate, rk4sEvRec &r,
                 int key, const WinDer &d) {
     const int nV = nA + np;
-    const double F = d.F, Qv = d.Qv;
-    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
     rk4sWin nw; nw.on = step; nw.cmt = c; nw.whI = whI; nw.R = dR; nw.t1 = t; nw.key = key;
     if (whI == EVIDF_INF_RATE) { rxMemAssign(adjointSweep, nw.R1, nV, 0.0); rxMemAssign(adjointSweep, nw.R2, (size_t)nA * nV, 0.0); }
     else if (whI == EVIDF_INF_DUR) {                       // R = F R0
-      if (F == 0.0) return false;
-      ratio(dR / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+      if (d.F == 0.0) return false;
+      ratio(dR / d.F, d.F, NULL, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
     } else if (whI == EVIDF_MODEL_RATE_ON) { nw.R1 = d.Q1; nw.R2 = d.Q2; }
     else if (whI == EVIDF_MODEL_DUR_ON) {                  // R = F A / Q
-      if (F == 0.0 || Qv == 0.0) return false;
-      ratio(dR * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
+      if (d.F == 0.0 || d.Qv == 0.0) return false;
+      ratio(dR * d.Qv / d.F, d.F, &d.Qv, d.F1, d.F2, d.Q1, d.Q2, nw.R1, nw.R2);
     } else return false;
     wins.push_back(nw);
     rk4sWin *w = &wins.back();
-    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j];
+    for (int j = 0; j < np; ++j) r.tauP[j] = d.L1[nA + j];
     for (int a = 0; a < nA; ++a) {
-      r.tauA[a] = L1[a]; r.dRa[a] = w->R1[a];
-      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b];
+      r.tauA[a] = d.L1[a]; r.dRa[a] = w->R1[a];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = d.L2[(size_t)a * nV + b];
       for (int j = 0; j < np; ++j)
-        r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * L1[a] + dR * L2[(size_t)a * nV + nA + j]);
+        r.dSp[(size_t)a * np + j] = -(w->R1[nA + j] * d.L1[a] + dR * d.L2[(size_t)a * nV + nA + j]);
       const int tc = T(a, c);
-      if (tc >= 0) { y[tc] += -dR * L1[a]; rate[tc] += w->R1[a]; }
+      if (tc >= 0) { y[tc] += -dR * d.L1[a]; rate[tc] += w->R1[a]; }
     }
     return true;
   }
@@ -203,27 +201,25 @@ struct rk4sSJump {
   bool winStop(int c, double R, double t, size_t step, double *y, double *rate, rk4sEvRec &r, int key,
                const WinDer &d) {
     const int nV = nA + np;
-    const double F = d.F, Qv = d.Qv;
-    const std::vector<double> &L1 = d.L1, &L2 = d.L2;
     rk4sWin *w = winOpen(c, R, key);
     if (w == NULL) return false;
     w->off = step;
     std::vector<double> D1(nV, 0.0), D2((size_t)nA * nV, 0.0);
     const double D = t - w->t1;                            // D = t2 - t1
     if (w->whI == EVIDF_INF_RATE) {                        // D = F D0
-      if (F == 0.0) return false;
-      ratio(D / F, F, NULL, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
+      if (d.F == 0.0) return false;
+      ratio(D / d.F, d.F, NULL, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
     } else if (w->whI == EVIDF_MODEL_RATE_ON) {            // D = F A / Q, Q = R
-      if (F == 0.0 || Qv == 0.0) return false;
-      ratio(D * Qv / F, F, &Qv, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
+      if (d.F == 0.0 || d.Qv == 0.0) return false;
+      ratio(D * d.Qv / d.F, d.F, &d.Qv, d.F1, d.F2, d.Q1, d.Q2, D1, D2);
     } else if (w->whI == EVIDF_MODEL_DUR_ON) { D1 = d.Q1; D2 = d.Q2; }
-    for (int j = 0; j < np; ++j) r.tauP[j] = L1[nA + j] + D1[nA + j];
+    for (int j = 0; j < np; ++j) r.tauP[j] = d.L1[nA + j] + D1[nA + j];
     for (int a = 0; a < nA; ++a) {
-      const double ta = L1[a] + D1[a];
+      const double ta = d.L1[a] + D1[a];
       r.tauA[a] = ta; r.dRa[a] = -w->R1[a];
-      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = L2[(size_t)a * nV + b] + D2[(size_t)a * nV + b];
+      for (int b = 0; b < nA; ++b) r.tauAB[(size_t)a * nA + b] = d.L2[(size_t)a * nV + b] + D2[(size_t)a * nV + b];
       for (int j = 0; j < np; ++j)
-        r.dSp[(size_t)a * np + j] = w->R1[nA + j] * ta + R * (L2[(size_t)a * nV + nA + j] + D2[(size_t)a * nV + nA + j]);
+        r.dSp[(size_t)a * np + j] = w->R1[nA + j] * ta + R * (d.L2[(size_t)a * nV + nA + j] + D2[(size_t)a * nV + nA + j]);
       const int tc = T(a, c);
       if (tc >= 0) { y[tc] += R * ta; rate[tc] -= w->R1[a]; }
     }
