@@ -470,6 +470,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolve.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveAdjoint.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveAdjointRk4.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveAdjointSeeded.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveChunked.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveFree.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSolveSetup.html</loc></url>
