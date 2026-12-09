@@ -5196,7 +5196,7 @@ rxSolve.default <- function(
     } else if (inherits(params, "data.frame")) {
       params
     }
-    .rxSensSymmetricGuard(object, .guardEv)
+    .rxSensSymmetricGuard(object)
     .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     .band <- .rxSetCvodeBand(object, .ctl)

@@ -83,6 +83,27 @@ static void _es_freeCode(void) {
   if (_es_dMtCode != NULL) { free(_es_dMtCode); _es_dMtCode = NULL; }
 }
 
+// The event-sensitivity code of function show_ode (NULL for any other)
+static const char *esCodeFor(int show_ode) {
+  switch (show_ode) {
+  case ode_dLag: return _es_dLagCode;
+  case ode_dF: return _es_dFCode;
+  case ode_dRate: return _es_dRateCode;
+  case ode_dDur: return _es_dDurCode;
+  case ode_d2F: return _es_d2FCode;
+  case ode_d2Lag: return _es_d2LagCode;
+  case ode_d2Rate: return _es_d2RateCode;
+  case ode_d2Dur: return _es_d2DurCode;
+  case ode_d3F: return _es_d3FCode;
+  case ode_dFQ: return _es_dFQCode;
+  case ode_dLagJac: return _es_dLagJacCode;
+  case ode_dLagQ: return _es_dLagQCode;
+  case ode_dDurQ: return _es_dDurQCode;
+  case ode_dMt: return _es_dMtCode;
+  }
+  return NULL;
+}
+
 // Persistent copy of an R string (malloc, not R_alloc: must survive past the
 // codegen .Call setup).  Portable replacement for strdup (which is POSIX-only).
 static char *_es_dup(SEXP s) {
@@ -432,138 +453,51 @@ static int rxgDevSkipLine(int lType) {
 
 // The functions the integrator calls between records (dydt, its Jacobian, the
 // matrix exponential, inductive linearization) interpolate only the covariates
-// they read: rdSplice() replaces their parameter update by
-// _update_par_ptr_rd() with the parameters their emitted body names.
-static int _rdPos = -1, _rdLen = 0, _rdPopA = 0, _rdPopB = 0;
-static const char *_rdT = "__t";
+// they read: _update_par_ptr_rd() with the parameters _cgRead names
+// (cgUseBegin()), unless the function reads _PP directly.
+static int *_cgRead = NULL;
+static int _cgDirect = 1;
 
-static inline int rdIdStart(char c) {
-  return isalpha((unsigned char)c) || c == '_';
+static int rdIsPopulated(int i) {
+  return tb.lh[i] != isLHS && !(tb.lh[i] == isLHSparam && tb.ini[i] == 1);
 }
 
-static inline int rdIdChar(char c) {
-  return isalnum((unsigned char)c) || c == '_';
-}
-
-// The parameter assignments `  name = _PP[j];` in s[a..b): names into nm/nl, j into jj
-static int rdPopulated(const char *s, int a, int b, const char **nm, int *nl, int *jj, int mx) {
-  int n = 0, k = a;
-  while (k < b && n < mx) {
-    int e = k;
-    while (e < b && s[e] != '\n') e++;
-    int i = k;
-    while (i < e && s[i] == ' ') i++;
-    int i0 = i;
-    while (i < e && rdIdChar(s[i])) i++;
-    int j = -1;
-    if (i > i0 && sscanf(s + i, " = _PP[%d];", &j) == 1 && j >= 0) {
-      nm[n] = s + i0; nl[n] = i - i0; jj[n] = j; n++;
+static void rdWriteUpdate(const char *tt) {
+  int nrd = 0, all = 1, j = 0;
+  if (_cgRead != NULL && !_cgDirect) {
+    for (int i = 0; i < NV; ++i) {
+      if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+      if (rdIsPopulated(i)) {
+        if (_cgRead[i]) nrd = j + 1;
+        else all = 0;
+      }
+      j++;
     }
-    k = e + 1;
   }
-  return n;
-}
-
-// 1 when s[a..b) reads parameters other than through their names
-static int rdDirect(const char *s, int a, int b) {
-  for (int k = a; k + 4 <= b; ++k) {
-    if (!strncmp(s + k, "_PP[", 4) || !strncmp(s + k, "_SYNC_sim", 9) ||
-        !strncmp(s + k, "_update_par_ptr", 15)) return 1;
+  if (all) {
+    sAppend(&sbOut, "  _update_par_ptr(%s, _cSub, _solveData, _idx);\n", tt);
+    return;
   }
-  return 0;
-}
-
-// rd[i] = 1 for the names nm[i] that occur as an identifier in s[a..b)
-static void rdMark(const char *s, int a, int b, const char **nm, const int *nl, int n, int *rd) {
-  int k = a;
-  while (k < b) {
-    if (!rdIdStart(s[k]) || (k > 0 && rdIdChar(s[k - 1]))) {
-      k++;
-      continue;
-    }
-    int e = k;
-    while (e < b && rdIdChar(s[e])) e++;
-    // the _CMT macro reads CMT
-    int k0 = (e - k == 4 && !strncmp(s + k, "_CMT", 4)) ? k + 1 : k;
-    for (int i = 0; i < n; ++i) {
-      if (nl[i] == e - k0 && !strncmp(nm[i], s + k0, nl[i])) rd[i] = 1;
-    }
-    k = e;
-  }
-}
-
-// The masked update for the read flags rd of parameters jj; 0 when all are read
-static int rdCall(sbuf *r, const int *rd, const int *jj, int n) {
-  int nrd = 0, all = 1;
-  for (int i = 0; i < n; ++i) {
-    if (rd[i] && jj[i] + 1 > nrd) nrd = jj[i] + 1;
-    if (!rd[i]) all = 0;
-  }
-  if (all) return 0;
   if (nrd == 0) {
-    sAppend(r, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", _rdT);
-    return 1;
+    sAppend(&sbOut, "  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, NULL, 0);\n", tt);
+    return;
   }
-  char *f = (char *)rxMemRalloc(fixed, nrd, sizeof(char));
-  memset(f, 0, nrd);
-  for (int i = 0; i < n; ++i) if (rd[i]) f[jj[i]] = 1;
-  sAppend(r, "  static const unsigned char _rxRd[%d] = {", nrd);
-  for (int j = 0; j < nrd; ++j) sAppend(r, j ? ",%d" : "%d", (int)f[j]);
-  sAppend(r, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", _rdT, nrd);
-  return 1;
-}
-
-// Replaces the parameter update of the function just written by the masked one
-static void rdSplice(void) {
-  if (_rdPos < 0) return;
-  int pos = _rdPos, end = sbOut.o;
-  _rdPos = -1;
-  const char *s = sbOut.s;
-  if (rdDirect(s, _rdPopB, end)) return;
-  int mx = 0;
-  for (int k = _rdPopA; k < _rdPopB; ++k) if (s[k] == '\n') mx++;
-  if (mx == 0) return;
-  const char **nm = (const char **)rxMemRalloc(fixed, mx, sizeof(char *));
-  int *nl = (int *)rxMemRalloc(fixed, mx, sizeof(int));
-  int *jj = (int *)rxMemRalloc(fixed, mx, sizeof(int));
-  int *rd = (int *)rxMemRalloc(fixed, mx, sizeof(int));
-  int n = rdPopulated(s, _rdPopA, _rdPopB, nm, nl, jj, mx);
-  if (n == 0) return;
-  memset(rd, 0, n * sizeof(int));
-  rdMark(s, _rdPopB, end, nm, nl, n, rd);
-  sbuf r;
-  sNull(&r);
-  sIni(&r);
-  if (rdCall(&r, rd, jj, n)) {
-    int tl = end - pos - _rdLen;
-    char *tail = (char *)rxMemRalloc(fixed, tl + 1, sizeof(char));
-    memcpy(tail, s + pos + _rdLen, tl);
-    tail[tl] = '\0';
-    sbOut.o = pos;
-    sbOut.s[pos] = '\0';
-    sAppendN(&sbOut, r.s, r.o);
-    sAppendN(&sbOut, tail, tl);
+  sAppend(&sbOut, "  static const unsigned char _rxRd[%d] = {", nrd);
+  j = 0;
+  for (int i = 0; i < NV && j < nrd; ++i) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    sAppend(&sbOut, j ? ",%d" : "%d", rdIsPopulated(i) && _cgRead[i]);
+    j++;
   }
-  sFree(&r);
-}
-
-// Marks the parameter update about to be written for rdSplice()
-static void rdBegin(int show_ode) {
-  if (show_ode == ode_dydt || show_ode == ode_jac || show_ode == ode_mexp ||
-      show_ode == ode_indLinVec) {
-    _rdPos = sbOut.o;
-    _rdT = (show_ode == ode_mexp || show_ode == ode_indLinVec) ? "_t" : "__t";
-  }
+  sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
 }
 
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
-  _rdPos = -1;
   if (_rxgDev) {
     sAppend(&sbOut, "  double _rxgPP[RXG_NPAR1];\n  const double *_PP = rxg_par(_rxg, __t, _rxgPP);\n  (void)_PP;\n");
     return;
   }
-  rdBegin(show_ode);
   if (show_ode == ode_dMt) {
     // the record's covariates, or those at __t when _esMtJump() flags an
     // evaluation beside the moving time (_dMtSave[-1])
@@ -592,7 +526,11 @@ static void writeUpdateParPtr(int show_ode) {
     break;
   case ode_indLinVec:
   case ode_mexp:
-    sAppendN(&sbOut, "  _update_par_ptr(_t, _cSub, _solveData, _idx);\n", 48);
+    rdWriteUpdate("_t");
+    break;
+  case ode_dydt:
+  case ode_jac:
+    rdWriteUpdate("__t");
     break;
   default:
     sAppendN(&sbOut, "  _update_par_ptr(__t, _cSub, _solveData, _idx);\n", 49);
@@ -638,6 +576,22 @@ SEXP getRxode2ParseGetPointerAssignment(void);
 
 static FILE *fpIO;
 
+// A variable the function does not name (_cgUse) is not declared, silenced
+// or loaded; its load still counts its _PL/_PP index
+static inline int cgSkipVar(int scenario, int i, int *j) {
+  if (_cgUse == NULL || _cgUse[i]) return 0;
+  switch (scenario) {
+  case print_lastLhsValue:
+  case print_populateParameters:
+    (*j)++;
+    return 1;
+  case print_double:
+  case print_void:
+    return 1;
+  }
+  return 0;
+}
+
 /* when prnt_vars() is called, user defines the behavior in "case" */
 void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str, int show_ode) {
   int i, j;
@@ -648,7 +602,7 @@ void prnt_vars(int scenario, int lhs, const char *pre_str, const char *post_str,
     printPDStateVar(show_ode, scenario);
   }
   for (i=0, j=0; i<NV; i++) {
-    if (shouldSkipPrintLhsI(scenario, lhs, i)) continue;
+    if (shouldSkipPrintLhsI(scenario, lhs, i) || cgSkipVar(scenario, i, &j)) continue;
     buf = tb.ss.line[i];
     switch(scenario) {
     case print_paramLags: // Case 5 is for using #define lag_var(x)
@@ -731,11 +685,76 @@ void print_aux_info(const char *prefix, const char *libname,
 
 extern SEXP getRxode2ParseDf(void);
 
+
+// User C code (rxFunParse() functions, extraC) is written to extraC.h after this
+// runs, and its macros can name model variables a function body never names.
+// The macros visible to the generated file cannot be known here, so a model with
+// any user C keeps every prologue line (also when the R side cannot be asked).
+static int _cgKeepAll = 0;
+static void cgUserC(void) {
+  rxProtectGuard;
+  int err = 0;
+  SEXP fn = rxP(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
+  SEXP call = rxP(Rf_lang1(fn));
+  SEXP r = rxP(R_tryEvalSilent(call, R_GlobalEnv, &err));
+  _cgKeepAll = 1;
+  if (!err && TYPEOF(r) == STRSXP) {
+    _cgKeepAll = 0;
+    for (int i = Rf_length(r); i--;) {
+      for (const char *c = CHAR(STRING_ELT(r, i)); *c; ++c) {
+        if (!isspace((unsigned char)*c)) { _cgKeepAll = 1; break; }
+      }
+    }
+  }
+  rxUPAll();
+}
 #include "codegenSubjConst.h"
+
+// Before the prologue of function show_ode: _cgRead, the model variables it
+// names (those of the model lines it emits, the slice it keeps; of its
+// epilogue; of the subject-level values it fetches; of its event-sensitivity
+// code), and _cgUse, the ones it declares: _cgRead, or every variable (NULL)
+// with user C.  Both NULL for device code and a model that was not analyzed.
+// The identifiers of the model lines function show_ode emits (or of its
+// event-sensitivity code)
+static int *cgIdsOf(int show_ode) {
+  int *idf = cslZeros(_csl.h.n);
+  if (ode_is_es_dcode(show_ode)) {
+    cslMarkText(esCodeFor(show_ode), idf);
+    return idf;
+  }
+  cslForFunction(show_ode);
+  for (int i = 0; i < _csl.n; ++i) {
+    if ((_cslKeep == NULL || _cslKeep[i]) && cslEmitted(show_ode, i)) cslMarkLine(i, idf);
+  }
+  return idf;
+}
+
+static void cgUseBegin(int show_ode) {
+  _cgUse = _cgRead = NULL;
+  _cgDirect = 1;
+  if (_rxgDev || !_csl.ok || show_ode == ode_printaux) return;
+  int *idf = cgIdsOf(show_ode);
+  int pp = cslIdStr(&_csl.h, "_PP");
+  _cgDirect = cslIdsSync(idf) || (pp >= 0 && idf[pp]);
+  int *use = cslUseOfIds(idf);
+  for (int i = 0; i < NV; ++i) {
+    if (cslEpilogueVar(show_ode, i)) use[i] = 1;
+  }
+  if (show_ode == ode_ini) {
+    for (int i = 0; i < tb.de.n; ++i) use[tb.di[i]] = 1;
+  }
+  scCgUseOuts(show_ode, use);
+  _cgRead = use;
+  if (!_cgKeepAll) _cgUse = use;
+}
+
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
   _scFetched = 0;
+  cgUserC();
+  _cslKeepFor = -1;
   _rxode2parse_assignTranslation(getRxode2ParseDf());
   _rxode2parse_packages = getRxode2ParseGetPointerAssignment();
   if (show_ode == ode_printaux) {
@@ -1031,6 +1050,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         (show_ode == ode_mtime && nmtime) ||
         (show_ode == ode_mexp && (tb.matn || tb.isMexp)) ||
         (show_ode == ode_indLinVec && (tb.matnf || tb.isMexp))){
+      cgUseBegin(show_ode);
       prnt_vars(print_double, 0, "", "\n",show_ode);     /* declare all used vars */
       if (maxSumProdN > 0 || SumProdLD > 0){
         int mx = maxSumProdN;
@@ -1054,17 +1074,14 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       rxgDevTbs();
       prnt_vars(print_lastLhsValue, 0,"","\n", 12);
       writeUpdateParPtr(show_ode);
-      if (_rdPos >= 0) _rdLen = sbOut.o - _rdPos;
       writePkTime(show_ode);
-      _rdPopA = sbOut.o;
       prnt_vars(print_populateParameters, 1, "", "\n",show_ode);                   /* pass system pars */
-      _rdPopB = sbOut.o;
       if (show_ode != ode_past){
         // past() history is a function of t and parameters only (no states); its
         // __zzStateVar__ is NULL, so state-var population is skipped for ode_past.
         for (i=0; i<tb.de.n; i++) {                   /* name state vars */
           buf = tb.ss.line[tb.di[i]];
-          if (tb.idu[i] == 0) {
+          if (tb.idu[i] == 0 || (_cgUse != NULL && !_cgUse[tb.di[i]])) {
           } else {
             // Rate/Dur/F/Lag functions: populate state vars from __zzStateVar__
             sAppendN(&sbOut, "  ", 2);
@@ -1074,6 +1091,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
         sAppendN(&sbOut, "\n", 1);
       }
+      _cgUse = _cgRead = NULL;
       scCgFetch(show_ode);
     }
     if ((foundDur && show_ode == ode_dur) ||
@@ -1248,88 +1266,11 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // header already emitted a complete self-contained function.
         if (foundPast) sAppendN(&sbOut, "\n  return _past[_cmt];\n", 22);
         break;
-      case ode_dLag:
-        // Event-sensitivity d(alag)/dp assignment lines (may be empty)
-        if (_es_dLagCode != NULL && _es_dLagCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagCode);
-        }
-        break;
-      case ode_dF:
-        // Event-sensitivity d(F)/dp assignment lines (may be empty)
-        if (_es_dFCode != NULL && _es_dFCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dFCode);
-        }
-        break;
-      case ode_dRate:
-        // Event-sensitivity d(rate)/dp assignment lines (may be empty)
-        if (_es_dRateCode != NULL && _es_dRateCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dRateCode);
-        }
-        break;
-      case ode_dDur:
-        // Event-sensitivity d(dur)/dp assignment lines (may be empty)
-        if (_es_dDurCode != NULL && _es_dDurCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dDurCode);
-        }
-        break;
-      case ode_d2F:
-        // Second-order event-sensitivity d2(F)/dp/dq assignment lines (may be empty)
-        if (_es_d2FCode != NULL && _es_d2FCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2FCode);
-        }
-        break;
-      case ode_d2Lag:
-        // Second-order event-sensitivity d2(alag)/dp/dq assignment lines (may be empty)
-        if (_es_d2LagCode != NULL && _es_d2LagCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2LagCode);
-        }
-        break;
-      case ode_d2Rate:
-        // Second-order event-sensitivity d2(rate)/dp/dq assignment lines (may be empty)
-        if (_es_d2RateCode != NULL && _es_d2RateCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2RateCode);
-        }
-        break;
-      case ode_d2Dur:
-        // Second-order event-sensitivity d2(dur)/dp/dq assignment lines (may be empty)
-        if (_es_d2DurCode != NULL && _es_d2DurCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d2DurCode);
-        }
-        break;
-      case ode_d3F:
-        // Third-order event-sensitivity d3(F)/dp/dq/dr assignment lines (may be empty)
-        if (_es_d3FCode != NULL && _es_d3FCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_d3FCode);
-        }
-        break;
-      case ode_dFQ:
-        // Event-sensitivity d(F)/dq assignment lines (may be empty)
-        if (_es_dFQCode != NULL && _es_dFQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dFQCode);
-        }
-        break;
-      case ode_dLagJac:
-        // Event-sensitivity d(f_k)/dq assignment lines (may be empty)
-        if (_es_dLagJacCode != NULL && _es_dLagJacCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagJacCode);
-        }
-        break;
-      case ode_dLagQ:
-        // Event-sensitivity d(alag)/dq assignment lines (may be empty)
-        if (_es_dLagQCode != NULL && _es_dLagQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dLagQCode);
-        }
-        break;
-      case ode_dDurQ:
-        // Event-sensitivity d(dur)/dq assignment lines (may be empty)
-        if (_es_dDurQCode != NULL && _es_dDurQCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dDurQCode);
-        }
-        break;
-      case ode_dMt:
-        // Event-sensitivity moving mtime() lines (may be empty)
-        if (_es_dMtCode != NULL && _es_dMtCode[0] != '\0') {
-          sAppend(&sbOut, "\n%s\n", _es_dMtCode);
+      default:
+        // event-sensitivity assignment lines (may be empty)
+        if (ode_is_es_dcode(show_ode)) {
+          const char *es = esCodeFor(show_ode);
+          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
         }
         break;
       }
@@ -1432,7 +1373,6 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppendN(&sbOut,  "}\n", 2);
     }
   }
-  rdSplice();
   _rxode2parse_unprotect();
 }
 
