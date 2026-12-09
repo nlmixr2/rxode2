@@ -41,12 +41,12 @@ rxTest({
     }
     paste(c(.l, extra), collapse = "\n")
   }
-  .mk <- function(extra = character(0)) {
+  .mk <- function(extra = character(0), cs = character(0)) {
     .fw <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta)
     .fw3 <- rxode2(.base(extra), calcSens = .eta, calcSens2 = .eta, calcSens3 = .eta)
     .x <- .rxAdjointExpand(
       rxModelVars(.zText(extra)),
-      character(0),
+      cs,
       slots = FALSE,
       jac = FALSE,
       hvp = .eta,
@@ -85,7 +85,7 @@ rxTest({
     .e$evid == 0
   }
   # pair rows of every subject for K random cover sets; `ref`: the same contraction of the third-order forward solve
-  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L) {
+  .run <- function(M, p, ev, tol = 1e-11, cores = 1L, K = 2L, seed = 7L, np = 0L, ...) {
     .e <- as.data.frame(ev)
     .ids <- if ("id" %in% names(.e)) .e$id else rep(1L, nrow(.e))
     .ob <- split(.e$evid == 0, .ids)
@@ -102,7 +102,7 @@ rxTest({
       p,
       ev,
       NULL,
-      0L,
+      np,
       method = "liblsodaadj",
       atol = tol,
       rtol = tol,
@@ -117,7 +117,8 @@ rxTest({
       passes = list(.cv),
       jac = M$jac,
       pairs = list(tan = M$tan, par = seq_along(.eta) - 1L, all = TRUE, outSeed = list(.sd)),
-      allBase = TRUE
+      allBase = TRUE,
+      ...
     )
     .s <- as.data.frame(rxSolve(
       M$fw3,
@@ -132,7 +133,8 @@ rxTest({
       ssRtol = 1e-13,
       ssAtolSens = 1e-13,
       ssRtolSens = 1e-13,
-      maxSS = 100000L
+      maxSS = 100000L,
+      ...
     ))
     .sid <- if ("id" %in% names(.s)) .s$id else rep(1L, nrow(.s))
     .pr <- list(c(1L, 1L), c(1L, 2L), c(2L, 2L))
@@ -401,6 +403,11 @@ rxTest({
     # a lag time on an infusion (start and stop move)
     .Ml <- .mk(sprintf("alag(central) = %s", sprintf(.mod, "-0.7")))
     .expectPairs(.run(.Ml, .p3, .evI("central", rate = 40)))
+    # ... reading a covariate that changes between the record and the landing
+    .Mlw <- .mk(sprintf("alag(central) = %s*(1+0.05*WT)", sprintf(.mod, "-0.7")))
+    .evw <- .evI("central", rate = 40)
+    .evw$WT <- 60 + 3 * .evw$time
+    .expectPairs(.run(.Mlw, .p3, .evw))
     # all of them: modeled duration with a bioavailability and a lag time
     .Ma <- .mk(c(
       sprintf("dur(depot) = %s", sprintf(.mod, "0.5")),
@@ -455,5 +462,169 @@ rxTest({
       et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
       et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
+  })
+  test_that("an ss = 2 dose with parameters in the layout (np > 0) gives NA pair rows: its first-order parameter term is not formed", {
+    # the harness with a parameter (tka) as well as the directions
+    .Mp <- .mk(character(0), cs = "tka")
+    expect_identical(.Mp$x$np, 1L)
+    .evS <- et(amt = 100, cmt = "depot") |>
+      et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
+      et(c(1, 4, 8, 12))
+    .r <- suppressWarnings(.run(.Mp, .p3[1, ], .evS, np = 1L))
+    expect_true(all(is.na(.r$pair[[1]])))
+    # the same data with no parameter in the layout (np = 0) has its rows
+    .r0 <- .run(.mk(), .p3[1, ], .evS)
+    .expectPairs(.r0)
+    # a second-order dependence of the dosing (a bioavailability that reads a direction) also gives NA
+    .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
+    expect_true(all(is.na(.run(.Mf, .p3[1, ], .evS)$pair[[1]])))
+  })
+
+  test_that("a lag time that reads a direction with two boluses into the lagged compartment landing together", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    # they add up and move as one: the rows are those of the forward sensitivities
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = c(40, 20), cmt = "depot"))
+    .expectPairs(.run(.M, .p3, .ev))
+    # with a bioavailability that reads a direction as well
+    .Mf <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)"))
+    .expectPairs(.run(.Mf, .p3, .ev))
+    expect_identical(.run(.M, .p3, .ev, cores = 4L)$pair, .run(.M, .p3, .ev)$pair)
+  })
+
+  test_that("a lag time that reads a direction with another kind of event landing at the same time: NA rows, not numbers", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    # subject 1's lag, so that a dose into the central compartment at 4 + lag lands with the lagged bolus (the states
+    # between the two events are not recorded)
+    .l1 <- exp(-0.7 + 0.4 * .p3$eka[1] - 0.2 * .p3$ecl[1] + 0.1 * .p3$eka[1] * .p3$ecl[1])
+    .ev <- .ev3(
+      function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"),
+      at = list(4, 4, 4)
+    )
+    .ev <- rbind(.ev, data.frame(id = 1, time = 4 + .l1, evid = 1, amt = 15, cmt = "central"))
+    .ev <- .ev[order(.ev$id, .ev$time, -.ev$evid), ]
+    .r <- suppressWarnings(.run(.M, .p3, .ev))
+    expect_true(all(is.na(.r$pair[[1]][1, ])))
+    expect_true(all(is.finite(.r$pair[[1]][-1, ])))
+  })
+
+  test_that("a lag time that reads a direction with an EVID 2 record at the dose's time", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .M <- .mk(sprintf("alag(depot) = %s", .lag))
+    .ev <- .ev3(function(t) data.frame(time = t, evid = c(1, 2), amt = c(40, 0), cmt = c("depot", "central")))
+    .r <- .run(.M, .p3, .ev)
+    .expectPairs(.r)
+    # an EVID 2 record is no event: the rows are those of the data without it
+    .ev0 <- .ev[.ev$evid != 2, ]
+    expect_equal(.run(.M, .p3, .ev0)$pair, .r$pair, tolerance = 1e-9)
+  })
+  test_that("a lag time that reads a covariate changing between the dose record and its landing", {
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    # the forward solve reads alag() with the dose record's covariates: so do the lag's rows
+    .M <- .mk(sprintf("alag(depot) = %s*(1+0.05*WT)", .lag))
+    .ev0 <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    for (.wt in list(
+      function(t) ifelse(t < 5, 60, 90),
+      function(t) 60 + 3 * t,
+      function(t) ifelse(t < 0.2, 60, 90)
+    )) {
+      .ev <- .ev0
+      .ev$WT <- .wt(.ev$time)
+      .expectPairs(.run(.M, .p3, .ev))
+    }
+    .ev <- .ev0
+    .ev$WT <- 60 + 3 * .ev$time
+    .r <- .run(.M, .p3, .ev)
+    expect_identical(.run(.M, .p3, .ev, cores = 4L)$pair, .r$pair)
+    # the other piecewise constant interpolation; a covariate that is not piecewise constant is refused (NA rows)
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "nocb"))
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "midpoint"))
+    # an interpolated covariate (linear): the lag's second time derivative gains the right-hand side's time derivative
+    .expectPairs(.run(.M, .p3, .ev, covsInterpolation = "linear"))
+    # ... but not an amount that lands (f() reads it where the lag moves the landing): NA rows, not numbers
+    .Mfl <- .mk(c(sprintf("alag(depot) = %s", .lag), "f(depot) = exp(0.5*eka - 0.3*ecl*ecl)*(1+0.05*WT)"))
+    expect_true(all(is.na(suppressWarnings(.run(.Mfl, .p3, .ev, covsInterpolation = "linear")$pair[[1]]))))
+  })
+  test_that("a lag time with the right-hand side reading a covariate interpolated in time: rows against finite differences", {
+    skip_on_cran()
+    .lag <- "exp(-0.7 + 0.4*eka - 0.2*ecl + 0.1*eka*ecl)"
+    .fOld <- .f
+    on.exit({
+      .f <<- .fOld
+      .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+    })
+    # clearance scaled by the covariate: the right-hand side depends on time at a fixed state
+    .f[["central"]] <<- "exp(tka+eka)*depot - exp(tcl+ecl-tv)*(1+0.01*WT)*central*(1 + central/(50 + central))"
+    .ex <<- lapply(.f, function(.r) parse(text = .r)[[1]])
+    .ex1 <- sprintf("alag(depot) = %s*(1+0.05*WT)", .lag)
+    .M <- .mk(.ex1)
+    .fw1 <- rxode2(.base(.ex1), calcSens = .eta)
+    .ev <- .ev3(function(t) data.frame(time = t, evid = 1, amt = 40, cmt = "depot"))
+    .ev$WT <- 60 + 3 * .ev$time
+    .r <- .run(.M, .p3, .ev, covsInterpolation = "locf")
+    .expectPairs(.r)
+    # the forward model's third order refuses a linear covariate in the right-hand side: the reference is the second
+    # derivative of the first-order forward model's x and tangents, by central differences in the directions
+    .e <- as.data.frame(.ev)
+    .nz <- length(.M$zn)
+    .obi <- split(.e$evid == 0, .e$id)
+    set.seed(7)
+    .cv <- list(lapply(.obi, function(.o) {
+      cbind(matrix(rnorm(sum(.o) * .nz), sum(.o), .nz), matrix(0, sum(.o), length(rxModelVars(.M$fw)$state) - .nz))
+    }))
+    .rl <- .rxAdjointSeeded(
+      .M$fw,
+      .p3,
+      .ev,
+      NULL,
+      0L,
+      method = "liblsodaadj",
+      atol = 1e-11,
+      rtol = 1e-11,
+      atolSens = 1e-11,
+      rtolSens = 1e-11,
+      passes = list(.cv),
+      jac = .M$jac,
+      pairs = list(
+        tan = .M$tan,
+        par = seq_along(.eta) - 1L,
+        all = TRUE,
+        outSeed = list(list(lapply(.obi, function(.o) matrix(0, sum(.o), 1))))
+      ),
+      allBase = TRUE,
+      covsInterpolation = "linear"
+    )
+    expect_true(all(is.finite(.rl$pairK[[1]][[1]])))
+    .h <- 2e-3
+    for (.i in 1:3) {
+      .ei <- .e[.e$id == .i, ]
+      .ot <- .ei$time[.ei$evid == 0]
+      .z <- function(da, db) {
+        .q <- .p3[.i, , drop = FALSE]
+        .q$eka <- .q$eka + da
+        .q$ecl <- .q$ecl + db
+        .s <- as.data.frame(rxSolve(
+          .fw1,
+          .q,
+          .ei,
+          atol = 1e-13,
+          rtol = 1e-13,
+          atolSens = 1e-13,
+          rtolSens = 1e-13,
+          covsInterpolation = "linear"
+        ))
+        as.matrix(.s[match(.ot, .s$time), .M$zn])
+      }
+      .f0 <- .z(0, 0)
+      .d2 <- list(
+        (-.z(2 * .h, 0) + 16 * .z(.h, 0) - 30 * .f0 + 16 * .z(-.h, 0) - .z(-2 * .h, 0)) / (12 * .h^2),
+        (.z(.h, .h) - .z(.h, -.h) - .z(-.h, .h) + .z(-.h, -.h)) / (4 * .h^2),
+        (-.z(0, 2 * .h) + 16 * .z(0, .h) - 30 * .f0 + 16 * .z(0, -.h) - .z(0, -2 * .h)) / (12 * .h^2)
+      )
+      .cvi <- .cv[[1]][[.i]][, seq_len(.nz), drop = FALSE]
+      .ref <- vapply(.d2, function(d) sum(.cvi * d), 0)
+      expect_lt(max(abs(.rl$pairK[[1]][[1]][.i, ] - .ref)) / max(abs(.ref)), 1e-4)
+    }
   })
 })
