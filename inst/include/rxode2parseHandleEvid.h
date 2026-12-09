@@ -2649,14 +2649,14 @@ static inline int handle_evid(int evid, int neq,
     }
     return 0;
   }
-  // a DATA dose record (one of the first n_all_times_orig records: not one the solver or the model pushed) into
-  // a sensitivity compartment of the installed event-sensitivity shape is not a dose of the model: the
-  // adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit at the same
-  // indices, through the event table, and are ignored like a compartment it does not have.  The doses pushed
-  // while solving (the delay(tau) sensitivity models push their own) are the engine's and stay.
-  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && ind->idx >= 0 && ind->ixds >= 0 && ind->ixds < ind->ndoses &&
-                     ind->idose[ind->ixds] < ind->n_all_times_orig && _esDense(neq) && cmt >= _rxEsNState &&
-                     cmt < _rxEsNState * (1 + _rxEsNParam))) {
+  // a dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose of
+  // the model: the adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit
+  // at the same indices, through the event table, and are ignored like a compartment it does not have.  A
+  // delay() model is left alone: its translated event table carries its own records into the sensitivity
+  // compartments (the jump of the tau sensitivity at t_dose + tau).
+  rx_solving_options *_rxGuardOp = (ind->op ? ind->op : &op_global);
+  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && !_rxGuardOp->hasDelay && _esDense(neq) &&
+                     cmt >= _rxEsNState && cmt < _rxEsNState * (1 + _rxEsNParam))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
       if (BadDose[j] == cmt+1) {
