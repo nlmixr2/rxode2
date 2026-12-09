@@ -235,6 +235,12 @@ rxTest({
       et(amt = 50, time = 6, cmt = "cent", rate = 30, addl = 1, ii = 8) |>
       et(.t)
     .check(.infF, "eta.F", .ev, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion", multi = TRUE)
+    # a steady-state fixed-rate infusion has no stop-only copy (it stops loudly in etTran rather than giving a scaled infusion)
+    .zs <- .zText(.infF, "eta.F", "infusion")
+    expect_error(
+      rxSolve(rxode2(.zs$txt), .pF, et(amt = 100, cmt = "cent", rate = 40, ii = 24, ss = 1) |> et(.t[.t < 24])),
+      "steady-state fixed-rate"
+    )
     # fixed-rate and fixed-duration records in one data set
     .ev2 <- et(amt = 100, cmt = "cent", rate = 40) |> et(amt = 50, time = 6, cmt = "cent", dur = 3) |> et(.t)
     .check(.infF, "eta.F", .ev2, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion")
@@ -412,7 +418,17 @@ rxTest({
     .t <- c(0.5, 1, 2, 2.9, 4, 6.5, 7, 8.3, 12, 14.5, 17, 24)
     for (.m in c("dop853s", "ros4s")) {
       .evR <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
-      .check(.infR, "eta.r", .evR, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion", method = .m)
+      .check(
+        .infR,
+        "eta.r",
+        .evR,
+        .pR,
+        c("tcl", "tv", "trate", "eta.r"),
+        .t,
+        kind = "infusion",
+        method = .m,
+        multi = TRUE
+      )
       .ev <- et(amt = 100, cmt = "cent", rate = 40) |>
         et(amt = 50, time = 6, cmt = "cent", rate = 30, addl = 1, ii = 8) |>
         et(.t)

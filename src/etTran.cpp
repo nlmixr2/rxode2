@@ -3892,6 +3892,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       int wq, cq, w100q, wIq, w0q;
       getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
       if (wIq == EVIDF_INF_RATE && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)splitInfusion[0];
+      else if (wIq == EVIDF_INF_RATE && (w0q == EVID0_SS || w0q == EVID0_SS0 || w0q == EVID0_SS2 || w0q == EVID0_SS20 || w0q == EVID0_SSINF) &&
+               tangentFOnly(cq))
+        Rf_errorcall(R_NilValue, "%s",
+                     _("a steady-state fixed-rate infusion with an eta in the bioavailability has no tangent copy (the stop-only bolus is not built for steady-state records)"));
       if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
           w0q == EVID0_REGULAR) {
         double wm = tangentWinMark(cq, splitInfusion[0]);
