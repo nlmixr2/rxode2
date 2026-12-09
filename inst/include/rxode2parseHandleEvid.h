@@ -2649,15 +2649,14 @@ static inline int handle_evid(int evid, int neq,
     }
     return 0;
   }
-  // a dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose of
-  // the model when the model has no split-dose directive of its own: the adjoint's tangent-state records
-  // reach the inner model (whose sensitivity compartments sit at the same indices) through the event table
-  // and must be ignored, like a compartment it does not have.  A model with a splitBolus() / splitInfusion()
-  // directive (the delay(tau) sensitivity models) doses its sensitivity compartments on purpose.
-  rx_solve *_rxSplit = (ind->rx ? ind->rx : &rx_global);
-  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && _rxSplit->splitBolusN == 0 &&
-                     _rxSplit->splitInfusionBolusN == 0 && _rxSplit->splitBolusInfusionN == 0 &&
-                     _esDense(neq) && cmt >= _rxEsNState && cmt < _rxEsNState * (1 + _rxEsNParam))) {
+  // a DATA dose record (one of the first n_all_times_orig records: not one the solver or the model pushed) into
+  // a sensitivity compartment of the installed event-sensitivity shape is not a dose of the model: the
+  // adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit at the same
+  // indices, through the event table, and are ignored like a compartment it does not have.  The doses pushed
+  // while solving (the delay(tau) sensitivity models push their own) are the engine's and stay.
+  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && ind->idx >= 0 && ind->ixds >= 0 && ind->ixds < ind->ndoses &&
+                     ind->idose[ind->ixds] < ind->n_all_times_orig && _esDense(neq) && cmt >= _rxEsNState &&
+                     cmt < _rxEsNState * (1 + _rxEsNParam))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
       if (BadDose[j] == cmt+1) {
