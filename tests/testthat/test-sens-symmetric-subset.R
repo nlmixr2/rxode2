@@ -80,6 +80,25 @@ rxTest({
     expect_true(all(.rd %in% .k2))
   })
 
+  test_that(".rxEventSensSymLayout() reads a symmetric layout and rejects inconsistent ones", {
+    .st <- c("x", "y")
+    .sp <- c("a", "b")
+    ## pairs (a,a), (a,b), (b,b) at ordinals 0, 1, 2; state k inner
+    .m2 <- data.frame(
+      state = rep(.st, 3),
+      p = rep(c("a", "a", "b"), each = 2),
+      q = rep(c("a", "b", "b"), each = 2),
+      sensCmt = 2L * 3L + seq_len(6)
+    )
+    expect_equal(.rxEventSensSymLayout(list(map2 = .m2), .st, .sp), c(3L, 0L, 1L, -1L, 2L))
+    ## the full grid and a pair stored at different ordinals per state are not read
+    .swap <- .m2
+    .swap$sensCmt[c(2, 4)] <- .swap$sensCmt[c(4, 2)]
+    expect_null(.rxEventSensSymLayout(list(map2 = .swap), .st, .sp))
+    .full <- rbind(.m2, data.frame(state = .st, p = "b", q = "a", sensCmt = 13:14))
+    expect_null(.rxEventSensSymLayout(list(map2 = .full), .st, .sp))
+  })
+
   test_that("a vars2-subset symmetric model solves like the full grid, with replace/multiply/off jumps", {
     skip_if_not_installed("symengine")
     .mod <- "

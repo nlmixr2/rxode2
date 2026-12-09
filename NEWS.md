@@ -3,6 +3,7 @@
 ## New features
 
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
+- The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
   sensitivities for a subset of the first-order directions, each unordered pair stored once),
   including models with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()`.
@@ -32,6 +33,7 @@
   subject's evaluated amounts reach rxode2lincmt (`ind->linCmtIni`), which keeps
   them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
   gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
+- Discrete adjoint, one seeded backward sweep: every `s` method (`dop853s`, `rk4s`, `dop5s`, `ros4s`, `radauiia5s`, the composite, `liblsodaadj`) can carry several sets of observation weights through a single backward pass (`rxSolveAdjointSeeded()`, `.rxAdjointSeeded(passes = , method = )`), where the per-observation interface does one sweep per observation.  Existing entry points and results are unchanged.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -103,9 +105,10 @@
   equations.  Off by default; delay models keep the full grid.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off act on the kept
   second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()`, an
-  `mtime()` and steady-state doses with them address the symmetric grid too
-  (each kept pair gets the one increment its mirror shares), equal to the full
-  grid to the solver tolerance.
+  `mtime()` and steady-state doses with them address the symmetric grid, and
+  the `vars2`-subset grid, too (each kept pair gets the one increment its mirror
+  shares), equal to the full grid to the solver tolerance.  A layout the jumps
+  cannot address (a dropped pair whose mirror is not kept) is still refused.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
@@ -568,6 +571,7 @@
 
 ## Bug fixes
 
+- Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are

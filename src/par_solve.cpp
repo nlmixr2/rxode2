@@ -928,11 +928,13 @@ static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
+static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
+  rxDydtLlsSwap = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -1187,8 +1189,10 @@ int _rxEsUseCalcJac = 0;
 // registry keyed by the model prefix (never freed, so saved shapes stay valid);
 // R registers them before an install, and rxode2EventSensLoad() looks the
 // model up, so C-side installs (nlmixr2est's swaps) get the right layout.
-// K > 0: the second-order sensitivity states are the symmetric grid (second parameters = first K; pairs p <= q or p >= K).
+// _rxEsSym > 0: the second-order sensitivity states are a symmetric grid of _rxEsSym kept
+// pairs per state; _rxEsSymTab[p * nParam2 + q] is the kept pair's ordinal (-1 dropped).
 int _rxEsSym = 0;
+const int *_rxEsSymTab = NULL;
 int _rxEsPrN = 0;
 const int *_rxEsPrOff = NULL;
 const int *_rxEsPrCmt = NULL;
@@ -1196,7 +1200,7 @@ const int *_rxEsPrCmt = NULL;
 typedef struct rxEsPrEntry {
   std::string prefix;
   int n;
-  int sym; // K > 0: symmetric second-order grid (see _rxEsSym)
+  std::vector<int> sym; // empty: full grid; else the kept-pair count, then the table (see _rxEsSym)
   std::vector<int> off, cmt;
 } rxEsPrEntry;
 static std::vector<rxEsPrEntry*> _rxEsPrReg;
@@ -1212,7 +1216,8 @@ static void _rxEsPrInstall(const rxEsPrEntry *e) {
   _rxEsPrN = (e == NULL) ? 0 : e->n;
   _rxEsPrOff = (e == NULL || e->n == 0) ? NULL : e->off.data();
   _rxEsPrCmt = (e == NULL || e->n == 0) ? NULL : e->cmt.data();
-  _rxEsSym = (e == NULL) ? 0 : e->sym;
+  _rxEsSym = (e == NULL || e->sym.empty()) ? 0 : e->sym[0];
+  _rxEsSymTab = (e == NULL || e->sym.empty()) ? NULL : e->sym.data() + 1;
 }
 
 // off/cmt form a valid layout: off[0] == 0, nondecreasing, off[n] == nc.
@@ -1224,20 +1229,20 @@ static bool _rxEsPrValid(const int *o, int n, int nc) {
   return true;
 }
 
-static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, int sym) {
+static bool _rxEsPrSame(const rxEsPrEntry *e, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
   return e != NULL && e->n == n && e->sym == sym && e->off == std::vector<int>(o, o + n + 1) &&
     e->cmt == std::vector<int>(c, c + nc);
 }
 
 // Append a new registry entry (n = 0 is dense), built fully before it is
 // published; NULL when out of memory.
-static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, int sym) {
+static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c, int nc, const std::vector<int> &sym) {
   rxEsPrEntry *ne = NULL;
   try {
     ne = new rxEsPrEntry();
     ne->prefix = p;
     ne->n = n;
-    ne->sym = sym;
+    rxMemAssign(fixed, ne->sym, sym.begin(), sym.end());
     if (n > 0) {
       rxMemAssign(fixed, ne->off, o, o + n + 1);
       rxMemAssign(fixed, ne->cmt, c, c + nc);
@@ -1249,12 +1254,53 @@ static rxEsPrEntry *_rxEsPrAdd(const char *p, const int *o, int n, const int *c,
   return ne;
 }
 
-static bool _rxEsPrNeedsDense(const rxEsPrEntry *e, int sym) {
-  return (e == NULL) ? sym > 0 : (e->n != 0 || e->sym != sym);
+// The symmetric-grid table from R (kept-pair count, then the table); empty = full grid.
+// Fills sym; false when out of memory.
+static bool _rxEsSymFromSEXP(SEXP symS, std::vector<int> &sym) {
+  if (TYPEOF(symS) == INTSXP && Rf_length(symS) > 1 && INTEGER(symS)[0] > 0) {
+    try {
+      rxMemAssign(fixed, sym, INTEGER(symS), INTEGER(symS) + Rf_length(symS));
+    } catch (...) {
+      return false;
+    }
+  }
+  return true;
 }
 
-// Register (and install) a model's pruned layout and symmetric-grid size sym
-// (0 = full grid); off = NULL means dense.  A changed layout for a known prefix
+// Install a dense layout; a known pruned or differently-symmetric prefix gets
+// a dense entry so later lookups see it.  false when out of memory.
+static bool _rxEsPrInstallDense(const char *p, rxEsPrEntry *e, const std::vector<int> &sym) {
+  bool add = (e == NULL) ? !sym.empty() : (e->n != 0 || e->sym != sym);
+  if (add) {
+    e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
+    if (e == NULL) return false;
+  }
+  _rxEsPrInstall(e);
+  return true;
+}
+
+// Register and install; returns an error message or NULL.  Keeps the vector
+// local so no (Rf_error) long-jumps past its destructor.
+static const char *_rxEsPrSet(const char *p, SEXP off, SEXP cmt, SEXP symS) {
+  std::vector<int> sym;
+  if (!_rxEsSymFromSEXP(symS, sym)) return "[eventSensSetPruned]: out of memory";
+  rxEsPrEntry *e = _rxEsPrFind(p);
+  if (Rf_isNull(off)) {
+    return _rxEsPrInstallDense(p, e, sym) ? NULL : "[eventSensSetPruned]: out of memory";
+  }
+  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
+  const int *o = INTEGER(off), *c = INTEGER(cmt);
+  if (!_rxEsPrValid(o, n, nc)) return "[eventSensSetPruned]: bad layout";
+  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
+    e = _rxEsPrAdd(p, o, n, c, nc, sym);
+    if (e == NULL) return "[eventSensSetPruned]: out of memory";
+  }
+  _rxEsPrInstall(e);
+  return NULL;
+}
+
+// Register (and install) a model's pruned layout and symmetric-grid table sym
+// (see _rxEsSym; empty = full grid); off = NULL means dense.  A changed layout for a known prefix
 // gets a new entry, the old one is kept (saved shapes may point at it).
 extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP symS) {
   bool dense = Rf_isNull(off);
@@ -1262,31 +1308,8 @@ extern "C" SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP
       (!dense && (TYPEOF(off) != INTSXP || TYPEOF(cmt) != INTSXP))) {
     (Rf_error)("[eventSensSetPruned]: bad arguments");
   }
-  const char *p = CHAR(STRING_ELT(prefix, 0));
-  int sym = Rf_asInteger(symS);
-  if (sym == NA_INTEGER || sym < 0) sym = 0;
-  rxEsPrEntry *e = _rxEsPrFind(p);
-  if (dense) {
-    // a known pruned or differently-symmetric prefix gets a dense entry so later lookups see it
-    if (_rxEsPrNeedsDense(e, sym)) {
-      e = _rxEsPrAdd(p, NULL, 0, NULL, 0, sym);
-      if (e == NULL) (Rf_error)("[eventSensSetPruned]: out of memory");
-    }
-    _rxEsPrInstall(e);
-    return R_NilValue;
-  }
-  int n = Rf_length(off) - 1, nc = Rf_length(cmt);
-  const int *o = INTEGER(off), *c = INTEGER(cmt);
-  if (!_rxEsPrValid(o, n, nc)) {
-    (Rf_error)("[eventSensSetPruned]: bad layout");
-  }
-  if (!_rxEsPrSame(e, o, n, c, nc, sym)) {
-    e = _rxEsPrAdd(p, o, n, c, nc, sym);
-    if (e == NULL) {
-      (Rf_error)("[eventSensSetPruned]: out of memory");
-    }
-  }
-  _rxEsPrInstall(e);
+  const char *err = _rxEsPrSet(CHAR(STRING_ELT(prefix, 0)), off, cmt, symS);
+  if (err != NULL) (Rf_error)("%s", err);
   return R_NilValue;
 }
 
@@ -1418,7 +1441,7 @@ extern "C" SEXP _rxode2_eventSensLoad(SEXP trans, SEXP active, SEXP nState,
 // not come from rxode2EventSensShapeSave() -- a corrupted one, or one saved by a
 // different rxode2 build whose layout has moved -- is rejected instead of
 // installed as live function pointers.  Bump when the struct below changes.
-#define RX_ES_SHAPE_MAGIC 0x72455332  /* "rES2" */
+#define RX_ES_SHAPE_MAGIC 0x72455333  /* "rES3" */
 
 typedef struct rxEsShape {
   unsigned int magic;
@@ -1433,6 +1456,7 @@ typedef struct rxEsShape {
   const int *prOff;
   const int *prCmt;
   int sym;
+  const int *symTab;
   t_dydt dydtEs;
   t_DUR durEsFn;
   t_dLag dLagEs;
@@ -1475,6 +1499,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.prOff = _rxEsPrOff;
   s.prCmt = _rxEsPrCmt;
   s.sym = _rxEsSym;
+  s.symTab = _rxEsSymTab;
   s.dydtEs = dydtEs;
   s.durEsFn = durEsFn;
   s.dLagEs = dLagEs;
@@ -1518,6 +1543,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   _rxEsPrOff = s.prOff;
   _rxEsPrCmt = s.prCmt;
   _rxEsSym = s.sym;
+  _rxEsSymTab = s.symTab;
   dydtEs = s.dydtEs;
   durEsFn = s.durEsFn;
   dLagEs = s.dLagEs;
@@ -1586,6 +1612,7 @@ extern "C" void rxode2EventSensDeactivate(void) {
   _rxEsNParam3 = 0;
   _rxEsUseCalcJac = 0;
   _rxEsSym = 0;
+  _rxEsSymTab = NULL;
 }
 
 // R .Call wrappers around the entry points above, so the R side
@@ -1655,6 +1682,14 @@ extern "C" SEXP _rxode2_eventSensShapeRestore(SEXP buf) {
 t_update_inis update_inis = NULL;
 
 t_dydt_liblsoda dydt_liblsoda = NULL;
+
+// The liblsoda-style right-hand side of the model this thread is solving: ind_solve() sets it to the
+// model it was given when that is not the installed one (a pool of models, as in nlmixr2est), so
+// a solver that reaches the right-hand side through a trampoline (CVODE) integrates its own model
+// and not the one loaded last.
+static inline t_dydt_liblsoda rxCurDydtLiblsoda(void) {
+  return rxDydtLlsSwap != NULL ? rxDydtLlsSwap : dydt_liblsoda;
+}
 
 t_jdum_lsoda jdum_lsoda = NULL;
 
@@ -6082,6 +6117,15 @@ extern "C" void ind_indLin(rx_solve *rx,
   // and skip it under a team.  `getRxThreadId() >= 0` is the external driver's
   // own signal, and is what `omp_in_parallel()` cannot see: rxode2's statically
   // linked libgomp does not know about another DLL's team.
+  if (rxDydtLlsSwap != NULL) {
+    // a PEER model (ind_solve() with the functions of a model that is not the installed one): indLin reads the
+    // installed model's matrix-exponential functions and linearization descriptor, which are not the peer's, and
+    // would return the installed model's solution (or none) as if it were the peer's.  Declined.
+    rx_solving_options_ind *indP = &(rx->subjects[solveid]);
+    indP->err |= rxErrIndLinCode;
+    indP->rc[0] = -1;
+    return;
+  }
 #ifdef _OPENMP
   if (getRxThreadId() < 0 && !omp_in_parallel()) assignFuns();
 #else
@@ -8230,7 +8274,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return dydt_liblsoda(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, y, ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
@@ -10185,7 +10229,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_cvodesadj(rx, cid, c_dydt, u_inis);
         break;
       case 202: // liblsodaadj -- exact discrete adjoint of liblsoda's multistep map
-        ind_liblsodaadj(rx, cid, c_dydt, u_inis);
+        ind_liblsodaadj(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 208: // abs -- discrete-adjoint Adams-Bashforth
         ind_ab_adj(rx, cid, c_dydt, u_inis);
@@ -10363,6 +10407,8 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   // never inherits the outer call's model.
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
+  t_dydt_liblsoda prevLls = rxDydtLlsSwap;
+  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
   bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
                 dydt_lsoda != dydt_lsoda_dum_global);
@@ -10380,6 +10426,7 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtSwap = prevDydt;
     rxDydtLsodaSwap = prevLsoda;
   }
+  rxDydtLlsSwap = prevLls;
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);

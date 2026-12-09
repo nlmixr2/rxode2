@@ -448,27 +448,55 @@
   )
 }
 
-# The symmetric second-order block's `K` (0 if it is not one): the second parameters are the
-# first K of `sensParams`, the pairs (p, q) with q < K are kept for every p >= K and for p <= q,
-# at q(q+1)/2 + q(np - K) + (p <= q ? p : q + 1 + p - K) after the first order (q-outer).
+# The layout of a symmetric (each unordered pair stored once; `vars2` possibly a subset of
+# the first-order parameters) second-order block, for the jump code: c(kept pairs per state,
+# then for every (p in calcSens, q in calcSens2) p-outer/q-inner the kept pair's ordinal, -1
+# for a dropped pair), the sensitivity compartment of (state k, pair) being
+# nState * (1 + np) + nState * ordinal + k.  NULL for the full grid or any layout where a
+# dropped pair's mirror is not kept (the jumps address the pair a mirror shares).
 .rxEventSensSymLayout <- function(map, states, sensParams) {
   .m2 <- map$map2
   .np <- length(sensParams)
   .ns <- length(states)
   if (is.null(.m2) || !is.null(map$map3) || !is.null(map$pruned) || .np < 1L) {
-    return(0L)
+    return(NULL)
   }
-  .p <- match(.m2$p, sensParams) - 1L
-  .q <- match(.m2$q, sensParams) - 1L
+  .p <- match(.m2$p, sensParams)
+  .qn <- unique(.m2$q)
+  .q <- match(.m2$q, .qn)
   .k <- match(.m2$state, states) - 1L
-  .K <- length(unique(.q))
-  if (anyNA(.p) || anyNA(.q) || anyNA(.k) || .K > .np || !setequal(.q, seq_len(.K) - 1L) || any(.p < .K & .p > .q)) {
-    return(0L)
+  if (anyNA(.p) || anyNA(.q) || anyNA(.k)) {
+    return(NULL)
   }
-  .pr <- .q * (.q + 1L) / 2L + .q * (.np - .K) + ifelse(.p <= .q, .p, .q + 1L + .p - .K)
-  .ok <- nrow(.m2) == .ns * (.K * (.K + 1L) / 2L + (.np - .K) * .K) &&
-    identical(as.integer(.m2$sensCmt), as.integer(.ns * (1L + .np) + .ns * .pr + .k + 1L))
-  if (.ok) .K else 0L
+  .np2 <- length(.qn)
+  .o <- (as.integer(.m2$sensCmt) - 1L - .ns * (1L + .np) - .k) / .ns
+  .n <- nrow(.m2) / .ns
+  if (anyNA(.o) || any(.o != round(.o)) || .n != round(.n) || .n >= .np * .np2) {
+    return(NULL)
+  }
+  .tab <- rep(-1L, .np * .np2)
+  .tab[(.p - 1L) * .np2 + .q] <- as.integer(.o)
+  .pairs <- sum(.tab >= 0L)
+  .mir <- match(.qn, sensParams)
+  ## every state carries the same pairs at the same ordinals; each dropped pair has its mirror kept
+  .ok <- .pairs == .n &&
+    min(.o) >= 0L &&
+    max(.o) == .n - 1L &&
+    all(.tab[(.p - 1L) * .np2 + .q] == .o) &&
+    !anyDuplicated(paste(.k, .o)) &&
+    !anyNA(.mir)
+  if (.ok) {
+    for (.i in seq_len(.np)) {
+      for (.j in seq_len(.np2)) {
+        .mi <- .mir[.j]
+        .jj <- match(sensParams[.i], .qn)
+        if (.tab[(.i - 1L) * .np2 + .j] < 0L && (is.na(.jj) || .tab[(.mi - 1L) * .np2 + .jj] < 0L)) {
+          .ok <- FALSE
+        }
+      }
+    }
+  }
+  if (.ok) c(as.integer(.n), .tab) else NULL
 }
 
 #' Restrict jump sensitivities to ODE states for mixed ODE+linCmt models
@@ -499,7 +527,7 @@
       if (
         !is.null(.pr) ||
           (.rxEventSensSymmetric2(map$map2, map$nState) &&
-            .rxEventSensSymLayout(map, map$states, map$sensParams) == 0L)
+            is.null(.rxEventSensSymLayout(map, map$states, map$sensParams)))
       ) {
         return(.pr)
       }
@@ -567,7 +595,7 @@
     if (
       !is.null(.pr) ||
         (.rxEventSensSymmetric2(.map2, length(.odeStates)) &&
-          .rxEventSensSymLayout(list(map2 = .map2, map3 = .map3), .odeStates, .sensParams) == 0L)
+          is.null(.rxEventSensSymLayout(list(map2 = .map2, map3 = .map3), .odeStates, .sensParams)))
     ) {
       return(.pr)
     }
@@ -2738,6 +2766,53 @@
     )
   }
   invisible(NULL)
+}
+
+#' Refuse symmetric second-order sensitivity layouts the event jumps cannot address
+#'
+#' The dose-jump code addresses a symmetric (or `vars2`-subset symmetric) second-order
+#' grid only when `.rxEventSensSymLayout()` recognizes its layout (pairs stored once, each
+#' dropped pair's mirror kept).  Any other layout with the second-order states
+#' dropped would get wrong second-order jumps (silently) for a modeled
+#' `f()`/`alag()`/`rate()`/`dur()` or `mtime()`, so those are refused.
+#'
+#' @param object solve target.
+#' @return invisibly `NULL`; an error for the unsupported combination.
+#' @noRd
+.rxSensSymmetricGuard <- function(object) {
+  .st <- tryCatch(rxModelVars(object)$state, error = function(e) NULL)
+  if (!any(grepl("^rx__sens_.*_BY_.*_BY_.*__$", .st))) {
+    return(invisible(NULL))
+  }
+  .map <- tryCatch(.rxEventSensMap(object), error = function(e) NULL)
+  .map2 <- .map$map2
+  if (is.null(.map2) || nrow(.map2) == 0L) {
+    return(invisible(NULL))
+  }
+  ## the full (p, q) grid, rectangular for a vars2 subset, drops no pair
+  if (nrow(.map2) >= length(.map$states) * length(.map$sensParams) * length(unique(.map2$q))) {
+    return(invisible(NULL))
+  }
+  if (!is.null(.rxEventSensSymLayout(.map, .map$states, .map$sensParams))) {
+    return(invisible(NULL))
+  }
+  .what <- NULL
+  if (length(c(.map$lagCmt, .map$fCmt, .map$rateCmt, .map$durCmt)) > 0L) {
+    .what <- "a modeled f()/alag()/rate()/dur()"
+  } else if (isTRUE(as.integer(rxModelVars(object)$nMtime) > 0L)) {
+    .what <- "mtime()"
+  }
+  if (is.null(.what)) {
+    return(invisible(NULL))
+  }
+  stop(
+    "the model was built with a second-order sensitivity layout the event jumps cannot address ",
+    "(`.rxSens(symmetric = TRUE)`), ",
+    "which is not supported with ",
+    .what,
+    "; rebuild the model with `symmetric = FALSE`",
+    call. = FALSE
+  )
 }
 
 #' Refuse a moving third-order jump with an interpolated right-hand-side covariate
