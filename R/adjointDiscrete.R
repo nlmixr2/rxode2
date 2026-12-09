@@ -515,12 +515,10 @@
 #'   `hvp`) as companion outputs `rx__hessO_<a>_<b>__` (upper triangle).  An
 #'   integer keeps only the leading `hess` base states and also returns
 #'   `pairXText`, the x-only companion over them (their VJP and scalar Hessian).
-#' @param vjpCols with `vjp`, an integer above 1 also returns `vjpKText`, the VJP companion
-#'   with that many costate columns (one kernel call transposes a stage for all of them).
 #' @return list with `text` (expanded model text), `st`, `ns`, `np`,
 #'   `calcSens`, and lhs layout `fxOff` (=0), `fpOff` (=ns*ns), `nlhsAdj`, and
 #'   `dx0Off` (the initial-condition derivative block, -1 if none), `vjpText`,
-#'   `vjpKText`, `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
+#'   `pairXText`, `hvp`, `nh` (its length), `outputs`, `nOut` and `hess`.
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
@@ -533,7 +531,6 @@
   hvp = character(0),
   outputs = character(0),
   hess = FALSE,
-  vjpCols = 1L,
   jac = TRUE
 ) {
   calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
@@ -983,8 +980,6 @@
     nlhsAdj = .denseN,
     sensOff = .ns,
     vjpText = .vjpText,
-    # the same companion with `vjpCols` costate columns (one call transposes a stage for all of them)
-    vjpKText = if (.vjpOn && vjpCols > 1L) .rxAdjointVjpText(.st, .fxE, .fpE, vjpCols),
     # x-only pair companion: VJP over the leading `hess` states plus their scalar Hessian
     pairXText = if (.pairX) {
       .hx <- seq_len(as.integer(hess))
@@ -2097,46 +2092,6 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
     }
   }
   .ret
-}
-
-#' Continuous seeded adjoint: switch and tolerance of its backward
-#'
-#' While on, a seeded solve (`.rxAdjointSeeded()`) of an adjoint expansion runs the
-#' solver the user chose, unchanged, and reverses it with the continuous adjoint
-#' `lambda' = -J(y)^T lambda`, `mu' = -F_p(y)^T lambda`: the solver's accepted steps are
-#' recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
-#' interpolation of the accepted step points of every other solver; ros6, iiic6 and
-#' radauiia5 take steps too long for it and decline) and one explicit
-#' backward march walks them.  The gradient is that of the true objective to the
-#' solve's tolerance, as with forward sensitivities.  Delay, `mtime()`, `linCmt()`, a
-#' modeled F, lag, rate or duration, `ss`, replace/multiply doses and an observation at
-#' a reset time decline the subject with one message.  With the switch off the
-#' expansion is solved forward only, as before.
-#'
-#' An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
-#' a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per
-#' step, no Newton) over the BDF runs, so stiff models are not walked by an explicit method.
-#'
-#' @param mode `1` on, `0` off, `NULL` keep
-#' @param tolFac factor on the forward's `rtol`/`atol` for the backward march; `NA` keeps
-#' @param quadErr `1` controls the backward step size by the parameter quadrature (the
-#'   gradient), `0` by the costate; `NA` keeps
-#' @param decTol extra tolerance factor (default 30) of the decoupled march over the Adams
-#'   steps of an LSODA forward (LSODA's own error is far above what dop853 resolves at the
-#'   forward tolerance); `NA` keeps
-#' @return the settings before the change: `mode`, `tolFac`, `quadErr`, `decTol`
-#' @author Matthew L. Fidler
-#' @export
-#' @keywords internal
-.rxContAdj <- function(mode = NULL, tolFac = NA_real_, quadErr = NA_integer_, decTol = NA_real_) {
-  .Call(
-    `_rxode2_rxContAdj`,
-    if (is.null(mode)) NULL else as.integer(mode),
-    as.double(tolFac),
-    as.integer(quadErr),
-    as.double(decTol),
-    PACKAGE = "rxode2"
-  )
 }
 
 #' Does a modeled dur()/rate() the solve re-reads possibly change during an infusion?
