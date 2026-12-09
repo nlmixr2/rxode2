@@ -20,7 +20,7 @@ rxTest({
   }
   .ev <- do.call(rbind, lapply(seq_len(.nsub), .ev1))
   .opts <- list(atol = 1e-10, rtol = 1e-10)
-  .mc <- c(dop853s = 200L, ck54s = 207L, rk4s = 206L, liblsodaadj = 202L)
+  .mc <- c(dop853s = 200L, ck54s = 207L, rk4s = 206L, liblsodaadj = 202L, abs = 208L)
   # the layout of the method on a model: list(rc, lay, why)
   .layOf <- function(mod, meth) .Call(`_rxode2_rxAdjLayoutOf`, rxModelVars(mod), .mc[[meth]], PACKAGE = "rxode2")
   .lay <- function(meth) .layOf(.m, meth)$lay
@@ -53,11 +53,12 @@ rxTest({
       # with output slots: the same layout
       expect_equal(.layOf(.ms, .meth)$lay, .l$lay)
     }
-    # a plain model has none (forward only); a method that is not an rk4s sweep refuses
+    # a plain model has none (forward only); a method without a seeded sweep (abs) refuses
     # the expansion without slots, and a plain model on a stiff adjoint method
     expect_equal(.layOf(.mp, "dop853s")$rc, 1L)
-    expect_equal(.layOf(.m, "liblsodaadj")$rc, 2L)
-    expect_equal(.layOf(.m, "liblsodaadj")$why, 3L)
+    expect_equal(.layOf(.m, "liblsodaadj")$rc, 0L)
+    expect_equal(.layOf(.m, "abs")$rc, 2L)
+    expect_equal(.layOf(.m, "abs")$why, 3L)
     # a stiff adjoint method cannot solve it forward only: refused, as a plain model is
     expect_error(
       do.call(rxSolve, c(list(.m, .prm, .ev1(1), method = "ros4s"), .opts)),
@@ -107,7 +108,10 @@ rxTest({
   })
 
   test_that(".rxAdjointSeeded refuses every subject when no engine is active", {
-    .r <- do.call(.rxAdjointSeeded, c(list(.m, .prm, .ev1(1), .cov[[1]], .x$np, method = "dop853"), .opts))
+    # (a dense Jacobian expansion on a base method runs the discrete engine of its `s` variant;
+    # one with the VJP companion only has no engine unless the continuous one is on)
+    .mv <- rxode2(.rxAdjointExpand(.txt, .cs, slots = FALSE, vjp = TRUE, jac = FALSE)$text)
+    .r <- do.call(.rxAdjointSeeded, c(list(.mv, .prm, .ev1(1), .cov[[1]], .x$np, method = "dop853"), .opts))
     expect_equal(.r$ok, 0L)
     expect_equal(.r$nObs, -1L)
     expect_true(all(.r$grad == 0))
@@ -178,13 +182,14 @@ rxTest({
     expect_equal(.g$nObs, rep(-1L, .nsub))
   })
 
-  test_that("the per-thread entries are pointer-table slots 121-125", {
+  test_that("slot 121 is rxode2lincmt's accessor, the seed setter is appended (slot 134), the per-thread entries are 122-125", {
     .n <- names(.rxode2ptrs())
-    expect_gte(length(.n), 126L)
-    expect_identical(
-      .n[122:126],
-      c("rxode2AdjSeedSet", "rxode2AdjLayout", "rxode2AdjLayoutSwap", "rxode2AdjTlsBegin", "rxode2AdjTlsEnd")
-    )
+    expect_gte(length(.n), 135L)
+    # rxode2lincmt (host.c LC_RXODE2_PTR_IND_LIN_CMT_INI) calls slot 121 as double *f(ind): a seed setter there
+    # was written to with an ind pointer and left a heap address in the seed callback of every later solve
+    expect_identical(.n[122], "rxode2IndLinCmtIni")
+    expect_identical(.n[123:126], c("rxode2AdjLayout", "rxode2AdjLayoutSwap", "rxode2AdjTlsBegin", "rxode2AdjTlsEnd"))
+    expect_identical(.n[135], "rxode2AdjSeedSet")
   })
 
   test_that("the seeded sweep's memory component is reported and off by default", {

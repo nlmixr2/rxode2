@@ -308,15 +308,13 @@ rxExpandGrid <- function(x, y, type = 0L) {
 # symmetric: keep only d2/(dp dq) with p before q among the second parameters
 # `vars2` (`vars2` a subset of `vars`; a p outside `vars2` has no mirror and is
 # kept), every kept line references only kept states.  Delay models keep the
-# full grid for their augmentation, and so does a proper subset on a model with
-# modeled alag/F/rate/dur or mtime() (as `.rxSensCanPrune()`).
+# full grid for their augmentation.
+.rxSensSymUse <- function(model, state, vars, vars2, symmetric) {
+  isTRUE(symmetric) && all(vars2 %in% vars) && !length(model$..delayedStates)
+}
+
 .rxSensSymGrid <- function(model, grd, state, vars, vars2, symmetric) {
-  if (!isTRUE(symmetric) || !all(vars2 %in% vars) || length(model$..delayedStates)) {
-    return(grd)
-  }
-  ## a proper subset has no event-jump guard of its own (the dense jump slots
-  ## of modeled alag/F/rate/dur and mtime() address the full grid): keep it
-  if (!setequal(vars, vars2) && !.rxSensCanPrune(model, state)) {
+  if (!.rxSensSymUse(model, state, vars, vars2, symmetric)) {
     return(grd)
   }
   .n1 <- length(state)
@@ -324,6 +322,26 @@ rxExpandGrid <- function(x, y, type = 0L) {
   .p <- match(vars[(.i %/% .n1) %% length(vars) + 1L], vars2)
   .keep <- is.na(.p) | .p <= .i %/% (.n1 * length(vars)) + 1L
   grd[.keep, , drop = FALSE] # keeps each row's name in the full grid
+}
+
+# symmetric third order: `vars2` and `vars3` the same parameters, a subset of `vars`.
+# Keep d3/(dpa dpb dpc) with pb before or equal to pc, and, for a pa in `vars2`,
+# pa before or equal to pb; a pa outside `vars2` is kept.  The kept rows then
+# read only second-order states a symmetric `.rxSensSymGrid()` keeps, so the
+# third order is filtered exactly when the second order is (same guard).
+.rxSensSymGrid3 <- function(model, grd, state, vars, vars2, vars3, symmetric) {
+  if (
+    !identical(as.character(vars2), as.character(vars3)) ||
+      !.rxSensSymUse(model, state, vars, vars2, symmetric)
+  ) {
+    return(grd)
+  }
+  .n1 <- length(state)
+  .i <- seq_len(nrow(grd)) - 1L
+  .a <- match(vars[(.i %/% .n1) %% length(vars) + 1L], vars2)
+  .b <- (.i %/% (.n1 * length(vars))) %% length(vars2) + 1L
+  .c <- .i %/% (.n1 * length(vars) * length(vars2)) + 1L
+  grd[.b <= .c & (is.na(.a) | .a <= .b), , drop = FALSE]
 }
 
 # Pruning needs every jump/delay term to be visible in the RHS: refuse delay
@@ -539,11 +557,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @param vars3 if present, 3 parameter sensitivity
 #' @param symmetric for 2nd order with `vars2` a subset of `vars`, only build each
 #'   unordered pair of `vars2` once (`p` before `q` in `vars2`; a `p` outside
-#'   `vars2` is kept; a proper subset keeps the full grid for models with modeled
-#'   alag/F/rate/dur or mtime()).  The second-order
+#'   `vars2` is kept).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
 #'   delay models.
+#'   With `vars3`, `vars2` and `vars3` the same parameters (a subset of `vars`):
+#'   each unordered triple is built once, for `pa` before `pb` before `pc` among
+#'   `vars2` (a `pa` outside `vars2` is kept with `pb` before `pc`); it reads
+#'   only the second-order states the symmetric second-order grid keeps.
 #' @param prune drop structurally zero sensitivity states (zero initial
 #'   condition, no direct parameter term, depending only on other zero states);
 #'   their symbols are bound to 0 in `model` and their names are added to
@@ -578,6 +599,15 @@ rxExpandGrid <- function(x, y, type = 0L) {
     }
     if (!missing(vars3)) {
       .grd <- rxode2::rxExpandSens3_(.state, vars, vars2, vars3)
+      .grd <- .rxSensSymGrid3(
+        model,
+        .grd,
+        .state,
+        vars,
+        vars2,
+        vars3,
+        symmetric
+      )
     } else if (!missing(vars2)) {
       .grd <- rxode2::rxExpandSens2_(.state, vars, vars2)
       .grd <- .rxSensSymGrid(model, .grd, .state, vars, vars2, symmetric)
