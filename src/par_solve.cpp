@@ -10169,7 +10169,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_cvodesadj(rx, cid, c_dydt, u_inis);
         break;
       case 202: // liblsodaadj -- exact discrete adjoint of liblsoda's multistep map
-        ind_liblsodaadj(rx, cid, c_dydt, u_inis);
+        ind_liblsodaadj(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 208: // abs -- discrete-adjoint Adams-Bashforth
         ind_ab_adj(rx, cid, c_dydt, u_inis);
