@@ -38,3 +38,20 @@ test_that("a mixed linCmt() + ODE model reads the linCmt amount at the current t
     }
   }
 })
+
+test_that("a linCmt() amount used above the linCmt() line is the amount at t too", {
+  ode <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  mix <- rxode2({
+    d/dt(eff) <- ke0 * (central / v - eff)
+    cp <- linCmt(ka, cl, v)
+  })
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  obs <- seq(1, 24, by = 4)
+  ref <- rxSolve(ode, p, et(amt = 100, time = 0, cmt = "depot") |> et(obs), atol = 1e-12, rtol = 1e-12)
+  got <- rxSolve(mix, p, et(amt = 100, time = 0) |> et(obs), atol = 1e-12, rtol = 1e-12)
+  expect_equal(got$eff, ref$eff, tolerance = 1e-7)
+})

@@ -730,25 +730,63 @@ extern SEXP getRxode2ParseDf(void);
 #include "codegenSubjConst.h"
 
 // A model with linCmt() compartments AND ODE states reads the linCmt amounts as
-// states.  linCmtA() has just advanced them to the time t of this evaluation
-// (into ind->linCmtSave, in the order depot (oral only), central, peripheral1,
+// states.  linCmtA() advances them to the time t of this evaluation (into
+// ind->linCmtSave, in the order depot (oral only), central, peripheral1,
 // peripheral2); the state vector holds the amounts at the start of the
-// interval, so re-read the amounts after the linCmtA() statement and the
-// right-hand side sees the amount at t (the analytic solution), not the frozen
-// start-of-interval one.
-static inline void linCmtRefreshAmounts(const char *line) {
-  if (!tb.linCmt || line == NULL || strstr(line, "linCmtA(") == NULL) return;
-  static const char *nm[4] = {"depot", "central", "peripheral1", "peripheral2"};
-  int k = 0, nOde = 0;
-  for (int i = 0; i < tb.de.n; i++) {
-    int lin = 0;
-    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], nm[j])) lin = 1;
-    if (!lin) nOde++;
+// interval.  So the generated dydt re-reads the amounts from linCmtSave right
+// after the linCmtA() statement, and (hoist) also before the first statement
+// that reads one when that statement is written above the linCmt() line.
+static const char *linCmtNm[4] = {"depot", "central", "peripheral1", "peripheral2"};
+
+static inline int linCmtIdCh(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+}
+
+// does `line` contain the identifier `id` as a whole token?
+static int linCmtHasTok(const char *line, const char *id) {
+  size_t n = strlen(id);
+  for (const char *q = line; (q = strstr(q, id)) != NULL; q++) {
+    if ((q == line || !linCmtIdCh(q[-1])) && !linCmtIdCh(q[n])) return 1;
   }
-  if (nOde == 0) return;
+  return 0;
+}
+
+// does `line` assign `id` (id = ..., not ==)?
+static int linCmtAssigns(const char *line, const char *id) {
+  while (*line == ' ' || *line == '\t') line++;
+  size_t n = strlen(id);
+  if (strncmp(line, id, n) != 0 || linCmtIdCh(line[n])) return 0;
+  line += n;
+  while (*line == ' ') line++;
+  return line[0] == '=' && line[1] != '=';
+}
+
+static int linCmtReadsAmount(const char *line) {
   for (int j = 0; j < 4; j++) {
     for (int i = 0; i < tb.de.n; i++) {
-      if (strcmp(tb.de.line[i], nm[j])) continue;
+      if (!strcmp(tb.de.line[i], linCmtNm[j]) && linCmtHasTok(line, linCmtNm[j])) return 1;
+    }
+  }
+  return 0;
+}
+
+static int linCmtMixedModel(void) {
+  if (!tb.linCmt) return 0;
+  int nOde = 0;
+  for (int i = 0; i < tb.de.n; i++) {
+    int lin = 0;
+    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], linCmtNm[j])) lin = 1;
+    if (!lin) nOde++;
+  }
+  return nOde > 0;
+}
+
+static inline void linCmtRefreshAmounts(const char *line) {
+  if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return;
+  int k = 0;
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < tb.de.n; i++) {
+      if (strcmp(tb.de.line[i], linCmtNm[j])) continue;
       sAppendN(&sbOut, "  ", 2);
       doDot(&sbOut, tb.ss.line[tb.di[i]]);
       sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
@@ -756,6 +794,67 @@ static inline void linCmtRefreshAmounts(const char *line) {
       break;
     }
   }
+}
+
+// The linCmtA() statement, then the amounts at t.
+static inline int linCmtEmitA(const char *line) {
+  if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return 0;
+  sAppend(&sbOut, "  %s", line);
+  linCmtRefreshAmounts(line);
+  return 1;
+}
+
+// The sbPm line of the linCmtA() statement that is read by the generated dydt
+// ahead of its own position: returns its index T, sets *at to the first line
+// before which every argument of linCmtA() is defined (the hoisted copy goes
+// there) and *firstRead to the first line reading an amount; -1 when nothing
+// has to be hoisted.  A read above the point where the arguments exist is an
+// error (it cannot be given the amount at t).
+static int linCmtHoistPlan(int *at, int *firstRead) {
+  *at = *firstRead = -1;
+  if (!linCmtMixedModel()) return -1;
+  int T = -1;
+  for (int i = 0; i < sbPm.n; i++) {
+    if (sbPm.lType[i] == TLIN && strstr(sbPm.line[i], "linCmtA(") != NULL) { T = i; break; }
+  }
+  if (T < 0) return -1;
+  int fr = -1;
+  for (int i = 0; i < T; i++) {
+    if (sbPm.lType[i] == TLIN) continue;
+    if (linCmtReadsAmount(sbPm.line[i])) { fr = i; break; }
+  }
+  if (fr < 0) return -1;
+  // arguments of linCmtA(...)
+  const char *a = strstr(sbPm.line[T], "linCmtA(") + 8;
+  int depth = 1, p = 0;
+  char tok[256];
+  int at0 = 0;
+  for (const char *q = a; *q && depth > 0; q++) {
+    int end = (*q == ',' || *q == ')');
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (end && depth <= 1) {
+      tok[p] = 0;
+      p = 0;
+      if ((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z')) {
+        if (strcmp(tok, "t") != 0) {
+          int anyAssign = 0, first = -1;
+          for (int j = 0; j < sbPm.n; j++) {
+            if (linCmtAssigns(sbPm.line[j], tok)) { anyAssign = 1; if (first < 0) first = j; }
+          }
+          if (anyAssign && first + 1 > at0) at0 = first + 1;
+        }
+      }
+    } else if (p < 250 && *q != ' ') {
+      tok[p++] = *q;
+    }
+  }
+  if (at0 > fr) {
+    Rf_errorcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, before its arguments are defined; move the linCmt() line up"), sbPm.line[fr]);
+  }
+  *at = at0;
+  *firstRead = fr;
+  return T;
 }
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
@@ -1118,7 +1217,13 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          show_ode != ode_past &&
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
+      int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
+      if (show_ode == ode_dydt) _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr);
       for (i = 0; i < sbPm.n; i++){
+        if (_hoistT >= 0 && i == _hoistAt) {
+          // linCmt() amounts at t, before the first statement that reads one
+          linCmtEmitA(sbPm.line[_hoistT]);
+        }
         // values computed once per subject (codegenSubjConst.h)
         scCgLine(i, show_ode);
         // Event-sensitivity dLag/dF emit no model statements here (preamble
@@ -1139,10 +1244,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
               show_ode != ode_fbio && show_ode != ode_lag &&
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
-            sAppend(&sbOut,"  %s",
-                    (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
-                    sbPm.line[i] : sbPmDt.line[i]);
-            if (show_ode == ode_dydt) linCmtRefreshAmounts(sbPm.line[i]);
+            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i])))
+              sAppend(&sbOut,"  %s",
+                      (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
+                      sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case TMTIME:
