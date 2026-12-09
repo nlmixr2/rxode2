@@ -1725,10 +1725,13 @@
 #'   into a compartment with a modeled `alag()`: no defect was found, the
 #'   engine was right already; TRUE says so), `rateDurSs` (an ss infusion
 #'   with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
-#'   `rate()` / `dur()` of the tangent block), `etaDoseSs` (an eta in `f()` / `alag()` of a steady-state bolus: the
-#'   tangent states' copies of the ss record are dosed in the same ss cycle), `etaLagInf` (an eta in `alag()` of a fixed
-#'   infusion: the tangent gets the start and the stop record as boluses), `etaRateDurSs` (an eta in a modeled `rate()` / `dur()` of a
-#'   steady-state infusion: the tangent copies run in the same ss cycle), `etaFixedRateF` (an eta in `f()` of a fixed-rate infusion: the
+#'   `rate()` / `dur()` of the tangent block), `etaDoseSs` (an eta in
+#'   `f()` / `alag()` of a steady-state bolus: the tangent states' copies of
+#'   the ss record are dosed in the same ss cycle), `etaLagInf` (an eta in
+#'   `alag()` of a fixed infusion: the tangent gets the start and the stop
+#'   record as boluses), `etaRateDurSs` (an eta in a modeled `rate()` /
+#'   `dur()` of a steady-state infusion: the tangent copies run in the same ss
+#'   cycle), `etaFixedRateF` (an eta in `f()` of a fixed-rate infusion: the
 #'   tangent gets the bolus `A F_k` at the moving stop; liblsodaadj only)
 #' @noRd
 .rxAdjointDoseFixes <- function() {

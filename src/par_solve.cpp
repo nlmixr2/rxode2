@@ -4002,6 +4002,22 @@ static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
   for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
   return -1;
 }
+// dose k as a member of the lead's group (same kind, time and ii; its stop follows it): fills rec, returns false otherwise
+static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
+                                   ssInfCompRec &rec) {
+  int raw = ind->idose[k], ev = getEvid(ind, raw);
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, c2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  if (wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi) return false;
+  int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
+  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
+  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
+  int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
+  if (pos < 0 || offPos < 0) return false;
+  rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), getIi(ind, offRaw) < 0.0};
+  return true;
+}
 static inline void ssInfCompFind(rx_solving_options_ind *ind, int leadIxds, double curIi) {
   _ssInfComp.clear();
   _ssInfLeadNetZero = false;
@@ -4013,21 +4029,11 @@ static inline void ssInfCompFind(rx_solving_options_ind *ind, int leadIxds, doub
   _ssInfLeadNetZero = getIi(ind, ind->idose[leadIxds + 1]) < 0.0;
   bool anyNz = _ssInfLeadNetZero;
   double t0 = getAllTimes(ind, leadRaw);
+  ssInfCompRec rec;
   for (int k = 0; k + 1 < ind->ndoses; ++k) {
-    if (k == leadIxds) continue;
-    int raw = ind->idose[k], ev = getEvid(ind, raw);
-    if (isObs(ev) || !isDose(ev)) continue;
-    int w2, c2, w1002, wI2, w02;
-    getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
-    if (wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi) continue;
-    int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
-    getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
-    if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) continue;
-    int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
-    if (pos < 0 || offPos < 0) continue;
-    bool nz = getIi(ind, offRaw) < 0.0;
-    anyNz = anyNz || nz;
-    _ssInfComp.push_back(ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), nz});
+    if (k == leadIxds || !ssInfCompMember(ind, k, wI, w0, t0, curIi, rec)) continue;
+    anyNz = anyNz || rec.netZero;
+    _ssInfComp.push_back(rec);
   }
   if (!anyNz) { _ssInfComp.clear(); _ssInfLeadNetZero = false; }
 }
