@@ -4,8 +4,7 @@
 //! \file ode_grk4a.h
 
 #include "ode_linalg.h"
-#include "ode_embedded.h"
-#include "ode_rosenbrock.h"
+#include "ode_embedded_rosenbrock.h"
 
 namespace ode {
 
@@ -13,15 +12,11 @@ namespace ode {
 /*!
     + Kaps, Peter, and Peter Rentrop. "Generalized Runge-Kutta methods of order four with stepsize control for stiff ordinary differential equations." Numerische Mathematik 33.1 (1979): 55-68.
 */
-class OdeGRK4A : public OdeEmbedded, protected OdeRosenbrock {
+class OdeGRK4A : public OdeEmbeddedRosenbrock {
 
     public:
-        //!constructs
-        /*!
-        \param[in] neq size of ODE system
-        */
+        //!constructs for a system of neq equations
         OdeGRK4A (unsigned long neq);
-        using OdeRosenbrock::set_nonautonomous;
 
     protected:
         //function for taking a single step
