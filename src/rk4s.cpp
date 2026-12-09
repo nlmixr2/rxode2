@@ -9562,6 +9562,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
+              if (adj && _xWhI == 0 && _xWh0 == EVID0_REGULAR && _xCmt >= 0 && _xCmt < op->adjNbase && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
+                // a bolus the steady-state solve pushed itself (a lag over ii: the earlier intervals' doses): its F and lag duals
+                rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->extraDoseDose[trueIdx]; _d.type = 0; _d.ni = 2;
+                _d.amtF = getAmt(ind, ind->id, _xCmt, _d.amt, ind->extraDoseNewXout, yp);
+                doseRec.push_back(_d);
+              }
               istate = 1;
               ind->ixds = ixds;
               ind->idx = idx;
@@ -9741,7 +9747,6 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rk4s_ss1Ev _e; _e.step = rec.nStep(); _e.cmt = _ssPendCmt; _e.amtRaw = _ssPendAmt; _e.ii = _ssPendIi;
           if (_e.step == 0 && !ssActive) {   // window start
             ssActive = true; ssCmt = _ssPendCmt; ssAmt = _ssPendAmt; ssIi = _ssPendIi; ssLag = _adjSSbolusLag;
-            if (ssLag >= 0.0 && _adjSSOverIi > 0) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }   // a lag over ii: pushed doses
             if (ssLag >= 0.0) { _e.lag = ssLag; _e.lagCmt = _ssPendCmt; _e.lagAmtRaw = _ssPendAmt; }
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
             ssTrough.assign(yp, yp + eff);
