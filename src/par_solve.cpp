@@ -10399,6 +10399,12 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
   par_progress_0=0;
 }
 
+// 1 when the model ind_solve() integrates (c_dydt) is not the installed event-sensitivity shape's owner
+static inline int rxEsIsForeign(t_dydt c_dydt) {
+  t_dydt solved = (c_dydt == dydt) ? dydt_global : c_dydt;
+  return (_rxEsActive && dydtEs != NULL && solved != NULL && solved != dydtEs) ? 1 : 0;
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
@@ -10415,10 +10421,7 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
   // the installed event-sensitivity shape acts only on the model it belongs to
   const int prevForeign = _rxEsForeign;
-  {
-    t_dydt solved = (c_dydt == dydt) ? dydt_global : c_dydt;
-    _rxEsForeign = (_rxEsActive && dydtEs != NULL && solved != NULL && solved != dydtEs) ? 1 : 0;
-  }
+  _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
