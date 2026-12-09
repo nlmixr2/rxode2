@@ -4,8 +4,7 @@
 //! \file ode_rodas5p.h
 
 #include "ode_linalg.h"
-#include "ode_embedded.h"
-#include "ode_rosenbrock.h"
+#include "ode_embedded_rosenbrock.h"
 
 namespace ode {
 
@@ -16,15 +15,11 @@ namespace ode {
       numerical benchmarks within the Julia Differential Equations package."
       BIT Numerical Mathematics 63.2 (2023): 27.
 */
-class OdeRODAS5P : public OdeEmbedded, protected OdeRosenbrock {
+class OdeRODAS5P : public OdeEmbeddedRosenbrock {
 
     public:
-        //!constructs
-        /*!
-        \param[in] neq size of ODE system
-        */
+        //!constructs for a system of neq equations
         OdeRODAS5P (unsigned long neq);
-        using OdeRosenbrock::set_nonautonomous;
 
     protected:
         //function for taking a single step
