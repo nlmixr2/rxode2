@@ -1918,7 +1918,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     // the period from Y_ss: the flow over ii from the state after an ss bolus; an ss infusion's two phases
     {
-      int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+      int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
       int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
       P.tab = rksGetTableau(200);            // dop853 explicit tableau
       std::vector<double> y(y0, y0 + nBase), scr, irSave(ind->InfusionRate, ind->InfusionRate + nBase);
@@ -2184,7 +2184,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
   if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
-    int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+    int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
     rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
     std::vector<double> y0(ssY0, ssY0 + nBase), ssScr;
