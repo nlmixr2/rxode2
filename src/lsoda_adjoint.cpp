@@ -781,7 +781,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
       // an ss = 2 dose adds the added regimen's steady state to the state (type 9)
       if ((_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
-        evs.push_back({9, _cmt, 1.0, 0.0, 0.0});
+        bool has9 = false;   // (a grouped ss = 2 dose: one record per compartment, one state jump)
+        for (size_t q = 0; q < evs.size(); ++q) has9 = has9 || evs[q].type == 9;
+        if (!has9) evs.push_back({9, _cmt, 1.0, 0.0, 0.0});
         continue;
       }
       if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0 || _wh0 == EVID0_SS20 || _wh0 == EVID0_SS2) continue;   // an ss record into a lagged compartment (SS0) is not itself a dose: its plain record carries the lag
@@ -1476,15 +1478,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     rk4sNewindScope _ni(ind, lsSsRec);
     // the dose of an ss bolus: the last one at that time sets the steady state
     int ssBCmt = -1; double ssBAmt = 0.0;
+    std::vector<std::pair<int, double> > ssDoses;   // every ss bolus of that time (a split dose's copies: the tangent states' doses too)
     if (_lsSsBolusIi > 0.0) {
       for (int i = 0; i < ind->n_all_times; ++i) {
         int ev = getEvid(ind, ind->ix[i]);
         if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
         int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
         if (_wh0 != EVID0_SS && _wh0 != EVID0_SS0 && _wh0 != EVID0_SSINF && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20) continue;
-        if (_whI == 0 && _cmt >= 0 && _cmt < nBase) { ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]); }
-        else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) ssBCmt = -1;   // a later ss infusion start
+        if (_whI == 0 && _cmt >= 0 && _cmt < nBase) {
+          ssBCmt = _cmt; ssBAmt = getDose(ind, ind->ix[i]);
+          // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
+          // the regimen (the last one wins)
+          bool grp = false;
+          if (rx_global.splitBolus != NULL && rx_global.splitBolusN >= 2)
+            for (int k = 0; k < rx_global.splitBolusN; ++k) grp = grp || _cmt + 1 == rx_global.splitBolus[k];
+          if (!grp) ssDoses.clear();
+          bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
+          for (size_t q = 0; q < ssDoses.size(); ++q) if (ssDoses[q].first == _cmt) { ssDoses[q].second = ssBAmt; had = true; }
+          if (!had) ssDoses.push_back(std::make_pair(_cmt, ssBAmt));
+        } else if (_whI != 0 && getDose(ind, ind->ix[i]) > 0) { ssBCmt = -1; ssDoses.clear(); }   // a later ss infusion start
       }
+      if (!ssDoses.empty()) { ssBCmt = ssDoses[0].first; ssBAmt = ssDoses[0].second; }
     }
     std::vector<double> lagFd; size_t lagStep = 0;   // the dose's f jump(s) and step boundary(ies)
     std::vector<size_t> lagHookStep;
@@ -1496,7 +1510,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       lagStep = lsSsRec.nStep();
       std::vector<double> fq(eff, 0.0), fp2(eff, 0.0);
       c_dydt(neq2, lag, y0.data(), fq.data());
-      y0[ssBCmt] += getAmt(ind, ind->id, ssBCmt, ssBAmt, lag, y0.data());
+      for (size_t q = 0; q < ssDoses.size(); ++q) y0[ssDoses[q].first] += getAmt(ind, ind->id, ssDoses[q].first, ssDoses[q].second, lag, y0.data());
       c_dydt(neq2, lag, y0.data(), fp2.data());
       rxMemAssign(adjointSweep, lagFd, nBase, 0.0); for (int j = 0; j < nBase; ++j) lagFd[j] = fp2[j] - fq[j];
       rxMemAssign(adjointSweep, lagHookStep, 1, lagStep);
@@ -1576,10 +1590,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // dose term here, so from the first)
       if (lsMono && _lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0 && ssBCmt >= 0) {
         // the lagged dose sits inside the period: its dF and its lag term enter at that boundary
-        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, ssBCmt, lagStep, ssBAmt, lagHookStep, lagFd, Asc, lsIc.wsFC);
+        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, ssBCmt, lagStep, ssBAmt, lagHookStep, lagFd, Asc, lsIc.wsFC, &ssDoses);
       } else if (lsMono && _lsSsBolusIi > 0.0 && ssBCmt >= 0) {
         lsIc.loadDF(cSub, ind, op, _lsSsT, ssY0, Asc);
-        if (!lsIc.dFv.empty()) { lsIc.fFrom = 0; lsIc.wsFCmt = ssBCmt; lsIc.wsFAmt = ssBAmt; }
+        if (!lsIc.dFv.empty()) { lsIc.fFrom = 0; lsIc.wsFCmt = ssBCmt; lsIc.wsFAmt = ssBAmt; rxMemAssign(adjointSweep, lsIc.extraF, ssDoses.begin() + 1, ssDoses.end()); }
       }
     }
   }

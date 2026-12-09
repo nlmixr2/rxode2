@@ -3891,6 +3891,48 @@ private:
 };
 
 // iterate steady-state boluses until converged between minSS and maxSS doses
+// An ss bolus of a model with splitBolus(): the copies of the record into the other targets (the dose of an adjoint's tangent
+// states) sit next to it (the table sorts them before or after), one dose each, with the same flag and interval.  They are part of the same steady-state cycle, so
+// every dosing of the record in the cycles applies them too (and, once the steady state is found, the main loop skips them).
+struct ssCompRec { int pos, dose; };
+static thread_local std::vector<ssCompRec> _ssComp;
+static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, int i, double curIi) {
+  _ssComp.clear();
+  if (rx->splitBolus == NULL || rx->splitBolusN < 2) return;
+  int w, c, w100, wI, w0;
+  getWh(getEvid(ind, ind->ix[i]), &w, &c, &w100, &wI, &w0);
+  bool member = false;   // (the table sorts the copies before or after the source: the first of the group leads)
+  for (int k = 0; k < rx->splitBolusN; ++k) member = member || c + 1 == rx->splitBolus[k];
+  if (wI != 0 || !member) return;
+  double t0 = getAllTimes(ind, ind->ix[i]);
+  for (int p = i + 1; p < ind->n_all_times; ++p) {
+    int r = ind->ix[p], ev = getEvid(ind, r);
+    if (getAllTimes(ind, r) != t0) break;
+    if (isObs(ev) || !isDose(ev)) continue;
+    int w2, c2, w1002, wI2, w02;
+    getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+    if (wI2 != 0 || w02 != w0 || getIi(ind, r) != curIi) continue;
+    bool target = false;
+    for (int k = 0; k < rx->splitBolusN; ++k) target = target || c2 + 1 == rx->splitBolus[k];
+    int d = getDoseNumberFromIndex(ind, r);
+    if (target && d >= 0) _ssComp.push_back(ssCompRec{p, d});
+  }
+}
+// dose the companions as the record itself is dosed
+static inline void ssCompanionsDose(int *neq, int *BadDose, double *InfusionRate, double *dose, double *yp, double xout,
+                                    rx_solving_options_ind *ind, int adjustEvid) {
+  if (_ssComp.empty()) return;
+  int idx0 = ind->idx, ixds0 = ind->ixds, wh = ind->wh, cmt = ind->cmt, wh100 = ind->wh100, whI = ind->whI, wh0 = ind->wh0;
+  for (size_t k = 0; k < _ssComp.size(); ++k) {
+    ind->idx = _ssComp[k].pos; ind->ixds = _ssComp[k].dose;
+    handle_evid(getEvid(ind, ind->ix[_ssComp[k].pos]) - adjustEvid, neq[0], BadDose, InfusionRate, dose, yp, xout, neq[1], ind);
+  }
+  ind->idx = idx0; ind->ixds = ixds0; ind->wh = wh; ind->cmt = cmt; ind->wh100 = wh100; ind->whI = whI; ind->wh0 = wh0;
+}
+static inline void ssCompanionsIgnore(rx_solving_options_ind *ind) {
+  for (size_t k = 0; k < _ssComp.size(); ++k) pushIgnoredDose(_ssComp[k].dose, ind);
+}
+
 static inline void handleSSbolusIterate(int *neq,
                                         int *BadDose,
                                         double *InfusionRate,
@@ -3939,6 +3981,7 @@ static inline void handleSSbolusIterate(int *neq,
     handle_evid(evid, neq[0],
                 BadDose, InfusionRate, dose, yp,
                 *xout, neq[1], ind);
+    ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, *xout, ind, adjustEvidBolusLag);
     // restart so lsoda integrates from the dosed yp, not its internal state
     *istate=1;
     // yp is last solve or y0
@@ -4903,6 +4946,7 @@ void handleSS(int *neq,
               void *ctx) {
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
+  _ssComp.clear();
   _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
@@ -5353,6 +5397,7 @@ void handleSS(int *neq,
       return;
     } else if (dur == 0) {
       // Bolus
+      ssCompanionsFind(rx, ind, *i, curIi);
       handleSSbolus(neq,
                     BadDose,
                     InfusionRate,
@@ -5387,6 +5432,7 @@ void handleSS(int *neq,
         handle_evid(getEvid(ind, ind->ix[bi])-adjustEvidBolusLag, neq[0],
                     BadDose, InfusionRate, dose, yp,
                     xout, neq[1], ind);
+        ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, adjustEvidBolusLag);
         // covariates stay at the dose time, as in the cycles
         ind->ssTime = xp;
         // yp is last solve or y0
@@ -5403,6 +5449,12 @@ void handleSS(int *neq,
           for (int cur = 0; cur < overIi; ++cur) {
             pushDosingEvent(startTimeD+curLagExtra+cur*curIi,
                             bolusAmt, bolusEvid, ind);
+            for (size_t kc = 0; kc < _ssComp.size(); ++kc) {   // and the companions' (a tangent state's) boluses
+              int rc = ind->ix[_ssComp[kc].pos], wc, cc, w100c, wIc, w0c;
+              int ec = getEvid(ind, rc) - adjustEvidBolusLag;
+              getWh(ec, &wc, &cc, &w100c, &wIc, &w0c);
+              pushDosingEvent(startTimeD+curLagExtra+cur*curIi, getDose(ind, rc), ec - w0c + EVID0_REGULAR, ind);
+            }
           }
         }
         for (k = neq[0]; k--;){
@@ -5795,7 +5847,9 @@ void handleSS(int *neq,
       handle_evid(getEvid(ind, ind->ix[*i]), neq[0],
                   BadDose, InfusionRate, dose, yp,
                   xout, neq[1], ind);
+      ssCompanionsDose(neq, BadDose, InfusionRate, dose, yp, xout, ind, 0);
     }
+    ssCompanionsIgnore(ind);
     // if (isRateDose) {
     //   REprintf("at %f\n", getAllTimes(ind, ind->idose[infFixds]));
     //   REprintf("\tinfFixds(idx:%d/ixds:%d): %d %f %f (ignored: %d)\n",
