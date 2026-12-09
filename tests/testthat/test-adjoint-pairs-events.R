@@ -393,12 +393,51 @@ rxTest({
     ))
   })
 
+  test_that("ss = 2 doses: the added regimen's own steady state", {
+    .M <- .mk()
+    .obs <- list(c(0.5, 1, 2, 4, 6, 8, 12, 16), c(0.25, 2, 4, 5, 9, 12, 14), c(1, 3, 4, 7, 10, 13, 20))
+    .mkEv <- function(dose) {
+      do.call(rbind, lapply(1:3, function(.i) {
+        .d <- as.data.frame(dose(.i) |> et(.obs[[.i]]))
+        .d$cmt <- ifelse(.d$evid == 0, "central", as.character(.d$cmt))
+        for (.n in setdiff(c("ii", "addl", "ss", "rate"), names(.d))) {
+          .d[[.n]] <- 0
+        }
+        .d[is.na(.d)] <- 0
+        cbind(id = .i, .d[order(.d$time, -.d$evid), c("time", "evid", "amt", "cmt", "ii", "addl", "ss", "rate")])
+      }))
+    }
+    # a bolus regimen added on what a first dose left: between observations, at one, at the last one
+    .evB <- .mkEv(function(.i) {
+      et(amt = 100, cmt = "depot") |> et(time = c(3, 4, 20)[.i], amt = 50, cmt = "depot", ii = c(12, 8, 24)[.i], ss = 2)
+    })
+    .rB <- .run(.M, .p3, .evB)
+    .expectPairs(.rB)
+    expect_identical(.run(.M, .p3, .evB, cores = 4L)$pair, .rB$pair)
+    # an infusion regimen added on a steady state (ss = 1, then ss = 2 at the same time, as NONMEM data do)
+    .evI <- .mkEv(function(.i) {
+      et(amt = 100, cmt = "depot", ii = 12, ss = 1) |>
+        et(time = c(0, 0, 5)[.i], amt = 60, rate = 30, cmt = "central", ii = c(12, 8, 12)[.i], ss = 2)
+    })
+    .expectPairs(.run(.M, .p3, .evI))
+  })
+
   test_that("records the reversal does not transpose give NA pair rows, not numbers", {
     .M <- .mk()
-    .ev <- et(amt = 100, cmt = "depot") |>
+    # a compartment switched off
+    .ev <- data.frame(
+      time = c(0, 1, 4, 6, 8, 12),
+      evid = c(1, 0, 0, 2, 0, 0),
+      amt = c(100, 0, 0, 0, 0, 0),
+      cmt = c("depot", "central", "central", "-depot", "central", "central")
+    )
+    .r <- suppressWarnings(.run(.M, .p3[1, ], .ev))
+    expect_true(all(is.na(.r$pair[[1]])))
+    # ss = 2 with a bioavailability that reads a direction
+    .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
+    .ev2 <- et(amt = 100, cmt = "depot") |>
       et(time = 6, amt = 50, cmt = "depot", ii = 12, ss = 2) |>
       et(c(1, 4, 8, 12))
-    .r <- .run(.M, .p3[1, ], .ev)
-    expect_true(all(is.na(.r$pair[[1]])))
+    expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
   })
 })

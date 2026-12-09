@@ -4051,20 +4051,39 @@ static thread_local double _lsSsFixW2 = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+// ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
+// the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
+// rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
+// at the interior ss2 event.  1 = a bolus ss2 was just added (infusion ss2 TBD).
+static thread_local int    _adjSS2 = 0;
+// _adjSS2peak holds the added regimen's steady state Y_ss_new (yp just BEFORE the
+// += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
+// boundary; for a full-interval infusion ss2 it is the constant steady state used
+// in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
+static thread_local std::vector<double> _adjSS2peak;
 // every steady state the solve established, one per ss dose time (the last ss dose at a time), for the reversal's
-// pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state
-struct lsSsSnap { int kind = 0, cmt = -1, idx = -1, ni = 2; double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0; std::vector<double> y; };
+// pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state;
+// ss2: the added regimen's own steady state of an ss = 2 dose (the state is that plus what was there)
+struct lsSsSnap { int kind = 0, cmt = -1, idx = -1, ni = 2; bool ss2 = false; double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0; std::vector<double> y; };
 static thread_local std::vector<lsSsSnap> _lsSsAll;
-static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
+static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
-  if (est) {
+  if (_adjSS2 && (int)_adjSS2peak.size() >= n) {   // ss = 2: the regimen alone (ii2: a bolus's interval, from its record)
+    lsSsSnap S;
+    S.ss2 = true; S.kind = _adjSSinfKind == 2 ? 2 : 1; S.t = t; S.idx = rec; S.ni = ni;
+    if (_adjSSinfKind == 1) { S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2; }
+    else if (_adjSSinfKind == 2) S.cmt = _adjSSinfCmt;
+    else S.bolusIi = ii2;
+    rxMemAssign(adjointSsState, S.y, _adjSS2peak.data(), _adjSS2peak.data() + n);
+    _lsSsAll.push_back(std::move(S));
+  } else if (est) {
     lsSsSnap S;
     S.kind = _adjSSbolusIi > 0.0 || _adjSSinfKind == 1 ? 1 : 2; S.t = t; S.idx = rec; S.ni = ni;
     if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
     else { S.cmt = _adjSSinfCmt; S.dur = _adjSSinfDur; S.dur2 = _adjSSinfDur2; S.rate = _adjSSinfRate; S.rate2 = _adjSSinfRate2; }
     rxMemAssign(adjointSsState, S.y, yp, yp + n);
-    if (!_lsSsAll.empty() && _lsSsAll.back().t == t) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
+    if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
   }
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
@@ -4077,16 +4096,6 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
     _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
   else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
 }
-// ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
-// the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
-// rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
-// at the interior ss2 event.  1 = a bolus ss2 was just added (infusion ss2 TBD).
-static thread_local int    _adjSS2 = 0;
-// _adjSS2peak holds the added regimen's steady state Y_ss_new (yp just BEFORE the
-// += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
-// boundary; for a full-interval infusion ss2 it is the constant steady state used
-// in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
-static thread_local std::vector<double> _adjSS2peak;
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -6711,6 +6720,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ind->idx = i;
       // (the reversal's pair rows of a moving event time read the state before the event)
       if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0]);
+      const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6722,7 +6732,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
+        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi); }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;

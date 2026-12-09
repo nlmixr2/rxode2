@@ -60,7 +60,7 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
 //   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; };
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; bool ss2 = false; };   // ss2: an ss = 2 bolus (read as the bolus it is here)
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -779,6 +779,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // Additive boluses (dPhi/dy=I) carry only their F/alag duals.
   // the subject's first record (newind == 1): slot 0, or 1 after the evid 9 start
   int _first = (rxNewindFirst(ind) == 2);
+  // ss = 2 for pair rows (a layout without parameters): the added regimen's steady state is a term at the dose's
+  // place among the events (ssPair), and the costate goes through unchanged
+  const bool lsSs2Ev = lsSeeded && rk4sAdj().pairNDir > 0 && np == 0;
+  auto ss2Only = [&](double t) {   // a time with an ss = 2 dose and no ss = 1 dose
+    bool a2 = false, a1 = false;
+    for (const lsSsSnap &S : _lsSsAll) if (fabs(S.t - t) < 1e-8) { if (S.ss2) a2 = true; else a1 = true; }
+    return lsSs2Ev && a2 && !a1;
+  };
   auto lsEventsAt = [&](double t, int upTo, const double *y) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y(eff, 0.0);
@@ -803,6 +811,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni});
+        evs.back().ss2 = _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20;
+      } else if (lsSs2Ev && _wh0 == EVID0_SS2 && getDose(ind, ind->ix[i]) > 0) {
+        evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
+        evs.back().ss2 = true;
       } else if (_whI == EVIDF_REPLACE) {
         evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0});
       } else if (_whI == EVIDF_MULT) {
@@ -1032,7 +1044,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const int ev = getEvid(ind, ind->ix[i]);
       if (isObs(ev) || !isDose(ev)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-      if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
+      if (_wh0 == EVID0_SS20 || _wh0 == EVID0_OFF) prEvBad = true;
+      // ss = 2 adds the regimen's own steady state Y(p) to the state: the costate's map is the identity and the row
+      // gains nu' Y_ab (ss2Pair).  Its first-order parameter term is not formed by this reversal, so only for a
+      // layout without parameters (np = 0), and without dosing modifiers that read a direction
+      if (_wh0 == EVID0_SS2 && (np > 0 || rk4sAdj().h2Dep != 0)) prEvBad = true;
       // only bioavailabilities read a direction: only the bolus term is formed (dosePair; an ss bolus's with zeta; a
       // replace record's, whose value is F amt)
       if (rk4sAdj().h2Dep == 2 && ((_whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE) || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF)) prEvBad = true;
@@ -1712,7 +1728,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       }
     }
   };
-  auto ssPairBuild = [&](lsSsP &P, const lsSsSnap &S) {
+  // (addCmt, addAmt: an ss = 2 bolus's snapshot is the regimen's state before its dose, which the record then adds:
+  // the period starts after it)
+  auto ssPairBuild = [&](lsSsP &P, const lsSsSnap &S, int addCmt, double addAmt) {
     P.st = 2;
     if (!pr.on || (int)S.y.size() < nBase || prEvBad) return;
     const int nb = sp.nB;
@@ -1736,6 +1754,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       P.tab = rksGetTableau(200);            // dop853 explicit tableau
       std::vector<double> y(y0, y0 + nBase), scr, irSave(ind->InfusionRate, ind->InfusionRate + nBase);
       y.resize(eff, 0.0);
+      if (S.ss2 && S.bolusIi > 0.0 && addCmt >= 0 && addCmt < nBase) y[addCmt] += addAmt;
       rk4sNewindScope _ni(ind, P.rec);
       std::fill(ind->InfusionRate, ind->InfusionRate + nBase, 0.0);
       if (S.bolusIi > 0.0) rks_step_interval(ind, op, c_dydt, neq2, P.tab, neqOde, nBase, y.data(), 0.0, S.bolusIi, &P.rec, scr);
@@ -1782,13 +1801,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (luFactor(P.lu.data(), nb, P.piv.data())) P.st = 1;
   };
-  // the pair row of the steady state established at time t
-  auto ssPair = [&](double t, const double *lam, double *row) {
+  // the pair row of the steady state established at time t (ss2: of the regimen an ss = 2 dose added there)
+  auto ssPair = [&](double t, const double *lam, double *row, bool ss2 = false, int addCmt = -1, double addAmt = 0.0) {
     int k = -1;
-    for (size_t q = 0; q < _lsSsAll.size(); ++q) if (fabs(_lsSsAll[q].t - t) < 1e-8) k = (int)q;
+    for (size_t q = 0; q < _lsSsAll.size(); ++q) if (fabs(_lsSsAll[q].t - t) < 1e-8 && _lsSsAll[q].ss2 == ss2) k = (int)q;
     if (k < 0 || k >= (int)ssPs.size()) { prBad = true; return; }
     lsSsP &P = ssPs[k]; const lsSsSnap &S = _lsSsAll[k];
-    if (P.st == 0) ssPairBuild(P, S);
+    if (P.st == 0) ssPairBuild(P, S, addCmt, addAmt);
     if (P.st != 1) { prBad = true; return; }
     const int nb = sp.nB;
     std::vector<double> z(lam, lam + nb);
@@ -1860,6 +1879,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const lsAdjEv &E = Sg.ev[k];
         if (E.type == 0) {
           int c = E.cmt;
+          if (E.ss2 && prow != NULL) ssPair(Sg.t0, wSeed.data(), prow, true, c, E.amtF);   // ss = 2: w' d2Y/da db of the added regimen's steady state
           dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);
           // (a seeded set's costate goes through the lagged bolus's map whether or not it has a pair row)
           if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, Sg.t0, Sg.y0.data(), Sg.infRate.empty() ? NULL : Sg.infRate.data(), Sg.ev.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
@@ -1904,6 +1924,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (_lsSsKind != 0)
     for (size_t sg = 0; sg < LSg.size(); ++sg)
       if (fabs(LSg[sg].t0 - _lsSsT) < 1e-8) { lsSsSeg = (int)sg; break; }
+  if (lsSsSeg >= 0 && ss2Only(LSg[lsSsSeg].t0)) lsSsSeg = -1;   // (an ss = 2 infusion: the state is not replaced there)
   bool ssAtStart = (lsSsSeg == 0);
   // The steady state's starting state: the state right after the (last) ss dose,
   // before later same-time events; the snapshot needs an ss segment, or (an ss
@@ -2037,7 +2058,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       O.evAt = lsEventsAt(ti, i, out);
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == 8;
-      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
+      if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{8, -1, 1.0, 0.0, 0.0});
     }
     return O;
   };
@@ -2055,6 +2076,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       const lsAdjEv &E = O.evAt[e];
       if (E.type == 0) {
         int c = E.cmt;
+        if (E.ss2 && prow != NULL) ssPair(ti, wSeed.data(), prow, true, c, E.amtF);
         dosePair(E, ti, out, wSeed.data(), prow);
         if (lsSeeded && pr.eL1 > pr.eF1 && !lagPair(E, ti, out, NULL, O.evAt.size() == 1, wSeed.data(), prow)) prBad = spBad = true;
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
