@@ -452,20 +452,53 @@ struct rksTableau { int s; int adaptive; int errOrder;
                     // dominant eigenvalue lam of df/dy
                     double stabRe; double stabArg[91]; };
 
+static int rk4sCtlOn = 0;   // .rxOneStepCtl(): the plain solvers' step control and the small-block reversal (off: results as before)
+
 // -- LU for the Rosenbrock stage matrix W (n x n, n = nBase, small) via LAPACK
 //    dgetrf/dgetrs (robust, the same routines armadillo wraps).  W is stored
 //    ROW-major, so LAPACK's column-major view is W^T: hence solving W x = b uses
 //    trans 'T' and solving W^T x = b uses trans 'N'.  Factor once, reuse across
 //    the many backward solves.  piv holds LAPACK's pivots. --------------------
 static inline bool luFactor(double *W, int n, int *piv) {
+  if (n <= 32 && rk4sCtlOn) {   // small n: the same right-looking elimination with partial pivoting, without the library's recursion
+    for (int k = 0; k < n; ++k) {
+      double *ck = W + (size_t)k * n;
+      int p = k; double mx = fabs(ck[k]);
+      for (int i = k + 1; i < n; ++i) { const double v = fabs(ck[i]); if (v > mx) { mx = v; p = i; } }
+      piv[k] = p + 1;
+      if (!(mx > 0.0)) return false;
+      if (p != k) for (int j = 0; j < n; ++j) { double *cj = W + (size_t)j * n; const double t = cj[k]; cj[k] = cj[p]; cj[p] = t; }
+      const double inv = 1.0 / ck[k];
+      for (int i = k + 1; i < n; ++i) ck[i] *= inv;
+      for (int j = k + 1; j < n; ++j) {
+        double *cj = W + (size_t)j * n; const double t = cj[k];
+        if (t != 0.0) for (int i = k + 1; i < n; ++i) cj[i] -= ck[i] * t;
+      }
+    }
+    return true;
+  }
   int info = 0; F77_CALL(dgetrf)(&n, &n, W, &n, piv, &info); return info == 0;
 }
 static inline void luSolve(const double *W, int n, const int *piv, double *b) {  // W x = b
+  if (n <= 32 && rk4sCtlOn) {   // (W's column-major view is W^T = P^T L U: U^T y = b, L^T z = y, undo the swaps)
+    for (int j = 0; j < n; ++j) {
+      const double *cj = W + (size_t)j * n; double t = b[j];
+      for (int i = 0; i < j; ++i) t -= cj[i] * b[i];
+      b[j] = t / cj[j];
+    }
+    for (int j = n - 1; j >= 0; --j) {
+      const double *cj = W + (size_t)j * n; double t = b[j];
+      for (int i = j + 1; i < n; ++i) t -= cj[i] * b[i];
+      b[j] = t;
+    }
+    for (int i = n - 1; i >= 0; --i) { const int ip = piv[i] - 1; if (ip != i) { const double t = b[i]; b[i] = b[ip]; b[ip] = t; } }
+    return;
+  }
   int info = 0, one = 1; char tr = 'T';
   F77_CALL(dgetrs)(&tr, &n, &one, (double*)W, &n, (int*)piv, b, &n, &info FCONE);
 }
 static inline void luSolveT(const double *W, int n, const int *piv, double *b) { // W^T x = b
-  if (n <= 16) {   // small n: dgetrs's own steps (row swaps, unit lower, upper; reference-BLAS order) without the library calls
+  if (n <= 16 && rk4sCtlOn) {   // small n: dgetrs's own steps (row swaps, unit lower, upper; reference-BLAS order) without the library calls
     for (int i = 0; i < n; ++i) { const int ip = piv[i] - 1; if (ip != i) { const double t = b[i]; b[i] = b[ip]; b[ip] = t; } }
     for (int k = 0; k < n; ++k) { const double bk = b[k]; if (bk != 0.0) { const double *c = W + (size_t)k * n; for (int i = k + 1; i < n; ++i) b[i] -= bk * c[i]; } }
     for (int k = n - 1; k >= 0; --k) {
@@ -7680,7 +7713,6 @@ static inline void rk4s_do_steps(rx_solving_options_ind *ind, rx_solving_options
 // .rxOneStepCtl(TRUE): ros4s steps by its embedded error (off: the fixed step hmin / 0.01), dop853s by dop853's own
 // controller (error combination, step limits, initial step), the other adaptive methods carry the predicted step
 // across intervals; off (the default) keeps every one-step driver as it was
-static int rk4sCtlOn = 0;
 static thread_local rxStepKeeper *rk4sKeep = NULL;   // dop853's step keeper for this subject's solve (option on)
 extern "C" SEXP _rxode2_rxOneStepCtl(SEXP onS) {
   const int old = rk4sCtlOn;
