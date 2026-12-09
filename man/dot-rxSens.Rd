@@ -28,7 +28,11 @@ unordered pair of \code{vars2} once (\code{p} before \code{q} in \code{vars2}; a
 alag/F/rate/dur or mtime()).  The second-order
 sensitivity is symmetric (\code{S_pq == S_qp}), so the dropped states are
 duplicates; the kept states keep their names and equations.  Not used for
-delay models.}
+delay models.
+With \code{vars3}, \code{vars2} and \code{vars3} the same parameters (a subset of \code{vars}):
+each unordered triple is built once, for \code{pa} before \code{pb} before \code{pc} among
+\code{vars2} (a \code{pa} outside \code{vars2} is kept with \code{pb} before \code{pc}); it reads
+only the second-order states the symmetric second-order grid keeps.}
 
 \item{prune}{drop structurally zero sensitivity states (zero initial
 condition, no direct parameter term, depending only on other zero states);
