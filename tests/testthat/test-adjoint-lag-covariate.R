@@ -20,13 +20,16 @@ rxTest({
       jl = list(model = .jm, row = .x$jacComp$row, col = .x$jacComp$col, val = .x$jacComp$val)
     )
   }
-  .evFun <- function(wt, nsub = 1L) {
+  .evFun <- function(wt, nsub = 1L, rate = NULL) {
     do.call(
       rbind,
       lapply(seq_len(nsub), function(i) {
         .d <- as.data.frame(
           et(amt = 320 * (1 + 0.05 * i), cmt = "depot") |> et(time = 8, amt = 160, cmt = "depot") |> et(.obs)
         )
+        if (!is.null(rate)) {
+          .d$rate <- ifelse(.d$evid == 0, 0, rate)
+        }
         .d$WT <- wt(.d$time)
         .d$id <- i
         .d
@@ -78,8 +81,8 @@ rxTest({
       numeric(1)
     )
   }
-  .expectGrad <- function(S, wt, ...) {
-    .ev <- .evFun(wt)
+  .expectGrad <- function(S, wt, ..., rate = NULL) {
+    .ev <- .evFun(wt, rate = rate)
     .cv <- .cover(length(.obs))
     .r <- .seeded(S, .ev, .cv, ...)
     expect_identical(as.integer(.r$ok), 1L)
@@ -99,6 +102,11 @@ rxTest({
     # the change before the record, and at every record
     .expectGrad(.SW, function(t) ifelse(t < 0.2, 60, 90))
     .expectGrad(.SW, function(t) 60 + 3 * t)
+  })
+
+  test_that("a fixed-rate infusion whose lag time reads a covariate that changes before it starts", {
+    skip_on_cran()
+    .expectGrad(.SW, function(t) ifelse(t < 1, 60, 90), rate = 160)
   })
 
   test_that("a modeled lag time reading a covariate, with a bioavailability that reads one too", {

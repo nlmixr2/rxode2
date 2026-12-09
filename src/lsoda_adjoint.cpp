@@ -80,6 +80,7 @@ struct lsAdjSeg {
   // (per step, in a thread_local container: the arena's heap kind)
   rxAdjHeapVec infDurMult, infDfMult, offFac, offDfFac;
   rxAdjHeapVec infRate;  // InfusionRate[0..nBase) at segment start
+  rxAdjHeapVec lagRec;   // per cmt: the sorted position of the record whose alag() moved that start/stop (-1: unknown)
   rxAdjHeapVec lagRate;  // rate change per cmt from a lagged infusion start/stop
                                 // opening this segment -> mu += -dR*dlag/dp*lam[cmt].
 };
@@ -872,6 +873,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // open fixed windows: cmt, start key, first segment, raw rate, fixed dur or rate
     struct lsFxWin { int cmt, key; size_t seg; double raw; bool isDur; };
     std::vector<lsFxWin> fxOpen;
+    std::vector<std::pair<int, int> > lagKeyRec;   // an infusion's start key and the record that starts it: a stop moves with its start's lag
     for (size_t sg = 0; sg < LSg.size(); ++sg) {
       lsAdjSeg &Sg = LSg[sg];
       if ((int)Sg.infRate.size() != nBase) continue;
@@ -884,8 +886,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double dR = Sg.infRate[c] - prev;
         int _wh, _c, _wh100, _whI, _wh0; getWh(ev, &_wh, &_c, &_wh100, &_whI, &_wh0);
         if (op->adjDlagOff >= 0 && _wh0 == EVID0_REGULAR && dR != 0.0) {
-          if (Sg.lagRate.empty()) rxAdjAssign(Sg.lagRate, nBase, 0.0);
+          if (Sg.lagRate.empty()) { rxAdjAssign(Sg.lagRate, nBase, 0.0); rxAdjAssign(Sg.lagRec, nBase, -1.0); }
           Sg.lagRate[c] = dR;
+          // the lag was read at the start's record for a start; a stop is the start's lagged time plus the duration, with
+          // alag() read at the stop's own record (rxControl(doseAtRecord = TRUE): at the start's)
+          const int lagKey = rk4sInfusionStartKey(ind, ind->ix[i]);
+          int lagAt = i;
+          if (!(getDose(ind, ind->ix[i]) > 0.0)) {
+            if (rx->doseAtRecord) {
+              lagAt = -1;
+              for (size_t w = lagKeyRec.size(); w-- > 0;) if (lagKeyRec[w].first == lagKey) { lagAt = lagKeyRec[w].second; break; }
+            }
+          } else {
+            lagKeyRec.push_back(std::make_pair(lagKey, i));
+          }
+          Sg.lagRec[c] = lagAt;
         }
         if (op->adjDfOff < 0 || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;
         std::vector<double> _y(eff, 0.0);
@@ -1941,9 +1956,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (op->adjDfOff >= 0 && !Sg.offDfFac.empty()) { const double *dF = &lhs[op->adjDfOff];
         for (int oc = 0; oc < nBase; ++oc) { if (Sg.offDfFac[oc] == 0.0) continue;
           for (int p = 0; p < np; ++p) mu[p] += Sg.offDfFac[oc] * dF[oc * np + p] * wSeed[oc]; } }
-      if (op->adjDlagOff >= 0 && !Sg.lagRate.empty()) { const double *dlag = &lhs[op->adjDlagOff];
-        for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0)
-          for (int p = 0; p < np; ++p) mu[p] += -Sg.lagRate[c] * dlag[c * np + p] * wSeed[c]; }
+      if (op->adjDlagOff >= 0 && !Sg.lagRate.empty()) {
+        for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] != 0.0) {
+          lsAdjEv Er{0, c, 1.0, 0.0, 0.0};
+          Er.rec = (int)Sg.lagRec[c];
+          const double *dlag = lsAdjLagDual(Er, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
+          for (int p = 0; p < np; ++p) mu[p] += -Sg.lagRate[c] * dlag[c * np + p] * wSeed[c];
+        } }
       // The events at this segment's start, last first.  A dose adds its explicit-
       // parameter quadrature with the costate of its post-dose state (modeled F ->
       // mu += amt*dF/dp*lam[c]; alag -> mu += -F*amt*dlag/dp*(lam^T F_X[:,c])); a jump
