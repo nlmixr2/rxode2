@@ -8317,7 +8317,8 @@ static void *rxGenericCtxInit(rx_solving_options *op, rx_solving_options_ind *in
     p.iworkp[8] = op->MXORDS;
     return NULL;
   }
-  int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+  // (the solve's own states: a peer of a larger pool has eff < op->neq)
+  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens - op->numLinCarry;
   if (rxBaseMethod(op) != 21 || neqOde <= 0) return NULL;
   double rtol = (ind->rtol2 != NULL) ? ind->rtol2[0]
     : (op->rtol2 != NULL) ? op->rtol2[0] : op->RTOL;

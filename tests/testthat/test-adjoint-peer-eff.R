@@ -11,12 +11,14 @@ rxTest({
     readLines(.p, warn = FALSE)
   }
   test_that("the steady-state replays count the solve's own states, not the pool model's", {
-    for (.f in c("lsoda_adjoint.cpp", "rk4s.cpp", "cvodes_adjoint.cpp")) {
+    for (.f in c("lsoda_adjoint.cpp", "rk4s.cpp", "cvodes_adjoint.cpp", "par_solve.cpp")) {
       .l <- .read(.f)
       .i <- grep("int neqOde = ", .l, fixed = TRUE)
       expect_true(length(.i) >= 1L, info = .f)
       expect_false(any(grepl("int neqOde = op->neq", .l[.i], fixed = TRUE)), info = .f)
-      expect_true(all(grepl("int neqOde = eff - ", .l[.i], fixed = TRUE)), info = .f)
+      # (par_solve.cpp: every count of the solve's own states starts from the effective count or the caller's own)
+      expect_false(any(grepl("int neqOde = op->neq", .l[.i], fixed = TRUE)), info = .f)
+      if (.f != "par_solve.cpp") expect_true(all(grepl("int neqOde = eff - ", .l[.i], fixed = TRUE)), info = .f)
     }
   })
 })
