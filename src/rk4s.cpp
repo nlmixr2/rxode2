@@ -71,6 +71,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       for (int j = 0; j < nBase; ++j) lamR[j] = 0.0;
       break;
     case 5:
+    case 9:                                // (9: a compartment switched off: x_c := its initial value, a constant)
       lamR[d.cmt] = 0.0;
       break;
     case 6:
@@ -7089,7 +7090,12 @@ struct rk4s_rec {
   int composite = 0;
   std::vector<int> method;   // per-step method code (rksGetTableau input)
   std::vector<size_t> aOff, JOff, kOff;  // per-step offsets into a/J/k (SIZE_MAX if none)
-  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); method.clear(); aOff.clear(); JOff.clear(); kOff.clear(); }
+  // The record state the right-hand side reads (the compartments' on flags; the dose history tad() / podo() /
+  // tlast() ... read), snapshotted whenever a record changes it: snapshot j holds from step cxStep[j] on, cxNb on
+  // flags and 3 + 3 cxNc dose-history values each.  The backward sweep evaluates every step with the snapshot
+  // that step was integrated with, not the end-of-solve state.
+  std::vector<size_t> cxStep; std::vector<double> cxOn, cxDose; int cxNb = 0, cxNc = 0; bool cxOff = false;
+  void clear() { h.clear(); t0.clear(); a.clear(); J.clear(); k.clear(); method.clear(); aOff.clear(); JOff.clear(); kOff.clear(); cxStep.clear(); cxOn.clear(); cxDose.clear(); cxOff = false; }
   size_t nStep() const { return h.size(); }
 };
 
@@ -7288,6 +7294,8 @@ static inline void ros_step_record(t_dydt dydt, int *neq, const rksTableau &T,
   double *kbuf = scratch, *u = kbuf + s * nBase, *fbuf = u + nAll, *rhs = fbuf + nAll;
   // J = F_X(y) via calc_lhs; record it; W = I/(dt*gamma) - J; factor.
   calc_lhs(cSub, t, y, ind->lhs);
+  // a switched-off compartment has d/dt = 0: its row of the frozen J is zero
+  if (ind->on != NULL) for (int i = 0; i < nBase; ++i) if (!ind->on[i]) for (int j = 0; j < nBase; ++j) ind->lhs[fxOff + i*nBase + j] = 0.0;
   if (rec) rec->J.insert(rec->J.end(), &ind->lhs[fxOff], &ind->lhs[fxOff] + nBase*nBase);
   double invhg = 1.0 / (dt * T.gamma);
   for (int i = 0; i < nBase; ++i)
@@ -7454,17 +7462,80 @@ static inline void rks_step_interval(rx_solving_options_ind *ind, rx_solving_opt
   }
 }
 
+// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS
+static inline void rk4sDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
+  o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose;
+  for (int i = 0; i < nc; ++i) { o[3 + i] = ind->tlastS[i]; o[3 + nc + i] = ind->tfirstS[i]; o[3 + 2 * nc + i] = ind->curDoseS[i]; }
+}
+static inline void rk4sDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
+  ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2];
+  for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i]; }
+}
+// keep the record state when it changed since the last snapshot (called before the first record and after each one)
+static inline void rk4sCtxSnap(rk4s_rec &rec, rx_solving_options_ind *ind, int nBase, int nc) {
+  if (ind->on == NULL || ind->tlastS == NULL) return;
+  std::vector<double> on(nBase), ds(3 + 3 * (size_t)nc);
+  for (int i = 0; i < nBase; ++i) on[i] = ind->on[i] ? 1.0 : 0.0;
+  rk4sDoseGet(ind, nc, ds.data());
+  const size_t k = rec.cxStep.size();
+  if (k > 0 && std::equal(on.begin(), on.end(), rec.cxOn.begin() + (k - 1) * nBase) &&
+      std::equal(ds.begin(), ds.end(), rec.cxDose.begin() + (k - 1) * ds.size(),
+                 [](double a, double b) { return a == b || (ISNA(a) && ISNA(b)); })) return;
+  rec.cxNb = nBase; rec.cxNc = nc;
+  rec.cxStep.push_back(rec.nStep());
+  rec.cxOn.insert(rec.cxOn.end(), on.begin(), on.end());
+  rec.cxDose.insert(rec.cxDose.end(), ds.begin(), ds.end());
+  for (double v : on) if (v == 0.0) rec.cxOff = true;
+}
+// the on flags of the snapshot step n was integrated with (NULL: no compartment is ever off in this record)
+static inline const double *rk4sCtxOn(const rk4s_rec &rec, size_t n) {
+  if (!rec.cxOff || rec.cxStep.empty()) return NULL;
+  size_t k = std::upper_bound(rec.cxStep.begin(), rec.cxStep.end(), n) - rec.cxStep.begin();
+  if (k == 0) k = 1;
+  return &rec.cxOn[(k - 1) * rec.cxNb];
+}
+// zero the rows of a switched-off compartment in a block of nBase rows of rowLen entries
+static inline void rk4sZeroOffRows(const double *on, double *buf, int nBase, size_t rowLen) {
+  if (on == NULL) return;
+  for (int a = 0; a < nBase; ++a) if (on[a] == 0.0) std::fill(buf + a * rowLen, buf + (a + 1) * rowLen, 0.0);
+}
+// Puts the record state step n was integrated with on ind for a scope (the end-of-solve state is restored on exit);
+// off: the on flags of that snapshot (NULL: every compartment on)
+struct rk4sCtxScope {
+  rx_solving_options_ind *ind; int nb, nc; std::vector<int> on0; std::vector<double> d0; const double *off = NULL; bool act = false;
+  rk4sCtxScope(const rk4s_rec *rec, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0) {
+    if (rec == NULL || rec->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
+    size_t k = std::upper_bound(rec->cxStep.begin(), rec->cxStep.end(), n) - rec->cxStep.begin();
+    if (k == 0) k = 1;
+    --k;
+    act = true; nb = rec->cxNb; nc = rec->cxNc;
+    on0.assign(ind->on, ind->on + nb);
+    d0.resize(3 + 3 * (size_t)nc); rk4sDoseGet(ind, nc, d0.data());
+    const double *on = &rec->cxOn[k * nb];
+    for (int i = 0; i < nb; ++i) { ind->on[i] = on[i] != 0.0; if (on[i] == 0.0) off = on; }
+    rk4sDoseSet(ind, nc, &rec->cxDose[k * (3 + 3 * (size_t)nc)]);
+  }
+  ~rk4sCtxScope() { if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = on0[i]; rk4sDoseSet(ind, nc, d0.data()); }
+};
+
 // Evaluate F_X (nBase x nBase) and F_p (nBase x np) at base-state vector `a` and
 // time `t` via calc_lhs, into fx[nBase*nBase] (row-major i*nBase+j) and
 // fp[nBase*np] (i*np+p).  Ascratch is a full-length (eff) state buffer.
 static inline void rk4s_eval_jac(int cSub, double t, const double *a, int nBase, int np,
                                  int fxOff, int fpOff, double *Ascratch, int eff,
-                                 rx_solving_options_ind *ind, double *fx, double *fp) {
+                                 rx_solving_options_ind *ind, double *fx, double *fp,
+                                 const rk4s_rec *cx = NULL, size_t cxn = 0) {
+  rk4sCtxScope sc(cx, cxn, ind);   // the on flags and dose history of the step (cx: its record)
   for (int i = 0; i < eff; ++i) Ascratch[i] = 0.0;
   for (int i = 0; i < nBase; ++i) Ascratch[i] = a[i];
   calc_lhs(cSub, t, Ascratch, ind->lhs);
   for (int i = 0; i < nBase * nBase; ++i) fx[i] = ind->lhs[fxOff + i];
   for (int i = 0; i < nBase * np; ++i)  fp[i] = ind->lhs[fpOff + i];
+  // a switched-off compartment has d/dt = 0 (and is read as 0): its rows are zero
+  if (sc.off != NULL) for (int i = 0; i < nBase && i < sc.nb; ++i) if (sc.off[i] == 0.0) {
+    for (int j = 0; j < nBase; ++j) fx[i * nBase + j] = 0.0;
+    for (int p = 0; p < np; ++p) fp[i * np + p] = 0.0;
+  }
 }
 
 // Shared explicit-RK backward transpose: precomputes each step's stage
@@ -7886,9 +7957,9 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     luFactor(Wn, nBase, pn);
     for (int i = 0; i < s; ++i) {
       rk4s_eval_jac(cSub, rec.t0[n], &rec.a[(n*s+i)*nBase], nBase, np, fxOff, fpOff,
-                    Ascratch.data(), eff, ind, &FX[(n*s+i)*nfx], &FP[(n*s+i)*nfp]);
-      if (i == 0 && jpOff >= 0) for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q];
-      if (i == 0 && jyOff >= 0) for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q];
+                    Ascratch.data(), eff, ind, &FX[(n*s+i)*nfx], &FP[(n*s+i)*nfp], &rec, n);
+      if (i == 0 && jpOff >= 0) { for (int q = 0; q < njp; ++q) Jp[n*njp+q] = ind->lhs[jpOff+q]; rk4sZeroOffRows(rk4sCtxOn(rec, n), &Jp[n*njp], nBase, (size_t)nBase*np); }
+      if (i == 0 && jyOff >= 0) { for (int q = 0; q < njy; ++q) Jy[n*njy+q] = ind->lhs[jyOff+q]; rk4sZeroOffRows(rk4sCtxOn(rec, n), &Jy[n*njy], nBase, (size_t)nBase*nBase); }
     }
   }
   std::vector<double> dFdp; bool haveDose = (dfOff >= 0) && !doses.empty();
@@ -7977,7 +8048,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   for (size_t nn = 0; nn < nStep; ++nn) {
     double h = rec.h[nn];
     for (int i = 0; i < s; ++i)
-      rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp]);
+      rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[(nn*s+i)*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &FX[(nn*s+i)*nfx], &FP[(nn*s+i)*nfp], &rec, nn);
     double *Mn = &Mf[nn*sn*sn];
     for (int i = 0; i < s; ++i) { const double *Ji = &FX[(nn*s+i)*nfx];
       for (int j = 0; j < s; ++j) { double aij = T.A[i*s+j];
@@ -8055,8 +8126,9 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     int s = Tm.s; P.s = s; P.rosen = Tm.rosenbrock; P.h = rec.h[nn]; P.aOff = rec.aOff[nn];
     P.FX.resize(s*nfx); P.FP.resize(s*nfp);
     for (int i = 0; i < s; ++i) {
-      rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &P.FX[i*nfx], &P.FP[i*nfp]);
-      if (i == 0 && Tm.rosenbrock && jpOff >= 0) { P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff>=0) P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy); }
+      rk4s_eval_jac(cSub, rec.t0[nn], &rec.a[P.aOff + (size_t)i*n], n, np, fxOff, fpOff, Ascratch.data(), eff, ind, &P.FX[i*nfx], &P.FP[i*nfp], &rec, nn);
+      if (i == 0 && Tm.rosenbrock && jpOff >= 0) { P.Jp.assign(&ind->lhs[jpOff], &ind->lhs[jpOff]+njp); if (jyOff>=0) P.Jy.assign(&ind->lhs[jyOff], &ind->lhs[jyOff]+njy);
+        rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jp.data(), n, (size_t)n*np); if (jyOff>=0) rk4sZeroOffRows(rk4sCtxOn(rec, nn), P.Jy.data(), n, (size_t)n*n); }
     }
     if (Tm.rosenbrock) {
       double invhg = 1.0/(P.h*Tm.gamma); const double *Jn = &rec.J[rec.JOff[nn]];
@@ -8192,7 +8264,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     for (int i = 0; i < sN; ++i)
       rk4s_eval_jac(cSub, t0 + T.c[i] * h, &rec.a[(n * sN + i) * nBase], nBase, np,
                     fxOff, fpOff, Ascratch.data(), eff, ind,
-                    &FXs[i][n * nfx], &FPs[i][n * nfp]);
+                    &FXs[i][n * nfx], &FPs[i][n * nfp], &rec, n);
   }
 
   // dF/dtheta block (param-only) read once; used for the additive-bolus
@@ -8571,6 +8643,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   std::vector<size_t> boundarySs1(ind->n_all_times, 0);  // # ss1 events recorded when each time was stored
   std::vector<rk4s_dose> doseRec;                     // additive boluses for the F-jump transpose
   std::vector<rk4s_infus> infusRec;                   // modeled-rate infusion windows (rate/dur dual)
+  std::vector<char> infSeen(op->adjNbase > 0 ? op->adjNbase : 1, 0);   // a compartment an infusion record went into
   int _infusOnCmt = -1;                               // set when the current event opens an infusion
   // Steady-state (ss=1 bolus) initial-condition sensitivity: after handleSS the
   // window starts from the converged TROUGH yp* = flow_tau(dose(yp*)).  Its
@@ -8609,6 +8682,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // RESETS lambda := 0 (the reset wipes the pre-event sensitivity).
   std::vector<size_t> ss1Steps;
 
+  if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
   for(i = 0; i < ind->n_all_times; i++) {
     ind->idx=i;
     ind->linSS=0;
@@ -8658,6 +8732,12 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               int ixds = ind->ixds;
               int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
               ind->idx = -1-trueIdx;
+              if (adj) {   // a lagged compartment-off record (a pushed record): its transpose and moving time are not reversed
+                int _wx, _cx, _w100x, _wIx, _w0x; getWh(ind->extraDoseEvid[trueIdx], &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+                if (_w0x == EVID0_OFF) { ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1; }
+              }
               handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                           ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
               istate = 1;
@@ -8706,7 +8786,20 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if (_cmtD >= 0 && _cmtD < op->adjNbase) {
-            if (_whI == 0) {                                // additive bolus (F-jump)
+            if (_wh0 != EVID0_OFF && _whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) infSeen[_cmtD] = 1;   // an infusion record
+            if (_wh0 == EVID0_OFF) {                        // compartment off -> lambda[c] := 0
+              rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 9;
+              doseRec.push_back(_d);
+              // The record moves with a modeled lag time (its transversality needs the right-hand side on both sides of the
+              // record, which these methods do not keep), and ends an infusion whose modeled rate, duration or
+              // bioavailability windows these methods do not reconstruct (the infusion's own stop record is still applied
+              // afterwards, as a negative rate, and moves with the parameters): an error, not wrong sensitivities.
+              if (op->adjDlagOff >= 0 || ((op->adjDfOff >= 0 || op->adjDrateOff >= 0) && infSeen[_cmtD])) {
+                ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+              }
+            } else if (_whI == 0) {                         // additive bolus (F-jump)
               // A superposition (ss==2) dose is NOT applied to the window state
               // (its effect is the added Y_ss_new), so do not record it as a
               // window F-jump.
@@ -8856,6 +8949,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
+    if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);
     if (adj && i >= 0 && i < ind->n_all_times) { boundary[i] = rec.nStep(); boundaryDose[i] = doseRec.size(); boundarySs2[i] = ss2Steps.size(); boundarySs1[i] = ss1Steps.size(); }
     ind->solvedIdx = i;
   }

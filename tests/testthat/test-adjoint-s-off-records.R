@@ -1,0 +1,195 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+  # central differences of the plain solve (dop853, 1e-13), Richardson-extrapolated
+  .adjFdSolve <- function(m, ev, p, method = "dop853", ...) {
+    .r <- rxSolve(
+      m,
+      ev,
+      params = p,
+      method = method,
+      atol = 1e-13,
+      rtol = 1e-13,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 50000,
+      ...
+    )
+    as.data.frame(.r)
+  }
+
+  # Central finite difference of rxSolve() for each parameter in `cs` at a relative
+  # step h0, named like the adjoint output (rx__sens_<state>_BY_<param>__): dop853
+  # (or `method`) with tight solver and steady-state tolerances; `...` goes to
+  # rxSolve().
+  .adjFdStep <- function(m, ev, p, cs, h0, method = "dop853", ...) {
+    .ret <- list()
+    for (.pn in cs) {
+      .h <- max(abs(p[[.pn]]), 1) * h0
+      .pu <- p
+      .pd <- p
+      .pu[.pn] <- .pu[.pn] + .h
+      .pd[.pn] <- .pd[.pn] - .h
+      .u <- .adjFdSolve(m, ev, .pu, method, ...)
+      .d <- .adjFdSolve(m, ev, .pd, method, ...)
+      for (.s in rxStateOde(m)) {
+        .ret[[paste0("rx__sens_", .s, "_BY_", .pn, "__")]] <- (.u[[.s]] -
+          .d[[.s]]) /
+          (2 * .h)
+      }
+    }
+    .ret
+  }
+
+  # The finite-difference reference for the adjoint tests: Richardson-extrapolated
+  # from relative steps of 1e-4 and 5e-5, which removes the O(h^2) error.
+  .adjFd <- function(txt, ev, p, cs = names(p), ...) {
+    .m <- rxode2(txt)
+    .a <- .adjFdStep(.m, ev, p, cs, 1e-4, ...)
+    .b <- .adjFdStep(.m, ev, p, cs, 5e-5, ...)
+    for (.n in names(.a)) {
+      .a[[.n]] <- (4 * .b[[.n]] - .a[[.n]]) / 3
+    }
+    .a
+  }
+
+  # The one-step `s` methods' discrete adjoint across compartment-off records (a negative compartment, evid = 2) and
+  # a dose history that changes between records (EVID 7 transit records, several doses with tad() / podo()): a
+  # switched-off compartment has d/dt = 0 and reads as 0 until a dose or an evid = 2 record switches it on; the
+  # reversal evaluates every recorded step with the on flags and the dose history that step was integrated with,
+  # and the record's transpose cuts the compartment's costate.  Against central differences of the plain solve.
+  .two <- "
+d/dt(central) <- -(cl/v)*central - (q/v)*central + (q/vp)*periph
+d/dt(periph) <- (q/v)*central - (q/vp)*periph"
+  .p2 <- c(cl = 1.1, v = 5, q = 0.8, vp = 7)
+  .obs <- c(0.5, 1, 2, 3, 4, 5, 6, 8, 10, 12)
+  .rec <- function(e, t, cmt) e |> et(time = t, amt = 0, evid = 2, cmt = cmt)
+  .meths <- c("rk4s", "dop853s", "radauiia5s", "ros4s", "dop853s+ros4s")
+  .expectFo <- function(txt, ev, p, meth = .meths, tol = 1e-5) {
+    .ref <- .adjFd(txt, ev, p)
+    .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
+    for (.m in meth) {
+      .a <- rxSolveAdjointRk4(
+        txt,
+        ev,
+        params = p,
+        calcSens = names(p),
+        method = .m,
+        atol = 1e-10,
+        rtol = 1e-10,
+        hmin = if (.m == "rk4s") 0.001 else 0
+      )
+      expect_equal(nrow(.a), length(.ref[[1]]), label = .m)
+      for (.n in names(.ref)) {
+        expect_lt(
+          max(abs(.a[[.n]] - .ref[[.n]])) / .sc,
+          tol,
+          label = paste(.m, .n)
+        )
+      }
+    }
+  }
+
+  test_that("a compartment switched off and on again", {
+    .c <- list(
+      offPeriph = et(amt = 100, cmt = "central") |>
+        .rec(3, "-periph") |>
+        .rec(6, "periph") |>
+        et(.obs),
+      offCentral = et(amt = 100, cmt = "central") |>
+        .rec(3, "-central") |>
+        .rec(6, "central") |>
+        et(.obs),
+      atObs = et(amt = 100, cmt = "central") |>
+        .rec(4, "-periph") |>
+        .rec(8, "periph") |>
+        et(.obs),
+      neverOn = et(amt = 100, cmt = "central") |>
+        .rec(3, "-periph") |>
+        et(.obs),
+      doseOn = et(amt = 100, cmt = "central") |>
+        .rec(3, "-periph") |>
+        et(time = 7, amt = 50, cmt = "periph") |>
+        et(.obs)
+    )
+    for (.n in names(.c)) {
+      .expectFo(.two, .c[[.n]], .p2)
+    }
+  })
+
+  test_that("a dose history that changes between records: tad(), podo() and EVID 7", {
+    .ot <- c(0.25, 0.5, 1, 2, 3, 4, 6, 8, 10, 12)
+    # (the stiff methods cannot differentiate tad() or transit())
+    .td <- "
+d/dt(depot) <- -ka*depot
+d/dt(cen) <- ka*depot - k*(1 + 0.05*tad(depot))*cen"
+    .expectFo(
+      .td,
+      et(amt = 100, cmt = "depot") |>
+        et(time = 4, amt = 60, cmt = "depot") |>
+        et(.ot),
+      c(ka = 0.9, k = 0.25),
+      meth = c("rk4s", "dop853s")
+    )
+    .tx <- "
+d/dt(depot) <- transit(n, mtt, bio) - ka*depot
+d/dt(cen) <- ka*depot - k*cen"
+    .pT <- c(n = 4.5, mtt = 1.3, bio = 0.8, ka = 0.9, k = 0.25)
+    .ev <- et(amt = 20, cmt = "depot", evid = 7) |>
+      et(time = 5, amt = 10, cmt = "depot", evid = 7) |>
+      et(.ot)
+    .expectFo(.tx, .ev, .pT, meth = c("rk4s", "dop853s"))
+  })
+  test_that("an off record with a modeled lag time is an error, not a wrong value", {
+    .lg <- paste0(.two, "\nalag(central) <- exp(ll)")
+    .ev <- et(amt = 100, cmt = "central") |>
+      .rec(3, "-periph") |>
+      .rec(6, "periph") |>
+      et(.obs)
+    expect_error(suppressWarnings(rxSolveAdjointRk4(
+      .lg,
+      .ev,
+      params = c(.p2, ll = -1),
+      calcSens = c(names(.p2), "ll"),
+      method = "dop853s",
+      atol = 1e-10,
+      rtol = 1e-10
+    )))
+  })
+  test_that("an off record into a compartment with a modeled rate infusion is an error, not a wrong value", {
+    .ir <- paste0(.two, "\nrate(central) <- exp(lr)")
+    .ev <- et(amt = 100, rate = -1, cmt = "central") |>
+      .rec(3, "-central") |>
+      .rec(7, "central") |>
+      et(.obs)
+    expect_error(suppressWarnings(rxSolveAdjointRk4(
+      .ir,
+      .ev,
+      params = c(.p2, lr = 3),
+      calcSens = c(names(.p2), "lr"),
+      method = "dop853s",
+      atol = 1e-10,
+      rtol = 1e-10
+    )))
+  })
+
+  test_that("the other adjoint engines refuse a compartment-off record", {
+    .ev <- et(amt = 100, cmt = "central") |>
+      .rec(3, "-periph") |>
+      .rec(6, "periph") |>
+      et(.obs)
+    for (.m in c("cvodesadj", "abs", "liblsodaadj")) {
+      expect_error(
+        suppressWarnings(rxSolveAdjointRk4(
+          .two,
+          .ev,
+          params = .p2,
+          calcSens = names(.p2),
+          method = .m,
+          atol = 1e-10,
+          rtol = 1e-10
+        )),
+        label = .m
+      )
+    }
+  })
+})

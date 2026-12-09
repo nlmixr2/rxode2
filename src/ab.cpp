@@ -271,6 +271,14 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     ind->_newind = 2;
     if (!localBadSolve){
       ind->idx = i;
+      // a compartment-off record and a phantom (evid 7) record change what the right-hand side reads (on flags, dose
+      // history) in a way this recording does not keep: an error, not a wrong adjoint
+      if (abAdjActive && !isObs(getEvid(ind, ind->ix[i])) && isDose(getEvid(ind, ind->ix[i]))) {
+        int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+        if (_w0x == EVID0_OFF || _w0x == EVID0_PHANTOM) { ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1; }
+      }
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){

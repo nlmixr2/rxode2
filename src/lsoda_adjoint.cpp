@@ -151,6 +151,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   lsAdjActive = false;
 
   if (op->badSolve || ind->err != 0 || lsAdjSteps.empty() || lsAdjSegs.empty()) return;
+  // A compartment-off record: the reversal evaluates every step with the on flags the solve ended with and has no transpose of
+  // the record (the liblsodaadj branch that reverses them is nlmixr2/rxode2#2191): an error, not a wrong adjoint.
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || !isDose(ev)) continue;
+    int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+    if (_wh0 == EVID0_OFF) {
+      ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021;
+#pragma omp atomic write
+      op->badSolve = 1;
+      return;
+    }
+  }
   lsAdjSegs.back().stepEnd = lsAdjSteps.size();     // close the final segment
   size_t nStep = lsAdjSteps.size();
 
