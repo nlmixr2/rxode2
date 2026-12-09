@@ -1719,8 +1719,8 @@
 #' forward sensitivities (the case is gated in the tests of this package).
 #' @return named logical: `ss2` (an ss = 2 superposition dose), `lagSs` (an ss
 #'   dose into a compartment with a modeled `alag()`), `lagAddl` (`addl` doses
-#'   into a compartment with a modeled `alag()`: no defect was found, the engine was right already; TRUE says so), `rateDurSs` (an ss infusion
-#'   with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
+#'   into a compartment with a modeled `alag()`: no defect was found, the
+#'   engine was right already; TRUE says so), `rateDurSs` (an ss infusion with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
 #'   `rate()` / `dur()` of the tangent block)
 #' @noRd
 .rxAdjointDoseFixes <- function() {

@@ -8477,13 +8477,18 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i) { double bi = Tss.b[i]; for (int m = 0; m < nBase; ++m) rhs[i*nBase+m] = h*bi*nu[m]; }
       for (int q = 0; q < sn; ++q) z[q] = rhs[q];
       luSolveT(Mn, sn, mp, z.data());
-      for (int i = 0; i < sN; ++i) { const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp]; const double *zi = &z[i*nBase];
-        for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
-        for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
-        if (FC && n < FC->onSteps) forceON(*FC, zi, muAcc); else if (FC) forceON2(*FC, zi, muAcc); }
+      for (int i = 0; i < sN; ++i) radauStageT(P, n, i, &z[i*nBase], nu, muAcc, FC);
       if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);
       if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
     }
+  }
+  // One stage of radauPeriodT: nu += F_X(u_i)^T z_i, mu += F_p(u_i)^T z_i, plus the forcing.
+  void radauStageT(const StiffPeriod &P, size_t n, int i, const double *zi, std::vector<double> &nu,
+                   std::vector<double> &muAcc, const SsForce *FC) {
+    const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp];
+    for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
+    for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
+    if (FC && n < FC->onSteps) forceON(*FC, zi, muAcc); else if (FC) forceON2(*FC, zi, muAcc);
   }
   // ON-phase forcing (stage costate kb) and ON->OFF transversality (costate nu)
   void forceON(const SsForce &F, const double *kb, std::vector<double> &muAcc) {
