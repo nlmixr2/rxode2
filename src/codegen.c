@@ -861,8 +861,10 @@ static void dpCollect(const char *s, int preBeg, int preEnd, int bodyBeg,
 // out of memory.
 static int dpFilterPrologue(const char *s, int preBeg, int preEnd, int bodyBeg,
                             int bodyEnd, char *out, int w) {
+  // an identifier and its separator take at least 2 characters, so the tables
+  // (prologue declarations, body and macro names) never fill
   int cap = 1024;
-  while (cap < (bodyEnd - bodyBeg + _dpMacN) / 2 + 64) cap *= 2;
+  while (cap < (preEnd - preBeg + bodyEnd - bodyBeg + _dpMacN) / 2 + 64) cap *= 2;
   dpTok *used = (dpTok*)rxMemCalloc(fixed, cap, sizeof(dpTok));
   dpTok *dec = (dpTok*)rxMemCalloc(fixed, cap, sizeof(dpTok));
   if (used == NULL || dec == NULL) { free(used); free(dec); return -1; }
@@ -891,7 +893,8 @@ static void dpUserC(void) {
   rxProtectGuard;
   int err = 0;
   SEXP fn = rxP(Rf_lang3(R_DoubleColonSymbol, Rf_install("rxode2"), Rf_install(".extraCnow")));
-  SEXP r = rxP(R_tryEvalSilent(Rf_lang1(fn), R_GlobalEnv, &err));
+  SEXP call = rxP(Rf_lang1(fn));
+  SEXP r = rxP(R_tryEvalSilent(call, R_GlobalEnv, &err));
   _dpKeepAll = 1;
   if (!err && TYPEOF(r) == STRSXP) {
     _dpKeepAll = 0;
