@@ -1341,40 +1341,6 @@ static inline int _esOnIdx(rx_solving_options_ind *ind) {
     (ind)->idx = _esOnSave; \
   } while (0)
 
-// d(F*amt)/dt of the dose at the time it arrives through the covariates f()
-// reads (interpolated in time): a modeled alag() moves the arrival, and with it
-// the covariates.  An explicit t in f() moves with the arrival too, but the
-// symbolic event derivatives already carry that, so it is taken out: f() is
-// differentiated with the covariates read at the arrival (ind->ssTime set) and
-// that part subtracted.  Central differences; where the two one-sided slopes of
-// the covariates disagree (the arrival is at a knot of a step or piecewise
-// linear covariate) the one-sided slope of smaller size is taken, which is 0
-// across a jump.  f() is read again at xout afterwards so the covariates are
-// left as the dose read them.
-static inline double _esAmtDt(rx_solving_options_ind *ind, int id, int cmt,
-                              double amt, double t, double *yp) {
-  if (ind->fns == NULL || ind->fns->f == NULL) return 0.0;
-  double h = 1e-5 * (1.0 + fabs(t));
-  double f0 = ind->fns->f(id, cmt, amt, t, yp);
-  double fp = ind->fns->f(id, cmt, amt, t + h, yp);
-  double fm = ind->fns->f(id, cmt, amt, t - h, yp);
-  double oldSs = ind->ssTime;
-  ind->ssTime = t;
-  double gp = ind->fns->f(id, cmt, amt, t + h, yp);
-  double gm = ind->fns->f(id, cmt, amt, t - h, yp);
-  ind->ssTime = oldSs;
-  ind->fns->f(id, cmt, amt, t, yp);
-  if (ISNA(f0) || ISNA(fp) || ISNA(fm) || ISNA(gp) || ISNA(gm)) return 0.0;
-  double sp = (fp - f0) / h, sm = (f0 - fm) / h;
-  double sc = fabs(sp) + fabs(sm);
-  double tot;
-  if (fabs(sp - sm) > 1e-4 * sc + 1e-9 * (fabs(f0) + 1.0) / h) {
-    tot = fabs(sp) < fabs(sm) ? sp : sm;
-  } else {
-    tot = 0.5 * (sp + sm);
-  }
-  return tot - (gp - gm) / (2.0 * h);
-}
 
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
@@ -3493,27 +3459,6 @@ static inline int handle_evid(int evid, int neq,
                 yp[_ns + _p * _ns + cmt] += _esRawAmt * _dFB[cmt * _np + _p];
               }
               free(_dFB);
-            }
-          }
-          // f() read at the arrival time: the lag moves the arrival, and F*amt
-          // with it (a covariate interpolated in time, or t in f())
-          if (dLagEs != NULL && !ind->doSS && ind->wh0 != EVID0_SS0 && ind->wh0 != EVID0_SS20) {
-            double *_esDLagT = (double*) rxMemCalloc(fixed, (size_t)_ns * _np, sizeof(double));
-            if (_esDLagT != NULL) {
-              rxEsLag(dLagEs, id, xout, yp, _esDLagT);
-              int _esAny = 0;
-              for (int _p = 0; _p < _np; _p++) _esAny |= _esDLagT[cmt * _np + _p] != 0.0;
-              if (_esAny) {
-                double _esDt = _esAmtDt(ind, id, cmt, _esRawAmt, xout, yp);
-                if (_esDt != 0.0) {
-                  for (int _p = 0; _p < _np; _p++) {
-                    yp[_ns + _p * _ns + cmt] += _esDt * _esDLagT[cmt * _np + _p];
-                  }
-                  // the higher orders do not carry the slope: refuse, not wrong numbers
-                  if (_rxEsNParam2 > 0) rxErrSetExt(ind, rxExtErrEsFSlope);
-                }
-              }
-              free(_esDLagT);
             }
           }
           // Second-order ddelta row (Hessian path): the second-order

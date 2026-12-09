@@ -1377,18 +1377,36 @@
   )
 }
 
-#' alag() text of each compartment whose f() reads the time
+#' The names an f() expression reads that can move with the arrival time
+#'
+#' The time `t`, and every parameter that is not a sensitivity direction, a state
+#' or an internal symbol: a parameter may be a covariate the data interpolate in
+#' time, which then also moves with the arrival a modeled alag() moves.
+#' @param sym symbolic f() expression.
+#' @param exclude Symbols that are directions or states.
+#' @return character vector of names (`"t"` included when read).
+#' @noRd
+.rxEventSensFArriveSyms <- function(sym, exclude = character(0)) {
+  .fs <- .rxEventSensFreeSyms(sym)
+  .fs <- setdiff(.fs, exclude)
+  .fs[.fs == "t" | !(grepl("^rx", .fs) | grepl("[", .fs, fixed = TRUE))]
+}
+
+#' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
 #' @param nms Compartment names with both a modeled f() and alag().
+#' @param exclude Symbols that are directions or states.
 #' @return Named character vector of lag text, by compartment name.
 #' @noRd
-.rxEventSensFLagText <- function(model, nms) {
+.rxEventSensFLagText <- function(model, nms, exclude = character(0)) {
   .ret <- character(0)
   for (.nm in nms) {
     .fn <- paste0("rx_f_", .nm, "_")
     .ln <- paste0("rx_lag_", .nm, "_")
     if (
-      exists(.fn, envir = model) && exists(.ln, envir = model) && "t" %in% .rxEventSensFreeSyms(get(.fn, envir = model))
+      exists(.fn, envir = model) &&
+        exists(.ln, envir = model) &&
+        length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
       .l <- get(.ln, envir = model)
@@ -1444,18 +1462,32 @@
   ## f(t + rxEsFArrive*(alag - rxEsLagZero)) and set rxEsLagZero back to alag
   ## (.rxEventSensFLag()): the derivatives carry the chain rule through the
   ## arrival time where rxEsFArrive is 1 (.rxEventSensCExpr())
-  .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)))
+  .fExclude <- c(.rxSEres(.states), .params)
+  .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
+  ## a parameter f() reads may be a covariate the data interpolate in time: it moves with
+  ## the arrival like t, by its slope there (rxEsSlope_<name>, the interpolation's slope
+  ## at the arrival, 0 for a step covariate; exact for a linear one)
   .symOf <- function(symName, nm, kind) {
     .sym <- get(symName, envir = .model)
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
     .l <- get(paste0("rx_lag_", nm, "_"), envir = .model)
-    symengine::subs(
-      .sym,
-      symengine::S("t"),
-      symengine::S("t") + symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
-    )
+    .arr <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
+    .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
+    # placeholders first, so no inserted expression is substituted again
+    for (.v in .syms) {
+      .sym <- symengine::subs(.sym, symengine::S(.v), symengine::S(paste0("rxEsPh_", .v)))
+    }
+    for (.v in .syms) {
+      .to <- if (.v == "t") {
+        symengine::S("t") + .arr
+      } else {
+        symengine::S(.v) + symengine::S(paste0("rxEsSlope_", .v)) * .arr
+      }
+      .sym <- symengine::subs(.sym, symengine::S(paste0("rxEsPh_", .v)), .to)
+    }
+    .sym
   }
   .build <- function(cmts, kind) {
     .rows <- list()

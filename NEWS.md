@@ -579,8 +579,9 @@
   `f()` reads a covariate that is interpolated linearly: the lag moves the arrival time, and
   with it the covariate value `f()` reads, so the lag column carries the covariate's slope.
   An explicit `t` in `f()` was already handled; a step covariate (`locf`, `nocb`) has no such
-  term.  Second- and third-order sensitivities (`calcSens2`, `calcSens3`) of such an `f()` with a
-  covariate interpolated in time are refused with a solve error rather than returned without that term.
+  term.  The slope enters the generated derivatives of `f()` at every order (`calcSens`, `calcSens2`,
+  `calcSens3`); a spline or pchip covariate, whose second derivative in time is not carried, is refused
+  with a solve error at second and third order.
   The sensitivities of a modeled `rate()` or `dur()` kept at the dose read the
   covariates of the dose record when the infusion stops (a `nocb` covariate read the stop
   record's own value), so every column now matches a solve with `rateAtDoseTime = TRUE` /

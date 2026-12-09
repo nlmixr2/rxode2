@@ -1344,6 +1344,28 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
   return rxCovSlopeOwn(tt, k, rxParPtrIdx(ind, op, idxIn), rx, ind);
 }
 
+// d/dt of the covariate that is parameter p (the _PP index of a generated model),
+// as _rxCovSlope(); 0 when parameter p is not a covariate.  For the slope terms of
+// a modeled f() that reads a covariate through a modeled alag() (event sensitivities)
+extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p) {
+  if (rx == NULL || rx->op == NULL) return 0.0;
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return 0.0;
+  for (int k = 0; k < op->ncov; ++k) {
+    if (op->par_cov[k] - 1 == p) {
+      double sl = _rxCovSlope(tt, id, rx, idxIn, k);
+      int is_locf = op->par_cov_interp[k];
+      if (is_locf == -1) is_locf = op->is_locf;
+      // a spline's second derivative in time is not carried at second and third order
+      if (sl != 0.0 && rxIsSplineInterp(is_locf) && _rxEsNParam2 > 0) {
+        rxErrSetExt(&(rx->subjects[id]), rxExtErrEsFSlope);
+      }
+      return sl;
+    }
+  }
+  return 0.0;
+}
+
 extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn) {
   if (rxUpdateSame(id, rx, idxIn, NULL, INT_MAX)) return;
   _update_par_ptr(tt, id, rx, idxIn, NULL, INT_MAX);

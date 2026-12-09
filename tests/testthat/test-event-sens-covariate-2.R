@@ -111,15 +111,84 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     assign("done", NULL, envir = rxode2:::.rxEsRereadWarned)
     expect_no_warning(rxSolve(.m, .p, .evr, rateAtDoseTime = TRUE))
   })
-  test_that("second order with the covariate slope through the lag is refused, not wrong", {
-    .txt <- paste0(.base, "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)")
+  # second and third order against central differences of the order below
+  .base2 <- "d/dt(depot) = -exp(tka)*depot
+d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
+  .ho <- function(extra, cs, p, ci = "linear") {
+    .ev <- as.data.frame(
+      et(amt = 320, cmt = "depot") |>
+        et(time = 6, amt = 160, cmt = "depot") |>
+        et(c(1, 2, 2.5, 4, 6.5, 8, 12))
+    )
+    .ev$WT <- 70 + 5 * .ev$time
+    .ev$id <- 1L
+    .ob <- .ev$time[.ev$evid == 0]
+    .txt <- paste0(.base2, extra)
+    .m1 <- rxode2(.txt, calcSens = cs)
+    .m2 <- rxode2(.txt, calcSens = cs, calcSens2 = cs)
+    .m3 <- rxode2(.txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs)
+    .sl <- function(m, pp) {
+      .s <- as.data.frame(rxSolve(
+        m,
+        pp,
+        .ev,
+        covsInterpolation = ci,
+        atol = .tol,
+        rtol = .tol,
+        atolSens = .tol,
+        rtolSens = .tol
+      ))
+      .s[.s$time %in% .ob, ]
+    }
+    .nm <- function(...) {
+      .a <- c(...)
+      paste0("rx__sens_", .a[1], "_BY_", paste(.a[-1], collapse = "_BY_"), "__")
+    }
+    .fd <- function(m, col, q) {
+      .d <- function(h) {
+        .a <- p
+        .b <- p
+        .a[q] <- .a[q] + h
+        .b[q] <- .b[q] - h
+        (.sl(m, .a)[[col]] - .sl(m, .b)[[col]]) / (2 * h)
+      }
+      (4 * .d(5e-4) - .d(1e-3)) / 3
+    }
+    .s2 <- .sl(.m2, p)
+    .s3 <- .sl(.m3, p)
+    for (.p in cs) {
+      for (.q in cs) {
+        .col <- .nm("central", .p, .q)
+        if (!.col %in% names(.s2)) {
+          next
+        }
+        .r <- .fd(.m1, .nm("central", .p), .q)
+        expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
+        for (.r3 in cs) {
+          .col3 <- .nm("central", .p, .q, .r3)
+          if (!.col3 %in% names(.s3)) {
+            next
+          }
+          .r <- .fd(.m2, .col, .r3)
+          expect_lt(max(abs(.s3[[.col3]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col3)
+        }
+      }
+    }
+  }
+  .p2 <- c(tka = log(1.2), tcl = log(3), tv = log(30), tf = 0.1, b = 1, tl = log(3))
+
+  test_that("second and third order: f() reading a linearly interpolated covariate with a lag", {
+    .ho("\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)", c("tka", "tf", "b", "tl"), .p2)
+  })
+
+  test_that("second order with a spline covariate through the lag is refused, not wrong", {
     .cs <- c("tf", "b", "tl")
-    .m2 <- rxode2(.txt, calcSens = .cs, calcSens2 = .cs)
+    .m2 <- rxode2(paste0(.base, "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)"),
+                  calcSens = .cs, calcSens2 = .cs)
     expect_error(
-      suppressWarnings(rxSolve(.m2, .p, .ev, covsInterpolation = "linear")),
+      suppressWarnings(rxSolve(.m2, .p, .ev, covsInterpolation = "spline")),
       "could not solve the system"
     )
-    # a step covariate has no slope: it solves
-    expect_no_warning(rxSolve(.m2, .p, .ev, covsInterpolation = "locf"))
+    expect_no_warning(rxSolve(.m2, .p, .ev, covsInterpolation = "linear"))
   })
 })

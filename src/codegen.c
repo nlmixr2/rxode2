@@ -718,6 +718,51 @@ static void cgUserC(void) {
 }
 #include "codegenSubjConst.h"
 
+// The covariate-slope variables rxEsSlope_<par> an event-sensitivity expression names
+// (an f() that reads a covariate moves with the arrival time a modeled alag() moves,
+// .rxEventSensDerivs()): each is declared as the slope of that parameter's covariate
+// at the arrival time, 0 for a parameter that is not a covariate.
+static void esSlopeDecls(const char *code) {
+  const char *tok = "rxEsSlope_";
+  size_t nt = strlen(tok);
+  const char *p = code;
+  char seen[4096];
+  seen[0] = '\0';
+  while ((p = strstr(p, tok)) != NULL) {
+    if (p > code && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) { p += nt; continue; }
+    const char *e = p + nt;
+    while (isalnum((unsigned char)*e) || *e == '_') e++;
+    char name[256];
+    size_t n = (size_t)(e - (p + nt));
+    if (n == 0 || n >= sizeof(name)) { p = e; continue; }
+    memcpy(name, p + nt, n);
+    name[n] = '\0';
+    char key[272];
+    snprintf(key, sizeof(key), "|%s|", name);
+    if (strstr(seen, key) == NULL && strlen(seen) + strlen(key) < sizeof(seen)) {
+      strcat(seen, key);
+      int j = 0, found = -1;
+      for (int i = 0; i < NV; i++) {
+        if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+        char cn[512];
+        size_t m = 0;
+        for (const char *q = tb.ss.line[i]; *q && m + 6 < sizeof(cn); q++) {
+          if (*q == '.') { memcpy(cn + m, "_DoT_", 5); m += 5; } else cn[m++] = *q;
+        }
+        cn[m] = '\0';
+        if (!strcmp(cn, name)) { found = j; break; }
+        j++;
+      }
+      if (found >= 0) {
+        sAppend(&sbOut, "  double rxEsSlope_%s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d);\n", name, found);
+      } else {
+        sAppend(&sbOut, "  double rxEsSlope_%s = 0.0;\n", name);
+      }
+    }
+    p = e;
+  }
+}
+
 // Before the prologue of function show_ode: _cgRead, the model variables it
 // names (those of the model lines it emits, the slice it keeps; of its
 // epilogue; of the subject-level values it fetches; of its event-sensitivity
@@ -1281,7 +1326,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // event-sensitivity assignment lines (may be empty)
         if (ode_is_es_dcode(show_ode)) {
           const char *es = esCodeFor(show_ode);
-          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
+          if (es != NULL && es[0] != '\0') {
+            esSlopeDecls(es);
+            sAppend(&sbOut, "\n%s\n", es);
+          }
         }
         break;
       }
