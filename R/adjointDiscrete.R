@@ -1397,6 +1397,41 @@ rxSolveAdjointRk4 <- function(object, events, params = NULL, calcSens, method = 
   .df[, setdiff(names(.df), .drop), drop = FALSE]
 }
 
+#' Seeded discrete adjoint of a model with an `s` method (cached expansion)
+#'
+#' Expands the model once (cached by model text, `calcSens` and the stiff flag; no output
+#' slots, so no `nBase * np` extra states), then runs [.rxAdjointSeeded()] with the
+#' requested method: the solver the user chose runs forward at the user's tolerance, and
+#' ONE backward sweep over its recorded steps adds every seed set's covector as it passes
+#' each observation.  With `"liblsodaadj"`, a subject whose recorded Adams steps are unstable is solved
+#' with `dop853s` as the per-observation interface does; an unsupported event is declined
+#' (`ok = 0`).
+#'
+#' @inheritParams rxSolveAdjointRk4
+#' @param sets list of cover sets, each a list (one matrix per subject) of `nObs x nBase`
+#'   covectors over the model's states at the subject's observation records (`evid = 0`)
+#' @param ... passed to [rxSolve()] (`atol`, `rtol`, `cores`, ...)
+#' @return list with `grad` (per set, subjects x `calcSens` matrix of
+#'   sum_o cover_o . dY(t_o)/dp), `ok` (per subject; 0 declined) and `nObs`
+#' @author Matthew L. Fidler
+#' @export
+#' @keywords internal
+rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method = "liblsodaadj", ...) {
+  calcSens <- .rxSensVarNames(calcSens, .rxParams(object, TRUE))
+  .stiff <- .rxAdjointMethodStiff(method)
+  .txt <- if (is.character(object) && length(object) == 1L) object else rxode2::rxNorm(rxode2::rxModelVars(object))
+  .key <- paste0(.txt, "\n##adjSeed", if (.stiff) "S" else "", "##", paste(calcSens, collapse = ","))
+  .hit <- get0(.key, envir = .rxAdjointModelCache, inherits = FALSE)
+  if (is.null(.hit)) {
+    .ex <- .rxAdjointExpand(object, calcSens, stiff = .stiff, slots = FALSE)
+    .hit <- list(model = rxode2::rxode2(.ex$text), np = .ex$np)
+    assign(.key, .hit, envir = .rxAdjointModelCache)
+  }
+  .r <- .rxAdjointSeeded(.hit$model, params, events, NULL, .hit$np, passes = list(sets), method = method, ...)
+  .r$grad <- .r$grad[[1]]
+  .r
+}
+
 #' Plain kernels of adjoint companions, one host library
 #'
 #' Each text's parameter-only temporaries are hoisted into a pre model whose
