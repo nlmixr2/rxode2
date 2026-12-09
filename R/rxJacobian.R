@@ -571,11 +571,23 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   `model$..sensZero` (also the `"sensZero"` attribute of the result).
 #'   Default `getOption("rxode2.sensPrune", FALSE)`.  Skipped for delay models
 #'   and models with mtime() or modeled alag/F/rate/dur.
+#' @param share write the right-hand sides from the shared expression graph (`.rxSeShare()`): each distinct
+#'   sub-expression is written once, as a suppressed temporary (`rx_expr_s<order>_<k>__~...`) placed before the
+#'   first sensitivity line (the lines carry no `rxOptExpr()` pass; the values are equal to round-off).  Not used for
+#'   a model with `delay()` or a modeled `alag()` that moves `tad()`; those take the unshared text.
 #' @return Sensitivity
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE, prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(
+  model,
+  vars,
+  vars2,
+  vars3,
+  symmetric = FALSE,
+  prune = getOption("rxode2.sensPrune", FALSE),
+  share = FALSE
+) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
@@ -626,9 +638,16 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## back by index.
     .se <- character(nrow(.grd))
     .s0se <- rep(NA_character_, nrow(.grd))
+    ## the right-hand sides as expressions, for the shared text (not with a delay())
+    .share <- isTRUE(share) && !isTRUE(model$..mv$flags[["hasDelay"]] == 1L)
+    .ex <- if (.share) vector("list", nrow(.grd))
     for (.i in seq_len(nrow(.grd))) {
       .x <- .grd[.i, ]
-      .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
+      .v <- eval(parse(text = .x[["line"]]))
+      if (.share) {
+        .ex[[.i]] <- symengine::S(.v)
+      }
+      .se[.i] <- as.character(.v)
       if (exists(.x[["s0"]], envir = model)) {
         .l <- eval(parse(text = .x[["s0D"]]))
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
@@ -638,6 +657,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     ## a modeled alag() moves tlast()/tfirst() (tad()/tafd()) with the dose
     .tl <- if (missing(vars2)) .rxTlSensInfo(model, .state, vars) else get0("..tlSens", envir = model)
     if (!is.null(.tl)) {
+      .share <- FALSE
       if (!missing(vars3)) {
         stop(
           "third-order sensitivities are not supported for a right-hand side using ",
@@ -650,14 +670,35 @@ rxExpandGrid <- function(x, y, type = 0L) {
     if (missing(vars2)) {
       assign("..tlSens", .tl, envir = model)
     }
+    .grd0 <- .grd
     .dr <- .rxSensDrop(model, .grd, .se, .s0se, prune)
     .grd <- .dr$grd
     .se <- .dr$se
     .s0se <- .dr$s0se
     ## every row pruned: no lines (paste0() over 0 rows would give a lone "=")
     .ret <- character(0)
+    .defs <- character(0)
     if (nrow(.grd) > 0L) {
-      .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+      if (.share) {
+        .sh <- .rxSeShare(
+          .ex[match(rownames(.grd), rownames(.grd0))],
+          prefix = paste0(
+            "rx_expr_s",
+            if (!missing(vars3)) {
+              3L
+            } else if (!missing(vars2)) {
+              2L
+            } else {
+              1L
+            },
+            "_"
+          )
+        )
+        .defs <- .sh$defs
+        .ret <- paste0(.grd$ddt, "=", .sh$text)
+      } else {
+        .ret <- paste0(.grd$ddt, "=", .rxFromSEvec(.se))
+      }
     }
     ## apply() named its result from the data frame's row names; keep that so
     ## downstream consumers see exactly what they saw before.
@@ -665,6 +706,10 @@ rxExpandGrid <- function(x, y, type = 0L) {
     .w <- which(!is.na(.s0se))
     if (length(.w) > 0L) {
       .ret[.w] <- paste0(.ret[.w], "\n", .grd$s0r[.w], "=", .rxFromSEvec(.s0se[.w]), "+0.0")
+    }
+    if (length(.defs) > 0L) {
+      ## the temporaries come first, so every line that reads one follows its definition
+      .ret[[1L]] <- paste0(paste(.defs, collapse = "\n"), "\n", .ret[[1L]])
     }
     if (!missing(vars3)) {
       ## Delay differential equations: add the third-order delayed (variational)
