@@ -815,22 +815,20 @@ static inline int linCmtEmitA(const char *line) {
 // there) and *firstRead to the first line reading an amount; -1 when nothing
 // has to be hoisted.  A read above the point where the arguments exist is an
 // error (it cannot be given the amount at t).
-static int linCmtHoistPlan(int *at, int *firstRead) {
-  *at = *firstRead = -1;
-  if (!linCmtMixedModel()) return -1;
-  int T = -1;
-  for (int i = 0; i < sbPm.n; i++) {
-    if (sbPm.lType[i] == TLIN && strstr(sbPm.line[i], "linCmtA(") != NULL) { T = i; break; }
+// the line after the first assignment of the linCmtA() argument `tok`; 0 when
+// it is not a variable assigned in the model
+static int linCmtArgDefinedAt(const char *tok) {
+  int isVar = (tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z');
+  if (!isVar || strcmp(tok, "t") == 0) return 0;
+  for (int j = 0; j < sbPm.n; j++) {
+    if (linCmtAssigns(sbPm.line[j], tok)) return j + 1;
   }
-  if (T < 0) return -1;
-  int fr = -1;
-  for (int i = 0; i < T; i++) {
-    if (sbPm.lType[i] == TLIN) continue;
-    if (linCmtReadsAmount(sbPm.line[i])) { fr = i; break; }
-  }
-  if (fr < 0) return -1;
-  // arguments of linCmtA(...)
-  const char *a = strstr(sbPm.line[T], "linCmtA(") + 8;
+  return 0;
+}
+
+// the first line before which every argument of linCmtA(...) in `line` is defined
+static int linCmtArgsDefinedAt(const char *line) {
+  const char *a = strstr(line, "linCmtA(") + 8;
   int depth = 1, p = 0;
   char tok[256];
   int at0 = 0;
@@ -841,19 +839,35 @@ static int linCmtHoistPlan(int *at, int *firstRead) {
     if (end && depth <= 1) {
       tok[p] = 0;
       p = 0;
-      if ((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z')) {
-        if (strcmp(tok, "t") != 0) {
-          int anyAssign = 0, first = -1;
-          for (int j = 0; j < sbPm.n; j++) {
-            if (linCmtAssigns(sbPm.line[j], tok)) { anyAssign = 1; if (first < 0) first = j; }
-          }
-          if (anyAssign && first + 1 > at0) at0 = first + 1;
-        }
-      }
+      int at1 = linCmtArgDefinedAt(tok);
+      if (at1 > at0) at0 = at1;
     } else if (p < 250 && *q != ' ') {
       tok[p++] = *q;
     }
   }
+  return at0;
+}
+
+// index of the first line before `T` (not itself a linCmt line) reading an amount
+static int linCmtFirstAmountRead(int T) {
+  for (int i = 0; i < T; i++) {
+    if (sbPm.lType[i] == TLIN) continue;
+    if (linCmtReadsAmount(sbPm.line[i])) return i;
+  }
+  return -1;
+}
+
+static int linCmtHoistPlan(int *at, int *firstRead) {
+  *at = *firstRead = -1;
+  if (!linCmtMixedModel()) return -1;
+  int T = -1;
+  for (int i = 0; i < sbPm.n; i++) {
+    if (sbPm.lType[i] == TLIN && strstr(sbPm.line[i], "linCmtA(") != NULL) { T = i; break; }
+  }
+  if (T < 0) return -1;
+  int fr = linCmtFirstAmountRead(T);
+  if (fr < 0) return -1;
+  int at0 = linCmtArgsDefinedAt(sbPm.line[T]);
   if (at0 > fr) {
     Rf_errorcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, before its arguments are defined; move the linCmt() line up"), sbPm.line[fr]);
   }
