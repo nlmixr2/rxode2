@@ -448,15 +448,7 @@ rxTest({
 
   test_that("records the reversal does not transpose give NA pair rows, not numbers", {
     .M <- .mk()
-    # a compartment switched off
-    .ev <- data.frame(
-      time = c(0, 1, 4, 6, 8, 12),
-      evid = c(1, 0, 0, 2, 0, 0),
-      amt = c(100, 0, 0, 0, 0, 0),
-      cmt = c("depot", "central", "central", "-depot", "central", "central")
-    )
-    .r <- suppressWarnings(.run(.M, .p3[1, ], .ev))
-    expect_true(all(is.na(.r$pair[[1]])))
+    # (a compartment switched off is transposed: test-adjoint-off-evid7.R)
     # ss = 2 with a bioavailability that reads a direction
     .Mf <- .mk("f(depot) = exp(0.5*eka - 0.3*ecl*ecl)")
     .ev2 <- et(amt = 100, cmt = "depot") |>
