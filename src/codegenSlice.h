@@ -41,6 +41,7 @@ typedef struct cslModel {
   int nSpan;
   int *dlStart;  // lines assigning identifier v: dl[dlStart[v] .. dlStart[v+1]-1]
   int *dl;
+  int *nv;       // identifier of model variable i (tb.ss.line[i])
   cslHash h;
 } cslModel;
 
@@ -48,6 +49,13 @@ static cslModel _csl;
 // Lines the function being generated keeps; NULL keeps everything
 static int *_cslKeep = NULL;
 static int _cslLevel = 0;
+// The keep set of the function last sliced, reused by the prologue, the
+// subject-level fetch and the model loop of the same function
+static int _cslKeepFor = -1;
+static int *_cslKeepSaved = NULL;
+// Model variables the function being generated names: its prologue declares,
+// silences and loads only these; NULL declares every one
+static int *_cgUse = NULL;
 
 static inline unsigned int cslHashStr(const char *s, int len) {
   unsigned int h = 2166136261u;
@@ -381,6 +389,17 @@ static inline void cslBuild(void) {
   for (int i = 0; i < n; ++i) cslBuildLine(i, &rd);
   _csl.rdStart[n] = rd.n;
   _csl.rd = rd.v;
+  // every model variable gets an id, before the def-line index is sized
+  _csl.nv = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  sbuf nm;
+  sNull(&nm);
+  sIni(&nm);
+  for (int i = 0; i < NV; ++i) {
+    sClear(&nm);
+    doDot(&nm, tb.ss.line[i]);
+    _csl.nv[i] = cslId(&_csl.h, nm.s, (int)strlen(nm.s), 1);
+  }
+  sFree(&nm);
   cslBuildDefLines(n);
   _csl.ok = 1;
 }
@@ -576,6 +595,10 @@ static inline void cslForFunction(int show_ode) {
   _cslKeep = NULL;
   if (_cslLevel < 1 || !_csl.ok) return;
   if (ode_is_es_dcode(show_ode) || show_ode == ode_printaux) return;
+  if (_cslKeepFor == show_ode && _cslKeepSaved != NULL) {
+    _cslKeep = _cslKeepSaved;
+    return;
+  }
   int n = _csl.n;
   cslWork w;
   cslWorkInit(&w, show_ode);
@@ -591,11 +614,66 @@ static inline void cslForFunction(int show_ode) {
     if (!w.emit[i]) w.keep[i] = 1;
   }
   _cslKeep = w.keep;
+  _cslKeepSaved = w.keep;
+  _cslKeepFor = show_ode;
+}
+
+// The variables line i assigns and reads
+static inline void cslMarkLine(int i, int *idf) {
+  if (_csl.def[i] >= 0) idf[_csl.def[i]] = 1;
+  for (int k = _csl.rdStart[i]; k < _csl.rdStart[i + 1]; ++k) idf[_csl.rd[k]] = 1;
+}
+
+// The model variables C text not from a model line names (event-sensitivity code)
+static inline void cslMarkText(const char *s, int *idf) {
+  if (s == NULL) return;
+  int k = 0;
+  while (s[k] != '\0') {
+    int j = pkTimeSkipLiteral(s, k);
+    if (j != k) {
+      k = j;
+    } else if (pkTimeIdStart(s[k])) {
+      j = k;
+      while (pkTimeIdChar(s[j])) j++;
+      if (!cslIsMember(s, k)) {
+        int v = cslId(&_csl.h, s + k, j - k, 0);
+        if (v >= 0) idf[v] = 1;
+      }
+      k = j;
+    } else {
+      k++;
+    }
+  }
+}
+
+// Does idf name _SYNC_simeps_/_SYNC_simeta_ (header macros assigning every
+// parameter)?
+static inline int cslIdsSync(const int *idf) {
+  int se = cslIdStr(&_csl.h, "_SYNC_simeps_"), so = cslIdStr(&_csl.h, "_SYNC_simeta_");
+  return (se >= 0 && idf[se]) || (so >= 0 && idf[so]);
+}
+
+// The model variables of the identifiers in idf, with those the header macros
+// name: every parameter for _SYNC_sim*, CMT for _CMT
+static inline int *cslUseOfIds(const int *idf) {
+  int *use = cslZeros(NV);
+  int sync = cslIdsSync(idf);
+  int cm = cslIdStr(&_csl.h, "_CMT");
+  int cmt = (cm >= 0 && idf[cm]) ? cslIdStr(&_csl.h, "CMT") : -1;
+  for (int i = 0; i < NV; ++i) {
+    int v = _csl.nv[i];
+    use[i] = (v >= 0 && (idf[v] || v == cmt)) ||
+      (sync && !(tb.lh[i] > 0 && tb.lh[i] != isLHSparam));
+  }
+  return use;
 }
 
 // Forget everything from the previous model (its R_alloc memory is gone)
 static inline void cslReset(void) {
   _cslKeep = NULL;
+  _cslKeepFor = -1;
+  _cslKeepSaved = NULL;
+  _cgUse = NULL;
   _cslLevel = 0;
   _csl.ok = 0;
   _cslImpure.cap = 0;
@@ -635,9 +713,9 @@ static inline int cslLoadInfo(void) {
 static inline void cslSetup(void) {
   cslReset();
   int level = cslLoadInfo();
-  if (level < 1) return;
+  // built at every level: it also gives each function the variables it names
   cslBuild();
-  if (_csl.ok) _cslLevel = level;
+  if (_csl.ok && level >= 1) _cslLevel = level;
 }
 
 // Do the lines of type t (owned by one function, such as ALAG) depend on an ODE

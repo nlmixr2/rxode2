@@ -44,4 +44,33 @@ rxTest({
     )
     expect_equal(s$depot, 100 * exp(-c(1, 2)), tolerance = 1e-4)
   })
+
+  test_that("variables named only by header macros (_SYNC_simeps_, _CMT) stay declared", {
+    mod <- rxode2(
+      paste(
+        "d/dt(depot) = -ka*depot",
+        "d/dt(cent) = ka*depot - k*cent",
+        "alag(depot) <- tlag",
+        "w = 0",
+        "if (CMT == 2) w = 1",
+        "e = cent + err",
+        "while (e < 0) {",
+        "  simeps()",
+        "  e = cent + err",
+        "}",
+        sep = "\n"
+      ),
+      modName = "cgLhsSync",
+      wd = tempfile("rxcg")
+    )
+    # compiling is the check: the macros assign variables no line names
+    s <- rxSolve(
+      mod,
+      c(ka = 1, k = 0.2, tlag = 0.5),
+      et(amt = 100, cmt = "depot") |> et(c(1, 2, 4)),
+      sigma = lotri(err ~ 0.01)
+    )
+    expect_equal(nrow(s), 3L)
+    expect_true(all(s$e >= 0))
+  })
 })
