@@ -1723,10 +1723,11 @@
 #'   dose into a compartment with a modeled `alag()`), `lagAddl` (`addl` doses
 #'   into a compartment with a modeled `alag()`: no defect was found, the engine was right already; TRUE says so), `rateDurSs` (an ss infusion
 #'   with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
-#'   `rate()` / `dur()` of the tangent block)
+#'   `rate()` / `dur()` of the tangent block), `etaDoseSs` (an eta in `f()` / `alag()` of a steady-state bolus: the
+#'   tangent states' copies of the ss record are dosed in the same ss cycle)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
-  c(ss2 = TRUE, lagSs = TRUE, lagAddl = TRUE, rateDurSs = TRUE, etaRateDur = TRUE)
+  c(ss2 = TRUE, lagSs = TRUE, lagAddl = TRUE, rateDurSs = TRUE, etaRateDur = TRUE, etaDoseSs = TRUE)
 }
 
 #' Does an adjoint (`s`) solve method require the stiff analytic Jacobian?
