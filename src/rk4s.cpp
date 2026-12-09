@@ -8358,8 +8358,12 @@ struct rk4sSsIc {
   int fFrom = 1, wsFCmt = -1; double wsFAmt = 0.0; rxAdjVec dFv;
   // modeled rate()/dur() ss infusion in an explicit period: ON-phase forcing and
   // the ON->OFF transversality (the period analogue of rk4sBuildInfusMaps).
+  // lagCmt >= 0: the period holds events of a lagged dose (its bolus, or its infusion's start and stop) whose times move with
+  // the lag: at the boundary before step hookStep[h] the costate nu gives mu += -(nu . hookFd[h]) dlag[lagCmt]/dp, hookFd =
+  // f(after the event) - f(before it).
   struct SsForce { int cmt = -1; size_t onSteps = 0; double durMult = 0.0, offFac = 0.0,
-                   dfFMult = 0.0, dfOFac = 0.0, dfFMult2 = 0.0; rxAdjVec dRate, dF; };
+                   dfFMult = 0.0, dfOFac = 0.0, dfFMult2 = 0.0; rxAdjVec dRate, dF;
+                   int lagCmt = -1; rxAdjVec dLag; std::vector<size_t> hookStep; std::vector<double> hookFd; };
   SsForce wsFC; bool haveWsFC = false;                             // window-start period forcing
   bool haveCont = false; std::vector<double> FXc, contFP; std::vector<int> contPiv;  // continuous ss=1
   std::vector<double> Ybar, kbar, abar;                            // period-transpose scratch
@@ -8457,6 +8461,7 @@ struct rk4sSsIc {
       if (ft) rksFtT(&P.Ftx[n*nfx], &P.Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muAcc.data());
       for (int m = 0; m < nBase; ++m) nu[m] = ybar[m];
       if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);
+      if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
     }
   }
 
@@ -8471,12 +8476,18 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i) { double bi = Tss.b[i]; for (int m = 0; m < nBase; ++m) rhs[i*nBase+m] = h*bi*nu[m]; }
       for (int q = 0; q < sn; ++q) z[q] = rhs[q];
       luSolveT(Mn, sn, mp, z.data());
-      for (int i = 0; i < sN; ++i) { const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp]; const double *zi = &z[i*nBase];
-        for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
-        for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
-        if (FC && n < FC->onSteps) forceON(*FC, zi, muAcc); else if (FC) forceON2(*FC, zi, muAcc); }
+      for (int i = 0; i < sN; ++i) radauStageT(P, n, i, &z[i*nBase], nu, muAcc, FC);
       if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);
+      if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
     }
+  }
+  // one Radau stage of radauPeriodT: nu += F_X^T z_i, mu += F_p^T z_i, plus the ss forcing
+  void radauStageT(const StiffPeriod &P, size_t n, int i, const double *zi, std::vector<double> &nu,
+                   std::vector<double> &muAcc, const SsForce *FC) {
+    const double *fx = &P.FX[(n*sN+i)*nfx], *fp = &P.FP[(n*sN+i)*nfp];
+    for (int j = 0; j < nBase; ++j) { double v=0; for (int a=0;a<nBase;++a) v += fx[a*nBase+j]*zi[a]; nu[j]+=v; }
+    for (int p = 0; p < np; ++p) { double v=0; for (int a=0;a<nBase;++a) v += fp[a*np+p]*zi[a]; muAcc[p]+=v; }
+    if (FC && n < FC->onSteps) forceON(*FC, zi, muAcc); else if (FC) forceON2(*FC, zi, muAcc);
   }
   // ON-phase forcing (stage costate kb) and ON->OFF transversality (costate nu)
   void forceON(const SsForce &F, const double *kb, std::vector<double> &muAcc) {
@@ -8493,6 +8504,14 @@ struct rk4sSsIc {
     int rc = F.cmt;
     if (F.offFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.offFac*F.dRate[rc*np+p]*nu[rc];
     if (F.dfOFac != 0.0) for (int p = 0; p < np; ++p) muAcc[p] += F.dfOFac*F.dF[rc*np+p]*nu[rc];
+  }
+  // the lag terms of the events at the boundary before step n
+  void lagHooks(const SsForce &F, size_t n, const std::vector<double> &nu, std::vector<double> &muAcc) {
+    for (size_t h = 0; h < F.hookStep.size(); ++h) {
+      if (F.hookStep[h] != n) continue;
+      double s = 0; for (int j = 0; j < nBase; ++j) s += nu[j]*F.hookFd[h*nBase+j];
+      for (int p = 0; p < np; ++p) muAcc[p] -= s*F.dLag[F.lagCmt*np+p];
+    }
   }
 
   // dispatch one period transpose to the explicit or stiff recurrence.
@@ -8517,6 +8536,7 @@ struct rk4sSsIc {
       }
       for (int j = 0; j < nBase; ++j) nu[j] = Ybar[j];
       if (FC && n == FC->onSteps) forceOff(*FC, nu, muAcc);   // ON->OFF moving-boundary transversality
+      if (FC && FC->lagCmt >= 0) lagHooks(*FC, n, nu, muAcc);
     }
   }
   // add the ss-bolus bioavailability term of geometric-series power j
@@ -8602,6 +8622,23 @@ struct rk4sSsIc {
     else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
     if (op->adjDfOff >= 0) rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np);
     forceWeights(op, E, mdl, F);
+    return true;
+  }
+  // Forcing of a period with the events of a LAGGED dose into cmt, recorded in R from the record's state: a bolus (its raw amount
+  // amtRaw, dose boundary at R's step `step`, for its modeled F) and the events' f jumps hookFd (one nBase block per event, at
+  // hookStep), whose times move with the lag.
+  bool makeLagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, int cmt, size_t step,
+                    double amtRaw, const std::vector<size_t> &hookStep, const std::vector<double> &hookFd,
+                    std::vector<double> &Ascratch, SsForce &F) {
+    if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return false;
+    size_t st = std::min(step, R.nStep() - 1);
+    for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
+    for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[st*sN*nBase + i];
+    calc_lhs(cSub, R.t0[st], Ascratch.data(), ind->lhs);
+    F = SsForce(); F.cmt = cmt; F.onSteps = (amtRaw != 0.0) ? step : (size_t)-1;
+    if (amtRaw != 0.0 && op->adjDfOff >= 0) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = amtRaw; }
+    if (op->adjDlagOff >= 0) { F.lagCmt = cmt; F.hookStep = hookStep; F.hookFd = hookFd;
+      rxAdjAssign(F.dLag, ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + nBase*np); }
     return true;
   }
   // the window-start (event 0, step 0) ss infusion period's forcing
@@ -9561,6 +9598,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
+          if (_wh0 == EVID0_SS0 || _wh0 == EVID0_SS20) {
+            // a steady-state dose into a compartment with a modeled alag(): the record's state is the periodic one before the
+            // dose; the one-step drivers do not record that period map (liblsodaadj does), so stop instead of a wrong gradient
+            rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
+          }
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
           if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {

@@ -95,6 +95,7 @@ rxTest({
   test_that("steady-state doses run on the companion (no dense Jacobian lhs)", {
     set.seed(9)
     .cv <- list(matrix(rnorm(12), 6, 2))
+    .plain <- rxode2(.txt)
     .xd <- .rxAdjointExpand(.txt, .cs, slots = FALSE)
     .md <- rxode2(.xd$text)
     .x <- .rxAdjointExpand(.txt, .cs, slots = FALSE, jac = FALSE)
@@ -129,6 +130,35 @@ rxTest({
       )
       expect_true(all(is.finite(.r$grad[[1]][[1]])))
       expect_equal(.r$grad[[1]][[1]], .rd$grad[[1]][[1]], tolerance = 1e-9)
+      # and both are the derivative of the plain model's objective (the lagged ss bolus included), by central differences
+      .f <- function(p) {
+        .s <- as.data.frame(rxSolve(
+          .plain,
+          p,
+          .ev,
+          atol = 1e-12,
+          rtol = 1e-12,
+          ssAtol = 1e-12,
+          ssRtol = 1e-12,
+          maxSS = 100000L
+        ))
+        sum(.cv[[1]] * as.matrix(.s[, c("depot", "central")]))
+      }
+      .fdg <- vapply(
+        .cs,
+        function(.n) {
+          .d <- function(h) {
+            .a <- .p
+            .b <- .p
+            .a[.n] <- .a[.n] + h
+            .b[.n] <- .b[.n] - h
+            (.f(.a) - .f(.b)) / (2 * h)
+          }
+          (4 * .d(5e-4) - .d(1e-3)) / 3
+        },
+        numeric(1)
+      )
+      expect_equal(as.numeric(.rd$grad[[1]][[1]]), unname(.fdg), tolerance = 1e-5)
     }
   })
 

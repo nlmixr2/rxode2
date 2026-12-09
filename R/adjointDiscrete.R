@@ -1784,6 +1784,22 @@
   )
 }
 
+#' Dose cases the adjoint engine handles exactly (not exported)
+#'
+#' nlmixr2est reads this optional function to lift its stop-gap declines: each
+#' element is `TRUE` when the engine's gradient for that case matches the
+#' forward sensitivities (the case is gated in the tests of this package).
+#' @return named logical: `ss2` (an ss = 2 superposition dose), `lagSs` (an ss
+#'   dose into a compartment with a modeled `alag()`), `lagAddl` (`addl` doses
+#'   into a compartment with a modeled `alag()`: no defect was found, the
+#'   engine was right already; TRUE says so), `rateDurSs` (an ss infusion
+#'   with a modeled `rate()` / `dur()`), `etaRateDur` (an eta in a modeled
+#'   `rate()` / `dur()` of the tangent block)
+#' @noRd
+.rxAdjointDoseFixes <- function() {
+  c(ss2 = TRUE, lagSs = TRUE, lagAddl = TRUE, rateDurSs = TRUE, etaRateDur = FALSE)
+}
+
 #' Does an adjoint (`s`) solve method require the stiff analytic Jacobian?
 #'
 #' @param method adjoint method name(s) -- a single name, a composite vector

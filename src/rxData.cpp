@@ -1986,6 +1986,12 @@ extern "C" int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind) {
   return &ind->linCmtCarryRow;
 }
 
+// the subject's evaluated initial amounts of the linCmt() blocks (pointer-table slot 121, read by
+// rxode2lincmt: its host.c LC_RXODE2_PTR_IND_LIN_CMT_INI)
+extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
+  return ind->linCmtIni;
+}
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
