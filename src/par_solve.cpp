@@ -970,7 +970,7 @@ static void dydtPadded(int *neq, double t, double *A, double *DADT) {
   }
   static thread_local std::vector<double> full;
   const int nAll = op->neq, nOde = op->linOffset;
-  if ((int)full.size() < nAll) full.resize(nAll);
+  if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
   std::copy(A, A + nOde, full.begin());
   if (ind->linCmtAlast != NULL) {
     std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
