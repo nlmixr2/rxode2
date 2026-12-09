@@ -567,6 +567,12 @@
 
 ## Bug fixes
 
+- Forward event sensitivities of a modeled `f()` now read the covariates the way
+  `f()` itself does, at the time the dose arrives.  With a modeled `alag()` and a
+  covariate that changes between the dose record and the arrival
+  (`f(depot) <- exp(tf + b*WT)`), the derivative of the bioavailability used the
+  record's covariate value, so the sensitivities with respect to the parameters of
+  `f()` were off by the ratio of the two values.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are

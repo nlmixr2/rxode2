@@ -571,9 +571,13 @@ static void writeUpdateParPtr(int show_ode) {
     return;
   }
   // dLagJac differentiates the right-hand side, so it reads the covariates
-  // the right-hand side reads at its time; the other event-sensitivity
-  // functions read them at the dose record, as alag()/F() do
-  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) show_ode = ode_lag;
+  // the right-hand side reads at its time; the derivatives of F() read them
+  // as F() does (at the time the dose arrives); the others read them at the
+  // dose record, as alag()/rate()/dur() do
+  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
+    show_ode = (show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F ||
+                show_ode == ode_dFQ) ? ode_fbio : ode_lag;
+  }
   switch (show_ode) {
   case ode_ini:
     sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
