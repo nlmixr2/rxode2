@@ -2,9 +2,9 @@
 
 ## New features
 
+- The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
-  sensitivities for a subset of the first-order directions, each unordered pair stored once); a
-  model with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()` keeps the full grid for a proper subset.
+  sensitivities for a subset of the first-order directions, each unordered pair stored once).
 - Internal `.rxSens(symmetric = TRUE)` with `vars3` (`vars2` and `vars3` the same subset of `vars`) now stores each unordered third-order triple once.
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of
@@ -104,10 +104,11 @@
   of `q^2` states per base state.  The kept states keep their names and
   equations.  Off by default; delay models keep the full grid.  Replace and
   multiply (`evid` 5/6) records and compartment turn-off act on the kept
-  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()` or an
-  `mtime()` addresses the full second-order grid, so a model with symmetric
-  second-order states solved with one stops with an error instead of returning
-  wrong second-order sensitivities.
+  second-order states too.  A modeled `f()`/`alag()`/`rate()`/`dur()`, an
+  `mtime()` and steady-state doses with them address the symmetric grid, and
+  the `vars2`-subset grid, too (each kept pair gets the one increment its mirror
+  shares), equal to the full grid to the solver tolerance.  A layout the jumps
+  cannot address (a dropped pair whose mirror is not kept) is still refused.
 - `.rxSens(prune = TRUE)` (default `getOption("rxode2.sensPrune", FALSE)`)
   drops structurally zero forward-sensitivity states, e.g. the depot
   sensitivity to an eta on clearance in an oral model: zero initial condition,
