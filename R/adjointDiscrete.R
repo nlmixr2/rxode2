@@ -1004,7 +1004,110 @@
 
 #' Is a symengine expression the literal 0? (`rxFromSE()` would give "0"; skips its cost)
 #' @noRd
-.rxSEisZero <- function(e) inherits(e, "Basic") && identical(as.character(e), "0")
+.rxSEisZero <- function(e) {
+  # (the type first: the text of a large expression is long to write only to see that it is not "0")
+  inherits(e, "Basic") && identical(symengine::get_type(e), "Integer") && identical(as.character(e), "0")
+}
+
+#' Write symengine expressions with their common sub-expressions shared
+#'
+#' The entries of a derivative table repeat the same factors (the partial derivatives of the right-hand side, the
+#' products of tangent states): written out one by one their text grows with the expanded size of every entry.
+#' This walks the expression graph once, keyed on symengine's node hash, so each distinct sub-expression is visited
+#' once whatever the expanded size, and writes every node that is used more than once as a temporary
+#' (`<prefix><k>__~...`, in dependency order).  The text needs no pass of `rxOptExpr()` afterwards.
+#' @param exprs list of symengine expressions (`Basic`)
+#' @param prefix prefix of the temporaries (`rx_expr_`: the names `.rxAdjointGate()` moves with their users)
+#' @return list(defs, text): the temporaries' lines and the expressions' text
+#' @noRd
+.rxSeShare <- function(exprs, prefix = "rx_expr_s") {
+  .nd <- new.env(hash = TRUE, parent = emptyenv()) # node id -> list(e, type, kids, n)
+  .bk <- new.env(hash = TRUE, parent = emptyenv()) # hash -> node ids (symengine's hash is not unique: equality decides)
+  .open <- c("Add", "Mul", "Pow", "Log", "Abs", "Sin", "Cos", "Tan", "Sinh", "Cosh", "Tanh", "ATan", "Erf", "Erfc")
+  # pass 1: the graph and how often each node is used
+  .visit <- function(.e) {
+    .ty <- symengine::get_type(.e)
+    .h <- paste0(.ty, ":", symengine::get_hash(.e))
+    .ids <- .bk[[.h]]
+    for (.k in .ids) {
+      .n <- .nd[[.k]]
+      if (isTRUE(.n$e == .e)) {
+        .n$n <- .n$n + 1L
+        .nd[[.k]] <- .n
+        return(.k)
+      }
+    }
+    .k <- paste0(.h, "#", length(.ids) + 1L)
+    .bk[[.h]] <- c(.ids, .k)
+    .kids <- character(0)
+    # only arithmetic and elementary functions are opened; anything else (a model function, its derivative) is
+    # written whole, as rxFromSE() writes it
+    if (.ty %in% .open) {
+      .a <- symengine::get_args(.e)
+      .kids <- vapply(seq_along(.a), function(.i) .visit(.a[[.i]]), "")
+    }
+    .nd[[.k]] <- list(e = .e, type = .ty, kids = .kids, n = 1L)
+    .k
+  }
+  .top <- vapply(exprs, .visit, "")
+  # pass 2: text; a node used more than once becomes a temporary, defined after what it reads
+  .defs <- character(0)
+  .txt <- new.env(hash = TRUE, parent = emptyenv())
+  .par <- function(.t) if (grepl("^[A-Za-z_.][A-Za-z0-9_.]*$|^[0-9.]+$", .t)) .t else paste0("(", .t, ")")
+  .write <- function(.k) {
+    .t <- .txt[[.k]]
+    if (!is.null(.t)) {
+      return(.t)
+    }
+    .n <- .nd[[.k]]
+    if (!length(.n$kids)) {
+      .e0 <- .n$e # (rxFromSE() takes its argument unevaluated)
+      # (a constant on its own is written by its symengine name, which rxode2 would read as a parameter)
+      .t <- if (identical(.n$type, "Constant") && identical(as.character(.e0), "pi")) "M_PI" else rxode2::rxFromSE(.e0)
+    } else {
+      .kt <- vapply(.n$kids, .write, "")
+      .t <- NULL
+      if (.n$type == "Add") {
+        .t <- paste(vapply(.kt, .par, ""), collapse = "+")
+      } else if (.n$type == "Mul") {
+        .t <- paste(vapply(.kt, .par, ""), collapse = "*")
+      } else if (.n$type == "Pow") {
+        .b <- .nd[[.n$kids[1L]]]
+        .x <- .nd[[.n$kids[2L]]]
+        if (identical(.kt[[1L]], "M_E")) {
+          .t <- paste0("exp(", .kt[2L], ")")
+        } else if (.x$type == "Integer") {
+          .i <- as.character(.x$e)
+          .t <- if (.i == "-1") paste0("1/", .par(.kt[1L])) else paste0("Rx_pow_di(", .kt[1L], ",", .i, ")")
+        } else if (.x$type == "Rational" && identical(as.character(.x$e), "1/2")) {
+          .t <- paste0("sqrt(", .kt[1L], ")")
+        }
+      }
+      if (is.null(.t)) {
+        # any other node: its own text with placeholders in place of its arguments
+        .a <- symengine::get_args(.n$e)
+        .ph <- sprintf("rxShPh%dq", seq_along(.kt))
+        .sh <- .n$e
+        for (.i in seq_along(.kt)) {
+          .sh <- symengine::subs(.sh, .a[[.i]], symengine::Symbol(.ph[.i]))
+        }
+        .t <- rxode2::rxFromSE(.sh)
+        for (.i in rev(seq_along(.kt))) {
+          .t <- gsub(.ph[.i], .par(.kt[.i]), .t, fixed = TRUE)
+        }
+      }
+      if (.n$n > 1L) {
+        .nm <- sprintf("%s%d__", prefix, length(.defs) + 1L)
+        .defs <<- c(.defs, paste0(.nm, "~", .t))
+        .t <- .nm
+      }
+    }
+    .txt[[.k]] <- .t
+    .t
+  }
+  .out <- vapply(.top, .write, "")
+  list(defs = .defs, text = unname(.out))
+}
 
 #' Text of the vector-Jacobian-product companion of an adjoint expansion
 #'
