@@ -61,8 +61,9 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 //   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
 //   rec: a bolus's own data record (its sorted position): the forward solve read the modeled alag() with that record's
-//   covariates, whatever time the dose lands at.
-struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; int rec = -1; };
+//   covariates, whatever time the dose lands at.  amtFt: d(F*amt)/dt at the landing time through the covariates F reads
+//   (not zero for an interpolated one): the landing time moves with a modeled lag, and F is read there.
+struct lsAdjEv { int type, cmt; double factor, amt, amtF; int ni = 2; double pre = 0.0; int rec = -1; double amtFt = 0.0; };
 
 struct lsAdjSeg {
   double t0, h0;              // segment start time and its initial step h0
@@ -708,6 +709,14 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
   return ret;
 }
 
+// d(F*amt)/dt at time t through the covariates f() reads (fourth order: Richardson over central differences); 0 for a
+// piecewise constant covariate.  A modeled lag moves the landing time, where f() is read.
+static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y) {
+  const double h = 1e-3 * (1.0 + fabs(t));
+  auto d = [&](double hh) { return (lsAdjDoseAmtF(ind, ni, cmt, amt, t + hh, y) - lsAdjDoseAmtF(ind, ni, cmt, amt, t - hh, y)) / (2.0 * hh); };
+  return (4.0 * d(0.5 * h) - d(h)) / 3.0;
+}
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -791,6 +800,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni, 0.0, i});
+        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) evs.back().amtFt = lsAdjDoseAmtFt(ind, ni, _cmt, amt, t, _y.data());
       } else if (_whI == EVIDF_REPLACE) {
         evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0});
       } else if (_whI == EVIDF_MULT) {
@@ -1377,7 +1387,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
           if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
             double sc = 0; for (int i = 0; i < nBase; ++i) sc += wSeed[i] * fx0[i * nBase + c];
-            for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
+            for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc + E.amtFt * dlag[c * np + p] * wSeed[c]; }
         } else if (E.type == 3) {             // reset restores the initial conditions
           if (seg > 0) {
             rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np);
@@ -1651,7 +1661,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (op->adjDfOff >= 0) { const double *dF = &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += E.amt * dF[c * np + p] * wSeed[c]; }
         if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, ti, out, dlE, &fxT, &fpT);
           double sc = 0; for (int b = 0; b < nBase; ++b) sc += wSeed[b] * fxT[b * nBase + c];
-          for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc; }
+          for (int p = 0; p < np; ++p) mu[p] += -E.amtF * dlag[c * np + p] * sc + E.amtFt * dlag[c * np + p] * wSeed[c]; }
       } else if (E.type == 3) {
         rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np);
         iniPair(wSeed.data(), prow);
@@ -2049,7 +2059,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           int c = E.cmt;
           if (op->adjDfOff >= 0) { const double *dF = E.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += E.amt * dF[c * np + p]; }
           if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
-            for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p]; }
+            for (int i = 0; i < nBase; ++i) for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += -E.amtF * fx0[i * nBase + c] * dlag[c * np + p] + (i == c ? E.amtFt * dlag[c * np + p] : 0.0); }
         }
       }
       for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) {
