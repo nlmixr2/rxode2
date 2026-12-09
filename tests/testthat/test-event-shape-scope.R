@@ -1,0 +1,146 @@
+rxTest({
+  # The installed event-sensitivity shape belongs to one model.  A caller that solves through ind_solve() without
+  # resetting it (nlmixr2est's solve pools) can integrate another model while the shape stays installed; the shape's
+  # dims must not act on that model's compartments (a data dose into the compartments a 2-state, 2-parameter shape
+  # reserves for tangents is not a dose of a plain 10-state model).  Where the shape does belong to the model, a data
+  # dose into a tangent compartment is still not a dose.
+  .shapeShim <- function() {
+    .inc <- system.file("include", package = "rxode2")
+    skip_if(!file.exists(file.path(.inc, "rxode2.h")), "rxode2 headers not installed")
+    .dir <- tempfile("shapesh")
+    dir.create(.dir)
+    .c <- file.path(.dir, "shapesh.c")
+    .src <- c(
+      "#include <rxode2.h>",
+      "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
+      "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
+      "typedef rx_solve *(*t_getRx)(void);",
+      "SEXP shapesh(SEXP trans) {",
+      "  const char *lib = CHAR(STRING_ELT(trans, 0));",
+      "  t_dydt f = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));",
+      "  t_update_inis u = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));",
+      "  t_dydt_lsoda_dum fl = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));",
+      "  t_jdum_lsoda jd = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));",
+      "  t_dydt_liblsoda fll = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));",
+      "  t_ind_solve is = (t_ind_solve) R_GetCCallable(\"rxode2\", \"ind_solve\");",
+      "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
+      "  rx_solve *rx = gr();",
+      "  rx_solving_options_ind *ind = &(rx->subjects[0]);",
+      "  is(rx, 0, fll, fl, jd, f, u, 2);",
+      "  int n = rx->op->neq, m = ind->n_all_times;",
+      "  SEXP ret = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n * m));",
+      "  for (int k = 0; k < n * m; k++) REAL(ret)[k] = ind->solve[k];",
+      "  UNPROTECT(1);",
+      "  return ret;",
+      "}"
+    )
+    writeLines(.src, .c)
+    .old <- setwd(.dir)
+    on.exit(setwd(.old), add = TRUE)
+    .env <- paste0("PKG_CPPFLAGS=-I", shQuote(.inc))
+    .out <- suppressWarnings(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "SHLIB", "shapesh.c"),
+      env = .env,
+      stdout = TRUE,
+      stderr = TRUE
+    ))
+    .so <- file.path(.dir, paste0("shapesh", .Platform$dynlib.ext))
+    if (!file.exists(.so)) {
+      fail(paste(c("shapesh.c did not build:", .out), collapse = "\n"))
+    }
+    .dll <- dyn.load(.so)
+    list(dll = .dll, so = .so, dir = .dir)
+  }
+
+  .mA <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2", calcSens = c("ka", "k"))
+  .mB <- rxode2(paste(c("d/dt(b1) = -kb*b1", sprintf("d/dt(b%d) = kb*b%d - kb*b%d", 2:10, 1:9, 2:10)), collapse = "\n"))
+
+  test_that("a shape left installed does not act on a plain model another solve integrates", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .ev <- et(amt = 100, cmt = "b6") |> et(c(1, 2, 4))
+    rxSolve(.mB, c(kb = 0.5), .ev, .setupOnly = 1L)
+    rxEventSensDeactivate()
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    # the dose reached b6 (state 6 of 10), still there in the last row
+    expect_gt(.ref[length(.ref) - 4L], 5)
+    # model A's shape (2 states, 2 parameters: compartments 2 to 5 are tangents) stays installed
+    expect_true(rxEventSensLoadModel(.mA))
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.got, .ref)
+    # a replace record (EVID 5) into b1 would zero the tangents' compartments 3 to 6 of a model the shape fits
+    .ev5 <- et(amt = 100, cmt = "b6") |> et(time = 0.5, amt = 7, evid = 5, cmt = "b1") |> et(c(1, 2, 4))
+    rxEventSensDeactivate()
+    rxSolve(.mB, c(kb = 0.5), .ev5, .setupOnly = 1L)
+    .ref5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    rxEventSensLoadModel(.mA)
+    .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.got5, .ref5)
+  })
+
+  test_that("a data dose into a tangent compartment of the shape's own model is not a dose", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .p <- c(ka = 1, k = 0.3)
+    .obs <- c(1, 2, 4)
+    # (a record naming the tangent of a1 along ka, by name: a compartment number past the model's is an extra one)
+    .evT <- data.frame(
+      time = c(0, 0, .obs),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 50, 0, 0, 0),
+      cmt = c("a1", "rx__sens_a1_BY_ka__", "a2", "a2", "a2")
+    )
+    .ev0 <- data.frame(time = c(0, .obs), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), cmt = c("a1", "a2", "a2", "a2"))
+    rxSolve(.mA, .p, .evT, .setupOnly = 1L)
+    rxEventSensLoadModel(.mA)
+    .withT <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    rxSolve(.mA, .p, .ev0, .setupOnly = 1L)
+    rxEventSensLoadModel(.mA)
+    .without <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    # the tangent states of the two solves agree: the record was not applied (rows: the first is the t = 0 dose record)
+    .n <- 6L
+    .m1 <- matrix(.withT, nrow = .n)
+    .m0 <- matrix(.without, nrow = .n)
+    expect_equal(.m1[, ncol(.m1)], .m0[, ncol(.m0)])
+  })
+
+  test_that("a data dose into a compartment number past the model names the user's number in the warning", {
+    .evN <- data.frame(time = c(0, 0, 1), evid = c(1, 1, 0), amt = c(100, 50, 0), cmt = c(1, 3, 2))
+    # the plain model has two compartments; the model with sensitivities has four more behind them
+    .mP <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2")
+    expect_warning(rxSolve(.mP, c(ka = 1, k = 0.3), .evN), "compartment 3 ignored")
+    expect_warning(rxSolve(.mA, c(ka = 1, k = 0.3), .evN), "compartment 3 ignored")
+  })
+
+  test_that("rxSolve() ignores a data dose into a tangent compartment with a warning naming the compartment", {
+    .p <- c(ka = 1, k = 0.3)
+    .evT <- data.frame(
+      time = c(0, 0, 1, 2),
+      evid = c(1, 1, 0, 0),
+      amt = c(100, 50, 0, 0),
+      cmt = c("a1", "rx__sens_a1_BY_ka__", "a2", "a2")
+    )
+    .ev0 <- .evT[-2, ]
+    expect_warning(.rT <- as.data.frame(rxSolve(.mA, .p, .evT)), "compartment 3 ignored")
+    .r0 <- as.data.frame(rxSolve(.mA, .p, .ev0))
+    expect_equal(
+      .rT[, c("a1", "a2", grep("^rx__sens", names(.rT), value = TRUE))],
+      .r0[, c("a1", "a2", grep("^rx__sens", names(.r0), value = TRUE))]
+    )
+  })
+})
