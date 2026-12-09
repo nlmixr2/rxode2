@@ -477,4 +477,30 @@ rxTest({
       expect_equal(.o$grad[[1]][[1]][1, ], .b$grad[[1]][[1]][.i, ], tolerance = 1e-10)
     }
   })
+
+  test_that("an all-zero seed set gives a zero gradient, without a warning (no state is active)", {
+    .S <- .setup(.mods$oral)
+    .ev <- .mkev(.evs$bolus)
+    .z <- lapply(1:2, function(k) {
+      lapply(seq_len(.nsub), function(i) matrix(0, length(.obs), .S$x$ns))
+    })
+    expect_no_warning(
+      .r <- .rxAdjointSeeded(
+        .S$m,
+        .S$md$p,
+        .ev,
+        NULL,
+        .S$x$np,
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        passes = list(.z),
+        jac = .S$jl
+      )
+    )
+    expect_identical(.r$ok, rep(1L, .nsub))
+    for (.k in 1:2) {
+      expect_identical(.r$grad[[1]][[.k]], matrix(0, .nsub, .S$x$np))
+    }
+  })
 })
