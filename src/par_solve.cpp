@@ -4023,6 +4023,17 @@ static thread_local int    _adjSSinfCmt = -1;
 // IC using this interval; the rk4s framework uses its own event-derived _ssPend*).
 // 0 = no bolus ss this window.  Dose Jacobian is I, so only the period is needed.
 static thread_local double _adjSSbolusIi = 0.0;
+// a LAGGED ss bolus (modeled alag): the lag modulo ii (the record's state is the periodic solution before the dose, which arrives
+// that long after the record); -1 without a lag
+static thread_local double _adjSSbolusLag = -1.0;
+// the ss dose being handled is an ss = 2 (superposition) one: the state after it is the state before plus the added regimen's steady
+// state (published in _adjSS2peak), which is what the backward fill differentiates
+static thread_local int _adjSSdo2 = 0;
+// a LAGGED ss infusion: the lag modulo ii (the record's state is the periodic one before the lagged start); -1 without a lag
+static thread_local double _adjSSinfLag = -1.0;
+static thread_local std::vector<double> _adjSS2peak;   // (declared here for the snapshot below; documented at its uses)
+// what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
+static thread_local std::vector<double> _adjSS2add;
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -4049,6 +4060,9 @@ static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in
 // the snapshot, not the live (reset) value, in the backward sweep.
 static thread_local int    _lsSsKind = 0;      // 0 none, 1 finite-infusion monodromy, 2 continuous
 static thread_local double _lsSsBolusIi = 0.0;
+static thread_local double _lsSsBolusLag = -1.0;   // _adjSSbolusLag of the snapshot
+static thread_local double _lsSsInfLag = -1.0;     // _adjSSinfLag of the snapshot
+static thread_local int    _lsSsIs2 = 0;           // the snapshot is of an ss = 2 dose: its state is the added regimen's steady state
 static thread_local int    _lsSsCmt = -1;
 static thread_local double _lsSsDur = 0.0, _lsSsDur2 = 0.0, _lsSsRate = 0.0, _lsSsRate2 = 0.0;
 static thread_local double _lsSsT = 0.0;       // time the snapshot's steady state was established
@@ -4057,6 +4071,8 @@ static thread_local int    _lsSsNi = 2;        // ... and the newind the ss solv
 static thread_local int    _lsSsFixed = 0;     // _adjSSinfFixed / _adjSSinfFixW of the snapshot
 static thread_local double _lsSsFixW = 0.0;
 static thread_local double _lsSsFixW2 = 0.0;
+static thread_local int    _lsSsMdl = 0;       // modeled rate (1) / dur (2) ss infusion: _adjSSinfModeled, amounts
+static thread_local double _lsSsMdlAmt = 0.0, _lsSsMdlAmtRaw = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
@@ -4083,7 +4099,6 @@ static thread_local int    _adjSS2 = 0;
 // += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
-static thread_local std::vector<double> _adjSS2peak;
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -4886,7 +4901,7 @@ void handleSS(int *neq,
               void *ctx) {
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
-  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
+  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
   int j;
@@ -4933,7 +4948,7 @@ void handleSS(int *neq,
     }
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
-      doSS2=1;
+      doSS2=1; _adjSSdo2 = 1;
     } else if (ind->wh0 == EVID0_SSINF) {
       doSSinf=1;
     }
