@@ -30,8 +30,26 @@ rxTest({
   .check <- function(base, dirs, ev, p, cs, tobs, kind = "bolus", multi = FALSE) {
     .z <- .zText(base, dirs, kind)
     .st <- rxModelVars(rxode2(.z$txt))$state
-    .sz <- as.data.frame(rxSolve(rxode2(.z$txt), p, ev, atol = 1e-13, rtol = 1e-13))
-    .sj <- as.data.frame(rxSolve(.z$mj, p, ev, atol = 1e-13, rtol = 1e-13))
+    .sz <- as.data.frame(rxSolve(
+      rxode2(.z$txt),
+      p,
+      ev,
+      atol = 1e-13,
+      rtol = 1e-13,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 100000L
+    ))
+    .sj <- as.data.frame(rxSolve(
+      .z$mj,
+      p,
+      ev,
+      atol = 1e-13,
+      rtol = 1e-13,
+      ssAtol = 1e-13,
+      ssRtol = 1e-13,
+      maxSS = 100000L
+    ))
     for (.k in dirs) {
       for (.j in rxModelVars(.z$mj)$state[!startsWith(rxModelVars(.z$mj)$state, "rx__sens_")]) {
         expect_equal(
@@ -47,13 +65,34 @@ rxTest({
     set.seed(11)
     .no <- length(tobs)
     .cov <- list(list(matrix(stats::rnorm(.no * length(.st)), .no, length(.st))))
-    .r <- rxSolveAdjointSeeded(.z$txt, .ev, p, cs, .cov, method = "liblsodaadj", atol = 1e-11, rtol = 1e-11)
+    .r <- rxSolveAdjointSeeded(
+      .z$txt,
+      .ev,
+      p,
+      cs,
+      .cov,
+      method = "liblsodaadj",
+      atol = 1e-11,
+      rtol = 1e-11,
+      ssAtol = 1e-11,
+      ssRtol = 1e-11,
+      maxSS = 100000L
+    )
     expect_equal(.r$ok, 1L)
     .x <- .rxAdjointExpand(.z$txt, cs, slots = FALSE)
     .m <- rxode2(.x$text)
     .st <- rxModelVars(.m)$state[seq_along(.st)]
     .Y <- function(q) {
-      .s <- as.data.frame(rxSolve(.m, q, ev, atol = 1e-13, rtol = 1e-13))
+      .s <- as.data.frame(rxSolve(
+        .m,
+        q,
+        ev,
+        atol = 1e-13,
+        rtol = 1e-13,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 100000L
+      ))
       as.matrix(.s[.s$time %in% tobs, .st])
     }
     .fd <- vapply(
@@ -211,6 +250,44 @@ rxTest({
     .d2 <- .t2[.t2$EVID >= 100, c("TIME", "EVID", "AMT", "CMT")]
     expect_gt(nrow(.d1), 2L)
     expect_equal(.d2, .d1, ignore_attr = TRUE)
+  })
+
+  test_that("an eta in the bioavailability or lag of a steady-state bolus: the tangent's copies are dosed in the same ss cycle", {
+    .t <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
+    .b <- paste0(.oral, "\nf(depot) <- expit(tF + eta.F)")
+    .check(
+      .b,
+      "eta.F",
+      et(amt = 100, cmt = "depot", ii = 24, ss = 1) |> et(.t),
+      .pOral,
+      c("tka", "tcl", "tF", "eta.F"),
+      .t,
+      multi = TRUE
+    )
+    .l <- paste0(.oral, "\nalag(depot) <- exp(tlag + eta.lag)")
+    .check(
+      .l,
+      "eta.lag",
+      et(amt = 100, cmt = "depot", ii = 24, ss = 1) |> et(.t),
+      .pOral,
+      c("tka", "tlag", "eta.lag"),
+      .t,
+      multi = TRUE
+    )
+    .fl <- paste0(.oral, "\nf(depot) <- expit(tF + eta.F)\nalag(depot) <- exp(tlag + eta.lag)")
+    .check(
+      .fl,
+      c("eta.F", "eta.lag"),
+      et(amt = 100, cmt = "depot", ii = 24, ss = 1) |> et(.t),
+      .pOral,
+      c("tka", "tF", "tlag", "eta.F", "eta.lag"),
+      .t
+    )
+    # ss = 2 and a lag over ii
+    .t2 <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .ev2 <- et(amt = 50, cmt = "depot") |> et(time = 6, amt = 100, cmt = "depot", ii = 24, ss = 2) |> et(.t2)
+    .check(.b, "eta.F", .ev2, .pOral, c("tka", "tcl", "tF", "eta.F"), .t2)
+    .check(.fl, c("eta.F", "eta.lag"), .ev2, .pOral, c("tka", "tF", "tlag", "eta.F", "eta.lag"), .t2)
   })
 
   test_that("no eta in f() or alag() adds nothing; the uncovered cases say why", {
