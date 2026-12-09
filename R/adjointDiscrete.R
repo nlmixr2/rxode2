@@ -1732,7 +1732,8 @@
 #'   tangent gets the bolus `A F_k` at the moving stop; liblsodaadj only), `etaFRateDur` (an eta in `f()` of a modeled-rate or
 #'   modeled-duration infusion, alone or together with an eta in the rate or duration; liblsodaadj only), `lagSsInfOneStep` (a
 #'   steady-state infusion into a compartment with a modeled `alag()`, one-step methods), `ss2LagOneStep` (an ss = 2 bolus with a
-#'   modeled `alag()`, and with a modeled `f()`, one-step methods)
+#'   modeled `alag()`, and with a modeled `f()`, one-step methods), `tangentCopiesOneStep` (the tangent copies of a moving infusion window: net-zero, stop-only
+#'   and over the source's window, and the grouped ss infusion on `dop853s`; one-step methods)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -1747,7 +1748,8 @@
     etaFixedRateF = TRUE,
     etaFRateDur = TRUE,
     lagSsInfOneStep = TRUE,
-    ss2LagOneStep = TRUE
+    ss2LagOneStep = TRUE,
+    tangentCopiesOneStep = TRUE
   )
 }
 

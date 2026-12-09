@@ -708,14 +708,7 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
   return ret;
 }
 
-// window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
-static inline double lsFOnlyD0(rx_solving_options_ind *ind, int r) {
-  int s = -1, e = -1, rec = r;
-  double amt = getDose(ind, r);
-  handleInfusionGetStartOfInfusionIndex(&s, &e, &amt, &rec, &rx_global, &op_global, ind);
-  if (s < 0 || s >= ind->ndoses || e < 0 || e >= ind->ndoses) return 0.0;
-  return getAllTimes(ind, ind->idose[e]) - getAllTimes(ind, ind->idose[s]);
-}
+static inline double lsFOnlyD0(rx_solving_options_ind *ind, int r) { return rk4sFOnlyD0(ind, r); }
 
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,

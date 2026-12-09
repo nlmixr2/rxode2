@@ -24,7 +24,19 @@ rxTest({
   .pOral <- c(tka = 0.1, tcl = -1, tv = 1, tq = -0.5, tF = 0.3, tlag = -1, eta.F = 0.2, eta.lag = 0.1)
 
   # forward tangents == rxode2's own sensitivities; the seeded gradient == 4th order central differences
-  .check <- function(base, dirs, ev, p, cs, tobs, kind = "bolus", multi = FALSE, ftol = 1e-9, fwdTan = TRUE) {
+  .check <- function(
+    base,
+    dirs,
+    ev,
+    p,
+    cs,
+    tobs,
+    kind = "bolus",
+    multi = FALSE,
+    ftol = 1e-9,
+    fwdTan = TRUE,
+    method = "liblsodaadj"
+  ) {
     .z <- .zText(base, dirs, kind)
     .st <- rxModelVars(rxode2(.z$txt))$state
     .sz <- as.data.frame(rxSolve(
@@ -68,7 +80,7 @@ rxTest({
       p,
       cs,
       .cov,
-      method = "liblsodaadj",
+      method = method,
       atol = 1e-11,
       rtol = 1e-11,
       ssAtol = 1e-11,
@@ -125,7 +137,7 @@ rxTest({
         p,
         cs,
         list(.cv),
-        method = "liblsodaadj",
+        method = method,
         cores = 1L,
         atol = 1e-11,
         rtol = 1e-11
@@ -136,7 +148,7 @@ rxTest({
         p,
         cs,
         list(.cv),
-        method = "liblsodaadj",
+        method = method,
         cores = 4L,
         atol = 1e-11,
         rtol = 1e-11
@@ -391,6 +403,57 @@ rxTest({
       # (a modeled bioavailability of an ss = 2 bolus without a lag: the period was recorded with the raw amount and S2 had no dF term)
       .S <- .mk4("\nf(depot) = expit(tF)", c(names(.p04), "tF"), c(.p04, tF = 0.4), stiff = .st)
       .check4(.S, .ev, active = "tF", method = .m, tol = .tl)
+    }
+  })
+
+  # the one-step methods (dop853s, ros4s) for the tangent cases: net-zero copies (an eta in a modeled rate or duration), the stop-only bolus
+  # of a fixed-rate window, the copies over the source's window; the grouped ss infusion
+  test_that("one-step methods: the tangent copies of a moving infusion window", {
+    .t <- c(0.5, 1, 2, 2.9, 4, 6.5, 7, 8.3, 12, 14.5, 17, 24)
+    for (.m in c("dop853s", "ros4s")) {
+      .evR <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
+      .check(.infR, "eta.r", .evR, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion", method = .m)
+      .ev <- et(amt = 100, cmt = "cent", rate = 40) |>
+        et(amt = 50, time = 6, cmt = "cent", rate = 30, addl = 1, ii = 8) |>
+        et(.t)
+      .check(.infF, "eta.F", .ev, .pF, c("tcl", "tv", "tF", "eta.F"), .t, kind = "infusion", method = .m)
+      .tS <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
+      # (a modeled rate / duration at a steady state is not covered by the stiff drivers: they refuse it, with or without the copies)
+      if (.m == "dop853s") {
+        .check(
+          .infR,
+          "eta.r",
+          et(amt = 100, cmt = "cent", rate = -1, ii = 24, ss = 1) |> et(.tS),
+          .pR,
+          c("tcl", "tv", "trate", "eta.r"),
+          .tS,
+          kind = "infusion",
+          method = .m
+        )
+      }
+      if (.m == "dop853s") {
+        .check(
+          .infD,
+          "eta.d",
+          et(amt = 100, cmt = "cent", rate = -2, ii = 12, ss = 1) |> et(.tS[.tS < 12]),
+          .pR,
+          c("tcl", "tv", "tdur", "eta.d"),
+          .tS[.tS < 12],
+          kind = "infusion",
+          method = .m
+        )
+      }
+      .check(.infFR, "eta.F", .evR, .pFR, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", method = .m)
+      .check(
+        .infFR,
+        c("eta.F", "eta.r"),
+        .evR,
+        .pFR,
+        c("tcl", "tv", "tF", "trate", "eta.F", "eta.r"),
+        .t,
+        kind = "infusion",
+        method = .m
+      )
     }
   })
 })
