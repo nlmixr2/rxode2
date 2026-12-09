@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <vector>
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "tte.h"
 #include "tteState.h"
 
@@ -71,7 +72,7 @@ static void rxTteAlloc(rx_solve *rx) {
   if (n == 0) n = rx->nsub;
   if (_rxTteNsub == n && _rxTteSt.size() == (size_t)n * _rxTteEps.size()) return;
   _rxTteSt.assign((size_t)n * _rxTteEps.size(), rxTteState());
-  _rxTteRec.assign(n, rxTteRecords());
+  rxMemAssign(tteRecords, _rxTteRec, n, rxTteRecords());
   _rxTteNsub = n;
 }
 
@@ -82,9 +83,9 @@ static void rxTteOwnRecords(rx_solving_options_ind *ind, int subj) {
   rxTteRecords &r = _rxTteRec[subj];
   int n = ind->n_all_times;
   if (!r.kept) {
-    r.dv0.assign(ind->dv, ind->dv + n);
-    r.at0.assign(ind->all_times, ind->all_times + n);
-    r.evid0.assign(ind->evid, ind->evid + n);
+    rxMemAssign(tteRecords, r.dv0, ind->dv, ind->dv + n);
+    rxMemAssign(tteRecords, r.at0, ind->all_times, ind->all_times + n);
+    rxMemAssign(tteRecords, r.evid0, ind->evid, ind->evid + n);
     r.kept = true;
   }
   r.dv = r.dv0;
