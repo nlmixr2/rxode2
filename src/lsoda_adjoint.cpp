@@ -1532,6 +1532,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsSsRec.ni = _lsSsNi; lsSsRec.ssT = _lsSsT; lsSsRec.ssIdx = _lsSsIdx;   // the ss solve's newind and clock
     rk4sNewindScope _ni(ind, lsSsRec);
     // the dose of an ss bolus: the last one at that time sets the steady state
+    if (_lsSsBolusIi <= 0.0) {
+      // an ss infusion: one start per time.  Several (the copies of a split ss infusion, a tangent state's dose) would be ONE grouped
+      // regimen, which the period record does not dose together: stop instead of a wrong gradient
+      int nStart = 0;
+      for (int i = 0; i < ind->n_all_times; ++i) {
+        int ev = getEvid(ind, ind->ix[i]);
+        if (isObs(ev) || !isDose(ev) || fabs(ind->timeThread[ind->ix[i]] - _lsSsT) > 1e-8) continue;
+        int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+        if ((_wh0 == EVID0_SS || _wh0 == EVID0_SS0 || _wh0 == EVID0_SSINF) && _whI != 0 && getDose(ind, ind->ix[i]) > 0) ++nStart;
+      }
+      if (nStart > 1) {
+        rk4sRefuse(op, ind, nBase, np, sensOff, "several steady-state infusions of one time (a grouped regimen, e.g. the copies of a split dose) are not recorded together");
+        return;
+      }
+    }
     int ssBCmt = -1; double ssBAmt = 0.0;
     if (_lsSsBolusIi > 0.0) {
       for (int i = 0; i < ind->n_all_times; ++i) {
