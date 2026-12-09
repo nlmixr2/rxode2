@@ -1726,7 +1726,7 @@
 #'   `rate()` / `dur()` of the tangent block)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
-  c(ss2 = TRUE, lagSs = TRUE, lagAddl = TRUE, rateDurSs = TRUE, etaRateDur = FALSE)
+  c(ss2 = TRUE, lagSs = TRUE, lagAddl = TRUE, rateDurSs = TRUE, etaRateDur = TRUE)
 }
 
 #' Does an adjoint (`s`) solve method require the stiff analytic Jacobian?
