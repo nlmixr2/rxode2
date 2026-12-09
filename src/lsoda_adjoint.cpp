@@ -917,7 +917,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (c < 0 || c >= nBase || (_whI != EVIDF_INF_RATE && _whI != EVIDF_INF_DUR)) continue;
           double prev = (sg > 0 && (int)LSg[sg - 1].infRate.size() == nBase) ? LSg[sg - 1].infRate[c] : 0.0;
           double dR = Sg.infRate[c] - prev;
-          if (dR != 0.0) { if (Sg.lagRate.empty()) rxAdjAssign(Sg.lagRate, nBase, 0.0); Sg.lagRate[c] = dR; }
+          if (dR != 0.0) { if (Sg.lagRate.empty()) { rxAdjAssign(Sg.lagRate, nBase, 0.0); rxAdjAssign(Sg.lagRec, nBase, -1.0); } Sg.lagRate[c] = dR; }
         }
       }
     // a fixed-dur window still open when the solve ends (its stop lies past the
