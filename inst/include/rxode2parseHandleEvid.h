@@ -2649,10 +2649,11 @@ static inline int handle_evid(int evid, int neq,
     }
     return 0;
   }
-  // a dose into a sensitivity compartment of the installed event-sensitivity shape is not a dose of the
-  // model (the adjoint's tangent states are dosed by their own records, which a model with these
-  // compartments as its sensitivities must ignore, like a compartment it does not have)
-  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && _esDense(neq) && cmt >= _rxEsNState &&
+  // a DATA dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose
+  // of the model (the adjoint's tangent states are dosed by their own records, which a model with these
+  // compartments as its sensitivities must ignore, like a compartment it does not have).  The doses the
+  // solver pushes itself (ind->idx < 0: the delay(tau) jump of a sensitivity) are the engine's own and stay.
+  if (cmt >= neq || (_rxEsActive && _rxEsNParam > 0 && ind->idx >= 0 && _esDense(neq) && cmt >= _rxEsNState &&
                      cmt < _rxEsNState * (1 + _rxEsNParam))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
