@@ -928,11 +928,13 @@ static t_dydt_lsoda_dum dydt_lsoda_dum_global = NULL;
 static thread_local t_dydt rxDydtSwap = NULL;
 static thread_local t_dydt_lsoda_dum rxDydtLsodaSwap = NULL;
 static thread_local int rxDydtSwapDepth = 0;
+static thread_local t_dydt_liblsoda rxDydtLlsSwap = NULL;   // the liblsoda-style right-hand side of the model ind_solve() solves, when not the installed one
 static std::atomic<int> rxDydtSwapN(0);
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
+  rxDydtLlsSwap = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -1680,6 +1682,14 @@ extern "C" SEXP _rxode2_eventSensShapeRestore(SEXP buf) {
 t_update_inis update_inis = NULL;
 
 t_dydt_liblsoda dydt_liblsoda = NULL;
+
+// The liblsoda-style right-hand side of the model this thread is solving: ind_solve() sets it to the
+// model it was given when that is not the installed one (a pool of models, as in nlmixr2est), so
+// a solver that reaches the right-hand side through a trampoline (CVODE) integrates its own model
+// and not the one loaded last.
+static inline t_dydt_liblsoda rxCurDydtLiblsoda(void) {
+  return rxDydtLlsSwap != NULL ? rxDydtLlsSwap : dydt_liblsoda;
+}
 
 t_jdum_lsoda jdum_lsoda = NULL;
 
@@ -6107,6 +6117,15 @@ extern "C" void ind_indLin(rx_solve *rx,
   // and skip it under a team.  `getRxThreadId() >= 0` is the external driver's
   // own signal, and is what `omp_in_parallel()` cannot see: rxode2's statically
   // linked libgomp does not know about another DLL's team.
+  if (rxDydtLlsSwap != NULL) {
+    // a PEER model (ind_solve() with the functions of a model that is not the installed one): indLin reads the
+    // installed model's matrix-exponential functions and linearization descriptor, which are not the peer's, and
+    // would return the installed model's solution (or none) as if it were the peer's.  Declined.
+    rx_solving_options_ind *indP = &(rx->subjects[solveid]);
+    indP->err |= rxErrIndLinCode;
+    indP->rc[0] = -1;
+    return;
+  }
 #ifdef _OPENMP
   if (getRxThreadId() < 0 && !omp_in_parallel()) assignFuns();
 #else
@@ -8255,7 +8274,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return dydt_liblsoda(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, y, ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
@@ -10210,7 +10229,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_cvodesadj(rx, cid, c_dydt, u_inis);
         break;
       case 202: // liblsodaadj -- exact discrete adjoint of liblsoda's multistep map
-        ind_liblsodaadj(rx, cid, c_dydt, u_inis);
+        ind_liblsodaadj(rx, cid, dydt_lls, c_dydt, u_inis);
         break;
       case 208: // abs -- discrete-adjoint Adams-Bashforth
         ind_ab_adj(rx, cid, c_dydt, u_inis);
@@ -10388,6 +10407,8 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   // never inherits the outer call's model.
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
+  t_dydt_liblsoda prevLls = rxDydtLlsSwap;
+  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
   bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
                 dydt_lsoda != dydt_lsoda_dum_global);
@@ -10405,6 +10426,7 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtSwap = prevDydt;
     rxDydtLsodaSwap = prevLsoda;
   }
+  rxDydtLlsSwap = prevLls;
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);

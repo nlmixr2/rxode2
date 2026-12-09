@@ -220,7 +220,10 @@ bool rkContSeeded(void);
 // solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
 static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
 // the methods whose seeded engine reverses an expansion without output slots
-static inline bool rxAdjEngineSlotless(int method) { return rxAdjContSolve(method); }
+// (a seeded solve: the continuous engine, and every discrete method but the Adams-Bashforth and CVODES ones)
+static inline bool rxAdjEngineSlotless(int method) {
+  return rxAdjContSolve(method) || (method >= 200 && method != 208 && method != 221 && rkContSeeded());
+}
 // the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
 // a seeded continuous-adjoint solve
 static inline bool rxAdjLayoutMethod(int method) {
@@ -1973,6 +1976,12 @@ extern "C" int rxode2OpNumLinCarry(rx_solving_options *op) {
 
 extern "C" int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind) {
   return &ind->linCmtCarryRow;
+}
+
+// the subject's evaluated initial amounts of the linCmt() blocks (pointer-table slot 121, read by
+// rxode2lincmt: its host.c LC_RXODE2_PTR_IND_LIN_CMT_INI)
+extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
+  return ind->linCmtIni;
 }
 
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
@@ -10175,9 +10184,9 @@ static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why) {
 
 // No output slots (.rxAdjointExpand(slots = FALSE)): only the seeded sweep
 // (.rxAdjointSeeded()) reads it; np from the F_p block, or -1 (refused) for the
-// adjoints that are not rk4s sweeps
+// adjoints with no seeded sweep
 static int rxAdjSlotlessNp(int method, CharacterVector &lhs, int *why) {
-  if (method == 202 || method == 208 || method == 221) {
+  if (method == 208 || method == 221) {
     if (why) *why = 3;
     return -1;
   }
