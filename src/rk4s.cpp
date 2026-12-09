@@ -9690,49 +9690,25 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // companion-only block form: the sets whose every block carries costate go through one pass per stage together
   // (sets innermost: the pattern, the value slots and the loop control are read once for all of them); same
   // operations in the same order per set as the single-set pass, so the results are identical
-  std::vector<double> spY, spKB, spAB, spMU;
+  std::vector<double> spY, spY0, spKB, spAB, spMU;
+  std::vector<const double *> spJvP(sN);
   auto stepSpSets = [&](size_t n, int F, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
-    const int bn = blk.n, nb = blk.nb;
     const double h = rec.h[n];
     const size_t N = (size_t)nBase, Nf = N * F;
-    spY.resize(Nf); spKB.resize((size_t)sN * Nf); spAB.resize(Nf); spMU.resize((size_t)np * F);
+    spY.resize(Nf); spY0.resize(Nf); spKB.resize(Nf); spAB.resize((size_t)sN * Nf); spMU.resize((size_t)np * F);
     for (int k = 0; k < F; ++k) {
       const double *lam = lamS[k]->data(), *mu = muS[k]->data();
       for (size_t j = 0; j < N; ++j) spY[j * F + k] = lam[j];
-      for (int i = 0; i < sN; ++i) { double *kb = &spKB[(size_t)i * Nf]; for (size_t j = 0; j < N; ++j) kb[j * F + k] = h * T.b[i] * lam[j]; }
       for (int p = 0; p < np; ++p) spMU[(size_t)p * F + k] = mu[p];
     }
-    for (int i = sN - 1; i >= 0; --i) {
-      const double *Jv = &JVs[i][n * nJ];
-      double *kb = &spKB[(size_t)i * Nf], *ab = spAB.data(), *Y = spY.data(), *MU = spMU.data();
-      for (size_t j = 0; j < Nf; ++j) ab[j] = 0.0;
-      for (size_t t = 0; t < spP.fxA.size(); ++t) {
-        const int a = spP.fxA[t], j = spP.fxJ[t]; const double v = Jv[spP.fxK[t]];
-        for (int b = 0; b < nb; ++b) { double *d = ab + ((size_t)b * bn + j) * F; const double *sr = kb + ((size_t)b * bn + a) * F; for (int k = 0; k < F; ++k) d[k] += v * sr[k]; }
-      }
-      for (size_t t = 0; t < spP.cpRow.size(); ++t) {
-        const double v = Jv[spP.cpK[t]]; double *d = ab + (size_t)spP.cpJ[t] * F; const double *sr = kb + (size_t)spP.cpRow[t] * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-      }
-      for (size_t t = 0; t < spP.fpRow.size(); ++t) {
-        const double v = Jv[spP.fpK[t]]; double *d = MU + (size_t)spP.fpP[t] * F; const double *sr = kb + (size_t)spP.fpRow[t] * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-      }
-      for (size_t j = 0; j < Nf; ++j) Y[j] += ab[j];
-      for (int js = 0; js < i; ++js) {
-        const double aij = T.A[i * sN + js];
-        if (aij == 0.0) continue;
-        const double c = h * aij; double *d = &spKB[(size_t)js * Nf];
-        for (size_t j = 0; j < Nf; ++j) d[j] += c * ab[j];
-      }
-    }
+    for (int i = 0; i < sN; ++i) spJvP[i] = &JVs[i][n * nJ];
+    rk4sSpSets(spP, sN, T.A, T.b, h, spJvP.data(), F, spY.data(), spMU.data(), spY0.data(), spAB.data(), spKB.data());
     for (int k = 0; k < F; ++k) {
       double *lam = lamS[k]->data(), *mu = muS[k]->data();
       for (size_t j = 0; j < N; ++j) lam[j] = spY[j * F + k];
       for (int p = 0; p < np; ++p) mu[p] = spMU[(size_t)p * F + k];
       postStep(n, *lamS[k], *muS[k]);
     }
-    (void)bn;
   };
   // block form: S sets through one step; a set (or block) with zero costate does no work
   auto stepBlk = [&](size_t n, int S, std::vector<double> *const *lamS, std::vector<double> *const *muS) {
