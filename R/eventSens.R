@@ -961,6 +961,33 @@
   )
 }
 
+#' Refuse an ODE that reads a linCmt() amount in a sensitivity model
+#'
+#' With sensitivities the linCmt() amounts an ODE reads (`central` in
+#' `d/dt(eff) <- ke0 * (central / v - eff)`) become raw `linCmtB()` reads.
+#' That read is emitted before the `linCmtB()` value call of the row, so it
+#' reads memory the solve has not filled yet (a crash in `rxSolve()`), and the
+#' amount it would read is frozen over the interval anyway.  Stop at build
+#' time instead.
+#'
+#' @param mv model variables of the model about to be compiled
+#' @return `NULL`, invisibly; an error for an unsupported model
+#' @noRd
+.rxLinCmtOdeReadCheck <- function(mv) {
+  .lines <- gsub("[[:space:]]", "", strsplit(rxNorm(mv), "\n")[[1]])
+  .lines <- .lines[startsWith(.lines, "d/dt(")]
+  .raw <- "linCmtB\\(rx__PTR__,t,[^,]+,[^,]+,[^,]+,[0-9]+,-2,"
+  if (!any(grepl(.raw, .lines))) {
+    return(invisible(NULL))
+  }
+  stop(
+    "an ODE that reads a linCmt() amount (depot, central, ...) is not ",
+    "supported with sensitivities (calcSens= or linCmtSens=\"linCmtB\"); ",
+    "convert the model with linToOde() first (nlmixr2est does this for fits)",
+    call. = FALSE
+  )
+}
+
 #' Free symbols of a dosing expression in symengine (SE-mangled) names
 #'
 #' `map$sensParams` are SE-mangled names (e.g. `ETA_3_`); `all.vars()` of the
