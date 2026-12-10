@@ -6,8 +6,7 @@
 
 test_that("every slot of the pointer table keeps its index and name, and the table only appends", {
   # Index 0 first.  Append the name of a new slot at the end; never edit or move
-  # a name.  Slots 0 to 82 are in rxode2 5.1.4, 83 to 91 in 5.1.6 and 92 to 98
-  # in 5.1.7, the last release.
+  # a name.  Slots 0 to 98 are in rxode2 5.1.8, the last release.
   .slots <- c(
     "rxode2rxRmvnSEXP",
     "rxode2rxParProgress",
@@ -149,18 +148,52 @@ test_that("every slot of the pointer table keeps its index and name, and the tab
   .live <- names(.rxode2ptrs())
   expect_false(anyDuplicated(.live) > 0L)
   expect_identical(.live, .slots)
+  expect_true(all(vapply(.rxode2ptrs(), typeof, character(1)) == "externalptr"))
 })
 
-test_that("the installed header reads every slot of the table, each exactly once", {
+test_that("the installed header feeds each slot of the table to the variable it is named for", {
   .hdr <- system.file("include", "rxode2ptr.h", package = "rxode2")
   expect_true(nzchar(.hdr), info = "rxode2ptr.h was not found")
-  .txt <- readLines(.hdr, warn = FALSE)
-  .txt <- .txt[!grepl("^[[:space:]]*//", .txt)]
+  .code <- paste(readLines(.hdr, warn = FALSE), collapse = "\n")
+  .code <- gsub("(?s)/\\*.*?\\*/", "", .code, perl = TRUE)
+  .lines <- sub("//.*$", "", strsplit(.code, "\n", fixed = TRUE)[[1L]])
   # `x = (x_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 103));`, behind a guard on the
   # table's length for the slots appended after the first release
-  .reads <- unlist(regmatches(.txt, gregexpr("VECTOR_ELT\\(p, [0-9]+\\)", .txt)))
-  .index <- as.integer(sub("^VECTOR_ELT\\(p, ([0-9]+)\\)$", "\\1", .reads))
-  expect_gte(length(.index), 1L)
-  expect_false(anyDuplicated(.index) > 0L)
-  expect_identical(sort(.index), seq_along(.rxode2ptrs()) - 1L)
+  .reads <- regmatches(
+    .lines,
+    regexec(
+      paste0(
+        "([[:alnum:]_]+)[[:space:]]*=[[:space:]]*\\([[:alnum:]_]+\\)[[:space:]]*",
+        "R_ExternalPtrAddrFn\\(VECTOR_ELT\\(p, ([0-9]+)\\)\\)"
+      ),
+      .lines
+    )
+  )
+  .reads <- .reads[lengths(.reads) == 3L]
+  .variable <- vapply(.reads, `[`, character(1), 2L)
+  .slot <- as.integer(vapply(.reads, `[`, character(1), 3L))
+  .name <- names(.rxode2ptrs())
+  # every index of the table is read, once
+  expect_false(anyDuplicated(.slot) > 0L)
+  expect_identical(sort(.slot), seq_along(.name) - 1L)
+  # A slot's name is its variable's, with or without the "rxode2" prefix, except
+  # for these, which are listed by name: two slots carry a label that is not the
+  # variable they feed, and the rest only spell it differently.
+  .differs <- c(
+    rxode2rxRmvnSEXP = "_rxode2_rxRmvnSEXP_",
+    rxode2rxParProgress = "par_progress",
+    rxode2indSolve = "ind_solve",
+    getSolvingOptionsInd = "getSolvingOptions",
+    rxode2getUpdateInis = "getSolvingOptionsInd",
+    rxode2_par_solve = "par_solve",
+    rxode2rxRmvtSEXP = "_rxode2_rxRmvtSEXP_"
+  )
+  expect_true(all(names(.differs) %in% .name))
+  .expected <- .name[.slot + 1L]
+  .ok <- ifelse(
+    .expected %in% names(.differs),
+    .variable == .differs[.expected],
+    .variable == .expected | .variable == sub("^rxode2", "", .expected)
+  )
+  expect_identical(.expected[!.ok], character(0))
 })
