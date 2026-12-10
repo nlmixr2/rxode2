@@ -904,9 +904,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 132, rxode2AdjVjpKernelSetPtr);   // unused downstream (set through .Call)
   SET_VECTOR_ELT(ret, 133, rxode2AdjKeepPtr);
   SET_VECTOR_ELT(ret, 134, rxode2AdjSeedSetPtr);
-  SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
-  SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
-  SET_VECTOR_ELT(ret, 137, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, 135, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, 136, rxode2AdjJac2SetPtr);
+  SET_VECTOR_ELT(ret, 137, rxode2AdjKnownRowsPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1052,9 +1052,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 132, Rf_mkChar("rxode2AdjVjpKernelSet"));
   SET_STRING_ELT(retN, 133, Rf_mkChar("rxode2AdjKeep"));
   SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjSeedSet"));
-  SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
-  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
-  SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjJacSet"));
+  SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJacSet"));
+  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjJac2Set"));
+  SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjKnownRows"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
