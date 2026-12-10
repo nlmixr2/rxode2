@@ -27,6 +27,10 @@ struct lsoda_common_t {
 	   stale hook onto a following non-adjoint subject. */
 	void (*adjInit)(struct lsoda_context_t *ctx);
 	void (*adjPush)(struct lsoda_context_t *ctx);
+	/* the corrector as executed: adjIter at every function evaluation of a corrector pass (m = 0: a new
+	   corrector, y the predicted state; m > 0: iterate m), adjPrja before P is rebuilt at y */
+	void (*adjIter)(struct lsoda_context_t *ctx, const double *y, int m);
+	void (*adjPrja)(struct lsoda_context_t *ctx, const double *y);
 	/* delay() history: called after every accepted step, like adjPush; set
 	   per subject in ind_liblsoda0 (NULL = off). */
 	void (*stepPush)(struct lsoda_context_t *ctx);
@@ -59,5 +63,6 @@ struct lsoda_common_t {
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
+	int      blkn; /* n of the block solve in use (0: dense), set by prja */
 };
 #define _rxC(x) (ctx->common->x)
