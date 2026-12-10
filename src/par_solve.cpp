@@ -8401,7 +8401,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   ind->delayWarmed = 0;
   ctx = rxGenericCtxInit(op, ind, neq, xp);
   if (ctx == NULL && rxBaseMethod(op) == 21 && op->stiff2 <= 0 &&
-      op->neq > op->numLin + op->numLinSens + op->numLinCarry) {
+      eff > op->numLin + op->numLinSens + op->numLinCarry) {
     ind->rc[0] = -2019;
     rxSolverFail(ind);
     return;
