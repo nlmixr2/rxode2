@@ -69,7 +69,8 @@ used for the sets without pairs.}
 Hessian over the leading \code{hess} states): the pair set's stages whose
 costate is zero beyond those states use it.}
 
-\item{jac}{list(model, row, col): the Jacobian companion (\code{jacComp}), the small-block reversal of \code{"liblsodaadj"}}
+\item{jac}{list(model, row, col, val, h2): the Jacobian companion (\code{jacComp}), the small-block reversal of
+\code{"liblsodaadj"}}
 
 \item{check}{list(tan, par): the a-posteriori check of the \code{"liblsodaadj"} reversal.  \code{tan} is an nEta x nBase
 integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
