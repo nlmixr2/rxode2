@@ -1283,12 +1283,13 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else if (show_ode == ode_ini){
       if (foundF0){
         for (i = 0; i < tb.de.n; i++) {
-          // A compartment declared only by cmt() (idu == 0, eg. the cmt(Cc)
+          // A compartment declared only by cmt() (idu == 0, e.g. the cmt(Cc)
           // of a model with an observable endpoint) is not a state: the state
           // vector holds op->neq values, and the extras are numbered after
-          // them.  Writing one runs past the subject's slot into the next
-          // subject's block of the shared solve buffer.  The state read at the
-          // top of this function skips them by the same test.
+          // them.  Writing one runs past the record's slot; on a subject's
+          // last record that is the previous subject's block of the shared
+          // solve buffer (subjects are laid out last-first).  The state read
+          // at the top of this function skips them by the same test.
           if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
           sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
