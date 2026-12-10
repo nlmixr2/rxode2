@@ -63,6 +63,10 @@
 #' @author Matthew L. Fidler
 .udfRegActivate <- function(regs) {
   .saved <- list()
+  # A name is saved before it is set, so one that fails part way is restored
+  # with the rest, and an error leaves none of this call's registrations.
+  .done <- FALSE
+  on.exit(if (!.done) .udfRegRestore(.saved), add = TRUE)
   for (.n in names(regs)) {
     .cur <- .udfRegGet(.n)
     .reg <- regs[[.n]]
@@ -77,6 +81,7 @@
     .saved[[.n]] <- .cur
     .udfRegSet(.n, .reg)
   }
+  .done <- TRUE
   .saved
 }
 
