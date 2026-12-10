@@ -50,8 +50,9 @@ struct lsAdjStep {
   int nIt = 0, pIdx = -1; bool chord = false;
   std::vector<double> it;
 };
-// P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild
-struct lsAdjP { double t, hl0; std::vector<double> y; };
+// P = I - hl0 J(t, y) as liblsoda built it (prja): the chord iteration's matrix until the next rebuild; with a
+// banded P (miter 5) also its dgbfa0 factors, since its grouped differences are not the band of the analytic J
+struct lsAdjP { double t, hl0; std::vector<double> y, abd; std::vector<int> ipvt; };
 // A segment is a maximal run of accepted steps between liblsoda re-initialisations.
 // liblsoda resets ctx->state=1 after every interior dose/reset, so the
 // Nordsieck history restarts at order 1 with a fresh (t0,y0,h0) at each event -- the
@@ -190,6 +191,13 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.meth   = _rxC(mused);     // method used in this (just-accepted) step
   s.seg    = T.segs.empty() ? 0 : (int)(T.segs.size() - 1);
   s.nIt = T.curN; s.chord = T.curMiter != 0; s.pIdx = (int)T.ps.size() - 1;
+  // the banded P this step's chord used is still the factored wm (every rebuild records a T.ps entry first)
+  if (T.passes && s.chord && T.curMiter == 5 && s.pIdx >= 0 && T.ps[s.pIdx].abd.empty() && ctx->neq == T.nbase) {
+    lsAdjP &P = T.ps[s.pIdx];
+    const double *wm = _rxC(wm)[1];
+    rxMemAssign(adjointSweep, P.abd, wm, wm + (size_t)(2 * T.bandMl + T.bandMu + 1) * ctx->neq);
+    rxMemAssign(adjointSweep, P.ipvt, _rxC(ipvt) + 1, _rxC(ipvt) + 1 + ctx->neq);
+  }
   rxMemAssign(adjointSweep, s.it, T.curIt.begin(), T.curIt.begin() + (size_t)T.curN * T.nbase);
   T.steps.push_back(std::move(s));
 }
@@ -1363,9 +1371,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (st.chord && st.pIdx != curP) {   // liblsoda's P of this step (the same for a run of steps)
       const lsAdjP &Ps = LSp[st.pIdx];
-      evalJ(Ps.t, Ps.y.data(), &fx, &fp);
-      if (lsBand) lsBandFactor(fx, Ps.hl0);
-      else {
+      if (lsBand && Ps.abd.size() == Pband.size()) {   // liblsoda's own factors
+        std::copy(Ps.abd.begin(), Ps.abd.end(), Pband.begin());
+        std::copy(Ps.ipvt.begin(), Ps.ipvt.end(), pivB.begin());
+      } else if (lsBand) {
+        evalJ(Ps.t, Ps.y.data(), &fx, &fp);
+        lsBandFactor(fx, Ps.hl0);
+      } else {
+        evalJ(Ps.t, Ps.y.data(), &fx, &fp);
         for (int i = 0; i < nBase; ++i) for (int b = 0; b < nBase; ++b) Pmat[(size_t)i * nBase + b] = (i == b ? 1.0 : 0.0) - Ps.hl0 * fx[i * nBase + b];
         luFactor(Pmat.data(), nBase, piv.data());
       }

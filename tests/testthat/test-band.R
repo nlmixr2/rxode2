@@ -108,4 +108,35 @@ rxTest({
     .adj <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj", band = c(0L, 1L))
     expect_equal(.adj[, .sc], .fwd[, .sc], tolerance = 1e-3)
   })
+
+  test_that("a seeded liblsodaadj sweep reverses liblsoda's banded chord matrix as executed (#2239)", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .x <- .rxAdjointExpand(.diffModel(20), c("D", "kel"), slots = FALSE)
+    .m <- rxode2(.x$text)
+    .nObs <- sum(as.data.frame(.ev)$evid == 0)
+    .cov <- withr::with_seed(1, list(list(matrix(rnorm(.nObs * .x$ns), .nObs, .x$ns))))
+    .run <- function(band, tol = 1e-8) {
+      suppressWarnings(.rxAdjointSeeded(
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = tol,
+        rtol = tol,
+        passes = list(.cov),
+        band = band
+      ))$grad[[1]][[1]]
+    }
+    .ref <- .run(FALSE, 1e-11)
+    # every step transposed corrector pass by pass (the debugging switch; its
+    # self-check report is dropped)
+    withr::local_envvar(RX_LSADJ_SELFCHECK = "executed")
+    for (.band in list(TRUE, c(0L, 1L))) {
+      utils::capture.output(.g <- .run(.band), type = "message")
+      expect_true(all(is.finite(.g)))
+      expect_equal(.g, .ref, tolerance = 1e-3)
+    }
+  })
 })
