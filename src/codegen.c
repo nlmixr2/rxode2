@@ -715,6 +715,17 @@ static void cgUserC(void) {
 // that reads one when that statement is written above the linCmt() line.
 static const char *linCmtNm[4] = {"depot", "central", "peripheral1", "peripheral2"};
 
+// the tb.de index of linCmt() compartment j (of linCmtNm), -1 when linCmt()
+// has no such compartment (no ka, or fewer compartments): an ODE state with
+// that name is then the user's own
+static int linCmtDeIdx(int j) {
+  if ((j == 0 && !tb.hasKa) || (j >= 2 && tb.ncmt < j)) return -1;
+  for (int i = 0; i < tb.de.n; i++) {
+    if (!strcmp(tb.de.line[i], linCmtNm[j])) return i;
+  }
+  return -1;
+}
+
 static inline int linCmtIdCh(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
 }
@@ -740,36 +751,28 @@ static int linCmtAssigns(const char *line, const char *id) {
 
 static int linCmtReadsAmount(const char *line) {
   for (int j = 0; j < 4; j++) {
-    for (int i = 0; i < tb.de.n; i++) {
-      if (!strcmp(tb.de.line[i], linCmtNm[j]) && linCmtHasTok(line, linCmtNm[j])) return 1;
-    }
+    if (linCmtDeIdx(j) >= 0 && linCmtHasTok(line, linCmtNm[j])) return 1;
   }
   return 0;
 }
 
 static int linCmtMixedModel(void) {
   if (!tb.linCmt) return 0;
-  int nOde = 0;
-  for (int i = 0; i < tb.de.n; i++) {
-    int lin = 0;
-    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], linCmtNm[j])) lin = 1;
-    if (!lin) nOde++;
-  }
-  return nOde > 0;
+  int nLin = 0;
+  for (int j = 0; j < 4; j++) if (linCmtDeIdx(j) >= 0) nLin++;
+  return tb.de.n > nLin;
 }
 
 static inline void linCmtRefreshAmounts(const char *line) {
   if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return;
   int k = 0;
   for (int j = 0; j < 4; j++) {
-    for (int i = 0; i < tb.de.n; i++) {
-      if (strcmp(tb.de.line[i], linCmtNm[j])) continue;
-      sAppendN(&sbOut, "  ", 2);
-      doDot(&sbOut, tb.ss.line[tb.di[i]]);
-      sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
-      k++;
-      break;
-    }
+    int i = linCmtDeIdx(j);
+    if (i < 0) continue;
+    sAppendN(&sbOut, "  ", 2);
+    doDot(&sbOut, tb.ss.line[tb.di[i]]);
+    sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
+    k++;
   }
 }
 
@@ -792,7 +795,7 @@ static inline int linCmtEmitA(const char *line) {
 // any cached unit) after the last assignment above T of every argument of
 // linCmtA() (the hoisted copy goes there) and *firstRead to the first line
 // reading an amount; -1 when nothing has to be hoisted.  A read above that
-// point is an error (it cannot be given the amount at t).
+// point cannot be given the amount at t: it warns and keeps the old read.
 // the line after the last assignment above line T of the variable `tok`; 0
 // when it is not a variable assigned there
 static int linCmtArgDefinedAt(const char *tok, int T) {
@@ -846,10 +849,20 @@ static int linCmtTopStart(int i) {
   return scInfo.uStart[scInfo.unit[i]];
 }
 
-// index of the first line before `T` (not itself a linCmt line) reading an amount
+// whether dydt emits line i (f(), alag(), rate(), dur(), x(0), past() and
+// Jacobian lines are not)
+static int linCmtDydtLine(int i) {
+  switch (sbPm.lType[i]) {
+  case TLIN: case TF0: case FBIO: case ALAG: case RATE: case DUR: case PAST: case TJAC:
+    return 0;
+  }
+  return 1;
+}
+
+// index of the first line of dydt before `T` (not itself a linCmt line) reading an amount
 static int linCmtFirstAmountRead(int T) {
   for (int i = 0; i < T; i++) {
-    if (sbPm.lType[i] == TLIN) continue;
+    if (!linCmtDydtLine(i)) continue;
     if (linCmtReadsAmount(sbPm.line[i])) return i;
   }
   return -1;
@@ -868,7 +881,9 @@ static int linCmtHoistPlan(int *at, int *firstRead) {
   int at0 = linCmtArgsDefinedAt(T);
   while (at0 < T && !linCmtTopLevel(at0)) at0++;
   if (!linCmtTopLevel(T) || at0 > linCmtTopStart(fr)) {
-    Rf_errorcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated (its arguments are assigned below it, or the linCmt() line is inside if/else); move the linCmt() line up"), sbPm.line[fr]);
+    // keep the amounts at the start of the interval there, as before
+    Rf_warningcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated (its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+    return -1;
   }
   *at = at0;
   *firstRead = fr;
@@ -898,8 +913,9 @@ static int *cgIdsOf(int show_ode) {
 // linCmtRefreshAmounts() assigns every linCmt amount after linCmtA()
 static void cgUseLinCmtAmounts(int *use) {
   if (!linCmtMixedModel()) return;
-  for (int i = 0; i < tb.de.n; ++i) {
-    for (int j = 0; j < 4; j++) if (!strcmp(tb.de.line[i], linCmtNm[j])) use[tb.di[i]] = 1;
+  for (int j = 0; j < 4; j++) {
+    int i = linCmtDeIdx(j);
+    if (i >= 0) use[tb.di[i]] = 1;
   }
 }
 
