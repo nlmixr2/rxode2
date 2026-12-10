@@ -4384,10 +4384,10 @@ rxSolve.default <- function(
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
-        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # MODELED rate()/dur() ss (moving boundary, dR/dp) is NOT in rk4sSsIc -> the
-        # r<0 term is omitted, so modeled ss stays guarded on the stiff family.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
+        # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets,
+        # and a MODELED rate()/dur() infusion (its dR/dp forcing and moving ON->OFF
+        # boundary run through the same period transpose).
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none

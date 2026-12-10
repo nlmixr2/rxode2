@@ -9108,10 +9108,10 @@ struct rk4sSsIc {
     wsFCmt = (*evs)[0].cmt; wsFAmt = (*evs)[0].amtRaw;
   }
   // Whether event E has a forcing to differentiate: a modeled rate()/dur()
-  // (allowMdl) or a fixed rate/dur with a modeled F.
-  bool forceKinds(rx_solving_options *op, const rk4s_ss1Ev &E, size_t N, bool allowMdl, bool &mdl) {
+  // or a fixed rate/dur with a modeled F.
+  bool forceKinds(rx_solving_options *op, const rk4s_ss1Ev &E, size_t N, bool &mdl) {
     if (!E.inf || E.infCmt < 0 || E.infCmt >= nBase || N == 0 || E.onSteps > N) return false;
-    mdl = allowMdl && E.mdl != 0 && op->adjDrateOff >= 0 && E.rate != 0.0;
+    mdl = E.mdl != 0 && op->adjDrateOff >= 0 && E.rate != 0.0;
     bool fix = E.fixed != 0 && op->adjDfOff >= 0;
     return mdl || fix;
   }
@@ -9129,12 +9129,12 @@ struct rk4sSsIc {
     else if (E.mdl == 1) F.dfOFac = E.mdlAmtRaw;
   }
   // Forcing of an ss infusion period recorded in R (from its period boundary
-  // R.a[0]): a modeled rate()/dur() (allowMdl, the explicit fills), or a fixed
+  // R.a[0]): a modeled rate()/dur() or a fixed
   // rate/dur with a modeled F.  Returns whether there is any.
   bool makeForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R,
-                 const rk4s_ss1Ev &E, std::vector<double> &Ascratch, SsForce &F, bool allowMdl) {
+                 const rk4s_ss1Ev &E, std::vector<double> &Ascratch, SsForce &F) {
     bool mdl = false;
-    if (!forceKinds(op, E, R.nStep(), allowMdl, mdl)) return false;
+    if (!forceKinds(op, E, R.nStep(), mdl)) return false;
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[i];
     calc_lhs(cSub, R.t0[0], Ascratch.data(), ind->lhs);
@@ -9223,7 +9223,7 @@ struct rk4sSsIc {
   // the window-start (event 0, step 0) ss infusion period's forcing
   void setWindowForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op,
                       const std::vector<rk4s_ss1Ev> *evs, const std::vector<size_t> *steps,
-                      std::vector<double> &Ascratch, bool allowMdl) {
+                      std::vector<double> &Ascratch) {
     haveWsFC = false;
     if (!ssRec || !evs || !steps || evs->empty() || steps->empty() || (*steps)[0] != 0) return;
     const rk4s_ss1Ev &E0 = (*evs)[0];
@@ -9232,7 +9232,7 @@ struct rk4sSsIc {
       return;
     }
     if (!E0.members.empty()) { haveWsFC = makeGroupForce(cSub, ind, op, *ssRec, E0.members, E0.onSteps, Ascratch, wsFC); return; }
-    haveWsFC = makeForce(cSub, ind, op, *ssRec, E0, Ascratch, wsFC, allowMdl);
+    haveWsFC = makeForce(cSub, ind, op, *ssRec, E0, Ascratch, wsFC);
   }
   // continuous-infusion steady state at E.y: S = -J^{-1} df/dp (empty if J is singular)
   void interiorContS(int cSub, rx_solving_options_ind *ind, std::vector<double> &Ascratch,
@@ -9260,7 +9260,7 @@ struct rk4sSsIc {
       fCmt = -1;
       haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F);
     } else if (!E.members.empty()) haveF = makeGroupForce(cSub, ind, op, E.rec, E.members, E.onSteps, Ascratch, F);
-    else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
+    else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F);
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
@@ -9369,7 +9369,7 @@ struct rk4sSsIc {
     if (haveMono) {
       rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
       setWindowF(cSub, ind, op, ssRec->t0.empty() ? 0.0 : ssRec->t0[0], ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
-      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, !stiff());
+      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch);
     }
   }
 
@@ -10470,7 +10470,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
     rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
     ssInt.ssRec = ssRec;
     ssInt.setWindowF(cSub, ind, op, ssRec->t0[0], ss1Evs, ss1Steps, ssRec->a.data(), Ascratch);
-    ssInt.setWindowForce(cSub, ind, op, ss1Evs, ss1Steps, Ascratch, true);
+    ssInt.setWindowForce(cSub, ind, op, ss1Evs, ss1Steps, Ascratch);
   }
 
   // The seed's coincident jumps (an observation whose recorded step IS a state-jump step reads
