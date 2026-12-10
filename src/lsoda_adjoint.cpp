@@ -719,8 +719,9 @@ static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt
 }
 
 // Steady states the reversal has no terms for: the reason, or NULL
-static const char *lsSsRefused() {
-  if (_lsSsMixed) {
+static const char *lsSsRefused(int np) {
+  // (only the parameter quadratures, np > 0, read the steady-state record)
+  if (_lsSsMixed && np > 0) {
     return "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported";
   }
   // overlapping / full-interval / continuous modeled infusions: no term yet
@@ -1063,7 +1064,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
   }
-  if (const char *ssWhy = lsSsRefused()) {
+  if (const char *ssWhy = lsSsRefused(np)) {
     rk4sRefuse(op, ind, nBase, np, sensOff, ssWhy);
     return;
   }
