@@ -4364,7 +4364,7 @@ rxSolve.default <- function(
         # carries the extra dR/dp forcing + transversality B terms (composite/
         # liblsodaadj modeled ss stay guarded).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
         # start or later.  Bolus and any fixed-rate infusion with an interval reach
@@ -4378,7 +4378,7 @@ rxSolve.default <- function(
         # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
         # refused by the engine)
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
