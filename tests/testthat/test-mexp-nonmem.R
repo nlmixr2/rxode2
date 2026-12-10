@@ -1613,6 +1613,13 @@ rxTest({
       "syntax errors"
     ))
     expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # so does one read before its assignment: the read sees the last record's
+    # value
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka*cp\ncp = central/v"),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
   })
 
   test_that("matExp(): two cmt() of assigned variables are both extras", {
@@ -1638,5 +1645,16 @@ rxTest({
       "'time' is a reserved variable and cannot be a compartment",
       fixed = TRUE
     )
+    # names new_or_ith() forbids are refused by it, without a symbol slot
+    for (.v in c("id", "evid", "EVID")) {
+      expect_error(
+        suppressMessages(capture.output(rxode2(paste0(
+          "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_depot_",
+          .v,
+          " = ka"
+        )))),
+        "syntax errors"
+      )
+    }
   })
 })
