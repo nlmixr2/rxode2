@@ -132,7 +132,13 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
 d/dt(central) <- -(cl/v)*central - (q/v)*central + (q/vp)*periph
 d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
     for (.n in c("offPeriph", "neverOn")) {
-      .expectFo(.twoT, .c[[.n]], .p2, meth = c("ros4s", "dop853s+ros4s"))
+      .expectFo(
+        .twoT,
+        .c[[.n]],
+        .p2,
+        meth = c("ros4s", "dop853s+ros4s"),
+        tol = 1e-8
+      )
     }
   })
 
@@ -153,6 +159,19 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
         .two,
         et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
           .rec(3, "-periph") |>
+          et(.obs),
+        params = .p2,
+        calcSens = names(.p2),
+        method = "rk4s"
+      )
+    )
+    # switched off before the steady-state dose and never on again
+    .expectRefused(
+      rxSolveAdjointRk4(
+        .two,
+        et(amt = 50, cmt = "central") |>
+          .rec(1, "-periph") |>
+          et(time = 2, amt = 100, ii = 12, ss = 1, cmt = "central") |>
           et(.obs),
         params = .p2,
         calcSens = names(.p2),
@@ -180,6 +199,19 @@ d/dt(depot) <- -ka*depot
 d/dt(cen) <- ka*depot - k*(1 + 0.1*dosenum())*cen"
     .expectFo(
       .dn,
+      et(amt = 100, cmt = "depot") |>
+        et(time = 4, amt = 60, cmt = "depot") |>
+        et(.ot),
+      c(ka = 0.9, k = 0.25),
+      meth = c("rk4s", "dop853s")
+    )
+    # a fixed lag time: the doses' history records come from the sorted, lagged records
+    .tl <- "
+d/dt(depot) <- -ka*depot
+d/dt(cen) <- ka*depot - k*(1 + 0.05*tad0(depot) + 0.1*dosenum())*cen
+alag(depot) <- 0.7"
+    .expectFo(
+      .tl,
       et(amt = 100, cmt = "depot") |>
         et(time = 4, amt = 60, cmt = "depot") |>
         et(.ot),

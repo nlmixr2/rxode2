@@ -8095,12 +8095,13 @@ static inline const double *rk4sCtxOn(const rk4s_rec &rec, size_t n) {
   if (k == 0) k = 1;
   return &rec.cxOn[(k - 1) * rec.cxNb];
 }
-// whether the on flags of a snapshot in effect at step n (the one before it, and every one taken at n) differ from ind's
-static inline bool rk4sCtxOnDiffers(const rk4s_rec &rec, size_t n, const rx_solving_options_ind *ind) {
+// whether a compartment is off in a snapshot in effect at step n (the one before it, and every one taken at n) or in ind
+static inline bool rk4sCtxOffAt(const rk4s_rec &rec, size_t n, const rx_solving_options_ind *ind) {
   if (!rec.cxOff || ind->on == NULL) return false;
+  for (int i = 0; i < rec.cxNb; ++i) if (!ind->on[i]) return true;
   for (size_t k = 0; k < rec.cxStep.size(); ++k) {
     if (rec.cxStep[k] > n || (k + 1 < rec.cxStep.size() && rec.cxStep[k + 1] < n)) continue;
-    for (int i = 0; i < rec.cxNb; ++i) if ((rec.cxOn[k * rec.cxNb + i] != 0.0) != (ind->on[i] != 0)) return true;
+    for (int i = 0; i < rec.cxNb; ++i) if (rec.cxOn[k * rec.cxNb + i] == 0.0) return true;
   }
   return false;
 }
@@ -9896,12 +9897,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
     ind->solvedIdx = i;
   }
 
-  // The steady-state periods are recorded and reversed below with the on flags the solve ended with: a steady-state
-  // record whose on flags differ from those (a compartment-off record before it or after it) is an error, not a wrong value.
+  // The steady-state periods are recorded and reversed below with the on flags the solve ended with and without zeroing the
+  // rows of an off compartment: a steady-state record with a compartment off when it is given or at the end of the solve is
+  // an error, not a wrong value.
   if (adj && !localBadSolve && ind->err == 0 && rec.cxOff) {
-    bool _ssOff = ssActive && rk4sCtxOnDiffers(rec, 0, ind);
-    for (size_t _z = 0; !_ssOff && _z < ss1Steps.size(); ++_z) _ssOff = rk4sCtxOnDiffers(rec, ss1Steps[_z], ind);
-    for (size_t _z = 0; !_ssOff && ss2Active && _z < ss2Steps.size(); ++_z) _ssOff = rk4sCtxOnDiffers(rec, ss2Steps[_z], ind);
+    bool _ssOff = ssActive && rk4sCtxOffAt(rec, 0, ind);
+    for (size_t _z = 0; !_ssOff && _z < ss1Steps.size(); ++_z) _ssOff = rk4sCtxOffAt(rec, ss1Steps[_z], ind);
+    for (size_t _z = 0; !_ssOff && ss2Active && _z < ss2Steps.size(); ++_z) _ssOff = rk4sCtxOffAt(rec, ss2Steps[_z], ind);
     if (_ssOff) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
       op->badSolve = 1; }
