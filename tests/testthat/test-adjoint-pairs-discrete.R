@@ -276,14 +276,17 @@ rxTest({
   })
 
   test_that("pairs$all with several sets and output seeds when a dose modifier reads a direction", {
-    # f(depot) reads eka: the pair rows carry the dose's terms; two sets fill the driver's buffers without overrunning
+    # f(depot) reads eka: the pair rows carry the dose's terms, if the caller doses the tangent state too (its amount is
+    # d f / d eka times the dose's); two sets fill the driver's buffers without overrunning
     .eta <- c("eka", "ecl")
     .out <- c(o1 = "log(1 + central^2)*exp(ecl)")
     .zf <- paste0(.zm(), "\nf(depot) = exp(eka)")
     .x <- .rxAdjointExpand(.zf, .eta, slots = FALSE, jac = FALSE, hvp = .eta, hess = 2L, outputs = .out)
     expect_true(any(.x$jacComp$h2$dep))
-    .m <- rxode2(.x$text)
-    .ev <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(c(0.5, 1, 2, 4, 8, 12.5, 16, 24))
+    .m <- rxode2(sub("f\\(depot\\)\\s*=\\s*exp\\(eka\\);?", "f(depot)=exp(eka);\nf(s_depot_eka)=exp(eka);", .x$text))
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |>
+      et(amt = 100, cmt = "s_depot_eka", ii = 12, addl = 1) |>
+      et(c(0.5, 1, 2, 4, 8, 12.5, 16, 24))
     .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05)
     .cv <- withr::with_seed(5, lapply(1:2, function(k) cbind(matrix(rnorm(16), 8, 2), matrix(0, 8, 4))))
     .sd <- withr::with_seed(6, lapply(1:2, function(k) matrix(rnorm(8), 8, 1)))
@@ -319,14 +322,15 @@ rxTest({
     .r <- .run(FALSE)
     expect_equal(.r$grad, .r0$grad)
     expect_true(all(is.finite(unlist(.r$pairK))))
-    # with the seeds as the sets' covers: gradient and Hessian of sum(seed * o1) in (eka, ecl), against differences
+    # the seeds join the sets' covers: gradient and Hessian of sum(cover * state) + sum(seed * o1), against differences
     .rc <- .run(TRUE)
     expect_equal(.rc$ok, 1L)
     .obj <- function(e, k) {
       .q <- .p
       .q[.eta] <- e
       .z <- as.data.frame(rxSolve(.m, .q, .ev, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
-      sum(.sd[[k]][, 1] * log(1 + .z$central^2) * exp(.q[["ecl"]]))
+      sum(.sd[[k]][, 1] * log(1 + .z$central^2) * exp(.q[["ecl"]])) +
+        sum(.cv[[k]][, 1] * .z$depot + .cv[[k]][, 2] * .z$central)
     }
     .d <- function(g, h = 0.01) (8 * (g(h) - g(-h)) - g(2 * h) + g(-2 * h)) / (12 * h)
     .u <- diag(2)

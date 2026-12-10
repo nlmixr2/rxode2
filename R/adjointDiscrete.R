@@ -2607,9 +2607,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
 #'   stage costate times the right-hand side and `W_d` the tangent along `d`;
 #'   with companion outputs also `pairJdot` and, given `outSeed` (per subject
-#'   `nObs x nOut`), `pairOut`.  A subject whose pairs need event,
-#'   initial-condition, steady-state or `delay()` terms (a dosing modifier or
-#'   initial value reading an `hvp` parameter) gets `NaN`.  `hess = TRUE` takes
+#'   `nObs x nOut`), `pairOut`.  With `liblsodaadj` the pair
+#'   terms of doses, dosing modifiers and steady states are included; the caller
+#'   must dose the tangent states as well (a tangent state that should jump and
+#'   does not gives wrong pair rows).  Records and engines without these terms
+#'   give `NaN`.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
 #'   Hessian (one call per stage).
 #' @param passes optional K-set route: a list of backward passes over ONE
