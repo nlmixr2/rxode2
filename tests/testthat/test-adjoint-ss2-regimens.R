@@ -148,4 +148,15 @@ rxTest({
     expect_identical(.a1, .a4)
     expect_true(all(is.finite(unlist(.a1[grep("^rx__sens_", names(.a1))]))))
   })
+
+  test_that("ss = 2 doses that differ only in their lag each have their own steady state", {
+    # alag() reads a covariate at the dose's own record: the same dose, interval and compartment, another lag
+    .txtLg <- paste0(.txt, "\nalag(depot) <- LG")
+    .ev <- as.data.frame(.s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs))
+    .ev$LG <- ifelse(.ev$time < 18, 0.5, 1.5)
+    .fd <- .adjFd(.txtLg, .ev, .p)
+    .r <- .run(.txtLg, .ev, .p)
+    expect_false(any(grepl("declined", .r$warn)))
+    expect_lt(.err(.r$a, .fd), 1e-7)
+  })
 })
