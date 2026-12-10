@@ -124,6 +124,28 @@ rxTest({
     }
   })
 
+  test_that("f() reading a covariate that changes at a record just after a lagged dose lands", {
+    skip_on_cran()
+    .S <- .mkS(
+      "\nf(depot) = exp(tf)*(1+0.05*WT)\nalag(depot) = exp(tlag)*(1+0.05*WT)",
+      c(names(.p0), "tf", "tlag"),
+      c(.p0, tf = -0.3, tlag = log(0.7))
+    )
+    # the dose at 0 lands at 0.7*(1 + 0.05*60) = 2.8; WT steps at a record 1e-3 later (row 4, weight 0), inside the
+    # time-difference stencil of the landing: a step covariate adds nothing there, a linear one its own interval's slope
+    .ev <- as.data.frame(et(amt = 320, cmt = "depot") |> et(time = 8, amt = 160, cmt = "depot") |> et(c(.obs, 2.801)))
+    .ev$WT <- ifelse(.ev$time < 2.801, 60, 90)
+    .cv <- .cover(length(.obs))[[1]]
+    .cv2 <- rbind(.cv[1:3, ], 0, .cv[4:nrow(.cv), ])
+    for (.ip in c("locf", "nocb", "linear", "midpoint")) {
+      .r <- .seeded(.S, .ev, list(.cv2), covsInterpolation = .ip)
+      expect_identical(as.integer(.r$ok), 1L)
+      .g <- as.numeric(.r$grad[[1]][[1]])
+      .ref <- .fd(.S, .ev, .cv, covsInterpolation = .ip)
+      expect_lt(max(abs(.g - .ref) / pmax(abs(.ref), 1e-8 * max(abs(.ref)))), 1e-5)
+    }
+  })
+
   test_that("the gradient with a changing lag covariate is the same on 1 and 4 threads", {
     skip_on_cran()
     .ev <- .evFun(function(t) ifelse(t < 1, 60, 90), 4L)
