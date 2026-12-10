@@ -4949,7 +4949,8 @@ struct infDurOnKeyScope {
 
 void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
                            double *rateOn, double *rateOff) {
-  if (ind->infDurOnKey <= 0) return;
+  // doseAtRecord reads f() at the dose record itself: no lag is added to its time
+  if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
   ind->ssFOff = lagTime;
   ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
