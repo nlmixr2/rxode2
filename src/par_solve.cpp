@@ -983,7 +983,9 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 // full-length copy.  The layout is the solved model's: its rxEffNeq() states,
 // the last op->neq - op->linOffset of them the linCmt tail, the same split the
 // drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
-// (nlmixr2est's pool, solved at its own neqOverride) is completed too.
+// (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
+// copied is never longer than the work vector.  A peer is assumed to share the
+// installed model's linCmt tail (its storage is the installed model's).
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
   if (op->numLin <= 0 || op->linOffset <= 0) return A;

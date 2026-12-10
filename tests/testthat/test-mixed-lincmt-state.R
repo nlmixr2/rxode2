@@ -79,7 +79,7 @@ test_that("a mixed linCmt() + ODE peer model solved through ind_solve() gets the
     et(seq(0, 24, by = 1))
   p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
   .neq <- length(rxState(mod))
-  for (meth in c("liblsoda", "dop853", "dop5", "rk4", "ros4", "cvode")) {
+  for (meth in c("liblsoda", "dop853", "dop5", "rk4", "bs", "ros4", "ros6", "iem", "cvode")) {
     ref <- rxSolve(mod, p, e, method = meth, atol = 1e-10, rtol = 1e-10)
     got <- .Call(
       "_rxode2_rxPeerSolveTest",
