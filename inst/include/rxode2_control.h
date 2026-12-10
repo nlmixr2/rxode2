@@ -160,4 +160,6 @@
 #define Rxc_ssCmt 155
 #define Rxc_checkModeledRateDur 156
 #define Rxc_addlDropPastObs 157
+#define Rxc_compileCores 158
+#define Rxc_lsodaSensBlock 159
 #endif // __rxode2_control_H__
