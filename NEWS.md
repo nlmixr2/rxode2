@@ -585,9 +585,6 @@
 
 ## Bug fixes
 
-- `beta(x, 2.5)` and `lbeta(x, 2.5)` (a number as an argument) no longer stop the symbolic differentiation with
-  "non-numeric argument to mathematical function"; `lgamma`, `lgamma1p`, `lfactorial`, `digamma`, `trigamma`, `psigamma`,
-  `gamma`, `lchoose`, `beta` and `lbeta` and their first three derivatives are now tested against `psigamma` to 1e-12.
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first
@@ -1090,6 +1087,9 @@
 
 ### Symbolic translation
 
+- `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
+  longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
+  "non-numeric argument to mathematical function".
 - `rxS()` folded no indicator blend whose terms symengine had merged with like
   terms of another blend; now `2*c*a*b + (1-c)*a*b` becomes `a*b + c*a*b`
   (#2125).

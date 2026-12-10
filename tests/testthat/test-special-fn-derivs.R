@@ -51,11 +51,19 @@ rxTest({
         paste0("f", 1:3, "=", .d, ";", collapse = "\n")
       ))
       .x <- if (.n == "lchoose") .xs[.xs > 2] else .xs
-      .r <- rxSolve(
-        .m,
-        data.frame(id = seq_along(.x), x = .x),
-        events = et(0) |> et(id = seq_along(.x)),
-        returnType = "data.frame"
+      # beta()/lbeta() are not thread safe: drop only that warning
+      .r <- withCallingHandlers(
+        rxSolve(
+          .m,
+          data.frame(id = seq_along(.x), x = .x),
+          events = et(0) |> et(id = seq_along(.x)),
+          returnType = "data.frame"
+        ),
+        warning = function(w) {
+          if (grepl("not thread safe", conditionMessage(w))) {
+            invokeRestart("muffleWarning")
+          }
+        }
       )
       .r <- .r[.r$time == 0, ]
       for (.i in seq_along(.x)) {
