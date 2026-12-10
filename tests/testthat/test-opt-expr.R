@@ -511,6 +511,48 @@ rxTest({
     })
   })
 
+  test_that("a caller's mirai pool keeps no user function registration between calls", {
+    withr::with_options(list(rxode2.optExprChunkChars = 0L), {
+      mirai::daemons(2)
+      withr::defer(mirai::daemons(0))
+      # every daemon connected, with rxode2 loaded, before rxOptExpr() looks for a pool
+      invisible(mirai::everywhere(library(rxode2), .min = 2L)[])
+      .poolHas <- function(name) {
+        .r <- mirai::everywhere(
+          name %in% names(get(".udfEnv", envir = asNamespace("rxode2"))$rxSEeqUsr),
+          .args = list(name = name),
+          .min = 2L
+        )[]
+        unname(vapply(.r, isTRUE, logical(1)))
+      }
+      .opt <- function(m, parallel) {
+        .msgs <- capture_messages(.o <- rxOptExpr(m, "model", chunkLines = 40L, parallel = parallel))
+        expect_false(any(grepl("optimized in this session|fell back", .msgs)))
+        .o
+      }
+      rxFun("fcreuse1887", c("a"), "double fcreuse1887(double a) { return 2*a; }")
+      withr::defer(suppressWarnings(rxRmFun("fcreuse1887")))
+      .m <- .chunkCallModel("fcreuse1887(exp(THETA[1]+ETA[1]))")
+      expect_identical(.opt(.m, 2L), .opt(.m, 1L))
+      # the daemons took the registration for the call only
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
+      # a model without it, in the same pool
+      .m <- .chunkModel(150L)
+      expect_identical(.opt(.m, 2L), .opt(.m, 1L))
+      # the same name registered again, with another argument count: the
+      # daemons follow the new registration
+      rxRmFun("fcreuse1887")
+      rxFun("fcreuse1887", c("a", "b"), "double fcreuse1887(double a, double b) { return a*b; }")
+      .m <- .chunkCallModel("fcreuse1887(exp(THETA[1]+ETA[1]), THETA[4])")
+      .par <- .opt(.m, 2L)
+      expect_identical(.par, .opt(.m, 1L))
+      expect_match(.par, "fcreuse1887\\([^,()]+, THETA\\[4\\]\\)")
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
+      # the caller's pool is left running
+      expect_equal(sum(mirai::status()$connections), 2L)
+    })
+  })
+
   test_that("a chunk raises a classed error only for the user functions a daemon lacks", {
     # udf = (a registry) is what a mirai daemon is given; it turns the recording on
     .unknown <- list("a=frnope1887(THETA[1])\nd/dt(x)=-a*x")
