@@ -1408,4 +1408,51 @@ rxTest({
       rxSolve(plain, et, params = c(ka = 0.5, cl = 0.2, v = 10))
     )
   })
+
+  test_that("matExp(): cmt() of an assigned variable is a compartment, not a state, as in an ODE model", {
+    # the ODE twin: cmt(cp) after the states is an extra compartment
+    o <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      cp <- central / v
+      cmt(cp)
+    })
+    expect_identical(rxModelVars(o)$state, c("depot", "central"))
+    expect_identical(rxModelVars(o)$stateExtra, "cp")
+    p <- c(ka = 0.5, cl = 10, v = 50)
+    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 4, 12))
+    # observations named by the extra compartment are valid too
+    evCp <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 4, 12), cmt = "cp")
+    .ode <- function(e) {
+      as.data.frame(rxSolve(o, p, e, rtol = 1e-10, atol = 1e-12))[, c("time", "cp", "depot", "central")]
+    }
+    ode <- .ode(ev)
+    expect_equal(.ode(evCp), ode)
+    # the cmt(cp) last, first, before its assignment, and with the rate
+    # constants' sink declared before it
+    for (code in c(
+      "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ncmt(cp)",
+      "matExp()\ncmt(cp)\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v",
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v",
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(output)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\ncmt(cp)"
+    )) {
+      m <- rxode2(code)
+      mv <- rxModelVars(m)
+      expect_setequal(mv$state, c("depot", "central", "output"))
+      expect_identical(mv$stateExtra, "cp")
+      for (e in list(ev, evCp)) {
+        s <- as.data.frame(rxSolve(m, p, e, method = "indLin"))
+        expect_identical(sum(names(s) == "cp"), 1L)
+        expect_equal(s[, c("time", "cp", "depot", "central")], ode, tolerance = 1e-8)
+        expect_equal(s$output, 100 - s$depot - s$central, tolerance = 1e-8)
+      }
+    }
+    # a compartment a rate constant moves amount through cannot also be
+    # assigned; the parser prints the reason and raises "syntax errors"
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(cp)\nk_depot_cp = ka\ncp = 3"),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "cannot assign state variable cp;", fixed = TRUE)
+  })
 })

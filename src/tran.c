@@ -798,6 +798,48 @@ static inline void assertCorrectDfDy(void) {
   }
 }
 
+// Does a matExp() rate constant (k_<a>_<b>) or indLin() forcing name
+// compartment `name`?
+static inline int mexpCmtHasRates(const char *name) {
+  char cmt1[100], cmt2[100];
+  for (int j = 0; j < NV; j++) {
+    const char *s = tb.ss.line[j];
+    if (parse_micro_constant(s, cmt1, cmt2) &&
+        (!strcmp(cmt1, name) || !strcmp(cmt2, name))) {
+      return 1;
+    }
+    if (!strncmp(s, "rx_indLin_", 10) && !strcmp(s + 10, name)) return 1;
+  }
+  return 0;
+}
+
+// Mark which matExp() compartments are states.  A matExp() model has no
+// d/dt(), so every compartment cmt() or a rate constant declares is one --
+// except a cmt() of a variable the model assigns (cp = central/v; cmt(cp)).
+// That is an algebraic variable with a compartment number, as in an ODE model,
+// so it stays out of the rate matrix; one that a rate constant also moves
+// amount through would be an assigned state, which an ODE model refuses too.
+static inline void mexpMarkStates(void) {
+  for (int i = 0; i < tb.de.n; i++) {
+    const char *name = tb.de.line[i];
+    int lh = tb.lh[tb.di[i]];
+    int assigned = strncmp(name, "rx", 2) != 0 &&
+      (lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
+       lh == isSuppressedLHS || lh == 29);
+    if (assigned) {
+      if (mexpCmtHasRates(name)) {
+        updateSyntaxCol();
+        sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
+               name, name);
+        trans_syntax_error_report_fn0(_gbuf.s);
+      }
+      continue;
+    }
+    tb.didx[i] = abs(tb.didx[i]);
+    tb.idu[i] = 1;
+  }
+}
+
 void trans_internal(const char* parse_file, int isStr){
   freeP();
   curP = new_D_Parser(&parser_tables_rxode2parse, sizeof(D_ParseNode_User));
@@ -880,10 +922,7 @@ void trans_internal(const char* parse_file, int isStr){
         }
       }
       tb.statei = tb.de.n;
-      for (int i = 0; i < tb.de.n; i++) {
-        tb.didx[i] = abs(tb.didx[i]);
-        tb.idu[i] = 1;
-      }
+      mexpMarkStates();
       // Has to come after the loop above: that is what registers the
       // compartments, so the state list is not complete until it has run.
       assertNoStateDependentMicro();

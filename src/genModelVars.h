@@ -163,6 +163,10 @@ static inline void calcNextra(void) {
       offCmt = 1;
       nExtra++;
     } else if (offCmt == 1 && tb.idu[i] == 1) {
+      // A matExp() model registers the compartments of its rate constants after
+      // the whole model is read, so they follow any cmt() of an assigned
+      // variable; sortStateVectors() numbers that one after the states anyway.
+      if (tb.isMexp) continue;
       // There is an compartment that doesn't have a derivative
       if (tb.linCmt == 0){
         char *v = rc_dup_str(buf, 0);
