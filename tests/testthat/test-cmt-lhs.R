@@ -137,6 +137,23 @@ rxTest({
     }
   })
 
+  test_that("a suppressed `~` variable that x(0), f(), indLin() or a rate constant declares is refused", {
+    # these declare the compartment through add_deState(), as a d/dt() does
+    .why <- ":ERR: cannot assign state variable cp; For initial condition assignment use 'cp(0) = #'.:"
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      grep("cannot assign state variable cp", .out, value = TRUE)
+    }
+    .h <- "d/dt(central) <- -k*central\n"
+    expect_identical(.msg(paste0(.h, "cp ~ central/v\ncp(0) <- 3\nd/dt(cp) <- ka*central")), .why)
+    expect_identical(.msg(paste0(.h, "cp(0) <- 3\ncp ~ central/v\nd/dt(cp) <- ka*central")), .why)
+    .m <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    expect_identical(.msg(paste0(.m, "cp ~ central/v\nk_central_cp = ka")), .why)
+    expect_identical(.msg(paste0(.m, "cp ~ central/v\nindLin(cp) <- 1.5")), .why)
+    expect_identical(.msg(paste0(.m, "cp ~ central/v\nf(cp) <- 0.5\nk_central_cp = ka")), .why)
+    expect_identical(.msg(paste0(.m, "cp ~ central/v\ncp(0) <- 3\nk_central_cp = ka")), .why)
+  })
+
   test_that("a suppressed d/dt(x) ~ ... is still a state, in each branch of an if/else", {
     m <- rxode2("k <- 0.1\nx(0) <- 90\nif (t > 1) {\n  d/dt(x) ~ -k*x\n} else {\n  d/dt(x) ~ -2*k*x\n}\ny <- x")
     expect_identical(rxModelVars(m)$state, "x")
