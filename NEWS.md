@@ -1453,6 +1453,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
+  now cancels the lagged doses of earlier records that have not yet arrived,
+  as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
   model) never met `ssAtol`/`ssRtol`, because the `output` sink the conversion
   adds keeps accumulating, so it always ran all `maxSS` doses.  The sink is now left

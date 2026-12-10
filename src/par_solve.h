@@ -495,6 +495,18 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
   // infusion's stop; etTrans() already dropped the addl repeats.  A reset
   // pushed while solving is translated last, hence the record-time test.
   // The helpers isPriorDoseRecord()/ignoreDoseAtReset() are above iniSubject().
+  // Is record `r` a co-timed copy of the steady-state reset record `reset`
+  // (the same kind, amount and ii, as splitBolus() makes)?  Copies of one
+  // record do not cancel each other (#1588).
+  static inline int isSsResetSibling(rx_solving_options_ind *ind, int r, int reset) {
+    int evR = getEvid(ind, reset), ev = getEvid(ind, r);
+    if (!isDose(evR) || getAllTimes(ind, r) != getAllTimes(ind, reset)) return 0;
+    int wh, cmt, wh100, whI, wh0, wh0R;
+    getWh(evR, &wh, &cmt, &wh100, &whI, &wh0R);
+    getWh(ev, &wh, &cmt, &wh100, &whI, &wh0);
+    return wh0 == wh0R && getDose(ind, r) == getDose(ind, reset) &&
+      getIi(ind, r) == getIi(ind, reset);
+  }
   static inline void cancelPendingPriorDoses(rx_solving_options_ind *ind,
                                              rx_solve *rx, rx_solving_options *op,
                                              int pos, int neq) {
@@ -505,7 +517,8 @@ static inline void linCmtOriginReset(rx_solving_options_ind *ind) {
       int r = ind->ix[k];
       // a prior dose past the next reset is cancelled by that reset
       if (r >= 0 && getEvid(ind, r) == 3) break;
-      if (isPriorDoseRecord(ind, r, reset, tReset)) {
+      if (isPriorDoseRecord(ind, r, reset, tReset) &&
+          !isSsResetSibling(ind, r, reset)) {
         ignoreDoseAtReset(ind, rx, op, r, pos, neq);
       }
     }
