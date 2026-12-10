@@ -821,17 +821,24 @@ static inline int mexpIsStrVar(const char *name) {
   return 0;
 }
 
+// Is `name` a variable that the model assigns with a suppressed `~` (lh
+// isSuppressedLHS, or 29 once cmt() declared it)?
+static inline int mexpIsSuppressedLhs(const char *name) {
+  if (new_or_ith(name) || tb.ix < 0) return 0;
+  return tb.lh[tb.ix] == isSuppressedLHS || tb.lh[tb.ix] == 29;
+}
+
 // Mark which matExp() compartments are states.  A matExp() model has no
 // d/dt(), so a compartment that a rate constant or an indLin() forcing moves
 // amount through is a state, and the ODE parser's refusals of a d/dt() apply to
 // it: a string variable (handleDdtAssign()), or a variable assigned with `=` or
-// given a constant value (add_deState()).  The rate constants are read after
-// the whole model, so this follows the ODE parser for an assignment written
-// before its d/dt(); a suppressed `~` assignment is allowed there, and stays a
-// state here.  (A compartment that only a rate constant declares has already
-// been through add_deState().)  Any other cmt() of a variable the model assigns
-// (cp = central/v; cmt(cp)) is an algebraic variable with a compartment number,
-// as in an ODE model, so it stays out of the rate matrix.
+// given a constant value (add_deState()).  A suppressed `~` assignment is
+// refused too: later reads of the variable would see the assignment, not the
+// state.  (A compartment that only a rate constant declares has already been
+// through add_deState(), or, for a suppressed `~` variable, add_deCmtProp().)
+// Any other cmt() of a variable the model assigns (cp = central/v; cmt(cp)) is
+// an algebraic variable with a compartment number, as in an ODE model, so it
+// stays out of the rate matrix.
 static inline void mexpMarkStates(void) {
   for (int i = 0; i < tb.de.n; i++) {
     const char *name = tb.de.line[i];
@@ -848,7 +855,9 @@ static inline void mexpMarkStates(void) {
                  // a variable assigned with `=` or a constant before its
                  // cmt() (add_deCmtProp()), so it is refused whichever of
                  // the assignment and the cmt() comes first
-                 lh == isLhsStateExtra) {
+                 lh == isLhsStateExtra ||
+                 // a suppressed `~` assignment, with or without cmt() (29)
+                 lh == isSuppressedLHS || lh == 29) {
         updateSyntaxCol();
         sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
                name, name);
@@ -930,11 +939,14 @@ void trans_internal(const char* parse_file, int isStr){
           trans_syntax_error_report_fn0("transfer from a compartment to itself (e.g., k_cmt1_cmt1) is not allowed");
         }
         if (tb.isMexp) {
+          // A suppressed `~` variable is declared as cmt() declares an
+          // assigned variable (add_deCmtProp(), lh 29), so mexpMarkStates()
+          // still sees the assignment and refuses it.
           if (new_de(cmt1, fromCMT)) {
-            add_de(dummyNi, "matExp", cmt1, 0, fromCMT);
+            add_de(dummyNi, "matExp", cmt1, mexpIsSuppressedLhs(cmt1) ? fromCMTprop : 0, fromCMT);
           }
           if (new_de(cmt2, fromCMT)) {
-            add_de(dummyNi, "matExp", cmt2, 0, fromCMT);
+            add_de(dummyNi, "matExp", cmt2, mexpIsSuppressedLhs(cmt2) ? fromCMTprop : 0, fromCMT);
           }
         }
       }

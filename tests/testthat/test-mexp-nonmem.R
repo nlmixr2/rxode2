@@ -1545,30 +1545,39 @@ rxTest({
     }
   })
 
-  test_that("matExp(): a suppressed `~` assignment that a rate constant names is a state, as in an ODE model", {
-    # In an ODE model a d/dt() after the suppressed assignment makes it a
-    # state; matExp() reads its rate constants after the whole model, so it
-    # does the same.  Without a rate constant it is an extra.
-    p <- c(ka = 0.5, v = 50)
-    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 2, 4, 12))
-    o <- rxode2(
-      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - ka*central\ncp ~ central/v\ncmt(cp)\nd/dt(cp) = ka*central"
-    )
-    expect_identical(rxModelVars(o)$state, c("depot", "central", "cp"))
-    .o <- as.data.frame(rxSolve(o, p, ev, rtol = 1e-10, atol = 1e-12))
-    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
-    for (.s in c("cp ~ central/v\ncmt(cp)\nk_central_cp = ka", "cp ~ central/v\nk_central_cp = ka")) {
-      m <- rxode2(paste0(.head, .s))
-      expect_identical(rxModelVars(m)$state, c("depot", "central", "cp"))
-      s <- as.data.frame(rxSolve(m, p, ev, method = "indLin"))
-      # 1e-8: the matrix exponential is exact to rounding, and the ODE twin
-      # is solved to rtol 1e-10
-      expect_equal(
-        s[, c("time", "depot", "central", "cp")],
-        .o[, c("time", "depot", "central", "cp")],
-        tolerance = 1e-8
-      )
+  test_that("matExp(): a suppressed `~` assignment that a rate constant names is refused, in any order", {
+    # later reads of a `~`-assigned compartment would see the assignment, not
+    # the state; the refusal is the one `=` gets, printed once
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      grep("cannot assign state variable cp", .out, value = TRUE)
     }
-    expect_identical(rxModelVars(rxode2(paste0(.head, "cp ~ central/v\ncmt(cp)")))$stateExtra, "cp")
+    .why <- ":ERR: cannot assign state variable cp; For initial condition assignment use 'cp(0) = #'.:"
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    for (.s in c(
+      "cp ~ central/v\nk_central_cp = ka",
+      "k_central_cp = ka\ncp ~ central/v",
+      "cp ~ central/v\ncmt(cp)\nk_central_cp = ka",
+      "cmt(cp)\ncp ~ central/v\nk_central_cp = ka",
+      "k_central_cp = ka\ncmt(cp)\ncp ~ central/v",
+      "k_central_cp = ka\ncp ~ central/v\ncmt(cp)",
+      "cp ~ 5\nk_central_cp = ka",
+      "cp ~ 5\ncmt(cp)\nk_central_cp = ka"
+    )) {
+      expect_identical(.msg(paste0(.head, .s)), .why)
+    }
+  })
+
+  test_that("matExp(): a suppressed `~` assignment declared with cmt() and no rate constant is an extra", {
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    p <- c(ka = 0.5, v = 50)
+    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 2))
+    for (.s in c("cp ~ central/(2*v)\ncmt(cp)\ny <- cp", "cmt(cp)\ncp ~ central/(2*v)\ny <- cp")) {
+      m <- rxode2(paste0(.head, .s))
+      expect_identical(rxModelVars(m)$state, c("depot", "central"))
+      expect_identical(rxModelVars(m)$stateExtra, "cp")
+      s <- as.data.frame(rxSolve(m, p, ev, method = "indLin"))
+      expect_equal(s$y, s$central / 100, tolerance = 1e-12)
+    }
   })
 })
