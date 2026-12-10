@@ -1151,6 +1151,18 @@ static inline double etTransHomWeight(const List& homGroups, int id) {
   return (double)Rf_length(homGroups[id - 1]);
 }
 
+// Claim for start k the first unclaimed stop of the same compartment, stepping
+// from `from` (inclusive) toward `to` (exclusive) by `step`.
+static inline void etTransClaimMate(etTransPairBuf& b, int k, int from, int to,
+                                    int step) {
+  for (int m = from; m != to; m += step) {
+    if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
+    b.mate[k] = m;
+    b.claimed[m] = true;
+    return;
+  }
+}
+
 // Rewrite one classified block in place so each start is followed by its own
 // stop.  A translated start precedes its own stop (the pair shares the
 // compartment and differs only in the infusion flag, which sorts the start
@@ -1165,22 +1177,11 @@ static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutp
   b.mate.assign(len, -1);
   b.claimed.assign(len, false);
   for (int k = 0; k < len; ++k) {
-    if (b.type[k] <= 0) continue;
-    for (int m = k + 1; m < len; ++m) {
-      if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
-      b.mate[k] = m;
-      b.claimed[m] = true;
-      break;
-    }
+    if (b.type[k] > 0) etTransClaimMate(b, k, k + 1, len, 1);
   }
   for (int k = 0; k < len; ++k) {
     if (b.type[k] <= 0 || b.mate[k] != -1) continue;
-    for (int m = k; m-- > 0; ) {
-      if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
-      b.mate[k] = m;
-      b.claimed[m] = true;
-      break;
-    }
+    etTransClaimMate(b, k, k - 1, -1, -1);
     if (b.mate[k] == -1) {
       b.orphanWarn += " (id: " + as<std::string>(idLvl[curId-1]) +
         ", time: " + std::to_string(curTime) +
