@@ -584,6 +584,10 @@
 
 ## Bug fixes
 
+- A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
+  infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
+  start's (#2285).
+
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
