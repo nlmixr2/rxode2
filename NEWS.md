@@ -627,6 +627,7 @@
   `f()` were off by the ratio of the two values.  The second- and third-order
   sensitivities (`calcSens2`, `calcSens3`) read them the same way; the rows of an
   `alag()` that reads a covariate keep the dose record's.
+- A steady-state (`ss = 1` or `2`) infusion with a duration from the data (`dur` column) into a compartment with a modeled `alag()` and an `f()` that reads `t` now stops with the rate it started with: the stop of the lagged part of the steady-state solve read `f()` at its own time, so a rate stayed on (a negative `central` of about -1e5, no steady state).
 - A steady-state infusion (`ss = 1` or `2`, `rate = -1` or `-2`, or a fixed rate or duration) into a compartment with a modeled `alag()` no longer crashes R ("segfault from C stack overflow") when `eventSens` is active and the model reads a covariate that changes over time.  Reading that covariate at a record pushed by the steady state evaluated `alag()` again, which read the covariate again, without end.  The pushed record's own time is now used.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.

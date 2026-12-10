@@ -501,6 +501,26 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
   return 0;
 }
 
+// The steady-state solve starts a lagged infusion at the record of its trigger
+// (start record `startIdx`), so the rate its start added is filed under the
+// trigger's own stop; the infusion's stop it handles later is record `stopIdx`.
+// File the rate under that stop too, so it removes the rate the start added
+// instead of reading f() again at its own time.
+static inline void rekeyInfDurOn(rx_solving_options_ind *ind, int startIdx, int stopIdx) {
+  int d = getDoseNumberFromIndexScan(ind, ind->ix[startIdx]), stop = -1;
+  if (d < 0) return;
+  handleInfusionGetEndOfInfusionIndex(d, &stop, NULL, NULL, ind);
+  if (stop < 0 || stop >= ind->ndoses) return;
+  double from = (double)ind->idose[stop], to = (double)ind->ix[stopIdx];
+  int w = 2 + _infDurOnNs();
+  for (int j = 0; j < ind->infDurOnN; j++) {
+    if (ind->infDurOn[w*j] == from) {
+      ind->infDurOn[w*j] = to;
+      return;
+    }
+  }
+}
+
 // handleSS ignores the stop record of the steady-state infusion it starts and
 // ends that infusion with a fixed-rate extra stop instead.  At such a stop on
 // `cmt`, take the sensitivities its start recorded (under that ignored stop

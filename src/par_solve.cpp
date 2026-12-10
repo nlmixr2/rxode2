@@ -5536,6 +5536,7 @@ void handleSS(int *neq,
             xp2 = xout2;
             // Turn off Infusion, and solve to infusion stop time
             xout2 = xp2 + solveTo - offTime;
+            rekeyInfDurOn(ind, bi, ei);
             ind->ixds = infEixds;
             ind->idx=ei;
             // REprintf("Assign ind->ixds to %d (idx: %d) #3\n", ind->ixds, ind->idx);
@@ -5680,6 +5681,7 @@ void handleSS(int *neq,
               // yp is last solve or y0
               solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                             xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
+              rekeyInfDurOn(ind, bi, ei);
               ind->idx=ei;
               ind->ixds = infEixds;
               handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],
@@ -5744,6 +5746,7 @@ void handleSS(int *neq,
                 xp2 = xout2;
                 // Turn off Infusion, solve (dur-ii)
                 xout2 = totTime;
+                rekeyInfDurOn(ind, bi, ei);
                 ind->ixds = infEixds;
                 ind->idx = ei;
                 handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],
