@@ -4869,8 +4869,34 @@ static void handleSSDelay(int *neq,
 // (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
-  *rateOn = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp);
-  *rateOff = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp);
+  *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
+  *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+}
+
+// Names the stop record the start of a lagged steady-state infusion files its rate
+// under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
+// the lag its f() is read later than the dose record (ind->ssFOff), as for a
+// lagged dose outside steady state
+struct infDurOnKeyScope {
+  rx_solving_options_ind *ind;
+  infDurOnKeyScope(rx_solving_options_ind *i, bool lagged, int stopIdx) : ind(i) {
+    ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
+      ind->ix[stopIdx] + 1 : 0;
+    ind->ssFOff = 0.0;
+  }
+  // the lag is known: read f() at the lagged start, also for the rates of the extra doses
+  void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
+  ~infDurOnKeyScope() {
+    ind->infDurOnKey = 0;
+    ind->ssFOff = 0.0;
+  }
+};
+
+void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
+                           double *rateOn, double *rateOff) {
+  if (ind->infDurOnKey <= 0) return;
+  ind->ssFOff = lagTime;
+  ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -5265,6 +5291,9 @@ void handleSS(int *neq,
       }
     }
     // REprintf("rateOn: %f rateOff: %f; dur: %f dur2: %f\n", rateOn, rateOff, dur, dur2);
+    // the lagged part starts at the trigger record, which has no mate (its evid
+    // differs from its stop's): its starts file their rate under the stop handled
+    infDurOnKeyScope durKey(ind, isSsLag, ei);
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
@@ -5283,6 +5312,7 @@ void handleSS(int *neq,
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset
     cancelRunningInfusionStops(ind, rx, op, *i, neq[0], -1);
@@ -5536,7 +5566,6 @@ void handleSS(int *neq,
             xp2 = xout2;
             // Turn off Infusion, and solve to infusion stop time
             xout2 = xp2 + solveTo - offTime;
-            rekeyInfDurOn(ind, bi, ei);
             ind->ixds = infEixds;
             ind->idx=ei;
             // REprintf("Assign ind->ixds to %d (idx: %d) #3\n", ind->ixds, ind->idx);
@@ -5681,7 +5710,6 @@ void handleSS(int *neq,
               // yp is last solve or y0
               solveSSCycle(neq, BadDose, InfusionRate, dose, yp,
                             xout2, xp2, id, i, nx, istate, op, ind, u_inis, ctx);
-              rekeyInfDurOn(ind, bi, ei);
               ind->idx=ei;
               ind->ixds = infEixds;
               handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],
@@ -5746,7 +5774,6 @@ void handleSS(int *neq,
                 xp2 = xout2;
                 // Turn off Infusion, solve (dur-ii)
                 xout2 = totTime;
-                rekeyInfDurOn(ind, bi, ei);
                 ind->ixds = infEixds;
                 ind->idx = ei;
                 handle_evid(getEvid(ind, ind->idose[infEixds]), neq[0],

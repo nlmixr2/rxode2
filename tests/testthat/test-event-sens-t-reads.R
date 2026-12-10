@@ -108,7 +108,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(
       .err(
         "\nf(depot) = exp(tf + b*t/10)\nrate(depot) = exp(td + b*t/10)",
-        replace(.p, "td", log(150)),
+        c(.p[names(.p) != "td"], td = log(150)),
         c("tf", "b", "td"),
         .ev(rate = -1),
         "locf",
@@ -134,7 +134,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(
       .err(
         "\nf(depot) = exp(tf)\nrate(depot) = exp(td + b*t/10)",
-        replace(.p, "td", log(150)),
+        c(.p[names(.p) != "td"], td = log(150)),
         c("tf", "b", "td"),
         .ev(rate = -1),
         "locf",
@@ -161,7 +161,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(
       .err(
         "\nf(depot) = exp(tf)\nrate(depot) = exp(td + b*t/10)",
-        replace(.p, "td", log(150)),
+        c(.p[names(.p) != "td"], td = log(150)),
         c("tf", "b", "td"),
         .ev(rate = -1),
         "locf",
@@ -221,7 +221,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(
       .err(
         paste0("\nf(depot) = exp(tf + b*t/10)\nrate(depot) = exp(td)", .push(-1)),
-        replace(.p, "td", log(150)),
+        c(.p[names(.p) != "td"], td = log(150)),
         c("tf", "b", "td"),
         .evPush
       ),
@@ -285,7 +285,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(
       .err(
         "\nf(depot) = exp(tf + b*t/10)\nrate(depot) = exp(td)",
-        replace(.p, "td", log(150)),
+        c(.p[names(.p) != "td"], td = log(150)),
         c("tf", "b", "td"),
         .evSS(-1),
         rateAtDoseTime = TRUE

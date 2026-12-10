@@ -450,7 +450,10 @@ static inline void _esPrunedJump(double *yp, double *rate, const double *inits,
 // residual rate.  The start records the rate it added under its stop record,
 // followed by the `ns` forward-sensitivity rates (d(rate)/dp, p = 1..ns), which
 // the stop then removes.  `ns` is _infDurOnNs() for every entry so the stride
-// is fixed; a NULL `sens` stores zeros.
+// is fixed; a NULL `sens` stores zeros.  The steady-state solve starts a lagged
+// infusion at the record of its trigger, which has no mate (its evid differs
+// from its stop's): it sets ind->infDurOnKey (1 + the record of the stop it will
+// handle) and the rate is filed under that record.
 static inline int _infDurOnNs(void) {
   return (_rxEsActive && _rxEsNParam > 0) ? _rxEsNParam : 0;
 }
@@ -458,11 +461,16 @@ static inline int _infDurOnNs(void) {
 static inline void pushInfDurOn(rx_solving_options_ind *ind, double rate,
                                 double *sens, int ns) {
   if (ind->idx < 0) return; // extra doses have no paired stop record
-  int stop = -1;
-  handleInfusionGetEndOfInfusionIndex(handleTlastInlineDoseIndex(ind), &stop,
-                                      NULL, NULL, ind);
-  if (stop < 0 || stop >= ind->ndoses) return;
-  double rec = (double)ind->idose[stop];
+  double rec;
+  if (ind->infDurOnKey > 0) {
+    rec = (double)(ind->infDurOnKey - 1);
+  } else {
+    int stop = -1;
+    handleInfusionGetEndOfInfusionIndex(handleTlastInlineDoseIndex(ind), &stop,
+                                        NULL, NULL, ind);
+    if (stop < 0 || stop >= ind->ndoses) return;
+    rec = (double)ind->idose[stop];
+  }
   int w = 2 + ns, j;
   for (j = 0; j < ind->infDurOnN; j++) {
     if (ind->infDurOn[w*j] == rec) break; // the start was handled again
@@ -499,26 +507,6 @@ static inline int popInfDurOn(rx_solving_options_ind *ind, double *rate,
     }
   }
   return 0;
-}
-
-// The steady-state solve starts a lagged infusion at the record of its trigger
-// (start record `startIdx`), so the rate its start added is filed under the
-// trigger's own stop; the infusion's stop it handles later is record `stopIdx`.
-// File the rate under that stop too, so it removes the rate the start added
-// instead of reading f() again at its own time.
-static inline void rekeyInfDurOn(rx_solving_options_ind *ind, int startIdx, int stopIdx) {
-  int d = getDoseNumberFromIndexScan(ind, ind->ix[startIdx]), stop = -1;
-  if (d < 0) return;
-  handleInfusionGetEndOfInfusionIndex(d, &stop, NULL, NULL, ind);
-  if (stop < 0 || stop >= ind->ndoses) return;
-  double from = (double)ind->idose[stop], to = (double)ind->ix[stopIdx];
-  int w = 2 + _infDurOnNs();
-  for (int j = 0; j < ind->infDurOnN; j++) {
-    if (ind->infDurOn[w*j] == from) {
-      ind->infDurOn[w*j] = to;
-      return;
-    }
-  }
 }
 
 // handleSS ignores the stop record of the steady-state infusion it starts and
