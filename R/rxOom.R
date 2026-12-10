@@ -949,7 +949,16 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .udfEnvLocal(envir)
   .udfEnvSetUdf(.udf)
   .setupUdf(.udf)
-  .funs <- intersect(names(.udf)[!is.na(.udf)], names(.udfEnv$funObj))
+  .funs <- names(.udf)[!is.na(.udf)]
+  # .setupUdf() pins every one of them or stops, so a gap here is a bug, and
+  # sending fewer functions would only move the failure into a daemon
+  .missing <- setdiff(.funs, names(.udfEnv$funObj))
+  if (length(.missing) > 0L) {
+    stop(
+      sprintf("R user functions were not set up for the mirai daemons: %s", paste(.missing, collapse = ", ")),
+      call. = FALSE
+    )
+  }
   .found <- list2env(.udfEnv$funObj[.funs], parent = globalenv())
   .addr <- names(.udf)[is.na(.udf)]
   .isModel <- startsWith(.addr, "model:")

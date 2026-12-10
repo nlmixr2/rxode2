@@ -540,6 +540,29 @@ test_that("an OOM solve stops before starting daemons when an R user function is
   })
 })
 
+test_that("the user functions sent to the daemons are all the model calls, or it stops", {
+  rxTest({
+    fnoset1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fnoset1887(x)
+    })
+    # .setupUdf() pins the function; a gap in what it pinned is an error, not
+    # a shorter list
+    .fwd <- .rxOomUdfForward(mod, environment())
+    expect_identical(ls(.fwd$env[[1]]), "fnoset1887")
+    local_mocked_bindings(.setupUdf = function(iv) FALSE)
+    .old <- .udfEnv$funObj
+    withr::defer(.udfEnv$funObj <- .old)
+    .udfEnv$funObj <- .udfEnv$funObj[names(.udfEnv$funObj) != "fnoset1887"]
+    expect_error(
+      .rxOomUdfForward(mod, environment()),
+      "not set up for the mirai daemons: fnoset1887",
+      fixed = TRUE
+    )
+  })
+})
+
 test_that("each mirai task is sent only its own chunk (#1987)", {
   rxTest({
     skip_if_not_installed("mirai")
