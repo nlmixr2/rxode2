@@ -1060,6 +1060,13 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
   SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
   SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjJacSet"));
+  // slots 138-143 are left for other open branches (adj/speed fills 138 and 139); until they land they are
+  // empty and carry a unique placeholder name
+  for (int _r = 138; _r < RXODE2_PEER_SOLVE_SLOT; ++_r) {
+    char _nm[32];
+    snprintf(_nm, sizeof(_nm), "rxode2Reserved%d", _r);
+    SET_STRING_ELT(retN, _r, Rf_mkChar(_nm));
+  }
   SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT, Rf_mkChar("rxode2IndSolvePeer"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a

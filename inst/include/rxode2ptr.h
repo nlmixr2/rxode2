@@ -659,8 +659,9 @@ extern "C" {
         if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
         if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
         if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
-        if (Rf_length(p) > RXODE2_PEER_SOLVE_SLOT && VECTOR_ELT(p, RXODE2_PEER_SOLVE_SLOT) != R_NilValue)
-          ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, RXODE2_PEER_SOLVE_SLOT));
+        // slot 144 == RXODE2_PEER_SOLVE_SLOT (the literal is what test-event-sensitivities-api.R reads)
+        if (Rf_length(p) > 144 && VECTOR_ELT(p, 144) != R_NilValue)
+          ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 144));
       }
     }
     return R_NilValue;
