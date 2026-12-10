@@ -1,6 +1,9 @@
-# The report of a syntax error, pinned exactly: the text just before the error
-# ("syntax error after 'x'"), its underline, the "'if' needs a statement" form
-# and the message of the condition.
+# A characterisation of the report of a syntax error, pinned exactly: the text
+# just before the error ("syntax error after 'x'"), its underline, the
+# "'if' needs a statement" form and the message of the condition.  It records
+# what the report prints, odd lines included (an error can be reported "after
+# 'y'" on the line that follows it, and the first line of some reports is
+# repeated), so it fails on any change, not only on a wrong one.
 
 .syntaxErrorReport <- function(model) {
   withr::local_options(crayon.enabled = FALSE)

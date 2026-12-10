@@ -29,9 +29,8 @@
 
 dparserPtrIni
 
-/* The dparser DESCRIPTION requires parses on several threads at once; one
-   before 1.3.2 shared a static vector across dparse() calls and crashed
-   (#1427).  Only a test that compares the serial and parallel paths clears it. */
+/* 1: the common-subexpression and batch passes parse on several threads at
+   once.  Only a test that compares the serial and parallel paths clears it. */
 int rxDparserParallel = 1;
 
 /* set the flag from a non-NA logical; returns the previous value */
