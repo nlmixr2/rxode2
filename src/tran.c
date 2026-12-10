@@ -388,6 +388,10 @@ void wprint_parsetree(D_ParserTables pt, D_ParseNode *pn, int depth, print_node_
     for (i = 0; i < nch; i++) {
       D_ParseNode *xpn = d_get_child(pn, i);
       if (parseNodePossiblySkipRecursion(ni, name, pn, xpn, &i, nch, &depth)) continue;
+      // close the last (double)( argument cast before the call's own ')'
+      if (depth == FN_ARG_WRAP && i == nch - 1 && nodeHas(function)) {
+        aAppendN(")", 1);
+      }
       // Recursively parse tree
       wprint_parsetree(pt, xpn, depth, fn, client_data);
       parseNodeAfterRecursion(ni, name, pn, xpn, &i, nch, &depth, &safe_zero,
