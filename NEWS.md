@@ -1023,6 +1023,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations with `nStud > 1` now simulate every study afresh; the
+  later studies reused the first study's event records, so they simulated too
+  few events and reported the first study's event times (#2210).
 - A `simeta()` called again while a subject is initialized (a rejection
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first
