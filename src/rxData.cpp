@@ -127,6 +127,10 @@ int nPastEvid_global = 0;
 int ssNotConv_global = 0;
 // subjects liblsodaadj solved with dop853s (unstable recorded Adams steps)
 int lsAdjFallback_global = 0;
+// subjects whose liblsodaadj reversal failed its a-posteriori check (handed to the forward gradient)
+int lsAdjFlag_global = 0;
+// subjects whose liblsodaadj reversal needed the check and none was supplied (not verified, returned as NA)
+int lsAdjUnver_global = 0;
 
 // The model rxSolve_() locked; released once, by rxSolve_finalize() or
 // rxSolveFree()
@@ -6686,6 +6690,12 @@ List rxSolve_df(const RObject &obj,
   if (lsAdjFallback_global > 0) {
     warning(_("liblsodaadj solved %d subject(s) with dop853s: their Adams steps were unstable for the adjoint"), lsAdjFallback_global);
   }
+  if (lsAdjFlag_global > 0) {
+    warning(_("liblsodaadj: %d subject(s) failed the reversal check (the reversed gradient disagrees with the forward sensitivities of the same solve): their gradients are NA so the forward gradient is used"), lsAdjFlag_global);
+  }
+  if (lsAdjUnver_global > 0) {
+    warning(_("liblsodaadj: the reversal of %d subject(s) could not be verified (steps past the stability limit of their formula and no check information): their gradients are NA; supply `check = list(tan, par)` to .rxAdjointSeeded() or use the forward sensitivities (`check = FALSE` returns the unverified values)"), lsAdjUnver_global);
+  }
   if (!rxIsNull(rxControl[Rxc_drop])) {
     dat = rxDrop(asCv(rxControl[Rxc_drop], "drop"), dat, asBool(rxControl[Rxc_warnDrop], "warnDrop"));
   }
@@ -7158,6 +7168,8 @@ static inline SEXP rxSolve_finalize(const RObject &obj,
   rxSolveWarnReset();
   ssNotConv_global = 0;
   lsAdjFallback_global = 0;
+  lsAdjFlag_global = 0;
+  lsAdjUnver_global = 0;
   par_solve(rx);
 #ifdef rxSolveT
   RSprintf("  Time1: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);
