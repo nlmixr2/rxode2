@@ -4336,7 +4336,13 @@ static thread_local int    _adjSS2 = 0;
 // every steady state the solve established, one per ss dose time (the last ss dose at a time), for the reversal's
 // pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state;
 // ss2: the added regimen's own steady state of an ss = 2 dose (the state is that plus what was there)
-struct lsSsSnap { int kind = 0, cmt = -1, idx = -1, ni = 2; bool ss2 = false; double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0; std::vector<double> y; };
+// dcmt, amt, lag: the dose record's compartment, amount and the lag
+struct lsSsSnap {
+  int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
+  bool ss2 = false;
+  double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
+  std::vector<double> y;
+};
 static thread_local std::vector<lsSsSnap> _lsSsAll;
 // the current infusion steady state's compartment, durations and rates into a snapshot
 static inline void lsSsSnapInf(lsSsSnap &S) {
@@ -4352,8 +4358,9 @@ static inline void lsAdjSsKindSet() {
   else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; _lsSsMdl = _adjSSinfModeled; }
 }
 // ss = 2: the added regimen alone (ii2: a bolus's interval, from its record)
-static inline void lsAdjSnapshotSs2(double t, int rec, int ni, int n, double ii2) {
+static inline void lsAdjSnapshotSs2(double t, int rec, int ni, int n, double ii2, int dcmt, double amt) {
   lsSsSnap S;
+  S.dcmt = dcmt; S.amt = amt; S.lag = _adjSSbolusIi > 0.0 || _adjSSinfKind != 1 ? _adjSSbolusLag : _adjSSinfLag;
   S.ss2 = true; S.kind = _adjSSinfKind == 2 ? 2 : 1; S.t = t; S.idx = rec; S.ni = ni;
   if (_adjSSinfKind == 1) lsSsSnapInf(S);
   else if (_adjSSinfKind == 2) S.cmt = _adjSSinfCmt;
@@ -4362,19 +4369,21 @@ static inline void lsAdjSnapshotSs2(double t, int rec, int ni, int n, double ii2
   _lsSsAll.push_back(std::move(S));
 }
 // an established steady state; the last ss dose at a time replaces an earlier one
-static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp, int n) {
+static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp, int n, int dcmt, double amt) {
   lsSsSnap S;
+  S.dcmt = dcmt; S.amt = amt; S.lag = _adjSSbolusIi > 0.0 || _adjSSinfKind != 1 ? _adjSSbolusLag : _adjSSinfLag;
   S.kind = _adjSSbolusIi > 0.0 || _adjSSinfKind == 1 ? 1 : 2; S.t = t; S.idx = rec; S.ni = ni;
   if (_adjSSbolusIi > 0.0) S.bolusIi = _adjSSbolusIi;
   else lsSsSnapInf(S);
   rxMemAssign(adjointSsState, S.y, yp, yp + n);
   if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
 }
-static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0) {
+static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
+                                   double amt = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
-  if (_adjSS2 && (int)_adjSS2peak.size() >= n) lsAdjSnapshotSs2(t, rec, ni, n, ii2);
-  else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n);
+  if (_adjSS2 && (int)_adjSS2peak.size() >= n) lsAdjSnapshotSs2(t, rec, ni, n, ii2, dcmt, amt);
+  else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n, dcmt, amt);
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
     rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
@@ -7058,6 +7067,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       // (the reversal's pair rows of a moving event time read the state before the event)
       if (!isObs(getEvid(ind, ind->ix[i]))) lsAdjPreEvent(xout, yp, neq[0], i);
       const double _lsIi = getIi(ind, ind->ix[i]);   // (this record's interval, for the snapshot of an ss = 2 bolus)
+      const double _lsAmt = getDose(ind, ind->ix[i]);   // (and its amount and compartment: the snapshot's regimen)
+      int _lsWh, _lsCmt, _lsWh100, _lsWhI, _lsWh0;
+      getWh(getEvid(ind, ind->ix[i]), &_lsWh, &_lsCmt, &_lsWh100, &_lsWhI, &_lsWh0);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -7069,7 +7081,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0], _lsIi, _lsCmt, _lsAmt);
+        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;

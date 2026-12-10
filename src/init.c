@@ -923,9 +923,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 132, rxode2AdjVjpKernelSetPtr);   // unused downstream (set through .Call)
   SET_VECTOR_ELT(ret, 133, rxode2AdjKeepPtr);
   SET_VECTOR_ELT(ret, 134, rxode2AdjSeedSetPtr);
-  SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
-  SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
-  SET_VECTOR_ELT(ret, 137, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, 135, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, 136, rxode2AdjJac2SetPtr);
+  SET_VECTOR_ELT(ret, 137, rxode2AdjKnownRowsPtr);
   SET_VECTOR_ELT(ret, 138, rxode2AdjCheckSetPtr);
   SET_VECTOR_ELT(ret, 139, rxode2AdjCheckStatPtr);
   // slots 140-142 belong to other open branches: each holds an external pointer with a NULL address, so a
@@ -1080,9 +1080,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 132, Rf_mkChar("rxode2AdjVjpKernelSet"));
   SET_STRING_ELT(retN, 133, Rf_mkChar("rxode2AdjKeep"));
   SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjSeedSet"));
-  SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJac2Set"));
-  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjKnownRows"));
-  SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjJacSet"));
+  SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJacSet"));
+  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjJac2Set"));
+  SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjKnownRows"));
   SET_STRING_ELT(retN, 138, Rf_mkChar("rxode2AdjCheckSet"));
   SET_STRING_ELT(retN, 139, Rf_mkChar("rxode2AdjCheckStat"));
   // slots 140-142 are left for other open branches: empty, with a unique placeholder name
