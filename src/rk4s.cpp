@@ -9369,8 +9369,8 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): x+ the
-// stage-0 state of its step (after every dose of that step: the tangent states' doses of an eta in f() or alag() land with it),
-// x- = x+ - F*amt e_c (only this dose moves with its lag); f is the right-hand side of the whole solved (z) model
+// stage-0 state of its step less the later doses of that step (the tangent states' doses of an eta in f() or alag() land with it,
+// applied one after the other), x- = x+ - F*amt e_c; f is the right-hand side of the whole solved (z) model
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -9378,14 +9378,20 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec r;
   if (dlag == NULL || _rxAdjLagDydt == NULL || doses.empty()) return r;
   rxAdjAssign(r, doses.size() * (size_t)nBase, R_NaN);
-  rxAdjVec zm(nBase), fp(nBase), fm(nBase), y, dy;
+  rxAdjVec zm(nBase), zq(nBase), fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
     if (d.type != 0 || d.step >= nStep) continue;
     bool mv = false;
     for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
     if (!mv) continue;
-    const double *zp = stage0(d.step);
+    // the doses of this step are applied in order (like the sweep's events one after the other): x+ of this dose is the stage-0
+    // state less the later doses of the step, so the terms of coincident doses telescope into f(x- of all) - f(x+ of all)
+    const double *zs = stage0(d.step);
+    for (int c = 0; c < nBase; ++c) zq[c] = zs[c];
+    for (size_t de = di + 1; de < doses.size(); ++de)
+      if (doses[de].step == d.step && doses[de].type == 0 && doses[de].cmt >= 0 && doses[de].cmt < nBase) zq[doses[de].cmt] -= doses[de].amtF;
+    const double *zp = zq.data();
     for (int c = 0; c < nBase; ++c) zm[c] = zp[c];
     zm[d.cmt] -= d.amtF;
     rk4sModelF(ind, cSub, eff, nBase, t0[d.step], zp, fp.data(), y, dy);

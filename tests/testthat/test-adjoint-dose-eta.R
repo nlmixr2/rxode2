@@ -27,7 +27,19 @@ rxTest({
   .pOral <- c(tka = 0.1, tcl = -1, tv = 1, tq = -0.5, tF = 0.3, tlag = -1, eta.F = 0.2, eta.lag = 0.1)
 
   # forward tangents == rxode2's own sensitivities; the seeded gradient == 4th order central differences
-  .check <- function(base, dirs, ev, p, cs, tobs, kind = "bolus", multi = FALSE, ftol = 1e-9, fwdTan = TRUE) {
+  .check <- function(
+    base,
+    dirs,
+    ev,
+    p,
+    cs,
+    tobs,
+    kind = "bolus",
+    multi = FALSE,
+    ftol = 1e-9,
+    fwdTan = TRUE,
+    method = "liblsodaadj"
+  ) {
     .z <- .zText(base, dirs, kind)
     .st <- rxModelVars(rxode2(.z$txt))$state
     .sz <- as.data.frame(rxSolve(
@@ -71,7 +83,7 @@ rxTest({
       p,
       cs,
       .cov,
-      method = "liblsodaadj",
+      method = method,
       atol = 1e-11,
       rtol = 1e-11,
       ssAtol = 1e-11,
@@ -182,6 +194,22 @@ rxTest({
     .t <- c(0.25, 0.5, 1, 2, 4, 8, 12)
     .ev <- et(amt = 100, cmt = "depot") |> et(amt = 60, time = 4, cmt = "depot") |> et(.t)
     .check(.base, c("eta.F", "eta.lag"), .ev, .p, c("tka", "tvm", "tF", "tlag", "eta.F", "eta.lag"), .t)
+  })
+
+  test_that("a lag with a theta on a bolus into a Michaelis-Menten compartment, with an eta in f()", {
+    # the lag term of the bolus is w'(f(x-) - f(x+)) dlag, f the right-hand side of the whole z model
+    # (x and the tangent dx/deta together are nonlinear); the old -F amt dlag (J(x+)'w)[c] is wrong here
+    .base <- "
+      d/dt(cent) <- -exp(tvm) * cent / (exp(tkm) + cent)
+      f(cent) <- expit(tF + eta.F)
+      alag(cent) <- exp(tlag)
+    "
+    .p <- c(tvm = 1.5, tkm = 2, tF = 0.3, tlag = -0.5, eta.F = 0.2)
+    .t <- c(0.25, 0.5, 1, 2, 4, 8, 12)
+    .ev <- et(amt = 100, cmt = "cent") |> et(amt = 60, time = 4, cmt = "cent") |> et(.t)
+    .check(.base, "eta.F", .ev, .p, c("tvm", "tkm", "tF", "tlag", "eta.F"), .t)
+    # the one-step adjoint: the primary and the tangent state's doses land in one step
+    .check(.base, "eta.F", .ev, .p, c("tvm", "tkm", "tF", "tlag", "eta.F"), .t, fwdTan = FALSE, method = "dop853s")
   })
 
   .inf <- "

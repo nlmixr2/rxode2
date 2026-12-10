@@ -214,7 +214,8 @@
       .tg <- c(.tg, .t)
       .Es <- .fromSE(.E)
       .lines <- c(.lines, sprintf("f(%s)=%s", .t, .Es))
-      if (.hasL) {
+      if (inherits(.x$lag, "Basic")) {
+        # the copy lands with the dose it differentiates: the same lag, also when the lag has no eta
         .lines <- c(.lines, sprintf("alag(%s)=%s", .t, .fromSE(.x$lag)))
       }
       for (.w in c("dur", "rate")) {
