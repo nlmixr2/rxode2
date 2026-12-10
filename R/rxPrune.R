@@ -310,30 +310,20 @@
       if (length(envir$.if > 0)) {
         .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
         .if <- paste0(paste0("(", envir$.if, ")"), collapse = "*")
-        if (any(envir$.def1 == .f2)) {
-          .ret <- paste0(
-            .f2,
-            as.character(x[[1]]),
-            .if,
-            "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign),
-            ")+(1-(",
-            .if,
-            "))*(",
-            .f2,
-            ")"
-          )
-        } else {
-          .ret <- paste0(
-            .f2,
-            as.character(x[[1]]),
-            .if,
-            "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
-            ")",
-            ifelse(any(envir$.else == .f2), paste0("+", .f2), "")
-          )
-        }
+        ## ifelse() keeps a NA/Inf in the branch not taken out of the
+        ## result, which an indicator blend c*a+(1-c)*b would not (#2002)
+        .keep <- any(envir$.def1 == .f2) || any(envir$.else == .f2)
+        .ret <- paste0(
+          .f2,
+          as.character(x[[1]]),
+          "ifelse(",
+          .if,
+          ", ",
+          .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
+          ", ",
+          if (.keep) .f2 else "0",
+          ")"
+        )
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
         return(.ret)
       } else {
@@ -371,7 +361,7 @@
       .f2 <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
       .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
       .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign)
-      return(paste0("((", .f2, ")*(", .f3, ")+(1-(", .f2, "))*(", .f4, "))"))
+      return(paste0("ifelse(", .f2, ", ", .f3, ", ", .f4, ")"))
     } else if (identical(x[[1]], quote(`[`))) {
       .type <- toupper(as.character(x[[2]]))
       ## Since only THETA/ETA are allowed with rxode2 pruning

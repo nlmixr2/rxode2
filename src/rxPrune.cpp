@@ -245,13 +245,11 @@ std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
     // R checks `.def1` before pruning the rhs
     bool defined = st.def1.count(f2) > 0;
     std::string r = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
-    std::string ret;
-    if (defined) {
-      ret = f2 + op + ifs + "*(" + r + ")+(1-(" + ifs + "))*(" + f2 + ")";
-    } else {
-      ret = f2 + op + ifs + "*(" + r + ")";
-      if (st.els != nullptr && st.els->count(f2)) ret += "+" + f2;
-    }
+    // ifelse() keeps a NA/Inf in the branch not taken out of the result,
+    // which an indicator blend c*a+(1-c)*b would not (#2002)
+    bool keep = defined || (st.els != nullptr && st.els->count(f2));
+    std::string ret = f2 + op + "ifelse(" + ifs + ", " + r + ", " +
+                      (keep ? f2 : std::string("0")) + ")";
     st.def1.insert(f2);
     return ret;
   }
@@ -371,7 +369,7 @@ std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
   std::string f2 = rxPruneCond(st, rxPruneArg(x, 1));
   std::string f3 = rxPruneWalk(st, rxPruneArg(x, 2));
   std::string f4 = rxPruneWalk(st, rxPruneArg(x, 3));
-  return "((" + f2 + ")*(" + f3 + ")+(1-(" + f2 + "))*(" + f4 + "))";
+  return "ifelse(" + f2 + ", " + f3 + ", " + f4 + ")";
 }
 
 std::string rxPruneCall(rxPruneState &st, SEXP x) {

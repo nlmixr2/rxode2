@@ -150,7 +150,7 @@ rxTest({
   test_that("an infix operator prunes its left operand first (#2131)", {
     .e <- quote((x <- 1) + (if (k) x <- 2))
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
-    expect_identical(.r, "(x<-1)+(x<-((k)!=0)*(2)+(1-(((k)!=0)))*(x))")
+    expect_identical(.r, "(x<-1)+(x<-ifelse(((k)!=0), 2, x))")
     expect_identical(.pruneC(.e), .r)
     .e <- substitute(l + r, list(l = quote(x <- 1), r = quote(if (k) x <- 2)))
     expect_identical(.rxPrune(.e, envir = new.env(), strAssign = list()), .r)
@@ -210,4 +210,23 @@ rxTest({
       NA
     )
   })
+})
+
+test_that("a value the if/else does not take stays out of the pruned result (#2002)", {
+  .m <- rxode2({
+    td <- x
+    if (dosed == 0) td <- 0
+    if (a > 1) {
+      y <- 1
+    } else {
+      y <- z
+    }
+    w <- ifelse(b > 0, 3, z)
+  })
+  .p <- rxode2(rxPrune(.m))
+  .par <- c(x = NA, dosed = 0, a = 2, b = 1, z = NA)
+  .r <- rxSolve(.p, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(0, 1, 3))
+  .r0 <- rxSolve(.m, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(.r0$td, .r0$y, .r0$w))
 })

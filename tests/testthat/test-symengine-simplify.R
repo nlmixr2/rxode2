@@ -137,7 +137,7 @@ rxTest({
     }
     expect_equal(.v("y"), "a*b")
     expect_equal(.v("v"), "a*b")
-    expect_equal(.v("w"), "a*b+a*(x>1)+b*(1-(x>1))")
+    expect_equal(.v("w"), "a*b+ifelse((x>1), a, b)")
     expect_equal(.v("z"), "b*(x>1)+a*(1-(x>1))*(x>1)")
     expect_equal(.v("y2"), "(x>1)")
     # every comparison and logical operator is an indicator
