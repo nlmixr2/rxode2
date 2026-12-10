@@ -118,6 +118,9 @@ rxTest({
     .err(paste0(.h, "cp <- 5\nif (t > 1) cp <- 6\ncmt(cp)\nd/dt(cp) <- ka*central"))
     # a compartment property declares the compartment as cmt() does
     .err(paste0(.h, "f(cp) <- 0.5\ncp <- central/v\nd/dt(cp) <- ka*central"))
+    for (.p in c("alag", "rate", "dur")) {
+      .err(paste0(.h, .p, "(cp) <- 0.5\ncp <- central/v\nd/dt(cp) <- ka*central"))
+    }
     # as without cmt()
     .err(paste0(.h, "cp <- central/v\nd/dt(cp) <- ka*central"))
     .err(paste0(.h, "cp <- 5\nd/dt(cp) <- ka*central"))
