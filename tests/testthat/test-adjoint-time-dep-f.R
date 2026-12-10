@@ -115,4 +115,44 @@ rxTest({
       }
     }
   })
+
+  # An ss = 1 period reads its dose's dF/dtheta at the dose record's time (#2265).
+  test_that("one-step adjoint: a time-dependent f() at an ss = 1 dose after time 0 matches central differences", {
+    .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center\nf(depot) <- expit(tf + 0.01*t)"
+    .p <- c(ka = 1.2, k = 0.2, tf = 0.4)
+    .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
+    .evs <- list(
+      interiorBolus = et(amt = 50, cmt = "depot") |>
+        et(amt = 100, cmt = "depot", time = 6, ii = 12, ss = 1) |>
+        et(.obs),
+      firstBolus = et(amt = 100, cmt = "depot", time = 6, ii = 12, ss = 1, addl = 2) |> et(.obs),
+      interiorDur = et(amt = 50, cmt = "depot") |>
+        et(amt = 100, cmt = "depot", time = 6, ii = 12, ss = 1, dur = 2) |>
+        et(.obs),
+      interiorRate = et(amt = 50, cmt = "depot") |>
+        et(amt = 100, cmt = "depot", time = 6, ii = 12, ss = 1, rate = 40) |>
+        et(.obs)
+    )
+    for (.nm in names(.evs)) {
+      .ev <- .evs[[.nm]]
+      .fd <- .adjFd(.txt, .ev, .p)
+      for (.m in c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")) {
+        .a <- as.data.frame(rxSolveAdjointRk4(
+          .txt,
+          .ev,
+          params = .p,
+          calcSens = names(.p),
+          method = .m,
+          atol = 1e-10,
+          rtol = 1e-10,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 50000
+        ))
+        for (.n in names(.fd)) {
+          expect_equal(.a[[.n]], .fd[[.n]], tolerance = 1e-6, label = paste(.nm, .m, .n))
+        }
+      }
+    }
+  })
 })
