@@ -139,4 +139,39 @@ rxTest({
       expect_equal(.g, .ref, tolerance = 1e-3)
     }
   })
+
+  test_that("the liblsodaadj small-block sweep factors a banded block as the dense sweep does (#2239)", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .x <- .rxAdjointExpand(.diffModel(20), c("D", "kel"), slots = FALSE)
+    .m <- rxode2(.x$text)
+    .jl <- list(
+      model = .rxAdjointVjpModel(.m, .x$jacComp$text),
+      row = .x$jacComp$row,
+      col = .x$jacComp$col,
+      val = .x$jacComp$val
+    )
+    .nObs <- sum(as.data.frame(.ev)$evid == 0)
+    .cov <- withr::with_seed(1, list(list(matrix(rnorm(.nObs * .x$ns), .nObs, .x$ns))))
+    .run <- function(band, jac = .jl) {
+      .r <- suppressWarnings(.rxAdjointSeeded(
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = 1e-8,
+        rtol = 1e-8,
+        passes = list(.cov),
+        jac = jac,
+        band = band
+      ))
+      expect_equal(.r$ok, 1L)
+      .r$grad[[1]][[1]]
+    }
+    .band <- .run(TRUE)
+    # the same forward pass reversed by the dense transposes
+    expect_equal(.band, .run(TRUE, jac = NULL), tolerance = 1e-10)
+    expect_equal(.band, .run(FALSE), tolerance = 1e-6)
+  })
 })

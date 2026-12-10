@@ -268,9 +268,10 @@ static const double lsAdjGrowMax = 1e4;
 extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 struct lsAdjSp {
   struct Ent { int k, a, b; };            // diagonal: (col local a, row local b); coupling: (col local a, row node b); by row: (target a: state, or nB + parameter)
-  struct Blk { int off, m, d0, d1, o0, o1, ref, fO; };
-  bool on = false;
-  int nB = 0, np = 0, nz = 0, nComp = 0, cSub = 0, mMax = 0, nJ = 0;   // nB: the companion's base states (the leading states of the solve); nJ: its Jacobian states
+  // ml >= 0: the block's (I - hl J) in LINPACK band storage (bandwidths ml, mu of its pattern) at fO, pivots at pO
+  struct Blk { int off, m, d0, d1, o0, o1, ref, fO, ml = -1, mu = -1, pO = 0; };
+  bool on = false, band = false;   // band: rxControl(band=) is on, so a block with a narrow pattern is factored banded
+  int nB = 0, np = 0, nz = 0, nComp = 0, cSub = 0, mMax = 0, mMaxD = 0, nJ = 0, pAll = 0;   // nB: the companion's base states (the leading states of the solve); nJ: its Jacobian states
   // rows of the second block at RXADJ_DROW + b (b: dF, dlag, drate, dx0): entry (state, parameter) of that dose /
   // initial-condition block, scattered into the lhs-style dense blocks (fill); gate: the buffer slot that
   // switches the rows no step reads (outputs, initial values) on, -1: the companion has none
@@ -285,6 +286,7 @@ struct lsAdjSp {
   std::vector<Ent> dg, of, rw;
   std::vector<double> buf, out, ir, Fm, M0, x;
   std::vector<double *> fac;
+  std::vector<int> Pv; std::vector<int *> pv;   // the band blocks' pivots
   // the dose / initial-condition rows into ds; the number of states every call evaluates (-1: a row out of range)
   int jacDoseRows(const rk4sAdjSt &As) {
     int nUng = 0;   // the states every call evaluates come first
@@ -370,7 +372,16 @@ struct lsAdjSp {
       B.o1 = (int)of.size();
       mMax = std::max(mMax, B.m);
       B.ref = blkRef(b);
-      B.fO = fO; fO += B.m * B.m;
+      B.fO = fO;
+      int lMl = 0, lMu = 0;
+      for (int e = B.d0; e < B.d1; ++e) { lMl = std::max(lMl, dg[e].b - dg[e].a); lMu = std::max(lMu, dg[e].a - dg[e].b); }
+      if (band && lMl + lMu + 1 < B.m && 2 * lMl + lMu + 1 <= B.m) {
+        B.ml = lMl; B.mu = lMu; B.pO = pAll; pAll += B.m;
+        fO += (2 * lMl + lMu + 1) * B.m;
+      } else {
+        mMaxD = std::max(mMaxD, B.m);
+        fO += B.m * B.m;
+      }
     }
     return fO;
   }
@@ -384,8 +395,9 @@ struct lsAdjSp {
       rowPtr[i + 1] = (int)rw.size();
     }
   }
-  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq) {
+  bool init(rx_solving_options_ind *ind_, int cSub_, int nBase, int np_, int mainNeq, bool band_) {
     const int *row = NULL, *col = NULL;
+    band = band_;
     nz = rxAdjJacGet(&fn, &nComp, &row, &col);
     np = np_; ind = ind_; cSub = cSub_;
     if (nz <= 0 || fn == NULL) return false;
@@ -395,7 +407,8 @@ struct lsAdjSp {
     sccBlocks(row, col, comp, loc);
     const int fO = blkEntries(row, col, val, comp, loc);
     rowEntries(row, col, val);
-    rxMemAssign(adjointSweep, Fm, fO, 0.0); rxMemAssign(adjointSweep, M0, (size_t)mMax * mMax, 0.0); rxMemAssign(adjointSweep, x, mMax, 0.0); rxMemAssign(adjointSweep, fac, blk.size(), NULL);
+    rxMemAssign(adjointSweep, Fm, fO, 0.0); rxMemAssign(adjointSweep, M0, (size_t)mMaxD * mMaxD, 0.0); rxMemAssign(adjointSweep, x, mMax, 0.0); rxMemAssign(adjointSweep, fac, blk.size(), NULL);
+    rxMemAssign(adjointSweep, Pv, pAll, 0); rxMemAssign(adjointSweep, pv, blk.size(), NULL);
     rxMemAssign(adjointSweep, buf, nComp, 0.0); rxMemAssign(adjointSweep, out, nComp, 0.0); rxMemAssign(adjointSweep, ir, nComp, 0.0); rxMemAssign(adjointSweep, onv, nComp, 1);
     for (int i = 0; i < std::min(nB, mainNeq); ++i) onv[i] = ind->on[i];
     return on = true;
@@ -404,19 +417,30 @@ struct lsAdjSp {
   const double *J() const { return out.data() + nB; }
   const double *H2() const { return out.data() + nB + nJ; }
   // a later pass over the same steps reads a step's Jacobian states and block inverses back
-  std::vector<double> snJ, snF; std::vector<int> snFac; std::vector<char> snOk; int fAll = 0;
-  void snapInit(size_t nStep) { fAll = (int)Fm.size(); rxMemResize(adjointSweep, snJ, nStep * nJ); rxMemResize(adjointSweep, snF, nStep * fAll); rxMemResize(adjointSweep, snFac, nStep * blk.size()); rxMemAssign(adjointSweep, snOk, nStep, 0); }
+  std::vector<double> snJ, snF; std::vector<int> snFac, snPv, snPvOff; std::vector<char> snOk; int fAll = 0;
+  void snapInit(size_t nStep) {
+    fAll = (int)Fm.size(); rxMemResize(adjointSweep, snJ, nStep * nJ); rxMemResize(adjointSweep, snF, nStep * fAll); rxMemResize(adjointSweep, snFac, nStep * blk.size()); rxMemAssign(adjointSweep, snOk, nStep, 0);
+    rxMemResize(adjointSweep, snPv, nStep * pAll); rxMemResize(adjointSweep, snPvOff, nStep * blk.size());
+  }
   void snapSave(size_t n) {
     std::copy(out.begin() + nB, out.begin() + nB + nJ, snJ.begin() + n * nJ);
     std::copy(Fm.begin(), Fm.end(), snF.begin() + n * fAll);
-    for (size_t b = 0; b < blk.size(); ++b) snFac[n * blk.size() + b] = (int)(fac[b] - Fm.data());
+    std::copy(Pv.begin(), Pv.end(), snPv.begin() + n * pAll);
+    for (size_t b = 0; b < blk.size(); ++b) {
+      snFac[n * blk.size() + b] = (int)(fac[b] - Fm.data());
+      snPvOff[n * blk.size() + b] = blk[b].ml >= 0 ? (int)(pv[b] - Pv.data()) : 0;
+    }
     snOk[n] = 1;
   }
   void snapLoad(size_t n, double hl_) {
     hl = hl_;
     std::copy(snJ.begin() + n * nJ, snJ.begin() + (n + 1) * nJ, out.begin() + nB);
     std::copy(snF.begin() + n * fAll, snF.begin() + (n + 1) * fAll, Fm.begin());
-    for (size_t b = 0; b < blk.size(); ++b) fac[b] = Fm.data() + snFac[n * blk.size() + b];
+    std::copy(snPv.begin() + n * pAll, snPv.begin() + (n + 1) * pAll, Pv.begin());
+    for (size_t b = 0; b < blk.size(); ++b) {
+      fac[b] = Fm.data() + snFac[n * blk.size() + b];
+      if (blk[b].ml >= 0) pv[b] = Pv.data() + snPvOff[n * blk.size() + b];
+    }
   }
   // the dense J (nBase x nBase) and F_p (nBase x np) of the last eval
   void dense(std::vector<double> &fx, std::vector<double> &fp, int nBase) const {
@@ -502,8 +526,20 @@ struct lsAdjSp {
         }
       }
       fac[bi] = Fm.data() + Rb->fO;
+      if (B.ml >= 0) pv[bi] = Pv.data() + Rb->pO;
       if (Rb != &B) continue;
       const int m = B.m;
+      if (B.ml >= 0) {   // P = I - hl J of the block, P(b, a) at abd[(b - a + ml + mu) + a lda]
+        const int ml = B.ml, mu = B.mu, lda = 2 * ml + mu + 1;
+        double *abd = fac[bi];
+        std::fill(abd, abd + (size_t)lda * m, 0.0);
+        for (int j = 0; j < m; ++j) abd[(ml + mu) + (size_t)j * lda] = 1.0;
+        for (int e = B.d0; e < B.d1; ++e) abd[(dg[e].b - dg[e].a + ml + mu) + (size_t)dg[e].a * lda] -= hl * Jv[dg[e].k];
+        int info = 0;
+        dgbfa0(abd, lda, m, ml, mu, pv[bi], &info);
+        if (info != 0) ok = false;
+        continue;
+      }
       double *M = M0.data();
       for (int i = 0; i < m * m; ++i) M[i] = 0.0;
       for (int i = 0; i < m; ++i) M[i * m + i] = 1.0;
@@ -524,6 +560,11 @@ struct lsAdjSp {
       for (int al = 0; al < m; ++al) if (x[al] != 0.0) { nzr = true; break; }
       if (!nzr) { for (int al = 0; al < m; ++al) w[nd[al]] = 0.0; continue; }
       const double *Mi = fac[bi];
+      if (B.ml >= 0) {   // w = P^-T x
+        dgbslT0((double *)Mi, 2 * B.ml + B.mu + 1, m, B.ml, B.mu, pv[bi], x.data());
+        for (int al = 0; al < m; ++al) w[nd[al]] = x[al];
+        continue;
+      }
       if (m == 1) { w[nd[0]] = Mi[0] * x[0]; continue; }
       for (int al = 0; al < m; ++al) {
         double v = 0.0;
@@ -1121,7 +1162,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   const bool lsConv = lsMode != 2;
   const double lsP0 = 5.0, lsP1 = 0.5;
   lsAdjSp sp;   // the small-block transpose when a Jacobian companion is registered, otherwise the dense one
-  sp.init(ind, cSub, nBase, np, eff);
+  sp.init(ind, cSub, nBase, np, eff, lsBand);
   if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt))) {   // no dense J lhs: the companion gives J; the steady-state terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
