@@ -7901,10 +7901,11 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   const char **err_msg = NULL;
   int nx;
   int neq[2];
-  neq[0] = op->neq;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
   neq[1] = solveid;
   ind = &(rx->subjects[neq[1]]);
+  // rows are rxEffNeq() wide: an override drops the carry states (ind_solve0())
+  neq[0] = rxEffNeq(ind, op);
 
   // this subject's own failure; op->badSolve is shared by every subject and thread
   int localBadSolve = 0;
@@ -10108,16 +10109,15 @@ void setupLinH(rx_solve *rx, int solveid,
 }
 
 // Whether the individual's (possibly overridden) state count is pure linCmt().
-// The carry states come last, so an override that drops them leaves a model
-// that is still pure linCmt() (nlmixr2est's nlm pred solve beside a carrying
-// gradient model).  Sent to the ODE branch its neqOde would be negative and the
-// solver would fail inside the parallel loop.
+// The carry states come last, so in a pure linCmt() model an override that
+// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
+// a carrying gradient model); sent to the ODE branch its neqOde is negative.
 static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
                                    rx_solving_options *op) {
-  const int eff = rxEffNeq(ind, op);
   const int linStates = op->numLinSens + op->numLin;
-  if (eff == op->neq && op->neq == linStates + op->numLinCarry) return true;
-  return op->numLinCarry > 0 && eff > 0 && eff == linStates;
+  if (op->neq != linStates + op->numLinCarry) return false;
+  const int eff = rxEffNeq(ind, op);
+  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
 }
 
 // This is used by focei to optimize per individual
@@ -10141,13 +10141,9 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // Setup H
       setupLinH(rx, cid, c_dydt, u_inis);
     }
-    // Per-individual neqOverride: when set (e.g. nlmixr2est's predOde from
-    // shi21EtaGeneral / likInner0 doFD path), force dispatch through the
-    // ODE-solver branch.  The pure-linCmt fast path assumes the full
-    // op->neq state layout and shares op->numLin / op->numLinSens with the
-    // rxInner sensitivity model; under override the caller is solving the
-    // smaller predNoLhs ODE model, which by construction has numLin == 0,
-    // so the linCmt fast path is not the right dispatch.
+    // A per-individual neqOverride (nlmixr2est solving a narrower peer model
+    // in this solve) goes to the ODE branch, except when it drops only the
+    // carry states of a pure linCmt() model (indIsPureLinCmt()).
     if (indIsPureLinCmt(&(rx->subjects[cid]), op)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
