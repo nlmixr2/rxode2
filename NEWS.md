@@ -602,6 +602,11 @@
   the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
   line rather than its final one.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
+  composite) gave a subject's second `ss = 2` dose the first dose's
+  steady-state sensitivity, so a subject with two `ss = 2` regimens got a wrong
+  gradient with no warning; each `ss = 2` dose now uses its own regimen
+  (#2266).
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are
