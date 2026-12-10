@@ -2160,9 +2160,36 @@ extern "C" double getTime(int idx, rx_solving_options_ind *ind) {
   return getTime__(idx, ind, 0);
 }
 
+// The stops of modeled-rate / modeled-duration infusions that end together: a tangent copy of a window reads its own f(), rate() or
+// dur(), which gives the stop the source's expression gives to within rounding.  Stops that close within rounding are one time (the sort
+// would otherwise order them by the last bit, and a zero-length interval would separate them).
+static inline void snapModeledStops(rx_solving_options_ind *ind, int startI) {
+  std::vector<std::pair<double, int> > st;
+  for (int p = startI; p < ind->n_all_times; ++p) {
+    int raw = ind->ix[p];
+    if (raw < 0) continue;
+    int ev = ind->evid[raw];
+    if (ev < 100) continue;
+    int w, c, w100, wI, w0;
+    getWh(ev, &w, &c, &w100, &wI, &w0);
+    if (wI == EVIDF_MODEL_RATE_OFF || wI == EVIDF_MODEL_DUR_OFF) st.push_back(std::make_pair(ind->timeThread[raw], raw));
+  }
+  if (st.size() < 2) return;
+  std::sort(st.begin(), st.end());
+  double t0 = st[0].first;
+  for (size_t k = 1; k < st.size(); ++k) {
+    if (st[k].first - t0 <= 1e-13 * (fabs(t0) > 1.0 ? fabs(t0) : 1.0)) {
+      ind->timeThread[st[k].second] = t0;
+    } else {
+      t0 = st[k].first;
+    }
+  }
+}
+
 // Re-sorts ind->ix[startI..n_all_times-1] using ind->timeThread for times.
 // timeThread must be current for all raw indices at positions >= startI.
 static inline void reSortMainTimeline(rx_solving_options_ind *ind, int startI) {
+  snapModeledStops(ind, startI);
   double *time = ind->timeThread;
   int    *evid = ind->evid;
   if (tieOrderData_global) {
@@ -5818,7 +5845,7 @@ void handleSS(int *neq,
       } else {
         // Infusion
         dur2 = curIi-dur;
-        if (isModeled && !isSsLag && !doSS2 && !_rxEsActive) ssInfCompFind(ind, infFixds, curIi);
+        if (isModeled && !isSsLag && !_rxEsActive) ssInfCompFind(ind, infFixds, curIi);
         if (isModeled && isSsLag) {
           // adjust start time for modeled w/ssLag
           startTimeD = (ind->fns ? ind->fns->gettime(ind->idose[infFixds],ind) : getTime(ind->idose[infFixds],ind));
