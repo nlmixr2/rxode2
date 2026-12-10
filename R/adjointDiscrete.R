@@ -1015,7 +1015,11 @@
     unlist(lapply(c(outputs, outputs1), function(.x) all.vars(parse(text = .x, keep.source = FALSE))))
   ))
   .mv0 <- rxode2::rxModelVars(object)
-  .outPar <- setdiff(.outPar, c(.mv0$params, .mv0$lhs, .mv0$state, "t", "time", "pi"))
+  # (calcSens holds the normalized spelling THETA_1_ of a model's THETA[1])
+  .outPar <- setdiff(
+    .outPar,
+    c(.mv0$params, if (length(.mv0$params)) .rxSensNameSE(.mv0$params), .mv0$lhs, .mv0$state, "t", "time", "pi")
+  )
   .outPar <- if (length(.outPar)) sprintf("param(%s)", paste(.outPar, collapse = ", "))
   # subject-constant exp()/log()/^ terms as statements ahead of the lines, so rxode2's per-subject cache applies
   .hz <- .rxAdjointHoist(
