@@ -8,7 +8,7 @@ extern "C" int getCvodeLinearSolver();
 // rxCurDydtLiblsoda() is the solved model's RHS (par_solve.cpp's TU): ind_solve()'s own, else the installed one.
 // It is accessible here because cvode.cpp is #included inside par_solve.cpp.
 static int cvode_rhs_trampoline(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 // Called from the handleSS dispatch (case 21), which sets only rc on a
