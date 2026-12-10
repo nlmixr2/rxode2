@@ -1620,7 +1620,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   ## .rxToSESquareBracket(), once per THETA[]/ETA[] in walk order
   for (.k in seq_along(.r[[3]])) {
     .num <- .r[[3]][.k]
-    .m <- if (exists("..maxTheta", envir = envir)) get("..maxTheta", envir = envir) else 0
+    .m <- if (exists("..maxTheta", envir = envir, inherits = FALSE)) get("..maxTheta", envir = envir) else 0
     .funs <- .r[[5]][.k]
     if (nzchar(.funs)) {
       envir$..extraTheta[[.funs]] <- unique(c(envir$..extraTheta[[.funs]], .num))
@@ -1629,7 +1629,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   for (.k in seq_along(.r[[4]])) {
     .num <- .r[[4]][.k]
-    .m <- if (exists("..maxEta", envir = envir)) get("..maxEta", envir = envir) else 0
+    .m <- if (exists("..maxEta", envir = envir, inherits = FALSE)) get("..maxEta", envir = envir) else 0
     .funs <- .r[[6]][.k]
     if (nzchar(.funs)) {
       envir$..extraEta[[.funs]] <- unique(c(envir$..extraEta[[.funs]], .num))
@@ -2395,7 +2395,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (.num > 0) {
           if (isEnv) {
             if (.type == "THETA") {
-              if (exists("..maxTheta", envir = envir)) {
+              if (exists("..maxTheta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxTheta", envir = envir)
               } else {
                 .m <- 0
@@ -2413,7 +2413,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               }
               assign("..maxTheta", .m, envir = envir)
             } else {
-              if (exists("..maxEta", envir = envir)) {
+              if (exists("..maxEta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxEta", envir = envir)
               } else {
                 .m <- 0

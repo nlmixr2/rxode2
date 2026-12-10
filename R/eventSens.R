@@ -713,7 +713,7 @@
   )
   for (.c in map$lagCmt) {
     .symName <- paste0("rx_lag_", map$states[match(.c, map$stateCmt)], "_")
-    if (!exists(.symName, envir = .model)) {
+    if (!exists(.symName, envir = .model, inherits = FALSE)) {
       next
     }
     .sym <- get(.symName, envir = .model)
@@ -1240,7 +1240,7 @@
     states,
     function(.st) {
       .n <- paste0("rx__d_dt_", .st, "__")
-      if (!exists(.n, envir = model)) {
+      if (!exists(.n, envir = model, inherits = FALSE)) {
         return(FALSE)
       }
       !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
