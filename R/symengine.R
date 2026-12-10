@@ -2260,7 +2260,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         .lst <- get("..ddt..", envir = envir)
         .prev <- .lst[[.var]]
         if (!is.null(.prev) && grepl(.var, .expr, fixed = TRUE)) {
-          # rxPrune() writes d/dt() (or alag(), f(), ...) set in both branches
+          # rxPrune() writes a d/dt() set in both branches
           # of an if/else as a second line that reads the first one; bind
           # the earlier expression to the variable the later one reads
           .expr <- paste0(
