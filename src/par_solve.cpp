@@ -4143,36 +4143,48 @@ static thread_local std::vector<double> _adjSS2peak;
 // rec/ni: the ss solve's clock).  Returns true for an ss = 2 dose, which then sets no ss = 1
 // snapshot.  One S2 serves every ss = 2 event, so a second, different regimen
 // or a modeled rate()/dur() one fails the subject with a named reason.
+struct lsAdjSs2Regimen {
+  int kind = 0, cmt = -1;
+  double ii = 0.0, amt = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
+};
+// classify the ss = 2 dose at record raw (kind 0: unsupported)
+static inline lsAdjSs2Regimen lsAdjSs2Classify(rx_solving_options_ind *ind, int raw, double rawIi) {
+  lsAdjSs2Regimen r;
+  int _wh, _cmt, _wh100, _whI, _wh0;
+  getWh(getEvid(ind, raw), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  if (_adjSSinfKind == 2) {
+    r.kind = 3; r.cmt = _adjSSinfCmt; r.amt = getDose(ind, raw); r.ii = rawIi;
+  } else if (_adjSSinfKind == 1) {
+    r.kind = 2; r.cmt = _adjSSinfCmt;
+    r.dur = _adjSSinfDur; r.dur2 = _adjSSinfDur2; r.rate = _adjSSinfRate; r.rate2 = _adjSSinfRate2;
+  } else if (_whI == 0) {
+    r.kind = 1; r.cmt = _cmt; r.amt = getDose(ind, raw); r.ii = rawIi;
+  }
+  return r;
+}
+// true when r differs from the stored ss = 2 regimen
+static inline bool lsAdjSs2Differs(const lsAdjSs2Regimen &r) {
+  return r.kind != _lsSs2Kind || r.cmt != _lsSs2Cmt || r.ii != _lsSs2Ii || r.amt != _lsSs2Amt ||
+    r.dur != _lsSs2Dur || r.dur2 != _lsSs2Dur2 || r.rate != _lsSs2Rate || r.rate2 != _lsSs2Rate2;
+}
 static inline bool lsAdjSnapshotSs2(rx_solving_options_ind *ind, int raw, double rawIi,
                                     double t, int rec, int ni, int n) {
   if (!_adjSS2) return false;
   _adjSS2 = 0;
-  int _wh, _cmt, _wh100, _whI, _wh0;
-  getWh(getEvid(ind, raw), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-  int kind = 0, cmt = -1;
-  double ii = 0.0, amt = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
-  if (_adjSSinfKind == 2) {
-    kind = 3; cmt = _adjSSinfCmt; amt = getDose(ind, raw); ii = rawIi;
-  } else if (_adjSSinfKind == 1) {
-    kind = 2; cmt = _adjSSinfCmt;
-    dur = _adjSSinfDur; dur2 = _adjSSinfDur2; rate = _adjSSinfRate; rate2 = _adjSSinfRate2;
-  } else if (_whI == 0) {
-    kind = 1; cmt = _cmt; amt = getDose(ind, raw); ii = rawIi;
-  }
+  lsAdjSs2Regimen r = lsAdjSs2Classify(ind, raw, rawIi);
   _adjSSinfKind = 0;
-  bool bad = _adjSSinfModeled != 0 || kind == 0 || (int)_adjSS2peak.size() < n;
+  bool bad = _adjSSinfModeled != 0 || r.kind == 0 || (int)_adjSS2peak.size() < n;
   if (!bad && _lsSs2Kind != 0) {
-    bad = kind != _lsSs2Kind || cmt != _lsSs2Cmt || ii != _lsSs2Ii || amt != _lsSs2Amt ||
-      dur != _lsSs2Dur || dur2 != _lsSs2Dur2 || rate != _lsSs2Rate || rate2 != _lsSs2Rate2;
-    if (!bad) return true;
+    if (!lsAdjSs2Differs(r)) return true;
+    bad = true;
   }
   if (bad) {
     rxErrSetExt(ind, rxExtErrAdjSs2);
     if (ind->rc[0] == 0) ind->rc[0] = -2020;
     return true;
   }
-  _lsSs2Kind = kind; _lsSs2Cmt = cmt; _lsSs2Ii = ii; _lsSs2Amt = amt;
-  _lsSs2Dur = dur; _lsSs2Dur2 = dur2; _lsSs2Rate = rate; _lsSs2Rate2 = rate2;
+  _lsSs2Kind = r.kind; _lsSs2Cmt = r.cmt; _lsSs2Ii = r.ii; _lsSs2Amt = r.amt;
+  _lsSs2Dur = r.dur; _lsSs2Dur2 = r.dur2; _lsSs2Rate = r.rate; _lsSs2Rate2 = r.rate2;
   _lsSs2T = t; _lsSs2Idx = rec; _lsSs2Ni = ni;
   _lsSs2Y.swap(_adjSS2peak);   // the regimen's Y_ss_new, without a new allocation
   return true;
