@@ -7039,7 +7039,7 @@ static inline void rxSolveOomOmega(rx_solve *rx, rxSolve_t* rxSolveDat) {
   int neta = om0.nrow();
   if (neta == 0) return;
   if (_globals.gomega != NULL) free(_globals.gomega);
-  _globals.gomega = (double*)malloc((2 * neta + neta * neta * oms.size()) * sizeof(double));
+  _globals.gomega = (double*)rxMemMalloc(gomega, (2 * neta + neta * neta * oms.size()) * sizeof(double));
   if (_globals.gomega == NULL) {
     rxSolveFree();
     stop(_("memory for inter-individual variability could not be allocated"));
