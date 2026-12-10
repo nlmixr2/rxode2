@@ -893,9 +893,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (_cmt < 0 || _cmt >= nBase) continue;
       // a compartment switched off: x_c := its initial value (the record's whole state map; its right-hand side is held
       // at 0 until a dose or an evid = 2 record switches it on, which changes no state: the on flags are per segment)
-      if (_wh0 == EVID0_OFF) { evs.push_back({20, _cmt, 0.0, 0.0, 0.0}); continue; }
+      if (_wh0 == EVID0_OFF) { evs.push_back({20, _cmt, 0.0, 0.0, 0.0, 2, 0.0, false, i}); continue; }
       if (_whI == 0 && _wh0 == EVID0_PHANTOM) {   // a phantom dose is not applied: no state map (its time moves with a lag time)
-        if (op->adjDlagOff >= 0) evs.push_back({21, _cmt, 1.0, 0.0, 0.0});
+        if (op->adjDlagOff >= 0) evs.push_back({21, _cmt, 1.0, 0.0, 0.0, 2, 0.0, false, i});
         continue;
       }
       // an ss = 1 dose (a bolus, or an infusion's start, not its stop) replaces
@@ -1311,9 +1311,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // right-hand side in the dose history (the quadrature mu += h w^T df/dtlast dlag/dp).
   std::vector<std::vector<double> > lsSegDl; std::vector<std::vector<int> > lsSegTl;
   if (op->adjDlagOff >= 0 && ind->tlastS != NULL) {
+    std::vector<int> lsRecOf(nBase, -1);   // per compartment: the record of the dose that last set its history
     rxMemAssign(adjointSweep, lsSegDl, LSg.size(), std::vector<double>()); rxMemAssign(adjointSweep, lsSegTl, LSg.size(), std::vector<int>());
     for (size_t sg = 0; sg < LSg.size(); ++sg) {
       const lsAdjSeg &S = LSg[sg];
+      for (const lsAdjEv &E : S.ev) if ((E.type == 0 || E.type == 21) && E.rec >= 0 && E.cmt >= 0 && E.cmt < nBase) lsRecOf[E.cmt] = E.rec;
       if (S.doseS.empty()) continue;
       lsEnv.cur = -1; lsEnter((int)sg);
       const double *fx0, *fp0;
@@ -1324,7 +1326,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         for (int p = 0; p < np; ++p) nz = nz || dl[(size_t)c * np + p] != 0.0;
         if (nz && !ISNA(S.doseS[3 + c]) && R_FINITE(S.doseS[3 + c])) lsSegTl[sg].push_back(c);
       }
-      if (!lsSegTl[sg].empty()) rxMemAssign(adjointSweep, lsSegDl[sg], dl, dl + (size_t)nBase * np);
+      if (!lsSegTl[sg].empty()) {
+        rxMemAssign(adjointSweep, lsSegDl[sg], dl, dl + (size_t)nBase * np);
+        // the dose that set a compartment's history read alag() at its own record: that record's covariates, not the segment's
+        for (int c : lsSegTl[sg]) if (lsRecOf[c] >= 0) {
+          const int idx0 = ind->idx;
+          ind->idx = lsRecOf[c];
+          evalJ(NA_REAL, S.y0.data(), &fx0, &fp0);
+          ind->idx = idx0;
+          for (int p = 0; p < np; ++p) lsSegDl[sg][(size_t)c * np + p] = lhs[op->adjDlagOff + (size_t)c * np + p];
+        }
+      }
     }
     lsEnv.cur = -1;
   }
@@ -2284,7 +2296,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const int c = E.cmt;
     double sc = 0.0;
     for (int k = 0; k < nBase; ++k) if (full || k != c) sc += w[k] * (fM[k] - fP[k]);
-    const double *dlag = &lhs[op->adjDlagOff];
+    const double *fx0, *fp0;
+    const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);   // (at the record's own covariates)
     for (int p = 0; p < np; ++p) m[p] += sc * dlag[(size_t)c * np + p];
   };
   // The record at a segment's start changes the dose history (tlast, podo, ...) the right-hand side reads: with its
@@ -2299,7 +2312,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     lsRhs(seg, LSg[seg].t0, LSg[seg].y0.data(), fA.data());
     double sc = 0.0;
     for (int i = 0; i < nBase; ++i) sc += w[i] * (fB[i] - fA[i]);
-    if (sc != 0.0) for (int p = 0; p < np; ++p) m[p] += sc * lsSegDl[seg][(size_t)E.cmt * np + p];
+    if (sc == 0.0) return;
+    const double *fx0, *fp0;
+    const double *dlag = lsAdjLagDual(E, LSg[seg].t0, LSg[seg].y0.data(), dlE, &fx0, &fp0);   // (at the record's own covariates)
+    for (int p = 0; p < np; ++p) m[p] += sc * dlag[(size_t)E.cmt * np + p];
   };
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
       const lsAdjSeg &Sg = LSg[seg];

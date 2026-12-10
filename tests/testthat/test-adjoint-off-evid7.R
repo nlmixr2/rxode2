@@ -13,7 +13,7 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
   .rec <- function(e, t, cmt) e |> et(time = t, amt = 0, evid = 2, cmt = cmt)
   # the adjoint columns against central differences, relative to the largest derivative
   .expectFo <- function(txt, ev, p, tol = 1e-7, ...) {
-    .ref <- .adjFd(txt, ev, p)
+    .ref <- .adjFd(txt, ev, p, ...)
     .a <- rxSolveAdjointRk4(
       txt,
       ev,
@@ -115,6 +115,72 @@ alag(depot) <- exp(ll)"
       c(ka = 0.9, k = 0.25, ll = -0.7),
       tol = 1e-6
     )
+  })
+
+  test_that("a lag time that reads a covariate changing before the dose lands, with off records and the dose history", {
+    skip_on_cran()
+    # alag() is read at the dose's own record (its covariates), not where the dose lands: the covariate changes in between
+    .lc <- paste0(.two, "\nalag(central) <- exp(ll)*(WT/70)^b")
+    .pc <- c(.p2, ll = 0.2, b = 0.6)
+    .wt <- function(e, f) {
+      .e <- as.data.frame(e)
+      .e$WT <- f(.e$time)
+      .e
+    }
+    .offE <- et(amt = 100, cmt = "central") |>
+      .rec(3, "-central") |>
+      .rec(7, "central") |>
+      et(c(0.5, 1, 2, 3.7, 5, 6, 8, 10, 12))
+    .tdL <- "
+d/dt(depot) <- -ka*depot
+d/dt(cen) <- ka*depot - k*(1 + 0.05*tad0(depot))*cen
+alag(depot) <- exp(ll)*(WT/70)^b"
+    .pt <- c(ka = 0.9, k = 0.25, ll = -0.3, b = 0.6)
+    .tdE <- et(amt = 100, cmt = "depot") |>
+      et(time = 4, amt = 60, cmt = "depot") |>
+      et(c(0.25, 0.5, 1, 2, 3, 3.5, 4.5, 6, 8, 10, 12))
+    for (.ip in c("locf", "nocb")) {
+      # the record at 3 lands at 4.1, after the covariate changes at 3.5
+      .expectFo(.lc, .wt(.offE, function(t) ifelse(t < 3.5, 60, 90)), .pc, covsInterpolation = .ip)
+      .expectFo(.lc, .wt(.offE, function(t) 60 + 0 * t), .pc, covsInterpolation = .ip)
+      # the dose at 0 lands at 1.1, after the change at 0.5; the covariate changes again while its history is read
+      .expectFo(
+        .tdL,
+        .wt(.tdE, function(t) ifelse(t < 0.5, 60, ifelse(t < 3, 90, 50))),
+        .pt,
+        tol = 1e-6,
+        covsInterpolation = .ip
+      )
+      .expectFo(.tdL, .wt(.tdE, function(t) 60 + 0 * t), .pt, tol = 1e-6, covsInterpolation = .ip)
+    }
+    # 1 and 4 threads identical
+    .ev <- do.call(
+      rbind,
+      lapply(1:2, function(i) cbind(id = i, .wt(.offE, function(t) ifelse(t < 3.5, 60, 60 + 15 * i))))
+    )
+    .pp <- data.frame(id = 1:2, cl = c(1.1, 0.9), v = c(5, 4), q = c(0.8, 0.6), vp = c(7, 9), ll = c(0.2, 0.1), b = 0.6)
+    .cs <- names(.pc)
+    .a <- lapply(c(1L, 4L), function(.n) {
+      rxSolveAdjointRk4(
+        .lc,
+        .ev,
+        params = .pp,
+        calcSens = .cs,
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        cores = .n
+      )
+    })
+    expect_identical(.a[[1]], .a[[2]])
+    for (i in 1:2) {
+      .ref <- .adjFd(.lc, .ev[.ev$id == i, ], unlist(.pp[i, .cs]))
+      .ai <- .a[[1]][.a[[1]]$id == i, ]
+      .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
+      for (.n in names(.ref)) {
+        expect_lt(max(abs(.ai[[.n]] - .ref[[.n]])) / .sc, 1e-7, label = .n)
+      }
+    }
   })
 
   test_that("several subjects with different patterns, 1 and 4 threads identical", {
