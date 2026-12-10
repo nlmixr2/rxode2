@@ -80,4 +80,6 @@ addl-drop-past-obs
 cross
 cross-solve
 cross-sens
+
+# Function-pointer table order (read by position by downstream packages)
 ptr-table-order
