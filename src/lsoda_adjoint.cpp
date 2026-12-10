@@ -3307,9 +3307,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     // The per-observation interface (the rx__sens slots of a plain solve): the nBase unit seeds of each observation
     // record are one pass of the same sweep; set k's quadratures are d y_k(t_i) / dp
-    std::vector<double> cvU((size_t)nBase * nBase, 0.0), gU((size_t)nBase * np, 0.0);
-    std::vector<const double *> cvP(nBase);
-    for (int k = 0; k < nBase; ++k) { cvU[(size_t)k * nBase + k] = 1.0; cvP[k] = &cvU[(size_t)k * nBase]; }
+    // (a state the companion does not cover is not seeded: its rows come back NA, the covered ones are unaffected)
+    const int nCov = std::min(nBase, sp.nB);
+    std::vector<double> cvU((size_t)nCov * nBase, 0.0), gU((size_t)nBase * np, NA_REAL);
+    std::vector<const double *> cvP(nCov);
+    for (int k = 0; k < nCov; ++k) { cvU[(size_t)k * nBase + k] = 1.0; cvP[k] = &cvU[(size_t)k * nBase]; }
     const std::vector<int> obs1(1, 0);
     for (int i = 0; i < ind->n_all_times; ++i) {
       if (!isObs(getEvid(ind, ind->ix[i]))) continue;

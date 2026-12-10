@@ -246,4 +246,74 @@ rxTest({
       expect_equal(.rowsOf(.r, 2, .k), .want(.sd2[[.k]][, 1], .cs2[[.k]]), tolerance = 1e-6)
     }
   })
+
+  test_that("per-observation interface, solve states the companion does not cover: covered rows intact, others NA", {
+    .txt <- paste(
+      "d/dt(depot) = -exp(lka+eka)*depot",
+      "d/dt(central) = exp(lka+eka)*depot - exp(lcl-lv)*central",
+      sep = "\n"
+    )
+    .cs <- c("eka", "lcl", "lv")
+    .pp <- c(lka = log(2), lcl = log(3), lv = log(30), eka = 0.1)
+    .e <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(.tm)
+    .f <- as.data.frame(rxSolve(
+      rxode2(.txt, calcSens = .cs),
+      .pp,
+      .e,
+      method = "dop853",
+      atol = 1e-12,
+      rtol = 1e-12,
+      atolSens = 1e-12,
+      rtolSens = 1e-12
+    ))
+    .xc <- .rxAdjointExpand(.txt, .cs)
+    .jc <- .xc$jacComp
+    .h <- .jc$h2
+    .reg <- function(m) {
+      .Call(
+        `_rxode2_rxAdjJacSetModel`,
+        rxModelVars(m)$trans,
+        length(rxModelVars(m)$state),
+        as.integer(.jc$row),
+        as.integer(.jc$col),
+        PACKAGE = "rxode2"
+      )
+      .Call(
+        `_rxode2_rxAdjJac2SetModel`,
+        as.integer(.jc$val),
+        if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
+        as.integer(c(if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L), any(.h$dep))),
+        PACKAGE = "rxode2"
+      )
+    }
+    for (.naux in c(0L, 3L)) {
+      .t2 <- paste0(
+        .txt,
+        if (.naux) {
+          paste0("\n", paste0("d/dt(aux", 1:.naux, ") = -", 0.1 * (1:.naux), "*aux", 1:.naux, collapse = "\n"))
+        } else {
+          ""
+        }
+      )
+      .x2 <- .rxAdjointExpand(.t2, .cs)
+      .m2 <- rxode2(.x2$text)
+      .reg(.rxAdjointVjpModel(.m2, .jc$text))
+      .s <- tryCatch(
+        as.data.frame(rxSolve(.m2, .pp, .e, method = "liblsodaadj", atol = 1e-10, rtol = 1e-10)),
+        finally = .Call(`_rxode2_rxAdjJacSetModel`, NULL, 0L, integer(0), integer(0), PACKAGE = "rxode2")
+      )
+      for (.st in c("depot", "central")) {
+        for (.p in .cs) {
+          .n <- sprintf("rx__sens_%s_BY_%s__", .st, .p)
+          .sc <- max(abs(.f[[.n]]), 1e-12)
+          expect_lt(max(abs(.s[[.n]] - .f[[.n]])) / .sc, 1e-6, label = paste(.n, "with", .naux, "trailing states"))
+        }
+      }
+      for (.a in seq_len(.naux)) {
+        for (.p in .cs) {
+          expect_true(all(is.na(.s[[sprintf("rx__sens_aux%d_BY_%s__", .a, .p)]])))
+        }
+      }
+    }
+  })
 })
