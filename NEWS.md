@@ -1108,8 +1108,9 @@
   on flags and dose history of the last record for every step, so the
   sensitivities were wrong without a message.  An off record in a model whose
   `alag()` depends on a sensitivity parameter, or one that ends a running
-  infusion when a rate, duration or `f()` is modeled, is a solve error
-  (#2252).
+  infusion when a rate, duration or `f()` is modeled, is a solve error.  In
+  every adjoint method, a subject whose records all fall at its first time
+  now gives 0 for a compartment switched off there, not `dX0/dp` (#2252).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many

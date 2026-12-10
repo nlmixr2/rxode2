@@ -14,6 +14,7 @@ struct rxAdjRecCtx {
   size_t len = 0;                   // doubles per snapshot
   std::vector<double> v;            // snapshot k: nc on flags, tlast, tfirst, curDose, dosenum, tlastS, tfirstS, curDoseS
   std::vector<double> end;          // the end-of-solve state, put back by restore()
+  std::vector<double> scr;          // snap()'s scratch
   int cur = -1;                     // the snapshot on the subject (-1: its own state)
   bool anyOff = false;              // some snapshot has a compartment off
   rx_solving_options_ind *ind = NULL;
@@ -45,13 +46,13 @@ struct rxAdjRecCtx {
   // the snapshot of the subject's current state: the last one when nothing changed since
   int snap() {
     if (ind == NULL) return 0;
-    std::vector<double> c(len);
-    get(c.data());
+    if (scr.size() != len) rxMemResize(adjointSweep, scr, len);
+    get(scr.data());
     const size_t n = v.size() / len;
     auto same = [](double a, double b) { return a == b || (ISNA(a) && ISNA(b)); };
-    if (n > 0 && std::equal(c.begin(), c.end(), v.begin() + (n - 1) * len, same)) return (int)n - 1;
-    for (int i = 0; i < nc; ++i) if (c[i] == 0.0) anyOff = true;
-    v.insert(v.end(), c.begin(), c.end());
+    if (n > 0 && std::equal(scr.begin(), scr.end(), v.begin() + (n - 1) * len, same)) return (int)n - 1;
+    for (int i = 0; i < nc; ++i) if (scr[i] == 0.0) anyOff = true;
+    v.insert(v.end(), scr.begin(), scr.end());
     return (int)n;
   }
   // put snapshot k on the subject (the first call keeps the end state for restore())

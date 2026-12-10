@@ -86,6 +86,52 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     )
   })
 
+  test_that("cvodesadj and abs: an off record ending a running fixed-rate infusion", {
+    .expectFd(
+      .two,
+      et(amt = 50, rate = 10, cmt = "periph") |>
+        et(amt = 100, cmt = "central") |>
+        .rec(3, "-periph") |>
+        .rec(6, "periph") |>
+        et(.obs),
+      .p2
+    )
+  })
+
+  test_that("an off record in a subject that takes no step", {
+    # every record at t = 0: the sensitivity is dX0/dp changed by the records
+    .ic <- paste0("central(0) <- c0\nperiph(0) <- p0\n", .two)
+    .p <- c(.p2, c0 = 2, p0 = 3)
+    .ev <- et(time = 0, amt = 0, evid = 2, cmt = "-periph") |> et(0)
+    for (.m in c(.meths, "rk4s", "liblsodaadj")) {
+      .a <- rxSolveAdjointRk4(.ic, .ev, params = .p, calcSens = names(.p), method = .m)
+      expect_equal(.a$rx__sens_periph_BY_p0__, 0, label = .m)
+      expect_equal(.a$rx__sens_central_BY_c0__, 1, label = .m)
+    }
+  })
+
+  test_that("abs: off records on several threads match one thread", {
+    .ev <- rbind(
+      as.data.frame(
+        et(amt = 100, cmt = "central") |> .rec(3, "-periph") |> .rec(6, "periph") |> et(.obs) |> et(id = 1:2)
+      ),
+      as.data.frame(
+        et(amt = 100, cmt = "central") |> .rec(4, "-central") |> .rec(8, "central") |> et(.obs) |> et(id = 3:4)
+      )
+    )
+    .s <- lapply(c(1L, 2L), function(.cores) {
+      as.data.frame(rxSolveAdjointRk4(
+        .two,
+        .ev,
+        params = .p2,
+        calcSens = names(.p2),
+        method = "abs",
+        cores = .cores
+      ))
+    })
+    expect_equal(.s[[1]], .s[[2]])
+  })
+
   test_that("cvodesadj and abs: a dose history that changes between records", {
     .ot <- c(0.25, 0.5, 1, 2, 3, 4, 6, 8, 10, 12)
     .ev2 <- et(amt = 100, cmt = "depot") |>
