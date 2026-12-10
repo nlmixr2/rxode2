@@ -349,14 +349,21 @@ b <- (a == \"<10\")*1 + (a == \">=10\")*2
   test_that("a global object named like a string variable is not its symbol", {
     # a model variable's symbol is bound in the translation environment, whose
     # parents reach the global environment and the attached packages; an object
-    # of the same name there must not stand in for it
-    .code <- "\nlevels(a) <- c(\"<10\", \">=10\")\nb <- (a == \"<10\")*1 + (a == \">=10\")*2\n"
-    .want <- "1.0*rxEq(a, rxQ___3C10__rxQ) + 2.0*rxEq(a, rxQ___3E_3D10__rxQ)"
-    expect_identical(as.character(rxS(rxModelVars(.code))$b), .want)
+    # of the same name there must not stand in for it.  The comparison is
+    # translated by .rxToSENameOrAtomic(), the product by the symbol walk in
+    # .rxToSEenvRhs(); both bind an ordinary (not reserved) name
+    .models <- list(
+      comparison = list(
+        code = "\nlevels(a) <- c(\"<10\", \">=10\")\nb <- (a == \"<10\")*1 + (a == \">=10\")*2\n",
+        want = "1.0*rxEq(a, rxQ___3C10__rxQ) + 2.0*rxEq(a, rxQ___3E_3D10__rxQ)"
+      ),
+      product = list(code = "\nlevels(a) <- c(\"x\", \"y\")\nb <- a * 2\n", want = "2.0*a")
+    )
     withr::defer(if (exists("a", envir = globalenv(), inherits = FALSE)) rm("a", envir = globalenv()))
     .shapes <- list(
       NULL,
       "p",
+      1,
       c("p", "q"),
       1:3,
       function(...) 1,
@@ -364,9 +371,21 @@ b <- (a == \"<10\")*1 + (a == \">=10\")*2
       quote(x + y),
       list(1, 2)
     )
-    for (.i in seq_along(.shapes)) {
-      assign("a", .shapes[[.i]], envir = globalenv())
-      expect_identical(as.character(rxS(rxModelVars(.code))$b), .want, label = paste("global a, shape", .i))
+    for (.m in names(.models)) {
+      if (exists("a", envir = globalenv(), inherits = FALSE)) {
+        rm("a", envir = globalenv())
+      }
+      .code <- .models[[.m]]$code
+      .want <- .models[[.m]]$want
+      expect_identical(as.character(rxS(rxModelVars(.code))$b), .want, label = paste(.m, "without a global"))
+      for (.i in seq_along(.shapes)) {
+        assign("a", .shapes[[.i]], envir = globalenv())
+        expect_identical(
+          as.character(rxS(rxModelVars(.code))$b),
+          .want,
+          label = paste(.m, "with global a, shape", .i)
+        )
+      }
     }
   })
 

@@ -1420,9 +1420,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (isEnv && is.name(x)) {
           ## message(.ret)
           if (substr(x, 1, 1) != ".") {
-            ## inherits = FALSE: envir's parents reach the global environment and
-            ## the attached packages, where an object of the model variable's name
-            ## would count as its symbol and be evaluated in its place
+            ## inherits = FALSE: a global or attached object of this name is not the variable's symbol
             if (!exists(.ret, envir = envir, inherits = FALSE) && is.name(x)) {
               assign(.ret, symengine::Symbol(.ret), envir = envir)
             }
