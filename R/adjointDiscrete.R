@@ -1983,7 +1983,10 @@
 #'   superposed on the state, so the costate before the dose passes unchanged and
 #'   the added part is transposed as the `ss = 1` window; first-order gradients
 #'   only, the pair rows stay NA as for any `ss = 2` dose with a direction in a
-#'   dosing modifier); `etaRateDurSs` is for `ss = 1`
+#'   dosing modifier); `etaRateDurSs` is for `ss = 1`,
+#'   `ssInfusionThreads` (the sensitivities of a steady-state infusion with an eta
+#'   in its rate or duration do not depend on the number of threads), `cmtOff`
+#'   (compartment-off / on and EVID 7 records have first-order and pair rows)
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2002,7 +2005,9 @@
     tangentCopiesOneStep = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
-    etaRateDurSs2 = TRUE
+    etaRateDurSs2 = TRUE,
+    ssInfusionThreads = TRUE,
+    cmtOff = TRUE
   )
 }
 
