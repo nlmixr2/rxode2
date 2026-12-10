@@ -982,7 +982,8 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 // full-length copy.
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
-  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapN.load(std::memory_order_relaxed) != 0) return A;
+  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
+  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
   rx_solve *rx = &rx_global;
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
   if (rxDydtFullVector(rx, ind, A)) return A;
