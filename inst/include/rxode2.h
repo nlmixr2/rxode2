@@ -119,6 +119,10 @@ typedef struct {
   // a steady-state dose and the split of a translated dose are the model's own, not those of the model that sized the pool
   const int *splitBolus;
   int splitBolusN;
+  // the model's states (names, in solve order): its forward-sensitivity layout for liblsoda's and ros4's block
+  // solves (NULL: the solve's own layout, as long as the model is the installed one; another model's is dense)
+  const char *const *state;
+  int nState;
 } rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);

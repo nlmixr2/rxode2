@@ -26,37 +26,56 @@ void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
 int rxLsodaN = 0, rxLsodaNb = 0;
 int *rxLsodaOff = NULL, *rxLsodaRow = NULL, *rxLsodaPat = NULL;
 
+/* The layout one solve uses: the globals above (the model the solve was set
+   up for), or, while ind_solve_peer() solves another model, that model's own
+   (rxLsodaLayTls, set and put back there; NULL = the globals). */
+__thread const rxLsodaLay *rxLsodaLayTls = NULL;
+
+static void rxLsodaLayCur(rxLsodaLay *L)
+{
+	if (rxLsodaLayTls != NULL) {
+		*L = *rxLsodaLayTls;
+	} else {
+		L->n = rxLsodaN;
+		L->nb = rxLsodaNb;
+		L->off = rxLsodaOff;
+		L->row = rxLsodaRow;
+		L->pat = rxLsodaPat;
+	}
+}
+
 /* The diagonal block of every sensitivity block is f_x restricted to the
    block's rows, so the chord matrix keeps only those blocks (a simplified
    Newton matrix: the residual still uses the full right-hand side).
    Returns n when the block solve applies to this context, else 0 (dense). */
-int rxLsodaBlkN(struct lsoda_context_t * ctx)
+static int rxLsodaBlkN(struct lsoda_context_t * ctx, rxLsodaLay *L)
 {
 	if (!ctx->opt->blockSens) return 0;
-	if (rxLsodaNb < 2 || rxLsodaN <= 0 || rxLsodaOff[rxLsodaNb] != ctx->neq) return 0;
-	return rxLsodaN;
+	rxLsodaLayCur(L);
+	if (L->nb < 2 || L->n <= 0 || L->off[L->nb] != ctx->neq) return 0;
+	return L->n;
 }
 
 /* Row offset (into wm and ipvt) of the factor of pruned block pattern b */
-int rxLsodaBlkWork(int b)
+int rxLsodaBlkWork(const rxLsodaLay *L, int b)
 {
-	int o = rxLsodaN;
+	int o = L->n;
 	for (int k = 1; k < b; k++) {
-		const int m = rxLsodaOff[k + 1] - rxLsodaOff[k];
-		if (rxLsodaPat[k] == k && m != rxLsodaN) o += m;
+		const int m = L->off[k + 1] - L->off[k];
+		if (L->pat[k] == k && m != L->n) o += m;
 	}
 	return o;
 }
 
 /* LU of each pruned block pattern: the principal submatrix of its rows,
    kept below the n x n factor.  Returns 0 on a singular block. */
-static int rxLsodaBlkFactor(struct lsoda_context_t * ctx, int blkn)
+static int rxLsodaBlkFactor(struct lsoda_context_t * ctx, const rxLsodaLay *L, int blkn)
 {
 	int ier;
-	for (int b = 1; b < rxLsodaNb; b++) {
-		const int m = rxLsodaOff[b + 1] - rxLsodaOff[b];
-		if (rxLsodaPat[b] != b || m == blkn) continue;
-		const int o = rxLsodaBlkWork(b), *K = rxLsodaRow + rxLsodaOff[b];
+	for (int b = 1; b < L->nb; b++) {
+		const int m = L->off[b + 1] - L->off[b];
+		if (L->pat[b] != b || m == blkn) continue;
+		const int o = rxLsodaBlkWork(L, b), *K = L->row + L->off[b];
 		for (int i = 1; i <= m; i++)
 			for (int j = 1; j <= m; j++)
 				_rxC(wm)[o + i][j] = _rxC(wm)[K[i - 1] + 1][K[j - 1] + 1];
@@ -103,8 +122,10 @@ static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double 
 */
 int prja(struct lsoda_context_t * ctx, double *y)
 {
-	const int blkn = rxLsodaBlkN(ctx);
+	rxLsodaLay lay;
+	const int blkn = rxLsodaBlkN(ctx, &lay);
 	_rxC(blkn) = blkn;
+	if (blkn) _rxC(blk) = lay; /* solsy reads this copy */
 	const int neq = blkn ? blkn : ctx->neq; /* columns and LU size */
 	_rxC(nje)++;
 	if (_rxC(miter) != 2) {
@@ -116,7 +137,7 @@ int prja(struct lsoda_context_t * ctx, double *y)
 	_rxC(pdnorm) = fnorm0(neq, _rxC(wm), _rxC(ewt)) / fabs(hl0);
 	for (int i = 1; i <= neq; i++)
 		_rxC(wm)[i][i] += 1.;
-	if (blkn && !rxLsodaBlkFactor(ctx, blkn))
+	if (blkn && !rxLsodaBlkFactor(ctx, &lay, blkn))
 		return 0;
 	int ier;
 	dgefa0(_rxC(wm), neq, _rxC(ipvt), &ier);

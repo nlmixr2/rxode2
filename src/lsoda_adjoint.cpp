@@ -3536,6 +3536,7 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
   opt.mxstep = op->mxstep; opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN; opt.mxords = op->MXORDS;
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
+  opt.blockSens = op->lsodaSensBlock;   // the block iteration matrix (prja.c), as ind_liblsoda() does
   // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
   ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
 }
@@ -3562,6 +3563,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
   opt.mxstep = op->mxstep; opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN; opt.mxords = op->MXORDS;
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
+  opt.blockSens = op->lsodaSensBlock;   // the block iteration matrix (prja.c), as ind_liblsoda() does
   int curTick = 0, cur = 0, abort = 0;
   uint32_t seed0 = getRxSeed1(cores);
 #ifdef _OPENMP

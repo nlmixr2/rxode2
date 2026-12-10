@@ -15,6 +15,8 @@
 extern double   sm1[13];
 /* newly added static variables */
 
+#include "rxLsodaLay.h"
+
 struct lsoda_common_t {
 	int      id; /* rxode2 subject id; set per solve in ind_liblsoda0. Placed before
 	                `memory` so lsoda_reset's memset (which starts after `memory`)
@@ -67,5 +69,6 @@ struct lsoda_common_t {
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
 	int      blkn; /* n of the block solve in use (0: dense), set by prja */
+	rxLsodaLay blk; /* the layout of that block solve (a copy), set by prja */
 };
 #define _rxC(x) (ctx->common->x)

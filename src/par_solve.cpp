@@ -985,6 +985,18 @@ t_calc_jac calc_jac = NULL;
 // read by ros4's block solve (ros4block.h)
 int rxRos4BlkN = 0;
 int rxRos4BlkMax = 0;
+// while a solve is for another model than the installed one (ind_solve_impl()): that model's layout,
+// {blkN, blkMax} for ros4 and an rxLsodaLay for liblsoda (prja.c); NULL: the globals
+thread_local const int *rxRos4LayTls = NULL;
+extern "C" {
+  extern __thread const rxLsodaLay *rxLsodaLayTls;
+  const void *rxSensLayPeer(const char *const *state, int nState);
+  const rxLsodaLay *rxSensLayLsoda(const void *lay);
+  int rxSensLayRos4N(const void *lay);
+  int rxSensLayRos4Max(const void *lay);
+}
+static const rxLsodaLay rxLsodaNoLay = {0, 0, NULL, NULL, NULL};
+static const int rxRos4NoLay[2] = {0, 0};
 
 t_calc_lhs calc_lhs_global = NULL;   // the installed model's per-record output function
 
@@ -10773,6 +10785,22 @@ static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *
   if (peer->fns.mtime != NULL) tab->mtime = peer->fns.mtime;
 }
 
+// The forward-sensitivity layout of the model solved: the peer's own, else dense for any model that is not the
+// installed one (the globals are the installed model's)
+static void rxSetSolveLayout(const rx_peer_fns *peer, t_dydt c_dydt) {
+  static thread_local int ros4Lay[2];
+  if (peer != NULL && peer->state != NULL && peer->nState > 0) {
+    const void *pl = rxSensLayPeer(peer->state, peer->nState);
+    rxLsodaLayTls = rxSensLayLsoda(pl);
+    ros4Lay[0] = rxSensLayRos4N(pl);
+    ros4Lay[1] = rxSensLayRos4Max(pl);
+    rxRos4LayTls = ros4Lay;
+  } else if (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global) {
+    rxLsodaLayTls = &rxLsodaNoLay;
+    rxRos4LayTls = rxRos4NoLay;
+  }
+}
+
 // ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
 // Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
 // function are the peer's own for this subject's solve and put back after it; a nested call always
@@ -10793,6 +10821,9 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   const int prevSplitN = rxPeerSplitN;
   static thread_local rx_fn_pointers tab;
   bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
+  const rxLsodaLay *prevLay = rxLsodaLayTls;
+  const int *prevRosLay = rxRos4LayTls;
+  rxSetSolveLayout(peer, c_dydt);
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
@@ -10830,6 +10861,8 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxPeerSplitOn = prevSplitOn;
   rxPeerSplit = prevSplit;
   rxPeerSplitN = prevSplitN;
+  rxLsodaLayTls = prevLay;
+  rxRos4LayTls = prevRosLay;
   ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
 }
 
