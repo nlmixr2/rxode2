@@ -52,9 +52,9 @@ static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
 // raw/pre: a replace's or multiply's raw value and the compartment's pre-event
 // state, for the f() term of its transpose.
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
-// first record, else 2).
+// first record, else 2); t: the record's time, where its dF/dtheta is read.
 // ss2: an ss = 2 dose's (type 10) index into the subject's ss = 2 events.
-// t, xm, xp, ir: the event's time, the base state before and after it and the infusion rates
+// xm, xp, ir: the base state before and after the event and the infusion rates
 // after it, kept with a modeled alag() for the lag term (the state does not move with the lag,
 // the landing time does).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
@@ -72,44 +72,51 @@ double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt
 typedef std::vector<rxAdjVec, rxAdjAlloc<rxAdjVec> > rk4sSsMats;
 
 // dF/dtheta and dlag/dtheta blocks (c*np + p) for the dose-parameter jumps.  dF
-// is read with newind = 2 and, when a dose came from the subject's first record,
-// with newind = 1 as well, since a modeled f() may read newind.
+// is read per dose at its own time t and newind ni, since a modeled f() may read
+// t or newind; dlag is read once at the segment start.
 struct rk4s_doseBlocks {
-  std::vector<double> dF[2], dlag, dRate;
+  rxAdjHeapVec dF;   // [di * len + c * np + p], set for the bolus/replace/multiply/stop doses
+  std::vector<double> dlag, dRate;
   bool haveDf = false, haveLag = false, haveRate = false;
-  // stopJ: a type 11 jump is recorded; first: a dose came from the first record
-  static void scan(const std::vector<rk4s_dose> &doses, bool &stopJ, bool &first) {
-    stopJ = false;
-    first = false;
-    for (size_t di = 0; di < doses.size(); ++di) {
-      if (doses[di].type == 11) stopJ = true;
-      if (doses[di].ni == 1) first = true;
-    }
-  }
-  // copies the blocks from the lhs just computed with newind = k + 1
-  void read(int k, const double *lhs, rx_solving_options *op, int dfOff, int len) {
-    if (haveDf) dF[k].assign(lhs + dfOff, lhs + dfOff + len);
-    if (k != 1) return;
-    if (haveLag) dlag.assign(lhs + op->adjDlagOff, lhs + op->adjDlagOff + len);
-    if (haveRate) rxMemAssign(adjointSweep, dRate, lhs + op->adjDrateOff, lhs + op->adjDrateOff + len);
-  }
+  size_t len = 0;
   void fill(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, double t,
-            double *A, const std::vector<rk4s_dose> &doses, int dfOff, int len) {
-    bool stopJ, first;
-    scan(doses, stopJ, first);
+            double *A, const std::vector<rk4s_dose> &doses, int dfOff, int len_) {
+    len = (size_t)len_;
+    bool stopJ = false;   // a type 11 jump is recorded
+    for (size_t di = 0; di < doses.size(); ++di) if (doses[di].type == 11) stopJ = true;
     haveDf = (dfOff >= 0) && !doses.empty();
     haveLag = (op->adjDlagOff >= 0) && !doses.empty();
     haveRate = stopJ && op->adjDrateOff >= 0;
     if (!haveDf && !haveLag && !haveRate) return;
     int ni0 = ind->_newind;
-    for (int k = first ? 0 : 1; k < 2; ++k) {
-      ind->_newind = k + 1;
+    if (haveLag || haveRate) {
+      ind->_newind = 2;
       calc_lhs(cSub, t, A, ind->lhs);
-      read(k, ind->lhs, op, dfOff, len);
+      if (haveLag) dlag.assign(ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + len);
+      if (haveRate) rxMemAssign(adjointSweep, dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len);
+    }
+    if (haveDf) {
+      rxAdjAssign(dF, doses.size() * len, 0.0);
+      long prev = -1;   // last dose read: doses at one time and newind share a read
+      double tPrev = 0.0;
+      for (size_t di = 0; di < doses.size(); ++di) {
+        const rk4s_dose &d = doses[di];
+        if (d.type != 0 && d.type != 5 && d.type != 6 && d.type != 11) continue;
+        double td = d.type == 11 ? t : d.t;   // a stop jump's dF is read at the segment start
+        if (prev >= 0 && tPrev == td && doses[prev].ni == d.ni) {
+          std::copy(dF.begin() + prev * len, dF.begin() + (prev + 1) * len, dF.begin() + di * len);
+          continue;
+        }
+        ind->_newind = d.ni;
+        calc_lhs(cSub, td, A, ind->lhs);
+        std::copy(ind->lhs + dfOff, ind->lhs + dfOff + len, dF.begin() + di * len);
+        prev = (long)di;
+        tPrev = td;
+      }
     }
     ind->_newind = ni0;
   }
-  const double *F(const rk4s_dose &d) const { return dF[d.ni == 1 ? 0 : 1].data(); }
+  const double *F(size_t di) const { return dF.data() + di * len; }
   const double *lag() const { return haveLag ? dlag.data() : NULL; }
   const double *rate() const { return haveRate ? dRate.data() : NULL; }
 };
@@ -476,16 +483,16 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
 // linear f.  With lagDf (row di = g'(x-) f(x-) - f(x+) at bolus, replace or multiply di,
 // NaN when unavailable) the exact mu += dlag[c][p] * lambda^T lagDf[di] is used instead.
 // transpose of the type 11 jump (see rk4s_dose)
-static inline void rk4sStopJumpTranspose(const rk4s_dose &d, std::vector<double> &lamR,
+static inline void rk4sStopJumpTranspose(size_t di, const rk4s_dose &d, std::vector<double> &lamR,
     std::vector<double> &muR, const rk4s_doseBlocks &db, int nBase, int np, const double *fx0) {
-  if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
+  if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
   const double *dR = db.rate();
   if (fx0 && d.src >= 0 && d.src < nBase) {
     double sc = 0.0;
     for (int i = 0; i < nBase; ++i) sc += lamR[i] * fx0[i * nBase + d.cmt];
     for (int p = 0; p < np; ++p) {
       double dt = 0.0;
-      if (db.haveDf) dt += d.raw * db.F(d)[d.src * np + p];
+      if (db.haveDf) dt += d.raw * db.F(di)[d.src * np + p];
       if (dR) dt += d.pre * dR[d.src * np + p];
       muR[p] -= sc * d.amtF * dt;
     }
@@ -505,7 +512,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     const rk4s_dose &d = doses[di];
     switch (d.type) {
     case 0: {
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.amt, lamR[d.cmt]);
+      if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.amt, lamR[d.cmt]);
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, fx0, dlag, lagDf);
       break;
     }
@@ -515,7 +522,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       break;
     case 5:
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);   // lamR: costate of x+
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.raw, lamR[d.cmt]);
+      if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.raw, lamR[d.cmt]);
       lamR[d.cmt] = 0.0;
       break;
     case 12:                               // (12: a compartment switched off: x_c := its initial value, a constant)
@@ -523,7 +530,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
       break;
     case 6:
       if (dlag) rk4sLagJump(di, d, lamR, muR, nBase, np, NULL, dlag, lagDf);
-      if (db.haveDf) rk4sMuAdd(muR, db.F(d) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
+      if (db.haveDf) rk4sMuAdd(muR, db.F(di) + d.cmt * np, np, d.pre * d.raw, lamR[d.cmt]);
       lamR[d.cmt] *= d.amt;
       break;
     case 9:
@@ -536,7 +543,7 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
         rk4sMuAddSs2(muR, lamR, (*S2K)[d.ss2].data(), nBase, np);
       break;
     case 11:   // the stop of a tangent copy of a moving window (see rk4s_dose)
-      rk4sStopJumpTranspose(d, lamR, muR, db, nBase, np, fx0);
+      rk4sStopJumpTranspose(di, d, lamR, muR, db, nBase, np, fx0);
       break;
     }
   }
@@ -9868,7 +9875,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
                                         rec.nStep(), ind->extraDoseNewXout, yp);
               if (adj && _xWhI == 0 && _xWh0 == EVID0_REGULAR && _xCmt >= 0 && _xCmt < op->adjNbase && (op->adjDfOff >= 0 || op->adjDlagOff >= 0)) {
                 // a bolus the steady-state solve pushed itself (a lag over ii: the earlier intervals' doses): its F and lag duals
-                rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->extraDoseDose[trueIdx]; _d.type = 0; _d.ni = 2;
+                rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.amt = ind->extraDoseDose[trueIdx]; _d.type = 0; _d.ni = 2; _d.t = ind->extraDoseNewXout;
                 _d.amtF = getAmt(ind, ind->id, _xCmt, _d.amt, ind->extraDoseNewXout, yp);
                 doseRec.push_back(_d);
               }
@@ -9949,7 +9956,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // window F-jump.
               if (op->adjDfOff >= 0 && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 && _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
-                _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind;
+                _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind; _d.t = xout;
                 _d.amtF = getAmt(ind, ind->id, _cmtD, _d.amt, xout, yp);
                 doseRec.push_back(_d);
               }
@@ -9969,14 +9976,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               }
             } else if (_whI == EVIDF_REPLACE) {             // replace -> lambda[c] := 0
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 5;
-              _d.raw = getDoseIndex(ind, ind->idx); _d.ni = ind->_newind;
+              _d.raw = getDoseIndex(ind, ind->idx); _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);
             } else if (_whI == EVIDF_MULT) {                // multiply -> lambda[c] *= alpha
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
               _d.raw = getDoseIndex(ind, ind->idx);
               _d.amt = getAmt(ind, ind->id, _cmtD, _d.raw, xout, yp);
               _d.pre = yp[_cmtD];                           // yp is still the pre-event state
-              _d.type = 6; _d.ni = ind->_newind;
+              _d.type = 6; _d.ni = ind->_newind; _d.t = xout;
               doseRec.push_back(_d);
             } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
