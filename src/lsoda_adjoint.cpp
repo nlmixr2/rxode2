@@ -930,6 +930,26 @@ static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt
 }
 
 
+// Does a later ss dose add another regimen than the first one's (dose, interval, compartment, lag, infusion; two ss = 2
+// doses also the added steady state of the model states)?  One steady-state record serves the whole subject, so a
+// differing one would take the first regimen's sensitivity.  (Two ss = 1 doses are not compared: the later one
+// replaces the state.)
+static bool lsSs2Differs(int nBase) {
+  if (_lsSsAll.empty()) return false;
+  const lsSsSnap &F = _lsSsAll[0];
+  for (size_t q = 1; q < _lsSsAll.size(); ++q) {
+    const lsSsSnap &S = _lsSsAll[q];
+    if (!S.ss2 && !F.ss2) continue;
+    bool d = S.kind != F.kind || S.cmt != F.cmt || S.dcmt != F.dcmt || S.bolusIi != F.bolusIi || S.dur != F.dur ||
+      S.dur2 != F.dur2 || S.rate != F.rate || S.rate2 != F.rate2 || S.amt != F.amt || S.lag != F.lag;
+    if (S.ss2 && F.ss2)
+      for (int j = 0; !d && j < nBase && j < (int)S.y.size() && j < (int)F.y.size(); ++j)
+        d = fabs(S.y[j] - F.y[j]) > 1e-9 * (1.0 + fabs(F.y[j]));
+    if (d) return true;
+  }
+  return false;
+}
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -1343,6 +1363,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (fxOff < 0 && (!sp.on || (_lsSsKind != 0 && !virt && np > 0))) {   // no dense J lhs: the companion gives J; the steady-state parameter terms need the lhs
     rk4sRefuse(op, ind, nBase, np, sensOff, !sp.on ? "the expansion has no Jacobian lhs and no Jacobian companion is registered" :
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
+    return;
+  }
+  if (lsSs2Differs(nBase)) {
+    rk4sRefuse(op, ind, nBase, np, sensOff,
+               "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported");
     return;
   }
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // overlapping / full-interval / continuous modeled infusions: no term yet
