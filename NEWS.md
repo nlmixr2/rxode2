@@ -587,7 +587,8 @@
 - A `d/dt()` defined inside both branches of an `if`/`else`, or in one branch after a default, no
   longer fails symbolic loading (`rxS()`, and so the `focei` inner model and its sensitivities) with
   `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
-  the first was dropped.
+  the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
+  line rather than its final one.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

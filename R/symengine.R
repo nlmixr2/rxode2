@@ -2258,18 +2258,27 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
-        .prev <- .lst[[.var]]
-        if (!is.null(.prev) && grepl(.var, .expr, fixed = TRUE)) {
-          # rxPrune() writes a d/dt() set in both branches
-          # of an if/else as a second line that reads the first one; bind
-          # the earlier expression to the variable the later one reads
+        .read <- names(.lst)
+        .read <- .read[vapply(
+          .read,
+          function(.n) grepl(.n, .expr, fixed = TRUE),
+          logical(1),
+          USE.NAMES = FALSE
+        )]
+        if (length(.read) > 0L) {
+          # a deferred d/dt() read here (its own earlier value, as rxPrune()
+          # writes an if/else, or another state's) is bound to its value at
+          # this statement, not to its final value
           .expr <- paste0(
-            "local({ .prev <- ",
-            .prev,
-            "; .envPrev <- new.env(parent = envir); ",
-            "assign(\"",
-            .var,
-            "\", .prev, envir = .envPrev); ",
+            "local({ .envPrev <- new.env(parent = envir); ",
+            paste0(
+              "assign(\"",
+              .read,
+              "\", ",
+              vapply(.read, function(.n) .lst[[.n]], character(1), USE.NAMES = FALSE),
+              ", envir = .envPrev); ",
+              collapse = ""
+            ),
             gsub("with(envir,", "with(.envPrev,", .expr, fixed = TRUE),
             " })"
           )
