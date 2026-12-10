@@ -88,4 +88,60 @@ rxTest({
     .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
     expect_equal(.got5, .ref5)
   })
+  # positive control: the owner solved through ind_solve() keeps its jumps.  A replace into a1 resets the tangents of
+  # a1 (to amt*dF/dp = 0), so the solve with the shape differs from the solve without it.
+  .evA <- et(amt = 100, cmt = "a1") |>
+    et(time = 0.5, amt = 7, evid = 5, cmt = "a1") |>
+    et(c(1, 2, 4))
+  .pA <- c(ka = 1, k = 0.3)
+
+  test_that("the shape still acts on the model it belongs to", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .on <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    .off <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_false(isTRUE(all.equal(.on, .off)))
+  })
+
+  test_that("the shape acts on its model after rxSolve_() swaps in the Jacobian model", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxSolveFree()
+    .n <- 0L
+    .real <- .rxJacSolveModelC
+    local({
+      # as for a solve set up from C: rxSolve_() swaps in the Jacobian model, whose dydt rxUpdateFuns() installs as
+      # the shape's owner, while the caller keeps solving with the original dydt
+      local_mocked_bindings(
+        rxIsImplicit = function(method) FALSE,
+        .rxJacSolveModelC = function(object) {
+          .n <<- .n + 1L
+          .real(object)
+        }
+      )
+      rxSolve(.mA, .pA, .evA, method = "ros4", .setupOnly = 1L)
+    })
+    expect_equal(.n, 1L)
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_equal(.got, .ref, tolerance = 1e-4)
+  })
 })

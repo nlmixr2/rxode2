@@ -10414,10 +10414,18 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
   par_progress_0=0;
 }
 
+// The model a dydt stands for: the by-name dispatcher is the installed model, and the model rxSolve_() replaced with
+// its Jacobian model (same layout, rxJacFor()) is that Jacobian model, which rxUpdateFuns() made dydtEs.
+static inline t_dydt rxEsModelOf(t_dydt f) {
+  if (f == dydt) return dydt_global;
+  if (f != NULL && f == rxJacSrcDydt) return dydt_global;
+  return f;
+}
+
 // 1 when the model ind_solve() integrates (c_dydt) is not the installed event-sensitivity shape's owner
 static inline int rxEsIsForeign(t_dydt c_dydt) {
-  t_dydt solved = (c_dydt == dydt) ? dydt_global : c_dydt;
-  return (_rxEsActive && dydtEs != NULL && solved != NULL && solved != dydtEs) ? 1 : 0;
+  t_dydt solved = rxEsModelOf(c_dydt), owner = rxEsModelOf(dydtEs);
+  return (_rxEsActive && owner != NULL && solved != NULL && solved != owner) ? 1 : 0;
 }
 
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
