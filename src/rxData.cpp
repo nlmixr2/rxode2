@@ -230,6 +230,10 @@ static inline bool rxAdjEngineSlotless(int method) {
 }
 // the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
 // a seeded continuous-adjoint solve
+// .rxAdjointSeeded(allBase = TRUE): a plain model (its sensitivity states included) solved by liblsodaadj with every
+// state a recorded base state, the layout a caller of rxode2AdjLayoutSwap gives from C
+static bool _rxAdjAllBase = false;
+extern "C" SEXP _rxode2_rxAdjAllBaseSet(SEXP on) { _rxAdjAllBase = Rf_asLogical(on) == TRUE; return R_NilValue; }
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
   if (rxAdjContSolve(method)) return true;
@@ -1838,6 +1842,35 @@ extern "C" SEXP _rxTestThreadIdSlots(SEXP ptrs) {
   INTEGER(ret)[1] = b;
   return ret;
 }
+// Test hooks: rxode2AdjCheckSet() and rxode2AdjCheckStat() called through the pointer table's slots 138 and 139, as a
+// package linking to rxode2 calls them.  Set: tan (nE x nB, column-major) and par, or both NULL to clear the check
+// information.  Stat: list(n = the subjects that needed the check, status = the per-subject outcome).
+extern "C" SEXP _rxTestAdjCheckSet(SEXP ptrs, SEXP tan, SEXP par) {
+  void (*set)(const int *, const int *, int, int) = (void (*)(const int *, const int *, int, int)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 138));
+  if (Rf_isNull(tan) || Rf_isNull(par)) {
+    set(NULL, NULL, 0, 0);
+  } else {
+    const int nE = Rf_length(par);
+    set(INTEGER(tan), INTEGER(par), nE, nE > 0 ? Rf_length(tan) / nE : 0);
+  }
+  return R_NilValue;
+}
+extern "C" SEXP _rxTestAdjCheckStat(SEXP ptrs, SEXP nsub) {
+  int (*stat)(int, int *) = (int (*)(int, int *)) R_ExternalPtrAddrFn(VECTOR_ELT(ptrs, 139));
+  const int n = Rf_asInteger(nsub);
+  rxProtect rx_protect;
+  SEXP st = rx_protect.protect(Rf_allocVector(INTSXP, n > 0 ? n : 0));
+  SEXP nn = rx_protect.protect(Rf_allocVector(INTSXP, 1));
+  INTEGER(nn)[0] = stat(n, INTEGER(st));
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 2));
+  SET_VECTOR_ELT(ret, 0, nn);
+  SET_VECTOR_ELT(ret, 1, st);
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(nm, 0, Rf_mkChar("n"));
+  SET_STRING_ELT(nm, 1, Rf_mkChar("status"));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
+  return ret;
+}
 // This thread's id: the external driver's override, else OpenMP's.  The
 // override is thread_local in a dlopen()ed library, so each read calls
 // __tls_get_addr, which glibc can send down its slow path for the rest of the
@@ -1988,6 +2021,8 @@ extern "C" double *rxode2IndLinCmtIni(rx_solving_options_ind *ind) {
   return ind->linCmtIni;
 }
 
+extern thread_local double *rxPeerLhsTls;
+
 extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
   rx_solve* rx = getRxSolve_();
   rx_solving_options* op = rx->op;
@@ -2060,7 +2095,8 @@ extern "C" void _setIndPointersByThread(rx_solving_options_ind *ind) {
     ind->timeThread = _globals.timeThread + rx->maxAllTimes*t;
   }
   ind->llikSave = _globals.gLlikSave + op->nLlik*rxLlikSaveSize*t;
-  ind->lhs = _globals.glhs+op->nlhs*t;
+  // a peer wider than the pool is solved on its own lhs row (ind_solve_peer(), par_solve.cpp)
+  ind->lhs = rxPeerLhsTls != NULL ? rxPeerLhsTls : _globals.glhs+op->nlhs*t;
   rxSubjConstPoint(ind, rx->nSubjConst, t);
   // Point the individual's tolerance arrays at the current thread's
   // slice.  iniSubject() will then multiply them by ind->tolFactor to
@@ -8131,11 +8167,17 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
       // bare-primal solve).
       int _lay[RXADJ_LAY_N];
       int _why = 0;
-      int _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
+      int _rc;
+      if (_rxAdjAllBase && method == 202) {   // every state a recorded base state, no parameter of its own
+        const int _n = Rf_length(VECTOR_ELT(rxSolveDat->mv, RxMv_state));
+        const int _l[RXADJ_LAY_N] = {1, _n, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, _n, 202, -1};
+        std::copy(_l, _l + RXADJ_LAY_N, _lay);
+        _rc = 0;
+      } else _rc = rxode2AdjLayout0(rxSolveDat->mv, method, _lay, &_why);
       // an expansion without output slots (.rxAdjointExpand(slots = FALSE)) is reversed
       // only by a seeded engine; a method without one solves it forward only, as a plain
       // model, and so refuses it as it refuses a plain model
-      if (_rc == 0 && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
+      if (_rc == 0 && !_rxAdjAllBase && !rxAdjHasSlots(rxSolveDat->mv) && !rxAdjEngineSlotless(method)) {
         _rc = rxAdjNoExpansion(method, 0, _lay[1], &_why);
       }
       if (_rc == 2) {
