@@ -492,6 +492,11 @@ static void rdWriteUpdate(const char *tt) {
   sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
 }
 
+// the event-sensitivity derivatives of F()
+static inline int ode_is_es_f(int show_ode) {
+  return show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F || show_ode == ode_dFQ;
+}
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
@@ -507,16 +512,14 @@ static void writeUpdateParPtr(int show_ode) {
   // dLagJac differentiates the right-hand side, so it reads the covariates
   // the right-hand side reads at its time; the derivatives of a modeled F()
   // read them as F() does: at the time the dose arrives, or at the dose record
-  // with doseAtRecord (getAmtAtRecord()).  d3F also holds the rows of alag(),
-  // rate() and dur(), read at the record when rxEsLag()/rxEsRec() ask
-  // (_esAtRec).  The others, and the derivatives of a model without a modeled
-  // F() (nothing in them reads a covariate), read them at the dose record, as
-  // alag()/rate()/dur() do
+  // with doseAtRecord (getAmtAtRecord()) or for a modeled rate()/dur() infusion
+  // (updateRate()/updateDur()), or when rxEsLag()/rxEsRec() ask for d3F's
+  // alag()/rate()/dur() rows (_esAtRec).  The others, and the derivatives of a
+  // model without a modeled F() (nothing in them reads a covariate), read them
+  // at the dose record, as alag()/rate()/dur() do
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
-    if (foundF && (show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F ||
-                   show_ode == ode_dFQ)) {
-      sAppend(&sbOut, "  _update_par_ptr((_solveData->doseAtRecord%s) ? NA_REAL : __t, _cSub, _solveData, _idx);\n",
-              (show_ode == ode_d3F) ? " || _esAtRec" : "");
+    if (foundF && ode_is_es_f(show_ode)) {
+      sAppend(&sbOut, "  _update_par_ptr((_solveData->doseAtRecord || _esAtRec) ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
       return;
     }
     show_ode = ode_lag;
@@ -1033,8 +1036,10 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
               "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=5;\n  (void)%s;\n",
               _esDesc, prefix, _esFun,  _esBuf,
-              // rxEsLag()/rxEsRec() mark a read at the dose record (_rxFlag 15): d3F is read both ways
-              (show_ode == ode_d3F) ? "  int _esAtRec = (_ind->_rxFlag == 15);\n  (void)_esAtRec;\n" : "",
+              // read at the dose record when rxEsLag()/rxEsRec() ask (_rxFlag 15) or at the
+              // start/stop of a modeled infusion (whI EVIDF_MODEL_DUR_OFF 6 .. EVIDF_MODEL_RATE_ON 9)
+              ode_is_es_f(show_ode) ?
+              "  int _esAtRec = (_ind->_rxFlag == 15 || (_ind->whI >= 6 && _ind->whI <= 9));\n  (void)_esAtRec;\n" : "",
               _esBuf);
     } else {
       sAppend(&sbOut,  "// prj-specific derived vars\n"

@@ -185,6 +185,45 @@ alag(central) = exp(tl)"
     }
   })
 
+  test_that("a lagged modeled rate()/dur() infusion: d(f)/dp reads the start record, as f() does", {
+    for (.k in c("dur", "rate")) {
+      .txt <- paste0(
+        "d/dt(depot) = -exp(lka)*depot
+d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central
+f(depot) = exp(tf + b*WT)
+alag(depot) = exp(tl)\n",
+        .k,
+        "(depot) = exp(td)"
+      )
+      .evm <- .ev
+      .evm$time[6] <- 4.5
+      .evm$rate <- c(if (.k == "dur") -2 else -1, rep(0, 7))
+      .pm <- c(.p, td = if (.k == "dur") log(2) else log(160))
+      .plain <- rxode2(.txt)
+      .fwd <- rxode2(.txt, calcSens = c("tf", "b"))
+      .ob <- .evm$time[.evm$evid == 0]
+      for (.dar in c(FALSE, TRUE)) {
+        .sl <- function(m, pp, ...) {
+          .s <- as.data.frame(rxSolve(m, pp, .evm, doseAtRecord = .dar, atol = .tol, rtol = .tol, ...))
+          .s[.s$time %in% .ob, ]
+        }
+        .s <- .sl(.fwd, .pm, atolSens = .tol, rtolSens = .tol)
+        for (.n in c("tf", "b")) {
+          .d <- function(h) {
+            .a <- .pm
+            .b <- .pm
+            .a[.n] <- .a[.n] + h
+            .b[.n] <- .b[.n] - h
+            (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * h)
+          }
+          .ref <- (4 * .d(5e-4) - .d(1e-3)) / 3
+          .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
+          expect_lt(max(abs(.fw - .ref)) / max(abs(.ref)), 1e-3, label = paste(.k, .n, .dar))
+        }
+      }
+    }
+  })
+
   test_that("third order: the rate() rows of d3F keep the dose record's covariates with a modeled f()", {
     # f(depot) = exp(tf) at tf = 0 is the model without f(): the rate() columns must agree
     .b3 <- "d/dt(depot) = -exp(tka)*depot
