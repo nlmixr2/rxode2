@@ -52,6 +52,8 @@ lincmt-solve
 # sensitivities and symengine
 sens3
 adjoint-sens
+# the continuous adjoint's K-fixed seed copy (the only adjoint file that reaches it)
+adjoint-continuous-pair
 event-sensitivities-api
 df-walk
 df-keep
@@ -70,6 +72,8 @@ ss-anderson
 # GPU solving (device integrators, CPU build on CI)
 gpu-solve
 mem-alloc-tags
+# source scan: no &v[n] range ends (abort under _GLIBCXX_ASSERTIONS, never seen at -O2)
+vector-end-pointer
 # addl repeats past the last record
 addl-drop-past-obs
 # Threshold crossings (crossTime()/crossValue())

@@ -25,6 +25,11 @@ inputs:
   ccache:
     description: put ccache in front of the compilers
     default: 'true'
+  ccache-key:
+    description: >-
+      suffix of the ccache cache key, for a job that compiles the same sources
+      with other flags, so it does not share (and evict) the plain build's cache
+    default: ''
 
 runs:
   using: composite
@@ -71,7 +76,7 @@ runs:
       if: inputs.ccache == 'true'
       uses: hendrikmuhs/ccache-action@v1.2
       with:
-        key: ${{ runner.os }}-${{ inputs.r-version }}-${{ github.job }}
+        key: ${{ runner.os }}-${{ inputs.r-version }}-${{ github.job }}${{ inputs.ccache-key }}
         max-size: 500M
 
     # A dedicated Makevars through R_MAKEVARS_USER: it wraps only the compiler
