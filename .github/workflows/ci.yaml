@@ -3,11 +3,13 @@
 #   fast  every push to a pull request targeting main, every push to main,
 #         and a "/ci" comment on a pull request.
 #         air format check + rxProtect check + lint (changed files) + CRAN-mirror check (linux/windows/macOS
-#         release) + the core NOT_CRAN tests (tests/ci-core.txt).
+#         release) + the core NOT_CRAN tests (tests/ci-core.txt), also built
+#         with libstdc++ assertions on (-D_GLIBCXX_ASSERTIONS) on linux.
 #   full  nightly (only when main changed since the last nightly run),
 #         a "/cifull" comment on a pull request, or a manual run.
 #         Everything in fast, plus the CRAN flavors on R-devel and oldrel,
 #         every NOT_CRAN test file on all three OSes, coverage and pkgdown.
+#         (The assertions build still runs only the core files.)
 #
 # Comments count only from OWNER/MEMBER/COLLABORATOR, on pull requests that
 # target main.  Stacked pull requests (based on another branch) run nothing.
@@ -197,6 +199,10 @@ jobs:
               testMatrix = [].concat(shards('all', 'ubuntu-latest', 4),
                 shards('all', 'windows-latest', 3), shards('all', 'macos-latest', 3));
             }
+            // the core files again in a build with libstdc++ assertions on, in
+            // both tiers: an out-of-range std::vector subscript aborts there
+            // and reads on unnoticed in the plain -O2 build (see _tests.yaml)
+            testMatrix = testMatrix.concat(shards('core', 'ubuntu-latest', 2).map(s => ({ ...s, assertions: true })));
 
             if (sha !== '' && tier !== 'none') {
               await github.rest.repos.createCommitStatus({ ...context.repo, sha,
