@@ -75,11 +75,13 @@ rxTest({
     expect_equal(.rxGetEventSensDims()[["active"]], 1L)
     .got <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
     expect_equal(.got, .ref)
-    # a replace record (EVID 5) into b1 zeroes b3 and b5, the tangents of a1 in a model the shape fits
+    # a replace record (EVID 5) into b1 zeroes b3 and b5, the tangents of a1 in a model the shape fits; a multiply
+    # record (EVID 6) would scale them
     .ev5 <- et(amt = 100, cmt = "b1") |>
       et(amt = 50, cmt = "b3") |>
       et(amt = 30, cmt = "b5") |>
       et(time = 0.5, amt = 7, evid = 5, cmt = "b1") |>
+      et(time = 0.75, amt = 0.5, evid = 6, cmt = "b1") |>
       et(c(1, 2, 4))
     rxEventSensDeactivate()
     rxSolve(.mB, c(kb = 0.5), .ev5, .setupOnly = 1L)
