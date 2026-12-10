@@ -98,10 +98,9 @@ struct lsAdjSeg {
                                 // opening this segment -> mu += -dR*dlag/dp*lam[cmt].
   // what the model's right-hand side reads from the record state while this segment is integrated: the
   // compartments' on flags (a compartment switched off has d/dt = 0 and is read as 0) and the dose history
-  // (tlast, tfirst, curDose, then per compartment; dosenum): the reversal evaluates with them, not the end
+  // (tlast, tfirst, curDose, then per compartment, then dosenum): the reversal evaluates with them, not the end
   // of the solve's
   rxAdjHeapVec onS, doseS;
-  int dosenumS = 0;
 };
 // v[c] += x on a per-cmt infusion weight, allocated on first use
 static inline void lsAdjAddW(rxAdjHeapVec &v, int nBase, int c, double x) {
@@ -109,12 +108,14 @@ static inline void lsAdjAddW(rxAdjHeapVec &v, int nBase, int c, double x) {
   v[c] += x;
 }
 
-// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS
+// the dose-history state of ind as one snapshot: tlast, tfirst, curDose, then tlastS, tfirstS, curDoseS, then dosenum
 static inline void lsAdjDoseGet(const rx_solving_options_ind *ind, int nc, double *o) {
+  o[3 + 3 * nc] = (double)ind->dosenum;
   o[0] = ind->tlast; o[1] = ind->tfirst; o[2] = ind->curDose;
   for (int i = 0; i < nc; ++i) { o[3 + i] = ind->tlastS[i]; o[3 + nc + i] = ind->tfirstS[i]; o[3 + 2 * nc + i] = ind->curDoseS[i]; }
 }
 static inline void lsAdjDoseSet(rx_solving_options_ind *ind, int nc, const double *o) {
+  ind->dosenum = (int)o[3 + 3 * nc];
   ind->tlast = o[0]; ind->tfirst = o[1]; ind->curDose = o[2];
   for (int i = 0; i < nc; ++i) { ind->tlastS[i] = o[3 + i]; ind->tfirstS[i] = o[3 + nc + i]; ind->curDoseS[i] = o[3 + 2 * nc + i]; }
 }
@@ -201,9 +202,8 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   if (T.ind != NULL && T.ind->tlastS != NULL) {
     const rx_solving_options *o = T.ind->op != NULL ? T.ind->op : &op_global;
     const int nc = o->neq + o->extraCmt;
-    rxAdjAssign(s.doseS, (size_t)(3 + 3 * nc), 0.0);
+    rxAdjAssign(s.doseS, (size_t)(4 + 3 * nc), 0.0);
     lsAdjDoseGet(T.ind, nc, s.doseS.data());
-    s.dosenumS = T.ind->dosenum;
   }
   T.segs.push_back(std::move(s));
 }
@@ -1458,18 +1458,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // the subject while its steps, its start and its observations are reversed; the solve's end state is restored
   // on return.  A subject with no switched-off compartment keeps the on flags as the solve ended.
   struct LsEnv {
-    rx_solving_options_ind *i; int nb, nc; std::vector<int> on0; std::vector<double> d0; int dn0; int cur = -1;
+    rx_solving_options_ind *i; int nb, nc; std::vector<int> on0; std::vector<double> d0; int cur = -1;
     ~LsEnv() {
       for (int c = 0; c < nb && !on0.empty(); ++c) i->on[c] = on0[c];
-      if (!d0.empty()) { lsAdjDoseSet(i, nc, d0.data()); i->dosenum = dn0; }
+      if (!d0.empty()) lsAdjDoseSet(i, nc, d0.data());
     }
   } lsEnv;
-  lsEnv.i = ind; lsEnv.nb = nBase; lsEnv.dn0 = ind->dosenum;
+  lsEnv.i = ind; lsEnv.nb = nBase;
   {
     const rx_solving_options *o = ind->op != NULL ? ind->op : op;
     lsEnv.nc = o->neq + o->extraCmt;
     if (ind->on != NULL) for (int c = 0; c < nBase; ++c) lsEnv.on0.push_back(ind->on[c]);
-    if (ind->tlastS != NULL) { rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(3 + 3 * lsEnv.nc), 0.0); lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data()); }
+    if (ind->tlastS != NULL) {
+      rxMemAssign(adjointSweep, lsEnv.d0, (size_t)(4 + 3 * lsEnv.nc), 0.0);
+      lsAdjDoseGet(ind, lsEnv.nc, lsEnv.d0.data());
+    }
   }
   auto lsEnter = [&](int seg) {
     if (seg == lsEnv.cur || seg < 0 || seg >= (int)LSg.size()) return;
@@ -1482,7 +1485,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (z) lsOnV = Sg.onS.data();
       if (sp.on) sp.setOn(Sg.onS.data());
     }
-    if (!Sg.doseS.empty()) { lsAdjDoseSet(ind, lsEnv.nc, Sg.doseS.data()); ind->dosenum = Sg.dosenumS; }
+    if (!Sg.doseS.empty()) lsAdjDoseSet(ind, lsEnv.nc, Sg.doseS.data());
   };
   // The model's right-hand side (the base states) at (t, y) as segment sgi was integrated: its on flags, its infusion
   // rates and its dose history.
@@ -2845,6 +2848,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         const double *b = LSg[seg - 1].doseS.data(); const int nc = lsEnv.nc, c = evs[e].cmt;
         if (first) std::copy(b, b + hBef.size(), hBef.begin());
         else if (c >= 0 && c < nc) for (int k = 0; k < 3; ++k) hBef[3 + k * nc + c] = b[3 + k * nc + c];
+        hBef[3 + 3 * nc] -= (double)(!first);   // (the first dose into its compartment here: counted in dosenum)
       };
       // the first-order terms of one bolus: the modeled F (mu += amt dF/dp nu_c) and lag (mu += (nu' (f- - f+) + d(F amt)/dt nu_c) dlag/dp)
       auto bolusF = [&](const XPlan &P, const double *V, const lsAdjEv &E, const double *dFb) {
