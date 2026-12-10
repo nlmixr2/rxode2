@@ -183,6 +183,49 @@ alag(depot) <- exp(ll)*(WT/70)^b"
     }
   })
 
+  test_that("a lag time moves the dose history of the dosed compartment itself, for boluses and infusions", {
+    skip_on_cran()
+    # the elimination of the dosed compartment reads its own tad0(): the jump of the right-hand side at the dose is
+    # f(y-, history before) - f(y+, history after), which is not the sum of a state and a history jump at y+
+    .td <- "d/dt(cen) <- -k*(1 + 0.05*tad0(cen))*cen\nalag(cen) <- exp(ll)*(WT/70)^b"
+    .pt <- c(k = 0.25, ll = -0.3, b = 0.6)
+    .ev <- function(f, ...) {
+      .e <- et(amt = 100, cmt = "cen", ...) |>
+        et(time = 4, amt = 60, cmt = "cen", ...) |>
+        et(c(0.25, 0.5, 1.4, 2.2, 3.1, 3.6, 5.3, 6.4, 8.2, 10.1, 12.3)) |>
+        as.data.frame()
+      .e$WT <- f(.e$time)
+      .e
+    }
+    for (.f in list(function(t) 60 + 0 * t, function(t) ifelse(t < 0.4, 60, ifelse(t < 4.2, 90, 50)))) {
+      .expectFo(.td, .ev(.f), .pt)
+      .expectFo(.td, .ev(.f, rate = 50), .pt)
+      .expectFo(.td, .ev(.f, dur = 1.5), .pt)
+      .expectFo(paste0(.td, "\ndur(cen) <- exp(ld)"), .ev(.f, rate = -2), c(.pt, ld = 0.4))
+      .expectFo(paste0(.td, "\nrate(cen) <- exp(lr)"), .ev(.f, rate = -1), c(.pt, lr = 3.7))
+    }
+    # podo() next to tad0(), and two doses landing together
+    .tp <- sub("tad0(cen))", "tad0(cen) + 0.002*podo0(cen))", .td, fixed = TRUE)
+    .two <- et(amt = 100, cmt = "cen") |>
+      et(time = 4, amt = 60, cmt = "cen") |>
+      et(time = 4, amt = 25, cmt = "cen") |>
+      et(c(0.25, 0.5, 1.4, 2.2, 3.1, 3.6, 5.3, 6.4, 8.2, 10.1, 12.3)) |>
+      as.data.frame()
+    .two$WT <- ifelse(.two$time < 4.2, 60, 90)
+    .expectFo(.tp, .ev(function(t) 60 + 0 * t), .pt)
+    .expectFo(.tp, .ev(function(t) 60 + 0 * t, rate = 50), .pt)
+    .expectFo(.td, .two, .pt)
+    .expectFo(.tp, .two, .pt)
+    # a dose that switches its compartment on again
+    .off <- et(amt = 100, cmt = "cen") |>
+      .rec(3, "-cen") |>
+      et(time = 6, amt = 60, cmt = "cen") |>
+      et(c(0.25, 0.5, 1.4, 2.2, 3.1, 4.4, 5.3, 7.4, 8.2, 10.1, 12.3)) |>
+      as.data.frame()
+    .off$WT <- 60
+    .expectFo(.td, .off, .pt)
+  })
+
   test_that("several subjects with different patterns, 1 and 4 threads identical", {
     .es <- list(
       et(amt = 100, cmt = "central") |> .rec(3, "-periph") |> .rec(6, "periph") |> et(.obs),

@@ -1286,7 +1286,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // The model's right-hand side (the base states) at (t, y) as segment sgi was integrated: its on flags, its infusion
   // rates and its dose history.
-  auto lsRhs = [&](int sgi, double t, const double *y, double *f, int cShift = -1, double dShift = 0.0, int histSeg = -1) {
+  auto lsRhs = [&](int sgi, double t, const double *y, double *f, int cShift = -1, double dShift = 0.0, const double *hist = NULL) {
     const int cur = lsEnv.cur;
     lsEnv.cur = -1; lsEnter(sgi);
     if (cShift >= 0) {   // the dose history of a compartment's last / first dose moved by dShift (a lag time moves them)
@@ -1295,7 +1295,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (ind->tfirst == tf) ind->tfirst += dShift;
       ind->tlastS[cShift] += dShift; ind->tfirstS[cShift] += dShift;
     }
-    if (histSeg >= 0 && !LSg[histSeg].doseS.empty()) lsAdjDoseSet(ind, lsEnv.nc, LSg[histSeg].doseS.data());   // (the history of another segment)
+    if (hist != NULL) lsAdjDoseSet(ind, lsEnv.nc, hist);   // (another dose history than the segment's)
     std::vector<double> yA(eff, 0.0), fA(eff, 0.0), irSave(ind->InfusionRate, ind->InfusionRate + nBase);
     for (int c = 0; c < nBase; ++c) yA[c] = y[c];
     const lsAdjSeg &S = LSg[sgi];
@@ -1316,6 +1316,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (size_t sg = 0; sg < LSg.size(); ++sg) {
       const lsAdjSeg &S = LSg[sg];
       for (const lsAdjEv &E : S.ev) if ((E.type == 0 || E.type == 21) && E.rec >= 0 && E.cmt >= 0 && E.cmt < nBase) lsRecOf[E.cmt] = E.rec;
+      if (!S.lagRate.empty() && !S.lagRec.empty()) for (int c = 0; c < nBase; ++c) if (S.lagRate[c] > 0.0 && S.lagRec[c] >= 0.0) lsRecOf[c] = (int)S.lagRec[c];   // (an infusion's start sets the history too)
       if (S.doseS.empty()) continue;
       lsEnv.cur = -1; lsEnter((int)sg);
       const double *fx0, *fp0;
@@ -2300,21 +2301,46 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);   // (at the record's own covariates)
     for (int p = 0; p < np; ++p) m[p] += sc * dlag[(size_t)c * np + p];
   };
-  // The record at a segment's start changes the dose history (tlast, podo, ...) the right-hand side reads: with its
-  // time moving by dlag_c/dp, the jump of the right-hand side at it, f(y0; history before) - f(y0; history after), is
-  // transversality too: mu += w^T (f_before - f_after) dlag_c/dp (zero for a model that reads no dose history).
-  auto lsHistLag = [&](int seg, const lsAdjEv &E, const double *w, double *m) {
-    if (seg == 0 || lsSegTl.empty() || lsSegTl[seg].empty() || LSg[seg - 1].doseS.size() != LSg[seg].doseS.size()) return;
-    if (std::find(lsSegTl[seg].begin(), lsSegTl[seg].end(), E.cmt) == lsSegTl[seg].end()) return;
-    if (std::equal(LSg[seg].doseS.begin(), LSg[seg].doseS.end(), LSg[seg - 1].doseS.begin(), [](double a, double b) { return a == b || (ISNA(a) && ISNA(b)); })) return;
+  // The dose history (tlast, podo, ...) the right-hand side reads, before (hB) and after (hA) each record of evs, the
+  // records at the start of segment seg, walked back from the segment's own history (empty: the model reads none, or
+  // the history did not change).  A dose into a compartment sets that compartment's history, the first dose at the
+  // time also the global entries; a later dose into a compartment that an earlier dose of the same time set changes
+  // nothing the segment's history holds apart from it.
+  auto lsHistWalk = [&](int seg, const std::vector<lsAdjEv> &evs, std::vector<std::vector<double> > &hA, std::vector<std::vector<double> > &hB) {
+    rxMemAssign(adjointSweep, hA, evs.size(), std::vector<double>()); hB = hA;
+    if (op->adjDlagOff < 0 || seg == 0 || lsSegTl.empty() || lsSegTl[seg].empty() || LSg[seg - 1].doseS.size() != LSg[seg].doseS.size()) return;
+    std::vector<double> h(LSg[seg].doseS.begin(), LSg[seg].doseS.end());
+    const double *b = LSg[seg - 1].doseS.data(); const int nc = lsEnv.nc;
+    for (size_t e = evs.size(); e-- > 0;) {
+      if (evs[e].type != 0 && evs[e].type != 21) continue;
+      hA[e] = h;
+      bool same = false, first = true;
+      for (size_t m = 0; m < e; ++m) if (evs[m].type == 0 || evs[m].type == 21) { first = false; if (evs[m].cmt == evs[e].cmt) same = true; }
+      if (!same) {
+        const int c = evs[e].cmt;
+        if (first) std::copy(b, b + h.size(), h.begin());
+        else if (c >= 0 && c < nc) for (int k = 0; k < 3; ++k) h[3 + k * nc + c] = b[3 + k * nc + c];
+      }
+      hB[e] = h;
+    }
+  };
+  // The one place the lag term of a record at a segment's start is formed: its time moves with dlag_c/dp, and the state
+  // map and the dose history it sets move with it, so (a bolus, a phantom dose, an infusion's start)
+  //   mu += (w^T (f(xm; hB) - f(xp; hA)) + d(F amt)/dt w_c) dlag_c/dp,
+  // f the model's right-hand side at the state and the dose history before (xm, hB) and after (xp, hA) the record
+  // (hB, hA NULL: the segment's), w the costate after it.  The state jump and the history jump are one difference, not
+  // a sum of two at the state after.
+  auto lsJumpLag = [&](int seg, const lsAdjEv &E, const double *xm, const double *xp, const double *hB, const double *hA, const double *w, double *m) {
+    if (E.amtFt == 0.0 && xm == xp && hB == NULL && hA == NULL) return;
+    const lsAdjSeg &Sg = LSg[seg];
     std::vector<double> fB(nBase, 0.0), fA(nBase, 0.0);
-    lsRhs(seg, LSg[seg].t0, LSg[seg].y0.data(), fB.data(), -1, 0.0, seg - 1);
-    lsRhs(seg, LSg[seg].t0, LSg[seg].y0.data(), fA.data());
-    double sc = 0.0;
+    lsRhs(seg, Sg.t0, xm, fB.data(), -1, 0.0, hB);
+    lsRhs(seg, Sg.t0, xp, fA.data(), -1, 0.0, hA);
+    double sc = E.amtFt * w[E.cmt];
     for (int i = 0; i < nBase; ++i) sc += w[i] * (fB[i] - fA[i]);
     if (sc == 0.0) return;
     const double *fx0, *fp0;
-    const double *dlag = lsAdjLagDual(E, LSg[seg].t0, LSg[seg].y0.data(), dlE, &fx0, &fp0);   // (at the record's own covariates)
+    const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);   // (at the record's own covariates)
     for (int p = 0; p < np; ++p) m[p] += sc * dlag[(size_t)E.cmt * np + p];
   };
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
@@ -2354,6 +2380,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           Er.rec = Sg.lagRec.empty() ? -1 : (int)Sg.lagRec[c];   // (-1: no record known: the segment's)
           const double *dlag = lsAdjLagDual(Er, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
           for (int p = 0; p < np; ++p) mu[p] += -Sg.lagRate[c] * dlag[c * np + p] * wSeed[c];
+        }
+        if (Sg.ev.empty()) {   // an infusion's start also sets the dose history (a stop leaves it)
+          std::vector<lsAdjEv> infSt; std::vector<std::vector<double> > iA, iB;
+          for (int c = 0; c < nBase; ++c) if (Sg.lagRate[c] > 0.0) {
+            lsAdjEv Er{21, c, 1.0, 0.0, 0.0};
+            Er.rec = Sg.lagRec.empty() ? -1 : (int)Sg.lagRec[c];
+            infSt.push_back(Er);
+          }
+          lsHistWalk(seg, infSt, iA, iB);
+          for (size_t e = infSt.size(); e-- > 0;) if (!iB[e].empty()) lsJumpLag(seg, infSt[e], Sg.y0.data(), Sg.y0.data(), iB[e].data(), iA[e].data(), wSeed.data(), mu.data());
         } }
       // The events at this segment's start, last first.  A dose adds its explicit-
       // parameter quadrature with the costate of its post-dose state (modeled F ->
@@ -2364,6 +2400,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       // there.  At the window start the caller adds the ss=1 and initial-condition
       // terms with the costate left here.
       std::vector<double> xp(Sg.y0.begin(), Sg.y0.begin() + nBase), xm = xp;   // state after / before the event
+      std::vector<std::vector<double> > hA, hB;   // the dose history after / before each event (empty: none to move)
+      lsHistWalk(seg, Sg.ev, hA, hB);
+      auto hp = [](const std::vector<double> &v) { return v.empty() ? (const double *)NULL : v.data(); };
       for (size_t k = Sg.ev.size(); k-- > 0;) {
         const lsAdjEv &E = Sg.ev[k];
         if (op->adjDlagOff >= 0) { xm = xp; lsAdjUndo(E, xm.data()); }
@@ -2377,8 +2416,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           for (size_t m = 0; m < Sg.ev.size(); ++m) {
             const lsAdjEv &Em = Sg.ev[m]; const int c = Em.cmt;
             if (op->adjDfOff >= 0) { const double *dF = Em.ni == 1 ? dFb : &lhs[op->adjDfOff]; for (int p = 0; p < np; ++p) mu[p] += Em.amt * dF[c * np + p] * wSeed[c]; }
-            if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(Em, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
-              lsAdjLagMu(Em, dlag, Sg.t0, &bXm[m * nBase], &bXp[m * nBase], wSeed.data(), mu.data()); }
+            if (op->adjDlagOff >= 0) lsJumpLag(seg, Em, &bXm[m * nBase], &bXp[m * nBase], hp(hB[m]), hp(hA[m]), wSeed.data(), mu.data());
           }
           continue;
         }
@@ -2392,12 +2430,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (op->adjDlagOff >= 0) {
             bool onChg = false;   // a dose that switches its compartment on: the right-hand side before and after differ by more than the added amount
             if (seg > 0 && LSg[seg - 1].onS.size() == Sg.onS.size()) for (size_t i = 0; i < Sg.onS.size(); ++i) onChg = onChg || LSg[seg - 1].onS[i] != Sg.onS[i];
-            if (Sg.ev.size() == 1) lsHistLag(seg, E, wSeed.data(), mu.data());
-            if (onChg) lsOffLag(seg, E, wSeed.data(), mu.data(), true);
-            else {
-              const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
-              lsAdjLagMu(E, dlag, Sg.t0, xm.data(), xp.data(), wSeed.data(), mu.data());
-            }
+            if (onChg) lsOffLag(seg, E, wSeed.data(), mu.data(), true);   // (its two right-hand sides have the on flags and the history of each side)
+            else lsJumpLag(seg, E, xm.data(), xp.data(), hp(hB[k]), hp(hA[k]), wSeed.data(), mu.data());
           }
         } else if (E.type == 3) {             // reset restores the initial conditions
           if (seg > 0) {
@@ -2418,7 +2452,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           if (E.type == 5) dosePair(E, Sg.t0, Sg.y0.data(), wSeed.data(), prow);   // (a replace sets x_c = F amt: the bolus's term)
           lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
         } else if (E.type == 21) {            // a phantom dose: no state map
-          if (Sg.ev.size() == 1) lsHistLag(seg, E, wSeed.data(), mu.data());
+          if (op->adjDlagOff >= 0) lsJumpLag(seg, E, xp.data(), xp.data(), hp(hB[k]), hp(hA[k]), wSeed.data(), mu.data());
         } else if (E.type == 20) {            // compartment off
           if (op->adjDlagOff >= 0) lsOffLag(seg, E, wSeed.data(), mu.data(), false);
           lsOffJump(E, wSeed.data(), mu.data());
