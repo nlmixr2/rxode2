@@ -89,6 +89,10 @@ rxTest({
     rxEventSensLoadModel(.mA)
     .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
     expect_equal(.got5, .ref5)
+    # installing model B again (rxUpdateFuns()) after the load leaves the shape model A's
+    rxAssignPtr(.mB)
+    .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.got5, .ref5)
   })
   # positive control: the owner solved through ind_solve() keeps its jumps.  A replace into a1 resets the tangents of
   # a1 (to amt*dF/dp = 0), so the solve with the shape differs from the solve without it.
@@ -128,6 +132,7 @@ rxTest({
     .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
     rxSolveFree()
     .n <- 0L
+    .jo <- NULL
     .real <- .rxJacSolveModelC
     local({
       # as for a solve set up from C: rxSolve_() swaps in the Jacobian model, whose dydt rxUpdateFuns() installs as
@@ -136,14 +141,45 @@ rxTest({
         rxIsImplicit = function(method) FALSE,
         .rxJacSolveModelC = function(object) {
           .n <<- .n + 1L
-          .real(object)
+          .jo <<- .real(object)
+          .jo
         }
       )
       rxSolve(.mA, .pA, .evA, method = "ros4", .setupOnly = 1L)
     })
     expect_equal(.n, 1L)
+    # the swap happened: the Jacobian model, not the original, is installed
+    expect_false(is.null(.jo))
     expect_equal(.rxGetEventSensDims()[["active"]], 1L)
     .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
     expect_equal(.got, .ref, tolerance = 1e-4)
+  })
+
+  test_that("the shape belongs to the model it was loaded for, not to a model installed after it", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxSolveFree()
+    # a peer with the same layout, set up as from C (no dims from rxSolve()) after the shape was loaded, as
+    # nlmixr2est sets up its solve pool after rxEventSensLoadModel(inner)
+    .mA2 <- rxode2(
+      "d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2\nzz = a1 + a2",
+      calcSens = c("ka", "k")
+    )
+    local({
+      local_mocked_bindings(.rxSetEventSensDims = function(object) invisible(NULL))
+      rxSolve(.mA2, .pA, .evA, .setupOnly = 1L)
+    })
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_equal(.got, .ref)
   })
 })

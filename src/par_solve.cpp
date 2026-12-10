@@ -984,9 +984,9 @@ t_dF dF = NULL;
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
 // Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
-// The shape's owner is the model whose dydt rxode2EventSensLoad() / rxUpdateFuns() installed (dydtEs); a direct
-// ind_solve() caller solving another model leaves the shape installed, and its dims must not act on that model's
-// compartments.
+// The shape's owner is _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
+// rxSolve() set the dims); a direct ind_solve() caller solving another model leaves the shape installed, and its dims
+// must not act on that model's compartments.
 thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
@@ -1348,6 +1348,9 @@ t_dDur dDurQEs = NULL;
 t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
+// The model the installed shape belongs to, by its dydt (rxode2EventSensLoad()); NULL is the installed model, as
+// rxSolve() sets the dims for the model it solves.  Kept apart from dydtEs, which rxUpdateFuns() rewrites.
+static t_dydt _rxEsOwner = NULL;
 
 extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2) {
   _rxEsActive = INTEGER(active)[0];
@@ -1385,6 +1388,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   const char *s_DUR = CHAR(STRING_ELT(trans, 17));
   char nm[300];
   dydtEs = (t_dydt) R_GetCCallable(lib, s_dydt);
+  _rxEsOwner = dydtEs;
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdF", prefix);    dF      = (t_dF)    R_GetCCallable(lib, nm);
@@ -1480,6 +1484,7 @@ typedef struct rxEsShape {
   t_dDur d2DurEs;
   t_dDur dDurQEs;
   t_dLag dMtEs;
+  t_dydt owner;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1523,6 +1528,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
   s.dMtEs = dMtEs;
+  s.owner = _rxEsOwner;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1567,6 +1573,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
   dMtEs = s.dMtEs;
+  _rxEsOwner = s.owner;
   return 1;
 }
 
@@ -1637,6 +1644,7 @@ extern "C" SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState,
 extern "C" SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam,
                                          SEXP nParam2, SEXP nParam3,
                                          SEXP useCalcJac) {
+  _rxEsOwner = NULL; // rxSolve()'s dims, for the model it installs
   rxode2EventSensSetDims(INTEGER(active)[0], INTEGER(nState)[0],
                          INTEGER(nParam)[0], INTEGER(nParam2)[0],
                          INTEGER(nParam3)[0], INTEGER(useCalcJac)[0]);
@@ -10415,7 +10423,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
 }
 
 // The model a dydt stands for: the by-name dispatcher is the installed model, and the model rxSolve_() replaced with
-// its Jacobian model (same layout, rxJacFor()) is that Jacobian model, which rxUpdateFuns() made dydtEs.
+// its Jacobian model (same layout, rxJacFor()) is that Jacobian model, the installed one.
 static inline t_dydt rxEsModelOf(t_dydt f) {
   if (f == dydt) return dydt_global;
   if (f != NULL && f == rxJacSrcDydt) return dydt_global;
@@ -10424,7 +10432,7 @@ static inline t_dydt rxEsModelOf(t_dydt f) {
 
 // 1 when the model ind_solve() integrates (c_dydt) is not the installed event-sensitivity shape's owner
 static inline int rxEsIsForeign(t_dydt c_dydt) {
-  t_dydt solved = rxEsModelOf(c_dydt), owner = rxEsModelOf(dydtEs);
+  t_dydt solved = rxEsModelOf(c_dydt), owner = rxEsModelOf(_rxEsOwner != NULL ? _rxEsOwner : dydt);
   return (_rxEsActive && owner != NULL && solved != NULL && solved != owner) ? 1 : 0;
 }
 
