@@ -592,6 +592,11 @@
 
 ## Bug fixes
 
+- A steady-state infusion (`ss = 1`) whose modeled `rate()` or `dur()` reads an
+  eta, solved with its sensitivities on more than one thread, could give wrong
+  sensitivities that changed from run to run: subjects on different threads
+  overwrote each other's infusion stops.  The markers are now kept per thread.
+
 - `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
   modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
   compartments tied at one time were sorted apart on the second translation, so the solve
