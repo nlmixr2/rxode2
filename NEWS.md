@@ -8,6 +8,10 @@
   PDEs: `method = "liblsoda"` (the default), `"lsoda"`, `"bdf"` and `"cvode"`
   then difference the Jacobian in `ml + mu + 1` right-hand side calls and
   factor it as a band matrix (#1860).
+- `rxSetModelBand()` registers a model's own Jacobian band, so a model that
+  an estimation pool (nlmixr2est) swaps in for another through the
+  per-subject solver uses its band instead of falling back to the dense
+  Jacobian (#2240).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the

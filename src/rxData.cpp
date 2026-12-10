@@ -9956,6 +9956,8 @@ RObject rxUnloadAll_(){
   return R_NilValue;
 }
 
+extern "C" void rxBandModelDrop(const char *lib);
+
 //' Unload rxode2 object
 //'
 //' @param obj A rxode2 family of objects
@@ -9987,6 +9989,8 @@ bool rxDynUnload(RObject obj){
     std::string file = rxDll(obj);
     rxUnlock(obj);
     if (rxCanUnload(obj)){
+      // its band (rxSetModelBand()) must not outlive the address it is keyed by
+      rxBandModelDrop(CHAR(STRING_ELT(trans, RxMvTrans_lib_name)));
       dynUnload(file);
     } else {
       rxLock(obj);

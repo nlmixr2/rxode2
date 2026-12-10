@@ -5270,9 +5270,7 @@ rxSolve.default <- function(
     .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
     .band <- .rxSetBand(object, .ctl)
-    if (!is.null(.band)) {
-      on.exit(.rxRestoreBand(.band), add = TRUE)
-    }
+    on.exit(.rxRestoreBand(.band), add = TRUE)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {
         .rxReadStateBundle(params)

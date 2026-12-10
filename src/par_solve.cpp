@@ -6,6 +6,7 @@
 #include "rxomp.h"
 #include "rxode2lincmtLink.h"
 #include <atomic>
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2001,16 +2002,137 @@ extern "C" int getRxBandMl();
 extern "C" int getRxBandMu();
 extern "C" int getRxBandN();
 
-// The band rxSolve() set (rxControl(band=)), when it is for this system of n
-// ODE states, the installed model solves it (no ind_solve() swap to a peer on
-// this thread), and its LU band storage (2ml + mu + 1 rows) fits in the dense
-// matrix's
+// Bands of single models (rxSetModelBand()), keyed by the model's dydt entry
+// point, so a peer that an ind_solve() swap installs on a thread uses its own
+// band; `lib` lets rxDynUnload() drop a model's entry before its address can
+// be reused.  Written from R between solves; lookups take the mutex.
+#define RX_BAND_MODELS 64
+struct rxBandModelEntry {
+  t_dydt dydt;
+  std::string lib;
+  int ml, mu, n;
+};
+static rxBandModelEntry rxBandModels[RX_BAND_MODELS];
+static int rxBandModelsN = 0;
+static std::mutex rxBandModelsMutex;
+static std::atomic<int> rxBandModelsAny(0);
+// the registered band of the installed model (dydt_global), refreshed when
+// either changes; n = -1 when it has none
+static std::atomic<int> rxBandInstMl(-1), rxBandInstMu(-1), rxBandInstN(-1);
+// the registered band of the peer an ind_solve() swap installed on this thread
+static thread_local int rxBandSwapMl = -1, rxBandSwapMu = -1, rxBandSwapN = -1;
+
+static bool rxBandModelFind(t_dydt d, int *ml, int *mu, int *n) {
+  if (d == NULL || rxBandModelsAny.load(std::memory_order_relaxed) == 0) return false;
+  std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+  for (int i = 0; i < rxBandModelsN; i++) {
+    if (rxBandModels[i].dydt == d) {
+      *ml = rxBandModels[i].ml;
+      *mu = rxBandModels[i].mu;
+      *n = rxBandModels[i].n;
+      return true;
+    }
+  }
+  return false;
+}
+
+static void rxBandInstRefresh(void) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(dydt_global, &ml, &mu, &n)) n = -1;
+  rxBandInstMl.store(ml, std::memory_order_relaxed);
+  rxBandInstMu.store(mu, std::memory_order_relaxed);
+  rxBandInstN.store(n, std::memory_order_relaxed);
+}
+
+// The peer `d` an ind_solve() installs on this thread (NULL: none) takes its
+// registered band
+static void rxBandSwapSet(t_dydt d) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(d, &ml, &mu, &n)) n = -1;
+  rxBandSwapMl = ml;
+  rxBandSwapMu = mu;
+  rxBandSwapN = n;
+}
+
+static void rxBandModelRemove(int i) {
+  rxBandModels[i] = rxBandModels[rxBandModelsN - 1];
+  rxBandModels[rxBandModelsN - 1] = rxBandModelEntry();
+  rxBandModelsN--;
+}
+
+// Drop the bands of the models in `lib` (rxDynUnload())
+extern "C" void rxBandModelDrop(const char *lib) {
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    for (int i = rxBandModelsN - 1; i >= 0; i--) {
+      if (rxBandModels[i].lib == lib) rxBandModelRemove(i);
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+}
+
+// Register the band c(ml, mu) of the model `trans` names, for n ODE states;
+// ml < 0 drops it.  Returns whether it is registered.
+extern "C" SEXP _rxode2_rxSetModelBand(SEXP trans, SEXP mlS, SEXP muS, SEXP nS) {
+  const char *lib = CHAR(STRING_ELT(trans, 0));
+  t_dydt d = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
+  int ml = Rf_asInteger(mlS), mu = Rf_asInteger(muS), n = Rf_asInteger(nS);
+  bool ok = true;
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    int i = 0;
+    while (i < rxBandModelsN && rxBandModels[i].dydt != d) i++;
+    if (ml < 0 || mu < 0) {
+      if (i < rxBandModelsN) rxBandModelRemove(i);
+      ok = false;
+    } else if (i == rxBandModelsN && rxBandModelsN == RX_BAND_MODELS) {
+      ok = false; // full: the model keeps the dense Jacobian
+    } else {
+      if (i == rxBandModelsN) rxBandModelsN++;
+      rxBandModels[i].dydt = d;
+      rxBandModels[i].lib = lib;
+      rxBandModels[i].ml = ml;
+      rxBandModels[i].mu = mu;
+      rxBandModels[i].n = n;
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+  return Rf_ScalarLogical(ok);
+}
+
+// The band of the model this thread solves, for a system of n ODE states:
+// a peer an ind_solve() swap installed uses its own registered band (none when
+// it has none); the installed model uses the band rxSolve() set, or else its
+// registered one
+static inline bool rxBandOf(int n, int *ml, int *mu) {
+  int bn;
+  if (rxDydtSwap != NULL || rxDydtLsodaSwap != NULL || rxDydtLlsSwap != NULL) {
+    bn = rxBandSwapN;
+    *ml = rxBandSwapMl;
+    *mu = rxBandSwapMu;
+  } else if (getRxBandN() >= 0) {
+    bn = getRxBandN();
+    *ml = getRxBandMl();
+    *mu = getRxBandMu();
+  } else {
+    bn = rxBandInstN.load(std::memory_order_relaxed);
+    *ml = rxBandInstMl.load(std::memory_order_relaxed);
+    *mu = rxBandInstMu.load(std::memory_order_relaxed);
+  }
+  return bn == n && *ml >= 0 && *mu >= 0 && *ml + *mu + 1 < n;
+}
+
+// rxBandOf() for CVODE's band matrix
+extern "C" int rxBandForCvode(int n, int *ml, int *mu) {
+  return rxBandOf(n, ml, mu) ? 1 : 0;
+}
+
+// rxBandOf(), when its LU band storage (2ml + mu + 1 rows) also fits in the
+// dense matrix's
 static inline bool rxBandFor(int n, int *ml, int *mu) {
-  if (getRxBandN() != n || rxDydtSwap != NULL || rxDydtLsodaSwap != NULL ||
-      rxDydtLlsSwap != NULL) return false;
-  *ml = getRxBandMl();
-  *mu = getRxBandMu();
-  return *ml >= 0 && *mu >= 0 && *ml + *mu + 1 < n && 2 * *ml + *mu + 1 <= n;
+  return rxBandOf(n, ml, mu) && 2 * *ml + *mu + 1 <= n;
 }
 
 // DLSODA's jt with the band: 5 (banded finite difference) with iwork(1:2) =
@@ -2131,6 +2253,7 @@ void rxUpdateFuns(SEXP trans){
   }
   calc_lhs =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
   dydt_global =(t_dydt) R_GetCCallable(lib, s_dydt);
+  rxBandInstRefresh();
   calc_jac =(t_calc_jac) R_GetCCallable(lib, s_calc_jac);
   // Event ("jump") sensitivity helpers: names are <prefix>dLag / <prefix>dF.
   // Derived from the prefix (trans[2]) rather than carried in the trans vector,
@@ -6777,7 +6900,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   opt.hmax = rxIndHmax(ind);
   // rxControl(band=): miter 5 in the stiff method, for the installed model;
   // the discrete adjoint records the dense matrix, so it keeps miter 2
-  opt.band = dydt_liblsoda == ::dydt_liblsoda && !lsAdjIsActive() &&
+  opt.band = (dydt_liblsoda == ::dydt_liblsoda ||
+              (rxDydtLlsSwap != NULL && dydt_liblsoda == rxDydtLlsSwap)) &&
+    !lsAdjIsActive() &&
     rxBandFor(neqOde, &opt.bandMl, &opt.bandMu);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects
@@ -7427,7 +7552,8 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   iwork[7] = op->MXORDN; // MXORDN
   iwork[8] = op->MXORDS;  // MXORDS
   // a banded Jacobian (rxControl(band=)): jt 5 with iwork(1:2) = ml, mu
-  if (dydt_lsoda == dydt_lsoda_dum) {
+  if (dydt_lsoda == dydt_lsoda_dum ||
+      (rxDydtLsodaSwap != NULL && dydt_lsoda == rxDydtLsodaSwap)) {
     jt = rxLsodaBandJt(jt, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork);
   }
 
@@ -10603,11 +10729,14 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
+  int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
   rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
   bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
                 dydt_lsoda != dydt_lsoda_dum_global);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
+  // a peer uses its own registered band (rxSetModelBand())
+  rxBandSwapSet(swapD ? c_dydt : NULL);
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
     rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;
@@ -10622,6 +10751,9 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtLsodaSwap = prevLsoda;
   }
   rxDydtLlsSwap = prevLls;
+  rxBandSwapMl = prevBand[0];
+  rxBandSwapMu = prevBand[1];
+  rxBandSwapN = prevBand[2];
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
@@ -10775,7 +10907,8 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 // Test hook: solve every subject of the current solve with a PEER model's
 // functions (state count `neqS`, parameters in the same order), the way
 // nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row.  Nothing but the tests drives this.
+// every row, with the peer's right-hand-side calls as attribute "dadt".
+// Nothing but the tests drives this.
 extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
@@ -10798,10 +10931,13 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   double *out = REAL(ret);
   assignFuns();
   int r = 0;
+  double dadt = 0.0;
   for (int j = 0; j < nsolve; j++) {
     rx_solving_options_ind *ind = &(rx->subjects[j]);
     ind->neqOverride = pn;
+    int dadt0 = ind->dadt_counter[0];
     ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    dadt += ind->dadt_counter[0] - dadt0;
     rx_solving_options *op = rx->op;
     for (int i = 0; i < ind->n_all_times; i++, r++) {
       out[r] = ind->timeThread[ind->ix[i]];
@@ -10815,6 +10951,8 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   INTEGER(dim)[0] = nrow;
   INTEGER(dim)[1] = pn + 2;
   Rf_setAttrib(ret, R_DimSymbol, dim);
+  // the peer's right-hand-side calls
+  Rf_setAttrib(ret, Rf_install("dadt"), rx_protect.protect(Rf_ScalarReal(dadt)));
   return ret;
 }
 

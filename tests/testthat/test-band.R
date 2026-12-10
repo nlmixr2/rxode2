@@ -84,4 +84,44 @@ rxTest({
     expect_equal(.band$C_1, .dense$C_1, tolerance = 1e-5)
     expect_lt(.band$counts$dadt, .dense$counts$dadt)
   })
+
+  test_that("a peer model swapped in through ind_solve() uses its own band (#2240)", {
+    # nlmixr2est's pools solve a peer model through ind_solve() while another
+    # model is installed; rxSetModelBand() gives the peer its own band
+    .pool <- rxode2(.diffModel(40))
+    .peer <- rxode2(.diffModel(30))
+    .peerSolve <- function() {
+      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.peer)$trans, 30L, PACKAGE = "rxode2")
+    }
+    for (.method in c("liblsoda", "lsoda", "cvode")) {
+      expect_null(rxSetModelBand(.peer, FALSE))
+      invisible(rxSolve(.pool, .p, .ev, method = .method))
+      .dense <- .peerSolve()
+      expect_equal(rxSetModelBand(.peer), c(1L, 1L, 30L))
+      invisible(rxSolve(.pool, .p, .ev, method = .method))
+      .band <- .peerSolve()
+      expect_equal(.band[, 3:32], .dense[, 3:32], tolerance = 1e-4)
+      expect_lt(attr(.band, "dadt"), attr(.dense, "dadt"))
+    }
+    expect_null(rxSetModelBand(.peer, FALSE))
+  })
+
+  test_that("a registered band applies to its model, and rxSolve(band=) overrides it", {
+    .m <- rxode2(.diffModel(25))
+    .self <- function() {
+      .Call("_rxode2_rxPeerSolveTest", rxModelVars(.m)$trans, 25L, PACKAGE = "rxode2")
+    }
+    expect_null(rxSetModelBand(.m, FALSE))
+    .dense <- rxSolve(.m, .p, .ev, band = FALSE)
+    .denseInd <- .self()
+    # the installed model, solved outside rxSolve(), takes its registered band
+    expect_equal(rxSetModelBand(.m, c(2L, 1L)), c(2L, 1L, 25L))
+    .bandInd <- .self()
+    expect_equal(.bandInd[, 3:27], .denseInd[, 3:27], tolerance = 1e-4)
+    expect_lt(attr(.bandInd, "dadt"), attr(.denseInd, "dadt"))
+    # rxSolve(band = FALSE) keeps its model dense
+    expect_equal(rxSolve(.m, .p, .ev, band = FALSE)$counts$dadt, .dense$counts$dadt)
+    expect_null(rxSetModelBand(.m, FALSE))
+    expect_error(rxSetModelBand(.m, "banded"))
+  })
 })

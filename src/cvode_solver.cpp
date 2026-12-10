@@ -4,9 +4,7 @@
 
 #include "cvode_solver.h"
 
-extern "C" int getRxBandMl();
-extern "C" int getRxBandMu();
-extern "C" int getRxBandN();
+extern "C" int rxBandForCvode(int n, int *ml, int *mu);
 
 #include <stdlib.h>
 #include <math.h>
@@ -55,11 +53,13 @@ static void cvode_ctx_free_internals(cvode_ctx_t *ctx) {
 }
 
 // Create and attach the linear solver (and matrix) for lin_type; dense and
-// band use the band rxSolve() set (rxControl(band=)) when it is for a system
-// of this size and narrower than it, otherwise a dense matrix.  Returns 0, or
-// -1 on failure.
+// band use the band of the model this thread solves (rxControl(band=), or a
+// peer's rxSetModelBand()) when it is for a system of this size and narrower
+// than it, otherwise a dense matrix.  Returns 0, or -1 on failure.
 static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
-  sunindextype ml = getRxBandMl(), mu = getRxBandMu();
+  int bml = -1, bmu = -1;
+  bool band = rxBandForCvode((int)ctx->neq, &bml, &bmu) != 0;
+  sunindextype ml = bml, mu = bmu;
   switch (lin_type) {
   case 3:
     ctx->LS = SUNLinSol_SPGMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
@@ -71,7 +71,7 @@ static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
     ctx->LS = SUNLinSol_SPTFQMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
     break;
   default: /* 1: dense, 2: band */
-    if (ml >= 0 && mu >= 0 && getRxBandN() == ctx->neq && ml + mu < ctx->neq - 1) {
+    if (band) {
       ctx->A  = SUNBandMatrix(ctx->neq, mu, ml, ctx->sunctx);
       if (!ctx->A) return -1;
       ctx->LS = SUNLinSol_Band(ctx->y, ctx->A, ctx->sunctx);
