@@ -196,6 +196,8 @@ typedef struct {
      starts (k*np+p); -1 if no initial condition depends on a calcSens
      parameter.  Appended last so every earlier field keeps its offset. */
   int    adjDx0Off;
+  /* liblsoda block solve for forward-sensitivity models (rxControl(lsodaSensBlock=)); appended last */
+  int    lsodaSensBlock;
 } rx_solving_options;
 
 
