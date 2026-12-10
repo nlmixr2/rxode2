@@ -31,6 +31,52 @@ rxTest({
     expect_equal(.s$cp, rep(20, 4))
   })
 
+  test_that("a reset on a subject's last record leaves the previous subject's states alone", {
+    # evid = 3 sets the initial conditions again, into the reset record's slot;
+    # on the subject's last record the next slot is the previous subject's
+    # first record.
+    .m <- rxode2({
+      d/dt(eff) <- kin - kin / e0 * eff
+      eff(0) <- e0
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      cp <- central / v + 10 * eff
+      cmt(cp)
+    })
+    .ev <- rbind(
+      data.frame(id = 1L, time = c(0, 1, 2, 3), amt = 0, evid = 0L, cmt = "eff"),
+      data.frame(id = 2L, time = c(0, 1), amt = 0, evid = c(0L, 3L), cmt = "eff")
+    )
+    .s <- rxSolve(.m, c(kin = 1, e0 = 2, ka = 0.5, cl = 10, v = 50), .ev,
+                  cores = 1L, returnType = "data.frame")
+    expect_equal(.s$id, c(1L, 1L, 1L, 1L, 2L))
+    expect_equal(.s$eff, rep(2, 5))
+  })
+
+  test_that("a linCmt() model's cmt() compartment is not written by the initial conditions", {
+    # The cmt() compartment is declared between eff and the linCmt()
+    # compartments, but its value goes after all the states (__DDT1__ is 3).
+    .m <- rxode2({
+      Cc <- linCmt(cl, v, ka)
+      d/dt(eff) <- kin - kin / e0 * eff
+      eff(0) <- e0
+      cp <- Cc + 10 * eff
+      cmt(cp)
+    })
+    expect_equal(rxModelVars(.m)$state, c("eff", "depot", "central"))
+    expect_equal(rxModelVars(.m)$stateExtra, "cp")
+    .ev <- rbind(
+      data.frame(id = 1L, time = 0, amt = 100, evid = 1L, cmt = "depot"),
+      data.frame(id = 1L, time = c(0, 4), amt = 0, evid = 0L, cmt = "eff"),
+      .evOneRecord
+    )
+    .s <- rxSolve(.m, c(ka = 0.5, cl = 10, v = 50, kin = 1, e0 = 2), .ev,
+                  cores = 1L, addDosing = TRUE, returnType = "data.frame")
+    expect_equal(.s$evid, c(1L, 0L, 0L, 0L))
+    expect_equal(.s$eff, rep(2, 4))
+    expect_equal(.s$depot[1:2], c(100, 100))
+  })
+
   .m <- rxode2({
     d/dt(depot) <- -ka * depot
     d/dt(central) <- ka * depot - cl / v * central
