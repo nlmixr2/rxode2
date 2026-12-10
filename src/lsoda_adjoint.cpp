@@ -1166,7 +1166,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni, 0.0, false, i});
-        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) evs.back().amtFt = lsAdjDoseAmtFt(rx, ind, ni, _cmt, amt, t, _y.data());
+        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) {
+          evs.back().amtFt = lsAdjDoseAmtFt(rx, ind, ni, _cmt, amt, t, _y.data());
+        }
         evs.back().ss2 = _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20;
       } else if (lsSs2Ev && _wh0 == EVID0_SS2 && getDose(ind, ind->ix[i]) > 0) {
         evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
