@@ -275,11 +275,9 @@ static double lsAdjStepRho(int q, const double *el, double x, int nSq) {
 // The real stability limit a of a method and order (stable for -a < x <= 0; infinity
 // when stable on the whole negative axis, as BDF and Adams orders 1-2), once per thread
 // per (order, el1), i.e. per LSODA method and order.
-static double lsAdjStabLimit(int q, const double *el) {
-  struct Lim { int q; double el1, a; };
-  static thread_local Lim cache[32];
-  static thread_local int nc = 0;
-  for (int i = 0; i < nc; ++i) if (cache[i].q == q && cache[i].el1 == el[1]) return cache[i].a;
+struct lsAdjLimCache { struct Lim { int q; double el1, a; } c[32]; int n = 0; };
+static double lsAdjStabLimit(int q, const double *el, lsAdjLimCache &lc) {
+  for (int i = 0; i < lc.n; ++i) if (lc.c[i].q == q && lc.c[i].el1 == el[1]) return lc.c[i].a;
   const double rhoMax = 1.0 + 1e-3;
   double a = R_PosInf, xs = 0.0;
   for (double x = -1e-2; x > -1e8; x *= 1.5) {
@@ -289,9 +287,11 @@ static double lsAdjStabLimit(int q, const double *el) {
     a = -xs;
     break;
   }
-  if (nc < 32) cache[nc++] = {q, el[1], a};
+  if (lc.n < 32) lc.c[lc.n++] = {q, el[1], a};
   return a;
 }
+static lsAdjLimCache &lsAdjLimTls() { static thread_local lsAdjLimCache lc; return lc; }
+static double lsAdjStabLimit(int q, const double *el) { return lsAdjStabLimit(q, el, lsAdjLimTls()); }
 static const double lsAdjGrowMax = 1e4;
 
 // ---- the Jacobian companion --------------------------------------------------------
@@ -3002,6 +3002,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDrateOff], h * Sw.infDurMult[c], muK);
         if (op->adjDfOff >= 0 && !Sw.infDfMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDfOff], h * Sw.infDfMult[c], muK);
       };
+      lsAdjLimCache &limCache = lsAdjLimTls();   // the thread's stability limits per (order, el1), looked up once per sweep
       auto xStep = [&](size_t ns) {
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
@@ -3010,7 +3011,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evalD(st.tn, st.y.data(), inf);
         const double *Jv = sp.J();
         lsUns.clear();
-        const double aLim = lsAdjStabLimit(st.nq, st.el);
+        const double aLim = lsAdjStabLimit(st.nq, st.el, limCache);
         for (int i = 0; i < n; ++i) {
           if (xk.dk[i] < 0) continue;
           const double x = h * Jv[xk.dk[i]];
