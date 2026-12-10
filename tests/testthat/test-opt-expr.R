@@ -475,6 +475,8 @@ rxTest({
   })
 
   test_that("parallel chunking gives the serial model when the chunks call user functions", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
     # A daemon parses its chunk, and a function it does not know is a syntax
     # error there; the call then gave up chunking and optimized the whole model,
     # a different model from the serial route's.

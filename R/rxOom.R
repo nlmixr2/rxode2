@@ -959,13 +959,57 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       call. = FALSE
     )
   }
-  .found <- list2env(.udfEnv$funObj[.funs], parent = globalenv())
+  .found <- .rxOomUdfEnv(.udfEnv$funObj[.funs])
   .addr <- names(.udf)[is.na(.udf)]
   .isModel <- startsWith(.addr, "model:")
   list(
     env = stats::setNames(rep(list(.found), sum(!.isModel)), .addr[!.isModel]),
     model = stats::setNames(rep(list(.found), sum(.isModel)), .addr[.isModel])
   )
+}
+
+# The environment .rxOomUdfForward() sends: the functions, and a copy of each
+# global object a function defined in the global environment names (and so on,
+# for the global functions among them), since the global environment serializes
+# by reference and a daemon's is empty.  Those functions are enclosed in it
+# instead; a user function wins over a global of the same name.
+.rxOomUdfEnv <- function(funs) {
+  .ge <- globalenv()
+  .ret <- new.env(parent = .ge)
+  .isGlobalFun <- function(f) {
+    is.function(f) && !is.primitive(f) && identical(environment(f), .ge)
+  }
+  .names <- function(f) {
+    unique(c(all.names(body(f)), unlist(lapply(formals(f), all.names), use.names = FALSE)))
+  }
+  .todo <- character(0)
+  for (.n in names(funs)) {
+    .f <- funs[[.n]]
+    if (.isGlobalFun(.f)) {
+      .todo <- c(.todo, .names(.f))
+      environment(.f) <- .ret
+    }
+    assign(.n, .f, envir = .ret)
+  }
+  .seen <- names(funs)
+  while (length(.todo) > 0L) {
+    .n <- .todo[1L]
+    .todo <- .todo[-1L]
+    if (.n %in% .seen) {
+      next
+    }
+    .seen <- c(.seen, .n)
+    if (!exists(.n, envir = .ge, inherits = FALSE)) {
+      next
+    }
+    .v <- get(.n, envir = .ge, inherits = FALSE)
+    if (.isGlobalFun(.v)) {
+      .todo <- c(.todo, .names(.v))
+      environment(.v) <- .ret
+    }
+    assign(.n, .v, envir = .ret)
+  }
+  .ret
 }
 
 # Register .rxOomUdfForward()'s functions in every daemon of the pool, once,

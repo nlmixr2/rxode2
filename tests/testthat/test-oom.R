@@ -573,6 +573,59 @@ test_that("the user functions sent to the daemons are all the model calls, or it
   })
 })
 
+test_that("an R user function defined globally takes the globals it names to the daemons", {
+  rxTest({
+    # the global environment serializes by reference, so a daemon would see
+    # neither the function's global variable nor the global function it calls
+    .ge <- globalenv()
+    assign("rxScale1887", 3, envir = .ge)
+    assign("rxHelp1887", eval(quote(function(x) rxScale1887 * x), .ge), envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887(x) + 1), .ge), envir = .ge)
+    withr::defer(suppressWarnings(rm(list = c("rxScale1887", "rxHelp1887", "fglob1887"), envir = .ge)))
+    .e <- .rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge)))
+    expect_setequal(ls(.e), c("fglob1887", "rxHelp1887", "rxScale1887"))
+    expect_identical(environment(.e$fglob1887), .e)
+    expect_identical(environment(.e$rxHelp1887), .e)
+    # the caller's functions are untouched
+    expect_identical(environment(get("fglob1887", envir = .ge)), .ge)
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = c("rxScale1887", "rxHelp1887"), envir = .ge)
+    expect_equal(.d$fglob1887(2), 7)
+    # a closure keeps its own enclosure, which serializes with it
+    .f <- local({
+      k <- 5
+      function(x) k * x
+    })
+    .e <- .rxOomUdfEnv(list(fclos1887 = .f))
+    expect_identical(ls(.e), "fclos1887")
+    expect_identical(environment(.e$fclos1887), environment(.f))
+  })
+})
+
+test_that("the mirai path solves a model whose global R user function uses a global", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .ge <- globalenv()
+    assign("rxScale1887b", 3, envir = .ge)
+    assign("fglobb1887", eval(quote(function(x) rxScale1887b * x), .ge), envir = .ge)
+    withr::defer(rm(list = c("rxScale1887b", "fglobb1887"), envir = .ge))
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fglobb1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
 test_that("each mirai task is sent only its own chunk (#1987)", {
   rxTest({
     skip_if_not_installed("mirai")
