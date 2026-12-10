@@ -2013,7 +2013,9 @@
 #'   (an ss = 2 bolus with a modeled `alag()`, and with a modeled `f()`,
 #'   one-step methods), `tangentCopiesOneStep` (the tangent copies of a moving
 #'   infusion window: net-zero, stop-only and over the source's window, and
-#'   the grouped ss infusion on `dop853s`; one-step methods), `etaLagInfRetrans`
+#'   the grouped ss infusion on `dop853s`; one-step methods), `tangentCopiesRadau`
+#'   (`radauiia5s` transposes those jumps through df/dy at the start of the step, exact on a
+#'   nonlinear model), `etaLagInfRetrans`
 #'   (an eta in `alag()` of a fixed infusion when the table is translated again by
 #'   a model that declares the split: the bolus copies are not doubled),
 #'   `etaFRateDurTied` (stops of the tangent copies of one window that close within
@@ -2044,6 +2046,7 @@
     lagSsInfOneStep = TRUE,
     ss2LagOneStep = TRUE,
     tangentCopiesOneStep = TRUE,
+    tangentCopiesRadau = TRUE,
     etaLagInfRetrans = TRUE,
     etaFRateDurTied = TRUE,
     etaRateDurSs2 = TRUE,
