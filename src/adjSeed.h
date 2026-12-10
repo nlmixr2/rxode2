@@ -313,7 +313,7 @@ extern "C" void rxode2AdjKernDydt0(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { rk4sKernCompDydt(1, neq, t, y, dy); }
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
-  A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0;
+  A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
   A.pairOut.clear(); A.pairSeed.clear(); A.pairPOut.clear(); A.pairJdot.clear();
   A.pairNObs.clear(); A.pairOff.clear();
 }
@@ -1138,7 +1138,10 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
   const int nOut = pairs ? A.pairNOut : 0;
   const bool all = pairs && pc != NULL && pc->all;
-  const int kAll = all ? kMax : 1;
+  // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone
+  if (pairs && A.pairSeedCover && !all) return;
+  // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
+  const int kAll = pairs ? kMax : 1;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
   std::vector<double> grad, g(np), prow((size_t)kAll * npr), porow(npr);
   int nPrev = 0;
@@ -1313,7 +1316,8 @@ static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr
 #define RXADJ_NINFO 8
 static std::vector<double> _rxAdjKFixInfo;
 static inline double *rxAdjKFixInfoRow(int cSub) { return (cSub >= 0 && (size_t)(cSub + 1) * RXADJ_NINFO <= _rxAdjKFixInfo.size()) ? &_rxAdjKFixInfo[(size_t)cSub * RXADJ_NINFO] : NULL; }
-static std::vector<double> _rxAdjKFixPairK;   // pair rows by (pass set, subject) of the passes with pairSet = -2
+static std::vector<double> _rxAdjKFixPairK;
+static bool _rxAdjKFixSeedBad = false;   // output seeds were given but not at a usable size   // pair rows by (pass set, subject) of the passes with pairSet = -2
 // keep subject cSub's results of pass p0 (gradients, pair terms)
 static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
                            const double *pairOut, int np, int nsub) {
@@ -1340,6 +1344,7 @@ static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
 // every set's seeds of a pass (pairSet -2), set-major like the covers; K, or -1 on a mismatch
 static int rxAdjKFixCopySeedAll(int pass, int K, int tot, int off, int nObs, double *outSeed) {
   const int nPass = (int)_rxAdjKFixK.size(), nO = rk4sAdj().pairNOut;
+  if (_rxAdjKFixSeed.empty()) return _rxAdjKFixSeedBad ? -1 : K;   // none given: zero seeds (outSeed is zeroed)
   if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
   for (int k = 0; k < K; ++k) {
     const double *src = &_rxAdjKFixSeed[((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO];
@@ -1393,6 +1398,8 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   const rk4sAdjSt &A = rk4sAdj();
   // the seeds fill the driver's nObs x pairNOut buffer: kept only at that width
   _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
+  _rxAdjKFixSeedBad = !Rf_isNull(seedS) && A.pairNOut > 0 && Rf_xlength(seedS) != (R_xlen_t)tot * A.pairNOut &&
+    Rf_xlength(seedS) != (R_xlen_t)nSet * tot * A.pairNOut;
   if (!Rf_isNull(seedS) && A.pairNOut > 0 &&
       (Rf_xlength(seedS) == (R_xlen_t)tot * A.pairNOut || Rf_xlength(seedS) == (R_xlen_t)nSet * tot * A.pairNOut)) {
     rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));

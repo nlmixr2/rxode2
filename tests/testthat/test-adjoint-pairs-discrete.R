@@ -266,6 +266,63 @@ rxTest({
     )
   })
 
+  test_that("a companion-only expansion without the dF block keeps the later blocks' offsets", {
+    .x <- .rxAdjointExpand("d/dt(x) = -k*x\nx(0) = exp(k)", "k", slots = FALSE, jac = FALSE)
+    expect_equal(.x$dfOff, -1L)
+    .lhs <- rxModelVars(rxode2(.x$text))$lhs
+    expect_equal(.x$dx0Off, match("rx__adjDx0_0_0__", .lhs) - 1L)
+  })
+
+  test_that("pairs$all with several sets and output seeds when a dose modifier reads a direction", {
+    # f(depot) reads eka: no pair rows (NA); the seeds of two sets fill the driver's buffers without overrunning
+    .eta <- c("eka", "ecl")
+    .out <- c(o1 = "log(1 + central^2)*exp(ecl)")
+    .zf <- paste0(.zm(), "\nf(depot) = exp(eka)")
+    .x <- .rxAdjointExpand(.zf, .eta, slots = FALSE, jac = FALSE, hvp = .eta, hess = 2L, outputs = .out)
+    expect_true(any(.x$jacComp$h2$dep))
+    .m <- rxode2(.x$text)
+    .ev <- et(amt = 100, cmt = "depot", ii = 12, addl = 1) |> et(c(0.5, 1, 2, 4, 8, 12.5, 16, 24))
+    .p <- c(tka = 0.3, tcl = 1, tv = 3, eka = 0.1, ecl = -0.05)
+    .cv <- withr::with_seed(5, lapply(1:2, function(k) cbind(matrix(rnorm(16), 8, 2), matrix(0, 8, 4))))
+    .sd <- withr::with_seed(6, lapply(1:2, function(k) matrix(rnorm(8), 8, 1)))
+    .tan <- rbind(match(c("s_depot_eka", "s_central_eka"), .x$st), match(c("s_depot_ecl", "s_central_ecl"), .x$st)) - 1L
+    .tan <- cbind(.tan, matrix(-1L, 2, 4))
+    .run <- function(seedCover) {
+      .rxAdjointSeeded(
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = 1e-8,
+        rtol = 1e-8,
+        passes = list(.cv),
+        jac = .jac(.m, .x),
+        pairs = list(tan = .tan, par = 0:1, all = TRUE, outSeed = list(.sd), seedCover = seedCover)
+      )
+    }
+    .r0 <- .rxAdjointSeeded(
+      .m,
+      .p,
+      .ev,
+      NULL,
+      .x$np,
+      method = "liblsodaadj",
+      atol = 1e-8,
+      rtol = 1e-8,
+      passes = list(.cv),
+      jac = .jac(.m, .x)
+    )
+    .r <- .run(FALSE)
+    expect_equal(.r$grad, .r0$grad)
+    expect_true(all(is.na(unlist(.r$pairK))))
+    # the seeds were to give the sets' covers: without them the gradient is not returned
+    .rc <- .run(TRUE)
+    expect_equal(.rc$ok, 0L)
+    expect_true(all(is.na(unlist(.rc$grad))))
+  })
+
   test_that("a companion reads CMT as its solve model does (sensitivity states shift an endpoint's number)", {
     .o <- rxode2("param(k, CMT)\nd/dt(y) = -k*y\nd/dt(rx__sens_y_BY_k__) = -y - k*rx__sens_y_BY_k__\ncmt(ep)")
     .c <- .rxAdjointVjpModel(.o, c("d/dt(y)=0", "d/dt(rx__jac_0__)=-k", "d/dt(rx__h2_0__)=(CMT==2)*y"))
