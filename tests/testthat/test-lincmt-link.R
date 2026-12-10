@@ -63,6 +63,7 @@ rxTest({
   # and restores it when `env` exits
   .withStaleLincmt <- function(env = parent.frame()) {
     .exports <- getNamespaceInfo("rxode2lincmt", "exports")
+    expect_false(environmentIsLocked(.exports), info = "rxode2lincmt's exports environment is locked")
     .nm <- ".rxode2lincmtCapability"
     .saved <- .exports[[.nm]]
     rm(list = .nm, envir = .exports)
@@ -99,9 +100,13 @@ rxTest({
   })
 
   test_that("the version in the message is the DESCRIPTION bound on rxode2lincmt", {
-    .desc <- utils::packageDescription("rxode2")
+    # the source DESCRIPTION under load_all(), the installed one otherwise
+    .path <- system.file("DESCRIPTION", package = "rxode2")
+    expect_true(nzchar(.path), info = "rxode2's DESCRIPTION was not found")
+    .desc <- read.dcf(.path, fields = c("Imports", "LinkingTo"))
     for (.f in c("Imports", "LinkingTo")) {
-      .field <- gsub("[[:space:]]+", " ", .desc[[.f]])
+      .field <- gsub("[[:space:]]+", " ", unname(.desc[1L, .f]))
+      expect_match(.field, "rxode2lincmt \\(>= [0-9.]+\\)", info = paste(.f, "has no bound on rxode2lincmt"))
       .bound <- sub("^.*rxode2lincmt \\(>= ([0-9.]+)\\).*$", "\\1", .field)
       expect_identical(.bound, .capInfo()$neededVersion, info = .f)
     }
@@ -116,7 +121,7 @@ rxTest({
       expect_identical(.info$linked, 0L)
       expect_match(.info$error, .info$linkedVersion, fixed = TRUE)
       expect_match(.info$error, paste0("needs rxode2lincmt >= ", .info$neededVersion), fixed = TRUE)
-      expect_match(.info$error, "level 0 and 2 is needed", fixed = TRUE)
+      expect_match(.info$error, "level 0 and 1 is needed", fixed = TRUE)
       expect_error(rxSolve(.capMod, .capPars, .capEv), "is linked, but this rxode2 needs rxode2lincmt >=", fixed = TRUE)
       # a model without linCmt() does not use the kernels
       expect_equal(rxSolve(.capOde, .capPars, .capEv), .odeRef)
@@ -162,9 +167,21 @@ rxTest({
       expect_identical(.info$linkedVersion, "unknown", info = deparse(.bad))
       expect_match(.info$error, "rxode2lincmt unknown is linked", fixed = TRUE, info = deparse(.bad))
     }
-    .Call(`_rxode2_iniRxode2lincmtCapability`, 2L, "9.9.9")
-    expect_true(is.na(.capInfo()$error))
-    .Call(`_rxode2_iniRxode2lincmtCapability`, 1L, "0.1.1")
+    .Call(`_rxode2_iniRxode2lincmtCapability`, 0L, "0.1.1")
     expect_match(.capInfo()$error, "rxode2lincmt 0.1.1 is linked", fixed = TRUE)
+    # the needed level and anything above it
+    for (.ok in c(.capInfo()$needed, .capInfo()$needed + 1L, 99L)) {
+      .Call(`_rxode2_iniRxode2lincmtCapability`, .ok, "9.9.9")
+      expect_true(is.na(.capInfo()$error), info = .ok)
+    }
+  })
+
+  test_that("an error from the live call counts as level 0 and fails nothing", {
+    withr::defer(.iniRxode2lincmtCapability())
+    local_mocked_bindings(.rxode2lincmtCapability = function() stop("not available"), .package = "rxode2lincmt")
+    expect_identical(.rxode2lincmtCapabilityLive(), 0L)
+    expect_no_error(.linkAll())
+    expect_identical(.capInfo()$linked, 0L)
+    expect_match(.capInfo()$error, "needs rxode2lincmt >=", fixed = TRUE)
   })
 })

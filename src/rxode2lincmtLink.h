@@ -24,12 +24,12 @@ int rxode2LinCmtThread(int mx);
 /*
  * The least rxode2lincmt this rxode2 can solve linCmt() with.  rxode2lincmt
  * reports a capability level (RXLC_CAPABILITY in rxode2lincmtPtrs.h; no such
- * function before level 2, which reads as 0); a build below
+ * function before level 1, which reads as 0); a build below
  * RXLC_CAPABILITY_NEEDED returns wrong linCmt() values without an error, so a
  * linCmt() solve stops on it.  Raise both with the DESCRIPTION bound on
  * rxode2lincmt whenever rxode2 starts to rely on a newer level.
  */
-#define RXLC_CAPABILITY_NEEDED 2
+#define RXLC_CAPABILITY_NEEDED 1
 #define RXLC_VERSION_NEEDED "0.1.1.9001"
 
 /* NULL when the linked rxode2lincmt is new enough, else the reason */
