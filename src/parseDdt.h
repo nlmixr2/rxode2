@@ -93,10 +93,15 @@ static inline int add_deCmtProp(nodeInfo ni, char *name, char *v, int hasLhs, in
 
 // Does the model assign the variable at `ix`, so that it cannot be a state?
 // A constant assignment is a parameter with a default value (ini 1, not an
-// x(0)); isLhsStateExtra is an assigned variable that cmt() declared.
+// x(0)); isLhsStateExtra is an assigned variable that cmt() declared.  A
+// suppressed `~` assignment counts too (isSuppressedLHS, or 29 once cmt()
+// declared it): later reads of the variable would see the assignment, not
+// the state.  The operator of d/dt(x) ~ ... is not visited, so a suppressed
+// derivative leaves the state's lh alone.
 static inline int isAssignedNotState(int ix) {
   return (tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
-    tb.lh[ix] == isLHS || tb.lh[ix] == isLHSparam || tb.lh[ix] == isLhsStateExtra;
+    tb.lh[ix] == isLHS || tb.lh[ix] == isLHSparam || tb.lh[ix] == isLhsStateExtra ||
+    tb.lh[ix] == isSuppressedLHS || tb.lh[ix] == 29;
 }
 
 static inline void errAssignedState(const char *v) {

@@ -599,7 +599,11 @@
   `cmt(cp); cp <- 5; d/dt(cp) <- ...`, which was accepted with 5 as the
   initial value of the state `cp`, and an assigned variable that `f()`,
   `alag()`, `rate()` or `dur()` declares (`f(cp) <- 0.5; cp <- central/v;
-  d/dt(cp) <- ...`).  A suppressed `cp ~ ...` assignment can still be a state.
+  d/dt(cp) <- ...`).  A suppressed `cp ~ ...` assignment to a state is refused
+  the same way, with or without `cmt()`: written before the `d/dt(cp)`, it was
+  accepted, and every later read of `cp`, derivatives included, saw the
+  assigned value instead of the state, while the output column showed the
+  state.  A suppressed derivative, `d/dt(cp) ~ ...`, is unchanged.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

@@ -110,12 +110,53 @@ rxTest({
     .err(paste0(.h, "cp <- 5\nd/dt(cp) <- ka*central"))
   })
 
-  test_that("a suppressed `~` assignment declared with cmt() can still be a state", {
-    m <- rxode2("d/dt(central) <- -k*central\ncp ~ central/v\ncmt(cp)\nd/dt(cp) <- ka*central")
-    expect_identical(rxModelVars(m)$state, c("central", "cp"))
-    expect_identical(rxModelVars(m)$lhs, character(0))
+  test_that("a suppressed `~` assignment to a state is refused as `<-` is, in any order", {
+    # later reads of a `~`-assigned state would see the assignment, not the state
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      .e <- grep("annot assign state variable cp", .out, value = TRUE)
+      expect_length(.e, 1L)
+      sub("^:[0-9]+: |^:ERR: ", "", .e)
+    }
+    .h <- "d/dt(central) <- -k*central\n"
+    .first <- "cannot assign state variable cp; For initial condition assignment use 'cp(0) = #'.:"
+    for (.op in c("~", "<-")) {
+      # the assignment before the d/dt(), with or without cmt()
+      expect_identical(.msg(paste0(.h, "cp ", .op, " central/v\nd/dt(cp) <- ka*central")), .first)
+      expect_identical(.msg(paste0(.h, "cp ", .op, " 5\nd/dt(cp) <- ka*central")), .first)
+      expect_identical(.msg(paste0(.h, "cp ", .op, " central/v\ncmt(cp)\nd/dt(cp) <- ka*central")), .first)
+      expect_identical(.msg(paste0(.h, "cmt(cp)\ncp ", .op, " central/v\nd/dt(cp) <- ka*central")), .first)
+      expect_identical(.msg(paste0(.h, "f(cp) <- 0.5\ncp ", .op, " central/v\nd/dt(cp) <- ka*central")), .first)
+    }
+    # the assignment after the d/dt(), with or without cmt(): the message the
+    # parser gives an assignment to an existing state
+    .after <- "Cannot assign state variable cp; For initial condition assigment use 'cp(0) =':"
+    for (.op in c("~", "<-")) {
+      expect_identical(.msg(paste0(.h, "d/dt(cp) <- ka*central\ncp ", .op, " central/v")), .after)
+      expect_identical(.msg(paste0(.h, "d/dt(cp) <- ka*central\ncmt(cp)\ncp ", .op, " central/v")), .after)
+    }
+  })
+
+  test_that("a suppressed d/dt(x) ~ ... is still a state, in each branch of an if/else", {
+    m <- rxode2("k <- 0.1\nx(0) <- 90\nif (t > 1) {\n  d/dt(x) ~ -k*x\n} else {\n  d/dt(x) ~ -2*k*x\n}\ny <- x")
+    expect_identical(rxModelVars(m)$state, "x")
+    expect_identical(rxModelVars(m)$state.ignore, 1L)
+    s <- as.data.frame(rxSolve(m, et(c(0, 1, 2)), rtol = 1e-10, atol = 1e-12))
+    expect_equal(s$y, 90 * exp(-c(0, 0.2, 0.3)), tolerance = 1e-8)
+  })
+
+  test_that("a suppressed `~` assignment to a variable that is not a state is computed", {
     ev <- et(amt = 100, cmt = "central") |> et(c(0, 1, 2))
-    s <- as.data.frame(rxSolve(m, c(k = 0.1, ka = 0.5, v = 10), ev, rtol = 1e-10, atol = 1e-12))
-    expect_equal(s$cp, 0.5 * 100 / 0.1 * (1 - exp(-0.1 * c(0, 1, 2))), tolerance = 1e-8)
+    for (.c in list(
+      list(code = "d/dt(central) <- -k*central\ncp ~ central/(2*v)\ny <- cp", extra = character(0), d = 2),
+      list(code = "d/dt(central) <- -k*central\ncp ~ central/(3*v)\ncmt(cp)\ny <- cp", extra = "cp", d = 3)
+    )) {
+      m <- rxode2(.c$code)
+      expect_identical(rxModelVars(m)$state, "central")
+      expect_identical(rxModelVars(m)$stateExtra, .c$extra)
+      expect_identical(rxModelVars(m)$lhs, "y")
+      s <- as.data.frame(rxSolve(m, c(k = 0.1, v = 10), ev, rtol = 1e-10, atol = 1e-12))
+      expect_equal(s$y, 100 * exp(-0.1 * c(0, 1, 2)) / (.c$d * 10), tolerance = 1e-8)
+    }
   })
 })
