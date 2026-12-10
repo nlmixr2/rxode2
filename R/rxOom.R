@@ -719,9 +719,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     # lives) and forward it to the daemons: the option for faithful propagation,
     # and the already-resolved write decision.
     .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
+    .udf <- .rxOomUdfForward(.modelObj, .envir)
     .common <- list(
       .modelObj = .modelObj,
-      .udf = .rxOomUdfForward(.modelObj),
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
       .mainTmp = tempdir(),
@@ -729,13 +729,18 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       .useArrowWrite = .rxOomHasArrow(),
       .h = .rxOomDaemonHelpers()
     )
-    .res <- .rxOomMiraiRun(.nChunks, .nDaemons, function(.i) {
-      .in <- .chunkInputs(.i)
-      c(
-        .common,
-        list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
-      )
-    })
+    .res <- .rxOomMiraiRun(
+      .nChunks,
+      .nDaemons,
+      function(.i) {
+        .in <- .chunkInputs(.i)
+        c(
+          .common,
+          list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
+        )
+      },
+      udf = .udf
+    )
     .outFiles <- vapply(.res, function(.r) .r$file, character(1))
     .paramFiles <- vapply(
       .res,
@@ -886,15 +891,13 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .mainTmp,
   .backendOpt,
   .useArrowWrite,
-  .h,
-  .udf = NULL
+  .h
 ) {
   # attach rxode2 too, as user code in the model may expect it on the path
   if (!("package:rxode2" %in% search())) {
     suppressPackageStartupMessages(library(rxode2))
   }
   options(rxode2.oom.backend = .backendOpt)
-  .h$udfSet(.udf)
   if (!is.null(.chunkSigma)) {
     .h$setSigma(.chunkSigma)
     on.exit(.h$clearSigma(), add = TRUE)
@@ -925,40 +928,55 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
-    write = .rxOomWriteChunk,
-    udfSet = .rxOomDaemonUdfSet
+    write = .rxOomWriteChunk
   )
 }
 
-# The environments a model's R user functions are found in, to send to a
-# daemon.  The compiled model names them by address (its `udf`), which means
-# nothing in another process, and the global environment serializes as a
-# reference rather than its contents, so each is sent as a new environment
-# holding just the model's functions.  A model's own function environments are
-# sent as they are.  NULL for a model without R user functions.
-.rxOomUdfForward <- function(modelObj) {
+# A model's R user functions, to register in each daemon: the functions a
+# serial solve calls, found the way it finds them (.udfEnvSetUdf() then
+# .setupUdf(), in the solve's scope -- which also stops here, as a serial solve
+# would, when one is missing).  The compiled model names the environments they
+# are looked up in by address or model key (its `udf`), which mean nothing in
+# another process, and the global environment serializes as a reference rather
+# than its contents, so every key gets one new environment holding just these
+# functions.  Each function still carries its own enclosing environment.  NULL
+# for a model without R user functions.
+.rxOomUdfForward <- function(modelObj, envir) {
   .udf <- rxModelVars(modelObj)$udf
   if (length(.udf) == 0L || !anyNA(.udf)) {
     return(NULL)
   }
-  .funs <- names(.udf)[!is.na(.udf)]
+  .udfEnvLocal(envir)
+  .udfEnvSetUdf(.udf)
+  .setupUdf(.udf)
+  .funs <- intersect(names(.udf)[!is.na(.udf)], names(.udfEnv$funObj))
+  .found <- list2env(.udfEnv$funObj[.funs], parent = globalenv())
   .addr <- names(.udf)[is.na(.udf)]
   .isModel <- startsWith(.addr, "model:")
   list(
-    env = stats::setNames(
-      lapply(.addr[!.isModel], function(.a) {
-        .e <- .udfEnv$envList[[.a]]
-        if (!is.environment(.e)) {
-          # missing here as well: the daemon then stops as this session would
-          return(NULL)
-        }
-        .f <- mget(.funs, envir = .e, mode = "function", ifnotfound = list(NULL), inherits = TRUE)
-        list2env(Filter(Negate(is.null), .f), parent = globalenv())
-      }),
-      .addr[!.isModel]
-    ),
-    model = stats::setNames(lapply(.addr[.isModel], function(.k) .udfEnv$modelList[[.k]]), .addr[.isModel])
+    env = stats::setNames(rep(list(.found), sum(!.isModel)), .addr[!.isModel]),
+    model = stats::setNames(rep(list(.found), sum(.isModel)), .addr[.isModel])
   )
+}
+
+# Register .rxOomUdfForward()'s functions in every daemon of the pool, once,
+# before any chunk runs: everywhere() is a synchronization point, and waits for
+# all `nDaemons` to connect.
+.rxOomMiraiUdf <- function(udf, nDaemons) {
+  .expr <- quote(.f(.u))
+  .res <- mirai::everywhere(.expr, .args = list(.f = .rxOomDaemonUdfSet, .u = udf), .min = nDaemons)[]
+  for (.r in .res) {
+    if (inherits(.r, "miraiError") || inherits(.r, "errorValue")) {
+      stop(
+        sprintf(
+          "registering the model's R user functions in a mirai daemon failed: %s",
+          tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+        ),
+        call. = FALSE
+      )
+    }
+  }
+  invisible()
 }
 
 # Register what .rxOomUdfForward() sent under the keys the compiled model names,
@@ -1067,10 +1085,14 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Solve `nChunks` chunks on `nDaemons` mirai daemons and return their results in
 # chunk order.  `chunkArgs(i)` builds chunk i's task arguments when it is
 # submitted, and at most two tasks per daemon are in flight, so neither a daemon
-# nor the parent holds every chunk's inputs.
-.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs) {
+# nor the parent holds every chunk's inputs.  `udf`, from .rxOomUdfForward(), is
+# registered in each daemon once rather than sent with every chunk.
+.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs, udf = NULL) {
   mirai::daemons(nDaemons)
   on.exit(mirai::daemons(0), add = TRUE)
+  if (!is.null(udf)) {
+    .rxOomMiraiUdf(udf, nDaemons)
+  }
   .window <- 2L * nDaemons
   .tasks <- vector("list", nChunks)
   .results <- vector("list", nChunks)

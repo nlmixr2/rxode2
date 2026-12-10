@@ -453,7 +453,8 @@ test_that("the mirai path solves a model that calls an R user function", {
   rxTest({
     skip_if_not_installed("mirai")
     # The compiled model names the environment of its R user functions by
-    # address, which means nothing in a daemon; the functions are sent along.
+    # address, which means nothing in a daemon; the functions the serial solve
+    # calls are registered in each daemon once, not sent with every chunk.
     froom1887 <- function(x) 3 * x
     mod <- rxode2({
       d/dt(x) <- -k * x
@@ -465,10 +466,77 @@ test_that("the mirai path solves a model that calls an R user function", {
       .s[order(.s$id, .s$time), ]
     }
     ser <- .solve(file = tempfile("rxSer"))
+    .st <- new.env()
+    .st$udf <- list()
+    .st$sent <- list()
+    .udfReal <- .rxOomMiraiUdf
+    .submitReal <- .rxOomMiraiSubmit
+    local_mocked_bindings(
+      .rxOomMiraiUdf = function(udf, nDaemons) {
+        .st$udf[[length(.st$udf) + 1L]] <- udf
+        .udfReal(udf, nDaemons)
+      },
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        .submitReal(.args)
+      }
+    )
     par <- .solve(file = tempfile("rxPar"), parallel = 2)
     expect_equal(nrow(par), 24L)
     expect_equal(par$y, ser$y)
     expect_equal(par$y, 3 * par$x)
+    # registered once for the pool, as the very function the serial solve calls
+    expect_length(.st$udf, 1L)
+    expect_length(.st$udf[[1]]$env, 1L)
+    expect_identical(.st$udf[[1]]$env[[1]]$froom1887, froom1887)
+    # and not sent with any chunk
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_setequal(
+        names(.a),
+        c(
+          ".modelObj",
+          ".inits",
+          ".fwdCtlArgs",
+          ".mainTmp",
+          ".backendOpt",
+          ".useArrowWrite",
+          ".h",
+          ".chunkEv",
+          ".chunkIds",
+          ".chunkParams",
+          ".chunkSigma"
+        )
+      )
+    }
+  })
+})
+
+test_that("an OOM solve stops before starting daemons when an R user function is missing", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .e <- new.env()
+    assign("fmiss1887", function(x) 3 * x, envir = .e)
+    mod <- eval(
+      quote(rxode2({
+      d/dt(x) <- -k * x
+      y <- fmiss1887(x)
+    })),
+      .e
+    )
+    rm("fmiss1887", envir = .e)
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$started <- FALSE
+    local_mocked_bindings(.rxOomMiraiRun = function(...) {
+      .st$started <- TRUE
+      stop("daemons started")
+    })
+    expect_error(
+      suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, file = tempfile("rxMiss"), parallel = 2)),
+      "fmiss1887"
+    )
+    expect_false(.st$started)
   })
 })
 
