@@ -314,7 +314,9 @@
 </ul></div>
 <div class="section level4">
 <h4 id="simulation-development-version">Simulation<a class="anchor" aria-label="anchor" href="#simulation-development-version"></a></h4>
-<ul><li>A <code>simeta()</code> called again while a subject is initialized (a rejection loop) now draws new ETAs in a model with ODEs; it used to read the same pre-generated row every time, so the loop could not leave it. The first <code>simeta()</code> of each initialization still reads that row (<a href="https://github.com/nlmixr2/rxode2/issues/1793" class="external-link">#1793</a>).</li>
+<ul><li>
+<code>tte()</code> simulations with <code>nStud &gt; 1</code> now simulate every study afresh; the later studies reused the first study’s event records, so they simulated too few events and reported the first study’s event times (<a href="https://github.com/nlmixr2/rxode2/issues/2210" class="external-link">#2210</a>).</li>
+<li>A <code>simeta()</code> called again while a subject is initialized (a rejection loop) now draws new ETAs in a model with ODEs; it used to read the same pre-generated row every time, so the loop could not leave it. The first <code>simeta()</code> of each initialization still reads that row (<a href="https://github.com/nlmixr2/rxode2/issues/1793" class="external-link">#1793</a>).</li>
 <li>Without <code><a href="../reference/rxSetSeed.html">rxSetSeed()</a></code>, <code><a href="../reference/rxSolve.html">rxSolve()</a></code> handed out the seeds it drew before translating the events a second time after it, so the simulated ETAs shared the thread engines’ key and changed when the translation was skipped. Every seed drawn from R’s stream now advances <code>.Random.seed</code> at once, so simulations for a given <code><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed()</a></code>/<code>seed=</code> change (<a href="https://github.com/nlmixr2/rxode2/issues/1928" class="external-link">#1928</a>).</li>
 </ul></div>
 <div class="section level4">
