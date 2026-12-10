@@ -584,11 +584,6 @@
 
 ## Bug fixes
 
-- `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
-  modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
-  compartments tied at one time were sorted apart on the second translation, so the solve
-  stopped with "end of a modeled duration infusion is not preceded by its start" (#2188).
-
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
@@ -974,6 +969,10 @@
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
 
 ### Event tables
+- `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
+  modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
+  compartments tied at one time were sorted apart on the second translation, so the solve
+  stopped with "end of a modeled duration infusion is not preceded by its start" (#2188).
 - A negative `addl` or `ss` in event data or in `et()` is now an error (naming
   the id and row for data); before it was silently treated as no additional
   doses or as a non-steady-state dose (#1792).

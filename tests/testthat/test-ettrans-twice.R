@@ -1,6 +1,5 @@
-test_that("translating an already translated table keeps modeled rate/duration pairs (#2188)", {
-  skip_if_not_installed("rxode2")
-
+# translating an already translated table keeps modeled rate/duration pairs (#2188)
+rxTest({
   .mod <- function(w, lag = FALSE) {
     .rd <- if (w == "dur") c("dur(a) <- 2", "dur(b) <- exp(lb)") else c("rate(a) <- 30", "rate(b) <- 20 + lb")
     rxode2::rxode2(paste(c(
@@ -53,11 +52,11 @@ test_that("translating an already translated table keeps modeled rate/duration p
   for (.w in c("dur", "rate")) {
     .r <- if (.w == "dur") -2 else -1
     .m <- .mod(.w)
-    test_that(paste("one dose in each of two compartments at one time,", .w), {
+    test_that(paste("#2188: one dose in each of two compartments at one time,", .w), {
       .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.5, 1, 2, 4, 8))))
       .same(.m, .d)
     })
-    test_that(paste("addl, a later dose and several subjects,", .w), {
+    test_that(paste("#2188: addl, a later dose and several subjects,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r, addl = 2, ii = 2),
         .dose(1, 0, 2, 50, .r),
@@ -69,7 +68,7 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("a fixed rate infusion and a bolus next to it,", .w), {
+    test_that(paste("#2188: a fixed rate infusion and a bolus next to it,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r),
         .dose(1, 0, 2, 50, 10),
@@ -79,7 +78,7 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("steady state,", .w), {
+    test_that(paste("#2188: steady state,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
         .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
@@ -87,13 +86,13 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("a lag time,", .w), {
+    test_that(paste("#2188: a lag time,", .w), {
       .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.1, 1, 2, 6))))
       .same(.mod(.w, lag = TRUE), .d)
     })
   }
 
-  test_that("bolus and reset records are the identity", {
+  test_that("#2188: bolus and reset records are the identity", {
     .m <- .mod("dur")
     .d <- .ord(rbind(
       .dose(1, 0, 1, 100, 0),
