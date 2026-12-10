@@ -584,6 +584,7 @@
 
 ## Bug fixes
 
+- An error raised while subjects are solved on several threads (`cores > 1`) no longer crashes R.  When the solver could not set up its work memory (for example "not enough memory for lsoda context"), when an infusion could not be paired with its start or end, or when a C++ exception such as `std::bad_alloc` was thrown, R stopped with a segmentation fault or "terminate called" instead of an error.  The thread now records the message and `rxSolve()` raises the same error once the threads are done, as it already did with one thread.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

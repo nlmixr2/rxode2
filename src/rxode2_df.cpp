@@ -53,6 +53,10 @@ using namespace arma;
 
 #include "rxData.h"
 
+// per-subject loop errors (par_solve.cpp): recorded in the loop, raised after it
+extern "C" void rxParCatch(void);
+extern "C" void rxParErrRaise(void);
+
 extern t_update_inis update_inis;
 extern t_calc_lhs calc_lhs;
 extern "C" uint32_t getRxLastSeed(void);
@@ -1146,6 +1150,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
     for (int solveid = 0; solveid < nsolve_df; solveid++) {
+    try {
       setSeedEngLhs(seedDf, solveid);
       int csim     = solveid / nsub;
       int csub_par = solveid % nsub;
@@ -1343,6 +1348,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
         }
       }
       ind->inLhs = 0;
+    } catch (...) { rxParCatch(); }  // nothing leaves the OpenMP region
     } // end for (solveid)
 
     // Safely assign strings outside of OpenMP
@@ -1358,6 +1364,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       }
     }
 
+  rxParErrRaise();  // an error a subject recorded in the loop (par_solve.cpp)
   // Emit bad-dose warnings (R API not allowed inside the fill loop).
   for (int _csub = 0; _csub < nsub; _csub++) {
     rx_solving_options_ind *_ind = &(rx->subjects[_csub]); // csim==0 subjects

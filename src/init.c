@@ -517,6 +517,7 @@ SEXP _rxode2_rxParseSetSilentErr(SEXP silentSEXP);
 SEXP _rxode2_setCvodeLinearSolver(SEXP);
 SEXP _rxode2_setCvodeBand(SEXP, SEXP);
 SEXP _rxode2_rxApiErrTest_(SEXP);
+SEXP _rxTestParFail(SEXP);
 
 double _rxode2_evalUdf(const char *fun, int n, const double *args);
 
@@ -1411,6 +1412,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_setCvodeLinearSolver", (DL_FUNC) &_rxode2_setCvodeLinearSolver, 1},
     {"_rxode2_setCvodeBand", (DL_FUNC) &_rxode2_setCvodeBand, 2},
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
+    {"_rxTestParFail", (DL_FUNC) &_rxTestParFail, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},
     {"_rxode2_rxGpuClAvailable", (DL_FUNC) &_rxode2_rxGpuClAvailable, 0},
     {"_rxode2_rxGpuClDeviceMem", (DL_FUNC) &_rxode2_rxGpuClDeviceMem, 1},
