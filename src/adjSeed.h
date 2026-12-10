@@ -1405,13 +1405,15 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
 static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   if (_rxAdjKFixSeed.empty()) return 0;
   if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
-  std::copy(_rxAdjKFixSeed.data() + (size_t)off * _rxAdjKFixNOut, _rxAdjKFixSeed.data() + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
+  // data() + n, not &v[n]: the last subject's end offset equals size(), which operator[] rejects under _GLIBCXX_ASSERTIONS
+  const double *seed = _rxAdjKFixSeed.data();
+  std::copy(seed + (size_t)off * _rxAdjKFixNOut, seed + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
   return 0;
 }
 // pass's K cover sets of the subject rows [off, off + nObs) into cover (set-major)
 static void rxAdjKFixCopyCovers(int pass, int K, int off, int nObs, int nBase, int tot, double *cover) {
   for (int k = 0; k < K; ++k) {
-    const double *src = _rxAdjKFixCov.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase;
+    const double *src = _rxAdjKFixCov.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nBase;   // data() + n: a subject without observations in the last set starts at size()
     std::copy(src, src + (size_t)nObs * nBase, cover + (size_t)k * nObs * nBase);
   }
 }
