@@ -492,6 +492,8 @@ static void rdWriteUpdate(const char *tt) {
   sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
 }
 
+static void esSlopeDecls(const char *code, const char *tok);
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
@@ -512,6 +514,15 @@ static void writeUpdateParPtr(int show_ode) {
   // covariate, so the update would only move the covariates other functions
   // read), read them at the dose record, as alag()/rate()/dur() do
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
+    if (foundF && (show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_dFQ || show_ode == ode_d3F)) {
+      // the alag() inside the f() rows reads its covariates at the dose record, as
+      // alag() is read: rxEsAtDose_<par>, from an update there before the one below
+      const char *es = esCodeFor(show_ode);
+      if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
+        sAppend(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n");
+        esSlopeDecls(es, "rxEsAtDose_");
+      }
+    }
     if (foundF && show_ode == ode_d3F) {
       // read as F() reads, or as alag() reads when rxEsLag() asks (the table has both)
       sAppend(&sbOut, "  _update_par_ptr(_esAsLag ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
@@ -723,54 +734,77 @@ static void cgUserC(void) {
 // .rxEventSensDerivs()): each is declared as the slope of that parameter's covariate
 // at the arrival time, 0 for a parameter that is not a covariate.
 
-// The populated-parameter index of name (dots written as _DoT_), or -1.
-static int esSlopeParIndex(const char *name) {
+// Whether model variable line (dots written as _DoT_) is name[0..n).
+static int esSlopeNameIs(const char *line, const char *name, size_t n) {
+  size_t m = 0;
+  for (const char *q = line; *q; q++) {
+    if (*q == '.') {
+      if (m + 5 > n || strncmp(name + m, "_DoT_", 5)) return 0;
+      m += 5;
+    } else {
+      if (m >= n || name[m] != *q) return 0;
+      m++;
+    }
+  }
+  return m == n;
+}
+
+// The populated-parameter index of name[0..n), or -1.
+static int esSlopeParIndex(const char *name, size_t n) {
   int j = 0;
   for (int i = 0; i < NV; i++) {
     if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
-    char cn[512];
-    size_t m = 0;
-    for (const char *q = tb.ss.line[i]; *q && m + 6 < sizeof(cn); q++) {
-      if (*q == '.') { memcpy(cn + m, "_DoT_", 5); m += 5; } else cn[m++] = *q;
-    }
-    cn[m] = '\0';
-    if (!strcmp(cn, name)) return j;
+    if (esSlopeNameIs(tb.ss.line[i], name, n)) return j;
     j++;
   }
   return -1;
 }
 
-// Declares rxEsSlope_<name> once; seen holds the names already declared.
-static void esSlopeDecl1(const char *name, char *seen, size_t seenSize) {
-  char key[272];
-  snprintf(key, sizeof(key), "|%s|", name);
-  if (strstr(seen, key) != NULL || strlen(seen) + strlen(key) >= seenSize) return;
-  strcat(seen, key);
-  int found = esSlopeParIndex(name);
-  if (found >= 0) {
-    sAppend(&sbOut, "  double rxEsSlope_%s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d);\n", name, found);
+// Whether p starts an identifier of code (not inside a longer name).
+static int esSlopeTokStart(const char *code, const char *p) {
+  return p == code || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+}
+
+// The end of the identifier that starts at p.
+static const char *esSlopeTokEnd(const char *p) {
+  while (isalnum((unsigned char)*p) || *p == '_') p++;
+  return p;
+}
+
+// Whether <tok><name[0..n)> already appears in code before name.
+static int esSlopeSeen(const char *code, const char *tok, const char *name, size_t n) {
+  size_t nt = strlen(tok);
+  for (const char *q = code; (q = strstr(q, tok)) != NULL && q + nt < name; q += nt) {
+    if (!esSlopeTokStart(code, q)) continue;
+    const char *e = esSlopeTokEnd(q + nt);
+    if ((size_t)(e - (q + nt)) == n && !strncmp(q + nt, name, n)) return 1;
+  }
+  return 0;
+}
+
+// Declares <tok><name[0..n)> at its first appearance in code: rxEsSlope_ is the
+// covariate's slope at the arrival, rxEsAtDose_ the parameter's value read at the
+// dose record (the _PP left by an update at the dose record, see writeUpdateParPtr())
+static void esSlopeDecl1(const char *code, const char *tok, const char *name, size_t n) {
+  if (esSlopeSeen(code, tok, name, n)) return;
+  int found = esSlopeParIndex(name, n);
+  if (found < 0) {
+    sAppend(&sbOut, "  double %s%.*s = 0.0;\n", tok, (int)n, name);
+  } else if (!strcmp(tok, "rxEsAtDose_")) {
+    sAppend(&sbOut, "  double %s%.*s = _PP[%d];\n", tok, (int)n, name, found);
   } else {
-    sAppend(&sbOut, "  double rxEsSlope_%s = 0.0;\n", name);
+    sAppend(&sbOut, "  double %s%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d);\n",
+            tok, (int)n, name, found);
   }
 }
 
-static void esSlopeDecls(const char *code) {
-  const char *tok = "rxEsSlope_";
+// Declares each <tok><name> that code names.
+static void esSlopeDecls(const char *code, const char *tok) {
   size_t nt = strlen(tok);
   const char *p = code;
-  char seen[4096];
-  seen[0] = '\0';
   while ((p = strstr(p, tok)) != NULL) {
-    if (p > code && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) { p += nt; continue; }
-    const char *e = p + nt;
-    while (isalnum((unsigned char)*e) || *e == '_') e++;
-    char name[256];
-    size_t n = (size_t)(e - (p + nt));
-    if (n > 0 && n < sizeof(name)) {
-      memcpy(name, p + nt, n);
-      name[n] = '\0';
-      esSlopeDecl1(name, seen, sizeof(seen));
-    }
+    const char *e = esSlopeTokEnd(p + nt);
+    if (esSlopeTokStart(code, p) && e > p + nt) esSlopeDecl1(code, tok, p + nt, (size_t)(e - (p + nt)));
     p = e;
   }
 }
@@ -1339,7 +1373,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         if (ode_is_es_dcode(show_ode)) {
           const char *es = esCodeFor(show_ode);
           if (es != NULL && es[0] != '\0') {
-            esSlopeDecls(es);
+            esSlopeDecls(es, "rxEsSlope_");
             sAppend(&sbOut, "\n%s\n", es);
           }
         }

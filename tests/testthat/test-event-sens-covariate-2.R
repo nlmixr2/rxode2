@@ -56,6 +56,36 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     .check("\nf(depot) = exp(tf + b*t/10)\nalag(depot) = exp(tl)", .p, c("lka", "tf", "b", "tl"))
   })
 
+  test_that("the alag() inside the f() rows reads its covariates at the dose record", {
+    .pw <- c(.p, tw = 0.5)
+    .cs <- c("tf", "b", "tl", "tw")
+    for (.ci in c("linear", "nocb")) {
+      .check("\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl + tw*WT/70)", .pw, .cs, .ci)
+    }
+    .check("\nf(depot) = exp(tf + b*t/10)\nalag(depot) = exp(tl + tw*WT/70)", .pw, .cs, "linear")
+  })
+
+  test_that("f() of a modeled rate()/dur() dose reads the dose record's covariates at the stop", {
+    for (.ci in c("locf", "nocb")) {
+      .check(
+        "\nf(depot) = exp(tf + b*WT/100)\ndur(depot) = exp(td)",
+        c(.p, td = log(2.2)),
+        c("tf", "b", "td"),
+        .ci,
+        transform(.ev, rate = ifelse(evid == 1, -2, 0)),
+        durAtDoseTime = TRUE
+      )
+      .check(
+        "\nf(depot) = exp(tf + b*WT/100)\nrate(depot) = exp(td)",
+        c(.p, td = log(150)),
+        c("tf", "b", "td"),
+        .ci,
+        transform(.ev, rate = ifelse(evid == 1, -1, 0)),
+        rateAtDoseTime = TRUE
+      )
+    }
+  })
+
   test_that("a step covariate has no arrival-time term", {
     for (.ci in c("locf", "nocb")) {
       .check("\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)", .p, c("lka", "tf", "b", "tl"), .ci)
@@ -79,10 +109,15 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
       .evr <- transform(.ev, rate = ifelse(evid == 1, .rate, 0))
       .args <- list(rateAtDoseTime = TRUE, durAtDoseTime = TRUE)
       test_that(paste("modeled", .kind, "reading a changing covariate, at the dose"), {
+        # tf = 4: a rate of ~110 stops the infusion inside the window, so the stop is checked
+        .pk <- .p
+        if (.kind == "rate") {
+          .pk["tf"] <- 4
+        }
         for (.ci in c("locf", "nocb", "linear")) {
           do.call(
             .check,
-            c(list(sprintf("\n%s(depot) = exp(tf + b*WT/100)", .kind), .p, c("tf", "b"), .ci, .evr), .args)
+            c(list(sprintf("\n%s(depot) = exp(tf + b*WT/100)", .kind), .pk, c("tf", "b"), .ci, .evr), .args)
           )
         }
         do.call(
@@ -179,6 +214,14 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
 
   test_that("second and third order: f() reading a linearly interpolated covariate with a lag", {
     .ho("\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)", c("tka", "tf", "b", "tl"), .p2)
+  })
+
+  test_that("second and third order: f() and alag() both reading a linearly interpolated covariate", {
+    .ho(
+      "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl + tw*WT/70)",
+      c("tka", "tf", "b", "tl", "tw"),
+      c(.p2, tw = 0.5)
+    )
   })
 
   test_that("second order with a spline covariate through the lag is refused, not wrong", {

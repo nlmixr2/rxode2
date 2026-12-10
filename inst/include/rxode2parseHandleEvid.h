@@ -1334,6 +1334,14 @@ static inline int _esOnIdx(rx_solving_options_ind *ind) {
   if (rec <= 0 || rec >= ind->n_all_times_orig) return -1;
   return getSortedPosition(ind, rec - 1);
 }
+// The data time of that start record (xout when there is none): f() of a modeled
+// rate/duration dose is read there, at the start's record (updateDur()/updateRate())
+static inline double _esOnTime(rx_solving_options_ind *ind, double xout) {
+  if (ind->idx < 0 || ind->idx >= ind->n_all_times) return xout;
+  int rec = ind->ix[ind->idx];
+  if (rec <= 0 || rec >= ind->n_all_times_orig) return xout;
+  return getAllTimes(ind, rec - 1);
+}
 #define ES_AT_ON(ind, ...) do { \
     int _esOnSave = (ind)->idx, _esOnPos = _esOnIdx(ind); \
     if (_esOnPos >= 0) (ind)->idx = _esOnPos; \
@@ -2881,10 +2889,10 @@ static inline int handle_evid(int evid, int neq,
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
         double _amt0 = _esModeledStopAmt(ind, cmt);
-        double _amtEff = 0.0;
-        ES_AT_ON(ind, _amtEff = getAmt(ind, id, cmt, _amt0, xout, yp));   // F*amt
+        double _amtEff = 0.0, _esTOn = _esOnTime(ind, xout);
+        ES_AT_ON(ind, _amtEff = getAmt(ind, id, cmt, _amt0, _esTOn, yp));   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
-        if (_esFB != NULL) { ES_AT_ON(ind, dF(id, xout, yp, _esFB)); }
+        if (_esFB != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
         if (_esB != NULL && _rrate != 0.0) {
           ES_AT_ON(ind, dRateEs(id, xout, yp, _esB));
           for (int _p = 0; _p < _np; _p++) {
@@ -2917,7 +2925,7 @@ static inline int handle_evid(int evid, int neq,
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL && _esFB != NULL) {
             ES_AT_ON(ind, dDurEs(id, xout, yp, _esB));
-            if (dF != NULL) { ES_AT_ON(ind, dF(id, xout, yp, _esFB)); }
+            if (dF != NULL) { double _esTOn = _esOnTime(ind, xout); ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
               InfusionRate[_ns + _p * _ns + cmt] -=

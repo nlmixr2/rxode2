@@ -1392,6 +1392,22 @@
   .fs[.fs == "t" | !(grepl("^rx", .fs) | grepl("[", .fs, fixed = TRUE))]
 }
 
+#' An alag() expression with its covariates read at the dose record
+#'
+#' Inside the f() rows alag() is read with the covariates of the arrival; each
+#' parameter it reads that may be a covariate is renamed `rxEsAtDose_<name>`,
+#' which the generated code reads at the dose record, as alag() itself is read.
+#' @param l symbolic alag() expression.
+#' @param exclude Symbols that are directions or states.
+#' @return the expression with the covariates renamed.
+#' @noRd
+.rxEventSensLagAtDose <- function(l, exclude = character(0)) {
+  for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
+    l <- symengine::subs(l, symengine::S(.v), symengine::S(paste0("rxEsAtDose_", .v)))
+  }
+  l
+}
+
 #' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
 #' @param nms Compartment names with both a modeled f() and alag().
@@ -1409,7 +1425,7 @@
         length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
-      .l <- get(.ln, envir = model)
+      .l <- .rxEventSensLagAtDose(get(.ln, envir = model), exclude)
       .ret[.nm] <- rxFromSE(.l)
     }
   }
@@ -1472,7 +1488,7 @@
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
-    .l <- get(paste0("rx_lag_", nm, "_"), envir = .model)
+    .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
     .arr <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
