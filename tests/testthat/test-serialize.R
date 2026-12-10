@@ -376,20 +376,23 @@ rxTest({
       }
     })
 
-    test_that("rxSolveFree() releases the arrays a failed restore kept", {
+    test_that("a failed restore frees the arrays it allocated", {
       # cut by one byte, the stream fails in its last section, after the
       # restore has kept each subject's dv, cens, limit, covariate and
-      # parameter arrays (5 for each of the 2 subjects) and before the solve
-      # counts as set up
+      # parameter arrays and allocated their rxFreeInd() arrays; shorter cuts
+      # fail part way through the subjects and earlier sections
       .bundle <- .rxReadStateBundle(leakFile)
       .st <- .bundle$cState
       expect_identical(
         tryCatch(rxRestoreState_(.st[-length(.st)]), error = conditionMessage),
         "rxRestoreState: read error reading indLin (EOF)"
       )
-      expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), 10L)
+      expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), c(0L, 0L))
+      for (.n in unique(round(length(.st) * seq(0.3, 0.98, by = 0.04)))) {
+        expect_error(rxRestoreState_(.st[seq_len(.n)]), "rxRestoreState")
+        expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), c(0L, 0L))
+      }
       expect_true(rxSolveFree())
-      expect_identical(.Call("_rxTestRestoreOwnedN", PACKAGE = "rxode2"), 0L)
       expect_true(rxLoadState(leakFile))
       expect_equal(
         as.data.frame(cStateSolve(leakMod, .bundle, params = leakTheta)),
