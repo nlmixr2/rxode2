@@ -603,6 +603,12 @@
 - An `addl` repeat with a modeled `f()` and an `alag()` that reads a `nocb` covariate: the `f()` rows of the
   forward event sensitivities read that covariate at the dose the repeat repeats, as `alag()` does
   (`f(depot) = exp(tf + b*t/10)` was 27 % off in the lag columns).
+- Forward event sensitivities of a modeled `rate()`/`dur()` dose pushed from the model with `evid_()`
+  read `f()`, `rate()`, `dur()` and `alag()` at the pushed dose (`f(t)` was off by a factor of 19).  A
+  steady-state modeled `rate()`/`dur()` infusion, which the solve re-expresses as pushed fixed-rate
+  records, reads `f()`, `rate()` and `dur()` as the dose did, not at the time or record of each window,
+  at first and second order.  Not changed: a steady-state infusion with a data duration whose `f()` reads
+  `t` or a covariate (the states and sensitivities after its stop are off).
 - A solve of a model with forward event sensitivities keeps a modeled `rate()`/`dur()` at the value
   read at the dose, while the same model solved without them re-reads it at each data record
   (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the
