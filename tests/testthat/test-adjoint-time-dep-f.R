@@ -89,4 +89,30 @@ rxTest({
       }
     }
   })
+
+  # The earlier periods' infusions an ss = 1 infusion longer than ii carries in read
+  # f() at the ss dose's time (#2265).
+  test_that("one-step adjoint: a time-dependent f() at an ss = 1 rate infusion longer than ii matches central differences", {
+    .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center\nf(depot) <- expit(tf + 0.05*t)"
+    .p <- c(ka = 1.2, k = 0.2, tf = 0.4)
+    .ev <- et(amt = 100, cmt = "depot", ii = 6, ss = 1, rate = 8) |> et(c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40))
+    .fd <- .adjFd(.txt, .ev, .p)
+    for (.m in c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s")) {
+      .a <- as.data.frame(rxSolveAdjointRk4(
+        .txt,
+        .ev,
+        params = .p,
+        calcSens = names(.p),
+        method = .m,
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      ))
+      for (.n in names(.fd)) {
+        expect_equal(.a[[.n]], .fd[[.n]], tolerance = 1e-6, label = paste(.m, .n))
+      }
+    }
+  })
 })
