@@ -87,6 +87,25 @@
   .band
 }
 
+#' Number of ODE states the stiff solvers integrate
+#'
+#' `$state` also lists the `linCmt()` compartments, which follow the ODE
+#' states and are not part of the solver's system.
+#' @noRd
+.rxBandOdeN <- function(object, mv) {
+  .n <- length(mv$state)
+  if (mv$flags["linCmt"] <= 0L) {
+    return(.n)
+  }
+  .key <- paste0("n", paste(mv$md5, collapse = ""))
+  .ret <- .rxBandCache[[.key]]
+  if (is.null(.ret)) {
+    .ret <- tryCatch(sum(mv$state %in% names(.rxDdtRhs(object))), error = function(e) .n)
+    assign(.key, .ret, envir = .rxBandCache)
+  }
+  .ret
+}
+
 #' Validate `rxControl(band=)`
 #' @noRd
 .rxBandControl <- function(band) {
@@ -127,7 +146,7 @@
     }
   }
   .mv <- rxModelVars(object)
-  .n <- length(.mv$state)
+  .n <- .rxBandOdeN(object, .mv)
   if (is.numeric(.band)) {
     return(c(.band, .n))
   }
@@ -157,7 +176,7 @@
 .rxSetBand <- function(object, ctl) {
   .band <- .rxBandResolve(object, ctl)
   if (is.null(.band)) {
-    .band <- c(-1L, -1L, length(rxModelVars(object)$state))
+    .band <- c(-1L, -1L, .rxBandOdeN(object, rxModelVars(object)))
   }
   .Call(`_rxode2_setRxBand`, .band[1L], .band[2L], .band[3L])
 }

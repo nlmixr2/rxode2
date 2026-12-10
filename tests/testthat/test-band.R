@@ -124,4 +124,15 @@ rxTest({
     expect_null(rxSetModelBand(.m, FALSE))
     expect_error(rxSetModelBand(.m, "banded"))
   })
+
+  test_that("the band of a model with linCmt() counts only its ODE states", {
+    .m <- rxode2(paste0("cp = linCmt(cl, v)\n", .diffModel(30, "d/dt(e) = cp - e")))
+    expect_equal(length(rxModelVars(.m)$state), 32L)
+    expect_equal(.rxBandResolve(.m, rxControl(method = "lsoda")), c(1L, 1L, 31L))
+    .pl <- c(.p, cl = 1, v = 10)
+    .dense <- rxSolve(.m, .pl, .ev, band = FALSE)
+    .band <- rxSolve(.m, .pl, .ev)
+    expect_equal(as.data.frame(.band), as.data.frame(.dense), tolerance = 1e-4)
+    expect_lt(.band$counts$dadt, .dense$counts$dadt)
+  })
 })
