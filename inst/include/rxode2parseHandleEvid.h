@@ -1184,6 +1184,16 @@ static inline int _esFtFd(int id, double xout, double *y, int ns, int neq, doubl
   return 1;
 }
 
+// f(x-) and J f(x-); preOff: the event's compartment was off, so x_c did not
+// move before it
+static inline int _esVelocity(int id, double xout, double *yp, int cmt, int ns, int neq,
+                              int preOff, double *fm, double *jm,
+                              rx_solving_options_ind *ind) {
+  if (!_esRhs(id, xout, yp, ns, neq, fm, ind)) return 0;
+  if (preOff) fm[cmt] = 0.0;
+  return _esJv(id, xout, yp, ns, neq, fm, jm, NULL, ind);
+}
+
 static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
                                int neq, double xcPost, double gx, int preOff,
                                const double *gPre, double *out, rx_solving_options_ind *ind) {
@@ -1191,10 +1201,7 @@ static inline int _esDtauRowDt(int id, double xout, double *yp, int cmt, int ns,
   if (_esBuf == NULL) return 0;
   double *_esFm = _esBuf, *_esJm = _esBuf + ns, *_esV = _esBuf + 2 * ns;
   double *_esJp = _esBuf + 3 * ns, *_esFt = _esBuf + 4 * ns, *_esYp = _esBuf + 6 * ns;
-  int _ok = _esRhs(id, xout, yp, ns, neq, _esFm, ind);
-  // preOff: the event's compartment was off, so x_c did not move before it
-  if (_ok && preOff) _esFm[cmt] = 0.0;
-  _ok = _ok && _esJv(id, xout, yp, ns, neq, _esFm, _esJm, NULL, ind);
+  int _ok = _esVelocity(id, xout, yp, cmt, ns, neq, preOff, _esFm, _esJm, ind);
   if (_ok) {
     memcpy(_esYp, yp, (size_t)neq * sizeof(double));
     _esYp[cmt] = xcPost;
@@ -2643,6 +2650,82 @@ static inline double *_esTlPre(int evid, int neq, double *yp, double xout, int i
   return defer;
 }
 
+// A compartment turn-off record sits at tau(p) when alag(cmt) is modeled
+// (getLag() moves it like a dose), so the sensitivities jump by
+// (K f(x-) - f_off(x+)) tau_p (K: x_c -> its initial value; the off row of f is
+// zero): the replace by the initial value without the cmt row.  Begin keeps the
+// pre-event state and the jump row, End applies the jump at orders 1 to 3 after
+// the record has reset the states.
+typedef struct {
+  double *row, *pre, *y3;
+} _esOffRec;
+
+static inline void _esOffFree(_esOffRec *o) {
+  if (o->row != NULL) free(o->row);
+  if (o->pre != NULL) free(o->pre);
+  o->row = NULL;
+  o->pre = NULL;
+}
+
+static inline void _esOffBegin(_esOffRec *o, int id, double xout, double *yp, int cmt,
+                               int neq, const double *inits, rx_solving_options_ind *ind) {
+  o->row = o->pre = o->y3 = NULL;
+  if (!(_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
+        dLagEs != NULL)) return;
+  o->row = (double*) calloc((size_t)_rxEsNState, sizeof(double));
+  o->pre = (double*) malloc((size_t)neq * sizeof(double));
+  if (o->row == NULL || o->pre == NULL ||
+      !_esDtauRow(id, xout, yp, cmt, _rxEsNState, neq, inits[cmt], 1.0, o->row, ind)) {
+    _esOffFree(o);
+    return;
+  }
+  o->row[cmt] = 0.0;
+  memcpy(o->pre, yp, (size_t)neq * sizeof(double));
+  if (_esEv3Any()) o->y3 = _esEv3Copy(ind, yp, neq);
+}
+
+static inline void _esOffEnd(_esOffRec *o, int id, double xout, double *yp, double *IR,
+                             int cmt, int neq, const double *inits,
+                             rx_solving_options_ind *ind) {
+  if (o->row == NULL) return;
+  int _ns = _rxEsNState, _np = _rxEsNParam;
+  double *_esDLagB = (double*) calloc((size_t)_ns * _np, sizeof(double));
+  if (_esDLagB != NULL) {
+    rxEsLag(dLagEs, id, xout, o->pre, _esDLagB);
+    for (int _p = 0; _p < _np; _p++) {
+      double _esDLagP = _esDLagB[cmt * _np + _p];
+      if (_esDLagP == 0.0) continue;
+      for (int _esK = 0; _esK < _ns; _esK++) {
+        _esApplyOrDeferJump(ind, yp, _ns + _p * _ns + _esK, _esK, cmt,
+                            o->row[_esK] * _esDLagP, xout);
+      }
+    }
+    free(_esDLagB);
+  }
+  // 2nd order: the replace terms with the cmt row held out
+  _esReplMult2(id, xout, yp, o->pre, cmt, _ns, _np, neq, 0.0, inits[cmt], 0.0, 0, 1, 0,
+               o->row, ind);
+  // 3rd order: the replace terms, the cmt row zero after the record
+  if (o->y3 != NULL) {
+    _esEv3Bolus(id, xout, yp, o->y3, IR, neq, cmt, _ES_EV3_REPL, 0.0, 0.0, inits[cmt],
+                -1, 0, ind);
+    free(o->y3);
+  }
+  _esOffFree(o);
+}
+
+// A dose that lands in a compartment that is off: the compartment's row of the
+// right-hand side was zero before it, so its event-time jump is a replace's.
+static inline int _esDoseIntoOff(rx_solving_options_ind *ind, int cmt, int neq) {
+  return !ind->on[cmt] && ind->wh0 != EVID0_PHANTOM && _rxEsActive && _rxEsNParam > 0 &&
+    cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL;
+}
+
+static inline int _esWhIOff(rx_solving_options_ind *ind, int cmt, int neq) {
+  if (ind->whI == EVIDF_NORMAL && _esDoseIntoOff(ind, cmt, neq)) return EVIDF_REPLACE;
+  return ind->whI;
+}
+
 static inline int handle_evid(int evid, int neq,
                               int *BadDose,
                               double *InfusionRate,
@@ -2705,27 +2788,8 @@ static inline int handle_evid(int evid, int neq,
       }
       cancelRunningExtraInfusionStops(ind, cmt, xout);
       if (_rxEsActive) _esSSClearCmt(cmt);
-      // The record sits at tau(p) when alag(cmt) is modeled (getLag() moves it
-      // like a dose), so the sensitivities jump by (K f(x-) - f_off(x+)) tau_p
-      // (K: x_c -> its initial value; the off row of f is zero).  Same as a
-      // replace by the initial value, without the cmt row.
-      double *_esOffRow = NULL, *_esOffPre = NULL, *_esOffY3 = NULL;
-      if (_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
-          dLagEs != NULL) {
-        _esOffRow = (double*) calloc((size_t)_rxEsNState, sizeof(double));
-        _esOffPre = (double*) malloc((size_t)neq * sizeof(double));
-        if (_esOffRow != NULL && _esOffPre != NULL &&
-            _esDtauRow(id, xout, yp, cmt, _rxEsNState, neq, op->inits[cmt], 1.0, _esOffRow, ind)) {
-          _esOffRow[cmt] = 0.0;
-          memcpy(_esOffPre, yp, (size_t)neq * sizeof(double));
-          if (_esEv3Any()) _esOffY3 = _esEv3Copy(ind, yp, neq);
-        } else {
-          if (_esOffRow != NULL) free(_esOffRow);
-          if (_esOffPre != NULL) free(_esOffPre);
-          _esOffRow = NULL;
-          _esOffPre = NULL;
-        }
-      }
+      _esOffRec _esOff;
+      _esOffBegin(&_esOff, id, xout, yp, cmt, neq, op->inits, ind);
       yp[cmt]=op->inits[cmt];
       InfusionRate[cmt] = 0;
       // and its event sensitivities, whose forcing the ignored stop no longer
@@ -2738,33 +2802,7 @@ static inline int handle_evid(int evid, int neq,
         }
       }
       _esPrunedJump(yp, InfusionRate, op->inits, cmt, (neq < op->neq) ? neq : op->neq, 2, 0.0);
-      if (_esOffRow != NULL) {
-        int _ns = _rxEsNState, _np = _rxEsNParam;
-        double *_esDLagB = (double*) calloc((size_t)_ns * _np, sizeof(double));
-        if (_esDLagB != NULL) {
-          rxEsLag(dLagEs, id, xout, _esOffPre, _esDLagB);
-          for (int _p = 0; _p < _np; _p++) {
-            double _esDLagP = _esDLagB[cmt * _np + _p];
-            if (_esDLagP == 0.0) continue;
-            for (int _esK = 0; _esK < _ns; _esK++) {
-              _esApplyOrDeferJump(ind, yp, _ns + _p * _ns + _esK, _esK, cmt,
-                                  _esOffRow[_esK] * _esDLagP, xout);
-            }
-          }
-          free(_esDLagB);
-        }
-        // 2nd order: the replace terms with the cmt row held out
-        _esReplMult2(id, xout, yp, _esOffPre, cmt, _ns, _np, neq, 0.0, op->inits[cmt],
-                     0.0, 0, 1, 0, _esOffRow, ind);
-        // 3rd order: the replace terms, the cmt row zero after the record
-        if (_esOffY3 != NULL) {
-          _esEv3Bolus(id, xout, yp, _esOffY3, InfusionRate, neq, cmt, _ES_EV3_REPL, 0.0,
-                      0.0, op->inits[cmt], -1, 0, ind);
-          free(_esOffY3);
-        }
-        free(_esOffRow);
-        free(_esOffPre);
-      }
+      _esOffEnd(&_esOff, id, xout, yp, InfusionRate, cmt, neq, op->inits, ind);
       ind->cacheME=0;
       ind->on[cmt] = 0;
       return 1;
@@ -2774,10 +2812,9 @@ static inline int handle_evid(int evid, int neq,
       // Save for adding at the end; Only for ODE systems
       memcpy(ind->solveSave, yp, op->neq*sizeof(double));
     }
-    int _esWhI = ind->whI;
-    // a dose that lands in a compartment that is off: the compartment's right-hand
-    // side row was zero before it, so its event-time jump is a replace's
-    int _esOffDose = 0;
+    // a dose that lands in a compartment that is off is a replace for its jumps
+    int _esWhI = _esWhIOff(ind, cmt, neq);
+    int _esOffDose = (_esWhI != ind->whI);
   _esSwitch:
     switch(_esWhI) {
     case EVIDF_MODEL_RATE_ON: // modeled rate.
@@ -3307,7 +3344,7 @@ static inline int handle_evid(int evid, int neq,
         // dxk/dtau = f_k(x-) - f_k(x+) - [k==c]*f_c(x-), x+ = x- with x_c = xi
         // (exact for nonlinear f; paper Table 1 is its linearization).
         double _esXi = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
-          (_esOffDose ? op->inits[cmt] : 0.0);
+          _esOffDose * op->inits[cmt];
         if (dLagEs != NULL) {
           double *_esDLagB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           _esRow = (double*) calloc((size_t)_ns, sizeof(double));
@@ -3342,12 +3379,12 @@ static inline int handle_evid(int evid, int neq,
         // 3rd order (ev3)
         if (_esY3 != NULL) {
           _esEv3Bolus(id, xout, yp, _esY3, InfusionRate, neq, cmt, _ES_EV3_REPL, _esRawAmt,
-                      0.0, _esXi, _esOffDose ? 0 : -1, -1, ind);
+                      0.0, _esXi, _esOffDose - 1, -1, ind);
           free(_esY3);
         }
       }
       yp[cmt] = getAmt(ind, id, cmt, getDoseIndex(ind, ind->idx), xout, yp) +
-        (_esOffDose ? op->inits[cmt] : 0.0);     //dosing before obs
+        _esOffDose * op->inits[cmt];     //dosing before obs
       break;
     case EVIDF_MULT: //multiply
       ind->on[cmt] = 1;
@@ -3438,12 +3475,6 @@ static inline int handle_evid(int evid, int neq,
       }
       break;
     case EVIDF_NORMAL:
-      if (!ind->on[cmt] && ind->wh0 != EVID0_PHANTOM && _rxEsActive && _rxEsNParam > 0 &&
-          cmt < _rxEsNState && _esDense(neq) && dLagEs != NULL && !_esOffDose) {
-        _esOffDose = 1;
-        _esWhI = EVIDF_REPLACE;
-        goto _esSwitch;
-      }
       ind->on[cmt] = 1;
       if (ind->wh0 != EVID0_PHANTOM) {
         // REprintf("handle_evid: EVIDF_NORMAL: %d; cmt: %d; dose: %f; xout: %f\n",
