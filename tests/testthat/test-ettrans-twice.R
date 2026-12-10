@@ -13,7 +13,8 @@ rxTest({
     .t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE)
     .a <- as.data.frame(.t1)
     .b <- as.data.frame(.t2)
-    expect_equal(.b[, c("ID", "TIME", "EVID", "AMT", "II", "CMT")], .a[, c("ID", "TIME", "EVID", "AMT", "II", "CMT")])
+    .cols <- intersect(c("ID", "TIME", "EVID", "AMT", "II", "CMT"), names(.a))
+    expect_equal(.b[, .cols], .a[, .cols])
     .s <- function(x) {
       rxode2::rxSolve(
         .m,
@@ -90,7 +91,53 @@ rxTest({
       .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.1, 1, 2, 6))))
       .same(.mod(.w, lag = TRUE), .d)
     })
+    test_that(paste("#2188: a lagged steady state,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
+        .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
+        .obs(1, c(1, 5, 10))
+      ))
+      .same(.mod(.w, lag = TRUE), .d)
+    })
   }
+
+  test_that("#2188: a modeled duration and a modeled rate tied at one time", {
+    .m <- rxode2::rxode2(paste(
+      c("d/dt(a) <- -0.3*a", "d/dt(b) <- -0.2*b + 0.1*a", "dur(a) <- 2", "rate(b) <- 20", "cp <- b/10"),
+      collapse = "\n"
+    ))
+    .d <- .ord(rbind(
+      .dose(1, 0, 1, 100, -2),
+      .dose(1, 0, 2, 50, -1),
+      .dose(1, 0, 1, 30, -2),
+      .obs(1, c(0.5, 1, 2, 4, 8))
+    ))
+    .same(.m, .d)
+  })
+
+  test_that("#2188: a hand-encoded modeled stop sorted before its start is paired", {
+    .m <- .mod("dur")
+    .ref <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    .s <- function(d, ...) {
+      expect_no_warning(.t <- rxode2::etTrans(d, .m, ...))
+      .t <- as.data.frame(.t)
+      expect_equal(.t$EVID[1:2], c(80101L, 60101L))
+      .r <- rxode2::rxSolve(.m, events = d, ..., returnType = "data.frame")
+      expect_equal(.r$a, .ref$a, tolerance = 1e-6)
+    }
+    # an amt=0 stop sorts first
+    .s(data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(80101, 60101, 0, 0, 0), amt = c(100, 0, 0, 0, 0)))
+    # with tieOrder="data" the stop listed first stays first
+    .s(
+      data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(60101, 80101, 0, 0, 0), amt = c(100, 100, 0, 0, 0)),
+      tieOrder = "data"
+    )
+  })
 
   test_that("#2188: bolus and reset records are the identity", {
     .m <- .mod("dur")

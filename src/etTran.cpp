@@ -1152,10 +1152,13 @@ static inline double etTransHomWeight(const List& homGroups, int id) {
 }
 
 // Rewrite one classified block in place so each start is followed by its own
-// stop.  A start always precedes its own stop (the pair shares the compartment
-// and differs only in the infusion flag, which sorts the start first), so the
-// mate is searched forward.  Records that are not part of a pair keep their
-// relative position, and a start with no matching stop is left alone and named.
+// stop.  A translated start precedes its own stop (the pair shares the
+// compartment and differs only in the infusion flag, which sorts the start
+// first), so the mate is searched forward first.  A classic-evid stop can sort
+// before its start (an amt=0 stop, or tieOrder="data"), so a start left without
+// one then takes the nearest unclaimed earlier stop.  Records that are not part
+// of a pair keep their relative position, and a start with no matching stop is
+// left alone and named.
 static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutput,
                                     int start, int len, int curId, double curTime,
                                     const CharacterVector& idLvl) {
@@ -1164,6 +1167,15 @@ static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutp
   for (int k = 0; k < len; ++k) {
     if (b.type[k] <= 0) continue;
     for (int m = k + 1; m < len; ++m) {
+      if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
+      b.mate[k] = m;
+      b.claimed[m] = true;
+      break;
+    }
+  }
+  for (int k = 0; k < len; ++k) {
+    if (b.type[k] <= 0 || b.mate[k] != -1) continue;
+    for (int m = k; m-- > 0; ) {
       if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
       b.mate[k] = m;
       b.claimed[m] = true;
