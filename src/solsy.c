@@ -12,6 +12,8 @@
 #include <R.h>
 #include <Rinternals.h>
 
+extern int rxLsodaNb, *rxLsodaOff, *rxLsodaPat;
+extern int rxLsodaBlkWork(int b);
 int solsy(struct lsoda_context_t * ctx, double *y)
 
 /*
@@ -30,8 +32,21 @@ int solsy(struct lsoda_context_t * ctx, double *y)
 		/* miter has to be 2. the miter=5 case is not implemented. */
 		Rf_errorcall(R_NilValue, "liblsoda does not implement this. (solsy)");
 	}
-	if (_rxC(miter) == 2)
-		dgesl0(_rxC(wm), neq, _rxC(ipvt), y, 0);
+	if (_rxC(miter) == 2) {
+		const int n = _rxC(blkn);
+		if (n) {
+			/* block solve: every sensitivity block with its own (pruned) or
+			   the shared n x n factor */
+			dgesl0(_rxC(wm), n, _rxC(ipvt), y, 0);
+			for (int b = 1; b < rxLsodaNb; b++) {
+				const int m = rxLsodaOff[b + 1] - rxLsodaOff[b];
+				const int o = (m == n) ? 0 : rxLsodaBlkWork(rxLsodaPat[b]);
+				dgesl0(_rxC(wm) + o, m, _rxC(ipvt) + o, y + rxLsodaOff[b], 0);
+			}
+		} else {
+			dgesl0(_rxC(wm), neq, _rxC(ipvt), y, 0);
+		}
+	}
 	return 1;
 
 }
