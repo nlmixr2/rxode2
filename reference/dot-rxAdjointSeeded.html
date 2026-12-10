@@ -168,7 +168,9 @@ solve with no engine active refuses every subject (<code>ok</code> is 0).</p>
 <span>  pairs <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  passes <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  vjpLean <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  vjpPairX <span class="op">=</span> <span class="cn">NULL</span></span>
+<span>  vjpPairX <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  jac <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  check <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -245,6 +247,23 @@ used for the sets without pairs.</p></dd>
 Hessian over the leading <code>hess</code> states): the pair set's stages whose
 costate is zero beyond those states use it.</p></dd>
 
+
+<dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
+<dd><p>list(model, row, col): the Jacobian companion (<code>jacComp</code>), the small-block reversal of <code>"liblsodaadj"</code></p></dd>
+
+
+<dt id="arg-check">check<a class="anchor" aria-label="anchor" href="#arg-check"></a></dt>
+<dd><p>list(tan, par): the a-posteriori check of the <code>"liblsodaadj"</code> reversal.  <code>tan</code> is an nEta x nBase
+integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
+model (-1: none), <code>par</code> the 0-based parameter index of each eta.  A subject that has steps transposed as
+executed with h J_cc below -100 is checked: the reversal of a unit seed on each x state must reproduce the
+forward tangents summed over the observations.  A subject that disagrees comes back with NA gradients (<code>ok</code> 0)
+and a warning, so the caller uses the forward sensitivities of the same solver for it; no other solver is
+substituted.  With <code>check = NULL</code> (the default) a subject that needs the check (steps transposed as executed
+with h J_cc below -100) cannot be verified: it comes back with <code>NA</code> gradients (<code>ok</code> 0, info flag 1) and one
+warning that says how many subjects could not be verified.  <code>check = FALSE</code> returns those unverified values,
+with info flag 2.  Subjects without such steps are never affected.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -253,7 +272,21 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and <code>nObs</code>
 (observations the engine passed to the seed callback, <code>-1</code> if none);
 with <code>vjp</code> also <code>vjpUsed</code> (subjects reversed through the companion), with
-<code>pairs</code> also <code>pair</code> and, as available, <code>pairJdot</code> and <code>pairOut</code>.</p>
+<code>pairs</code> also <code>pair</code> and, as available, <code>pairJdot</code> and <code>pairOut</code>; with <code>"liblsodaadj"</code> also <code>info</code>, a matrix with one
+row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
+over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
+verified, 2 when <code>check = FALSE</code> returned its unverified values.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>With <code>"liblsodaadj"</code> the solver runs forward as chosen and the backward sweep reverses its own recorded steps; the
+dop853s substitution of the per-observation interface (a subject whose recorded Adams steps are unstable) does
+not apply to a seeded solve.  A step is transposed in implicit-function form, except a step on which liblsoda's
+corrector was converged only in a norm that ignores an unresolved fast mode (past the stability limit of its
+formula, or Adams-labelled with h J_cc &lt; -5 on a mode the formula keeps): that step is transposed as the
+corrector passes liblsoda executed.  The environment variable <code>RX_LSADJ_SELFCHECK</code> is a debugging switch: it prints
+the replay of the transposed steps against the recorded solve, and the values <code>converged</code> / <code>executed</code> force one
+form on every step (for a per-observation solve this also skips the dop853s fallback).</p>
     </div>
     <div class="section level2">
     <h2 id="author">Author<a class="anchor" aria-label="anchor" href="#author"></a></h2>

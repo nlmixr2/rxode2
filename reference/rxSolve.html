@@ -333,6 +333,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  priorOmegaEl <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  priorSigmaEl <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  compileCores <span class="op">=</span> <span class="cn">NULL</span>,</span>
+<span>  lsodaSensBlock <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sys.parent.html" class="external-link">parent.frame</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -1036,6 +1037,21 @@ is equivalent to calling <code><a href="getRxThreads.html">setRxThreads()</a></c
 the background (a nlmixr2est fit's setup) gives those compiles; at most
 <code>min(3, compileCores)</code> build at once.  <code>NULL</code> (default) follows <code>cores</code>,
 so the solving and compiling cores can be set separately.</p></dd>
+
+
+<dt id="arg-lsodasensblock">lsodaSensBlock<a class="anchor" aria-label="anchor" href="#arg-lsodasensblock"></a></dt>
+<dd><p>When <code>TRUE</code>, <code>method = "liblsoda"</code> solves a
+forward-sensitivity model (states <code>rx__sens_&lt;state&gt;_BY_&lt;par&gt;__</code>, from
+<code>calcSens</code> or <code>calcSens2</code>) with a block iteration matrix: only the
+<code>n</code> x <code>n</code> Jacobian of the original states is differenced and factored,
+and each sensitivity block is solved with it (the diagonal block of
+every sensitivity block is that matrix; the couplings between blocks
+are dropped from the Newton matrix, not from the right-hand side).  The
+solution is the same within the solver tolerance.  It needs far fewer
+right-hand side calls and a smaller factorization for models with many
+sensitivities, at the price of more corrector work (more steps on small
+stiff systems).  Models that are not in the sensitivity layout, and the
+other methods, ignore it.  Default <code>FALSE</code> (the dense iteration matrix).</p></dd>
 
 
 <dt id="arg-covsinterpolation">covsInterpolation<a class="anchor" aria-label="anchor" href="#arg-covsinterpolation"></a></dt>
