@@ -2454,8 +2454,11 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' @return `NULL`, invisibly
 #' @noRd
 .rxEventSensWarnReread <- function(object, events, ctl) {
+  if (!is.null(.rxEsRereadWarned$done)) {
+    return(invisible(NULL))
+  }
   .bad <- tryCatch(.rxRereadBadKinds(object, events, ctl), error = function(e) character(0))
-  if (length(.bad) > 0L && is.null(.rxEsRereadWarned$done)) {
+  if (length(.bad) > 0L) {
     .rxEsRereadWarned$done <- TRUE
     warning(
       sprintf(
