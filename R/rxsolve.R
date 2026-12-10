@@ -4311,8 +4311,8 @@ rxSolve.default <- function(
       "method='",
       if (.ctl$method == 208L) "abs" else "cvodesadj",
       "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
-      "when it changes during the solve (several doses, a dose after the first time, alag() or a dose from the model); ",
-      "use method='dop853s' or forward sensitivities",
+      "when it changes during the solve (several doses, a dose after the first time, alag() or a dose from the model",
+      "); use method='dop853s' or forward sensitivities",
       call. = FALSE
     )
   }
