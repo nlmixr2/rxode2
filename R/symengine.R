@@ -5495,6 +5495,11 @@ rxS <- function(x, doConst = TRUE, promoteLinSens = FALSE, envir = parent.frame(
     ## symengine::subs(symengine::subs(..polygamma, ..a, a), ..b,  b)
     symengine::psigamma(b, a)
   }
+  # symengine::beta() takes two symengine objects: a number such as
+  # beta(x, 2.5) or lbeta(x, 2.5) (= log(beta(x, 2.5))) otherwise stops
+  .env$beta <- function(a, b) {
+    symengine::beta(symengine::S(a), symengine::S(b))
+  }
   # "tlast"
   .pars <- c(
     rxParams(.mv),
