@@ -10,7 +10,7 @@ rxTest({
   # records after one and after two translations, and their solutions
   .same <- function(.m, .d) {
     .t1 <- rxode2::etTrans(.d, .m, checkModeledRateDur = FALSE)
-    .t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE)
+    expect_no_warning(.t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE))
     .a <- as.data.frame(.t1)
     .b <- as.data.frame(.t2)
     .cols <- intersect(c("ID", "TIME", "EVID", "AMT", "II", "CMT"), names(.a))
@@ -132,6 +132,23 @@ rxTest({
     }
     # an amt=0 stop sorts first
     .s(data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(80101, 60101, 0, 0, 0), amt = c(100, 0, 0, 0, 0)))
+    # amt=0 stops into two compartments both sort ahead of their starts
+    .d2 <- data.frame(
+      id = 1,
+      time = c(0, 0, 0, 0, 1, 2, 4),
+      evid = c(80101, 60101, 80201, 60201, 0, 0, 0),
+      amt = c(100, 0, 50, 0, 0, 0, 0)
+    )
+    expect_no_warning(.t2 <- as.data.frame(rxode2::etTrans(.d2, .m)))
+    .st <- which(.t2$EVID %in% c(80101L, 80201L))
+    expect_equal(.t2$EVID[.st + 1], .t2$EVID[.st] - 20000L)
+    .ref2 <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .dose(1, 0, 2, 50, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    expect_equal(rxode2::rxSolve(.m, events = .d2, returnType = "data.frame")$b, .ref2$b, tolerance = 1e-6)
     # with tieOrder="data" the stop listed first stays first
     .s(
       data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(60101, 80101, 0, 0, 0), amt = c(100, 100, 0, 0, 0)),
