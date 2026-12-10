@@ -92,3 +92,20 @@
   )
   lst
 }
+
+#' Solve a tte() simulation of a ui with another compiled model
+#'
+#' For callers that simulate a ui's endpoints with their own compiled
+#' simulation model (nlmixr2est's `vpcSim()`): the tte() event records are
+#' added and the C configuration is set for this solve only.
+#'
+#' @param ui rxode2 ui with tte() endpoints
+#' @param lst `rxSolve()` arguments, the compiled model first
+#' @return the solve
+#' @author Matthew L. Fidler
+#' @noRd
+.rxTteSimSolve <- function(ui, lst) {
+  lst <- .rxTtePrepareSolve(ui, lst)
+  on.exit(.Call(`_rxode2_rxTteSetup`, NULL), add = TRUE)
+  do.call(rxSolve, lst)
+}

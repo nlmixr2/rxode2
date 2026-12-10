@@ -7320,6 +7320,7 @@ static inline void iniRx(rx_solve* rx) {
   op->adjDlagOff = -1;
   op->adjDrateOff = -1;
   op->adjDx0Off = -1;
+  op->lsodaSensBlock = 0;
   op->adjSensOff = 0;
   op->hasDelay = 0;
   op->ncov = 0;
@@ -8422,6 +8423,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->mxstep = maxsteps;
     op->MXORDN = maxordn;
     op->MXORDS = maxords;
+    op->lsodaSensBlock = (Rf_length(rxControl) > Rxc_lsodaSensBlock) ? (int)asBool(rxControl[Rxc_lsodaSensBlock], "lsodaSensBlock") : 0;
     // The initial conditions cannot be changed for each individual; If
     // they do they need to be a parameter.
     op->nlhs = lhs.size();
@@ -9491,6 +9493,86 @@ static void rxRos4SensLayout(CharacterVector state) {
   rxRos4BlkMax = nb;
 }
 
+// liblsoda block solve (prja.c): the n plain states, then blocks of forward
+// sensitivities.  A block is a run of states rx__sens_<state>_BY_<suffix>
+// with one suffix and ascending state order; a pruned block (sensPrune) keeps
+// a subset of the n states.  Nothing is set (rxLsodaNb = 0, dense solve)
+// unless every state after the first n parses this way.
+extern "C" {
+  extern int rxLsodaN, rxLsodaNb;
+  extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat;
+}
+static std::vector<int> rxLsodaOffV, rxLsodaRowV, rxLsodaPatV;
+// state whose sensitivity prefix (the longest) starts nm, else -1
+static int rxLsodaSensHit(const std::string &nm, const std::vector<std::string> &base) {
+  int hit = -1;
+  for (int i = 0; i < (int)base.size(); i++) {
+    if (nm.rfind(base[i], 0) == 0 && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
+  }
+  return hit;
+}
+// first block with the same row set (a full block is block 0)
+static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows, int n) {
+  const int nb = (int)rows.size();
+  std::vector<int> pat(nb, 0);
+  for (int b = 1; b < nb; b++) {
+    pat[b] = b;
+    if ((int)rows[b].size() == n) {
+      pat[b] = 0;
+      continue;
+    }
+    for (int k = 1; k < b; k++) {
+      if (rows[k] == rows[b]) {
+        pat[b] = k;
+        break;
+      }
+    }
+  }
+  return pat;
+}
+static void rxLsodaSensLayout(CharacterVector state) {
+  rxLsodaN = rxLsodaNb = 0;
+  const int ns = state.size();
+  int n = 0;
+  while (n < ns && std::string(state[n]).rfind("rx__sens_", 0) != 0) n++;
+  if (n == 0 || n == ns) return;
+  std::vector<std::string> base(n);
+  for (int i = 0; i < n; i++) base[i] = "rx__sens_" + std::string(state[i]) + "_BY_";
+  std::vector<int> off = {0, n}, row(ns);
+  std::vector<std::vector<int>> rows(1);
+  for (int i = 0; i < n; i++) {
+    row[i] = i;
+    rows[0].push_back(i);
+  }
+  std::string suf;
+  int prev = -1;
+  for (int s = n; s < ns; s++) {
+    const std::string nm = std::string(state[s]);
+    const int hit = rxLsodaSensHit(nm, base);
+    if (hit < 0) return;
+    const std::string sf = nm.substr(base[hit].size());
+    if (prev < 0 || sf != suf || hit <= prev) {
+      if (prev >= 0) off.push_back(s);
+      rows.emplace_back();
+      suf = sf;
+    }
+    rows.back().push_back(hit);
+    row[s] = hit;
+    prev = hit;
+  }
+  off.push_back(ns);
+  const int nb = (int)rows.size();
+  if (nb < 2) return;
+  rxLsodaOffV = off;
+  rxLsodaRowV = row;
+  rxLsodaPatV = rxLsodaSensPat(rows, n);
+  rxLsodaOff = rxLsodaOffV.data();
+  rxLsodaRow = rxLsodaRowV.data();
+  rxLsodaPat = rxLsodaPatV.data();
+  rxLsodaN = n;
+  rxLsodaNb = nb;
+}
+
 // background model compiles still pending (R/compileAsync.R): loading or binding a
 // model first joins its build, so its library is in place
 static int _rxCompilePendingN = 0;
@@ -9548,6 +9630,7 @@ void rxAssignPtr(SEXP object = R_NilValue){
   rxode2_assign_fn_pointers_((as<std::string>(trans[RxMvTrans_model_vars])).c_str());
   rxUpdateFuns(as<SEXP>(trans));
   rxRos4SensLayout(mv[RxMv_state]);
+  rxLsodaSensLayout(mv[RxMv_state]);
   getRxSolve_();
   // Update rxModels environment.
   getRxModels();

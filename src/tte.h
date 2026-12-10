@@ -29,6 +29,16 @@ static inline int rxTteRole(double dv, int *k) {
   return 0;
 }
 
+// The role of raw record `raw`; records pushed during the solve (evid_())
+// are never tte records and have no dv
+static inline int rxTteRoleAt(rx_solving_options_ind *ind, int raw, int *k) {
+  if (raw < 0 || raw >= ind->n_all_times_orig) {
+    *k = 0;
+    return 0;
+  }
+  return rxTteRole(ind->dv[raw], k);
+}
+
 static inline double rxTteDv(int k, int role) {
   return -(RXTTE_MARK + 10.0 * k + role);
 }
@@ -39,6 +49,7 @@ extern "C" int rxTteN(void);
 int rxTteHIdx(int k);
 int rxTteIsInterval(int k);
 int rxTteDropout(int k);
+void rxTteSubjectRecords(rx_solving_options_ind *ind, int subj);
 void rxTteSubjectInit(rx_solving_options_ind *ind, int subj);
 int rxTteLocate(int subj, int neq, double xs, const double *ys, double xout,
                 const double *yout, const rxTteInteg &integ, double *tStar,

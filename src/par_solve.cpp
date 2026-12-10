@@ -6388,7 +6388,7 @@ struct rxLsodaStop {
 static int rxTteFreeSlot(rx_solving_options_ind *ind, int i, int k) {
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j], kk;
-    if (rxTteRole(ind->dv[raw], &kk) == RXTTE_FREE && kk == k) return raw;
+    if (rxTteRoleAt(ind, raw, &kk) == RXTTE_FREE && kk == k) return raw;
   }
   return -1;
 }
@@ -6419,7 +6419,7 @@ static double _rxTteMarkInterval(rx_solving_options_ind *ind, int i, int k, doub
   double bt = R_PosInf;
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j], kk;
-    int role = rxTteRole(ind->dv[raw], &kk);
+    int role = rxTteRoleAt(ind, raw, &kk);
     if (kk != k || (role != RXTTE_INTERVAL && role != RXTTE_EVENT)) continue;
     double t = ind->timeThread[raw];
     if (t >= tStar && t < bt) {
@@ -6441,7 +6441,7 @@ static void _rxTteStopObserving(rx_solving_options_ind *ind, int i, int k, doubl
     int raw = ind->ix[j], kk;
     int ev = ind->evid[raw];
     if ((ev != 0 && ev != 2) || !(ind->timeThread[raw] > tKeep)) continue;
-    int role = rxTteRole(ind->dv[raw], &kk);
+    int role = rxTteRoleAt(ind, raw, &kk);
     if (dropout || (kk == k && (role == RXTTE_CENSOR || role == RXTTE_INTERVAL))) {
       ind->evid[raw] = 9;
     }
@@ -6633,6 +6633,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ctx->neq = neqOde;
   ctx->state = 1;
   ctx->error = NULL;
+  // tte(): the subject's own records, before iniSubject() sorts them
+  if (rxTteN() > 0) rxTteSubjectRecords(ind, neq[1]);
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) {
     if (!_usingPool) free(ctx);
     return;
@@ -6889,6 +6891,7 @@ extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -7005,6 +7008,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -7095,6 +7099,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -8434,6 +8439,8 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   // the per-individual effective stride for the current subject.
   int eff = rxEffNeq(ind, op);
   neq[0] = eff;
+  // tte(): the subject's own records, before iniSubject() sorts them
+  if (rxTteN() > 0) rxTteSubjectRecords(ind, neq[1]);
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
   InfusionRate = ind->InfusionRate;
