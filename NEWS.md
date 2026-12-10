@@ -592,6 +592,9 @@
   sensitivity with respect to the lag parameters of every state but the dosed
   one was wrong there; the states and all other sensitivities were not
   affected.
+- A steady-state dose whose modeled `alag()` is longer than `ii` now reads a
+  time-varying `f()` of its earlier-interval doses at their arrival.  It was
+  read at the next record, so the states depended on the sampling times.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

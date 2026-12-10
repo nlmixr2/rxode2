@@ -118,4 +118,24 @@ alag(depot) = exp(tlag)"
     .ev$id <- 1L
     .check(.ev, .p)
   })
+
+  test_that("lag > ii: f() of a pushed dose is read at its arrival", {
+    .txtF <- paste0(.txt, "\nf(depot) = exp(-0.1*t)")
+    .plainF <- rxode2(.txtF)
+    .fwdF <- rxode2(.txtF, calcSens = .cs)
+    .solve <- function(m, obs) {
+      as.data.frame(rxSolve(
+        m,
+        .p0,
+        et(amt = 320, cmt = "depot", ii = 6, ss = 1) |> et(obs)
+      ))
+    }
+    .a <- .solve(.plainF, c(3.5, 5.5))
+    .b <- .solve(.plainF, c(4.9, 5.5))
+    .s <- .solve(.fwdF, c(3.5, 5.5))
+    # the states do not depend on the sampling grid nor on calcSens
+    expect_equal(.a$depot[2], .b$depot[2], tolerance = 1e-6)
+    expect_equal(.a$depot, .s$depot, tolerance = 1e-5)
+    expect_equal(.a$central, .s$central, tolerance = 1e-5)
+  })
 })
