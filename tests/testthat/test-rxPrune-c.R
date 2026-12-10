@@ -192,4 +192,22 @@ rxTest({
       expect_equal(.s2, .s1, info = paste("SEX =", .sex))
     }
   })
+
+  test_that("a pruned `(cond)!=0` condition has a derivative (#2226)", {
+    expect_identical(
+      .rxD$rxNeq[[1]]("a", "b"),
+      paste0("(-", .rxD$rxEq[[1]]("a", "b"), ")")
+    )
+    expect_identical(
+      .rxD$rxNeq[[2]]("a", "b"),
+      paste0("(-", .rxD$rxEq[[2]]("a", "b"), ")")
+    )
+    expect_error(
+      rxode2(
+        "if (DOSE) cl = tcl else cl = tcl*0.8; d/dt(cent) = -cl*cent",
+        calcSens = TRUE
+      ),
+      NA
+    )
+  })
 })
