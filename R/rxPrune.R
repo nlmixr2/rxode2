@@ -210,6 +210,14 @@
     x <- x[[2]]
   }
   if (is.call(x)) {
+    ## 1-(c) and c1*c2 of 0/1 conditions, as rxPrune() writes nested and else
+    ## branches, are 0/1 too, so a second prune leaves them alone (#2002)
+    if (length(x) == 3L && identical(x[[1]], quote(`-`)) && identical(x[[2]], 1)) {
+      return(.rxPruneIsBool(x[[3]]))
+    }
+    if (length(x) == 3L && identical(x[[1]], quote(`*`))) {
+      return(.rxPruneIsBool(x[[2]]) && .rxPruneIsBool(x[[3]]))
+    }
     return(is.name(x[[1]]) && as.character(x[[1]]) %in% .rxPruneBoolOps)
   }
   if (is.logical(x) || is.numeric(x)) {

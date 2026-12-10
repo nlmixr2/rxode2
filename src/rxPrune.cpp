@@ -201,7 +201,20 @@ bool rxPruneIsBool(SEXP x) {
          TYPEOF(CAR(x)) == SYMSXP && strcmp(CHAR(PRINTNAME(CAR(x))), "(") == 0) {
     x = CADR(x);
   }
-  if (TYPEOF(x) == LANGSXP) return rxPruneIsBoolCall(x);
+  if (TYPEOF(x) == LANGSXP) {
+    // 1-(c) and c1*c2 of 0/1 conditions, as rxPrune() writes nested and else
+    // branches, are 0/1 too, so a second prune leaves them alone (#2002)
+    if (Rf_length(x) == 3 && TYPEOF(CAR(x)) == SYMSXP) {
+      const char *h = CHAR(PRINTNAME(CAR(x)));
+      SEXP a = CADR(x), b = CADDR(x);
+      if (strcmp(h, "-") == 0 && TYPEOF(a) == REALSXP && Rf_length(a) == 1 &&
+          REAL(a)[0] == 1.0) {
+        return rxPruneIsBool(b);
+      }
+      if (strcmp(h, "*") == 0) return rxPruneIsBool(a) && rxPruneIsBool(b);
+    }
+    return rxPruneIsBoolCall(x);
+  }
   return rxPruneIsBoolLiteral(x);
 }
 

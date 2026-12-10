@@ -5261,7 +5261,7 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
       if (!is.null(.b) && !is.null(.c) && isTRUE(.b == .c)) {
         return(.b)
       }
-      ## rxPrune() writes if/else as a chain ifelse(1-c, B, ifelse(c, A, x)):
+      ## rxPrune() writes if/else as a chain ifelse(!c, B, ifelse(c, A, x)):
       ## an inner condition equal to the outer one, or its complement, picks
       ## its branch (#2002)
       .n <- .args[[3L]]
@@ -5276,7 +5276,16 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         if (isTRUE(.c1 == .na[[1L]])) {
           return(.rxFunction("ifelse")(.c1, .args[[2L]], .na[[3L]]))
         }
-        if (identical(.rxSEconstNum(list(symengine::expand(.c1 + .na[[1L]]))), 1)) {
+        .not <- function(a, b) {
+          symengine::get_type(a) == "FunctionSymbol" &&
+            symengine::get_name(a) == "rxNot" &&
+            isTRUE(as.list(symengine::get_args(a))[[1L]] == b)
+        }
+        if (
+          .not(.c1, .na[[1L]]) ||
+            .not(.na[[1L]], .c1) ||
+            identical(.rxSEconstNum(list(symengine::expand(.c1 + .na[[1L]]))), 1)
+        ) {
           return(.rxFunction("ifelse")(.c1, .args[[2L]], .na[[2L]]))
         }
       }
