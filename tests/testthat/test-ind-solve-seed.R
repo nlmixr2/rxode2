@@ -12,10 +12,7 @@ rxTest({
     # claimed with setRxSeedFinal(seed0 + nsolve) (98 never did).  indLin and
     # cvodesadj reject a model with an in-model random draw or need an
     # adjoint-expanded one, so this is the only check that reaches them.
-    .src <- file.path("..", "..", "src")
-    skip_if(!dir.exists(.src), "source tree not available (installed package)")
-    .files <- list.files(.src, "\\.(cpp|h)$", full.names = TRUE)
-    skip_if(length(.files) == 0L)
+    .files <- .srcFiles("\\.(cpp|h)$", recursive = FALSE)
     .badSeed <- character(0)
     .unclosed <- character(0)
     for (.f in .files) {
