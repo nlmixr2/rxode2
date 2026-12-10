@@ -23,6 +23,11 @@ rxTest({
     expect_error(rxode2(.cp, calcSens = "cl"), "linToOde")
     expect_error(rxode2(.cp, calcSens = c("v", "ke0")), "linToOde")
     expect_no_error(rxode2(.cp, calcSens = "ke0"))
+    # peripheral1 is a parameter next to a one-compartment linCmt()
+    expect_no_error(rxode2("
+      cp <- linCmt(cl, v)
+      d/dt(eff) <- ke0 * (peripheral1 - eff)
+    ", calcSens = c("cl", "ke0")))
   })
 
   test_that("the same model without sensitivities, and as ODEs with them, still builds", {
