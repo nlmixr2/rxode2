@@ -1558,11 +1558,20 @@ rxTest({
       )
 
       m <- paste(test, collapse = "\n")
-      shouldError <- prop == "0" || (cmt %in% c("peripheral1", "peripheral2") && prop %in% c("dur", "rate"))
+      shouldError <- cmt %in% c("peripheral1", "peripheral2") && prop %in% c("dur", "rate")
 
       if (shouldError) {
         test_that(sprintf("rxS errors in %s parameter in linCmtA()", val), {
           expect_error(rxS(m))
+        })
+      } else if (prop == "0") {
+        # linCmt() compartments take initial amounts: rxS() keeps the amount
+        # as that compartment's initial-condition variable, and no other
+        test_that(sprintf("rxS takes the %s initial amount in linCmtA()", val), {
+          .s <- rxS(m)
+          .ini <- sprintf("rx_%s_ini_0__", cmt)
+          expect_identical(grep("_ini_0__$", ls(.s, all.names = TRUE), value = TRUE), .ini)
+          expect_identical(as.character(get(.ini, envir = .s)), as.character(.s$D1))
         })
       } else {
         test_that(sprintf("rxS processes %s parameter in linCmtA()", val), {
