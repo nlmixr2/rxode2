@@ -1694,8 +1694,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           // the forward groups only the copies of a split dose (splitBolus() targets); any other ss bolus of that time replaces
           // the regimen (the last one wins)
           bool grp = false;
-          if (rx_global.splitBolus != NULL && rx_global.splitBolusN >= 2)
-            for (int k = 0; k < rx_global.splitBolusN; ++k) grp = grp || _cmt + 1 == rx_global.splitBolus[k];
+          if (RX_SPLIT_BOLUS(&rx_global) != NULL && RX_SPLIT_BOLUS_N(&rx_global) >= 2)
+            for (int k = 0; k < RX_SPLIT_BOLUS_N(&rx_global); ++k) grp = grp || _cmt + 1 == RX_SPLIT_BOLUS(&rx_global)[k];
           if (!grp) ssDoses.clear();
           bool had = false;   // (the last ss bolus of a compartment at that time sets its dose)
           for (size_t q = 0; q < ssDoses.size(); ++q) if (ssDoses[q].first == _cmt) { ssDoses[q].second = ssBAmt; had = true; }
