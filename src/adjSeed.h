@@ -1227,8 +1227,9 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   const bool pairs = md.pairs, done = md.done, all = md.all, outCov = md.outCov;
   const int npr = md.npr, nOut = md.nOut;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone
-  if (pairs && A.pairSeedCover && !all) return;
+  // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone (also
+  // for output seeds without pairs, rxode2AdjPairSet(nDir = 0, hess = 2); outCov: the engine applies those)
+  if (A.pairSeedCover && !all && !outCov) return;
   // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
   const int kAll = (pairs || all || outCov) ? kMax : 1;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
