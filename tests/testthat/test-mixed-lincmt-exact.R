@@ -134,6 +134,17 @@ rxTest({
     }),
       "above the linCmt\\(\\) line"
     )
+    # an output-only line reading an amount is not part of dydt either
+    expect_warning(
+      rxode2({
+        v <- v0
+        x <- central / v
+        v <- v * w
+        cp <- linCmt(ka, cl, v)
+        d/dt(eff) <- ke0 * (cp - eff)
+      }),
+      NA
+    )
     # an f() line reading an amount above linCmt() is not part of dydt
     expect_warning(
       rxode2({

@@ -877,6 +877,8 @@ static int linCmtDydtLine(int i) {
 static int linCmtFirstAmountRead(int T) {
   for (int i = 0; i <= T; i++) {
     if (i < T && !linCmtDydtLine(i)) continue;
+    // a line dydt's slice drops (codegenSlice.h) is not evaluated there
+    if (i < T && _cslKeep != NULL && !_cslKeep[i]) continue;
     if (linCmtReadsAmount(sbPm.line[i])) return i;
   }
   return -1;
