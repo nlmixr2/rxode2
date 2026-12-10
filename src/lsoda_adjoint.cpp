@@ -713,6 +713,18 @@ static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int
   case 2: lsAdjRowsInT<2>(st, cA, nT, aC); break;
   case 3: lsAdjRowsInT<3>(st, cA, nT, aC); break;
   case 4: lsAdjRowsInT<4>(st, cA, nT, aC); break;
+  case 5: lsAdjRowsInT<5>(st, cA, nT, aC); break;
+  case 6: lsAdjRowsInT<6>(st, cA, nT, aC); break;
+  case 7: lsAdjRowsInT<7>(st, cA, nT, aC); break;
+  case 8: lsAdjRowsInT<8>(st, cA, nT, aC); break;
+  case 9: lsAdjRowsInT<9>(st, cA, nT, aC); break;
+  case 10: lsAdjRowsInT<10>(st, cA, nT, aC); break;
+  case 11: lsAdjRowsInT<11>(st, cA, nT, aC); break;
+  case 12: lsAdjRowsInT<12>(st, cA, nT, aC); break;
+  case 13: lsAdjRowsInT<13>(st, cA, nT, aC); break;
+  case 14: lsAdjRowsInT<14>(st, cA, nT, aC); break;
+  case 15: lsAdjRowsInT<15>(st, cA, nT, aC); break;
+  case 16: lsAdjRowsInT<16>(st, cA, nT, aC); break;
   default: lsAdjRowsInT<0>(st, cA, nT, aC);
   }
 }
@@ -722,6 +734,18 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
   case 2: lsAdjRowsOutT<2>(st, hPrevEnd, cA, nT); break;
   case 3: lsAdjRowsOutT<3>(st, hPrevEnd, cA, nT); break;
   case 4: lsAdjRowsOutT<4>(st, hPrevEnd, cA, nT); break;
+  case 5: lsAdjRowsOutT<5>(st, hPrevEnd, cA, nT); break;
+  case 6: lsAdjRowsOutT<6>(st, hPrevEnd, cA, nT); break;
+  case 7: lsAdjRowsOutT<7>(st, hPrevEnd, cA, nT); break;
+  case 8: lsAdjRowsOutT<8>(st, hPrevEnd, cA, nT); break;
+  case 9: lsAdjRowsOutT<9>(st, hPrevEnd, cA, nT); break;
+  case 10: lsAdjRowsOutT<10>(st, hPrevEnd, cA, nT); break;
+  case 11: lsAdjRowsOutT<11>(st, hPrevEnd, cA, nT); break;
+  case 12: lsAdjRowsOutT<12>(st, hPrevEnd, cA, nT); break;
+  case 13: lsAdjRowsOutT<13>(st, hPrevEnd, cA, nT); break;
+  case 14: lsAdjRowsOutT<14>(st, hPrevEnd, cA, nT); break;
+  case 15: lsAdjRowsOutT<15>(st, hPrevEnd, cA, nT); break;
+  case 16: lsAdjRowsOutT<16>(st, hPrevEnd, cA, nT); break;
   default: lsAdjRowsOutT<0>(st, hPrevEnd, cA, nT);
   }
 }
