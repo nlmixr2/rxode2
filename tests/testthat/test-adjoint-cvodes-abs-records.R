@@ -71,6 +71,12 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     for (.n in names(.c)) {
       .expectFd(.two, .c[[.n]], .p2)
     }
+    # an off record pushed by the model (evid_())
+    .expectFd(
+      paste0(.two, "\nif (t < 1e-8) evid_(3, 2, 0, -periph, 0, 0, 0, 0)"),
+      et(amt = 100, cmt = "central") |> et(c(0.5, 1, 2, 4, 6)),
+      .p2
+    )
   })
 
   test_that("cvodesadj and abs: a dose history that changes between records", {

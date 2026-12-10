@@ -224,6 +224,20 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               if (*(ind->rc) < 0) localBadSolve = 1;
               xp = ind->extraDoseNewXout;
             }
+            if (!localBadSolve && abAdjActive) {
+              // a pushed compartment-off record: the backward reconstructs the
+              // events from the event table only, so it would miss its costate
+              // cut (an error, not a wrong adjoint)
+              int _wx, _cx, _w100x, _wIx, _w0x;
+              getWh(ind->extraDoseEvid[ind->extraDoseTimeIdx[ind->idxExtra]], &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+              if (_w0x == EVID0_OFF) {
+                rxErrSetExt(ind, rxExtErrAdjRecord);
+                if (ind->rc[0] == 0) ind->rc[0] = -2021;
+                localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+              }
+            }
             if (!localBadSolve) {
               rxApplyNextExtraDose(ind, neq, yp, xout);
               istate = 1;
