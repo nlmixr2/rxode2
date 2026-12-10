@@ -1393,7 +1393,8 @@ extern "C" SEXP _rxode2_rxAdjJacSetModel(SEXP trans, SEXP nS, SEXP row, SEXP col
 extern "C" SEXP _rxode2_rxAdjJac2SetModel(SEXP val, SEXP h2, SEXP dim) {
   if (Rf_length(dim) < 4) (Rf_error)("the second-derivative block needs 4 dimensions");
   if (Rf_length(val) && (size_t)Rf_length(val) != rk4sAdj().jacRow.size())
-    (Rf_error)("`jac$val` needs one entry per Jacobian entry (%d), not %d", (int)rk4sAdj().jacRow.size(), Rf_length(val));
+    (Rf_error)("`jac$val` needs one entry per Jacobian entry (%d), not %d", (int)rk4sAdj().jacRow.size(),
+               Rf_length(val));
   if (Rf_length(h2) % 4 != 0) (Rf_error)("the second-derivative block needs 4 integers per entry");
   const int *d = INTEGER(dim);
   rxode2AdjJac2Set(Rf_length(val) ? INTEGER(val) : NULL, Rf_length(h2) / 4, Rf_length(h2) ? INTEGER(h2) : NULL, d[0], d[1], d[2], d[3]);
@@ -1412,8 +1413,8 @@ static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr
 #define RXADJ_NINFO 8
 static std::vector<double> _rxAdjKFixInfo;
 static inline double *rxAdjKFixInfoRow(int cSub) { return (cSub >= 0 && (size_t)(cSub + 1) * RXADJ_NINFO <= _rxAdjKFixInfo.size()) ? &_rxAdjKFixInfo[(size_t)cSub * RXADJ_NINFO] : NULL; }
-static std::vector<double> _rxAdjKFixPairK;
-static bool _rxAdjKFixSeedBad = false;   // output seeds were given but not at a usable size   // pair rows by (pass set, subject) of the passes with pairSet = -2
+static std::vector<double> _rxAdjKFixPairK;   // pair rows by (pass set, subject) of the passes with pairSet = -2
+static bool _rxAdjKFixSeedBad = false;   // output seeds were given but not at a usable size
 // keep subject cSub's results of pass p0 (gradients, pair terms)
 static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
                            const double *pairOut, int np, int nsub) {
@@ -1434,7 +1435,9 @@ static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, cons
 static int rxAdjKFixCopySeed(int off, int nObs, double *outSeed) {
   if (_rxAdjKFixSeed.empty()) return 0;
   if (_rxAdjKFixNOut != rk4sAdj().pairNOut) return -1;
-  std::copy(_rxAdjKFixSeed.data() + (size_t)off * _rxAdjKFixNOut, _rxAdjKFixSeed.data() + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
+  // data() + n, not &v[n]: the last subject's end offset equals size(), which operator[] rejects under _GLIBCXX_ASSERTIONS
+  const double *seed = _rxAdjKFixSeed.data();
+  std::copy(seed + (size_t)off * _rxAdjKFixNOut, seed + (size_t)(off + nObs) * _rxAdjKFixNOut, outSeed);
   return 0;
 }
 // pass's K cover sets of the subject rows [off, off + nObs) into cover (set-major)
