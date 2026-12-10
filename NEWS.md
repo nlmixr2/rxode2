@@ -3,6 +3,16 @@
 ## New features
 
 - Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
+
+- `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
+  solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
+  block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
+  original states serve every sensitivity block (also the blocks `sensPrune`
+  shortens), instead of a dense `(n (1 + m))^2` one.  The right-hand side keeps
+  every coupling, so solutions agree within the solver tolerance; only the
+  corrector work changes (fewer right-hand side calls and a much smaller
+  factorization, more steps on small stiff systems).
+
 - `etTrans()` records the mean and standard deviation of the observations per
   subject, overall and per endpoint (computed by Welford's method while the
   dataset is built), and the new developer function `rxSparseRich()` uses them
@@ -40,6 +50,7 @@
   them out of the per-origin dose reads (`linCmtB()` `which1 = -9`/`-10`) and
   gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
 - Discrete adjoint, one seeded backward sweep: every `s` method (`dop853s`, `rk4s`, `dop5s`, `ros4s`, `radauiia5s`, the composite, `liblsodaadj`) can carry several sets of observation weights through a single backward pass (`rxSolveAdjointSeeded()`, `.rxAdjointSeeded(passes = , method = )`), where the per-observation interface does one sweep per observation.  Existing entry points and results are unchanged.
+- `liblsodaadj` seeded reversal on small blocks (`.rxAdjointSeeded(method = "liblsodaadj", jac = )`): one call of a Jacobian companion per recorded step (`.rxAdjointExpand()$jacComp`) replaces the dense evaluation, and the step's transpose runs over the diagonal blocks of the Jacobian's pattern, each cover set carrying only its nonzero states.  The transpose is corrected for steps on which liblsoda's corrector was converged only in a norm that ignores an unresolved fast mode: such a step is transposed as the corrector passes liblsoda executed (recorded through two small hooks in the bundled solver, inactive unless a seeded `liblsodaadj` solve records), every other step by the implicit step equation.  A seeded `liblsodaadj` solve always reverses liblsoda's own steps; it no longer substitutes `dop853s` for a subject with unstable Adams steps (the per-observation interface keeps that fallback).  `check = list(tan, par)` verifies a subject against the forward tangents of the same solve; a subject that fails comes back with `NA` gradients (`ok = 0`) and a warning, so the caller uses the forward sensitivities.  Without `check` (the default, also for `rxSolveAdjointSeeded()`) a subject whose reversal needs the check (steps transposed as executed with `h J_cc` below -100) cannot be verified and is returned the same way, with one warning; `check = FALSE` returns the unverified values (info flag 2).  Subjects without such steps are unaffected.  `.rxAdjointSeeded()` returns per-subject `info` for `liblsodaadj`.  The pointer table of `rxode2Ptr()` gains one entry at the end (`rxode2AdjJacSet`).  `RX_LSADJ_SELFCHECK` is the one debugging switch.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -1025,6 +1036,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations with `nStud > 1` now simulate every study afresh; the
+  later studies reused the first study's event records, so they simulated too
+  few events and reported the first study's event times (#2210).
 - A `simeta()` called again while a subject is initialized (a rejection
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first

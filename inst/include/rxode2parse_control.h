@@ -160,6 +160,7 @@
 #define Rxc_checkModeledRateDur 156
 #define Rxc_addlDropPastObs 157
 #define Rxc_compileCores 158
+#define Rxc_lsodaSensBlock 159
 #define RxMv_params 0
 #define RxMv_lhs 1
 #define RxMv_state 2

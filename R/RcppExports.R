@@ -1288,6 +1288,22 @@ rxMemoryCrossComponents_ <- function(nsub, nsim, nCross) {
     .Call(`_rxode2_rxMemoryCrossComponents_`, nsub, nsim, nCross)
 }
 
+#' Report the bytes of the per-subject tte() record copies
+#'
+#' Each simulated subject keeps its original records and solves on a working
+#' copy (\code{rxTteOwnRecords()} in \code{src/tte.cpp}): \code{dv} and
+#' \code{all_times} twice each, and \code{evid} twice plus one guard element.
+#' Zero unless a tte() simulation is configured.
+#'
+#' @param nsub Subjects of one simulation.
+#' @param nsim Simulations.
+#' @param nallTotal Records of one simulation, all subjects.
+#' @return Named numeric vector with \code{tteRecords} bytes.
+#' @noRd
+rxMemoryTteComponents_ <- function(nsub, nsim, nallTotal) {
+    .Call(`_rxode2_rxMemoryTteComponents_`, nsub, nsim, nallTotal)
+}
+
 #' Report the bytes of the subject-level values region of gsolve
 #'
 #' The values of the model lines computed once per subject (#1726) take
