@@ -2,6 +2,14 @@
 
 ## New features
 
+- `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
+  solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
+  block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
+  original states serve every sensitivity block (also the blocks `sensPrune`
+  shortens), instead of a dense `(n (1 + m))^2` one.  The right-hand side keeps
+  every coupling, so solutions agree within the solver tolerance; only the
+  corrector work changes (fewer right-hand side calls and a much smaller
+  factorization, more steps on small stiff systems).
 - `etTrans()` records the mean and standard deviation of the observations per
   subject, overall and per endpoint (computed by Welford's method while the
   dataset is built), and the new developer function `rxSparseRich()` uses them
@@ -1025,6 +1033,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `tte()` simulations with `nStud > 1` now simulate every study afresh; the
+  later studies reused the first study's event records, so they simulated too
+  few events and reported the first study's event times (#2210).
 - A `simeta()` called again while a subject is initialized (a rejection
   loop) now draws new ETAs in a model with ODEs; it used to read the same
   pre-generated row every time, so the loop could not leave it.  The first
