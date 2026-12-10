@@ -10676,7 +10676,7 @@ static double *rxPeerLhsBuf(int n) {
   static thread_local double *buf = NULL;
   static thread_local int bufN = 0;
   if (n > bufN) {
-    buf = (double*) calloc((size_t)n, sizeof(double));
+    buf = (double*) rxMemCalloc(fixed, (size_t)n, sizeof(double));
     bufN = buf == NULL ? 0 : n;
   }
   return buf;
@@ -10697,6 +10697,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   double *prevLhsRow = ind->lhs;
   double *prevLhsTls = rxPeerLhsTls;
   static thread_local rx_fn_pointers tab;
+  bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     tab = rx->fns;
     if (peer->fns.f != NULL) tab.f = peer->fns.f;
@@ -10708,7 +10709,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
     rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
     if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
       double *w = rxPeerLhsBuf(peer->nlhs);
-      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; }
+      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; } else noRow = true;
     } else {
       rxPeerLhsTls = NULL;
     }
@@ -10718,7 +10719,12 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
     rxPeerLhsTls = NULL;
   }
   ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
-  ind_solve_swap(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  if (noRow) {
+    ind->rc[0] = -2019;
+    rx->op->badSolve = 1;
+  } else {
+    ind_solve_swap(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  }
   rxPeerFnsTls = prevTab;
   rxCalcLhsSwap = prevLhs;
   rxPeerLhsTls = prevLhsTls;
