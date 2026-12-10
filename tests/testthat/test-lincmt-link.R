@@ -121,7 +121,9 @@ rxTest({
       expect_identical(.info$linked, 0L)
       expect_match(.info$error, .info$linkedVersion, fixed = TRUE)
       expect_match(.info$error, paste0("needs rxode2lincmt >= ", .info$neededVersion), fixed = TRUE)
-      expect_match(.info$error, "level 0 and 1 is needed", fixed = TRUE)
+      expect_match(.info$error, "level 0 (reading it failed: ", fixed = TRUE)
+      expect_match(.info$error, ".rxode2lincmtCapability", fixed = TRUE)
+      expect_match(.info$error, "and 1 is needed", fixed = TRUE)
       expect_error(rxSolve(.capMod, .capPars, .capEv), "is linked, but this rxode2 needs rxode2lincmt >=", fixed = TRUE)
       # a model without linCmt() does not use the kernels
       expect_equal(rxSolve(.capOde, .capPars, .capEv), .odeRef)
@@ -161,17 +163,19 @@ rxTest({
   test_that("anything but a positive integer level counts as level 0", {
     withr::defer(.iniRxode2lincmtCapability())
     for (.bad in list(NULL, NA_integer_, 0L, -1L, 2, "2", c(2L, 3L), integer())) {
-      .Call(`_rxode2_iniRxode2lincmtCapability`, .bad, NA_character_)
+      .Call(`_rxode2_iniRxode2lincmtCapability`, .bad, NA_character_, NA_character_)
       .info <- .capInfo()
       expect_identical(.info$linked, 0L, info = deparse(.bad))
       expect_identical(.info$linkedVersion, "unknown", info = deparse(.bad))
       expect_match(.info$error, "rxode2lincmt unknown is linked", fixed = TRUE, info = deparse(.bad))
+      expect_identical(.info$note, "", info = deparse(.bad))
+      expect_false(grepl("reading it failed", .info$error, fixed = TRUE), info = deparse(.bad))
     }
-    .Call(`_rxode2_iniRxode2lincmtCapability`, 0L, "0.1.1")
+    .Call(`_rxode2_iniRxode2lincmtCapability`, 0L, "0.1.1", "")
     expect_match(.capInfo()$error, "rxode2lincmt 0.1.1 is linked", fixed = TRUE)
     # the needed level and anything above it
     for (.ok in c(.capInfo()$needed, .capInfo()$needed + 1L, 99L)) {
-      .Call(`_rxode2_iniRxode2lincmtCapability`, .ok, "9.9.9")
+      .Call(`_rxode2_iniRxode2lincmtCapability`, .ok, "9.9.9", "")
       expect_true(is.na(.capInfo()$error), info = .ok)
     }
   })
@@ -179,9 +183,12 @@ rxTest({
   test_that("an error from the live call counts as level 0 and fails nothing", {
     withr::defer(.iniRxode2lincmtCapability())
     local_mocked_bindings(.rxode2lincmtCapability = function() stop("not available"), .package = "rxode2lincmt")
-    expect_identical(.rxode2lincmtCapabilityLive(), 0L)
+    expect_identical(.rxode2lincmtCapabilityLive(), list(level = 0L, note = "not available"))
     expect_no_error(.linkAll())
     expect_identical(.capInfo()$linked, 0L)
+    expect_identical(.capInfo()$note, "not available")
     expect_match(.capInfo()$error, "needs rxode2lincmt >=", fixed = TRUE)
+    expect_match(.capInfo()$error, "level 0 (reading it failed: not available) and 1 is needed", fixed = TRUE)
+    expect_error(rxSolve(.capMod, .capPars, .capEv), "reading it failed: not available", fixed = TRUE)
   })
 })

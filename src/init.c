@@ -554,7 +554,7 @@ SEXP _rxode2_iniDparserPtr(SEXP ptr);
 SEXP _rxode2_iniRxode2lincmtPtrs(SEXP p);
 SEXP _rxode2_rxode2lincmtHost(void);
 SEXP _rxode2_rxode2lincmtLinked(void);
-SEXP _rxode2_iniRxode2lincmtCapability(SEXP cap, SEXP ver);
+SEXP _rxode2_iniRxode2lincmtCapability(SEXP cap, SEXP ver, SEXP note);
 SEXP _rxode2_rxode2lincmtCapabilityInfo(void);
 
 
@@ -1159,7 +1159,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_iniRxode2lincmtPtrs", (DL_FUNC) &_rxode2_iniRxode2lincmtPtrs, 1},
     {"_rxode2_rxode2lincmtHost", (DL_FUNC) &_rxode2_rxode2lincmtHost, 0},
     {"_rxode2_rxode2lincmtLinked", (DL_FUNC) &_rxode2_rxode2lincmtLinked, 0},
-    {"_rxode2_iniRxode2lincmtCapability", (DL_FUNC) &_rxode2_iniRxode2lincmtCapability, 2},
+    {"_rxode2_iniRxode2lincmtCapability", (DL_FUNC) &_rxode2_iniRxode2lincmtCapability, 3},
     {"_rxode2_rxode2lincmtCapabilityInfo", (DL_FUNC) &_rxode2_rxode2lincmtCapabilityInfo, 0},
     {"_rxode2_rxode2parseSetRstudio", (DL_FUNC) &_rxode2_rxode2parseSetRstudio, 1},
     {"_rxode2_rxQs", (DL_FUNC) &_rxode2_rxQs, 1},

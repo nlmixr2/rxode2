@@ -165,20 +165,26 @@
   .iniRxode2lincmtCapability()
 }
 
-# The capability level the linked rxode2lincmt offers.  A build before the
-# number existed has no such function, which counts as 0, and so does any error
-# reading it: a load never fails here, the solve of a linCmt() model does.
+# The capability level the linked rxode2lincmt offers, and the error text when
+# reading it failed.  A build before the number existed has no such function,
+# which counts as 0, and so does any other error reading it: a load never fails
+# here, the solve of a linCmt() model does, with the text in its message.
 .rxode2lincmtCapabilityLive <- function() {
-  tryCatch(rxode2lincmt::.rxode2lincmtCapability(), error = function(e) 0L)
+  tryCatch(
+    list(level = rxode2lincmt::.rxode2lincmtCapability(), note = ""),
+    error = function(e) list(level = 0L, note = conditionMessage(e))
+  )
 }
 
 # Records what is linked; the solve of a linCmt() model checks it against what
 # this rxode2 needs (rxLcCapabilityError in src/rxode2lincmtLink.cpp).
 .iniRxode2lincmtCapability <- function() {
+  .live <- .rxode2lincmtCapabilityLive()
   invisible(.Call(
     `_rxode2_iniRxode2lincmtCapability`,
-    .rxode2lincmtCapabilityLive(),
-    getNamespaceVersion("rxode2lincmt")[[1L]]
+    .live$level,
+    getNamespaceVersion("rxode2lincmt")[[1L]],
+    .live$note
   ))
 }
 
