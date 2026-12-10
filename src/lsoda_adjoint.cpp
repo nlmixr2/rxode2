@@ -476,6 +476,7 @@ struct lsAdjSp {
   // the inverses of the diagonal blocks of (I - hl J)^T; false: singular
   bool factor(double hl_) {
     hl = hl_;
+    bool ok = true;   // a singular block does not stop the rest: solve() reads every block's inverse
     const double *Jv = J();
     for (size_t bi = 0; bi < blk.size(); ++bi) {
       const Blk &B = blk[bi];
@@ -494,9 +495,9 @@ struct lsAdjSp {
       for (int i = 0; i < m * m; ++i) M[i] = 0.0;
       for (int i = 0; i < m; ++i) M[i * m + i] = 1.0;
       for (int e = B.d0; e < B.d1; ++e) M[dg[e].a * m + dg[e].b] -= hl * Jv[dg[e].k];
-      if (!inv(M, fac[bi], m)) return false;
+      if (!inv(M, fac[bi], m)) ok = false;
     }
-    return true;
+    return ok;
   }
   // w = (I - hl J)^-T a over the blocks bk (in solve order; a and w are zero elsewhere)
   void solve(const double *a, double *w, const std::vector<int> &bk) {
@@ -1155,10 +1156,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   std::vector<std::vector<double> > ePrev, eNow; std::vector<int> ePrevAt, eNowAt;
   int kPrev = 0; long execPrev = -1;
   const std::vector<int> *knRows = NULL; const double *knWsrc = NULL; int knSetNow = -1;
+  // h J_cc of the prepared step (the companion's entries, else the dense J)
+  auto hJcc = [&](size_t n, int c) -> double {
+    if (sp.on) return (c < sp.nB && sp.diagK[c] >= 0) ? LSs[n].h * sp.J()[sp.diagK[c]] : 0.0;
+    return LSs[n].h * fx[c * nBase + c];
+  };
   auto stepPrep = [&](size_t n) {
     const lsAdjStep &st = LSs[n];
     lsUns.clear();
-    const double aLim = lsAdjStabLimit(st.nq, st.el);
     if (sp.on) {   // one companion call, the block inverses; the dense lhs only for a modeled infusion's duals
       if (snapUse && sp.snOk[n] && prK.empty()) sp.snapLoad(n, st.h * st.el[1]);
       else {
@@ -1166,22 +1171,23 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (!sp.factor(st.h * st.el[1])) spBad = true;
         else if (snapUse) sp.snapSave(n);
       }
-      if (R_FINITE(aLim)) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0 && st.h * sp.J()[sp.diagK[c]] < -aLim) lsUns.push_back(c);
-      if (lsMode == 0 && st.meth == 1) {   // an Adams step (BDF damps what it does not resolve): a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of its scalar step above P1)
-        for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) {
-          const double x = st.h * sp.J()[sp.diagK[c]];
-          if (x < -lsP0 && std::find(lsUns.begin(), lsUns.end(), c) == lsUns.end() && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(c);
-        }
-      }
       const lsAdjSeg &Sw = LSg[st.seg];
       if ((op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) || (op->adjDfOff >= 0 && !Sw.infDfMult.empty()))
         evalJ(st.tn, st.y.data(), &fx, &fp);
-      return;
+    } else {
+      evalJ(st.tn, st.y.data(), &fx, &fp);
+      for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
+      if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
     }
-    evalJ(st.tn, st.y.data(), &fx, &fp);
-    if (R_FINITE(aLim)) for (int c = 0; c < nBase; ++c) if (st.h * fx[c * nBase + c] < -aLim) lsUns.push_back(c);
-    for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
-    if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
+    // the same rule on both paths: past the formula's stability limit, or (an Adams step; BDF damps what it does
+    // not resolve) a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of
+    // its scalar step above P1)
+    const double aLim = lsAdjStabLimit(st.nq, st.el);
+    for (int c = 0; c < nBase; ++c) {
+      const double x = hJcc(n, c);
+      if (R_FINITE(aLim) && x < -aLim) lsUns.push_back(c);
+      else if (lsMode == 0 && st.meth == 1 && x < -lsP0 && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(c);
+    }
   };
   // transpose of the prepared step n on the Nordsieck costate lamFlat, its parameter quadrature into mu
   // In place on the Nordsieck costate of the set's nonzero states: lam holds the rows 0 .. maxRows + 1 of width na,
@@ -1853,7 +1859,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (!prK.empty()) { pr.setW(LSs[(size_t)n].y.data()); prShared = nSet > 1; if (prShared) pr.fillG(sp.H2()); }
             if (ruleExec((long)n)) {
               curP = -1; ++nExec;
-              if (sp.on) for (int c = 0; c < sp.nB; ++c) if (sp.diagK[c] >= 0) lsXexMin = std::min(lsXexMin, LSs[n].h * sp.J()[sp.diagK[c]]);
+              for (int c = 0; c < nBase; ++c) lsXexMin = std::min(lsXexMin, hJcc((size_t)n, c));
               for (int k = 0; k < nSet; ++k) expand(k);
               if (keep) {
                 eNowAt[(size_t)n] = (int)eNow.size(); eNow.emplace_back();

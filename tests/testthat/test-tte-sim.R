@@ -23,6 +23,66 @@ rxTest({
     expect_equal(length(.ev) / 1000, 1 - exp(-3), tolerance = 0.05)
   })
 
+  test_that("tte() simulates every study of nStud > 1 afresh (#2210)", {
+    f <- function() {
+      ini({
+        lh <- log(0.05)
+        eta.h ~ 0.01
+      })
+      model({
+        haz <- exp(lh + eta.h)
+        ev ~ tte(haz, maxEventNumber = 1)
+      })
+    }
+    .d <- et(c(0, 20)) |> et(id = 1:400)
+    .s <- withr::with_seed(11, as.data.frame(rxSolve(f(), .d, nStud = 3, cores = 2)))
+    # every study: P(event by 20) = 1 - exp(-1), and the event-free subjects
+    # end on a censoring row only
+    for (.k in 1:3) {
+      .sk <- .s[.s$sim.id == .k, ]
+      .ev <- .sk[.sk$sim == 1, ]
+      expect_true(all(.ev$time < 20))
+      expect_equal(nrow(.ev) / 400, 1 - exp(-1), tolerance = 0.12)
+    }
+    # the studies draw different event times
+    .t1 <- .s$time[.s$sim.id == 1 & .s$sim == 1 & .s$id == 1]
+    .t2 <- .s$time[.s$sim.id == 2 & .s$sim == 1 & .s$id == 1]
+    expect_false(isTRUE(all.equal(.t1, .t2)))
+    # identical for one or several threads
+    .s1 <- withr::with_seed(11, as.data.frame(rxSolve(f(), .d, nStud = 3, cores = 1)))
+    expect_equal(.s1$time, .s$time)
+    expect_equal(.s1$sim, .s$sim)
+  })
+
+  test_that(".rxTteSimSolve() simulates a ui with its compiled model (#2210)", {
+    f <- function() {
+      ini({
+        lh <- log(0.05)
+        eta.h ~ 0.01
+      })
+      model({
+        haz <- exp(lh + eta.h)
+        ev ~ tte(haz, maxEventNumber = 1)
+      })
+    }
+    .ui <- f()
+    .m <- .ui$simulationModel
+    .d <- et(c(0, 20)) |> et(id = 1:200)
+    .s <- withr::with_seed(
+      5,
+      as.data.frame(.rxTteSimSolve(
+        .ui,
+        list(.m, params = c(lh = log(0.05)), events = .d, omega = lotri::lotri(eta.h ~ 0.01), nStud = 2)
+      ))
+    )
+    for (.k in 1:2) {
+      .ev <- .s[.s$sim.id == .k & .s$sim == 1, ]
+      expect_equal(nrow(.ev) / 200, 1 - exp(-1), tolerance = 0.15)
+    }
+    # the configuration does not outlive the solve
+    expect_equal(nrow(as.data.frame(rxSolve(.m, params = c(lh = log(0.05), eta.h = 0), events = .d))), 400L)
+  })
+
   test_that("tte() event times invert the cumulative hazard", {
     f <- function() {
       ini({
