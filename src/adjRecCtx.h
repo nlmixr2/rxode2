@@ -1,0 +1,86 @@
+// The record state the right-hand side reads between records -- the
+// compartments' on flags and the dose history of tad(), tlast(), tafd(),
+// podo(), dose() and dosenum() -- kept for the adjoint drivers whose backward
+// pass evaluates the model on a recording (cvodesadj, abs), so each recorded
+// piece is evaluated with the state the forward integrated it with, not the
+// end-of-solve state.
+//
+// #included into par_solve.cpp (through cvodes_adjoint.cpp / ab_adjoint.cpp).
+#ifndef RXODE2_ADJRECCTX_H
+#define RXODE2_ADJRECCTX_H
+
+struct rxAdjRecCtx {
+  int nc = 0;                       // compartments (on flags, per-compartment history)
+  size_t len = 0;                   // doubles per snapshot
+  std::vector<double> v;            // snapshot k: nc on flags, tlast, tfirst, curDose, dosenum, tlastS, tfirstS, curDoseS
+  std::vector<double> end;          // the end-of-solve state, put back by restore()
+  int cur = -1;                     // the snapshot on the subject (-1: its own state)
+  bool anyOff = false;              // some snapshot has a compartment off
+  rx_solving_options_ind *ind = NULL;
+
+  bool on() const { return ind != NULL; }
+  void init(rx_solving_options_ind *ind_, rx_solving_options *op) {
+    v.clear(); end.clear(); cur = -1; anyOff = false; ind = NULL;
+    nc = op->neq + op->extraCmt;
+    if (nc <= 0 || ind_->on == NULL || ind_->tlastS == NULL) return;
+    ind = ind_;
+    len = (size_t)nc + 4 + 3 * (size_t)nc;
+  }
+  void get(double *o) const {
+    for (int i = 0; i < nc; ++i) o[i] = ind->on[i] ? 1.0 : 0.0;
+    double *d = o + nc;
+    d[0] = ind->tlast; d[1] = ind->tfirst; d[2] = ind->curDose; d[3] = (double)ind->dosenum;
+    std::copy(ind->tlastS, ind->tlastS + nc, d + 4);
+    std::copy(ind->tfirstS, ind->tfirstS + nc, d + 4 + nc);
+    std::copy(ind->curDoseS, ind->curDoseS + nc, d + 4 + 2 * nc);
+  }
+  void set(const double *o) {
+    for (int i = 0; i < nc; ++i) ind->on[i] = o[i] != 0.0;
+    const double *d = o + nc;
+    ind->tlast = d[0]; ind->tfirst = d[1]; ind->curDose = d[2]; ind->dosenum = (int)d[3];
+    std::copy(d + 4, d + 4 + nc, ind->tlastS);
+    std::copy(d + 4 + nc, d + 4 + 2 * nc, ind->tfirstS);
+    std::copy(d + 4 + 2 * nc, d + 4 + 3 * nc, ind->curDoseS);
+  }
+  // the snapshot of the subject's current state: the last one when nothing changed since
+  int snap() {
+    if (ind == NULL) return 0;
+    std::vector<double> c(len);
+    get(c.data());
+    const size_t n = v.size() / len;
+    auto same = [](double a, double b) { return a == b || (ISNA(a) && ISNA(b)); };
+    if (n > 0 && std::equal(c.begin(), c.end(), v.begin() + (n - 1) * len, same)) return (int)n - 1;
+    for (int i = 0; i < nc; ++i) if (c[i] == 0.0) anyOff = true;
+    v.insert(v.end(), c.begin(), c.end());
+    return (int)n;
+  }
+  // put snapshot k on the subject (the first call keeps the end state for restore())
+  void apply(int k) {
+    if (ind == NULL || k == cur || k < 0 || (size_t)(k + 1) * len > v.size()) return;
+    if (cur < 0) { rxMemResize(adjointSweep, end, len); get(end.data()); }
+    set(&v[(size_t)k * len]);
+    cur = k;
+  }
+  void restore() {
+    if (ind == NULL || cur < 0) return;
+    set(end.data());
+    cur = -1;
+  }
+  // compartment c is off in snapshot k
+  bool off(int k, int c) const {
+    if (ind == NULL || !anyOff || k < 0 || c >= nc || (size_t)(k + 1) * len > v.size()) return false;
+    return v[(size_t)k * len + c] == 0.0;
+  }
+  // zero the rows and columns of the compartments off in snapshot k: fx (nb x nb, row-major), fp (nb x np)
+  void zeroOff(int k, int nb, int np, double *fx, double *fp) const {
+    if (ind == NULL || !anyOff) return;
+    for (int c = 0; c < nb; ++c) {
+      if (!off(k, c)) continue;
+      for (int j = 0; j < nb; ++j) { fx[c * nb + j] = 0.0; fx[j * nb + c] = 0.0; }
+      if (fp != NULL) for (int p = 0; p < np; ++p) fp[c * np + p] = 0.0;
+    }
+  }
+  ~rxAdjRecCtx() { restore(); }
+};
+
+#endif // RXODE2_ADJRECCTX_H

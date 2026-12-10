@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "odeinter.h"
+#include "adjRecCtx.h"
 
 #include <array>
 
@@ -33,8 +34,10 @@ static const double ab_coef[8][8] = {
 // these and runs the exact reverse-mode transpose.  Recompute J/F_p in the backward
 // from the recorded y via calc_lhs (RK4 stages are recomputed, not recorded).
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
-struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; };
+// cx: the snapshot of the on flags and dose history the call was integrated with
+struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; int cx = 0; };
 static thread_local bool                  abAdjActive = false;
+static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
@@ -155,6 +158,10 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
     _c.order = order; _c.t0 = xp; _c.t1 = t;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
+    if (abAdjCx != NULL) {                           // no record falls inside a call
+      if (!abAdjCx->on()) abAdjCx->init(ind, op);
+      _c.cx = abAdjCx->snap();
+    }
     abAdjCalls.push_back(std::move(_c));
   }
 
@@ -237,6 +244,18 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
           if (*(ind->rc) < 0) localBadSolve = 1;
         }
         xp = xout;
+      }
+    }
+    // a compartment-off record that moves with a modeled lag time: its
+    // transversality is not reversed (an error, not a wrong adjoint)
+    if (!localBadSolve && abAdjActive && op->adjDlagOff >= 0 && isDose(getEvid(ind, ind->ix[i]))) {
+      int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+      if (_w0x == EVID0_OFF) {
+        rxErrSetExt(ind, rxExtErrAdjRecord);
+        if (ind->rc[0] == 0) ind->rc[0] = -2021;
+        localBadSolve = 1;
+#pragma omp atomic write
+        op->badSolve = 1;
       }
     }
     if (!localBadSolve){

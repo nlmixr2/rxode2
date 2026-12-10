@@ -15,7 +15,9 @@
 // carried, and rxSolve() refuses them for abs.
 //
 // Observations land on call ends (no interpolation).  y0 is p-independent, so
-// there is no t0 quadrature term.
+// there is no t0 quadrature term.  Each call is reversed with the on flags and
+// dose history it was integrated with (adjRecCtx.h); a compartment-off record
+// sets the costate of its compartment to 0.
 #ifdef IN_PAR_SOLVE
 
 extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neqUnused,
@@ -29,10 +31,11 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
 
   // ---- forward: run the ordinary AB solve, recording each call's steps -----------
   abAdjSteps.clear(); abAdjCalls.clear(); abAdjNbase = nBase;
-  abAdjActive = true;
+  rxAdjRecCtx cx;   // the record state of each call; initialized once iniSubject() has set ind up
+  abAdjActive = true; abAdjCx = &cx;
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
   ind_ab_0(rx, op, solveid, neqF, c_dydt, u_inis);
-  abAdjActive = false;
+  abAdjActive = false; abAdjCx = NULL;
   // this subject's failure, not op->badSolve, which any subject's sets
   if (ind->rc[0] < 0 || ind->err != 0) return;
   if (abAdjCalls.empty()) {             // no step taken: still at the initial conditions
@@ -58,7 +61,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       if (!isDose(e)) continue;
       int _wh, _cmt, _wh100, _whI, _wh0; getWh(e, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
       if (_cmt < 0 || _cmt >= nBase) continue;
-      if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
+      if (_wh0 == EVID0_OFF) {
+        ev.push_back({11, _cmt, 0.0});
+      } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
         abJump _j = {_whI == EVIDF_REPLACE ? 5 : 6, _cmt, 0.0};
         _j.raw = getDose(ind, ind->ix[i]);
         if (_j.type == 6) {
@@ -87,8 +92,10 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   for (size_t c = 0; c < nCalls; ++c) {
     const abRecCall &C = abAdjCalls[c];
     callY[c] = C.stepEnd > C.stepBegin ? abAdjSteps[C.stepBegin].y.data() : zeroY.data();
+    cx.apply(C.cx);   // a modeled f() reads the record state after the events
     callEv[c] = abEventsAt(C.t0, ind->n_all_times, c >= 1, callY[c]);
   }
+  cx.restore();
 
   double *lhs = ind->lhs;
   std::vector<double> A(eff, 0.0), Aw(eff, 0.0);
@@ -96,11 +103,20 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   std::vector<double> k1(eff), k2(eff), k3(eff), k4(eff);
   int neqA[2]; neqA[0] = eff; neqA[1] = cSub;
 
-  // fx = df_i/dy_j (row-major i*nBase+j), fp = df_i/dp (i*np+p), at (t, base state yb).
+  // fx = df_i/dy_j (row-major i*nBase+j), fp = df_i/dp (i*np+p), at (t, base state yb),
+  // with the record state put on the subject (cxK); an off compartment's rows and columns are 0
+  int cxK = -1;
   auto abEval = [&](double t, const double *yb, const double **fx, const double **fp) {
     for (int i = 0; i < eff; ++i) A[i] = 0.0;
     for (int i = 0; i < nBase; ++i) A[i] = yb[i];
-    calc_lhs(cSub, t, A.data(), lhs); *fx = &lhs[fxOff]; *fp = &lhs[fpOff];
+    calc_lhs(cSub, t, A.data(), lhs);
+    if (cxK >= 0) cx.zeroOff(cxK, nBase, np, &lhs[fxOff], &lhs[fpOff]);
+    *fx = &lhs[fxOff]; *fp = &lhs[fpOff];
+  };
+  // the record state of call c (-1: the end-of-solve state)
+  auto cxSet = [&](int c) {
+    if (c < 0) { cx.restore(); cxK = -1; return; }
+    cxK = abAdjCalls[c].cx; cx.apply(cxK);
   };
   auto fEval = [&](double t, const double *yb, std::vector<double> &out) {
     for (int i = 0; i < eff; ++i) Aw[i] = 0.0;
@@ -165,6 +181,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           for (int p = 0; p < np; ++p) muP[p] += -E.amtF * dlag[E.cmt * np + p] * sc;
         }
       }
+      else if (E.type == 11) {                    // compartment off: y_c := its initial value
+        cost[E.cmt] = 0.0;
+      }
       else if (E.type == 3) {
         rk4sAddIni(dx0P, cost, muP, nBase, np);
         for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
@@ -196,12 +215,16 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         // an observation at an event time reads the state after the jumps recorded
         // before it: those that open the next call, or, after the last call, the
         // ones at the last record time
-        if (cObs + 1 < (int)nCalls && fabs(abAdjCalls[cObs + 1].t0 - ti) < 1e-9)
+        if (cObs + 1 < (int)nCalls && fabs(abAdjCalls[cObs + 1].t0 - ti) < 1e-9) {
+          cxSet(cObs + 1);
           abJumpT(callEv[cObs + 1], ti, callY[cObs + 1], endCostate.data(), mu.data());
-        else
+        } else {
+          cxSet(-1);
           abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        }
         for (int c = cObs; c >= 0; --c) {
           const abRecCall &call = abAdjCalls[c];
+          cxSet(c);
           int M = (int)(call.stepEnd - call.stepBegin), ord = call.order;
           const double *cc = ab_coef[ord - 1];
           lam.assign((size_t)(M + 1) * nBase, 0.0);
@@ -238,15 +261,20 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         bool opens = false;
         for (size_t c = 0; c < nCalls && !opens; ++c)
           if (fabs(abAdjCalls[c].t0 - ti) < 1e-9) {
+            cxSet((int)c);
             abJumpT(callEv[c], ti, callY[c], endCostate.data(), mu.data()); opens = true;
           }
         // a reset at the last record time opens no call
-        if (!opens) abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        if (!opens) {
+          cxSet(-1);
+          abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        }
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
       }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }
   }
+  cxSet(-1);
 }
 
 extern "C" void ind_ab_adj(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis) {
