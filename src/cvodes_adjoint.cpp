@@ -180,13 +180,15 @@ static void cvB_anticipate(cvBwdUser *u, double t) {
     u->hist->interp(s, yq);
     for (int i = 0; i < u->eff; ++i) A[i] = 0.0;
     for (int i = 0; i < n; ++i) A[i] = yq[i];
+    // an off receiving compartment has d/dt = 0 (its row is 0); a delayed source
+    // is read from its history, whatever its flag at s
     int k = u->hist->cxAt(s);
     u->cx->apply(k);
     calc_lhs(u->cSub, s, A, u->lhs);
     const double *fxd = &u->lhs[u->fxdOff], *tl = &u->lhs[u->tauOff];
     for (int i = 0; i < n; ++i)
       for (int j = 0; j < n; ++j)
-        if (!u->cx->off(k, i) && !u->cx->off(k, j) && fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
+        if (!u->cx->off(k, i) && fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
           u->ant[j] += fxd[i * n + j] * ls[i];
   }
 }
