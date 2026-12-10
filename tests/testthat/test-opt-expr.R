@@ -512,14 +512,18 @@ rxTest({
   })
 
   test_that("a caller's mirai pool keeps no user function registration between calls", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
     withr::with_options(list(rxode2.optExprChunkChars = 0L), {
       mirai::daemons(2)
       withr::defer(mirai::daemons(0))
       # every daemon connected, with rxode2 loaded, before rxOptExpr() looks for a pool
       invisible(mirai::everywhere(library(rxode2), .min = 2L)[])
+      # whether each daemon has `name` in any registry .udfRegActivate() sets: the
+      # C code, the symengine equivalent, the symengine Function, the derivatives
       .poolHas <- function(name) {
         .r <- mirai::everywhere(
-          name %in% names(get(".udfEnv", envir = asNamespace("rxode2"))$rxSEeqUsr),
+          !all(vapply(get(".udfRegGet", envir = asNamespace("rxode2"))(name), is.null, logical(1))),
           .args = list(name = name),
           .min = 2L
         )[]
@@ -528,10 +532,24 @@ rxTest({
       .opt <- function(m, parallel) {
         .msgs <- capture_messages(.o <- rxOptExpr(m, "model", chunkLines = 40L, parallel = parallel))
         expect_false(any(grepl("optimized in this session|fell back", .msgs)))
+        # the parallel call did send its chunks to the pool
+        expect_identical(any(grepl("chunks, 2 daemons)", .msgs, fixed = TRUE)), parallel > 1L)
         .o
       }
       rxFun("fcreuse1887", c("a"), "double fcreuse1887(double a) { return 2*a; }")
       withr::defer(suppressWarnings(rxRmFun("fcreuse1887")))
+      # .poolHas() sees a registration the daemons hold, and not once it is restored
+      invisible(mirai::everywhere(
+        assign(".saved1887", get(".udfRegLoad", envir = asNamespace("rxode2"))(reg), envir = globalenv()),
+        .args = list(reg = .udfRegPortable()),
+        .min = 2L
+      )[])
+      expect_identical(.poolHas("fcreuse1887"), c(TRUE, TRUE))
+      invisible(mirai::everywhere(
+        get(".udfRegRestore", envir = asNamespace("rxode2"))(get(".saved1887", envir = globalenv())),
+        .min = 2L
+      )[])
+      expect_identical(.poolHas("fcreuse1887"), c(FALSE, FALSE))
       .m <- .chunkCallModel("fcreuse1887(exp(THETA[1]+ETA[1]))")
       expect_identical(.opt(.m, 2L), .opt(.m, 1L))
       # the daemons took the registration for the call only

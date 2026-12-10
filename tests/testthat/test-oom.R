@@ -527,15 +527,25 @@ test_that("an OOM solve stops before starting daemons when an R user function is
     rm("fmiss1887", envir = .e)
     e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
     .st <- new.env()
+    .st$forwarded <- FALSE
     .st$started <- FALSE
-    local_mocked_bindings(.rxOomMiraiRun = function(...) {
-      .st$started <- TRUE
-      stop("daemons started")
-    })
+    .fwdReal <- .rxOomUdfForward
+    local_mocked_bindings(
+      .rxOomUdfForward = function(modelObj, envir) {
+        .st$forwarded <- TRUE
+        .fwdReal(modelObj, envir)
+      },
+      .rxOomMiraiRun = function(...) {
+        .st$started <- TRUE
+        stop("daemons started")
+      }
+    )
     expect_error(
       suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, file = tempfile("rxMiss"), parallel = 2)),
       "fmiss1887"
     )
+    # the solve took the mirai route and stopped in it, before the daemons
+    expect_true(.st$forwarded)
     expect_false(.st$started)
   })
 })
