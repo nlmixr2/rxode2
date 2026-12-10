@@ -527,6 +527,28 @@ extern "C" {
   typedef void (*rxRemoveDydtForce_t)(t_rxDydtForce cb);
   extern rxRemoveDydtForce_t rxRemoveDydtForce;
 
+  // the adjoint slots, 126 and up (called by iniRxodePtrs0() when the table has them)
+  static inline void iniRxodePtrsAdj(SEXP p) {
+    rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
+    rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
+    rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
+    rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
+    rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
+    rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
+    rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
+    if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
+    if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
+    if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
+    if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
+    if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+    if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
+    if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
+    if (Rf_length(p) > 143) rxode2AdjXComb = (rxode2AdjXComb_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 143));   // RXODE2_SLOT_ADJXCOMB
+    // slot 144 == RXODE2_PEER_SOLVE_SLOT (the literal is what test-event-sensitivities-api.R reads)
+    if (Rf_length(p) > 144 && VECTOR_ELT(p, 144) != R_NilValue)
+      ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 144));
+  }
+
   static inline SEXP iniRxodePtrs0(SEXP p) {
     if (_rxode2_rxRmvnSEXP_ == NULL) {
       _rxode2_rxRmvnSEXP_ = (_rxode2_rxRmvnSEXP_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 0));
@@ -659,26 +681,7 @@ extern "C" {
         rxode2AdjTlsBegin = (rxode2AdjTlsBegin_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 124));
         rxode2AdjTlsEnd = (rxode2AdjTlsEnd_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 125));
       }
-      if (Rf_length(p) > 132) {
-        rxode2AdjVjpSetModel = (rxode2AdjVjpSetModel_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 126));
-        rxode2AdjVjpSet = (rxode2AdjVjpSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 127));
-        rxode2AdjSeedKSet = (rxode2AdjSeedKSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 128));
-        rxode2AdjPairSet = (rxode2AdjPairSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 129));
-        rxode2AdjVjpLeanSet = (rxode2AdjVjpLeanSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 130));
-        rxode2AdjVjpPairXSet = (rxode2AdjVjpPairXSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 131));
-        rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
-        if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
-        if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
-        if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
-        if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
-        if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
-        if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
-        if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
-        if (Rf_length(p) > 143) rxode2AdjXComb = (rxode2AdjXComb_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 143));   // RXODE2_SLOT_ADJXCOMB
-        // slot 144 == RXODE2_PEER_SOLVE_SLOT (the literal is what test-event-sensitivities-api.R reads)
-        if (Rf_length(p) > 144 && VECTOR_ELT(p, 144) != R_NilValue)
-          ind_solve_peer = (ind_solve_peer_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 144));
-      }
+      if (Rf_length(p) > 132) iniRxodePtrsAdj(p);
     }
     return R_NilValue;
   }

@@ -10725,6 +10725,16 @@ static double *rxPeerLhsBuf(int n) {
   return buf;
 }
 
+// The solve's function table with the peer's own dosing modifiers and modeled-time function in place.
+static void rxPeerFnsFill(rx_fn_pointers *tab, rx_solve *rx, const rx_peer_fns *peer) {
+  *tab = rx->fns;
+  if (peer->fns.f != NULL) tab->f = peer->fns.f;
+  if (peer->fns.lag != NULL) tab->lag = peer->fns.lag;
+  if (peer->fns.rate != NULL) tab->rate = peer->fns.rate;
+  if (peer->fns.dur != NULL) tab->dur = peer->fns.dur;
+  if (peer->fns.mtime != NULL) tab->mtime = peer->fns.mtime;
+}
+
 // ind_solve() for the model `peer` describes (NULL: the installed one, as ind_solve() always did).
 // Like the right-hand side, a peer's dosing modifiers, modeled-time function and per-record output
 // function are the peer's own for this subject's solve and put back after it; a nested call always
@@ -10743,12 +10753,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   static thread_local rx_fn_pointers tab;
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
-    tab = rx->fns;
-    if (peer->fns.f != NULL) tab.f = peer->fns.f;
-    if (peer->fns.lag != NULL) tab.lag = peer->fns.lag;
-    if (peer->fns.rate != NULL) tab.rate = peer->fns.rate;
-    if (peer->fns.dur != NULL) tab.dur = peer->fns.dur;
-    if (peer->fns.mtime != NULL) tab.mtime = peer->fns.mtime;
+    rxPeerFnsFill(&tab, rx, peer);
     rxPeerFnsTls = &tab;
     rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
     if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {

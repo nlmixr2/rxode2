@@ -738,12 +738,8 @@ struct lsAdjX {
     }
     return true;
   }
-  bool init(const lsAdjSp &sp, const rk4sAdjSt &A) {
-    on = false; nB = sp.nB; np = sp.np;
-    if (!sp.on) return false;
-    const int nDecl = A.xNBlk;   // no blocks declared: every base state is a model state
-    if (nDecl > 0 && (A.pairNBase != nB || A.xBlk.size() != (size_t)nDecl * nB)) return false;
-    nBk = nDecl + 1;
+  // each base state's block and position, and the base state at each (block, position); false: not a block layout
+  bool initBlocks(const rk4sAdjSt &A, int nDecl) {
     rxMemAssign(adjointSweep, blkOf, nB, 0); rxMemAssign(adjointSweep, posOf, nB, -1);
     for (int d = 0; d < nDecl; ++d) for (int v = 0; v < nB; ++v) {
       const int t = A.xBlk[(size_t)d * nB + v];
@@ -762,9 +758,12 @@ struct lsAdjX {
     }
     rxMemAssign(adjointSweep, st, (size_t)nBk * n, -1);
     for (int c = 0; c < nB; ++c) st[(size_t)blkOf[c] * n + posOf[c]] = c;
-    std::vector<int> fxK((size_t)n * n, -1);
-    std::vector<char> has((size_t)nBk * n * n, 0);
-    std::vector<std::vector<En> > cpB((size_t)nBk * nBk), dpB(nBk);
+    return true;
+  }
+  // the companion's Jacobian entries by block: f_x and f_p of block 0, the cross-block and parameter rows of the
+  // others; false: a model state's equation reads a copy
+  bool initSplit(const lsAdjSp &sp, std::vector<int> &fxK, std::vector<char> &has,
+                 std::vector<std::vector<En> > &cpB, std::vector<std::vector<En> > &dpB) {
     fx.clear(); fp.clear(); rxMemAssign(adjointSweep, dk, n, -1);
     for (int i = 0; i < nB; ++i) for (int e = sp.rowPtr[i]; e < sp.rowPtr[i + 1]; ++e) {
       const int k = sp.rw[e].k, a = sp.rw[e].a, rb = blkOf[i], ri = posOf[i];
@@ -774,16 +773,36 @@ struct lsAdjX {
       else if (rb == 0) return false;   // a model state's equation reads a copy
       else cpB[(size_t)rb * nBk + cb].push_back({k, ri, cj});
     }
-    // a block's own Jacobian is f_x on the states it has, and a state x_i that reads x_j has a copy wherever x_j has
+    return true;
+  }
+  // a block's own Jacobian is f_x on the states it has, and a state x_i that reads x_j has a copy wherever x_j has
+  bool initCheck(const std::vector<int> &fxK, const std::vector<char> &has) const {
     for (int b = 1; b < nBk; ++b) for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
       const bool hi = st[(size_t)b * n + i] >= 0, hj = st[(size_t)b * n + j] >= 0, f = fxK[(size_t)i * n + j] >= 0;
       if (has[((size_t)b * n + i) * n + j] != (char)(f && hi && hj)) return false;
       if (f && hj && !hi) return false;
     }
+    return true;
+  }
+  // cp and dp flattened with their offsets
+  void initFlatten(const std::vector<std::vector<En> > &cpB, const std::vector<std::vector<En> > &dpB) {
     rxMemAssign(adjointSweep, cOff, (size_t)nBk * nBk + 1, 0); rxMemAssign(adjointSweep, dOff, nBk + 1, 0);
     cp.clear(); dp.clear();
     for (size_t q = 0; q < cpB.size(); ++q) { cp.insert(cp.end(), cpB[q].begin(), cpB[q].end()); cOff[q + 1] = (int)cp.size(); }
     for (int b = 0; b < nBk; ++b) { dp.insert(dp.end(), dpB[b].begin(), dpB[b].end()); dOff[b + 1] = (int)dp.size(); }
+  }
+  bool init(const lsAdjSp &sp, const rk4sAdjSt &A) {
+    on = false; nB = sp.nB; np = sp.np;
+    if (!sp.on) return false;
+    const int nDecl = A.xNBlk;   // no blocks declared: every base state is a model state
+    if (nDecl > 0 && (A.pairNBase != nB || A.xBlk.size() != (size_t)nDecl * nB)) return false;
+    nBk = nDecl + 1;
+    if (!initBlocks(A, nDecl)) return false;
+    std::vector<int> fxK((size_t)n * n, -1);
+    std::vector<char> has((size_t)nBk * n * n, 0);
+    std::vector<std::vector<En> > cpB((size_t)nBk * nBk), dpB(nBk);
+    if (!initSplit(sp, fxK, has, cpB, dpB) || !initCheck(fxK, has)) return false;
+    initFlatten(cpB, dpB);
     evl.clear();
     if (!order()) return false;
     rxMemAssign(adjointSweep, M, (size_t)n * n, 0.0); rxMemAssign(adjointSweep, Mi, (size_t)n * n, 0.0);
