@@ -152,4 +152,64 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
       .ho("\nf(depot) = exp(tf)\nalag(depot) = exp(tl + tw*WT/100)", c("tka", "tf", "tl", "tw"), .p2, .ci)
     }
   })
+
+  test_that("doseAtRecord: d(f)/dp reads the dose record's covariates, as f() does", {
+    .txt <- "d/dt(depot) = -exp(lka)*depot
+d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central
+f(central) = exp(tf + b*WT)
+alag(central) = exp(tl)"
+    .evi <- .ev
+    .evi$cmt[1] <- "central"
+    .evi$dur <- c(2, rep(0, 7))
+    .plain <- rxode2(.txt)
+    .fwd <- rxode2(.txt, calcSens = c("tf", "b"))
+    .ob <- .evi$time[.evi$evid == 0]
+    for (.dar in c(FALSE, TRUE)) {
+      .sl <- function(m, pp, ...) {
+        .s <- as.data.frame(rxSolve(m, pp, .evi, doseAtRecord = .dar, atol = .tol, rtol = .tol, ...))
+        .s[.s$time %in% .ob, ]
+      }
+      .s <- .sl(.fwd, .p, atolSens = .tol, rtolSens = .tol)
+      for (.n in c("tf", "b")) {
+        .d <- function(h) {
+          .a <- .p
+          .b <- .p
+          .a[.n] <- .a[.n] + h
+          .b[.n] <- .b[.n] - h
+          (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * h)
+        }
+        .ref <- (4 * .d(5e-4) - .d(1e-3)) / 3
+        .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
+        expect_lt(max(abs(.fw - .ref)) / max(abs(.ref)), 1e-6, label = paste(.n, .dar))
+      }
+    }
+  })
+
+  test_that("third order: the rate() rows of d3F keep the dose record's covariates with a modeled f()", {
+    # f(depot) = exp(tf) at tf = 0 is the model without f(): the rate() columns must agree
+    .b3 <- "d/dt(depot) = -exp(tka)*depot
+d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central
+alag(depot) = exp(tl)
+rate(depot) = exp(tr + c*WT/100)"
+    .ev3 <- as.data.frame(
+      et(amt = 320, cmt = "depot", rate = -1) |>
+        et(time = 6, amt = 160, cmt = "depot", rate = -1) |>
+        et(c(1, 2, 2.5, 4, 6.5, 8, 12))
+    )
+    .ev3$WT <- 70 + 5 * .ev3$time
+    .ev3$id <- 1L
+    .pp <- c(tka = log(1.2), tcl = log(3), tv = log(30), tf = 0, tl = log(3), tr = log(100), c = 0.5)
+    .cs <- c("tl", "tr", "c")
+    .sv <- function(txt, cs) {
+      .m <- rxode2(txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs)
+      as.data.frame(rxSolve(.m, .pp, .ev3, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
+    }
+    .s0 <- .sv(.b3, .cs)
+    .s1 <- .sv(paste0(.b3, "\nf(depot) = exp(tf)"), c(.cs, "tf"))
+    .cols <- grep("^rx__sens_.*_BY_.*_BY_.*_BY_", names(.s0), value = TRUE)
+    expect_true(length(.cols) > 0)
+    for (.col in .cols) {
+      expect_equal(.s1[[.col]], .s0[[.col]], tolerance = 1e-8, label = .col)
+    }
+  })
 })
