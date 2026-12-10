@@ -613,7 +613,9 @@
   read at the dose, while the same model solved without them re-reads it at each data record
   (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the
   value can change during an infusion.  That is now a warning (once), and the adjoint's error
-  message no longer suggests forward sensitivities as the way around it.
+  message no longer suggests forward sensitivities as the way around it.  The sensitivities are those
+  of the solve with `rateAtDoseTime = TRUE` / `durAtDoseTime = TRUE`.  A subscripted parameter such
+  as `ETA[4]` in `dur()` no longer counts as a name the warning cannot classify (a false positive).
 - Forward event sensitivities of a modeled `f()` now read the covariates the way
   `f()` itself does, at the time the dose arrives.  With a modeled `alag()` and a
   covariate that changes between the dose record and the arrival

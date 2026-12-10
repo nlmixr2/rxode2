@@ -2284,8 +2284,22 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   # a time- or dose-relative function (tad0(), dosenum(), lag(), ...) reads the
   # clock or other records, so it counts as reading time
   .timeFuns <- c(.rxToSEDualVarFunction, "lag", "lead", "diff", "lag0", "lead0", "diff0", "first", "last")
+  # a subscripted parameter such as ETA[4] is the model parameter "ETA[4]", not
+  # the unknown name ETA
+  .names <- function(.x) {
+    if (is.name(.x)) {
+      return(if (nzchar(as.character(.x))) as.character(.x) else character(0))
+    }
+    if (!is.call(.x)) {
+      return(character(0))
+    }
+    if (identical(.x[[1L]], as.name("[")) && length(.x) == 3L && is.name(.x[[2L]]) && is.numeric(.x[[3L]])) {
+      return(sprintf("%s[%d]", as.character(.x[[2L]]), as.integer(.x[[3L]])))
+    }
+    unlist(lapply(as.list(.x)[-1L], .names), use.names = FALSE)
+  }
   .vars <- function(.x) {
-    c(all.vars(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
+    c(.names(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
   }
   .def <- new.env(parent = emptyenv()) # name -> variables it reads
   .roots <- list(dur = character(0), rate = character(0))
@@ -2465,9 +2479,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         paste0(
           "forward event sensitivities keep a modeled %s() at the value read at the dose, ",
           "but a solve with %s re-reads it at each data record and it can change during ",
-          "an infusion (it reads time, a state, newind, a covariate or a statement that does): ",
-          "the states of this solve differ from the same model solved without sensitivities; ",
-          "set %s in both to compare (shown once)"
+          "an infusion (it reads time, a state, newind, a covariate column that changes within ",
+          "a subject or a statement that does): the states of this solve, and the sensitivities, ",
+          "are those of a solve with %s, which differs from the same model solved without ",
+          "sensitivities; set it in both to compare (shown once)"
         ),
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),

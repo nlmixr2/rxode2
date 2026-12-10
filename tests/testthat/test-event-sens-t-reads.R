@@ -308,4 +308,27 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
       1e-5
     )
   })
+
+  test_that("a subscripted parameter such as ETA[4] is not an unknown name in the re-read warning", {
+    .ev1 <- et(amt = 100, rate = -2, cmt = "depot") |> et(seq(0.25, 12, length.out = 5))
+    .ctl <- list(durAtDoseTime = FALSE, rateAtDoseTime = FALSE)
+    .m <- function(d) {
+      paste0(
+        "param(THETA[4],THETA[5],ETA[4],ETA[5],FOOD,b);\ncmt(depot);\ncmt(central);\n",
+        sprintf("dur(depot)=%s;\n", d),
+        "d/dt(depot)=-depot;\nd/dt(central)=depot-central;\n"
+      )
+    }
+    # parameters only (FOOD a constant parameter, not a data column)
+    expect_identical(
+      rxode2:::.rxRereadBadKinds(
+        .m("exp(ETA[4]+THETA[4])*(FOOD!=0)+exp(ETA[5]+THETA[5])*(FOOD==0)"),
+        .ev1,
+        .ctl
+      ),
+      character(0)
+    )
+    # time still counts as a change
+    expect_identical(rxode2:::.rxRereadBadKinds(.m("exp(ETA[4]+THETA[4]+b*t)"), .ev1, .ctl), "dur")
+  })
 })
