@@ -4118,6 +4118,36 @@ static thread_local double _lsSsMdlAmt = 0.0, _lsSsMdlAmtRaw = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+static thread_local int    _adjSS2 = 0;        // an ss = 2 dose was just added (documented below)
+// The first ss dose's regimen (dose compartment and amount, interval, infusion, lag), its added steady state when it is
+// an ss = 2 dose, and whether a later ss dose differs from it with an ss = 2 dose among the two: one snapshot serves
+// the whole subject, so such a subject is refused.  (Two ss = 1 doses are not compared: the later replaces the state.)
+static thread_local std::vector<double> _lsSsKey, _lsSsPeak;
+static thread_local int _lsSsKeyIs2 = 0, _lsSsMixed = 0;
+static inline bool lsSsPeakDiffers(int nBase) {
+  if (!_lsSsKeyIs2 || !_adjSS2) return false;
+  for (int j = 0; j < nBase && j < (int)_lsSsPeak.size() && j < (int)_adjSS2peak.size(); ++j) {
+    if (fabs(_adjSS2peak[j] - _lsSsPeak[j]) > 1e-9 * (1.0 + fabs(_lsSsPeak[j]))) return true;
+  }
+  return false;
+}
+static inline void lsAdjSsRegimen(int cmt, double amt, double ii, int nBase) {
+  const bool bolus = _adjSSbolusIi > 0.0;
+  if (!bolus && _adjSSinfKind == 0 && !_adjSS2) return;   // no steady state was established
+  const int inf = _adjSSinfKind;
+  std::vector<double> key = {(double)cmt, amt, bolus ? _adjSSbolusIi : (inf ? 0.0 : ii), (double)inf};
+  if (inf == 1) {
+    const double per[] = {_adjSSinfDur, _adjSSinfDur2, _adjSSinfRate, _adjSSinfRate2};
+    key.insert(key.end(), per, per + 4);
+  }
+  key.push_back(inf == 1 ? _adjSSinfLag : _adjSSbolusLag);
+  if (_lsSsKey.empty()) {
+    _lsSsKey = key; _lsSsKeyIs2 = _adjSS2;
+    if (_adjSS2) _lsSsPeak = _adjSS2peak;
+  } else if ((_adjSS2 || _lsSsKeyIs2) && (key != _lsSsKey || lsSsPeakDiffers(nBase))) {
+    _lsSsMixed = 1;
+  }
+}
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
@@ -4138,7 +4168,7 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
 // the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
 // rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
 // at the interior ss2 event.  1 = a bolus ss2 was just added (infusion ss2 TBD).
-static thread_local int    _adjSS2 = 0;
+// (_adjSS2 itself is declared above, before the liblsodaadj snapshot)
 // _adjSS2peak holds the added regimen's steady state Y_ss_new (yp just BEFORE the
 // += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
@@ -6779,6 +6809,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      const double _lsIi = getIi(ind, ind->ix[i]), _lsAmt = getDose(ind, ind->ix[i]);   // (this record's regimen)
+      int _lsWh, _lsCmt, _lsWh100, _lsWhI, _lsWh0;
+      getWh(getEvid(ind, ind->ix[i]), &_lsWh, &_lsCmt, &_lsWh100, &_lsWhI, &_lsWh0);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6790,7 +6823,11 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]);
+          lsAdjSsRegimen(_lsCmt, _lsAmt, _lsIi, op->adjNbase);
+        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;

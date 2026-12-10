@@ -718,6 +718,16 @@ static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt
   return (4.0 * d(0.5 * h) - d(h)) / 3.0;
 }
 
+// Steady states the reversal has no terms for: the reason, or NULL
+static const char *lsSsRefused() {
+  if (_lsSsMixed) return "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported";
+  // overlapping / full-interval / continuous modeled infusions: no term yet
+  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {
+    return "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported";
+  }
+  return NULL;
+}
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -742,6 +752,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.ps.clear(); T.curN = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
+  _lsSsKey.clear(); _lsSsPeak.clear(); _lsSsKeyIs2 = _lsSsMixed = 0;
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
@@ -1049,8 +1060,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
   }
-  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // overlapping / full-interval / continuous modeled infusions: no term yet
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported");
+  if (const char *ssWhy = lsSsRefused()) {
+    rk4sRefuse(op, ind, nBase, np, sensOff, ssWhy);
     return;
   }
   std::vector<double> lhsV;
