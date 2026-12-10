@@ -4324,12 +4324,23 @@ static thread_local int    _adjSS2 = 0;
 // every steady state the solve established, one per ss dose time (the last ss dose at a time), for the reversal's
 // pair rows: kind 1 a period (bolus: bolusIi; infusion: rate over dur, then rate2 over dur2), 2 a constant state;
 // ss2: the added regimen's own steady state of an ss = 2 dose (the state is that plus what was there)
-// dcmt, amt, lag: the dose record's compartment, amount and the lag
+// the sticky ss handoff of the moment a snapshot was taken (the reversal records that regimen's period from it;
+// the live values above hold the LAST ss dose's regimen only)
+struct lsSsReg {
+  int kind = 0, cmt = -1, fixed = 0, mdl = 0;
+  double bolusIi = 0.0, bolusLag = -1.0, infLag = -1.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
+  double fixW = 0.0, fixW2 = 0.0;
+  double mdlAmt = 0.0, mdlAmtRaw = 0.0;
+  std::vector<ssInfMember> members;
+};
+// dcmt, amt, lag: the dose record's compartment, amount and the lag; y: the state before the dose (an ss = 2 bolus:
+// the added steady state before the dose); y0: the period's starting state, right after the dose
 struct lsSsSnap {
   int kind = 0, cmt = -1, idx = -1, ni = 2, dcmt = -1;
   bool ss2 = false;
   double bolusIi = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0, t = 0.0, amt = 0.0, lag = -1.0;
-  std::vector<double> y;
+  std::vector<double> y, y0;
+  lsSsReg reg;
 };
 static thread_local std::vector<lsSsSnap> _lsSsAll;
 // the current infusion steady state's compartment, durations and rates into a snapshot
@@ -4344,6 +4355,18 @@ static inline void lsAdjSsKindSet() {
     _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; _lsSsInfLag = _adjSSinfLag;
     _lsSsMdl = _adjSSinfModeled; _lsSsMdlAmt = _adjSSinfAmt; _lsSsMdlAmtRaw = _adjSSinfAmtRaw; _lsSsMembers = _adjSSinfMembers; }
   else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; _lsSsMdl = _adjSSinfModeled; }
+}
+static inline void lsSsRegSave(lsSsReg &R) {
+  R.kind = _lsSsKind; R.cmt = _lsSsCmt; R.fixed = _lsSsFixed; R.mdl = _lsSsMdl;
+  R.bolusIi = _lsSsBolusIi; R.bolusLag = _lsSsBolusLag; R.infLag = _lsSsInfLag;
+  R.dur = _lsSsDur; R.dur2 = _lsSsDur2; R.rate = _lsSsRate; R.rate2 = _lsSsRate2; R.fixW = _lsSsFixW;
+  R.fixW2 = _lsSsFixW2; R.mdlAmt = _lsSsMdlAmt; R.mdlAmtRaw = _lsSsMdlAmtRaw; R.members = _lsSsMembers;
+}
+static inline void lsSsRegLoad(const lsSsReg &R) {
+  _lsSsKind = R.kind; _lsSsCmt = R.cmt; _lsSsFixed = R.fixed; _lsSsMdl = R.mdl;
+  _lsSsBolusIi = R.bolusIi; _lsSsBolusLag = R.bolusLag; _lsSsInfLag = R.infLag;
+  _lsSsDur = R.dur; _lsSsDur2 = R.dur2; _lsSsRate = R.rate; _lsSsRate2 = R.rate2; _lsSsFixW = R.fixW;
+  _lsSsFixW2 = R.fixW2; _lsSsMdlAmt = R.mdlAmt; _lsSsMdlAmtRaw = R.mdlAmtRaw; _lsSsMembers = R.members;
 }
 // ss = 2: the added regimen alone (ii2: a bolus's interval, from its record)
 static inline void lsAdjSnapshotSs2(double t, int rec, int ni, int n, double ii2, int dcmt, double amt) {
@@ -4366,6 +4389,17 @@ static inline void lsAdjSnapshotSs1(double t, int rec, int ni, const double *yp,
   rxMemAssign(adjointSsState, S.y, yp, yp + n);
   if (!_lsSsAll.empty() && _lsSsAll.back().t == t && !_lsSsAll.back().ss2) _lsSsAll.back() = std::move(S); else _lsSsAll.push_back(std::move(S));
 }
+// the state after an ss dose without what an ss = 2 dose added to: the period's starting state
+static inline void lsSsPeak(std::vector<double> &y, const double *yp, int n) {
+  rxMemAssign(adjointSsState, y, yp, yp + n);
+  if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) y[j] -= _adjSS2add[j];
+}
+// the snapshot just taken keeps its regimen and its period's start
+static inline void lsSsKeepLast(double t, const double *yp, int n) {
+  if (_lsSsAll.empty() || _lsSsAll.back().t != t) return;
+  lsSsRegSave(_lsSsAll.back().reg);
+  lsSsPeak(_lsSsAll.back().y0, yp, n);
+}
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n, double ii2 = 0.0, int dcmt = -1,
                                    double amt = 0.0) {
   // called right after an ss handleSS while liblsoda recording is active
@@ -4374,11 +4408,11 @@ static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, 
   else if (est) lsAdjSnapshotSs1(t, rec, ni, yp, n, dcmt, amt);
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
-    rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
-    if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) _lsSsY[j] -= _adjSS2add[j];   // ss = 2: the added regimen's own state
+    lsSsPeak(_lsSsY, yp, n);   // (ss = 2: the added regimen's own state)
     _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
   }
   lsAdjSsKindSet();
+  if (est) lsSsKeepLast(t, yp, n);
 }
 
 // steady-state infusion from the linear solution; returns 1 when it applies
