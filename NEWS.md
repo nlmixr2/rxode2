@@ -587,7 +587,9 @@
 - `rxPrune()` now tests an `if`/`ifelse()` condition that is not already 0/1
   (eg `if (DOSE)`, or `if (SEX)` with `SEX = 2`) as `(cond)!=0`, as C does.  The
   pruned model, and so nlmixr2 estimation models built from it, had used the
-  raw value as the branch weight and computed a different value (#2226).
+  raw value as the branch weight and computed a different value.  `!=` now
+  has a derivative rule, so such a condition (or `x != y`) can be
+  differentiated for sensitivities (#2226).
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
