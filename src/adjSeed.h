@@ -1133,6 +1133,21 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
   pc->oseed = NULL;
   return havePair;
 }
+// What the K-set driver asks for and allocates: pairs, done, all as below; npr pair entries per set, nOut output
+// seeds per observation, kAll sets of them
+struct rk4sSeedKSize {
+  bool pairs, done, all;
+  int npr, nOut, kAll;
+  rk4sSeedKSize(const rk4sAdjSt &A, const rk4sPairCtx *pc) {
+    pairs = A.pairNDir > 0;
+    done = pc != NULL && pc->done;
+    all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
+    npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+    nOut = (pairs || all) ? A.pairNOut : 0;
+    // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
+    kAll = (pairs || all) ? A.seedKMax : 1;
+  }
+};
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1143,15 +1158,12 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
   rk4sAdjSt &A = rk4sAdj();
-  const bool pairs = A.pairNDir > 0, done = pc != NULL && pc->done;
-  const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+  const rk4sSeedKSize sz(A, pc);
+  const bool pairs = sz.pairs, done = sz.done, all = sz.all;
+  const int npr = sz.npr, nOut = sz.nOut, kAll = sz.kAll;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  const bool all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
-  const int nOut = (pairs || all) ? A.pairNOut : 0;
   // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone
   if (pairs && A.pairSeedCover && !all) return;
-  // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
-  const int kAll = (pairs || all) ? kMax : 1;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
   std::vector<double> grad, g(np), prow((size_t)kAll * npr), porow(npr);
   int nPrev = 0;
@@ -1270,7 +1282,9 @@ static SEXP rk4sTlsEl(SEXP l, const char *nm) {
 
 static SEXP rk4sRowMat(rxProtect &pr, const double *x, int nr, int nc) {
   SEXP g = pr.protect(Rf_allocMatrix(REALSXP, nr, nc));
-  for (int i = 0; i < nr; ++i) for (int k = 0; k < nc; ++k) REAL(g)[i + (size_t)k * nr] = x[(size_t)i * nc + k];
+  for (int i = 0; i < nr; ++i) {
+    for (int k = 0; k < nc; ++k) REAL(g)[i + (size_t)k * nr] = x[(size_t)i * nc + k];
+  }
   return g;
 }
 static SEXP rk4sVecList(rxProtect &pr, const std::vector<std::vector<double> > &v) {
