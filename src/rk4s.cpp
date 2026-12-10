@@ -8545,7 +8545,7 @@ struct rk4sSsIc {
   void ss2FTerm(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, std::vector<double> &Ascratch, int &fCmt, double &fAmt) {
     fCmt = -1; fAmt = 0.0;
     if (_rk4sSs2Dose.cmt < 0 || ss2Rec == NULL || ss2Rec->nStep() == 0) return;
-    loadDF(cSub, ind, op, ss2Rec->t0[0], ss2Rec->a.data(), Ascratch);
+    loadDF(cSub, ind, op, ISNA(ss2Rec->ssT) ? ss2Rec->t0[0] : ss2Rec->ssT, ss2Rec->a.data(), Ascratch);   // F at the dose's own time, as the forward ss=2 dose
     if (dFv.empty()) return;
     fCmt = _rk4sSs2Dose.cmt; fAmt = _rk4sSs2Dose.amtRaw; fFrom = 0;
   }
@@ -9887,7 +9887,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // Bolus: ss2Peak is the period-boundary TROUGH, so apply the dose to reach
       // the peak = dose(trough) and record the flow FROM there (the trajectory
       // the monodromy M=dPhi/dY, B=dPhi/dp are evaluated along).
-      if (ss2Cmt >= 0 && ss2Cmt < eff) ytmp2[ss2Cmt] += getAmt(ind, ind->id, ss2Cmt, ss2Amt, 0.0, ytmp2.data());   // F * amt
+      if (ss2Cmt >= 0 && ss2Cmt < eff) ytmp2[ss2Cmt] += getAmt(ind, ind->id, ss2Cmt, ss2Amt, ss2Rec.ssT, ytmp2.data());   // F * amt at the dose time (handleSS evaluates F there)
       rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, op->adjNbase, ytmp2.data(), 0.0, ss2Ii, &ss2Rec, ss2Scratch);
     }
   } else {

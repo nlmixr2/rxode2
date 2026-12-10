@@ -9,7 +9,7 @@ rxTest({
     et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
     et(c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1))
 
-  test_that("an ss = 2 dose with a modeled f() matches central differences in every one-step driver", {
+  .check <- function(.txt, .ev) {
     .ref <- .adjFd(.txt, .ev, .p)
     for (.m in c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")) {
       .a <- rxSolveAdjointRk4(
@@ -29,5 +29,13 @@ rxTest({
         expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-6, label = paste(.m, .cn))
       }
     }
+  }
+
+  test_that("an ss = 2 dose with a modeled f() matches central differences in every one-step driver", {
+    .check(.txt, .ev)
+  })
+
+  test_that("an ss = 2 dose's f() is read at the dose's own time, as the forward steady state reads it", {
+    .check(sub("expit(tf)", "expit(tf + 0.01*t)", .txt, fixed = TRUE), .ev)
   })
 })
