@@ -8141,6 +8141,60 @@ static inline void ros_step_record(t_dydt dydt, int *neq, const rksTableau &T,
   if (rec) { rec->t0.push_back(t); rec->h.push_back(dt); rec->ftOn.push_back(ft ? 1 : 0); }
 }
 
+// RMS of the embedded error (the last stage vector gl) scaled by atol + rtol * max(|yold|, |ytry|)
+static inline double ros_err_norm(const double *gl, const double *yold, const double *ytry,
+                                  int nBase, double atol, double rtol) {
+  double e2 = 0.0;
+  for (int m = 0; m < nBase; ++m) { double sc = atol + rtol * fmax(fabs(yold[m]), fabs(ytry[m])); double e = gl[m] / sc; e2 += e * e; }
+  return sqrt(e2 / (nBase > 0 ? nBase : 1));
+}
+
+// error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
+// intervals like the explicit adaptive driver's
+static inline void ros_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
+                                         t_dydt dydt, int *neq, const rksTableau &T,
+                                         int nAll, int nRec, double *yp, double xp, double xout,
+                                         rk4s_rec *rec, std::vector<double> &scratch, bool ft,
+                                         std::vector<double> &W, std::vector<int> &piv,
+                                         std::vector<double> &y0h, error_checker &check,
+                                         zero_copy_state &chk, int sign) {
+  int nBase = op->adjNbase, fxOff = op->adjFxOff, cSub = neq[1], s = T.s;
+  double t = xp;
+  double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
+  double span = fabs(xout - xp); if (span == 0.0) return;
+  double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
+  if (dta > span) dta = span;
+  dta = sign * dta; dta = rk4s_hist_cap(ind, dta, sign);
+  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+  std::vector<double> ytry(nAll), yold(nAll);
+  int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
+  while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
+    hTrunc = 0.0; double cdt = dta;
+    if ((sign > 0 && t + cdt > xout) || (sign < 0 && t + cdt < xout)) { hTrunc = fabs(cdt); cdt = xout - t; }
+    const size_t nJ = rec->J.size(), nA = rec->a.size(), nK = rec->k.size();
+    for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
+    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+    ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec, ft);
+    if (ind->err != 0 || ind->rc[0] != 0) break;
+    const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
+    double err = ros_err_norm(gl, yold.data(), ytry.data(), nBase, atol, rtol);
+    double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / (T.errOrder + 1)) : FACMAX;
+    if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
+    if (err <= 1.0) {
+      for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
+      rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
+      t += cdt; check(chk, t); if (ind->err != 0) break;
+      dta *= fac; dta = rk4s_hist_cap(ind, dta, sign); nrej = 0;
+      hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
+    } else {
+      rxMemResize(adjointSweep, rec->J, nJ); rxMemResize(adjointSweep, rec->a, nA); rxMemResize(adjointSweep, rec->k, nK); rec->t0.pop_back(); rec->h.pop_back(); rec->ftOn.pop_back();
+      dta = cdt * (R_FINITE(err) ? fac : FACMIN);
+      if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
+    }
+  }
+  if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
+}
+
 static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options *op,
                                 t_dydt dydt, int *neq, const rksTableau &T,
                                 int nAll, int nRec, double *yp, double xp, double xout,
@@ -8157,43 +8211,7 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
   std::vector<double> y0h; if (ind->delayHistOn) y0h.resize(nAll);
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
   if (T.rosAdapt && rk4sCtlOn && rec != NULL && !ind->delayHistOn) {   // (delay(): the anticipating term is first order in h, error control does not limit it: the fixed step)
-    // error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
-    // intervals like the explicit adaptive driver's
-    double atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
-    double span = fabs(xout - xp); if (span == 0.0) return;
-    double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
-    if (dta > span) dta = span;
-    dta = sign * dta; dta = rk4s_hist_cap(ind, dta, sign);
-    const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
-    std::vector<double> ytry(nAll), yold(nAll);
-    int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
-    while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
-      hTrunc = 0.0; double cdt = dta;
-      if ((sign > 0 && t + cdt > xout) || (sign < 0 && t + cdt < xout)) { hTrunc = fabs(cdt); cdt = xout - t; }
-      const size_t nJ = rec->J.size(), nA = rec->a.size(), nK = rec->k.size();
-      for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
-      if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
-      ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec, ft);
-      if (ind->err != 0 || ind->rc[0] != 0) break;
-      const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
-      double e2 = 0.0;
-      for (int m = 0; m < nBase; ++m) { double sc = atol + rtol * fmax(fabs(yold[m]), fabs(ytry[m])); double e = gl[m] / sc; e2 += e * e; }
-      double err = sqrt(e2 / (nBase > 0 ? nBase : 1));
-      double fac = (err > 0.0) ? SAFE * pow(err, -1.0 / (T.errOrder + 1)) : FACMAX;
-      if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
-      if (err <= 1.0) {
-        for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
-        rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
-        t += cdt; check(chk, t); if (ind->err != 0) break;
-        dta *= fac; dta = rk4s_hist_cap(ind, dta, sign); nrej = 0;
-        hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
-      } else {
-        rxMemResize(adjointSweep, rec->J, nJ); rxMemResize(adjointSweep, rec->a, nA); rxMemResize(adjointSweep, rec->k, nK); rec->t0.pop_back(); rec->h.pop_back(); rec->ftOn.pop_back();
-        dta = cdt * (R_FINITE(err) ? fac : FACMIN);
-        if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
-      }
-    }
-    if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
+    ros_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch, ft, W, piv, y0h, check, chk, sign);
     return;
   }
   while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
