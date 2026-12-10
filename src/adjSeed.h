@@ -1552,11 +1552,15 @@ static void rxAdjPairFixedOut(rk4sAdjSt &A, int nsub, int nOut, int nDir, SEXP n
     rxMemAssign(adjointSweep, A.pairPOut, A.pairOut.size(), R_NaN);
   }
 }
+// The R-level pair hook asks for output seeds only (no pair directions, hess = 2, outputs present)
+static inline bool rxAdjPairSeedsOnly(int nDir, int nsub, SEXP dimS) {
+  return nDir == 0 && nsub > 0 && Rf_length(dimS) == 4 && INTEGER(dimS)[3] == 2 && INTEGER(dimS)[2] > 0;
+}
 extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS, SEXP nObsS, SEXP seedS) {
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
-  if (nDir == 0 && nsub > 0 && Rf_length(dimS) == 4 && INTEGER(dimS)[3] == 2 && INTEGER(dimS)[2] > 0) {
+  if (rxAdjPairSeedsOnly(nDir, nsub, dimS)) {
     // output seeds only: no pair rows, the K sets' covers come from the seeds (rxode2AdjPairSet with nDir = 0, hess = 2)
     rxode2AdjPairSet(NULL, NULL, NULL, 0, INTEGER(dimS)[0], INTEGER(dimS)[0], 0, INTEGER(dimS)[2], 2);
     return R_NilValue;

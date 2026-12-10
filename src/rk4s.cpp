@@ -8195,6 +8195,20 @@ static inline double radau_step_fac(double err) {
   return fac;
 }
 
+// One trial Radau step from yp into ytry (stages recorded, history start saved): its error norm, +Inf when the
+// Newton iteration did not converge (conv false)
+static inline double radau_try_step(rx_solving_options_ind *ind, t_dydt dydt, int *neq, const rksTableau &T, int cSub,
+                                    int fxOff, int nAll, int n, int nRec, double t, double cdt, double *yp,
+                                    std::vector<double> &ytry, std::vector<double> &y0h, std::vector<double> &K,
+                                    double atol, double rtol, rk4s_rec *rec, bool &conv) {
+  for (int m = 0; m < nAll; ++m) ytry[m] = yp[m];
+  if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+  conv = true;
+  radau_step_record(dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, ytry.data(), ind, rec, K.data(), &conv);
+  if (ind->err != 0 || ind->rc[0] != 0 || !conv) return R_PosInf;
+  return radau_err(dydt, neq, T, cSub, fxOff, nAll, n, t, cdt, yp, K.data(), ytry.data(), atol, rtol, ind);
+}
+
 // A rejected Radau step: roll back its recorded stages and return the retry step; false (solver failed) after 50
 // rejections or a step below the time resolution
 static inline bool radau_reject(rx_solving_options_ind *ind, rk4s_rec *rec, size_t nA, bool conv, double err, double fac,
@@ -8226,12 +8240,10 @@ static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solvi
     hTrunc = 0.0; double cdt = dta;
     if (radau_before(xout, t + cdt, sign)) { hTrunc = fabs(cdt); cdt = xout - t; }
     const size_t nA = rec->a.size();
-    for (int m = 0; m < nAll; ++m) ytry[m] = yp[m];
-    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
     bool conv = true;
-    radau_step_record(dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, ytry.data(), ind, rec, K.data(), &conv);
+    double err = radau_try_step(ind, dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, yp, ytry, y0h, K, atol, rtol,
+                                rec, conv);
     if (ind->err != 0 || ind->rc[0] != 0) break;
-    double err = conv ? radau_err(dydt, neq, T, cSub, fxOff, nAll, n, t, cdt, yp, K.data(), ytry.data(), atol, rtol, ind) : R_PosInf;
     double fac = radau_step_fac(err);
     if (err <= 1.0) {
       for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
