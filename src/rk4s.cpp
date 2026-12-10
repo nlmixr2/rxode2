@@ -9369,7 +9369,8 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
 // f(x-) - f(x+) per lagged bolus (doses x nBase, NaN row when unavailable): x+ the
-// stage-0 state of its step (the step's only event), x- = x+ - F*amt e_c
+// stage-0 state of its step (after every dose of that step: the tangent states' doses of an eta in f() or alag() land with it),
+// x- = x+ - F*amt e_c (only this dose moves with its lag); f is the right-hand side of the whole solved (z) model
 template <class Stage0>
 static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nBase, int np,
                           const std::vector<rk4s_dose> &doses, const double *dlag, size_t nStep,
@@ -9383,9 +9384,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
     if (d.type != 0 || d.step >= nStep) continue;
     bool mv = false;
     for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    int nAt = 0;
-    for (const rk4s_dose &e : doses) nAt += e.step == d.step;
-    if (!mv || nAt > 1) continue;
+    if (!mv) continue;
     const double *zp = stage0(d.step);
     for (int c = 0; c < nBase; ++c) zm[c] = zp[c];
     zm[d.cmt] -= d.amtF;
