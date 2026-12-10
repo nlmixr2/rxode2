@@ -10304,8 +10304,13 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
   }
   return -1;
 }
+extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 static bool rxAdjDenseOnly(int method) {
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
+  if (method == 202) {   // liblsodaadj reverses it through a registered Jacobian companion
+    t_dydt fn; int n; const int *r, *c;
+    return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
+  }
+  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
