@@ -114,4 +114,79 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     .r <- function(blk) as.data.frame(rxSolve(.f, .e, method = "liblsoda", cores = 1, lsodaSensBlock = blk))
     expect_identical(.r(TRUE), .r(FALSE))
   })
+
+  test_that("the layout parses rx__sens_ states, rx_as_ tangent states and second-order names", {
+    .lay <- function(x) .Call("_rxode2_rxSensLayTest", x, PACKAGE = "rxode2")
+    # n, nb, ros4 blkN, ros4 blkMax, block offsets
+    expect_identical(
+      .lay(c("a", "b", "rx__sens_a_BY_p__", "rx__sens_b_BY_p__", "rx__sens_a_BY_q__", "rx__sens_b_BY_q__")),
+      c(2L, 3L, 2L, 3L, 0L, 2L, 4L, 6L)
+    )
+    expect_identical(
+      .lay(c("a", "b", "rx_as_a_ETA_1", "rx_as_b_ETA_1", "rx_as_a_ETA_2", "rx_as_b_ETA_2")),
+      c(2L, 3L, 2L, 3L, 0L, 2L, 4L, 6L)
+    )
+    # a pruned tangent block (a subset of the states), still one block per direction
+    expect_identical(
+      .lay(c("a", "b", "rx_as_a_ETA_1", "rx_as_b_ETA_1", "rx_as_b_ETA_2")),
+      c(2L, 3L, 2L, 2L, 0L, 2L, 4L, 5L)
+    )
+    # second-order tangents: rx__sens_<state>_BY_<p>_BY_<q>__
+    expect_identical(
+      .lay(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__", "rx__sens_a_BY_p_BY_q__")),
+      c(1L, 4L, 1L, 4L, 0L, 1L, 2L, 3L, 4L)
+    )
+    # states that are not in the layout: dense
+    expect_identical(.lay(c("a", "b", "rx_as_a_ETA_1", "other"))[1:2], c(0L, 0L))
+    expect_identical(.lay(c("a", "b"))[1:2], c(0L, 0L))
+  })
+
+  test_that("the chord matrix of the sensitivity states, solved by blocks, gives the solution of another method", {
+    # liblsoda's default: the block lower triangle is factored as f_x and solved block by block; the
+    # states, first- and second-order sensitivities are those of dop853 at a tight tolerance
+    .e <- et(amt = 100, cmt = 1) |> et(amt = 50, cmt = 1, time = 12) |> et(c(0.01, 0.1, 1, 4, 12, 13, 24, 48))
+    .s <- function(f, method) {
+      as.matrix(as.data.frame(rxSolve(
+        f,
+        .e,
+        params = .p,
+        method = method,
+        atol = 1e-10,
+        rtol = 1e-10,
+        atolSens = 1e-10,
+        rtolSens = 1e-10,
+        cores = 1L
+      ))[, -1])
+    }
+    for (.f in list(.f1, .f2)) {
+      .l <- .s(.f, "liblsoda")
+      .d <- .s(.f, "dop853")
+      expect_equal(.l, .d, tolerance = 1e-5)
+      expect_gt(max(abs(.l[, grep("^rx__sens_", colnames(.l))])), 1)
+    }
+  })
+
+  test_that("the block lower triangle of the Jacobian follows from the names", {
+    .dep <- function(x) .Call("_rxode2_rxSensDepTest", x, PACKAGE = "rxode2")
+    # nb, number of colours, colour of each block, dep row by row
+    # first-order tangents read block 0 only: no column of a tangent block is read, no colour
+    expect_identical(
+      .dep(c("a", "b", "rx_as_a_ETA_1", "rx_as_b_ETA_1", "rx_as_a_ETA_2", "rx_as_b_ETA_2")),
+      c(3L, 0L, -1L, -1L, -1L, 0L, 0L, 0L, 1L, 0L, 0L, 1L, 0L, 0L)
+    )
+    # a second-order block reads the two first-order blocks it is named for, which then need two colours
+    expect_identical(
+      .dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__", "rx__sens_a_BY_p_BY_q__")),
+      c(4L, 2L, -1L, 0L, 1L, -1L, 0L, 0L, 0L, 0L, 1L, 0L, 0L, 0L, 1L, 0L, 0L, 0L, 1L, 1L, 1L, 0L)
+    )
+    # p and q both read by no common block can share a colour: x_pp and x_qq only
+    expect_identical(
+      .dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__", "rx__sens_a_BY_p_BY_p__", "rx__sens_a_BY_q_BY_q__"))[1:6],
+      c(5L, 1L, -1L, 0L, 0L, -1L)
+    )
+    # a second-order block before its first-order block, a missing one, a third order: dense
+    expect_identical(length(.dep(c("a", "rx__sens_a_BY_p_BY_q__", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__"))), 0L)
+    expect_identical(length(.dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_p_BY_q__"))), 0L)
+    expect_identical(length(.dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_p_BY_q_BY_r__"))), 0L)
+  })
 })
