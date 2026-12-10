@@ -222,7 +222,7 @@ extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx) {
   s.nq = _rxC(nqu);
   // el for the USED order from the fixed elco table (el[i] = elco[nq][i]); _rxC(el)
   // has already been reset to the next step's order by resetcoeff.
-  for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = _rxC(elco)[s.nq][j];
+  { const double *ec = _rxC(elco)[s.nq]; for (int j = 1; j <= s.nq + 1 && j < 14; ++j) s.el[j] = ec[j]; }
   s.yOff = T.yArena.size();
   T.yArena.insert(T.yArena.end(), _rxC(yh)[1] + 1, _rxC(yh)[1] + 1 + T.nbase);
   s.nqNext = _rxC(nq);
@@ -275,11 +275,9 @@ static double lsAdjStepRho(int q, const double *el, double x, int nSq) {
 // The real stability limit a of a method and order (stable for -a < x <= 0; infinity
 // when stable on the whole negative axis, as BDF and Adams orders 1-2), once per thread
 // per (order, el1), i.e. per LSODA method and order.
-static double lsAdjStabLimit(int q, const double *el) {
-  struct Lim { int q; double el1, a; };
-  static thread_local Lim cache[32];
-  static thread_local int nc = 0;
-  for (int i = 0; i < nc; ++i) if (cache[i].q == q && cache[i].el1 == el[1]) return cache[i].a;
+struct lsAdjLimCache { struct Lim { int q; double el1, a; } c[32]; int n = 0; };
+static double lsAdjStabLimit(int q, const double *el, lsAdjLimCache &lc) {
+  for (int i = 0; i < lc.n; ++i) if (lc.c[i].q == q && lc.c[i].el1 == el[1]) return lc.c[i].a;
   const double rhoMax = 1.0 + 1e-3;
   double a = R_PosInf, xs = 0.0;
   for (double x = -1e-2; x > -1e8; x *= 1.5) {
@@ -289,9 +287,11 @@ static double lsAdjStabLimit(int q, const double *el) {
     a = -xs;
     break;
   }
-  if (nc < 32) cache[nc++] = {q, el[1], a};
+  if (lc.n < 32) lc.c[lc.n++] = {q, el[1], a};
   return a;
 }
+static lsAdjLimCache &lsAdjLimTls() { static thread_local lsAdjLimCache lc; return lc; }
+static double lsAdjStabLimit(int q, const double *el) { return lsAdjStabLimit(q, el, lsAdjLimTls()); }
 static const double lsAdjGrowMax = 1e4;
 
 // ---- the Jacobian companion --------------------------------------------------------
@@ -658,7 +658,11 @@ struct lsAdjPr {
 // On nT costate columns side by side (row j at cA + j * nT), the same for every column: TRANSITION^T and
 // UPDATE^T (aC, nT: the adjoint of the corrector), then, after the solve, PREDICT^T (the Pascal matrix) and
 // BRIDGE^T (hPrevEnd: the step size the previous step, or the segment's start, left).
-static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
+// With NT > 0 the column count is a compile-time constant (the same operations in the same order, the column loops unrolled:
+// few columns are the common case of a states-only model); NT = 0 takes it at run time.
+template <int NT>
+static inline void lsAdjRowsInT(const lsAdjStep &st, double *__restrict__ cA, int nTrun, double *__restrict__ aC) {
+  const int nT = NT > 0 ? NT : nTrun;
   const int nq = st.nq;
   if (st.rh != 1.0) {
     double rp = st.rh;
@@ -683,7 +687,9 @@ static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int
     for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c];
   }
 }
-static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
+template <int NT>
+static inline void lsAdjRowsOutT(const lsAdjStep &st, double hPrevEnd, double *cA, int nTrun) {
+  const int nT = NT > 0 ? NT : nTrun;
   const int nq = st.nq;
   for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
     double *__restrict__ dst = cA + (size_t)(i1 + 1) * nT; const double *__restrict__ src = cA + (size_t)i1 * nT;
@@ -699,6 +705,48 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
       for (int c = 0; c < nT; ++c) lamj[c] *= rp;
       rp *= rhB;
     }
+  }
+}
+static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
+  switch (nT) {
+  case 1: lsAdjRowsInT<1>(st, cA, nT, aC); break;
+  case 2: lsAdjRowsInT<2>(st, cA, nT, aC); break;
+  case 3: lsAdjRowsInT<3>(st, cA, nT, aC); break;
+  case 4: lsAdjRowsInT<4>(st, cA, nT, aC); break;
+  case 5: lsAdjRowsInT<5>(st, cA, nT, aC); break;
+  case 6: lsAdjRowsInT<6>(st, cA, nT, aC); break;
+  case 7: lsAdjRowsInT<7>(st, cA, nT, aC); break;
+  case 8: lsAdjRowsInT<8>(st, cA, nT, aC); break;
+  case 9: lsAdjRowsInT<9>(st, cA, nT, aC); break;
+  case 10: lsAdjRowsInT<10>(st, cA, nT, aC); break;
+  case 11: lsAdjRowsInT<11>(st, cA, nT, aC); break;
+  case 12: lsAdjRowsInT<12>(st, cA, nT, aC); break;
+  case 13: lsAdjRowsInT<13>(st, cA, nT, aC); break;
+  case 14: lsAdjRowsInT<14>(st, cA, nT, aC); break;
+  case 15: lsAdjRowsInT<15>(st, cA, nT, aC); break;
+  case 16: lsAdjRowsInT<16>(st, cA, nT, aC); break;
+  default: lsAdjRowsInT<0>(st, cA, nT, aC);
+  }
+}
+static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
+  switch (nT) {
+  case 1: lsAdjRowsOutT<1>(st, hPrevEnd, cA, nT); break;
+  case 2: lsAdjRowsOutT<2>(st, hPrevEnd, cA, nT); break;
+  case 3: lsAdjRowsOutT<3>(st, hPrevEnd, cA, nT); break;
+  case 4: lsAdjRowsOutT<4>(st, hPrevEnd, cA, nT); break;
+  case 5: lsAdjRowsOutT<5>(st, hPrevEnd, cA, nT); break;
+  case 6: lsAdjRowsOutT<6>(st, hPrevEnd, cA, nT); break;
+  case 7: lsAdjRowsOutT<7>(st, hPrevEnd, cA, nT); break;
+  case 8: lsAdjRowsOutT<8>(st, hPrevEnd, cA, nT); break;
+  case 9: lsAdjRowsOutT<9>(st, hPrevEnd, cA, nT); break;
+  case 10: lsAdjRowsOutT<10>(st, hPrevEnd, cA, nT); break;
+  case 11: lsAdjRowsOutT<11>(st, hPrevEnd, cA, nT); break;
+  case 12: lsAdjRowsOutT<12>(st, hPrevEnd, cA, nT); break;
+  case 13: lsAdjRowsOutT<13>(st, hPrevEnd, cA, nT); break;
+  case 14: lsAdjRowsOutT<14>(st, hPrevEnd, cA, nT); break;
+  case 15: lsAdjRowsOutT<15>(st, hPrevEnd, cA, nT); break;
+  case 16: lsAdjRowsOutT<16>(st, hPrevEnd, cA, nT); break;
+  default: lsAdjRowsOutT<0>(st, hPrevEnd, cA, nT);
   }
 }
 
@@ -3002,6 +3050,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (op->adjDrateOff >= 0 && !Sw.infDurMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDrateOff], h * Sw.infDurMult[c], muK);
         if (op->adjDfOff >= 0 && !Sw.infDfMult.empty()) for (int c = 0; c < nBase; ++c) addC(P1, wv, c, &lhs[op->adjDfOff], h * Sw.infDfMult[c], muK);
       };
+      lsAdjLimCache &limCache = lsAdjLimTls();   // the thread's stability limits per (order, el1), looked up once per sweep
       auto xStep = [&](size_t ns) {
         const lsAdjStep &st = LSs[ns];
         const double h = st.h, hl = st.h * st.el[1], el1 = st.el[1];
@@ -3010,7 +3059,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evalD(st.tn, st.y.data(), inf);
         const double *Jv = sp.J();
         lsUns.clear();
-        const double aLim = lsAdjStabLimit(st.nq, st.el);
+        const double aLim = lsAdjStabLimit(st.nq, st.el, limCache);
         for (int i = 0; i < n; ++i) {
           if (xk.dk[i] < 0) continue;
           const double x = h * Jv[xk.dk[i]];

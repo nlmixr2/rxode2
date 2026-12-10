@@ -463,6 +463,14 @@ rxTest({
       et(c(1, 4, 8, 12))
     expect_true(all(is.na(.run(.Mf, .p3[1, ], .ev2)$pair[[1]])))
   })
+  test_that("ss = 2 infusion with an eta in a modeled rate or duration: first-order served elsewhere, pair rows NA", {
+    for (.ex in c("rate(central) = 20*exp(0.2*eka)", "dur(central) = 2*exp(0.2*eka)")) {
+      .Mr <- .mk(.ex)
+      .evr <- et(amt = 100, cmt = "central", rate = if (startsWith(.ex, "rate")) -1 else -2, ii = 12, ss = 2) |>
+        et(c(1, 4, 8, 11))
+      expect_true(all(is.na(.run(.Mr, .p3[1, ], .evr)$pair[[1]])))
+    }
+  })
   test_that("an ss = 2 dose with parameters in the layout (np > 0) gives NA pair rows: its first-order parameter term is not formed", {
     # (the harness solves a layout of its own without parameters and refuses np > 0: here z is the expansion itself,
     # its tangents plain states)

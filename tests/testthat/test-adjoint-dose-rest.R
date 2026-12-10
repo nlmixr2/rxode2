@@ -221,8 +221,7 @@ rxTest({
     )
   })
 
-  # (1b) ss = 2 with an eta in a modeled rate / dur: the tangent states are right (the copies run in the same superposed cycle), the
-  # seeded sweep does not take such a record (it refuses it)
+  # (1b) ss = 2 with an eta in a modeled rate / dur: the tangent states are right (the copies run in the same superposed cycle)
   test_that("an eta in the rate or duration of an ss = 2 infusion: the tangent states equal the forward sensitivities", {
     .t <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
     .tol <- list(atol = 1e-13, rtol = 1e-13, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 100000L)
@@ -245,6 +244,65 @@ rxTest({
         et(.t + 6.05),
       .pR
     )
+  })
+
+  # (1c) and the seeded gradient of such a record: the added regimen's own steady state is superposed on the present state, so the
+  # costate of the state before the dose passes unchanged and the added part is transposed as the ss = 1 steady state of the window
+  test_that("an eta in the rate or duration of an ss = 2 infusion: the seeded gradient (etaRateDurSs2)", {
+    expect_true(.rxAdjointDoseFixes()[["etaRateDurSs2"]])
+    .two <- "
+      cl <- exp(tcl); v <- exp(tv); k12 <- exp(tk12); k21 <- exp(tk21)
+      d/dt(cent) <- -cl / v * cent - k12 * cent + k21 * peri
+      d/dt(peri) <- k12 * cent - k21 * peri
+    "
+    .nl <- "
+      vm <- exp(tvm); km <- exp(tkm); v <- exp(tv)
+      d/dt(cent) <- -vm * cent / (km + cent) / v
+    "
+    .mods <- list(
+      one = list(m = NULL, p = .pR, cs = c("tcl", "tv")),
+      two = list(m = .two, p = c(.pR, tk12 = -1, tk21 = -0.7), cs = c("tcl", "tv", "tk12", "tk21")),
+      nonlinear = list(
+        m = .nl,
+        p = c(tvm = 3.5, tkm = 0.7, tv = 0, trate = log(40), tdur = 0.2, eta.r = 0.2, eta.d = -0.1),
+        cs = c("tvm", "tkm", "tv")
+      )
+    )
+    .t <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
+    .t2 <- c(0.7, 2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 29.4)
+    .t3 <- c(0.7, 2.2, 5.3, 13.9, 17.1, 25.5, 31.2)
+    for (.nm in names(.mods)) {
+      .M <- .mods[[.nm]]
+      for (.k in c("eta.r", "eta.d")) {
+        .mod <- if (is.null(.M$m)) {
+          if (.k == "eta.r") .infR else .infD
+        } else {
+          paste(
+            .M$m,
+            if (.k == "eta.r") "rate(cent) <- exp(trate + eta.r)" else "dur(cent) <- exp(tdur + eta.d)",
+            sep = "\n"
+          )
+        }
+        .cs <- c(.M$cs, if (.k == "eta.r") c("trate", "eta.r") else c("tdur", "eta.d"))
+        .rt <- if (.k == "eta.r") -1 else -2
+        .chk <- function(ev, to, ...) .check(.mod, .k, ev, .M$p, .cs, to, kind = "infusion", ...)
+        .chk(
+          et(amt = 100, cmt = "cent", rate = .rt, ii = 12, ss = 2) |> et(.t[.t < 12]),
+          .t[.t < 12],
+          multi = (.nm == "one")
+        )
+        .chk(et(amt = 100, cmt = "cent", rate = .rt, ii = 24, ss = 2) |> et(.t[.t < 24]), .t[.t < 24])
+        # after earlier ordinary doses
+        .chk(
+          et(amt = 60, cmt = "cent", rate = .rt) |>
+            et(amt = 100, time = 6, cmt = "cent", rate = .rt, ii = 24, ss = 2) |>
+            et(.t2),
+          .t2
+        )
+        # with ADDL
+        .chk(et(amt = 100, cmt = "cent", rate = .rt, ii = 12, ss = 2, addl = 2) |> et(.t3), .t3)
+      }
+    }
   })
 
   # (2) a fixed-RATE infusion (RATE > 0 in the data) with an eta in the bioavailability: the window ends at ton + F D0, so the input
