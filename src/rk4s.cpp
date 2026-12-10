@@ -9407,7 +9407,9 @@ static bool rk4sSs2Other(std::vector<double> &first, int pendIi, double ii, int 
   return key != first;
 }
 // ... then the subject is refused: no gradient instead of a wrong one
-static void rk4sSs2Fail(rx_solving_options_ind *ind, int &badSolve) {
+static void rk4sSs2Check(std::vector<double> &first, int pendIi, double ii, int cmt, double amt,
+                         rx_solving_options_ind *ind, int &badSolve) {
+  if (!rk4sSs2Other(first, pendIi, ii, cmt, amt)) return;
   rxSolverFail(ind);
   if (ind->rc[0] == 0) ind->rc[0] = -2020;
   badSolve = 1;
@@ -9709,7 +9711,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           ss1Steps.resize(_w); ss1Evs.resize(_w);
           ssActive = false; ssInf = false; ssCont = false;
         }
-        if (rk4sSs2Other(ss2Key, _ss2PendIi, _ss2Ii, _ss2Cmt, _ss2Amt)) rk4sSs2Fail(ind, localBadSolve);
+        rk4sSs2Check(ss2Key, _ss2PendIi, _ss2Ii, _ss2Cmt, _ss2Amt, ind, localBadSolve);
         if (_adjSS2 && (_ss2PendIi || _adjSSinfKind == 1)) {
           if (!ss2Active) {
             ss2Active = true; ss2Peak.assign(_adjSS2peak.begin(), _adjSS2peak.end());
