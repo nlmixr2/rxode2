@@ -593,8 +593,13 @@
   with a solve error at second and third order.
   The sensitivities of a modeled `rate()` or `dur()` kept at the dose read the
   covariates of the dose record when the infusion stops (a `nocb` covariate read the stop
-  record's own value), so every column now matches a solve with `rateAtDoseTime = TRUE` /
-  `durAtDoseTime = TRUE`.
+  record's own value), as the start does, so they match finite differences of a solve with
+  `rateAtDoseTime = TRUE` / `durAtDoseTime = TRUE`; what `rate()`/`dur()` reads from `t` is read
+  at the dose record too (next entry).
+- Forward event sensitivities of a modeled `rate()`, `dur()` and `alag()` that read `t` now read it at
+  the data time of the dose record, where the solve reads it, and not at the time the infusion starts
+  after a lag or stops (`dur(depot) = exp(td + t/10)` was 42 % off).  This holds at the start of a lagged
+  infusion, at its stop and at first, second and third order.
 - A solve of a model with forward event sensitivities keeps a modeled `rate()`/`dur()` at the value
   read at the dose, while the same model solved without them re-reads it at each data record
   (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the

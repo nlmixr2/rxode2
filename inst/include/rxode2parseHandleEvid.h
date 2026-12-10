@@ -2113,6 +2113,16 @@ static inline void _esEv3WinKind(int kind, int stop, int m, double a, const doub
   }
 }
 
+// the kind K of a window's rate()/dur() table (2 rate, 3 dur; -1 for a fixed rate or duration)
+static inline int _esWinKindK(int kind) {
+  return (kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1);
+}
+// the time a window's alag() and rate()/dur() read t at: the start record's for a
+// modeled rate()/dur() (K >= 0), as f() reads it
+static inline double _esWinTQ(int K, double tF, double xout) {
+  return (K >= 0) ? tF : xout;
+}
+
 // the first and second derivative tables of alag(), f() (read at tF) and (K)
 // rate()/dur()
 // (at sorted position onPos, the start of a modeled infusion being stopped, when >= 0)
@@ -2120,12 +2130,13 @@ static inline void _esEv3WinTables(int K, int id, double xout, double tF, double
                                    double *L1, double *F1, double *Q1, double *L2,
                                    double *F2, double *Q2, int onPos) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  double tQ = _esWinTQ(K, tF, xout);
   ES_AT_POS(ind, onPos,
-            if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
-            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+            if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, y0, L1);
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, y0, L2);
             if (dF != NULL) dF(id, tF, y0, F1);
             if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
-            _esEv3WinQTables(K, id, xout, y0, Q1, Q2));
+            _esEv3WinQTables(K, id, tQ, y0, Q1, Q2));
 }
 
 // one ev3 slot s of a window switch: its event time tau, zero jump g and the
@@ -2161,21 +2172,23 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   double *y0 = (double*) pre + neq;
   if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
   int ns = tr.ns, np = tr.np, np2 = tr.np2, n3 = tr.n3;
+  int K = _esWinKindK(kind);
   if (tF != xout) {
-    // f() is read when the infusion started (as _esWindow2 reads it)
+    // f() is read when the infusion started (as _esWindow2 reads it), and so are
+    // a modeled rate()/dur() and its alag()
     double *bF = (double*) rxMemCalloc(fixed, _esEv3Size(ns, np, n3), sizeof(double));
     if (bF == NULL) {
       _esEv3Free(&tr);
       return;
     }
     ES_AT_POS(ind, onPos, d3FEs(id, tF, y0, bF));
-    memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
+    memcpy(tr.buf, bF, (size_t)(K >= 0 ? 4 : 1) * ns * n3 * sizeof(double));
+    if (K >= 0 && tr.bufL != NULL) ES_AT_POS(ind, onPos, rxEsLag((t_dLag) d3FEs, id, tF, y0, tr.bufL));
     free(bF);
   }
   size_t n1 = (size_t)ns * np, n2 = n1 * np2;
   double *b = (double*) rxMemCalloc(fixed, 3 * n1 + 3 * n2 + 16 * (size_t)n3, sizeof(double));
   double *y1 = _esEv3Copy(ind, yp, neq);
-  int K = (kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1);
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
@@ -2272,14 +2285,15 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
                                  double *Fpq, double *Lpq, double *Qpq, double *post,
                                  double *jac, int onPos) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  int K = _esWinKindK(kind);
+  double tQ = _esWinTQ(K, tF, xout);
   // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
   ES_AT_POS(ind, onPos,
             if (dF != NULL) dF(id, tF, yp, Fp);
-            if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
+            if (dLagEs != NULL) rxEsLag(dLagEs, id, tQ, yp, Lp);
             if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
-            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
-            _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
-                             id, xout, yp, Qp, Qpq));
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, tQ, yp, Lpq);
+            _esEv3WinQTables(K, id, tQ, yp, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
@@ -2795,6 +2809,8 @@ static inline int handle_evid(int evid, int neq,
           goto _esSwitch;
         }
         double *_esDydtPreB1 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
+        // alag(), rate(), dur() and f() read t at the data time of this record
+        double _esTR = _esRecTime(ind, xout);
         InfusionRate[cmt] -= tmp;
         // Modeled rate/duration infusion moving boundary from a modeled lag.  The
         // start time tau1 = t0 + alag shifts by d(alag)/dp; the forcing change
@@ -2804,7 +2820,7 @@ static inline int handle_evid(int evid, int neq,
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_eA != NULL) {
-            rxEsLag(dLagEs, id, xout, yp, _eA);
+            rxEsLag(dLagEs, id, _esTR, yp, _eA);
             for (int _p = 0; _p < _np; _p++) {
               yp[_ns + _p * _ns + cmt] += tmp * _eA[cmt * _np + _p];
             }
@@ -2821,7 +2837,7 @@ static inline int handle_evid(int evid, int neq,
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL) {
-            dRateEs(id, xout, yp, _esB);
+            dRateEs(id, _esTR, yp, _esB);
             // Physical `InfusionRate[cmt] -= tmp` starts the infusion (the stored
             // rate `tmp` is negative); the forcing the state gains is +rate, so
             // the sensitivity compartment gains +d(rate)/dp.
@@ -2840,13 +2856,13 @@ static inline int handle_evid(int evid, int neq,
             ind->whI == EVIDF_MODEL_DUR_ON && dDurEs != NULL && durEsFn != NULL) {
           int _ns = _rxEsNState, _np = _rxEsNParam;
           double _esAmt = getDoseIndex(ind, ind->idx);
-          double _esDur = durEsFn(id, cmt, _esAmt, xout, yp);
+          double _esDur = durEsFn(id, cmt, _esAmt, _esTR, yp);
           if (_esDur != 0.0) {
             double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             if (_esB != NULL && _esFB != NULL) {
-              dDurEs(id, xout, yp, _esB);
-              if (dF != NULL) dF(id, _esRecTime(ind, xout), yp, _esFB);
+              dDurEs(id, _esTR, yp, _esB);
+              if (dF != NULL) dF(id, _esTR, yp, _esFB);
               for (int _p = 0; _p < _np; _p++) {
                 InfusionRate[_ns + _p * _ns + cmt] +=
                   (_esAmt * _esFB[cmt * _np + _p] + tmp * _esB[cmt * _np + _p]) / _esDur;
@@ -2858,7 +2874,7 @@ static inline int handle_evid(int evid, int neq,
         }
         // second order at the window start (exact for f/alag/rate/dur)
         if (_esDydtPreB1 != NULL) {
-          double _esA1 = getDoseIndex(ind, ind->idx), _esT1 = _esRecTime(ind, xout);
+          double _esA1 = getDoseIndex(ind, ind->idx), _esT1 = _esTR;
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
                      -tmp, _esA1, getAmt(ind, id, cmt, _esA1, _esT1, yp), _esDydtPreB1, _esT1,
@@ -2877,6 +2893,8 @@ static inline int handle_evid(int evid, int neq,
       if (tmp == 0.0) break;
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
+      // rate(), dur() and f() read t (and a data-time covariate) at the start record
+      double _esTOn = _esOnTime(ind, xout);
       InfusionRate[cmt] += tmp;
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
@@ -2885,7 +2903,7 @@ static inline int handle_evid(int evid, int neq,
         int _ns = _rxEsNState, _np = _rxEsNParam;
         double *_eA = (double*) calloc((size_t)_ns * _np, sizeof(double));
         if (_eA != NULL) {
-          ES_AT_ON(ind, rxEsLag(dLagEs, id, xout, yp, _eA));
+          ES_AT_ON(ind, rxEsLag(dLagEs, id, _esTOn, yp, _eA));
           for (int _p = 0; _p < _np; _p++) {
             yp[_ns + _p * _ns + cmt] += -tmp * _eA[cmt * _np + _p];
           }
@@ -2906,12 +2924,12 @@ static inline int handle_evid(int evid, int neq,
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
         double _amt0 = _esModeledStopAmt(ind, cmt);
-        double _amtEff = 0.0, _esTOn = _esOnTime(ind, xout);
+        double _amtEff = 0.0;
         ES_AT_ON(ind, _amtEff = getAmt(ind, id, cmt, _amt0, _esTOn, yp));   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
         if (_esB != NULL && _rrate != 0.0) {
-          ES_AT_ON(ind, dRateEs(id, xout, yp, _esB));
+          ES_AT_ON(ind, dRateEs(id, _esTOn, yp, _esB));
           for (int _p = 0; _p < _np; _p++) {
             InfusionRate[_ns + _p * _ns + cmt] -= _esB[cmt * _np + _p];   // forcing removal
             double _jmp = -(_amtEff / _rrate) * _esB[cmt * _np + _p];     // rate-boundary
@@ -2936,13 +2954,13 @@ static inline int handle_evid(int evid, int neq,
         // amount from curDoseS[cmt] (set when the modeled item was turned on).
         double _esAmt = _esModeledStopAmt(ind, cmt);
         double _esDur = 0.0;
-        ES_AT_ON(ind, _esDur = durEsFn(id, cmt, _esAmt, xout, yp));
+        ES_AT_ON(ind, _esDur = durEsFn(id, cmt, _esAmt, _esTOn, yp));
         if (_esDur != 0.0) {
           double *_esB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esB != NULL && _esFB != NULL) {
-            ES_AT_ON(ind, dDurEs(id, xout, yp, _esB));
-            if (dF != NULL) { double _esTOn = _esOnTime(ind, xout); ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
+            ES_AT_ON(ind, dDurEs(id, _esTOn, yp, _esB));
+            if (dF != NULL) { ES_AT_ON(ind, dF(id, _esTOn, yp, _esFB)); }
             for (int _p = 0; _p < _np; _p++) {
               double _esDDur = _esB[cmt * _np + _p];
               InfusionRate[_ns + _p * _ns + cmt] -=
@@ -2958,7 +2976,7 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the window stop (exact for f/alag/rate/dur)
       if (_esDydtPreB2 != NULL) {
-        double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esOnTime(ind, xout);
+        double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esTOn;
         int _esWk = ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR;
         double _esAf2 = 0.0;
         ES_AT_ON(ind, _esAf2 = getAmt(ind, id, cmt, _esA2, _esT2, yp));
