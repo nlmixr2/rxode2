@@ -409,10 +409,21 @@ rxode2lincmt's `inst/include/` headers and registered from `.linkAll()`:
   rxode2's struct headers.
 
 > [!IMPORTANT]
+> - rxode2lincmt reports a capability level (`rxode2lincmt::.rxode2lincmtCapability()`,
+>   `RXLC_CAPABILITY` in its `rxode2lincmtPtrs.h`).  `.linkAll()` only records it
+>   (`.iniRxode2lincmtCapability()`; a build without the function counts as 0);
+>   `rxSolve_()` / `rxSolveFromRaw_()` stop a model that uses `linCmt()` when it is below
+>   `RXLC_CAPABILITY_NEEDED` (`src/rxode2lincmtLink.h`), because an older build
+>   returns wrong values, not an error.  The check is at the solve and never at
+>   load.  When rxode2 starts to rely on something newer in rxode2lincmt, raise
+>   `RXLC_CAPABILITY_NEEDED`, `RXLC_VERSION_NEEDED` and the DESCRIPTION bound
+>   (Imports and LinkingTo) together; `tests/testthat/test-lincmt-link.R` fails
+>   when the version and the bound differ.
 > - Never put linCmt kernel entries in `_rxode2_rxode2Ptr`; only accessors
 >   rxode2lincmt reads from rxode2 go there (see below).
 > - Both tables and the X-macro field list are APPEND-ONLY and never validated
->   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter).
+>   at load (not in `.linkAll`, `_rxode2_iniRxode2lincmtPtrs`, or the host setter);
+>   the capability level (first bullet) is the one thing `.linkAll` reads, and it checks nothing.
 > - Never add a row to `RXLC_HOST_FIELDS` or `RXLC_HOST_FNS` after an
 >   rxode2lincmt release: rxode2 compiles an `offsetof()` and a `static_assert`
 >   of every row from rxode2lincmt's header, so a released rxode2 rebuilt

@@ -10,6 +10,7 @@
 #define USE_FC_LEN_T
 #define R_NO_REMAP
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <type_traits>
 #include "rxomp.h"
@@ -112,6 +113,55 @@ SEXP _rxode2_rxode2lincmtHost(void) {
   SET_VECTOR_ELT(ret, 1, rxLcFnPtr((DL_FUNC)&getTime));
   SET_VECTOR_ELT(ret, 2, rxLcFnPtr((DL_FUNC)&rxode2LinCmtThread));
   SET_VECTOR_ELT(ret, 3, rxLcFnPtr((DL_FUNC)&getRxSolve_));
+  return ret;
+}
+
+// What the linked rxode2lincmt reported at link time.  0 and "unknown" until
+// then, and for a build that predates the capability number.
+static int rxLcCapabilityLinked = 0;
+static char rxLcVersionLinked[64] = "unknown";
+static char rxLcCapabilityMsg[512];
+
+// Records the level and version; checks nothing, because a load path never
+// fails (the solve of a linCmt() model does, through rxLcCapabilityError).
+// Anything that is not a positive integer level counts as 0.
+SEXP _rxode2_iniRxode2lincmtCapability(SEXP cap, SEXP ver) {
+  rxLcCapabilityLinked =
+    (TYPEOF(cap) == INTSXP && Rf_length(cap) == 1 && INTEGER(cap)[0] != NA_INTEGER && INTEGER(cap)[0] > 0) ?
+    INTEGER(cap)[0] : 0;
+  const char *v = (TYPEOF(ver) == STRSXP && Rf_length(ver) == 1 && STRING_ELT(ver, 0) != NA_STRING) ?
+    CHAR(STRING_ELT(ver, 0)) : "unknown";
+  std::snprintf(rxLcVersionLinked, sizeof(rxLcVersionLinked), "%s", v);
+  return R_NilValue;
+}
+
+const char *rxLcCapabilityError(void) {
+  if (rxLcCapabilityLinked >= RXLC_CAPABILITY_NEEDED) return NULL;
+  std::snprintf(rxLcCapabilityMsg, sizeof(rxLcCapabilityMsg),
+                "rxode2lincmt %s is linked, but this rxode2 needs rxode2lincmt >= %s: "
+                "the linked build offers linCmt() capability level %d and %d is needed, "
+                "and an older build returns wrong linCmt() values without an error. "
+                "Install rxode2lincmt >= %s and restart R",
+                rxLcVersionLinked, RXLC_VERSION_NEEDED, rxLcCapabilityLinked,
+                RXLC_CAPABILITY_NEEDED, RXLC_VERSION_NEEDED);
+  return rxLcCapabilityMsg;
+}
+
+// Test hook: what is linked, what is needed, and the error a linCmt() solve
+// would raise (NA when none)
+SEXP _rxode2_rxode2lincmtCapabilityInfo(void) {
+  rxProtect rx_protect;
+  const char *err = rxLcCapabilityError();
+  SEXP ret = rx_protect.protect(Rf_allocVector(VECSXP, 5));
+  SEXP nm = rx_protect.protect(Rf_allocVector(STRSXP, 5));
+  SET_VECTOR_ELT(ret, 0, Rf_ScalarInteger(rxLcCapabilityLinked));
+  SET_VECTOR_ELT(ret, 1, Rf_mkString(rxLcVersionLinked));
+  SET_VECTOR_ELT(ret, 2, Rf_ScalarInteger(RXLC_CAPABILITY_NEEDED));
+  SET_VECTOR_ELT(ret, 3, Rf_mkString(RXLC_VERSION_NEEDED));
+  SET_VECTOR_ELT(ret, 4, err == NULL ? Rf_ScalarString(NA_STRING) : Rf_mkString(err));
+  const char *names[] = {"linked", "linkedVersion", "needed", "neededVersion", "error"};
+  for (int i = 0; i < 5; ++i) SET_STRING_ELT(nm, i, Rf_mkChar(names[i]));
+  Rf_setAttrib(ret, R_NamesSymbol, nm);
   return ret;
 }
 

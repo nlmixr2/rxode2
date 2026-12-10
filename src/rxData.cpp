@@ -7472,6 +7472,18 @@ static inline void rxRworkSizes(int stiff, int neq, int &lrw, int &liw) {
 
 static int _rxSolveCallN = 0;
 
+// An rxode2lincmt below the level this rxode2 needs gives wrong linCmt()
+// values without an error (it reads the initial amounts from where the model
+// no longer puts them), so a linCmt() model stops here, before any kernel
+// runs.  A load never checks (see rxode2lincmtLink.h).
+static void rxLinCmtRequireCapability(const rx_solving_options *op) {
+  if (op->numLin <= 0 && op->numLinSens <= 0) return;
+  const char *err = rxLcCapabilityError();
+  if (err == NULL) return;
+  rxSolveFree();
+  stop("%s", err);
+}
+
 // Restore serialized state then run integration + build output data frame.
 // rxSolveFromRaw_(): the model-derived masks and ssCmt hold, which the saved
 // state does not carry
@@ -7604,6 +7616,7 @@ SEXP rxSolveFromRaw_(const RObject &obj, const RObject &rawObj,
     rx_solve* rx = getRxSolve_();
     rx_solving_options* op = rx->op;
     if (op->cores == 0) op->cores = 1;
+    rxLinCmtRequireCapability(op);
     rxRawRestoreModel(mvRaw, rxControl, op);
     // crossTime()/crossValue() state, as rxSolve_() sets it up
     {
@@ -8309,6 +8322,7 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     op->numLinSens = numLinSens;
     op->numLin = numLin;
     op->depotLin = depotLin;
+    rxLinCmtRequireCapability(op);
     // the carry states, last in the model; a flag absent from model
     // variables parsed by an older version means none
     op->numLinCarry = (Rf_length(rxSolveDat->mv[RxMv_flags]) > RxMvFlag_linCmtCarry) ?

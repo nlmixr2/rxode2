@@ -162,6 +162,27 @@
 .iniRxode2lincmt <- function() {
   rxode2lincmt::.rxode2lincmtIniHost(.Call(`_rxode2_rxode2lincmtHost`))
   .Call(`_rxode2_iniRxode2lincmtPtrs`, rxode2lincmt::.rxode2lincmtPtr())
+  .iniRxode2lincmtCapability()
+}
+
+# The capability level the linked rxode2lincmt offers; a build before the
+# number existed has no such function, which counts as 0.
+.rxode2lincmtCapabilityLive <- function() {
+  if (!(".rxode2lincmtCapability" %in% getNamespaceExports("rxode2lincmt"))) {
+    return(0L)
+  }
+  rxode2lincmt::.rxode2lincmtCapability()
+}
+
+# Records what is linked; the solve of a linCmt() model checks it against what
+# this rxode2 needs (rxLcCapabilityError in src/rxode2lincmtLink.cpp).  This
+# never stops a load for a build that is merely old.
+.iniRxode2lincmtCapability <- function() {
+  invisible(.Call(
+    `_rxode2_iniRxode2lincmtCapability`,
+    .rxode2lincmtCapabilityLive(),
+    getNamespaceVersion("rxode2lincmt")[[1L]]
+  ))
 }
 
 # Installs the rxode2lincmt onLoad re-link hook exactly once: a previous

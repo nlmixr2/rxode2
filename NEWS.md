@@ -584,6 +584,7 @@
 
 ## Bug fixes
 
+- A `linCmt()` solve now stops when the linked `rxode2lincmt` is too old for this rxode2, naming the linked version and the one to install (`rxode2lincmt >= 0.1.1.9001`).  R checks a package's version bound only when it is installed, so an older `rxode2lincmt` was linked without a word and returned wrong `linCmt()` values (a model with an initial amount read it from where rxode2 no longer puts it).  `rxode2lincmt` now reports a capability level that rxode2 records when it links to it; nothing is checked when rxode2 loads, and a model without `linCmt()` is unaffected.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

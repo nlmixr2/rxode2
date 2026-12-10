@@ -50,4 +50,121 @@ rxTest({
     expect_true(all(.Call(`_rxode2_rxode2lincmtLinked`)))
     expect_identical(rxode2lincmt::.rxode2lincmtHostInfo()$offsets, .Call(`_rxode2_rxode2lincmtHost`)[[1]])
   })
+
+  # The capability level of the linked rxode2lincmt.  An rxode2lincmt below the
+  # level this rxode2 needs (RXLC_CAPABILITY_NEEDED) returns wrong linCmt()
+  # values without an error, so a linCmt() solve stops on it; a load never
+  # checks.
+
+  .capInfo <- function() .Call(`_rxode2_rxode2lincmtCapabilityInfo`)
+
+  # Makes the linked build look like one that predates the capability number,
+  # through the same lookup `.iniRxode2lincmtCapability()` does at a real link,
+  # and restores it when `env` exits
+  .withStaleLincmt <- function(env = parent.frame()) {
+    .exports <- getNamespaceInfo("rxode2lincmt", "exports")
+    .nm <- ".rxode2lincmtCapability"
+    .saved <- .exports[[.nm]]
+    rm(list = .nm, envir = .exports)
+    withr::defer(
+      {
+        assign(.nm, .saved, envir = .exports)
+        .iniRxode2lincmtCapability()
+      },
+      envir = env
+    )
+    .iniRxode2lincmtCapability()
+  }
+
+  .capMod <- rxode2({
+    cl <- tcl
+    v <- tv
+    cp <- linCmt()
+  })
+  .capOde <- rxode2({
+    cl <- tcl
+    v <- tv
+    d/dt(central) <- -cl / v * central
+    cp <- central / v
+  })
+  .capPars <- c(tcl = 4, tv = 20)
+  .capEv <- et(amt = 100) |> et(seq(1, 12, by = 1))
+
+  test_that("the linked rxode2lincmt offers the level this rxode2 needs", {
+    .info <- .capInfo()
+    expect_identical(.info$linked, rxode2lincmt::.rxode2lincmtCapability())
+    expect_identical(.info$linkedVersion, as.character(utils::packageVersion("rxode2lincmt")))
+    expect_gte(.info$linked, .info$needed)
+    expect_true(is.na(.info$error))
+  })
+
+  test_that("the version in the message is the DESCRIPTION bound on rxode2lincmt", {
+    .desc <- utils::packageDescription("rxode2")
+    for (.f in c("Imports", "LinkingTo")) {
+      .field <- gsub("[[:space:]]+", " ", .desc[[.f]])
+      .bound <- sub("^.*rxode2lincmt \\(>= ([0-9.]+)\\).*$", "\\1", .field)
+      expect_identical(.bound, .capInfo()$neededVersion, info = .f)
+    }
+  })
+
+  test_that("a linCmt() solve stops on an rxode2lincmt without the capability, naming both versions", {
+    .ref <- rxSolve(.capMod, .capPars, .capEv)
+    .odeRef <- rxSolve(.capOde, .capPars, .capEv)
+    local({
+      .withStaleLincmt()
+      .info <- .capInfo()
+      expect_identical(.info$linked, 0L)
+      expect_match(.info$error, .info$linkedVersion, fixed = TRUE)
+      expect_match(.info$error, paste0("needs rxode2lincmt >= ", .info$neededVersion), fixed = TRUE)
+      expect_match(.info$error, "level 0 and 2 is needed", fixed = TRUE)
+      expect_error(rxSolve(.capMod, .capPars, .capEv), "is linked, but this rxode2 needs rxode2lincmt >=", fixed = TRUE)
+      # a model without linCmt() does not use the kernels
+      expect_equal(rxSolve(.capOde, .capPars, .capEv), .odeRef)
+    })
+    expect_true(is.na(.capInfo()$error))
+    expect_equal(rxSolve(.capMod, .capPars, .capEv), .ref)
+  })
+
+  test_that("linking a build without the capability fails nothing", {
+    local({
+      .withStaleLincmt()
+      expect_no_error(.linkAll())
+      expect_identical(.capInfo()$linked, 0L)
+    })
+    expect_no_error(.linkAll())
+    expect_true(is.na(.capInfo()$error))
+  })
+
+  test_that("replaying a saved linCmt() solve stops on a stale rxode2lincmt", {
+    withr::with_tempdir({
+      .file <- tempfile(fileext = ".rxbin")
+      .ref <- rxSolve(.capMod, .capPars, .capEv)
+      rxSolve(.capMod, .capPars, .capEv, serializeFile = .file)
+      .bundle <- .rxReadStateBundle(.file)
+      .replay <- function() {
+        .rxRestoreStateBundle(.bundle)
+        rxSolveFromRaw_(.capMod, .bundle$cState, .bundle$solveState, rxControl(), NULL, NULL, .capPars, NULL, NULL)
+      }
+      local({
+        .withStaleLincmt()
+        expect_error(.replay(), "needs rxode2lincmt >=", fixed = TRUE)
+      })
+      expect_equal(as.data.frame(.replay()), as.data.frame(.ref))
+    })
+  })
+
+  test_that("anything but a positive integer level counts as level 0", {
+    withr::defer(.iniRxode2lincmtCapability())
+    for (.bad in list(NULL, NA_integer_, 0L, -1L, 2, "2", c(2L, 3L), integer())) {
+      .Call(`_rxode2_iniRxode2lincmtCapability`, .bad, NA_character_)
+      .info <- .capInfo()
+      expect_identical(.info$linked, 0L, info = deparse(.bad))
+      expect_identical(.info$linkedVersion, "unknown", info = deparse(.bad))
+      expect_match(.info$error, "rxode2lincmt unknown is linked", fixed = TRUE, info = deparse(.bad))
+    }
+    .Call(`_rxode2_iniRxode2lincmtCapability`, 2L, "9.9.9")
+    expect_true(is.na(.capInfo()$error))
+    .Call(`_rxode2_iniRxode2lincmtCapability`, 1L, "0.1.1")
+    expect_match(.capInfo()$error, "rxode2lincmt 0.1.1 is linked", fixed = TRUE)
+  })
 })
