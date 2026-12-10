@@ -1196,6 +1196,10 @@
 
 ### Solving
 
+- `alag()` now reads `newind` as the dose's own record has it (1 only for
+  the subject's first record), when the events are sorted, while solving and
+  in the output, so a later dose or `addl` repeat uses its own lag and the
+  dose row reports the time the solve used (#1662).
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,

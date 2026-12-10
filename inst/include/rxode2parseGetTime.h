@@ -34,6 +34,20 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
+// newind of the record alag() is read for (ind->idx): 1 for the subject's
+// first data record, 2 otherwise, wherever the solve or the output pass reads
+// it (hidden and mtime() records do not count)
+static inline int getLagNewind(rx_solving_options_ind *ind) {
+  if (ind->idx < 0 || ind->idx >= ind->n_all_times) return ind->_newind;
+  int raw = ind->ix[ind->idx];
+  for (int j = 0; j < ind->n_all_times; ++j) {
+    int evid = ind->evid[j];
+    if (isHiddenEvid(evid) || (evid >= 10 && evid <= 99)) continue;
+    return j == raw ? 1 : 2;
+  }
+  return ind->_newind;
+}
+
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
@@ -45,7 +59,10 @@ static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double
   // with the nocb covariates of the dose record it repeats, as NONMEM's ALAG1
   // does
   ind->lagParent = getAddlParentPosition(ind) + 1;
+  int ni0 = ind->_newind;
+  ind->_newind = getLagNewind(ind);
   double ret = ind->fns->lag(id, cmt, time, y);
+  ind->_newind = ni0;
   ind->lagParent = 0;
   if (ISNA(ret)) {
     int newBadSolve = 1;
