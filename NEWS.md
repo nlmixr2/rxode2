@@ -1196,6 +1196,8 @@
 
 ### Solving
 
+- A state-dependent `mtime()` re-timed at the time of a dose no longer applies
+  that dose a second time (#1663).
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,

@@ -2515,6 +2515,14 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
     }
     ind->mtime0[k] = R_NegInf; // mark fired; no further re-evaluation
   }
+  // The trigger can fire on another record at the same time (a dose sorted
+  // before the mtime record).  That record stays in slot nextI and must not be
+  // run again, so re-sort only the records after it and do not requeue.
+  if (changed && nextI >= 0 && nextI < ind->n_all_times &&
+      isSameTime(ind->timeThread[ind->ix[nextI]], xout)) {
+    rxResortMainTimeline(ind, nextI + 1);
+    return 0;
+  }
   // Every driver responds to a change by re-sorting and re-running this slot;
   // tell updateSolve() to sit this pass out (see _rxEvidRequeueId).
   // Only a solve that can fire evid_() reads it (updateSolve()).
