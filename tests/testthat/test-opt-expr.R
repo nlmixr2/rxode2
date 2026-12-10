@@ -452,6 +452,8 @@ rxTest({
   })
 
   test_that("parallel chunking gives the identical model and leaves no daemons behind", {
+    skip_if_not_installed("mirai")
+    skip_if(rxCores() < 2L, "rxOptExpr() sends chunks to mirai daemons only when rxCores() is at least 2")
     ## chunking now engages on model SIZE, not line count -- this model is
     ## small in characters, so force it on to test the machinery itself
     withr::with_options(list(rxode2.optExprChunkChars = 0L), {
@@ -580,6 +582,15 @@ rxTest({
     expect_s3_class(.e, "rxOptChunkUdfMissing")
     expect_identical(.e$fun, "frnope1887")
     expect_null(.udfEnv$notFound)
+    # as is a name the daemon has only as another function, with '...' or
+    # another argument count
+    for (.call in c("paste0(THETA[1])", "seq_len(THETA[1], THETA[2])")) {
+      .other <- list(paste0("a=", .call, "\nd/dt(x)=-a*x"))
+      capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .other, "model", udf = list()), error = function(e) e))
+      expect_s3_class(.e, "rxOptChunkUdfMissing")
+      expect_identical(.e$fun, sub("[(].*", "", .call))
+      expect_null(.udfEnv$notFound)
+    }
     # any other parse error is raised as it is
     .bad <- list("d/dt(x)=-k*x\ny = = 3 +")
     capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .bad, "model", udf = list()), error = function(e) e))

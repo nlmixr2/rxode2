@@ -107,6 +107,7 @@
 #' @noRd
 #' @author Matthew L. Fidler
 .udfRegPortable <- function() {
+  .udfModelPrune()
   .n <- names(.udfEnv$rxSEeqUsr)
   stats::setNames(
     lapply(.n, function(.x) {

@@ -718,8 +718,14 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     # Resolve the backend in the parent (where the rxode2.oom.backend option
     # lives) and forward it to the daemons: the option for faithful propagation,
     # and the already-resolved write decision.
-    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
+    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object, envir = .envir)
     .udf <- .rxOomUdfForward(.modelObj, .envir)
+    if (isTRUE(attr(.udf, "recompile"))) {
+      # a C user function now replaces an R one, which a serial solve
+      # recompiles for
+      .modelObj <- rxode2(.modelObj)
+      .udf <- .rxOomUdfForward(.modelObj, .envir)
+    }
     .common <- list(
       .modelObj = .modelObj,
       .inits = inits,
@@ -903,9 +909,16 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     on.exit(.h$clearSigma(), add = TRUE)
   }
   .ctl <- .h$daemonCtl(.fwdCtlArgs)
+  # look R user functions up first where the parent registered them, as the
+  # serial solve does from the caller, not from this frame's search path
+  .udfEnvir <- .h$udfEnvir(.modelObj)
   .result <- do.call(
     rxSolve,
-    c(list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits), .ctl$args)
+    c(
+      list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits),
+      if (is.environment(.udfEnvir)) list(envir = .udfEnvir),
+      .ctl$args
+    )
   )
   .df <- .h$chunkDf(.result, .chunkIds)
   # written to the parent's tempdir: a daemon's own is removed when it shuts down
@@ -928,7 +941,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
-    write = .rxOomWriteChunk
+    write = .rxOomWriteChunk,
+    udfEnvir = .rxOomDaemonUdfEnvir
   )
 }
 
@@ -948,7 +962,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   }
   .udfEnvLocal(envir)
   .udfEnvSetUdf(.udf)
-  .setupUdf(.udf)
+  if (isTRUE(.setupUdf(.udf))) {
+    return(structure(list(), recompile = TRUE))
+  }
   .funs <- names(.udf)[!is.na(.udf)]
   # .setupUdf() pins every one of them or stops, so a gap here is a bug, and
   # sending fewer functions would only move the failure into a daemon
@@ -968,14 +984,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   )
 }
 
-# The environment .rxOomUdfForward() sends: the functions, and a copy of each
-# global object a function defined in the global environment names (and so on,
-# for the global functions among them), since the global environment serializes
-# by reference and a daemon's is empty.  Those functions are enclosed in it
-# instead; a user function wins over a global of the same name.
+# The environment .rxOomUdfForward() sends: the functions, over a copy of
+# each global object a function defined in the global environment names (and
+# so on, for the global functions among them), since the global environment
+# serializes by reference and a daemon's is empty.  Those functions are
+# enclosed in the copy, so they see the globals, not the model's functions.
 .rxOomUdfEnv <- function(funs) {
   .ge <- globalenv()
-  .ret <- new.env(parent = .ge)
+  .glob <- new.env(parent = .ge)
+  .ret <- new.env(parent = .glob)
   .isGlobalFun <- function(f) {
     is.function(f) && !is.primitive(f) && identical(environment(f), .ge)
   }
@@ -987,11 +1004,11 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     .f <- funs[[.n]]
     if (.isGlobalFun(.f)) {
       .todo <- c(.todo, .names(.f))
-      environment(.f) <- .ret
+      environment(.f) <- .glob
     }
     assign(.n, .f, envir = .ret)
   }
-  .seen <- names(funs)
+  .seen <- character(0)
   while (length(.todo) > 0L) {
     .n <- .todo[1L]
     .todo <- .todo[-1L]
@@ -1005,9 +1022,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     .v <- get(.n, envir = .ge, inherits = FALSE)
     if (.isGlobalFun(.v)) {
       .todo <- c(.todo, .names(.v))
-      environment(.v) <- .ret
+      environment(.v) <- .glob
     }
-    assign(.n, .v, envir = .ret)
+    assign(.n, .v, envir = .glob)
   }
   .ret
 }
@@ -1043,6 +1060,19 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     if (is.environment(udf$model[[.k]])) .udfEnv$modelList[[.k]] <- udf$model[[.k]]
   }
   invisible()
+}
+
+# The environment .rxOomDaemonUdfSet() registered for one of the model's R
+# user functions, or NULL for a model without any.
+.rxOomDaemonUdfEnvir <- function(modelObj) {
+  .udf <- rxModelVars(modelObj)$udf
+  for (.a in names(.udf)[is.na(.udf)]) {
+    .e <- .udfEnv$envList[[.a]]
+    if (is.environment(.e)) {
+      return(.e)
+    }
+  }
+  NULL
 }
 
 # The parent drew the residuals for the whole solve; hand a daemon its chunk's

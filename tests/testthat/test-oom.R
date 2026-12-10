@@ -583,9 +583,11 @@ test_that("an R user function defined globally takes the globals it names to the
     assign("fglob1887", eval(quote(function(x) rxHelp1887(x) + 1), .ge), envir = .ge)
     withr::defer(suppressWarnings(rm(list = c("rxScale1887", "rxHelp1887", "fglob1887"), envir = .ge)))
     .e <- .rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge)))
-    expect_setequal(ls(.e), c("fglob1887", "rxHelp1887", "rxScale1887"))
-    expect_identical(environment(.e$fglob1887), .e)
-    expect_identical(environment(.e$rxHelp1887), .e)
+    expect_identical(ls(.e), "fglob1887")
+    .g <- parent.env(.e)
+    expect_setequal(ls(.g), c("rxHelp1887", "rxScale1887"))
+    expect_identical(environment(.e$fglob1887), .g)
+    expect_identical(environment(.g$rxHelp1887), .g)
     # the caller's functions are untouched
     expect_identical(environment(get("fglob1887", envir = .ge)), .ge)
     .d <- unserialize(serialize(.e, NULL))
@@ -598,7 +600,19 @@ test_that("an R user function defined globally takes the globals it names to the
     })
     .e <- .rxOomUdfEnv(list(fclos1887 = .f))
     expect_identical(ls(.e), "fclos1887")
+    expect_identical(ls(parent.env(.e)), character(0))
     expect_identical(environment(.e$fclos1887), environment(.f))
+    # a global function sees the global of a name, not the model's function
+    assign("rxHelp1887", 2, envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887 * x), .ge), envir = .ge)
+    .e <- .rxOomUdfEnv(list(
+      fglob1887 = get("fglob1887", envir = .ge),
+      rxHelp1887 = function(x) 10 * x
+    ))
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = "rxHelp1887", envir = .ge)
+    expect_equal(.d$fglob1887(3), 6)
+    expect_equal(.d$rxHelp1887(3), 30)
   })
 })
 
@@ -623,6 +637,38 @@ test_that("the mirai path solves a model whose global R user function uses a glo
     expect_equal(nrow(par), 24L)
     expect_equal(par$y, ser$y)
     expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path calls the R user function the serial solve calls", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(mod, ...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    # a user function named like a base one is found before the base one
+    rev <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- rev(x)
+    })
+    par <- .solve(mod, file = tempfile("rxPar"), parallel = 2)
+    expect_equal(par$y, 3 * par$x)
+    # a C user function registered since the model was compiled replaces the
+    # R one, as it does serially
+    fsup1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fsup1887(x)
+    })
+    rxFun("fsup1887", "x", "double fsup1887(double x) { return 10 * x; }")
+    withr::defer(suppressWarnings(rxRmFun("fsup1887")))
+    ser <- suppressMessages(.solve(mod, file = tempfile("rxSer")))
+    expect_equal(ser$y, 10 * ser$x)
+    par <- suppressMessages(.solve(mod, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(par$y, ser$y)
   })
 })
 

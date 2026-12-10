@@ -630,6 +630,10 @@ rxRmFunParse <- function(name) {
       .udfEnv$fun <- .fun
     }
   }
+  if (!.found && !is.null(.udfEnv$notFound) && (.udfEnv$bestFunHasDots || !.udfEnv$bestEqArgs)) {
+    # an rxOptExpr() daemon found only another function of that name
+    .udfEnv$notFound <- c(.udfEnv$notFound, fun)
+  }
   if (.udfEnv$bestFunHasDots) {
     return(list(nargs = NA_integer_, "rxode2 user defined R cannot have '...' arguments"))
   }
