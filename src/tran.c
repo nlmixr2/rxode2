@@ -844,7 +844,11 @@ static inline void mexpMarkStates(void) {
         sPrint(&_gbuf, "'%s' cannot be a derivative and string variable", name);
         trans_syntax_error_report_fn0(_gbuf.s);
       } else if ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
-                 lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra) {
+                 lh == isLHS || lh == isLHSparam ||
+                 // a variable assigned with `=` or a constant before its
+                 // cmt() (add_deCmtProp()), so it is refused whichever of
+                 // the assignment and the cmt() comes first
+                 lh == isLhsStateExtra) {
         updateSyntaxCol();
         sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
                name, name);

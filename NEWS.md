@@ -609,10 +609,14 @@
   line rather than its final one.
 - In a `matExp()` model, `cmt()` of an assigned variable (`cp = central/v;
   cmt(cp)`) made it a state that stayed at 0, with a second `cp` column in the
-  output.  It is now a compartment that is not a state, as in an ODE model.  A
-  compartment that a rate constant moves amount through is refused as a
-  `d/dt()` is in an ODE model: when it is assigned with `=`, given a constant
-  value, or a string variable (#2262).
+  output.  It is now a compartment that is not a state, as in an ODE model.  So
+  is `cmt()` of a string variable (`s = "a"; cmt(s)`, or one declared with
+  `levels()`) or of a suppressed `~` assignment, which were also states that
+  stayed at 0.  A suppressed `~` assignment that a rate constant moves amount
+  through stays a state, as it is in an ODE model with a `d/dt()` after the
+  assignment.  Any other compartment that a rate constant moves amount through
+  is refused as a `d/dt()` is in an ODE model: when it is assigned with `=`,
+  given a constant value, or a string variable (#2262).
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
   composite) gave a subject's second `ss = 2` dose the first dose's

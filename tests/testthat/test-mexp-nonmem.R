@@ -1468,11 +1468,11 @@ rxTest({
   })
 
   test_that("matExp(): an initial condition next to a cmt() of an assigned variable stays in each subject's states", {
-    # The initial conditions are written for the states only; the extra cp has
-    # no slot (op->neq values per record).  A parameter-dependent depot(0) is
-    # what generates the write-back; a constant one is set another way.  On one
-    # core, subject 1 (the most records) is solved first, and a write for cp
-    # from subject 2 (one record) landed on subject 1's depot at t = 0.
+    # Pins that the initial-condition write-back for the extra cp does not
+    # touch depot: cp has no slot among the op->neq states.  Only a
+    # parameter-dependent x(0) (depot(0) = d0) generates the write-back; a
+    # constant one is set another way.  With two subjects on one core, a write
+    # past subject 2's states would show as subject 1's depot at t = 0.
     p <- c(ka = 0.5, cl = 10, v = 50, d0 = 100)
     ev <- rbind(
       data.frame(id = 1L, time = c(0, 1, 2), amt = 0, evid = 0L, cmt = "central"),
@@ -1520,14 +1520,54 @@ rxTest({
     for (.s in c("s = \"a\"\nk_depot_s = ka", "s = \"a\"\ncmt(s)\nk_depot_s = ka", "s ~ \"a\"\nk_depot_s = ka")) {
       .err(paste0(.head, .s), "'s' cannot be a derivative and string variable")
     }
-    # a string variable with cmt() and no rate constant is an extra, as in an ODE model
-    expect_identical(rxModelVars(rxode2(paste0(.head, "s = \"a\"\ncmt(s)")))$stateExtra, "s")
-    # a suppressed `~` assignment that a rate constant names is a state, as
-    # with a d/dt() after it in an ODE model; without one it is an extra
-    .ode <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot\ncp ~ central/v\ncmt(cp)\nd/dt(cp) = ka*central"
-    expect_true("cp" %in% rxModelVars(rxode2(.ode))$state)
+    # levels() declares a string variable too, before or after its cmt()
+    for (.s in c(
+      "levels(s) <- c(\"a\", \"b\")\nk_depot_s = ka",
+      "levels(s) <- c(\"a\", \"b\")\ncmt(s)\nk_depot_s = ka",
+      "cmt(s)\nlevels(s) <- c(\"a\", \"b\")\nk_depot_s = ka",
+      "levels(s) ~ c(\"a\", \"b\")\nk_depot_s = ka"
+    )) {
+      .err(paste0(.head, .s), "'s' cannot be a derivative and string variable")
+    }
+    # a string variable with cmt() and no rate constant is an extra, as in an
+    # ODE model
+    .ode <- "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot\n"
+    for (.s in c(
+      "s = \"a\"\ncmt(s)",
+      "levels(s) <- c(\"a\", \"b\")\ncmt(s)",
+      "cmt(s)\nlevels(s) <- c(\"a\", \"b\")",
+      "levels(s) ~ c(\"a\", \"b\")\ncmt(s)"
+    )) {
+      expect_identical(rxModelVars(rxode2(paste0(.head, .s)))$stateExtra, "s")
+      if (!startsWith(.s, "s =")) {
+        expect_identical(rxModelVars(rxode2(paste0(.ode, .s)))$stateExtra, "s")
+      }
+    }
+  })
+
+  test_that("matExp(): a suppressed `~` assignment that a rate constant names is a state, as in an ODE model", {
+    # In an ODE model a d/dt() after the suppressed assignment makes it a
+    # state; matExp() reads its rate constants after the whole model, so it
+    # does the same.  Without a rate constant it is an extra.
+    p <- c(ka = 0.5, v = 50)
+    ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 2, 4, 12))
+    o <- rxode2(
+      "d/dt(depot) = -ka*depot\nd/dt(central) = ka*depot - ka*central\ncp ~ central/v\ncmt(cp)\nd/dt(cp) = ka*central"
+    )
+    expect_identical(rxModelVars(o)$state, c("depot", "central", "cp"))
+    .o <- as.data.frame(rxSolve(o, p, ev, rtol = 1e-10, atol = 1e-12))
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
     for (.s in c("cp ~ central/v\ncmt(cp)\nk_central_cp = ka", "cp ~ central/v\nk_central_cp = ka")) {
-      expect_true("cp" %in% rxModelVars(rxode2(paste0(.head, .s)))$state)
+      m <- rxode2(paste0(.head, .s))
+      expect_identical(rxModelVars(m)$state, c("depot", "central", "cp"))
+      s <- as.data.frame(rxSolve(m, p, ev, method = "indLin"))
+      # 1e-8: the matrix exponential is exact to rounding, and the ODE twin
+      # is solved to rtol 1e-10
+      expect_equal(
+        s[, c("time", "depot", "central", "cp")],
+        .o[, c("time", "depot", "central", "cp")],
+        tolerance = 1e-8
+      )
     }
     expect_identical(rxModelVars(rxode2(paste0(.head, "cp ~ central/v\ncmt(cp)")))$stateExtra, "cp")
   })
