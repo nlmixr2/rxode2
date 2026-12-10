@@ -84,7 +84,7 @@ struct rk4s_doseBlocks {
       if (tD == t || dFat.count(key)) continue;
       ind->_newind = key.second;
       calc_lhs(cSub, tD, A, ind->lhs);
-      dFat[key].assign(ind->lhs + dfOff, ind->lhs + dfOff + len);
+      rxMemAssign(adjointSweep, dFat[key], ind->lhs + dfOff, ind->lhs + dfOff + len);
     }
     ind->_newind = ni0;
   }
