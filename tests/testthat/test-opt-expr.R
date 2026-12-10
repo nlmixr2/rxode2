@@ -606,7 +606,11 @@ rxTest({
     expect_identical(.out[[2]], .err)
     expect_identical(.out[[3]], .lost)
     expect_length(.msgs, 1L)
-    expect_match(.msgs, "1 of 3 chunks call functions the daemons do not have (frx1887) and are optimized in this session", fixed = TRUE)
+    expect_match(
+      .msgs,
+      "1 of 3 chunks call functions the daemons do not have (frx1887) and are optimized in this session",
+      fixed = TRUE
+    )
     # with nothing to redo there is no message and no change
     expect_no_message(.out <- .rxOptChunkRedo(list("x=1", .err), .ch, "model"))
     expect_identical(.out, list("x=1", .err))
