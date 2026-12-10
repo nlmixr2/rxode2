@@ -67,6 +67,19 @@ rxTest({
     )
   }
 
+  # a model whose every line calls `call` twice, large enough to chunk
+  .chunkCallModel <- function(call, n = 150L) {
+    paste(
+      c(
+        "d/dt(depot)=-exp(THETA[1]+ETA[1])*depot",
+        "d/dt(center)=exp(THETA[1]+ETA[1])*depot-exp(THETA[2])*center",
+        sprintf("v%d=%s*exp(THETA[2]*%d)+%s", seq_len(n), call, seq_len(n), call),
+        "rx_pred_=center*exp(THETA[3])"
+      ),
+      collapse = "\n"
+    )
+  }
+
   test_that("the default chunks a large model; chunkLines=0 optimizes it whole", {
     ## chunking now engages on model SIZE, not line count -- these models are
     ## small in characters, so force it on to test the machinery itself
@@ -457,6 +470,41 @@ rxTest({
       # and equally leaves no pool behind
       .def <- suppressMessages(rxOptExpr(.m, "model"))
       expect_identical(.def, .seq)
+      expect_equal(sum(mirai::status()$connections), 0L)
+    })
+  })
+
+  test_that("parallel chunking gives the serial model when the chunks call user functions", {
+    # A daemon parses its chunk, and a function it does not know is a syntax
+    # error there; the call then gave up chunking and optimized the whole model,
+    # a different model from the serial route's.
+    withr::with_options(list(rxode2.optExprChunkChars = 0L), {
+      # a C function registered with rxFun() is registered in the daemons too
+      rxFun("fcpar1887", c("a"), "double fcpar1887(double a) { return 2*a; }")
+      on.exit(rxRmFun("fcpar1887"), add = TRUE)
+      .m <- .chunkCallModel("fcpar1887(exp(THETA[1]+ETA[1]))")
+      .seq <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 40L, parallel = 1L))
+      expect_true(grepl("rx_expr_c[0-9]+_", .seq))
+      suppressMessages(expect_no_message(
+        .par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L),
+        message = "optimized in this session"
+      ))
+      expect_identical(.par, .seq)
+      # an R user function exists only in this session, so the chunks calling
+      # it are optimized here, as they are serially
+      .e <- new.env()
+      assign("frpar1887", function(x) 2 * x, envir = .e)
+      .oldEnvir <- .udfEnv$envir
+      on.exit(.udfEnv$envir <- .oldEnvir, add = TRUE)
+      .udfEnvSet(.e)
+      .m <- .chunkCallModel("frpar1887(exp(THETA[1]+ETA[1]))")
+      .seq <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 40L, parallel = 1L))
+      expect_true(grepl("rx_expr_c[0-9]+_", .seq))
+      expect_message(
+        .par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L),
+        "optimized in this session"
+      )
+      expect_identical(.par, .seq)
       expect_equal(sum(mirai::status()$connections), 0L)
     })
   })

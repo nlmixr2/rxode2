@@ -876,18 +876,48 @@
   ))
 }
 
+#' Is a chunk result not a single optimized model string?
+#'
+#' @param r what optimizing a chunk returned: a string, or the error (a
+#'   condition, or a mirai error value) it raised
+#' @return TRUE when `r` is not a single non-NA string
+#' @noRd
+.rxOptChunkFailed <- function(r) {
+  inherits(r, "miraiError") ||
+    inherits(r, "errorValue") ||
+    inherits(r, "condition") ||
+    !is.character(r) ||
+    length(r) != 1L ||
+    is.na(r)
+}
+
+#' Why a chunk result failed, for a message
+#'
+#' @param r a chunk result for which `.rxOptChunkFailed()` is TRUE
+#' @return a string
+#' @noRd
+.rxOptChunkWhy <- function(r) {
+  tryCatch(conditionMessage(r), error = function(e) paste0(class(r)[1], "[", length(r), "]"))
+}
+
 .rxOptExprChunk <- function(
   i,
   chunks,
   msg,
   impure = .rxImpureEnv$names,
   expensive = FALSE,
-  depth = .rxOptEnv$.depth
+  depth = .rxOptEnv$.depth,
+  udf = NULL
 ) {
-  # A mirai daemon has its own rxImpureFun() registry, and starts at depth 0,
-  # where rxOptExpr() makes every pass itself.  Use the caller's registry and
+  # A mirai daemon has its own rxImpureFun() and rxFun() registries, and starts
+  # at depth 0, where rxOptExpr() makes every pass itself.  Use the caller's
+  # registries (`udf`, from .udfRegPortable(); NULL keeps this session's) and
   # depth, so a chunk gets the one pass it gets serially; the outer call makes
   # the further passes.
+  if (!is.null(udf)) {
+    .savedUdf <- .udfRegLoad(udf)
+    on.exit(.udfRegRestore(.savedUdf), add = TRUE)
+  }
   .oldImpure <- .rxImpureEnv$names
   .rxImpureEnv$names <- impure
   on.exit(.rxImpureEnv$names <- .oldImpure, add = TRUE)
@@ -1029,9 +1059,9 @@
         # environment, so a chunk is optimized by the same code path serially and in parallel.
         .tasks <- mirai::mirai_map(
           seq_len(.nChunks),
-          function(.i, .chunks, .msg, .optOne, .impure, .expensive, .depth) {
+          function(.i, .chunks, .msg, .optOne, .impure, .expensive, .depth, .udf) {
             library(rxode2)
-            .optOne(.i, .chunks, .msg, .impure, .expensive, .depth)
+            .optOne(.i, .chunks, .msg, .impure, .expensive, .depth, .udf)
           },
           .args = list(
             .chunks = .chunks,
@@ -1039,12 +1069,28 @@
             .optOne = .rxOptExprChunk,
             .impure = .rxImpureEnv$names,
             .expensive = expensive,
-            .depth = .rxOptEnv$.depth
+            .depth = .rxOptEnv$.depth,
+            .udf = .udfRegPortable()
           )
         )
         # A chunk that failed in a daemon comes back as an error object rather than
         # throwing, so it reaches the check below as a value like any other.
-        lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
+        .daemonRes <- lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
+        # An R user function exists only in this session, so a daemon cannot parse a
+        # chunk that calls one.  Such a chunk is optimized here, as the serial route
+        # does; one that fails here as well is left to the check below.
+        for (.i in which(vapply(.daemonRes, .rxOptChunkFailed, logical(1)))) {
+          .malert(sprintf(
+            "chunk %d optimized in this session; its mirai daemon could not: %s",
+            .i,
+            .rxOptChunkWhy(.daemonRes[[.i]])
+          ))
+          .daemonRes[[.i]] <- tryCatch(
+            .rxOptExprChunk(.i, .chunks, msg, expensive = expensive),
+            error = function(e) e
+          )
+        }
+        .daemonRes
       } else {
         lapply(seq_len(.nChunks), function(.i) {
           tryCatch(.rxOptExprChunk(.i, .chunks, msg, expensive = expensive), error = function(e) e)
@@ -1054,24 +1100,9 @@
         seq_len(.nChunks),
         function(.i) {
           .r <- .res[[.i]]
-          if (
-            inherits(.r, "miraiError") ||
-              inherits(.r, "errorValue") ||
-              inherits(.r, "condition") ||
-              !is.character(.r) ||
-              length(.r) != 1L ||
-              is.na(.r)
-          ) {
-            .what <- tryCatch(conditionMessage(.r), error = function(e) {
-              paste0(class(.r)[1], "[", length(.r), "]")
-            })
+          if (.rxOptChunkFailed(.r)) {
             stop(
-              sprintf(
-                "chunk %d did not optimize to a single model string%s: %s",
-                .i,
-                if (.useMirai) " in a mirai daemon" else "",
-                .what
-              ),
+              sprintf("chunk %d did not optimize to a single model string: %s", .i, .rxOptChunkWhy(.r)),
               call. = FALSE
             )
           }

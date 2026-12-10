@@ -589,6 +589,13 @@
   with every common-subexpression pass of a top-level call, where a chunk
   optimized serially gets one pass (the outer call makes the rest), so the two
   routes named and shared the temporaries differently.
+- `rxOptExpr()` keeps chunking a model that calls user functions when its
+  chunks are optimized in `mirai` daemons.  A daemon did not know the functions
+  registered with `rxFun()` or the R user functions of the calling session, so
+  it could not parse a chunk that called one, and the whole model was optimized
+  unchunked instead -- a different model from the serial route's.  Daemons now
+  register the caller's `rxFun()` functions, and a chunk calling an R user
+  function, which exists only in the calling session, is optimized there.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
