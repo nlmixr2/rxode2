@@ -1239,6 +1239,13 @@
   liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
   solver's ODE-length work vector (#2295).
 
+- A solve pool can now ask `rxPeerSolvable()` (slot 138 of the pointer table)
+  whether a peer model can be integrated through `ind_solve()` on the current
+  solve.  A peer with `linCmt()` compartments must have the installed model's
+  exact `linCmt()` layout and width, and a pure-ODE peer is refused while the
+  installed model has `linCmt()` compartments; those peers were solved wrong
+  (#2300).
+
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,

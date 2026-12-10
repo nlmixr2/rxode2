@@ -984,8 +984,9 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 // the last op->neq - op->linOffset of them the linCmt tail, the same split the
 // drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
 // (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
-// copied is never longer than the work vector.  A peer is assumed to share the
-// installed model's linCmt tail (its storage is the installed model's).
+// copied is never longer than the work vector.  A peer must share the
+// installed model's linCmt layout (its storage is the installed model's):
+// rxPeerSolvable() tells a pool which peers do.
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
   if (op->numLin <= 0 || op->linOffset <= 0) return A;
@@ -10659,10 +10660,11 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 }
 
 // Test hook: solve every subject of the current solve with a PEER model's
-// functions (state count `neqS`, parameters in the same order), the way
-// nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row.  Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
+// functions (its rxModelVars() `mv`, state count `neqS`, parameters in the
+// same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
+// rxPeerSolvable() refuses.  Returns time, evid and the states of every row.
+// Nothing but the tests drives this.
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -10670,6 +10672,10 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
       rxSolveIsSetup() == 0 || pn < 0 || pn > rx->op->neq) {
     return R_NilValue;
   }
+  if (!rxPeerSolvable(mv, pn)) {
+    (Rf_error)("the peer's linCmt() layout differs from the installed model's");
+  }
+  SEXP trans = VECTOR_ELT(mv, RxMv_trans);
   const char *lib = CHAR(STRING_ELT(trans, 0));
   t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
   t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));

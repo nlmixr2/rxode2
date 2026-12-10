@@ -77,6 +77,7 @@ SEXP _rxode2_rxSubjConstLayout_(void);
 SEXP _rxode2_rxIndLinExpStats(SEXP);
 SEXP _rxode2_rxIndLinDriveTeam(SEXP, SEXP);
 SEXP _rxode2_rxPeerSolveTest(SEXP, SEXP);
+SEXP _rxode2_rxPeerSolvable_(SEXP, SEXP);
 SEXP _rxode2_eventSensDeactivate(void);
 SEXP _rxode2_eventSensSetPruned(SEXP prefix, SEXP off, SEXP cmt, SEXP sym);
 SEXP _rxode2_dop853PairsMin(SEXP nSEXP);
@@ -325,6 +326,7 @@ void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, const int *co
 SEXP _rxode2_rxAdjJac2SetModel(SEXP, SEXP, SEXP);
 void rxode2AdjJac2Set(const int *val, int nH, const int *h2, int nb, int nh, int nOut, int dep);
 void rxode2AdjKnownRows(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
+int rxPeerSolvable(SEXP mv, int neq);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -766,8 +768,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjJacSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJacSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjJac2SetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJac2Set, R_NilValue, R_NilValue));
   SEXP rxode2AdjKnownRowsPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKnownRows, R_NilValue, R_NilValue));
+  SEXP rxPeerSolvablePtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxPeerSolvable, R_NilValue, R_NilValue));
 
-#define nVec 138
+#define nVec 139
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -907,6 +910,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 135, rxode2AdjJacSetPtr);
   SET_VECTOR_ELT(ret, 136, rxode2AdjJac2SetPtr);
   SET_VECTOR_ELT(ret, 137, rxode2AdjKnownRowsPtr);
+  SET_VECTOR_ELT(ret, 138, rxPeerSolvablePtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1055,6 +1059,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJacSet"));
   SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2AdjJac2Set"));
   SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjKnownRows"));
+  SET_STRING_ELT(retN, 138, Rf_mkChar("rxPeerSolvable"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1213,6 +1218,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxIndLinExpStats", (DL_FUNC) &_rxode2_rxIndLinExpStats, 1},
     {"_rxode2_rxIndLinDriveTeam", (DL_FUNC) &_rxode2_rxIndLinDriveTeam, 2},
     {"_rxode2_rxPeerSolveTest", (DL_FUNC) &_rxode2_rxPeerSolveTest, 2},
+    {"_rxode2_rxPeerSolvable_", (DL_FUNC) &_rxode2_rxPeerSolvable_, 2},
     {"_rxode2_eventSensDeactivate", (DL_FUNC) &_rxode2_eventSensDeactivate, 0},
     {"_rxode2_eventSensSetPruned", (DL_FUNC) &_rxode2_eventSensSetPruned, 4},
     {"_rxode2_dop853PairsMin", (DL_FUNC) &_rxode2_dop853PairsMin, 1},

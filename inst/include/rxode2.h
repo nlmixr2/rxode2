@@ -54,7 +54,8 @@
 // where the surrounding loop runs to rxEffNeq() (rxode2#1200; see the shims in
 // src/expm.cpp).
 // NOTE: getAdvan() + neqOverride is unsupported when op->numLin > 0
-// (op->linOffset is computed from the full neq layout).  A linCmt() model
+// (op->linOffset is computed from the full neq layout); rxPeerSolvable()
+// refuses such a peer (rxode2#2300).  A linCmt() model
 // mixed with ODEs does reach nlmixr2est's FOCEi flow with numLin > 0 on the
 // predNoLhs model, so this is NOT covered by the model itself; nlmixr2est
 // translates those models with linToOde() before estimating (its issue #286),
@@ -192,6 +193,7 @@ int rxode2IndSolveThread(rx_solving_options_ind *ind);
 int rxode2IndNAllTimes(rx_solving_options_ind *ind);
 int rxode2OpNumLinCarry(rx_solving_options *op);
 int *rxode2IndLinCmtCarryRow(rx_solving_options_ind *ind);
+int rxPeerSolvable(SEXP mv, int neq);
 // slot 121 (rxode2lincmt reads it by number): the subject's initial amounts of the linCmt() blocks
 double *rxode2IndLinCmtIni(rx_solving_options_ind *ind);
 // rxode2AdjSeedSet(): seeded scalar discrete adjoint (src/rk4s.cpp).  After each
