@@ -10107,6 +10107,19 @@ void setupLinH(rx_solve *rx, int solveid,
   ind->linCmtHparIndex = -3;
 }
 
+// Whether the individual's (possibly overridden) state count is pure linCmt().
+// The carry states come last, so an override that drops them leaves a model
+// that is still pure linCmt() (nlmixr2est's nlm pred solve beside a carrying
+// gradient model).  Sent to the ODE branch its neqOde would be negative and the
+// solver would fail inside the parallel loop.
+static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  const int eff = rxEffNeq(ind, op);
+  const int linStates = op->numLinSens + op->numLin;
+  if (eff == op->neq && op->neq == linStates + op->numLinCarry) return true;
+  return op->numLinCarry > 0 && eff > 0 && eff == linStates;
+}
+
 // This is used by focei to optimize per individual
 static void ind_solve0(rx_solve *rx, unsigned int cid,
                        t_dydt_liblsoda dydt_lls,
@@ -10135,15 +10148,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
     // rxInner sensitivity model; under override the caller is solving the
     // smaller predNoLhs ODE model, which by construction has numLin == 0,
     // so the linCmt fast path is not the right dispatch.
-    rx_solving_options_ind *_ind = &(rx->subjects[cid]);
-    int _eff = rxEffNeq(_ind, op);
-    // The carry states come last, so an override that drops them leaves a model
-    // that is still pure linCmt() (nlmixr2est's nlm pred solve beside a
-    // carrying gradient model).  Sent to the ODE branch its neqOde would be
-    // negative and the solver would fail inside the parallel loop.
-    const int _linStates = op->numLinSens + op->numLin;
-    if ((_eff == op->neq && op->neq == _linStates + op->numLinCarry) ||
-        (op->numLinCarry > 0 && _eff > 0 && _eff == _linStates)) {
+    if (indIsPureLinCmt(&(rx->subjects[cid]), op)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
