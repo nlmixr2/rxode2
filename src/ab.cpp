@@ -38,6 +38,7 @@ struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
 struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; int cx = 0; };
 static thread_local bool                  abAdjActive = false;
 static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
+static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after each record, by sorted position
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
@@ -295,6 +296,12 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         }
       }
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
+      if (abAdjActive && abAdjCx != NULL) {
+        if (!abAdjCx->on()) abAdjCx->init(ind, op);
+        int _k = abAdjCx->snap();
+        while ((int)abAdjRecCx.size() <= i) abAdjRecCx.push_back(_k);
+        abAdjRecCx[i] = _k;
+      }
       if (_mtime_requeued) i--;
     }
     rxNewindAfterRecord(ind, i);

@@ -1106,9 +1106,10 @@
   dose history the model reads (`tad()`, `podo()`, `dosenum()`, `transit()`
   with a later `evid = 7` record, several doses).  The backward pass used the
   on flags and dose history of the last record for every step, so the
-  sensitivities were wrong without a message.  An off record that moves with a
-  modeled lag time, or that ends an infusion with a modeled rate, duration or
-  `f()`, is a solve error (#2252).
+  sensitivities were wrong without a message.  An off record in a model whose
+  `alag()` depends on a sensitivity parameter, or one that ends a running
+  infusion when a rate, duration or `f()` is modeled, is a solve error
+  (#2252).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many

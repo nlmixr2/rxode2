@@ -30,7 +30,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   int fxOff = op->adjFxOff, fpOff = op->adjFpOff, sensOff = op->adjSensOff;
 
   // ---- forward: run the ordinary AB solve, recording each call's steps -----------
-  abAdjSteps.clear(); abAdjCalls.clear(); abAdjNbase = nBase;
+  abAdjSteps.clear(); abAdjCalls.clear(); abAdjRecCx.clear(); abAdjNbase = nBase;
   rxAdjRecCtx cx;   // the record state of each call; initialized once iniSubject() has set ind up
   abAdjActive = true; abAdjCx = &cx;
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
@@ -117,6 +117,11 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   auto cxSet = [&](int c) {
     if (c < 0) { cx.restore(); cxK = -1; return; }
     cxK = abAdjCalls[c].cx; cx.apply(cxK);
+  };
+  // the record state after record i (the end-of-solve state if not recorded)
+  auto cxRec = [&](int i) {
+    if (i < 0 || i >= (int)abAdjRecCx.size()) { cxSet(-1); return; }
+    cxK = abAdjRecCx[i]; cx.apply(cxK);
   };
   auto fEval = [&](double t, const double *yb, std::vector<double> &out) {
     for (int i = 0; i < eff; ++i) Aw[i] = 0.0;
@@ -219,7 +224,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           cxSet(cObs + 1);
           abJumpT(callEv[cObs + 1], ti, callY[cObs + 1], endCostate.data(), mu.data());
         } else {
-          cxSet(-1);
+          cxRec(i);
           abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
         }
         for (int c = cObs; c >= 0; --c) {
@@ -266,7 +271,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           }
         // a reset at the last record time opens no call
         if (!opens) {
-          cxSet(-1);
+          cxRec(i);
           abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
         }
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);

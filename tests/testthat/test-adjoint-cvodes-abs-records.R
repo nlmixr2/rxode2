@@ -71,6 +71,13 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     for (.n in names(.c)) {
       .expectFd(.two, .c[[.n]], .p2)
     }
+    # a parameter-dependent initial condition: the off record resets the
+    # compartment to the solve's fixed inits, not to periph(0)
+    .expectFd(
+      paste0("periph(0) <- p0\n", .two),
+      .c$offPeriph,
+      c(.p2, p0 = 3)
+    )
     # an off record pushed by the model (evid_())
     .expectFd(
       paste0(.two, "\nif (t < 1e-8) evid_(3, 2, 0, -periph, 0, 0, 0, 0)"),
