@@ -113,6 +113,8 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
     }
     .s2 <- .sl(.m2, p)
     .s3 <- .sl(.m3, p)
+    .n2 <- 0L
+    .n3 <- 0L
     for (.st in c("depot", "central")) {
       for (.p in cs) {
         for (.q in cs) {
@@ -120,6 +122,7 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
           if (!.col %in% names(.s2)) {
             next
           }
+          .n2 <- .n2 + 1L
           .r <- .fd(.m1, .nm(.st, .p), .q)
           expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
         }
@@ -132,11 +135,15 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
           if (!.col %in% names(.s3)) {
             next
           }
+          .n3 <- .n3 + 1L
           .r <- .fd(.m2, .nm("central", .p, .q), .r3)
           expect_lt(max(abs(.s3[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
         }
       }
     }
+    # the column names matched: a mismatch would compare nothing
+    expect_gt(.n2, 0L)
+    expect_gt(.n3, 0L)
   }
   .p2 <- c(tka = log(1.2), tcl = log(3), tv = log(30), tf = 0.1, b = 1, tl = log(3), tw = 0.5)
 
