@@ -586,7 +586,9 @@
 ## Bug fixes
 
 - `rxode2(calcSens = )` for a model that mixes `linCmt()` with an ODE that reads one of its amounts now stops with an
-  error that points to `linToOde()`; solving such a model crashed R.
+  error that points to `linToOde()`; solving such a model crashed R.  The same
+  error is given when an ODE reads the `linCmt()` output and a `linCmt()`
+  parameter is in `calcSens`, whose sensitivities were wrong.
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first

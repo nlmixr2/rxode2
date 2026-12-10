@@ -967,22 +967,35 @@
 #' `d/dt(eff) <- ke0 * (central / v - eff)`) become raw `linCmtB()` reads.
 #' That read is emitted before the `linCmtB()` value call of the row, so it
 #' reads memory the solve has not filled yet (a crash in `rxSolve()`), and the
-#' amount it would read is frozen over the interval anyway.  Stop at build
-#' time instead.
+#' amount it would read is frozen over the interval anyway.  The same holds
+#' for the linCmt() amounts and their sensitivities (`central`,
+#' `rx__sens_central_BY_p1`) that the sensitivity equations of an ODE reading
+#' the linCmt() output (`d/dt(eff) <- ke0 * (cp - eff)`) read: the model
+#' solves, but with wrong sensitivities.  Stop at build time instead.
 #'
 #' @param mv model variables of the model about to be compiled
 #' @return `NULL`, invisibly; an error for an unsupported model
 #' @noRd
 .rxLinCmtOdeReadCheck <- function(mv) {
   .lines <- gsub("[[:space:]]", "", strsplit(rxNorm(mv), "\n")[[1]])
+  if (!any(grepl("linCmtB(", .lines, fixed = TRUE))) {
+    return(invisible(NULL))
+  }
   .lines <- .lines[startsWith(.lines, "d/dt(")]
   .raw <- "linCmtB\\(rx__PTR__,t,[^,]+,[^,]+,[^,]+,[0-9]+,-2,"
-  if (!any(grepl(.raw, .lines))) {
+  # a linCmt() model cannot also have an ODE with one of these names
+  .amt <- paste0(
+    "(^|[^[:alnum:]_.])(rx__sens_)?(depot|central|peripheral[12])",
+    "(_BY_[[:alnum:]]+)?($|[^[:alnum:]_.])"
+  )
+  .rhs <- sub("^[^=]*=", "", .lines)
+  if (!any(grepl(.raw, .lines)) && !any(grepl(.amt, .rhs))) {
     return(invisible(NULL))
   }
   stop(
-    "an ODE that reads a linCmt() amount (depot, central, ...) is not ",
-    "supported with sensitivities (calcSens= or linCmtSens=\"linCmtB\"); ",
+    "an ODE that reads a linCmt() amount (depot, central, ...) or, for ",
+    "the sensitivity of a linCmt() parameter, its output is not supported ",
+    "with sensitivities (calcSens=); ",
     "convert the model with linToOde() first (nlmixr2est does this for fits)",
     call. = FALSE
   )

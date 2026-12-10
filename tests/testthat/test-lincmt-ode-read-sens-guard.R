@@ -13,6 +13,18 @@ rxTest({
     expect_error(rxode2(.mixed, calcSens = "cl", linCmtSens = "linCmtB"), "linToOde")
   })
 
+  test_that("an ODE reading the linCmt() output errors for a linCmt() parameter's sensitivity", {
+    # the sensitivity equations read the linCmt() amounts and their
+    # sensitivities (frozen over the interval): wrong sensitivities, no crash
+    .cp <- "
+      cp <- linCmt(ka, cl, v)
+      d/dt(eff) <- ke0 * (cp - eff)
+    "
+    expect_error(rxode2(.cp, calcSens = "cl"), "linToOde")
+    expect_error(rxode2(.cp, calcSens = c("v", "ke0")), "linToOde")
+    expect_no_error(rxode2(.cp, calcSens = "ke0"))
+  })
+
   test_that("the same model without sensitivities, and as ODEs with them, still builds", {
     expect_no_error(rxode2(.mixed))
     expect_no_error(rxode2("
