@@ -1165,6 +1165,22 @@ static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const 
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
+// The pair / output-seed mode of one rk4sSeedKSets call
+struct rk4sSeedKMode {
+  bool pairs, done, all, outCov;
+  int npr, nOut;
+};
+static inline rk4sSeedKMode rk4sSeedKModeOf(const rk4sAdjSt &A, const rk4sPairCtx *pc) {
+  rk4sSeedKMode m;
+  m.pairs = A.pairNDir > 0;
+  m.done = pc != NULL && pc->done;
+  m.npr = m.pairs ? rk4sPairN(A.pairNDir) : 0;
+  m.all = (m.pairs || A.pairSeedCover) && pc != NULL && pc->all;
+  // an engine without pair state (the one-step engines) forms the covers of output seeds itself (rk4sSpCover)
+  m.outCov = pc == NULL && A.pairSeedCover && A.pairNOut > 0 && !m.pairs;
+  m.nOut = (m.pairs || m.all || m.outCov) ? A.pairNOut : 0;
+  return m;
+}
 template <class RunSet, class RunSets>
 static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, int nBase, int np,
                           rk4sPairCtx *pc, RunSet &runSet, RunSets &runSets, bool merge) {
@@ -1172,13 +1188,10 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
   rk4sAdjSt &A = rk4sAdj();
-  const bool pairs = A.pairNDir > 0, done = pc != NULL && pc->done;
-  const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+  const rk4sSeedKMode md = rk4sSeedKModeOf(A, pc);
+  const bool pairs = md.pairs, done = md.done, all = md.all, outCov = md.outCov;
+  const int npr = md.npr, nOut = md.nOut;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  const bool all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
-  // an engine without pair state (the one-step engines) forms the covers of output seeds itself (rk4sSpCover)
-  const bool outCov = pc == NULL && A.pairSeedCover && A.pairNOut > 0 && !pairs;
-  const int nOut = (pairs || all || outCov) ? A.pairNOut : 0;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)(all || outCov ? kMax : 1) * nObs * nOut);
   rxAdjVec exMu((size_t)(outCov ? kMax : 0) * np);   // the output seeds' explicit parameter terms, per set
   std::vector<double> grad, g(np), prow((size_t)(all ? kMax : 1) * npr), porow(npr);
@@ -1527,6 +1540,18 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
 // recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess); nObsS per subject;
 // seedS the flat output seeds (subjects stacked, nObs x nOut row-major) or NULL.  The
 // rows start NaN.
+// The per-subject observation offsets, the NaN output-Jacobian rows and the output seeds of the R-level pair hook
+static void rxAdjPairFixedOut(rk4sAdjSt &A, int nsub, int nOut, int nDir, SEXP nObsS, SEXP seedS) {
+  rxMemAssign(adjointSweep, A.pairNObs, INTEGER(nObsS), INTEGER(nObsS) + nsub);
+  rxMemAssign(adjointSweep, A.pairOff, nsub + 1, 0);
+  for (int i = 0; i < nsub; ++i) A.pairOff[i + 1] = A.pairOff[i] + (size_t)A.pairNObs[i];
+  const size_t tot = A.pairOff[nsub];
+  rxMemAssign(adjointSweep, A.pairJdot, tot * nOut * nDir, R_NaN);
+  if (!Rf_isNull(seedS) && (size_t)Rf_length(seedS) == tot * nOut) {
+    rxMemAssign(adjointSweep, A.pairSeed, REAL(seedS), REAL(seedS) + Rf_length(seedS));
+    rxMemAssign(adjointSweep, A.pairPOut, A.pairOut.size(), R_NaN);
+  }
+}
 extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS, SEXP nObsS, SEXP seedS) {
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();
@@ -1547,17 +1572,7 @@ extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP 
   A.pairNsub = nsub;
   const int npr = rk4sPairN(nDir);
   rxMemAssign(adjointSweep, A.pairOut, (size_t)nsub * npr, R_NaN);
-  if (dm[2] > 0 && Rf_length(nObsS) == nsub) {
-    rxMemAssign(adjointSweep, A.pairNObs, INTEGER(nObsS), INTEGER(nObsS) + nsub);
-    rxMemAssign(adjointSweep, A.pairOff, nsub + 1, 0);
-    for (int i = 0; i < nsub; ++i) A.pairOff[i + 1] = A.pairOff[i] + (size_t)A.pairNObs[i];
-    const size_t tot = A.pairOff[nsub];
-    rxMemAssign(adjointSweep, A.pairJdot, tot * dm[2] * nDir, R_NaN);
-    if (!Rf_isNull(seedS) && (size_t)Rf_length(seedS) == tot * dm[2]) {
-      rxMemAssign(adjointSweep, A.pairSeed, REAL(seedS), REAL(seedS) + Rf_length(seedS));
-      rxMemAssign(adjointSweep, A.pairPOut, A.pairOut.size(), R_NaN);
-    }
-  }
+  if (dm[2] > 0 && Rf_length(nObsS) == nsub) rxAdjPairFixedOut(A, nsub, dm[2], nDir, nObsS, seedS);
   return R_NilValue;
 }
 // list(pair = nsub x npairs, pairOut (NULL without seeds), jdot (per subject, NULL

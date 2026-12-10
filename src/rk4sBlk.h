@@ -180,43 +180,53 @@ static inline void rk4sBlkApplyJ(const rk4sSpPat &P, const double *Jv, const dou
 // i's kb is formed when stage i is reached (kb_i = h b_i lambda + sum_{l>i} h A[l][i] abar_l), the same terms in the same order
 // as pushing abar_l into the earlier stages, and each set sees the operations of the single-set pass in its order.
 // FT > 0: F is a compile-time constant (the inner loops unroll), FT = 0: Fr.
+// Stage kb_i of rk4sSpSetsStep: h b_i Y0 + sum_{l>i} h A[l][i] abar_l (Nf values)
+static inline void rk4sSpSetsKb(int sN, int i, const double *A, const double *b, double h, size_t Nf,
+                                const double *Y0, const double *AB, double *KB) {
+  const double hb = h * b[i];
+  for (size_t j = 0; j < Nf; ++j) KB[j] = hb * Y0[j];
+  for (int l = sN - 1; l > i; --l) {
+    const double a = A[(size_t)l * sN + i];
+    if (a == 0.0) continue;
+    const double c = h * a; const double *al = AB + (size_t)l * Nf;
+    for (size_t j = 0; j < Nf; ++j) KB[j] += c * al[j];
+  }
+}
+// The transposed Jacobian of one stage applied to KB for F sets: ab += J_x^T kb, MU += F_p^T kb
+template <int FT>
+static inline void rk4sSpSetsJt(const rk4sSpPat &P, int Fr, const double *jv, const double *KB, double *ab, double *MU) {
+  const int F = FT > 0 ? FT : Fr;
+  const int n = P.n, nb = P.nb;
+  const size_t nfx = P.fxA.size();
+  for (size_t t = 0; t < nfx; ++t) {
+    const int a = P.fxA[t], jc = P.fxJ[t]; const double v = jv[P.fxK[t]];
+    for (int bl = 0; bl < nb; ++bl) {
+      double *d = ab + ((size_t)bl * n + jc) * F; const double *sr = KB + ((size_t)bl * n + a) * F;
+      for (int k = 0; k < F; ++k) d[k] += v * sr[k];
+    }
+  }
+  const size_t ncp = P.cpRow.size();
+  for (size_t t = 0; t < ncp; ++t) {
+    const double v = jv[P.cpK[t]]; double *d = ab + (size_t)P.cpJ[t] * F; const double *sr = KB + (size_t)P.cpRow[t] * F;
+    for (int k = 0; k < F; ++k) d[k] += v * sr[k];
+  }
+  const size_t nfp = P.fpRow.size();
+  for (size_t t = 0; t < nfp; ++t) {
+    const double v = jv[P.fpK[t]]; double *d = MU + (size_t)P.fpP[t] * F; const double *sr = KB + (size_t)P.fpRow[t] * F;
+    for (int k = 0; k < F; ++k) d[k] += v * sr[k];
+  }
+}
 template <int FT>
 static void rk4sSpSetsStep(const rk4sSpPat &P, int sN, const double *A, const double *b, double h, const double *const *Jv,
                            int Fr, double *Y, double *MU, double *Y0, double *AB, double *KB) {
   const int F = FT > 0 ? FT : Fr;
-  const int n = P.n, nb = P.nb;
-  const size_t N = (size_t)n * nb, Nf = N * F;
+  const size_t N = (size_t)P.n * P.nb, Nf = N * F;
   for (size_t j = 0; j < Nf; ++j) Y0[j] = Y[j];
   for (int i = sN - 1; i >= 0; --i) {
-    const double hb = h * b[i];
-    for (size_t j = 0; j < Nf; ++j) KB[j] = hb * Y0[j];
-    for (int l = sN - 1; l > i; --l) {
-      const double a = A[(size_t)l * sN + i];
-      if (a == 0.0) continue;
-      const double c = h * a; const double *al = AB + (size_t)l * Nf;
-      for (size_t j = 0; j < Nf; ++j) KB[j] += c * al[j];
-    }
+    rk4sSpSetsKb(sN, i, A, b, h, Nf, Y0, AB, KB);
     double *ab = AB + (size_t)i * Nf;
     for (size_t j = 0; j < Nf; ++j) ab[j] = 0.0;
-    const double *jv = Jv[i];
-    const size_t nfx = P.fxA.size();
-    for (size_t t = 0; t < nfx; ++t) {
-      const int a = P.fxA[t], jc = P.fxJ[t]; const double v = jv[P.fxK[t]];
-      for (int bl = 0; bl < nb; ++bl) {
-        double *d = ab + ((size_t)bl * n + jc) * F; const double *sr = KB + ((size_t)bl * n + a) * F;
-        for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-      }
-    }
-    const size_t ncp = P.cpRow.size();
-    for (size_t t = 0; t < ncp; ++t) {
-      const double v = jv[P.cpK[t]]; double *d = ab + (size_t)P.cpJ[t] * F; const double *sr = KB + (size_t)P.cpRow[t] * F;
-      for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-    }
-    const size_t nfp = P.fpRow.size();
-    for (size_t t = 0; t < nfp; ++t) {
-      const double v = jv[P.fpK[t]]; double *d = MU + (size_t)P.fpP[t] * F; const double *sr = KB + (size_t)P.fpRow[t] * F;
-      for (int k = 0; k < F; ++k) d[k] += v * sr[k];
-    }
+    rk4sSpSetsJt<FT>(P, Fr, Jv[i], KB, ab, MU);
     for (size_t j = 0; j < Nf; ++j) Y[j] += ab[j];
   }
 }

@@ -2881,8 +2881,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'
 #' @param on `TRUE`: ros4s takes error-controlled steps (the embedded estimate; radauiia5s keeps the fixed step of
 #'   radauiia5, `3` takes the Radau5 estimate instead), dop853s uses dop853's own error combination, step limits
-#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal runs on the small blocks of
-#'   `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets); `2` also drops dop853s'
+#'   and initial step, the other adaptive methods carry the predicted step across intervals, and the reversal
+#'   runs on the small blocks of `z = (x, dx/deta)` (one n x n factorisation per step for all blocks and cover sets); `2` also drops dop853s'
 #'   stability cap (tests only).  `FALSE` (default) keeps every driver and every sum as it was (identical
 #'   results); `NULL` only reports.
 #' @return the previous setting
