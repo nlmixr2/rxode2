@@ -1571,6 +1571,13 @@
   )
 }
 
+# symengine::S() of the rxode2 text of an expression.  rxToSE() leaves lgamma() as it is, which the string parser takes
+# for an unknown function (its derivative would be written as a finite difference by rxFromSE()): loggamma() is the
+# symengine one
+.rxSEfromRx <- function(x) {
+  symengine::S(gsub("(?<![[:alnum:]_.])lgamma\\(", "loggamma(", rxode2::rxToSE(x), perl = TRUE))
+}
+
 #' Second-order block of the VJP companion
 #'
 #' Inputs `rx__hvpWy_<j>__`, `rx__hvpWp_<k>__` (derivative 0), then
@@ -1675,7 +1682,7 @@
       .f <- get0(paste0("rx__d_dt_", st[i], "__"), envir = model, inherits = FALSE)
       if (inherits(.f, "Basic")) .second(.f, "", .row = i - 1L)
     }
-    .g <- lapply(outputs, function(.x) symengine::S(rxode2::rxToSE(.x)))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
     for (k in seq_along(.g)) {
       .second(.g[[k]], "", .row = .hb + k - 1L)
     }
@@ -1712,7 +1719,7 @@
     }
     # the gradients of the outputs (then of `outputs1`) over the states and the quadrature parameters `calcSens`:
     # rows 2 hb + nOut + output, variable = state or ns + its `calcSens` index (the engine forms covers from seeds)
-    .g1 <- c(.g, lapply(outputs1, function(.x) symengine::S(rxode2::rxToSE(.x))))
+    .g1 <- c(.g, lapply(outputs1, function(.x) .rxSEfromRx(.x)))
     .v1 <- c(st, calcSens)
     .s1 <- lapply(.rxSEres(.v1), symengine::S)
     for (k in seq_along(.g1)) {
@@ -1786,7 +1793,7 @@
   if (.nOut) {
     # through rxToSE(): rxode2 syntax (Rx_pow_di, ...) is unknown to symengine, whose
     # derivatives of an unknown function rxFromSE() writes as finite differences
-    .g <- lapply(outputs, function(.x) symengine::S(rxode2::rxToSE(.x)))
+    .g <- lapply(outputs, function(.x) .rxSEfromRx(.x))
     .so <- lapply(.g, .second, .wt = "")
     .oj <- vapply(.so, function(.s) .sumT(.s$jv), character(1))
     .oy <- unlist(lapply(.so, function(.s) vapply(.s$hr[seq_len(.ns)], .sumT, character(1))))

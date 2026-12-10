@@ -1075,7 +1075,10 @@ static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOu
                                     std::vector<double> &porow, rxAdjVec &oseed) {
   if (pk) {
     std::fill(prow.begin(), prow.end(), 0.0);
-    if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
+    if (nOut && pc != NULL && pc->outPairs) {
+      std::fill(porow.begin(), porow.end(), 0.0);
+      pc->outPairs(oseed.data(), porow.data());
+    }
   }
   if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
 }
