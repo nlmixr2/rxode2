@@ -135,4 +135,12 @@ rxTest({
     expect_equal(as.data.frame(.band), as.data.frame(.dense), tolerance = 1e-4)
     expect_lt(.band$counts$dadt, .dense$counts$dadt)
   })
+
+  test_that("a model's band is dropped with its library", {
+    .m <- rxode2(.diffModel(22))
+    .lib <- rxModelVars(.m)$trans[["lib.name"]]
+    expect_equal(rxSetModelBand(.m, TRUE), c(1L, 1L, 22L))
+    .n <- .Call(`_rxode2_rxBandModelDropLib`, "not_a_model_lib")
+    expect_equal(.Call(`_rxode2_rxBandModelDropLib`, .lib), .n - 1L)
+  })
 })

@@ -859,7 +859,8 @@ rxUnloadAll <- function(set = TRUE) {
         if (.rxShouldUnload(.md5)) {
           .n <- .n + 1L
           # These are orphan models that should be unloaded
-          # unload
+          # unload, after dropping its band (rxSetModelBand())
+          .Call(`_rxode2_rxBandModelDropLib`, .name)
           dyn.unload(.path)
           # and remove information
           .info <- .rxGetModelInfoFromDll(.path)

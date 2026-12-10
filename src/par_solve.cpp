@@ -2072,6 +2072,13 @@ extern "C" void rxBandModelDrop(const char *lib) {
   rxBandInstRefresh();
 }
 
+// rxBandModelDrop() for R's bulk unload of orphan models; returns how many
+// models keep a band
+extern "C" SEXP _rxode2_rxBandModelDropLib(SEXP lib) {
+  rxBandModelDrop(CHAR(STRING_ELT(lib, 0)));
+  return Rf_ScalarInteger(rxBandModelsAny.load(std::memory_order_relaxed));
+}
+
 // Register the band c(ml, mu) of the model `trans` names, for n ODE states;
 // ml < 0 drops it.  Returns whether it is registered.
 extern "C" SEXP _rxode2_rxSetModelBand(SEXP trans, SEXP mlS, SEXP muS, SEXP nS) {
