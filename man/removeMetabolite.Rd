@@ -11,6 +11,9 @@ removeMetabolite(
   vm = "vmc",
   fm = "fm",
   concentration = "Cm",
+  central = "central",
+  kpm = "kpm",
+  kmp = "kmp",
   model
 )
 }
@@ -28,6 +31,12 @@ object)}
 metabolite}
 
 \item{concentration}{metabolite concentration variable name}
+
+\item{central}{central compartment name}
+
+\item{kpm}{parent-to-metabolite transfer rate variable (\code{transform = "rate"})}
+
+\item{kmp}{metabolite-to-parent back-transfer rate variable (\code{transform = "rate"} with \code{reversible = TRUE})}
 
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}
