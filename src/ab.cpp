@@ -265,7 +265,8 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     // transversality is not reversed (an error, not a wrong adjoint)
     if (!localBadSolve && abAdjActive && op->adjDlagOff >= 0 && isDose(getEvid(ind, ind->ix[i]))) {
       int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
-      if (_w0x == EVID0_OFF) {
+      if (_w0x == EVID0_OFF && _cx >= 0 && _cx < op->adjNbase &&
+          rxAdjOffRefused(op, ind, neq[1], xout, yp, _cx, op->adjNbase, op->adjNp, eff, false)) {
         rxErrSetExt(ind, rxExtErrAdjRecord);
         if (ind->rc[0] == 0) ind->rc[0] = -2021;
         localBadSolve = 1;

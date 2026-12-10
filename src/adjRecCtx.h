@@ -84,4 +84,23 @@ struct rxAdjRecCtx {
   ~rxAdjRecCtx() { restore(); }
 };
 
+// Whether a compartment-off record into c at (t, y) carries terms cvodesadj and
+// abs do not reverse: its time moves with c's modeled lag time, or it ends a
+// running infusion (running) into c whose rate, duration or f() depends on a
+// sensitivity parameter.  The blocks are read at the record's own state.
+static inline bool rxAdjOffRefused(rx_solving_options *op, rx_solving_options_ind *ind, int cSub, double t,
+                                   const double *y, int c, int nBase, int np, int eff, bool running) {
+  if (op->adjDlagOff < 0 && (!running || (op->adjDfOff < 0 && op->adjDrateOff < 0))) return false;
+  std::vector<double> a(eff, 0.0);
+  std::copy(y, y + nBase, a.begin());
+  calc_lhs(cSub, t, a.data(), ind->lhs);
+  for (int p = 0; p < np; ++p) {
+    if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + c * np + p] != 0.0) return true;
+    if (!running) continue;
+    if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + c * np + p] != 0.0) return true;
+    if (op->adjDrateOff >= 0 && ind->lhs[op->adjDrateOff + c * np + p] != 0.0) return true;
+  }
+  return false;
+}
+
 #endif // RXODE2_ADJRECCTX_H

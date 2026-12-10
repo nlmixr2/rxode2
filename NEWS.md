@@ -1106,9 +1106,10 @@
   dose history the model reads (`tad()`, `podo()`, `dosenum()`, `transit()`
   with a later `evid = 7` record, several doses).  The backward pass used the
   on flags and dose history of the last record for every step, so the
-  sensitivities were wrong without a message.  An off record in a model whose
-  `alag()` depends on a sensitivity parameter, or one that ends a running
-  infusion when a rate, duration or `f()` is modeled, is a solve error.  In
+  sensitivities were wrong without a message.  An off record that moves with its
+  compartment's `alag()` (one depending on a sensitivity parameter), or that
+  ends a running infusion whose rate, duration or `f()` depends on one, is a
+  solve error.  In
   every adjoint method, a subject whose records all fall at its first time
   now gives 0 for a compartment switched off there, not `dX0/dp` (#2252).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams

@@ -491,15 +491,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // modeled rate, duration or bioavailability windows are not reconstructed
   // past it; offRefused: before the record is applied
   std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
-  // lagDuals / infDuals: a dlag or dF/drate block that is not zero (set below)
-  bool lagDuals = false, infDuals = false;
-  auto offRefused = [&](int c) {
-    if (lagDuals) return true;
-    if (!infDuals) return false;
-    if (ind->InfusionRate[c] != 0.0) return true;
-    for (size_t w = 0; w < infusRec.size(); ++w)
-      if (infusRec[w].cmt == c && infusRec[w].tOff == R_PosInf) return true;
-    return false;
+  auto offRefused = [&](int c, double t, const double *yNow) {
+    bool running = ind->InfusionRate[c] != 0.0;
+    for (size_t w = 0; !running && w < infusRec.size(); ++w)
+      running = infusRec[w].cmt == c && infusRec[w].tOff == R_PosInf;
+    return rxAdjOffRefused(op, ind, cSub, t, yNow, c, nBase, np, eff, running);
   };
   auto adjRecRefuse = [&]() {
     rxErrSetExt(ind, rxExtErrAdjRecord);
@@ -511,13 +507,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // Record boluses only when F or the lag time depends on a sensitivity
   // parameter (a non-zero dF or dlag block); otherwise they add no dual.
   bool bolusDuals = false;
-  if (op->adjDfOff >= 0 || op->adjDlagOff >= 0 || op->adjDrateOff >= 0) {
+  if (op->adjDfOff >= 0 || op->adjDlagOff >= 0) {
     std::vector<double> _a(eff, 0.0);
     calc_lhs(cSub, t0, _a.data(), ind->lhs);
-    for (int q = 0; q < nBase * np; ++q) {
-      if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + q] != 0.0) bolusDuals = infDuals = true;
-      if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + q] != 0.0) bolusDuals = lagDuals = true;
-      if (op->adjDrateOff >= 0 && ind->lhs[op->adjDrateOff + q] != 0.0) infDuals = true;
+    for (int q = 0; q < nBase * np && !bolusDuals; ++q) {
+      if (op->adjDfOff >= 0 && ind->lhs[op->adjDfOff + q] != 0.0) bolusDuals = true;
+      if (op->adjDlagOff >= 0 && ind->lhs[op->adjDlagOff + q] != 0.0) bolusDuals = true;
     }
   }
 
@@ -558,7 +553,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             int _xWh, _xCmt, _xWh100, _xWhI, _xWh0;
             getWh(ind->extraDoseEvid[trueIdx], &_xWh, &_xCmt, &_xWh100, &_xWhI, &_xWh0);
             bool _xOff = _xWh0 == EVID0_OFF && _xCmt >= 0 && _xCmt < nBase;   // a pushed compartment-off record
-            if (_xOff && offRefused(_xCmt)) adjRecRefuse();
+            if (_xOff && offRefused(_xCmt, ind->extraDoseNewXout, yp)) adjRecRefuse();
             handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                         ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
             ++seq;
@@ -616,7 +611,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           if (_cmt >= 0 && _cmt < nBase) {
             if (_wh0 == EVID0_OFF) {
               // compartment off: y_c := its initial value, a constant -> lambda_c := 0
-              if (offRefused(_cmt)) adjRecRefuse();
+              if (offRefused(_cmt, xout, yp)) adjRecRefuse();
               evJumps.push_back({xout, _cmt, 11, 0.0, seq, -1, 0.0, 0.0});
             } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal

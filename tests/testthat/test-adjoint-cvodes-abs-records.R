@@ -152,6 +152,13 @@ d/dt(cen) <- ka*depot - k*(1 + 0.1*dosenum())*cen",
       .ev2,
       .pk
     )
+    .expectFd(
+      "
+d/dt(depot) <- -ka*depot
+d/dt(cen) <- ka*depot - k*(1 + 0.002*podo(depot) + 0.01*tlast(depot))*cen",
+      .ev2,
+      .pk
+    )
     # transit() with a second phantom (evid = 7) record
     .expectFd(
       "
@@ -165,9 +172,10 @@ d/dt(cen) <- ka*depot - k*cen",
   })
 
   test_that("cvodesadj and abs: an off record with a modeled lag time is an error", {
+    # the off record into central moves with central's lag time
     .ev <- et(amt = 100, cmt = "central") |>
-      .rec(3, "-periph") |>
-      .rec(6, "periph") |>
+      .rec(3, "-central") |>
+      .rec(6, "central") |>
       et(.obs)
     for (.m in .meths) {
       .expectRefused(
@@ -183,6 +191,20 @@ d/dt(cen) <- ka*depot - k*cen",
         label = .m
       )
     }
+  })
+
+  test_that("cvodesadj and abs: an off record into a compartment without a modeled lag", {
+    # a modeled lag time of another compartment, and a fixed one of this one
+    .ev <- et(amt = 100, cmt = "central") |>
+      .rec(3, "-periph") |>
+      .rec(6, "periph") |>
+      et(.obs)
+    .expectFd(paste0(.two, "\nalag(central) <- exp(ll)"), .ev, c(.p2, ll = -1))
+    .expectFd(
+      paste0(.two, "\nalag(central) <- 0.5\nalag(periph) <- 0.3"),
+      et(amt = 100, cmt = "central") |> .rec(3, "-central") |> .rec(6, "central") |> et(.obs),
+      .p2
+    )
   })
 
   test_that("cvodesadj: an off record after a modeled-rate infusion ended is served", {
