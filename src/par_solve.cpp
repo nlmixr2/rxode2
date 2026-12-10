@@ -984,9 +984,9 @@ t_dF dF = NULL;
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
 // Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
-// The shape's owner is _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
-// rxSolve() set the dims); a direct ind_solve() caller solving another model leaves the shape installed, and its dims
-// must not act on that model's compartments.
+// The shape's owners are _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
+// rxSolve() set the dims) and the model whose jump tables are installed (dydtEs); a direct ind_solve() caller solving
+// another model leaves the shape installed, and its dims must not act on that model's compartments.
 thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
@@ -10430,10 +10430,17 @@ static inline t_dydt rxEsModelOf(t_dydt f) {
   return f;
 }
 
-// 1 when the model ind_solve() integrates (c_dydt) is not the installed event-sensitivity shape's owner
+// 1 when the model ind_solve() integrates (c_dydt) is neither the model the installed event-sensitivity shape was
+// loaded for (_rxEsOwner) nor the one whose jump tables are installed (dydtEs, which rxUpdateFuns() sets for a
+// same-layout peer a caller set up after loading the shape)
 static inline int rxEsIsForeign(t_dydt c_dydt) {
-  t_dydt solved = rxEsModelOf(c_dydt), owner = rxEsModelOf(_rxEsOwner != NULL ? _rxEsOwner : dydt);
-  return (_rxEsActive && owner != NULL && solved != NULL && solved != owner) ? 1 : 0;
+  if (!_rxEsActive) return 0;
+  t_dydt solved = rxEsModelOf(c_dydt);
+  if (solved == NULL) return 0;
+  t_dydt owner = rxEsModelOf(_rxEsOwner != NULL ? _rxEsOwner : dydt);
+  t_dydt tables = rxEsModelOf(dydtEs);
+  if (owner == NULL && tables == NULL) return 0;
+  return (solved != owner && solved != tables) ? 1 : 0;
 }
 
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner

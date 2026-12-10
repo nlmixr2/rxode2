@@ -89,10 +89,6 @@ rxTest({
     rxEventSensLoadModel(.mA)
     .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
     expect_equal(.got5, .ref5)
-    # installing model B again (rxUpdateFuns()) after the load leaves the shape model A's
-    rxAssignPtr(.mB)
-    .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
-    expect_equal(.got5, .ref5)
   })
   # positive control: the owner solved through ind_solve() keeps its jumps.  A replace into a1 resets the tangents of
   # a1 (to amt*dF/dp = 0), so the solve with the shape differs from the solve without it.
