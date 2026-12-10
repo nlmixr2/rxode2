@@ -718,8 +718,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     # Resolve the backend in the parent (where the rxode2.oom.backend option
     # lives) and forward it to the daemons: the option for faithful propagation,
     # and the already-resolved write decision.
+    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
     .common <- list(
-      .modelObj = if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object),
+      .modelObj = .modelObj,
+      .udf = .rxOomUdfForward(.modelObj),
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
       .mainTmp = tempdir(),
@@ -884,13 +886,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .mainTmp,
   .backendOpt,
   .useArrowWrite,
-  .h
+  .h,
+  .udf = NULL
 ) {
   # attach rxode2 too, as user code in the model may expect it on the path
   if (!("package:rxode2" %in% search())) {
     suppressPackageStartupMessages(library(rxode2))
   }
   options(rxode2.oom.backend = .backendOpt)
+  .h$udfSet(.udf)
   if (!is.null(.chunkSigma)) {
     .h$setSigma(.chunkSigma)
     on.exit(.h$clearSigma(), add = TRUE)
@@ -921,8 +925,53 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
-    write = .rxOomWriteChunk
+    write = .rxOomWriteChunk,
+    udfSet = .rxOomDaemonUdfSet
   )
+}
+
+# The environments a model's R user functions are found in, to send to a
+# daemon.  The compiled model names them by address (its `udf`), which means
+# nothing in another process, and the global environment serializes as a
+# reference rather than its contents, so each is sent as a new environment
+# holding just the model's functions.  A model's own function environments are
+# sent as they are.  NULL for a model without R user functions.
+.rxOomUdfForward <- function(modelObj) {
+  .udf <- rxModelVars(modelObj)$udf
+  if (length(.udf) == 0L || !anyNA(.udf)) {
+    return(NULL)
+  }
+  .funs <- names(.udf)[!is.na(.udf)]
+  .addr <- names(.udf)[is.na(.udf)]
+  .isModel <- startsWith(.addr, "model:")
+  list(
+    env = stats::setNames(
+      lapply(.addr[!.isModel], function(.a) {
+        .e <- .udfEnv$envList[[.a]]
+        if (!is.environment(.e)) {
+          # missing here as well: the daemon then stops as this session would
+          return(NULL)
+        }
+        .f <- mget(.funs, envir = .e, mode = "function", ifnotfound = list(NULL), inherits = TRUE)
+        list2env(Filter(Negate(is.null), .f), parent = globalenv())
+      }),
+      .addr[!.isModel]
+    ),
+    model = stats::setNames(lapply(.addr[.isModel], function(.k) .udfEnv$modelList[[.k]]), .addr[.isModel])
+  )
+}
+
+# Register what .rxOomUdfForward() sent under the keys the compiled model names,
+# where the daemon's solve looks them up.  The pool is the solve's own and is
+# shut down after it, so nothing outlives the solve.
+.rxOomDaemonUdfSet <- function(udf) {
+  for (.a in names(udf$env)) {
+    if (is.environment(udf$env[[.a]])) .udfEnv$envList[[.a]] <- udf$env[[.a]]
+  }
+  for (.k in names(udf$model)) {
+    if (is.environment(udf$model[[.k]])) .udfEnv$modelList[[.k]] <- udf$model[[.k]]
+  }
+  invisible()
 }
 
 # The parent drew the residuals for the whole solve; hand a daemon its chunk's

@@ -449,6 +449,29 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
   })
 })
 
+test_that("the mirai path solves a model that calls an R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # The compiled model names the environment of its R user functions by
+    # address, which means nothing in a daemon; the functions are sent along.
+    froom1887 <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- froom1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
 test_that("each mirai task is sent only its own chunk (#1987)", {
   rxTest({
     skip_if_not_installed("mirai")

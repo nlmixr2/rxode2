@@ -596,6 +596,10 @@
   unchunked instead -- a different model from the serial route's.  Daemons now
   register the caller's `rxFun()` functions, and a chunk calling an R user
   function, which exists only in the calling session, is optimized there.
+- Out-of-memory `rxSolve(file=, parallel=)` solves a model that calls R user
+  functions; each `mirai` daemon stopped with "environment were user functions
+  were defined is no longer present".  The functions are now sent to the
+  daemons.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
