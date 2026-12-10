@@ -486,6 +486,16 @@
   }
 )
 
+## a!=b is 1-(a==b), so its derivative is minus that of rxEq
+.rxD$rxNeq <- list(
+  function(a, b) {
+    paste0("(-", .rxD$rxEq[[1]](a, b), ")")
+  },
+  function(a, b) {
+    paste0("(-", .rxD$rxEq[[2]](a, b), ")")
+  }
+)
+
 ## Derivative of the inequality operators (>=, <=, <, >): the smooth step
 ## 1/2 +/- 1/2*tanh(k*(a-b)) differentiates to the nascent-delta bump
 ## +/- (k/2 - (k/2)*tanh(k*(a-b))^2), which peaks at the boundary a==b and
