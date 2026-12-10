@@ -373,9 +373,11 @@ b <- (a == \"<10\")*1 + (a == \">=10\")*2
   test_that("a global named like the THETA/ETA bookkeeping of a translation does not change it", {
     # ..maxTheta and ..maxEta are kept in the translation environment itself
     .code <- "y <- THETA[3] + ETA[2]"
-    withr::defer(for (.n in c("..maxTheta", "..maxEta")) {
-      if (exists(.n, envir = globalenv(), inherits = FALSE)) rm(list = .n, envir = globalenv())
-    })
+    withr::defer(
+      for (.n in c("..maxTheta", "..maxEta")) {
+        if (exists(.n, envir = globalenv(), inherits = FALSE)) rm(list = .n, envir = globalenv())
+      }
+    )
     .s <- rxS(rxModelVars(.code))
     expect_identical(c(.s$..maxTheta, .s$..maxEta), c(3, 2))
     assign("..maxTheta", 99, envir = globalenv())
