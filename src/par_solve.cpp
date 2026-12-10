@@ -6824,6 +6824,7 @@ extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -6940,6 +6941,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -7030,6 +7032,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
