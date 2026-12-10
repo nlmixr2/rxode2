@@ -2672,8 +2672,8 @@ static inline void _esOffBegin(_esOffRec *o, int id, double xout, double *yp, in
   o->row = o->pre = o->y3 = NULL;
   if (!(_rxEsActive && _rxEsNParam > 0 && cmt < _rxEsNState && _esDense(neq) &&
         dLagEs != NULL)) return;
-  o->row = (double*) calloc((size_t)_rxEsNState, sizeof(double));
-  o->pre = (double*) malloc((size_t)neq * sizeof(double));
+  o->row = (double*) rxMemCalloc(fixed, (size_t)_rxEsNState, sizeof(double));
+  o->pre = (double*) rxMemMalloc(fixed, (size_t)neq * sizeof(double));
   if (o->row == NULL || o->pre == NULL ||
       !_esDtauRow(id, xout, yp, cmt, _rxEsNState, neq, inits[cmt], 1.0, o->row, ind)) {
     _esOffFree(o);
@@ -2689,7 +2689,7 @@ static inline void _esOffEnd(_esOffRec *o, int id, double xout, double *yp, doub
                              rx_solving_options_ind *ind) {
   if (o->row == NULL) return;
   int _ns = _rxEsNState, _np = _rxEsNParam;
-  double *_esDLagB = (double*) calloc((size_t)_ns * _np, sizeof(double));
+  double *_esDLagB = (double*) rxMemCalloc(fixed, (size_t)_ns * _np, sizeof(double));
   if (_esDLagB != NULL) {
     rxEsLag(dLagEs, id, xout, o->pre, _esDLagB);
     for (int _p = 0; _p < _np; _p++) {
