@@ -74,11 +74,34 @@ jobs:
 
       - name: Install rxode2
         shell: bash
-        run: R CMD INSTALL --no-docs --no-multiarch --no-test-load .
+        run: R CMD INSTALL --no-docs --no-multiarch --no-test-load . 2>&1 | tee "$RUNNER_TEMP/install.log"
+
+      # If R ever stopped reading the Makevars written above, these shards would
+      # pass without testing anything: fail unless rxode2's own compile lines
+      # carry the flag, and unless the one test file that reaches the code the
+      # assertions guard is in the core list they run.
+      - name: Check the assertions reached the compiler and the bug's test is run
+        if: matrix.shard.assertions
+        shell: bash
+        run: |
+          compile=$(grep -E -- 'rk4s[.]cpp' "$RUNNER_TEMP/install.log" || true)
+          case "$compile" in
+            *-D_GLIBCXX_ASSERTIONS*) ;;
+            *)
+              echo "::error::-D_GLIBCXX_ASSERTIONS is not on rxode2's compile lines"
+              exit 1
+              ;;
+          esac
+          grep -qx 'adjoint-continuous-pair' tests/ci-core.txt || {
+            echo "::error::tests/ci-core.txt no longer lists adjoint-continuous-pair, the test that reaches rxAdjKFixCopySeed"
+            exit 1
+          }
 
       # Same setup as tests/testthat.R, run in the package namespace
       - name: Run tests
         shell: Rscript {0}
+        env:
+          ASSERTIONS_SHARD: ${{ matrix.shard.assertions && 'true' || 'false' }}
         run: |
           .filter <- Sys.getenv("SHARD_FILTER")
           if (identical(.filter, "^$")) {
@@ -89,7 +112,7 @@ jobs:
           library(testthat)
           library(data.table)
           options(rxode2.useLinCmt = FALSE)
-          testthat::test_dir(
+          .res <- testthat::test_dir(
             "tests/testthat",
             filter = .filter,
             package = "rxode2",
@@ -100,6 +123,10 @@ jobs:
             )),
             stop_on_failure = TRUE
           )
+          if (identical(Sys.getenv("ASSERTIONS_SHARD"), "true")) {
+            source(".github/scripts/ci-assertions-gate.R")
+            ciAssertionsGate(as.data.frame(.res))
+          }
 
       # The bench scripts that check their results and exit non-zero when
       # one is wrong, once per run.  Run from outside the checkout, their
