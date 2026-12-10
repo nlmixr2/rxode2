@@ -8195,6 +8195,20 @@ static inline void ros_step_start(rx_solving_options_ind *ind, int nAll, const d
   if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
 }
 
+// An accepted Rosenbrock step: take the trial state, advance t and grow the next step; false when the step check fails
+static inline bool ros_accept(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq, int nAll,
+                              double *yp, const std::vector<double> &ytry, std::vector<double> &y0h, double cdt,
+                              double fac, double hTrunc, int sign, error_checker &check, zero_copy_state &chk,
+                              double &t, double &dta, int &nrej, double &hLast) {
+  for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
+  rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
+  t += cdt; check(chk, t);
+  if (ind->err != 0) return false;
+  dta = rk4s_hist_cap(ind, dta * fac, sign); nrej = 0;
+  hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
+  return true;
+}
+
 // error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
 // intervals like the explicit adaptive driver's
 static inline void ros_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
@@ -8221,15 +8235,10 @@ static inline void ros_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
     double err = ros_err_norm(gl, yold.data(), ytry.data(), nBase, atol, rtol);
     double fac = ros_step_fac(err, T.errOrder);
-    if (err <= 1.0) {
-      for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
-      rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
-      t += cdt; check(chk, t); if (ind->err != 0) break;
-      dta = rk4s_hist_cap(ind, dta * fac, sign); nrej = 0;
-      hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
-    } else if (!ros_reject(ind, rec, nJ, nA, nK, err, fac, cdt, t, nrej, dta)) {
-      break;
-    }
+    bool ok = err <= 1.0 ?
+      ros_accept(ind, op, dydt, neq, nAll, yp, ytry, y0h, cdt, fac, hTrunc, sign, check, chk, t, dta, nrej, hLast) :
+      ros_reject(ind, rec, nJ, nA, nK, err, fac, cdt, t, nrej, dta);
+    if (!ok) break;
   }
   if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
 }
@@ -8242,12 +8251,31 @@ static inline double rk4s_fixed_step(rx_solving_options_ind *ind, rx_solving_opt
   return rk4s_hist_cap(ind, sign * dt, sign);   // DDE: keep steps within delayMinT
 }
 
+// plain fixed Rosenbrock steps of size dt from xp to xout (the last one truncated)
+static inline void ros_do_steps_fixed(rx_solving_options_ind *ind, rx_solving_options *op,
+                                      t_dydt dydt, int *neq, const rksTableau &T,
+                                      int nAll, int nRec, double *yp, double xp, double xout,
+                                      rk4s_rec *rec, std::vector<double> &scratch, bool ft,
+                                      std::vector<double> &W, std::vector<int> &piv,
+                                      std::vector<double> &y0h, error_checker &check,
+                                      zero_copy_state &chk, int sign, double dt) {
+  int nBase = op->adjNbase, fxOff = op->adjFxOff, cSub = neq[1];
+  double t = xp;
+  while (radau_before(t, xout, sign)) {
+    double cdt = radau_before(xout, t + dt, sign) ? xout - t : dt;
+    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+    ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, yp, ind, scratch.data(), piv.data(), W.data(), rec, ft);
+    if (ind->err != 0) break;
+    rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
+    t += cdt; check(chk, t); if (ind->err != 0) break;
+  }
+}
+
 static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options *op,
                                 t_dydt dydt, int *neq, const rksTableau &T,
                                 int nAll, int nRec, double *yp, double xp, double xout,
                                 rk4s_rec *rec, std::vector<double> &scratch) {
-  int nBase = op->adjNbase, fxOff = op->adjFxOff, cSub = neq[1], s = T.s;
-  double t = xp;
+  int nBase = op->adjNbase, s = T.s;
   int sign = (xout > xp) ? 1 : -1;
   double dt = rk4s_fixed_step(ind, op, xp, xout, sign);
   if ((int)scratch.size() < s*nBase + 2*nAll + 2*nBase) scratch.resize(s*nBase + 2*nAll + 2*nBase);
@@ -8259,14 +8287,7 @@ static inline void ros_do_steps(rx_solving_options_ind *ind, rx_solving_options 
     ros_do_steps_adaptive(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch, ft, W, piv, y0h, check, chk, sign);
     return;
   }
-  while (radau_before(t, xout, sign)) {
-    double cdt = radau_before(xout, t + dt, sign) ? xout - t : dt;
-    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
-    ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, yp, ind, scratch.data(), piv.data(), W.data(), rec, ft);
-    if (ind->err != 0) break;
-    rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
-    t += cdt; check(chk, t); if (ind->err != 0) break;
-  }
+  ros_do_steps_fixed(ind, op, dydt, neq, T, nAll, nRec, yp, xp, xout, rec, scratch, ft, W, piv, y0h, check, chk, sign, dt);
 }
 
 // Fully-implicit RK (Radau IIA) forward step.  Newton-solves the coupled stage
