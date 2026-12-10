@@ -611,7 +611,7 @@
   cmt(cp)`) made it a state that stayed at 0, with a second `cp` column in the
   output.  It is now a compartment that is not a state, as in an ODE model; an
   assigned compartment that a rate constant moves amount through is a syntax
-  error, as an assigned ODE state is.
+  error, as an assigned ODE state is (#2262).
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
   composite) gave a subject's second `ss = 2` dose the first dose's
