@@ -6,6 +6,7 @@
 #include <cfloat>
 #include <vector>
 #include <mutex>
+#include <map>
 #include <cstring>
 #include "../inst/include/rxMemAlloc.h"
 #include "rxAdjArena.h"
@@ -67,7 +68,33 @@ struct rk4s_doseBlocks {
     }
     ind->_newind = ni0;
   }
-  const double *F(const rk4s_dose &d) const { return dF[d.ni == 1 ? 0 : 1].data(); }
+  // dF/dtheta of a dose that lands later than the first step: a time-dependent f() is read at the dose's own time
+  std::map<std::pair<size_t, int>, std::vector<double> > dFat;
+  template <class R>
+  void fillAt(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, double t, double *A,
+              const std::vector<rk4s_dose> &doses, int dfOff, int len, const R &rec) {
+    dFat.clear();
+    if (dfOff < 0 || rec.t0.empty()) return;
+    int ni0 = ind->_newind;
+    for (size_t di = 0; di < doses.size(); ++di) {
+      const rk4s_dose &d = doses[di];
+      if (d.cmt < 0 || !(d.type == 0 || d.type == 5 || d.type == 6 || d.type == 11)) continue;
+      double tD = d.step < rec.t0.size() ? rec.t0[d.step] : rec.t0.back() + rec.h.back();
+      std::pair<size_t, int> key(d.step, d.ni == 1 ? 1 : 2);
+      if (tD == t || dFat.count(key)) continue;
+      ind->_newind = key.second;
+      calc_lhs(cSub, tD, A, ind->lhs);
+      dFat[key].assign(ind->lhs + dfOff, ind->lhs + dfOff + len);
+    }
+    ind->_newind = ni0;
+  }
+  const double *F(const rk4s_dose &d) const {
+    if (!dFat.empty()) {
+      std::map<std::pair<size_t, int>, std::vector<double> >::const_iterator it = dFat.find(std::make_pair(d.step, d.ni == 1 ? 1 : 2));
+      if (it != dFat.end()) return it->second.data();
+    }
+    return dF[d.ni == 1 ? 0 : 1].data();
+  }
   const double *lag() const { return haveLag ? dlag.data() : NULL; }
 };
 
@@ -8822,6 +8849,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
+  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -8912,6 +8940,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
+  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -8990,6 +9019,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
   db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
+  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -9158,6 +9188,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rk4s_doseBlocks db;
   db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
+  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np, rec);
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db.lag(), nStep, rec.t0,
                               [&](size_t n) { return &rec.a[(n * sN) * nBase]; });
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
