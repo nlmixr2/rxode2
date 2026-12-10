@@ -515,6 +515,11 @@ extern int ssNotConv_global;
 extern int lsAdjFallback_global;
 extern int lsAdjFlag_global;
 extern int lsAdjUnver_global;
+// A caller's own full-length copy of the state, which rxDydtState() keeps as is
+// (it cannot tell a full-length temporary from an ODE-length work vector).
+static thread_local const double *rxDydtFullHint = NULL;
+static thread_local int rxDydtFullHintN = 0;
+
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -524,7 +529,13 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const double *hint = rxDydtFullHint;
+  int hintN = rxDydtFullHintN;
+  rxDydtFullHint = yc.data();
+  rxDydtFullHintN = neq[0];
   dydt(neq, t, yc.data(), out.data());
+  rxDydtFullHint = hint;
+  rxDydtFullHintN = hintN;
   ind->doSS = doSS;
 }
 
@@ -937,6 +948,7 @@ static std::atomic<int> rxDydtSwapN(0);
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
   rxDydtLlsSwap = NULL;
+  rxDydtFullHint = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -944,12 +956,55 @@ static void rxDydtSwapReset(void) {
   rxDydtLsodaSwap = NULL;
 }
 
+// A model with linCmt() compartments AND ODE states (numLin > 0, linOffset ODE
+// states first) reads the whole state vector, linCmt amounts included, whatever
+// the model uses them for.  liblsoda/lsoda integrate in the subject's own
+// full-length row, whose linCmt tail holds the amounts at the start of the
+// interval (ind->linCmtAlast, set by preSolve()).  Every other method steps a
+// work vector of the ODE states only, so the model read past its end: out of
+// bounds (heap-buffer-overflow in dop853's hinit and the boost/rk4s/implicit
+// stages) and, when the model uses such an amount, a wrong or non-reproducible
+// result.  A vector that is not one of the subject's full-length buffers is
+// completed here with the interval-start tail, the values liblsoda reads.
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+  if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (ind->solve != NULL && ind->n_all_times > 0) {
+    const double *lo = ind->solve;
+    const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
+    if (A >= lo && A < hi) return true;
+  }
+  return false;
+}
+
+// The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
+// (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
+// full-length copy.
+static double *rxDydtState(int *neq, double *A) {
+  rx_solving_options *op = &op_global;
+  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
+  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  rx_solve *rx = &rx_global;
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  if (rxDydtFullVector(rx, ind, A)) return A;
+  static thread_local std::vector<double> full;
+  const int nAll = op->neq, nOde = op->linOffset;
+  if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
+  std::copy(A, A + nOde, full.begin());
+  if (ind->linCmtAlast != NULL) {
+    std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
+  } else {
+    std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
+  }
+  return full.data();
+}
+
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
     rxDydtSwap(neq, t, A, DADT);
     return;
   }
-  dydt_global(neq, t, A, DADT);
+  dydt_global(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -8289,7 +8344,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
