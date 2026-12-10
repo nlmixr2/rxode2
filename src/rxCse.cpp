@@ -89,11 +89,21 @@ extern "C" SEXP _rxode2_rxCse(SEXP linesVec, SEXP impure, SEXP expensiveS) {
   r.impure = csReadImpure(impure);
   r.expensive = Rf_asLogical(expensiveS) == 1;
   outText = csRunAll(&r);
+  /* declined only because no subexpression is worth a temporary */
+  int none = outText == NULL && r.cand != NULL && r.ncand == 0;
   csRunFree(&r);
 
   /* every other hand-managed allocation is released by here; outText is the
      last one, and R_UnwindProtect is what frees it if Rf_mkChar longjmps */
-  if (outText == NULL) return Rf_ScalarString(NA_STRING);
+  if (outText == NULL) {
+    ret = Rf_ScalarString(NA_STRING);
+    if (none) {
+      rxProtect rx_protect;
+      rx_protect.protect(ret);
+      Rf_setAttrib(ret, Rf_install("none"), Rf_ScalarLogical(1));
+    }
+    return ret;
+  }
   {
     csFinish fin; fin.text = outText;
     rxProtect rx_protect;
