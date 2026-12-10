@@ -672,6 +672,8 @@ extern "C" SEXP rxDfKeepCols(SEXP vals) {
   Rf_setAttrib(ret, R_NamesSymbol, get_fkeepn());
   return ret;
 }
+extern "C" int rxTteN(void);
+
 SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) {
   rx_solve *rx;
   rx = &rx_global;
@@ -922,7 +924,8 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
       }
     }
   }
-  bool hasRuntimeEventMutation = false;
+  // a tte() simulation re-times each simulated subject's own event records
+  bool hasRuntimeEventMutation = rxTteN() > 0;
   for (int _sid = 0; _sid < nsolve_df && !hasRuntimeEventMutation; _sid++) {
     rx_solving_options_ind *_sind = &rx->subjects[_sid];
     if (_sind->nPushedExtra > 0) hasRuntimeEventMutation = true;
