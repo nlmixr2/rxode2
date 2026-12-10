@@ -4298,20 +4298,21 @@ rxSolve.default <- function(
     }
   }
   # cvodesadj and abs reverse the solve with the dose history of its last record:
-  # right for one dose, wrong (silently) for a model that reads it with several,
-  # from the events or pushed by the model itself.
+  # right when that history holds over the whole solve (one dose, at the first
+  # time), wrong (silently) for a model that reads it when it changes.
   if (
     .ctl$method %in%
       c(208L, 221L) &&
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
       .rxAdjointReadsDoseHist(.norm <- rxNorm(object)) &&
-      (.rxAdjointPushesDoses(.norm) || .rxEvSeveralDoses(events))
+      (.rxAdjointModelDoses(.norm) || .rxEvDoseHistChanges(events))
   ) {
     stop(
       "method='",
       if (.ctl$method == 208L) "abs" else "cvodesadj",
       "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
-      "with more than one dose; use method='dop853s' or forward sensitivities",
+      "when it changes during the solve (several doses, a dose after the first time, alag() or a dose from the model); ",
+      "use method='dop853s' or forward sensitivities",
       call. = FALSE
     )
   }

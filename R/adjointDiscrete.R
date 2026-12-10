@@ -2732,24 +2732,25 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", norm))
 }
 
-#' Does a model push doses while it solves (`evid_()`, `bolus()`, ...)?
+#' Does a model add doses while it solves (`evid_()`, `bolus()`, ...) or move them (`alag()`)?
 #'
 #' @param norm the normalized model text, `rxNorm()`
 #' @return logical
 #' @noRd
-.rxAdjointPushesDoses <- function(norm) {
+.rxAdjointModelDoses <- function(norm) {
   any(grepl(
-    "(^|[^A-Za-z0-9_.])(evid_|bolus|infuse|infuseDur|replace|multiply|phantom|reset)\\s*\\(",
+    "(^|[^A-Za-z0-9_.])(evid_|bolus|infuse|infuseDur|replace|multiply|phantom|reset|alag)\\s*\\(",
     norm
   ))
 }
 
-#' Can a subject of these events get more than one dose?
+#' Can the dose history of a subject of these events change during its solve?
 #'
+#' It does with more than one dose, or with one dose after the subject's first time.
 #' @param events the events; `TRUE` when they cannot be read
 #' @return logical
 #' @noRd
-.rxEvSeveralDoses <- function(events) {
+.rxEvDoseHistChanges <- function(events) {
   .ev <- tryCatch(as.data.frame(events), error = function(e) NULL)
   if (is.null(.ev)) {
     return(TRUE)
@@ -2760,10 +2761,26 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .evid <- .rxEvCol(.ev, "evid")
   .amt <- .rxEvCol(.ev, "amt")
-  .dose <- if (!is.null(.evid)) !is.na(.evid) & !(.evid %in% c(0, 2)) else !is.null(.amt) & !is.na(.amt) & .amt != 0
-  .id <- .rxEvCol(.ev, "id")
-  if (is.null(.id)) {
-    return(sum(.dose) > 1L)
+  .time <- .rxEvCol(.ev, "time")
+  if (is.null(.time)) {
+    return(TRUE)
   }
-  any(tapply(.dose, as.character(.id), sum) > 1L)
+  .time <- as.numeric(.time)
+  .dose <- if (!is.null(.evid)) {
+    !is.na(.evid) & !(.evid %in% c(0, 2))
+  } else if (!is.null(.amt)) {
+    !is.na(.amt) & .amt != 0
+  } else {
+    rep(FALSE, nrow(.ev))
+  }
+  .id <- .rxEvCol(.ev, "id")
+  .id <- if (is.null(.id)) rep("1", nrow(.ev)) else as.character(.id)
+  any(vapply(
+    split(seq_len(nrow(.ev)), .id),
+    function(.i) {
+      .d <- .i[.dose[.i]]
+      length(.d) > 1L || (length(.d) == 1L && .time[.d] > min(.time[.i], na.rm = TRUE))
+    },
+    logical(1)
+  ))
 }

@@ -33,9 +33,24 @@ rxTest({
     }
   })
 
-  test_that("a missing evid is not counted as a dose", {
-    expect_false(.rxEvSeveralDoses(data.frame(id = 1, time = 0:2, amt = c(100, NA, NA), evid = c(1, NA, NA))))
-    expect_true(.rxEvSeveralDoses(data.frame(id = 1, time = 0:2, amt = c(100, NA, 50), evid = c(1, NA, 1))))
+  test_that("cvodesadj and abs refuse it with one dose after the first time, or one with a modeled alag()", {
+    .late <- et(amt = 100, cmt = "depot", time = 5) |> et(c(1, 3, 6.5, 9.3, 14))
+    .lag <- sub("\n", "\nalag(depot) <- 2\n", .txt("dosenum()"))
+    for (.m in c("cvodesadj", "abs")) {
+      expect_error(.sens("dosenum()", .late, .m), "dose history", info = .m)
+      expect_error(
+        rxSolveAdjointRk4(.lag, .one |> et(.obs), params = .p, calcSens = names(.p), method = .m),
+        "dose history",
+        info = .m
+      )
+    }
+  })
+
+  test_that("the events: a missing evid is no dose, a dose after a subject's first time changes the history", {
+    expect_false(.rxEvDoseHistChanges(data.frame(id = 1, time = 0:2, amt = c(100, NA, NA), evid = c(1, NA, NA))))
+    expect_true(.rxEvDoseHistChanges(data.frame(id = 1, time = 0:2, amt = c(100, NA, 50), evid = c(1, NA, 1))))
+    expect_true(.rxEvDoseHistChanges(data.frame(id = c(1, 1, 2, 2), time = c(0, 1, 0, 1), amt = c(100, NA, NA, 50))))
+    expect_false(.rxEvDoseHistChanges(data.frame(id = c(1, 1, 2, 2), time = c(0, 1, 0, 1), amt = c(100, NA, 50, NA))))
   })
 
   test_that("cvodesadj and abs still solve one dose, the time after the first dose, and a plain model", {
