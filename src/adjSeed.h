@@ -28,6 +28,14 @@ struct rk4sKern {
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
 #define RXADJ_DROW 1048576
+// rows RXADJ_MROW + kind RXADJ_MSTEP + c (h2Nh + 3) + m of the same table, kind 0 .. 3 = bioavailability, lag time,
+// modeled rate, modeled duration of state c: the second derivatives over the h2Nh parameters of the modifier (m = 0)
+// and of its derivative along parameter m - 1 (m = 1 .. h2Nh), its gradient (m = h2Nh + 1, entries (u, u)) and its
+// value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
+// h2Dep = 3: the four kinds are there, none reads a state and the equations do not read time (moving event times,
+// infusions)
+#define RXADJ_MROW (RXADJ_DROW + 16)
+#define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
   rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
   // K-set driver (rxode2AdjSeedKSet)
@@ -42,6 +50,10 @@ struct rk4sAdjSt {
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   bool pairSeedCover = false;   // hess = 2: the output seeds also give their cover (the companion's output gradients)
   std::vector<int> pairTan, pairPar, pairNObs;
+  // the blocks of the base states that repeat the model states' layout (rxode2AdjPairSet with hess = 3):
+  // xBlk[d * pairNBase + v] = the base state that is block d's copy of base state v (-1: none); liblsodaadj
+  // then sweeps adjoints of the model states alone
+  std::vector<int> xBlk; int xNBlk = 0;
   std::vector<size_t> pairOff;
   std::vector<double> pairOut, pairSeed, pairPOut, pairJdot;
   // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
@@ -324,6 +336,7 @@ extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
+  A.xBlk.clear(); A.xNBlk = 0;
   A.pairOut.clear(); A.pairSeed.clear(); A.pairPOut.clear(); A.pairJdot.clear();
   A.pairNObs.clear(); A.pairOff.clear();
 }
@@ -333,17 +346,36 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // kind is reserved (0 for every direction); nRec is the recorded stage width (nBase).
 // nOut companion outputs add their second-order terms at the observations.  nDir = 0 with hess = 2: no pairs,
 // the K sets' covers come from nOut output seeds per observation (the companion's output gradients).  nDir <= 0
-// turns it off.
+// turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
+// states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
+// the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
+// hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
+static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
+  A.xBlk.clear(); A.xNBlk = 0;
+  if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
+  if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
+  else if (A.pairNBase != nBase) return;
+  rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
+}
+// true when kind is NULL or every direction's kind is 0
+static inline bool rk4sPairKindOk(const int *kind, int nDir) {
+  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return false;
+  return true;
+}
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
+  if (hess == 3) {
+    rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
+    return;
+  }
   rk4sPairOff(A);
   if (nDir == 0 && hess == 2 && nBase > 0 && nOut > 0) {   // output seeds only (K sets without pairs)
     A.pairNBase = nBase; A.pairNOut = nOut; A.pairSeedCover = true;
     return;
   }
   if (nDir <= 0 || nBase <= 0 || nh < 0 || nOut < 0 || tan == NULL || par == NULL) return;
-  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return;
+  if (!rk4sPairKindOk(kind, nDir)) return;
   rxMemAssign(adjointSweep, A.pairTan, tan, tan + (size_t)nDir * nBase);
   rxMemAssign(adjointSweep, A.pairPar, par, par + nDir);
   A.pairNBase = nBase; A.pairNRec = nRec; A.pairNh = nh; A.pairNOut = nOut;
@@ -1536,10 +1568,16 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   rxMemAssign(adjointSweep, _rxAdjChkPar, INTEGER(parS), INTEGER(parS) + nE);
   return R_NilValue;
 }
-// R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
-// recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess); nObsS per subject;
-// seedS the flat output seeds (subjects stacked, nObs x nOut row-major) or NULL.  The
-// rows start NaN.
+// the declared blocks of the base states (nBlk x nBase, -1: no copy) for .rxAdjointSeeded(jac = list(blk = )), after its
+// pairs; NULL clears them
+extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS) {
+  if (Rf_isNull(blkS)) { rxode2AdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 3); return R_NilValue; }
+  const int nBlk = Rf_nrows(blkS), nBase = Rf_ncols(blkS), *t = INTEGER(blkS);
+  std::vector<int> tan((size_t)nBlk * nBase);
+  for (int b = 0; b < nBlk; ++b) for (int c = 0; c < nBase; ++c) tan[(size_t)b * nBase + c] = t[b + c * nBlk];
+  rxode2AdjPairSet(tan.data(), NULL, NULL, nBlk, nBase, nBase, 0, 0, 3);
+  return R_NilValue;
+}
 // The per-subject observation offsets, the NaN output-Jacobian rows and the output seeds of the R-level pair hook
 static void rxAdjPairFixedOut(rk4sAdjSt &A, int nsub, int nOut, int nDir, SEXP nObsS, SEXP seedS) {
   rxMemAssign(adjointSweep, A.pairNObs, INTEGER(nObsS), INTEGER(nObsS) + nsub);
@@ -1552,6 +1590,10 @@ static void rxAdjPairFixedOut(rk4sAdjSt &A, int nsub, int nOut, int nDir, SEXP n
     rxMemAssign(adjointSweep, A.pairPOut, A.pairOut.size(), R_NaN);
   }
 }
+// R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
+// recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess); nObsS per subject;
+// seedS the flat output seeds (subjects stacked, nObs x nOut row-major) or NULL.  The
+// rows start NaN.
 extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS, SEXP nObsS, SEXP seedS) {
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();

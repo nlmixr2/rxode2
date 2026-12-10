@@ -322,6 +322,9 @@ void getLinInfo(List mv, int &numLinSens,
   depotLin = std::floor((linCmtFlg - numLinSens*100- numLin*10));
 }
 
+// The sensitivity compartments of the model last translated: the data's compartment numbers past the model's are
+// shifted past them (getCmtNum()), which a warning about such a dose undoes to name the user's number.
+int rxEtSensShift = 0;
 // The linCmt() carry states (flag linCmtCarry) end the state list after the
 // linCmt() sensitivities; compartment numbering counts them with those.
 static inline int getLinCarryN(List mv) {
@@ -1786,6 +1789,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int nCarry = getLinCarryN(mv);
   numLinSens += nCarry;
   int numSens = Rf_length(mv[RxMv_sens]) + nCarry;
+  rxEtSensShift = numSens;
   int cmt1 = getCmtNum(1, numLin, numLinSens, depotLin, numCmt,
                        numSens, false);
   bool hasIcov = false;
@@ -1828,6 +1832,46 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   if (TYPEOF(mv[RxMv_stateProp]) == INTSXP) {
     statePropSplit = clone(as<IntegerVector>(mv[RxMv_stateProp]));
   }
+  // an adjoint tangent copy of a moving infusion window: the state is named rx_as_<state>_<eta> and declares BOTH rate() and dur()
+  // (a user's own model may declare both for one compartment; only a tangent state is marked)
+  // an adjoint tangent copy of a LAGGED fixed infusion: the state is named rx_as_*, declares alag() and f() (and no rate() / dur()): its
+  // copies of the start and stop records are boluses (the input derivative of a moving window is a bolus at each end)
+  auto tangentLagBolus = [&](int cmt0) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!((statePropSplit[cmt0] & 4) && (statePropSplit[cmt0] & 2)) || (statePropSplit[cmt0] & (8 | 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
+  auto tangentNetZero = [&](int cmt0) {   // cmt0: 0-based compartment
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!((statePropSplit[cmt0] & 8) && (statePropSplit[cmt0] & 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
+  // an adjoint tangent copy of a FIXED-RATE infusion for an eta in the bioavailability: the state is named rx_as_*, declares f() (and no
+  // alag(), rate() or dur()).  The window of a fixed-rate infusion ends at ton + F D0, so d/deta of its input is the bolus A F_k at the stop and
+  // nothing else: the copy's start and stop records (ii = -(source compartment + 1), the compartment whose F moves the stop) do no infusion; the
+  // stop gives the bolus.
+  auto tangentFOnly = [&](int cmt0) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return false;
+    if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 8 | 16))) return false;
+    if (!statePropSplit.hasAttribute("names")) return false;
+    CharacterVector nmS = statePropSplit.attr("names");
+    return cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0;
+  };
+  // an adjoint tangent copy of a MODELED infusion for an eta in the bioavailability: rx_as_*, declares f() and no alag() or dur() (rate() optional).
+  // Its window is the source's (the stop moves with the source's f, rate or dur); at the stop it gets the bolus f(T) A less what its own rate()
+  // infused (rate() per unit amount for a modeled duration).  The mark is ii = -(source + 1), minus another 1000 when it declares rate().
+  auto tangentWinMark = [&](int cmt0, int src1) {
+    if (cmt0 < 0 || cmt0 >= (int)statePropSplit.size()) return 0.0;
+    if (!(statePropSplit[cmt0] & 2) || (statePropSplit[cmt0] & (4 | 16))) return 0.0;
+    if (!statePropSplit.hasAttribute("names")) return 0.0;
+    CharacterVector nmS = statePropSplit.attr("names");
+    if (!(cmt0 < nmS.size() && std::string(CHAR(STRING_ELT(nmS, cmt0))).compare(0, 6, "rx_as_") == 0)) return 0.0;
+    return -(double)(src1 + 1 + ((statePropSplit[cmt0] & 8) ? 1000 : 0));
+  };
   CharacterVector trans = mv[RxMv_trans];
   if (Rf_inherits(inData,"rxEtTran")){
     // a shallow copy of the class, which holds the translation's list: the
@@ -3422,6 +3466,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+        // an already translated modeled rate/duration start or stop: the sort
+        // below can interleave tied starts and stops of several compartments,
+        // so they need the same re-pairing as a data RATE=-1/-2 dose (#2188)
+        if (whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF ||
+            whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF) {
+          hasModeledRateDur = true;
+        }
         if (wh0 == EVID0_SSINF && whI == EVIDF_INF_DUR) {
           stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
@@ -3661,6 +3712,25 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
+      if (splitThis) {
+        // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
+        // them before or after it): the directive is not applied a second time (it would dose the targets twice)
+        bool done = true;
+        int nOther = 0;   // (a target equal to the source is the source's own record)
+        for (int k = 1; k < splitN && done; ++k) {
+          if (splitCmts[k] == splitSrc) continue;
+          ++nOther;
+          bool found = false;
+          for (int q = std::max(0, j - splitN); q < std::min((int)evid.size(), j + splitN + 1) && !found; ++q) {
+            if (q == j) continue;
+            int wq, cq, w100q, wIq, w0q;
+            getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
+            found = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && wIq == whIJ && w0q == wh0J;
+          }
+          done = found;
+        }
+        if (done && nOther > 0) splitThis = false;
+      }
       // does this record get promoted to modeled infusion pairs, and to how many targets
       // a phantom (transitDose) source bolus promotes like a plain one
       bool plainBolusJ = whIJ == 0 && (wh0J == EVID0_REGULAR || wh0J == EVID0_PHANTOM);
@@ -3714,7 +3784,14 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           cmtF2.push_back(curCmt);
           time2.push_back(time[j]);
           amt2.push_back(amt[j]);
-          ii2.push_back(ii[j]);
+          // the stop of a modeled infusion copied into a target that declares BOTH rate() and dur() (an adjoint tangent of a
+          // moving infusion window) is marked by ii = -1: the engine takes the infused amount back at that stop
+          bool netZeroStop = splitKind == 1 && (whIJ == EVIDF_MODEL_DUR_OFF || whIJ == EVIDF_MODEL_RATE_OFF) && tangentNetZero(curCmt - 1);
+          bool fOnlyStop = splitKind == 1 && whIJ == EVIDF_INF_RATE && wh0J == EVID0_REGULAR && tangentFOnly(curCmt - 1);
+          bool mdlRow = splitKind == 1 && wh0J == EVID0_REGULAR && (whIJ == EVIDF_MODEL_RATE_ON || whIJ == EVIDF_MODEL_RATE_OFF ||
+                                                                        whIJ == EVIDF_MODEL_DUR_ON || whIJ == EVIDF_MODEL_DUR_OFF);
+          double winMark = mdlRow ? tangentWinMark(curCmt - 1, splitSrc) : 0.0;
+          ii2.push_back(netZeroStop ? -1.0 : fOnlyStop ? -(double)splitSrc : winMark != 0.0 ? winMark : ii[j]);
           dv2.push_back(dv[j]);
           limit2.push_back(limit[j]);
           cens2.push_back(cens[j]);
@@ -3746,6 +3823,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           // a phantom source keeps the phantom copy on itself; the other
           // targets are ordinary boluses
           pushRow(_rxEncodeEventCmtRegular(evid[j], curCmt));
+        } else if (splitKind == 1 && whIJ != 0 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(curCmt - 1)) {
+          // the start / stop of a fixed infusion as a bolus of its rate (a stop: minus the rate) into the tangent state
+          int c0 = curCmt - 1;
+          pushRow(((c0 / 100) * 100000) + 0 * 10000 + ((c0 % 100) + 1) * 100 + wh0J);
         } else {
           pushRow(_rxEncodeEventCmt(evid[j], curCmt));
         }
@@ -3791,6 +3872,43 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     addlCovDose.swap(addlCovDose2);
     recImplied.swap(recImplied2);
     doseRow.swap(doseRow2);
+  }
+  // The stop of a modeled infusion into a compartment that declares BOTH rate() and dur() (the infusion copy of an adjoint tangent of a
+  // moving window) is marked ii = -1: the engine takes the infused amount back there.  Property driven, so a table translated again
+  // (or never split by this model's own directive) keeps the mark.
+  // the start / stop records of a fixed infusion into a tangent state of a lagged window (rx_as_*, declares alag() and f()) are boluses of the
+  // rate and of minus the rate, at every translation (the first translation may not know the target's properties)
+  if (statePropSplit.size() > 0) {
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if ((wIq == EVIDF_INF_RATE || wIq == EVIDF_INF_DUR) && tangentLagBolus(cq))
+        evid[j] = ((cq / 100) * 100000) + ((cq % 100) + 1) * 100 + w0q;
+    }
+  }
+  if (statePropSplit.size() > 0 && splitInfusion.size() >= 2) {
+    // (again at every translation: a table translated before the target's properties were known)
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if (wIq == EVIDF_INF_RATE && w0q == EVID0_REGULAR && tangentFOnly(cq)) ii[j] = -(double)splitInfusion[0];
+      else if (wIq == EVIDF_INF_RATE && (w0q == EVID0_SS || w0q == EVID0_SS0 || w0q == EVID0_SS2 || w0q == EVID0_SS20 || w0q == EVID0_SSINF) &&
+               tangentFOnly(cq))
+        Rf_errorcall(R_NilValue, "%s",
+                     _("a steady-state fixed-rate infusion with an eta in the bioavailability has no tangent copy (the stop-only bolus is not built for steady-state records)"));
+      if ((wIq == EVIDF_MODEL_RATE_ON || wIq == EVIDF_MODEL_RATE_OFF || wIq == EVIDF_MODEL_DUR_ON || wIq == EVIDF_MODEL_DUR_OFF) &&
+          w0q == EVID0_REGULAR) {
+        double wm = tangentWinMark(cq, splitInfusion[0]);
+        if (wm != 0.0) ii[j] = wm;
+      }
+    }
+  }
+  if (hasModeledRateDur && statePropSplit.size() > 0) {
+    for (int j = 0; j < (int)evid.size(); ++j) {
+      int wq, cq, w100q, wIq, w0q;
+      getWh(evid[j], &wq, &cq, &w100q, &wIq, &w0q);
+      if ((wIq == EVIDF_MODEL_DUR_OFF || wIq == EVIDF_MODEL_RATE_OFF) && tangentNetZero(cq)) ii[j] = -1.0;
+    }
   }
   if (hasReset && isSorted) {
     // Here EVID=3 resets time

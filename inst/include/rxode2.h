@@ -101,6 +101,21 @@ typedef void (*t_dydt)(int *neq, double t, double *A, double *DADT);
 typedef void (*t_calc_jac)(int *neq, double t, double *A, double *JAC, unsigned int __NROWPD__);
 typedef void (*t_calc_lhs)(int cSub, double t, double *A, double *lhs);
 typedef void (*t_update_inis)(int cSub, double *);
+
+// The per-model functions of a pooled model that is solved on a pool another model sized
+// (ind_solve_peer(), pointer-table slot RXODE2_PEER_SOLVE_SLOT): the dosing modifiers f() / alag() /
+// rate() / dur(), the modeled-time function and the per-record output function of THAT model.  A NULL
+// entry keeps the solve's own.  `nlhs` is the width of this model's lhs row (0: not wider than the
+// pool's).  cmtOwn: the compartments 0 .. cmtOwn - 1 are the model's own; a modeled-rate record into another one
+// (a sensitivity state of the model that built the event table, which the model integrates itself) gets no infusion
+// (0: every compartment is the model's own).
+#define RXODE2_PEER_SOLVE_SLOT 144
+typedef struct {
+  rx_fn_pointers fns;     // f, lag, rate, dur and mtime are used; the rest is the solve's
+  t_calc_lhs calc_lhs;
+  int nlhs;
+  int cmtOwn;
+} rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);
 typedef int (*t_dydt_liblsoda)(double t, double *y, double *ydot, void *data);
@@ -832,6 +847,10 @@ static inline double dabs2(double x) {
   extern "C" int _rxEsSym;
   extern "C" const int *_rxEsSymTab;
   extern "C" int _rxEsActive;
+  // set (per thread) while ind_solve() integrates a model that is not the one the installed event-sensitivity shape
+  // belongs to; _esOn() is the shape's activity for the solve running on this thread
+  extern thread_local int _rxEsForeign;
+  static inline int _esOn(void) { return _rxEsActive && !_rxEsForeign; }
   extern "C" int _rxEsNState;
   extern "C" int _rxEsNParam;
   extern "C" int _rxEsNParam2;

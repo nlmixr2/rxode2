@@ -331,13 +331,18 @@ SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
 SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjBlkSet(SEXP);
 SEXP _rxode2_rxAdjLsCheckSet(SEXP, SEXP);
 SEXP _rxode2_rxAdjLsCheckStat(SEXP);
 int rxode2AdjCheckStat(int nsub, int *status);
+void rxode2AdjXComb(int nRow, int src, int nBlk, const double *coef);
+// its slot in the pointer table (140 - 142 are left to other branches: NULL placeholders; renumber here and in rxode2ptr.h)
+#define RXODE2_SLOT_ADJXCOMB 143
 void rxode2AdjCheckSet(const int *tan, const int *par, int nE, int nB);
 SEXP _rxode2_rxAdjPairFixedGet(void);
 SEXP _rxode2_rxAdjOutHvpFixed(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLayoutOf(SEXP, SEXP);
+SEXP _rxode2_rxAdjAllBaseSet(SEXP);
 SEXP _rxode2_rxPriorBuildSpec(SEXP);
 SEXP _rxode2_rxPriorLogDensity(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxPriorOmegaToCholOmegaInvGrad(SEXP, SEXP);
@@ -426,6 +431,9 @@ int par_progress(int c, int n, int d, int cores, clock_t t0, int stop);
 void ind_solve(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
                t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                t_dydt c_dydt, t_update_inis u_inis, int jt);
+void ind_solve_peer(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
+                    t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
+                    t_dydt c_dydt, t_update_inis u_inis, int jt, const rx_peer_fns *peer);
 void par_solve(rx_solve *rx);
 int isRstudio(void);
 
@@ -774,8 +782,10 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjKnownRowsPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKnownRows, R_NilValue, R_NilValue));
   SEXP rxode2AdjCheckSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjCheckSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjCheckStatPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjCheckStat, R_NilValue, R_NilValue));
+  SEXP rxode2AdjXCombPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjXComb, R_NilValue, R_NilValue));
+  SEXP rxode2IndSolvePeerPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&ind_solve_peer, R_NilValue, R_NilValue));
 
-#define nVec 140
+#define nVec (RXODE2_PEER_SOLVE_SLOT + 1)
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -917,6 +927,13 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 137, rxode2AdjJacSetPtr);
   SET_VECTOR_ELT(ret, 138, rxode2AdjCheckSetPtr);
   SET_VECTOR_ELT(ret, 139, rxode2AdjCheckStatPtr);
+  // slots 140-142 belong to other open branches: each holds an external pointer with a NULL address, so a
+  // package built against a branch where the slot is a real function reads NULL ("not available")
+  for (int _r = 140; _r < RXODE2_SLOT_ADJXCOMB; ++_r) {
+    SET_VECTOR_ELT(ret, _r, rxP(R_MakeExternalPtrFn((DL_FUNC)NULL, R_NilValue, R_NilValue)));
+  }
+  SET_VECTOR_ELT(ret, RXODE2_SLOT_ADJXCOMB, rxode2AdjXCombPtr);
+  SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1067,6 +1084,14 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 137, Rf_mkChar("rxode2AdjJacSet"));
   SET_STRING_ELT(retN, 138, Rf_mkChar("rxode2AdjCheckSet"));
   SET_STRING_ELT(retN, 139, Rf_mkChar("rxode2AdjCheckStat"));
+  // slots 140-142 are left for other open branches: empty, with a unique placeholder name
+  for (int _r = 140; _r < RXODE2_SLOT_ADJXCOMB; ++_r) {
+    char _nm[32];
+    snprintf(_nm, sizeof(_nm), "rxode2Reserved%d", _r);
+    SET_STRING_ELT(retN, _r, Rf_mkChar(_nm));
+  }
+  SET_STRING_ELT(retN, RXODE2_SLOT_ADJXCOMB, Rf_mkChar("rxode2AdjXComb"));
+  SET_STRING_ELT(retN, RXODE2_PEER_SOLVE_SLOT, Rf_mkChar("rxode2IndSolvePeer"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1310,9 +1335,11 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 6},
     {"_rxode2_rxAdjLsCheckSet", (DL_FUNC) &_rxode2_rxAdjLsCheckSet, 2},
     {"_rxode2_rxAdjLsCheckStat", (DL_FUNC) &_rxode2_rxAdjLsCheckStat, 1},
+    {"_rxode2_rxAdjBlkSet", (DL_FUNC) &_rxode2_rxAdjBlkSet, 1},
     {"_rxode2_rxAdjPairFixedGet", (DL_FUNC) &_rxode2_rxAdjPairFixedGet, 0},
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
     {"_rxode2_rxAdjLayoutOf", (DL_FUNC) &_rxode2_rxAdjLayoutOf, 2},
+    {"_rxode2_rxAdjAllBaseSet", (DL_FUNC) &_rxode2_rxAdjAllBaseSet, 1},
     {"_rxode2_rxAdjointTrajSweep", (DL_FUNC) &_rxode2_rxAdjointTrajSweep, 9},
     {"_rxode2_rxPriorBuildSpec", (DL_FUNC) &_rxode2_rxPriorBuildSpec, 1},
     {"_rxode2_rxPriorLogDensity", (DL_FUNC) &_rxode2_rxPriorLogDensity, 3},
@@ -1509,6 +1536,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "par_progress", (DL_FUNC) &par_progress);
   R_RegisterCCallable("rxode2", "isRstudio", (DL_FUNC) &isRstudio);
   R_RegisterCCallable("rxode2", "ind_solve", (DL_FUNC) &ind_solve);
+  R_RegisterCCallable("rxode2", "ind_solve_peer", (DL_FUNC) &ind_solve_peer);
   R_RegisterCCallable("rxode2", "par_solve", (DL_FUNC) &par_solve);
   R_RegisterCCallable("rxode2", "_update_par_ptr", (DL_FUNC) &_update_par_ptr);
   R_RegisterCCallable("rxode2", "_update_par_ptr_rd", (DL_FUNC) &_update_par_ptr_rd);
