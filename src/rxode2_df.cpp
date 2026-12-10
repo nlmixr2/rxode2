@@ -564,6 +564,7 @@ static int rxDfRefusal(rx_solve *rx, rx_solving_options *op) {
     if (rx->subjects[solveid].err & rxErrVvNotPairs) return RXDF_REFUSE_VV;
   }
   if (rx->extraPushAbort) return RXDF_REFUSE_EXTRA_PUSH;
+  if (rx->ssInfDurAbort == 2) return RXDF_REFUSE_SS_UNSUPPORTED;
   if (rx->ssInfDurAbort) return RXDF_REFUSE_SS_INF_DUR;
   // without an id, sim.id or resetno column no row could say which failed
   int nidCols = (rx->nsub > 1) + (rx->nsim > 1) + (rx->maxShift != 0.0);
@@ -864,6 +865,10 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   case RXDF_REFUSE_SS_INF_DUR:
     (Rf_errorcall)(R_NilValue, "%s",
       _("specifying duration with a steady state constant infusion makes no sense"));
+    break;
+  case RXDF_REFUSE_SS_UNSUPPORTED:
+    (Rf_errorcall)(R_NilValue, "%s",
+      _("evid_() steady state needs 'ss' 1 or 2 with 'ii' > 0, or a constant infusion ('ss' 1, 'ii' 0, 'amt' 0)"));
     break;
   case RXDF_REFUSE_INDLIN:
     (Rf_errorcall)(R_NilValue, "%s",

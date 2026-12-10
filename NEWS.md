@@ -1152,6 +1152,11 @@
   A hand-encoded classic modeled stop that sorts before its start (an `amt=0` stop, or
   `tieOrder="data"` with the stop listed first) is now paired with it as well, instead
   of warning that the start has no end record.
+- A dose with an `ss` other than 0, 1 or 2 (such as NONMEM's `SS = 3` or the
+  `SS = 99` placeholder in nlmixr2data), or with `ss = 1/2` and `ii = 0` that
+  is not a constant infusion, now warns with its rows; it was silently solved
+  as an ordinary dose.  The same steady state pushed by `evid_()` is now an
+  error (#1867, #1728).
 - A negative `addl` or `ss` in event data or in `et()` is now an error (naming
   the id and row for data); before it was silently treated as no additional
   doses or as a non-steady-state dose (#1792).
