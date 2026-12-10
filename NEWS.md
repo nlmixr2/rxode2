@@ -1197,6 +1197,12 @@
 
 ### Solving
 
+- A model mixing `linCmt()` compartments with ODE states that a solve pool
+  (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
+  installed now gets its full state vector on every method, not only
+  liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
+  solver's ODE-length work vector (#2295).
+
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,
