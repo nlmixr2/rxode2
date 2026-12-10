@@ -6613,6 +6613,17 @@ extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
 }
+// A subject whose lsoda work memory could not be set up: its output is NA and it
+// is marked failed, so a caller that does not raise the recorded error itself (a
+// parallel ind_solve() driver) still sees the failure.
+static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  for (int j = rxEffNeq(ind, op) * (ind->n_all_times); j--;) ind->solve[j] = NA_REAL;
+  ind->rc[0] = -2019;
+  int bad = 1;
+#pragma omp atomic write
+  op->badSolve = bad;
+  rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+}
 static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
   if (rxTestParFailMode == 2) throw std::bad_alloc();
   if (rxTestParFailMode == 1) {
@@ -6692,7 +6703,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // the pool is freed after the loop (rxParErrRaise), not under the
         // other threads' feet; a non-zero allocated_neq has it freed then
         _pool->allocated_neq = neqOde;
-        rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+        rxLsodaPrepareFailed(ind, op);
         return;
       }
       _pool->allocated_neq = neqOde;
@@ -6704,7 +6715,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ctx->common = NULL;
       if (!rxLsodaPrepare(ctx, &_pool->opt)) {
         _pool->allocated_neq = neqOde;
-        rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+        rxLsodaPrepareFailed(ind, op);
         return;
       }
       _pool->allocated_neq = neqOde;
@@ -6719,7 +6730,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     if (!rxLsodaPrepare(ctx, &opt)) {
       if (ctx->common != NULL) lsoda_free(ctx);
       free(ctx);
-      rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+      rxLsodaPrepareFailed(ind, op);
       return;
     }
   }
@@ -10667,6 +10678,7 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
   // Clear what the drive is about to write, so the checksum below reads this
   // drive's output and never the last one's.
   rxDriveTeamZeroSolve(rx, nsolve);
+  rxParErrClear();  // raise only this drive's errors below
   // Bind the model's functions once, serially, exactly as the external driver's
   // setup does -- `ind_indLin`'s own bind is skipped under a team on purpose.
   assignFuns();
