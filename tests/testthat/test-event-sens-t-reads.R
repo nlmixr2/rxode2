@@ -294,6 +294,13 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     )
   })
 
+  test_that("an ss = 1 fixed-duration infusion longer than ii leaves no residual rate (#2285)", {
+    .m <- rxode2("d/dt(depot) <- 0\nf(depot) <- expit(0.4 + 0.05*t)")
+    .e <- et(amt = 100, cmt = "depot", ii = 6, ss = 1, dur = 14) |> et(c(14, 20, 30, 40))
+    .s <- as.data.frame(rxSolve(.m, .e, method = "dop853", maxSS = 2000))
+    expect_lt(diff(range(.s$depot)), 1e-6 * max(.s$depot))
+  })
+
   test_that("second order: a steady-state modeled dur() infusion reads f() as the dose did", {
     expect_lt(
       .err(
@@ -305,6 +312,40 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
         2,
         durAtDoseTime = TRUE
       ),
+      1e-5
+    )
+  })
+
+  # a fixed duration from the data (dur column), steady state: the stop removes the rate the
+  # start added (f() read at the start), so the states do not depend on calcSens
+  .evDur <- function(ss) {
+    .e <- .evSS(0)
+    .e$rate <- NULL
+    .e$dur <- c(4, rep(0, 8))
+    .e$ss <- c(ss, rep(0, 8))
+    .e
+  }
+
+  test_that("a steady-state infusion with dur from the data reads f() at the start at the stop", {
+    .ob <- .evDur(1)$time[-1]
+    for (.ss in 1:2) {
+      # with alag() the calcSens solve crashes (not covered here)
+      for (.x in "") {
+        for (.f in c("exp(tf + b*t/10)", "exp(tf + b*WT/100)")) {
+          .txt <- paste0(.base, "\nf(depot) = ", .f, .x)
+          .ci <- if (grepl("WT", .f)) "nocb" else "locf"
+          .sv <- function(m) {
+            as.data.frame(rxSolve(m, .p, .evDur(.ss), covsInterpolation = .ci, atol = .tol, rtol = .tol))
+          }
+          .a <- .sv(rxode2(.txt))
+          .b <- .sv(rxode2(.txt, calcSens = c("tf", "b")))
+          expect_equal(.b[, c("depot", "central")], .a[, c("depot", "central")], tolerance = 1e-8)
+          expect_lt(.err(paste0("\nf(depot) = ", .f, .x), .p, c("tf", "b"), .evDur(.ss), .ci), 1e-7)
+        }
+      }
+    }
+    expect_lt(
+      .err("\nf(depot) = exp(tf + b*t/10)", .p, c("tf", "b"), .evDur(1), "locf", 2),
       1e-5
     )
   })
