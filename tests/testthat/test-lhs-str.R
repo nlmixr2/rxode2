@@ -405,6 +405,26 @@ b <- (a == \"<10\")*1 + (a == \">=10\")*2
     expect_identical(c(.s$..maxTheta, .s$..maxEta), c(3, 2))
   })
 
+  test_that("a global ..fixR or rx_r_ does not change the combined1 residual of .rxFixR()", {
+    withr::defer(
+      for (.n in c("..fixR", "rx_r_")) {
+        if (exists(.n, envir = globalenv(), inherits = FALSE)) rm(list = .n, envir = globalenv())
+      }
+    )
+    assign("..fixR", TRUE, envir = globalenv())
+    assign("rx_r_", symengine::S("g"), envir = globalenv())
+    .m <- new.env(parent = loadNamespace("symengine"))
+    assign("rx_r_", symengine::S("sd"), envir = .m)
+    .rxFixR(.m, "combined1")
+    expect_identical(as.character(.m$rx_r_), "sd^2.0")
+    expect_true(.m$..fixR)
+    # a model without its own rx_r_ is left alone
+    .m <- new.env(parent = loadNamespace("symengine"))
+    .rxFixR(.m, "combined1")
+    expect_false(exists("rx_r_", envir = .m, inherits = FALSE))
+    expect_false(exists("..fixR", envir = .m, inherits = FALSE))
+  })
+
   test_that("simulation model will include string information", {
     f <- function() {
       ini({
