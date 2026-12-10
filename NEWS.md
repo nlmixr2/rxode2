@@ -581,6 +581,10 @@
   record being integrated toward.  Models that read a time-varying
   covariate in the ODE and fits whose subjects carry constant covariates
   spend less per right-hand-side call.
+- The function-pointer table (`.rxode2ptrs()`) has a new element named
+  `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
+  name.  A `linCmt()` allocation failure on any solve thread is now raised as
+  an R error after the solve loop instead of crashing R (#2286).
 
 ## Bug fixes
 

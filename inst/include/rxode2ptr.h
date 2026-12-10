@@ -423,6 +423,9 @@ extern "C" {
   // the Jacobian companion of the discrete adjoint solve (liblsodaadj, "small-block" reversal): its function, size and entry pattern
   typedef void (*rxode2AdjJacSet_t)(t_dydt fn, int nComp, int nz, const int *row, const int *col);
   extern rxode2AdjJacSet_t rxode2AdjJacSet;
+  // records a solve error from any thread; raised on the main thread after the loop
+  typedef void (*rxode2LinCmtSolveErr_t)(const char *msg);
+  extern rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -644,6 +647,7 @@ extern "C" {
         if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
         if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
         if (Rf_length(p) > 135) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
+        if (Rf_length(p) > 136) rxode2LinCmtSolveErr = (rxode2LinCmtSolveErr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
       }
     }
     return R_NilValue;
@@ -786,6 +790,7 @@ extern "C" {
   rxode2AdjVjpKernelSet_t rxode2AdjVjpKernelSet = NULL; \
   rxode2AdjKeep_t rxode2AdjKeep = NULL;                 \
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
+  rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr = NULL;   \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \

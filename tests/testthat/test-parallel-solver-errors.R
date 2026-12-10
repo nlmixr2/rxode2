@@ -6,8 +6,9 @@ rxTest({
   # right.  A crash takes the session down, so each case runs in its own R
   # process with 4 threads.  The failures are forced with a test hook
   # (.Call("_rxTestParFail")): 1 makes lsoda_prepare() refuse its options, as
-  # it does when its work memory cannot be allocated; 2 throws std::bad_alloc.
-  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L) {
+  # it does when its work memory cannot be allocated; 2 throws std::bad_alloc;
+  # 3 calls the rxode2LinCmtSolveErr recorder rxode2lincmt binds by name.
+  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0)) {
     .script <- tempfile(fileext = ".R")
     writeLines(
       c(
@@ -20,6 +21,7 @@ rxTest({
           method,
           cores
         ),
+        pre,
         sprintf(".Call('_rxTestParFail', %dL, PACKAGE = 'rxode2')", hook),
         "r <- tryCatch(sol(), error = function(e) conditionMessage(e))",
         "cat('FIRST-ERROR:', if (is.character(r)) r else 'none', '\\n')",
@@ -60,6 +62,25 @@ rxTest({
     expect_true(any(grepl("FIRST-ERROR: .*not enough memory while solving", .out)), info = .info)
     expect_true(any(grepl("NEXT-SOLVE-OK: TRUE", .out, fixed = TRUE)), info = .info)
     expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
+  })
+
+  test_that("rxode2LinCmtSolveErr is in the table and binds by name", {
+    expect_identical(sum(names(.rxode2ptrs()) == "rxode2LinCmtSolveErr"), 1L)
+    expect_true(.Call("_rxTestSolveErrHook", .rxode2ptrs(), PACKAGE = "rxode2"))
+    expect_false(.Call("_rxTestSolveErrHook", list(), PACKAGE = "rxode2"))
+  })
+
+  test_that("rxode2LinCmtSolveErr called inside the loop is an R error after it", {
+    skip_on_cran()
+    .pre <- "cat('HOOK:', .Call('_rxTestSolveErrHook', .rxode2ptrs(), PACKAGE = 'rxode2'), '\\n')"
+    for (.cores in c(4L, 1L)) {
+      .out <- .pseErrScript(3L, cores = .cores, pre = .pre)
+      .info <- paste(utils::tail(.out, 15), collapse = "\n")
+      expect_true(any(grepl("HOOK: TRUE", .out, fixed = TRUE)), info = .info)
+      expect_true(any(grepl("FIRST-ERROR: .*linCmt test: not enough memory for the rate history", .out)), info = .info)
+      expect_true(any(grepl("NEXT-SOLVE-OK: TRUE", .out, fixed = TRUE)), info = .info)
+      expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
+    }
   })
 
   test_that("the same errors are raised with 1 thread", {

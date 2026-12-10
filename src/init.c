@@ -322,6 +322,7 @@ SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpLeanSetModel(SEXP, SEXP);
 SEXP _rxode2_rxAdjJacSetModel(SEXP, SEXP, SEXP, SEXP);
 void rxode2AdjJacSet(t_dydt fn, int nComp, int nz, const int *row, const int *col);
+void rxode2LinCmtSolveErr(const char *msg);
 SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -518,6 +519,7 @@ SEXP _rxode2_setCvodeLinearSolver(SEXP);
 SEXP _rxode2_setCvodeBand(SEXP, SEXP);
 SEXP _rxode2_rxApiErrTest_(SEXP);
 SEXP _rxTestParFail(SEXP);
+SEXP _rxTestSolveErrHook(SEXP);
 
 double _rxode2_evalUdf(const char *fun, int n, const double *args);
 
@@ -762,8 +764,9 @@ SEXP _rxode2_rxode2Ptr(void) {
   SEXP rxode2AdjVjpKernelSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjVjpKernelSet, R_NilValue, R_NilValue));
   SEXP rxode2AdjKeepPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjKeep, R_NilValue, R_NilValue));
   SEXP rxode2AdjJacSetPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2AdjJacSet, R_NilValue, R_NilValue));
+  SEXP rxode2LinCmtSolveErrPtr = rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2LinCmtSolveErr, R_NilValue, R_NilValue));
 
-#define nVec 136
+#define nVec 137
   SEXP ret = rxP(Rf_allocVector(VECSXP, nVec));
   SET_VECTOR_ELT(ret, 0, rxode2rxRmvnSEXP);
   SET_VECTOR_ELT(ret, 1, rxode2rxParProgress);
@@ -901,6 +904,7 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 133, rxode2AdjKeepPtr);
   SET_VECTOR_ELT(ret, 134, rxode2AdjSeedSetPtr);
   SET_VECTOR_ELT(ret, 135, rxode2AdjJacSetPtr);
+  SET_VECTOR_ELT(ret, 136, rxode2LinCmtSolveErrPtr);
 
 
   SEXP retN = rxP(Rf_allocVector(STRSXP, nVec));
@@ -1047,6 +1051,8 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_STRING_ELT(retN, 133, Rf_mkChar("rxode2AdjKeep"));
   SET_STRING_ELT(retN, 134, Rf_mkChar("rxode2AdjSeedSet"));
   SET_STRING_ELT(retN, 135, Rf_mkChar("rxode2AdjJacSet"));
+  // rxode2lincmt finds this one by name
+  SET_STRING_ELT(retN, 136, Rf_mkChar("rxode2LinCmtSolveErr"));
 
   // Nothing is validated here.  Every reverse dependency calls this at load, so a
   // check that fails takes them all down at once and they cannot be patched
@@ -1413,6 +1419,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_setCvodeBand", (DL_FUNC) &_rxode2_setCvodeBand, 2},
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
     {"_rxTestParFail", (DL_FUNC) &_rxTestParFail, 1},
+    {"_rxTestSolveErrHook", (DL_FUNC) &_rxTestSolveErrHook, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},
     {"_rxode2_rxGpuClAvailable", (DL_FUNC) &_rxode2_rxGpuClAvailable, 0},
     {"_rxode2_rxGpuClDeviceMem", (DL_FUNC) &_rxode2_rxGpuClDeviceMem, 1},
