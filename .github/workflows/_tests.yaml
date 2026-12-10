@@ -1,6 +1,8 @@
 # Sharded NOT_CRAN test run, called by ci.yaml.  Each shard installs rxode2
 # from the checkout and runs the test files .github/scripts/ci-shards.R assigns to it:
 # "core" = tests/ci-core.txt (fast tier), "all" = every test file (full tier).
+# A shard with `assertions: true` builds rxode2 with libstdc++'s assertions on
+# (see the step below); everything else about it is the same.
 name: _tests.yaml
 
 on:
@@ -21,7 +23,7 @@ permissions:
 jobs:
   tests:
     runs-on: ${{ matrix.shard.os }}
-    name: ${{ matrix.shard.subset }} ${{ matrix.shard.index }}/${{ matrix.shard.n }} ${{ matrix.shard.os }} (${{ matrix.shard.r }})
+    name: ${{ matrix.shard.subset }}${{ matrix.shard.assertions && '+assertions' || '' }} ${{ matrix.shard.index }}/${{ matrix.shard.n }} ${{ matrix.shard.os }} (${{ matrix.shard.r }})
     timeout-minutes: 180
     strategy:
       fail-fast: false
@@ -43,6 +45,7 @@ jobs:
             any::testthat
             any::xml2
           needs: check
+          ccache-key: ${{ matrix.shard.assertions && '-assertions' || '' }}
 
       - name: Pick this shard's test files
         shell: bash
@@ -50,13 +53,55 @@ jobs:
           f=$(Rscript .github/scripts/ci-shards.R ${{ matrix.shard.subset }} ${{ matrix.shard.index }} ${{ matrix.shard.n }})
           echo "SHARD_FILTER=$f" >> "$GITHUB_ENV"
 
+      # libstdc++'s assertions check every std::vector subscript, front() and
+      # the like.  They are off in a plain -O2 build (R CMD check, CI, CRAN), so
+      # an out-of-range subscript reads on unnoticed there, but a developer's
+      # -O0 build (devtools::load_all(), test_local()) has them on and aborts
+      # the whole R session.  This shard builds with them on, so the abort fails
+      # the job here first.  The flags go into the user Makevars R reads (the
+      # ccache step above already points R_MAKEVARS_USER at one); a flag on
+      # every CXX*FLAGS variable covers whichever C++ standard a package asks for.
+      - name: Build with libstdc++ assertions
+        if: matrix.shard.assertions
+        shell: bash
+        run: |
+          mv="${R_MAKEVARS_USER:-$RUNNER_TEMP/Makevars.assertions}"
+          for v in CXXFLAGS CXX11FLAGS CXX14FLAGS CXX17FLAGS CXX20FLAGS CXX23FLAGS; do
+            echo "$v += -D_GLIBCXX_ASSERTIONS" >> "$mv"
+          done
+          cat "$mv"
+          echo "R_MAKEVARS_USER=$mv" >> "$GITHUB_ENV"
+
       - name: Install rxode2
         shell: bash
-        run: R CMD INSTALL --no-docs --no-multiarch --no-test-load .
+        run: R CMD INSTALL --no-docs --no-multiarch --no-test-load . 2>&1 | tee "$RUNNER_TEMP/install.log"
+
+      # If R ever stopped reading the Makevars written above, these shards would
+      # pass without testing anything: fail unless rxode2's own compile lines
+      # carry the flag, and unless the one test file that reaches the code the
+      # assertions guard is in the core list they run.
+      - name: Check the assertions reached the compiler and the bug's test is run
+        if: matrix.shard.assertions
+        shell: bash
+        run: |
+          compile=$(grep -E -- 'rk4s[.]cpp' "$RUNNER_TEMP/install.log" || true)
+          case "$compile" in
+            *-D_GLIBCXX_ASSERTIONS*) ;;
+            *)
+              echo "::error::-D_GLIBCXX_ASSERTIONS is not on rxode2's compile lines"
+              exit 1
+              ;;
+          esac
+          grep -qx 'adjoint-continuous-pair' tests/ci-core.txt || {
+            echo "::error::tests/ci-core.txt no longer lists adjoint-continuous-pair, the test that reaches rxAdjKFixCopySeed"
+            exit 1
+          }
 
       # Same setup as tests/testthat.R, run in the package namespace
       - name: Run tests
         shell: Rscript {0}
+        env:
+          ASSERTIONS_SHARD: ${{ matrix.shard.assertions && 'true' || 'false' }}
         run: |
           .filter <- Sys.getenv("SHARD_FILTER")
           if (identical(.filter, "^$")) {
@@ -67,7 +112,7 @@ jobs:
           library(testthat)
           library(data.table)
           options(rxode2.useLinCmt = FALSE)
-          testthat::test_dir(
+          .res <- testthat::test_dir(
             "tests/testthat",
             filter = .filter,
             package = "rxode2",
@@ -78,12 +123,16 @@ jobs:
             )),
             stop_on_failure = TRUE
           )
+          if (identical(Sys.getenv("ASSERTIONS_SHARD"), "true")) {
+            source(".github/scripts/ci-assertions-gate.R")
+            ciAssertionsGate(as.data.frame(.res))
+          }
 
       # The bench scripts that check their results and exit non-zero when
       # one is wrong, once per run.  Run from outside the checkout, their
       # loaders use the rxode2 installed above instead of loading the tree.
       - name: Smoke-run bench scripts
-        if: matrix.shard.index == 1 && matrix.shard.os == 'ubuntu-latest'
+        if: matrix.shard.index == 1 && matrix.shard.os == 'ubuntu-latest' && !matrix.shard.assertions
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
@@ -94,8 +143,10 @@ jobs:
             echo "::endgroup::"
           done
 
+      # not for the assertions shards: ci-test-timings.R balances the shards
+      # from these, and an assertions build runs at its own pace
       - name: Upload JUnit timings
-        if: always()
+        if: always() && !matrix.shard.assertions
         uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.shard.subset }}-${{ matrix.shard.os }}-${{ matrix.shard.r }}-${{ matrix.shard.index }}
@@ -107,7 +158,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: snapshots-${{ matrix.shard.subset }}-${{ matrix.shard.os }}-${{ matrix.shard.r }}-${{ matrix.shard.index }}
+          name: snapshots-${{ matrix.shard.subset }}${{ matrix.shard.assertions && '-assertions' || '' }}-${{ matrix.shard.os }}-${{ matrix.shard.r }}-${{ matrix.shard.index }}
           path: tests/testthat/_snaps
           if-no-files-found: ignore
           retention-days: 7
