@@ -966,9 +966,10 @@ static void rxDydtSwapReset(void) {
 // stages) and, when the model uses such an amount, a wrong or non-reproducible
 // result.  A vector that is not one of the subject's full-length buffers is
 // completed here with the interval-start tail, the values liblsoda reads.
-static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A,
+                                    int nAll) {
   if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
-  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= nAll) return true;
   if (ind->solve != NULL && ind->n_all_times > 0) {
     const double *lo = ind->solve;
     const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
@@ -979,16 +980,20 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 
 // The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
 // (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
-// full-length copy.
+// full-length copy.  The layout is the solved model's: its rxEffNeq() states,
+// the last op->neq - op->linOffset of them the linCmt tail, the same split the
+// drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
+// (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
+// copied is never longer than the work vector.  A peer is assumed to share the
+// installed model's linCmt tail (its storage is the installed model's).
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
-  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
-  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  if (op->numLin <= 0 || op->linOffset <= 0) return A;
   rx_solve *rx = &rx_global;
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
-  if (rxDydtFullVector(rx, ind, A)) return A;
+  const int nAll = rxEffNeq(ind, op), nOde = nAll - (op->neq - op->linOffset);
+  if (nOde <= 0 || rxDydtFullVector(rx, ind, A, nAll)) return A;
   static thread_local std::vector<double> full;
-  const int nAll = op->neq, nOde = op->linOffset;
   if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
   std::copy(A, A + nOde, full.begin());
   if (ind->linCmtAlast != NULL) {
@@ -1001,10 +1006,17 @@ static double *rxDydtState(int *neq, double *A) {
 
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
-    rxDydtSwap(neq, t, A, DADT);
+    rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
     return;
   }
   dydt_global(neq, t, rxDydtState(neq, A), DADT);
+}
+
+// The peer model's dydt() as ind_solve() hands it to the per-subject drivers,
+// which call it directly rather than through dydt(): completed by rxDydtState()
+// like the installed model's.
+static void rxDydtSwapState(int *neq, double t, double *A, double *DADT) {
+  rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -1892,8 +1904,8 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
-  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
-      rxDydtSwap != NULL) {
+  if ((c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+       rxDydtSwap != NULL) || c_dydt == rxDydtSwapState) {
     c_dydt = rxDydtSwap;
   }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
@@ -10489,7 +10501,9 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
-  ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  // a mixed linCmt() + ODE peer reads its linCmt tail: complete the drivers' vector
+  t_dydt c_dydt0 = (swapD && op_global.numLin > 0) ? rxDydtSwapState : c_dydt;
+  ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt0, u_inis, jt);
   if (swap) {
     rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
