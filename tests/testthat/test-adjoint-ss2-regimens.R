@@ -43,6 +43,7 @@ rxTest({
     sameTwice = .s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs),
     ss1Then2same = et(amt = 100, cmt = "depot", time = 6, ss = 1, ii = 24) |> .s2(100, 24, 18) |> et(.obs),
     ss2Then1same = .s2(.b(), 100, 24, 6) |> et(amt = 100, cmt = "depot", time = 18, ss = 1, ii = 24) |> et(.obs),
+    sameInfusion = .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 25) |> et(.obs),
     sameThree = .s2(.s2(.s2(.b(), 100, 24, 6), 100, 24, 14), 100, 24, 22) |> et(.obs)
   )
   for (.n in names(.same)) {
