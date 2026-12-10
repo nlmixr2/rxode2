@@ -4,8 +4,9 @@
 
 #include "cvode_solver.h"
 
-extern "C" int getCvodeBandMl();
-extern "C" int getCvodeBandMu();
+extern "C" int getRxBandMl();
+extern "C" int getRxBandMu();
+extern "C" int getRxBandN();
 
 #include <stdlib.h>
 #include <math.h>
@@ -53,10 +54,12 @@ static void cvode_ctx_free_internals(cvode_ctx_t *ctx) {
   if (ctx->sunctx) { SUNContext_Free(&ctx->sunctx); ctx->sunctx = NULL; }
 }
 
-// Create and attach the linear solver (and matrix) for lin_type; band uses the
-// bandwidth set by rxSolve() and is dense when that is unknown or as wide as
-// the system.  Returns 0, or -1 on failure.
+// Create and attach the linear solver (and matrix) for lin_type; dense and
+// band use the band rxSolve() set (rxControl(band=)) when it is for a system
+// of this size and narrower than it, otherwise a dense matrix.  Returns 0, or
+// -1 on failure.
 static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
+  sunindextype ml = getRxBandMl(), mu = getRxBandMu();
   switch (lin_type) {
   case 3:
     ctx->LS = SUNLinSol_SPGMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
@@ -67,21 +70,16 @@ static int cvode_ctx_linsol(cvode_ctx_t *ctx, int lin_type) {
   case 5:
     ctx->LS = SUNLinSol_SPTFQMR(ctx->y, SUN_PREC_NONE, 0, ctx->sunctx);
     break;
-  case 2: {
-    /* band when rxSolve() set the bandwidth, otherwise dense */
-    sunindextype ml = getCvodeBandMl(), mu = getCvodeBandMu();
-    if (ml >= 0 && mu >= 0 && ml + mu < ctx->neq - 1) {
+  default: /* 1: dense, 2: band */
+    if (ml >= 0 && mu >= 0 && getRxBandN() == ctx->neq && ml + mu < ctx->neq - 1) {
       ctx->A  = SUNBandMatrix(ctx->neq, mu, ml, ctx->sunctx);
       if (!ctx->A) return -1;
       ctx->LS = SUNLinSol_Band(ctx->y, ctx->A, ctx->sunctx);
-      break;
+    } else {
+      ctx->A  = SUNDenseMatrix(ctx->neq, ctx->neq, ctx->sunctx);
+      if (!ctx->A) return -1;
+      ctx->LS = SUNLinSol_Dense(ctx->y, ctx->A, ctx->sunctx);
     }
-  }
-    /* fall through */
-  default: /* 1: dense */
-    ctx->A  = SUNDenseMatrix(ctx->neq, ctx->neq, ctx->sunctx);
-    if (!ctx->A) return -1;
-    ctx->LS = SUNLinSol_Dense(ctx->y, ctx->A, ctx->sunctx);
     break;
   }
   if (!ctx->LS) return -1;

@@ -1997,6 +1997,32 @@ static inline int rxLsodaJtFor(void) {
   return global_jt;
 }
 
+extern "C" int getRxBandMl();
+extern "C" int getRxBandMu();
+extern "C" int getRxBandN();
+
+// The band rxSolve() set (rxControl(band=)), when it is for this system of n
+// ODE states, the installed model solves it (no ind_solve() swap to a peer on
+// this thread), and its LU band storage (2ml + mu + 1 rows) fits in the dense
+// matrix's
+static inline bool rxBandFor(int n, int *ml, int *mu) {
+  if (getRxBandN() != n || rxDydtSwap != NULL || rxDydtLsodaSwap != NULL ||
+      rxDydtLlsSwap != NULL) return false;
+  *ml = getRxBandMl();
+  *mu = getRxBandMu();
+  return *ml >= 0 && *mu >= 0 && *ml + *mu + 1 < n && 2 * *ml + *mu + 1 <= n;
+}
+
+// DLSODA's jt with the band: 5 (banded finite difference) with iwork(1:2) =
+// ml, mu; otherwise jt unchanged
+static inline int rxLsodaBandJt(int jt, int n, int *iwork) {
+  int ml, mu;
+  if (!rxBandFor(n, &ml, &mu)) return jt;
+  iwork[0] = ml;
+  iwork[1] = mu;
+  return 5;
+}
+
 /* -----------------------------------------------------------------------
  * DLSODE-based solvers (method 106 = lsode/Adams, method 107 = bdf/BDF)
  *
@@ -3586,7 +3612,9 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + 9 * op->neq + 2 * op->neq * op->neq;
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _mf = 22;
+          int _itol = 1, _itask = 1, _iopt = 1;
+          // MF 25 (banded finite difference) with iwork(1:2) = ml, mu, as jt 5
+          int _mf = rxLsodaBandJt(2, neq[0], __rworkPool[0].iworkp) == 5 ? 25 : 22;
           double _rpar = 0.0; int _ipar = 0;
           F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), &_itask,
@@ -3610,7 +3638,8 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _jt = rxLsodaJtFor();
+          int _itol = 1, _itask = 1, _iopt = 1;
+          int _jt = rxLsodaBandJt(rxLsodaJtFor(), neq[0], __rworkPool[0].iworkp);
           F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
                            &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
@@ -6746,6 +6775,10 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     opt.atol = ind->atol2;
   }
   opt.hmax = rxIndHmax(ind);
+  // rxControl(band=): miter 5 in the stiff method, for the installed model;
+  // the discrete adjoint records the dense matrix, so it keeps miter 2
+  opt.band = dydt_liblsoda == ::dydt_liblsoda && !lsAdjIsActive() &&
+    rxBandFor(neqOde, &opt.bandMl, &opt.bandMu);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects
     if (_pool->allocated_neq != neqOde) {
@@ -7393,6 +7426,10 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   iwork[6] = op->mxhnil; // MXHNIL
   iwork[7] = op->MXORDN; // MXORDN
   iwork[8] = op->MXORDS;  // MXORDS
+  // a banded Jacobian (rxControl(band=)): jt 5 with iwork(1:2) = ml, mu
+  if (dydt_lsoda == dydt_lsoda_dum) {
+    jt = rxLsodaBandJt(jt, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork);
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;
@@ -7616,6 +7653,11 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
   rwork[6] = op->HMIN;
   iwork[5] = op->mxstep;
   iwork[6] = op->mxhnil;
+  // a banded Jacobian (rxControl(band=)) for BDF: MF 25 with iwork(1:2) = ml, mu
+  if (mf == 22 &&
+      rxLsodaBandJt(2, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork) == 5) {
+    mf = 25;
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;

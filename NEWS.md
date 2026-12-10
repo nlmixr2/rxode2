@@ -2,6 +2,12 @@
 
 ## New features
 
+- `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
+  `"auto"` takes the band from the model's state dependencies and uses it for
+  models of at least 20 states with a narrow band, such as method-of-lines
+  PDEs: `method = "liblsoda"` (the default), `"lsoda"`, `"bdf"` and `"cvode"`
+  then difference the Jacobian in `ml + mu + 1` right-hand side calls and
+  factor it as a band matrix (#1860).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
