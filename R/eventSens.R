@@ -983,10 +983,14 @@
   }
   .lines <- .lines[startsWith(.lines, "d/dt(")]
   .raw <- "linCmtB\\(rx__PTR__,t,[^,]+,[^,]+,[^,]+,[0-9]+,-2,"
-  # a linCmt() model cannot also have an ODE with one of these names
+  # an ODE may take a name linCmt() does not use (peripheral1 next to a
+  # one-compartment linCmt()); that ODE is not a linCmt() amount
+  .ode <- sub("^d/dt\\(([^)]+)\\)=.*$", "\\1", .lines)
+  .lin <- setdiff(c("depot", "central", "peripheral1", "peripheral2"), .ode)
   .amt <- paste0(
-    "(^|[^[:alnum:]_.])(rx__sens_)?(depot|central|peripheral[12])",
-    "(_BY_[[:alnum:]]+)?($|[^[:alnum:]_.])"
+    "(^|[^[:alnum:]_.])(rx__sens_)?(",
+    paste(.lin, collapse = "|"),
+    ")(_BY_[[:alnum:]]+)?($|[^[:alnum:]_.])"
   )
   .rhs <- sub("^[^=]*=", "", .lines)
   if (!any(grepl(.raw, .lines)) && !any(grepl(.amt, .rhs))) {
