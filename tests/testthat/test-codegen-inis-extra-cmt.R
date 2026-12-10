@@ -25,8 +25,13 @@ rxTest({
       data.frame(id = 1L, time = c(0, 1, 2), amt = 0, evid = 0L, cmt = "eff"),
       .evOneRecord
     )
-    .s <- rxSolve(.m, c(kin = 1, e0 = 2, ka = 0.5, cl = 10, v = 50), .ev,
-                  cores = 1L, returnType = "data.frame")
+    .s <- rxSolve(
+      .m,
+      c(kin = 1, e0 = 2, ka = 0.5, cl = 10, v = 50),
+      .ev,
+      cores = 1L,
+      returnType = "data.frame"
+    )
     expect_equal(.s$eff, rep(2, 4))
     expect_equal(.s$cp, rep(20, 4))
   })
@@ -47,8 +52,13 @@ rxTest({
       data.frame(id = 1L, time = c(0, 1, 2, 3), amt = 0, evid = 0L, cmt = "eff"),
       data.frame(id = 2L, time = c(0, 1), amt = 0, evid = c(0L, 3L), cmt = "eff")
     )
-    .s <- rxSolve(.m, c(kin = 1, e0 = 2, ka = 0.5, cl = 10, v = 50), .ev,
-                  cores = 1L, returnType = "data.frame")
+    .s <- rxSolve(
+      .m,
+      c(kin = 1, e0 = 2, ka = 0.5, cl = 10, v = 50),
+      .ev,
+      cores = 1L,
+      returnType = "data.frame"
+    )
     expect_equal(.s$id, c(1L, 1L, 1L, 1L, 2L))
     expect_equal(.s$eff, rep(2, 5))
   })
@@ -70,8 +80,14 @@ rxTest({
       data.frame(id = 1L, time = c(0, 4), amt = 0, evid = 0L, cmt = "eff"),
       .evOneRecord
     )
-    .s <- rxSolve(.m, c(ka = 0.5, cl = 10, v = 50, kin = 1, e0 = 2), .ev,
-                  cores = 1L, addDosing = TRUE, returnType = "data.frame")
+    .s <- rxSolve(
+      .m,
+      c(ka = 0.5, cl = 10, v = 50, kin = 1, e0 = 2),
+      .ev,
+      cores = 1L,
+      addDosing = TRUE,
+      returnType = "data.frame"
+    )
     expect_equal(.s$evid, c(1L, 0L, 0L, 0L))
     expect_equal(.s$eff, rep(2, 4))
     expect_equal(.s$depot[1:2], c(100, 100))
@@ -93,8 +109,14 @@ rxTest({
       data.frame(id = 1L, time = c(0, 1), amt = 0, evid = 0L, cmt = "eff"),
       .evOneRecord
     )
-    .s <- rxSolve(.m, .p, .ev, cores = 1L, addDosing = TRUE,
-                  returnType = "data.frame")
+    .s <- rxSolve(
+      .m,
+      .p,
+      .ev,
+      cores = 1L,
+      addDosing = TRUE,
+      returnType = "data.frame"
+    )
     expect_equal(.s$evid[1:2], c(1L, 0L))
     expect_equal(.s$depot[1:2], c(100, 100))
   })
@@ -109,10 +131,14 @@ rxTest({
       data.frame(id = 1L, time = seq(0, 24, by = 0.5), amt = 0, evid = 0L, cmt = "eff"),
       .evOneRecord
     )
-    .depot0 <- vapply(seq_len(100), function(.k) {
-      .s <- rxSolve(.m, .p, .ev, cores = 2L, returnType = "data.frame")
-      .s$depot[.s$id == 1 & .s$time == 0]
-    }, numeric(1))
+    .depot0 <- vapply(
+      seq_len(100),
+      function(.k) {
+        .s <- rxSolve(.m, .p, .ev, cores = 2L, returnType = "data.frame")
+        .s$depot[.s$id == 1 & .s$time == 0]
+      },
+      numeric(1)
+    )
     expect_equal(.depot0, rep(100, 100))
   })
 })
