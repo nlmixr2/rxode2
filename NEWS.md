@@ -585,6 +585,17 @@
 
 ## Bug fixes
 
+- Forward event sensitivities of a steady-state dose into a compartment with a
+  modeled `alag()` now include the jump of the other states' sensitivities at
+  the arrival of the lagged dose when the steady-state dose is not the first
+  record at time 0 (a steady-state dose after another dose, `ss = 2`, a second
+  `ss` dose of a multi-dose subject) and when `alag()` is longer than `ii`.  The
+  sensitivity with respect to the lag parameters of every state but the dosed
+  one was wrong there; the states and all other sensitivities were not
+  affected.
+- A steady-state dose whose modeled `alag()` is longer than `ii` now reads a
+  time-varying `f()` of its earlier-interval doses at their arrival.  It was
+  read at the next record, so the states depended on the sampling times.
 - A `d/dt()` defined inside both branches of an `if`/`else`, or in one branch after a default, no
   longer fails symbolic loading (`rxS()`, and so the `focei` inner model and its sensitivities) with
   `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
