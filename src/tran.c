@@ -828,19 +828,6 @@ static inline int mexpIsSuppressedLhs(const char *name) {
   return tb.lh[tb.ix] == isSuppressedLHS || tb.lh[tb.ix] == 29;
 }
 
-// Can `name` be a matExp() compartment?  A reserved name is refused here; one
-// that new_or_ith() rejects without a symbol slot (id, evid, ii, ...) has
-// already been refused by assertForbiddenVariables().
-static inline int mexpCmtNameOk(const char *name) {
-  if (isReservedName(name)) {
-    updateSyntaxCol();
-    sPrint(&_gbuf, "'%s' is a reserved variable and cannot be a compartment", name);
-    trans_syntax_error_report_fn0(_gbuf.s);
-    return 0;
-  }
-  return new_or_ith(name) || tb.ix >= 0;
-}
-
 // Mark which matExp() compartments are states.  A matExp() model has no
 // d/dt(), so a compartment that a rate constant or an indLin() forcing moves
 // amount through is a state, and the ODE parser's refusals of a d/dt() apply to
@@ -957,7 +944,7 @@ void trans_internal(const char* parse_file, int isStr){
           // A reserved or forbidden name (time, pi, id, evid, ...) has no
           // symbol slot to mark as a state, so add_de() would write outside
           // the symbol tables.
-          if (!mexpCmtNameOk(cmt1) || !mexpCmtNameOk(cmt2)) continue;
+          if (!cmtNameOk(cmt1) || !cmtNameOk(cmt2)) continue;
           // A suppressed `~` variable is declared as cmt() declares an
           // assigned variable (add_deCmtProp(), lh 29), so mexpMarkStates()
           // still sees the assignment and refuses it.

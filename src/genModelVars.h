@@ -466,15 +466,14 @@ static inline void populateStateVectors(SEXP state, SEXP sens, SEXP normState, i
 // compartment's forcing.
 // A compartment is state dependent by definition; 2 marks the state itself so
 // indLinStmtTarget() can refuse to overwrite it.  A cmt() of an assigned
-// variable (idu 0, see mexpMarkStates()) is not a state: it starts as 1, since
-// a read before its assignment sees the last record's value, and its
-// assignment then decides.
+// variable (idu 0, see mexpMarkStates()) is not a state: its assignments
+// decide (indLinReplay()).
 static inline void indLinSeedStateDep(int *dep) {
   for (int i = 0; i < NV; ++i) {
     dep[i] = 0;
     for (int d = 0; d < tb.de.n; ++d) {
-      if (!strcmp(tb.ss.line[i], tb.de.line[d])) {
-        dep[i] = tb.idu[d] == 1 ? 2 : 1;
+      if (tb.idu[d] == 1 && !strcmp(tb.ss.line[i], tb.de.line[d])) {
+        dep[i] = 2;
         break;
       }
     }
@@ -505,19 +504,42 @@ static inline int indLinStmtTarget(int s, int *dep) {
 
 // `fany` (optional) records which compartments have an indLin() forcing at all,
 // state dependent or not.
+//
+// A read of an extra (a cmt() of an assigned variable) before its assignment
+// sees the last record's value, which depends on a state when any of its
+// assignments does; such an extra is replayed again starting as 1, until no
+// more change.
 static inline void indLinReplay(int *dep, int *fdep, int *fany) {
-  indLinSeedStateDep(dep);
-  for (int d = 0; d < tb.de.n; ++d) {
-    fdep[d] = 0;
-    if (fany != NULL) fany[d] = 0;
-  }
-  for (int s = 0; s < tb.stmtN; ++s) {
-    int t = indLinStmtTarget(s, dep);
-    if (t < 0) continue;
-    int v = indLinStmtReadsDep(s, dep);
-    int *cur = (tb.stmtK[s] == 0) ? dep : fdep;
-    cur[t] = tb.stmtC[s] ? (cur[t] || v) : v;
-    if (tb.stmtK[s] == 1 && fany != NULL) fany[t] = 1;
+  int *seed = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  int *anyDep = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
+  indLinSeedStateDep(seed);
+  int changed = 1;
+  while (changed) {
+    for (int i = 0; i < NV; ++i) {
+      dep[i] = seed[i];
+      anyDep[i] = 0;
+    }
+    for (int d = 0; d < tb.de.n; ++d) {
+      fdep[d] = 0;
+      if (fany != NULL) fany[d] = 0;
+    }
+    for (int s = 0; s < tb.stmtN; ++s) {
+      int t = indLinStmtTarget(s, dep);
+      if (t < 0) continue;
+      int v = indLinStmtReadsDep(s, dep);
+      int *cur = (tb.stmtK[s] == 0) ? dep : fdep;
+      cur[t] = tb.stmtC[s] ? (cur[t] || v) : v;
+      if (tb.stmtK[s] == 0 && v) anyDep[t] = 1;
+      if (tb.stmtK[s] == 1 && fany != NULL) fany[t] = 1;
+    }
+    changed = 0;
+    for (int d = 0; d < tb.de.n; ++d) {
+      int i = tb.di[d];
+      if (tb.idu[d] == 0 && i >= 0 && i < NV && anyDep[i] && seed[i] == 0) {
+        seed[i] = 1;
+        changed = 1;
+      }
+    }
   }
 }
 

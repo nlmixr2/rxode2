@@ -178,6 +178,7 @@ static inline int handleCmtProperty(nodeInfo ni, char *name, int i, D_ParseNode 
   int isCmt = 0;
   if (i == 2 && isCmtPropertyNode(ni, name, &isCmt)) {
     char *v = (char*)rc_dup_str(xpn->start_loc.s, xpn->end);
+    if (!cmtNameOk(v)) return 1;
     int hasLhs=isCmtLhsStatement(ni, name, v);
     int from = (isCmt || nodeHas(indLin_prop)) ? fromCMT : fromCMTprop;
     if (new_de(v, from)){

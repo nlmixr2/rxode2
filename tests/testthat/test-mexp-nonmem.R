@@ -1613,13 +1613,24 @@ rxTest({
       "syntax errors"
     ))
     expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
-    # so does one read before its assignment: the read sees the last record's
-    # value
+    # so does one assigned from a state after the rate constant reads it: the
+    # read sees the last record's value
     .out <- capture.output(expect_error(
       rxode2("matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka*cp\ncp = central/v"),
       "syntax errors"
     ))
     expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # an extra assigned in if/else or to a literal, with no state read, is
+    # state free too, before or after the rate constant reads it
+    for (.s in c(
+      "if (wt > 70) {\n  scale = 2*v\n} else {\n  scale = v\n}\ncmt(scale)\nk_depot_central = ka*scale",
+      "cmt(scale)\nk_depot_central = ka*scale\nif (wt > 70) {\n  scale = 2*v\n} else {\n  scale = v\n}",
+      "scale = 2\ncmt(scale)\nk_depot_central = ka*scale",
+      "cmt(scale)\nk_depot_central = ka*scale\nscale = 2*v"
+    )) {
+      m <- rxode2(paste0("matExp()\ncmt(depot)\ncmt(central)\n", .s))
+      expect_identical(rxModelVars(m)$stateExtra, "scale")
+    }
   })
 
   test_that("matExp(): two cmt() of assigned variables are both extras", {
@@ -1645,7 +1656,22 @@ rxTest({
       "'time' is a reserved variable and cannot be a compartment",
       fixed = TRUE
     )
-    # names new_or_ith() forbids are refused by it, without a symbol slot
+    .msg <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      paste(.out, collapse = "\n")
+    }
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    # as the source compartment, through cmt() or indLin(), and in an ODE model
+    for (.code in c(
+      paste0(.head, "k_time_central = ka"),
+      paste0(.head, "cmt(time)"),
+      paste0(.head, "indLin(time) <- 1.5"),
+      "d/dt(depot) = -ka*depot\ncmt(time)",
+      "d/dt(depot) = -ka*depot\ncmt(t)"
+    )) {
+      expect_match(.msg(.code), "is a reserved variable and cannot be a compartment", fixed = TRUE)
+    }
+    # names new_or_ith() forbids have no symbol slot either
     for (.v in c("id", "evid", "EVID")) {
       expect_error(
         suppressMessages(capture.output(rxode2(paste0(

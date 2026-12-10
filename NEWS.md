@@ -621,10 +621,10 @@
   `indLin()`, `f()` or `cp(0)` declares without `cmt()` is refused by the ODE
   parser fix, https://github.com/nlmixr2/rxode2/pull/2278.  These rules now
   also cover a compartment whose name starts with `rx` (`cmt(rxn)`), and a
-  rate constant that reads a state-free extra compartment (assigned before the
-  read) is no longer refused as state dependent.  A rate constant that names a
-  reserved or forbidden variable (`k_depot_time`, `k_depot_id`) is refused
-  instead of crashing R.
+  rate constant that reads a state-free extra compartment is no longer refused
+  as state dependent.  A reserved or forbidden variable named as a compartment
+  (`cmt(time)`, also in an ODE model, `indLin(time)`, `k_depot_time`,
+  `k_depot_id`) is refused instead of crashing R.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
   composite) gave a subject's second `ss = 2` dose the first dose's
