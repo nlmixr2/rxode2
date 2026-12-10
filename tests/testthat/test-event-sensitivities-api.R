@@ -68,7 +68,7 @@ rxTest({
     var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
     # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
-    # are empty here)
+    # hold an external pointer with a NULL address here)
     .rxReserved <- 138:143
     expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
@@ -115,7 +115,7 @@ rxTest({
     )
   })
 
-  test_that("ind_solve_peer() occupies slot 144 and the slots between the table's end and it are empty", {
+  test_that("ind_solve_peer() occupies slot 144 and the slots between the table's end and it are reserved (NULL address)", {
     .p <- .rxode2ptrs()
     expect_identical(names(.p)[145L], "rxode2IndSolvePeer")
     expect_false(is.null(.p[[145L]]))
