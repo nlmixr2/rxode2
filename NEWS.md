@@ -585,6 +585,12 @@
 
 ## Bug fixes
 
+- `rxPrune()` now tests an `if`/`ifelse()` condition that is not already 0/1
+  (eg `if (DOSE)`, or `if (SEX)` with `SEX = 2`) as `(cond)!=0`, as C does.  The
+  pruned model, and so nlmixr2 estimation models built from it, had used the
+  raw value as the branch weight and computed a different value.  `!=` now
+  has a derivative rule, so such a condition (or `x != y`) can be
+  differentiated for sensitivities (#2226).
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first
