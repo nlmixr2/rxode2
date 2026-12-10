@@ -590,6 +590,10 @@ test_that("an R user function defined globally takes the globals it names to the
     expect_identical(environment(.g$rxHelp1887), .g)
     # the caller's functions are untouched
     expect_identical(environment(get("fglob1887", envir = .ge)), .ge)
+    # an argument shadows a global of its name, which is not sent
+    assign("x", 1, envir = .ge)
+    withr::defer(suppressWarnings(rm(list = "x", envir = .ge)))
+    expect_false("x" %in% ls(parent.env(.rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge))))))
     .d <- unserialize(serialize(.e, NULL))
     rm(list = c("rxScale1887", "rxHelp1887"), envir = .ge)
     expect_equal(.d$fglob1887(2), 7)
@@ -635,6 +639,34 @@ test_that("the mirai path solves a model whose global R user function uses a glo
     ser <- .solve(file = tempfile("rxSer"))
     par <- .solve(file = tempfile("rxPar"), parallel = 2)
     expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path solves a model with its own R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # registered under the model's key, not an environment's address
+    .f <- function() {
+      floc1887 <- function(x) sum(c(x, x, x))
+      ini({
+        k <- 0.1
+      })
+      model({
+        d/dt(x) <- -k * x
+        y <- floc1887(x)
+      })
+    }
+    mod <- .f()
+    expect_true(any(startsWith(names(rxModelVars(mod)$udf), "model:")))
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
     expect_equal(par$y, ser$y)
     expect_equal(par$y, 3 * par$x)
   })

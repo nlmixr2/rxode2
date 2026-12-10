@@ -996,8 +996,12 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .isGlobalFun <- function(f) {
     is.function(f) && !is.primitive(f) && identical(environment(f), .ge)
   }
+  # the names a function uses, less its arguments, which shadow any global
   .names <- function(f) {
-    unique(c(all.names(body(f)), unlist(lapply(formals(f), all.names), use.names = FALSE)))
+    setdiff(
+      unique(c(all.names(body(f)), unlist(lapply(formals(f), all.names), use.names = FALSE))),
+      names(formals(f))
+    )
   }
   .todo <- character(0)
   for (.n in names(funs)) {
