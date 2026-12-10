@@ -1501,7 +1501,7 @@
           next
         }
         .r0 <- .rxAdjModRow + (kd - 1L) * .rxAdjModStep + (i - 1L) * (.nh + 3L)
-        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M))
+        .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 2L, .ns, .ns), rxode2::rxFromSE(.M), .M)
         for (m in 0L:.nh) {
           .G <- if (m == 0L) .M else symengine::D(.M, .sym[[.ns + m]])
           if (.rxSEisZero(.G)) {
@@ -1511,7 +1511,7 @@
           if (m > 0L) {
             .g1 <- rxode2::rxFromSE(.G)
             if (!.isZero(.g1)) {
-              .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1)
+              .ten[[length(.ten) + 1L]] <- list(c(.r0 + .nh + 1L, .ns + m - 1L, .ns + m - 1L), .g1, .G)
             }
           }
         }
