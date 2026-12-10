@@ -919,6 +919,7 @@ rxTest({
       mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
     )
     .oldDepth <- .rxOptEnv$.depth
+    withr::defer(.rxOptEnv$.depth <- .oldDepth)
     .rxOptEnv$.depth <- 1L
     .serial <- .rxOptExprChunk(1L, .ch, "model")
     .rxOptEnv$.depth <- .oldDepth
