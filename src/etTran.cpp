@@ -2607,7 +2607,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   bool warnCensNA=false;
   // 1-based rows read differently from their face value, for the warnings
   // after the loop
-  std::vector<int> obsAmtDoseRows, mdvNaNoDoseRows;
+  std::vector<int> obsAmtDoseRows, mdvNaNoDoseRows, ssUnknownRows, ssIi0Rows;
   bool censNone=true;
   bool swapDvLimit=false;
   // cens = NA_INTEGER with LIMIT is M2
@@ -2859,7 +2859,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       stop(_("'addl' cannot be negative (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
     }
     // A positive 'ss' other than 1 or 2 (e.g. the 99 placeholder in
-    // nlmixr2data) stays an ordinary dose; only a negative one is rejected.
+    // nlmixr2data) stays an ordinary dose with a warning (rxode2#1867);
+    // only a negative one is rejected.
     if (ssCol != -1 && !IntegerVector::is_na(inSs[i]) && inSs[i] < 0) {
       stop(_("'ss' cannot be negative (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
     }
@@ -2872,6 +2873,12 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     else if (inSs[i] == 2 && cii > 0) flg=20;
     else if (inSs[i] == 1 && cii == 0 && camt == 0.0) {
       flg=40;
+    }
+    // a steady-state request read as an ordinary dose: 1 = unknown 'ss',
+    // 2 = 'ss' 1/2 with 'ii' 0 that is not a constant infusion (rxode2#1728)
+    int ssPlain = 0;
+    if (flg == 1 && ssCol != -1 && !IntegerVector::is_na(inSs[i]) && inSs[i] != 0) {
+      ssPlain = (inSs[i] == 1 || inSs[i] == 2) ? 2 : 1;
     }
 
     if (cmtCol != -1) {
@@ -3216,6 +3223,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         flg = 50;
         cevid=1;
       }
+      if (ssPlain == 1 && flg != 30) ssUnknownRows.push_back(i + 1);
+      else if (ssPlain == 2 && flg != 30) ssIi0Rows.push_back(i + 1);
       flg = etTransitDoseFlg(transitDoseCmt, flg, rateI, cmt);
       cevid = cmt100*100000+rateI*10000+cmt99*100+flg;
       if (rateI == 0) allInf=false;
@@ -3335,6 +3344,8 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (mdvCol != -1 && (inMdv[i] == 0 || IntegerVector::is_na(inMdv[i]))){
         stop(_("'mdv' cannot be 0 when 'evid'=4 id: %s row: %d"), CHAR(idLvl[cid-1]), i+1);
       }
+      if (ssPlain == 1 && flg != 30) ssUnknownRows.push_back(i + 1);
+      else if (ssPlain == 2 && flg != 30) ssIi0Rows.push_back(i + 1);
       if (amtCol == -1) {
         stop(_("'amt' column missing with dosing event (EVID=%d, id: %s row: %d)"), cevid, CHAR(idLvl[cid-1]), i+1);
       }
@@ -3884,6 +3895,16 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
                                   _("'mdv' 0 with a missing 'dv' and a nonzero 'amt' is read as a dose") :
                                   _("'evid' 0 with a missing 'dv' and a nonzero 'amt' is read as a dose")) +
       "\nrows: " + etRowList(obsAmtDoseRows);
+    Rf_warningcall(R_NilValue, "%s", msg.c_str());
+  }
+  if (!ssUnknownRows.empty()) {
+    std::string msg = std::string(_("'ss' other than 0, 1 or 2 is not supported; solved as an ordinary dose")) +
+      "\nrows: " + etRowList(ssUnknownRows);
+    Rf_warningcall(R_NilValue, "%s", msg.c_str());
+  }
+  if (!ssIi0Rows.empty()) {
+    std::string msg = std::string(_("steady state with 'ii' 0 needs 'amt' 0 and a rate (constant infusion); solved as an ordinary dose")) +
+      "\nrows: " + etRowList(ssIi0Rows);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }
   if (!mdvNaNoDoseRows.empty()) {
