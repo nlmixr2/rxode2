@@ -29,9 +29,10 @@
 
 dparserPtrIni
 
-/* dparser before 1.3.2 shared one static vector across dparse() calls, so
-   parsing on several threads at once crashed (#1427).  Set at load. */
-int rxDparserParallel = 0;
+/* The dparser DESCRIPTION requires parses on several threads at once; one
+   before 1.3.2 shared a static vector across dparse() calls and crashed
+   (#1427).  Only a test that compares the serial and parallel paths clears it. */
+int rxDparserParallel = 1;
 
 /* set the flag from a non-NA logical; returns the previous value */
 SEXP _rxode2_rxDparserParallel(SEXP set) {

@@ -584,6 +584,7 @@
 
 ## Bug fixes
 
+- The syntax-error report no longer reads dparser's internal parse structures.  It took the text before the error (`rxode2 syntax error after 'x'`) from `PNode`, whose layout differs between dparser versions (reading it 16 bytes off crashed R on Windows, nlmixr2/rxode2#1903), and an rxode2 built against one dparser and run with another read it wrongly without any check.  It now asks dparser for the node (`d_last_node_before_error()`) and reads the error's location from the public `D_Parser`, so the layout no longer matters.  rxode2 needs dparser 1.3.1-15, the first with the function; R checks that bound when rxode2 loads, which also covers the multi-threaded parse the removed `packageVersion("dparser")` test switched on.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

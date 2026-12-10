@@ -57,26 +57,26 @@ static inline void printSyntaxErrorHeader(void) {
   }
 }
 
-static inline void printPriorLines(Parser *p) {
+static inline void printPriorLines(D_Parser *p) {
   char *buf;
-  for (; lastSyntaxErrorLine < p->user.loc.line; lastSyntaxErrorLine++){
+  for (; lastSyntaxErrorLine < p->loc.line; lastSyntaxErrorLine++){
     buf = getLine(gBuf, lastSyntaxErrorLine, &gBufLast);
     RSprintf("\n:%03d: %s", lastSyntaxErrorLine, buf);
     R_Free(buf);
   }
-  if (lastSyntaxErrorLine < p->user.loc.line){
+  if (lastSyntaxErrorLine < p->loc.line){
     RSprintf("\n");
     lastSyntaxErrorLine++;
   }
 }
 
-static inline void printErrorInfo(Parser *p, char *err, char *after, int printLine) {
+static inline void printErrorInfo(D_Parser *p, char *err, char *after, int printLine) {
   if (printLine) {
     if (isEsc) {
-      RSprintf("\n\033[1m:%03d:\033[0m %s:\n", p->user.loc.line, err);
+      RSprintf("\n\033[1m:%03d:\033[0m %s:\n", p->loc.line, err);
     }
     else {
-      RSprintf("\n:%03d: %s:\n", p->user.loc.line, err);
+      RSprintf("\n:%03d: %s:\n", p->loc.line, err);
     }
   } else {
     if (_rxode2_reallyHasAfter == 1 && after){
@@ -104,11 +104,11 @@ static inline void printErrorInfo(Parser *p, char *err, char *after, int printLi
   }
 }
 
-static inline void printErrorLineHighlightPoint(Parser *p) {
-  char *buf = getLine(gBuf, p->user.loc.line, &gBufLast);
+static inline void printErrorLineHighlightPoint(D_Parser *p) {
+  char *buf = getLine(gBuf, p->loc.line, &gBufLast);
   sAppend(&sbErr1, "      ");
   int i, len = strlen(buf);
-  for (i = 0; i < p->user.loc.col; i++){
+  for (i = 0; i < p->loc.col; i++){
     sAppend(&sbErr1, "%c", buf[i]);
     if (i == len-2) { i++; break;}
   }
@@ -123,7 +123,7 @@ static inline void printErrorLineHighlightPoint(Parser *p) {
   }
   sAppend(&sbErr1, "\n      ");
   R_Free(buf);
-  for (int i = 0; i < p->user.loc.col; i++){
+  for (int i = 0; i < p->loc.col; i++){
     sAppendN(&sbErr1, " ", 1);
     if (i == len-2) { i++; break;}
   }
@@ -145,7 +145,7 @@ static inline void printErrorLineHighlightPoint(Parser *p) {
 void trans_syntax_error_report_fn(char *err) {
   if (!rx_suppress_syntax_info){
     printSyntaxErrorHeader();
-    Parser *p = (Parser *)curP;
+    D_Parser *p = curP;
     printPriorLines(p);
     sClear(&sbErr1);
     sClear(&sbErr2);
@@ -158,21 +158,21 @@ void trans_syntax_error_report_fn(char *err) {
   rx_syntax_error = 1;
 }
 
-static inline void printLineNumberAlone(Parser *p) {
+static inline void printLineNumberAlone(D_Parser *p) {
   if (isEsc) {
-    sAppend(&sbErr1, "\033[1m:%03d:\033[0m ", p->user.loc.line);
+    sAppend(&sbErr1, "\033[1m:%03d:\033[0m ", p->loc.line);
   }
   else {
-    sAppend(&sbErr1, ":%03d: ", p->user.loc.line);
+    sAppend(&sbErr1, ":%03d: ", p->loc.line);
   }
   if (firstErrD == 0) {
-    sAppend(&sbErr2, ":%03d: ", p->user.loc.line);
+    sAppend(&sbErr2, ":%03d: ", p->loc.line);
   }
 }
 
-static inline void printErrorLineHighlight1(Parser *p, char *buf, char *after, int len) {
+static inline void printErrorLineHighlight1(D_Parser *p, char *buf, char *after, int len) {
   int i;
-  for (i = 0; i < p->user.loc.col; i++){
+  for (i = 0; i < p->loc.col; i++){
     sAppend(&sbErr1, "%c", buf[i]);
     if (firstErrD == 0) {
       sAppend(&sbErr2, "%c", buf[i]);
@@ -196,7 +196,7 @@ static inline void printErrorLineHighlight1(Parser *p, char *buf, char *after, i
   }
 }
 
-static inline int printErrorLineHighligt2afterCol(Parser *p, char *buf, char *after, int len, int col) {
+static inline int printErrorLineHighligt2afterCol(D_Parser *p, char *buf, char *after, int len, int col) {
   if (col < 0) return 0;
   for (int i = 0; i < col; i++){
     sAppend(&sbErr1, " ");
@@ -205,7 +205,7 @@ static inline int printErrorLineHighligt2afterCol(Parser *p, char *buf, char *af
     }
     if (i == len-2) { i++; break;}
   }
-  len = p->user.loc.col - col;
+  len = p->loc.col - col;
   if (len > 0 && len < 40){
     for (int i = len; i--;) {
       sAppend(&sbErr1, "~");
@@ -227,15 +227,15 @@ static inline int printErrorLineHighligt2afterCol(Parser *p, char *buf, char *af
   return 1;
 }
 
-static inline void printErrorLineHighligt2after(Parser *p, char *buf, char *after, int len) {
+static inline void printErrorLineHighligt2after(D_Parser *p, char *buf, char *after, int len) {
   /* the last occurrence that ends at or before the error column, so an
      earlier copy of the same text on the line is not underlined; -1 if none */
   int col = -1, lenv = strlen(after);
-  for (int c = 0; c + lenv <= p->user.loc.col && c + lenv <= len; c++) {
+  for (int c = 0; c + lenv <= p->loc.col && c + lenv <= len; c++) {
     if (strncmp(buf + c, after, lenv) == 0) col = c;
   }
   if (!printErrorLineHighligt2afterCol(p, buf, after, len, col)) {
-    for (int i = 0; i < p->user.loc.col; i++){
+    for (int i = 0; i < p->loc.col; i++){
       sAppend(&sbErr1, " ");
       if (firstErrD == 0) {
         sAppendN(&sbErr2, " ", 1);
@@ -254,7 +254,7 @@ static inline void printErrorLineHighligt2after(Parser *p, char *buf, char *afte
   }
 }
 
-static inline void printErrorLineHighlight2(Parser *p, char *buf, char *after, int len) {
+static inline void printErrorLineHighlight2(D_Parser *p, char *buf, char *after, int len) {
   sAppend(&sbErr1, "\n      ");
   if (firstErrD == 0) {
     sAppendN(&sbErr2, "\n      ", 7);
@@ -262,7 +262,7 @@ static inline void printErrorLineHighlight2(Parser *p, char *buf, char *after, i
   if (after){
     printErrorLineHighligt2after(p, buf, after, len);
   } else {
-    for (int i = 0; i < p->user.loc.col; i++){
+    for (int i = 0; i < p->loc.col; i++){
       sAppendN(&sbErr1, " ", 1);
       if (firstErrD == 0) {
         sAppendN(&sbErr2, " ", 1);
@@ -281,9 +281,9 @@ static inline void printErrorLineHighlight2(Parser *p, char *buf, char *after, i
   }
 }
 
-static inline void printErrorLineHiglightRegion(Parser *p, char *after) {
-  char *buf = getLine(gBuf, p->user.loc.line, &gBufLast);
-  if (lastSyntaxErrorLine < p->user.loc.line) lastSyntaxErrorLine++;
+static inline void printErrorLineHiglightRegion(D_Parser *p, char *after) {
+  char *buf = getLine(gBuf, p->loc.line, &gBufLast);
+  if (lastSyntaxErrorLine < p->loc.line) lastSyntaxErrorLine++;
   printLineNumberAlone(p);
   int len= strlen(buf);
   printErrorLineHighlight1(p, buf, after, len);
@@ -335,17 +335,17 @@ static inline const char *rxMatchParenBack(const char *at) {
 }
 
 /* the byte in gBuf the parser failed at */
-static inline const char *rxFailPoint(Parser *p) {
+static inline const char *rxFailPoint(D_Parser *p) {
   int line = 1, col = 0;
   const char *s = gBuf;
   for (; *s != '\0'; s++) {
-    if (line == p->user.loc.line && col == p->user.loc.col) break;
+    if (line == p->loc.line && col == p->loc.col) break;
     if (*s == '\n') { line++; col = 0; } else { col++; }
   }
   return s;
 }
 
-static inline const char *rxBodilessIfWhile(Parser *p) {
+static inline const char *rxBodilessIfWhile(D_Parser *p) {
   const char *at;
   if (gBuf == NULL) return NULL;
   at = rxBackWs(rxFailPoint(p));
@@ -361,30 +361,12 @@ static inline const char *rxBodilessIfWhile(Parser *p) {
   return NULL;
 }
 
-/* dparser is built with -DTRACK_PNODES (its src/Makevars), which puts two
-   pointers (xnext, xprev) in PNode before parse_node; parse.h is read here
-   without that define, so step over them. */
-static inline D_ParseNode *rxPNodeParseNode(PNode *pn) {
-#ifdef TRACK_PNODES
-  return &pn->parse_node;
-#else
-  return (D_ParseNode *)((char *)&pn->parse_node + 2 * sizeof(struct PNode *));
-#endif
-}
-
 /* the text of the last node parsed before the error, or NULL; only a range
    inside the model text is copied */
-static inline char *rxSyntaxErrorAfter(Parser *p) {
-  if (gBuf == NULL || p->snode_hash.last_all == NULL ||
-      p->snode_hash.last_all->zns.v == NULL) return NULL;
-  ZNode *z = p->snode_hash.last_all->zns.v[0];
-  D_ParseNode *pn = NULL;
-  while (z && z->pn) {
-    pn = rxPNodeParseNode(z->pn);
-    if (pn->start_loc.s != pn->end) break;
-    pn = NULL;
-    z = (z->sns.v && z->sns.v[0]->zns.v) ? z->sns.v[0]->zns.v[0] : 0;
-  }
+static inline char *rxSyntaxErrorAfter(D_Parser *p) {
+  /* NULL with a dparser whose pointer table predates the accessor */
+  if (gBuf == NULL || d_last_node_before_error == NULL) return NULL;
+  D_ParseNode *pn = d_last_node_before_error(p);
   if (pn == NULL) return NULL;
   const char *s = pn->start_loc.s, *e = pn->end, *bufEnd = gBuf + strlen(gBuf);
   if (s < gBuf || e > bufEnd || s >= e || e - s > 40) return NULL;
@@ -397,8 +379,7 @@ static inline char *rxSyntaxErrorAfter(Parser *p) {
 
 static void rxSyntaxError(struct D_Parser *ap) {
   if (!rx_suppress_syntax_info){
-    Parser *pb = (Parser *)ap;
-    const char *kw = rxBodilessIfWhile(pb);
+    const char *kw = rxBodilessIfWhile(ap);
     if (kw != NULL) {
       /* _gbuf is an sbuf, so the message is built on the heap the way every
          other reported syntax error in this parser builds its own */
@@ -409,7 +390,7 @@ static void rxSyntaxError(struct D_Parser *ap) {
       return;
     }
     printSyntaxErrorHeader();
-    Parser *p = (Parser *)ap;
+    D_Parser *p = ap;
     printPriorLines(p);
     char *after = rxSyntaxErrorAfter(p);
     sClear(&sbErr1);
@@ -440,7 +421,7 @@ void updateSyntaxCol(void) {
     }
   }
   lastStrLoc=i;
-  Parser *p = (Parser *)curP;
-  p->user.loc.line=lineNum;
-  p->user.loc.col=colNum;
+  D_Parser *p = curP;
+  p->loc.line=lineNum;
+  p->loc.col=colNum;
 }
