@@ -4298,13 +4298,14 @@ rxSolve.default <- function(
     }
   }
   # cvodesadj and abs reverse the solve with the dose history of its last record:
-  # right for one dose, wrong (silently) for a model that reads it with several.
+  # right for one dose, wrong (silently) for a model that reads it with several,
+  # from the events or pushed by the model itself.
   if (
     .ctl$method %in%
       c(208L, 221L) &&
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
-      .rxAdjointReadsDoseHist(object) &&
-      .rxEvSeveralDoses(events)
+      .rxAdjointReadsDoseHist(.norm <- rxNorm(object)) &&
+      (.rxAdjointPushesDoses(.norm) || .rxEvSeveralDoses(events))
   ) {
     stop(
       "method='",

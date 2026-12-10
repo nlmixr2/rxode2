@@ -586,8 +586,8 @@
 ## Bug fixes
 
 - `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
-  `tlast()`, `podo()`, `dosenum()`) when a subject has more than one dose: they returned a gradient that was 14 to 100 %
-  wrong without a message.
+  `tlast()`, `podo()`, `dosenum()`) when a subject has more than one dose or the model pushes doses (`bolus()`,
+  `evid_()`, ...): they returned a gradient that was 4 to 100 % wrong without a message.
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first

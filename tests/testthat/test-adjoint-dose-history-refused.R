@@ -14,12 +14,28 @@ rxTest({
   # with several doses these two methods evaluate the model with the history of the last one
   test_that("cvodesadj and abs refuse a model that reads the dose history, with several doses", {
     for (.m in c("cvodesadj", "abs")) {
-      for (.x in c("tad(depot)", "tlast(depot)", "dosenum()")) {
+      for (.x in c("tad(depot)", "tlast(depot)", "dosenum()", "podo(depot)", "tad0(depot)")) {
         for (.e in names(.events)) {
           expect_error(.sens(.x, .events[[.e]], .m), "dose history", info = paste(.m, .x, .e))
         }
       }
     }
+  })
+
+  test_that("cvodesadj and abs refuse it when the model pushes the second dose itself", {
+    .push <- paste0(.txt("tad(depot)"), "\nif (t >= 5 && dosenum() == 1) bolus(60, 1, 0, 0, 0)")
+    for (.m in c("cvodesadj", "abs")) {
+      expect_error(
+        rxSolveAdjointRk4(.push, .one |> et(.obs), params = .p, calcSens = names(.p), method = .m),
+        "dose history",
+        info = .m
+      )
+    }
+  })
+
+  test_that("a missing evid is not counted as a dose", {
+    expect_false(.rxEvSeveralDoses(data.frame(id = 1, time = 0:2, amt = c(100, NA, NA), evid = c(1, NA, NA))))
+    expect_true(.rxEvSeveralDoses(data.frame(id = 1, time = 0:2, amt = c(100, NA, 50), evid = c(1, NA, 1))))
   })
 
   test_that("cvodesadj and abs still solve one dose, the time after the first dose, and a plain model", {

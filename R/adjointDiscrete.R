@@ -2725,11 +2725,23 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Does a model read the dose history that changes with every dose?
 #'
 #' `tafd()` and `tfirst()` are not among them: the first dose stays the first.
-#' @param object the model
+#' @param norm the normalized model text, `rxNorm()`
 #' @return logical
 #' @noRd
-.rxAdjointReadsDoseHist <- function(object) {
-  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", rxNorm(object)))
+.rxAdjointReadsDoseHist <- function(norm) {
+  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", norm))
+}
+
+#' Does a model push doses while it solves (`evid_()`, `bolus()`, ...)?
+#'
+#' @param norm the normalized model text, `rxNorm()`
+#' @return logical
+#' @noRd
+.rxAdjointPushesDoses <- function(norm) {
+  any(grepl(
+    "(^|[^A-Za-z0-9_.])(evid_|bolus|infuse|infuseDur|replace|multiply|phantom|reset)\\s*\\(",
+    norm
+  ))
 }
 
 #' Can a subject of these events get more than one dose?
@@ -2748,7 +2760,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   .evid <- .rxEvCol(.ev, "evid")
   .amt <- .rxEvCol(.ev, "amt")
-  .dose <- if (!is.null(.evid)) !(.evid %in% c(0, 2)) else !is.null(.amt) & !is.na(.amt) & .amt != 0
+  .dose <- if (!is.null(.evid)) !is.na(.evid) & !(.evid %in% c(0, 2)) else !is.null(.amt) & !is.na(.amt) & .amt != 0
   .id <- .rxEvCol(.ev, "id")
   if (is.null(.id)) {
     return(sum(.dose) > 1L)
