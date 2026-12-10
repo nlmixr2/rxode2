@@ -14,7 +14,8 @@
   outputs = character(0),
   hess = FALSE,
   vjpCols = 1L,
-  jac = TRUE
+  jac = TRUE,
+  outputs1 = character(0)
 )
 }
 \arguments{

@@ -1157,6 +1157,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   int kPrev = 0; long execPrev = -1;
   const std::vector<int> *knRows = NULL; const double *knWsrc = NULL; int knSetNow = -1;
   // h J_cc of the prepared step (the companion's entries, else the dense J)
+  const int nScan = sp.on ? sp.nB : nBase;   // the states the rule and the check gate scan: the companion's own (nB), else the dense nBase
   auto hJcc = [&](size_t n, int c) -> double {
     if (sp.on) return (c < sp.nB && sp.diagK[c] >= 0) ? LSs[n].h * sp.J()[sp.diagK[c]] : 0.0;
     return LSs[n].h * fx[c * nBase + c];
@@ -1179,11 +1180,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
       if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
     }
-    // the same rule on both paths: past the formula's stability limit, or (an Adams step; BDF damps what it does
+    // the same rule on both paths (the maintainer's): past the formula's stability limit, or (an Adams step; BDF damps what it does
     // not resolve) a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of
-    // its scalar step above P1)
+    // its scalar step above P1); scanned over the companion's own states nB, not nBase
     const double aLim = lsAdjStabLimit(st.nq, st.el);
-    for (int c = 0; c < nBase; ++c) {
+    for (int c = 0; c < nScan; ++c) {
       const double x = hJcc(n, c);
       if (R_FINITE(aLim) && x < -aLim) lsUns.push_back(c);
       else if (lsMode == 0 && st.meth == 1 && x < -lsP0 && lsAdjStepRho(st.nq, st.el, x, 10) > lsP1) lsUns.push_back(c);
@@ -1859,7 +1860,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (!prK.empty()) { pr.setW(LSs[(size_t)n].y.data()); prShared = nSet > 1; if (prShared) pr.fillG(sp.H2()); }
             if (ruleExec((long)n)) {
               curP = -1; ++nExec;
-              for (int c = 0; c < nBase; ++c) lsXexMin = std::min(lsXexMin, hJcc((size_t)n, c));
+              for (int c = 0; c < nScan; ++c) lsXexMin = std::min(lsXexMin, hJcc((size_t)n, c));
               for (int k = 0; k < nSet; ++k) expand(k);
               if (keep) {
                 eNowAt[(size_t)n] = (int)eNow.size(); eNow.emplace_back();
