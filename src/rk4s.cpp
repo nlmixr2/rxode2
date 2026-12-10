@@ -8378,75 +8378,53 @@ struct rk4s_dde {
   }
 };
 
-// Infusion dual weights per (step, block, compartment), [(n*nBlk + k)*nBase + c]:
-// the in-window forcing (fMult * dR/dtheta + fDf * dF/dtheta) and the off-boundary
-// transversality (oFac * dR/dtheta + oDf * dF/dtheta).  Overlapping windows into
-// one compartment sum, and windows into different compartments at one step each
-// keep their term.  dRate/dF are the lhs blocks, NULL when not modeled.  Each window
-// reads them at its start time and newind; windows whose blocks agree share one
-// block k, so nBlk is the number of distinct blocks.
+// Infusion dual terms, one per window: the in-window forcing (fm * dR/dtheta +
+// fd * dF/dtheta over steps [on, off)) and the off-boundary transversality
+// (of * dR/dtheta + od * dF/dtheta at step offStep, (size_t)-1 when none).
+// Overlapping windows sum.  dRate/dF are the lhs blocks, NULL when not modeled.
+// Window w reads them, as block k = w, at its start time and newind.  fPtr/fIdx and oPtr/oIdx list, per step, the terms forcing
+// it and the terms whose off boundary it is.
+struct rk4sInfusTerm { size_t on, off, offStep; int k, c; double fm, fd, of, od; };
+typedef std::vector<size_t, rxAdjAlloc<size_t, true> > rk4sInfusIdx;   // the heap kind
 struct rk4sInfusMaps {
   int nBase = 0, np = 0, nBlk = 1; const double *dRate = NULL, *dF = NULL;
-  rxAdjHeapVec dRateV, dFV;                      // nBlk*nBase*np: the heap kind
-  rxAdjHeapVec fMult, fDf, oFac, oDf;           // per step: the heap kind
-  rxAdjHeapVecC fAny, oAny;
-  size_t at(size_t n, int k, int c) const { return (n * nBlk + k) * nBase + c; }
-  // mu += sum_k sum_c (fMult dR_c + fDf dF_c) * w[c], w the stage's costate weight
-  void forcing(size_t n, const double *w, std::vector<double> &mu) const {
-    if (fAny.empty() || !fAny[n]) return;
-    for (int k = 0; k < nBlk; ++k) {
-      size_t b = (size_t)k * nBase * np;
-      for (int c = 0; c < nBase; ++c) {
-        double fm = fMult[at(n, k, c)], fd = fDf[at(n, k, c)];
-        if (dRate && fm != 0.0) for (int p = 0; p < np; ++p) mu[p] += fm * dRate[b + c * np + p] * w[c];
-        if (dF && fd != 0.0) for (int p = 0; p < np; ++p) mu[p] += fd * dF[b + c * np + p] * w[c];
-      }
-    }
+  rxAdjHeapVec dRateV, dFV;                      // nBlk*nBase*np, nBlk = windows: the heap kind
+  std::vector<rk4sInfusTerm, rxAdjAlloc<rk4sInfusTerm, true> > terms;
+  rk4sInfusIdx fPtr, fIdx, oPtr, oIdx;
+  // mu += (a dR_c + b dF_c) * w[c] from term T's block
+  void add(const rk4sInfusTerm &T, double a, double b, const double *w, std::vector<double> &mu) const {
+    size_t o = (size_t)T.k * nBase * np + (size_t)T.c * np;
+    if (dRate && a != 0.0) for (int p = 0; p < np; ++p) mu[p] += a * dRate[o + p] * w[T.c];
+    if (dF && b != 0.0) for (int p = 0; p < np; ++p) mu[p] += b * dF[o + p] * w[T.c];
   }
-  // mu += sum_k sum_c (oFac dR_c + oDf dF_c) * lam[c] at an off-boundary step
+  // mu += sum of the terms forcing step n, w the stage's costate weight
+  void forcing(size_t n, const double *w, std::vector<double> &mu) const {
+    if (fPtr.empty()) return;
+    for (size_t q = fPtr[n]; q < fPtr[n + 1]; ++q) { const rk4sInfusTerm &T = terms[fIdx[q]]; add(T, T.fm, T.fd, w, mu); }
+  }
+  // mu += sum of the off-boundary terms at step n
   void offBoundary(size_t n, const double *lam, std::vector<double> &mu) const {
-    if (oAny.empty() || !oAny[n]) return;
-    for (int k = 0; k < nBlk; ++k) {
-      size_t b = (size_t)k * nBase * np;
-      for (int c = 0; c < nBase; ++c) {
-        double of = oFac[at(n, k, c)], od = oDf[at(n, k, c)];
-        if (dRate && of != 0.0) for (int p = 0; p < np; ++p) mu[p] += of * dRate[b + c * np + p] * lam[c];
-        if (dF && od != 0.0) for (int p = 0; p < np; ++p) mu[p] += od * dF[b + c * np + p] * lam[c];
-      }
-    }
+    if (oPtr.empty()) return;
+    for (size_t q = oPtr[n]; q < oPtr[n + 1]; ++q) { const rk4sInfusTerm &T = terms[oIdx[q]]; add(T, T.of, T.od, lam, mu); }
   }
 };
 
-// Read each window's dR/dF lhs blocks at its start time and newind into M, one
-// block per distinct content; blk[w] (sized by the caller) is window w's block.
+// Read each window's dR/dF lhs blocks at its start time and newind into M (block w).
 static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *ind,
     int cSub, const std::vector<rk4s_infus> &infus, double *A, bool haveRate, bool haveDf,
-    rk4sInfusMaps &M, std::vector<int> &blk) {
-  size_t len = (size_t)M.nBase * M.np, wl = (haveRate ? len : 0) + (haveDf ? len : 0);
-  rxAdjHeapVec all(infus.size() * wl, 0.0), cur(wl, 0.0);   // [block][dR | dF]
-  int ni0 = ind->_newind, nb = 0;
-  for (size_t w = 0; w < infus.size(); ++w) {
-    size_t same = w;   // an earlier window with the same start time and newind
-    for (size_t v = 0; v < w && same == w; ++v)
-      if (infus[v].tOn == infus[w].tOn && infus[v].ni == infus[w].ni) same = v;
-    if (same != w) { blk[w] = blk[same]; continue; }
+    rk4sInfusMaps &M) {
+  size_t len = (size_t)M.nBase * M.np, nw = infus.size();
+  if (haveRate) rxAdjAssign(M.dRateV, nw * len, 0.0);
+  if (haveDf) rxAdjAssign(M.dFV, nw * len, 0.0);
+  int ni0 = ind->_newind;
+  for (size_t w = 0; w < nw; ++w) {
     ind->_newind = infus[w].ni;
     calc_lhs(cSub, infus[w].tOn, A, ind->lhs);
-    if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, cur.begin());
-    if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, cur.begin() + (haveRate ? len : 0));
-    int k = 0;
-    while (k < nb && !std::equal(cur.begin(), cur.end(), all.begin() + k * wl)) ++k;
-    if (k == nb) { std::copy(cur.begin(), cur.end(), all.begin() + nb * wl); ++nb; }
-    blk[w] = k;
+    if (haveRate) std::copy(ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len, M.dRateV.begin() + w * len);
+    if (haveDf) std::copy(ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + len, M.dFV.begin() + w * len);
   }
   ind->_newind = ni0;
-  M.nBlk = nb;
-  if (haveRate) rxAdjAssign(M.dRateV, nb * len, 0.0);
-  if (haveDf) rxAdjAssign(M.dFV, nb * len, 0.0);
-  for (int k = 0; k < nb; ++k) {
-    if (haveRate) std::copy(all.begin() + k * wl, all.begin() + k * wl + len, M.dRateV.begin() + k * len);
-    if (haveDf) std::copy(all.begin() + k * wl + (haveRate ? len : 0), all.begin() + (k + 1) * wl, M.dFV.begin() + k * len);
-  }
+  M.nBlk = (int)nw;
   if (haveRate) M.dRate = M.dRateV.data();
   if (haveDf) M.dF = M.dFV.data();
 }
@@ -8456,45 +8434,55 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
     int cSub, rk4s_rec &rec, const std::vector<rk4s_infus> &infus, int nBase, int np,
     size_t nStep, std::vector<double> &Ascratch, rk4sInfusMaps &M) {
   M.nBase = nBase; M.np = np; M.nBlk = 1; M.dRate = NULL; M.dF = NULL;
+  M.terms.clear(); M.fPtr.clear(); M.fIdx.clear(); M.oPtr.clear(); M.oIdx.clear();
   bool haveRate = (op->adjDrateOff >= 0);
   bool haveDf = (op->adjDfOff >= 0);
   if ((!haveRate && !haveDf) || infus.empty()) return;
-  std::vector<int> blk(infus.size(), 0);
-  rk4sReadInfusBlocks(op, ind, cSub, infus, Ascratch.data(), haveRate, haveDf, M, blk);
+  rk4sReadInfusBlocks(op, ind, cSub, infus, Ascratch.data(), haveRate, haveDf, M);
   // Bioavailability dual: a PARAMETER-dependent F contributes an extra dF term the
   // dR/dtheta (adjDrate) block does not carry -- for dur() it enters the CONTINUOUS
   // forcing (amtRaw/dur * dF over the window), for rate() the OFF-boundary
   // transversality (amtRaw * dF), since tau2 = tau1 + F*amt/rate moves with F.
-  size_t nn = nStep * (size_t)nBase * M.nBlk;
-  rxAdjAssign(M.fMult, nn, 0.0); rxAdjAssign(M.fDf, nn, 0.0); rxAdjAssign(M.oFac, nn, 0.0); rxAdjAssign(M.oDf, nn, 0.0);
-  rxAdjAssign(M.fAny, nStep, 0); rxAdjAssign(M.oAny, nStep, 0);
   // durMult folds in the rate/dur runtime factor (1 for rate, amt for dur), since
   // dR/dtheta = durMult * (the emitted rx__adjDrate block).
+  rxAdjReserve(M.terms, infus.size());
   for (size_t w = 0; w < infus.size(); ++w) {
     const rk4s_infus &F = infus[w];
-    size_t off = (F.offStep == (size_t)-1) ? nStep : F.offStep;
-    int k = blk[w];
+    rk4sInfusTerm T; T.k = (int)w; T.c = F.cmt; T.fm = T.fd = T.of = T.od = 0.0;
+    T.on = F.onStep; T.off = (F.offStep == (size_t)-1) ? nStep : std::min(F.offStep, nStep);
     bool hasOff = F.offStep != (size_t)-1 && F.offStep < nStep;
     if (F.fixed) {   // fixed rate/dur: F scales the rate (dur) or the duration (rate)
       if (!haveDf) continue;
-      if (F.isDur) {
-        for (size_t _n = F.onStep; _n < off && _n < nStep; ++_n) { M.fDf[M.at(_n, k, F.cmt)] += F.dfW; M.fAny[_n] = 1; }
-      } else if (hasOff) {
-        M.oDf[M.at(F.offStep, k, F.cmt)] += F.dfW; M.oAny[F.offStep] = 1;
+      if (F.isDur) T.fd = F.dfW;
+      else if (hasOff) T.od = F.dfW;
+    } else {
+      double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
+      T.fm = F.durMult;
+      if (haveDf && F.isDur && _dur != 0.0) T.fd = F.amtRaw / _dur;   // dur dF forcing
+      if (hasOff && F.R != 0.0) {
+        T.of = -(F.amt / F.R) * F.durMult;
+        if (haveDf && !F.isDur) T.od = F.amtRaw;                       // rate dF boundary
       }
-      continue;
     }
-    double _dur = (F.R != 0.0) ? (F.amt / F.R) : 0.0;
-    for (size_t _n = F.onStep; _n < off && _n < nStep; ++_n) {
-      M.fMult[M.at(_n, k, F.cmt)] += F.durMult;
-      if (haveDf && F.isDur && _dur != 0.0) M.fDf[M.at(_n, k, F.cmt)] += F.amtRaw / _dur;   // dur dF forcing
-      M.fAny[_n] = 1;
-    }
-    if (hasOff && F.R != 0.0) {
-      M.oFac[M.at(F.offStep, k, F.cmt)] += -(F.amt / F.R) * F.durMult;
-      if (haveDf && !F.isDur) M.oDf[M.at(F.offStep, k, F.cmt)] += F.amtRaw;                 // rate dF boundary
-      M.oAny[F.offStep] = 1;
-    }
+    T.offStep = (hasOff && (T.of != 0.0 || T.od != 0.0)) ? F.offStep : (size_t)-1;
+    if (T.fm == 0.0 && T.fd == 0.0) T.off = T.on;                       // no forcing
+    if (T.on >= T.off && T.offStep == (size_t)-1) continue;
+    M.terms.push_back(T);
+  }
+  if (M.terms.empty()) return;
+  // per-step term lists (compressed rows)
+  rxAdjAssign(M.fPtr, nStep + 1, (size_t)0); rxAdjAssign(M.oPtr, nStep + 1, (size_t)0);
+  for (const rk4sInfusTerm &T : M.terms) {
+    for (size_t n = T.on; n < T.off; ++n) ++M.fPtr[n + 1];
+    if (T.offStep != (size_t)-1) ++M.oPtr[T.offStep + 1];
+  }
+  for (size_t n = 0; n < nStep; ++n) { M.fPtr[n + 1] += M.fPtr[n]; M.oPtr[n + 1] += M.oPtr[n]; }
+  rxAdjAssign(M.fIdx, M.fPtr[nStep], (size_t)0); rxAdjAssign(M.oIdx, M.oPtr[nStep], (size_t)0);
+  rk4sInfusIdx fAt(M.fPtr.begin(), M.fPtr.end() - 1), oAt(M.oPtr.begin(), M.oPtr.end() - 1);
+  for (size_t t = 0; t < M.terms.size(); ++t) {
+    const rk4sInfusTerm &T = M.terms[t];
+    for (size_t n = T.on; n < T.off; ++n) M.fIdx[fAt[n]++] = t;
+    if (T.offStep != (size_t)-1) M.oIdx[oAt[T.offStep]++] = t;
   }
 }
 
