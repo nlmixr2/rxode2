@@ -27,8 +27,7 @@ rxTest({
     .ui <- rxode2(.mixed)
     .m <- linToOde(.ui)
     .ev <- et(amt = 100, cmt = "depot") |> et(c(1, 4, 8))
-    .s <- rxSolve(rxode2(.m, calcSens = "cl"), c(ka = 1, cl = 2, v = 10, ke0 = 0.3), .ev,
-                  returnType = "data.frame")
+    .s <- rxSolve(rxode2(.m, calcSens = "cl"), c(ka = 1, cl = 2, v = 10, ke0 = 0.3), .ev, returnType = "data.frame")
     expect_true(all(is.finite(.s$eff)))
   })
 })
