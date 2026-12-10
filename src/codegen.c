@@ -1162,15 +1162,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           }
           break;
         case TINI:
-          // See if this is an ini or a reclaimed expression.
-          if (show_ode != ode_mexp && show_ode != ode_indLinVec){
-            if (sbPm.lProp[i] >= 0 ){
-              tb.ix = sbPm.lProp[i];
-              if (tb.lh[tb.ix] == isLHS || tb.lh[tb.ix] == isLHSstr ||
-                  tb.lh[tb.ix] == isLHSparam){
-                appendModelLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
-              }
-            }
+          // a constant assignment, unless it is a parameter's default value
+          if (cslEmittedIni(show_ode, i)) {
+            appendModelLine(i, show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case TF0:

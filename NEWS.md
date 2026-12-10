@@ -584,6 +584,17 @@
 
 ## Bug fixes
 
+- `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
+  order) left it `NA` in every row, and so was anything computed from it; it
+  also put an unnamed `NA` in `rxModelVars()$ini`.  The constant is now
+  assigned in the model, like any other assignment to a `cmt()` variable.
+- `cmt()` of a state no longer drops its initial condition: with `x(0)` written
+  before the `cmt(x)`, the state started at 0, and with `x(0)` written after
+  `d/dt(x); cmt(x)`, `x` stayed at that value for the whole solve.
+- `d/dt()` of a variable that the model assigns and declares with `cmt()`
+  (`cp = central/v; cmt(cp); d/dt(cp) = ...`) is now the syntax error
+  "cannot assign state variable cp", as it is without the `cmt()`.  A
+  suppressed `cp ~ ...` assignment can still be a state.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared

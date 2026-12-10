@@ -234,46 +234,34 @@ static inline void assertNoLinCmtDepotCentral(void) {
  }
 }
 
+// An ini entry: a parameter's default value (a constant assigned once) or an
+// x(0); a constant assigned to an lhs is a model statement instead.
+static inline int iniIsEntry(int i) {
+  return tb.ini[i] == 1 && tb.lh[i] != isLHS;
+}
+
 static inline SEXP calcIniVals(void) {
   rxProtectGuard;
-  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + tb.ini_i));
-  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + tb.ini_i));
-  char *buf;
-  for (int i=tb.isPi + tb.ini_i;i--;) REAL(ini)[i] = NA_REAL;
+  // Sized by the entries written: the parser's running count (tb.ini_i) is
+  // not lowered when cmt() makes a constant an assigned variable.
+  int n = 0;
+  for (int i = 0; i < NV; i++) {
+    if (!iniIsEntry(i)) continue;
+    n++;
+    // a model that gives pi a value does not get the built-in one
+    if (tb.isPi && !strcmp("pi", tb.ss.line[i])) tb.isPi = 0;
+  }
+  SEXP inin  = rxP(Rf_allocVector(STRSXP, tb.isPi + n));
+  SEXP ini   = rxP(Rf_allocVector(REALSXP, tb.isPi + n));
   int ini_i=0;
-  int redo = 0;
   for (int i = 0; i < NV; i++){
-    buf=tb.ss.line[i];
-    if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-      if (tb.isPi && !strcmp("pi", buf)) {
-        redo=1;
-        tb.isPi=0;
-        break;
-      }
-      SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-      REAL(ini)[ini_i++] = tb.iniv[i];
-    }
+    if (!iniIsEntry(i)) continue;
+    SET_STRING_ELT(inin,ini_i,Rf_mkChar(tb.ss.line[i]));
+    REAL(ini)[ini_i++] = tb.iniv[i];
   }
   if (tb.isPi){
     SET_STRING_ELT(inin,ini_i,Rf_mkChar("pi"));
     REAL(ini)[ini_i++] = M_PI;
-  } else if (redo){
-    inin  = rxP(Rf_allocVector(STRSXP, tb.ini_i));
-    ini   = rxP(Rf_allocVector(REALSXP, tb.ini_i));
-    for (int i = tb.ini_i; i--;) REAL(ini)[i] = NA_REAL;
-    ini_i=0;
-    for (int i = 0; i < NV; i++){
-      buf=tb.ss.line[i];
-      if (tb.ini[i] == 1 && tb.lh[i] != isLHS){
-        if (tb.isPi && !strcmp("pi", buf)) {
-          redo=1;
-          tb.isPi=0;
-          break;
-        }
-        SET_STRING_ELT(inin,ini_i,Rf_mkChar(buf));
-        REAL(ini)[ini_i++] = tb.iniv[i];
-      }
-    }
   }
   tb.ini_i = ini_i;
 

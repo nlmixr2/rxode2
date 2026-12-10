@@ -380,7 +380,12 @@ static inline int handleRemainingAssignmentsCalcPropIni(nodeInfo ni, char *name,
           tb.ini_i++;
         } else {
           tb.ini0[tb.ix] = 0;
-          if (strncmp(v,"rx_",3)==0){
+          if (tb.lh[tb.ix] == isLhsStateExtra) {
+            // cmt() declared it before this constant (cmt(cp); cp <- 5): an
+            // assigned variable, not a parameter with a default value, as
+            // isCmtLhsStatement() makes a constant assigned before its cmt()
+            tb.ini[tb.ix] = 2;
+          } else if (strncmp(v,"rx_",3)==0){
             tb.lh[tb.ix] = isLHS;
             if (tb.lho[tb.ix] == 0) {
               tb.lho[tb.ix] = tb.lhi++;

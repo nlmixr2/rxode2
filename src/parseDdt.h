@@ -59,7 +59,11 @@ static inline int isCmtLhsStatement(nodeInfo ni, char *name, char *v) {
     new_or_ith(v);
     if (tb.lh[tb.ix] || tb.ini[tb.ix]){
       hasLhs=1;
-      tb.ini[tb.ix]=2;
+      // A variable assigned before its cmt() (cp <- 5; cmt(cp)) is an
+      // assigned variable from here on: a constant is not a parameter with a
+      // default value (ini 2).  A state that d/dt() or x(0) declared keeps its
+      // initial value, written before or after the cmt().
+      if (tb.lh[tb.ix] != isState) tb.ini[tb.ix]=2;
     }
     if (tb.hasDepotCmt != -1 && !strcmp("depot", v)){
       tb.hasDepotCmt = -1;
@@ -87,17 +91,26 @@ static inline int add_deCmtProp(nodeInfo ni, char *name, char *v, int hasLhs, in
   return 0;
 }
 
+// Does the model assign the variable at `ix`, so that it cannot be a state?
+// A constant assignment is a parameter with a default value (ini 1, not an
+// x(0)); isLhsStateExtra is an assigned variable that cmt() declared.
+static inline int isAssignedNotState(int ix) {
+  return (tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+    tb.lh[ix] == isLHS || tb.lh[ix] == isLHSparam || tb.lh[ix] == isLhsStateExtra;
+}
+
+static inline void errAssignedState(const char *v) {
+  updateSyntaxCol();
+  sPrint(&_gbuf,_("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),v,v);
+  trans_syntax_error_report_fn0(_gbuf.s);
+}
+
 static inline int add_deState(nodeInfo ni, char *name, char *v, int hasLhs, int fromWhere) {
   if (new_or_ith(v)) {
     addSymbolStr(v);
     new_or_ith(v);
   }
-  if (((tb.ini[tb.ix] == 1 && tb.ini0[tb.ix] == 0) ||
-       (tb.lh[tb.ix] == isLHS || tb.lh[tb.ix] == isLHSparam))){
-    updateSyntaxCol();
-    sPrint(&_gbuf,_("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),v,v);
-    trans_syntax_error_report_fn0(_gbuf.s);
-  }
+  if (isAssignedNotState(tb.ix)) errAssignedState(v);
   tb.lh[tb.ix] = isState;
   return 1;
 }
@@ -172,6 +185,10 @@ static inline int handleDdtAssign(nodeInfo ni, char *name, int i, D_ParseNode *p
     }
     if (new_de(v, fromDDT)) {
       add_de(ni, name, v, 0, fromDDT);
+    } else if (!new_or_ith(v) && isAssignedNotState(tb.ix)) {
+      // a compartment that cmt() declared (cp = central/v; cmt(cp)) reaches
+      // its d/dt() here, past add_deState()
+      errAssignedState(v);
     }
     new_or_ith(v);
     tb.lastDdt = tb.id;

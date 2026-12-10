@@ -1,0 +1,82 @@
+rxTest({
+  # cmt() of an assigned variable declares a compartment that is not a state
+  # (stateExtra); the variable stays assigned.  Each model below differs in a
+  # constant: models that differ only in a cmt() that keeps the compartment
+  # order normalize to the same text and share one compiled model.
+
+  test_that("a constant assigned to a cmt() variable is computed, in either order", {
+    ev <- et(amt = 100, cmt = "central") |> et(c(0, 1, 2))
+    for (.c in list(
+      list(code = "k <- 0.1\nd/dt(central) <- -k*central*cp/5\ncp <- 5\ncmt(cp)\ny <- cp", cp = 5),
+      list(code = "k <- 0.1\nd/dt(central) <- -k*central*cp/6\ncmt(cp)\ncp <- 6\ny <- cp", cp = 6)
+    )) {
+      m <- rxode2(.c$code)
+      mv <- rxModelVars(m)
+      expect_identical(mv$stateExtra, "cp")
+      expect_identical(mv$lhs, c("cp", "y"))
+      # cp is assigned in the model, not a parameter with a default value
+      expect_identical(mv$params, "k")
+      expect_identical(mv$ini, c(k = 0.1))
+      s <- as.data.frame(rxSolve(m, ev, rtol = 1e-10, atol = 1e-12))
+      expect_identical(s$cp, rep(.c$cp, 3))
+      expect_identical(s$y, rep(.c$cp, 3))
+      # cp is computed in the derivatives too (cp/cp == 1)
+      expect_equal(s$central, 100 * exp(-0.1 * c(0, 1, 2)), tolerance = 1e-8)
+    }
+  })
+
+  test_that("a constant reassigned before cmt() keeps the reassignment", {
+    ev <- et(c(0, 1, 2))
+    m <- rxode2("d/dt(central) <- -k*central\ncp <- 7\nif (t > 1) cp <- 8\ncmt(cp)\ny <- cp")
+    expect_identical(rxModelVars(m)$ini, setNames(numeric(0), character(0)))
+    s <- as.data.frame(rxSolve(m, c(k = 0.1), ev))
+    expect_identical(s$cp, c(7, 7, 8))
+    expect_identical(s$y, c(7, 7, 8))
+    m <- rxode2("d/dt(central) <- -k*central\ncp <- 9\ncp <- cp + 1\ncmt(cp)\ny <- cp")
+    expect_identical(rxModelVars(m)$ini, setNames(numeric(0), character(0)))
+    s <- as.data.frame(rxSolve(m, c(k = 0.1), ev))
+    expect_identical(s$cp, c(10, 10, 10))
+    expect_identical(s$y, c(10, 10, 10))
+  })
+
+  test_that("an x(0) is the compartment's initial value whether cmt() comes before or after it", {
+    ev <- et(c(0, 1, 2))
+    for (.c in list(
+      list(code = "k <- 0.1\nx(0) <- 50\ncmt(x)\nd/dt(x) <- -k*x", x0 = 50),
+      list(code = "k <- 0.1\nd/dt(x) <- -k*x\nx(0) <- 60\ncmt(x)", x0 = 60),
+      list(code = "k <- 0.1\nd/dt(x) <- -k*x\ncmt(x)\nx(0) <- 70", x0 = 70),
+      list(code = "k <- 0.1\ncmt(x)\nx(0) <- 80\nd/dt(x) <- -k*x", x0 = 80)
+    )) {
+      m <- rxode2(.c$code)
+      expect_identical(rxModelVars(m)$ini, c(k = 0.1, x = .c$x0))
+      s <- as.data.frame(rxSolve(m, ev, rtol = 1e-10, atol = 1e-12))
+      expect_equal(s$x, .c$x0 * exp(-0.1 * c(0, 1, 2)), tolerance = 1e-8)
+    }
+  })
+
+  test_that("d/dt() of a variable assigned and declared with cmt() is refused, in any order", {
+    # the parser prints the reason and raises "syntax errors"
+    .err <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      expect_match(paste(.out, collapse = "\n"), "cannot assign state variable cp;", fixed = TRUE)
+    }
+    .h <- "d/dt(central) <- -k*central\n"
+    .err(paste0(.h, "cp <- central/v\ncmt(cp)\nd/dt(cp) <- ka*central"))
+    .err(paste0(.h, "cmt(cp)\ncp <- central/v\nd/dt(cp) <- ka*central"))
+    .err(paste0(.h, "cp <- 5\ncmt(cp)\nd/dt(cp) <- ka*central"))
+    .err(paste0(.h, "cmt(cp)\ncp <- 5\nd/dt(cp) <- ka*central"))
+    .err(paste0(.h, "cp <- 5\nif (t > 1) cp <- 6\ncmt(cp)\nd/dt(cp) <- ka*central"))
+    # as without cmt()
+    .err(paste0(.h, "cp <- central/v\nd/dt(cp) <- ka*central"))
+    .err(paste0(.h, "cp <- 5\nd/dt(cp) <- ka*central"))
+  })
+
+  test_that("a suppressed `~` assignment declared with cmt() can still be a state", {
+    m <- rxode2("d/dt(central) <- -k*central\ncp ~ central/v\ncmt(cp)\nd/dt(cp) <- ka*central")
+    expect_identical(rxModelVars(m)$state, c("central", "cp"))
+    expect_identical(rxModelVars(m)$lhs, character(0))
+    ev <- et(amt = 100, cmt = "central") |> et(c(0, 1, 2))
+    s <- as.data.frame(rxSolve(m, c(k = 0.1, ka = 0.5, v = 10), ev, rtol = 1e-10, atol = 1e-12))
+    expect_equal(s$cp, 0.5 * 100 / 0.1 * (1 - exp(-0.1 * c(0, 1, 2))), tolerance = 1e-8)
+  })
+})
