@@ -149,7 +149,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
   # second and third order against central differences of the order below
   .base2 <- "d/dt(depot) = -exp(tka)*depot
 d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
-  .ho <- function(extra, cs, p, ci = "linear", rate = 0, ...) {
+  .ho <- function(extra, cs, p, ci = "linear", rate = 0, base = .base2, third = TRUE, ...) {
     .ev <- as.data.frame(
       et(amt = 320, cmt = "depot") |>
         et(time = 6, amt = 160, cmt = "depot") |>
@@ -161,7 +161,7 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
       .ev$rate <- ifelse(.ev$evid == 1, rate, 0)
     }
     .ob <- .ev$time[.ev$evid == 0]
-    .txt <- paste0(.base2, extra)
+    .txt <- paste0(base, extra)
     .m1 <- rxode2(.txt, calcSens = cs)
     .m2 <- rxode2(.txt, calcSens = cs, calcSens2 = cs)
     .m3 <- rxode2(.txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs)
@@ -203,7 +203,7 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
         }
         .r <- .fd(.m1, .nm("central", .p), .q)
         expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
-        for (.r3 in cs) {
+        for (.r3 in if (third) cs else character(0)) {
           .col3 <- .nm("central", .p, .q, .r3)
           if (!.col3 %in% names(.s3)) {
             next
@@ -249,6 +249,23 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
       "nocb",
       -1,
       rateAtDoseTime = TRUE
+    )
+  })
+
+  test_that("second order: the stop window's right-hand side reads the covariates of its time", {
+    # nocb fills the stop record from the next valued record, not by time
+    .ho(
+      "\nf(depot) = exp(tf + b*WT/100)\ndur(depot) = exp(td)",
+      c("tka", "tf", "b", "td"),
+      c(.p2, td = log(2.2)),
+      "nocb",
+      -2,
+      # third order: the stop window with a nocb covariate in the right-hand side is
+      # off on main too, with or without f()
+      third = FALSE,
+      base = "d/dt(depot) = -exp(tka)*depot
+d/dt(central) = exp(tka)*depot - exp(tcl-tv)*(WT/70)*central",
+      durAtDoseTime = TRUE
     )
   })
 

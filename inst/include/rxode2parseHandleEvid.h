@@ -1349,12 +1349,14 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
   if (ind->idx >= 0) return getAllTimes(ind, ind->ix[ind->idx]);
   return (-1 - ind->idx < ind->extraDoseN[0]) ? getAllTimes(ind, ind->idx) : xout;
 }
-#define ES_AT_ON(ind, ...) do { \
-    int _esOnSave = (ind)->idx, _esOnPos = _esOnIdx(ind); \
+// Run `stmt` with ind->idx at sorted position pos (unchanged when pos < 0)
+#define ES_AT_POS(ind, pos, ...) do { \
+    int _esOnSave = (ind)->idx, _esOnPos = (pos); \
     if (_esOnPos >= 0) (ind)->idx = _esOnPos; \
     __VA_ARGS__; \
     (ind)->idx = _esOnSave; \
   } while (0)
+#define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 
 
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
@@ -2113,14 +2115,17 @@ static inline void _esEv3WinKind(int kind, int stop, int m, double a, const doub
 
 // the first and second derivative tables of alag(), f() (read at tF) and (K)
 // rate()/dur()
+// (at sorted position onPos, the start of a modeled infusion being stopped, when >= 0)
 static inline void _esEv3WinTables(int K, int id, double xout, double tF, double *y0,
                                    double *L1, double *F1, double *Q1, double *L2,
-                                   double *F2, double *Q2) {
-  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
-  if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
-  if (dF != NULL) dF(id, tF, y0, F1);
-  if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
-  _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
+                                   double *F2, double *Q2, int onPos) {
+  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  ES_AT_POS(ind, onPos,
+            if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+            if (dF != NULL) dF(id, tF, y0, F1);
+            if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
+            _esEv3WinQTables(K, id, xout, y0, Q1, Q2));
 }
 
 // one ev3 slot s of a window switch: its event time tau, zero jump g and the
@@ -2151,7 +2156,7 @@ static inline void _esEv3WinSlot(const _esEv3Tr *tr, int s, int cmt, int kind, i
 static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cmt,
                              int neq, int kind, int stop, double R, double a,
                              double af, double Q, const double *pre, double tF,
-                             rx_solving_options_ind *ind) {
+                             rx_solving_options_ind *ind, int onPos) {
   _esEv3Tr tr;
   double *y0 = (double*) pre + neq;
   if (!_esEv3Load(&tr, id, xout, y0, neq)) return;
@@ -2163,7 +2168,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
       _esEv3Free(&tr);
       return;
     }
-    d3FEs(id, tF, y0, bF);
+    ES_AT_POS(ind, onPos, d3FEs(id, tF, y0, bF));
     memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
     free(bF);
   }
@@ -2174,7 +2179,7 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
   if (b != NULL && y1 != NULL) {
     double *L1 = b, *F1 = L1 + n1, *Q1 = F1 + n1, *L2 = Q1 + n1, *F2 = L2 + n2, *Q2 = F2 + n2;
     double *tauS = Q2 + n2, *gS = tauS + 8 * (size_t)n3;
-    _esEv3WinTables(K, id, xout, tF, y0, L1, F1, Q1, L2, F2, Q2);
+    _esEv3WinTables(K, id, xout, tF, y0, L1, F1, Q1, L2, F2, Q2, onPos);
     for (int s = 0; s < n3; s++) {
       _esEv3WinSlot(&tr, s, cmt, kind, stop, K, a, af, Q, L1, L2, F1, F2, Q1, Q2,
                     tauS + 8 * s, gS + 8 * s, IR);
@@ -2265,13 +2270,16 @@ static inline void _esWin2Leibniz(double *yp, int base, int ns, int p, int cmt,
 static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int kind,
                                  double tF, double *Fp, double *Lp, double *Qp,
                                  double *Fpq, double *Lpq, double *Qpq, double *post,
-                                 double *jac) {
-  if (dF != NULL) dF(id, tF, yp, Fp);
-  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
-  if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
-  if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
-  _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
-                   id, xout, yp, Qp, Qpq);
+                                 double *jac, int onPos) {
+  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  // the tables at onPos (see _esEv3WinTables()); the right-hand side below at the event
+  ES_AT_POS(ind, onPos,
+            if (dF != NULL) dF(id, tF, yp, Fp);
+            if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
+            if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
+            if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
+            _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
+                             id, xout, yp, Qp, Qpq));
   int nj[2]; nj[0] = neq; nj[1] = id;
   if (_rxEsUseCalcJac) {
     calc_jac(nj, xout, yp, jac, (unsigned int) _rxEsNState);
@@ -2308,7 +2316,9 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   double *Fp = buf, *Lp = Fp + n1, *Qp = Lp + n1;
   double *Fpq = Qp + n1, *Lpq = Fpq + n2, *Qpq = Lpq + n2;
   double *tau = Qpq + n2, *dr = tau + np, *post = dr + np, *jac = post + neq;
-  _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac);
+  // the stop of a modeled infusion reads its tables at the start record, as at first order
+  int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : -1;
+  _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, onPos);
   double sgn = stop ? -1.0 : 1.0, Q = 0.0;
   if (kind == _ES_WIN_MRATE) Q = R;
   if (kind == _ES_WIN_MDUR) Q = af / R;
@@ -2338,7 +2348,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   }
   free(buf);
   free(map);
-  if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind);
+  if (_esEv3On()) _esEv3Win(id, xout, yp, InfusionRate, cmt, neq, kind, stop, R, a, af, Q, pre, tF, ind, onPos);
 }
 
 // Captures the state needed for `_esWindow2()`'s Leibniz
@@ -2950,10 +2960,11 @@ static inline int handle_evid(int evid, int neq,
       if (_esDydtPreB2 != NULL) {
         double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esOnTime(ind, xout);
         int _esWk = ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR;
-        // f(), alag() and rate()/dur() as read at the dose record, as at first order
-        ES_AT_ON(ind, _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWk, 1, -tmp, _esA2,
-                                 getAmt(ind, id, cmt, _esA2, _esT2, yp), _esDydtPreB2, _esT2,
-                                 ind));
+        double _esAf2 = 0.0;
+        ES_AT_ON(ind, _esAf2 = getAmt(ind, id, cmt, _esA2, _esT2, yp));
+        // f(), alag() and rate()/dur() as read at the dose record (onPos in _esWindow2())
+        _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWk, 1, -tmp, _esA2, _esAf2,
+                   _esDydtPreB2, _esT2, ind);
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
       }
