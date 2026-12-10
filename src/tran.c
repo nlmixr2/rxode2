@@ -813,26 +813,50 @@ static inline int mexpCmtHasRates(const char *name) {
   return 0;
 }
 
+// Is `name` a string variable (s = "a", s ~ "a" or levels(s) <- ...)?
+static inline int mexpIsStrVar(const char *name) {
+  for (int j = 0; j < tb.str.n; j++) {
+    if (!strcmp(tb.str.line[j], name)) return 1;
+  }
+  return 0;
+}
+
 // Mark which matExp() compartments are states.  A matExp() model has no
-// d/dt(), so every compartment cmt() or a rate constant declares is one --
-// except a cmt() of a variable the model assigns (cp = central/v; cmt(cp)).
-// That is an algebraic variable with a compartment number, as in an ODE model,
-// so it stays out of the rate matrix; one that a rate constant also moves
-// amount through would be an assigned state, which an ODE model refuses too.
+// d/dt(), so a compartment that a rate constant or an indLin() forcing moves
+// amount through is a state, and the ODE parser's refusals of a d/dt() apply to
+// it: a string variable (handleDdtAssign()), or a variable assigned with `=` or
+// given a constant value (add_deState()).  The rate constants are read after
+// the whole model, so this follows the ODE parser for an assignment written
+// before its d/dt(); a suppressed `~` assignment is allowed there, and stays a
+// state here.  (A compartment that only a rate constant declares has already
+// been through add_deState().)  Any other cmt() of a variable the model assigns
+// (cp = central/v; cmt(cp)) is an algebraic variable with a compartment number,
+// as in an ODE model, so it stays out of the rate matrix.
 static inline void mexpMarkStates(void) {
   for (int i = 0; i < tb.de.n; i++) {
     const char *name = tb.de.line[i];
-    int lh = tb.lh[tb.di[i]];
-    int assigned = strncmp(name, "rx", 2) != 0 &&
-      (lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
-       lh == isSuppressedLHS || lh == 29);
-    if (assigned) {
-      if (mexpCmtHasRates(name)) {
+    int ix = tb.di[i];
+    int lh = tb.lh[ix];
+    int notRx = strncmp(name, "rx", 2) != 0;
+    if (notRx && mexpCmtHasRates(name)) {
+      if (mexpIsStrVar(name)) {
+        updateSyntaxCol();
+        sPrint(&_gbuf, "'%s' cannot be a derivative and string variable", name);
+        trans_syntax_error_report_fn0(_gbuf.s);
+      } else if ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+                 lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra) {
         updateSyntaxCol();
         sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
                name, name);
         trans_syntax_error_report_fn0(_gbuf.s);
       }
+    } else if (notRx &&
+               ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+                lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
+                lh == isLHSstr || lh == isSuppressedLHSstr ||
+                // 29: a suppressed `~` assignment followed by cmt()
+                // (add_deCmtProp()); no named constant exists for it
+                lh == isSuppressedLHS || lh == 29)) {
       continue;
     }
     tb.didx[i] = abs(tb.didx[i]);
