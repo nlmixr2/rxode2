@@ -71,4 +71,14 @@ rxTest({
       expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
     })
   }
+
+  test_that("ss = 2 doses that differ only in their lag are declined", {
+    # alag() reads a covariate at the dose's own record: the same dose, interval and compartment, another lag
+    .txtL <- paste0(.txt, "\nalag(depot) <- LG")
+    .ev <- as.data.frame(.s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs))
+    .ev$LG <- ifelse(.ev$time < 18, 0.5, 1.5)
+    .r <- .run(.txtL, .ev, .p)
+    expect_true(any(grepl("different regimens", .r$warn)))
+    expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
+  })
 })
