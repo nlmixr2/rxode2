@@ -20,12 +20,40 @@
 
 # the algorithms whose second argument ends the range ([first, last, ...])
 .vepAlgos <- c(
-  "copy", "copy_backward", "move", "move_backward", "fill", "accumulate", "sort",
-  "stable_sort", "transform", "reverse", "rotate", "find", "find_if", "equal",
-  "max_element", "min_element", "iota", "partial_sum", "inner_product",
-  "for_each", "swap_ranges", "replace", "count", "count_if", "any_of", "all_of",
-  "none_of", "unique", "assign", "lower_bound", "upper_bound", "reduce",
-  "remove", "remove_if"
+  "copy",
+  "copy_backward",
+  "move",
+  "move_backward",
+  "fill",
+  "accumulate",
+  "sort",
+  "stable_sort",
+  "transform",
+  "reverse",
+  "rotate",
+  "find",
+  "find_if",
+  "equal",
+  "max_element",
+  "min_element",
+  "iota",
+  "partial_sum",
+  "inner_product",
+  "for_each",
+  "swap_ranges",
+  "replace",
+  "count",
+  "count_if",
+  "any_of",
+  "all_of",
+  "none_of",
+  "unique",
+  "assign",
+  "lower_bound",
+  "upper_bound",
+  "reduce",
+  "remove",
+  "remove_if"
 )
 
 # the calls scanned, each with the position of its range end among the arguments
@@ -75,11 +103,15 @@
     return(integer())
   }
   .len <- attr(.m, "match.length")
-  .hit <- vapply(seq_along(.m), function(i) {
-    .a <- .vepArgs(txt, .m[i] + .len[i] - 1L)
-    length(.a) >= call$end &&
-      grepl("^&\\s*[A-Za-z_][A-Za-z0-9_.>-]*\\s*\\[.+\\]$", trimws(.a[call$end]), perl = TRUE)
-  }, logical(1))
+  .hit <- vapply(
+    seq_along(.m),
+    function(i) {
+      .a <- .vepArgs(txt, .m[i] + .len[i] - 1L)
+      length(.a) >= call$end &&
+        grepl("^&\\s*[A-Za-z_][A-Za-z0-9_.>-]*\\s*\\[.+\\]$", trimws(.a[call$end]), perl = TRUE)
+    },
+    logical(1)
+  )
   as.integer(.m[.hit])
 }
 

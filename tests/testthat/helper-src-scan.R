@@ -6,8 +6,7 @@
 # file named in `need`, fails: a lookup that finds nothing must not let the
 # scan pass over zero files.  `exclude` is a regular expression on the path
 # relative to src/.
-.srcFiles <- function(pattern = "\\.(c|cc|cpp|h|hpp|inc)$", recursive = TRUE,
-                      need = character(), exclude = NULL) {
+.srcFiles <- function(pattern = "\\.(c|cc|cpp|h|hpp|inc)$", recursive = TRUE, need = character(), exclude = NULL) {
   .src <- testthat::test_path("..", "..", "src")
   testthat::skip_if(!dir.exists(.src), "source tree not available (installed package)")
   .rel <- list.files(.src, pattern = pattern, recursive = recursive)
