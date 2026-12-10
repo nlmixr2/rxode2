@@ -255,7 +255,8 @@ rxTest({
       paste0(
         "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
         "falls at the same time and does not move with it (a kink); move one of the two switch times"
-      )
+      ),
+      "method='liblsodaadj' carries one ss = 2 regimen per subject, without a modeled rate() or dur()"
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
     .want <- 2^c(0:28, 30)
@@ -286,7 +287,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 16L)), "[solve error: extended code 16]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

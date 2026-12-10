@@ -470,6 +470,7 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
+  {rxExtErrAdjSs2, "method='liblsodaadj' carries one ss = 2 regimen per subject, without a modeled rate() or dur()"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
@@ -4102,6 +4103,17 @@ static thread_local double _lsSsFixW2 = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+// ss = 2 regimen snapshot for liblsodaadj (the first ss = 2 dose's regimen
+// serves every ss = 2 event, as in rk4s): kind 0 none, 1 bolus, 2 fixed
+// infusion, 3 full-interval infusion; _lsSs2Y is the regimen's Y_ss_new, and
+// _lsSs2T/_lsSs2Idx/_lsSs2Ni the ss solve's clock and newind.
+static thread_local int    _lsSs2Kind = 0;
+static thread_local int    _lsSs2Cmt = -1;
+static thread_local double _lsSs2Ii = 0.0, _lsSs2Amt = 0.0;
+static thread_local double _lsSs2Dur = 0.0, _lsSs2Dur2 = 0.0, _lsSs2Rate = 0.0, _lsSs2Rate2 = 0.0;
+static thread_local double _lsSs2T = 0.0;
+static thread_local int    _lsSs2Idx = -1, _lsSs2Ni = 2;
+static thread_local std::vector<double> _lsSs2Y;
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
@@ -4126,6 +4138,45 @@ static thread_local int    _adjSS2 = 0;
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
 static thread_local std::vector<double> _adjSS2peak;
+// liblsodaadj: snapshot an ss = 2 dose's regimen right after its handleSS
+// (raw/rawIi: the dose record and its interval, read before handleSS moved on;
+// rec/ni: the ss solve's clock).  Returns true for an ss = 2 dose, which then sets no ss = 1
+// snapshot.  One S2 serves every ss = 2 event, so a second, different regimen
+// or a modeled rate()/dur() one fails the subject with a named reason.
+static inline bool lsAdjSnapshotSs2(rx_solving_options_ind *ind, int raw, double rawIi,
+                                    double t, int rec, int ni, int n) {
+  if (!_adjSS2) return false;
+  _adjSS2 = 0;
+  int _wh, _cmt, _wh100, _whI, _wh0;
+  getWh(getEvid(ind, raw), &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+  int kind = 0, cmt = -1;
+  double ii = 0.0, amt = 0.0, dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
+  if (_adjSSinfKind == 2) {
+    kind = 3; cmt = _adjSSinfCmt; amt = getDose(ind, raw); ii = rawIi;
+  } else if (_adjSSinfKind == 1) {
+    kind = 2; cmt = _adjSSinfCmt;
+    dur = _adjSSinfDur; dur2 = _adjSSinfDur2; rate = _adjSSinfRate; rate2 = _adjSSinfRate2;
+  } else if (_whI == 0) {
+    kind = 1; cmt = _cmt; amt = getDose(ind, raw); ii = rawIi;
+  }
+  _adjSSinfKind = 0;
+  bool bad = _adjSSinfModeled != 0 || kind == 0 || (int)_adjSS2peak.size() < n;
+  if (!bad && _lsSs2Kind != 0) {
+    bad = kind != _lsSs2Kind || cmt != _lsSs2Cmt || ii != _lsSs2Ii || amt != _lsSs2Amt ||
+      dur != _lsSs2Dur || dur2 != _lsSs2Dur2 || rate != _lsSs2Rate || rate2 != _lsSs2Rate2;
+    if (!bad) return true;
+  }
+  if (bad) {
+    rxErrSetExt(ind, rxExtErrAdjSs2);
+    if (ind->rc[0] == 0) ind->rc[0] = -2020;
+    return true;
+  }
+  _lsSs2Kind = kind; _lsSs2Cmt = cmt; _lsSs2Ii = ii; _lsSs2Amt = amt;
+  _lsSs2Dur = dur; _lsSs2Dur2 = dur2; _lsSs2Rate = rate; _lsSs2Rate2 = rate2;
+  _lsSs2T = t; _lsSs2Idx = rec; _lsSs2Ni = ni;
+  _lsSs2Y.swap(_adjSS2peak);   // the regimen's Y_ss_new, without a new allocation
+  return true;
+}
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -6766,10 +6817,20 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // doses must not pollute the segment-event reconstruction); the IC
         // sensitivity dY_ss/dp is added analytically in the backward sweep.
         int _lsWasActive = lsAdjIsActive();
+        // this dose record and its interval, before handleSS moves on
+        int _lsRaw = ind->ix[i];
+        double _lsRawIi = _lsRaw >= 0 ? getIi(ind, _lsRaw) : getIiNumber(ind, ind->ixds);
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          if (!lsAdjSnapshotSs2(ind, _lsRaw, _lsRawIi, xout, i, ind->_newind, neq[0])) {
+            lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]);
+          } else if (ind->rc[0] == -2020) {
+            localBadSolve = 1;
+          }
+        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;

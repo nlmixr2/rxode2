@@ -2,6 +2,10 @@
 
 ## New features
 
+- The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
+  bolus and fixed-rate infusion doses, which used to stop with an unsupported
+  steady-state error.  A subject with two different `ss = 2` regimens fails
+  with a named solve error (#1869).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the

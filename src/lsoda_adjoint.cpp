@@ -56,7 +56,8 @@ struct lsAdjP { double t, hl0; std::vector<double> y; };
 // A state-jump event at a segment start, reconstructed from the event table:
 //   0 additive bolus (dPhi/dy=I) | 3 reset (y:=inits, dPhi/dy=0) | 8 ss=1 (y:=Y_ss(p),
 //   dPhi/dy=0, adds lambda^T dY_ss/dp) | 5 replace (y[cmt]:=val, row cmt 0) |
-//   6 multiply (y[cmt]*=factor).  amt is the raw dose or value (modeled-F mu), amtF =
+//   6 multiply (y[cmt]*=factor) | 10 ss=2 (y += Y_ss_new(p), dPhi/dy=I, adds
+//   lambda^T S2).  amt is the raw dose or value (modeled-F mu), amtF =
 //   F*amt, the amount that lands (modeled-alag mu); pre is a multiply's pre-event
 //   y[cmt] (rxAdjJumpPre).
 //   ni is the newind the forward pass saw at a bolus (1 = the first record).
@@ -502,6 +503,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   _lsSsY.clear();
   _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0;
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
+  _lsSs2Kind = 0; _lsSs2Cmt = -1; _lsSs2Ii = _lsSs2Amt = 0.0; _lsSs2T = 0.0; _lsSs2Idx = -1; _lsSs2Ni = 2;
+  _lsSs2Dur = _lsSs2Dur2 = _lsSs2Rate = _lsSs2Rate2 = 0.0;
+  _lsSs2Y.clear();
   const bool lsSeeded = rk4sSeedActive();
   const char *lsDbg = getenv("RX_LSADJ_SELFCHECK");   // debugging; "converged" / "executed" force one transpose form
   const bool lsForce = lsDbg != NULL && (!strcmp(lsDbg, "converged") || !strcmp(lsDbg, "executed"));
@@ -549,6 +553,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         continue;
       }
       if (_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) continue;
+      // an ss = 2 dose (a bolus, or an infusion's start) adds its regimen's
+      // steady state at its own position
+      if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) {
+        if (_whI == 0 || getDose(ind, ind->ix[i]) > 0) evs.push_back({10, _cmt, 1.0, 0.0, 0.0});
+        continue;
+      }
       if (_whI == 0) {
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
@@ -959,6 +969,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     if (lsMono) lsIc.applyWindowIC(lam, muA);   // bolus / periodic-infusion monodromy
   };
+  // ss=2 superposition: mu += lam^T S2, S2 = dY_ss_new/dp (built below; empty when none)
+  rk4sSsIc lsIc2; rk4s_rec lsSs2Rec;
+  const std::vector<double> &lsS2 = lsIc2.S2;
+  auto applySs2 = [&](const std::vector<double> &lam, std::vector<double> &muA) {
+    for (int p = 0; p < np && !lsS2.empty(); ++p) {
+      double v = 0; for (int q = 0; q < nBase; ++q) v += lam[q] * lsS2[(size_t)q * np + p];
+      muA[p] += v;
+    }
+  };
   // The segment's head, after its steps are transposed: lamFlat -> the costate wSeed of its start state
   // and the events there.
   auto segHead = [&](int seg, std::vector<double> &lamFlat, std::vector<double> &wSeed, std::vector<double> &mu) {
@@ -1015,6 +1034,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           break;
         } else if (E.type == 5 || E.type == 6) {   // value F*amt: mu += dvalue/dp*lam[c]
           lsAdjJumpDf(E, lhs, wSeed.data(), mu.data());
+        } else if (E.type == 10) {
+          applySs2(wSeed, mu);
         }
       }
   };
@@ -1157,6 +1178,42 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
   }
 
+  // ss = 2: S2 = dY_ss_new/dp of the added regimen (the first ss = 2 dose's,
+  // as in rk4s): a -J^{-1} df/dp linear solve for a full-interval infusion, else
+  // the monodromy fixed point of one period re-recorded from Y_ss_new.
+  if (_lsSs2Kind != 0 && (int)_lsSs2Y.size() >= nBase && op->adjoint && fxOff >= 0 && nBase > 0) {
+    int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
+    int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
+    rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
+    std::vector<double> y0(eff, 0.0), ssScr;
+    for (int c = 0; c < nBase; ++c) y0[c] = _lsSs2Y[c];
+    lsSs2Rec.ni = _lsSs2Ni; lsSs2Rec.ssT = _lsSs2T; lsSs2Rec.ssIdx = _lsSs2Idx;   // the ss solve's newind and clock
+    {
+      rk4sNewindScope _ni(ind, lsSs2Rec);
+      if (_lsSs2Kind == 1) {                         // bolus: flow from trough + dose over ii
+        if (_lsSs2Cmt >= 0 && _lsSs2Cmt < nBase) y0[_lsSs2Cmt] += _lsSs2Amt;
+        if (_lsSs2Ii > 0.0)
+          rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), 0.0, _lsSs2Ii, &lsSs2Rec, ssScr);
+      } else if (_lsSs2Kind == 2 && _lsSs2Cmt >= 0 && _lsSs2Cmt < nBase) {   // fixed infusion: two phases
+        double savedR = ind->InfusionRate[_lsSs2Cmt], t = 0.0;
+        if (_lsSs2Dur > 0.0) { ind->InfusionRate[_lsSs2Cmt] = _lsSs2Rate;
+          rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSs2Dur, &lsSs2Rec, ssScr); t += _lsSs2Dur; }
+        if (_lsSs2Dur2 > 0.0) { ind->InfusionRate[_lsSs2Cmt] = _lsSs2Rate2;
+          rks_step_interval(ind, op, c_dydt, neq2, Tss, neqOde, nBase, y0.data(), t, t + _lsSs2Dur2, &lsSs2Rec, ssScr); }
+        ind->InfusionRate[_lsSs2Cmt] = savedR;
+      }
+    }
+    std::vector<size_t> ss2Mark(1, 1);               // any non-empty list: S2 is wanted
+    std::vector<double> Asc(eff, 0.0);
+    if (_lsSs2Kind == 3) {
+      lsIc2.build(cSub, ind, op, lsSs2Rec, fxOff, fpOff, eff, Asc, NULL, NULL, &lsSs2Rec, _lsSs2Y.data(),
+                  &ss2Mark, NULL, NULL, NULL, Tss, nBase, np, 0);
+    } else if (lsSs2Rec.nStep() > 0) {
+      lsIc2.build(cSub, ind, op, lsSs2Rec, fxOff, fpOff, eff, Asc, NULL, NULL, &lsSs2Rec, NULL,
+                  &ss2Mark, NULL, NULL, NULL, Tss, nBase, np, 0);
+    }
+  }
+
   // An observation record's place in the sweep: its segment, and the events at its time that no
   // segment start carries (evAt).
   struct lsObs { int seg; double t; std::vector<lsAdjEv> evAt; };
@@ -1198,6 +1255,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         applySsIc(wSeed, mu);
         return false;
       } else if (E.type == 5 || E.type == 6) { lsAdjJumpDf(E, lhs, wSeed.data(), mu.data()); }
+      else if (E.type == 10) { applySs2(wSeed, mu); }
     }
     return true;
   };
@@ -1481,6 +1539,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (dF) v += (E.type == 6 ? E.pre : 1.0) * E.amt * dF[E.cmt * np + p];
             YHS[IDX(1, E.cmt, p)] = v;
           }
+        }
+        else if (E.type == 10 && !lsS2.empty()) {
+          for (int c = 0; c < nBase; ++c) for (int p = 0; p < np; ++p) YHS[IDX(1, c, p)] += lsS2[(size_t)c * np + p];
         }
         else if (E.type == 0) {
           int c = E.cmt;
