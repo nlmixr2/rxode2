@@ -7512,6 +7512,7 @@ struct rk4s_rec {
   // flags and 3 + 3 cxNc dose-history values each.  The backward sweep evaluates every step with the snapshot
   // that step was integrated with, not the end-of-solve state.
   std::vector<size_t> cxStep; std::vector<double> cxOn, cxDose; int cxNb = 0, cxNc = 0; bool cxOff = false;
+  mutable std::vector<int> cxSvOn; mutable std::vector<double> cxSvD;   // the end state a snapshot scope puts back (sized once)
   int ni = 2;                // steady-state period: newind of the record whose ss solve it is
   double ssT = NA_REAL;      // ... and the forward's ss clock: that record's time and index, at which
   int ssIdx = -1;            // the ss solve reads the covariates (ind->ssTime, ind->idx)
@@ -8071,6 +8072,8 @@ static inline void rk4sDoseSet(rx_solving_options_ind *ind, int nc, const double
 // keep the record state when it changed since the last snapshot (called before the first record and after each one)
 static inline void rk4sCtxSnap(rk4s_rec &rec, rx_solving_options_ind *ind, int nBase, int nc) {
   if (ind->on == NULL || ind->tlastS == NULL) return;
+  if (rec.cxSvOn.size() != (size_t)nBase) rxMemResize(fixed, rec.cxSvOn, nBase);
+  if (rec.cxSvD.size() != 3 + 3 * (size_t)nc) rxMemResize(fixed, rec.cxSvD, 3 + 3 * (size_t)nc);
   std::vector<double> on(nBase), ds(3 + 3 * (size_t)nc);
   for (int i = 0; i < nBase; ++i) on[i] = ind->on[i] ? 1.0 : 0.0;
   rk4sDoseGet(ind, nc, ds.data());
@@ -8099,20 +8102,21 @@ static inline void rk4sZeroOffRows(const double *on, double *buf, int nBase, siz
 // Puts the record state step n was integrated with on ind for a scope (the end-of-solve state is restored on exit);
 // off: the on flags of that snapshot (NULL: every compartment on)
 struct rk4sCtxScope {
-  rx_solving_options_ind *ind; int nb, nc; std::vector<int> on0; std::vector<double> d0; const double *off = NULL; bool act = false;
-  rk4sCtxScope(const rk4s_rec *rec, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0) {
-    if (rec == NULL || rec->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
-    size_t k = std::upper_bound(rec->cxStep.begin(), rec->cxStep.end(), n) - rec->cxStep.begin();
+  rx_solving_options_ind *ind; int nb, nc; const rk4s_rec *rec = NULL; const double *off = NULL; bool act = false;
+  rk4sCtxScope(const rk4s_rec *rec_, size_t n, rx_solving_options_ind *ind_) : ind(ind_), nb(0), nc(0) {
+    if (rec_ == NULL || rec_->cxStep.empty() || ind->on == NULL || ind->tlastS == NULL) return;
+    if (rec_->cxSvOn.size() != (size_t)rec_->cxNb || rec_->cxSvD.size() != 3 + 3 * (size_t)rec_->cxNc) return;
+    size_t k = std::upper_bound(rec_->cxStep.begin(), rec_->cxStep.end(), n) - rec_->cxStep.begin();
     if (k == 0) k = 1;
     --k;
-    act = true; nb = rec->cxNb; nc = rec->cxNc;
-    on0.assign(ind->on, ind->on + nb);
-    d0.resize(3 + 3 * (size_t)nc); rk4sDoseGet(ind, nc, d0.data());
+    act = true; rec = rec_; nb = rec->cxNb; nc = rec->cxNc;
+    for (int i = 0; i < nb; ++i) rec->cxSvOn[i] = ind->on[i];
+    rk4sDoseGet(ind, nc, rec->cxSvD.data());
     const double *on = &rec->cxOn[k * nb];
     for (int i = 0; i < nb; ++i) { ind->on[i] = on[i] != 0.0; if (on[i] == 0.0) off = on; }
     rk4sDoseSet(ind, nc, &rec->cxDose[k * (3 + 3 * (size_t)nc)]);
   }
-  ~rk4sCtxScope() { if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = on0[i]; rk4sDoseSet(ind, nc, d0.data()); }
+  ~rk4sCtxScope() { if (!act) return; for (int i = 0; i < nb; ++i) ind->on[i] = rec->cxSvOn[i]; rk4sDoseSet(ind, nc, rec->cxSvD.data()); }
 };
 
 // Evaluate F_X (nBase x nBase) and F_p (nBase x np) at base-state vector `a` and
