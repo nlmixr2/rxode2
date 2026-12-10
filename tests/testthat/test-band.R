@@ -111,16 +111,18 @@ rxTest({
     .self <- function() {
       .Call("_rxode2_rxPeerSolveTest", rxModelVars(.m)$trans, 25L, PACKAGE = "rxode2")
     }
-    expect_null(rxSetModelBand(.m, FALSE))
-    .dense <- rxSolve(.m, .p, .ev, band = FALSE)
-    .denseInd <- .self()
-    # the installed model, solved outside rxSolve(), takes its registered band
-    expect_equal(rxSetModelBand(.m, c(2L, 1L)), c(2L, 1L, 25L))
-    .bandInd <- .self()
-    expect_equal(.bandInd[, 3:27], .denseInd[, 3:27], tolerance = 1e-4)
-    expect_lt(attr(.bandInd, "dadt"), attr(.denseInd, "dadt"))
-    # rxSolve(band = FALSE) keeps its model dense
-    expect_equal(rxSolve(.m, .p, .ev, band = FALSE)$counts$dadt, .dense$counts$dadt)
+    for (.method in c("liblsoda", "lsoda", "cvode")) {
+      expect_null(rxSetModelBand(.m, FALSE))
+      .dense <- rxSolve(.m, .p, .ev, band = FALSE, method = .method)
+      .denseInd <- .self()
+      # the installed model, solved outside rxSolve(), takes its registered band
+      expect_equal(rxSetModelBand(.m, c(2L, 1L)), c(2L, 1L, 25L))
+      .bandInd <- .self()
+      expect_equal(.bandInd[, 3:27], .denseInd[, 3:27], tolerance = 1e-4)
+      expect_lt(attr(.bandInd, "dadt"), attr(.denseInd, "dadt"))
+      # rxSolve(band = FALSE) keeps its model dense
+      expect_equal(rxSolve(.m, .p, .ev, band = FALSE, method = .method)$counts$dadt, .dense$counts$dadt)
+    }
     expect_null(rxSetModelBand(.m, FALSE))
     expect_error(rxSetModelBand(.m, "banded"))
   })
@@ -138,9 +140,12 @@ rxTest({
 
   test_that("a model's band is dropped with its library", {
     .m <- rxode2(.diffModel(22))
-    .lib <- rxModelVars(.m)$trans[["lib.name"]]
     expect_equal(rxSetModelBand(.m, TRUE), c(1L, 1L, 22L))
-    .n <- .Call(`_rxode2_rxBandModelDropLib`, "not_a_model_lib")
-    expect_equal(.Call(`_rxode2_rxBandModelDropLib`, .lib), .n - 1L)
+    .n <- .rxBandDropDll("not_a_model.so")
+    if (rxDynUnload(.m)) {
+      expect_equal(.rxBandDropDll("not_a_model.so"), .n - 1L)
+    }
+    rxSetModelBand(.m, TRUE)
+    expect_equal(.rxBandDropDll(rxDll(.m)), .n - 1L)
   })
 })

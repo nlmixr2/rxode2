@@ -7559,7 +7559,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   iwork[7] = op->MXORDN; // MXORDN
   iwork[8] = op->MXORDS;  // MXORDS
   // a banded Jacobian (rxControl(band=)): jt 5 with iwork(1:2) = ml, mu
-  if (dydt_lsoda == dydt_lsoda_dum ||
+  if (dydt_lsoda == dydt_lsoda_dum || dydt_lsoda == dydt_lsoda_dum_global ||
       (rxDydtLsodaSwap != NULL && dydt_lsoda == rxDydtLsodaSwap)) {
     jt = rxLsodaBandJt(jt, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork);
   }

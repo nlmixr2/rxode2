@@ -215,6 +215,16 @@ rxSetModelBand <- function(object, band = "auto") {
   invisible(.band)
 }
 
+#' Drop the bands (`rxSetModelBand()`) of the model in a dll before it is unloaded
+#'
+#' @param dll path of the dll; the model's library is named by its file
+#'   without the extension.
+#' @return how many models keep a band, invisibly
+#' @noRd
+.rxBandDropDll <- function(dll) {
+  invisible(.Call(`_rxode2_rxBandModelDropLib`, tools::file_path_sans_ext(basename(dll))))
+}
+
 #' Restore the Jacobian band
 #'
 #' @param band previous band from `.rxSetBand()`.

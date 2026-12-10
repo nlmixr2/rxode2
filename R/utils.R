@@ -860,7 +860,7 @@ rxUnloadAll <- function(set = TRUE) {
           .n <- .n + 1L
           # These are orphan models that should be unloaded
           # unload, after dropping its band (rxSetModelBand())
-          .Call(`_rxode2_rxBandModelDropLib`, .name)
+          .rxBandDropDll(.path)
           dyn.unload(.path)
           # and remove information
           .info <- .rxGetModelInfoFromDll(.path)
@@ -885,7 +885,8 @@ rxUnloadAll <- function(set = TRUE) {
       .orphans <- .orphans[-seq_len(.nKeep)]
 
       for (o in .orphans) {
-        # Remove the orphan DLLs
+        # Remove the orphan DLLs, after dropping their bands (rxSetModelBand())
+        .rxBandDropDll(o)
         dyn.unload(o)
         # and remove information
         .info <- .rxGetModelInfoFromDll(.path)
