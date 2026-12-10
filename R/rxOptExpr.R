@@ -900,6 +900,51 @@
   tryCatch(conditionMessage(r), error = function(e) paste0(class(r)[1], "[", length(r), "]"))
 }
 
+#' The error a chunk raises in a mirai daemon for R user functions it lacks
+#'
+#' @param fun names of the R user functions the daemon's parse did not find
+#' @return a condition of class `rxOptChunkUdfMissing`, carrying `fun`
+#' @noRd
+.rxOptChunkUdfMissing <- function(fun) {
+  structure(
+    class = c("rxOptChunkUdfMissing", "error", "condition"),
+    list(
+      message = sprintf("calls R user functions this process does not have: %s", paste(fun, collapse = ", ")),
+      call = NULL,
+      fun = fun
+    )
+  )
+}
+
+#' Optimize here the chunks a mirai daemon could not for want of R user functions
+#'
+#' Only a `.rxOptChunkUdfMissing()` result is optimized again.  Any other daemon
+#' failure (an error, a lost connection, a timeout) is left for the caller's
+#' check, which falls back to the whole model.
+#'
+#' @param res the chunk results collected from the daemons
+#' @param chunks,msg,expensive as for `.rxOptExprChunk()`
+#' @return `res`, with each such chunk replaced by its result here (or the error
+#'   it raised here)
+#' @noRd
+.rxOptChunkRedo <- function(res, chunks, msg, expensive = FALSE) {
+  .redo <- which(vapply(res, inherits, logical(1), what = "rxOptChunkUdfMissing"))
+  if (length(.redo) == 0L) {
+    return(res)
+  }
+  .fun <- unique(unlist(lapply(res[.redo], `[[`, "fun"), use.names = FALSE))
+  .malert(sprintf(
+    "%d of %d chunks call R user functions (%s) and are optimized in this session",
+    length(.redo),
+    length(res),
+    paste(.fun, collapse = ", ")
+  ))
+  for (.i in .redo) {
+    res[[.i]] <- tryCatch(.rxOptExprChunk(.i, chunks, msg, expensive = expensive), error = function(e) e)
+  }
+  res
+}
+
 .rxOptExprChunk <- function(
   i,
   chunks,
@@ -917,6 +962,11 @@
   if (!is.null(udf)) {
     .savedUdf <- .udfRegLoad(udf)
     on.exit(.udfRegRestore(.savedUdf), add = TRUE)
+    # R user functions are not sent: they live in the caller's session.  Note
+    # the ones this parse cannot find, so the caller can tell that failure from
+    # any other.
+    .udfEnv$notFound <- character(0)
+    on.exit(.udfEnv$notFound <- NULL, add = TRUE)
   }
   .oldImpure <- .rxImpureEnv$names
   .rxImpureEnv$names <- impure
@@ -925,7 +975,16 @@
   .rxOptEnv$.depth <- depth
   on.exit(.rxOptEnv$.depth <- .oldDepth, add = TRUE)
   .txt <- paste(chunks[[i]], collapse = "\n")
-  .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive))
+  .o <- tryCatch(
+    suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive)),
+    error = function(e) e
+  )
+  if (inherits(.o, "error")) {
+    if (length(.udfEnv$notFound) > 0L) {
+      stop(.rxOptChunkUdfMissing(unique(.udfEnv$notFound)))
+    }
+    stop(.o)
+  }
   # whole identifiers only; `.` is part of a name, as in .rxOptPrefixUsed()
   .b <- function(re) paste0("(?<![A-Za-z0-9_.])", re, "(?![A-Za-z0-9_.])")
   .re <- .b("rx_expr_(cse_)*[0-9]+")
@@ -1061,7 +1120,11 @@
           seq_len(.nChunks),
           function(.i, .chunks, .msg, .optOne, .impure, .expensive, .depth, .udf) {
             library(rxode2)
-            .optOne(.i, .chunks, .msg, .impure, .expensive, .depth, .udf)
+            # returned rather than raised, so it keeps its class and its names
+            tryCatch(
+              .optOne(.i, .chunks, .msg, .impure, .expensive, .depth, .udf),
+              rxOptChunkUdfMissing = function(e) e
+            )
           },
           .args = list(
             .chunks = .chunks,
@@ -1075,22 +1138,15 @@
         )
         # A chunk that failed in a daemon comes back as an error object rather than
         # throwing, so it reaches the check below as a value like any other.
-        .daemonRes <- lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][])
         # An R user function exists only in this session, so a daemon cannot parse a
-        # chunk that calls one.  Such a chunk is optimized here, as the serial route
-        # does; one that fails here as well is left to the check below.
-        for (.i in which(vapply(.daemonRes, .rxOptChunkFailed, logical(1)))) {
-          .malert(sprintf(
-            "chunk %d optimized in this session; its mirai daemon could not: %s",
-            .i,
-            .rxOptChunkWhy(.daemonRes[[.i]])
-          ))
-          .daemonRes[[.i]] <- tryCatch(
-            .rxOptExprChunk(.i, .chunks, msg, expensive = expensive),
-            error = function(e) e
-          )
-        }
-        .daemonRes
+        # chunk that calls one; such a chunk is optimized here, as the serial route
+        # does.  Every other daemon failure is left to the check below.
+        .rxOptChunkRedo(
+          lapply(seq_len(.nChunks), function(.i) .tasks[[.i]][]),
+          .chunks,
+          msg,
+          expensive = expensive
+        )
       } else {
         lapply(seq_len(.nChunks), function(.i) {
           tryCatch(.rxOptExprChunk(.i, .chunks, msg, expensive = expensive), error = function(e) e)

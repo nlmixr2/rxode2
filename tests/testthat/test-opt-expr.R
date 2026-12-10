@@ -500,13 +500,56 @@ rxTest({
       .m <- .chunkCallModel("frpar1887(exp(THETA[1]+ETA[1]))")
       .seq <- suppressMessages(rxOptExpr(.m, "model", chunkLines = 40L, parallel = 1L))
       expect_true(grepl("rx_expr_c[0-9]+_", .seq))
-      expect_message(
-        .par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L),
-        "optimized in this session"
-      )
+      .msgs <- capture_messages(.par <- rxOptExpr(.m, "model", chunkLines = 40L, parallel = 2L))
+      # one message for the call, naming the function; every chunk calls it
+      .redo <- grep("optimized in this session", .msgs, value = TRUE)
+      expect_length(.redo, 1L)
+      expect_match(.redo, "([0-9]+) of \\1 chunks call R user functions \\(frpar1887\\)", perl = TRUE)
+      expect_false(any(grepl("fell back", .msgs)))
       expect_identical(.par, .seq)
       expect_equal(sum(mirai::status()$connections), 0L)
     })
+  })
+
+  test_that("a chunk raises a classed error only for the user functions a daemon lacks", {
+    # udf = (a registry) is what a mirai daemon is given; it turns the recording on
+    .unknown <- list("a=frnope1887(THETA[1])\nd/dt(x)=-a*x")
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .unknown, "model", udf = list()), error = function(e) e))
+    expect_s3_class(.e, "rxOptChunkUdfMissing")
+    expect_identical(.e$fun, "frnope1887")
+    expect_null(.udfEnv$notFound)
+    # any other parse error is raised as it is
+    .bad <- list("d/dt(x)=-k*x\ny = = 3 +")
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .bad, "model", udf = list()), error = function(e) e))
+    expect_s3_class(.e, "error")
+    expect_false(inherits(.e, "rxOptChunkUdfMissing"))
+    expect_null(.udfEnv$notFound)
+    # in this session (udf = NULL) nothing is recorded or reclassed
+    capture.output(.e <- tryCatch(.rxOptExprChunk(1L, .unknown, "model"), error = function(e) e))
+    expect_false(inherits(.e, "rxOptChunkUdfMissing"))
+    expect_null(.udfEnv$notFound)
+  })
+
+  test_that("only chunks that lacked R user functions are optimized again in this session", {
+    .m <- .chunkModel(150L)
+    .ch <- .rxBalancedChunks(
+      strsplit(.rxDisguiseCmt(.m), "\n", fixed = TRUE)[[1]],
+      mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
+    )[1:3]
+    # an error raised in the daemon, and a lost connection (mirai errorValue 19)
+    .err <- structure("boom", class = c("miraiError", "errorValue", "try-error"))
+    .lost <- structure(19L, class = "errorValue")
+    .msgs <- capture_messages(
+      .out <- .rxOptChunkRedo(list(.rxOptChunkUdfMissing("frx1887"), .err, .lost), .ch, "model")
+    )
+    expect_identical(.out[[1]], .rxOptExprChunk(1L, .ch, "model"))
+    expect_identical(.out[[2]], .err)
+    expect_identical(.out[[3]], .lost)
+    expect_length(.msgs, 1L)
+    expect_match(.msgs, "1 of 3 chunks call R user functions (frx1887) and are optimized in this session", fixed = TRUE)
+    # with nothing to redo there is no message and no change
+    expect_no_message(.out <- .rxOptChunkRedo(list("x=1", .err), .ch, "model"))
+    expect_identical(.out, list("x=1", .err))
   })
 
   test_that("too few chunks do not pay for a daemon pool", {
