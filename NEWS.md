@@ -601,14 +601,6 @@
   `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
   the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
   line rather than its final one.
-- A model with an initial condition (`x(0) <- ...`) and a compartment declared
-  only by `cmt()` (a model with an observable endpoint, such as
-  `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
-  the end of a subject's states when it sets the initial conditions.  The
-  write landed on the first state of the previous subject's first record:
-  under `cores > 1` it could remove that subject's dose at `t = 0` (the
-  concentration was then 0 throughout), and on one core it changed that
-  record's state in the output.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
   composite) gave a subject's second `ss = 2` dose the first dose's
@@ -1226,6 +1218,14 @@
 
 ### Solving
 
+- A model with an initial condition (`x(0) <- ...`) and a compartment declared
+  only by `cmt()` (a model with an observable endpoint, such as
+  `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
+  the end of a subject's states when it sets the initial conditions.  The
+  write landed on the first state of the previous subject's first record:
+  under `cores > 1` it could remove that subject's dose at `t = 0` (the
+  concentration was then 0 throughout), and on one core it changed that
+  record's state in the output.
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,
