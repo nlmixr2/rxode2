@@ -41,3 +41,22 @@ test_that("in-model condition on a linCmt() amount agrees between dop853 and lib
   expect_equal(got$cp, ref$cp, tolerance = 1e-6)
   expect_equal(got$eff, ref$eff, tolerance = 1e-6)
 })
+
+test_that("an analytic Jacobian that reads a linCmt() amount gets the full state vector", {
+  # calc_jac() read the linCmt amount past the end of the implicit steppers'
+  # ODE-length vector, a wrong Jacobian that cost accuracy and steps.
+  mod <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- -k * central * eff + kin
+    df(eff)/dy(eff) <- -k * central
+  })
+  e <- et(amt = 100, time = 0) |>
+    et(amt = 50, time = 18) |>
+    et(seq(0, 24, by = 1))
+  p <- c(ka = 0.5, cl = 1, v = 10, k = 0.05, kin = 1)
+  ref <- rxSolve(mod, p, e, method = "dop853", atol = 1e-10, rtol = 1e-10)
+  for (meth in c("ros4", "ros6", "ros54p")) {
+    got <- rxSolve(mod, p, e, method = meth, atol = 1e-8, rtol = 1e-8)
+    expect_equal(got$eff, ref$eff, tolerance = 1e-8, info = meth)
+  }
+})
