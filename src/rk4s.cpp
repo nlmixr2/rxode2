@@ -8188,6 +8188,13 @@ static inline bool ros_reject(rx_solving_options_ind *ind, rk4s_rec *rec, size_t
   return true;
 }
 
+// Copy the step's start state into the trial and rollback vectors (and the delay history's start)
+static inline void ros_step_start(rx_solving_options_ind *ind, int nAll, const double *yp, std::vector<double> &yold,
+                                  std::vector<double> &ytry, std::vector<double> &y0h) {
+  for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
+  if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+}
+
 // error-controlled steps: the last stage vector is the embedded error (Rodas); the step size carries across
 // intervals like the explicit adaptive driver's
 static inline void ros_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op,
@@ -8208,8 +8215,7 @@ static inline void ros_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving
     hTrunc = 0.0; double cdt = dta;
     if (radau_before(xout, t + cdt, sign)) { hTrunc = fabs(cdt); cdt = xout - t; }
     const size_t nJ = rec->J.size(), nA = rec->a.size(), nK = rec->k.size();
-    for (int m = 0; m < nAll; ++m) { yold[m] = yp[m]; ytry[m] = yp[m]; }
-    if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
+    ros_step_start(ind, nAll, yp, yold, ytry, y0h);
     ros_step_record(dydt, neq, T, cSub, fxOff, nAll, nBase, nRec, t, cdt, ytry.data(), ind, scratch.data(), piv.data(), W.data(), rec, ft);
     if (ind->err != 0 || ind->rc[0] != 0) break;
     const double *gl = scratch.data() + (size_t)(s - 1) * nBase;   // last stage vector
