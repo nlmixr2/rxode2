@@ -276,7 +276,7 @@ rxTest({
   })
 
   test_that("pairs$all with several sets and output seeds when a dose modifier reads a direction", {
-    # f(depot) reads eka: no pair rows (NA); the seeds of two sets fill the driver's buffers without overrunning
+    # f(depot) reads eka: the pair rows carry the dose's terms; two sets fill the driver's buffers without overrunning
     .eta <- c("eka", "ecl")
     .out <- c(o1 = "log(1 + central^2)*exp(ecl)")
     .zf <- paste0(.zm(), "\nf(depot) = exp(eka)")
@@ -318,11 +318,26 @@ rxTest({
     )
     .r <- .run(FALSE)
     expect_equal(.r$grad, .r0$grad)
-    expect_true(all(is.na(unlist(.r$pairK))))
-    # the seeds were to give the sets' covers: without them the gradient is not returned
+    expect_true(all(is.finite(unlist(.r$pairK))))
+    # with the seeds as the sets' covers: gradient and Hessian of sum(seed * o1) in (eka, ecl), against differences
     .rc <- .run(TRUE)
-    expect_equal(.rc$ok, 0L)
-    expect_true(all(is.na(unlist(.rc$grad))))
+    expect_equal(.rc$ok, 1L)
+    .obj <- function(e, k) {
+      .q <- .p
+      .q[.eta] <- e
+      .z <- as.data.frame(rxSolve(.m, .q, .ev, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
+      sum(.sd[[k]][, 1] * log(1 + .z$central^2) * exp(.q[["ecl"]]))
+    }
+    .d <- function(g, h = 0.01) (8 * (g(h) - g(-h)) - g(2 * h) + g(-2 * h)) / (12 * h)
+    .u <- diag(2)
+    .g1 <- function(e, a, k) .d(function(h) .obj(e + h * .u[a, ], k))
+    for (.k in 1:2) {
+      .e <- .p[.eta]
+      .g <- vapply(1:2, function(a) .g1(.e, a, .k), 0)
+      .h <- mapply(function(a, b) .d(function(h) .g1(.e + h * .u[b, ], a, .k)), c(1, 1, 2), c(1, 2, 2))
+      expect_equal(.rc$grad[[1]][[.k]][1:2], .g, tolerance = 1e-6)
+      expect_equal(as.vector(.rc$pairK[[1]][[.k]]), .h, tolerance = 1e-5)
+    }
     # a `val` shorter than the Jacobian's entries stops before the engine reads past it
     .jb <- .jac(.m, .x)
     .jb$val <- .jb$val[1L]
