@@ -70,6 +70,8 @@ ss-anderson
 # GPU solving (device integrators, CPU build on CI)
 gpu-solve
 mem-alloc-tags
+# source scan: no &v[n] range ends (abort under _GLIBCXX_ASSERTIONS, never seen at -O2)
+vector-end-pointer
 # addl repeats past the last record
 addl-drop-past-obs
 # Threshold crossings (crossTime()/crossValue())
