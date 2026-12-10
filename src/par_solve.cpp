@@ -10137,7 +10137,13 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
     // so the linCmt fast path is not the right dispatch.
     rx_solving_options_ind *_ind = &(rx->subjects[cid]);
     int _eff = rxEffNeq(_ind, op);
-    if (_eff == op->neq && op->neq == op->numLinSens + op->numLin + op->numLinCarry) {
+    // The carry states come last, so an override that drops them leaves a model
+    // that is still pure linCmt() (nlmixr2est's nlm pred solve beside a
+    // carrying gradient model).  Sent to the ODE branch its neqOde would be
+    // negative and the solver would fail inside the parallel loop.
+    const int _linStates = op->numLinSens + op->numLin;
+    if ((_eff == op->neq && op->neq == _linStates + op->numLinCarry) ||
+        (op->numLinCarry > 0 && _eff > 0 && _eff == _linStates)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
