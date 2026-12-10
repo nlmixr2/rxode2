@@ -21,6 +21,7 @@ struct lsoda_opt_t {
 	int itask;
 	double *rtol;
 	double *atol;
+	int blockSens; /* block iteration matrix for forward-sensitivity layouts (prja.c) */
 };
 
 typedef int (*_lsoda_f) (double, double *, double *, void *);
