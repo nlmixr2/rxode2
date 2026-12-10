@@ -35,6 +35,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 		y[i] = _rxC(yh)[1][i];
 	(*ctx->function) (_rxC(tn), y + 1, _rxC(savf) + 1, ctx->data);
 	_rxC(nfe)++;
+	if (ctx->common->adjIter) ctx->common->adjIter(ctx, y, 0);
 /*
    If indicated, the matrix P = I - _rxC(h) * _rxC(el)[1] * J is reevaluated and
    preprocessed before starting the corrector iteration.  _rxC(ipup) is set
@@ -43,6 +44,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 	while (1) {
 		if (*m == 0) {
 			if (_rxC(ipup) > 0) {
+				if (ctx->common->adjPrja) ctx->common->adjPrja(ctx, y);
 				int ierpj = prja(ctx, y);
 				_rxC(jcur) = 1;
 				_rxC(ipup) = 0;
@@ -131,6 +133,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 				y[i] = _rxC(yh)[1][i];
 			(*ctx->function) (_rxC(tn), y + 1, _rxC(savf) + 1, ctx->data);
 			_rxC(nfe)++;
+			if (ctx->common->adjIter) ctx->common->adjIter(ctx, y, 0);
 		}
 /*
    Iterate corrector.
@@ -139,6 +142,7 @@ int correction(struct lsoda_context_t * ctx, double *y, double pnorm, double *de
 			*delp = *del;
 			(*ctx->function) (_rxC(tn), y + 1, _rxC(savf) + 1, ctx->data);
 			_rxC(nfe)++;
+			if (ctx->common->adjIter) ctx->common->adjIter(ctx, y, *m);
 		}
 	}			/* end while   */
 	return 0;

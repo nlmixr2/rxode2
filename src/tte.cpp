@@ -4,8 +4,10 @@
 #include "rxomp.h"
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <vector>
 #include "../inst/include/rxode2.h"
+#include "../inst/include/rxMemAlloc.h"
 #include "tte.h"
 #include "tteState.h"
 
@@ -15,6 +17,20 @@ static std::vector<rxTteEndpoint> _rxTteEps;
 static uint64_t _rxTteSeed = 0;
 static std::vector<rxTteState> _rxTteSt;
 static uint32_t _rxTteNsub = 0;
+
+// A subject's records, which the simulation re-times and re-flags in place.
+// The simulated studies of one subject share the data subject's arrays, so
+// each simulated subject solves on its own working copy, restored from the
+// untouched records kept at its first solve.  A subject owning its arrays
+// (indOwnAlloc, freed by rxode2) is restored in place instead.  The copies
+// outlive the solve (the output reads them) and are released by the next
+// tte() configuration.
+struct rxTteRecords {
+  bool kept = false;
+  std::vector<double> dv0, at0, dv, at;
+  std::vector<int> evid0, evid;
+};
+static std::vector<rxTteRecords> _rxTteRec;
 
 extern "C" int rxTteN(void) {
   return (int)_rxTteEps.size();
@@ -56,7 +72,35 @@ static void rxTteAlloc(rx_solve *rx) {
   if (n == 0) n = rx->nsub;
   if (_rxTteNsub == n && _rxTteSt.size() == (size_t)n * _rxTteEps.size()) return;
   _rxTteSt.assign((size_t)n * _rxTteEps.size(), rxTteState());
+  rxMemAssign(tteRecords, _rxTteRec, n, rxTteRecords());
   _rxTteNsub = n;
+}
+
+// Point the subject at its own copy of the records (a re-solve restarts
+// from the originals)
+static void rxTteOwnRecords(rx_solving_options_ind *ind, int subj) {
+  if (subj < 0 || (size_t)subj >= _rxTteRec.size()) return;
+  rxTteRecords &r = _rxTteRec[subj];
+  int n = ind->n_all_times;
+  if (!r.kept) {
+    rxMemAssign(tteRecords, r.dv0, ind->dv, ind->dv + n);
+    rxMemAssign(tteRecords, r.at0, ind->all_times, ind->all_times + n);
+    rxMemAssign(tteRecords, r.evid0, ind->evid, ind->evid + n);
+    r.kept = true;
+  }
+  r.dv = r.dv0;
+  ind->dv = r.dv.data();
+  if (ind->indOwnAlloc) {
+    std::copy(r.at0.begin(), r.at0.end(), ind->all_times);
+    std::copy(r.evid0.begin(), r.evid0.end(), ind->evid);
+    return;
+  }
+  r.at = r.at0;
+  r.evid = r.evid0;
+  // getEvidP1() reads one guard element past the last record
+  r.evid.push_back(0);
+  ind->all_times = r.at.data();
+  ind->evid = r.evid.data();
 }
 
 static void rxTteReset(rxTteState *st, int subj, int k) {
@@ -71,7 +115,7 @@ static void rxTteReset(rxTteState *st, int subj, int k) {
 // Widen an endpoint's observation window to cover record r
 static void rxTteWindowRecord(rx_solving_options_ind *ind, int subj, int r) {
   int k;
-  int role = rxTteRole(ind->dv[r], &k);
+  int role = rxTteRoleAt(ind, r, &k);
   rxTteState *st = role == 0 ? NULL : rxTteGet(subj, k);
   if (st == NULL || role == RXTTE_EVENT || role == RXTTE_USED ||
       role == RXTTE_DATA) return;
@@ -81,6 +125,16 @@ static void rxTteWindowRecord(rx_solving_options_ind *ind, int subj, int r) {
   } else if (ISNA(st->end) || t > st->end) {
     st->end = t;
   }
+}
+
+// Before the subject is initialized (and its records sorted): its own copy
+// of the records, restored to the originals
+void rxTteSubjectRecords(rx_solving_options_ind *ind, int subj) {
+  if (_rxTteEps.empty()) return;
+  rx_solve *rx = getRxSolve2_();
+#pragma omp critical(rxTteAllocCrit)
+  rxTteAlloc(rx);
+  rxTteOwnRecords(ind, subj);
 }
 
 void rxTteSubjectInit(rx_solving_options_ind *ind, int subj) {
@@ -118,7 +172,7 @@ void rxTteSetDone(int subj, int k) {
 void rxTteSubjectFinish(rx_solving_options_ind *ind) {
   for (int r = 0; r < ind->n_all_times; r++) {
     int k;
-    int role = rxTteRole(ind->dv[r], &k);
+    int role = rxTteRoleAt(ind, r, &k);
     if (role == RXTTE_FREE || role == RXTTE_USED || role == RXTTE_DATA ||
         role == RXTTE_ORIGIN) ind->evid[r] = 9;
   }
@@ -139,6 +193,7 @@ extern "C" SEXP _rxode2_rxTteSetup(SEXP cfg) {
   _rxTteEps.clear();
   _rxTteSt.clear();
   _rxTteNsub = 0;
+  if (!Rf_isNull(cfg)) _rxTteRec.clear();
   // the added tte() records carry no covariates
   rxSetNaCovNoValue(!Rf_isNull(cfg));
   if (Rf_isNull(cfg)) return R_NilValue;

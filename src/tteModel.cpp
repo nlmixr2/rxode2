@@ -13,7 +13,7 @@ static double rxTteRowSim(int cSub, int k) {
   rx_solving_options_ind *ind = &(rx->subjects[cSub]);
   if (ind->idx < 0 || ind->idx >= ind->n_all_times) return 0.0;
   int kk;
-  int role = rxTteRole(ind->dv[ind->ix[ind->idx]], &kk);
+  int role = rxTteRoleAt(ind, ind->ix[ind->idx], &kk);
   return (kk == k && role == RXTTE_EVENT) ? 1.0 : 0.0;
 }
 
