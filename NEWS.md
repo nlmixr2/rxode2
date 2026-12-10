@@ -586,6 +586,7 @@
 
 ## Bug fixes
 
+- A pure `linCmt()` model solved per subject under a narrower state count that leaves out its carry states (the `linCmt()` sensitivity carry beside a plain prediction model, as in nlmixr2est's `est = "nlm"` with `linCmtSensCarry`) now takes the closed-form solve.  It was sent to the ODE solver with a negative state count, which stopped the fit with "not enough memory for lsoda context" and, raised inside a multi-threaded solve, crashed R with a segfault.
 - The `liblsodaadj` gradient with respect to a modeled `alag()` is now exact when the dose goes into a compartment with nonlinear elimination: the jump of the state with the lag is `f(x-) - f(x+)` (before: `J(x+) * (x- - x+)`, right only for a right-hand side linear in the state), also in the self-check replay.
 - `rxPrune()` now tests an `if`/`ifelse()` condition that is not already 0/1
   (eg `if (DOSE)`, or `if (SEX)` with `SEX = 2`) as `(cond)!=0`, as C does.  The
