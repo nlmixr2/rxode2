@@ -88,9 +88,17 @@ struct rk4s_doseBlocks {
     }
     ind->_newind = ni0;
   }
+  // both: the blocks at the first step's time, and of the doses that land later at their own time
+  template <class R>
+  void fill(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, double t, double *A,
+            const std::vector<rk4s_dose> &doses, int dfOff, int len, const R &rec) {
+    fill(cSub, ind, op, t, A, doses, dfOff, len);
+    fillAt(cSub, ind, op, t, A, doses, dfOff, len, rec);
+  }
   const double *F(const rk4s_dose &d) const {
     if (!dFat.empty()) {
-      std::map<std::pair<size_t, int>, std::vector<double> >::const_iterator it = dFat.find(std::make_pair(d.step, d.ni == 1 ? 1 : 2));
+      const std::pair<size_t, int> key(d.step, d.ni == 1 ? 1 : 2);
+      std::map<std::pair<size_t, int>, std::vector<double> >::const_iterator it = dFat.find(key);
       if (it != dFat.end()) return it->second.data();
     }
     return dF[d.ni == 1 ? 0 : 1].data();
@@ -8848,8 +8856,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
                      &Ftx[n*nfx], &Ftp[n*nfp], ftWork);
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
-  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np);
-  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np, rec);
+  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, nBase*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -8939,8 +8946,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
     luFactor(Mn, sn, &pivf[nn*sn]);
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
-  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
-  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
+  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -9018,8 +9024,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     }
   }
   rk4s_doseBlocks db;   // dF/dtheta + modeled-alag transversality blocks
-  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np);
-  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
+  db.fill(cSub, ind, op, rec.t0.empty()?0.0:rec.t0[0], Ascratch.data(), doses, dfOff, n*np, rec);
   rxAdjVec dx0V;                                           // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, rec.t0.empty() ? 0.0 : rec.t0[0], eff, n, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
@@ -9187,8 +9192,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // dF/dtheta and dlag/dtheta blocks (param-only), used for the additive-bolus
   // dose-parameter jump and the modeled-alag dose-time jump transposes.
   rk4s_doseBlocks db;
-  db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np);
-  db.fillAt(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np, rec);
+  db.fill(cSub, ind, op, rec.t0.empty() ? 0.0 : rec.t0[0], Ascratch.data(), doses, dfOff, nBase * np, rec);
   rxAdjVec lagDfV = rk4sLagDf(ind, cSub, eff, nBase, np, doses, db.lag(), nStep, rec.t0,
                               [&](size_t n) { return &rec.a[(n * sN) * nBase]; });
   const double *lagDf = lagDfV.empty() ? NULL : lagDfV.data();
@@ -9390,6 +9394,24 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   rk4sObsSweeps(op, ind, cSub, nStep, nBase, np, sensOff, boundary, dde, doses, stepTranspose, seedJ, interior, fin);
 }
 
+
+// One steady-state record (ss2Rec) serves every ss = 2 event of a subject, so a second regimen (another dose, interval,
+// compartment or infusion) would get the first one's steady-state sensitivity.  Is the present event one of another
+// regimen than `first` (empty: this is the first, which is kept there)?
+static bool rk4sSs2Other(std::vector<double> &first, int pendIi, double ii, int cmt, double amt) {
+  if (!_adjSS2) return false;
+  std::vector<double> key;
+  if (pendIi) key = {0.0, ii, (double)cmt, amt};
+  else key = {(double)_adjSSinfKind, (double)_adjSSinfCmt, _adjSSinfDur, _adjSSinfDur2, _adjSSinfRate, _adjSSinfRate2};
+  if (first.empty()) first = key;
+  return key != first;
+}
+// ... then the subject is refused: no gradient instead of a wrong one
+static void rk4sSs2Fail(rx_solving_options_ind *ind, int &badSolve) {
+  rxSolverFail(ind);
+  if (ind->rc[0] == 0) ind->rc[0] = -2020;
+  badSolve = 1;
+}
 
 extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neq,
                            t_dydt c_dydt, t_update_inis u_inis) {
@@ -9687,15 +9709,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           ss1Steps.resize(_w); ss1Evs.resize(_w);
           ssActive = false; ssInf = false; ssCont = false;
         }
-        // one ss2Rec/S2 serves every ss = 2 event, so a second regimen (another dose, interval, compartment, infusion or added
-        // state) would get the first one's steady-state sensitivity: refuse it instead of returning a wrong gradient
-        if (_adjSS2) {
-          std::vector<double> key;
-          if (_ss2PendIi) key = {0.0, _ss2Ii, (double)_ss2Cmt, _ss2Amt};
-          else key = {(double)_adjSSinfKind, (double)_adjSSinfCmt, _adjSSinfDur, _adjSSinfDur2, _adjSSinfRate, _adjSSinfRate2};
-          if (!ss2Active) ss2Key = key;
-          else if (key != ss2Key) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }
-        }
+        if (rk4sSs2Other(ss2Key, _ss2PendIi, _ss2Ii, _ss2Cmt, _ss2Amt)) rk4sSs2Fail(ind, localBadSolve);
         if (_adjSS2 && (_ss2PendIi || _adjSSinfKind == 1)) {
           if (!ss2Active) {
             ss2Active = true; ss2Peak.assign(_adjSS2peak.begin(), _adjSS2peak.end());
