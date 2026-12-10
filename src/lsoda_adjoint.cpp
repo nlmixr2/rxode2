@@ -930,22 +930,27 @@ static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt
 }
 
 
-// Does a later ss dose add another regimen than the first one's (dose, interval, compartment, lag, infusion; two ss = 2
-// doses also the added steady state of the model states)?  One steady-state record serves the whole subject, so a
-// differing one would take the first regimen's sensitivity.  (Two ss = 1 doses are not compared: the later one
-// replaces the state.)
-static bool lsSs2Differs(int nBase) {
-  if (_lsSsAll.empty()) return false;
+// The regimen of one ss dose: kind, compartments, interval, infusion, amount, lag
+static std::vector<double> lsSsRegimen(const lsSsSnap &S) {
+  return {(double)S.kind, (double)S.cmt, (double)S.dcmt, S.bolusIi, S.dur, S.dur2, S.rate, S.rate2, S.amt, S.lag};
+}
+// ... and whether the steady states of the model states two ss = 2 doses add differ
+static bool lsSsStateDiffers(const lsSsSnap &S, const lsSsSnap &F, int nBase) {
+  const int n = std::min(nBase, (int)std::min(S.y.size(), F.y.size()));
+  for (int j = 0; j < n; ++j) if (fabs(S.y[j] - F.y[j]) > 1e-9 * (1.0 + fabs(F.y[j]))) return true;
+  return false;
+}
+// Does a later ss dose add another regimen than the first one's?  One steady-state record serves the whole subject's
+// parameter quadratures (np > 0; the costates and the pair rows keep one per dose), so a differing one would take the
+// first regimen's sensitivity.  (Two ss = 1 doses are not compared: the later one replaces the state.)
+static bool lsSs2Differs(int nBase, int np) {
+  if (_lsSsAll.empty() || np == 0) return false;
   const lsSsSnap &F = _lsSsAll[0];
+  const std::vector<double> first = lsSsRegimen(F);
   for (size_t q = 1; q < _lsSsAll.size(); ++q) {
     const lsSsSnap &S = _lsSsAll[q];
     if (!S.ss2 && !F.ss2) continue;
-    bool d = S.kind != F.kind || S.cmt != F.cmt || S.dcmt != F.dcmt || S.bolusIi != F.bolusIi || S.dur != F.dur ||
-      S.dur2 != F.dur2 || S.rate != F.rate || S.rate2 != F.rate2 || S.amt != F.amt || S.lag != F.lag;
-    if (S.ss2 && F.ss2)
-      for (int j = 0; !d && j < nBase && j < (int)S.y.size() && j < (int)F.y.size(); ++j)
-        d = fabs(S.y[j] - F.y[j]) > 1e-9 * (1.0 + fabs(F.y[j]));
-    if (d) return true;
+    if (lsSsRegimen(S) != first || (S.ss2 && F.ss2 && lsSsStateDiffers(S, F, nBase))) return true;
   }
   return false;
 }
@@ -1365,7 +1370,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
                "a steady-state dose needs the expansion's Jacobian lhs (jac = TRUE)");
     return;
   }
-  if (lsSs2Differs(nBase)) {
+  if (lsSs2Differs(nBase, np)) {
     rk4sRefuse(op, ind, nBase, np, sensOff,
                "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported");
     return;
