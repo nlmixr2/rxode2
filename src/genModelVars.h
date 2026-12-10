@@ -465,12 +465,13 @@ static inline void populateStateVectors(SEXP state, SEXP sens, SEXP normState, i
 // solved without the inductive iteration it needs.  fdep[] is the same for each
 // compartment's forcing.
 // A compartment is state dependent by definition; 2 marks the state itself so
-// indLinStmtTarget() can refuse to overwrite it.
+// indLinStmtTarget() can refuse to overwrite it.  A cmt() of an assigned
+// variable (idu 0, see mexpMarkStates()) is not a state: its assignment decides.
 static inline void indLinSeedStateDep(int *dep) {
   for (int i = 0; i < NV; ++i) {
     dep[i] = 0;
     for (int d = 0; d < tb.de.n; ++d) {
-      if (!strcmp(tb.ss.line[i], tb.de.line[d])) {
+      if (tb.idu[d] == 1 && !strcmp(tb.ss.line[i], tb.de.line[d])) {
         dep[i] = 2;
         break;
       }

@@ -1580,4 +1580,63 @@ rxTest({
       expect_equal(s$y, s$central / 100, tolerance = 1e-12)
     }
   })
+
+  test_that("matExp(): a user compartment whose name starts with rx is not exempt", {
+    .head <- "matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\n"
+    m <- rxode2(paste0(.head, "rxn = central/v\ncmt(rxn)"))
+    expect_identical(rxModelVars(m)$state, c("depot", "central"))
+    expect_identical(rxModelVars(m)$stateExtra, "rxn")
+    .out <- capture.output(expect_error(
+      rxode2(paste0(.head, "cmt(rxn)\nrxn = central/v\nk_central_rxn = ka")),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "cannot assign state variable rxn;", fixed = TRUE)
+  })
+
+  test_that("matExp(): a rate constant may read a cmt() of a state-free assigned variable", {
+    # the ODE twin accepts it; the extra is not a state, so it does not make the
+    # rate constant state dependent (a literal constant reads NA through cmt()
+    # here, as in an ODE model, until #2278)
+    m <- rxode2("matExp()\ncmt(depot)\ncmt(central)\nscale = 2*v\ncmt(scale)\nk_depot_central = ka*scale")
+    expect_identical(rxModelVars(m)$stateExtra, "scale")
+    s <- as.data.frame(rxSolve(
+      m,
+      c(ka = 0.5, v = 1),
+      et(amt = 100, cmt = "depot") |> et(c(0, 1, 2)),
+      method = "indLin"
+    ))
+    expect_equal(s$depot, 100 * exp(-c(0, 1, 2)), tolerance = 1e-8)
+    expect_equal(s$scale, rep(2, 3))
+    # an extra that reads a state still makes the rate constant state dependent
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\ncp = central/v\ncmt(cp)\nk_depot_central = ka*cp"),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+  })
+
+  test_that("matExp(): two cmt() of assigned variables are both extras", {
+    m <- rxode2(
+      "matExp()\ncmt(depot)\ncmt(cp)\ncmt(central)\ncmt(ce)\nk_depot_central = ka\nk_central_output = cl/v\ncp = central/v\nce = 2*cp"
+    )
+    expect_setequal(rxModelVars(m)$state, c("depot", "central", "output"))
+    expect_identical(rxModelVars(m)$stateExtra, c("cp", "ce"))
+    p <- c(ka = 0.5, cl = 10, v = 50)
+    s <- as.data.frame(rxSolve(m, p, et(amt = 100, cmt = "depot") |> et(c(0, 1, 4)), method = "indLin"))
+    expect_equal(s$cp, s$central / 50, tolerance = 1e-12)
+    expect_equal(s$ce, 2 * s$cp, tolerance = 1e-12)
+    expect_equal(s$depot, 100 * exp(-0.5 * c(0, 1, 4)), tolerance = 1e-8)
+  })
+
+  test_that("matExp(): a rate constant cannot name a reserved variable", {
+    .out <- capture.output(expect_error(
+      rxode2("matExp()\ncmt(depot)\ncmt(central)\nk_depot_central = ka\nk_depot_time = ka"),
+      "syntax errors"
+    ))
+    expect_match(
+      paste(.out, collapse = "\n"),
+      "'time' is a reserved variable and cannot be a compartment",
+      fixed = TRUE
+    )
+  })
 })

@@ -844,7 +844,9 @@ static inline void mexpMarkStates(void) {
     const char *name = tb.de.line[i];
     int ix = tb.di[i];
     int lh = tb.lh[ix];
-    int notRx = strncmp(name, "rx", 2) != 0;
+    // only the generated sensitivity compartments (rx__sens_*) are exempt; a
+    // user compartment may start with "rx" too (rxn = central/v; cmt(rxn))
+    int notRx = strncmp(name, "rx__", 4) != 0;
     if (notRx && mexpCmtHasRates(name)) {
       if (mexpIsStrVar(name)) {
         updateSyntaxCol();
@@ -939,6 +941,15 @@ void trans_internal(const char* parse_file, int isStr){
           trans_syntax_error_report_fn0("transfer from a compartment to itself (e.g., k_cmt1_cmt1) is not allowed");
         }
         if (tb.isMexp) {
+          // A reserved name (time, t, pi, ...) has no symbol slot to mark as a
+          // state, so add_de() would write outside the symbol tables.
+          if (isReservedName(cmt1) || isReservedName(cmt2)) {
+            updateSyntaxCol();
+            sPrint(&_gbuf, "'%s' is a reserved variable and cannot be a compartment",
+                   isReservedName(cmt1) ? cmt1 : cmt2);
+            trans_syntax_error_report_fn0(_gbuf.s);
+            continue;
+          }
           // A suppressed `~` variable is declared as cmt() declares an
           // assigned variable (add_deCmtProp(), lh 29), so mexpMarkStates()
           // still sees the assignment and refuses it.
