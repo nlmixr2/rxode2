@@ -107,7 +107,17 @@
   .tape <- rxMemoryDrawTapeComponents_(1L, 1L, 1)
   .cross <- rxMemoryCrossComponents_(1L, 1L, 1L)
   setdiff(
-    c(names(.cpu), names(.gpu), names(.adj), names(.spl), names(.ros4), names(.tape), names(.cross), "fixed"),
+    c(
+      names(.cpu),
+      names(.gpu),
+      names(.adj),
+      names(.spl),
+      names(.ros4),
+      names(.tape),
+      names(.cross),
+      names(rxMemoryTteComponents_(1L, 1L, 1)),
+      "fixed"
+    ),
     c("sizeofInd", "rxLlikSaveSize")
   )
 }

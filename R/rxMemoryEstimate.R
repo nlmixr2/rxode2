@@ -822,6 +822,11 @@ rxMemoryEstimate <- function(
       rxMemoryCrossComponents_(as.integer(.nsubPerSim), as.integer(nsim), .mi$nCross)
     )
   }
+  # each simulated subject's tte() record copies (src/tte.cpp), when configured
+  .tte <- rxMemoryTteComponents_(as.integer(.nsubPerSim), as.integer(nsim), as.double(.solveNallTotal))
+  if (.tte[["tteRecords"]] > 0) {
+    .sizes <- c(.sizes, .tte)
+  }
   .outputData <- .rxMemEstimateOutputData(
     dat = dat,
     summary = .summary,
@@ -1026,6 +1031,7 @@ print.rxMemoryEstimate <- function(x, ...) {
     subjConst = "subjConst (subject-level model values, per thread)",
     drawTape = "drawTape (per-subject solve-pass random draws)",
     crossState = "crossState (per-subject crossTime() state)",
+    tteRecords = "tteRecords (per-subject tte() record copies)",
     gpuHostWork = "gpuHostWork (GPU round requests, per slot)",
     gpuHostState = "gpuHostState (GPU host integrator state, per slot)",
     gpuSlotWork = "gpuSlotWork (GPU per-thread workspaces)",

@@ -380,6 +380,31 @@ NumericVector rxMemoryCrossComponents_(int nsub, int nsim, int nCross) {
                                (double)nsub * (nsim > 0 ? nsim : 1) * nCross * sizeof(rxCrossState));
 }
 
+extern "C" int rxTteN(void);
+
+//' Report the bytes of the per-subject tte() record copies
+//'
+//' Each simulated subject keeps its original records and solves on a working
+//' copy (\code{rxTteOwnRecords()} in \code{src/tte.cpp}): \code{dv} and
+//' \code{all_times} twice each, and \code{evid} twice plus one guard element.
+//' Zero unless a tte() simulation is configured.
+//'
+//' @param nsub Subjects of one simulation.
+//' @param nsim Simulations.
+//' @param nallTotal Records of one simulation, all subjects.
+//' @return Named numeric vector with \code{tteRecords} bytes.
+//' @noRd
+// [[Rcpp::export]]
+NumericVector rxMemoryTteComponents_(int nsub, int nsim, double nallTotal) {
+  double ns = nsim > 0 ? nsim : 1;
+  double b = 0.0;
+  if (rxTteN() > 0) {
+    b = ns * (nallTotal * (4.0 * sizeof(double) + 2.0 * sizeof(int)) +
+              (double)nsub * sizeof(int));
+  }
+  return NumericVector::create(Named("tteRecords") = b);
+}
+
 //' Report the bytes of the subject-level values region of gsolve
 //'
 //' The values of the model lines computed once per subject (#1726) take
