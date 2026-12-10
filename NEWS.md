@@ -969,6 +969,11 @@
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
 
 ### Event tables
+- Split directives no longer turn a requested infusion into a bolus
+  silently: a split copy that stays a bolus in a compartment with `dur()`/
+  `rate()`, a mixed directive whose infusion target has neither, and a split
+  copy of a `rate=-1`/`-2` record into a compartment without the matching
+  `rate()`/`dur()` now warn (`checkModeledRateDur=FALSE` silences) (#1668).
 - A negative `addl` or `ss` in event data or in `et()` is now an error (naming
   the id and row for data); before it was silently treated as no additional
   doses or as a non-steady-state dose (#1792).

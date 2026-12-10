@@ -151,4 +151,65 @@ rxTest({
       et(1:2)
     expect_no_warning(etTrans(.ev, .lc))
   })
+
+  test_that("split copies that cannot be the requested infusion warn (#1668)", {
+    # dur() on a middle target of splitBolusInfusion() is ignored
+    .mid <- rxode2({
+      splitBolusInfusion(depot, depot1, inf1, depot3)
+      dur(inf1) <- 4
+      d / dt(depot) <- 0
+      d / dt(depot1) <- -depot1
+      d / dt(inf1) <- -0.5 * inf1
+      d / dt(depot3) <- -0.2 * depot3
+    })
+    .ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 2, 4))
+    .w <- testthat::capture_warnings(etTrans(.ev, .mid))
+    expect_length(.w, 2L)
+    expect_match(.w, "split bolus copies stay boluses.*'inf1' \\(dur\\(\\), 1 dose\\)", all = FALSE)
+    # and the last target, the infusion target, has no dur()
+    expect_match(.w, "infusion target .*'depot3' \\(1 dose\\)", all = FALSE)
+    expect_no_warning(etTrans(.ev, .mid, checkModeledRateDur = FALSE))
+    .last <- rxode2({
+      splitBolusInfusion(depot, depot1, inf1, depot3)
+      dur(depot3) <- 4
+      d / dt(depot) <- 0
+      d / dt(depot1) <- -depot1
+      d / dt(inf1) <- -0.5 * inf1
+      d / dt(depot3) <- -0.2 * depot3
+    })
+    expect_no_warning(etTrans(.ev, .last))
+
+    # the designated infusion target has no dur()/rate()
+    .noInf <- rxode2({
+      splitInfusionBolus(depot, central, depot2)
+      d / dt(depot) <- 0
+      d / dt(depot2) <- -0.1 * depot2
+      d / dt(central) <- -0.1 * central
+    })
+    .ev <- et(amt = 100, cmt = "depot") |> et(c(0, 1, 4))
+    expect_warning(
+      etTrans(.ev, .noInf),
+      "infusion target .* has no 'rate\\(\\)'/'dur\\(\\)'.*'central' \\(1 dose\\)"
+    )
+
+    # a source that is its own infusion target just keeps its dose
+    .self <- rxode2({
+      splitInfusionBolus(depot, depot, depot2)
+      d / dt(depot) <- -depot
+      d / dt(depot2) <- -0.1 * depot2
+    })
+    expect_no_warning(etTrans(.ev, .self))
+
+    # a split copy of a rate=-2 record into a target without dur()
+    .rate2 <- rxode2({
+      splitInfusion(depot, depot, depot2)
+      dur(depot) <- 4
+      d / dt(depot) <- -depot
+      d / dt(depot2) <- -0.1 * depot2
+    })
+    .ev <- et(amt = 100, rate = -2, cmt = "depot") |> et(c(0, 1, 4))
+    .w <- testthat::capture_warnings(etTrans(.ev, .rate2))
+    expect_length(.w, 1L)
+    expect_match(.w, "no 'dur\\(\\)' for: 'depot2' \\(1 dose\\)")
+  })
 })
