@@ -230,3 +230,20 @@ test_that("a value the if/else does not take stays out of the pruned result (#20
   .r0 <- rxSolve(.m, .par, et(1))
   expect_equal(c(.r$td, .r$y, .r$w), c(.r0$td, .r0$y, .r0$w))
 })
+
+test_that("pruning a pruned if/else again leaves its conditions alone (#2002)", {
+  .m <- rxode2({
+    if (a > 1) {
+      if (b > 2) {
+        y <- 1
+      } else {
+        y <- 2
+      }
+    } else {
+      y <- 3
+    }
+  })
+  .p1 <- rxPrune(.m)
+  expect_false(grepl("!=0", .p1, fixed = TRUE))
+  expect_identical(rxPrune(rxode2(.p1)), .p1)
+})
