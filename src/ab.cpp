@@ -246,7 +246,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       // the subject precedes every step: all steps read the history it sets, as the end-of-solve state does)
       if (abAdjActive && !isObs(getEvid(ind, ind->ix[i])) && isDose(getEvid(ind, ind->ix[i]))) {
         int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
-        if (_w0x == EVID0_OFF || (_w0x == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+        if (_w0x == EVID0_OFF || (_w0x == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
                 op->badSolve = 1; }
       }

@@ -528,7 +528,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (isObs(ev) || !isDose(ev)) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
     if (_wh0 == EVID0_OFF) {
-      ind->err = 1; if (ind->rc[0] == 0) ind->rc[0] = -2021;
+      rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021;
 #pragma omp atomic write
       op->badSolve = 1;
       return;

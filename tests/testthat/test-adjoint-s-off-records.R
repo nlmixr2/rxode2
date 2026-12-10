@@ -89,6 +89,19 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     }
   }
 
+  # a refused subject: the solve stops, and the printed reason names the record the adjoint cannot reverse
+  .expectRefused <- function(expr, label = NULL) {
+    .out <- utils::capture.output(
+      .err <- tryCatch(suppressWarnings(expr), error = function(e) e)
+    )
+    expect_s3_class(.err, "error")
+    expect_match(conditionMessage(.err), "could not solve", label = label)
+    expect_true(
+      any(grepl("cannot reverse a record", .out, fixed = TRUE)),
+      label = label
+    )
+  }
+
   test_that("a compartment switched off and on again", {
     .c <- list(
       offPeriph = et(amt = 100, cmt = "central") |>
@@ -114,6 +127,38 @@ d/dt(periph) <- (q/v)*central - (q/vp)*periph"
     for (.n in names(.c)) {
       .expectFo(.two, .c[[.n]], .p2)
     }
+    # a right-hand side that reads t: the Rosenbrock df/dt term of an off step
+    .twoT <- "
+d/dt(central) <- -(cl/v)*central - (q/v)*central + (q/vp)*periph
+d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph"
+    for (.n in c("offPeriph", "neverOn")) {
+      .expectFo(.twoT, .c[[.n]], .p2, meth = c("ros4s", "dop853s+ros4s"))
+    }
+  })
+
+  test_that("an off record with a steady-state dose", {
+    # on again before the end: the period runs with the on flags the solve ends with
+    .expectFo(
+      .two,
+      et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
+        .rec(3, "-periph") |>
+        .rec(6, "periph") |>
+        et(.obs),
+      .p2,
+      meth = c("rk4s", "dop853s")
+    )
+    # never on again: an error, not a wrong value
+    .expectRefused(
+      rxSolveAdjointRk4(
+        .two,
+        et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
+          .rec(3, "-periph") |>
+          et(.obs),
+        params = .p2,
+        calcSens = names(.p2),
+        method = "rk4s"
+      )
+    )
   })
 
   test_that("a dose history that changes between records: tad(), podo() and EVID 7", {
@@ -124,6 +169,17 @@ d/dt(depot) <- -ka*depot
 d/dt(cen) <- ka*depot - k*(1 + 0.05*tad(depot))*cen"
     .expectFo(
       .td,
+      et(amt = 100, cmt = "depot") |>
+        et(time = 4, amt = 60, cmt = "depot") |>
+        et(.ot),
+      c(ka = 0.9, k = 0.25),
+      meth = c("rk4s", "dop853s")
+    )
+    .dn <- "
+d/dt(depot) <- -ka*depot
+d/dt(cen) <- ka*depot - k*(1 + 0.1*dosenum())*cen"
+    .expectFo(
+      .dn,
       et(amt = 100, cmt = "depot") |>
         et(time = 4, amt = 60, cmt = "depot") |>
         et(.ot),
@@ -145,7 +201,7 @@ d/dt(cen) <- ka*depot - k*cen"
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
-    expect_error(suppressWarnings(rxSolveAdjointRk4(
+    .expectRefused(rxSolveAdjointRk4(
       .lg,
       .ev,
       params = c(.p2, ll = -1),
@@ -153,7 +209,7 @@ d/dt(cen) <- ka*depot - k*cen"
       method = "dop853s",
       atol = 1e-10,
       rtol = 1e-10
-    )))
+    ))
   })
   test_that("an off record into a compartment with a modeled rate infusion is an error, not a wrong value", {
     .ir <- paste0(.two, "\nrate(central) <- exp(lr)")
@@ -161,7 +217,7 @@ d/dt(cen) <- ka*depot - k*cen"
       .rec(3, "-central") |>
       .rec(7, "central") |>
       et(.obs)
-    expect_error(suppressWarnings(rxSolveAdjointRk4(
+    .expectRefused(rxSolveAdjointRk4(
       .ir,
       .ev,
       params = c(.p2, lr = 3),
@@ -169,7 +225,7 @@ d/dt(cen) <- ka*depot - k*cen"
       method = "dop853s",
       atol = 1e-10,
       rtol = 1e-10
-    )))
+    ))
   })
 
   test_that("the other adjoint engines refuse a compartment-off record", {
@@ -178,8 +234,8 @@ d/dt(cen) <- ka*depot - k*cen"
       .rec(6, "periph") |>
       et(.obs)
     for (.m in c("cvodesadj", "abs", "liblsodaadj")) {
-      expect_error(
-        suppressWarnings(rxSolveAdjointRk4(
+      .expectRefused(
+        rxSolveAdjointRk4(
           .two,
           .ev,
           params = .p2,
@@ -187,7 +243,7 @@ d/dt(cen) <- ka*depot - k*cen"
           method = .m,
           atol = 1e-10,
           rtol = 1e-10
-        )),
+        ),
         label = .m
       )
     }
@@ -206,8 +262,8 @@ d/dt(cen) <- ka*depot - k*cen"
       for (.n in names(.ref)) {
         expect_equal(.a[[.n]], .ref[[.n]], tolerance = 1e-5, label = paste(.m, .n))
       }
-      expect_error(
-        suppressWarnings(rxSolveAdjointRk4(
+      .expectRefused(
+        rxSolveAdjointRk4(
           .tp,
           .later,
           params = .pp,
@@ -215,7 +271,7 @@ d/dt(cen) <- ka*depot - k*cen"
           method = .m,
           atol = 1e-10,
           rtol = 1e-10
-        )),
+        ),
         label = .m
       )
     }
