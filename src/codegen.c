@@ -779,11 +779,24 @@ static inline void linCmtRefreshAmounts(const char *line) {
 // The linCmtA() statement, then the amounts at t.  During a steady-state
 // iteration (doSS) linCmtA() advances the amounts over tout - tprior whatever
 // the time asked for, which freezes them at the end of the cycle for the ODE
-// states; give it the time of this evaluation as tout instead.
-static inline int linCmtEmitA(const char *line) {
+// states; give it the time of this evaluation as tout instead.  The hoisted
+// copy (callOnly) evaluates only the linCmtA(...) call, so the statement's
+// left-hand side keeps its value until the statement itself.
+static inline int linCmtEmitA(const char *line, int callOnly) {
   if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return 0;
   sAppend(&sbOut, "%s", "  { double _lcTo = _ind->tout; if (_ind->doSS) _ind->tout = t;\n");
-  sAppend(&sbOut, "  %s", line);
+  if (callOnly) {
+    const char *a = strstr(line, "linCmtA("), *q = a + 8;
+    int depth = 1;
+    while (*q && depth > 0) {
+      if (*q == '(') depth++;
+      if (*q == ')') depth--;
+      q++;
+    }
+    sAppend(&sbOut, "  (void)%.*s;\n", (int)(q - a), a);
+  } else {
+    sAppend(&sbOut, "  %s", line);
+  }
   linCmtRefreshAmounts(line);
   sAppend(&sbOut, "%s", "  _ind->tout = _lcTo; }\n");
   return 1;
@@ -859,13 +872,20 @@ static int linCmtDydtLine(int i) {
   return 1;
 }
 
-// index of the first line of dydt before `T` (not itself a linCmt line) reading an amount
+// index of the first line of dydt up to the linCmtA() statement `T` reading an
+// amount (the statement itself reads it before its own refresh)
 static int linCmtFirstAmountRead(int T) {
-  for (int i = 0; i < T; i++) {
-    if (!linCmtDydtLine(i)) continue;
+  for (int i = 0; i <= T; i++) {
+    if (i < T && !linCmtDydtLine(i)) continue;
     if (linCmtReadsAmount(sbPm.line[i])) return i;
   }
   return -1;
+}
+
+// a linCmt() assignment, or a d/dt() whose right-hand side calls linCmt()
+static int linCmtCallLine(int i) {
+  return (sbPm.lType[i] == TLIN || sbPm.lType[i] == TDDT) &&
+    strstr(sbPm.line[i], "linCmtA(") != NULL;
 }
 
 static int linCmtHoistPlan(int *at, int *firstRead) {
@@ -873,7 +893,7 @@ static int linCmtHoistPlan(int *at, int *firstRead) {
   if (!linCmtMixedModel()) return -1;
   int T = -1;
   for (int i = 0; i < sbPm.n; i++) {
-    if (sbPm.lType[i] == TLIN && strstr(sbPm.line[i], "linCmtA(") != NULL) { T = i; break; }
+    if (linCmtCallLine(i)) { T = i; break; }
   }
   if (T < 0) return -1;
   int fr = linCmtFirstAmountRead(T);
@@ -1310,7 +1330,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           // linCmt() amounts at t, before the first statement that reads one,
           // between the subject-level unit that ends and the one that starts
           scCgLineClose(i, show_ode);
-          linCmtEmitA(sbPm.line[_hoistT]);
+          linCmtEmitA(sbPm.line[_hoistT], 1);
           scCgLineOpen(i, show_ode);
         } else {
           scCgLine(i, show_ode);
@@ -1333,7 +1353,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
               show_ode != ode_fbio && show_ode != ode_lag &&
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
-            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i])))
+            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)))
               sAppend(&sbOut,"  %s",
                       (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
                       sbPm.line[i] : sbPmDt.line[i]);
@@ -1408,7 +1428,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_mtime &&
               show_ode != ode_past &&
               show_ode !=10 && show_ode != ode_indLinVec){
-            sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
+            // a d/dt() calling linCmt(): the amounts at t after it, as for TLIN
+            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)))
+              sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
         case PPRN:

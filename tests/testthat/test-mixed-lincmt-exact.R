@@ -203,4 +203,37 @@ rxTest({
     expect_equal(got$peripheral1, ref$peripheral1, tolerance = 1e-7)
     expect_equal(got$eff, ref$eff, tolerance = 1e-7)
   })
+
+  test_that("the hoisted linCmt() keeps its left-hand side; linCmt() in d/dt() and an amount read on the linCmt() line are at t", {
+    ode <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      d/dt(eff) <- ke0 * (central / v - eff)
+    })
+    p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3, k2 = 0.2)
+    obs <- seq(1, 24, by = 4)
+    ref <- rxSolve(ode, p, et(amt = 100, time = 0, cmt = "depot") |> et(obs), atol = 1e-12, rtol = 1e-12)
+    .solve <- function(m) {
+      rxSolve(m, p, et(amt = 100, time = 0) |> et(obs), atol = 1e-12, rtol = 1e-12)
+    }
+    # c2 is 0 where d/dt(eff) reads it, though linCmt() is hoisted above
+    mix <- rxode2({
+      c2 <- 0
+      d/dt(eff) <- ke0 * (central / v - eff) + c2
+      c2 <- linCmt(ka, cl, v)
+    })
+    expect_equal(.solve(mix)$eff, ref$eff, tolerance = 1e-7)
+    # linCmt() called inside a d/dt(); another d/dt() reads central
+    mix <- rxode2({
+      d/dt(e2) <- k2 * (linCmt(ka, cl, v) - e2)
+      d/dt(eff) <- ke0 * (central / v - eff)
+    })
+    expect_equal(.solve(mix)$eff, ref$eff, tolerance = 1e-7)
+    # the linCmt() statement reads the amount it computes: dc stays 0
+    mix <- rxode2({
+      dc <- linCmt(ka, cl, v) - central / v
+      d/dt(eff) <- ke0 * dc
+    })
+    expect_equal(.solve(mix)$eff, rep(0, length(obs)), tolerance = 1e-9)
+  })
 })
