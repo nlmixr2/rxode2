@@ -413,6 +413,15 @@ static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, d
   ind->_atEventTime = evSave;
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
+// whether a modeled alag() moves a bolus/replace/multiply record's landing time
+static bool rk4sLagMoves(const rk4s_dose &d, int nBase, int np, const double *dlag) {
+  if (d.type != 0 && d.type != 5 && d.type != 6) return false;
+  if (d.cmt < 0 || d.cmt >= nBase || (int)d.xm.size() != nBase || (int)d.xp.size() != nBase) return false;
+  for (int p = 0; p < np; ++p) {
+    if (dlag[d.cmt * np + p] != 0.0) return true;
+  }
+  return false;
+}
 // g'(x-) f(x-) - f(x+) per dose-like record whose landing time a modeled alag() moves (doses x
 // nBase, NaN row when unavailable), from the states before and after it that the forward pass
 // kept: g' = 1 for a bolus (type 0); the replaced component of g'(x-) f(x-) is 0 for a replace
@@ -425,11 +434,7 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   rxAdjVec fp(nBase), fm(nBase), y, dy;
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
-    if (d.type != 0 && d.type != 5 && d.type != 6) continue;
-    if (d.cmt < 0 || d.cmt >= nBase || (int)d.xm.size() != nBase || (int)d.xp.size() != nBase) continue;
-    bool mv = false;
-    for (int p = 0; p < np; ++p) mv = mv || dlag[d.cmt * np + p] != 0.0;
-    if (!mv) continue;
+    if (!rk4sLagMoves(d, nBase, np, dlag)) continue;
     rk4sModelF(ind, cSub, eff, nBase, d.t, d.xp.data(), fp.data(), y, dy);
     rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy);
     if (d.type == 5) fm[d.cmt] = 0.0;
