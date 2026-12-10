@@ -605,6 +605,11 @@ extern int ssNotConv_global;
 extern int lsAdjFallback_global;
 extern int lsAdjFlag_global;
 extern int lsAdjUnver_global;
+// A caller's own full-length copy of the state, which rxDydtState() keeps as is
+// (it cannot tell a full-length temporary from an ODE-length work vector).
+static thread_local const double *rxDydtFullHint = NULL;
+static thread_local int rxDydtFullHintN = 0;
+
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -614,7 +619,13 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const double *hint = rxDydtFullHint;
+  int hintN = rxDydtFullHintN;
+  rxDydtFullHint = yc.data();
+  rxDydtFullHintN = neq[0];
   dydt(neq, t, yc.data(), out.data());
+  rxDydtFullHint = hint;
+  rxDydtFullHintN = hintN;
   ind->doSS = doSS;
 }
 
@@ -1027,6 +1038,7 @@ static std::atomic<int> rxDydtSwapN(0);
 // so a later solve does not integrate a stale (possibly unloaded) model.
 static void rxDydtSwapReset(void) {
   rxDydtLlsSwap = NULL;
+  rxDydtFullHint = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -1034,12 +1046,55 @@ static void rxDydtSwapReset(void) {
   rxDydtLsodaSwap = NULL;
 }
 
+// A model with linCmt() compartments AND ODE states (numLin > 0, linOffset ODE
+// states first) reads the whole state vector, linCmt amounts included, whatever
+// the model uses them for.  liblsoda/lsoda integrate in the subject's own
+// full-length row, whose linCmt tail holds the amounts at the start of the
+// interval (ind->linCmtAlast, set by preSolve()).  Every other method steps a
+// work vector of the ODE states only, so the model read past its end: out of
+// bounds (heap-buffer-overflow in dop853's hinit and the boost/rk4s/implicit
+// stages) and, when the model uses such an amount, a wrong or non-reproducible
+// result.  A vector that is not one of the subject's full-length buffers is
+// completed here with the interval-start tail, the values liblsoda reads.
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+  if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (ind->solve != NULL && ind->n_all_times > 0) {
+    const double *lo = ind->solve;
+    const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
+    if (A >= lo && A < hi) return true;
+  }
+  return false;
+}
+
+// The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
+// (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
+// full-length copy.
+static double *rxDydtState(int *neq, double *A) {
+  rx_solving_options *op = &op_global;
+  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
+  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  rx_solve *rx = &rx_global;
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  if (rxDydtFullVector(rx, ind, A)) return A;
+  static thread_local std::vector<double> full;
+  const int nAll = op->neq, nOde = op->linOffset;
+  if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
+  std::copy(A, A + nOde, full.begin());
+  if (ind->linCmtAlast != NULL) {
+    std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
+  } else {
+    std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
+  }
+  return full.data();
+}
+
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
     rxDydtSwap(neq, t, A, DADT);
     return;
   }
-  dydt_global(neq, t, A, DADT);
+  dydt_global(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -4155,6 +4210,17 @@ static thread_local int    _adjSSinfCmt = -1;
 // IC using this interval; the rk4s framework uses its own event-derived _ssPend*).
 // 0 = no bolus ss this window.  Dose Jacobian is I, so only the period is needed.
 static thread_local double _adjSSbolusIi = 0.0;
+// a LAGGED ss bolus (modeled alag): the lag modulo ii (the record's state is the periodic solution before the dose, which arrives
+// that long after the record); -1 without a lag
+static thread_local double _adjSSbolusLag = -1.0;
+// the ss dose being handled is an ss = 2 (superposition) one: the state after it is the state before plus the added regimen's steady
+// state (published in _adjSS2peak), which is what the backward fill differentiates
+static thread_local int _adjSSdo2 = 0;
+// a LAGGED ss infusion: the lag modulo ii (the record's state is the periodic one before the lagged start); -1 without a lag
+static thread_local double _adjSSinfLag = -1.0;
+static thread_local std::vector<double> _adjSS2peak;   // (declared here for the snapshot below; documented at its uses)
+// what the ss = 2 dose added to the state (the saved state before it): the added regimen's own state is the state after minus this
+static thread_local std::vector<double> _adjSS2add;
 // Two-phase steady-state infusion period: rate _adjSSinfRate for _adjSSinfDur,
 // then rate _adjSSinfRate2 for _adjSSinfDur2.  Fixed-rate periodic (dur<ii) uses
 // (R, dur) then (0, ii-dur); large-duration (dur>=ii, overlapping infusions)
@@ -4181,6 +4247,9 @@ static thread_local double _adjSSinfFixW2 = 0.0;   // a fixed dur's dF weight in
 // the snapshot, not the live (reset) value, in the backward sweep.
 static thread_local int    _lsSsKind = 0;      // 0 none, 1 finite-infusion monodromy, 2 continuous
 static thread_local double _lsSsBolusIi = 0.0;
+static thread_local double _lsSsBolusLag = -1.0;   // _adjSSbolusLag of the snapshot
+static thread_local double _lsSsInfLag = -1.0;     // _adjSSinfLag of the snapshot
+static thread_local int    _lsSsIs2 = 0;           // the snapshot is of an ss = 2 dose: its state is the added regimen's steady state
 static thread_local int    _lsSsCmt = -1;
 static thread_local double _lsSsDur = 0.0, _lsSsDur2 = 0.0, _lsSsRate = 0.0, _lsSsRate2 = 0.0;
 static thread_local double _lsSsT = 0.0;       // time the snapshot's steady state was established
@@ -4189,33 +4258,66 @@ static thread_local int    _lsSsNi = 2;        // ... and the newind the ss solv
 static thread_local int    _lsSsFixed = 0;     // _adjSSinfFixed / _adjSSinfFixW of the snapshot
 static thread_local double _lsSsFixW = 0.0;
 static thread_local double _lsSsFixW2 = 0.0;
+static thread_local int    _lsSsMdl = 0;       // modeled rate (1) / dur (2) ss infusion: _adjSSinfModeled, amounts
+static thread_local double _lsSsMdlAmt = 0.0, _lsSsMdlAmtRaw = 0.0;
 // the state right after the steady-state dose (before later same-time events):
 // the period's starting state; the last ss = 1 dose at _lsSsT wins
 static thread_local std::vector<double> _lsSsY;
+static thread_local int    _adjSS2 = 0;        // an ss = 2 dose was just added (documented below)
+// The first ss dose's regimen (dose compartment and amount, interval, infusion, lag), its added steady state when it is
+// an ss = 2 dose, and whether a later ss dose differs from it with an ss = 2 dose among the two: one snapshot serves
+// the whole subject, so such a subject is refused.  (Two ss = 1 doses are not compared: the later replaces the state.)
+static thread_local std::vector<double> _lsSsKey, _lsSsPeak;
+static thread_local int _lsSsKeyIs2 = 0, _lsSsMixed = 0;
+static inline bool lsSsPeakDiffers(int nBase) {
+  if (!_lsSsKeyIs2 || !_adjSS2) return false;
+  for (int j = 0; j < nBase && j < (int)_lsSsPeak.size() && j < (int)_adjSS2peak.size(); ++j) {
+    if (fabs(_adjSS2peak[j] - _lsSsPeak[j]) > 1e-9 * (1.0 + fabs(_lsSsPeak[j]))) return true;
+  }
+  return false;
+}
+static inline void lsAdjSsRegimen(int cmt, double amt, double ii, int nBase) {
+  const bool bolus = _adjSSbolusIi > 0.0;
+  if (!bolus && _adjSSinfKind == 0 && !_adjSS2) return;   // no steady state was established
+  const int inf = _adjSSinfKind;
+  std::vector<double> key = {(double)cmt, amt, bolus ? _adjSSbolusIi : (inf ? 0.0 : ii), (double)inf};
+  if (inf == 1) {
+    const double per[] = {_adjSSinfDur, _adjSSinfDur2, _adjSSinfRate, _adjSSinfRate2};
+    key.insert(key.end(), per, per + 4);
+  }
+  key.push_back(inf == 1 ? _adjSSinfLag : _adjSSbolusLag);
+  if (_lsSsKey.empty()) {
+    _lsSsKey = key; _lsSsKeyIs2 = _adjSS2;
+    if (_adjSS2) _lsSsPeak = _adjSS2peak;
+  } else if ((_adjSS2 || _lsSsKeyIs2) && (key != _lsSsKey || lsSsPeakDiffers(nBase))) {
+    _lsSsMixed = 1;
+  }
+}
 static inline void lsAdjSnapshotSs(double t, int rec, int ni, const double *yp, int n) {
   // called right after an ss handleSS while liblsoda recording is active
   bool est = (_adjSSbolusIi > 0.0 || _adjSSinfKind != 0);
   if (_lsSsKind == 0 && est) _lsSsT = t;
   if (est && t == _lsSsT) {   // the clock follows the state: the last ss dose at _lsSsT
     rxMemAssign(adjointSsState, _lsSsY, yp, yp + n);
-    _lsSsIdx = rec; _lsSsNi = ni;
+    if (_adjSSdo2 && (int)_adjSS2add.size() >= n) for (int j = 0; j < n; ++j) _lsSsY[j] -= _adjSS2add[j];   // ss = 2: the added regimen's own state
+    _lsSsIdx = rec; _lsSsNi = ni; _lsSsIs2 = _adjSSdo2;
   }
-  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; }
+  if (_adjSSbolusIi > 0.0) { _lsSsKind = 1; _lsSsBolusIi = _adjSSbolusIi; _lsSsBolusLag = _adjSSbolusLag; }
   else if (_adjSSinfKind == 1) { _lsSsKind = 1; _lsSsBolusIi = 0.0; _lsSsCmt = _adjSSinfCmt;
     _lsSsDur = _adjSSinfDur; _lsSsDur2 = _adjSSinfDur2; _lsSsRate = _adjSSinfRate; _lsSsRate2 = _adjSSinfRate2;
-    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; }
-  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; }
+    _lsSsFixed = _adjSSinfFixed; _lsSsFixW = _adjSSinfFixW; _lsSsFixW2 = _adjSSinfFixW2; _lsSsInfLag = _adjSSinfLag;
+    _lsSsMdl = _adjSSinfModeled; _lsSsMdlAmt = _adjSSinfAmt; _lsSsMdlAmtRaw = _adjSSinfAmtRaw; }
+  else if (_adjSSinfKind == 2) { _lsSsKind = 2; _lsSsCmt = _adjSSinfCmt; _lsSsMdl = _adjSSinfModeled; }
 }
 // ss==2 (superposition): Y_after = Y_before + Y_ss_new(p).  handleSS publishes
 // the new-regimen steady state Y_ss_new (yp just BEFORE the += solveSave) so the
 // rk4s driver can record that regimen's monodromy and apply lambda^T dY_ss_new/dp
 // at the interior ss2 event.  1 = a bolus ss2 was just added (infusion ss2 TBD).
-static thread_local int    _adjSS2 = 0;
+// (_adjSS2 itself is declared above, before the liblsodaadj snapshot)
 // _adjSS2peak holds the added regimen's steady state Y_ss_new (yp just BEFORE the
 // += solveSave).  For a bolus/finite infusion ss2 it is the monodromy period
 // boundary; for a full-interval infusion ss2 it is the constant steady state used
 // in the dY_ss_new/dp = -J^{-1} df/dp linear solve (kind 2).
-static thread_local std::vector<double> _adjSS2peak;
 
 // steady-state infusion from the linear solution; returns 1 when it applies
 static inline int solveSSinfLinear(int *neq,
@@ -5018,7 +5120,7 @@ void handleSS(int *neq,
               void *ctx) {
   ssAdvanceScope ssAdvanceOn(ind, yp, neq[0], istate);
   rx_solve *rx = &rx_global;
-  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0;   // reset adjoint ss handoffs
+  _adjSSinfKind = 0; _adjSS2 = 0; _adjSSbolusIi = 0.0; _adjSSbolusLag = -1.0; _adjSSdo2 = 0; _adjSSinfLag = -1.0;   // reset adjoint ss handoffs
   _adjSSinfModeled = 0; _adjSSinfAmt = 0.0; _adjSSinfAmtRaw = 0.0;
   _adjSSinfFixed = 0; _adjSSinfFixW = 0.0; _adjSSinfFixW2 = 0.0;
   int j;
@@ -5065,7 +5167,7 @@ void handleSS(int *neq,
     }
     ind->ixds--; // This dose stays in place; Reverse dose
     if (ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20){
-      doSS2=1;
+      doSS2=1; _adjSSdo2 = 1;
     } else if (ind->wh0 == EVID0_SSINF) {
       doSSinf=1;
     }
@@ -5450,6 +5552,7 @@ void handleSS(int *neq,
         }
         // Add at the end
         std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+        if (op->adjoint) _adjSS2add = ssAdd;
         for (j = neq[0];j--;) yp[j]+=ssAdd[j];
       }
       // Adjoint handoff: continuous / full-interval infusion reaches a CONSTANT
@@ -5488,7 +5591,7 @@ void handleSS(int *neq,
       // Adjoint handoff (liblsodaadj): a bolus ss window has period curIi and dose
       // Jacobian I; publish the period so the multistep driver re-records one
       // steady-state period's flow from the post-dose peak for the monodromy IC.
-      if (op->adjoint && !doSS2) _adjSSbolusIi = curIi;
+      if (op->adjoint) { _adjSSbolusIi = curIi; _adjSSbolusLag = isSsLag ? curLagExtra : -1.0; }
       // the segments placing the lag after steady state use the ss dose record's covariates
       ind->ssTime = xp;
       if (isSsLag) {
@@ -5725,6 +5828,7 @@ void handleSS(int *neq,
             _adjSSinfFixed = (_wI == EVIDF_INF_DUR) ? 2 : 1;
             _adjSSinfFixW = (_wI == EVIDF_INF_DUR) ? _rawR : ((_f != 0.0) ? _rawR * dur / _f : 0.0);
             _adjSSinfFixW2 = 0.0;
+            _adjSSinfLag = isSsLag ? curLagExtra : -1.0;
           } else if (_wI == EVIDF_MODEL_RATE_ON || _wI == EVIDF_MODEL_DUR_ON) {
             // modeled rate()/dur(): the effective ON rate is R = F*amt/D (the
             // bioavailability-adjusted amount, matching the non-ss dual's getAmt);
@@ -5736,6 +5840,7 @@ void handleSS(int *neq,
             _adjSSinfRate = (dur > 0.0) ? _amt / dur : 0.0;
             _adjSSinfRate2 = 0.0;
             _adjSSinfModeled = (_wI == EVIDF_MODEL_DUR_ON) ? 2 : 1;
+            _adjSSinfLag = isSsLag ? curLagExtra : -1.0;
             _adjSSinfAmt = _amt; _adjSSinfAmtRaw = _amtRaw;
           }
         }
@@ -5899,6 +6004,7 @@ void handleSS(int *neq,
       if (op->adjoint) { _adjSS2 = 1; _adjSS2peak.assign(yp, yp + neq[0]); }
       // Add at the end
       std::vector<double> ssAdd = ssSavedToAdd(yp, ind->solveSave, neq, xout, ind);
+      if (op->adjoint) _adjSS2add = ssAdd;
       for (j = neq[0];j--;) yp[j]+=ssAdd[j];
     }
     if (!doSSinf && !isSsLag && !skipDosingEvent){
@@ -6875,6 +6981,9 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     if (!localBadSolve){
       ind->idx = i;
+      const double _lsIi = getIi(ind, ind->ix[i]), _lsAmt = getDose(ind, ind->ix[i]);   // (this record's regimen)
+      int _lsWh, _lsCmt, _lsWh100, _lsWhI, _lsWh0;
+      getWh(getEvid(ind, ind->ix[i]), &_lsWh, &_lsCmt, &_lsWh100, &_lsWhI, &_lsWh0);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout,  yp, &(ctx->state), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)) {
@@ -6886,7 +6995,11 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         if (_lsWasActive) lsAdjSetActive(0);
         handleSSDelay(neq, ind->BadDose, ind->InfusionRate, ind->dose, yp, xout,
                       xp, ind->id, &i, ind->n_all_times, &(ctx->state), op, ind, u_inis, ctx);
-        if (_lsWasActive) { lsAdjSetActive(1); lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]); }
+        if (_lsWasActive) {
+          lsAdjSetActive(1);
+          lsAdjSnapshotSs(xout, i, ind->_newind, yp, neq[0]);
+          lsAdjSsRegimen(_lsCmt, _lsAmt, _lsIi, op->adjNbase);
+        }
         // the event changed the state or the right-hand side, so the integrator
         // restarts here
         ctx->state = 1;
@@ -8018,10 +8131,11 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   const char **err_msg = NULL;
   int nx;
   int neq[2];
-  neq[0] = op->neq;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
   neq[1] = solveid;
   ind = &(rx->subjects[neq[1]]);
+  // rows are rxEffNeq() wide: an override drops the carry states (ind_solve0())
+  neq[0] = rxEffNeq(ind, op);
 
   // this subject's own failure; op->badSolve is shared by every subject and thread
   int localBadSolve = 0;
@@ -8404,7 +8518,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
@@ -10225,6 +10339,18 @@ void setupLinH(rx_solve *rx, int solveid,
   ind->linCmtHparIndex = -3;
 }
 
+// Whether the individual's (possibly overridden) state count is pure linCmt().
+// The carry states come last, so in a pure linCmt() model an override that
+// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
+// a carrying gradient model); sent to the ODE branch its neqOde is negative.
+static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  const int linStates = op->numLinSens + op->numLin;
+  if (op->neq != linStates + op->numLinCarry) return false;
+  const int eff = rxEffNeq(ind, op);
+  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
+}
+
 // This is used by focei to optimize per individual
 static void ind_solve0(rx_solve *rx, unsigned int cid,
                        t_dydt_liblsoda dydt_lls,
@@ -10246,16 +10372,10 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // Setup H
       setupLinH(rx, cid, c_dydt, u_inis);
     }
-    // Per-individual neqOverride: when set (e.g. nlmixr2est's predOde from
-    // shi21EtaGeneral / likInner0 doFD path), force dispatch through the
-    // ODE-solver branch.  The pure-linCmt fast path assumes the full
-    // op->neq state layout and shares op->numLin / op->numLinSens with the
-    // rxInner sensitivity model; under override the caller is solving the
-    // smaller predNoLhs ODE model, which by construction has numLin == 0,
-    // so the linCmt fast path is not the right dispatch.
-    rx_solving_options_ind *_ind = &(rx->subjects[cid]);
-    int _eff = rxEffNeq(_ind, op);
-    if (_eff == op->neq && op->neq == op->numLinSens + op->numLin + op->numLinCarry) {
+    // A per-individual neqOverride (nlmixr2est solving a narrower peer model
+    // in this solve) goes to the ODE branch, except when it drops only the
+    // carry states of a pure linCmt() model (indIsPureLinCmt()).
+    if (indIsPureLinCmt(&(rx->subjects[cid]), op)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
