@@ -519,7 +519,7 @@ static void writeUpdateParPtr(int show_ode) {
       // alag() is read: rxEsAtDose_<par>, from an update there before the one below
       const char *es = esCodeFor(show_ode);
       if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
-        sAppend(&sbOut, "  _update_par_ptr(NA_REAL, _cSub, _solveData, _idx);\n");
+        sAppend(&sbOut, "  _rxUpdateAtLag(_cSub, _solveData, _idx);\n");
         esSlopeDecls(es, "rxEsAtDose_");
       }
     }

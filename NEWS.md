@@ -600,6 +600,9 @@
   the data time of the dose record, where the solve reads it, and not at the time the infusion starts
   after a lag or stops (`dur(depot) = exp(td + t/10)` was 42 % off).  This holds at the start of a lagged
   infusion, at its stop and at first, second and third order.
+- An `addl` repeat with a modeled `f()` and an `alag()` that reads a `nocb` covariate: the `f()` rows of the
+  forward event sensitivities read that covariate at the dose the repeat repeats, as `alag()` does
+  (`f(depot) = exp(tf + b*t/10)` was 27 % off in the lag columns).
 - A solve of a model with forward event sensitivities keeps a modeled `rate()`/`dur()` at the value
   read at the dose, while the same model solved without them re-reads it at each data record
   (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the

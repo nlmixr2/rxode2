@@ -171,4 +171,20 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
       1e-5
     )
   })
+
+  test_that("addl repeats read the alag() inside the f() rows at the dose they repeat (nocb)", {
+    .e <- .ev(dt = 0, obs = c(1.37, 2.61, 4.13, 5.77, 7.31, 9.43, 11.9, 13.3, 15.1, 18.7), addl = 3, ii = 3.3)
+    for (.f in c("exp(tf + b*t/10)", "exp(tf + b*WT/100)")) {
+      expect_lt(
+        .err(
+          sprintf("\nf(depot) = %s\nalag(depot) = exp(tl + tw*WT/70)", .f),
+          .p,
+          c("tf", "b", "tl", "tw"),
+          .e,
+          "nocb"
+        ),
+        1e-7
+      )
+    }
+  })
 })

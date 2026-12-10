@@ -1372,6 +1372,17 @@ extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int id
 }
 
 extern "C" int rxDydtForceN(void);
+// _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
+// covariates at the dose record it repeats (see getLag()).  For the alag() inside
+// the event-sensitivity f() rows.
+extern "C" void _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
+  if (rx == NULL) return;
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  ind->lagParent = getAddlParentPosition(ind) + 1;
+  _update_par_ptr(NA_REAL, id, rx, idxIn);
+  ind->lagParent = 0;
+}
+
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,
                                    const unsigned char *rd, int nrd) {
   // a registered dydt forcing hook may read any covariate
