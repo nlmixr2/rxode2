@@ -159,7 +159,7 @@ static inline void rxJacobianDense(t_calc_jac calc_jac, t_dydt dydt, int *neq, d
                                    rx_solving_options_ind *ind) {
   std::fill(J, J + (size_t)n * (size_t)n, 0.0);
   if (calc_jac != NULL) {
-    calc_jac(neq, t, const_cast<double*>(x), J, (unsigned int)n);
+    calc_jac(neq, t, rxDydtState(neq, const_cast<double*>(x)), J, (unsigned int)n);
   } else if (dydt != NULL) {
     rxFdJac(dydt, neq, t, x, J, n, ind);
   }
