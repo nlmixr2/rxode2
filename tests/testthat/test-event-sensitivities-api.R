@@ -132,6 +132,13 @@ rxTest({
     expect_identical(.n[106:108], c("rxode2rxDfWalkInit", "rxode2rxDfWalkStep", "rxode2rxDfWalkDull"))
   })
 
+  test_that("the seeded-adjoint entry points keep slots 133-135; pair entries append after", {
+    expect_identical(
+      names(.rxode2ptrs())[134:138],
+      c("rxode2AdjKeep", "rxode2AdjSeedSet", "rxode2AdjJacSet", "rxode2AdjJac2Set", "rxode2AdjKnownRows")
+    )
+  })
+
   test_that("linCmt entry points never occupy a slot in this table", {
     # they live in rxode2lincmt's own table (src/rxode2lincmtLink.cpp)
     expect_false(any(grepl("linCmt", names(.rxode2ptrs()), fixed = TRUE)))

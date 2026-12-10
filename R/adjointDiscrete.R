@@ -785,8 +785,16 @@
       .dfLines <- c(.dfLines, sprintf("rx__adjdF_%d_%d__=%s", k - 1L, p - 1L, .expr))
     }
   }
-  # a companion-only expansion without a modeled F has no use for the all-zero block
-  if (identical(jac, FALSE) && !isTRUE(vjp) && !isTRUE(slots) && all(endsWith(.dfLines, "=0"))) {
+  # a companion-only expansion without a modeled F has no use for the all-zero block (the stiff and
+  # delay layouts keep it: their offsets assume it)
+  if (
+    identical(jac, FALSE) &&
+      !isTRUE(vjp) &&
+      !isTRUE(slots) &&
+      !isTRUE(stiff) &&
+      !.hasDelayAdj &&
+      all(endsWith(.dfLines, "=0"))
+  ) {
     .dfLines <- character(0)
   }
   # dlag/dtheta of a per-compartment modeled lag time, as lhs (rx__adjDlag_k_p__),
@@ -966,7 +974,7 @@
   .afterStiff <- if (isTRUE(stiff)) {
     .denseN + .ns * .np + .ns * .ns * .np + .ns * .ns * .ns
   } else {
-    .denseN + .ns * .np
+    .denseN + length(.dfLines)
   }
   # dlag block is appended last (after the DDE blocks) so it shifts no offset
   .afterDelay <- .afterStiff + (if (.hasDelayAdj) 2L * .ns * .ns + .ns * .ns * .np else 0L)
@@ -2692,7 +2700,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   # jac: list(model, row, col), the Jacobian companion of `jacComp`: the small-block reversal of liblsodaadj
   if (!is.null(jac)) {
     # a companion that emits identical Jacobian expressions once has fewer states than entries: `val` maps them
-    if (is.null(jac$val) && length(rxModelVars(jac$model)$state) - length(jac$row) <= max(jac$row, 0L)) {
+    # (the second-derivative states, jac$h2, follow the Jacobian ones)
+    .nH2 <- if (length(jac$h2$val)) max(jac$h2$val) + 1L else 0L
+    if (is.null(jac$val) && length(rxModelVars(jac$model)$state) - length(jac$row) - .nH2 <= max(jac$row, 0L)) {
       stop("`jac` needs `val` (`jacComp$val`): its companion shares identical Jacobian expressions", call. = FALSE)
     }
     .Call(
@@ -2807,7 +2817,12 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     # pairs$outSeed then holds the output seeds like `passes` (per pass, per set, per subject)
     if (isTRUE(pairs$all)) {
       # pairs$seedCover: the output seeds also give their cover (added to the set's cover)
-      .dim[2:4] <- as.integer(c(jac$h2$nh, jac$h2$nOutAll, if (isTRUE(pairs$seedCover)) 2L else 0L))
+      # (no second-derivative block: no parameters or outputs, not a length-1 vector recycled over all three)
+      .dim[2:4] <- as.integer(c(
+        if (length(jac$h2$nh)) jac$h2$nh else 0L,
+        if (length(jac$h2$nOutAll)) jac$h2$nOutAll else 0L,
+        if (isTRUE(pairs$seedCover)) 2L else 0L
+      ))
       .seed <- if (!is.null(pairs$outSeed)) {
         as.double(unlist(lapply(unlist(pairs$outSeed, recursive = FALSE), function(.s) {
           lapply(.one(.s), function(m) as.vector(t(m)))

@@ -436,7 +436,7 @@ extern "C" {
   // the known rows of a final K set
   typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
   extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
-  // (slot 137 is rxode2AdjJacSet, declared above with the Jacobian companion)
+  // (slot 135 is rxode2AdjJacSet, declared above with the Jacobian companion)
   // the a-posteriori check's tangent map of the seeded solve (tan NULL clears it)
   typedef void (*rxode2AdjCheckSet_t)(const int *tan, const int *par, int nE, int nB);
   extern rxode2AdjCheckSet_t rxode2AdjCheckSet;
@@ -538,9 +538,9 @@ extern "C" {
     rxode2AdjVjpKernelSet = (rxode2AdjVjpKernelSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 132));
     if (Rf_length(p) > 134) rxode2AdjSeedSet = (rxode2AdjSeedSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 134));
     if (Rf_length(p) > 133) rxode2AdjKeep = (rxode2AdjKeep_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 133));
-    if (Rf_length(p) > 135) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
-    if (Rf_length(p) > 136) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
-    if (Rf_length(p) > 137) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+    if (Rf_length(p) > 135) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
+    if (Rf_length(p) > 136) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
+    if (Rf_length(p) > 137) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
     if (Rf_length(p) > 138) rxode2AdjCheckSet = (rxode2AdjCheckSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
     if (Rf_length(p) > 139) rxode2AdjCheckStat = (rxode2AdjCheckStat_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 139));
     if (Rf_length(p) > 143) rxode2AdjXComb = (rxode2AdjXComb_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 143));   // RXODE2_SLOT_ADJXCOMB
