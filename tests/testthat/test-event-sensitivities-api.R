@@ -119,7 +119,7 @@ rxTest({
     .p <- .rxode2ptrs()
     expect_identical(names(.p)[145L], "rxode2IndSolvePeer")
     expect_false(is.null(.p[[145L]]))
-    expect_true(all(vapply(.p[139:144], is.null, logical(1))))
+    expect_identical(names(.p)[139:144], sprintf("rxode2Reserved%d", 138:143))
   })
 
   test_that("setIndNewind() occupies slot 104", {

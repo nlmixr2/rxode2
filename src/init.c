@@ -419,12 +419,15 @@ double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx);
 void rxCallDydtForce(int *neq, double t, double *y, double *dydt);
 
 int par_progress(int c, int n, int d, int cores, clock_t t0, int stop);
+// the placeholder of the table slots that other branches will take
+void rxode2ReservedSlot(void) {}
 void ind_solve(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
                t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                t_dydt c_dydt, t_update_inis u_inis, int jt);
 void ind_solve_peer(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls,
                     t_dydt_lsoda_dum dydt_lsoda, t_jdum_lsoda jdum,
                     t_dydt c_dydt, t_update_inis u_inis, int jt, const rx_peer_fns *peer);
+void rxode2ReservedSlot(void);
 void par_solve(rx_solve *rx);
 int isRstudio(void);
 
@@ -911,6 +914,10 @@ SEXP _rxode2_rxode2Ptr(void) {
   SET_VECTOR_ELT(ret, 135, rxode2AdjJac2SetPtr);
   SET_VECTOR_ELT(ret, 136, rxode2AdjKnownRowsPtr);
   SET_VECTOR_ELT(ret, 137, rxode2AdjJacSetPtr);
+  // slots 138-143 belong to other open branches: a placeholder entry keeps the table free of empty slots
+  for (int _r = 138; _r < RXODE2_PEER_SOLVE_SLOT; ++_r) {
+    SET_VECTOR_ELT(ret, _r, rxP(R_MakeExternalPtrFn((DL_FUNC)&rxode2ReservedSlot, R_NilValue, R_NilValue)));
+  }
   SET_VECTOR_ELT(ret, RXODE2_PEER_SOLVE_SLOT, rxode2IndSolvePeerPtr);
 
 
