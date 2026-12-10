@@ -97,6 +97,37 @@ void dgbsl0(double *abd, int lda, int n, int ml, int mu, int *ipvt, double *b) {
   }
 }
 
+/* solve A^T x = b with the factors from dgbfa0 (LINPACK dgbsl, job != 0); b is
+   overwritten by x */
+void dgbslT0(double *abd, int lda, int n, int ml, int mu, int *ipvt, double *b) {
+  int m = mu + ml, k, l, la, lb, lm, i;
+  double t;
+  /* U^T y = b */
+  for (k = 0; k < n; k++) {
+    lm = (k < m ? k : m);
+    la = m - lm;
+    lb = k - lm;
+    t = 0.0;
+    for (i = 0; i < lm; i++) t += abd[la + i + k * lda] * b[lb + i];
+    b[k] = (b[k] - t) / abd[m + k * lda];
+  }
+  /* L^T x = y */
+  if (ml != 0) {
+    for (k = n - 2; k >= 0; k--) {
+      lm = ml < n - 1 - k ? ml : n - 1 - k;
+      t = 0.0;
+      for (i = 1; i <= lm; i++) t += abd[m + i + k * lda] * b[k + i];
+      b[k] += t;
+      l = ipvt[k];
+      if (l != k) {
+        t = b[l];
+        b[l] = b[k];
+        b[k] = t;
+      }
+    }
+  }
+}
+
 /* weighted max-norm of a band matrix, as fnorm0 for a full one */
 double bnorm0(double *abd, int lda, int n, int ml, int mu, double *w) {
   double an = 0.0;

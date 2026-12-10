@@ -15,6 +15,9 @@
 // buffers).
 #ifdef IN_PAR_SOLVE
 
+extern "C" void dgbfa0(double *abd, int lda, int n, int ml, int mu, int *ipvt, int *info);
+extern "C" void dgbslT0(double *abd, int lda, int n, int ml, int mu, int *ipvt, double *b);
+
 // recording hooks reuse liblsoda's common block (common.h, already #included by
 // par_solve.cpp; no include guard, so do not re-include).
 
@@ -100,6 +103,7 @@ struct lsAdjTlsT {
   std::vector<double> curIt;            // the running corrector's iterates
   int curN = 0, curMiter = 0;
   bool passes = false;                  // record the corrector passes (a seeded solve, or the debugging switch)
+  bool band = false; int bandMl = 0, bandMu = 0;   // the forward pass's banded P (rxControl(band=), miter 5)
   // known rows of a set of the next pass (rxode2AdjKnownRows): w[knDst[b * knM + i]] = sum_k knCoef[b * knPrev + k]
   // (the previous pass's set k's w)[knSrc[b * knM + i]]
   int knSet = -1, knBlk = 0, knM = 0, knPrev = 0;
@@ -149,6 +153,7 @@ extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx) {
   lsAdjTlsT &T = lsAdjTls;
   if (!T.active) return;   // paused (e.g. during a steady-state pre-solve)
   if (!T.segs.empty()) T.segs.back().stepEnd = T.steps.size();  // close prev
+  T.band = ctx->opt->band != 0; T.bandMl = ctx->opt->bandMl; T.bandMu = ctx->opt->bandMu;
   lsAdjSeg s;
   s.t0 = _rxC(tn);
   s.h0 = _rxC(h);
@@ -778,7 +783,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   lsAdjTlsT &T = lsAdjTls;
   T.steps.clear();
   T.segs.clear();
-  T.ps.clear(); T.curN = 0;
+  T.ps.clear(); T.curN = 0; T.band = false;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear();
   _lsSsKey.clear(); _lsSsPeak.clear(); _lsSsKeyIs2 = _lsSsMixed = 0;
@@ -1064,6 +1069,31 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   w.assign(nBase, 0.0);
   Pmat.assign((size_t)nBase * nBase, 0.0);
   piv.assign(nBase, 0);
+  // rxControl(band=): the forward pass's band.  A step whose J has no entry outside it factors (I - hl J) in LINPACK
+  // band storage (dgbfa0) and solves the transpose with dgbslT0; liblsoda's own chord matrix is that band of J.
+  const bool lsBand = T.band && T.bandMl >= 0 && T.bandMu >= 0 && T.bandMl + T.bandMu + 1 < nBase;
+  const int bMl = T.bandMl, bMu = T.bandMu, bLda = 2 * bMl + bMu + 1;
+  std::vector<double> Pband; std::vector<int> pivB;
+  if (lsBand) { rxMemAssign(adjointSweep, Pband, (size_t)bLda * nBase, 0.0); rxMemAssign(adjointSweep, pivB, nBase, 0); }
+  bool bandStep = false;   // the prepared step's P is the banded one
+  auto lsInBand = [&](const double *J) -> bool {
+    for (int i = 0; i < nBase; ++i) {
+      const double *Ji = J + (size_t)i * nBase;
+      for (int j = 0; j < i - bMl; ++j) if (Ji[j] != 0.0) return false;
+      for (int j = i + bMu + 1; j < nBase; ++j) if (Ji[j] != 0.0) return false;
+    }
+    return true;
+  };
+  auto lsBandFactor = [&](const double *J, double hl) {
+    double *abd = Pband.data();
+    std::fill(Pband.begin(), Pband.end(), 0.0);
+    for (int j = 0; j < nBase; ++j) {
+      const int i1 = std::max(0, j - bMu), i2 = std::min(nBase - 1, j + bMl);
+      for (int i = i1; i <= i2; ++i) abd[(i - j + bMl + bMu) + (size_t)j * bLda] = (i == j ? 1.0 : 0.0) - hl * J[(size_t)i * nBase + j];
+    }
+    int info = 0;
+    dgbfa0(abd, bLda, nBase, bMl, bMu, pivB.data(), &info);
+  };
   std::vector<double> mu(np, 0.0);
   double *lhs = ind->lhs;
 
@@ -1217,8 +1247,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evalJ(st.tn, st.y.data(), &fx, &fp);
     } else {
       evalJ(st.tn, st.y.data(), &fx, &fp);
-      for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
-      if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
+      bandStep = lsBand && lsInBand(fx);
+      if (bandStep) lsBandFactor(fx, st.h * st.el[1]);
+      else {
+        for (int a = 0; a < nBase; ++a) for (int b = 0; b < nBase; ++b) Pmat[(size_t)a * nBase + b] = (a == b ? 1.0 : 0.0) - st.h * st.el[1] * fx[a * nBase + b];
+        if (nBase > 0) luFactor(Pmat.data(), nBase, piv.data());
+      }
     }
     // the same rule on both paths (the maintainer's): past the formula's stability limit, or (an Adams step; BDF damps what it does
     // not resolve) a mode the step does not resolve (x < -P0) that the converged formula keeps (spectral radius of
@@ -1270,8 +1304,17 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       if (knRows != NULL) for (int c : *knRows) wv[c] = 0.0;
     } else {
       for (int c = 0; c < nBase; ++c) wv[c] = aA[c];
-      if (nBase > 0) luSolveT(Pmat.data(), nBase, piv.data(), wv);
-      for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx[a * nBase + b] * wv[a]; p1[b] += h * s; }
+      if (bandStep) {
+        dgbslT0(Pband.data(), bLda, nBase, bMl, bMu, pivB.data(), wv);
+        for (int b = 0; b < nBase; ++b) {
+          double s = 0; const int a2 = std::min(nBase - 1, b + bMl);
+          for (int a = std::max(0, b - bMu); a <= a2; ++a) s += fx[a * nBase + b] * wv[a];
+          p1[b] += h * s;
+        }
+      } else {
+        if (nBase > 0) luSolveT(Pmat.data(), nBase, piv.data(), wv);
+        for (int b = 0; b < nBase; ++b) { double s = 0; for (int a = 0; a < nBase; ++a) s += fx[a * nBase + b] * wv[a]; p1[b] += h * s; }
+      }
       for (int p = 0; p < np; ++p) { double s = 0; for (int a = 0; a < nBase; ++a) s += fp[a * np + p] * wv[a]; mu[p] += h * s; }
     }
     for (int ci = 0; ci < na; ++ci) { const int c = ac[ci]; p2[ci] -= wv[c]; aA[c] = 0.0; }
@@ -1321,8 +1364,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (st.chord && st.pIdx != curP) {   // liblsoda's P of this step (the same for a run of steps)
       const lsAdjP &Ps = LSp[st.pIdx];
       evalJ(Ps.t, Ps.y.data(), &fx, &fp);
-      for (int i = 0; i < nBase; ++i) for (int b = 0; b < nBase; ++b) Pmat[(size_t)i * nBase + b] = (i == b ? 1.0 : 0.0) - Ps.hl0 * fx[i * nBase + b];
-      luFactor(Pmat.data(), nBase, piv.data());
+      if (lsBand) lsBandFactor(fx, Ps.hl0);
+      else {
+        for (int i = 0; i < nBase; ++i) for (int b = 0; b < nBase; ++b) Pmat[(size_t)i * nBase + b] = (i == b ? 1.0 : 0.0) - Ps.hl0 * fx[i * nBase + b];
+        luFactor(Pmat.data(), nBase, piv.data());
+      }
       curP = st.pIdx;
     }
     for (int k = st.nIt - 1; k >= 0; --k) {
@@ -1335,7 +1381,12 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int ks = 0; ks < nSet; ++ks) {
         double *a = exA[ks].data(), *pred = exPred[ks].data(), *m = muP[ks]->data(), *ws = exW[ks].data();
         const double *r = a;
-        if (st.chord) { for (int c = 0; c < nBase; ++c) exR[c] = a[c]; luSolveT(Pmat.data(), nBase, piv.data(), exR.data()); r = exR.data(); }
+        if (st.chord) {
+          for (int c = 0; c < nBase; ++c) exR[c] = a[c];
+          if (lsBand) dgbslT0(Pband.data(), bLda, nBase, bMl, bMu, pivB.data(), exR.data());
+          else luSolveT(Pmat.data(), nBase, piv.data(), exR.data());
+          r = exR.data();
+        }
         double *p1 = &pred[(size_t)1 * nBase], *p2 = &pred[(size_t)2 * nBase];
         for (int b = 0; b < nBase; ++b) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fx[i * nBase + b] * r[i]; exG[b] = h * sm; }
         for (int p = 0; p < np; ++p) { double sm = 0.0; for (int i = 0; i < nBase; ++i) sm += fp[i * np + p] * r[i]; m[p] += h * sm; }

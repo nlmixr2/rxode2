@@ -980,7 +980,7 @@
 #'   other methods, ignore it.  Default `FALSE` (the dense iteration matrix).
 #'
 #' @param band Jacobian band of the stiff solver, for `method = "liblsoda"`,
-#'   `"lsoda"`, `"bdf"` and `"cvode"` (with `cvodeLinSolver = "dense"` or
+#'   `"liblsodaadj"`, `"lsoda"`, `"bdf"` and `"cvode"` (with `cvodeLinSolver = "dense"` or
 #'   `"band"`).  `"auto"` (default) takes the band from which states each
 #'   `d/dt()` depends on and uses it for models of at least 20 states whose
 #'   band is at most a quarter of them wide, such as method-of-lines PDEs

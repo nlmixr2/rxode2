@@ -84,4 +84,28 @@ rxTest({
     expect_equal(.band$C_1, .dense$C_1, tolerance = 1e-5)
     expect_lt(.band$counts$dadt, .dense$counts$dadt)
   })
+
+  test_that("liblsodaadj reverses the banded steps: its sensitivities match the dense ones (#2239)", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .txt <- .diffModel(20)
+    .cs <- c("D", "kel")
+    .dense <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj", band = FALSE)
+    .sc <- grep("^rx__sens_", names(.dense), value = TRUE)
+    .fwd <- as.data.frame(rxSolve(
+      rxode2(.txt, calcSens = .cs),
+      .p,
+      .ev,
+      method = "liblsoda",
+      atol = 1e-10,
+      rtol = 1e-10,
+      band = FALSE
+    ))
+    .adj <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj")
+    expect_equal(.adj[, .sc], .dense[, .sc], tolerance = 1e-5)
+    expect_equal(.adj[, .sc], .fwd[, .sc], tolerance = 1e-3)
+    # a band narrower than J: liblsoda's chord matrix is truncated (more steps)
+    # and the transposes fall back to the dense factorization
+    .adj <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj", band = c(0L, 1L))
+    expect_equal(.adj[, .sc], .fwd[, .sc], tolerance = 1e-3)
+  })
 })
