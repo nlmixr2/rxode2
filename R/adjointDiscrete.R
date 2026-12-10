@@ -2426,3 +2426,37 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   invisible(NULL)
 }
+
+#' Does a model read the dose history that changes with every dose?
+#'
+#' `tafd()` and `tfirst()` are not among them: the first dose stays the first.
+#' @param object the model
+#' @return logical
+#' @noRd
+.rxAdjointReadsDoseHist <- function(object) {
+  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", rxNorm(object)))
+}
+
+#' Can a subject of these events get more than one dose?
+#'
+#' @param events the events; `TRUE` when they cannot be read
+#' @return logical
+#' @noRd
+.rxEvSeveralDoses <- function(events) {
+  .ev <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.ev)) {
+    return(TRUE)
+  }
+  .addl <- .rxEvCol(.ev, "addl")
+  if (!is.null(.addl) && any(.addl > 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .evid <- .rxEvCol(.ev, "evid")
+  .amt <- .rxEvCol(.ev, "amt")
+  .dose <- if (!is.null(.evid)) !(.evid %in% c(0, 2)) else !is.null(.amt) & !is.na(.amt) & .amt != 0
+  .id <- .rxEvCol(.ev, "id")
+  if (is.null(.id)) {
+    return(sum(.dose) > 1L)
+  }
+  any(tapply(.dose, as.character(.id), sum) > 1L)
+}

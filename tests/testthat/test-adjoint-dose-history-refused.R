@@ -1,0 +1,40 @@
+rxTest({
+  withr::local_options(rxode2.useLinCmt = FALSE)
+
+  .txt <- function(x) sprintf("d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*(1 + 0.02*%s)*center", x)
+  .p <- c(ka = 1.2, k = 0.2)
+  .one <- et(amt = 100, cmt = "depot")
+  .obs <- c(1.5, 5, 9.3, 14, 21)
+  .events <- list(
+    three = .one |> et(amt = 60, cmt = "depot", time = 8) |> et(amt = 80, cmt = "depot", time = 13) |> et(.obs),
+    addl = et(amt = 100, cmt = "depot", ii = 8, addl = 2) |> et(.obs)
+  )
+  .sens <- function(x, ev, method) rxSolveAdjointRk4(.txt(x), ev, params = .p, calcSens = names(.p), method = method)
+
+  # with several doses these two methods evaluate the model with the history of the last one
+  test_that("cvodesadj and abs refuse a model that reads the dose history, with several doses", {
+    for (.m in c("cvodesadj", "abs")) {
+      for (.x in c("tad(depot)", "tlast(depot)", "dosenum()")) {
+        for (.e in names(.events)) {
+          expect_error(.sens(.x, .events[[.e]], .m), "dose history", info = paste(.m, .x, .e))
+        }
+      }
+    }
+  })
+
+  test_that("cvodesadj and abs still solve one dose, the time after the first dose, and a plain model", {
+    for (.m in c("cvodesadj", "abs")) {
+      for (.c in list(
+        list("tad(depot)", .one |> et(.obs)),
+        list("tafd(depot)", .events$addl),
+        list("t", .events$addl)
+      )) {
+        .fd <- .adjFd(.txt(.c[[1]]), .c[[2]], .p)
+        .a <- .sens(.c[[1]], .c[[2]], .m)
+        for (.n in names(.fd)) {
+          expect_lt(max(abs(.a[[.n]] - .fd[[.n]])) / max(abs(.fd[[.n]]), 1), 1e-3, label = paste(.m, .c[[1]], .n))
+        }
+      }
+    }
+  })
+})

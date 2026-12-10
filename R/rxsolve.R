@@ -4297,6 +4297,23 @@ rxSolve.default <- function(
       )
     }
   }
+  # cvodesadj and abs reverse the solve with the dose history of its last record:
+  # right for one dose, wrong (silently) for a model that reads it with several.
+  if (
+    .ctl$method %in%
+      c(208L, 221L) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      .rxAdjointReadsDoseHist(object) &&
+      .rxEvSeveralDoses(events)
+  ) {
+    stop(
+      "method='",
+      if (.ctl$method == 208L) "abs" else "cvodesadj",
+      "' cannot calculate sensitivities of a model that reads the dose history (tad(), tlast(), dosenum(), ...) ",
+      "with more than one dose; use method='dop853s' or forward sensitivities",
+      call. = FALSE
+    )
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
