@@ -594,6 +594,21 @@ rxTest({
     expect_identical(.out, list("x=1", .err))
   })
 
+  test_that("a failed mirai result is described by its message, its error code, or its type", {
+    skip_if_not_installed("mirai")
+    # conditionMessage() of a miraiError is a method mirai registers
+    loadNamespace("mirai")
+    expect_identical(.miraiFailWhy(simpleError("boom")), "boom")
+    .err <- structure("Error: boom", message = "boom", class = c("miraiError", "errorValue", "try-error"))
+    expect_identical(.miraiFailWhy(.err), "boom")
+    expect_identical(.miraiFailWhy(structure(19L, class = "errorValue")), "mirai errorValue 19")
+    # chunk results of the wrong type or length
+    expect_identical(.miraiFailWhy(c("x=1", "y=2")), "character[2]")
+    expect_identical(.miraiFailWhy(NA_character_), "character[1]")
+    expect_identical(.miraiFailWhy(list(id = 1L)), "list[1]")
+    expect_identical(.miraiFailWhy(NULL), "NULL[0]")
+  })
+
   test_that("too few chunks do not pay for a daemon pool", {
     ## chunking now engages on model SIZE, not line count -- this model is
     ## small in characters, so force it on to test the machinery itself

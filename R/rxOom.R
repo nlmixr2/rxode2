@@ -970,7 +970,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       stop(
         sprintf(
           "registering the model's R user functions in a mirai daemon failed: %s",
-          tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+          .miraiFailWhy(.r)
         ),
         call. = FALSE
       )
@@ -1074,7 +1074,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       sprintf(
         "parallel chunk %d failed in a mirai daemon: %s",
         i,
-        tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+        .miraiFailWhy(.r)
       ),
       call. = FALSE
     )

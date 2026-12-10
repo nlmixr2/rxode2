@@ -891,13 +891,25 @@
     is.na(r)
 }
 
-#' Why a chunk result failed, for a message
+#' Why a mirai task's result is a failure, for a message
 #'
-#' @param r a chunk result for which `.rxOptChunkFailed()` is TRUE
-#' @return a string
+#' A condition, or a `miraiError` (an error raised in the daemon), gives its
+#' message; an `errorValue` (a connection or timeout failure, which carries only
+#' an NNG error code) gives that code; anything else (a result of the wrong
+#' type or length) gives its class and length.
+#'
+#' @param r a failed result from a mirai task, or from an `rxOptExpr()` chunk
+#' @return a single string
 #' @noRd
-.rxOptChunkWhy <- function(r) {
-  tryCatch(conditionMessage(r), error = function(e) paste0(class(r)[1], "[", length(r), "]"))
+.miraiFailWhy <- function(r) {
+  .m <- tryCatch(conditionMessage(r), error = function(e) NULL)
+  if (is.character(.m) && length(.m) == 1L && !is.na(.m)) {
+    return(.m)
+  }
+  if (inherits(r, "errorValue") && is.numeric(r) && length(r) == 1L) {
+    return(sprintf("mirai errorValue %d", as.integer(r)))
+  }
+  paste0(class(r)[1], "[", length(r), "]")
 }
 
 #' The error a chunk raises in a mirai daemon for R user functions it lacks
@@ -1158,7 +1170,7 @@
           .r <- .res[[.i]]
           if (.rxOptChunkFailed(.r)) {
             stop(
-              sprintf("chunk %d did not optimize to a single model string: %s", .i, .rxOptChunkWhy(.r)),
+              sprintf("chunk %d did not optimize to a single model string: %s", .i, .miraiFailWhy(.r)),
               call. = FALSE
             )
           }
