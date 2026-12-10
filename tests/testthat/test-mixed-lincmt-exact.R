@@ -88,3 +88,48 @@ test_that("a linCmt() amount used above the linCmt() line is the amount at t too
   got <- rxSolve(mix, p, et(amt = 100, time = 0) |> et(obs), atol = 1e-12, rtol = 1e-12)
   expect_equal(got$eff, ref$eff, tolerance = 1e-7)
 })
+
+test_that("the hoisted linCmt() runs outside cached subject-level lines and with the final arguments", {
+  ode <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  p0 <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  obs <- seq(1, 24, by = 4)
+  ref <- rxSolve(ode, p0, et(amt = 100, time = 0, cmt = "depot") |> et(obs), atol = 1e-12, rtol = 1e-12)
+  p <- c(ka = 0.5, cl = 1, v0 = 5, ke0 = 0.3, w = 2)
+  .solve <- function(m) {
+    rxSolve(m, p, et(amt = 100, time = 0) |> et(obs), atol = 1e-12, rtol = 1e-12)
+  }
+  # v comes from subject-level lines; the hoist sits between two of them
+  mix <- rxode2({
+    vv <- v0
+    v <- vv * w
+    kk <- ke0 * 1
+    d/dt(eff) <- kk * (central / v - eff)
+    cp <- linCmt(ka, cl, v)
+  })
+  expect_equal(.solve(mix)$eff, ref$eff, tolerance = 1e-7)
+  # v assigned in an if/else above the read
+  mix <- rxode2({
+    if (w > 1) {
+      v <- v0 * w
+    } else {
+      v <- v0
+    }
+    d/dt(eff) <- ke0 * (central / v - eff)
+    cp <- linCmt(ka, cl, v)
+  })
+  expect_equal(.solve(mix)$eff, ref$eff, tolerance = 1e-7)
+  # v reassigned below the read: linCmt() cannot be given its final v there
+  expect_error(
+    rxode2({
+      v <- v0
+      d/dt(eff) <- ke0 * (central / v - eff)
+      v <- v * w
+      cp <- linCmt(ka, cl, v)
+    }),
+    "above the linCmt\\(\\) line"
+  )
+})

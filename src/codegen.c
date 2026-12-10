@@ -787,42 +787,63 @@ static inline int linCmtEmitA(const char *line) {
 }
 
 // The sbPm line of the linCmtA() statement that is read by the generated dydt
-// ahead of its own position: returns its index T, sets *at to the first line
-// before which every argument of linCmtA() is defined (the hoisted copy goes
-// there) and *firstRead to the first line reading an amount; -1 when nothing
-// has to be hoisted.  A read above the point where the arguments exist is an
-// error (it cannot be given the amount at t).
-// the line after the first assignment of the linCmtA() argument `tok`; 0 when
-// it is not a variable assigned in the model
-static int linCmtArgDefinedAt(const char *tok) {
+// ahead of its own position: returns its index T, sets *at to the first
+// top-level statement (a subject-level unit start, so outside any if/else and
+// any cached unit) after the last assignment above T of every argument of
+// linCmtA() (the hoisted copy goes there) and *firstRead to the first line
+// reading an amount; -1 when nothing has to be hoisted.  A read above that
+// point is an error (it cannot be given the amount at t).
+// the line after the last assignment above line T of the variable `tok`; 0
+// when it is not a variable assigned there
+static int linCmtArgDefinedAt(const char *tok, int T) {
   int isVar = (tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z');
   if (!isVar || strcmp(tok, "t") == 0) return 0;
-  for (int j = 0; j < sbPm.n; j++) {
+  for (int j = T; j--;) {
     if (linCmtAssigns(sbPm.line[j], tok)) return j + 1;
   }
   return 0;
 }
 
-// the first line before which every argument of linCmtA(...) in `line` is defined
-static int linCmtArgsDefinedAt(const char *line) {
-  const char *a = strstr(line, "linCmtA(") + 8;
-  int depth = 1, p = 0;
+// the first line before which every variable in the arguments of the
+// linCmtA(...) call on line T is defined
+static int linCmtArgsDefinedAt(int T) {
+  const char *q = strstr(sbPm.line[T], "linCmtA(") + 8;
+  int depth = 1, at0 = 0;
   char tok[256];
-  int at0 = 0;
-  for (const char *q = a; *q && depth > 0; q++) {
-    int end = (*q == ',' || *q == ')');
+  while (*q && depth > 0) {
     if (*q == '(') depth++;
     if (*q == ')') depth--;
-    if (end && depth <= 1) {
-      tok[p] = 0;
-      p = 0;
-      int at1 = linCmtArgDefinedAt(tok);
-      if (at1 > at0) at0 = at1;
-    } else if (p < 250 && *q != ' ') {
-      tok[p++] = *q;
+    if (!linCmtIdCh(*q) || (*q >= '0' && *q <= '9') || *q == '.') {
+      // not the start of an identifier: skip a number or punctuation
+      if ((*q >= '0' && *q <= '9') || *q == '.') {
+        while (linCmtIdCh(*q)) q++;
+      } else {
+        q++;
+      }
+      continue;
     }
+    int p = 0;
+    while (linCmtIdCh(*q)) {
+      if (p < 255) tok[p++] = *q;
+      q++;
+    }
+    tok[p] = 0;
+    int at1 = linCmtArgDefinedAt(tok, T);
+    if (at1 > at0) at0 = at1;
   }
   return at0;
+}
+
+// whether line i starts a top-level statement (a unit of codegenSubjConst.h)
+static int linCmtTopLevel(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return 1;
+  return scInfo.uStart[scInfo.unit[i]] == i;
+}
+
+// the top-level statement holding line i
+static int linCmtTopStart(int i) {
+  if (scInfo.unit == NULL || scInfo.nLine != sbPm.n || i >= sbPm.n) return i;
+  return scInfo.uStart[scInfo.unit[i]];
 }
 
 // index of the first line before `T` (not itself a linCmt line) reading an amount
@@ -844,9 +865,10 @@ static int linCmtHoistPlan(int *at, int *firstRead) {
   if (T < 0) return -1;
   int fr = linCmtFirstAmountRead(T);
   if (fr < 0) return -1;
-  int at0 = linCmtArgsDefinedAt(sbPm.line[T]);
-  if (at0 > fr) {
-    Rf_errorcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, before its arguments are defined; move the linCmt() line up"), sbPm.line[fr]);
+  int at0 = linCmtArgsDefinedAt(T);
+  while (at0 < T && !linCmtTopLevel(at0)) at0++;
+  if (!linCmtTopLevel(T) || at0 > linCmtTopStart(fr)) {
+    Rf_errorcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated (its arguments are assigned below it, or the linCmt() line is inside if/else); move the linCmt() line up"), sbPm.line[fr]);
   }
   *at = at0;
   *firstRead = fr;
@@ -1265,13 +1287,18 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       cslForFunction(show_ode);
       int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
       if (show_ode == ode_dydt) _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr);
+      _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
       for (i = 0; i < sbPm.n; i++){
-        if (_hoistT >= 0 && i == _hoistAt) {
-          // linCmt() amounts at t, before the first statement that reads one
-          linCmtEmitA(sbPm.line[_hoistT]);
-        }
         // values computed once per subject (codegenSubjConst.h)
-        scCgLine(i, show_ode);
+        if (_hoistT >= 0 && i == _hoistAt) {
+          // linCmt() amounts at t, before the first statement that reads one,
+          // between the subject-level unit that ends and the one that starts
+          scCgLineClose(i, show_ode);
+          linCmtEmitA(sbPm.line[_hoistT]);
+          scCgLineOpen(i, show_ode);
+        } else {
+          scCgLine(i, show_ode);
+        }
         // Event-sensitivity dLag/dF emit no model statements here (preamble
         // only); their body comes from the end switch below.
         if (ode_is_es_dcode(show_ode)) break;
@@ -1400,6 +1427,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         }
       }
       scCgLine(sbPm.n, show_ode);
+      _scGroupBreak = -1;
       rxgPreLine(sbPm.n, show_ode); // closes a unit left open
       _cslKeep = NULL;
       // End statements
