@@ -149,7 +149,7 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
   # second and third order against central differences of the order below
   .base2 <- "d/dt(depot) = -exp(tka)*depot
 d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
-  .ho <- function(extra, cs, p, ci = "linear") {
+  .ho <- function(extra, cs, p, ci = "linear", rate = 0, ...) {
     .ev <- as.data.frame(
       et(amt = 320, cmt = "depot") |>
         et(time = 6, amt = 160, cmt = "depot") |>
@@ -157,6 +157,9 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
     )
     .ev$WT <- 70 + 5 * .ev$time
     .ev$id <- 1L
+    if (rate != 0) {
+      .ev$rate <- ifelse(.ev$evid == 1, rate, 0)
+    }
     .ob <- .ev$time[.ev$evid == 0]
     .txt <- paste0(.base2, extra)
     .m1 <- rxode2(.txt, calcSens = cs)
@@ -171,7 +174,8 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
         atol = .tol,
         rtol = .tol,
         atolSens = .tol,
-        rtolSens = .tol
+        rtolSens = .tol,
+        ...
       ))
       .s[.s$time %in% .ob, ]
     }
@@ -221,6 +225,30 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
       "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl + tw*WT/70)",
       c("tka", "tf", "b", "tl", "tw"),
       c(.p2, tw = 0.5)
+    )
+  })
+
+  test_that("second and third order: f() of a modeled rate()/dur() dose reads the dose record", {
+    .pd <- c(.p2, td = log(2.2))
+    .cs <- c("tf", "b", "td")
+    for (.ci in c("locf", "nocb")) {
+      .ho("\nf(depot) = exp(tf + b*WT/100)\ndur(depot) = exp(td)", .cs, .pd, .ci, -2, durAtDoseTime = TRUE)
+    }
+    .ho(
+      "\nf(depot) = exp(tf + b*WT/100)\ndur(depot) = exp(td)\nalag(depot) = exp(tl)",
+      c(.cs, "tl"),
+      .pd,
+      "locf",
+      -2,
+      durAtDoseTime = TRUE
+    )
+    .ho(
+      "\nf(depot) = exp(tf + b*WT/100)\nrate(depot) = exp(td)\nalag(depot) = exp(tl)",
+      c(.cs, "tl"),
+      c(.p2, td = log(150)),
+      "nocb",
+      -1,
+      rateAtDoseTime = TRUE
     )
   })
 

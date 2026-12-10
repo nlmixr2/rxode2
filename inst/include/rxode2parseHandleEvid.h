@@ -1342,6 +1342,13 @@ static inline double _esOnTime(rx_solving_options_ind *ind, double xout) {
   if (rec <= 0 || rec >= ind->n_all_times_orig) return xout;
   return getAllTimes(ind, rec - 1);
 }
+// The data time of the record being handled (xout when there is none): f() of a
+// modeled rate/duration dose is read there, at the start's record
+static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
+  if (ind->idx >= ind->n_all_times) return xout;
+  if (ind->idx >= 0) return getAllTimes(ind, ind->ix[ind->idx]);
+  return (-1 - ind->idx < ind->extraDoseN[0]) ? getAllTimes(ind, ind->idx) : xout;
+}
 #define ES_AT_ON(ind, ...) do { \
     int _esOnSave = (ind)->idx, _esOnPos = _esOnIdx(ind); \
     if (_esOnPos >= 0) (ind)->idx = _esOnPos; \
@@ -2829,7 +2836,7 @@ static inline int handle_evid(int evid, int neq,
             double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
             if (_esB != NULL && _esFB != NULL) {
               dDurEs(id, xout, yp, _esB);
-              if (dF != NULL) dF(id, xout, yp, _esFB);
+              if (dF != NULL) dF(id, _esRecTime(ind, xout), yp, _esFB);
               for (int _p = 0; _p < _np; _p++) {
                 InfusionRate[_ns + _p * _ns + cmt] +=
                   (_esAmt * _esFB[cmt * _np + _p] + tmp * _esB[cmt * _np + _p]) / _esDur;
@@ -2841,10 +2848,10 @@ static inline int handle_evid(int evid, int neq,
         }
         // second order at the window start (exact for f/alag/rate/dur)
         if (_esDydtPreB1 != NULL) {
-          double _esA1 = getDoseIndex(ind, ind->idx);
+          double _esA1 = getDoseIndex(ind, ind->idx), _esT1 = _esRecTime(ind, xout);
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
-                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, xout,
+                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, _esT1, yp), _esDydtPreB1, _esT1,
                      ind);
           free(_esDydtPreB1);
         }
@@ -2941,11 +2948,12 @@ static inline int handle_evid(int evid, int neq,
       }
       // second order at the window stop (exact for f/alag/rate/dur)
       if (_esDydtPreB2 != NULL) {
-        double _esA2 = _esModeledStopAmt(ind, cmt);
-        _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
-                   ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
-                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout,
-                   ind);
+        double _esA2 = _esModeledStopAmt(ind, cmt), _esT2 = _esOnTime(ind, xout);
+        int _esWk = ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR;
+        // f(), alag() and rate()/dur() as read at the dose record, as at first order
+        ES_AT_ON(ind, _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWk, 1, -tmp, _esA2,
+                                 getAmt(ind, id, cmt, _esA2, _esT2, yp), _esDydtPreB2, _esT2,
+                                 ind));
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
       }
