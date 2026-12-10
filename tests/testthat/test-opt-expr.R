@@ -760,21 +760,6 @@ rxTest({
     expect_true(grepl("myf1783(k)+myf1783(k)", .rxOptExprChunk(1L, .ch, "m", impure = "myf1783"), fixed = TRUE))
     expect_false("myf1783" %in% rxImpureFun())
     expect_false(grepl("myf1783(k)+myf1783(k)", .rxOptExprChunk(1L, .ch, "m"), fixed = TRUE))
-    # ... and at the caller's depth.  Serially a chunk runs inside the outer
-    # call (depth 1) and gets one pass; a new mirai daemon starts at depth 0,
-    # where rxOptExpr() would pass again and share more than the serial route.
-    .m <- .chunkModel(150L)
-    .ch <- .rxBalancedChunks(
-      strsplit(.rxDisguiseCmt(.m), "\n", fixed = TRUE)[[1]],
-      mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
-    )
-    .oldDepth <- .rxOptEnv$.depth
-    .rxOptEnv$.depth <- 1L
-    .serial <- .rxOptExprChunk(1L, .ch, "model")
-    .rxOptEnv$.depth <- .oldDepth
-    expect_identical(.rxOptExprChunk(1L, .ch, "model", depth = 1L), .serial)
-    # a second pass shares exp(THETA[2]) in this chunk, so depth 0 differs
-    expect_false(identical(.rxOptExprChunk(1L, .ch, "model", depth = 0L), .serial))
     # a registered rxFun() name is also matched by its C spelling
     rxImpureFun("fun1783")
     on.exit(rxRmImpureFun("fun1783"), add = TRUE)
@@ -790,5 +775,22 @@ rxTest({
     set.seed(1)
     .s1 <- rxSolve(rxode2(.o), et(0:2000), c(k = 0.1), returnType = "data.frame")
     expect_equal(.s0$a, .s1$a)
+  })
+
+  test_that("a chunk is optimized at the caller's depth (a mirai daemon starts at depth 0)", {
+    # Serially a chunk runs inside the outer call (depth 1) and gets one pass;
+    # at depth 0 rxOptExpr() would pass again and share more than that.
+    .m <- .chunkModel(150L)
+    .ch <- .rxBalancedChunks(
+      strsplit(.rxDisguiseCmt(.m), "\n", fixed = TRUE)[[1]],
+      mean(nchar(strsplit(.m, "\n", fixed = TRUE)[[1]])) * 40L
+    )
+    .oldDepth <- .rxOptEnv$.depth
+    .rxOptEnv$.depth <- 1L
+    .serial <- .rxOptExprChunk(1L, .ch, "model")
+    .rxOptEnv$.depth <- .oldDepth
+    expect_identical(.rxOptExprChunk(1L, .ch, "model", depth = 1L), .serial)
+    # a second pass shares exp(THETA[2]) in this chunk, so depth 0 differs
+    expect_false(identical(.rxOptExprChunk(1L, .ch, "model", depth = 0L), .serial))
   })
 })
