@@ -1173,6 +1173,21 @@ static bool rk4sSeedKRunPass(int K, int pkSet, int pairSet, bool all, bool merge
   pc->oseed = NULL;
   return havePair;
 }
+// What the K-set driver asks for and allocates: pairs, done, all as below; npr pair entries per set, nOut output
+// seeds per observation, kAll sets of them
+struct rk4sSeedKSize {
+  bool pairs, done, all;
+  int npr, nOut, kAll;
+  rk4sSeedKSize(const rk4sAdjSt &A, const rk4sPairCtx *pc) {
+    pairs = A.pairNDir > 0;
+    done = pc != NULL && pc->done;
+    all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
+    npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+    nOut = (pairs || all) ? A.pairNOut : 0;
+    // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
+    kAll = (pairs || all) ? A.seedKMax : 1;
+  }
+};
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1183,15 +1198,12 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   rxAdjVec tObs, zObs;
   rk4sObsData(op, ind, obsI, tObs, zObs);
   rk4sAdjSt &A = rk4sAdj();
-  const bool pairs = A.pairNDir > 0, done = pc != NULL && pc->done;
-  const int npr = pairs ? rk4sPairN(A.pairNDir) : 0;
+  const rk4sSeedKSize sz(A, pc);
+  const bool pairs = sz.pairs, done = sz.done, all = sz.all;
+  const int npr = sz.npr, nOut = sz.nOut, kAll = sz.kAll;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  const bool all = (pairs || A.pairSeedCover) && pc != NULL && pc->all;
-  const int nOut = (pairs || all) ? A.pairNOut : 0;
   // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone
   if (pairs && A.pairSeedCover && !all) return;
-  // (a callback may fill every set's seeds and pair rows, pairSet -2, whether or not the engine takes them)
-  const int kAll = (pairs || all) ? kMax : 1;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
   std::vector<double> grad, g(np), prow((size_t)kAll * npr), porow(npr);
   int nPrev = 0;
@@ -1351,7 +1363,8 @@ extern "C" SEXP _rxode2_rxAdjJacSetModel(SEXP trans, SEXP nS, SEXP row, SEXP col
 extern "C" SEXP _rxode2_rxAdjJac2SetModel(SEXP val, SEXP h2, SEXP dim) {
   if (Rf_length(dim) < 4) (Rf_error)("the second-derivative block needs 4 dimensions");
   if (Rf_length(val) && (size_t)Rf_length(val) != rk4sAdj().jacRow.size())
-    (Rf_error)("`jac$val` needs one entry per Jacobian entry (%d), not %d", (int)rk4sAdj().jacRow.size(), Rf_length(val));
+    (Rf_error)("`jac$val` needs one entry per Jacobian entry (%d), not %d", (int)rk4sAdj().jacRow.size(),
+               Rf_length(val));
   if (Rf_length(h2) % 4 != 0) (Rf_error)("the second-derivative block needs 4 integers per entry");
   const int *d = INTEGER(dim);
   rxode2AdjJac2Set(Rf_length(val) ? INTEGER(val) : NULL, Rf_length(h2) / 4, Rf_length(h2) ? INTEGER(h2) : NULL, d[0], d[1], d[2], d[3]);
@@ -1370,8 +1383,8 @@ static int _rxAdjKFixNp = 0, _rxAdjKFixNb = 0, _rxAdjKFixNOut = 0, _rxAdjKFixNpr
 #define RXADJ_NINFO 8
 static std::vector<double> _rxAdjKFixInfo;
 static inline double *rxAdjKFixInfoRow(int cSub) { return (cSub >= 0 && (size_t)(cSub + 1) * RXADJ_NINFO <= _rxAdjKFixInfo.size()) ? &_rxAdjKFixInfo[(size_t)cSub * RXADJ_NINFO] : NULL; }
-static std::vector<double> _rxAdjKFixPairK;
-static bool _rxAdjKFixSeedBad = false;   // output seeds were given but not at a usable size   // pair rows by (pass set, subject) of the passes with pairSet = -2
+static std::vector<double> _rxAdjKFixPairK;   // pair rows by (pass set, subject) of the passes with pairSet = -2
+static bool _rxAdjKFixSeedBad = false;   // output seeds were given but not at a usable size
 // keep subject cSub's results of pass p0 (gradients, pair terms)
 static void rxAdjKFixStore(int cSub, int p0, int nPrev, const double *grad, const double *pair,
                            const double *pairOut, int np, int nsub) {
