@@ -27,6 +27,7 @@ rxTest({
 
   test_that("the same model without sensitivities, and as ODEs with them, still builds", {
     expect_no_error(rxode2(.mixed))
+    expect_no_error(rxode2(.mixed, calcSens = FALSE, linCmtSens = "linCmtB"))
     expect_no_error(rxode2("
       d/dt(depot) <- -ka * depot
       d/dt(central) <- ka * depot - cl / v * central
