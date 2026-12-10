@@ -10792,6 +10792,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   const int *prevSplit = rxPeerSplit;
   const int prevSplitN = rxPeerSplitN;
   static thread_local rx_fn_pointers tab;
+  bool lhsSwapped = false;   // ind->lhs points at the peer's own row until the solve is done
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
@@ -10802,7 +10803,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
     rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
     if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
       double *w = rxPeerLhsBuf(peer->nlhs);
-      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; } else noRow = true;
+      if (w != NULL) { ind->lhs = w; rxPeerLhsTls = w; lhsSwapped = true; } else noRow = true;
     } else {
       rxPeerLhsTls = NULL;
     }
@@ -10823,7 +10824,8 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxPeerFnsTls = prevTab;
   rxCalcLhsSwap = prevLhs;
   rxPeerLhsTls = prevLhsTls;
-  ind->lhs = prevLhsRow;
+  // a row the solve set up itself (the current thread's slice) stays: the caller goes on with it
+  if (lhsSwapped) ind->lhs = prevLhsRow;
   ind->cmtOwn = prevCmtOwn;
   rxPeerSplitOn = prevSplitOn;
   rxPeerSplit = prevSplit;
