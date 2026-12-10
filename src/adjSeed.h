@@ -349,15 +349,24 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
 // states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
 // the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
+// hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
+static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
+  A.xBlk.clear(); A.xNBlk = 0;
+  if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
+  if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
+  else if (A.pairNBase != nBase) return;
+  rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
+}
+// true when kind is NULL or every direction's kind is 0
+static inline bool rk4sPairKindOk(const int *kind, int nDir) {
+  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return false;
+  return true;
+}
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
-  if (hess == 3) {   // the states' blocks: on top of a pair configuration set before it, else with output seeds only
-    A.xBlk.clear(); A.xNBlk = 0;
-    if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
-    if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
-    else if (A.pairNBase != nBase) return;
-    rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
+  if (hess == 3) {
+    rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
     return;
   }
   rk4sPairOff(A);
@@ -366,7 +375,7 @@ extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind
     return;
   }
   if (nDir <= 0 || nBase <= 0 || nh < 0 || nOut < 0 || tan == NULL || par == NULL) return;
-  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return;
+  if (!rk4sPairKindOk(kind, nDir)) return;
   rxMemAssign(adjointSweep, A.pairTan, tan, tan + (size_t)nDir * nBase);
   rxMemAssign(adjointSweep, A.pairPar, par, par + nDir);
   A.pairNBase = nBase; A.pairNRec = nRec; A.pairNh = nh; A.pairNOut = nOut;
