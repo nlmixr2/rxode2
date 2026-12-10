@@ -1383,6 +1383,26 @@ static int rxAdjSeedKFixedFn(int cSub, int pass, int nPrev, const double *grad, 
   if (outSeed && *pairSet >= 0 && rxAdjKFixCopySeed(off, nObs, outSeed) < 0) return -1;
   return K;
 }
+// fills _rxAdjKFixKoff (first set of each pass); returns the set count, kMax the largest K
+static int rxAdjKFixSetKoff(int nPass, int *kMax) {
+  rxMemAssign(adjointSweep, _rxAdjKFixKoff, nPass, 0);
+  int nSet = 0;
+  for (int p = 0; p < nPass; ++p) {
+    _rxAdjKFixKoff[p] = nSet;
+    nSet += _rxAdjKFixK[p];
+    if (_rxAdjKFixK[p] > *kMax) *kMax = _rxAdjKFixK[p];
+  }
+  return nSet;
+}
+// the seeds fill the driver's nObs x nOut buffer: kept only at that width (one set or every set)
+static void rxAdjKFixSetSeed(SEXP seedS, int tot, int nSet, int nOut) {
+  _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0; _rxAdjKFixSeedBad = false;
+  if (Rf_isNull(seedS) || nOut <= 0) return;
+  const R_xlen_t len = Rf_xlength(seedS), one = (R_xlen_t)tot * nOut;
+  if (len != one && len != (R_xlen_t)nSet * one) { _rxAdjKFixSeedBad = true; return; }
+  rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + len);
+  _rxAdjKFixNOut = nOut;
+}
 // coverS: flat covers, set-major over all passes, each set tot x nBase rows (subjects
 // stacked); kS sets per pass; offS subject row offsets (nsub + 1); pairSetS per pass (-1
 // none); seedS output seeds (tot x nOut) of the pair set or NULL
@@ -1391,9 +1411,8 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   const int nPass = Rf_length(kS), nsub = Rf_length(offS) - 1, np = Rf_asInteger(npS);
   if (nPass <= 0 || nsub <= 0 || Rf_length(pairSetS) != nPass) Rf_error("bad K-set covers");
   rxMemAssign(adjointSweep, _rxAdjKFixK, INTEGER(kS), INTEGER(kS) + nPass);
-  rxMemAssign(adjointSweep, _rxAdjKFixKoff, nPass, 0);
-  int nSet = 0, kMax = 1;
-  for (int p = 0; p < nPass; ++p) { _rxAdjKFixKoff[p] = nSet; nSet += _rxAdjKFixK[p]; if (_rxAdjKFixK[p] > kMax) kMax = _rxAdjKFixK[p]; }
+  int kMax = 1;
+  const int nSet = rxAdjKFixSetKoff(nPass, &kMax);
   rxMemAssign(adjointSweep, _rxAdjKFixOff, INTEGER(offS), INTEGER(offS) + nsub + 1);
   const int tot = _rxAdjKFixOff[nsub];
   if (tot <= 0 || nSet <= 0 || Rf_xlength(coverS) % ((R_xlen_t)nSet * tot) != 0) Rf_error("bad K-set cover size");
@@ -1402,15 +1421,7 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedSet(SEXP coverS, SEXP kS, SEXP offS, SEXP
   rxMemAssign(adjointSweep, _rxAdjKFixPairSet, INTEGER(pairSetS), INTEGER(pairSetS) + nPass);
   _rxAdjKFixNp = np;
   const rk4sAdjSt &A = rk4sAdj();
-  // the seeds fill the driver's nObs x pairNOut buffer: kept only at that width
-  _rxAdjKFixSeed.clear(); _rxAdjKFixNOut = 0;
-  _rxAdjKFixSeedBad = !Rf_isNull(seedS) && A.pairNOut > 0 && Rf_xlength(seedS) != (R_xlen_t)tot * A.pairNOut &&
-    Rf_xlength(seedS) != (R_xlen_t)nSet * tot * A.pairNOut;
-  if (!Rf_isNull(seedS) && A.pairNOut > 0 &&
-      (Rf_xlength(seedS) == (R_xlen_t)tot * A.pairNOut || Rf_xlength(seedS) == (R_xlen_t)nSet * tot * A.pairNOut)) {
-    rxMemAssign(adjointSweep, _rxAdjKFixSeed, REAL(seedS), REAL(seedS) + Rf_xlength(seedS));
-    _rxAdjKFixNOut = A.pairNOut;
-  }
+  rxAdjKFixSetSeed(seedS, tot, nSet, A.pairNOut);
   _rxAdjKFixNpr = A.pairNDir > 0 ? rk4sPairN(A.pairNDir) : 0;
   rxMemAssign(adjointSweep, _rxAdjKFixGrad, (size_t)nSet * nsub * np, R_NaN);
   rxMemAssign(adjointSweep, _rxAdjKFixPair, (size_t)nsub * _rxAdjKFixNpr, R_NaN);
