@@ -9486,7 +9486,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // constant steady state Y_ss_new (ss2ContY, published by handleSS); its
   // superposition IC dY_ss_new/dp = -J^{-1} df/dp is a linear solve (kind 2).
   bool ss2Cont = false; std::vector<double> ss2ContY;
-  std::vector<double> ss2Peak;
+  std::vector<double> ss2Peak, ss2Key;   // ss2Key: the regimen of the first ss = 2 event
   std::vector<size_t> ss2Steps; rk4s_rec ss2Rec;
   int _ss2PendIi = 0; double _ss2Ii = 0.0; int _ss2Cmt = -1; double _ss2Amt = 0.0;
   // Every ss=1 event (ss1Steps, parallel ss1Evs).  The window-start one (step 0)
@@ -9686,6 +9686,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             if (ss1Steps[_z] != 0) { ss1Steps[_w] = ss1Steps[_z]; ss1Evs[_w] = ss1Evs[_z]; ++_w; }
           ss1Steps.resize(_w); ss1Evs.resize(_w);
           ssActive = false; ssInf = false; ssCont = false;
+        }
+        // one ss2Rec/S2 serves every ss = 2 event, so a second regimen (another dose, interval, compartment, infusion or added
+        // state) would get the first one's steady-state sensitivity: refuse it instead of returning a wrong gradient
+        if (_adjSS2) {
+          std::vector<double> key;
+          if (_ss2PendIi) key = {0.0, _ss2Ii, (double)_ss2Cmt, _ss2Amt};
+          else key = {(double)_adjSSinfKind, (double)_adjSSinfCmt, _adjSSinfDur, _adjSSinfDur2, _adjSSinfRate, _adjSSinfRate2};
+          if (!ss2Active) ss2Key = key;
+          else if (key != ss2Key) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }
         }
         if (_adjSS2 && (_ss2PendIi || _adjSSinfKind == 1)) {
           if (!ss2Active) {

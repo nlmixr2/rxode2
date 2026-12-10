@@ -49,4 +49,25 @@ rxTest({
       et(.osObs)
     .osCheck(.txt, .ev, .p, "f(t) two boluses")
   })
+
+  # one ss2Rec / S2 serves all ss = 2 events: a second regimen is refused, the
+  # same regimen again is right
+  test_that("a second ss = 2 regimen is refused, not given the first one's steady state (#2266)", {
+    .ev <- et(amt = 50, cmt = "depot") |>
+      et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
+      et(amt = 70, cmt = "depot", time = 18, ss = 2, ii = 12) |>
+      et(.osObs)
+    .evSame <- et(amt = 50, cmt = "depot") |>
+      et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
+      et(amt = 100, cmt = "depot", time = 18, ss = 2, ii = 24) |>
+      et(.osObs)
+    .osCheck(.osTxt, .evSame, .osP, "same ss = 2 regimen twice")
+    for (.meth in .osMethods) {
+      expect_error(
+        suppressWarnings(.osGrad(.osTxt, .ev, .osP, .meth)),
+        "could not solve",
+        label = paste("two ss = 2 regimens", .meth)
+      )
+    }
+  })
 })
