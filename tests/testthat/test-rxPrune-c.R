@@ -180,9 +180,9 @@ rxTest({
     })
     .pr <- rxPrune(.m)
     expect_identical(.pr, .rxPruneR(.m))
-    expect_true(grepl("((DOSE)!=0)*(tcl)", .pr, fixed = TRUE))
-    expect_true(grepl("(!(SEX))*(3)", .pr, fixed = TRUE))
-    expect_true(grepl("(SEX==2)*(5)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse(((DOSE)!=0), tcl, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((!(SEX)), 3, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((SEX==2), 5, 0)", .pr, fixed = TRUE))
     .ev <- et(1)
     .vars <- c("tvcl", "a", "b", "d", "e")
     for (.sex in c(0, 1, 2)) {
