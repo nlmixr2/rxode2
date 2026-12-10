@@ -69,6 +69,7 @@ struct lsoda_common_t {
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
 	int      blkn; /* n of the block solve in use (0: dense), set by prja */
+	int      tri; /* n of the block triangular solve in use (0: dense), set by prja */
 	rxLsodaLay blk; /* the layout of that block solve (a copy), set by prja */
 };
 #define _rxC(x) (ctx->common->x)

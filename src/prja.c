@@ -6,6 +6,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 #include <float.h>
 #include "lsoda.h"
@@ -24,7 +25,8 @@ void RSprintf(const char *format, ...) R_PRINTF_FORMAT(1, 2);
    rxLsodaOff[b+1]), holding the rows rxLsodaRow[] (ascending) of the n
    original states, and rxLsodaPat[b] is the first block with the same rows. */
 int rxLsodaN = 0, rxLsodaNb = 0;
-int *rxLsodaOff = NULL, *rxLsodaRow = NULL, *rxLsodaPat = NULL;
+int *rxLsodaOff = NULL, *rxLsodaRow = NULL, *rxLsodaPat = NULL, *rxLsodaDep = NULL, *rxLsodaCol = NULL;
+int rxLsodaNcol = 0;
 
 /* The layout one solve uses: the globals above (the model the solve was set
    up for), or, while ind_solve_peer() solves another model, that model's own
@@ -41,6 +43,9 @@ static void rxLsodaLayCur(rxLsodaLay *L)
 		L->off = rxLsodaOff;
 		L->row = rxLsodaRow;
 		L->pat = rxLsodaPat;
+		L->dep = rxLsodaDep;
+		L->col = rxLsodaCol;
+		L->ncol = rxLsodaNcol;
 	}
 }
 
@@ -53,6 +58,17 @@ static int rxLsodaBlkN(struct lsoda_context_t * ctx, rxLsodaLay *L)
 	if (!ctx->opt->blockSens) return 0;
 	rxLsodaLayCur(L);
 	if (L->nb < 2 || L->n <= 0 || L->off[L->nb] != ctx->neq) return 0;
+	return L->n;
+}
+
+/* The chord matrix keeps its block lower triangle (rxLsodaLay.dep): returns n when the matrix of this
+   context has that shape, else 0 (dense).  Its diagonal blocks are all f_x (of the rows of the block), so
+   only f_x is factored; solsy solves block by block. */
+static int rxLsodaTriN(struct lsoda_context_t * ctx, rxLsodaLay *L)
+{
+	if (ctx->opt->blockSens) return 0;
+	rxLsodaLayCur(L);
+	if (L->dep == NULL || L->nb < 2 || L->n <= 0 || L->off[L->nb] != ctx->neq) return 0;
 	return L->n;
 }
 
@@ -86,21 +102,63 @@ static int rxLsodaBlkFactor(struct lsoda_context_t * ctx, const rxLsodaLay *L, i
 	return 1;
 }
 
-/* Columns 1..ncol of J by finite differencing, scaled by -hl0, into the
-   rows 1..ncol of wm (J[i][j] = d f_i / d y_j). */
-static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double hl0)
+/* LU of f_x (block 0 of wm, I - h el1 f_x) and of each pruned pattern's principal submatrix, kept in the
+   diagonal block of its first block.  Returns 0 on a singular block. */
+static int rxLsodaTriFactor(struct lsoda_context_t * ctx, const rxLsodaLay *L)
+{
+	const int n = L->n;
+	int ier;
+	for (int b = 1; b < L->nb; b++) {
+		const int m = L->off[b + 1] - L->off[b];
+		if (L->pat[b] != b || m == n) continue;
+		const int o = L->off[b], *K = L->row + o;
+		for (int i = 1; i <= m; i++)
+			for (int j = 1; j <= m; j++)
+				_rxC(wm)[o + i][o + j] = _rxC(wm)[K[i - 1] + 1][K[j - 1] + 1];
+	}
+	dgefa0(_rxC(wm), n, _rxC(ipvt), &ier);
+	if (ier != 0) return 0;
+	for (int b = 1; b < L->nb; b++) {
+		const int m = L->off[b + 1] - L->off[b];
+		if (L->pat[b] != b || m == n) continue;
+		const int o = L->off[b];
+		double *rp[m + 1];
+		for (int i = 1; i <= m; i++) rp[i] = _rxC(wm)[o + i] + o;
+		dgefa0(rp, m, _rxC(ipvt) + o, &ier);
+		if (ier != 0) return 0;
+	}
+	return 1;
+}
+
+/* The increment of column j of the finite-difference Jacobian */
+static double prjaIncr(struct lsoda_context_t * ctx, const double *y, int j, double r0, double hl0)
+{
+	const double yj = y[j];
+	double r = fmax(SQRTETA * fabs(yj), r0 / _rxC(ewt)[j]);
+	/* With f and y subnormal, r0 / ewt underflows and -hl0 / r would
+	   overflow; take the increment an f of exactly zero gets. */
+	if (r < fmax(DBL_MIN, fabs(hl0) / DBL_MAX))
+		r = fmax(SQRTETA * fabs(yj), 1. / _rxC(ewt)[j]);
+	return r;
+}
+
+static double prjaR0(struct lsoda_context_t * ctx, int ncol)
 {
 	const double fac0 = vmnorm0(ncol, _rxC(savf), _rxC(ewt));
 	double r0 = 1000. * fabs(_rxC(h)) * ETA * ((double) ncol) * fac0;
 	if (r0 == 0.)
 		r0 = 1.;
+	return r0;
+}
+
+/* Columns 1..ncol of J by finite differencing, scaled by -hl0, into the
+   rows 1..ncol of wm (J[i][j] = d f_i / d y_j). */
+static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double hl0)
+{
+	const double r0 = prjaR0(ctx, ncol);
 	for (int j = 1; j <= ncol; j++) {
 		const double yj = y[j];
-		double r = fmax(SQRTETA * fabs(yj), r0 / _rxC(ewt)[j]);
-		/* With f and y subnormal, r0 / ewt underflows and -hl0 / r would
-		   overflow; take the increment an f of exactly zero gets. */
-		if (r < fmax(DBL_MIN, fabs(hl0) / DBL_MAX))
-			r = fmax(SQRTETA * fabs(yj), 1. / _rxC(ewt)[j]);
+		const double r = prjaIncr(ctx, y, j, r0, hl0);
 		y[j] += r;
 		const double fac = -hl0 / r;
 		(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
@@ -109,6 +167,89 @@ static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double 
 		y[j] = yj;
 	}
 	_rxC(nfe) += ncol;
+}
+
+/* the columns of the plain states (block 0): all rows, f_x and the blocks' couplings to the states */
+static void prjaTriPlain(struct lsoda_context_t * ctx, double *y, int n, double r0, double hl0)
+{
+	const int N = ctx->neq;
+	double **wm = _rxC(wm);
+	for (int j = 1; j <= n; j++) {
+		const double yj = y[j];
+		const double r = prjaIncr(ctx, y, j, r0, hl0);
+		y[j] += r;
+		const double fac = -hl0 / r;
+		(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
+		for (int i = 1; i <= N; i++)
+			wm[i][j] = (_rxC(acor)[i] - _rxC(savf)[i]) * fac;
+		y[j] = yj;
+	}
+}
+
+/* the jj-th column of every block of colour g that has one, perturbed together: one right-hand side call;
+   only the rows of the blocks that read the column are kept */
+static void prjaTriGroupCol(struct lsoda_context_t * ctx, double *y, const rxLsodaLay *L,
+                            int g, int jj, double r0, double hl0)
+{
+	const int nb = L->nb;
+	double **wm = _rxC(wm);
+	double sv[nb], fc[nb];
+	for (int c = 1; c < nb; c++) {
+		if (L->col[c] != g || jj > L->off[c + 1] - L->off[c]) continue;
+		const int j = L->off[c] + jj;
+		sv[c] = y[j];
+		const double r = prjaIncr(ctx, y, j, r0, hl0);
+		y[j] += r;
+		fc[c] = -hl0 / r;
+	}
+	(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
+	for (int c = 1; c < nb; c++) {
+		if (L->col[c] != g || jj > L->off[c + 1] - L->off[c]) continue;
+		const int j = L->off[c] + jj;
+		y[j] = sv[c];
+		for (int b = c + 1; b < nb; b++) {
+			if (!L->dep[b * nb + c]) continue;
+			for (int i = L->off[b] + 1; i <= L->off[b + 1]; i++)
+				wm[i][j] = (_rxC(acor)[i] - _rxC(savf)[i]) * fc[c];
+		}
+	}
+}
+
+/* the width of the widest block of colour g */
+static int prjaTriWidth(const rxLsodaLay *L, int g)
+{
+	int mx = 0;
+	for (int c = 1; c < L->nb; c++)
+		if (L->col[c] == g && L->off[c + 1] - L->off[c] > mx) mx = L->off[c + 1] - L->off[c];
+	return mx;
+}
+
+/* J of the block lower triangle, scaled by -hl0, into wm with the right-hand side calls it needs: the
+   columns of block 0 (all rows: f_x and the blocks' couplings to the states), the columns of the blocks
+   other blocks read (only those rows), the blocks of one colour together (they never meet in a row), and
+   f_x copied into the diagonal blocks (rows and columns of the block). */
+static void prjaTriJac(struct lsoda_context_t * ctx, double *y, const rxLsodaLay *L, double hl0)
+{
+	const int N = ctx->neq, nb = L->nb, n = L->n;
+	const double r0 = prjaR0(ctx, N);
+	double **wm = _rxC(wm);
+	for (int i = 1; i <= N; i++)
+		memset(wm[i] + 1, 0, sizeof(double) * (size_t) N);
+	prjaTriPlain(ctx, y, n, r0, hl0);
+	int ncall = n;
+	for (int g = 0; g < L->ncol; g++) {
+		const int mx = prjaTriWidth(L, g);
+		for (int jj = 1; jj <= mx; jj++) prjaTriGroupCol(ctx, y, L, g, jj, r0, hl0);
+		ncall += mx;
+	}
+	_rxC(nfe) += ncall;
+	for (int b = 1; b < nb; b++) {
+		const int o = L->off[b], m = L->off[b + 1] - o;
+		const int *K = L->row + o;
+		for (int i = 1; i <= m; i++)
+			for (int j = 1; j <= m; j++)
+				wm[o + i][o + j] = wm[K[i - 1] + 1][K[j - 1] + 1];
+	}
 }
 
 /*
@@ -124,8 +265,9 @@ int prja(struct lsoda_context_t * ctx, double *y)
 {
 	rxLsodaLay lay;
 	const int blkn = rxLsodaBlkN(ctx, &lay);
+	int tri = blkn ? 0 : rxLsodaTriN(ctx, &lay);
 	_rxC(blkn) = blkn;
-	if (blkn) _rxC(blk) = lay; /* solsy reads this copy */
+	if (blkn || tri) _rxC(blk) = lay; /* solsy reads this copy */
 	const int neq = blkn ? blkn : ctx->neq; /* columns and LU size */
 	_rxC(nje)++;
 	if (_rxC(miter) != 2) {
@@ -133,8 +275,18 @@ int prja(struct lsoda_context_t * ctx, double *y)
 		return 0;
 	}
 	const double hl0 = _rxC(h) * _rxC(el)[1];
-	prjaFdJac(ctx, y, neq, hl0);
+	_rxC(tri) = tri;
+	if (tri) {
+		prjaTriJac(ctx, y, &lay, hl0);
+	} else {
+		prjaFdJac(ctx, y, neq, hl0);
+	}
 	_rxC(pdnorm) = fnorm0(neq, _rxC(wm), _rxC(ewt)) / fabs(hl0);
+	if (tri) {
+		for (int i = 1; i <= tri; i++)
+			_rxC(wm)[i][i] += 1.;
+		return rxLsodaTriFactor(ctx, &lay);
+	}
 	for (int i = 1; i <= neq; i++)
 		_rxC(wm)[i][i] += 1.;
 	if (blkn && !rxLsodaBlkFactor(ctx, &lay, blkn))

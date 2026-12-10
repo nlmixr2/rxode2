@@ -9502,7 +9502,8 @@ extern int rxRos4BlkN;
 extern int rxRos4BlkMax;
 extern "C" {
   extern int rxLsodaN, rxLsodaNb;
-  extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat;
+  extern int *rxLsodaOff, *rxLsodaRow, *rxLsodaPat, *rxLsodaDep, *rxLsodaCol;
+  extern int rxLsodaNcol;
 }
 
 // The forward-sensitivity layout of a model's states, for ros4's block solve
@@ -9516,8 +9517,8 @@ extern "C" {
 // this way.
 struct rxSensLay {
   int ros4N = 0, ros4Max = 0;
-  std::vector<int> off, row, pat;
-  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL};
+  std::vector<int> off, row, pat, dep, col;
+  rxLsodaLay lsoda = {0, 0, NULL, NULL, NULL, NULL, NULL, 0};
 };
 
 static bool rxSensStart(const std::string &s, const char *pre) {
@@ -9542,6 +9543,137 @@ static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows
   }
   return pat;
 }
+// The names of the blocks' parts: a first-order suffix is p, a second-order one p_BY_q.  False when a name
+// does not fit, or a first-order suffix repeats.
+static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::vector<std::string>> &part,
+                        std::map<std::string, int> &first) {
+  const int nb = (int)suf.size();  // suf[0] unused (the plain states)
+  for (int b = 1; b < nb; b++) {
+    std::string s = suf[b];
+    if (s.size() >= 2 && s.compare(s.size() - 2, 2, "__") == 0) s.erase(s.size() - 2);
+    size_t at = 0, k;
+    while ((k = s.find("_BY_", at)) != std::string::npos) {
+      part[b].push_back(s.substr(at, k - at));
+      at = k + 4;
+    }
+    part[b].push_back(s.substr(at));
+    for (size_t i = 0; i < part[b].size(); i++) if (part[b][i].empty()) return false;
+    if (part[b].size() > 2) return false;
+    if (part[b].size() == 1 && !first.insert(std::make_pair(part[b][0], b)).second) return false;
+  }
+  return true;
+}
+// d[b * nb + c] = 1 when block b reads block c; false when a second-order block names a first-order block
+// that is missing or comes later
+static bool rxSensReads(const std::vector<std::vector<std::string>> &part, const std::map<std::string, int> &first,
+                        int nb, std::vector<int> &d) {
+  d = std::vector<int>((size_t)nb * nb, 0);
+  for (int b = 1; b < nb; b++) {
+    d[(size_t)b * nb] = 1;
+    if (part[b].size() != 2) continue;
+    for (int i = 0; i < 2; i++) {
+      std::map<std::string, int>::const_iterator it = first.find(part[b][i]);
+      if (it == first.end() || it->second >= b) return false;
+      d[(size_t)b * nb + it->second] = 1;
+    }
+  }
+  return true;
+}
+// block c cannot share colour g with an earlier block that it reads, or that is read together with it
+static bool rxSensClash(const std::vector<int> &d, const std::vector<int> &col, int nb, int c, int g) {
+  for (int c2 = 1; c2 < c; c2++) {
+    if (col[c2] != g) continue;
+    if (d[(size_t)c * nb + c2] != 0) return true;
+    for (int b = c + 1; b < nb; b++) if (d[(size_t)b * nb + c] != 0 && d[(size_t)b * nb + c2] != 0) return true;
+  }
+  return false;
+}
+// colours: the blocks that other blocks read, two of them apart when a block reads both or one reads the other
+static void rxSensColours(const std::vector<int> &d, int nb, std::vector<int> &col, int &ncol) {
+  col = std::vector<int>(nb, -1);
+  for (int c = 1; c < nb; c++) {
+    bool read = false;
+    for (int b = c + 1; b < nb && !read; b++) read = d[(size_t)b * nb + c] != 0;
+    if (!read) continue;
+    int g = 0;
+    while (rxSensClash(d, col, nb, c, g)) g++;
+    col[c] = g;
+    if (g + 1 > ncol) ncol = g + 1;
+  }
+}
+// The block lower triangle of the Jacobian from the block names: a first-order block (suffix p) reads
+// block 0 and itself, a second-order block (suffix p_BY_q) also the first-order blocks p and q.  Empty
+// (dense) when a name does not fit, a first-order block is missing or comes later, or a suffix repeats.
+static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int> &dep, std::vector<int> &col,
+                           int &ncol) {
+  const int nb = (int)suf.size();
+  dep.clear();
+  col.clear();
+  ncol = 0;
+  std::vector<std::vector<std::string>> part(nb);
+  std::map<std::string, int> first;
+  std::vector<int> d;
+  if (!rxSensParts(suf, part, first) || !rxSensReads(part, first, nb, d)) return;
+  rxSensColours(d, nb, col, ncol);
+  dep = d;
+}
+// ros4: whole blocks of n, one suffix per block
+static void rxSensRos4(const std::vector<std::string> &state, const std::vector<std::string> &base, rxSensLay &L) {
+  const int n = (int)base.size(), ns = (int)state.size();
+  int nb = 1;
+  for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
+    std::string suf;
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+      const std::string &s = state[b0 + i];
+      ok = rxSensStart(s, base[i].c_str());
+      if (!ok) break;
+      if (i == 0) suf = s.substr(base[i].size());
+      else ok = s.substr(base[i].size()) == suf;
+    }
+    if (!ok) break;
+  }
+  if (nb >= 2) {
+    L.ros4N = n;
+    L.ros4Max = nb;
+  }
+}
+// liblsoda: the blocks of the sensitivity states (their offsets, rows and suffixes); false when a state
+// does not belong to a sensitivity of one of the original states
+static bool rxSensBlocks(const std::vector<std::string> &state, const std::vector<std::string> &base,
+                         std::vector<int> &off, std::vector<int> &row, std::vector<std::vector<int>> &rows,
+                         std::vector<std::string> &sufs) {
+  const int n = (int)base.size(), ns = (int)state.size();
+  off = {0, n};
+  row = std::vector<int>(ns, 0);
+  rows = std::vector<std::vector<int>>(1);
+  for (int i = 0; i < n; i++) {
+    row[i] = i;
+    rows[0].push_back(i);
+  }
+  std::string suf;
+  sufs = std::vector<std::string>(1);
+  int prev = -1;
+  for (int s = n; s < ns; s++) {
+    int hit = -1;  // the state whose (longest) sensitivity prefix starts this one
+    for (int i = 0; i < n; i++) {
+      if (rxSensStart(state[s], base[i].c_str()) && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
+    }
+    if (hit < 0) return false;
+    const std::string sf = state[s].substr(base[hit].size());
+    if (prev < 0 || sf != suf || hit <= prev) {
+      if (prev >= 0) off.push_back(s);
+      rows.emplace_back();
+      suf = sf;
+      sufs.push_back(sf);
+    }
+    rows.back().push_back(hit);
+    row[s] = hit;
+    prev = hit;
+  }
+  off.push_back(ns);
+  return true;
+}
 static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) {
   L = rxSensLay();
   const int ns = (int)state.size();
@@ -9552,58 +9684,20 @@ static void rxSensLayBuild(const std::vector<std::string> &state, rxSensLay &L) 
   // state i's sensitivity prefix
   std::vector<std::string> base(n);
   for (int i = 0; i < n; i++) base[i] = as ? "rx_as_" + state[i] + "_" : "rx__sens_" + state[i] + "_BY_";
-  // ros4: whole blocks of n, one suffix per block
-  {
-    int nb = 1;
-    for (int b0 = n; b0 + n <= ns; b0 += n, nb++) {
-      std::string suf;
-      bool ok = true;
-      for (int i = 0; i < n && ok; i++) {
-        const std::string &s = state[b0 + i];
-        ok = rxSensStart(s, base[i].c_str());
-        if (ok) {
-          if (i == 0) suf = s.substr(base[i].size());
-          else ok = s.substr(base[i].size()) == suf;
-        }
-      }
-      if (!ok) break;
-    }
-    if (nb >= 2) {
-      L.ros4N = n;
-      L.ros4Max = nb;
-    }
-  }
-  std::vector<int> off = {0, n}, row(ns);
-  std::vector<std::vector<int>> rows(1);
-  for (int i = 0; i < n; i++) {
-    row[i] = i;
-    rows[0].push_back(i);
-  }
-  std::string suf;
-  int prev = -1;
-  for (int s = n; s < ns; s++) {
-    int hit = -1;  // the state whose (longest) sensitivity prefix starts this one
-    for (int i = 0; i < n; i++) {
-      if (rxSensStart(state[s], base[i].c_str()) && (hit < 0 || base[i].size() > base[hit].size())) hit = i;
-    }
-    if (hit < 0) return;
-    const std::string sf = state[s].substr(base[hit].size());
-    if (prev < 0 || sf != suf || hit <= prev) {
-      if (prev >= 0) off.push_back(s);
-      rows.emplace_back();
-      suf = sf;
-    }
-    rows.back().push_back(hit);
-    row[s] = hit;
-    prev = hit;
-  }
-  off.push_back(ns);
+  rxSensRos4(state, base, L);
+  std::vector<int> off, row;
+  std::vector<std::vector<int>> rows;
+  std::vector<std::string> sufs;
+  if (!rxSensBlocks(state, base, off, row, rows, sufs)) return;
   const int nb = (int)rows.size();
   if (nb < 2) return;
   L.off = off;
   L.row = row;
   L.pat = rxLsodaSensPat(rows, n);
-  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data()};
+  int ncol = 0;
+  rxLsodaSensDep(sufs, L.dep, L.col, ncol);
+  const int *dep = L.dep.empty() ? NULL : L.dep.data();
+  L.lsoda = {n, nb, L.off.data(), L.row.data(), L.pat.data(), dep, dep ? L.col.data() : NULL, ncol};
 }
 static void rxSensLayBuild(CharacterVector state, rxSensLay &L) {
   std::vector<std::string> st(state.size());
@@ -9621,6 +9715,9 @@ static void rxSensLayInstall(CharacterVector state) {
   rxLsodaOff = (int*)rxSensLayGlobal.lsoda.off;
   rxLsodaRow = (int*)rxSensLayGlobal.lsoda.row;
   rxLsodaPat = (int*)rxSensLayGlobal.lsoda.pat;
+  rxLsodaDep = (int*)rxSensLayGlobal.lsoda.dep;
+  rxLsodaCol = (int*)rxSensLayGlobal.lsoda.col;
+  rxLsodaNcol = rxSensLayGlobal.lsoda.ncol;
 }
 // A peer model's layout (ind_solve_peer(): rx_peer_fns state / nState), built on its first solve
 // and kept for the life of the process; a cache keeps one per distinct state vector.  The solves
@@ -9649,13 +9746,30 @@ extern "C" SEXP _rxode2_rxSensLayTest(SEXP st) {
   rxSensLay L;
   rxSensLayBuild(v, L);
   const int nb = L.lsoda.nb;
-  SEXP ret = PROTECT(Rf_allocVector(INTSXP, 4 + (nb > 0 ? nb + 1 : 0)));
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 4 + (nb > 0 ? nb + 1 : 0)));
   INTEGER(ret)[0] = L.lsoda.n;
   INTEGER(ret)[1] = nb;
   INTEGER(ret)[2] = L.ros4N;
   INTEGER(ret)[3] = L.ros4Max;
   for (int b = 0; b <= nb && nb > 0; b++) INTEGER(ret)[4 + b] = L.lsoda.off[b];
-  UNPROTECT(1);
+  return ret;
+}
+// Test hook: the block lower triangle of a character vector of state names: integer(0) when the layout is
+// dense, else nb, ncol, the colour of each block, then dep row by row
+extern "C" SEXP _rxode2_rxSensDepTest(SEXP st) {
+  std::vector<std::string> v((size_t)Rf_length(st));
+  for (int i = 0; i < Rf_length(st); i++) v[(size_t)i] = CHAR(STRING_ELT(st, i));
+  rxSensLay L;
+  rxSensLayBuild(v, L);
+  const int nb = L.lsoda.nb;
+  if (nb < 2 || L.lsoda.dep == NULL) return Rf_allocVector(INTSXP, 0);
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 2 + nb + nb * nb));
+  INTEGER(ret)[0] = nb;
+  INTEGER(ret)[1] = L.lsoda.ncol;
+  for (int b = 0; b < nb; b++) INTEGER(ret)[2 + b] = L.lsoda.col[b];
+  for (int i = 0; i < nb * nb; i++) INTEGER(ret)[2 + nb + i] = L.lsoda.dep[i];
   return ret;
 }
 extern "C" const rxLsodaLay *rxSensLayLsoda(const void *lay) { return &((const rxSensLay*)lay)->lsoda; }
