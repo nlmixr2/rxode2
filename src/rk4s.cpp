@@ -8173,6 +8173,42 @@ static inline double radau_err(t_dydt dydt, int *neq, const rksTableau &T, int c
   return err;
 }
 
+// The Radau controller's first signed step: the carried step, else H0, else span / 100, capped at the span
+static inline double radau_first_step(rx_solving_options_ind *ind, rx_solving_options *op, rk4s_rec *rec,
+                                      double span, int sign) {
+  double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
+  if (dta > span) dta = span;
+  return rk4s_hist_cap(ind, sign * dta, sign);
+}
+
+// a lies strictly before b in the integration direction sign
+static inline bool radau_before(double a, double b, int sign) {
+  return sign > 0 ? a < b : a > b;
+}
+
+// The Radau controller's step factor SAFE * err^-1/4, clamped to [0.2, 5]
+static inline double radau_step_fac(double err) {
+  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+  double fac = (err > 0.0) ? SAFE * pow(err, -0.25) : FACMAX;
+  if (fac < FACMIN) fac = FACMIN;
+  if (fac > FACMAX) fac = FACMAX;
+  return fac;
+}
+
+// A rejected Radau step: roll back its recorded stages and return the retry step; false (solver failed) after 50
+// rejections or a step below the time resolution
+static inline bool radau_reject(rx_solving_options_ind *ind, rk4s_rec *rec, size_t nA, bool conv, double err, double fac,
+                                double cdt, double t, int &nrej, double &dta) {
+  if (conv) { rxMemResize(adjointSweep, rec->a, nA); rec->t0.pop_back(); rec->h.pop_back(); }
+  dta = cdt * (conv && R_FINITE(err) ? fac : 0.5);
+  if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) {
+    rxSolverFail(ind);
+    if (ind->rc[0] == 0) ind->rc[0] = -2019;
+    return false;
+  }
+  return true;
+}
+
 // Error-controlled Radau IIA5 (.rxOneStepCtl): accepted steps are what the transpose sees (their converged stages u_i and h are
 // recorded); rejected steps are rolled back, so the estimator needs no transpose.  Same controller as the explicit driver.
 static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
@@ -8182,16 +8218,13 @@ static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solvi
   double t = xp, atol = op->ATOL > 0 ? op->ATOL : 1e-8, rtol = op->RTOL > 0 ? op->RTOL : 1e-6;
   double span = fabs(xout - xp); if (span == 0.0) return;
   int sign = (xout > xp) ? 1 : -1;
-  double dta = rec->hNext > 0.0 ? rec->hNext : (op->H0 > 0 ? op->H0 : span / 100.0);
-  if (dta > span) dta = span;
-  dta = rk4s_hist_cap(ind, sign * dta, sign);
-  const double SAFE = 0.9, FACMIN = 0.2, FACMAX = 5.0;
+  double dta = radau_first_step(ind, op, rec, span, sign);
   error_checker check(ind, ind->rc, op->mxstep); zero_copy_state chk(yp, nAll);
   std::vector<double> y0h, ytry(nAll), K(sn); if (ind->delayHistOn) rxMemResize(adjointSweep, y0h, nAll);
   int nrej = 0; double hLast = 0.0, hTrunc = 0.0;
-  while ((sign > 0 && t < xout) || (sign < 0 && t > xout)) {
+  while (radau_before(t, xout, sign)) {
     hTrunc = 0.0; double cdt = dta;
-    if ((sign > 0 && t + cdt > xout) || (sign < 0 && t + cdt < xout)) { hTrunc = fabs(cdt); cdt = xout - t; }
+    if (radau_before(xout, t + cdt, sign)) { hTrunc = fabs(cdt); cdt = xout - t; }
     const size_t nA = rec->a.size();
     for (int m = 0; m < nAll; ++m) ytry[m] = yp[m];
     if (ind->delayHistOn) for (int m = 0; m < nAll; ++m) y0h[m] = yp[m];
@@ -8199,18 +8232,15 @@ static inline void radau_do_steps_adaptive(rx_solving_options_ind *ind, rx_solvi
     radau_step_record(dydt, neq, T, cSub, fxOff, nAll, n, nRec, t, cdt, ytry.data(), ind, rec, K.data(), &conv);
     if (ind->err != 0 || ind->rc[0] != 0) break;
     double err = conv ? radau_err(dydt, neq, T, cSub, fxOff, nAll, n, t, cdt, yp, K.data(), ytry.data(), atol, rtol, ind) : R_PosInf;
-    double fac = (err > 0.0) ? SAFE * pow(err, -0.25) : FACMAX;
-    if (fac < FACMIN) fac = FACMIN; if (fac > FACMAX) fac = FACMAX;
+    double fac = radau_step_fac(err);
     if (err <= 1.0) {
       for (int m = 0; m < nAll; ++m) yp[m] = ytry[m];
       rk4s_hist_push(ind, op, dydt, neq, nAll, t, cdt, y0h.data(), yp);
       t += cdt; check(chk, t); if (ind->err != 0) break;
       dta = rk4s_hist_cap(ind, cdt * fac, sign); nrej = 0;
       hLast = fabs(dta) > hTrunc ? fabs(dta) : hTrunc;
-    } else {
-      if (conv) { rxMemResize(adjointSweep, rec->a, nA); rec->t0.pop_back(); rec->h.pop_back(); }
-      dta = cdt * (conv && R_FINITE(err) ? fac : 0.5);
-      if (++nrej > 50 || 0.1 * fabs(dta) <= fabs(t) * DBL_EPSILON) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2019; break; }
+    } else if (!radau_reject(ind, rec, nA, conv, err, fac, cdt, t, nrej, dta)) {
+      break;
     }
   }
   if (hLast > 0.0 && ind->err == 0 && ind->rc[0] == 0) rec->hNext = hLast;
