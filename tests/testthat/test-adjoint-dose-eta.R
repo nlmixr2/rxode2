@@ -319,6 +319,20 @@ rxTest({
     .check(.fl, c("eta.F", "eta.lag"), .ev2, .pOral, c("tka", "tF", "tlag", "eta.F", "eta.lag"), .t2, fwdTan = FALSE)
   })
 
+  test_that("a table of an eta in the lag of a fixed infusion translated again keeps one bolus copy per record", {
+    .base <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(cent) <- -cl / v * cent
+      alag(cent) <- exp(tlag + eta.lag)
+    "
+    .z <- .zText(.base, "eta.lag", "infusion")$txt
+    .m <- rxode2(.z)
+    .e <- et(amt = 100, cmt = "cent", dur = 2) |> et(c(0.4, 3.1))
+    .t1 <- etTrans(.e, .m)
+    .t2 <- etTrans(as.data.frame(.t1), .m)
+    expect_equal(nrow(.t2), nrow(.t1))
+  })
+
   test_that("an eta in the lag of a fixed infusion: the tangent gets a bolus at the start and the opposite one at the stop", {
     .base <- "
       cl <- exp(tcl); v <- exp(tv)

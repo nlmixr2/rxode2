@@ -221,6 +221,32 @@ rxTest({
     )
   })
 
+  # (1b) ss = 2 with an eta in a modeled rate / dur: the tangent states are right (the copies run in the same superposed cycle), the
+  # seeded sweep does not take such a record (it refuses it)
+  test_that("an eta in the rate or duration of an ss = 2 infusion: the tangent states equal the forward sensitivities", {
+    .t <- c(0.35, 0.7, 1.4, 2.2, 4.3, 6.1, 8.3, 11.9, 15.2, 23.2)
+    .tol <- list(atol = 1e-13, rtol = 1e-13, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 100000L)
+    .cmp <- function(base, k, ev, p) {
+      .z <- .zText(base, k, "infusion")
+      .sz <- as.data.frame(do.call(rxSolve, c(list(rxode2(.z$txt), p, ev), .tol)))
+      .sj <- as.data.frame(do.call(rxSolve, c(list(.z$mj, p, ev), .tol)))
+      expect_equal(.sz[[.tan("cent", k)]], .sj[[sprintf("rx__sens_cent_BY_%s__", k)]], tolerance = 1e-9)
+    }
+    for (.ii in c(12, 24)) {
+      .to <- .t[.t < .ii]
+      .cmp(.infR, "eta.r", et(amt = 100, cmt = "cent", rate = -1, ii = .ii, ss = 2) |> et(.to), .pR)
+      .cmp(.infD, "eta.d", et(amt = 100, cmt = "cent", rate = -2, ii = .ii, ss = 2) |> et(.to), .pR)
+    }
+    .cmp(
+      .infR,
+      "eta.r",
+      et(amt = 60, cmt = "cent", rate = -1) |>
+        et(amt = 100, time = 6, cmt = "cent", rate = -1, ii = 24, ss = 2) |>
+        et(.t + 6.05),
+      .pR
+    )
+  })
+
   # (2) a fixed-RATE infusion (RATE > 0 in the data) with an eta in the bioavailability: the window ends at ton + F D0, so the input
   # derivative is the bolus A F_k at the stop and nothing else
   .infF <- "

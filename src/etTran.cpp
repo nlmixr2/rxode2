@@ -3725,7 +3725,11 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
             if (q == j) continue;
             int wq, cq, w100q, wIq, w0q;
             getWh(evid[q], &wq, &cq, &w100q, &wIq, &w0q);
-            found = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && wIq == whIJ && w0q == wh0J;
+            // (the copy of a fixed infusion into a tangent state of a lagged window is a bolus of its rate: the start and stop are
+            // boluses there, at every translation)
+            bool lagBolus = splitKind == 1 && (whIJ == EVIDF_INF_RATE || whIJ == EVIDF_INF_DUR) && tangentLagBolus(splitCmts[k] - 1);
+            found = id[q] == id[j] && time[q] == time[j] && cmtF[q] == splitCmts[k] && (wIq == whIJ || (lagBolus && wIq == 0)) &&
+              w0q == wh0J;
           }
           done = found;
         }

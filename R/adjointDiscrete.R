@@ -2005,7 +2005,13 @@
 #'   (an ss = 2 bolus with a modeled `alag()`, and with a modeled `f()`,
 #'   one-step methods), `tangentCopiesOneStep` (the tangent copies of a moving
 #'   infusion window: net-zero, stop-only and over the source's window, and
-#'   the grouped ss infusion on `dop853s`; one-step methods)
+#'   the grouped ss infusion on `dop853s`; one-step methods), `etaLagInfRetrans`
+#'   (an eta in `alag()` of a fixed infusion when the table is translated again by
+#'   a model that declares the split: the bolus copies are not doubled),
+#'   `etaFRateDurTied` (stops of the tangent copies of one window that close within
+#'   rounding are one time).  An eta in a modeled `rate()` / `dur()` of an `ss = 2`
+#'   infusion has right tangent states (the copies run in the same cycle), but the
+#'   seeded sweep refuses it: `etaRateDurSs` is for `ss = 1`
 #' @noRd
 .rxAdjointDoseFixes <- function() {
   c(
@@ -2021,7 +2027,9 @@
     etaFRateDur = TRUE,
     lagSsInfOneStep = TRUE,
     ss2LagOneStep = TRUE,
-    tangentCopiesOneStep = TRUE
+    tangentCopiesOneStep = TRUE,
+    etaLagInfRetrans = TRUE,
+    etaFRateDurTied = TRUE
   )
 }
 
