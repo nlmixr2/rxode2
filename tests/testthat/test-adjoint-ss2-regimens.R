@@ -15,8 +15,18 @@ rxTest({
     .w <- character(0)
     .m <- utils::capture.output(
       .a <- withCallingHandlers(
-        rxSolveAdjointRk4(txt, ev, params = p, calcSens = names(p), method = method, atol = 1e-10, rtol = 1e-10,
-          ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 50000),
+        rxSolveAdjointRk4(
+          txt,
+          ev,
+          params = p,
+          calcSens = names(p),
+          method = method,
+          atol = 1e-10,
+          rtol = 1e-10,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 50000
+        ),
         warning = function(w) {
           .w <<- c(.w, conditionMessage(w))
           invokeRestart("muffleWarning")
