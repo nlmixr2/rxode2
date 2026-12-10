@@ -876,11 +876,24 @@
   ))
 }
 
-.rxOptExprChunk <- function(i, chunks, msg, impure = .rxImpureEnv$names, expensive = FALSE) {
-  # a mirai daemon has its own rxImpureFun() registry; use the caller's
+.rxOptExprChunk <- function(
+  i,
+  chunks,
+  msg,
+  impure = .rxImpureEnv$names,
+  expensive = FALSE,
+  depth = .rxOptEnv$.depth
+) {
+  # A mirai daemon has its own rxImpureFun() registry, and starts at depth 0,
+  # where rxOptExpr() makes every pass itself.  Use the caller's registry and
+  # depth, so a chunk gets the one pass it gets serially; the outer call makes
+  # the further passes.
   .oldImpure <- .rxImpureEnv$names
   .rxImpureEnv$names <- impure
   on.exit(.rxImpureEnv$names <- .oldImpure, add = TRUE)
+  .oldDepth <- .rxOptEnv$.depth
+  .rxOptEnv$.depth <- depth
+  on.exit(.rxOptEnv$.depth <- .oldDepth, add = TRUE)
   .txt <- paste(chunks[[i]], collapse = "\n")
   .o <- suppressMessages(rxOptExpr(.txt, msg, chunkLines = 0L, expensive = expensive))
   # whole identifiers only; `.` is part of a name, as in .rxOptPrefixUsed()
@@ -1016,16 +1029,17 @@
         # environment, so a chunk is optimized by the same code path serially and in parallel.
         .tasks <- mirai::mirai_map(
           seq_len(.nChunks),
-          function(.i, .chunks, .msg, .optOne, .impure, .expensive) {
+          function(.i, .chunks, .msg, .optOne, .impure, .expensive, .depth) {
             library(rxode2)
-            .optOne(.i, .chunks, .msg, .impure, .expensive)
+            .optOne(.i, .chunks, .msg, .impure, .expensive, .depth)
           },
           .args = list(
             .chunks = .chunks,
             .msg = msg,
             .optOne = .rxOptExprChunk,
             .impure = .rxImpureEnv$names,
-            .expensive = expensive
+            .expensive = expensive,
+            .depth = .rxOptEnv$.depth
           )
         )
         # A chunk that failed in a daemon comes back as an error object rather than
