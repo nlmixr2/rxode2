@@ -10,6 +10,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "../inst/include/rxode2parse_control.h"
 #include "rxGlobals.h"
+#include "rxProtect.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -742,10 +743,10 @@ extern "C" SEXP _rxTestRestoreOwnedN(void) {
                              ind->solve || ind->evid || ind->ix ||
                              ind->timeThread || ind->idose)) owned++;
   }
-  SEXP ret = PROTECT(Rf_allocVector(INTSXP, 2));
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 2));
   INTEGER(ret)[0] = (int)_rxRestoreOwned.size();
   INTEGER(ret)[1] = owned;
-  UNPROTECT(1);
   return ret;
 }
 
@@ -917,7 +918,7 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
 
   uint32_t vlen = sReadU32(f, "pkg_ver_len");
   std::string &filePkgVer = sc.filePkgVer;
-  filePkgVer.assign(vlen, '\0');
+  filePkgVer = std::string(vlen, '\0');
   sRead(f, &filePkgVer[0], vlen, "pkg_ver");
   filePkgVer.resize(strlen(filePkgVer.c_str()));  // trim null terminator
 
@@ -1394,19 +1395,19 @@ static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   // infPair blobs, gathered into one _globals.ginfPair slab after the loop
   std::vector<int> &infPairAll = sc.infPairAll;
   std::vector<int64_t> &infPairOff = sc.infPairOff;
-  infPairOff.assign(nsub, -1);
+  infPairOff = std::vector<int64_t>(nsub, -1);
   // pkSkip blobs, gathered the same way into _globals.gpkSkip
   std::vector<int> &pkSkipAll = sc.pkSkipAll;
   std::vector<int64_t> &pkSkipOff = sc.pkSkipOff;
-  pkSkipOff.assign(nsub, -1);
+  pkSkipOff = std::vector<int64_t>(nsub, -1);
   // doseRow blobs, gathered the same way into _globals.gdoseRow
   std::vector<int> &doseRowAll = sc.doseRowAll;
   std::vector<int64_t> &doseRowOff = sc.doseRowOff;
-  doseRowOff.assign(nsub, -1);
+  doseRowOff = std::vector<int64_t>(nsub, -1);
   // addlParent blobs, gathered the same way into _globals.gaddlParent
   std::vector<int> &addlParentAll = sc.addlParentAll;
   std::vector<int64_t> &addlParentOff = sc.addlParentOff;
-  addlParentOff.assign(nsub, -1);
+  addlParentOff = std::vector<int64_t>(nsub, -1);
 
   for (uint32_t si = 0; si < nsub; si++) {
     rx_solving_options_ind *ind = &inds[si];
