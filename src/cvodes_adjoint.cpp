@@ -450,7 +450,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
-  std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
   // state jumps (bolus, replace, multiply) for the dose jump of a
   // parameter-dependent delay
   // lag: a bolus whose modeled alag() also moves its arrival
@@ -488,9 +487,18 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     cvB_record(&hist, &fu, tNow, ypNow);
   };
   // a compartment-off record is refused (a solve error, not a wrong adjoint)
-  // when it moves with a modeled lag time, or ends an infusion whose modeled
-  // rate, duration or bioavailability windows are not reconstructed past it
-  std::vector<char> infSeen(nBase > 0 ? nBase : 1, 0);
+  // when it moves with a modeled lag time, or ends a running infusion whose
+  // modeled rate, duration or bioavailability windows are not reconstructed
+  // past it; offRefused: before the record is applied
+  std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
+  auto offRefused = [&](int c) {
+    if (op->adjDlagOff >= 0) return true;
+    if (op->adjDfOff < 0 && op->adjDrateOff < 0) return false;
+    if (ind->InfusionRate[c] != 0.0) return true;
+    for (size_t w = 0; w < infusRec.size(); ++w)
+      if (infusRec[w].cmt == c && infusRec[w].tOff == R_PosInf) return true;
+    return false;
+  };
   auto adjRecRefuse = [&]() {
     rxErrSetExt(ind, rxExtErrAdjRecord);
     if (ind->rc[0] == 0) ind->rc[0] = -2021;
@@ -544,17 +552,14 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1 - trueIdx;
             if (recJumps) std::copy(yp, yp + nBase, yPre.begin());
+            int _xWh, _xCmt, _xWh100, _xWhI, _xWh0;
+            getWh(ind->extraDoseEvid[trueIdx], &_xWh, &_xCmt, &_xWh100, &_xWhI, &_xWh0);
+            bool _xOff = _xWh0 == EVID0_OFF && _xCmt >= 0 && _xCmt < nBase;   // a pushed compartment-off record
+            if (_xOff && offRefused(_xCmt)) adjRecRefuse();
             handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                         ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
             ++seq;
-            {
-              int _xWh, _xCmt, _xWh100, _xWhI, _xWh0;
-              getWh(ind->extraDoseEvid[trueIdx], &_xWh, &_xCmt, &_xWh100, &_xWhI, &_xWh0);
-              if (_xWh0 == EVID0_OFF && _xCmt >= 0 && _xCmt < nBase) {   // a pushed compartment-off record
-                if (op->adjDlagOff >= 0 || ((op->adjDfOff >= 0 || op->adjDrateOff >= 0) && infSeen[_xCmt])) adjRecRefuse();
-                evJumps.push_back({ind->extraDoseNewXout, _xCmt, 11, 0.0, seq, -1, 0.0, 0.0});
-              }
-            }
+            if (_xOff) evJumps.push_back({ind->extraDoseNewXout, _xCmt, 11, 0.0, seq, -1, 0.0, 0.0});
             if (recJumps) {
               for (int c = 0; c < nBase; ++c)
                 if (yp[c] != yPre[c]) jumpRec.push_back({ind->extraDoseNewXout, c, yp[c] - yPre[c], seq, false});
@@ -606,10 +611,9 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
           if (_cmt >= 0 && _cmt < nBase) {
-            if (_wh0 != EVID0_OFF && _whI != EVIDF_NORMAL && _whI != EVIDF_REPLACE && _whI != EVIDF_MULT) infSeen[_cmt] = 1;
             if (_wh0 == EVID0_OFF) {
               // compartment off: y_c := its initial value, a constant -> lambda_c := 0
-              if (op->adjDlagOff >= 0 || ((op->adjDfOff >= 0 || op->adjDrateOff >= 0) && infSeen[_cmt])) adjRecRefuse();
+              if (offRefused(_cmt)) adjRecRefuse();
               evJumps.push_back({xout, _cmt, 11, 0.0, seq, -1, 0.0, 0.0});
             } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal

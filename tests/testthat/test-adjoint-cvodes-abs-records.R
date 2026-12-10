@@ -126,6 +126,29 @@ d/dt(cen) <- ka*depot - k*cen",
     }
   })
 
+  test_that("cvodesadj: an off record after a modeled-rate infusion ended is served", {
+    .p <- c(.p2, lr = 3)
+    .txt <- paste0(.two, "\nrate(central) <- exp(lr)")
+    .ev <- et(amt = 100, rate = -1, cmt = "central") |>
+      .rec(7, "-periph") |>
+      .rec(9, "periph") |>
+      et(.obs)
+    .ref <- .adjFd(.txt, .ev, .p)
+    .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
+    .a <- rxSolveAdjointRk4(
+      .txt,
+      .ev,
+      params = .p,
+      calcSens = names(.p),
+      method = "cvodesadj",
+      atol = 1e-10,
+      rtol = 1e-10
+    )
+    for (.n in names(.ref)) {
+      expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, 1e-6, label = .n)
+    }
+  })
+
   test_that("cvodesadj: an off record ending a modeled-rate infusion is an error", {
     .expectRefused(rxSolveAdjointRk4(
       paste0(.two, "\nrate(central) <- exp(lr)"),
