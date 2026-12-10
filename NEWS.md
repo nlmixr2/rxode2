@@ -1224,6 +1224,14 @@
 
 ### Solving
 
+- A model with an initial condition (`x(0) <- ...`) and a compartment declared
+  only by `cmt()` (a model with an observable endpoint, such as
+  `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
+  the end of a subject's states when it sets the initial conditions.  The
+  write landed on the first state of the previous subject's first record:
+  under `cores > 1` it could remove that subject's dose at `t = 0` (the
+  concentration was then 0 throughout), and on one core it changed that
+  record's state in the output.
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,
