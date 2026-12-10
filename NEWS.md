@@ -605,8 +605,7 @@
   assigned value instead of the state, while the output column showed the
   state.  So is one to a compartment that `cp(0)`, `f()` or `indLin()`
   declares, or that a `matExp()` rate constant declares without `cmt()`.  A
-  suppressed derivative,
-  `d/dt(cp) ~ ...`, is unchanged.
+  suppressed derivative, `d/dt(cp) ~ ...`, is unchanged.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
