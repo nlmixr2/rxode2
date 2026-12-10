@@ -658,7 +658,11 @@ struct lsAdjPr {
 // On nT costate columns side by side (row j at cA + j * nT), the same for every column: TRANSITION^T and
 // UPDATE^T (aC, nT: the adjoint of the corrector), then, after the solve, PREDICT^T (the Pascal matrix) and
 // BRIDGE^T (hPrevEnd: the step size the previous step, or the segment's start, left).
-static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
+// With NT > 0 the column count is a compile-time constant (the same operations in the same order, the column loops unrolled:
+// few columns are the common case of a states-only model); NT = 0 takes it at run time.
+template <int NT>
+static inline void lsAdjRowsInT(const lsAdjStep &st, double *__restrict__ cA, int nTrun, double *__restrict__ aC) {
+  const int nT = NT > 0 ? NT : nTrun;
   const int nq = st.nq;
   if (st.rh != 1.0) {
     double rp = st.rh;
@@ -683,7 +687,9 @@ static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int
     for (int c = 0; c < nT; ++c) aC[c] += ej * lamj[c];
   }
 }
-static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
+template <int NT>
+static inline void lsAdjRowsOutT(const lsAdjStep &st, double hPrevEnd, double *cA, int nTrun) {
+  const int nT = NT > 0 ? NT : nTrun;
   const int nq = st.nq;
   for (int j = 1; j <= nq; ++j) for (int i1 = nq; i1 >= j; --i1) {
     double *__restrict__ dst = cA + (size_t)(i1 + 1) * nT; const double *__restrict__ src = cA + (size_t)i1 * nT;
@@ -699,6 +705,24 @@ static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA
       for (int c = 0; c < nT; ++c) lamj[c] *= rp;
       rp *= rhB;
     }
+  }
+}
+static inline void lsAdjRowsIn(const lsAdjStep &st, double *__restrict__ cA, int nT, double *__restrict__ aC) {
+  switch (nT) {
+  case 1: lsAdjRowsInT<1>(st, cA, nT, aC); break;
+  case 2: lsAdjRowsInT<2>(st, cA, nT, aC); break;
+  case 3: lsAdjRowsInT<3>(st, cA, nT, aC); break;
+  case 4: lsAdjRowsInT<4>(st, cA, nT, aC); break;
+  default: lsAdjRowsInT<0>(st, cA, nT, aC);
+  }
+}
+static inline void lsAdjRowsOut(const lsAdjStep &st, double hPrevEnd, double *cA, int nT) {
+  switch (nT) {
+  case 1: lsAdjRowsOutT<1>(st, hPrevEnd, cA, nT); break;
+  case 2: lsAdjRowsOutT<2>(st, hPrevEnd, cA, nT); break;
+  case 3: lsAdjRowsOutT<3>(st, hPrevEnd, cA, nT); break;
+  case 4: lsAdjRowsOutT<4>(st, hPrevEnd, cA, nT); break;
+  default: lsAdjRowsOutT<0>(st, hPrevEnd, cA, nT);
   }
 }
 
