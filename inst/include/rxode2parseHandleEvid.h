@@ -1322,6 +1322,7 @@ static inline double _esRm2Move(const _esRm2 *s, int p, int q, int k) {
 }
 
 static inline int getAddlParentPosition(rx_solving_options_ind *ind);
+static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback);
 
 // Run `stmt` with ind->idx at the record that started the modeled infusion whose
 // stop is being handled: a rate or duration kept at the dose reads the covariates
@@ -1375,7 +1376,7 @@ static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) 
   // d3F, which holds both kinds of rows, reads the covariates of the rows read as
   // alag() is read at the dose record (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
-  fn(id, t, y, out);
+  fn(id, getDoseRecordTime(ind, t), y, out);
   ind->lagParent = 0;
 }
 

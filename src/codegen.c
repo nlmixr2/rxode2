@@ -519,7 +519,7 @@ static void writeUpdateParPtr(int show_ode) {
       // alag() is read: rxEsAtDose_<par>, from an update there before the one below
       const char *es = esCodeFor(show_ode);
       if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
-        sAppend(&sbOut, "  _rxUpdateAtLag(_cSub, _solveData, _idx);\n");
+        sAppend(&sbOut, "  double _esAtLagT = _rxUpdateAtLag(_cSub, _solveData, _idx);\n  (void)_esAtLagT;\n");
         esSlopeDecls(es, "rxEsAtDose_");
       }
     }
@@ -788,7 +788,10 @@ static int esSlopeSeen(const char *code, const char *tok, const char *name, size
 static void esSlopeDecl1(const char *code, const char *tok, const char *name, size_t n) {
   if (esSlopeSeen(code, tok, name, n)) return;
   int found = esSlopeParIndex(name, n);
-  if (found < 0) {
+  if (!strcmp(tok, "rxEsAtDose_") && n == 1 && name[0] == 't') {
+    // the time alag() reads: the dose record's, not the arrival's
+    sAppend(&sbOut, "  double rxEsAtDose_t = ISNA(_esAtLagT) ? t : _esAtLagT;\n");
+  } else if (found < 0) {
     sAppend(&sbOut, "  double %s%.*s = 0.0;\n", tok, (int)n, name);
   } else if (!strcmp(tok, "rxEsAtDose_")) {
     sAppend(&sbOut, "  double %s%.*s = _PP[%d];\n", tok, (int)n, name, found);

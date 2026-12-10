@@ -1395,14 +1395,15 @@
 #' An alag() expression with its covariates read at the dose record
 #'
 #' Inside the f() rows alag() is read with the covariates of the arrival; each
-#' parameter it reads that may be a covariate is renamed `rxEsAtDose_<name>`,
-#' which the generated code reads at the dose record, as alag() itself is read.
+#' parameter it reads that may be a covariate, and the time `t`, is renamed
+#' `rxEsAtDose_<name>`, which the generated code reads at the dose record, as alag()
+#' itself is read.
 #' @param l symbolic alag() expression.
 #' @param exclude Symbols that are directions or states.
 #' @return the expression with the covariates renamed.
 #' @noRd
 .rxEventSensLagAtDose <- function(l, exclude = character(0)) {
-  for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
+  for (.v in .rxEventSensFArriveSyms(l, exclude)) {
     l <- symengine::subs(l, symengine::S(.v), symengine::S(paste0("rxEsAtDose_", .v)))
   }
   l

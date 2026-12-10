@@ -407,7 +407,7 @@ double _rxDoseTime(double t, unsigned int id, rx_solve *rx);
 double _rxLagTime(double t, unsigned int id, rx_solve *rx);
 double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx);
 double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p);
-void _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn);
+double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn);
 /* rxRegisterParLoader / rxRemoveParLoader + t_rxParLoader come from rxode2.h;
    they are exported to downstream packages via the function-pointer table
    (_rxode2_rxode2Ptr below), not R_RegisterCCallable. */

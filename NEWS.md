@@ -600,6 +600,9 @@
   the data time of the dose record, where the solve reads it, and not at the time the infusion starts
   after a lag or stops (`dur(depot) = exp(td + t/10)` was 42 % off).  This holds at the start of a lagged
   infusion, at its stop and at first, second and third order.
+- A bolus with a modeled `alag()` that reads `t` (`alag(depot) = exp(tl + c*t/10)`): the forward event
+  sensitivities read `t` at the dose record, as the solve does, not at the arrival time, also inside the
+  `alag()` of the `f()` rows (the lag columns were 22 % to 105 % off).  First, second and third order.
 - An `addl` repeat with a modeled `f()` and an `alag()` that reads a `nocb` covariate: the `f()` rows of the
   forward event sensitivities read that covariate at the dose the repeat repeats, as `alag()` does
   (`f(depot) = exp(tf + b*t/10)` was 27 % off in the lag columns).

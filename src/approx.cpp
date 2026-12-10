@@ -1375,12 +1375,15 @@ extern "C" int rxDydtForceN(void);
 // _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
 // covariates at the dose record it repeats (see getLag()).  For the alag() inside
 // the event-sensitivity f() rows.
-extern "C" void _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
-  if (rx == NULL) return;
+extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
+  if (rx == NULL) return NA_REAL;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
   ind->lagParent = getAddlParentPosition(ind) + 1;
   _update_par_ptr(NA_REAL, id, rx, idxIn);
   ind->lagParent = 0;
+  // the t alag() reads: the dose record's time (the f() rows read the arrival); NA off a dose
+  double td = getDoseRecordTime(ind, NA_REAL);
+  return ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
 }
 
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,

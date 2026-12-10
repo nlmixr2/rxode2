@@ -331,4 +331,18 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     # time still counts as a change
     expect_identical(rxode2:::.rxRereadBadKinds(.m("exp(ETA[4]+THETA[4]+b*t)"), .ev1, .ctl), "dur")
   })
+
+  test_that("a bolus whose f() and alag() both read t: alag() reads the dose record's time", {
+    .m <- "\nf(depot) = exp(tf + b*t/10)\nalag(depot) = exp(tl + tw*t/10)"
+    .cs <- c("tf", "b", "tl", "tw")
+    .e1 <- .ev(dt = c(0, 6))
+    .e2 <- .ev(dt = 0, obs = c(1.37, 2.61, 4.13, 5.77, 7.31, 9.43, 11.9, 13.3, 15.1, 18.7), addl = 3, ii = 3.3)
+    for (.ci in c("locf", "nocb")) {
+      expect_lt(.err(.m, .p, .cs, .e1, .ci), 1e-7)
+      expect_lt(.err(.m, .p, .cs, .e2, .ci), 1e-7)
+    }
+    expect_lt(.err("\nf(depot) = exp(tf)\nalag(depot) = exp(tl + tw*t/10)", .p, c("tf", "tl", "tw"), .e1), 1e-7)
+    expect_lt(.err(.m, .p, .cs, .e1, "locf", 2), 1e-6)
+    expect_lt(.err(.m, .p, .cs, .e1, "locf", 3), 1e-4)
+  })
 })

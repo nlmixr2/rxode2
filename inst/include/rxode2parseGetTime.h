@@ -34,6 +34,15 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
+// The time of the dose record being handled, which alag() reads as t (the arrival
+// moves with it); `fallback` when the current record is not a dose
+static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
+  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
+  int raw = ind->ix[ind->idx];
+  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
+  return getAllTimes(ind, raw);
+}
+
 static inline double getLag(rx_solving_options_ind *ind, int id, int cmt, double time, double *y) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   returnBadTime(time);
