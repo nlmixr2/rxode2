@@ -759,8 +759,13 @@ static inline void preSolve(rx_solving_options *op, rx_solving_options_ind *ind,
   // to applying it at the dose event, since no integration occurred in between.
   // Invariant: a flush happens between any two distinct event times, so all
   // pending accumulation shares the single time esPendingTau.
+  // Inside handleSS() the cycles and the lag tail run on the 0..ii cycle clock
+  // while the dose that armed the jump carries the record's time, so a steady
+  // state dose after another record (or a later one) never matched xp: the
+  // jump of the non-dosed states was lost.  The first solve after a dose of
+  // the steady state is where it applies.
   if (ind->esHasPending && ind->esPendingJump != NULL &&
-      isSameTime(ind->esPendingTau, xp)) {
+      (ind->doSS || isSameTime(ind->esPendingTau, xp))) {
     int _n = rxEffNeq(ind, op);
     for (int j = _n; j--;) yp[j] += ind->esPendingJump[j];
     memset(ind->esPendingJump, 0, (size_t)_n*sizeof(double));

@@ -610,7 +610,28 @@
   compartments tied at one time were sorted apart on the second translation, so the solve
   stopped with "end of a modeled duration infusion is not preceded by its start" (#2188).
 - The `liblsodaadj` gradient with respect to a modeled `alag()` is now exact when the dose goes into a compartment with nonlinear elimination: the jump of the state with the lag is `f(x-) - f(x+)` (before: `J(x+) * (x- - x+)`, right only for a right-hand side linear in the state), also in the self-check replay.
+- Forward event sensitivities of a steady-state dose into a compartment with a
+  modeled `alag()` now include the jump of the other states' sensitivities at
+  the arrival of the lagged dose when the steady-state dose is not the first
+  record at time 0 (a steady-state dose after another dose, `ss = 2`, a second
+  `ss` dose of a multi-dose subject) and when `alag()` is longer than `ii`.  The
+  sensitivity with respect to the lag parameters of every state but the dosed
+  one was wrong there; the states and all other sensitivities were not
+  affected.
+- A steady-state dose whose modeled `alag()` is longer than `ii` now reads a
+  time-varying `f()` of its earlier-interval doses at their arrival.  It was
+  read at the next record, so the states depended on the sampling times.
+- A `d/dt()` defined inside both branches of an `if`/`else`, or in one branch after a default, no
+  longer fails symbolic loading (`rxS()`, and so the `focei` inner model and its sensitivities) with
+  `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
+  the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
+  line rather than its final one.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
+  composite) gave a subject's second `ss = 2` dose the first dose's
+  steady-state sensitivity, so a subject with two `ss = 2` regimens got a wrong
+  gradient with no warning; each `ss = 2` dose now uses its own regimen
+  (#2266).
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are
