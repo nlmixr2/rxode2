@@ -1620,6 +1620,20 @@ rxTest({
       "syntax errors"
     ))
     expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # the dependence is followed through a chain of extras
+    .out <- capture.output(expect_error(
+      rxode2(
+        "matExp()\ncmt(depot)\ncmt(central)\ncmt(a)\ncmt(b)\nk_depot_central = ka*a\na = b\nb = central/v"
+      ),
+      "syntax errors"
+    ))
+    expect_match(paste(.out, collapse = "\n"), "depends on the compartment", fixed = TRUE)
+    # and an indLin() forcing that reads an extra before its state-dependent
+    # assignment iterates
+    m <- rxode2(
+      "matExp()\ncmt(depot)\ncmt(central)\ncmt(cp)\nk_depot_central = ka\nindLin(central) <- -vmax*cp/(km+cp)\ncp = central/v"
+    )
+    expect_true("central" %in% names(rxModelVars(m)$indLin$wIndLin))
     # an extra assigned in if/else or to a literal, with no state read, is
     # state free too, before or after the rate constant reads it
     for (.s in c(
@@ -1667,7 +1681,10 @@ rxTest({
       paste0(.head, "cmt(time)"),
       paste0(.head, "indLin(time) <- 1.5"),
       "d/dt(depot) = -ka*depot\ncmt(time)",
-      "d/dt(depot) = -ka*depot\ncmt(t)"
+      "d/dt(depot) = -ka*depot\ncmt(t)",
+      "d/dt(time) = -ka*time",
+      "d/dt(depot) = -ka*depot\ntime(0) = d0",
+      paste0(.head, "time(0) = d0")
     )) {
       expect_match(.msg(.code), "is a reserved variable and cannot be a compartment", fixed = TRUE)
     }
