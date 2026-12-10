@@ -939,6 +939,14 @@ static thread_local t_calc_lhs rxCalcLhsSwap = NULL;
 thread_local rx_fn_pointers *rxPeerFnsTls = NULL;
 // the lhs row of a peer wider than the pool's, read by _setIndPointersByThread() (rxData.cpp)
 thread_local double *rxPeerLhsTls = NULL;
+// the splitBolus() targets of the model being solved (a peer's own: the tangent compartments of an adjoint model are no
+// targets of the model that sized the pool), read where the solve expands a translated dose or finds the companions of a
+// steady-state dose; the solve's own (rx->splitBolus) when no peer is being solved
+static thread_local bool rxPeerSplitOn = false;
+static thread_local const int *rxPeerSplit = NULL;
+static thread_local int rxPeerSplitN = 0;
+#define RX_SPLIT_BOLUS(rx) (rxPeerSplitOn ? rxPeerSplit : (rx)->splitBolus)
+#define RX_SPLIT_BOLUS_N(rx) (rxPeerSplitOn ? rxPeerSplitN : (rx)->splitBolusN)
 
 // Drops a swap an Rf_error() longjmp out of ind_solve() left on this thread,
 // so a later solve does not integrate a stale (possibly unloaded) model.
@@ -1960,6 +1968,7 @@ void rxUpdateFuns(SEXP trans){
   // (a longjmp out of ind_solve_peer() leaves the peer's own-compartment count in the subjects)
   if (inds_global != NULL) for (int i = 0; i < inds_globalN; ++i) inds_global[i].cmtOwn = 0;
   _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
+  rxPeerSplitOn = false;
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
   s_calc_jac = CHAR(STRING_ELT(trans, 4));
@@ -2341,10 +2350,10 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     // record and its plain flg 1 companion), and etTran.cpp splits each one
     // independently in its own post-pass.
     int splitK[RX_TRANSLATED_EVENT_MAX] = {0};
-    if (rx->splitBolus != NULL && rx->splitBolusN >= 2 && _cmt == rx->splitBolus[0]) {
+    if (RX_SPLIT_BOLUS(rx) != NULL && RX_SPLIT_BOLUS_N(rx) >= 2 && _cmt == RX_SPLIT_BOLUS(rx)[0]) {
       for (int _k = 0; _k < ev.n; _k++) {
         splitK[_k] = _rxShouldSplitTranslatedBolus(ev.evid[_k], _cmt, _amt,
-                                                   rx->splitBolus[0]);
+                                                   RX_SPLIT_BOLUS(rx)[0]);
       }
     }
 
@@ -2353,7 +2362,7 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     // idose growth below already uses, or the append loop overruns the arrays.
     int nDose = 0, nRec = 0;
     for (int _k = 0; _k < ev.n; _k++) {
-      int nHere = splitK[_k] ? rx->splitBolusN - 1 : 1;
+      int nHere = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) - 1 : 1;
       nRec += nHere;
       if (ev.isDose[_k]) nDose += nHere;
     }
@@ -2441,12 +2450,12 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     int rawStart = _ind->n_all_times;
     for (int _k = 0; _k < ev.n; _k++) {
       int splitStart = splitK[_k] ? 1 : 0;
-      int splitEnd = splitK[_k] ? rx->splitBolusN : 1;
+      int splitEnd = splitK[_k] ? RX_SPLIT_BOLUS_N(rx) : 1;
       for (int _s = splitStart; _s < splitEnd; _s++) {
         int rawIdx = _ind->n_all_times;
         int curEvid = ev.evid[_k];
         if (splitK[_k]) {
-          curEvid = _rxEncodeEventCmt(ev.evid[_k], rx->splitBolus[_s]);
+          curEvid = _rxEncodeEventCmt(ev.evid[_k], RX_SPLIT_BOLUS(rx)[_s]);
         }
         _ind->all_times[rawIdx]  = ev.time[_k];
         _ind->dose[rawIdx]       = ev.amt[_k];
@@ -3970,8 +3979,8 @@ struct ssCompRec { int pos, dose; };
 static thread_local std::vector<ssCompRec> _ssComp;
 // is the 0-based compartment c one of the splitBolus() targets
 static inline bool ssCompanionIsSplit(rx_solve *rx, int c) {
-  for (int k = 0; k < rx->splitBolusN; ++k) {
-    if (c + 1 == rx->splitBolus[k]) return true;
+  for (int k = 0; k < RX_SPLIT_BOLUS_N(rx); ++k) {
+    if (c + 1 == RX_SPLIT_BOLUS(rx)[k]) return true;
   }
   return false;
 }
@@ -3985,7 +3994,7 @@ static inline bool ssCompanionMatches(rx_solve *rx, rx_solving_options_ind *ind,
 }
 static inline void ssCompanionsFind(rx_solve *rx, rx_solving_options_ind *ind, int i, double curIi) {
   _ssComp.clear();
-  if (rx->splitBolus == NULL || rx->splitBolusN < 2) return;
+  if (RX_SPLIT_BOLUS(rx) == NULL || RX_SPLIT_BOLUS_N(rx) < 2) return;
   int w, c, w100, wI, w0;
   getWh(getEvid(ind, ind->ix[i]), &w, &c, &w100, &wI, &w0);
   // (the table sorts the copies before or after the source: the first of the group leads)
@@ -10750,11 +10759,17 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   double *prevLhsRow = ind->lhs;
   double *prevLhsTls = rxPeerLhsTls;
   const int prevCmtOwn = ind->cmtOwn;
+  const bool prevSplitOn = rxPeerSplitOn;
+  const int *prevSplit = rxPeerSplit;
+  const int prevSplitN = rxPeerSplitN;
   static thread_local rx_fn_pointers tab;
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
     rxPeerFnsFill(&tab, rx, peer);
     rxPeerFnsTls = &tab;
+    rxPeerSplitOn = true;
+    rxPeerSplit = peer->splitBolus;
+    rxPeerSplitN = peer->splitBolus != NULL && peer->splitBolusN > 0 ? peer->splitBolusN : 0;
     rxCalcLhsSwap = (peer->calc_lhs != NULL && peer->calc_lhs != calc_lhs_global) ? peer->calc_lhs : NULL;
     if (rxCalcLhsSwap != NULL && rx->op != NULL && peer->nlhs > rx->op->nlhs) {
       double *w = rxPeerLhsBuf(peer->nlhs);
@@ -10763,6 +10778,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
       rxPeerLhsTls = NULL;
     }
   } else {
+    rxPeerSplitOn = false;
     rxPeerFnsTls = NULL;
     rxCalcLhsSwap = NULL;
     rxPeerLhsTls = NULL;
@@ -10780,6 +10796,9 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxPeerLhsTls = prevLhsTls;
   ind->lhs = prevLhsRow;
   ind->cmtOwn = prevCmtOwn;
+  rxPeerSplitOn = prevSplitOn;
+  rxPeerSplit = prevSplit;
+  rxPeerSplitN = prevSplitN;
   ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
 }
 

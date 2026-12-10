@@ -115,6 +115,10 @@ typedef struct {
   t_calc_lhs calc_lhs;
   int nlhs;
   int cmtOwn;
+  // the model's splitBolus() targets (1-based compartments, the first the source; NULL or fewer than 2: none): the companions of
+  // a steady-state dose and the split of a translated dose are the model's own, not those of the model that sized the pool
+  const int *splitBolus;
+  int splitBolusN;
 } rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);
