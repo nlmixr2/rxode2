@@ -50,7 +50,8 @@ that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
 reverse stages of \verb{W_a' H W_b}, with \code{H} the \verb{(y, hvp)} Hessian of the
 stage costate times the right-hand side and \code{W_d} the tangent along \code{d};
 with companion outputs also \code{pairJdot} and, given \code{outSeed} (per subject
-\verb{nObs x nOut}), \code{pairOut}.  A subject whose pairs need event,
+\verb{nObs x nOut}), \code{pairOut} (without \code{passes} no engine fills them: they come
+back \code{NaN}).  A subject whose pairs need event,
 initial-condition, steady-state or \code{delay()} terms (a dosing modifier or
 initial value reading an \code{hvp} parameter) gets \code{NaN}.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
