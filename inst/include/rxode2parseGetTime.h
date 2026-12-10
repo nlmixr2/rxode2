@@ -271,7 +271,13 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   } else {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
-    if (ind->cmt < op->neq){
+    if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
+      // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
+      setDoseP1(ind, idx, 0.0);
+      setAllTimesP1(ind, idx, laggedStart);
+      return;
+    }
+    if (ind->cmt < rxEffNeq(ind, op)){
       if (rx->needSort & needSortRate) {
         if (!(ind->err & rxErrRate0)){
           ind->err += rxErrRate0;

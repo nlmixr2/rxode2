@@ -106,12 +106,15 @@ typedef void (*t_update_inis)(int cSub, double *);
 // (ind_solve_peer(), pointer-table slot RXODE2_PEER_SOLVE_SLOT): the dosing modifiers f() / alag() /
 // rate() / dur(), the modeled-time function and the per-record output function of THAT model.  A NULL
 // entry keeps the solve's own.  `nlhs` is the width of this model's lhs row (0: not wider than the
-// pool's).
+// pool's).  cmtOwn: the compartments 0 .. cmtOwn - 1 are the model's own; a modeled-rate record into another one
+// (a sensitivity state of the model that built the event table, which the model integrates itself) gets no infusion
+// (0: every compartment is the model's own).
 #define RXODE2_PEER_SOLVE_SLOT 144
 typedef struct {
   rx_fn_pointers fns;     // f, lag, rate, dur and mtime are used; the rest is the solve's
   t_calc_lhs calc_lhs;
   int nlhs;
+  int cmtOwn;
 } rx_peer_fns;
 typedef void (*t_dydt_lsoda_dum)(int *neq, double *t, double *A, double *DADT);
 typedef void (*t_jdum_lsoda)(int *neq, double *t, double *A,int *ml, int *mu, double *JAC, int *nrowpd);

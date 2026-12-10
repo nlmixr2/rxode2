@@ -1957,6 +1957,8 @@ void rxUpdateFuns(SEXP trans){
     *s_DUR, *s_mtime, *s_assignFuns,
     *s_ME, *s_IndF;
   rxDydtSwapReset();
+  // (a longjmp out of ind_solve_peer() leaves the peer's own-compartment count in the subjects)
+  if (inds_global != NULL) for (int i = 0; i < inds_globalN; ++i) inds_global[i].cmtOwn = 0;
   _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
@@ -10696,6 +10698,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   t_calc_lhs prevLhs = rxCalcLhsSwap;
   double *prevLhsRow = ind->lhs;
   double *prevLhsTls = rxPeerLhsTls;
+  const int prevCmtOwn = ind->cmtOwn;
   static thread_local rx_fn_pointers tab;
   bool noRow = false;   // no memory for the peer's lhs row: the solve fails, the pool's row is too short for it
   if (peer != NULL) {
@@ -10719,6 +10722,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
     rxPeerLhsTls = NULL;
   }
   ind->fns = rxPeerFnsTls != NULL ? rxPeerFnsTls : &(rx->fns);
+  ind->cmtOwn = peer != NULL ? peer->cmtOwn : 0;
   if (noRow) {
     ind->rc[0] = -2019;
     rx->op->badSolve = 1;
@@ -10729,6 +10733,7 @@ static void ind_solve_impl(rx_solve *rx, unsigned int cid,
   rxCalcLhsSwap = prevLhs;
   rxPeerLhsTls = prevLhsTls;
   ind->lhs = prevLhsRow;
+  ind->cmtOwn = prevCmtOwn;
   ind->fns = prevTab != NULL ? prevTab : &(rx->fns);
 }
 
