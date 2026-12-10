@@ -165,29 +165,32 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
 d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central
 f(central) = exp(tf + b*WT)
 alag(central) = exp(tl)"
-    .evi <- .ev
-    .evi$cmt[1] <- "central"
-    .evi$dur <- c(2, rep(0, 7))
     .plain <- rxode2(.txt)
     .fwd <- rxode2(.txt, calcSens = c("tf", "b"))
-    .ob <- .evi$time[.evi$evid == 0]
-    for (.dar in c(FALSE, TRUE)) {
-      .sl <- function(m, pp, ...) {
-        .s <- as.data.frame(rxSolve(m, pp, .evi, doseAtRecord = .dar, atol = .tol, rtol = .tol, ...))
-        .s[.s$time %in% .ob, ]
-      }
-      .s <- .sl(.fwd, .p, atolSens = .tol, rtolSens = .tol)
-      for (.n in c("tf", "b")) {
-        .d <- function(h) {
-          .a <- .p
-          .b <- .p
-          .a[.n] <- .a[.n] + h
-          .b[.n] <- .b[.n] - h
-          (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * h)
+    # a data duration, and a data rate (f() moves the stop)
+    for (.k in c("dur", "rate")) {
+      for (.dar in c(FALSE, TRUE)) {
+        .evi <- .ev
+        .evi$cmt[1] <- "central"
+        .evi[[.k]] <- c(if (.k == "dur") 2 else 160, rep(0, 7))
+        .ob <- setdiff(.evi$time[.evi$evid == 0], 5)
+        .sl <- function(m, pp, ...) {
+          .s <- as.data.frame(rxSolve(m, pp, .evi, doseAtRecord = .dar, atol = .tol, rtol = .tol, ...))
+          .s[.s$time %in% .ob, ]
         }
-        .ref <- (4 * .d(5e-4) - .d(1e-3)) / 3
-        .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
-        expect_lt(max(abs(.fw - .ref)) / max(abs(.ref)), 1e-6, label = paste(.n, .dar))
+        .s <- .sl(.fwd, .p, atolSens = .tol, rtolSens = .tol)
+        for (.n in c("tf", "b")) {
+          .d <- function(h) {
+            .a <- .p
+            .b <- .p
+            .a[.n] <- .a[.n] + h
+            .b[.n] <- .b[.n] - h
+            (.sl(.plain, .a)$central - .sl(.plain, .b)$central) / (2 * h)
+          }
+          .ref <- (4 * .d(5e-4) - .d(1e-3)) / 3
+          .fw <- .s[[paste0("rx__sens_central_BY_", .n, "__")]]
+          expect_lt(max(abs(.fw - .ref)) / max(abs(.ref)), 1e-6, label = paste(.k, .n, .dar))
+        }
       }
     }
   })
