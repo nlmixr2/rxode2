@@ -912,16 +912,17 @@
   paste0(class(r)[1], "[", length(r), "]")
 }
 
-#' The error a chunk raises in a mirai daemon for R user functions it lacks
+#' The error a chunk raises in a mirai daemon for functions it lacks
 #'
-#' @param fun names of the R user functions the daemon's parse did not find
+#' @param fun names of the functions the daemon's parse did not find: R user
+#'   functions of the calling session, or names that are not functions at all
 #' @return a condition of class `rxOptChunkUdfMissing`, carrying `fun`
 #' @noRd
 .rxOptChunkUdfMissing <- function(fun) {
   structure(
     class = c("rxOptChunkUdfMissing", "error", "condition"),
     list(
-      message = sprintf("calls R user functions this process does not have: %s", paste(fun, collapse = ", ")),
+      message = sprintf("calls functions this process does not have: %s", paste(fun, collapse = ", ")),
       call = NULL,
       fun = fun
     )
@@ -946,7 +947,7 @@
   }
   .fun <- unique(unlist(lapply(res[.redo], `[[`, "fun"), use.names = FALSE))
   .malert(sprintf(
-    "%d of %d chunks call R user functions (%s) and are optimized in this session",
+    "%d of %d chunks call functions the daemons do not have (%s) and are optimized in this session",
     length(.redo),
     length(res),
     paste(.fun, collapse = ", ")
@@ -968,9 +969,10 @@
 ) {
   # A mirai daemon has its own rxImpureFun() and rxFun() registries, and starts
   # at depth 0, where rxOptExpr() makes every pass itself.  Use the caller's
-  # registries (`udf`, from .udfRegPortable(); NULL keeps this session's) and
-  # depth, so a chunk gets the one pass it gets serially; the outer call makes
-  # the further passes.
+  # registries and depth, so a chunk gets the one pass it gets serially; the
+  # outer call makes the further passes.  `udf` (from .udfRegPortable()) also
+  # switches on the recording of functions the parse cannot find; NULL keeps
+  # this session's registries and records nothing.
   if (!is.null(udf)) {
     .savedUdf <- .udfRegLoad(udf)
     on.exit(.udfRegRestore(.savedUdf), add = TRUE)

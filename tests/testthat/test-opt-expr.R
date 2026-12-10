@@ -504,7 +504,7 @@ rxTest({
       # one message for the call, naming the function; every chunk calls it
       .redo <- grep("optimized in this session", .msgs, value = TRUE)
       expect_length(.redo, 1L)
-      expect_match(.redo, "([0-9]+) of \\1 chunks call R user functions \\(frpar1887\\)", perl = TRUE)
+      expect_match(.redo, "([0-9]+) of \\1 chunks call functions the daemons do not have \\(frpar1887\\)", perl = TRUE)
       expect_false(any(grepl("fell back", .msgs)))
       expect_identical(.par, .seq)
       expect_equal(sum(mirai::status()$connections), 0L)
@@ -606,7 +606,7 @@ rxTest({
     expect_identical(.out[[2]], .err)
     expect_identical(.out[[3]], .lost)
     expect_length(.msgs, 1L)
-    expect_match(.msgs, "1 of 3 chunks call R user functions (frx1887) and are optimized in this session", fixed = TRUE)
+    expect_match(.msgs, "1 of 3 chunks call functions the daemons do not have (frx1887) and are optimized in this session", fixed = TRUE)
     # with nothing to redo there is no message and no change
     expect_no_message(.out <- .rxOptChunkRedo(list("x=1", .err), .ch, "model"))
     expect_identical(.out, list("x=1", .err))
