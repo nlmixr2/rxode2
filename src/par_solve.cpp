@@ -513,6 +513,8 @@ rx_solving_options op_global;
 extern int nPastEvid_global;
 extern int ssNotConv_global;
 extern int lsAdjFallback_global;
+extern int lsAdjFlag_global;
+extern int lsAdjUnver_global;
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -6222,6 +6224,8 @@ extern "C" int  lsAdjIsActive(void);
 extern "C" void lsAdjSetActive(int a);
 extern "C" void lsAdjInitStep(struct lsoda_context_t *ctx);
 extern "C" void lsAdjPushStep(struct lsoda_context_t *ctx);
+extern "C" void lsAdjIter(struct lsoda_context_t *ctx, const double *y, int m);
+extern "C" void lsAdjPrja(struct lsoda_context_t *ctx, const double *y);
 extern "C" int intdy(struct lsoda_context_t *ctx, double t, int k, double *dky);
 static void rxDelayHistPushNodes(rx_solving_options_ind *ind, rx_solving_options *op,
                                  double xold, double h, const double *const *s);
@@ -6328,7 +6332,7 @@ struct rxLsodaStop {
 static int rxTteFreeSlot(rx_solving_options_ind *ind, int i, int k) {
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j], kk;
-    if (rxTteRole(ind->dv[raw], &kk) == RXTTE_FREE && kk == k) return raw;
+    if (rxTteRoleAt(ind, raw, &kk) == RXTTE_FREE && kk == k) return raw;
   }
   return -1;
 }
@@ -6359,7 +6363,7 @@ static double _rxTteMarkInterval(rx_solving_options_ind *ind, int i, int k, doub
   double bt = R_PosInf;
   for (int j = i; j < ind->n_all_times; j++) {
     int raw = ind->ix[j], kk;
-    int role = rxTteRole(ind->dv[raw], &kk);
+    int role = rxTteRoleAt(ind, raw, &kk);
     if (kk != k || (role != RXTTE_INTERVAL && role != RXTTE_EVENT)) continue;
     double t = ind->timeThread[raw];
     if (t >= tStar && t < bt) {
@@ -6381,7 +6385,7 @@ static void _rxTteStopObserving(rx_solving_options_ind *ind, int i, int k, doubl
     int raw = ind->ix[j], kk;
     int ev = ind->evid[raw];
     if ((ev != 0 && ev != 2) || !(ind->timeThread[raw] > tKeep)) continue;
-    int role = rxTteRole(ind->dv[raw], &kk);
+    int role = rxTteRoleAt(ind, raw, &kk);
     if (dropout || (kk == k && (role == RXTTE_CENSOR || role == RXTTE_INTERVAL))) {
       ind->evid[raw] = 9;
     }
@@ -6573,6 +6577,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ctx->neq = neqOde;
   ctx->state = 1;
   ctx->error = NULL;
+  // tte(): the subject's own records, before iniSubject() sorts them
+  if (rxTteN() > 0) rxTteSubjectRecords(ind, neq[1]);
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) {
     if (!_usingPool) free(ctx);
     return;
@@ -6635,9 +6641,13 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   if (lsAdjIsActive()) {
     ctx->common->adjInit = lsAdjInitStep;
     ctx->common->adjPush = lsAdjPushStep;
+    ctx->common->adjIter = lsAdjIter;
+    ctx->common->adjPrja = lsAdjPrja;
   } else {
     ctx->common->adjInit = NULL;
     ctx->common->adjPush = NULL;
+    ctx->common->adjIter = NULL;
+    ctx->common->adjPrja = NULL;
   }
   // delay() history, as in ind_dop0_dense(): each lsoda call stops at its
   // target and every step is recorded, with the step capped at the smallest
@@ -6822,6 +6832,7 @@ extern "C" void ind_liblsoda(rx_solve *rx, int solveid,
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -6938,6 +6949,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -7028,6 +7040,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
   opt.mxhnil = op->mxhnil;
   opt.mxordn = op->MXORDN;
   opt.mxords = op->MXORDS;
+  opt.blockSens = op->lsodaSensBlock;
   opt.h0 = op->H0;
   opt.hmax = op->hmax2;
   opt.hmin = op->HMIN;
@@ -8367,6 +8380,8 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   // the per-individual effective stride for the current subject.
   int eff = rxEffNeq(ind, op);
   neq[0] = eff;
+  // tte(): the subject's own records, before iniSubject() sorts them
+  if (rxTteN() > 0) rxTteSubjectRecords(ind, neq[1]);
   if (!iniSubject(neq[1], 0, ind, op, rx, u_inis)) return;
   nx = ind->n_all_times;
   InfusionRate = ind->InfusionRate;
