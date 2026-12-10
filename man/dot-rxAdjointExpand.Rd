@@ -58,13 +58,13 @@ Without \code{vjp} as well (the expansion liblsodaadj reverses through \code{jac
 block is an lhs: the dose and initial-condition blocks are rows of \code{jacComp$h2} (nonzero
 entries only, rows \code{.rxAdjDoseRow} + block), and the one marker lhs is
 \verb{rx__adjVjp_<np>_<spMask>__} (\code{spMask}: which of dF, dlag, drate, dx0 exist, bits 0 to 3; bit 4 with \code{stiffSp}).}
-}
 
 \item{stiffSp}{with \code{stiff}, \code{jac = FALSE}, \code{slots = FALSE} and no \code{vjp}: the one-step stiff methods
 (\code{"ros4s"}, \code{"radauiia5s"}, ...) read their dJ/dtheta and dJ/dy blocks as rows of the Jacobian
 companion too (\code{jacComp$h2}, the second derivatives of the equations with respect to a state and a
 state or parameter), like \code{"liblsodaadj"} reads its Jacobian: the expansion then has no derivative
 table as an lhs and no \code{df()/dy()} line.}
+}
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
 \code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
