@@ -1299,6 +1299,10 @@ extern "C" SEXP _rxode2_rxAdjJacSetModel(SEXP trans, SEXP nS, SEXP row, SEXP col
 }
 // val: the entries' companion states; h2: 4 x nH (row, u, r, state); dim = c(nb, nh, nOut, dep)
 extern "C" SEXP _rxode2_rxAdjJac2SetModel(SEXP val, SEXP h2, SEXP dim) {
+  if (Rf_length(dim) < 4) (Rf_error)("the second-derivative block needs 4 dimensions");
+  if (Rf_length(val) && (size_t)Rf_length(val) != rk4sAdj().jacRow.size())
+    (Rf_error)("`jac$val` needs one entry per Jacobian entry (%d), not %d", (int)rk4sAdj().jacRow.size(), Rf_length(val));
+  if (Rf_length(h2) % 4 != 0) (Rf_error)("the second-derivative block needs 4 integers per entry");
   const int *d = INTEGER(dim);
   rxode2AdjJac2Set(Rf_length(val) ? INTEGER(val) : NULL, Rf_length(h2) / 4, Rf_length(h2) ? INTEGER(h2) : NULL, d[0], d[1], d[2], d[3]);
   return R_NilValue;

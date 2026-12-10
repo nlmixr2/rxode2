@@ -321,6 +321,13 @@ rxTest({
     .rc <- .run(TRUE)
     expect_equal(.rc$ok, 0L)
     expect_true(all(is.na(unlist(.rc$grad))))
+    # a `val` shorter than the Jacobian's entries stops before the engine reads past it
+    .jb <- .jac(.m, .x)
+    .jb$val <- .jb$val[1L]
+    expect_error(
+      .rxAdjointSeeded(.m, .p, .ev, NULL, .x$np, method = "liblsodaadj", passes = list(.cv), jac = .jb),
+      "one entry per Jacobian entry"
+    )
   })
 
   test_that("a companion reads CMT as its solve model does (sensitivity states shift an endpoint's number)", {
