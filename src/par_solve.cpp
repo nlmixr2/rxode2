@@ -207,8 +207,25 @@ extern "C" void rxParErrRaise(void) {
 static inline void rxParErrRaiseSerial(void) {
   if (!omp_in_parallel()) rxParErrRaise();
 }
-// A subject of a loop: nothing it throws may leave the OpenMP region.
-#define RX_PAR_SUBJECT(...) try { __VA_ARGS__ } catch (...) { rxParCatch(); }
+// A subject that stopped with a recorded error: its output is NA and it is
+// marked failed, so a caller that does not raise the error itself (a parallel
+// ind_solve() driver) still sees the failure.  ind->solve and ind->rc are the
+// subject's own, set at solve setup.
+static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  if (ind->solve != NULL) {
+    for (int j = rxEffNeq(ind, op) * (ind->n_all_times); j--;) ind->solve[j] = NA_REAL;
+  }
+  if (ind->rc != NULL) ind->rc[0] = -2019;
+  int bad = 1;
+#pragma omp atomic write
+  op->badSolve = bad;
+}
+// Subject `id` of a loop: nothing it throws may leave the OpenMP region.
+#define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
+  try { __VA_ARGS__ } catch (...) {                              \
+    rxParCatch();                                                \
+    rxParSubjectFailed(&((rx_)->subjects[(id_)]), (op_));        \
+  }
 // -----------------------------------------------------------------------------
 
 // -- Per-thread Fortran LSODA rwork/iwork pool --------------------------------
@@ -6244,7 +6261,7 @@ extern "C" void par_indLin(rx_solve *rx){
       // `ind_indLin0` rather than the `ind_indLin` wrapper: the wrapper binds
       // the model functions, which `assignFuns()` above already did once for
       // the whole team.
-      RX_PAR_SUBJECT(ind_indLin0(rx, op, _id, update_inis);)
+      RX_PAR_SUBJECT(rx, op, _id, ind_indLin0(rx, op, _id, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -6613,15 +6630,9 @@ extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
 }
-// A subject whose lsoda work memory could not be set up: its output is NA and it
-// is marked failed, so a caller that does not raise the recorded error itself (a
-// parallel ind_solve() driver) still sees the failure.
+// A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
-  for (int j = rxEffNeq(ind, op) * (ind->n_all_times); j--;) ind->solve[j] = NA_REAL;
-  ind->rc[0] = -2019;
-  int bad = 1;
-#pragma omp atomic write
-  op->badSolve = bad;
+  rxParSubjectFailed(ind, op);
   rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
 }
 static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
@@ -6711,7 +6722,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       // neq changed or reusing pool slot: free and re-prepare to guarantee
       // identical state to a first-subject solve (lsoda_reset is insufficient
       // because check_opt normalises mxordn/mxords on state=1 entry).
-      lsoda_free(ctx);
+      // (common is NULL when the last prepare on this slot threw)
+      if (ctx->common != NULL) lsoda_free(ctx);
       ctx->common = NULL;
       if (!rxLsodaPrepare(ctx, &_pool->opt)) {
         _pool->allocated_neq = neqOde;
@@ -6988,7 +7000,7 @@ extern "C" void par_linCmt(rx_solve *rx) {
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
 
-        RX_PAR_SUBJECT(ind_linCmt0(rx, op, _id, neq, dydt, update_inis);)
+        RX_PAR_SUBJECT(rx, op, _id, ind_linCmt0(rx, op, _id, neq, dydt, update_inis);)
 
         if (displayProgress && thread == 0) {
 #pragma omp critical
@@ -7080,7 +7092,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
         // loop counts positions; the drivers take subject ids.
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
-        RX_PAR_SUBJECT(ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
+        RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
         if (displayProgress && thread == 0) {
 #pragma omp critical
           cur++;
@@ -7170,7 +7182,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      RX_PAR_SUBJECT(ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
+      RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -7702,7 +7714,7 @@ static void par_lsode_bdf(rx_solve *rx, int mf) {
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
       int neq[2]; neq[0] = baseNeq; neq[1] = 0;
-      RX_PAR_SUBJECT(ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);)
+      RX_PAR_SUBJECT(rx, op, _id, ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);)
       if (displayProgress) {
         curTick = par_progress(solveid + 1, nsolve, curTick, 1, t0, 0);
       }
@@ -9560,9 +9572,9 @@ void par_dop(rx_solve *rx){
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
       if (rxUseDenseLoop(op)) {
-        RX_PAR_SUBJECT(ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);)
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);)
       } else {
-        RX_PAR_SUBJECT(ind_dop0(rx, op, _id, neq, dydt, update_inis);)
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0(rx, op, _id, neq, dydt, update_inis);)
       }
       if (displayProgress){
 #pragma omp critical
@@ -10520,7 +10532,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
 static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda,
                               t_jdum_lsoda jdum, t_dydt c_dydt, t_update_inis u_inis, int jt) {
   if (!omp_in_parallel()) rxParErrClear();
-  RX_PAR_SUBJECT(ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
+  RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
 }
 
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
