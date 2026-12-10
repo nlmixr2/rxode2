@@ -720,10 +720,13 @@ static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt
 
 // Steady states the reversal has no terms for: the reason, or NULL
 static const char *lsSsRefused() {
-  if (_lsSsMixed) return "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported";
+  if (_lsSsMixed) {
+    return "ss = 2 doses of different regimens (one steady-state record serves them all) are not supported";
+  }
   // overlapping / full-interval / continuous modeled infusions: no term yet
   if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {
-    return "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported";
+    return "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is "
+      "not supported";
   }
   return NULL;
 }
