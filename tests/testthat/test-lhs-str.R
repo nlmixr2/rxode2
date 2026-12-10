@@ -346,6 +346,30 @@ b <- (a == \"<10\")*1 + (a == \">=10\")*2
     expect_equal(.rxPrune(str2lang("{b <- ('a' != a)}"), strAssign = list(a = c("a"))), "b<-(1!=a)")
   })
 
+  test_that("a global object named like a string variable is not its symbol", {
+    # a model variable's symbol is bound in the translation environment, whose
+    # parents reach the global environment and the attached packages; an object
+    # of the same name there must not stand in for it
+    .code <- "\nlevels(a) <- c(\"<10\", \">=10\")\nb <- (a == \"<10\")*1 + (a == \">=10\")*2\n"
+    .want <- "1.0*rxEq(a, rxQ___3C10__rxQ) + 2.0*rxEq(a, rxQ___3E_3D10__rxQ)"
+    expect_identical(as.character(rxS(rxModelVars(.code))$b), .want)
+    withr::defer(if (exists("a", envir = globalenv(), inherits = FALSE)) rm("a", envir = globalenv()))
+    .shapes <- list(
+      NULL,
+      "p",
+      c("p", "q"),
+      1:3,
+      function(...) 1,
+      new.env(),
+      quote(x + y),
+      list(1, 2)
+    )
+    for (.i in seq_along(.shapes)) {
+      assign("a", .shapes[[.i]], envir = globalenv())
+      expect_identical(as.character(rxS(rxModelVars(.code))$b), .want, label = paste("global a, shape", .i))
+    }
+  })
+
   test_that("simulation model will include string information", {
     f <- function() {
       ini({

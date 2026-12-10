@@ -1404,7 +1404,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .ret <- paste0("rx_SymPy_Res_", .ret)
       if (isEnv && is.name(x)) {
         if (substr(x, 1, 1) != ".") {
-          if (!exists(.ret, envir = envir)) {
+          if (!exists(.ret, envir = envir, inherits = FALSE)) {
             .rxSEassign(.ret, symengine::Symbol(.ret), envir)
           }
         }
@@ -1420,7 +1420,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (isEnv && is.name(x)) {
           ## message(.ret)
           if (substr(x, 1, 1) != ".") {
-            if (!exists(.ret, envir = envir) && is.name(x)) {
+            ## inherits = FALSE: envir's parents reach the global environment and
+            ## the attached packages, where an object of the model variable's name
+            ## would count as its symbol and be evaluated in its place
+            if (!exists(.ret, envir = envir, inherits = FALSE) && is.name(x)) {
               assign(.ret, symengine::Symbol(.ret), envir = envir)
             }
           }
@@ -1607,10 +1610,10 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     if (any(.v == .cnst)) {
       .v <- paste0("rx_SymPy_Res_", .v)
-      if (!exists(.v, envir = envir)) {
+      if (!exists(.v, envir = envir, inherits = FALSE)) {
         .rxSEassign(.v, symengine::Symbol(.v), envir)
       }
-    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir)) {
+    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir, inherits = FALSE)) {
       assign(.v, symengine::Symbol(.v), envir = envir)
     }
   }
