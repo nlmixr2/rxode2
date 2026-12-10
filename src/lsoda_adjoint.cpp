@@ -1420,6 +1420,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (int i = 0; i < nBase; ++i) { for (int j = 0; j < nBase; ++j) o[i * W + j] = fxo[i * nBase + j]; for (int q = 0; q < np; ++q) o[i * W + nBase + q] = fpo[i * np + q]; }
     });
   if (!xk.init(sp, rk4sAdj())) {
+    if (nBase <= 0) return;   // a plain model (no adjoint expansion): the forward solve is all there is
     rk4sRefuse(op, ind, nBase, np, sensOff, "the declared blocks of the base states do not repeat the model states' layout");
     return;
   }
