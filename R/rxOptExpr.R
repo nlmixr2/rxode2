@@ -1271,6 +1271,27 @@
   "R_pow"
 )
 
+#' Is the key one power `x^y`: a `^` at depth 0 and no other operator there?
+#'
+#' Mirrors csIsPowExpr() in src/rxCseSel.h.
+#'
+#' @param k subexpression text
+#' @return logical
+#' @noRd
+.rxOptIsPowExpr <- function(k) {
+  .ch <- strsplit(k, "", fixed = TRUE)[[1]]
+  if (!length(.ch) || .ch[1] == "^") {
+    return(FALSE)
+  }
+  .d <- cumsum((.ch %in% c("(", "[")) - (.ch %in% c(")", "]")))
+  .o <- .ch %in% c("(", "[", ")", "]") == FALSE & .d == 0L
+  .prev <- c("", .ch[-length(.ch)])
+  .bad <- .o &
+    .ch %in% c("+", "-", "*", "/", "%", "<", ">", "=", "!", "&", "|", ",") &
+    !(.prev == "^" & .ch %in% c("-", "+"))
+  !any(.bad) && any(.o & .ch == "^") && .d[length(.d)] == 0L
+}
+
 #' Is each key one call `f(...)` of a function in `.rxOptExpensiveFuns`?
 #'
 #' Mirrors csIsExpensiveCall() in src/rxCseSel.h: the function's opening
@@ -1284,6 +1305,9 @@
   vapply(
     keys,
     function(.k) {
+      if (.rxOptIsPowExpr(.k)) {
+        return(!grepl("delay(", .k, fixed = TRUE))
+      }
       .m <- regexpr("^[A-Za-z_.][A-Za-z0-9_.]*[(]", .k)
       if (.m == -1L) {
         return(FALSE)
