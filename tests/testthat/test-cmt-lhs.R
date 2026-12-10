@@ -81,6 +81,19 @@ rxTest({
     }
   })
 
+  test_that("an x(0) of an assigned cmt() variable is refused, in any order", {
+    .err <- function(code) {
+      .out <- capture.output(expect_error(rxode2(code), "syntax errors"))
+      expect_match(paste(.out, collapse = "\n"), "'cp(0)' present, but d/dt(cp) not defined", fixed = TRUE)
+    }
+    .h <- "d/dt(central) <- -k*central\n"
+    # the cp(0) after the cmt() was emitted as cp = 3, replacing central/10
+    .err(paste0(.h, "cp <- central/10\ncmt(cp)\ncp(0) <- 3"))
+    .err(paste0(.h, "cp <- 5\ncmt(cp)\ncp(0) <- 3"))
+    .err(paste0(.h, "cmt(cp)\ncp <- central/10\ncp(0) <- 3"))
+    .err(paste0(.h, "cp(0) <- 3\ncp <- central/10\ncmt(cp)"))
+  })
+
   test_that("a state with a d/dt() in each branch of an if/else is accepted", {
     # the second d/dt(x) is a d/dt() of an existing compartment, which is
     # checked for an assignment

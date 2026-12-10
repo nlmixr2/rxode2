@@ -220,6 +220,12 @@ static inline int handleRemainingAssignmentsIniProp(nodeInfo ni, char *name, int
         sPrint(&_gbuf,"Cannot assign state variable %s; For initial condition assigment use '%s(0) ='",v,v);
         trans_syntax_error_report_fn(_gbuf.s);
       }
+    } else if (nodeHas(ini0) && !new_de(v, fromCMTprop) &&
+               (tb.dprop[tb.id] & prop0) == 0) {
+      // x(0) of a compartment cmt() declared: record it, so that without a
+      // d/dt(x) it is refused as in any other order ("'x(0)' present...")
+      // rather than emitted as an assignment of the constant
+      tb.dprop[tb.id] += prop0;
     }
     return 1;
   }

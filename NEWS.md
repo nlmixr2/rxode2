@@ -593,7 +593,10 @@
   unnamed `NA`.
 - `cmt()` of a state no longer drops its initial condition: with `x(0)` written
   before the `cmt(x)`, the state started at 0, and with `x(0)` written after
-  `d/dt(x); cmt(x)`, `x` stayed at that value for the whole solve.
+  `d/dt(x); cmt(x)`, `x` stayed at that value for the whole solve.  An `x(0)`
+  of an assigned `cmt()` variable that has no `d/dt()` (`cp <- central/v;
+  cmt(cp); cp(0) <- 3`) is now refused, as it is in any other order, instead
+  of being accepted.
 - `d/dt()` of a variable that the model assigns and declares with `cmt()`
   (`cp = central/v; cmt(cp); d/dt(cp) = ...`) is now the syntax error
   "cannot assign state variable cp", as it is without the `cmt()`.  So is
