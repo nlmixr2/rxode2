@@ -25,6 +25,8 @@ rxTest({
       list("{b <- (a == 'z')}", list(a = c("b", "a"))),
       list("{b <- (a == NA_character_)}", list(a = c("b", NA))),
       list("{if (c1) {a <- (a <- 1) + 2}}", list()),
+      list("{if ((c1)) a <- 1 else a <- 2; b <- ifelse(c1 + 1, 1, 2)}", list()),
+      list("{if (!c1) a <- 1; if (0) a <- 2; if (2) a <- 3; if (FALSE) a <- 4}", list()),
       list("{b <- 'x\\\"y\\n'; c <- 1e5 + 1e-20 + 0.1 + TRUE}", list()),
       list("{b <- THETA[1] + eta[2]; c <- !(a > 1) & a <= 2 || a >= 3 && a < 4}", list()),
       list("{if (a > 1) {b <- 1} else if (a > 2) {b <- 2; c <- 1} else {c <- 3}; d <- -b + +c}", list())
@@ -148,7 +150,7 @@ rxTest({
   test_that("an infix operator prunes its left operand first (#2131)", {
     .e <- quote((x <- 1) + (if (k) x <- 2))
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
-    expect_identical(.r, "(x<-1)+(x<-(k)*(2)+(1-((k)))*(x))")
+    expect_identical(.r, "(x<-1)+(x<-((k)!=0)*(2)+(1-(((k)!=0)))*(x))")
     expect_identical(.pruneC(.e), .r)
     .e <- substitute(l + r, list(l = quote(x <- 1), r = quote(if (k) x <- 2)))
     expect_identical(.rxPrune(.e, envir = new.env(), strAssign = list()), .r)
@@ -162,5 +164,32 @@ rxTest({
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
     expect_identical(.r, "rx_pred_~-0.5*log(2*pi)-log(s1*s2)-0.5*((y-(f+e))/(s1*s2))^2")
     expect_identical(.pruneC(.e), .r)
+  })
+
+  test_that("rxPrune() tests a condition that is not 0/1 as `!= 0` (#2226)", {
+    .m <- rxode2({
+      if (DOSE) {
+        tvcl <- tcl
+      } else {
+        tvcl <- tcl * 0.8
+      }
+      if (SEX) a <- 1 else a <- 2
+      b <- ifelse(SEX, 1, 2)
+      if (!SEX) d <- 3 else d <- 4
+      if (SEX == 2) e <- 5 else e <- 6
+    })
+    .pr <- rxPrune(.m)
+    expect_identical(.pr, .rxPruneR(.m))
+    expect_true(grepl("((DOSE)!=0)*(tcl)", .pr, fixed = TRUE))
+    expect_true(grepl("(!(SEX))*(3)", .pr, fixed = TRUE))
+    expect_true(grepl("(SEX==2)*(5)", .pr, fixed = TRUE))
+    .ev <- et(1)
+    .vars <- c("tvcl", "a", "b", "d", "e")
+    for (.sex in c(0, 1, 2)) {
+      .p <- c(tcl = 1, DOSE = 100, SEX = .sex)
+      .s1 <- as.data.frame(rxSolve(.m, .p, .ev))[, .vars]
+      .s2 <- as.data.frame(rxSolve(rxode2(.pr), .p, .ev))[, .vars]
+      expect_equal(.s2, .s1, info = paste("SEX =", .sex))
+    }
   })
 })
