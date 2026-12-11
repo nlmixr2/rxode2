@@ -321,6 +321,13 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
   }
 }
 
+// d(F amt)/dt of a bolus, replace or multiply record landing at t (state y), when f() reads a covariate.
+static void rk4sDoseAmtFt(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, rk4s_dose &d,
+                          double t, double *y) {
+  if ((d.type != 0 && d.type != 5 && d.type != 6) || op->adjDfOff < 0 || op->ncov <= 0) return;
+  d.amtFt = lsAdjDoseAmtFt(rx, ind, d.ni, d.cmt, d.type == 0 ? d.amt : d.raw, t, y);
+}
+
 // Modeled-lag transversality of dose-like record di (see rk4sApplyEventJumps).
 static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<double> &lamR,
     std::vector<double> &muR, int nBase, int np, const double *fx0, const double *dlag,
@@ -9658,8 +9665,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rxAdjAssign(_dq.xm, _lagXm.data(), _lagXm.data() + op->adjNbase);
           rxAdjAssign(_dq.xp, yp, yp + op->adjNbase);
           rxAdjAssign(_dq.ir, ind->InfusionRate, ind->InfusionRate + op->adjNbase);
-          if ((_dq.type == 0 || _dq.type == 5 || _dq.type == 6) && op->adjDfOff >= 0 && op->ncov > 0)
-            _dq.amtFt = lsAdjDoseAmtFt(rx, ind, _dq.ni, _dq.cmt, _dq.type == 0 ? _dq.amt : _dq.raw, xout, yp);
+          rk4sDoseAmtFt(rx, op, ind, _dq, xout, yp);
         }
       }
       if (!_isEvid3 && _hEvid1) {
