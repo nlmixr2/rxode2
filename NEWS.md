@@ -586,6 +586,10 @@
 
 ## Bug fixes
 
+- The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
+  bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
+  (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
+
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).
