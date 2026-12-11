@@ -101,11 +101,6 @@
 - `rxS()` folds an `ifelse()` whose two branches are identical, such as
   `ifelse(x > 1, 0, 0)` or `ifelse(x > 1, k, a*b)` with `k <- a*b`, to that
   branch, so derivatives taken from it no longer carry the condition (#2110).
-- `rxS()` folds the indicator blend `c*A + (1-c)*A` that `rxPrune()` writes
-  for an `ifelse()` or `if`/`else` whose branches are equal once loaded into
-  symengine (for example `ifelse(x > 1, k, a*b)` with `k <- a*b`) to `A`, so the
-  Jacobian, sensitivity and estimation models built from it no longer carry
-  the condition (#2110).
 - `method = "ros4"` solves a forward-sensitivity model (`calcSens`, the
   FOCEi inner model) with one LU of the state Jacobian per step instead of
   the dense LU of the whole state + sensitivity system: the sensitivity
@@ -590,6 +585,27 @@
   error that points to `linToOde()`; solving such a model crashed R.  The same
   error is given when an ODE reads the `linCmt()` output and a `linCmt()`
   parameter is in `calcSens`, whose sensitivities were wrong.
+
+- A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
+  method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
+
+- In a model that mixes `linCmt()` with ODEs, an ODE reading a `linCmt()` amount (`central`, ...) or, with
+  `linCmtSens = "linCmtB"`, a `linCmt()` sensitivity now reads its value at the current time instead of at the start of
+  the integration interval, so the result no longer depends on the observation grid; a steady-state start now reaches
+  the right periodic solution.  A read above the `linCmt()` line that cannot be given that value (an argument assigned
+  below it) keeps the old value with a warning.
+
+- `rxOptExpr()` optimized a chunk in a `mirai` daemon with every
+  common-subexpression pass instead of the one a chunk gets serially, so the
+  parallel and serial routes returned different models (#1887).
+- `rxOptExpr()` stopped chunking a model whose chunks call user functions when
+  it optimized them in `mirai` daemons, which did not know them.  The daemons
+  now register the caller's `rxFun()` functions, and a chunk calling an R user
+  function is optimized in the calling session (#1887).
+- Out-of-memory `rxSolve(file=, parallel=)` stopped in every `mirai` daemon for
+  a model that calls an R user function.  The parent now registers the
+  functions the serial solve calls once in each daemon, with the global
+  objects a globally defined one names (#1887).
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).
@@ -602,6 +618,17 @@
   raw value as the branch weight and computed a different value.  `!=` now
   has a derivative rule, so such a condition (or `x != y`) can be
   differentiated for sensitivities (#2226).
+- `rxPrune()` now writes an `if`/`else` assignment and `ifelse()` as
+  `ifelse(cond, new, old)` instead of the indicator blend
+  `cond*new + (1-cond)*old`, so a `NA`, `NaN` or `Inf` in the branch that is
+  not taken (e.g. `tad()` before the first dose) no longer makes the pruned
+  result, and so the estimation models, `NA` (#2002).  An `else` branch is
+  nested in the `no` slot (`ifelse(c1, old, ifelse(c2, new, old))`), and
+  `rxS()` knows a condition inside its own branches, so an `if`/`else if`/
+  `else` chain whose branches are equal once loaded folds to that branch.
+  The C `rxFromSE()` translator converts `ifelse()` and its branch
+  derivatives itself, so these models no longer fall back to the slower R
+  translator, and user functions with an `if`/`else` still translate to C.
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first
@@ -1104,9 +1131,6 @@
 
 ### Symbolic translation
 
-- `rxS()` folded no indicator blend whose terms symengine had merged with like
-  terms of another blend; now `2*c*a*b + (1-c)*a*b` becomes `a*b + c*a*b`
-  (#2125).
 - The C translator from rxode2 to symengine text now follows R's precedence
   for `!` (looser than comparisons and arithmetic, so `!a == 1` is
   `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
@@ -1176,6 +1200,8 @@
   fits take tiny steps (about 40 times slower than `liblsoda`).
   `rxode2(calcJac = TRUE)` also no longer drops the states that follow an
   `rx__sens_*` state.
+- Symbolic derivatives of `ifelse(cond, yes, no)` are now exact (those of
+  `cond*yes + (1-cond)*no`) instead of a finite difference (#2002).
 
 ### Expression optimization
 - `rxPrune()`/`.rxPrune()` now parenthesize an operand when operator
