@@ -1151,24 +1151,37 @@ static inline double etTransHomWeight(const List& homGroups, int id) {
   return (double)Rf_length(homGroups[id - 1]);
 }
 
+// Claim for start k the first unclaimed stop of the same compartment, stepping
+// from `from` (inclusive) toward `to` (exclusive) by `step`.
+static inline void etTransClaimMate(etTransPairBuf& b, int k, int from, int to,
+                                    int step) {
+  for (int m = from; m != to; m += step) {
+    if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
+    b.mate[k] = m;
+    b.claimed[m] = true;
+    return;
+  }
+}
+
 // Rewrite one classified block in place so each start is followed by its own
-// stop.  A start always precedes its own stop (the pair shares the compartment
-// and differs only in the infusion flag, which sorts the start first), so the
-// mate is searched forward.  Records that are not part of a pair keep their
-// relative position, and a start with no matching stop is left alone and named.
+// stop.  A translated start precedes its own stop (the pair shares the
+// compartment and differs only in the infusion flag, which sorts the start
+// first), so the mate is searched forward first.  A classic-evid stop can sort
+// before its start (an amt=0 stop, or tieOrder="data"), so a start left without
+// one then takes the nearest unclaimed earlier stop.  Records that are not part
+// of a pair keep their relative position, and a start with no matching stop is
+// left alone and named.
 static void etTransPairModeledBlock(etTransPairBuf& b, std::vector<int>& idxOutput,
                                     int start, int len, int curId, double curTime,
                                     const CharacterVector& idLvl) {
   b.mate.assign(len, -1);
   b.claimed.assign(len, false);
   for (int k = 0; k < len; ++k) {
-    if (b.type[k] <= 0) continue;
-    for (int m = k + 1; m < len; ++m) {
-      if (b.claimed[m] || b.type[m] != -b.type[k] || b.bCmt[m] != b.bCmt[k]) continue;
-      b.mate[k] = m;
-      b.claimed[m] = true;
-      break;
-    }
+    if (b.type[k] > 0) etTransClaimMate(b, k, k + 1, len, 1);
+  }
+  for (int k = 0; k < len; ++k) {
+    if (b.type[k] <= 0 || b.mate[k] != -1) continue;
+    etTransClaimMate(b, k, k - 1, -1, -1);
     if (b.mate[k] == -1) {
       b.orphanWarn += " (id: " + as<std::string>(idLvl[curId-1]) +
         ", time: " + std::to_string(curTime) +
@@ -3422,6 +3435,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       if (classicEvid) {
         int wh, wCmt, wh100, whI, wh0;
         getWh(cevid, &wh, &wCmt, &wh100, &whI, &wh0);
+        // an already translated modeled rate/duration start or stop: the sort
+        // below can interleave tied starts and stops of several compartments,
+        // so they need the same re-pairing as a data RATE=-1/-2 dose (#2188)
+        if (whI == EVIDF_MODEL_DUR_ON || whI == EVIDF_MODEL_DUR_OFF ||
+            whI == EVIDF_MODEL_RATE_ON || whI == EVIDF_MODEL_RATE_OFF) {
+          hasModeledRateDur = true;
+        }
         if (wh0 == EVID0_SSINF && whI == EVIDF_INF_DUR) {
           stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
         }
