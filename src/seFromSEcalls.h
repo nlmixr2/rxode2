@@ -734,6 +734,25 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
   return res;
 }
 
+/* 1 when fnNode is a three-argument ifelse() call; its arguments go in fargs */
+static int seIsIfelse3(seCtx *ctx, D_ParseNode *fnNode, D_ParseNode **fargs) {
+  return seNiIs(fnNode, function_call) &&
+    strcmp(seNodeText(ctx, d_get_child(fnNode, 0)), "ifelse") == 0 &&
+    seCallArgs(fnNode, fargs, SE_MAX_ARGS) == 3;
+}
+
+/* the ifelse() branch slot (1 or 2) of the first variable; -1 when any
+   variable is not a branch */
+static int seIfelseBranchSlot(const char **em, const char **vars, int nvars) {
+  int k, slot = -1;
+  for (k = 0; k < nvars; k++) {
+    int w = seDerivWhich(em, 3, vars[k]);
+    if (w < 1) return -1;
+    if (slot < 0) slot = w;
+  }
+  return slot;
+}
+
 /* Derivative(ifelse(c, yes, no), v1, ..., vk) with every v a branch: ifelse()
    is linear in its branches, so the first derivative is the branch's
    indicator ifelse(c, 1, 0), built from c's symengine text (rxEq(), ...) and
@@ -743,23 +762,14 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
 static const char *seDerivIfelse(seCtx *ctx, D_ParseNode **dargs, int dnargs, int noXi) {
   D_ParseNode *fargs[SE_MAX_ARGS];
   const char *em[SE_MAX_ARGS], *vars[SE_MAX_ARGS];
-  int k, slot = -1;
   if (dnargs < 2 || dnargs - 1 > SE_MAX_ARGS || ctx->nsubs > 0) return NULL;
-  D_ParseNode *fnNode = seArgNode(ctx, dargs[0]);
-  if (!seNiIs(fnNode, function_call) ||
-      strcmp(seNodeText(ctx, d_get_child(fnNode, 0)), "ifelse") != 0 ||
-      seCallArgs(fnNode, fargs, SE_MAX_ARGS) != 3) {
-    return NULL;
-  }
+  if (!seIsIfelse3(ctx, seArgNode(ctx, dargs[0]), fargs)) return NULL;
   if (!seEmitAll(ctx, fargs, 3, 0, em)) return "";
   if (!seEmitAll(ctx, dargs + 1, dnargs - 1, 0, vars)) return "";
   const char *cond = seNodeText(ctx, fargs[0]);
   if (noXi && strstr(cond, "_xi_") != NULL) return NULL;
-  for (k = 0; k < dnargs - 1; k++) {
-    int w = seDerivWhich(em, 3, vars[k]);
-    if (w < 1) return NULL;
-    if (slot < 0) slot = w;
-  }
+  int slot = seIfelseBranchSlot(em, vars, dnargs - 1);
+  if (slot < 0) return NULL;
   if (dnargs > 2) return "0";
   int top = 0;
   const char *r = seReEmit(ctx, seCat(ctx, "ifelse(", cond, slot == 1 ? ", 1, 0)" : ", 0, 1)",
