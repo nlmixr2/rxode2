@@ -35,6 +35,9 @@ static int *_scK = NULL;      // unit -> candidate index, -1 when not one
 static int *_scVal = NULL;    // unit -> first value slot
 static int *_scSame = NULL;   // unit -> its sbPm and sbPmDt lines are the same
 static int _scFetched = 0;    // the function being written fetched _sc
+// Line where a group of cached units is split, so code emitted between
+// scCgLineClose() and scCgLineOpen() there runs on every path (-1: none).
+static int _scGroupBreak = -1;
 
 static inline void scCgFree(void) {
   R_Free(_scKeyPar);
@@ -44,6 +47,7 @@ static inline void scCgFree(void) {
   R_Free(_scSame);
   scInfoFree();
   _scOn = _scSize = _scNKey = _scNCand = _scFetched = 0;
+  _scGroupBreak = -1;
 }
 
 static inline void scCgSetup(void) {
@@ -223,27 +227,37 @@ static inline void scCgAssignOuts(int u, const char *fmt) {
   }
 }
 
+// whether unit u (wrapped) continues the group of unit u - 1
+static inline int scCgSameGroup(int u, int show_ode) {
+  return u > 0 && u < scInfo.nUnit && scCgWrapUnit(u - 1, show_ode) &&
+    scCgWrapUnit(u, show_ode) && scInfo.uStart[u] != _scGroupBreak;
+}
+
 // Before line i of the model loop: close the unit that ended on line i - 1
 // and open the one that starts on line i.  A run of consecutive cached units
 // is one group: when every unit is usable (_scAll) the group loads all its
 // values under one branch; otherwise each unit checks its own ok flag.
-static inline void scCgLine(int i, int show_ode) {
+static inline void scCgLineClose(int i, int show_ode) {
   if (!_scFetched) return;
   if (i > 0) {
     int u = scInfo.unit[i - 1];
     if (scInfo.uEnd[u] == i - 1 && scCgWrapUnit(u, show_ode)) {
       sAppend(&sbOut, "  }\n");
-      if (u + 1 >= scInfo.nUnit || !scCgWrapUnit(u + 1, show_ode)) {
+      if (!scCgSameGroup(u + 1, show_ode)) {
         sAppend(&sbOut, "  }\n"); // the group
       }
     }
   }
+}
+
+static inline void scCgLineOpen(int i, int show_ode) {
+  if (!_scFetched) return;
   if (i < sbPm.n) {
     int u = scInfo.unit[i];
     if (scInfo.uStart[u] == i && scCgWrapUnit(u, show_ode) &&
-        (u == 0 || !scCgWrapUnit(u - 1, show_ode))) {
+        !scCgSameGroup(u, show_ode)) {
       sAppend(&sbOut, "  if (_scAll) {\n");
-      for (int g = u; g < scInfo.nUnit && scCgWrapUnit(g, show_ode); ++g) {
+      for (int g = u; g == u || scCgSameGroup(g, show_ode); ++g) {
         scCgAssignOuts(g, " = _sc[%d];\n");
       }
       sAppend(&sbOut, "  } else {\n");
@@ -255,6 +269,11 @@ static inline void scCgLine(int i, int show_ode) {
       sAppend(&sbOut, "  } else {\n");
     }
   }
+}
+
+static inline void scCgLine(int i, int show_ode) {
+  scCgLineClose(i, show_ode);
+  scCgLineOpen(i, show_ode);
 }
 
 // _rxSubjConst(): fill the subject's slice.
