@@ -133,6 +133,10 @@
     if (.hasL) {
       return(.no("an eta in the bioavailability or lag and in the rate or duration of an infusion"))
     }
+    if (inherits(.x$lag, "Basic")) {
+      # the copies below declare no alag(): they would run on the unlagged window
+      return(.no("an eta in the rate or duration of a lagged infusion"))
+    }
     # input derivative of the modeled infusion R 1[ton, ton + F amt / R): d/deta_k = R_k
     # on the window (an infusion of the same window with amount F R_k / R) and, for the
     # moving stop, a bolus -F R_k amt / R at the stop (the net amount is 0); for a
