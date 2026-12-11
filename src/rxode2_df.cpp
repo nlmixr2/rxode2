@@ -56,6 +56,7 @@ using namespace arma;
 // per-subject loop errors (par_solve.cpp): recorded in the loop, raised after it
 extern "C" void rxParCatch(void);
 extern "C" void rxParErrRaise(void);
+extern "C" void rxParErrClear(void);
 
 extern t_update_inis update_inis;
 extern t_calc_lhs calc_lhs;
@@ -1146,6 +1147,9 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
   // In-model random draws (rxnorm() etc.) happen here, in calc_lhs(); seed each
   // subject by its position so they do not depend on the thread count (#1376).
   uint32_t seedDf = getRxLastSeed();
+  // anything recorded before this loop was not raised by its own caller (a
+  // parallel ind_solve() driver): only this loop's errors are raised below
+  rxParErrClear();
 #ifdef _OPENMP
 #pragma omp parallel for num_threads(op->cores) schedule(dynamic,1)
 #endif
