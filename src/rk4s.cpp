@@ -136,7 +136,9 @@ static inline int rk4sInfusionEventCmt(int evid, int nBase, bool ss = false) {
 // ni as rk4s_dose.
 struct rk4s_infus { size_t onStep, offStep; int cmt; double R, amt, durMult, amtRaw; bool isDur;
                     bool fixed = false; double dfW = 0.0, tOn = 0.0; int key = -1; bool ss = false; int ni = 2;
-                    bool win = false; };   // win: a copy over its source's window (its stop terms are the type 11 jump, not the window's own)
+                    bool win = false;     // win: a copy over its source's window (its stop terms are the type 11 jump)
+                    bool cut = false;     // cut: a reset record cancelled the window: it ends there, with no stop term
+                    bool own = false; };  // own: started by a steady-state record (its stop is ignored by design)
 
 // window length (the table's stop time minus its start time) of the fixed-rate infusion whose stop is raw record r
 static inline double rk4sFOnlyD0(rx_solving_options_ind *ind, int r) {
@@ -251,6 +253,43 @@ static inline int rk4sInfusionCloseIdx(const std::vector<rk4s_infus> &infus, int
     if (last < 0) last = (int)w;
   }
   return last;
+}
+
+// whether the solve ignored the dose record `raw` (the stop of an infusion a reset record cancelled)
+static inline bool rk4sStopIgnored(rx_solving_options_ind *ind, int raw) {
+  const int dn = getDoseNumberFromIndexAny(ind, raw);
+  for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
+  return false;
+}
+
+// An evid = 3 or a steady-state dose zeroes every infusion rate: the modeled windows still open end at that record
+// (their stop is ignored by the solve, so they get no stop term and the end does not move with the parameters).
+static inline void rk4sCancelRunning(std::vector<rk4s_infus> &infus, int evid, size_t step) {
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  bool ss = wh0 == EVID0_SS || wh0 == EVID0_SS2 || wh0 == EVID0_SS0 || wh0 == EVID0_SS20 || wh0 == EVID0_SSINF;
+  if (!(evid == 3 || (isDose(evid) && ss))) return;
+  for (size_t w = 0; w < infus.size(); ++w) {
+    rk4s_infus &F = infus[w];
+    if (F.fixed || F.offStep != (size_t)-1) continue;
+    F.offStep = step; F.cut = true;
+  }
+}
+
+// The stop record of a modeled infusion: closes its window and pushes the stop jump.  A stop the solve ignored
+// (its infusion was cancelled by a reset record, see rk4sCancelRunning) has neither; a window still open then
+// is one the sweep cannot end correctly: the solve fails instead of returning a wrong gradient.
+static void rk4sModeledStop(std::vector<rk4s_dose> &doseRec, std::vector<rk4s_infus> &infus,
+                            rx_solving_options_ind *ind, int cmt, int whI, int raw, double xout, double *yp,
+                            size_t step, int &bad) {
+  const int key = rk4sInfusionStartKey(ind, raw);
+  int w = rk4sInfusionCloseIdx(infus, cmt, false, key);
+  if (rk4sStopIgnored(ind, raw) && !(w >= 0 && infus[w].own)) {
+    if (w >= 0 && infus[w].key == key) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; bad = 1; }
+    return;
+  }
+  if (w >= 0) infus[w].offStep = step;   // close its window
+  rk4sPushStopJump(doseRec, infus, w, ind, cmt, whI, raw, xout, yp, step);
 }
 
 // Record a fixed-rate/duration infusion start (dR > 0) or close its window (dR < 0)
@@ -8713,6 +8752,11 @@ static void rk4sReadInfusBlocks(rx_solving_options *op, rx_solving_options_ind *
   if (haveDf) M.dF = M.dFV.data();
 }
 
+// whether the window ends at a stop record inside the solve (a cancelled window has no stop)
+static inline bool rk4sHasOff(const rk4s_infus &F, size_t nStep) {
+  return F.offStep != (size_t)-1 && F.offStep < nStep && !F.cut;
+}
+
 // Build the infusion dual maps (shared by all fills) from the recorded windows.
 static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *ind,
     int cSub, rk4s_rec &rec, const std::vector<rk4s_infus> &infus, int nBase, int np,
@@ -8736,7 +8780,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
     const rk4s_infus &F = infus[w];
     size_t off = (F.offStep == (size_t)-1) ? nStep : F.offStep;
     int k = (F.ni == 1);
-    bool hasOff = F.offStep != (size_t)-1 && F.offStep < nStep;
+    bool hasOff = rk4sHasOff(F, nStep);
     if (F.fixed) {   // fixed rate/dur: F scales the rate (dur) or the duration (rate)
       if (!haveDf) continue;
       if (F.isDur) {
@@ -10757,6 +10801,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // 0-based index == rec.nStep() at this point).
       if (adj) {
         int _evCur = getEvid(ind, ind->ix[i]);
+        rk4sCancelRunning(infusRec, _evCur, rec.nStep());
         if (op->adjDlagOff >= 0 || op->adjDfOff >= 0) {
           _lagRateCmt = rk4sInfusionEventCmt(_evCur, op->adjNbase, true);
           if (_lagRateCmt >= 0) {
@@ -10836,15 +10881,14 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _f.durMult = (_whI == EVIDF_MODEL_DUR_ON) ? _amt : 1.0;
               _f.ni = ind->_newind;
               _f.isDur = (_whI == EVIDF_MODEL_DUR_ON);
+              _f.own = _wh0 != EVID0_REGULAR;
               _f.key = rk4sInfusionStartKey(ind, ind->ix[i]);
               _f.tOn = xout; _f.win = rxIiFOnly(getIi(ind, ind->ix[i]));
               infusRec.push_back(_f);
               _infusOnCmt = _cmtD; _infusOnRaw = ind->ix[i];
               _infusOnPre = ind->InfusionRate[_cmtD];
             } else if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && op->adjDrateOff >= 0) {
-              int _w = rk4sInfusionCloseIdx(infusRec, _cmtD, false, rk4sInfusionStartKey(ind, ind->ix[i]));
-              if (_w >= 0) infusRec[_w].offStep = rec.nStep();   // close its window
-              rk4sPushStopJump(doseRec, infusRec, _w, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
+              rk4sModeledStop(doseRec, infusRec, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep(), localBadSolve);
             }
           }
         } else if (!isObs(_evCur) && op->adjDrateOff >= 0) {
@@ -10852,9 +10896,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
           if ((_whI == EVIDF_MODEL_RATE_OFF || _whI == EVIDF_MODEL_DUR_OFF) && _cmtD >= 0 && _cmtD < op->adjNbase) {
-            int _w = rk4sInfusionCloseIdx(infusRec, _cmtD, false, rk4sInfusionStartKey(ind, ind->ix[i]));
-            if (_w >= 0) infusRec[_w].offStep = rec.nStep();
-            rk4sPushStopJump(doseRec, infusRec, _w, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep());
+            rk4sModeledStop(doseRec, infusRec, ind, _cmtD, _whI, ind->ix[i], xout, yp, rec.nStep(), localBadSolve);
           }
         }
       }
