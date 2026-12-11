@@ -1158,6 +1158,9 @@
   compiled model (#2144).
 
 ### Sensitivities
+- The `liblsodaadj` debug self-check (`RX_LSADJ_SELFCHECK`) no longer calls
+  R's console from worker threads with `cores > 1`; each subject's report is
+  kept and printed on the main thread after the solve (#2270).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many

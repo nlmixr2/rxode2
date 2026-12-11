@@ -245,6 +245,39 @@ static double lsAdjStabLimit(int q, const double *el) {
 }
 static const double lsAdjGrowMax = 1e4;
 
+// ---- self-check report (RX_LSADJ_SELFCHECK) -------------------------------------
+// R's API is not thread safe, so a subject solved on a worker thread keeps its report
+// lines here (under a critical section) and the main thread prints them after the solve.
+#include <cstdarg>
+#include <string>
+static std::string lsAdjSelfCheckBuf;
+static void lsAdjSelfCheckAdd(const char *fmt, ...) R_PRINTF_FORMAT(1, 2);
+static void lsAdjSelfCheckAdd(const char *fmt, ...) {
+  char line[512];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+#ifdef _OPENMP
+#pragma omp critical(lsAdjSelfCheck)
+#endif
+  {
+    try { lsAdjSelfCheckBuf += line; } catch (...) {}   // out of memory drops the line; never throw out of the region
+  }
+}
+// print and clear the kept report; a no-op inside a parallel region (a later serial call prints it)
+static void lsAdjSelfCheckFlush(void) {
+  if (omp_in_parallel()) return;
+  std::string out;
+#ifdef _OPENMP
+#pragma omp critical(lsAdjSelfCheck)
+#endif
+  {
+    out.swap(lsAdjSelfCheckBuf);
+  }
+  if (!out.empty()) REprintf("%s", out.c_str());
+}
+
 // ---- small blocks ---------------------------------------------------------------
 // With a Jacobian companion registered (rxode2AdjJacSet) a step's linearization is one companion call (every
 // nonzero dF/dy, dF/dp entry) and the transposed solve (I - h el1 J)^T w = a runs over the diagonal blocks of
@@ -2088,7 +2121,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // infusion models (the replay dydt lacks the runtime infusion rate; validate
   // those vs dop853s).
   if (getenv("RX_LSADJ_SELFCHECK") && hasInfusion) {
-    REprintf("[lsadj] self-check skipped (infusion forcing not modeled in the replay); validate vs dop853s\n");
+    lsAdjSelfCheckAdd("[lsadj] self-check skipped (infusion forcing not modeled in the replay); validate vs dop853s\n");
   } else if (getenv("RX_LSADJ_SELFCHECK")) {
     int R = maxRows;
     std::vector<double> yhP((size_t)(R + 2) * nBase, 0.0);
@@ -2274,7 +2307,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     int nSwitch = 0, maxNq = 1;
     for (size_t n = 0; n < nStep; ++n) { if (n > 0 && LSs[n].meth != LSs[n-1].meth) ++nSwitch; maxNq = std::max(maxNq, LSs[n].nq); }
-    REprintf("[lsadj] max|adjoint - discrete_forward_sens| = %.3e | primal_replay_err = %.3e | nStep=%zu nSeg=%zu maxOrder=%d methodSwitches=%d\n",
+    lsAdjSelfCheckAdd("[lsadj] max|adjoint - discrete_forward_sens| = %.3e | primal_replay_err = %.3e | nStep=%zu nSeg=%zu maxOrder=%d methodSwitches=%d\n",
              worstSens, worstPrimal, nStep, LSg.size(), maxNq, nSwitch);
     {   // what liblsoda executed: steps by method and corrector kind, passes, the largest |h el1 J_ii| per kind
       int nA = 0, nBd = 0, nAc = 0, nBf = 0, it1 = 0, it2 = 0, it3 = 0; double xA = 0.0, xB = 0.0;
@@ -2285,7 +2318,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         if (st.meth == 1) { ++nA; if (st.chord) ++nAc; xA = std::max(xA, xm); } else { ++nBd; if (!st.chord) ++nBf; xB = std::max(xB, xm); }
         if (st.nIt <= 1) ++it1; else if (st.nIt == 2) ++it2; else ++it3;
       }
-      REprintf("[lsadj] Adams steps %d (chord-flagged %d, max |h el1 J_ii| %.3g) BDF steps %d (functional-flagged %d, max %.3g) passes 1/2/3+: %d/%d/%d | max|sens| %.3e max|d acor| %.3e | P rebuilds %zu\n",
+      lsAdjSelfCheckAdd("[lsadj] Adams steps %d (chord-flagged %d, max |h el1 J_ii| %.3g) BDF steps %d (functional-flagged %d, max %.3g) passes 1/2/3+: %d/%d/%d | max|sens| %.3e max|d acor| %.3e | P rebuilds %zu\n",
                nA, nAc, xA, nBd, nBf, xB, it1, it2, it3, sensMax, worstGrow, LSp.size());
     }
   }
@@ -2302,6 +2335,7 @@ extern "C" void ind_liblsodaadj(rx_solve *rx, int solveid, t_dydt_liblsoda dydt_
   opt.h0 = op->H0; opt.hmax = op->hmax2; opt.hmin = op->HMIN; opt.hmxi = op->hmxi;
   // the right-hand side of the model being solved (the pool's slot), not the global of the model loaded last
   ind_liblsodaadj_0(rx, op, opt, solveid, dydt_lls, c_dydt, u_inis);
+  lsAdjSelfCheckFlush();
 }
 
 extern "C" void par_liblsodaadj(rx_solve *rx) {
@@ -2359,6 +2393,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
     }
   }
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
+  lsAdjSelfCheckFlush();
   if (abort == 1) { op->abort = 1; par_progress(cur, nsolve, curTick, cores, t0, 1); }
   else if (displayProgress && curTick < 50) par_progress(nsolve, nsolve, curTick, cores, t0, 0);
 }
