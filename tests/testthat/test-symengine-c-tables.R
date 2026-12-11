@@ -60,6 +60,26 @@ rxTest({
     }
   })
 
+  test_that("C converts ifelse() and its derivatives as the R walker does (#2002)", {
+    .rTxt <- function(s) {
+      .rxFromSE(eval(parse(text = paste0("quote({", .rxSubsTupleExpand(.rxUnXi(s)), "})"))))
+    }
+    for (.s in c(
+      "ifelse(rxEq(CMT, 6.0), a, b)",
+      "Derivative(ifelse(rxEq(CMT, 6.0), _xi_2, b), _xi_2)",
+      "Derivative(ifelse(rxGt(x, THETA), a, b), b)",
+      "Derivative(ifelse(c, a, b), c)",
+      "Derivative(ifelse(c, a, b), a, b)",
+      "Subs(Derivative(ifelse(rxEq(CMT, 6.0), _xi_2, b), _xi_2), (_xi_2), (THETA^2.0))",
+      "Subs(Derivative(ifelse(rxEq(CMT, 6.0), _xi_2, b), _xi_2, _xi_2), (_xi_2), (THETA^2.0))",
+      "Subs(Derivative(ifelse(_xi_1, a, b), _xi_1), (_xi_1), (rxGt(x, THETA)))"
+    )) {
+      .c <- .rxFromSEC(.s, 1L)
+      expect_false(is.na(.c), info = .s)
+      expect_identical(.c, .rTxt(.s), info = .s)
+    }
+  })
+
   test_that("C writes numbers exactly as as.character() does", {
     .x <- c(
       0,
