@@ -246,6 +246,48 @@ rxTest({
     )
   })
 
+  # (1b') the copies' group takes in no other infusion, a later ss = 2 record cancels a running copy with its stop, and a tangent rate
+  # falling with the eta (R_k < 0) infuses a negative amount
+  test_that("ss tangent copies next to other infusions, and a negative tangent rate", {
+    .two <- "
+      cl <- exp(tcl); v <- exp(tv)
+      d/dt(depot) <- -0.5 * depot
+      d/dt(cent) <- 0.5 * depot - cl / v * cent
+      rate(cent) <- exp(trate + eta.r)
+      rate(depot) <- 7
+    "
+    .p2 <- c(tcl = -1, tv = 1, trate = log(40), eta.r = 0.2)
+    .t <- c(0.5, 1, 2, 3, 4, 6, 9, 11.5)
+    .tol <- list(atol = 1e-12, rtol = 1e-12, ssAtol = 1e-12, ssRtol = 1e-12, maxSS = 100000L)
+    .cmp <- function(base, ev) {
+      .z <- .zText(base, "eta.r", "infusion")
+      .sz <- as.data.frame(suppressWarnings(do.call(rxSolve, c(list(rxode2(.z$txt), .p2, ev), .tol))))
+      .sj <- as.data.frame(suppressWarnings(do.call(rxSolve, c(list(.z$mj, .p2, ev), .tol))))
+      expect_equal(.sz$depot, .sj$depot, tolerance = 1e-9)
+      expect_equal(.sz$cent, .sj$cent, tolerance = 1e-9)
+      expect_equal(.sz[[.tan("cent", "eta.r")]], .sj$rx__sens_cent_BY_eta.r__, tolerance = 1e-9)
+    }
+    .neg <- sub("trate + eta.r", "trate - eta.r", .two, fixed = TRUE)
+    for (.b in c(.two, .neg)) {
+      # a modeled-rate ss = 2 infusion of another compartment at the same time, with another duration
+      .cmp(
+        .b,
+        et(amt = 100, cmt = "cent", rate = -1, ss = 2, ii = 12) |>
+          et(amt = 70, cmt = "depot", rate = -1, ss = 2, ii = 12) |>
+          et(.t)
+      )
+      # a later ss = 2 record while the copy runs
+      .cmp(
+        .b,
+        et(amt = 100, cmt = "cent", rate = -1, ss = 2, ii = 12) |>
+          et(amt = 70, cmt = "depot", rate = 7, ss = 2, ii = 12, time = 1) |>
+          et(.t)
+      )
+    }
+    .cmp(.neg, et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 70, cmt = "depot", rate = 7, time = 1) |> et(.t))
+    .cmp(.neg, et(amt = 100, cmt = "cent", rate = -1, ss = 1, ii = 12) |> et(.t))
+  })
+
   # (1c) and the seeded gradient of such a record: the added regimen's own steady state is superposed on the present state, so the
   # costate of the state before the dose passes unchanged and the added part is transposed as the ss = 1 steady state of the window
   test_that("an eta in the rate or duration of an ss = 2 infusion: the seeded gradient (etaRateDurSs2)", {
