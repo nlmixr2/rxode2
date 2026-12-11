@@ -595,8 +595,11 @@
   record's in every table.
 - With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
   `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
-  reads the covariates of the dose record, as a bolus does; it read those at the repeat's own time, or for
-  a lagged modeled infusion those of another record.
+  now reads the covariates of the dose record, as a bolus does; it read those
+  interpolated at the repeat's own time, or for a lagged modeled infusion those
+  of another record.  With `addlKeepsCov = FALSE` (the default) nothing changes:
+  each dose and repeat reads the covariates interpolated at its own time from
+  the records around it.
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
 

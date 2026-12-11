@@ -141,11 +141,14 @@ static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
 }
 
 // f() of the dose at record `raw` times `dose`, at the record's data time.
-// With doseAtRecord it reads the record's covariates, as NONMEM does,
+// When the dose keeps its record's covariates (doseKeepsRecordCov():
+// doseAtRecord or addlKeepsCov) it reads that record's, as NONMEM does,
 // wherever a lag puts the record in the solve: a missing covariate is filled
 // from the record's neighbours in record order, and a record a dose row
-// expands to reads that row (ind->doseRow).  Otherwise the covariates are
-// read by time.
+// expands to (an addl repeat) reads that row (ind->doseRow).  Otherwise (the
+// default) the covariates are interpolated by covsInterpolation at the
+// record's own time from the records around it, so an addl repeat reads those
+// around the repeat, not the dose row's.
 static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
                                     double dose, double *yp) {
   int oldRec = ind->recCovPos;
