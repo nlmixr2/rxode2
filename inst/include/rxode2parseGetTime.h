@@ -172,11 +172,11 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
 }
 
 // Rate of the F-only / window-of-the-source copy at record idx (see updateRate()):
-// its own rate() per unit raw amount, 0 when it has none
+// its own rate() per unit raw amount, 0 when it has none.  A tangent rate may be negative.
 static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
                                       double iiS, double t, double *yp) {
   double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
-  return (ISNA(r) || r < 0.0) ? 0.0 : r;
+  return ISNA(r) ? 0.0 : r;
 }
 
 // A modeled duration <= 0 at record idx: a zero duration while sorting gives a
@@ -262,7 +262,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   double rateT = rate;   // the infusion rate of the record: the copy's own rate() over the source's window
   if (win) {
     rateT = rxIiHasRate(iiS) ? getRate(ind, ind->id, oCmt, amt, t, yp) : 0.0;
-    if (ISNA(rateT) || rateT < 0.0) rateT = 0.0;
+    if (ISNA(rateT)) rateT = 0.0;   // (a tangent rate may be negative)
   }
   if (rate > 0){
     dur = amt/rate; // mg/hr
