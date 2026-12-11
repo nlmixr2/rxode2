@@ -863,6 +863,14 @@ static inline int linCmtEmitA(const char *line, int callOnly) {
   return 1;
 }
 
+// line i of dydt (sbPm) or calc_jac (sbPmDt) with the amounts at t after its
+// linCmtA(); 0 when show_ode is neither or the line has no linCmtA()
+static int linCmtEmitLine(int show_ode, int i) {
+  if (show_ode == ode_dydt) return linCmtEmitA(sbPm.line[i], 0);
+  if (show_ode == ode_jac) return linCmtEmitA(sbPmDt.line[i], 0);
+  return 0;
+}
+
 // The sbPm line of the linCmtA() statement that is read by the generated dydt
 // ahead of its own position: returns its index T, sets *at to the first
 // top-level statement (a subject-level unit start, so outside any if/else and
@@ -923,21 +931,24 @@ static int linCmtTopStart(int i) {
   return scInfo.uStart[scInfo.unit[i]];
 }
 
-// whether dydt emits line i (f(), alag(), rate(), dur(), x(0), past() and
-// Jacobian lines are not)
-static int linCmtDydtLine(int i) {
+// whether function show_ode (dydt or calc_jac) emits line i: neither emits
+// f(), alag(), rate(), dur(), x(0) and past() lines; the df()/dy() lines are
+// calc_jac's only
+static int linCmtDydtLine(int i, int show_ode) {
   switch (sbPm.lType[i]) {
-  case TLIN: case TF0: case FBIO: case ALAG: case RATE: case DUR: case PAST: case TJAC:
+  case TLIN: case TF0: case FBIO: case ALAG: case RATE: case DUR: case PAST:
     return 0;
+  case TJAC:
+    return show_ode == ode_jac;
   }
   return 1;
 }
 
 // index of the first line of dydt up to the linCmtA() statement `T` reading an
 // amount (the statement itself reads it before its own refresh)
-static int linCmtFirstAmountRead(int T) {
+static int linCmtFirstAmountRead(int T, int show_ode) {
   for (int i = 0; i <= T; i++) {
-    if (i < T && !linCmtDydtLine(i)) continue;
+    if (i < T && !linCmtDydtLine(i, show_ode)) continue;
     // a line dydt's slice drops (codegenSlice.h) is not evaluated there
     if (i < T && _cslKeep != NULL && !_cslKeep[i]) continue;
     if (linCmtReadsAmount(sbPm.line[i])) return i;
@@ -951,21 +962,25 @@ static int linCmtCallLine(int i) {
     linCmtSolveCall(sbPm.line[i]) != NULL;
 }
 
-static int linCmtHoistPlan(int *at, int *firstRead) {
+static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   *at = *firstRead = -1;
-  if (!linCmtMixedModel()) return -1;
+  if ((show_ode != ode_dydt && show_ode != ode_jac) || !linCmtMixedModel()) return -1;
   int T = -1;
   for (int i = 0; i < sbPm.n; i++) {
     if (linCmtCallLine(i)) { T = i; break; }
   }
   if (T < 0) return -1;
-  int fr = linCmtFirstAmountRead(T);
+  int fr = linCmtFirstAmountRead(T, show_ode);
   if (fr < 0) return -1;
   int at0 = linCmtArgsDefinedAt(T);
   while (at0 < T && !linCmtTopLevel(at0)) at0++;
   if (!linCmtTopLevel(T) || at0 > linCmtTopStart(fr)) {
-    // keep the amounts at the start of the interval there, as before
-    Rf_warningcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated (its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+    // keep the amounts at the start of the interval there, as before (calc_jac
+    // repeats dydt's warning)
+    if (show_ode == ode_dydt) Rf_warningcall(R_NilValue,
+      _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
+        "(its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the "
+        "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
     return -1;
   }
   *at = at0;
@@ -1016,7 +1031,7 @@ static void cgUseBegin(int show_ode) {
   if (show_ode == ode_ini) {
     for (int i = 0; i < tb.de.n; ++i) use[tb.di[i]] = 1;
   }
-  if (show_ode == ode_dydt) cgUseLinCmtAmounts(use);
+  if (show_ode == ode_dydt || show_ode == ode_jac) cgUseLinCmtAmounts(use);
   scCgUseOuts(show_ode, use);
   _cgRead = use;
   if (!_cgKeepAll) _cgUse = use;
@@ -1385,7 +1400,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
       int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
-      if (show_ode == ode_dydt) _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr);
+      _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
       _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
       for (i = 0; i < sbPm.n; i++){
         // values computed once per subject (codegenSubjConst.h)
@@ -1416,7 +1431,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
               show_ode != ode_fbio && show_ode != ode_lag &&
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
-            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)))
+            if (!linCmtEmitLine(show_ode, i))
               sAppend(&sbOut,"  %s",
                       (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
                       sbPm.line[i] : sbPmDt.line[i]);
@@ -1492,7 +1507,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               show_ode != ode_past &&
               show_ode !=10 && show_ode != ode_indLinVec){
             // a d/dt() calling linCmt(): the amounts at t after it, as for TLIN
-            if (!(show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)))
+            if (!linCmtEmitLine(show_ode, i))
               sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
@@ -1575,6 +1590,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else if (show_ode == ode_ini){
       if (foundF0){
         for (i = 0; i < tb.de.n; i++) {
+          // A cmt()-only compartment (idu == 0) has no state slot; writing it
+          // overruns into the previous subject's states (same test as the read).
+          if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
           sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
           doDot(&sbOut, buf);

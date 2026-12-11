@@ -3811,6 +3811,43 @@ rxSolveCacheEnv$.order <- character()
   invisible(value)
 }
 
+#' Replace linCmtB() amount reads by the linCmt() compartment names
+#'
+#' Re-parsing a linCmt() model with `calcJac = TRUE` writes a read of a
+#' linCmt() amount in a Jacobian entry as `linCmtB(..., which1, -2, ...)`.  The
+#' solved model calls only `linCmtA()`, which does not build the linCmtB()
+#' state, so that call crashed.  The amounts are already the current ones in
+#' calc_jac()/calc_lhs() (they are refreshed as in dydt()), so the compartment
+#' name stands for the read.
+#'
+#' @param line one Jacobian line
+#' @return the line with every amount read replaced; `NULL` when another
+#'   linCmtB() call (a sensitivity read) remains
+#' @noRd
+.rxJacLinCmtReads <- function(line) {
+  .key <- "linCmtB("
+  while (!is.na(.p <- regexpr(.key, line, fixed = TRUE)) && .p > 0L) {
+    .ch <- strsplit(substring(line, .p), "")[[1]]
+    .depth <- cumsum((.ch == "(") - (.ch == ")"))
+    .end <- which(.depth == 0L & seq_along(.depth) > nchar(.key))[1]
+    .args <- strsplit(substr(line, .p + nchar(.key), .p + .end - 2L), ",", fixed = TRUE)[[1]]
+    .which1 <- suppressWarnings(as.integer(.args[6]))
+    .nc <- suppressWarnings(as.integer(.args[4]))
+    .oral <- suppressWarnings(as.integer(.args[5]))
+    if (
+      length(.args) < 7L || .args[7] != "-2" || anyNA(c(.which1, .nc, .oral)) || .which1 < 0L || .which1 >= .nc + .oral
+    ) {
+      return(NULL)
+    }
+    line <- paste0(
+      substr(line, 1L, .p - 1L),
+      .rxLinCmtBrowName(.which1, .oral),
+      substring(line, .p + .end)
+    )
+  }
+  line
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
@@ -3854,6 +3891,12 @@ rxSolveCacheEnv$.order <- character()
       .parts <- regmatches(.line, regexec("^df\\(([^)]+)\\)/dy\\(([^)]+)\\)", .line))[[1]]
       if (length(.parts) == 3) {
         if (.parts[2] %in% .states && .parts[3] %in% .states) {
+          if (grepl("linCmtB(", .line, fixed = TRUE)) {
+            .line <- .rxJacLinCmtReads(.line)
+            if (is.null(.line)) {
+              stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
+            }
+          }
           if (!(.line %in% .origCode) && !(.line %in% .fc)) {
             .fc <- c(.fc, .line)
           }
@@ -4371,8 +4414,14 @@ rxSolve.default <- function(
         # a periodic/constant steady state; the multistep driver re-records ONE ss
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # and several ss==1 events in one subject stay guarded (below).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
+        # (superposition: the costate goes on through the state and picks up the added
+        # regimen's steady-state term) is carried for a bolus and a fixed-rate infusion;
+        # several ss==1 events in one subject stay guarded (below).
+        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
+        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
+        # refused by the engine)
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the

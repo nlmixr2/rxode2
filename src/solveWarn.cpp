@@ -126,7 +126,12 @@ extern "C" void rxSolveWarnPush(int id, const char *msg0, ...) {
   {
     va_list args;
     va_start(args, msg0);
-    rxSolveWarnPushV(id, 0, NULL, msg0, args);
+    // out of memory while keeping the text: drop the line, never throw out of
+    // the critical section (and so out of the OpenMP region)
+    try {
+      rxSolveWarnPushV(id, 0, NULL, msg0, args);
+    } catch (...) {
+    }
     va_end(args);
   }
 }
@@ -141,7 +146,10 @@ extern "C" void rxSolveWarnPushStat(int id, int nStat, const double *stat,
   {
     va_list args;
     va_start(args, msg0);
-    rxSolveWarnPushV(id, nStat, stat, msg0, args);
+    try {
+      rxSolveWarnPushV(id, nStat, stat, msg0, args);
+    } catch (...) {
+    }
     va_end(args);
   }
 }
