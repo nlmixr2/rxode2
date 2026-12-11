@@ -192,4 +192,30 @@ rxTest({
     d$dvid <- c(NA, 1, 2)
     expect_equal(rxSolve(mD, d, returnType = "data.frame")$x, c(1, 2))
   })
+
+  test_that("a narrower peer solve that drops the carry states takes the closed-form solve (#2257)", {
+    full <- suppressWarnings(rxode2(paste0(
+      "cp=linCmtB(", sprintf(base, -1L, -1L), ")\n",
+      "r0=linCmtB(", sprintf(base, -6L, 0L), ")\n",
+      "rH=linCmtB(", sprintf(base, -6L, 2L), ")"
+    )))
+    peer <- suppressWarnings(rxode2(paste0("cp=linCmtB(", sprintf(base, -1L, -1L), ")")))
+    neq <- length(rxModelVars(peer)$state)
+    expect_equal(length(rxModelVars(full)$state), neq + 3L)
+    d1 <- data.frame(
+      id = 1,
+      time = c(0, 1, 3, 5, 5, 6, 8.5),
+      evid = c(1, 0, 0, 3, 1, 0, 0),
+      amt = c(100, 0, 0, 0, 100, 0, 0),
+      cmt = 1
+    )
+    d <- rbind(d1, transform(d1, id = 2, amt = 2 * amt))
+    want <- rxSolve(peer, d, returnType = "data.frame", addDosing = TRUE)
+    rxSolve(full, d)
+    got <- .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, neq, PACKAGE = "rxode2")
+    st <- rxModelVars(peer)$state
+    expect_equal(got[, 1], want$time)
+    expect_equal(got[, 2] %% 100, want$evid) # internal evid 101 is a bolus
+    expect_equal(unname(got[, 2 + seq_len(neq)]), unname(as.matrix(want[, st])))
+  })
 })
