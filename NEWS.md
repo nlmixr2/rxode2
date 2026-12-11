@@ -586,6 +586,12 @@
 
 ## Bug fixes
 
+- `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
+  `chol(Omega^-1)` in the order of `$theta` (upper triangle by column), also for
+  a full block of 3 or more etas, a block with an internal zero and a
+  `diag.xform` of `"log"` or `"identity"` (or more than 12 etas), which stopped
+  with an error.  Before, a full block of 3 or more flagged the wrong thetas, so
+  callers that use it for bounds of the omega parameters bounded the wrong ones.
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).
