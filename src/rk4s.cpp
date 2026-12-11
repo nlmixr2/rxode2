@@ -8155,37 +8155,60 @@ static inline bool rksHasFt(const rksTableau &T) {
   return false;
 }
 
+// x += c * v over n entries
+static inline void ros_axpy(double *x, double c, const double *v, int n) {
+  for (int m = 0; m < n; ++m) x[m] += c * v[m];
+}
+
+// x += scale * coef[j] * k_j for each j < i with coef[j] != 0, over the nBase base states
+static inline void ros_stage_sum(double *x, const double *coef, double scale, const double *kbuf, int i, int nBase) {
+  for (int j = 0; j < i; ++j) {
+    double c = coef[j];
+    if (c != 0.0) ros_axpy(x, scale * c, kbuf + j*nBase, nBase);
+  }
+}
+
+// df/dt(t, y) of the base states into ftv (fbuf is scratch)
+static inline void ros_ft(t_dydt dydt, int *neq, double t, double *y, int nBase, double *fbuf, double *ftv) {
+  double t1, t2; rksFtTimes(t, &t1, &t2);
+  dydt(neq, t1, y, fbuf); for (int m = 0; m < nBase; ++m) ftv[m] = fbuf[m];
+  dydt(neq, t2, y, fbuf); for (int m = 0; m < nBase; ++m) ftv[m] = (fbuf[m] - ftv[m]) / (t2 - t1);
+}
+
+// W = I/(dt*gamma) - J; factor it (false, and the solve fails, when singular)
+static inline bool ros_factor_W(const double *J, double invhg, int nBase, double *W, int *piv,
+                                rx_solving_options_ind *ind) {
+  for (int i = 0; i < nBase; ++i)
+    for (int j = 0; j < nBase; ++j) W[i*nBase+j] = (i==j ? invhg : 0.0) - J[i*nBase + j];
+  if (luFactor(W, nBase, piv)) return true;
+  rxSolverFail(ind); if (ind->rc[0]==0) ind->rc[0] = -2019;
+  return false;
+}
+
 static inline void ros_step_record(t_dydt dydt, int *neq, const rksTableau &T,
                                    int cSub, int fxOff, int nAll, int nBase, int nRec,
                                    double t, double dt, double *y, rx_solving_options_ind *ind,
                                    double *scratch, int *piv, double *W, rk4s_rec *rec, bool ft) {
   int s = T.s;
   double *kbuf = scratch, *u = kbuf + s * nBase, *fbuf = u + nAll, *rhs = fbuf + nAll, *ftv = rhs + nBase;
-  if (ft) {   // df/dt(t, y) of the base states
-    double t1, t2; rksFtTimes(t, &t1, &t2);
-    dydt(neq, t1, y, fbuf); for (int m = 0; m < nBase; ++m) ftv[m] = fbuf[m];
-    dydt(neq, t2, y, fbuf); for (int m = 0; m < nBase; ++m) ftv[m] = (fbuf[m] - ftv[m]) / (t2 - t1);
-  }
+  if (ft) ros_ft(dydt, neq, t, y, nBase, fbuf, ftv);   // df/dt(t, y) of the base states
   // J = F_X(y) via calc_lhs; record it; W = I/(dt*gamma) - J; factor.
   calc_lhs(cSub, t, y, ind->lhs);
   if (rec) rec->J.insert(rec->J.end(), &ind->lhs[fxOff], &ind->lhs[fxOff] + nBase*nBase);
-  double invhg = 1.0 / (dt * T.gamma);
-  for (int i = 0; i < nBase; ++i)
-    for (int j = 0; j < nBase; ++j) W[i*nBase+j] = (i==j ? invhg : 0.0) - ind->lhs[fxOff + i*nBase + j];
-  if (!luFactor(W, nBase, piv)) { rxSolverFail(ind); if (ind->rc[0]==0) ind->rc[0] = -2019; return; }
+  if (!ros_factor_W(&ind->lhs[fxOff], 1.0 / (dt * T.gamma), nBase, W, piv, ind)) return;
   for (int i = 0; i < s; ++i) {
     for (int m = 0; m < nAll; ++m) u[m] = y[m];
-    for (int j = 0; j < i; ++j) { double aij = T.A[i*s+j]; if (aij != 0.0) { const double *kj = kbuf + j*nBase; for (int m = 0; m < nBase; ++m) u[m] += aij * kj[m]; } }
+    ros_stage_sum(u, T.A + i*s, 1.0, kbuf, i, nBase);
     if (rec) rec->a.insert(rec->a.end(), u, u + nRec);
     dydt(neq, t + T.c[i] * dt, u, fbuf);
     for (int m = 0; m < nBase; ++m) rhs[m] = fbuf[m];
-    if (ft) for (int m = 0; m < nBase; ++m) rhs[m] += dt * T.rd[i] * ftv[m];
-    for (int j = 0; j < i; ++j) { double g = T.gam[i*s+j]; if (g != 0.0) { const double *kj = kbuf + j*nBase; for (int m = 0; m < nBase; ++m) rhs[m] += (1.0/dt) * g * kj[m]; } }
+    if (ft) ros_axpy(rhs, dt * T.rd[i], ftv, nBase);
+    ros_stage_sum(rhs, T.gam + i*s, 1.0/dt, kbuf, i, nBase);
     luSolve(W, nBase, piv, rhs);
     double *ki = kbuf + i*nBase; for (int m = 0; m < nBase; ++m) ki[m] = rhs[m];
     if (rec) rec->k.insert(rec->k.end(), ki, ki + nBase);
   }
-  for (int i = 0; i < s; ++i) { double mi = T.b[i]; const double *ki = kbuf + i*nBase; for (int m = 0; m < nBase; ++m) y[m] += mi * ki[m]; }
+  for (int i = 0; i < s; ++i) ros_axpy(y, T.b[i], kbuf + i*nBase, nBase);
   if (rec) { rec->t0.push_back(t); rec->h.push_back(dt); rec->ftOn.push_back(ft ? 1 : 0); }
 }
 

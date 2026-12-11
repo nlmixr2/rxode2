@@ -1197,6 +1197,19 @@ static bool rk4sSeedOutCover(int K, int nObs, int nBase, int np, int neq, const 
     }
   return true;
 }
+// outCov: form the output seeds' covers (rk4sSeedOutCover); false, with a warning, when the engine cannot
+static bool rk4sSeedOutCoverOk(bool outCov, int id, int K, int nObs, int nBase, int np, int neq,
+                               const std::vector<int> &obsI, const rxAdjVec &tObs, const rxAdjVec &zObs,
+                               const rxAdjVec &oseed, int nOut, rxAdjVec &cover, rxAdjVec &exMu) {
+  if (!outCov || rk4sSeedOutCover(K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) return true;
+  rxSolveWarnPush(id, "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
+  return false;
+}
+// outCov: add the output seeds' explicit parameter terms exMu to the K sets' gradients
+static inline void rk4sSeedAddExMu(bool outCov, std::vector<double> &grad, const rxAdjVec &exMu, int K, int np) {
+  if (!outCov) return;
+  for (size_t q = 0; q < (size_t)K * np; ++q) grad[q] += exMu[q];
+}
 // K-set driver (rk4sSeededSweep): passes of cover sets over the one forward solve until
 // the callback stops; runSet(obsI, cv, g) sweeps one cover set into g (np), and with merge
 // (no delay()) runSets sweeps the sets without pairs together
@@ -1246,13 +1259,11 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
     if (K <= 0) break;
     rxMemAssign(adjointSweep, grad, (size_t)K * np, 0.0);
     const int pkSet = pairs && done ? pairSet : -1;
-    if (outCov && !rk4sSeedOutCover(K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) {
-      rxSolveWarnPush(ind->id, "adjoint sensitivities declined: output seeds need the Jacobian companion with its output gradients");
-      break;   // the subject stays not ok (the callback is not told)
-    }
+    // declined: the subject stays not ok (the callback is not told)
+    if (!rk4sSeedOutCoverOk(outCov, ind->id, K, nObs, nBase, np, neq, obsI, tObs, zObs, oseed, nOut, cover, exMu)) break;
     havePair = rk4sSeedKRunPass(K, pkSet, pairSet, all, merge, nObs, nBase, nOut, pc, obsI, cover, cv, oseed,
                                 g, grad, prow, porow, runSet, runSets);
-    if (outCov) for (size_t q = 0; q < (size_t)K * np; ++q) grad[q] += exMu[q];
+    rk4sSeedAddExMu(outCov, grad, exMu, K, np);
     // a pass with a non-finite gradient (a backward that could not walk) stops here: the callback is not told
     if (!rk4sAllFinite(grad)) break;
     nPrev = K;
