@@ -52,7 +52,11 @@ with that many costate columns (one kernel call transposes a stage for all of th
 
 \item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with
 \code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
-needs a companion (\code{vjpText} or \code{jacComp}).  The returned \code{jac} says which was built.}
+needs a companion (\code{vjpText} or \code{jacComp}).  The returned \code{jac} says which was built.
+Without \code{vjp} as well (the expansion liblsodaadj reverses through \code{jacComp}) no derivative
+block is an lhs: the dose and initial-condition blocks are rows of \code{jacComp$h2} (nonzero
+entries only, rows \code{.rxAdjDoseRow} + block), and the one marker lhs is
+\verb{rx__adjVjp_<np>_<spMask>__} (\code{spMask}: which of dF, dlag, drate, dx0 exist, bits 0 to 3).}
 }
 \value{
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
