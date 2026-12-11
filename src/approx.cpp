@@ -450,6 +450,22 @@ static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options
   return 0;
 }
 
+// rxStepCovSide(), and +1 for a nocb covariate at the stop of a modeled
+// infusion: the interval that follows the stop has the value of the next record
+static inline int rxStepCovSideStop(double t, int is_locf, int i, rx_solving_options_ind *ind,
+                                    rx_solving_options *op) {
+  int side = rxStepCovSide(t, is_locf, i, ind, op);
+  if (side == 0 && is_locf == 2 && rxModelStopRec(ind, i) && rxIsNA(ind->ssTime) &&
+      isSameTimeOp(t, rxRecMatchTime(ind, i))) return 1;
+  return side;
+}
+
+// A pushed record has no covariate value of its own, nor (looking forward)
+// a modeled infusion's stop
+static inline bool rxNoOwnValueRec(rx_solving_options_ind *ind, int j, int side) {
+  return rxPushedRec(ind->ix, j, ind->n_all_times_orig) || (side > 0 && rxModelStopRec(ind, j));
+}
+
 // The time a midpoint covariate is read at while the solver integrates toward
 // sorted record i: the interval (t[i-1], t[i]) has the mean of its two records,
 // but at its ends the lookup gives the value of the record there, so an end
@@ -1229,17 +1245,12 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // integrating toward the record, a step covariate at an end of the
           // interval takes the value it has inside it
           double tc = rxMidStepCovTime(rxAdjStepCovTime(t, is_locf, ind, op), is_locf, idxSample, ind, op);
-          int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSide(tc, is_locf, idxSample, ind, op) : 0;
-          // a nocb covariate at a modeled infusion's stop reads the interval
-          // that follows it, as the one that precedes it does
-          if (side == 0 && is_locf == 2 && rxModelStopRec(ind, idxSample) && rxIsNA(ind->ssTime) &&
-              isSameTimeOp(tc, rxRecMatchTime(ind, idxSample))) side = 1;
+          int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSideStop(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data
             // record on that side
             int j = side < 0 ? idxSample - 1 : idxSample;
-            while (j >= 0 && j < ind->n_all_times &&
-                   (rxPushedRec(ind->ix, j, ind->n_all_times_orig) || rxModelStopRec(ind, j))) j += side;
+            while (j >= 0 && j < ind->n_all_times && rxNoOwnValueRec(ind, j, side)) j += side;
             bool lagData = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
             if (lagData || (j >= 0 && j < ind->n_all_times)) {
               // a lagged dose imputes on the data records' times (#1584), so
