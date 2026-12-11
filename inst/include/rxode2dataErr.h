@@ -55,6 +55,9 @@
 // second- and third-order sensitivities of a steady-state data-duration infusion whose f() is read at
 // its lagged start and moves with time (esSsLagFTime())
 #define rxExtErrEsSsLagF      16
+// second- and third-order sensitivities of an ordinary data-duration infusion with doseAtRecord, a
+// modeled alag() and an f() that reads t or a covariate interpolated in time (esRecFTime())
+#define rxExtErrEsRecF        32
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

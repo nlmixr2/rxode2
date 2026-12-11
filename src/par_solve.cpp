@@ -474,6 +474,10 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
    "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
    "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
+  {rxExtErrEsRecF,
+   "second- and third-order forward sensitivities of an infusion with a duration from the data, "
+   "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
+   "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
 };
 
@@ -1199,7 +1203,7 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   if (fb == NULL) return 0;
   dF(id, tF, yp, fb);
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
-  esSSRecordDF(ind, id, cmt, tF, yp, dFr);
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
   return 1;
 }

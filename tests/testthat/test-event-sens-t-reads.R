@@ -386,4 +386,33 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     expect_lt(.err(.m, .p, .cs, .e1, "locf", 2), 1e-6)
     expect_lt(.err(.m, .p, .cs, .e1, "locf", 3), 1e-4)
   })
+
+  # doseAtRecord = TRUE reads f() at the dose's own record: the lag adds no f'(t) term
+  # to the sensitivities of a data-duration infusion (ordinary doses, ss = 0).
+  .evDur <- function(addl = 0, ii = 0) {
+    .e <- .ev(dt = 0, obs = c(1, 2.5, 4, 5, 7, 8.5, 11, 12.5, 14, 17.5, 22))
+    .e$dur <- ifelse(.e$evid == 1, 3, 0)
+    .e$addl <- ifelse(.e$evid == 1, addl, 0)
+    .e$ii <- ifelse(.e$evid == 1, ii, 0)
+    .e
+  }
+  .fAt <- c(t = "exp(tf + b*t/10)", cov = "exp(tf + b*WT/100)")
+  test_that("doseAtRecord: a data-duration infusion with a lag and an f() reading t or a covariate", {
+    for (.f in .fAt) {
+      .x <- paste0("\nf(depot) = ", .f, "\nalag(depot) = exp(tl)")
+      for (.e in list(.evDur(), .evDur(2, 7))) {
+        expect_lt(.err(.x, .p, c("tf", "b", "tl", "lka"), .e, "linear", doseAtRecord = TRUE), 1e-7, label = .f)
+      }
+    }
+  })
+  test_that("doseAtRecord: second order of that infusion is refused, never wrong", {
+    for (.f in .fAt) {
+      .x <- paste0("\nf(depot) = ", .f, "\nalag(depot) = exp(tl)")
+      .o <- character()
+      .w <- capture_warnings(.o <- capture.output(
+        expect_error(.err(.x, .p, c("tf", "tl"), .evDur(), "linear", 2, doseAtRecord = TRUE), "could not solve")
+      ))
+      expect_true(any(grepl("doseAtRecord = TRUE", c(.w, .o), fixed = TRUE)))
+    }
+  })
 })
