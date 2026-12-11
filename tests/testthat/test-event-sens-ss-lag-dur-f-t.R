@@ -58,8 +58,7 @@ rxTest({
   })
   test_that("first order: f() reading a linearly interpolated covariate", {
     for (.ss in 1:2) {
-      # (12, 8, 7), a stop after the next start, is not covered
-      for (.c in .cases[-4]) {
+      for (.c in .cases) {
         expect_lt(.err(.fs[["cov"]], .ss, .c), 1e-7, label = paste("ss", .ss, paste(.c, collapse = " ")))
       }
     }
@@ -69,10 +68,31 @@ rxTest({
     expect_lt(.err(.fs[["t"]], 1, .cases[[4]], doseAtRecord = TRUE), 1e-7)
   })
   test_that("second order: refused with a solve error, never a wrong number", {
-    .o <- character()
-    .w <- capture_warnings(.o <- capture.output(
-      expect_error(.sv(.mod(.fs[["t"]], 2), .ev(1, 6, 2), .p), "could not solve")
-    ))
-    expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+    for (.f in .fs) {
+      .o <- character()
+      .w <- capture_warnings(.o <- capture.output(
+        expect_error(.sv(.mod(.f, 2), .ev(1, 6, 2), .p), "could not solve")
+      ))
+      expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+    }
+  })
+  test_that("the states of a lagged ss data-duration infusion read f()'s covariate at the lagged start", {
+    # 80 explicit doses, every one reading the covariate where the lagged start of the last one does
+    for (.c in .cases) {
+      .e <- .ev(1, .c[1], .c[2])
+      .q <- .p
+      .q["lg"] <- .c[3]
+      .a <- .sv(.mod(.fs[["cov"]], 0), .e, .q)
+      .w <- 70 + 1.5 * .c[3]
+      .x <- rbind(
+        data.frame(id = 1, time = 24 - .c[1] * 0:79, evid = 1, amt = 100, ii = 0, ss = 0, addl = 0, dur = .c[2],
+                   cmt = "depot", WT = 0),
+        data.frame(id = 1, time = .e$time[-1], evid = 0, amt = 0, ii = 0, ss = 0, addl = 0, dur = 0,
+                   cmt = "depot", WT = 0)
+      )
+      .b <- .sv(rxode2(paste0("f(depot) <- exp(tf + 0.02*", .w, ")", .body)), .x[order(.x$time), ], .q)
+      .b <- .b[.b$time %in% .e$time[-1], ]
+      expect_lt(max(abs(.a$central[.a$time %in% .e$time[-1]] / .b$central - 1)), 1e-8, label = paste(.c, collapse = " "))
+    }
   })
 })

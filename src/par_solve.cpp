@@ -1201,7 +1201,10 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, tF, yp, fb);
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, fb);
+  }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
   esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
@@ -4936,6 +4939,7 @@ static void handleSSDelay(int *neq,
 // (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
+  ssFAtLag atLag(ind);
   *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
   *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
 }
