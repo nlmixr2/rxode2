@@ -4233,8 +4233,9 @@ static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, i
   int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
   getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
   if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
+  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
   double tOff = getAllTimes(ind, offRaw);
-  if (fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0)) return false;
+  if (!rxIiFOnly(getIi(ind, offRaw)) && fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0)) return false;
   int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
   if (pos < 0 || offPos < 0) return false;
   rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), rxIiNetZero(getIi(ind, offRaw))};

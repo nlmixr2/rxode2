@@ -121,3 +121,19 @@ test_that("a raw dose to a split target at the source's dose time is the user's 
   expect_equal(.s$a, 100 * exp(-0.3 * c(1, 2)), tolerance = 1e-6)
   expect_equal(.s$b, 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
 })
+
+test_that("a translated split table translated again keeps one copy, also without a CMT column and next to raw rows", {
+  .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+  .d <- data.frame(id = 1, time = c(0, 1), evid = c(1, 0), amt = c(100, 0), cmt = c("a", "b"))
+  .t1 <- as.data.frame(rxode2::etTrans(.d, .m))
+  .t2 <- as.data.frame(rxode2::etTrans(.t1, .m))
+  .dose <- function(x) x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
+  expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE)
+  # translated rows (with a CMT column) and raw rows dosing the source and the target at one time
+  .c1 <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
+  .c1 <- .c1[, c("ID", "TIME", "EVID", "AMT", "CMT")]
+  .raw <- data.frame(ID = 1, TIME = c(4, 4, 5, 6), EVID = c(1, 1, 0, 0), AMT = c(100, 30, 0, 0), CMT = c(1, 2, 2, 2))
+  .s <- rxode2::rxSolve(.m, events = rbind(.c1, .raw), atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+  # b: the copy of the first dose, then the copy of the second plus its own 30
+  expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
+})
