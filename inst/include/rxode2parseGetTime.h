@@ -748,6 +748,7 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
       if (infBidx != -1) return getAmtAtRecord(ind, ind->idose[infBidx], amt, yp);
     }
   }
+  ssFAtLag atLag(ind);
   return getAmt(ind, id, cmt, amt, xout + ind->ssFOff, yp);
 }
 

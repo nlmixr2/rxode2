@@ -866,6 +866,17 @@ static inline int pushUniqueDosingEvent(double time, double amt, int evid,
   return re;
 }
 
+// A lagged steady-state infusion reads f() at its lagged start (ind->ssFOff): while it does, the
+// covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's).
+struct ssFAtLag {
+  rx_solving_options_ind *ind;
+  double ssTime;
+  explicit ssFAtLag(rx_solving_options_ind *i) : ind(i), ssTime(i->ssTime) {
+    if (ind->ssFOff != 0.0) ind->ssTime = NA_REAL;
+  }
+  ~ssFAtLag() { ind->ssTime = ssTime; }
+};
+
 // Forward declarations: defined in rxode2parseGetTime.h (included after this header)
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started);
 static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started);
@@ -2067,14 +2078,15 @@ static inline void _esSSForceModeled(int id, int cmt, double R, double xout, dou
   }
 }
 
-// doseAtRecord = TRUE: a lagged steady-state data-duration infusion reads f() at its
-// dose record, not at the lagged start (ind->ssFOff stays 0), but dF/dp of a modeled
-// f() that reads t takes t as the lagged time: drop its F'(t)*d(lag)/dp part from the
-// cmt row dFrow (np values), F' a central difference of f() at the record time t.
+// doseAtRecord = TRUE: a lagged data-duration infusion (steady state, or an ordinary
+// dose: ind->idx >= 0) reads f() at its dose record, not at the lagged start
+// (ind->ssFOff stays 0), but dF/dp of a modeled f() that reads t takes t as the
+// lagged time: drop its F'(t)*d(lag)/dp part from the cmt row dFrow (np values), F' a
+// central difference of f() at the record time t.  `ordinary`: an ordinary dose.
 static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, double t,
-                                double *yp, double *dFrow) {
+                                double *yp, double *dFrow, int ordinary) {
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  if (ind->infDurOnKey <= 0 || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
+  if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
   int ns = _rxEsNState, np = _rxEsNParam;
   double *lb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (lb == NULL) return;
@@ -2092,11 +2104,51 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
 static inline void esSsLagFTime(rx_solving_options_ind *ind, int id, int cmt, double t,
                                 double *yp) {
   if (ind->ssFOff == 0.0 || !_rxEsActive || _rxEsNParam2 <= 0) return;
+  ssFAtLag atLag(ind);
   double tF = t + ind->ssFOff;
   double eps = 6e-6 * (fabs(tF) > 1.0 ? fabs(tF) : 1.0);
   if (getAmt(ind, id, cmt, 1.0, tF + eps, yp) != getAmt(ind, id, cmt, 1.0, tF - eps, yp)) {
     rxErrSetExt(ind, rxExtErrEsSsLagF);
   }
+}
+
+// An ordinary data-duration infusion with doseAtRecord reads f() at its record (time
+// tRec), but the lag still moves the infusion window: second and higher orders do not
+// carry that when f() reads t or a covariate that differs at the lagged time tLag, so
+// refuse them.
+static inline void esRecFTime(rx_solving_options_ind *ind, int id, int cmt, double tRec,
+                              double tLag, double *yp) {
+  if (!_rxEsActive || _rxEsNParam2 <= 0 || dLagEs == NULL) return;
+  int save = ind->recCovPos;
+  ind->recCovPos = ind->idx + 1;
+  double fRec = getAmt(ind, id, cmt, 1.0, tRec, yp);
+  ind->recCovPos = save;
+  double eps = 6e-6 * (fabs(tLag) > 1.0 ? fabs(tLag) : 1.0);
+  if (fRec != getAmt(ind, id, cmt, 1.0, tLag, yp) ||
+      getAmt(ind, id, cmt, 1.0, tLag + eps, yp) != getAmt(ind, id, cmt, 1.0, tLag - eps, yp)) {
+    rxErrSetExt(ind, rxExtErrEsRecF);
+  }
+}
+
+// dF/dp (ns*np values, dF) of the start of an infusion with a duration from the data.  With
+// doseAtRecord f() is read at the dose's own record, its time and covariates; the lag adds
+// no f'(t) d(lag)/dp part to its time (esSSRecordDF), and second order is refused when f()
+// differs at the lagged time (esRecFTime).
+static inline void esInfDurStartDF(rx_solving_options_ind *ind, int id, int cmt, double xout,
+                                   double *yp, double *dFb, int np) {
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  int atRec = ind->idx >= 0 && ind->infDurOnKey <= 0 && rx->doseAtRecord;
+  int recSave = ind->recCovPos;
+  if (atRec) ind->recCovPos = ind->idx + 1;
+  double tF = atRec ? _esRecTime(ind, xout) : xout + ind->ssFOff;
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, dFb);
+  }
+  esSsLagFTime(ind, id, cmt, xout, yp);
+  esSSRecordDF(ind, id, cmt, tF, yp, dFb + cmt * np, atRec);
+  ind->recCovPos = recSave;
+  if (atRec) esRecFTime(ind, id, cmt, tF, xout, yp);
 }
 
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,
@@ -3077,9 +3129,7 @@ static inline int handle_evid(int evid, int neq,
         double _rateOn;
         if (tmp > 0) {
           if (_esNp > 0) {
-            dF(id, xout + ind->ssFOff, yp, _esDRate);
-            esSsLagFTime(ind, id, cmt, xout, yp);
-            esSSRecordDF(ind, id, cmt, xout, yp, _esDRate + cmt * _esNp);
+            esInfDurStartDF(ind, id, cmt, xout, yp, _esDRate, _esNp);
             // d(rate)/dp for this cmt, at the front of the buffer
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
@@ -3092,7 +3142,10 @@ static inline int handle_evid(int evid, int neq,
           for (int _p = 0; _p < _esNp; _p++) _esDRate[_p] = -_esDRate[_p];
         } else {
           if (_esNp > 0) {
-            dF(id, xout + ind->ssFOff, yp, _esDRate);
+            {
+              ssFAtLag atLag(ind);
+              dF(id, xout + ind->ssFOff, yp, _esDRate);
+            }
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
             }

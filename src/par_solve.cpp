@@ -564,6 +564,10 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
    "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
    "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
+  {rxExtErrEsRecF,
+   "second- and third-order forward sensitivities of an infusion with a duration from the data, "
+   "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
+   "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
 };
 
@@ -1287,9 +1291,12 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, tF, yp, fb);
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, fb);
+  }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
-  esSSRecordDF(ind, id, cmt, tF, yp, dFr);
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
   return 1;
 }
@@ -5069,6 +5076,7 @@ static void handleSSDelay(int *neq,
 // (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
+  ssFAtLag atLag(ind);
   *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
   *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
 }
