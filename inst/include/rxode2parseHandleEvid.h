@@ -2109,6 +2109,8 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
                                 double *yp, double *dFrow, int ordinary) {
   rx_solve *rx = ind->rx ? ind->rx : &rx_global;
   if ((ind->infDurOnKey <= 0 && !ordinary) || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
+  // the generated dF row already leaves the lag out where rxEsFArrive is 0 (.rxEventSensCExpr())
+  if (ind->whI == 2 && ind->idx >= 0) return;
   int ns = _rxEsNState, np = _rxEsNParam;
   double *lb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (lb == NULL) return;
