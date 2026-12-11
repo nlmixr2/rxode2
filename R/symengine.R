@@ -2259,6 +2259,31 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         invisible(NULL)
       } else {
         .lst <- get("..ddt..", envir = envir)
+        .read <- names(.lst)
+        .read <- .read[vapply(
+          .read,
+          function(.n) grepl(.n, .expr, fixed = TRUE),
+          logical(1),
+          USE.NAMES = FALSE
+        )]
+        if (length(.read) > 0L) {
+          # a deferred d/dt() read here (its own earlier value, as rxPrune()
+          # writes an if/else, or another state's) is bound to its value at
+          # this statement, not to its final value
+          .expr <- paste0(
+            "local({ .envPrev <- new.env(parent = envir); ",
+            paste0(
+              "assign(\"",
+              .read,
+              "\", ",
+              vapply(.read, function(.n) .lst[[.n]], character(1), USE.NAMES = FALSE),
+              ", envir = .envPrev); ",
+              collapse = ""
+            ),
+            gsub("with(envir,", "with(.envPrev,", .expr, fixed = TRUE),
+            " })"
+          )
+        }
         if (is.character(envir$..doConst)) {
           # a caller that re-emits the model (the adjoint expansion) needs the
           # values at the statement's position, not after later reassignments

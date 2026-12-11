@@ -47,6 +47,8 @@
   gives their sensitivity (`which1 = -11`, d(output)/d(initial amount)).
 - Discrete adjoint, one seeded backward sweep: every `s` method (`dop853s`, `rk4s`, `dop5s`, `ros4s`, `radauiia5s`, the composite, `liblsodaadj`) can carry several sets of observation weights through a single backward pass (`rxSolveAdjointSeeded()`, `.rxAdjointSeeded(passes = , method = )`), where the per-observation interface does one sweep per observation.  Existing entry points and results are unchanged.
 - `liblsodaadj` seeded reversal on small blocks (`.rxAdjointSeeded(method = "liblsodaadj", jac = )`): one call of a Jacobian companion per recorded step (`.rxAdjointExpand()$jacComp`) replaces the dense evaluation, and the step's transpose runs over the diagonal blocks of the Jacobian's pattern, each cover set carrying only its nonzero states.  The transpose is corrected for steps on which liblsoda's corrector was converged only in a norm that ignores an unresolved fast mode: such a step is transposed as the corrector passes liblsoda executed (recorded through two small hooks in the bundled solver, inactive unless a seeded `liblsodaadj` solve records), every other step by the implicit step equation.  A seeded `liblsodaadj` solve always reverses liblsoda's own steps; it no longer substitutes `dop853s` for a subject with unstable Adams steps (the per-observation interface keeps that fallback).  `check = list(tan, par)` verifies a subject against the forward tangents of the same solve; a subject that fails comes back with `NA` gradients (`ok = 0`) and a warning, so the caller uses the forward sensitivities.  Without `check` (the default, also for `rxSolveAdjointSeeded()`) a subject whose reversal needs the check (steps transposed as executed with `h J_cc` below -100) cannot be verified and is returned the same way, with one warning; `check = FALSE` returns the unverified values (info flag 2).  Subjects without such steps are unaffected.  `.rxAdjointSeeded()` returns per-subject `info` for `liblsodaadj`.  The pointer table of `rxode2Ptr()` gains one entry at the end (`rxode2AdjJacSet`).  `RX_LSADJ_SELFCHECK` is the one debugging switch.
+- `liblsodaadj` pair quadratures (`.rxAdjointSeeded(pairs = list(tan, par, all, outSeed, seedCover))`): the second-order terms `sum_o cover_o . d2 x(t_o) / da db` of a seeded sweep as quadratures of the same recorded steps, formed from the second derivatives of the model's equations (extra states of the Jacobian companion, `.rxAdjointExpand(hvp = , hess = )`, `jacComp$h2`) at the tangents the solve carries, with no other integrator; the pair rows are returned in `pairK[[pass]][[set]]`.  Later passes over the same recorded steps reuse each step's Jacobian values and block inverses, and a set whose rows are combinations of the previous pass's sets reads them back (`rxode2AdjKnownRows`).  A companion-only expansion (`.rxAdjointExpand(jac = FALSE)`) has no dense `F_X` / `F_p` lines; a steady-state dose still needs `jac = TRUE`.  A parameter that only an output reads is declared in the expansion, and a companion that reads a parameter the model does not declare stops.  Output rows of the companion are evaluated with the observation's record (its covariates, `CMT` of an endpoint among them) and read `CMT` as the solve model does when it carries sensitivity states.  Subject-constant `exp()` / `log()` / `^` terms of the expansion are statements (cached per subject) and the seeded expansion model is compiled at `-O1`.  The pointer table of `rxode2Ptr()` gains two entries at the end (`rxode2AdjJac2Set`, `rxode2AdjKnownRows`).  Existing entry points and results are unchanged.
+- Minimal text of the `liblsodaadj` adjoint model: an expansion without `vjp` (`.rxAdjointExpand(jac = FALSE)`, reversed through the Jacobian companion) no longer carries the derivative tables (`F_X`, `F_p`, the dose, lag, rate and initial-condition blocks) as output lines.  They are rows of the companion (`jacComp$h2`, nonzero entries only), the one marker line is `rx__adjVjp_<np>_<spMask>__`, the rows only the observations read (outputs, initial values) sit in an `if` block of the companion that is switched on by the engine at the observations, and the engine fills the dense blocks its readers expect into a local buffer after each evaluation (a new layout, `adjoint = 2`, which only `liblsodaadj` accepts), so steady-state doses run on the same text.  Output seeds without pairs form a set's cover from the companion's output gradients (`rxode2AdjPairSet(nDir = 0, hess = 2)`).  Results are unchanged; the generated C is smaller and compiles faster.
 - Shared core of the seeded adjoint (`.rxAdjointSeeded()`): a callback hands each
   subject's observation covectors to an engine (`rxode2AdjSeedSet()`), an adjoint
   expansion can be built without the `rx__sens_*` output slots
@@ -584,7 +586,40 @@
 
 ## Bug fixes
 
+- A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
+  infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
+  start's (#2285).
+- An error raised while subjects are solved on several threads (`cores > 1`) no longer crashes R.  When the solver could not set up its work memory (for example "not enough memory for lsoda context"), when an infusion could not be paired with its start or end, or when a C++ exception such as `std::bad_alloc` was thrown, R stopped with a segmentation fault or "terminate called" instead of an error.  The thread now records the message and `rxSolve()` raises the same error once the threads are done, as it already did with one thread.
+- A pure `linCmt()` model solved per subject under a narrower state count that leaves out its carry states (the `linCmt()` sensitivity carry beside a plain prediction model, as in nlmixr2est's `est = "nlm"` with `linCmtSensCarry`) now takes the closed-form solve.  It was sent to the ODE solver with a negative state count, which stopped the fit with "not enough memory for lsoda context" and, raised inside a multi-threaded solve, crashed R with a segfault.
+- The `liblsodaadj` gradient with respect to a modeled `alag()` is now exact when the dose goes into a compartment with nonlinear elimination: the jump of the state with the lag is `f(x-) - f(x+)` (before: `J(x+) * (x- - x+)`, right only for a right-hand side linear in the state), also in the self-check replay.
+- `rxPrune()` now tests an `if`/`ifelse()` condition that is not already 0/1
+  (eg `if (DOSE)`, or `if (SEX)` with `SEX = 2`) as `(cond)!=0`, as C does.  The
+  pruned model, and so nlmixr2 estimation models built from it, had used the
+  raw value as the branch weight and computed a different value.  `!=` now
+  has a derivative rule, so such a condition (or `x != y`) can be
+  differentiated for sensitivities (#2226).
+- Forward event sensitivities of a steady-state dose into a compartment with a
+  modeled `alag()` now include the jump of the other states' sensitivities at
+  the arrival of the lagged dose when the steady-state dose is not the first
+  record at time 0 (a steady-state dose after another dose, `ss = 2`, a second
+  `ss` dose of a multi-dose subject) and when `alag()` is longer than `ii`.  The
+  sensitivity with respect to the lag parameters of every state but the dosed
+  one was wrong there; the states and all other sensitivities were not
+  affected.
+- A steady-state dose whose modeled `alag()` is longer than `ii` now reads a
+  time-varying `f()` of its earlier-interval doses at their arrival.  It was
+  read at the next record, so the states depended on the sampling times.
+- A `d/dt()` defined inside both branches of an `if`/`else`, or in one branch after a default, no
+  longer fails symbolic loading (`rxS()`, and so the `focei` inner model and its sensitivities) with
+  `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
+  the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
+  line rather than its final one.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
+- The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
+  composite) gave a subject's second `ss = 2` dose the first dose's
+  steady-state sensitivity, so a subject with two `ss = 2` regimens got a wrong
+  gradient with no warning; each `ss = 2` dose now uses its own regimen
+  (#2266).
 - `rxControl(maxordn=, maxords=)` now has an effect with `method = "liblsoda"`.
   The bundled solver reset both maximum orders to 12 and 5 whenever it prepared
   a solver context, so the values you passed were ignored.  The defaults are
@@ -1201,6 +1236,14 @@
 
 ### Solving
 
+- A model with an initial condition (`x(0) <- ...`) and a compartment declared
+  only by `cmt()` (a model with an observable endpoint, such as
+  `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
+  the end of a subject's states when it sets the initial conditions.  The
+  write landed on the first state of the previous subject's first record:
+  under `cores > 1` it could remove that subject's dose at `t = 0` (the
+  concentration was then 0 throughout), and on one core it changed that
+  record's state in the output.
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,

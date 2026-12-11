@@ -4371,8 +4371,14 @@ rxSolve.default <- function(
         # a periodic/constant steady state; the multistep driver re-records ONE ss
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # and several ss==1 events in one subject stay guarded (below).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
+        # (superposition: the costate goes on through the state and picks up the added
+        # regimen's steady-state term) is carried for a bolus and a fixed-rate infusion;
+        # several ss==1 events in one subject stay guarded (below).
+        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
+        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
+        # refused by the engine)
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
