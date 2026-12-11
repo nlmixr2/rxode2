@@ -244,7 +244,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
       // a compartment-off record and a phantom (evid 7) record change what the right-hand side reads (on flags, dose
       // history) in a way this recording does not keep: an error, not a wrong adjoint (a phantom record at the first time of
       // the subject precedes every step: all steps read the history it sets, as the end-of-solve state does)
-      if (abAdjActive && !isObs(getEvid(ind, ind->ix[i])) && isDose(getEvid(ind, ind->ix[i]))) {
+      if (abAdjActive && op->adjNp > 0 && !isObs(getEvid(ind, ind->ix[i])) && isDose(getEvid(ind, ind->ix[i]))) {
         int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
         if (_w0x == EVID0_OFF || (_w0x == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
