@@ -921,10 +921,35 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
   return ret;
 }
 
-// d(F*amt)/dt at time t through the covariates f() reads (fourth order: Richardson over central differences); 0 for a
-// piecewise constant covariate.  A modeled lag moves the landing time, where f() is read.
-static inline double lsAdjDoseAmtFt(rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y) {
-  const double h = 1e-3 * (1.0 + fabs(t));
+// d(F*amt)/dt at time t through the covariates f() reads (fourth order: Richardson over central differences).  A
+// modeled lag moves the landing time, where f() is read.  0 when no covariate moves in time at t (locf / nocb /
+// midpoint, or flat); otherwise the stencil stays inside the interval of t (record times and their midpoints are
+// the breakpoints of every interpolation), one-sided to the right at a breakpoint, as the interpolation reads it.
+static inline double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt,
+                                    double t, double *y) {
+  rx_solving_options *op = rx->op;
+  bool moves = false;
+  for (int k = 0; !moves && k < op->ncov; ++k) moves = _rxCovSlope(t, (unsigned int)ind->id, rx, ind->idx, k) != 0.0;
+  if (!moves) return 0.0;
+  double h = 1e-3 * (1.0 + fabs(t)), dist = R_PosInf, tp = NA_REAL;
+  bool onBreak = false;
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    double ti = getAllTimes(ind, ind->ix[i]);
+    double cand[2] = {ti, ISNA(tp) ? ti : 0.5 * (tp + ti)};
+    for (int c = 0; c < 2; ++c) {
+      double dd = fabs(cand[c] - t);
+      if (dd <= 1e-12 * (1.0 + fabs(t))) onBreak = true;
+      else if (dd < dist) dist = dd;
+    }
+    tp = ti;
+  }
+  // a central stencil t +- h, or a one-sided t .. t + 2h at a breakpoint, ends short of the next breakpoint
+  h = std::min(h, 0.25 * dist);
+  if (onBreak) {
+    auto f = [&](double tt) { return lsAdjDoseAmtF(ind, ni, cmt, amt, tt, y); };
+    double f0 = f(t), f1 = f(t + h), f2 = f(t + 2.0 * h);
+    return (-3.0 * f0 + 4.0 * f1 - f2) / (2.0 * h);
+  }
   auto d = [&](double hh) { return (lsAdjDoseAmtF(ind, ni, cmt, amt, t + hh, y) - lsAdjDoseAmtF(ind, ni, cmt, amt, t - hh, y)) / (2.0 * hh); };
   return (4.0 * d(0.5 * h) - d(h)) / 3.0;
 }
@@ -1081,7 +1106,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         double amt = getDose(ind, ind->ix[i]);
         int ni = 2 - (i == _first);
         evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, ni, _cmt, amt, t, _y.data()), ni, 0.0, false, i});
-        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) evs.back().amtFt = lsAdjDoseAmtFt(ind, ni, _cmt, amt, t, _y.data());
+        if (op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0) evs.back().amtFt = lsAdjDoseAmtFt(rx, ind, ni, _cmt, amt, t, _y.data());
         evs.back().ss2 = _wh0 == EVID0_SS2 || _wh0 == EVID0_SS20;
       } else if (lsSs2Ev && _wh0 == EVID0_SS2 && getDose(ind, ind->ix[i]) > 0) {
         evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
@@ -2001,7 +2026,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     if (lsCovMoves && pr.eF1 > pr.eF0) {
       std::vector<double> ye(eff, 0.0);
       std::copy(yP, yP + nBase, ye.begin());
-      if (lsAdjDoseAmtFt(ind, E.ni, E.cmt, E.amt, t, ye.data()) != 0.0) return -1;
+      if (lsAdjDoseAmtFt(rx, ind, E.ni, E.cmt, E.amt, t, ye.data()) != 0.0) return -1;
     }
     if (nEv <= 0) return -1;   // (an event of another kind at this time: the states between the events are not recorded)
     // the state before the bundle of events at this time (nEv boluses into this compartment: they land together and

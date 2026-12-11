@@ -1069,7 +1069,10 @@ static inline void rk4sSeedKPairRow(rk4sPairCtx *pc, bool pk, bool lean, int nOu
                                     std::vector<double> &porow, rxAdjVec &oseed) {
   if (pk) {
     std::fill(prow.begin(), prow.end(), 0.0);
-    if (nOut && pc->outPairs) { std::fill(porow.begin(), porow.end(), 0.0); pc->outPairs(oseed.data(), porow.data()); }
+    if (nOut && pc != NULL && pc->outPairs) {
+      std::fill(porow.begin(), porow.end(), 0.0);
+      pc->outPairs(oseed.data(), porow.data());
+    }
   }
   if (pc != NULL) { pc->row = pk ? prow.data() : NULL; pc->lean = lean; }
 }
@@ -1202,8 +1205,9 @@ static void rk4sSeedKSets(rx_solving_options *op, rx_solving_options_ind *ind, i
   const bool pairs = sz.pairs, done = sz.done, all = sz.all;
   const int npr = sz.npr, nOut = sz.nOut, kAll = sz.kAll;
   const int nObs = (int)obsI.size(), neq = rxEffNeq(ind, op), kMax = A.seedKMax;
-  // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone
-  if (pairs && A.pairSeedCover && !all) return;
+  // the output seeds cover the set: an engine that cannot apply them would return the cover's gradient alone (also
+  // for output seeds without pairs, rxode2AdjPairSet(nDir = 0, hess = 2))
+  if (A.pairSeedCover && !all) return;
   rxAdjVec cover((size_t)kMax * nObs * nBase), cv((size_t)nObs * nBase), oseed((size_t)kAll * nObs * nOut);
   std::vector<double> grad, g(np), prow((size_t)kAll * npr), porow(npr);
   int nPrev = 0;

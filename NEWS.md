@@ -609,7 +609,18 @@
   modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
   compartments tied at one time were sorted apart on the second translation, so the solve
   stopped with "end of a modeled duration infusion is not preceded by its start" (#2188).
+- A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
+  infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
+  start's (#2285).
+- An error raised while subjects are solved on several threads (`cores > 1`) no longer crashes R.  When the solver could not set up its work memory (for example "not enough memory for lsoda context"), when an infusion could not be paired with its start or end, or when a C++ exception such as `std::bad_alloc` was thrown, R stopped with a segmentation fault or "terminate called" instead of an error.  The thread now records the message and `rxSolve()` raises the same error once the threads are done, as it already did with one thread.
+- A pure `linCmt()` model solved per subject under a narrower state count that leaves out its carry states (the `linCmt()` sensitivity carry beside a plain prediction model, as in nlmixr2est's `est = "nlm"` with `linCmtSensCarry`) now takes the closed-form solve.  It was sent to the ODE solver with a negative state count, which stopped the fit with "not enough memory for lsoda context" and, raised inside a multi-threaded solve, crashed R with a segfault.
 - The `liblsodaadj` gradient with respect to a modeled `alag()` is now exact when the dose goes into a compartment with nonlinear elimination: the jump of the state with the lag is `f(x-) - f(x+)` (before: `J(x+) * (x- - x+)`, right only for a right-hand side linear in the state), also in the self-check replay.
+- `rxPrune()` now tests an `if`/`ifelse()` condition that is not already 0/1
+  (eg `if (DOSE)`, or `if (SEX)` with `SEX = 2`) as `(cond)!=0`, as C does.  The
+  pruned model, and so nlmixr2 estimation models built from it, had used the
+  raw value as the branch weight and computed a different value.  `!=` now
+  has a derivative rule, so such a condition (or `x != y`) can be
+  differentiated for sensitivities (#2226).
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first
@@ -1243,6 +1254,14 @@
 
 ### Solving
 
+- A model with an initial condition (`x(0) <- ...`) and a compartment declared
+  only by `cmt()` (a model with an observable endpoint, such as
+  `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
+  the end of a subject's states when it sets the initial conditions.  The
+  write landed on the first state of the previous subject's first record:
+  under `cores > 1` it could remove that subject's dose at `t = 0` (the
+  concentration was then 0 throughout), and on one core it changed that
+  record's state in the output.
 - While the solver integrates, an `addl` repeat without covariate values of
   its own is now interpolated across, as a record pushed while solving is.  At
   the repeat's exact time a linear covariate read the previous record's value,

@@ -72,11 +72,19 @@ rxTest({
     })
   }
 
+  test_that("ss = 2 doses that differ only in their lag are declined", {
+    # alag() reads a covariate at the dose's own record: the same dose, interval and compartment, another lag
+    .txtL <- paste0(.txt, "\nalag(depot) <- LG")
+    .ev <- as.data.frame(.s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs))
+    .ev$LG <- ifelse(.ev$time < 18, 0.5, 1.5)
+    .r <- .run(.txtL, .ev, .p)
+    expect_true(any(grepl("different regimens", .r$warn)))
+    expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
+  })
+
   # Several ss = 2 doses with different regimens: each adds its own regimen's
   # steady state, so each needs its own dY_ss_new/dtheta (issue #2266).
-  .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
-  .p <- c(ka = 1.2, k = 0.2)
-  .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
+  .obsR <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40)
 
   .check <- function(ev) {
     .ref <- .adjFd(.txt, ev, .p)
@@ -106,7 +114,7 @@ rxTest({
       et(amt = 50, cmt = "depot") |>
         et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
         et(amt = 70, cmt = "depot", time = 18, ss = 2, ii = 12) |>
-        et(.obs)
+        et(.obsR)
     )
   })
 
@@ -115,7 +123,7 @@ rxTest({
       et(amt = 50, cmt = "depot") |>
         et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
         et(amt = 60, rate = 20, cmt = "center", time = 18, ss = 2, ii = 12) |>
-        et(.obs)
+        et(.obsR)
     )
   })
 
@@ -124,7 +132,7 @@ rxTest({
       et(amt = 50, cmt = "depot") |>
         et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24) |>
         et(amt = 120, rate = 10, cmt = "center", time = 18, ss = 2, ii = 12) |>
-        et(.obs)
+        et(.obsR)
     )
   })
 })
