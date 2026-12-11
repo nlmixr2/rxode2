@@ -470,6 +470,7 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
   {rxExtErrEsFSlope, "second- and third-order forward sensitivities of an f() that reads a covariate interpolated in time (spline, pchip) in a compartment with a modeled alag() are not supported: the lag moves the arrival and with it the covariate; use locf, nocb or midpoint, or first-order sensitivities"},
+  {rxExtErrEsSsLagF, "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
 };
 
@@ -1185,15 +1186,17 @@ static inline int esSSRegReserve(int np) {
   return 1;
 }
 
-// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
-static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+// Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
+static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                             double *yp, double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   for (int p = 0; p < np; p++) dFr[p] = 0.0;
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, xout, yp, fb);
+  dF(id, tF, yp, fb);
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr);
   free(fb);
   return 1;
 }
@@ -1210,8 +1213,10 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   if (!esSSRegReserve(np)) return;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
-  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
-  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
+  double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;

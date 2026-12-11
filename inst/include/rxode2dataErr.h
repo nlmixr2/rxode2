@@ -52,6 +52,9 @@
 #define rxExtErrMtimeSame     4
 // the spline slope of a covariate f() reads through a modeled alag() at second or third order (_rxCovSlopeP())
 #define rxExtErrEsFSlope      8
+// second- and third-order sensitivities of a steady-state data-duration infusion whose f() is read at
+// its lagged start and moves with time (esSsLagFTime())
+#define rxExtErrEsSsLagF      16
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

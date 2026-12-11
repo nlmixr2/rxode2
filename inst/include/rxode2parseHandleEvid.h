@@ -2067,6 +2067,38 @@ static inline void _esSSForceModeled(int id, int cmt, double R, double xout, dou
   }
 }
 
+// doseAtRecord = TRUE: a lagged steady-state data-duration infusion reads f() at its
+// dose record, not at the lagged start (ind->ssFOff stays 0), but dF/dp of a modeled
+// f() that reads t takes t as the lagged time: drop its F'(t)*d(lag)/dp part from the
+// cmt row dFrow (np values), F' a central difference of f() at the record time t.
+static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, double t,
+                                double *yp, double *dFrow) {
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  if (ind->infDurOnKey <= 0 || !rx->doseAtRecord || dLagEs == NULL || !_rxEsActive) return;
+  int ns = _rxEsNState, np = _rxEsNParam;
+  double *lb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  if (lb == NULL) return;
+  double eps = 6e-6 * (fabs(t) > 1.0 ? fabs(t) : 1.0);
+  double dFt = (getAmt(ind, id, cmt, 1.0, t + eps, yp) -
+                getAmt(ind, id, cmt, 1.0, t - eps, yp)) / (2.0 * eps);
+  rxEsLag(dLagEs, id, t, yp, lb);
+  for (int p = 0; p < np; p++) dFrow[p] -= dFt * lb[cmt * np + p];
+  free(lb);
+}
+
+// A lagged steady-state data-duration infusion reads f() at its lagged start
+// (ind->ssFOff): when f() moves with time there, the rate also moves with the lag.
+// First order has that in dF/dp; higher orders do not, so refuse them.
+static inline void esSsLagFTime(rx_solving_options_ind *ind, int id, int cmt, double t,
+                                double *yp) {
+  if (ind->ssFOff == 0.0 || !_rxEsActive || _rxEsNParam2 <= 0) return;
+  double tF = t + ind->ssFOff;
+  double eps = 6e-6 * (fabs(tF) > 1.0 ? fabs(tF) : 1.0);
+  if (getAmt(ind, id, cmt, 1.0, tF + eps, yp) != getAmt(ind, id, cmt, 1.0, tF - eps, yp)) {
+    rxErrSetExt(ind, rxExtErrEsSsLagF);
+  }
+}
+
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,
                               double xout, double *yp, double *IR, double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam;
@@ -3045,7 +3077,9 @@ static inline int handle_evid(int evid, int neq,
         double _rateOn;
         if (tmp > 0) {
           if (_esNp > 0) {
-            dF(id, xout, yp, _esDRate);
+            dF(id, xout + ind->ssFOff, yp, _esDRate);
+            esSsLagFTime(ind, id, cmt, xout, yp);
+            esSSRecordDF(ind, id, cmt, xout, yp, _esDRate + cmt * _esNp);
             // d(rate)/dp for this cmt, at the front of the buffer
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
@@ -3058,7 +3092,7 @@ static inline int handle_evid(int evid, int neq,
           for (int _p = 0; _p < _esNp; _p++) _esDRate[_p] = -_esDRate[_p];
         } else {
           if (_esNp > 0) {
-            dF(id, xout, yp, _esDRate);
+            dF(id, xout + ind->ssFOff, yp, _esDRate);
             for (int _p = 0; _p < _esNp; _p++) {
               _esDRate[_p] = tmp * _esDRate[cmt * _esNp + _p];
             }
