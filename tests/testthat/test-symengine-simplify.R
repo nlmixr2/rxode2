@@ -114,17 +114,16 @@ rxTest({
     expect_equal(.v("e2"), "ifelse((a>1), 3, 4)")
   })
 
-  test_that("rxS() folds the indicator blends rxPrune() writes (#2110)", {
+  test_that("rxS() folds the if/else and ifelse() rxPrune() writes (#2110, #2002)", {
     .m <- paste(
       "k <- a*b",
       "if (x > 2) {v <- k} else {v <- a*b}",
       "if (x > 2) {v2 <- a} else {v2 <- b}",
       "if (x > 3) {u <- 1} else if (x > 4) {u <- 2} else {u <- 1}",
       "if (x > 3) {u2 <- a} else if (x > 1) {u2 <- b} else {u2 <- a*b}",
+      "if (x > 3) {u3 <- k} else if (x > 1) {u3 <- a*b} else {u3 <- b*a}",
+      "if (x > 3) {u4 <- 1} else {if (x > 1) {u4 <- 1} else {u4 <- 1}}",
       "w <- ifelse(x > 1, a, b) + ifelse(x > 1, k, a*b)",
-      "z <- (1-(x>1))*(x>1)*a + (x>1)^2*b",
-      "h <- 1-(1-(x>1))*a",
-      "y2 <- 1-(1-(x>1))",
       "y <- ifelse(x > 1, k, a*b)",
       "d/dt(c) <- -ifelse(x > 1, k, a*b)*c",
       sep = "\n"
@@ -137,9 +136,13 @@ rxTest({
     }
     expect_equal(.v("y"), "a*b")
     expect_equal(.v("v"), "a*b")
-    expect_equal(.v("w"), "a*b+a*(x>1)+b*(1-(x>1))")
-    expect_equal(.v("z"), "b*(x>1)+a*(1-(x>1))*(x>1)")
-    expect_equal(.v("y2"), "(x>1)")
+    expect_equal(.v("w"), "a*b+ifelse((x>1), a, b)")
+    # an else if chain folds when every branch is the same
+    expect_equal(.v("u3"), "a*b")
+    expect_equal(.v("u4"), "1")
+    expect_equal(.v("u"), "ifelse((x>3), 1, ifelse((x>4), 2, 1))")
+    expect_equal(.v("u2"), "ifelse((x>3), a, ifelse((x>1), b, a*b))")
+    expect_equal(.v("v2"), "ifelse((x>2), a, b)")
     # every comparison and logical operator is an indicator
     .s4 <- rxS(
       rxPrune(paste(
@@ -164,19 +167,6 @@ rxTest({
       .t <- paste(eval(parse(text = paste0("assign(\"rxtmp1\", ", .n, ")")), envir = .s4))
       expect_equal(rxFromSE(.t), "a*b", info = .n)
     }
-    # the power and double-complement rules need an indicator and a positive
-    # integer power
-    .f <- function(txt) as.character(.rxSEfoldBlend(symengine::S(txt)))
-    expect_equal(.f("rxGt(x, 1)^2"), "rxGt(x, 1)")
-    expect_equal(.f("(1 - rxGt(x, 1))^3"), "1 - rxGt(x, 1)")
-    expect_equal(.f("rxGt(x, 1)^0.5"), "rxGt(x, 1)^0.5")
-    expect_equal(.f("rxGt(x, 1)^(-1)"), "rxGt(x, 1)^(-1)")
-    expect_equal(.f("q^2"), "q^2")
-    expect_equal(.f("1 - (1 - q)"), as.character(symengine::S("1 - (1 - q)")))
-    # only an indicator is folded: q*A+(1-q)*A is not A at q = Inf
-    .s3 <- rxS("y3 <- q*a + (1-q)*a", TRUE)
-    .txt3 <- paste(eval(parse(text = "assign(\"rxtmp1\", y3)"), envir = .s3))
-    expect_equal(rxFromSE(.txt3), "a*q+a*(1-q)")
     .jac <- .rxJacobian(.s)
     expect_setequal(
       .jac,
@@ -196,7 +186,7 @@ rxTest({
       expect_false(any(grepl("x>", .ode, fixed = TRUE)), info = names(.calc))
     }
     # every folded expression has the value of the pruned model
-    .vars <- c("v", "v2", "u", "u2", "w", "z", "h", "y")
+    .vars <- c("v", "v2", "u", "u2", "u3", "u4", "w", "y")
     .txt <- vapply(.vars, .v, character(1))
     for (.x in c(0, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5)) {
       for (.a in c(0.3, 2)) {
