@@ -581,6 +581,9 @@
 
 ## Bug fixes
 
+- `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
+  of aborting R in a debug build (#2312).
+
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
 
