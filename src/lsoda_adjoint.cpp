@@ -1308,6 +1308,28 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // boundary transversality.  durMult = 1 for rate(), F*amt for dur().  A modeled F
   // adds amtRaw/dur*dF to the dur() forcing and amtRaw*dF at the rate() off boundary
   // (t_off = t_on + F*amt/rate).
+  // A modeled infusion's stop that the forward solve ignored (a reset record cancelled the running infusion: an
+  // evid = 3 or a steady-state dose zeroes every rate): the window ends at that record, which does not move.
+  auto stopIgnored = [&](int offRaw) -> bool {
+    const int dn = getDoseNumberFromIndexAny(ind, offRaw);
+    for (int q = 0; dn >= 0 && q < ind->ignoredDosesN[0]; ++q) if (ind->ignoredDoses[q] == dn) return true;
+    return false;
+  };
+  // the first record inside (tOn, tOff) that cancels the infusion of cmt, else -1
+  auto resetAfter = [&](double tOn, double tOff, int cmt) -> double {
+    double tc = -1.0;
+    for (int j = 0; j < ind->n_all_times; ++j) {
+      const int ej = getEvid(ind, ind->ix[j]);
+      if (isObs(ej)) continue;
+      const double te = ind->timeThread[ind->ix[j]];
+      if (te <= tOn + 1e-9 || te >= tOff - 1e-9 || (tc >= 0.0 && te >= tc)) continue;
+      int _w2, _c2, _w1002, _wI2, _w02; getWh(ej, &_w2, &_c2, &_w1002, &_wI2, &_w02);
+      const bool ssDose = _w02 == EVID0_SS || _w02 == EVID0_SS2 || _w02 == EVID0_SS0 || _w02 == EVID0_SS20 ||
+        _w02 == EVID0_SSINF;
+      if (ej == 3 || (isDose(ej) && (ssDose || (_w02 == EVID0_OFF && _c2 == cmt)))) tc = te;
+    }
+    return tc;
+  };
   bool hasInfusion = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
@@ -1347,8 +1369,20 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           double te = ind->timeThread[ind->ix[j]]; if (te > tOn + 1e-9) { tOff = te; offRow = ind->ix[j]; }
         }
       }
-      // a compartment switched off inside the window ends it there: the end does not move with the parameters
+      const double dur0 = tOff - tOn;   // the rate is F*amt/dur whichever record ends the window
       bool cutOff = false;
+      // (an ss dose's own stop is always ignored: its regimen is a record of its own)
+      if (_wh0 == EVID0_REGULAR && R_FINITE(tOff) && offRow >= 0 && stopIgnored(offRow)) {
+        const double tc = resetAfter(tOn, tOff, _cmt);
+        if (tc < 0.0) {
+          rk4sRefuse(op, ind, nBase, np, sensOff,
+                     "a modeled infusion's stop was cancelled by a record the sweep does not know");
+          return;
+        }
+        tOff = tc; cutOff = true;
+      }
+      // a compartment switched off inside the window ends it there: the end does not move with the parameters
+
       for (int j = 0; j < ind->n_all_times; ++j) {
         const int ej = getEvid(ind, ind->ix[j]); if (isObs(ej) || !isDose(ej)) continue;
         int _wh2, _cmt2, _wh1002, _whI2, _wh02; getWh(ej, &_wh2, &_cmt2, &_wh1002, &_whI2, &_wh02);
@@ -1360,13 +1394,13 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       for (size_t sg = 0; sg < LSg.size(); ++sg)
         if (fabs(LSg[sg].t0 - tOn) < 1e-8) { for (int c = 0; c < nBase; ++c) _y[c] = LSg[sg].y0[c]; break; }
       double amt = getAmt(ind, ind->id, _cmt, amtRaw, tOn, _y.data());
-      double R = amt / (tOff - tOn);
+      double R = amt / dur0;
       double durMult = isDur ? amt : 1.0;
       for (size_t sg = 0; sg < LSg.size(); ++sg) {
         double t0s = LSg[sg].t0;
         if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
           lsAdjAddW(LSg[sg].infDurMult, nBase, _cmt, durMult);
-          if (isDur) lsAdjAddW(LSg[sg].infDfMult, nBase, _cmt, amtRaw / (tOff - tOn));
+          if (isDur) lsAdjAddW(LSg[sg].infDfMult, nBase, _cmt, amtRaw / dur0);
         } else if (!cutOff && fabs(t0s - tOff) < 1e-8) {
           lsAdjAddW(LSg[sg].offFac, nBase, _cmt, -(amt / R) * durMult);
           if (!isDur) lsAdjAddW(LSg[sg].offDfFac, nBase, _cmt, amtRaw);
