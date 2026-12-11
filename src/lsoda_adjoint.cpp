@@ -1771,16 +1771,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
   }
 
-  // An observation record's place in the sweep: its segment, and the events at its time that no
-  // segment start carries (evAt).
+  // An observation record's place in the sweep: its segment (-1: before the first, it reads the
+  // initial conditions), and the events at its time that no segment start carries (evAt).
   struct lsObs { int seg; double t; std::vector<lsAdjEv> evAt; };
   auto obsAt = [&](int i, double ti, const double *out) {
     lsObs O{0, ti, {}};
     for (int sgi = (int)LSg.size() - 1; sgi >= 0; --sgi) { if (LSg[sgi].t0 <= ti + 1e-9) { O.seg = sgi; break; } }
-    // No segment opens after the events at the last record time, so an observation there
-    // transposes the events recorded before it itself.
-    if (LSg[O.seg].t0 < ti - 1e-9) {
-      O.evAt = lsEventsAt(ti, i, out, preAt(ti, LSs.size()));
+    // A segment opens after all the events at its time; an observation recorded before one of
+    // them (tieOrder = "data") reads the state before that segment, as the previous one ends.
+    if (fabs(LSg[O.seg].t0 - ti) <= 1e-9) {
+      for (int j = i + 1; j < ind->n_all_times; ++j) {
+        if (fabs(ind->timeThread[ind->ix[j]] - ti) > 1e-8) break;
+        const int ej = getEvid(ind, ind->ix[j]);
+        if (ej == 3 || isDose(ej)) { --O.seg; break; }
+      }
+    }
+    // No segment opens after the events at the last record time, so an observation there (or
+    // before the segment opened at its time) transposes the events recorded before it itself.
+    if (O.seg < 0 || LSg[O.seg].t0 < ti - 1e-9) {
+      // the state before the events at ti: the end of the step before the next segment opens
+      const size_t nBefore = (O.seg + 1 < (int)LSg.size()) ? LSg[O.seg + 1].stepBegin : LSs.size();
+      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore));
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
@@ -1789,7 +1800,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // A reset recorded before this observation but after its segment opened means liblsoda took no
   // step since the reset (e.g. an all-zero state): the observation reads the initial condition.
-  auto atReset = [&](const lsObs &O, double tReset) { return tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
+  auto atReset = [&](const lsObs &O, double tReset) { return O.seg >= 0 && tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
   // The covector wSeed (mu accumulates) through the events at the observation's time; false when
   // the sweep ends there (a reset or ss=1 dose at ti: its IC term was added).
   auto obsJump = [&](const lsObs &O, const double *out, std::vector<double> &wSeed, std::vector<double> &mu, double *prow = NULL) {
@@ -1886,7 +1897,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
           if (rst) { rk4sAddIni(dx0P, wS.data(), muK[k].data(), nBase, np); iniPair(wS.data(), prow(k)); }
           else if (obsJump(O, getSolve(i), wS, muK[k], prow(k))) {
-            in[O.seg].push_back({bracketStep(O.seg, O.t), O.t, k, wS});
+            if (O.seg < 0) { rk4sAddIni(dx0P, wS.data(), muK[k].data(), nBase, np); iniPair(wS.data(), prow(k)); }
+            else in[O.seg].push_back({bracketStep(O.seg, O.t), O.t, k, wS});
           }
         }
         ++o;
@@ -2146,7 +2158,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (int k = 0; k < nBase; ++k) {
       std::fill(mu.begin(), mu.end(), 0.0);
       for (int c = 0; c < nBase; ++c) wSeed[c] = (c == k) ? 1.0 : 0.0;
-      if (obsJump(O, out, wSeed, mu)) { sweepToStart(O.seg, O.t); windowIc(wSeed, mu); }
+      if (obsJump(O, out, wSeed, mu)) {
+        if (O.seg < 0) rk4sAddIni(dx0P, wSeed.data(), mu.data(), nBase, np);
+        else { sweepToStart(O.seg, O.t); windowIc(wSeed, mu); }
+      }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }
   }
