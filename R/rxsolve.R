@@ -4298,17 +4298,19 @@ rxSolve.default <- function(
     }
   }
   # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
-  # a model that reads that history (tad(), tlast(), podo(), ...) with a modeled alag() gets a wrong lag column.
+  # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
+  # parameter gets wrong sensitivities.
   if (
     .ctl$method >= 200L &&
       !(.ctl$method %in% c(202L, 208L, 221L)) &&
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
-      grepl("(^|[^A-Za-z0-9_.])alag\\s*\\(", .norm <- rxNorm(object)) &&
-      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", .norm)
+      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
+      "alag()" %in% .rxAdjointDoseDuals(object)
   ) {
     stop(
       "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
-      "(tad(), tlast(), podo(), ...) together with a modeled alag(); use forward sensitivities",
+      "(tad(), tlast(), podo(), ...) together with an alag() that depends on a sensitivity parameter; ",
+      "use forward sensitivities",
       call. = FALSE
     )
   }
