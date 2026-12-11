@@ -586,6 +586,17 @@
 
 ## Bug fixes
 
+- `rxOptExpr()` optimized a chunk in a `mirai` daemon with every
+  common-subexpression pass instead of the one a chunk gets serially, so the
+  parallel and serial routes returned different models (#1887).
+- `rxOptExpr()` stopped chunking a model whose chunks call user functions when
+  it optimized them in `mirai` daemons, which did not know them.  The daemons
+  now register the caller's `rxFun()` functions, and a chunk calling an R user
+  function is optimized in the calling session (#1887).
+- Out-of-memory `rxSolve(file=, parallel=)` stopped in every `mirai` daemon for
+  a model that calls an R user function.  The parent now registers the
+  functions the serial solve calls once in each daemon, with the global
+  objects a globally defined one names (#1887).
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).

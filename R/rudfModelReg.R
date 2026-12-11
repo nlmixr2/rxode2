@@ -63,6 +63,10 @@
 #' @author Matthew L. Fidler
 .udfRegActivate <- function(regs) {
   .saved <- list()
+  # A name is saved before it is set, so one that fails part way is restored
+  # with the rest, and an error leaves none of this call's registrations.
+  .done <- FALSE
+  on.exit(if (!.done) .udfRegRestore(.saved), add = TRUE)
   for (.n in names(regs)) {
     .cur <- .udfRegGet(.n)
     .reg <- regs[[.n]]
@@ -77,6 +81,7 @@
     .saved[[.n]] <- .cur
     .udfRegSet(.n, .reg)
   }
+  .done <- TRUE
   .saved
 }
 
@@ -91,4 +96,38 @@
     .udfRegSet(.n, saved[[.n]])
   }
   invisible()
+}
+
+#' Every C user function registration, in a form another R process can load
+#'
+#' A symengine `Function` wraps an external pointer, which does not survive
+#' serialization, so it is left out; `.udfRegLoad()` makes it again.
+#'
+#' @return named list of registrations, as from `.udfRegGet()` without `sfs`
+#' @noRd
+#' @author Matthew L. Fidler
+.udfRegPortable <- function() {
+  .udfModelPrune()
+  .n <- names(.udfEnv$rxSEeqUsr)
+  stats::setNames(
+    lapply(.n, function(.x) {
+      .r <- .udfRegGet(.x)
+      .r$sfs <- NULL
+      .r
+    }),
+    .n
+  )
+}
+
+#' Register C user functions from `.udfRegPortable()`
+#'
+#' @param regs named list from `.udfRegPortable()`
+#' @return named list of the registrations replaced, for `.udfRegRestore()`
+#' @noRd
+#' @author Matthew L. Fidler
+.udfRegLoad <- function(regs) {
+  for (.n in names(regs)) {
+    regs[[.n]]$sfs <- symengine::Function(.n)
+  }
+  .udfRegActivate(regs)
 }
