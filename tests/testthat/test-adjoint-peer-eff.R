@@ -11,12 +11,29 @@ rxTest({
     readLines(.p, warn = FALSE)
   }
   test_that("the steady-state replays count the solve's own states, not the pool model's", {
-    for (.f in c("lsoda_adjoint.cpp", "rk4s.cpp", "cvodes_adjoint.cpp")) {
+    for (.f in c("lsoda_adjoint.cpp", "rk4s.cpp", "cvodes_adjoint.cpp", "par_solve.cpp")) {
       .l <- .read(.f)
       .i <- grep("int neqOde = ", .l, fixed = TRUE)
       expect_true(length(.i) >= 1L, info = .f)
       expect_false(any(grepl("int neqOde = op->neq", .l[.i], fixed = TRUE)), info = .f)
-      expect_true(all(grepl("int neqOde = eff - ", .l[.i], fixed = TRUE)), info = .f)
+      if (.f != "par_solve.cpp") expect_true(all(grepl("int neqOde = eff - ", .l[.i], fixed = TRUE)), info = .f)
     }
+    # par_solve.cpp: the generic loop's CVODE context counts the effective states
+    .l <- .read("par_solve.cpp")
+    expect_true(any(grepl("int neqOde = rxEffNeq(ind, op) - op->numLin", .l, fixed = TRUE)))
+  })
+  test_that("a peer with no ODE states is not refused for a missing CVODE context", {
+    # the generic loop's guard counts the effective states, as rxGenericCtxInit() does
+    .l <- .read("par_solve.cpp")
+    .i <- grep("ctx == NULL && rxBaseMethod(op) == 21", .l, fixed = TRUE)
+    expect_length(.i, 1L)
+    expect_true(grepl("eff > op->numLin", .l[.i + 1L], fixed = TRUE))
+    # cvode_solveWith1Pt() returns before it needs a context when there is nothing to integrate
+    .l <- .read("cvode.cpp")
+    .n <- grep("if (neqOde <= 0) { *xp_ptr = xout; *istate = 1; return; }", .l, fixed = TRUE)
+    .c <- grep("if (!ctx_ptr) { *istate = -1;", .l, fixed = TRUE)
+    expect_length(.n, 1L)
+    expect_length(.c, 1L)
+    expect_lt(.n, .c)
   })
 })
