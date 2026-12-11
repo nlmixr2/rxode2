@@ -799,6 +799,32 @@ static int linCmtMixedModel(void) {
   return 0;
 }
 
+// past the n-th top-level comma of the call whose arguments start at q; NULL
+// when the call closes first
+static const char *linCmtSkipArgs(const char *q, int n) {
+  int depth = 1, arg = 0;
+  while (*q && depth > 0 && arg < n) {
+    if (*q == '(') depth++;
+    if (*q == ')') depth--;
+    if (*q == ',' && depth == 1) arg++;
+    q++;
+  }
+  return arg < n ? NULL : q;
+}
+
+// whether the linCmtB( call at a has which1 = which2 = -1
+static int linCmtIsRowSolveB(const char *a) {
+  const char *q = linCmtSkipArgs(a + 8, 6);
+  if (q == NULL) return 0;
+  char *e;
+  long w1 = strtol(q, &e, 10);
+  while (*e == ' ') e++;
+  if (e == q || *e != ',') return 0;
+  q = e + 1;
+  long w2 = strtol(q, &e, 10);
+  return e != q && w1 == -1 && w2 == -1;
+}
+
 // the row-solve call on `line`: linCmtA(, or linCmtB( with which1 = which2 =
 // -1 (its 7th and 8th arguments); NULL when there is none
 static const char *linCmtSolveCall(const char *line) {
@@ -806,22 +832,7 @@ static const char *linCmtSolveCall(const char *line) {
   const char *a = strstr(line, "linCmtA(");
   if (a != NULL) return a;
   for (a = strstr(line, "linCmtB("); a != NULL; a = strstr(a + 8, "linCmtB(")) {
-    const char *q = a + 8;
-    int depth = 1, arg = 0;
-    while (*q && depth > 0 && arg < 6) {
-      if (*q == '(') depth++;
-      if (*q == ')') depth--;
-      if (*q == ',' && depth == 1) arg++;
-      q++;
-    }
-    if (arg < 6) continue;
-    char *e;
-    long w1 = strtol(q, &e, 10);
-    while (*e == ' ') e++;
-    if (e == q || *e != ',') continue;
-    q = e + 1;
-    long w2 = strtol(q, &e, 10);
-    if (e != q && w1 == -1 && w2 == -1) return a;
+    if (linCmtIsRowSolveB(a)) return a;
   }
   return NULL;
 }
@@ -889,6 +900,21 @@ static int linCmtArgDefinedAt(const char *tok, int T) {
   return 0;
 }
 
+static inline int linCmtDigitDot(char c) {
+  return (c >= '0' && c <= '9') || c == '.';
+}
+
+// copy the identifier at q into tok (at most 255 characters); returns its end
+static const char *linCmtCopyTok(const char *q, char *tok) {
+  int p = 0;
+  while (linCmtIdCh(*q)) {
+    if (p < 255) tok[p++] = *q;
+    q++;
+  }
+  tok[p] = 0;
+  return q;
+}
+
 // the first line before which every variable in the arguments of the
 // linCmtA(...) call on line T is defined
 static int linCmtArgsDefinedAt(int T) {
@@ -898,23 +924,16 @@ static int linCmtArgsDefinedAt(int T) {
   while (*q && depth > 0) {
     if (*q == '(') depth++;
     if (*q == ')') depth--;
-    if (!linCmtIdCh(*q) || (*q >= '0' && *q <= '9') || *q == '.') {
-      // not the start of an identifier: skip a number or punctuation
-      if ((*q >= '0' && *q <= '9') || *q == '.') {
-        while (linCmtIdCh(*q)) q++;
-      } else {
-        q++;
-      }
-      continue;
-    }
-    int p = 0;
-    while (linCmtIdCh(*q)) {
-      if (p < 255) tok[p++] = *q;
+    if (linCmtDigitDot(*q)) {
+      // a number: skip it
+      while (linCmtIdCh(*q)) q++;
+    } else if (!linCmtIdCh(*q)) {
       q++;
+    } else {
+      q = linCmtCopyTok(q, tok);
+      int at1 = linCmtArgDefinedAt(tok, T);
+      if (at1 > at0) at0 = at1;
     }
-    tok[p] = 0;
-    int at1 = linCmtArgDefinedAt(tok, T);
-    if (at1 > at0) at0 = at1;
   }
   return at0;
 }
