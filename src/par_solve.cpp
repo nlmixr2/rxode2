@@ -4221,6 +4221,13 @@ static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
   for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
   return -1;
 }
+// whether stop record offRaw closes at the lead's stop tOff0 (to within rounding); a copy over the source's window, ii <= -2, comes
+// only from a split and closes with the source, so its stop (not resolved yet) always matches
+static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw, double tOff0) {
+  if (rxIiFOnly(getIi(ind, offRaw))) return true;
+  double tOff = getAllTimes(ind, offRaw);
+  return !(fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0));
+}
 // dose k as a member of the lead's group (same kind, time, ii and amount as a split copy has; its stop follows it and closes the lead's
 // window to within rounding, so an unrelated infusion at the same time is not taken in): fills rec, returns false otherwise
 static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
@@ -4233,9 +4240,7 @@ static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, i
   int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
   getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
   if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
-  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
-  double tOff = getAllTimes(ind, offRaw);
-  if (!rxIiFOnly(getIi(ind, offRaw)) && fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0)) return false;
+  if (!ssInfCompStopMatches(ind, offRaw, tOff0)) return false;
   int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
   if (pos < 0 || offPos < 0) return false;
   rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), rxIiNetZero(getIi(ind, offRaw))};

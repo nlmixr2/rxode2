@@ -240,6 +240,30 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   }
 }
 
+// a modeled rate() that is not positive: no infusion for a compartment the solving model does not own, else flag the error
+static inline void updateRateNonPositive(int idx, rx_solving_options_ind *ind, double laggedStart) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
+    // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
+    setDoseP1(ind, idx, 0.0);
+    setAllTimesP1(ind, idx, laggedStart);
+    return;
+  }
+  if (ind->cmt < rxEffNeq(ind, op)){
+    if (rx->needSort & needSortRate) {
+      if (!(ind->err & rxErrRate0)){
+        ind->err += rxErrRate0;
+      }
+    } else {
+      // FIXME don't error out with linear compartmental model
+      if (!(ind->err & rxErrModelRateAbsent)){
+        ind->err += rxErrModelRateAbsent;
+      }
+    }
+  }
+}
+
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {
   double t = getAllTimes(ind, idx);
   // f() and rate() are read at the start's record, and alag() too with
@@ -271,28 +295,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
   } else {
-    rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-    rx_solving_options *op = (ind->op ? ind->op : &op_global);
-    if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
-      // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
-      setDoseP1(ind, idx, 0.0);
-      setAllTimesP1(ind, idx, laggedStart);
-      return;
-    }
-    if (ind->cmt < rxEffNeq(ind, op)){
-      if (rx->needSort & needSortRate) {
-        if (!(ind->err & rxErrRate0)){
-          ind->err += rxErrRate0;
-        }
-        return;
-      } else {
-        // FIXME don't error out with linear compartmental model
-        if (!(ind->err & rxErrModelRateAbsent)){
-          ind->err += rxErrModelRateAbsent;
-        }
-        return;
-      }
-    }
+    updateRateNonPositive(idx, ind, laggedStart);
   }
 }
 
