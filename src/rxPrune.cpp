@@ -47,6 +47,9 @@ struct rxPruneState {
   SEXP strNames;
   bool capture;
   std::vector<std::string> ifs;
+  // the raw condition of each enclosing if, and whether in its else branch
+  std::vector<std::string> ifCond;
+  std::vector<bool> ifElse;
   std::unordered_set<std::string> def1;
   // the lhs of the enclosing `else` branch's `then` branch (`.else`)
   const std::unordered_set<std::string> *els;
@@ -227,11 +230,14 @@ std::string rxPruneCond(rxPruneState &st, SEXP x) {
 
 std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
   st.ifs.push_back(rxPruneCond(st, rxPruneArg(x, 1)));
+  st.ifCond.push_back(st.ifs.back());
+  st.ifElse.push_back(false);
   std::string ret;
   if (n == 4) {
     size_t logStart = st.lhsLog.size();
     std::string ret1 = rxPruneWalk(st, rxPruneArg(x, 2));
     st.ifs.back() = "1-(" + st.ifs.back() + ")";
+    st.ifElse.back() = true;
     std::unordered_set<std::string> newEls(st.lhsLog.begin() + logStart,
                                            st.lhsLog.end());
     const std::unordered_set<std::string> *oldEls = st.els;
@@ -245,6 +251,8 @@ std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
     throw rxPruneUnsupported();
   }
   st.ifs.pop_back();
+  st.ifCond.pop_back();
+  st.ifElse.pop_back();
   return ret;
 }
 
@@ -254,17 +262,24 @@ std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
   if (TYPEOF(lhs) == SYMSXP) st.lhsLog.push_back(CHAR(PRINTNAME(lhs)));
   if (!st.ifs.empty()) {
     std::string f2 = rxPruneWalk(st, lhs);
-    std::string ifs = rxPruneIfProduct(st);
     // R checks `.def1` before pruning the rhs
     bool defined = st.def1.count(f2) > 0;
-    std::string r = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
+    std::string v = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
     // ifelse() keeps a NA/Inf in the branch not taken out of the result,
-    // which an indicator blend c*a+(1-c)*b would not (#2002)
+    // which an indicator blend c*a+(1-c)*b would not (#2002); nesting one
+    // ifelse() per condition (an else branch in the `no` slot) lets
+    // symengine fold an if/else if/else chain
     bool keep = defined || (st.els != nullptr && st.els->count(f2));
-    std::string ret = f2 + op + "ifelse(" + ifs + ", " + r + ", " +
-                      (keep ? f2 : std::string("0")) + ")";
+    std::string fb = keep ? f2 : std::string("0");
+    for (size_t i = st.ifCond.size(); i-- > 0;) {
+      if (st.ifElse[i]) {
+        v = "ifelse((" + st.ifCond[i] + "), " + fb + ", " + v + ")";
+      } else {
+        v = "ifelse((" + st.ifCond[i] + "), " + v + ", " + fb + ")";
+      }
+    }
     st.def1.insert(f2);
-    return ret;
+    return f2 + op + v;
   }
   std::string f2 = rxPruneWalk(st, lhs);
   st.def1.insert(f2);
