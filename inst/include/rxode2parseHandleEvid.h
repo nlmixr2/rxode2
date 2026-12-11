@@ -1392,11 +1392,17 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   ind->lagParent = getAddlParentPosition(ind) + 1;
-  // d3F, which holds both kinds of rows, reads the covariates of the rows read as
-  // alag() is read at the dose record (_rxFlag 15, see codegen.c)
+  // d3F, which also holds f()'s rows, reads the covariates at the dose record
+  // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
   fn(id, getDoseRecordTime(ind, t), y, out);
   ind->lagParent = 0;
+}
+
+// d3F read at the dose record as rate()/dur() are read (no lagParent)
+static inline void rxEsRec(t_dLag fn, int id, double t, double *y, double *out) {
+  rx_global.subjects[id]._rxFlag = 15;
+  fn(id, t, y, out);
 }
 
 // Fill the event-parameter derivative tables at the pre-event state.
@@ -1644,6 +1650,16 @@ static inline int _esEv3Load(_esEv3Tr *tr, int id, double xout, double *y, int n
   if (!ok) {
     _esEv3Free(tr);
     return 0;
+  }
+  if (dRateEs != NULL || dDurEs != NULL) {
+    // the rate() and dur() rows (K = 2, 3) read at the dose record, as rate()/dur() are
+    double *bQ = (double*) rxMemCalloc(fixed, n, sizeof(double));
+    if (bQ != NULL) {
+      rxEsRec((t_dLag) d3FEs, id, xout, y, bQ);
+      size_t o = 2 * (size_t)ns * n3;
+      memcpy(tr->buf + o, bQ + o, o * sizeof(double));
+      free(bQ);
+    }
   }
   if (dLagEs != NULL) {
     tr->bufL = (double*) rxMemCalloc(fixed, n, sizeof(double));
@@ -3261,6 +3277,9 @@ static inline int handle_evid(int evid, int neq,
           double _esDur = getAllTimes(ind, ind->idose[_esStop]) - _esT0;
           _esWinA = _esDur;
           _esTF = _esT0;
+          // f() as handleInfusionItem() read it, at the start's record (here
+          // and in the window below)
+          ind->esFRec = ind->idose[_esStart] + 1;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
             dF(id, _esT0, yp, _esFB);
@@ -3384,6 +3403,7 @@ static inline int handle_evid(int evid, int neq,
       // second order at the switch (alag, and f() moving the stop)
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
+      ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;

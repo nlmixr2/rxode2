@@ -408,8 +408,9 @@ void _update_par_ptr_rd(double t, unsigned int id, rx_solve *rx, int idx,
 double _rxPkTime(double t, unsigned int id, rx_solve *rx);
 double _rxDoseTime(double t, unsigned int id, rx_solve *rx);
 double _rxLagTime(double t, unsigned int id, rx_solve *rx);
+double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
+void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw);
 double _getParCov(unsigned int id, rx_solve *rx, int parNo, int idx);
-double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p);
 double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn);
 /* rxRegisterParLoader / rxRemoveParLoader + t_rxParLoader come from rxode2.h;
    they are exported to downstream packages via the function-pointer table
@@ -1507,6 +1508,7 @@ void R_init_rxode2(DllInfo *info){
   R_RegisterCCallable("rxode2", "_getParCov", (DL_FUNC) &_getParCov);
   R_RegisterCCallable("rxode2", "_rxCovSlopeP", (DL_FUNC) &_rxCovSlopeP);
   R_RegisterCCallable("rxode2", "_rxUpdateAtLag", (DL_FUNC) &_rxUpdateAtLag);
+  R_RegisterCCallable("rxode2", "_rxEsFAtRec", (DL_FUNC) &_rxEsFAtRec);
   R_RegisterCCallable("rxode2","rxRmModelLib", (DL_FUNC) &rxRmModelLib);
   R_RegisterCCallable("rxode2","rxGetModelLib", (DL_FUNC) &rxGetModelLib);
 

@@ -57,6 +57,7 @@ adjoint-sens
 # the continuous adjoint's K-fixed seed copy (the only adjoint file that reaches it)
 adjoint-continuous-pair
 event-sensitivities-api
+event-sens-covariate-addl
 df-walk
 df-keep
 df-refused

@@ -453,7 +453,8 @@ typedef double (*_rxLagTime_p)(double t, unsigned int id, rx_solve *rx);
 typedef void (*_rxDydtForce_t)(int *neq, double t, double *y, double *dydt);
 
 typedef double (*_getParCov_p)(unsigned int id, rx_solve *rx, int parNo, int idx);
-typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p);
+typedef double (*_rxCovSlopeP_p)(double tt, unsigned int id, rx_solve *rx, int idxIn, int p, int order);
+typedef void (*_rxEsFAtRec_p)(unsigned int id, rx_solve *rx, int raw);
 typedef double (*_rxUpdateAtLag_p)(unsigned int id, rx_solve *rx, int idxIn);
 
 typedef rx_solve *(*_getRxSolve_t)(void);
