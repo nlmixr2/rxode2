@@ -240,6 +240,34 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   }
 }
 
+// A modeled rate <= 0 at record idx: a compartment the solving model gives no
+// rate() gets no infusion; otherwise the error is flagged
+static inline void updateRateNonPositive(int idx, rx_solving_options_ind *ind, double laggedStart) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
+    // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
+    setDoseP1(ind, idx, 0.0);
+    setAllTimesP1(ind, idx, laggedStart);
+    return;
+  }
+  if (ind->cmt >= rxEffNeq(ind, op)) return;
+  if (rx->needSort & needSortRate) {
+    if (!(ind->err & rxErrRate0)) ind->err += rxErrRate0;
+  } else if (!(ind->err & rxErrModelRateAbsent)) {
+    // FIXME don't error out with linear compartmental model
+    ind->err += rxErrModelRateAbsent;
+  }
+}
+
+// Rate of the F-only copy at record idx (see updateRate()): its own rate(), 0
+// when it has none.  A tangent rate may be negative.
+static inline double updateRateWinRate(rx_solving_options_ind *ind, int cmt, double iiS,
+                                       double amt, double t, double *yp) {
+  double r = rxIiHasRate(iiS) ? getRate(ind, ind->id, cmt, amt, t, yp) : 0.0;
+  return ISNA(r) ? 0.0 : r;
+}
+
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {
   double t = getAllTimes(ind, idx);
   // f() and rate() are read at the start's record, and alag() too with
@@ -259,11 +287,8 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
   ind->cmt = oCmt;
-  double rateT = rate;   // the infusion rate of the record: the copy's own rate() over the source's window
-  if (win) {
-    rateT = rxIiHasRate(iiS) ? getRate(ind, ind->id, oCmt, amt, t, yp) : 0.0;
-    if (ISNA(rateT)) rateT = 0.0;   // (a tangent rate may be negative)
-  }
+  // the infusion rate of the record: the copy's own rate() over the source's window
+  double rateT = win ? updateRateWinRate(ind, oCmt, iiS, amt, t, yp) : rate;
   // the infusion copy of an adjoint tangent (its stop marked net-zero) infuses R_k, which may be negative; so is its amount F A R_k / R
   bool signedRate = rate < 0.0 && amt < 0.0 && idx + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, idx + 1));
   if (rate > 0 || signedRate){
@@ -271,28 +296,7 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
   } else {
-    rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-    rx_solving_options *op = (ind->op ? ind->op : &op_global);
-    if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
-      // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
-      setDoseP1(ind, idx, 0.0);
-      setAllTimesP1(ind, idx, laggedStart);
-      return;
-    }
-    if (ind->cmt < rxEffNeq(ind, op)){
-      if (rx->needSort & needSortRate) {
-        if (!(ind->err & rxErrRate0)){
-          ind->err += rxErrRate0;
-        }
-        return;
-      } else {
-        // FIXME don't error out with linear compartmental model
-        if (!(ind->err & rxErrModelRateAbsent)){
-          ind->err += rxErrModelRateAbsent;
-        }
-        return;
-      }
-    }
+    updateRateNonPositive(idx, ind, laggedStart);
   }
 }
 

@@ -4209,21 +4209,33 @@ static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
   for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
   return -1;
 }
+// dose k has the lead's kind, time, ii and amount: sets its compartment c2
+static inline bool ssInfCompDoseMatches(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
+                                        double amt0, int &c2) {
+  int raw = ind->idose[k], ev = getEvid(ind, raw);
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  return !(wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi || getDose(ind, raw) != amt0);
+}
+// the stop offRaw closes compartment c2's window of kind wI at tOff0 (to within rounding)
+static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw, int c2, int wI, double tOff0) {
+  int wo, co, wo100, wIo, wo0;
+  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
+  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
+  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
+  if (rxIiFOnly(getIi(ind, offRaw))) return true;
+  double tOff = getAllTimes(ind, offRaw);
+  return !(fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0));
+}
 // dose k as a member of the lead's group (same kind, time, ii and amount as a split copy has; its stop follows it and closes the lead's
 // window to within rounding, so an unrelated infusion at the same time is not taken in): fills rec, returns false otherwise
 static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
                                    double amt0, double tOff0, ssInfCompRec &rec) {
-  int raw = ind->idose[k], ev = getEvid(ind, raw);
-  if (isObs(ev) || !isDose(ev)) return false;
-  int w2, c2, w1002, wI2, w02;
-  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
-  if (wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi || getDose(ind, raw) != amt0) return false;
-  int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
-  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
-  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
-  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
-  double tOff = getAllTimes(ind, offRaw);
-  if (!rxIiFOnly(getIi(ind, offRaw)) && fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0)) return false;
+  int c2;
+  if (!ssInfCompDoseMatches(ind, k, wI, w0, t0, curIi, amt0, c2)) return false;
+  int raw = ind->idose[k], offRaw = ind->idose[k + 1];
+  if (!ssInfCompStopMatches(ind, offRaw, c2, wI, tOff0)) return false;
   int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
   if (pos < 0 || offPos < 0) return false;
   rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), rxIiNetZero(getIi(ind, offRaw))};
