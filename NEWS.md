@@ -601,6 +601,9 @@
   nested in the `no` slot (`ifelse(c1, old, ifelse(c2, new, old))`), and
   `rxS()` knows a condition inside its own branches, so an `if`/`else if`/
   `else` chain whose branches are equal once loaded folds to that branch.
+  The C `rxFromSE()` translator converts `ifelse()` and its branch
+  derivatives itself, so these models no longer fall back to the slower R
+  translator, and user functions with an `if`/`else` still translate to C.
 - Forward event sensitivities of a steady-state dose into a compartment with a
   modeled `alag()` now include the jump of the other states' sensitivities at
   the arrival of the lagged dose when the steady-state dose is not the first

@@ -4923,6 +4923,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
       } else if (any(paste(.ret0[[1]]) == .rxCrossFuns)) {
         return(paste0(paste(.ret0[[1]]), "(", paste(unlist(.ret0[-1]), collapse = ","), ")"))
+      } else if (identical(paste(.ret0[[1]]), "ifelse") && length(.ret0) == 4L) {
+        # rxPrune() writes if/else as ifelse(); never resolved as an R function
+        return(paste0("ifelse(", paste(unlist(.ret0[-1]), collapse = ", "), ")"))
       } else if (any(paste(.ret0[[1]]) == c("max", "min", "clamp"))) {
         .x1 <- as.character(.ret0[[1]])
         .ret <- paste0(.x1, "(")
@@ -6702,6 +6705,8 @@ rxSupportedFuns <- function() {
 }
 
 .rxFunEq <- c(
+  # rxPrune() writes if/else as ifelse(); C has it (rxode2_model_shared.h)
+  "ifelse" = 3,
   "Rx_pow_di" = 2,
   "Rx_pow" = 2,
   "R_pow_di" = 2,

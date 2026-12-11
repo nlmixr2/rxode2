@@ -39,7 +39,8 @@ enum {
   SE_K_SUBS,
   SE_K_MAXMIN,
   SE_K_DOSE,         /* tlast/tfirst/dose/podo/tlast0/first0/dose0/podo0/tad0/tafd0 */
-  SE_K_CROSS         /* .rxCrossFuns: passed through with their arguments */
+  SE_K_CROSS,        /* .rxCrossFuns: passed through with their arguments */
+  SE_K_IFELSE        /* ifelse(cond, yes, no), as rxPrune() writes if/else */
 };
 
 /* properties that cut across the branches */
@@ -106,6 +107,7 @@ static const seFnInfo seFnTab[] = {
   {"crossValue",  SE_K_CROSS, 0, NULL, NULL, NULL, NULL},
   {"crossDot",    SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
   {"crossBefore", SE_K_CROSS, SE_F_ZEROD, NULL, NULL, NULL, NULL},
+  {"ifelse",    SE_K_IFELSE, 0, NULL, NULL, NULL, NULL},
   {"tlast",     SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"tfirst",    SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
   {"dose",      SE_K_DOSE, SE_F_DUAL, NULL, NULL, NULL, NULL},
@@ -732,12 +734,47 @@ static const char *seDerivChain(seCtx *ctx, D_ParseNode *fnNode,
   return res;
 }
 
+/* Derivative(ifelse(c, yes, no), v1, ..., vk) with every v a branch: ifelse()
+   is linear in its branches, so the first derivative is the branch's
+   indicator ifelse(c, 1, 0), built from c's symengine text (rxEq(), ...) and
+   converted once, and any higher one is 0.  NULL when a v is the condition
+   (the registered template applies), when a Subs() is being walked, or when
+   `noXi` and the condition holds a Subs() placeholder. */
+static const char *seDerivIfelse(seCtx *ctx, D_ParseNode **dargs, int dnargs, int noXi) {
+  D_ParseNode *fargs[SE_MAX_ARGS];
+  const char *em[SE_MAX_ARGS], *vars[SE_MAX_ARGS];
+  int k, slot = -1;
+  if (dnargs < 2 || dnargs - 1 > SE_MAX_ARGS || ctx->nsubs > 0) return NULL;
+  D_ParseNode *fnNode = seArgNode(ctx, dargs[0]);
+  if (!seNiIs(fnNode, function_call) ||
+      strcmp(seNodeText(ctx, d_get_child(fnNode, 0)), "ifelse") != 0 ||
+      seCallArgs(fnNode, fargs, SE_MAX_ARGS) != 3) {
+    return NULL;
+  }
+  if (!seEmitAll(ctx, fargs, 3, 0, em)) return "";
+  if (!seEmitAll(ctx, dargs + 1, dnargs - 1, 0, vars)) return "";
+  const char *cond = seNodeText(ctx, fargs[0]);
+  if (noXi && strstr(cond, "_xi_") != NULL) return NULL;
+  for (k = 0; k < dnargs - 1; k++) {
+    int w = seDerivWhich(em, 3, vars[k]);
+    if (w < 1) return NULL;
+    if (slot < 0) slot = w;
+  }
+  if (dnargs > 2) return "0";
+  int top = 0;
+  const char *r = seReEmit(ctx, seCat(ctx, "ifelse(", cond, slot == 1 ? ", 1, 0)" : ", 0, 1)",
+                                      NULL, NULL, NULL), &top);
+  return (r == NULL || ctx->failed) ? seFailWhy(ctx, SE_WHY_DERIV) : r;
+}
+
 /* Derivative(f(a1, ..., an), v1, ..., vk) after .ret0 has been converted */
 static const char *seDerivative(seCtx *ctx, D_ParseNode **args, int nargs) {
   const char *vars[SE_MAX_ARGS];
   if (nargs < 2 || nargs - 1 > SE_MAX_ARGS) return seFailWhy(ctx, SE_WHY_DERIV);
   const char *zero = seDerivZero(ctx, args, nargs);
   if (zero != NULL) return zero;
+  const char *ie = seDerivIfelse(ctx, args, nargs, 0);
+  if (ie != NULL) return ie;
   if (!seEmitAll(ctx, args + 1, nargs - 1, 0, vars)) return "";
   D_ParseNode *fnNode = seArgNode(ctx, args[0]);
   if (nargs == 2) return seDerivative1(ctx, fnNode, vars[0]);
@@ -753,6 +790,14 @@ static const char *seDerivative(seCtx *ctx, D_ParseNode **args, int nargs) {
    included. */
 static const char *seSubs(seCtx *ctx, D_ParseNode **args, int nargs) {
   if (nargs != 3) return seFailWhy(ctx, SE_WHY_SUBS);
+  /* a branch derivative of ifelse() holds no placeholder to substitute */
+  D_ParseNode *fN = seArgNode(ctx, args[0]);
+  if (seNiIs(fN, function_call) &&
+      strcmp(seNodeText(ctx, d_get_child(fN, 0)), "Derivative") == 0) {
+    D_ParseNode *dargs[SE_MAX_ARGS];
+    const char *ie = seDerivIfelse(ctx, dargs, seCallArgs(fN, dargs, SE_MAX_ARGS), 1);
+    if (ie != NULL) return ie;
+  }
   D_ParseNode *whatN = seCore(ctx, seStripP(ctx, args[1]));
   D_ParseNode *withN = seStripP(ctx, args[2]);
   if (!seNiIs(whatN, symbol)) return seFailWhy(ctx, SE_WHY_SUBS);
@@ -906,6 +951,9 @@ static const char *seCallLate(seCtx *ctx, const seCall *c) {
   case SE_K_CROSS:
   case SE_K_MAXMIN:
     return seCat(ctx, c->name, "(", seJoin(ctx, c->ret0, c->nargs, ","), ")", NULL, NULL);
+  case SE_K_IFELSE:
+    if (c->nargs != 3) return seFailWhy(ctx, SE_WHY_UNKNOWN_FN);
+    return seCat(ctx, "ifelse(", seJoin(ctx, c->ret0, 3, ", "), ")", NULL, NULL, NULL);
   case SE_K_DOSE:
     if (c->nargs == 0) return seCat(ctx, c->name, "()", NULL, NULL, NULL, NULL);
     if (c->nargs == 1) return seCat(ctx, c->name, "(", c->ret0[0], ")", NULL, NULL);

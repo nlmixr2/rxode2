@@ -452,10 +452,10 @@
     paste0("((", yes, ")-(", no, "))")
   },
   function(cond, yes, no) {
-    paste0("ifelse(", cond, ",1,0)")
+    paste0("ifelse(", cond, ", 1, 0)")
   },
   function(cond, yes, no) {
-    paste0("ifelse(", cond, ",0,1)")
+    paste0("ifelse(", cond, ", 0, 1)")
   }
 )
 
