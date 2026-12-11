@@ -9609,6 +9609,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   double xp = getAllTimes(ind, 0);
   ind->solvedIdx = 0;
 
+  // a narrowed solve (neq override) steps only its own states (a narrowed peer of a linCmt pool is unsupported:
+  // numLin* are the pool's; see rxEffNeq())
   int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
   // DDE history: record dense steps for this subject when the model uses delay().
   // A single warm-up RHS evaluation lets _rxDelay learn the minimum delay so the
