@@ -4297,6 +4297,21 @@ rxSolve.default <- function(
       )
     }
   }
+  # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
+  # a model that reads that history (tad(), tlast(), podo(), ...) with a modeled alag() gets a wrong lag column.
+  if (
+    .ctl$method >= 200L &&
+      !(.ctl$method %in% c(202L, 208L, 221L)) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      grepl("(^|[^A-Za-z0-9_.])alag\\s*\\(", .norm <- rxNorm(object)) &&
+      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", .norm)
+  ) {
+    stop(
+      "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
+      "(tad(), tlast(), podo(), ...) together with a modeled alag(); use forward sensitivities",
+      call. = FALSE
+    )
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
