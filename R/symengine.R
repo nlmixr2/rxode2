@@ -1820,249 +1820,64 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   if (.side == 3L) list(.ta, .f) else list(.f, .tb)
 }
 
-## TRUE when a quoted expression contains `1 - <expr>`, the complement of an
-## indicator blend; only those right-hand sides are searched by .rxSEfoldBlend()
-.rxHasOneMinus <- function(x) {
-  if (!is.call(x)) {
-    return(FALSE)
-  }
-  if (
-    length(x) == 3L &&
-      identical(x[[1]], quote(`-`)) &&
-      is.numeric(x[[2]]) &&
-      length(x[[2]]) == 1L &&
-      isTRUE(x[[2]] == 1)
-  ) {
-    return(TRUE)
-  }
-  for (.i in seq_along(x)[-1]) {
-    if (.rxHasOneMinus(x[[.i]])) {
-      return(TRUE)
-    }
-  }
-  FALSE
-}
-
 .rxSEindicatorFuns <- c("rxGt", "rxGeq", "rxLt", "rxLeq", "rxEq", "rxNeq", "rxAnd", "rxOr", "rxNot")
 
-## TRUE when a symengine expression can only be 0 or 1: a comparison or logical
-## function, its complement 1-c, or a product of these
-.rxSEisIndicator <- function(e) {
-  switch(
-    symengine::get_type(e),
-    FunctionSymbol = symengine::get_name(e) %in% .rxSEindicatorFuns,
-    Mul = {
-      .a <- symengine::get_args(e)
-      all(vapply(seq_along(.a), function(.i) .rxSEisIndicator(.a[[.i]]), logical(1)))
-    },
-    Add = !is.null(.rxSEcomplement(e)) && .rxSEisIndicator(.rxSEcomplement(e)),
-    FALSE
-  )
-}
-
-## X when a symengine expression is 1-X, otherwise NULL
-.rxSEcomplement <- function(e) {
-  if (symengine::get_type(e) != "Add") {
-    return(NULL)
-  }
-  .a <- symengine::get_args(e)
-  if (length(.a) != 2L) {
-    return(NULL)
-  }
-  .one <- vapply(1:2, function(.j) identical(.rxSEconstNum(list(.a[[.j]])), 1), logical(1))
-  if (sum(.one) != 1L) {
-    return(NULL)
-  }
-  -.a[[which(!.one)]]
-}
-
-.rxSEnumTypes <- c("Integer", "Rational", "RealDouble")
-
-## A sum term split into its numeric coefficient k (a symengine number, 1 when
-## there is none) and the product of its other factors, so t is k*rest
-.rxSEcoefRest <- function(t) {
-  if (symengine::get_type(t) == "Mul") {
-    .fs <- symengine::get_args(t)
-    .num <- vapply(seq_along(.fs), function(.k) symengine::get_type(.fs[[.k]]) %in% .rxSEnumTypes, logical(1))
-    if (sum(.num) == 1L) {
-      .rest <- symengine::S(1L)
-      for (.k in which(!.num)) {
-        .rest <- .rest * .fs[[.k]]
-      }
-      return(list(k = .fs[[which(.num)]], rest = .rest))
-    }
-  }
-  list(k = symengine::S(1L), rest = t)
-}
-
-## The factors of a symengine product (the expression itself when it is not one)
-.rxSEfactors <- function(e) {
-  if (symengine::get_type(e) == "Mul") {
-    .a <- symengine::get_args(e)
-    return(lapply(seq_along(.a), function(.i) .a[[.i]]))
-  }
-  list(e)
-}
-
-## TRUE when the double a - b has no rounding error (Knuth's TwoSum)
-.rxExactDiff <- function(a, b) {
-  .s <- a - b
-  .bb <- .s - a
-  (a - (.s - .bb)) + (-b - .bb) == 0
-}
-
-## The pair k1*R*(1-c) + k2*c*R for the indicator c, as m*R plus what is left
-## of the larger, m being the smaller of k1 and k2 in size, or NULL when the
-## coefficients differ in sign or their double difference is rounded
-.rxSEfoldBlendPair <- function(k1, k2, r, t, target) {
-  .n1 <- as.numeric(symengine::evalf(k1))
-  .n2 <- as.numeric(symengine::evalf(k2))
-  if (!is.finite(.n1) || !is.finite(.n2) || sign(.n1) != sign(.n2)) {
-    return(NULL)
-  }
+## The conditions an ifelse() condition fixes, as list(c=, v=) pairs giving
+## the value of each in the `yes` branch; NULL when it is not a comparison or
+## logical function (only those are 0 or 1)
+.rxSEifelseKnown <- function(cond) {
   if (
-    !isTRUE(k1 == k2) &&
-      (symengine::get_type(k1) == "RealDouble" || symengine::get_type(k2) == "RealDouble") &&
-      !.rxExactDiff(.n1, .n2)
+    !inherits(cond, "Basic") ||
+      symengine::get_type(cond) != "FunctionSymbol" ||
+      !(symengine::get_name(cond) %in% .rxSEindicatorFuns)
   ) {
     return(NULL)
   }
-  .m <- if (abs(.n1) <= abs(.n2)) k1 else k2
-  .m * r + (k1 - .m) * t + (k2 - .m) * target
-}
-
-## In one symengine sum, fold each pair of terms k1*R*(1-c) and k2*c*R, for an
-## indicator c and numbers k1, k2 of the same sign, with .rxSEfoldBlendPair():
-## equal k1 and k2 give k1*R; unequal ones come from symengine merging like
-## terms of different blends, so 2*c*a*b + (1-c)*a*b gives a*b + c*a*b (#2125).
-## Repeats until no pair is left, since a fold can expose another.
-.rxSEfoldBlendAdd <- function(e) {
-  repeat {
-    if (symengine::get_type(e) != "Add") {
-      return(e)
-    }
-    .n <- .rxSEfoldBlendAdd1(e)
-    if (isTRUE(.n == e)) {
-      return(e)
-    }
-    e <- .n
-  }
-}
-
-## The partner of sum term .i (k1*t, t holding the factor f = 1-c) among the
-## unused terms, as list(j = its index, new = the folded pair), or NULL
-.rxSEfoldBlendFind <- function(cr, used, i, t, f, c) {
-  .r <- t / f
-  .target <- c * .r
-  for (.j in seq_along(cr)) {
-    if (.j == i || used[.j] || !isTRUE(cr[[.j]]$rest == .target)) {
-      next
-    }
-    .new <- .rxSEfoldBlendPair(cr[[i]]$k, cr[[.j]]$k, .r, t, .target)
-    if (!is.null(.new)) {
-      return(list(j = .j, new = .new))
-    }
-  }
-  NULL
-}
-
-.rxSEfoldBlendAdd1 <- function(e) {
-  .a <- symengine::get_args(e)
-  .n <- length(.a)
-  .used <- logical(.n)
-  .cr <- lapply(seq_len(.n), function(.i) .rxSEcoefRest(.a[[.i]]))
-  .ret <- symengine::S(0L)
-  .changed <- FALSE
-  for (.i in seq_len(.n)) {
-    if (.used[.i]) {
-      next
-    }
-    .t <- .cr[[.i]]$rest
-    .fs <- .rxSEfactors(.t)
-    for (.k in seq_along(.fs)) {
-      .f <- .fs[[.k]]
-      .c <- .rxSEcomplement(.f)
-      # only a 0/1 condition: x*A+(1-x)*A differs from A at x = Inf or NaN
-      if (is.null(.c) || !.rxSEisIndicator(.c)) {
-        next
-      }
-      .p <- .rxSEfoldBlendFind(.cr, .used, .i, .t, .f, .c)
-      if (!is.null(.p)) {
-        .used[c(.i, .p$j)] <- TRUE
-        .ret <- .ret + .p$new
-        .changed <- TRUE
-        break
-      }
-    }
-  }
-  if (!.changed) {
-    return(e)
-  }
-  for (.i in which(!.used)) {
-    .ret <- .ret + .a[[.i]]
+  .ret <- list(list(c = cond, v = 1L))
+  if (symengine::get_name(cond) == "rxNot") {
+    .ret[[2L]] <- list(c = symengine::get_args(cond)[[1L]], v = 0L)
   }
   .ret
 }
 
-## Fold the indicator blends rxPrune() writes for ifelse() and if/else, once
-## loaded into symengine, innermost first: for an indicator c (0 or 1),
-## c*A+(1-c)*A is A, 1-(1-c) is c and c to a positive integer power is c.  Anything that is
-## not a symengine expression is returned unchanged.  `cache` (an environment)
-## remembers folded subexpressions by hash, so the values of earlier lines that
-## a later line reads are not walked again.
-.rxSEfoldBlend <- function(e, cache = new.env(parent = emptyenv())) {
+## `e` with the conditions in `known` replaced by their value (`yes` TRUE for
+## the ifelse() branch the condition selects); every ifelse() or logical
+## function whose arguments change is rebuilt through .rxFunction(), so it
+## folds again
+.rxSEknow <- function(e, known, yes, cache = new.env(parent = emptyenv())) {
   if (!inherits(e, "Basic")) {
     return(e)
   }
-  .key <- symengine::get_hash(e)
-  .orig <- cache[[paste0(.key, "o")]]
-  if (!is.null(.orig) && isTRUE(.orig == e)) {
-    return(cache[[paste0(.key, "r")]])
-  }
-  .ret <- .rxSEfoldBlend0(e, cache)
-  assign(paste0(.key, "o"), e, envir = cache)
-  assign(paste0(.key, "r"), .ret, envir = cache)
-  .key <- symengine::get_hash(.ret)
-  assign(paste0(.key, "o"), .ret, envir = cache)
-  assign(paste0(.key, "r"), .ret, envir = cache)
-  .ret
-}
-
-.rxSEfoldBlend0 <- function(e, cache) {
-  .a <- symengine::get_args(e)
-  .changed <- FALSE
-  for (.i in seq_along(.a)) {
-    .c <- .a[[.i]]
-    .n <- .rxSEfoldBlend(.c, cache)
-    if (!isTRUE(.n == .c)) {
-      e <- symengine::subs(e, .c, .n)
-      .changed <- TRUE
+  for (.k in known) {
+    if (isTRUE(e == .k$c)) {
+      return(symengine::S(if (yes) .k$v else 1L - .k$v))
     }
   }
-  if (.changed) {
-    # a rewritten argument can expose a new pattern, such as c*c
-    return(.rxSEfoldBlend(e, cache))
+  .a <- symengine::get_args(e)
+  if (length(.a) == 0L) {
+    return(e)
   }
-  switch(
-    symengine::get_type(e),
-    Pow = {
-      .p <- .rxSEconstNum(list(.a[[2L]]))
-      if (!is.null(.p) && .p >= 1 && .p == round(.p) && .rxSEisIndicator(.a[[1L]])) {
-        return(.a[[1L]])
+  .key <- symengine::get_hash(e)
+  .hit <- cache[[paste0(.key, "o")]]
+  if (!is.null(.hit) && isTRUE(.hit == e)) {
+    return(cache[[paste0(.key, "r")]])
+  }
+  .a <- lapply(seq_along(.a), function(.i) .a[[.i]])
+  .n <- lapply(.a, .rxSEknow, known = known, yes = yes, cache = cache)
+  .chg <- !vapply(seq_along(.a), function(.i) isTRUE(.n[[.i]] == .a[[.i]]), logical(1))
+  .ret <- e
+  if (any(.chg)) {
+    if (symengine::get_type(e) == "FunctionSymbol") {
+      .ret <- do.call(.rxFunction(symengine::get_name(e)), .n)
+    } else {
+      for (.i in which(.chg)) {
+        .ret <- symengine::subs(.ret, .a[[.i]], .n[[.i]])
       }
-      e
-    },
-    Add = {
-      .c <- .rxSEcomplement(e)
-      .x <- if (is.null(.c)) NULL else .rxSEcomplement(.c)
-      if (!is.null(.x) && .rxSEisIndicator(.x)) {
-        # 1-(1-X), which symengine keeps as written
-        return(.x)
-      }
-      .rxSEfoldBlendAdd(e)
-    },
-    e
-  )
+    }
+  }
+  assign(paste0(.key, "o"), e, envir = cache)
+  assign(paste0(.key, "r"), .ret, envir = cache)
+  .ret
 }
 
 #' Count a `~` assignment of a reassigned lagged variable
@@ -2180,14 +1995,6 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       ")"
     )
     envir$..inDdtRhs <- FALSE
-    if (.rxHasOneMinus(x[[3]])) {
-      # an indicator blend c*A+(1-c)*A, as rxPrune() writes ifelse() and
-      # if/else, is A once loaded (#2110)
-      if (is.null(envir$..foldBlendCache)) {
-        envir$..foldBlendCache <- new.env(parent = emptyenv())
-      }
-      .expr <- paste0(".rxSEfoldBlend(", .expr, ", envir$..foldBlendCache)")
-    }
     # A variable that is referenced inside a history function (lag/lead/diff/...)
     # must be emitted as an lhs and bound as a bare symbol, so downstream uses
     # (including the history reference) stay symbolic and the defining line is not
@@ -4993,6 +4800,18 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             if (inherits(.sv, "try-error")) {
               return(NULL)
             }
+            ## symengine::S() cannot read a dotted name such as `eta.cl`:
+            ## stand each one in by a placeholder and put it back afterwards
+            .dots <- unique(regmatches(
+              .se,
+              gregexpr("\\b[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+\\b", .se)
+            )[[1]])
+            .dotTmp <- paste0("rxDotTmp", seq_along(.dots), "x")
+            for (.j in seq_along(.dots)) {
+              .pat <- paste0("\\b", gsub(".", "\\.", .dots[.j], fixed = TRUE), "\\b")
+              .se <- gsub(.pat, .dotTmp[.j], .se)
+              .sv <- gsub(.pat, .dotTmp[.j], .sv)
+            }
             .sy <- try(symengine::S(.se), silent = TRUE)
             if (inherits(.sy, "try-error")) {
               return(NULL)
@@ -5008,6 +4827,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
             .out <- try(rxFromSE(.d), silent = TRUE)
             if (inherits(.out, "try-error")) {
               return(NULL)
+            }
+            for (.j in seq_along(.dots)) {
+              .out <- gsub(paste0("\\b", .dotTmp[.j], "\\b"), .dots[.j], .out)
             }
             if (.hasSolvedSens && identical(gsub("[ ()]", "", .out), "0")) {
               return(NULL)
@@ -5101,6 +4923,9 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         }
       } else if (any(paste(.ret0[[1]]) == .rxCrossFuns)) {
         return(paste0(paste(.ret0[[1]]), "(", paste(unlist(.ret0[-1]), collapse = ","), ")"))
+      } else if (identical(paste(.ret0[[1]]), "ifelse") && length(.ret0) == 4L) {
+        # rxPrune() writes if/else as ifelse(); never resolved as an R function
+        return(paste0("ifelse(", paste(unlist(.ret0[-1]), collapse = ", "), ")"))
       } else if (any(paste(.ret0[[1]]) == c("max", "min", "clamp"))) {
         .x1 <- as.character(.ret0[[1]])
         .ret <- paste0(.x1, "(")
@@ -5225,6 +5050,20 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
   .ret
 }
 
+## TRUE when two symengine expressions are equal, an Integer and a RealDouble
+## counting as equal only when the integer is exact as a double
+.rxSEsameValue <- function(b, c) {
+  if (isTRUE(b == c)) {
+    return(TRUE)
+  }
+  .t <- c(symengine::get_type(b), symengine::get_type(c))
+  if (!setequal(.t, c("Integer", "RealDouble"))) {
+    return(FALSE)
+  }
+  .n <- as.numeric(symengine::evalf(b))
+  abs(.n) <= 2^53 && .n == as.numeric(symengine::evalf(c))
+}
+
 ## An argument as a symengine Basic (an R number converted exactly), or NULL
 ## for NA/NaN or a non-number
 .rxSEexactBasic <- function(x) {
@@ -5263,12 +5102,19 @@ rxFromSE <- function(x, unknownDerivatives = c("forward", "central", "error"), p
         .b <- if (.num != 0) .args[[2L]] else .args[[3L]]
         return(if (inherits(.b, "Basic")) .b else symengine::S(as.character(.b)))
       }
+      ## Inside a branch its condition is known (1 in `yes`, 0 in `no`), so an
+      ## if/else if/else chain rxPrune() writes as nested ifelse() folds (#2002)
+      .known <- .rxSEifelseKnown(.args[[1L]])
+      if (!is.null(.known)) {
+        .args[[2L]] <- .rxSEknow(.args[[2L]], .known, TRUE)
+        .args[[3L]] <- .rxSEknow(.args[[3L]], .known, FALSE)
+      }
       ## Identical branches: the condition cannot change the result (#2110)
       ## Compare exactly in symengine; a double comparison would equate
       ## distinct large integers or a rational and its rounded value
       .b <- .rxSEexactBasic(.args[[2L]])
       .c <- .rxSEexactBasic(.args[[3L]])
-      if (!is.null(.b) && !is.null(.c) && isTRUE(.b == .c)) {
+      if (!is.null(.b) && !is.null(.c) && .rxSEsameValue(.b, .c)) {
         return(.b)
       }
     }
@@ -6864,6 +6710,8 @@ rxSupportedFuns <- function() {
 }
 
 .rxFunEq <- c(
+  # rxPrune() writes if/else as ifelse(); C has it (rxode2_model_shared.h)
+  "ifelse" = 3,
   "Rx_pow_di" = 2,
   "Rx_pow" = 2,
   "R_pow_di" = 2,
