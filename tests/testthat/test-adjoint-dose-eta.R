@@ -363,6 +363,15 @@ rxTest({
       )$why,
       "lag of an infusion"
     )
+    # an eta in the bioavailability of a lagged infusion: its copy would be taken for a lag tangent
+    for (.x in c("", "\nrate(cent) <- exp(trate)")) {
+      expect_match(
+        .rxAdjointDoseTangents(paste0(.inf, "\nalag(cent) <- exp(tlag)", .x), "eta.F", .tan, "infusion")$why,
+        "lagged infusion"
+      )
+    }
+    # a bolus with the same lines is covered
+    expect_null(.rxAdjointDoseTangents(paste0(.inf, "\nalag(cent) <- exp(tlag)"), "eta.F", .tan, "bolus")$why)
     # etas in the bioavailability of two compartments
     expect_match(
       .rxAdjointDoseTangents(

@@ -118,6 +118,16 @@
       return(list(lines = c(sprintf("splitInfusion(%s)", paste(c(.c, .c, .tg), collapse = ", ")), .lines), why = NULL))
     }
   }
+  if (
+    kind == "infusion" &&
+      length(.x$dF) &&
+      !length(.x$rd) &&
+      inherits(.x$lag, "Basic") &&
+      !inherits(.get(paste0("rx_dur_", .c, "_")), "Basic")
+  ) {
+    # the copy would declare f() and alag() and no dur(), which etTrans takes for a lag tangent (start and stop boluses)
+    return(.no("an eta in the bioavailability of a lagged infusion without a modeled duration"))
+  }
   .F <- if (inherits(.x$f, "Basic")) .x$f else .one
   if (kind == "infusion" && length(.x$rd)) {
     if (.hasL) {

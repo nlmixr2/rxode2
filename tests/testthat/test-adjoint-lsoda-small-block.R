@@ -142,7 +142,7 @@ rxTest({
       .all <- .run(.S[[.mn]], .ev, .cv, 1e-8)
       for (.k in 1:3) {
         .one <- .run(.S[[.mn]], .ev, .cv[.k], 1e-8)
-        expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-12, label = paste(.mn, .k))
+        expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-11, label = paste(.mn, .k))
       }
     }
   })

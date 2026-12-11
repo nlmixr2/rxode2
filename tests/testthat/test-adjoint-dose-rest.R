@@ -366,6 +366,11 @@ rxTest({
     .evD <- et(amt = 100, cmt = "cent", rate = -2) |> et(amt = 50, time = 6, cmt = "cent", rate = -2) |> et(.t)
     .check(.bR, "eta.F", .evR, .pS, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion", multi = TRUE)
     .check(.bD, "eta.F", .evD, .pS, c("tcl", "tv", "tF", "tdur", "eta.F"), .t, kind = "infusion", multi = TRUE)
+    # the copy's rate is negative: R_k < 0 (rate falls with the eta), or F_k < F D_k / D (duration grows faster than F)
+    .nR <- sub("trate + eta.F", "trate - eta.F", .bR, fixed = TRUE)
+    .nD <- sub("tdur + eta.F", "tdur + 2 * eta.F", .bD, fixed = TRUE)
+    .check(.nR, "eta.F", .evR, .pS, c("tcl", "tv", "tF", "trate", "eta.F"), .t, kind = "infusion")
+    .check(.nD, "eta.F", .evD, .pS, c("tcl", "tv", "tF", "tdur", "eta.F"), .t, kind = "infusion")
   })
 
   # (4) the one-step methods: a lagged steady-state infusion, ss = 2 with a lag
