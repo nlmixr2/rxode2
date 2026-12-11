@@ -270,7 +270,9 @@ rxTest({
     .x <- .rxAdjointExpand("d/dt(x) = -k*x\nx(0) = exp(k)", "k", slots = FALSE, jac = FALSE)
     expect_equal(.x$dfOff, -1L)
     .lhs <- rxModelVars(rxode2(.x$text))$lhs
-    expect_equal(.x$dx0Off, match("rx__adjDx0_0_0__", .lhs) - 1L)
+    # (the sparse companion carries no dx0 block: its offset is -1 then, as for dfOff)
+    .i <- match("rx__adjDx0_0_0__", .lhs)
+    expect_equal(.x$dx0Off, if (is.na(.i)) -1L else .i - 1L)
   })
 
   test_that("pairs$all with several sets and output seeds when a dose modifier reads a direction", {
