@@ -150,7 +150,7 @@ rxTest({
   test_that("an infix operator prunes its left operand first (#2131)", {
     .e <- quote((x <- 1) + (if (k) x <- 2))
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
-    expect_identical(.r, "(x<-1)+(x<-((k)!=0)*(2)+(1-(((k)!=0)))*(x))")
+    expect_identical(.r, "(x<-1)+(x<-ifelse(((k)!=0), 2, x))")
     expect_identical(.pruneC(.e), .r)
     .e <- substitute(l + r, list(l = quote(x <- 1), r = quote(if (k) x <- 2)))
     expect_identical(.rxPrune(.e, envir = new.env(), strAssign = list()), .r)
@@ -180,9 +180,9 @@ rxTest({
     })
     .pr <- rxPrune(.m)
     expect_identical(.pr, .rxPruneR(.m))
-    expect_true(grepl("((DOSE)!=0)*(tcl)", .pr, fixed = TRUE))
-    expect_true(grepl("(!(SEX))*(3)", .pr, fixed = TRUE))
-    expect_true(grepl("(SEX==2)*(5)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse(((DOSE)!=0), tcl, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((!(SEX)), 3, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((SEX==2), 5, 0)", .pr, fixed = TRUE))
     .ev <- et(1)
     .vars <- c("tvcl", "a", "b", "d", "e")
     for (.sex in c(0, 1, 2)) {
@@ -210,4 +210,40 @@ rxTest({
       NA
     )
   })
+})
+
+test_that("a value the if/else does not take stays out of the pruned result (#2002)", {
+  .m <- rxode2({
+    td <- x
+    if (dosed == 0) td <- 0
+    if (a > 1) {
+      y <- 1
+    } else {
+      y <- z
+    }
+    w <- ifelse(b > 0, 3, z)
+  })
+  .p <- rxode2(rxPrune(.m))
+  .par <- c(x = NA, dosed = 0, a = 2, b = 1, z = NA)
+  .r <- rxSolve(.p, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(0, 1, 3))
+  .r0 <- rxSolve(.m, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(.r0$td, .r0$y, .r0$w))
+})
+
+test_that("pruning a pruned if/else again leaves its conditions alone (#2002)", {
+  .m <- rxode2({
+    if (a > 1) {
+      if (b > 2) {
+        y <- 1
+      } else {
+        y <- 2
+      }
+    } else {
+      y <- 3
+    }
+  })
+  .p1 <- rxPrune(.m)
+  expect_false(grepl("!=0", .p1, fixed = TRUE))
+  expect_identical(rxPrune(rxode2(.p1)), .p1)
 })
