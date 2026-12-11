@@ -20,7 +20,7 @@ rxTest({
     obsDoseT0 = .ev(c(0, 0, 1, 2), c(0, 1, 0, 0), c(0, 100, 0, 0), c(2, 1, 2, 2)),
     obsDoseLast = .ev(c(0, 1, 2, 2), c(1, 0, 0, 1), c(100, 0, 0, 50), c(1, 2, 2, 1))
   )
-  .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s+ros4s", "cvodesadj", "abs")
+  .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj", "cvodesadj", "abs")
 
   test_that("an observation before a co-timed event does not see it (tieOrder = 'data')", {
     for (.nm in names(.scen)) {
@@ -42,6 +42,57 @@ rxTest({
         for (.cn in names(.ref)) {
           expect_lt(max(abs(.a[[.cn]] - .ref[[.cn]])), 1e-6, label = paste(.nm, .m, .cn))
         }
+      }
+    }
+  })
+
+  test_that("the seeded sweep reads the same co-timed events (tieOrder = 'data')", {
+    .cs <- names(.p)
+    for (.nm in names(.scen)) {
+      .e <- .scen[[.nm]]
+      .nObs <- sum(.e$evid == 0)
+      for (.meth in c("dop853s", "rk4s", "liblsodaadj", "ros4s")) {
+        .x <- .rxAdjointExpand(.txt, .cs, stiff = .rxAdjointMethodStiff(.meth))
+        .m <- rxode2(.x$text)
+        .st <- .x$st[!startsWith(.x$st, "rx__")]
+        .cov <- withr::with_seed(11, matrix(rnorm(.nObs * length(.st)), .nObs, length(.st)))
+        .h <- if (.meth == "rk4s") 0.001 else 0
+        .full <- as.data.frame(rxSolve(
+          .m,
+          .p,
+          .e,
+          method = .meth,
+          atol = 1e-10,
+          rtol = 1e-10,
+          hmin = .h,
+          tieOrder = "data"
+        ))
+        .ref <- vapply(
+          .cs,
+          function(.pn) {
+            sum(vapply(
+              seq_along(.st),
+              function(.k) sum(.cov[, .k] * .full[[sprintf("rx__sens_%s_BY_%s__", .st[.k], .pn)]]),
+              0
+            ))
+          },
+          0
+        )
+        .r <- .rxAdjointSeeded(
+          .m,
+          .p,
+          .e,
+          NULL,
+          .x$np,
+          passes = list(list(.cov)),
+          method = .meth,
+          atol = 1e-10,
+          rtol = 1e-10,
+          hmin = .h,
+          tieOrder = "data"
+        )
+        expect_equal(.r$ok, 1L, label = paste(.nm, .meth))
+        expect_equal(unname(drop(.r$grad[[1]][[1]])), unname(.ref), tolerance = 1e-8, label = paste(.nm, .meth))
       }
     }
   })
