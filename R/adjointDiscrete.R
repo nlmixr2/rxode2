@@ -2031,8 +2031,8 @@
 #'   a model that declares the split: the bolus copies are not doubled),
 #'   `etaFRateDurTied` (stops of the tangent copies of one window that close within
 #'   rounding are one time), `rateDurSsStiff` (a steady-state infusion with a modeled `rate()` / `dur()` on the stiff
-#'   one-step methods `ros4s` and `radauiia5s`, which refused it before), `etaRateDurSs2` (an eta in a modeled `rate()` /
-#'   `dur()` of an `ss = 2` infusion: the tangent states were right already, the
+#'   one-step methods `ros4s` and `radauiia5s`, which refused it before), `etaRateDurSs2` (an eta in a modeled
+#'   `rate()` / `dur()` of an `ss = 2` infusion: the tangent states were right already, the
 #'   seeded sweep refused the record; the added regimen's own steady state is
 #'   superposed on the state, so the costate before the dose passes unchanged and
 #'   the added part is transposed as the `ss = 1` window; first-order gradients
