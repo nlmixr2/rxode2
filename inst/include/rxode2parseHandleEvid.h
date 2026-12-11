@@ -703,6 +703,14 @@ static inline void cancelRunningExtraInfusionStops(rx_solving_options_ind *ind,
     if (isIgnoredExtraDose(ind, i)) continue;
     getWh(getEvid(ind, cur), &wh, &c, &wh100, &whI, &wh0);
     double amt = getDose(ind, cur), t = getAllTimes(ind, cur);
+    // (a steady-state solve pushes the net-zero stop of an adjoint tangent copy as a modeled-rate stop with EVID0_RATEADJ: it is cancelled
+    // with its infusion, or it would take back an amount the cancelled infusion never gave).  Only a running copy's stop is pushed there,
+    // and its sign is the tangent rate's
+    bool nzStop = whI == EVIDF_MODEL_RATE_OFF && wh0 == EVID0_RATEADJ;
+    if (nzStop && c == cmt && t > time) {
+      pushIgnoredDose(cur, ind);
+      continue;
+    }
     if (c != cmt || (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) ||
         amt >= 0 || t <= time) continue;
     if (isRunningExtraInfusionStop(ind, i, cmt, whI, amt, t, time)) {

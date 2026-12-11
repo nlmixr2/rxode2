@@ -259,6 +259,9 @@ rxTest({
     .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
     .ev <- et(amt = 100, cmt = "cent", rate = -1) |> et(amt = 50, time = 6, cmt = "cent", rate = -1) |> et(.t)
     .check(.infR, "eta.r", .ev, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion", multi = TRUE)
+    # the rate falling with the eta: the copy infuses R_k < 0
+    .infRn <- sub("trate + eta.r", "trate - eta.r", .infR, fixed = TRUE)
+    .check(.infRn, "eta.r", .ev, .pR, c("tcl", "tv", "trate", "eta.r"), .t, kind = "infusion")
   })
   test_that("an eta in the duration of a modeled-duration infusion", {
     .t <- c(0.5, 1, 2, 2.9, 4, 6.2, 7, 8, 12)
