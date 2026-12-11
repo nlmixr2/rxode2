@@ -500,6 +500,261 @@ test_that("rxSolve(parallel=) mirai path matches the serial chunked solve", {
   })
 })
 
+test_that("the mirai path solves a model that calls an R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # The compiled model names the environment of its R user functions by
+    # address, which means nothing in a daemon; the functions the serial solve
+    # calls are registered in each daemon once, not sent with every chunk.
+    froom1887 <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- froom1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    .st <- new.env()
+    .st$udf <- list()
+    .st$sent <- list()
+    .udfReal <- .rxOomMiraiUdf
+    .submitReal <- .rxOomMiraiSubmit
+    local_mocked_bindings(
+      .rxOomMiraiUdf = function(udf, nDaemons) {
+        .st$udf[[length(.st$udf) + 1L]] <- udf
+        .udfReal(udf, nDaemons)
+      },
+      .rxOomMiraiSubmit = function(.args) {
+        .st$sent[[length(.st$sent) + 1L]] <- .args
+        .submitReal(.args)
+      }
+    )
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+    # registered once for the pool, as the very function the serial solve calls
+    expect_length(.st$udf, 1L)
+    expect_length(.st$udf[[1]]$env, 1L)
+    expect_identical(.st$udf[[1]]$env[[1]]$froom1887, froom1887)
+    # and not sent with any chunk
+    expect_length(.st$sent, 3L)
+    for (.a in .st$sent) {
+      expect_setequal(
+        names(.a),
+        c(
+          ".modelObj",
+          ".inits",
+          ".fwdCtlArgs",
+          ".mainTmp",
+          ".backendOpt",
+          ".useArrowWrite",
+          ".h",
+          ".chunkEv",
+          ".chunkIds",
+          ".chunkParams",
+          ".chunkSigma"
+        )
+      )
+    }
+  })
+})
+
+test_that("an OOM solve stops before starting daemons when an R user function is missing", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .e <- new.env()
+    assign("fmiss1887", function(x) 3 * x, envir = .e)
+    mod <- eval(
+      quote(rxode2({
+      d/dt(x) <- -k * x
+      y <- fmiss1887(x)
+    })),
+      .e
+    )
+    rm("fmiss1887", envir = .e)
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .st <- new.env()
+    .st$forwarded <- FALSE
+    .st$started <- FALSE
+    .fwdReal <- .rxOomUdfForward
+    local_mocked_bindings(
+      .rxOomUdfForward = function(modelObj, envir) {
+        .st$forwarded <- TRUE
+        .fwdReal(modelObj, envir)
+      },
+      .rxOomMiraiRun = function(...) {
+        .st$started <- TRUE
+        stop("daemons started")
+      }
+    )
+    expect_error(
+      suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, file = tempfile("rxMiss"), parallel = 2)),
+      "fmiss1887"
+    )
+    # the solve took the mirai route and stopped in it, before the daemons
+    expect_true(.st$forwarded)
+    expect_false(.st$started)
+  })
+})
+
+test_that("the user functions sent to the daemons are all the model calls, or it stops", {
+  rxTest({
+    fnoset1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fnoset1887(x)
+    })
+    # .setupUdf() pins the function; a gap in what it pinned is an error, not
+    # a shorter list
+    .fwd <- .rxOomUdfForward(mod, environment())
+    expect_identical(ls(.fwd$env[[1]]), "fnoset1887")
+    local_mocked_bindings(.setupUdf = function(iv) FALSE)
+    .old <- .udfEnv$funObj
+    withr::defer(.udfEnv$funObj <- .old)
+    .udfEnv$funObj <- .udfEnv$funObj[names(.udfEnv$funObj) != "fnoset1887"]
+    expect_error(
+      .rxOomUdfForward(mod, environment()),
+      "not set up for the mirai daemons: fnoset1887",
+      fixed = TRUE
+    )
+  })
+})
+
+test_that("an R user function defined globally takes the globals it names to the daemons", {
+  rxTest({
+    # the global environment serializes by reference, so a daemon would see
+    # neither the function's global variable nor the global function it calls
+    .ge <- globalenv()
+    assign("rxScale1887", 3, envir = .ge)
+    assign("rxHelp1887", eval(quote(function(x) rxScale1887 * x), .ge), envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887(x) + 1), .ge), envir = .ge)
+    withr::defer(suppressWarnings(rm(list = c("rxScale1887", "rxHelp1887", "fglob1887"), envir = .ge)))
+    .e <- .rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge)))
+    expect_identical(ls(.e), "fglob1887")
+    .g <- parent.env(.e)
+    expect_setequal(ls(.g), c("rxHelp1887", "rxScale1887"))
+    expect_identical(environment(.e$fglob1887), .g)
+    expect_identical(environment(.g$rxHelp1887), .g)
+    # the caller's functions are untouched
+    expect_identical(environment(get("fglob1887", envir = .ge)), .ge)
+    # an argument shadows a global of its name, which is not sent
+    assign("x", 1, envir = .ge)
+    withr::defer(suppressWarnings(rm(list = "x", envir = .ge)))
+    expect_false("x" %in% ls(parent.env(.rxOomUdfEnv(list(fglob1887 = get("fglob1887", envir = .ge))))))
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = c("rxScale1887", "rxHelp1887"), envir = .ge)
+    expect_equal(.d$fglob1887(2), 7)
+    # a closure keeps its own enclosure, which serializes with it
+    .f <- local({
+      k <- 5
+      function(x) k * x
+    })
+    .e <- .rxOomUdfEnv(list(fclos1887 = .f))
+    expect_identical(ls(.e), "fclos1887")
+    expect_identical(ls(parent.env(.e)), character(0))
+    expect_identical(environment(.e$fclos1887), environment(.f))
+    # a global function sees the global of a name, not the model's function
+    assign("rxHelp1887", 2, envir = .ge)
+    assign("fglob1887", eval(quote(function(x) rxHelp1887 * x), .ge), envir = .ge)
+    .e <- .rxOomUdfEnv(list(
+      fglob1887 = get("fglob1887", envir = .ge),
+      rxHelp1887 = function(x) 10 * x
+    ))
+    .d <- unserialize(serialize(.e, NULL))
+    rm(list = "rxHelp1887", envir = .ge)
+    expect_equal(.d$fglob1887(3), 6)
+    expect_equal(.d$rxHelp1887(3), 30)
+  })
+})
+
+test_that("the mirai path solves a model whose global R user function uses a global", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    .ge <- globalenv()
+    assign("rxScale1887b", 3, envir = .ge)
+    assign("fglobb1887", eval(quote(function(x) rxScale1887b * x), .ge), envir = .ge)
+    withr::defer(rm(list = c("rxScale1887b", "fglobb1887"), envir = .ge))
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fglobb1887(x)
+    })
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(nrow(par), 24L)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path solves a model with its own R user function", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    # registered under the model's key, not an environment's address
+    .f <- function() {
+      floc1887 <- function(x) sum(c(x, x, x))
+      ini({
+        k <- 0.1
+      })
+      model({
+        d/dt(x) <- -k * x
+        y <- floc1887(x)
+      })
+    }
+    mod <- .f()
+    expect_true(any(startsWith(names(rxModelVars(mod)$udf), "model:")))
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    ser <- .solve(file = tempfile("rxSer"))
+    par <- .solve(file = tempfile("rxPar"), parallel = 2)
+    expect_equal(par$y, ser$y)
+    expect_equal(par$y, 3 * par$x)
+  })
+})
+
+test_that("the mirai path calls the R user function the serial solve calls", {
+  rxTest({
+    skip_if_not_installed("mirai")
+    e <- et(amt = 100) |> et(seq(0, 12, 4)) |> et(id = 1:6)
+    .solve <- function(mod, ...) {
+      .s <- as.data.frame(suppressWarnings(rxSolve(mod, c(k = 0.1), e, chunkSize = 2, ...)))
+      .s[order(.s$id, .s$time), ]
+    }
+    # a user function named like a base one is found before the base one
+    rev <- function(x) 3 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- rev(x)
+    })
+    par <- .solve(mod, file = tempfile("rxPar"), parallel = 2)
+    expect_equal(par$y, 3 * par$x)
+    # a C user function registered since the model was compiled replaces the
+    # R one, as it does serially
+    fsup1887 <- function(x) 2 * x
+    mod <- rxode2({
+      d/dt(x) <- -k * x
+      y <- fsup1887(x)
+    })
+    rxFun("fsup1887", "x", "double fsup1887(double x) { return 10 * x; }")
+    withr::defer(suppressWarnings(rxRmFun("fsup1887")))
+    ser <- suppressMessages(.solve(mod, file = tempfile("rxSer")))
+    expect_equal(ser$y, 10 * ser$x)
+    par <- suppressMessages(.solve(mod, file = tempfile("rxPar"), parallel = 2))
+    expect_equal(par$y, ser$y)
+  })
+})
+
 test_that("each mirai task is sent only its own chunk (#1987)", {
   rxTest({
     skip_if_not_installed("mirai")
