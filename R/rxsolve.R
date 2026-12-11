@@ -4424,12 +4424,6 @@ rxSolve.default <- function(
       any(rxModelVars(object)$lhs == "rx__adjFX_0_0__")
   ) {
     .rxAdjointAssertReread(object, events, .ctl)
-  } else if (
-    .ctl$method < 200L &&
-      isTRUE(tryCatch(!is.null(object$eventSensInfo), error = function(e) FALSE))
-  ) {
-    # forward event sensitivities keep a modeled dur()/rate() at the dose
-    .rxEventSensWarnReread(object, events, .ctl)
   }
   # liblsodaadj (202) is the exact discrete adjoint of liblsoda's Nordsieck
   # multistep map (variable order/step, Adams<->BDF switch, and interior events --

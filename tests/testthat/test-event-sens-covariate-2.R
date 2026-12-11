@@ -137,15 +137,6 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
     })
   }
 
-  test_that("the default solve warns once that the rate is kept at the dose", {
-    .m <- rxode2(paste0(.base, "\nrate(depot) = exp(tf + b*WT/100)"), calcSens = c("tf", "b"))
-    .evr <- transform(.ev, rate = ifelse(evid == 1, -1, 0))
-    assign("done", NULL, envir = .rxEsRereadWarned)
-    expect_warning(rxSolve(.m, .p, .evr), "keep a modeled rate\\(\\) at the value read at the dose")
-    expect_no_warning(rxSolve(.m, .p, .evr))
-    assign("done", NULL, envir = .rxEsRereadWarned)
-    expect_no_warning(rxSolve(.m, .p, .evr, rateAtDoseTime = TRUE))
-  })
   # second and third order against central differences of the order below
   .base2 <- "d/dt(depot) = -exp(tka)*depot
 d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
@@ -267,16 +258,5 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
 d/dt(central) = exp(tka)*depot - exp(tcl-tv)*(WT/70)*central",
       durAtDoseTime = TRUE
     )
-  })
-
-  test_that("second order with a spline covariate through the lag is refused, not wrong", {
-    .cs <- c("tf", "b", "tl")
-    .m2 <- rxode2(paste0(.base, "\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)"),
-                  calcSens = .cs, calcSens2 = .cs)
-    expect_error(
-      suppressWarnings(rxSolve(.m2, .p, .ev, covsInterpolation = "spline")),
-      "could not solve the system"
-    )
-    expect_no_warning(rxSolve(.m2, .p, .ev, covsInterpolation = "linear"))
   })
 })

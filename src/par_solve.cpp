@@ -559,7 +559,6 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
-  {rxExtErrEsFSlope, "second- and third-order forward sensitivities of an f() that reads a covariate interpolated in time (spline, pchip) in a compartment with a modeled alag() are not supported: the lag moves the arrival and with it the covariate; use locf, nocb or midpoint, or first-order sensitivities"},
   {rxExtErrEsSsLagF,
    "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
    "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
