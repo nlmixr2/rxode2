@@ -1173,6 +1173,12 @@ static thread_local int _esSSRegN = 0;
 static thread_local int _esSSActive = -1;
 static thread_local double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
 static thread_local int _esSSdFAllN = 0;
+// Frees this thread's _esSSdFAll when the thread exits (an OpenMP worker retired
+// by a new thread count would otherwise leak it).
+struct esSSdFAllOwner {
+  ~esSSdFAllOwner() { free(_esSSdFAll); _esSSdFAll = NULL; _esSSdFAllN = 0; }
+};
+static thread_local esSSdFAllOwner _esSSdFAllOwner;
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
@@ -1263,6 +1269,7 @@ static inline int esSSRegReserve(int np) {
     double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
     if (tmp == NULL) return 0;
+    (void)&_esSSdFAllOwner; // registers the thread-exit free
     _esSSdFAll = tmp;
     _esSSdFAllN = np;
     _esSSRegN = 0;
