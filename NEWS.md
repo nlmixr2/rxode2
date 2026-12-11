@@ -1231,6 +1231,10 @@
 
 ### Solving
 
+- The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
+  to an implicit method), `ros54p` and the GPU solver no longer count the carry
+  states of `linCmt()` sensitivities as ODE states (#1858).
+
 - A model with an initial condition (`x(0) <- ...`) and a compartment declared
   only by `cmt()` (a model with an observable endpoint, such as
   `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
