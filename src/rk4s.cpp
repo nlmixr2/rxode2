@@ -9877,7 +9877,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   if (adj && !localBadSolve && ind->err == 0 && rec.cxOff) {
     bool _ssOff = ssActive && rk4sCtxOffAt(rec, 0, ind);
     for (size_t _z = 0; !_ssOff && _z < ss1Steps.size(); ++_z) _ssOff = rk4sCtxOffAt(rec, ss1Steps[_z], ind);
-    for (size_t _z = 0; !_ssOff && ss2Active && _z < ss2Steps.size(); ++_z) _ssOff = rk4sCtxOffAt(rec, ss2Steps[_z], ind);
+    for (size_t _z = 0; !_ssOff && _z < ss2Evs.size(); ++_z) _ssOff = rk4sCtxOffAt(rec, ss2Evs[_z].step, ind);
     if (_ssOff) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
       op->badSolve = 1; }
