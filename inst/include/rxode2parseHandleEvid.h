@@ -1377,11 +1377,17 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
   return (-1 - ind->idx < ind->extraDoseN[0]) ? getAllTimes(ind, ind->idx) : xout;
 }
 // Run `stmt` with ind->idx at sorted position pos (unchanged for _ES_NO_POS)
+// (with the data record of that position as esFRec, where f() is read: the
+// generated code would otherwise step back from a stop record that is not there)
 #define ES_AT_POS(ind, pos, ...) do { \
-    int _esOnSave = (ind)->idx, _esOnPos = (pos); \
-    if (_esOnPos != _ES_NO_POS) (ind)->idx = _esOnPos; \
+    int _esOnSave = (ind)->idx, _esOnPos = (pos), _esRecSave = (ind)->esFRec; \
+    if (_esOnPos != _ES_NO_POS) { \
+      (ind)->idx = _esOnPos; \
+      if (_esOnPos >= 0 && _esOnPos < (ind)->n_all_times) (ind)->esFRec = (ind)->ix[_esOnPos] + 1; \
+    } \
     __VA_ARGS__; \
     (ind)->idx = _esOnSave; \
+    (ind)->esFRec = _esRecSave; \
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
 

@@ -583,7 +583,7 @@ static void writeUpdateParPtr(int show_ode) {
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
     if (foundF && ode_is_es_f(show_ode)) {
       const char *es = esCodeFor(show_ode);
-      if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
+      if (es != NULL && (strstr(es, "rxEsAtDose_") != NULL || strstr(es, "rxEsAtDoseTime") != NULL)) {
         // the alag() inside the f() rows reads the parameters as alag() does
         // (alag() reads t at the dose record too: rxEsAtDoseTime)
         sAppend(&sbOut, "  double _esAtLagT = _rxUpdateAtLag(_cSub, _solveData, _idx);\n  (void)_esAtLagT;\n");
