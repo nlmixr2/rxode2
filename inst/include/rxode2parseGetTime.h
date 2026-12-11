@@ -264,7 +264,9 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
     rateT = rxIiHasRate(iiS) ? getRate(ind, ind->id, oCmt, amt, t, yp) : 0.0;
     if (ISNA(rateT)) rateT = 0.0;   // (a tangent rate may be negative)
   }
-  if (rate > 0){
+  // the infusion copy of an adjoint tangent (its stop marked net-zero) infuses R_k, which may be negative; so is its amount F A R_k / R
+  bool signedRate = rate < 0.0 && amt < 0.0 && idx + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, idx + 1));
+  if (rate > 0 || signedRate){
     dur = amt/rate; // mg/hr
     setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
