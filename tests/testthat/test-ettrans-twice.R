@@ -1,6 +1,5 @@
-test_that("translating an already translated table keeps modeled rate/duration pairs (#2188)", {
-  skip_if_not_installed("rxode2")
-
+# translating an already translated table keeps modeled rate/duration pairs (#2188)
+rxTest({
   .mod <- function(w, lag = FALSE) {
     .rd <- if (w == "dur") c("dur(a) <- 2", "dur(b) <- exp(lb)") else c("rate(a) <- 30", "rate(b) <- 20 + lb")
     rxode2::rxode2(paste(c(
@@ -11,10 +10,11 @@ test_that("translating an already translated table keeps modeled rate/duration p
   # records after one and after two translations, and their solutions
   .same <- function(.m, .d) {
     .t1 <- rxode2::etTrans(.d, .m, checkModeledRateDur = FALSE)
-    .t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE)
+    expect_no_warning(.t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE))
     .a <- as.data.frame(.t1)
     .b <- as.data.frame(.t2)
-    expect_equal(.b[, c("ID", "TIME", "EVID", "AMT", "II", "CMT")], .a[, c("ID", "TIME", "EVID", "AMT", "II", "CMT")])
+    .cols <- intersect(c("ID", "TIME", "EVID", "AMT", "II", "CMT"), names(.a))
+    expect_equal(.b[, .cols], .a[, .cols])
     .s <- function(x) {
       rxode2::rxSolve(
         .m,
@@ -53,11 +53,11 @@ test_that("translating an already translated table keeps modeled rate/duration p
   for (.w in c("dur", "rate")) {
     .r <- if (.w == "dur") -2 else -1
     .m <- .mod(.w)
-    test_that(paste("one dose in each of two compartments at one time,", .w), {
+    test_that(paste("#2188: one dose in each of two compartments at one time,", .w), {
       .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.5, 1, 2, 4, 8))))
       .same(.m, .d)
     })
-    test_that(paste("addl, a later dose and several subjects,", .w), {
+    test_that(paste("#2188: addl, a later dose and several subjects,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r, addl = 2, ii = 2),
         .dose(1, 0, 2, 50, .r),
@@ -69,7 +69,7 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("a fixed rate infusion and a bolus next to it,", .w), {
+    test_that(paste("#2188: a fixed rate infusion and a bolus next to it,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r),
         .dose(1, 0, 2, 50, 10),
@@ -79,7 +79,7 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("steady state,", .w), {
+    test_that(paste("#2188: steady state,", .w), {
       .d <- .ord(rbind(
         .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
         .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
@@ -87,13 +87,76 @@ test_that("translating an already translated table keeps modeled rate/duration p
       ))
       .same(.m, .d)
     })
-    test_that(paste("a lag time,", .w), {
+    test_that(paste("#2188: a lag time,", .w), {
       .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.1, 1, 2, 6))))
+      .same(.mod(.w, lag = TRUE), .d)
+    })
+    test_that(paste("#2188: a lagged steady state,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
+        .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
+        .obs(1, c(1, 5, 10))
+      ))
       .same(.mod(.w, lag = TRUE), .d)
     })
   }
 
-  test_that("bolus and reset records are the identity", {
+  test_that("#2188: a modeled duration and a modeled rate tied at one time", {
+    .m <- rxode2::rxode2(paste(
+      c("d/dt(a) <- -0.3*a", "d/dt(b) <- -0.2*b + 0.1*a", "dur(a) <- 2", "rate(b) <- 20", "cp <- b/10"),
+      collapse = "\n"
+    ))
+    .d <- .ord(rbind(
+      .dose(1, 0, 1, 100, -2),
+      .dose(1, 0, 2, 50, -1),
+      .dose(1, 0, 1, 30, -2),
+      .obs(1, c(0.5, 1, 2, 4, 8))
+    ))
+    .same(.m, .d)
+  })
+
+  test_that("#2188: a hand-encoded modeled stop sorted before its start is paired", {
+    .m <- .mod("dur")
+    .ref <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    .s <- function(d, ...) {
+      expect_no_warning(.t <- rxode2::etTrans(d, .m, ...))
+      .t <- as.data.frame(.t)
+      expect_equal(.t$EVID[1:2], c(80101L, 60101L))
+      .r <- rxode2::rxSolve(.m, events = d, ..., returnType = "data.frame")
+      expect_equal(.r$a, .ref$a, tolerance = 1e-6)
+    }
+    # an amt=0 stop sorts first
+    .s(data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(80101, 60101, 0, 0, 0), amt = c(100, 0, 0, 0, 0)))
+    # amt=0 stops into two compartments both sort ahead of their starts
+    .d2 <- data.frame(
+      id = 1,
+      time = c(0, 0, 0, 0, 1, 2, 4),
+      evid = c(80101, 60101, 80201, 60201, 0, 0, 0),
+      amt = c(100, 0, 50, 0, 0, 0, 0)
+    )
+    expect_no_warning(.t2 <- as.data.frame(rxode2::etTrans(.d2, .m)))
+    .st <- which(.t2$EVID %in% c(80101L, 80201L))
+    expect_equal(.t2$EVID[.st + 1], .t2$EVID[.st] - 20000L)
+    .ref2 <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .dose(1, 0, 2, 50, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    expect_equal(rxode2::rxSolve(.m, events = .d2, returnType = "data.frame")$b, .ref2$b, tolerance = 1e-6)
+    # with tieOrder="data" the stop listed first stays first
+    .s(
+      data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(60101, 80101, 0, 0, 0), amt = c(100, 100, 0, 0, 0)),
+      tieOrder = "data"
+    )
+  })
+
+  test_that("#2188: bolus and reset records are the identity", {
     .m <- .mod("dur")
     .d <- .ord(rbind(
       .dose(1, 0, 1, 100, 0),
@@ -107,33 +170,35 @@ test_that("translating an already translated table keeps modeled rate/duration p
   })
 })
 
-test_that("a raw dose to a split target at the source's dose time is the user's own, not a copy", {
-  .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
-  .d <- data.frame(
-    id = 1,
-    time = c(0, 0, 1, 2),
-    evid = c(1, 1, 0, 0),
-    amt = c(100, 30, 0, 0),
-    cmt = c("a", "b", "b", "b")
-  )
-  .s <- rxode2::rxSolve(.m, events = .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-  # a gets 100; b gets the copy of 100 plus its own 30
-  expect_equal(.s$a, 100 * exp(-0.3 * c(1, 2)), tolerance = 1e-6)
-  expect_equal(.s$b, 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
-})
+rxTest({
+  test_that("a raw dose to a split target at the source's dose time is the user's own, not a copy", {
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .d <- data.frame(
+      id = 1,
+      time = c(0, 0, 1, 2),
+      evid = c(1, 1, 0, 0),
+      amt = c(100, 30, 0, 0),
+      cmt = c("a", "b", "b", "b")
+    )
+    .s <- rxode2::rxSolve(.m, events = .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    # a gets 100; b gets the copy of 100 plus its own 30
+    expect_equal(.s$a, 100 * exp(-0.3 * c(1, 2)), tolerance = 1e-6)
+    expect_equal(.s$b, 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+  })
 
-test_that("a translated split table translated again keeps one copy, also without a CMT column and next to raw rows", {
-  .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
-  .d <- data.frame(id = 1, time = c(0, 1), evid = c(1, 0), amt = c(100, 0), cmt = c("a", "b"))
-  .t1 <- as.data.frame(rxode2::etTrans(.d, .m))
-  .t2 <- as.data.frame(rxode2::etTrans(.t1, .m))
-  .dose <- function(x) x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
-  expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE)
-  # translated rows (with a CMT column) and raw rows dosing the source and the target at one time
-  .c1 <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
-  .c1 <- .c1[, c("ID", "TIME", "EVID", "AMT", "CMT")]
-  .raw <- data.frame(ID = 1, TIME = c(4, 4, 5, 6), EVID = c(1, 1, 0, 0), AMT = c(100, 30, 0, 0), CMT = c(1, 2, 2, 2))
-  .s <- rxode2::rxSolve(.m, events = rbind(.c1, .raw), atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
-  # b: the copy of the first dose, then the copy of the second plus its own 30
-  expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
+  test_that("a translated split table translated again keeps one copy, also without a CMT column and next to raw rows", {
+    .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+    .d <- data.frame(id = 1, time = c(0, 1), evid = c(1, 0), amt = c(100, 0), cmt = c("a", "b"))
+    .t1 <- as.data.frame(rxode2::etTrans(.d, .m))
+    .t2 <- as.data.frame(rxode2::etTrans(.t1, .m))
+    .dose <- function(x) x[x$EVID >= 100, c("TIME", "EVID", "AMT")]
+    expect_equal(.dose(.t2), .dose(.t1), ignore_attr = TRUE)
+    # translated rows (with a CMT column) and raw rows dosing the source and the target at one time
+    .c1 <- as.data.frame(rxode2::etTrans(.d, .m, addCmt = TRUE))
+    .c1 <- .c1[, c("ID", "TIME", "EVID", "AMT", "CMT")]
+    .raw <- data.frame(ID = 1, TIME = c(4, 4, 5, 6), EVID = c(1, 1, 0, 0), AMT = c(100, 30, 0, 0), CMT = c(1, 2, 2, 2))
+    .s <- rxode2::rxSolve(.m, events = rbind(.c1, .raw), atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+    # b: the copy of the first dose, then the copy of the second plus its own 30
+    expect_equal(.s$b, c(100 * exp(-0.2), 100 * exp(-0.2 * c(5, 6)) + 130 * exp(-0.2 * c(1, 2))), tolerance = 1e-6)
+  })
 })
