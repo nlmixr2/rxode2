@@ -1587,6 +1587,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // fixed point S_ss = (I-M)^{-1}B of one steady-state period.  Re-record that
   // period from y0 with a dop853 tableau and reuse the shared rk4sSsIc series.
   if (!ssCont && ssY0 != NULL && op->adjoint && (fxOff >= 0 || virt) && nBase > 0 && _lsSsKind == 1) {
+    // (the solve's own states: a peer of a larger pool has eff < op->neq, and y / y0 below hold eff)
     int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     int neq2[2]; neq2[0] = eff; neq2[1] = cSub;
     rksTableau Tss = rksGetTableau(200);            // dop853 explicit tableau
