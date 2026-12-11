@@ -2444,6 +2444,11 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
   return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
 }
 
+static inline double _esWin2Q(int kind, double R, double af) {
+  if (kind == _ES_WIN_MRATE) return R;
+  return (kind == _ES_WIN_MDUR) ? af / R : 0.0;
+}
+
 static inline void _esWin2FirstAll(int kind, int stop, double a, double af, double Q,
                                    double sgn, int cmt, int np, const double *Fp,
                                    const double *Lp, const double *Qp, double *tau,
@@ -2477,9 +2482,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   // the stop of a modeled infusion reads its tables at the start record, as at first order
   int onPos = (stop && (kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR)) ? _esOnIdx(ind) : _ES_NO_POS;
   _esWin2Tables(id, xout, yp, neq, kind, tF, Fp, Lp, Qp, Fpq, Lpq, Qpq, post, jac, onPos);
-  double sgn = stop ? -1.0 : 1.0, Q = 0.0;
-  if (kind == _ES_WIN_MRATE) Q = R;
-  if (kind == _ES_WIN_MDUR) Q = af / R;
+  double sgn = stop ? -1.0 : 1.0, Q = _esWin2Q(kind, R, af);
   // first order: tau_p and the (unsigned) rate derivative r_p
   _esWin2FirstAll(kind, stop, a, af, Q, sgn, cmt, np, Fp, Lp, Qp, tau, dr);
   for (int p = 0; p < np; p++) {
