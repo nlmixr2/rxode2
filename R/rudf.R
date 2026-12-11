@@ -20,6 +20,9 @@
 .udfEnv$bestFunHasDots <- FALSE
 .udfEnv$bestNargs <- NA_integer_
 .udfEnv$bestEqArgs <- FALSE
+## NULL, or the function names .getUdfInfo() could not find while a mirai
+## daemon optimizes a chunk (see .rxOptExprChunk())
+.udfEnv$notFound <- NULL
 ## user functions a model carries itself (see .udfModelLocal()), innermost last
 .udfEnv$modelStack <- list()
 ## closure environment of the model function .rxFunction2ui() is rebuilding
@@ -627,6 +630,10 @@ rxRmFunParse <- function(name) {
       .udfEnv$fun <- .fun
     }
   }
+  if (!.found && !is.null(.udfEnv$notFound) && (.udfEnv$bestFunHasDots || !.udfEnv$bestEqArgs)) {
+    # an rxOptExpr() daemon found only another function of that name
+    .udfEnv$notFound <- c(.udfEnv$notFound, fun)
+  }
   if (.udfEnv$bestFunHasDots) {
     return(list(nargs = NA_integer_, "rxode2 user defined R cannot have '...' arguments"))
   }
@@ -637,6 +644,9 @@ rxRmFunParse <- function(name) {
     ))
   }
   if (!.found) {
+    if (!is.null(.udfEnv$notFound)) {
+      .udfEnv$notFound <- c(.udfEnv$notFound, fun)
+    }
     .msg <- sprintf("function '%s' is not supported; user function not found", fun)
     return(list(nargs = NA_integer_, .msg))
   }
