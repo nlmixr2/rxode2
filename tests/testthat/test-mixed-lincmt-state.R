@@ -1,8 +1,8 @@
 test_that("a mixed linCmt() + ODE model reads the linCmt amounts the same way on every method", {
   # The d/dt() uses the linCmt() central amount.  The methods that step a work
   # vector of the ODE states only used to hand the model memory past its end
-  # for it (a wrong, run-dependent eff); now they read the amount at the start
-  # of the interval and agree with each other.
+  # for it (a wrong, run-dependent eff); now they get the full state vector
+  # and agree with each other.
   mod <- rxode2({
     cp <- linCmt(ka, cl, v)
     d/dt(eff) <- ke0 * (central / v - eff)
