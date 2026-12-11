@@ -714,7 +714,7 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
 // modeled lag moves the landing time, where f() is read.  0 when no covariate moves in time at t (locf / nocb /
 // midpoint, or flat); otherwise the stencil stays inside the interval of t (record times and their midpoints are
 // the breakpoints of every interpolation), one-sided to the right at a breakpoint, as the interpolation reads it.
-static inline double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt,
+double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt,
                                     double t, double *y) {
   rx_solving_options *op = rx->op;
   bool moves = false;

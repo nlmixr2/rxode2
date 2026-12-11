@@ -182,4 +182,27 @@ rxTest({
       et(.o)
     .leCheck(.cv, .mk(.ev), .cvP, "multiply f(cov)", methods = "liblsodaadj", covsInterpolation = "linear")
   })
+
+  test_that("the one-step methods add d(F amt)/dt to the lag column when f() reads a moving covariate", {
+    # no parameter in f(): its dose-time dF/dtheta read is another matter
+    .cv <- paste(.leNl, "f(central) <- 0.9*(1+0.1*WT)", sep = "\n")
+    .mk <- function(ev) {
+      .d <- as.data.frame(ev)
+      .d$id <- 1
+      .d$WT <- .d$time
+      .d
+    }
+    .o <- c(0.3, 1.5, 3, 6, 7, 10)
+    .ms <- c("liblsodaadj", "dop853s", "ros4s")
+    .ev <- et(amt = 100, cmt = "central") |> et(.o)
+    .leCheck(.cv, .mk(.ev), .leNlP, "bolus f(cov)", methods = .ms, covsInterpolation = "linear")
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 30, time = 4, cmt = "central", evid = 5) |>
+      et(.o)
+    .leCheck(.cv, .mk(.ev), .leNlP, "replace f(cov)", methods = .ms, covsInterpolation = "linear")
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 0.4, time = 4, cmt = "central", evid = 6) |>
+      et(.o)
+    .leCheck(.cv, .mk(.ev), .leNlP, "multiply f(cov)", methods = .ms, covsInterpolation = "linear")
+  })
 })

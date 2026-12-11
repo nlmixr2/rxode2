@@ -58,7 +58,10 @@ static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
 // the landing time does).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; double t = 0.0;
+                   double amtFt = 0.0;   // d(F amt)/dt at the landing time (a covariate f() reads moves in time)
                    rxAdjVec xm, xp, ir; };
+// d(F amt)/dt of a dose landing at t (lsoda_adjoint.cpp), the same term liblsodaadj adds to the lag
+double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt, double t, double *y);
 
 // Per-event steady-state sensitivities dY_ss/dp (nBase x np each, empty when unavailable).
 typedef std::vector<rxAdjVec, rxAdjAlloc<rxAdjVec> > rk4sSsMats;
@@ -330,6 +333,10 @@ static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<
     double sc = 0.0;                          // lambda^T F_X[:,c]
     for (int i = 0; i < nBase; ++i) sc += lamR[i] * fx0[i * nBase + d.cmt];
     for (int p = 0; p < np; ++p) muR[p] += -d.amtF * dlag[d.cmt * np + p] * sc;
+  }
+  if (d.amtFt != 0.0 && d.cmt >= 0 && d.cmt < nBase) {   // the landed value F*amt moves with the lag too
+    const double sc = (d.type == 6 ? d.pre : 1.0) * d.amtFt * lamR[d.cmt];
+    for (int p = 0; p < np; ++p) muR[p] += dlag[d.cmt * np + p] * sc;
   }
 }
 
@@ -9651,6 +9658,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           rxAdjAssign(_dq.xm, _lagXm.data(), _lagXm.data() + op->adjNbase);
           rxAdjAssign(_dq.xp, yp, yp + op->adjNbase);
           rxAdjAssign(_dq.ir, ind->InfusionRate, ind->InfusionRate + op->adjNbase);
+          if ((_dq.type == 0 || _dq.type == 5 || _dq.type == 6) && op->adjDfOff >= 0 && op->ncov > 0)
+            _dq.amtFt = lsAdjDoseAmtFt(rx, ind, _dq.ni, _dq.cmt, _dq.type == 0 ? _dq.amt : _dq.raw, xout, yp);
         }
       }
       if (!_isEvid3 && _hEvid1) {
