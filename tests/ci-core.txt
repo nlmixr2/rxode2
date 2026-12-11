@@ -8,6 +8,8 @@ basic
 parsing
 rxs
 codegen-md5
+# initial conditions must not write cmt()-only compartments (silent state corruption)
+codegen-inis-extra-cmt
 fullopt-slice
 # solving
 solver-basic
