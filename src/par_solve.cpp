@@ -10667,6 +10667,16 @@ static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dy
   RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
 }
 
+// Is this callback a peer model's rather than the installed model's?
+static inline bool rxIsPeerDydt(t_dydt c_dydt) {
+  return c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global;
+}
+
+static inline bool rxIsPeerDydtLsoda(t_dydt_lsoda_dum dydt_lsoda) {
+  return dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
+    dydt_lsoda != dydt_lsoda_dum_global;
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
@@ -10683,9 +10693,8 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
-  bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
-  bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-                dydt_lsoda != dydt_lsoda_dum_global);
+  bool swapD = rxIsPeerDydt(c_dydt);
+  bool swapL = rxIsPeerDydtLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
