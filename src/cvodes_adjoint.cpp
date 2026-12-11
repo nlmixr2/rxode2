@@ -615,9 +615,18 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
               evJumps.push_back({xout, _cmt, 11, 0.0, seq, -1, 0.0, 0.0});
             } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal
-              if (op->adjDfOff >= 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
               double _raw = getDoseIndex(ind, ind->idx);
               double _a = (_whI == EVIDF_MULT) ? getAmt(ind, ind->id, _cmt, _raw, xout, yp) : 0.0;
+              if (op->adjDfOff >= 0 || op->adjDlagOff >= 0) {
+                _yOff = (int)evY.size();
+                rxAdjResize(evY, evY.size() + (op->adjDlagOff >= 0 ? 2 : 1) * nBase);
+              }
+              if (op->adjDlagOff >= 0) {   // g'(x-) F(x-): the replaced row 0, the multiplied row times a
+                _dfOff = _yOff + nBase;
+                cvB_rhs(&fu, xout, yp, fu.DADT.data());
+                std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, evY.begin() + _dfOff);
+                evY[_dfOff + _cmt] *= _a;
+              }
               evJumps.push_back({xout, _cmt, _whI == EVIDF_MULT ? 6 : 5, _a, seq, _yOff, _raw, yp[_cmt]});
             } else if (_whI == 0 && _wh0 != EVID0_PHANTOM && bolusDuals) {   // a phantom dose is not applied
               // additive bolus: record the (lagged) dose time and raw amount so the
@@ -763,6 +772,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
   };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);
+  // a record whose landing time moves with a modeled alag() of c:
+  // mu += -dlag_c/dtheta * lambda^T (F(x+) - g'(x-) F(x-)), g the record's state map
+  auto cvLagTerm = [&](N_Vector Bv, const double *dlag, const double *g, int c) {
+    double sc = 0.0;
+    for (int ii = 0; ii < nBase; ++ii) sc += NV_Ith_S(Bv, ii) * g[ii];
+    for (int p = 0; p < np; ++p) NV_Ith_S(Bv, nBase + p) += -dlag[c * np + p] * sc;
+  };
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
   for (size_t w = 0; w < infusRec.size(); ++w) {
     const cvInfus &F = infusRec[w];
@@ -882,15 +898,18 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           // value v = F*raw: mu += lambda_c * dv/dtheta (raw*dF/dtheta, times
           // y_c- for a multiply), then lambda_c := 0 or *= F*raw
           const cvEvent &ev = evJumps[segEv[s]];
-          if (op->adjDfOff >= 0 && ev.y >= 0) {
+          if ((op->adjDfOff >= 0 || op->adjDlagOff >= 0) && ev.y >= 0) {
             double *yq = bu.yq.data(), *A = bu.A.data();
             std::copy(evY.begin() + ev.y, evY.begin() + ev.y + nBase, yq);
             for (int ii = 0; ii < eff; ++ii) A[ii] = 0.0;
             for (int ii = 0; ii < nBase; ++ii) A[ii] = yq[ii];
             calc_lhs(cSub, (double)te, A, ind->lhs);
-            const double *dFp = &ind->lhs[op->adjDfOff];
-            double sc = (ty == 6 ? ev.pre : 1.0) * ev.raw * NV_Ith_S(B, c);
-            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += sc * dFp[c * np + p];
+            if (op->adjDfOff >= 0) {
+              const double *dFp = &ind->lhs[op->adjDfOff];
+              double sc = (ty == 6 ? ev.pre : 1.0) * ev.raw * NV_Ith_S(B, c);
+              for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += sc * dFp[c * np + p];
+            }
+            if (op->adjDlagOff >= 0) cvLagTerm(B, &ind->lhs[op->adjDlagOff], &evY[ev.y + nBase], c);
           }
           if (ty == 5) NV_Ith_S(B, c) = 0.0;
           else NV_Ith_S(B, c) *= ev.factor;
@@ -909,13 +928,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             double lc = NV_Ith_S(B, c);
             for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += ev.factor * dFp[c * np + p] * lc;
           }
-          if (op->adjDlagOff >= 0) {
-            const double *dlag = &ind->lhs[op->adjDlagOff];
-            const double *dF = &evY[ev.y + nBase];
-            double sc = 0.0;
-            for (int ii = 0; ii < nBase; ++ii) sc += NV_Ith_S(B, ii) * dF[ii];
-            for (int p = 0; p < np; ++p) NV_Ith_S(B, nBase + p) += -dlag[c * np + p] * sc;
-          }
+          if (op->adjDlagOff >= 0) cvLagTerm(B, &ind->lhs[op->adjDlagOff], &evY[ev.y + nBase], c);
         } else if (ty == 9) {                                          // lagged rate change
           // mu += -dR * dlag_c/dtheta * lambda_c (factor = dR)
           double *yq = bu.yq.data(), *A = bu.A.data();

@@ -42,6 +42,15 @@ static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after e
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
+// the base state just before each dose record (by sorted position) when a modeled alag()
+// moves it: the lag term needs f(x-) at the landing time, and a replace has lost x-
+static thread_local std::vector<std::vector<double> > abAdjPre;
+
+static inline void abAdjSavePre(rx_solving_options *op, rx_solving_options_ind *ind, int i, const double *yp) {
+  if (!abAdjActive || op->adjDlagOff < 0 || !isDose(getEvid(ind, ind->ix[i]))) return;
+  if ((int)abAdjPre.size() <= i) rxMemResize(adjointSweep, abAdjPre, i + 1);
+  rxMemAssign(adjointSweep, abAdjPre[i], yp, yp + op->adjNbase);
+}
 
 // Direct Adams-Bashforth implementation using manual history management.
 // Boost's adams_bashforth<N> has accuracy issues with zero_copy_state aliasing.
@@ -276,6 +285,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     if (!localBadSolve){
       ind->idx = i;
+      abAdjSavePre(op, ind, i, yp);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){

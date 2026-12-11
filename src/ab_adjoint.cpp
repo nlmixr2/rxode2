@@ -20,6 +20,35 @@
 // sets the costate of its compartment to 0.
 #ifdef IN_PAR_SOLVE
 
+// The state after each of the events at one time is the state before the next, the last one's is yPost
+// (a record without a recorded state before it leaves its xm and the previous event's xp empty).
+template <class Ev> static void abLinkPost(std::vector<Ev> &ev, const double *yPost, int nBase) {
+  for (size_t e = 0; e < ev.size(); ++e) {
+    if (e + 1 < ev.size()) ev[e].xp = ev[e + 1].xm;
+    else if (!ev[e].xm.empty()) rxMemAssign(adjointSweep, ev[e].xp, yPost, yPost + nBase);
+  }
+}
+
+// The landing-time term of a record whose time moves with a modeled alag() (as rk4sLagJump):
+// mu += dlag/dp[c] * lambda+^T (g'(x-) f(x-) - f(x+)), g' = I for a bolus, the replaced row 0 for
+// a replace and the factor on that row for a multiply.  false: x- or x+ was not recorded.
+template <class FE, class DL>
+static bool abLagTerm(const std::vector<double> &xm, const std::vector<double> &xp, int type, int cmt,
+                      double factor, double t, const double *cost, double *muP, int nBase, int np,
+                      FE fE, DL dlagOf, int eff) {
+  if (xm.empty() || xp.empty()) return false;
+  std::vector<double> fm(eff, 0.0), fpl(eff, 0.0);
+  fE(t, xm.data(), fm); fE(t, xp.data(), fpl);
+  if (type == 5) fm[cmt] = 0.0;
+  else if (type == 6) fm[cmt] *= factor;
+  double sc = 0.0;
+  for (int b = 0; b < nBase; ++b) sc += cost[b] * (fm[b] - fpl[b]);
+  const double *dlag = dlagOf();
+  if (dlag == NULL) return false;
+  for (int p = 0; p < np; ++p) muP[p] += dlag[cmt * np + p] * sc;
+  return true;
+}
+
 extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, int *neqUnused,
                              t_dydt c_dydt, t_update_inis u_inis) {
   rxAdjArenaScope _adjArena(op->cores);   // this subject's backward work (src/rxAdjArena.h)
@@ -30,7 +59,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   int fxOff = op->adjFxOff, fpOff = op->adjFpOff, sensOff = op->adjSensOff;
 
   // ---- forward: run the ordinary AB solve, recording each call's steps -----------
-  abAdjSteps.clear(); abAdjCalls.clear(); abAdjRecCx.clear(); abAdjNbase = nBase;
+  abAdjSteps.clear(); abAdjCalls.clear(); abAdjRecCx.clear(); abAdjPre.clear(); abAdjNbase = nBase;
   rxAdjRecCtx cx;   // the record state of each call; initialized once iniSubject() has set ind up
   abAdjActive = true; abAdjCx = &cx;
   int neqF[2]; neqF[0] = op->neq; neqF[1] = 0;
@@ -48,12 +77,14 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   // alag duals, raw amt in factor and F*amt in amtF) | 3 reset (->0) | 5
   // replace[c] (->0) | 6 multiply[c] (*=factor = F*raw).  A replace or multiply
   // keeps its raw value in raw and a multiply its pre-event y[c] in pre.
-  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; };
+  // xm: the base state just before the record (modeled alag() only: the lag term reads f(x-))
+  struct abJump { int type, cmt; double factor, amtF = 0.0, raw = 0.0, pre = 0.0; std::vector<double> xm, xp; };
   // the events at time t among the first `upTo` records (a reset only when it
   // follows a solved interval, `reset`); yPost is the base state after them
   auto abEventsAt = [&](double t, int upTo, bool reset, const double *yPost) {
     std::vector<abJump> ev;
     for (int i = 0; i < upTo; ++i) {
+      size_t nev = ev.size();
       int e = getEvid(ind, ind->ix[i]);
       if (isObs(e)) continue;
       if (fabs(ind->timeThread[ind->ix[i]] - t) > 1e-9) continue;
@@ -80,7 +111,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         _j.amtF = getAmt(ind, ind->id, _cmt, _amt, t, _y.data());
         ev.push_back(_j);
       }
+      if (ev.size() > nev && i < (int)abAdjPre.size()) ev.back().xm = abAdjPre[i];
     }
+    abLinkPost(ev, yPost, nBase);
     rxAdjJumpPre(ev, yPost, nBase);
     return ev;
   };
@@ -164,6 +197,13 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
   rxAdjVec dx0V;                                    // parameter-dependent initial conditions
   rk4sIniDx0(op, ind, cSub, abAdjCalls[0].t0, eff, nBase, np, dx0V);
   const double *dx0P = dx0V.empty() ? NULL : dx0V.data();
+  // the landing-time term of an event whose time moves with a modeled alag() (abLagTerm)
+  auto abLagT = [&](const abJump &E, double t, const double *cost, double *muP) {
+    return abLagTerm(E.xm, E.xp, E.type, E.cmt, E.factor, t, cost, muP, nBase, np,
+                     [&](double tt, const double *y, std::vector<double> &o) { fEval(tt, y, o); },
+                     [&]() { const double *fx, *fp; abEval(t, E.xp.data(), &fx, &fp);
+                             return op->adjDlagOff >= 0 ? &lhs[op->adjDlagOff] : (const double *)NULL; }, eff);
+  };
   // the events `ev` at time t, last first: a bolus adds its modeled-F dual
   // mu += amt*dF/dp*lam and alag transversality mu += -F*amt*dlag/dp*(lam^T
   // F_X[:,c]) with F_X at the post-event state yPost; reset adds the
@@ -179,8 +219,8 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           const double *dF = &lhs[op->adjDfOff];
           for (int p = 0; p < np; ++p) muP[p] += E.factor * dF[E.cmt * np + p] * cost[E.cmt];
         }
-        if (op->adjDlagOff >= 0) {
-          const double *dlag = &lhs[op->adjDlagOff];
+        if (op->adjDlagOff >= 0 && !abLagT(E, t, cost, muP)) {
+          const double *dlag = &lhs[op->adjDlagOff];   // no x-: exact for a linear f only
           double sc = 0.0;
           for (int b = 0; b < nBase; ++b) sc += cost[b] * fx[b * nBase + E.cmt];
           for (int p = 0; p < np; ++p) muP[p] += -E.amtF * dlag[E.cmt * np + p] * sc;
@@ -193,6 +233,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         rk4sAddIni(dx0P, cost, muP, nBase, np);
         for (int b = 0; b < nBase; ++b) cost[b] = 0.0;
       } else if (E.type == 5 || E.type == 6) {
+        abLagT(E, t, cost, muP);   // costate of x+, before it is cut or scaled
         // value v = F*raw: mu += cost[c] * dv/dp (raw*dF/dp, times y[c]- for a multiply)
         if (op->adjDfOff >= 0) {
           std::vector<double> _y(yPost, yPost + nBase);
