@@ -21,7 +21,58 @@ rxTest({
   )
   .leTwoP <- c(Vm = 8, Km = 5, k12 = 0.3, k21 = 0.2, tlag = log(0.7))
 
-  .leCheck <- function(txt, ev, p, label, methods = c("liblsodaadj", "dop853s", "ros4s"), tol = 1e-5, ...) {
+  # Every driver of the one-step engines builds the lag term with the same helper
+  # (rk4sLagDf / rk4sLagJump): explicit, composite, Rosenbrock and implicit
+  # Runge-Kutta.  .leCore runs every case; .leAll adds the other methods of each
+  # family on the cases marked `all`.  The first-order methods and the fixed-step
+  # ones (rk4s, eulers, ...) need a small hmin.
+  .leCore <- c("liblsodaadj", "dop853s", "ros4s", "rk4s", "radauiia5s", "dop853s+ros4s", "rk4s+ros4s")
+  .leAll <- c(
+    .leCore,
+    "midpoints",
+    "heuns",
+    "dop5s",
+    "ck54s",
+    "bs32s",
+    "vern65s",
+    "vern76s",
+    "dop87s",
+    "f78s",
+    "rk3s",
+    "rk43s",
+    "dop54s",
+    "vern98s",
+    "c108s",
+    "o129s",
+    "pp54s",
+    "dp65s",
+    "v78s",
+    "dp85s",
+    "s98s",
+    "tmy7s",
+    "tmy7sadj",
+    "ros43s",
+    "ros6s",
+    "gauss6s",
+    "geng5s",
+    "sdirk43s",
+    "iiic6s",
+    "dop5s+ros4s",
+    "dop853s+radauiia5s",
+    "eulers",
+    "backwardEulers"
+  )
+  .leHmin <- function(m) {
+    if (m %in% c("eulers", "backwardEulers")) {
+      1e-5
+    } else if (m %in% c("rk4s", "midpoints", "heuns", "rk3s", "rk4s+ros4s")) {
+      1e-3
+    } else {
+      0
+    }
+  }
+
+  .leCheck <- function(txt, ev, p, label, methods = .leCore, tol = 1e-5, ...) {
     .fd <- .adjFd(txt, ev, p, ...)
     for (.meth in methods) {
       .a <- rxSolveAdjointRk4(
@@ -32,6 +83,7 @@ rxTest({
         method = .meth,
         atol = 1e-12,
         rtol = 1e-12,
+        hmin = .leHmin(.meth),
         ...
       )
       for (.cn in names(.fd)) {
@@ -50,8 +102,8 @@ rxTest({
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 30, time = 4, cmt = "central", evid = 5) |>
       et(.obs)
-    .leCheck(.leNl, .ev, .leNlP, "replace nonlinear")
-    .leCheck(.leLin, .ev, .leLinP, "replace linear")
+    .leCheck(.leNl, .ev, .leNlP, "replace nonlinear", methods = .leAll)
+    .leCheck(.leLin, .ev, .leLinP, "replace linear", methods = .leAll)
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 30, time = 4, cmt = "central", evid = 5) |>
       et(amt = 50, time = 4, cmt = "periph") |>
@@ -63,13 +115,13 @@ rxTest({
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 0.4, time = 4, cmt = "central", evid = 6) |>
       et(.obs)
-    .leCheck(.leNl, .ev, .leNlP, "multiply nonlinear")
+    .leCheck(.leNl, .ev, .leNlP, "multiply nonlinear", methods = .leAll)
     .leCheck(.leLin, .ev, .leLinP, "multiply linear")
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 60, cmt = "periph") |>
       et(amt = 0.4, time = 4, cmt = "central", evid = 6) |>
       et(.obs)
-    .leCheck(.leTwo, .ev, .leTwoP, "multiply two compartments")
+    .leCheck(.leTwo, .ev, .leTwoP, "multiply two compartments", methods = .leAll)
   })
 
   test_that("two lagged boluses landing together match central differences", {
@@ -77,7 +129,7 @@ rxTest({
       et(amt = 50, cmt = "central") |>
       et(.obs)
     .leCheck(.leNl, .ev, .leNlP, "same cmt nonlinear")
-    .leCheck(.leLin, .ev, .leLinP, "same cmt linear")
+    .leCheck(.leLin, .ev, .leLinP, "same cmt linear", methods = .leAll)
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 60, cmt = "periph") |>
       et(.obs)
@@ -89,7 +141,7 @@ rxTest({
       et(amt = 40, time = 4, cmt = "central") |>
       et(amt = 30, time = 4, cmt = "central", evid = 5) |>
       et(.obs)
-    .leCheck(.leNl, .ev, .leNlP, "bolus then replace nonlinear")
+    .leCheck(.leNl, .ev, .leNlP, "bolus then replace nonlinear", methods = .leAll)
     .leCheck(.leLin, .ev, .leLinP, "bolus then replace linear")
     .ev <- et(amt = 100, cmt = "central") |>
       et(amt = 40, time = 4, cmt = "central") |>
