@@ -14,7 +14,7 @@ rxTest({
     }))
     .p <- rxPrune(m)
     expect_false(any(grepl("%%(", .p, fixed = TRUE)))
-    expect_equal(.p, paste("fl=0", "fl=((t%%24)>12)*(1)+(1-(((t%%24)>12)))*(fl)", "d/dt(A)=-ka*A*(1+fl)", sep = "\n"))
+    expect_equal(.p, paste("fl=0", "fl=ifelse(((t%%24)>12), 1, fl)", "d/dt(A)=-ka*A*(1+fl)", sep = "\n"))
     # the whole point: the pruned model is still rxode2
     expect_error(rxGetModel(paste(.p, collapse = "\n")), NA)
   })
