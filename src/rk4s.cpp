@@ -53,11 +53,12 @@ static inline void rxAdjCalcLhs(int cSub, double t, double *A, double *lhs) {
 // ni: newind as the forward pass saw it at the dose's record (1 at the subject's
 // first record, else 2).
 // ss2: an ss = 2 dose's (type 10) index into the subject's ss = 2 events.
-// t, xm, xp: the event's time and the base state before and after it, kept with a modeled
-// alag() for the lag term (the state does not move with the lag, the landing time does).
+// t, xm, xp, ir: the event's time, the base state before and after it and the infusion rates
+// after it, kept with a modeled alag() for the lag term (the state does not move with the lag,
+// the landing time does).
 struct rk4s_dose { size_t step; int cmt; double amt; int type; double amtF = 0.0;
                    double raw = 0.0, pre = 0.0; int ni = 2; int ss2 = -1; double t = 0.0;
-                   rxAdjVec xm, xp; };
+                   rxAdjVec xm, xp, ir; };
 
 // Per-event steady-state sensitivities dY_ss/dp (nBase x np each, empty when unavailable).
 typedef std::vector<rxAdjVec, rxAdjAlloc<rxAdjVec> > rk4sSsMats;
@@ -420,14 +421,21 @@ static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
 
 // The solved model's dydt (set around rk4s_backward_fill) for the lag transversality.
 static thread_local t_dydt _rxAdjLagDydt = NULL;
-// base rows of the model's f at (t, z) (other states 0)
+// base rows of the model's f at (t, z) (other states 0), with the infusion rates ir (nb of
+// them; the live ones when NULL)
 static void rk4sModelF(rx_solving_options_ind *ind, int cSub, int eff, int nb, double t, const double *z,
-                       double *out, rxAdjVec &y, rxAdjVec &dy) {
+                       double *out, rxAdjVec &y, rxAdjVec &dy, const double *ir = NULL) {
   rxAdjAssign(y, (size_t)eff, 0.0); rxAdjAssign(dy, (size_t)eff, 0.0);
   for (int c = 0; c < nb; ++c) y[c] = z[c];
+  std::vector<double> irLive;
+  if (ir != NULL) {
+    irLive = std::vector<double>(ind->InfusionRate, ind->InfusionRate + nb);
+    std::copy(ir, ir + nb, ind->InfusionRate);
+  }
   int evSave = ind->_atEventTime, neqA[2] = {eff, cSub};
   _rxAdjLagDydt(neqA, t, y.data(), dy.data());
   ind->_atEventTime = evSave;
+  if (ir != NULL) std::copy(irLive.begin(), irLive.end(), ind->InfusionRate);
   for (int c = 0; c < nb; ++c) out[c] = dy[c];
 }
 // whether a modeled alag() moves a bolus/replace/multiply record's landing time
@@ -452,8 +460,9 @@ static rxAdjVec rk4sLagDf(rx_solving_options_ind *ind, int cSub, int eff, int nB
   for (size_t di = 0; di < doses.size(); ++di) {
     const rk4s_dose &d = doses[di];
     if (!rk4sLagMoves(d, nBase, np, dlag)) continue;
-    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xp.data(), fp.data(), y, dy);
-    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy);
+    const double *ir = (int)d.ir.size() == nBase ? d.ir.data() : NULL;
+    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xp.data(), fp.data(), y, dy, ir);
+    rk4sModelF(ind, cSub, eff, nBase, d.t, d.xm.data(), fm.data(), y, dy, ir);
     if (d.type == 5) fm[d.cmt] = 0.0;
     else if (d.type == 6) fm[d.cmt] *= d.amt;
     for (int c = 0; c < nBase; ++c) r[di * nBase + c] = fm[c] - fp[c];
@@ -9639,6 +9648,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _dq.t = xout;
           rxAdjAssign(_dq.xm, _lagXm.data(), _lagXm.data() + op->adjNbase);
           rxAdjAssign(_dq.xp, yp, yp + op->adjNbase);
+          rxAdjAssign(_dq.ir, ind->InfusionRate, ind->InfusionRate + op->adjNbase);
         }
       }
       if (!_isEvid3 && _hEvid1) {

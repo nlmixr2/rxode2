@@ -586,7 +586,7 @@
 
 ## Bug fixes
 
-- The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after.
+- The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after and the infusion rates running then (`liblsodaadj` also adds the time derivative of a replace or multiply value whose `f()` reads a moving covariate).
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).

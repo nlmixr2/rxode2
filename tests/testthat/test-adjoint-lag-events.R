@@ -21,8 +21,8 @@ rxTest({
   )
   .leTwoP <- c(Vm = 8, Km = 5, k12 = 0.3, k21 = 0.2, tlag = log(0.7))
 
-  .leCheck <- function(txt, ev, p, label, methods = c("liblsodaadj", "dop853s", "ros4s"), tol = 1e-5) {
-    .fd <- .adjFd(txt, ev, p)
+  .leCheck <- function(txt, ev, p, label, methods = c("liblsodaadj", "dop853s", "ros4s"), tol = 1e-5, ...) {
+    .fd <- .adjFd(txt, ev, p, ...)
     for (.meth in methods) {
       .a <- rxSolveAdjointRk4(
         txt,
@@ -31,7 +31,8 @@ rxTest({
         calcSens = names(p),
         method = .meth,
         atol = 1e-12,
-        rtol = 1e-12
+        rtol = 1e-12,
+        ...
       )
       for (.cn in names(.fd)) {
         expect_lt(
@@ -95,5 +96,38 @@ rxTest({
       et(amt = 0.4, time = 4, cmt = "central", evid = 6) |>
       et(.obs)
     .leCheck(.leNl, .ev, .leNlP, "bolus then multiply nonlinear")
+  })
+
+  test_that("a lagged replace or multiply during an infusion matches central differences", {
+    # f at the landing time includes the infusion running then
+    .ev <- et(amt = 100, rate = 20, cmt = "central") |>
+      et(amt = 0.4, time = 2, cmt = "central", evid = 6) |>
+      et(.obs)
+    .leCheck(.leNl, .ev, .leNlP, "multiply during infusion")
+    .ev <- et(amt = 100, rate = 20, cmt = "central") |>
+      et(amt = 30, time = 2, cmt = "central", evid = 5) |>
+      et(.obs)
+    .leCheck(.leNl, .ev, .leNlP, "replace during infusion")
+  })
+
+  test_that("a lagged replace or multiply whose f() reads a moving covariate matches central differences", {
+    # the value lands where f() reads the linearly interpolated covariate
+    .cv <- paste(.leNl, "f(central) <- fb*(1+0.1*WT)", sep = "\n")
+    .cvP <- c(.leNlP, fb = 0.9)
+    .mk <- function(ev) {
+      .d <- as.data.frame(ev)
+      .d$id <- 1
+      .d$WT <- .d$time
+      .d
+    }
+    .o <- c(.obs, 3.9, 4.1, 4.5)
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 30, time = 4, cmt = "central", evid = 5) |>
+      et(.o)
+    .leCheck(.cv, .mk(.ev), .cvP, "replace f(cov)", methods = "liblsodaadj", covsInterpolation = "linear")
+    .ev <- et(amt = 100, cmt = "central") |>
+      et(amt = 0.4, time = 4, cmt = "central", evid = 6) |>
+      et(.o)
+    .leCheck(.cv, .mk(.ev), .cvP, "multiply f(cov)", methods = "liblsodaadj", covsInterpolation = "linear")
   })
 })
