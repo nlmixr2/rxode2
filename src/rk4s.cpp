@@ -318,7 +318,7 @@ static inline void rk4sIniOnlyFill(rx_solving_options *op, rx_solving_options_in
   }
 }
 
-// Modeled-lag transversality of bolus di (see rk4sApplyEventJumps).
+// Modeled-lag transversality of dose-like record di (see rk4sApplyEventJumps).
 static inline void rk4sLagJump(size_t di, const rk4s_dose &d, const std::vector<double> &lamR,
     std::vector<double> &muR, int nBase, int np, const double *fx0, const double *dlag,
     const double *lagDf) {
@@ -374,8 +374,8 @@ static inline void rk4sMuAddSs2(std::vector<double> &muR, const std::vector<doub
 // or NULL; dlag = d(lag)/dtheta block (c*np+p) or NULL.  When a bolus into cmt c has
 // a modeled lag, the dose time t_d+lag(theta) shifts with theta, adding the
 // transversality  mu += -F*amt * dlag[c][p] * (lambda^T F_X[:,c]), exact only for a
-// linear f.  With lagDf (row di = f(x-) - f(x+) at dose di, NaN when unavailable) the
-// exact mu += dlag[c][p] * lambda^T (f- - f+) is used instead.
+// linear f.  With lagDf (row di = g'(x-) f(x-) - f(x+) at bolus, replace or multiply di,
+// NaN when unavailable) the exact mu += dlag[c][p] * lambda^T lagDf[di] is used instead.
 static inline void rk4sApplyEventJumps(size_t n, std::vector<double> &lamR,
     std::vector<double> &muR, const std::vector<rk4s_dose> &doses,
     const rk4s_doseBlocks &db, int nBase, int np,
