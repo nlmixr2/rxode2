@@ -802,6 +802,14 @@ static inline int linCmtEmitA(const char *line, int callOnly) {
   return 1;
 }
 
+// line i of dydt (sbPm) or calc_jac (sbPmDt) with the amounts at t after its
+// linCmtA(); 0 when show_ode is neither or the line has no linCmtA()
+static int linCmtEmitLine(int show_ode, int i) {
+  if (show_ode == ode_dydt) return linCmtEmitA(sbPm.line[i], 0);
+  if (show_ode == ode_jac) return linCmtEmitA(sbPmDt.line[i], 0);
+  return 0;
+}
+
 // The sbPm line of the linCmtA() statement that is read by the generated dydt
 // ahead of its own position: returns its index T, sets *at to the first
 // top-level statement (a subject-level unit start, so outside any if/else and
@@ -895,7 +903,7 @@ static int linCmtCallLine(int i) {
 
 static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   *at = *firstRead = -1;
-  if (!linCmtMixedModel()) return -1;
+  if ((show_ode != ode_dydt && show_ode != ode_jac) || !linCmtMixedModel()) return -1;
   int T = -1;
   for (int i = 0; i < sbPm.n; i++) {
     if (linCmtCallLine(i)) { T = i; break; }
@@ -908,7 +916,10 @@ static int linCmtHoistPlan(int *at, int *firstRead, int show_ode) {
   if (!linCmtTopLevel(T) || at0 > linCmtTopStart(fr)) {
     // keep the amounts at the start of the interval there, as before (calc_jac
     // repeats dydt's warning)
-    if (show_ode == ode_dydt) Rf_warningcall(R_NilValue, _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated (its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
+    if (show_ode == ode_dydt) Rf_warningcall(R_NilValue,
+      _("a linCmt() amount is used in '%s' above the linCmt() line, where linCmt() cannot be evaluated "
+        "(its arguments are assigned below it, or the linCmt() line is inside if/else), so it is the "
+        "amount at the start of the integration interval; move the linCmt() line up"), sbPm.line[fr]);
     return -1;
   }
   *at = at0;
@@ -1328,7 +1339,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
          !ode_is_es_dcode(show_ode))){
       cslForFunction(show_ode);
       int _hoistAt = -1, _hoistFr = -1, _hoistT = -1;
-      if (show_ode == ode_dydt || show_ode == ode_jac) _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
+      _hoistT = linCmtHoistPlan(&_hoistAt, &_hoistFr, show_ode);
       _scGroupBreak = (_hoistT >= 0) ? _hoistAt : -1;
       for (i = 0; i < sbPm.n; i++){
         // values computed once per subject (codegenSubjConst.h)
@@ -1359,8 +1370,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
           if ((tb.isMexp || (show_ode != ode_mexp && show_ode != ode_indLinVec)) &&
               show_ode != ode_fbio && show_ode != ode_lag &&
               show_ode != ode_rate && show_ode != ode_dur && show_ode != ode_past){
-            if (!((show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)) ||
-                  (show_ode == ode_jac && linCmtEmitA(sbPmDt.line[i], 0))))
+            if (!linCmtEmitLine(show_ode, i))
               sAppend(&sbOut,"  %s",
                       (show_ode == ode_dydt || show_ode == ode_mexp || show_ode == ode_indLinVec) ?
                       sbPm.line[i] : sbPmDt.line[i]);
@@ -1436,8 +1446,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
               show_ode != ode_past &&
               show_ode !=10 && show_ode != ode_indLinVec){
             // a d/dt() calling linCmt(): the amounts at t after it, as for TLIN
-            if (!((show_ode == ode_dydt && linCmtEmitA(sbPm.line[i], 0)) ||
-                  (show_ode == ode_jac && linCmtEmitA(sbPmDt.line[i], 0))))
+            if (!linCmtEmitLine(show_ode, i))
               sAppend(&sbOut, "  %s", show_ode == ode_dydt ? sbPm.line[i] : sbPmDt.line[i]);
           }
           break;
