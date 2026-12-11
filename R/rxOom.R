@@ -765,8 +765,16 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     # Resolve the backend in the parent (where the rxode2.oom.backend option
     # lives) and forward it to the daemons: the option for faithful propagation,
     # and the already-resolved write decision.
+    .modelObj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object, envir = .envir)
+    .udf <- .rxOomUdfForward(.modelObj, .envir)
+    if (isTRUE(attr(.udf, "recompile"))) {
+      # a C user function now replaces an R one, which a serial solve
+      # recompiles for
+      .modelObj <- rxode2(.modelObj)
+      .udf <- .rxOomUdfForward(.modelObj, .envir)
+    }
     .common <- list(
-      .modelObj = if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object),
+      .modelObj = .modelObj,
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
       .simetaOmega = .simetaOmega,
@@ -775,13 +783,18 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       .useArrowWrite = .rxOomHasArrow(),
       .h = .rxOomDaemonHelpers()
     )
-    .res <- .rxOomMiraiRun(.nChunks, .nDaemons, function(.i) {
-      .in <- .chunkInputs(.i)
-      c(
-        .common,
-        list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
-      )
-    })
+    .res <- .rxOomMiraiRun(
+      .nChunks,
+      .nDaemons,
+      function(.i) {
+        .in <- .chunkInputs(.i)
+        c(
+          .common,
+          list(.chunkEv = .in$events, .chunkIds = .in$ids, .chunkParams = .in$params, .chunkSigma = .in$sigma)
+        )
+      },
+      udf = .udf
+    )
     .outFiles <- vapply(.res, function(.r) .r$file, character(1))
     .paramFiles <- vapply(
       .res,
@@ -950,9 +963,16 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     on.exit(.h$clearOmega(), add = TRUE)
   }
   .ctl <- .h$daemonCtl(.fwdCtlArgs)
+  # look R user functions up first where the parent registered them, as the
+  # serial solve does from the caller, not from this frame's search path
+  .udfEnvir <- .h$udfEnvir(.modelObj)
   .result <- do.call(
     rxSolve,
-    c(list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits), .ctl$args)
+    c(
+      list(object = .modelObj, params = .chunkParams, events = .chunkEv, inits = .inits),
+      if (is.environment(.udfEnvir)) list(envir = .udfEnvir),
+      .ctl$args
+    )
   )
   .df <- .h$chunkDf(.result, .chunkIds)
   # written to the parent's tempdir: a daemon's own is removed when it shuts down
@@ -976,8 +996,142 @@ rxMemSummary.rxEtFile <- function(x, ...) {
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
     paramsIds = .rxOomParamsIds,
-    write = .rxOomWriteChunk
+    write = .rxOomWriteChunk,
+    udfEnvir = .rxOomDaemonUdfEnvir
   )
+}
+
+# A model's R user functions, to register in each daemon: the functions a
+# serial solve calls, found the way it finds them (.udfEnvSetUdf() then
+# .setupUdf(), in the solve's scope -- which also stops here, as a serial solve
+# would, when one is missing).  The compiled model names the environments they
+# are looked up in by address or model key (its `udf`), which mean nothing in
+# another process, and the global environment serializes as a reference rather
+# than its contents, so every key gets one new environment holding just these
+# functions.  Each function still carries its own enclosing environment.  NULL
+# for a model without R user functions.
+.rxOomUdfForward <- function(modelObj, envir) {
+  .udf <- rxModelVars(modelObj)$udf
+  if (length(.udf) == 0L || !anyNA(.udf)) {
+    return(NULL)
+  }
+  .udfEnvLocal(envir)
+  .udfEnvSetUdf(.udf)
+  if (isTRUE(.setupUdf(.udf))) {
+    return(structure(list(), recompile = TRUE))
+  }
+  .funs <- names(.udf)[!is.na(.udf)]
+  # .setupUdf() pins every one of them or stops, so a gap here is a bug, and
+  # sending fewer functions would only move the failure into a daemon
+  .missing <- setdiff(.funs, names(.udfEnv$funObj))
+  if (length(.missing) > 0L) {
+    stop(
+      sprintf("R user functions were not set up for the mirai daemons: %s", paste(.missing, collapse = ", ")),
+      call. = FALSE
+    )
+  }
+  .found <- .rxOomUdfEnv(.udfEnv$funObj[.funs])
+  .addr <- names(.udf)[is.na(.udf)]
+  .isModel <- startsWith(.addr, "model:")
+  list(
+    env = stats::setNames(rep(list(.found), sum(!.isModel)), .addr[!.isModel]),
+    model = stats::setNames(rep(list(.found), sum(.isModel)), .addr[.isModel])
+  )
+}
+
+# The environment .rxOomUdfForward() sends: the functions, over a copy of
+# each global object a function defined in the global environment names (and
+# so on, for the global functions among them), since the global environment
+# serializes by reference and a daemon's is empty.  Those functions are
+# enclosed in the copy, so they see the globals, not the model's functions.
+.rxOomUdfEnv <- function(funs) {
+  .ge <- globalenv()
+  .glob <- new.env(parent = .ge)
+  .ret <- new.env(parent = .glob)
+  .isGlobalFun <- function(f) {
+    is.function(f) && !is.primitive(f) && identical(environment(f), .ge)
+  }
+  # the names a function uses, less its arguments, which shadow any global
+  .names <- function(f) {
+    setdiff(
+      unique(c(all.names(body(f)), unlist(lapply(formals(f), all.names), use.names = FALSE))),
+      names(formals(f))
+    )
+  }
+  .todo <- character(0)
+  for (.n in names(funs)) {
+    .f <- funs[[.n]]
+    if (.isGlobalFun(.f)) {
+      .todo <- c(.todo, .names(.f))
+      environment(.f) <- .glob
+    }
+    assign(.n, .f, envir = .ret)
+  }
+  .seen <- character(0)
+  while (length(.todo) > 0L) {
+    .n <- .todo[1L]
+    .todo <- .todo[-1L]
+    if (.n %in% .seen) {
+      next
+    }
+    .seen <- c(.seen, .n)
+    if (!exists(.n, envir = .ge, inherits = FALSE)) {
+      next
+    }
+    .v <- get(.n, envir = .ge, inherits = FALSE)
+    if (.isGlobalFun(.v)) {
+      .todo <- c(.todo, .names(.v))
+      environment(.v) <- .glob
+    }
+    assign(.n, .v, envir = .glob)
+  }
+  .ret
+}
+
+# Register .rxOomUdfForward()'s functions in every daemon of the pool, once,
+# before any chunk runs: everywhere() is a synchronization point, and waits for
+# all `nDaemons` to connect.
+.rxOomMiraiUdf <- function(udf, nDaemons) {
+  .expr <- quote(.f(.u))
+  .res <- mirai::everywhere(.expr, .args = list(.f = .rxOomDaemonUdfSet, .u = udf), .min = nDaemons)[]
+  for (.r in .res) {
+    if (inherits(.r, "miraiError") || inherits(.r, "errorValue")) {
+      stop(
+        sprintf(
+          "registering the model's R user functions in a mirai daemon failed: %s",
+          .miraiFailWhy(.r)
+        ),
+        call. = FALSE
+      )
+    }
+  }
+  invisible()
+}
+
+# Register what .rxOomUdfForward() sent under the keys the compiled model names,
+# where the daemon's solve looks them up.  The pool is the solve's own and is
+# shut down after it, so nothing outlives the solve.
+.rxOomDaemonUdfSet <- function(udf) {
+  for (.a in names(udf$env)) {
+    if (is.environment(udf$env[[.a]])) .udfEnv$envList[[.a]] <- udf$env[[.a]]
+  }
+  for (.k in names(udf$model)) {
+    if (is.environment(udf$model[[.k]])) .udfEnv$modelList[[.k]] <- udf$model[[.k]]
+  }
+  invisible()
+}
+
+# The environment .rxOomDaemonUdfSet() registered for one of the model's R
+# user functions, or NULL for a model without any.
+.rxOomDaemonUdfEnvir <- function(modelObj) {
+  .udf <- rxModelVars(modelObj)$udf
+  for (.a in names(.udf)[is.na(.udf)]) {
+    .e <- .udfEnv$envList[[.a]]
+    if (is.environment(.e)) {
+      return(.e)
+    }
+  }
+  NULL
 }
 
 # The parent drew the residuals for the whole solve; hand a daemon its chunk's
@@ -1071,7 +1225,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       sprintf(
         "parallel chunk %d failed in a mirai daemon: %s",
         i,
-        tryCatch(conditionMessage(.r), error = function(e) paste(utils::head(unclass(.r), 1L), collapse = ""))
+        .miraiFailWhy(.r)
       ),
       call. = FALSE
     )
@@ -1082,10 +1236,14 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 # Solve `nChunks` chunks on `nDaemons` mirai daemons and return their results in
 # chunk order.  `chunkArgs(i)` builds chunk i's task arguments when it is
 # submitted, and at most two tasks per daemon are in flight, so neither a daemon
-# nor the parent holds every chunk's inputs.
-.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs) {
+# nor the parent holds every chunk's inputs.  `udf`, from .rxOomUdfForward(), is
+# registered in each daemon once rather than sent with every chunk.
+.rxOomMiraiRun <- function(nChunks, nDaemons, chunkArgs, udf = NULL) {
   mirai::daemons(nDaemons)
   on.exit(mirai::daemons(0), add = TRUE)
+  if (!is.null(udf)) {
+    .rxOomMiraiUdf(udf, nDaemons)
+  }
   .window <- 2L * nDaemons
   .tasks <- vector("list", nChunks)
   .results <- vector("list", nChunks)
