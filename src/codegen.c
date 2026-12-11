@@ -706,12 +706,14 @@ static void cgUserC(void) {
 }
 #include "codegenSubjConst.h"
 
-// A model with linCmt() compartments AND ODE states reads the linCmt amounts as
-// states.  linCmtA() advances them to the time t of this evaluation (into
-// ind->linCmtSave, in the order depot (oral only), central, peripheral1,
-// peripheral2); the state vector holds the amounts at the start of the
-// interval.  So the generated dydt re-reads the amounts from linCmtSave right
-// after the linCmtA() statement, and (hoist) also before the first statement
+// A model with linCmt() compartments AND ODE states reads the linCmt amounts
+// (and, with linCmtB(), their sensitivities) as states.  The row solve --
+// linCmtA(), or linCmtB() with which1 = which2 = -1 -- advances them to the
+// time t of this evaluation (into ind->linCmtSave: the amounts depot (oral
+// only), central, peripheral1, peripheral2, then the sensitivities in the
+// order calcLinCmt() declares them); the state vector holds them at the start
+// of the interval.  So the generated dydt re-reads them from linCmtSave right
+// after the row-solve statement, and (hoist) also before the first statement
 // that reads one when that statement is written above the linCmt() line.
 static const char *linCmtNm[4] = {"depot", "central", "peripheral1", "peripheral2"};
 
@@ -749,30 +751,89 @@ static int linCmtAssigns(const char *line, const char *id) {
   return line[0] == '=' && line[1] != '=';
 }
 
-static int linCmtReadsAmount(const char *line) {
+// whether state `nm` is a linCmtB() sensitivity, rx__sens_<cmt>_BY_<slot>
+static int linCmtIsSensNm(const char *nm) {
+  static const char *slot[7] = {"p1", "v1", "p2", "p3", "p4", "p5", "ka"};
+  if (!tb.linB || strncmp(nm, "rx__sens_", 9) != 0) return 0;
+  nm += 9;
   for (int j = 0; j < 4; j++) {
-    if (linCmtDeIdx(j) >= 0 && linCmtHasTok(line, linCmtNm[j])) return 1;
+    size_t n = strlen(linCmtNm[j]);
+    if (strncmp(nm, linCmtNm[j], n) != 0 || strncmp(nm + n, "_BY_", 4) != 0) continue;
+    for (int k = 0; k < 7; k++) {
+      if (!strcmp(nm + n + 4, slot[k])) return 1;
+    }
+  }
+  return 0;
+}
+
+// the linCmtSave slot of state i (tb.de index), -1 when it is not a linCmt()
+// amount or sensitivity
+static int linCmtSlot(int i) {
+  int nLin = 0, k = -1;
+  for (int j = 0; j < 4; j++) {
+    int d = linCmtDeIdx(j);
+    if (d < 0) continue;
+    if (d == i) k = nLin;
+    nLin++;
+  }
+  if (k >= 0 || !linCmtIsSensNm(tb.de.line[i])) return k;
+  k = nLin;
+  for (int d = 0; d < i; d++) {
+    if (linCmtIsSensNm(tb.de.line[d])) k++;
+  }
+  return k;
+}
+
+static int linCmtReadsAmount(const char *line) {
+  for (int i = 0; i < tb.de.n; i++) {
+    if (linCmtSlot(i) >= 0 && linCmtHasTok(line, tb.de.line[i])) return 1;
   }
   return 0;
 }
 
 static int linCmtMixedModel(void) {
   if (!tb.linCmt) return 0;
-  int nLin = 0;
-  for (int j = 0; j < 4; j++) if (linCmtDeIdx(j) >= 0) nLin++;
-  return tb.de.n > nLin;
+  for (int i = 0; i < tb.de.n; i++) {
+    if (linCmtSlot(i) < 0) return 1;
+  }
+  return 0;
+}
+
+// the row-solve call on `line`: linCmtA(, or linCmtB( with which1 = which2 =
+// -1 (its 7th and 8th arguments); NULL when there is none
+static const char *linCmtSolveCall(const char *line) {
+  if (line == NULL) return NULL;
+  const char *a = strstr(line, "linCmtA(");
+  if (a != NULL) return a;
+  for (a = strstr(line, "linCmtB("); a != NULL; a = strstr(a + 8, "linCmtB(")) {
+    const char *q = a + 8;
+    int depth = 1, arg = 0;
+    while (*q && depth > 0 && arg < 6) {
+      if (*q == '(') depth++;
+      if (*q == ')') depth--;
+      if (*q == ',' && depth == 1) arg++;
+      q++;
+    }
+    if (arg < 6) continue;
+    char *e;
+    long w1 = strtol(q, &e, 10);
+    while (*e == ' ') e++;
+    if (e == q || *e != ',') continue;
+    q = e + 1;
+    long w2 = strtol(q, &e, 10);
+    if (e != q && w1 == -1 && w2 == -1) return a;
+  }
+  return NULL;
 }
 
 static inline void linCmtRefreshAmounts(const char *line) {
-  if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return;
-  int k = 0;
-  for (int j = 0; j < 4; j++) {
-    int i = linCmtDeIdx(j);
-    if (i < 0) continue;
+  if (!linCmtMixedModel() || linCmtSolveCall(line) == NULL) return;
+  for (int i = 0; i < tb.de.n; i++) {
+    int k = linCmtSlot(i);
+    if (k < 0) continue;
     sAppendN(&sbOut, "  ", 2);
     doDot(&sbOut, tb.ss.line[tb.di[i]]);
     sAppend(&sbOut, " = _ind->linCmtSave[%d]*((double)(_ON[__DDT%d__]));\n", k, i);
-    k++;
   }
 }
 
@@ -783,10 +844,10 @@ static inline void linCmtRefreshAmounts(const char *line) {
 // copy (callOnly) evaluates only the linCmtA(...) call, so the statement's
 // left-hand side keeps its value until the statement itself.
 static inline int linCmtEmitA(const char *line, int callOnly) {
-  if (!linCmtMixedModel() || line == NULL || strstr(line, "linCmtA(") == NULL) return 0;
+  if (!linCmtMixedModel() || linCmtSolveCall(line) == NULL) return 0;
   sAppend(&sbOut, "%s", "  { double _lcTo = _ind->tout; if (_ind->doSS) _ind->tout = t;\n");
   if (callOnly) {
-    const char *a = strstr(line, "linCmtA("), *q = a + 8;
+    const char *a = linCmtSolveCall(line), *q = a + 8;
     int depth = 1;
     while (*q && depth > 0) {
       if (*q == '(') depth++;
@@ -823,7 +884,7 @@ static int linCmtArgDefinedAt(const char *tok, int T) {
 // the first line before which every variable in the arguments of the
 // linCmtA(...) call on line T is defined
 static int linCmtArgsDefinedAt(int T) {
-  const char *q = strstr(sbPm.line[T], "linCmtA(") + 8;
+  const char *q = linCmtSolveCall(sbPm.line[T]) + 8;
   int depth = 1, at0 = 0;
   char tok[256];
   while (*q && depth > 0) {
@@ -887,7 +948,7 @@ static int linCmtFirstAmountRead(int T) {
 // a linCmt() assignment, or a d/dt() whose right-hand side calls linCmt()
 static int linCmtCallLine(int i) {
   return (sbPm.lType[i] == TLIN || sbPm.lType[i] == TDDT) &&
-    strstr(sbPm.line[i], "linCmtA(") != NULL;
+    linCmtSolveCall(sbPm.line[i]) != NULL;
 }
 
 static int linCmtHoistPlan(int *at, int *firstRead) {
@@ -932,12 +993,12 @@ static int *cgIdsOf(int show_ode) {
   return idf;
 }
 
-// linCmtRefreshAmounts() assigns every linCmt amount after linCmtA()
+// linCmtRefreshAmounts() assigns every linCmt amount (and sensitivity) after
+// the row solve
 static void cgUseLinCmtAmounts(int *use) {
   if (!linCmtMixedModel()) return;
-  for (int j = 0; j < 4; j++) {
-    int i = linCmtDeIdx(j);
-    if (i >= 0) use[tb.di[i]] = 1;
+  for (int i = 0; i < tb.de.n; ++i) {
+    if (linCmtSlot(i) >= 0) use[tb.di[i]] = 1;
   }
 }
 

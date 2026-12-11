@@ -130,4 +130,27 @@ rxTest({
     expect_equal(got$peripheral1, ref$peripheral1, tolerance = 1e-7)
     expect_equal(got$eff, ref$eff, tolerance = 1e-7)
   })
+
+  test_that("linCmt() inside ifelse() reads the amounts at t when it is evaluated", {
+    ode <- rxode2({
+      d/dt(depot) <- -ka * depot
+      d/dt(central) <- ka * depot - cl / v * central
+      d/dt(eff) <- ke0 * (central / v - eff)
+    })
+    mix <- rxode2({
+      cp <- ifelse(flag > 0, linCmt(ka, cl, v), 0)
+      d/dt(eff) <- ke0 * (central / v - eff)
+    })
+    p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+    obs <- seq(1, 24, by = 4)
+    ref <- rxSolve(ode, p, et(amt = 100, cmt = "depot") |> et(obs), atol = 1e-12, rtol = 1e-12)
+    for (meth in c("liblsoda", "dop853")) {
+      got <- rxSolve(mix, c(p, flag = 1), et(amt = 100) |> et(obs), method = meth, atol = 1e-12, rtol = 1e-12)
+      expect_equal(got$eff, ref$eff, tolerance = 1e-7, info = meth)
+      # never evaluated: linCmt() solves nothing, as before this change
+      got <- rxSolve(mix, c(p, flag = 0), et(amt = 100) |> et(obs), method = meth, atol = 1e-12, rtol = 1e-12)
+      expect_equal(got$central, rep(0, length(obs)), info = meth)
+      expect_equal(got$eff, rep(0, length(obs)), info = meth)
+    }
+  })
 })
