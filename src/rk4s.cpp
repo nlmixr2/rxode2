@@ -8957,12 +8957,14 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
     if (ft) rksFtT(&Ftx[n*nfx], &Ftp[n*nfp], ftr.data(), nBase, np, ybar.data(), muR.data());
     for (int m = 0; m < nBase; ++m) lamR[m] = ybar[m];
     infM.offBoundary(n, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, &FX[n*s*nfx], dx0P, (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(n, lamR, muR, doses, db, nBase, np, &FX[n*s*nfx], dx0P,
+      (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, nBase, np, eff, Ascratch, [&](size_t n){ return &rec.a[(n*s)*nBase]; });
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, nBase, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P,
+      boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
   auto interior = [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) { if (ssic) ssic->applyInterior(nn, lam, mu); };
@@ -9027,12 +9029,14 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
       infM.forcing(nn, zi, muR); }   // infusion and bioavailability forcing
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, &FX[nn*s*nfx], dx0P, (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, &FX[nn*s*nfx], dx0P,
+      (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, n, np, eff, Ascratch, [&](size_t nn){ return &rec.a[(nn*s)*n]; });
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P, boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, &FX[(from < nStep ? from : nStep - 1)*s*nfx], dx0P,
+      boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
   auto interior = [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) { if (ssic) ssic->applyInterior(nn, lam, mu); };
@@ -9126,12 +9130,14 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
     if (ft) rksFtT(P.Ftx.data(), P.Ftp.data(), ftr.data(), n, np, ybar.data(), muR.data());
     for (int c = 0; c < n; ++c) lamR[c] = ybar[c];
     infM.offBoundary(nn, lamR.data(), muR);   // infusion and bioavailability off-boundary
-    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, P.FX.data(), dx0P, (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(nn, lamR, muR, doses, db, n, np, P.FX.data(), dx0P,
+      (size_t)-1, lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
   };
   rk4s_dde dde;   // DDE anticipating term (no-op unless the model has delay())
   dde.init(op, ind, cSub, rec, n, np, eff, Ascratch, [&](size_t nn){ return &rec.a[rec.aOff[nn]]; });
   auto seedJ = [&](int i, size_t from, std::vector<double> &lam, std::vector<double> &mu) {
-    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].FX.data(), dx0P, boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
+    if (!doses.empty()) rk4sApplyEventJumps(from, lam, mu, doses, db, n, np, pre[from < nStep ? from : nStep - 1].FX.data(), dx0P,
+      boundaryDose[i], lagDf, ssic && !ssic->S2K.empty() ? &ssic->S2K : NULL);
     if (ssic) ssic->seedBoundary(from, i, lam, mu);   // coincident interior-ss=1 IC
   };
   auto interior = [&](size_t nn, std::vector<double> &lam, std::vector<double> &mu) { if (ssic) ssic->applyInterior(nn, lam, mu); };
