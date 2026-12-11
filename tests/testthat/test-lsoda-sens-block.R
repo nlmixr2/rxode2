@@ -184,9 +184,29 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
       .dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__", "rx__sens_a_BY_p_BY_p__", "rx__sens_a_BY_q_BY_q__"))[1:6],
       c(5L, 1L, -1L, 0L, 0L, -1L)
     )
-    # a second-order block before its first-order block, a missing one, a third order: dense
+    # a second-order block before its first-order block, a missing one, a third order without its singles: dense
     expect_identical(length(.dep(c("a", "rx__sens_a_BY_p_BY_q__", "rx__sens_a_BY_p__", "rx__sens_a_BY_q__"))), 0L)
     expect_identical(length(.dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_p_BY_q__"))), 0L)
     expect_identical(length(.dep(c("a", "rx__sens_a_BY_p__", "rx__sens_a_BY_p_BY_q_BY_r__"))), 0L)
+    # a third-order block reads p, q, r and the pair blocks that exist (the pair r_BY_q is named the other way round)
+    .t <- c(
+      "a",
+      "rx__sens_a_BY_p__",
+      "rx__sens_a_BY_q__",
+      "rx__sens_a_BY_r__",
+      "rx__sens_a_BY_p_BY_q__",
+      "rx__sens_a_BY_r_BY_q__",
+      "rx__sens_a_BY_p_BY_q_BY_r__"
+    )
+    .d <- .dep(.t)
+    expect_identical(.d[1], 7L)
+    .m <- matrix(.d[-seq_len(2 + 7)], 7, byrow = TRUE)
+    expect_identical(which(.m[7, ] == 1L), c(1L, 2L, 3L, 4L, 5L, 6L, 7L)[-7])
+    # without its pair blocks it reads the single ones only
+    .m <- matrix(.dep(.t[-c(5, 6)])[-seq_len(2 + 5)], 5, byrow = TRUE)
+    expect_identical(which(.m[5, ] == 1L), 1:4)
+    # a missing single block, or a pair block that comes later: dense
+    expect_identical(length(.dep(.t[-4])), 0L)
+    expect_identical(length(.dep(.t[c(1:4, 7, 5, 6)])), 0L)
   })
 })

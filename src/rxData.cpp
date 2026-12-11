@@ -9543,10 +9543,17 @@ static std::vector<int> rxLsodaSensPat(const std::vector<std::vector<int>> &rows
   }
   return pat;
 }
-// The names of the blocks' parts: a first-order suffix is p, a second-order one p_BY_q.  False when a name
-// does not fit, or a first-order suffix repeats.
+// The names of the blocks' parts: a first-order suffix is p, a second-order one p_BY_q, a third-order one
+// p_BY_q_BY_r.  idx maps a block of one or two parts (the parts sorted and joined) to its number.  False when a
+// name does not fit, has more than three parts, or a one- or two-part name repeats.
+static std::string rxSensKey(std::vector<std::string> v) {
+  std::sort(v.begin(), v.end());
+  std::string k;
+  for (size_t i = 0; i < v.size(); i++) k += v[i] + "\n";
+  return k;
+}
 static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::vector<std::string>> &part,
-                        std::map<std::string, int> &first) {
+                        std::map<std::string, int> &idx) {
   const int nb = (int)suf.size();  // suf[0] unused (the plain states)
   for (int b = 1; b < nb; b++) {
     std::string s = suf[b];
@@ -9558,23 +9565,36 @@ static bool rxSensParts(const std::vector<std::string> &suf, std::vector<std::ve
     }
     part[b].push_back(s.substr(at));
     for (size_t i = 0; i < part[b].size(); i++) if (part[b][i].empty()) return false;
-    if (part[b].size() > 2) return false;
-    if (part[b].size() == 1 && !first.insert(std::make_pair(part[b][0], b)).second) return false;
+    if (part[b].size() > 3) return false;
+    if (part[b].size() < 3 && !idx.insert(std::make_pair(rxSensKey(part[b]), b)).second) return false;
   }
   return true;
 }
-// d[b * nb + c] = 1 when block b reads block c; false when a second-order block names a first-order block
-// that is missing or comes later
-static bool rxSensReads(const std::vector<std::vector<std::string>> &part, const std::map<std::string, int> &first,
+// block b reads the block of the parts p when it exists (must: or else it is an error) and comes earlier
+static bool rxSensRead(const std::map<std::string, int> &idx, const std::vector<std::string> &p, bool must, int b,
+                       int nb, std::vector<int> &d) {
+  std::map<std::string, int>::const_iterator it = idx.find(rxSensKey(p));
+  if (it == idx.end()) return !must;
+  if (it->second >= b) return false;
+  d[(size_t)b * nb + it->second] = 1;
+  return true;
+}
+// d[b * nb + c] = 1 when block b reads block c.  A block of two or three parts reads the blocks of its single
+// parts (which must exist) and, for three, those of its pairs that exist; false when one is missing or later
+static bool rxSensReads(const std::vector<std::vector<std::string>> &part, const std::map<std::string, int> &idx,
                         int nb, std::vector<int> &d) {
   d = std::vector<int>((size_t)nb * nb, 0);
   for (int b = 1; b < nb; b++) {
     d[(size_t)b * nb] = 1;
-    if (part[b].size() != 2) continue;
-    for (int i = 0; i < 2; i++) {
-      std::map<std::string, int>::const_iterator it = first.find(part[b][i]);
-      if (it == first.end() || it->second >= b) return false;
-      d[(size_t)b * nb + it->second] = 1;
+    const std::vector<std::string> &p = part[b];
+    if (p.size() < 2) continue;
+    for (size_t i = 0; i < p.size(); i++) {
+      if (!rxSensRead(idx, std::vector<std::string>(1, p[i]), true, b, nb, d)) return false;
+      for (size_t j = i + 1; j < p.size() && p.size() == 3; j++) {
+        std::vector<std::string> q(1, p[i]);
+        q.push_back(p[j]);
+        if (!rxSensRead(idx, q, false, b, nb, d)) return false;
+      }
     }
   }
   return true;
@@ -9602,8 +9622,9 @@ static void rxSensColours(const std::vector<int> &d, int nb, std::vector<int> &c
   }
 }
 // The block lower triangle of the Jacobian from the block names: a first-order block (suffix p) reads
-// block 0 and itself, a second-order block (suffix p_BY_q) also the first-order blocks p and q.  Empty
-// (dense) when a name does not fit, a first-order block is missing or comes later, or a suffix repeats.
+// block 0 and itself, a second-order block (suffix p_BY_q) also the first-order blocks p and q, a third-order block
+// (p_BY_q_BY_r) also p, q, r and the pair blocks that exist.  Empty (dense) when a name does not fit, a block it reads
+// is missing or comes later, or a suffix repeats.
 static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int> &dep, std::vector<int> &col,
                            int &ncol) {
   const int nb = (int)suf.size();
@@ -9611,9 +9632,9 @@ static void rxLsodaSensDep(const std::vector<std::string> &suf, std::vector<int>
   col.clear();
   ncol = 0;
   std::vector<std::vector<std::string>> part(nb);
-  std::map<std::string, int> first;
+  std::map<std::string, int> idx;
   std::vector<int> d;
-  if (!rxSensParts(suf, part, first) || !rxSensReads(part, first, nb, d)) return;
+  if (!rxSensParts(suf, part, idx) || !rxSensReads(part, idx, nb, d)) return;
   rxSensColours(d, nb, col, ncol);
   dep = d;
 }

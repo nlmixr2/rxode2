@@ -9,7 +9,8 @@ typedef struct {
 	const int *off, *row, *pat;
 	/* the block lower triangle of the Jacobian (NULL: not known, dense): dep[b * nb + c] = 1 when the rows of
 	   block b read the states of block c < b (every block reads block 0; a second-order block reads the two
-	   first-order blocks it is named for); the block's own diagonal block is f_x, the same in every block */
+	   first-order blocks it is named for, a third-order one also its pairs); the block's own diagonal block is
+	   f_x, the same in every block */
 	const int *dep;
 	/* the columns of block c >= 1 that other blocks read: the blocks of one colour never meet in a row, so
 	   their columns are perturbed together (col[c] = the colour, -1: none read); ncol colours */
