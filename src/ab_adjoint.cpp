@@ -189,17 +189,16 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     int cObs = -1;
     for (int c = (int)abAdjCalls.size() - 1; c >= 0; --c) { if (fabs(abAdjCalls[c].t1 - ti) < 1e-9) { cObs = c; break; } }
     double *out = getSolve(i);
+    // the events at ti the observation reads: those in the records before it, in the
+    // order tieOrder set, not every record at ti; out is the state after them
+    std::vector<abJump> obsEv = abEventsAt(ti, i, true, out);
     for (int k = 0; k < nBase; ++k) {
       std::fill(mu.begin(), mu.end(), 0.0);
       if (cObs >= 0) {
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
         // an observation at an event time reads the state after the jumps recorded
-        // before it: those that open the next call, or, after the last call, the
-        // ones at the last record time
-        if (cObs + 1 < (int)nCalls && fabs(abAdjCalls[cObs + 1].t0 - ti) < 1e-9)
-          abJumpT(callEv[cObs + 1], ti, callY[cObs + 1], endCostate.data(), mu.data());
-        else
-          abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        // before it
+        abJumpT(obsEv, ti, out, endCostate.data(), mu.data());
         for (int c = cObs; c >= 0; --c) {
           const abRecCall &call = abAdjCalls[c];
           int M = (int)(call.stepEnd - call.stepBegin), ord = call.order;
@@ -233,15 +232,9 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       } else {
         // no call ends at ti: the observation is at t0, or at a reset (abs does not
         // integrate up to a reset).  It reads the initial conditions after the
-        // jumps of the call that starts there.
+        // jumps recorded before it.
         std::fill(endCostate.begin(), endCostate.end(), 0.0); endCostate[k] = 1.0;
-        bool opens = false;
-        for (size_t c = 0; c < nCalls && !opens; ++c)
-          if (fabs(abAdjCalls[c].t0 - ti) < 1e-9) {
-            abJumpT(callEv[c], ti, callY[c], endCostate.data(), mu.data()); opens = true;
-          }
-        // a reset at the last record time opens no call
-        if (!opens) abJumpT(abEventsAt(ti, i, true, out), ti, out, endCostate.data(), mu.data());
+        abJumpT(obsEv, ti, out, endCostate.data(), mu.data());
         rk4sAddIni(dx0P, endCostate.data(), mu.data(), nBase, np);
       }
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
