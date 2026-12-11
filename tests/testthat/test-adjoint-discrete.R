@@ -2447,8 +2447,11 @@ rxTest({
         }
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
+          # depot by lcl or lv is exactly 0 and the adjoint gives 0, but the finite-difference
+          # reference of it is rounding noise (6e-10 here, 1.6e-9 on another platform) whatever
+          # the tolerance, so the denominator has a floor of 1e-3 (the other columns are 1e2).
           expect_lt(
-            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4),
+            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-3),
             1e3 * .tol,
             label = paste(.lka, .tol, .cn)
           )
