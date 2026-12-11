@@ -219,7 +219,11 @@ with that many costate columns (one kernel call transposes a stage for all of th
 <dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
 <dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with
 <code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
-needs a companion (<code>vjpText</code> or <code>jacComp</code>).  The returned <code>jac</code> says which was built.</p></dd>
+needs a companion (<code>vjpText</code> or <code>jacComp</code>).  The returned <code>jac</code> says which was built.
+Without <code>vjp</code> as well (the expansion liblsodaadj reverses through <code>jacComp</code>) no derivative
+block is an lhs: the dose and initial-condition blocks are rows of <code>jacComp$h2</code> (nonzero
+entries only, rows <code>.rxAdjDoseRow</code> + block), and the one marker lhs is
+<code>rx__adjVjp_&lt;np&gt;_&lt;spMask&gt;__</code> (<code>spMask</code>: which of dF, dlag, drate, dx0 exist, bits 0 to 3).</p></dd>
 
 </dl></div>
     <div class="section level2">
