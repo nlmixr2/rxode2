@@ -413,6 +413,15 @@ static inline bool rxIntegratingToRecord(rx_solving_options_ind *ind) {
   return f == 1 || f == 2 || f == 9 || f == 10;
 }
 
+// Whether sorted record pos is the stop of a modeled rate()/dur() infusion:
+// its row has no covariate values of its own at the time the stop falls
+static inline bool rxModelStopRec(rx_solving_options_ind *ind, int pos) {
+  if (pos < 0 || pos >= ind->n_all_times) return false;
+  int raw = ind->ix[pos];
+  if (raw < 0 || raw >= ind->n_all_times_orig) return false;
+  return isEvidModeledRateStop(ind->evid[raw]) || isEvidModeledDurationStop(ind->evid[raw]);
+}
+
 // Which side of t a step covariate must be read from while the solver
 // integrates toward sorted record i: the interval (t[i-1], t[i]) has one value
 // of a locf or nocb covariate, but at its ends the lookup gives the value of
@@ -1221,12 +1230,16 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // interval takes the value it has inside it
           double tc = rxMidStepCovTime(rxAdjStepCovTime(t, is_locf, ind, op), is_locf, idxSample, ind, op);
           int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSide(tc, is_locf, idxSample, ind, op) : 0;
+          // a nocb covariate at a modeled infusion's stop reads the interval
+          // that follows it, as the one that precedes it does
+          if (side == 0 && is_locf == 2 && rxModelStopRec(ind, idxSample) && rxIsNA(ind->ssTime) &&
+              isSameTimeOp(tc, rxRecMatchTime(ind, idxSample))) side = 1;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data
             // record on that side
             int j = side < 0 ? idxSample - 1 : idxSample;
             while (j >= 0 && j < ind->n_all_times &&
-                   rxPushedRec(ind->ix, j, ind->n_all_times_orig)) j += side;
+                   (rxPushedRec(ind->ix, j, ind->n_all_times_orig) || rxModelStopRec(ind, j))) j += side;
             bool lagData = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
             if (lagData || (j >= 0 && j < ind->n_all_times)) {
               // a lagged dose imputes on the data records' times (#1584), so

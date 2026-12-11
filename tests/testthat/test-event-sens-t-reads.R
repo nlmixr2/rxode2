@@ -417,4 +417,21 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
       expect_true(any(grepl("doseAtRecord = TRUE", c(.w, .o), fixed = TRUE)))
     }
   })
+  # the ODE reads a covariate: at the stop of a modeled dur() infusion a nocb
+  # covariate has the value of the interval that follows it (second and third order)
+  .baseData <- .base
+  .base <- "d/dt(depot) = -exp(lka + 0.01*(WT-70))*depot
+d/dt(central) = exp(lka + 0.01*(WT-70))*depot - exp(lcl-lv)*central"
+  test_that("a modeled dur() stop with an ODE covariate: nocb and locf, every order", {
+    for (.ci in c("nocb", "locf")) {
+      for (.o in 1:3) {
+        expect_lt(
+          .err("\nf(depot) = exp(tf)\ndur(depot) = exp(td + b*t/10)", .p, c("tf", "b", "td"), .ev(rate = -2), .ci, .o, durAtDoseTime = TRUE),
+          1e-6,
+          label = paste(.ci, "order", .o)
+        )
+      }
+    }
+  })
+  .base <- .baseData
 })
