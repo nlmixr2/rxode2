@@ -118,7 +118,7 @@ Imports:
     lotri (>= 1.0.4),
     memoise,
     methods,
-    mirai,
+    mirai (>= 2.5.1),
     rex,
     sys,
     tools,
