@@ -757,7 +757,7 @@ static const char *lsSsRefused(int np) {
   return NULL;
 }
 
-// a compartment-off record is refused only by a recording of an expanded (adjoint) model: a plain solve has nothing to reverse
+// a compartment-off record is refused only for an expanded (adjoint) model; a plain solve has nothing to reverse
 static inline bool lsRefusesOff(int wh0, int np) { return wh0 == EVID0_OFF && np > 0; }
 
 extern int lsAdjUnver_global;

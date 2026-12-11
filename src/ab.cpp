@@ -35,7 +35,7 @@ static const double ab_coef[8][8] = {
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
 struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; };
 static thread_local bool                  abAdjActive = false;
-static thread_local bool                  abAdjRefuse = false;   // recording for an expanded (adjoint) model: refuse records it cannot reverse
+static thread_local bool                  abAdjRefuse = false;   // expanded model: refuse unreversible records
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
