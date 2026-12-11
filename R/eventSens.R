@@ -1379,16 +1379,29 @@
 
 #' The names an f() expression reads that can move with the arrival time
 #'
-#' The time `t`, and every parameter that is not a sensitivity direction, a state
-#' or an internal symbol: a parameter may be a covariate the data interpolate in
-#' time, which then moves with the arrival a modeled alag() moves.
+#' The time `t`, and every parameter that is not a sensitivity direction, a state,
+#' a `THETA[n]`/`ETA[n]` or an internal symbol: a parameter may be a covariate the
+#' data interpolate in time, which then moves with the arrival a modeled alag()
+#' moves.  A reserved name keeps its symengine name (`rx_SymPy_Res_E`).
 #' @param sym symbolic f() expression.
-#' @param exclude Symbols that are directions or states.
-#' @return character vector of names (`"t"` included when read).
+#' @param exclude Symengine names of the directions and states.
+#' @return character vector of symengine names (`"t"` included when read).
 #' @noRd
 .rxEventSensFArriveSyms <- function(sym, exclude = character(0)) {
   .fs <- setdiff(.rxEventSensFreeSyms(sym), exclude)
-  .fs[.fs == "t" | !(grepl("^rx", .fs) | grepl("[", .fs, fixed = TRUE))]
+  .fs[
+    .fs == "t" |
+      grepl("^rx_SymPy_Res_", .fs) |
+      !(grepl("^rx", .fs) | grepl("[", .fs, fixed = TRUE) | grepl("^(THETA|ETA)_[0-9]+_$", .fs))
+  ]
+}
+
+#' The model name of symengine name `x`, for the generated C names built on it
+#' @param x symengine names.
+#' @return the model names (`E` for `rx_SymPy_Res_E`).
+#' @noRd
+.rxEventSensModelName <- function(x) {
+  sub("^rx_SymPy_Res_", "", x)
 }
 
 #' An alag() expression with its parameters read as alag() reads them
@@ -1402,7 +1415,11 @@
 #' @noRd
 .rxEventSensLagAtDose <- function(l, exclude = character(0)) {
   for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
-    l <- symengine::subs(l, symengine::S(.v), symengine::S(paste0("rxEsAtDose_", .v)))
+    l <- symengine::subs(
+      l,
+      symengine::Symbol(.v),
+      symengine::Symbol(paste0("rxEsAtDose_", .rxEventSensModelName(.v)))
+    )
   }
   l
 }
@@ -1482,7 +1499,7 @@
   ## time derivatives at the arrival (_rxCovSlopeP(); 0 for a step covariate or
   ## a parameter) up to the model's highest sensitivity order.  The alag() in D
   ## reads its parameters as alag() does (rxEsAtDose_v)
-  .fExclude <- c(.rxSEres(.states), .params)
+  .fExclude <- .rxSEres(c(.states, .params))
   .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
   .fOrd <- if (!is.null(map$map3)) {
     3L
@@ -1500,19 +1517,21 @@
     .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
     .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
     # placeholders first, so no inserted expression is substituted again
+    .ph <- function(v) symengine::Symbol(paste0("rxEsPh_", .rxEventSensModelName(v)))
     for (.v in .syms) {
-      .sym <- symengine::subs(.sym, symengine::S(.v), symengine::S(paste0("rxEsPh_", .v)))
+      .sym <- symengine::subs(.sym, symengine::Symbol(.v), .ph(.v))
     }
     for (.v in .syms) {
-      .to <- symengine::S(.v)
+      .to <- symengine::Symbol(.v)
       if (.v == "t") {
         .to <- .to + .d
       } else {
         for (.n in seq_len(.fOrd)) {
-          .to <- .to + symengine::S(paste0("rxEsSlope", .n, "_", .v)) * .d^.n / factorial(.n)
+          .sl <- symengine::Symbol(paste0("rxEsSlope", .n, "_", .rxEventSensModelName(.v)))
+          .to <- .to + .sl * .d^.n / factorial(.n)
         }
       }
-      .sym <- symengine::subs(.sym, symengine::S(paste0("rxEsPh_", .v)), .to)
+      .sym <- symengine::subs(.sym, .ph(.v), .to)
     }
     .sym
   }

@@ -52,4 +52,33 @@ f(depot) = exp(tf + b*WT)\n"
       }
     }
   })
+  test_that("THETA[n] in alag(), dotted names and a covariate named like a constant", {
+    .lin <- function(txt, p, cs) {
+      .esCovFirst(paste0(.base, txt), .ev, p, cs, .ob, covsInterpolation = "linear")
+    }
+    .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), tf = 0.1, b = 0.01)
+    expect_lt(max(.lin("alag(depot) = exp(THETA[1] + etal)", c(.p, etal = 0.1, `THETA[1]` = log(3)), "etal")), 1e-5)
+    expect_lt(
+      max(.esCovFirst(
+        paste0(sub("b*WT)", "b*WT + eta.f)", .base, fixed = TRUE), "alag(depot) = exp(t.l)"),
+        .ev,
+        c(.p, eta.f = 0, t.l = log(3)),
+        c("eta.f", "t.l"),
+        .ob,
+        covsInterpolation = "linear"
+      )),
+      1e-5
+    )
+    expect_lt(
+      max(.esCovFirst(
+        paste0(sub("b*WT)", "b*E)", .base, fixed = TRUE), "alag(depot) = exp(tl)"),
+        transform(.ev, E = WT),
+        c(.p, tl = log(3)),
+        c("tf", "tl"),
+        .ob,
+        covsInterpolation = "linear"
+      )),
+      1e-5
+    )
+  })
 })

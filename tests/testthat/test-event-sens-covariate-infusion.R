@@ -43,11 +43,14 @@ alag(depot) = exp(tl)\n",
       for (.akc in c(FALSE, TRUE)) {
         for (.ci in .esCovInterp) {
           for (.dar in c(FALSE, TRUE)) {
+            # a data duration reads f() at its arrival: the lag column carries
+            # the covariate's slope there
+            .cs <- if (.k == "ddur") c("tf", "b", "tl") else c("tf", "b")
             .e <- .esCovFirst(
               .txt(.k),
               .ev,
               .pk,
-              c("tf", "b"),
+              .cs,
               .ob,
               h = .h,
               addlKeepsCov = .akc,
