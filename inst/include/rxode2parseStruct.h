@@ -592,6 +592,10 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // While the event sensitivities read a derivative of f(): 1 + the data
+  // record whose f() the solve read with getAmtAtRecord() (a fixed-rate
+  // infusion's start, for its stop); 0 otherwise (_rxEsFAtRec())
+  int    esFRec;
   // Values of the model lines computed once per subject (#1726): the solving
   // thread's slice of gsolve, set with the other per-thread pointers; NULL when
   // the model has none.  subjConstN doubles.

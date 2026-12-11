@@ -3101,6 +3101,9 @@ static inline int handle_evid(int evid, int neq,
           double _esDur = getAllTimes(ind, ind->idose[_esStop]) - _esT0;
           _esWinA = _esDur;
           _esTF = _esT0;
+          // f() as handleInfusionItem() read it, at the start's record (here
+          // and in the window below)
+          ind->esFRec = ind->idose[_esStart] + 1;
           double *_esFB = (double*) calloc((size_t)_ns * _np, sizeof(double));
           if (_esFB != NULL) {
             dF(id, _esT0, yp, _esFB);
@@ -3219,6 +3222,7 @@ static inline int handle_evid(int evid, int neq,
       // second order at the switch (alag, and f() moving the stop)
       _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _esWinK, tmp < 0.0,
                  fabs(tmp), _esWinA, _esWinAf, _esDydtPreB, _esTF, ind);
+      ind->esFRec = 0;
       if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;

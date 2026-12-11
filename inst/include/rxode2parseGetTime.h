@@ -127,6 +127,13 @@ static inline int doseAtRecord(rx_solving_options_ind *ind) {
   return rx->doseAtRecord;
 }
 
+// A dose reads its record's covariates wherever it is given: doseAtRecord, or
+// addlKeepsCov (an addl repeat or a dose moved by alag() keeps them)
+static inline int doseKeepsRecordCov(rx_solving_options_ind *ind) {
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  return rx->doseAtRecord || rx->addlKeepsCov;
+}
+
 // The ind->idx a read at dose record `raw` uses: its sorted position with
 // doseAtRecord, otherwise `raw` itself
 static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
@@ -142,7 +149,7 @@ static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
 static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
                                     double dose, double *yp) {
   int oldRec = ind->recCovPos;
-  if (raw >= 0 && doseAtRecord(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
+  if (raw >= 0 && doseKeepsRecordCov(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
   double ret = getAmt(ind, ind->id, ind->cmt, dose, getAllTimes(ind, raw), yp);
   ind->recCovPos = oldRec;
   return ret;

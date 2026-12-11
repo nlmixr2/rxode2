@@ -587,15 +587,21 @@
 ## Bug fixes
 
 - Forward event sensitivities of a modeled `f()` now read the covariates the way
-  `f()` itself does, at the time the dose arrives.  With a modeled `alag()` and a
-  covariate that changes between the dose record and the arrival
-  (`f(depot) <- exp(tf + b*WT)`), the derivative of the bioavailability used the
-  record's covariate value, so the sensitivities with respect to the parameters of
-  `f()` were off by the ratio of the two values.  The second- and third-order
-  sensitivities (`calcSens2`, `calcSens3`) read them the same way; with
-  `doseAtRecord`, and for a modeled `rate()`/`dur()` infusion, they read the dose
-  record's, as `f()` does then, and the rows of an `alag()`, `rate()` or `dur()`
-  that reads a covariate keep the dose record's.
+  `f()` itself does for each kind of dose, with or without `addlKeepsCov` and
+  `doseAtRecord`, for the dose and its `addl` repeats: a bolus or a data-duration
+  infusion at its arrival, a data-rate infusion and a modeled `rate()`/`dur()` at
+  the dose record.  With a modeled `alag()` and a changing covariate
+  (`f(depot) <- exp(tf + b*WT)`) they used the record's value where the solve used
+  the arrival's, or the reverse, so the sensitivities with respect to the
+  parameters of `f()` were off by the ratio of the two `f()` values.  A covariate
+  interpolated in time (`linear`, `spline`, `pchip`) also moves with the arrival:
+  the lag column now carries its slope there, at first, second and third order
+  (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
+  record's in every table.
+- With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
+  `rate()`/`dur()` infusion, and of its `addl` repeats, reads the covariates of
+  the dose record, as a bolus does; it read those at the repeat's own time, or for
+  a lagged modeled infusion those of another record.
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).

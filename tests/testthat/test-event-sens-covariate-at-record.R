@@ -47,12 +47,11 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
   .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), tf = 0.1, b = 0.01, tl = log(3))
 
   test_that("d(f)/dp reads the covariates as f() does, with a lag", {
-    for (.ci in c("locf", "nocb")) {
+    # linear, spline and pchip: the covariate also moves with the arrival time,
+    # which the lag column carries through its slope there
+    for (.ci in c("locf", "nocb", "linear", "spline", "pchip")) {
       .check("\nf(depot) = exp(tf + b*WT)\nalag(depot) = exp(tl)", .p, c("lka", "tf", "b", "tl"), .ci)
     }
-    # linear interpolation: the covariate also moves with the arrival time,
-    # which the lag sensitivity does not carry, so the tf and b columns only
-    .check("\nf(depot) = exp(tf + b*WT)\nalag(depot) = exp(tl)", .p, c("tf", "b"), "linear")
   })
 
   test_that("f() and alag() both reading the covariate", {
