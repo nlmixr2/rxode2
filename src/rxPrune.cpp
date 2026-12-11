@@ -165,8 +165,55 @@ SEXP rxPruneArg(SEXP x, int i) {
 std::string rxPruneWalk(rxPruneState &st, SEXP x);
 std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side);
 
+// TRUE for a call to a comparison or logical operator
+bool rxPruneIsBoolCall(SEXP x) {
+  static const char *const boolOps[] = {"==", "!=", ">=", "<=", ">", "<",
+                                        "&&", "||", "&",  "|",  "!"};
+  if (TYPEOF(CAR(x)) != SYMSXP) return false;
+  const char *h = CHAR(PRINTNAME(CAR(x)));
+  for (const char *op : boolOps) {
+    if (strcmp(op, h) == 0) return true;
+  }
+  return false;
+}
+
+// TRUE for a logical/numeric literal that is 0 or 1
+bool rxPruneIsBoolLiteral(SEXP x) {
+  if (Rf_length(x) != 1) return false;
+  double d;
+  if (TYPEOF(x) == LGLSXP) {
+    if (LOGICAL(x)[0] == NA_LOGICAL) return false;
+    d = LOGICAL(x)[0];
+  } else if (TYPEOF(x) == INTSXP) {
+    if (INTEGER(x)[0] == NA_INTEGER) return false;
+    d = INTEGER(x)[0];
+  } else if (TYPEOF(x) == REALSXP) {
+    d = REAL(x)[0];
+  } else {
+    return false;
+  }
+  return d == 0.0 || d == 1.0;
+}
+
+// TRUE when the condition `x` is already 0 or 1 (mirrors .rxPruneIsBool())
+bool rxPruneIsBool(SEXP x) {
+  while (TYPEOF(x) == LANGSXP && Rf_length(x) == 2 &&
+         TYPEOF(CAR(x)) == SYMSXP && strcmp(CHAR(PRINTNAME(CAR(x))), "(") == 0) {
+    x = CADR(x);
+  }
+  if (TYPEOF(x) == LANGSXP) return rxPruneIsBoolCall(x);
+  return rxPruneIsBoolLiteral(x);
+}
+
+// a condition that is not already 0/1 is tested as `(cond)!=0`
+std::string rxPruneCond(rxPruneState &st, SEXP x) {
+  std::string ret = rxPruneWalk(st, x);
+  if (rxPruneIsBool(x)) return ret;
+  return "(" + ret + ")!=0";
+}
+
 std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
-  st.ifs.push_back(rxPruneWalk(st, rxPruneArg(x, 1)));
+  st.ifs.push_back(rxPruneCond(st, rxPruneArg(x, 1)));
   std::string ret;
   if (n == 4) {
     size_t logStart = st.lhsLog.size();
@@ -321,7 +368,7 @@ std::string rxPruneArith(rxPruneState &st, SEXP x, int n, const char *op) {
 }
 
 std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
-  std::string f2 = rxPruneWalk(st, rxPruneArg(x, 1));
+  std::string f2 = rxPruneCond(st, rxPruneArg(x, 1));
   std::string f3 = rxPruneWalk(st, rxPruneArg(x, 2));
   std::string f4 = rxPruneWalk(st, rxPruneArg(x, 3));
   return "((" + f2 + ")*(" + f3 + ")+(1-(" + f2 + "))*(" + f4 + "))";
