@@ -757,6 +757,9 @@ static const char *lsSsRefused(int np) {
   return NULL;
 }
 
+// a compartment-off record is refused only by a recording of an expanded (adjoint) model: a plain solve has nothing to reverse
+static inline bool lsRefusesOff(int wh0, int np) { return wh0 == EVID0_OFF && np > 0; }
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -810,7 +813,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     const int ev = getEvid(ind, ind->ix[i]);
     if (isObs(ev) || !isDose(ev)) continue;
     int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-    if (_wh0 == EVID0_OFF && np > 0) {
+    if (lsRefusesOff(_wh0, np)) {
       rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021;
 #pragma omp atomic write
       op->badSolve = 1;
