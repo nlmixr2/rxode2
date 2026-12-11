@@ -2444,6 +2444,19 @@ static inline int _esWindow2On(int cmt, int neq, int kind, double R, double af,
   return !((kind == _ES_WIN_MRATE || kind == _ES_WIN_MDUR) && (R == 0.0 || af == 0.0));
 }
 
+static inline void _esWin2FirstAll(int kind, int stop, double a, double af, double Q,
+                                   double sgn, int cmt, int np, const double *Fp,
+                                   const double *Lp, const double *Qp, double *tau,
+                                   double *dr) {
+  for (int p = 0; p < np; p++) {
+    double t, r;
+    _esWin2First(kind, stop, a, af, Q, Fp[cmt * np + p], Lp[cmt * np + p],
+                 Qp[cmt * np + p], &t, &r);
+    tau[p] = t;
+    dr[p] = sgn * r;
+  }
+}
+
 static inline void _esWindow2(int id, double xout, double *yp, double *InfusionRate,
                               int cmt, int neq, int kind, int stop, double R,
                               double a, double af, double *pre, double tF,
@@ -2468,13 +2481,7 @@ static inline void _esWindow2(int id, double xout, double *yp, double *InfusionR
   if (kind == _ES_WIN_MRATE) Q = R;
   if (kind == _ES_WIN_MDUR) Q = af / R;
   // first order: tau_p and the (unsigned) rate derivative r_p
-  for (int p = 0; p < np; p++) {
-    double t, r;
-    _esWin2First(kind, stop, a, af, Q, Fp[cmt * np + p], Lp[cmt * np + p],
-                 Qp[cmt * np + p], &t, &r);
-    tau[p] = t;
-    dr[p] = sgn * r;
-  }
+  _esWin2FirstAll(kind, stop, a, af, Q, sgn, cmt, np, Fp, Lp, Qp, tau, dr);
   for (int p = 0; p < np; p++) {
     for (int q = 0; q < np2; q++) {
       int qp = _esQToP(map, ns, np, np2, q);
