@@ -589,6 +589,12 @@
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
 
+- In a model that mixes `linCmt()` with ODEs, an ODE reading a `linCmt()` amount (`central`, ...) or, with
+  `linCmtSens = "linCmtB"`, a `linCmt()` sensitivity now reads its value at the current time instead of at the start of
+  the integration interval, so the result no longer depends on the observation grid; a steady-state start now reaches
+  the right periodic solution.  A read above the `linCmt()` line that cannot be given that value (an argument assigned
+  below it) keeps the old value with a warning.
+
 - A steady-state infusion with a fixed duration into a compartment whose `f()` reads `t` or a changing covariate left an
   infusion rate behind after its stop, so the amounts kept drifting: the stop took `f()` at its own time instead of the
   start's (#2285).
