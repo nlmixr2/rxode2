@@ -115,6 +115,13 @@ static inline double ceiling(double a) {
   return ceil(a);
 }
 
+// ifelse() reaches C verbatim from derivative text written straight into C
+// (event sensitivities); only the selected branch is returned, so a NA in the
+// other one does not leak (#2002)
+static inline double ifelse(double c, double a, double b) {
+  return c ? a : b;
+}
+
 static inline double loggamma(double a) {
   return lgamma(a);
 }
