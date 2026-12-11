@@ -29,10 +29,10 @@ recorded (dop853 dense output, liblsoda Nordsieck arrays, quintic Hermite
 interpolation of the accepted step points of every other solver; ros6, iiic6 and
 radauiia5 take steps too long for it and decline) and one explicit
 backward march walks them.  The gradient is that of the true objective to the
-solve's tolerance, as with forward sensitivities.  Delay, \code{mtime()}, \code{linCmt()}, a
-modeled F, lag, rate or duration, \code{ss}, replace/multiply doses and an observation at
-a reset time decline the subject with one message.  With the switch off the
-expansion is solved forward only, as before.
+solve's tolerance, as with forward sensitivities.  Events and steady-state doses are
+reversed (\code{.rxContAdjCovers()} lists what is covered); a subject it cannot reverse is
+declined with one message.  With the switch off the expansion is solved forward only,
+as before.
 
 An LSODA (liblsoda) forward is mirrored: the backward follows the method LSODA used per step,
 a decoupled explicit march over the Adams runs and a linearly implicit ROS3P march (one LU per

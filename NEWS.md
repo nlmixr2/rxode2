@@ -76,6 +76,13 @@
 - The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
   the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
   stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
+- The continuous seeded adjoint (`.rxContAdj()`) reverses first-order events and steady
+  state: a bolus or infusion with a modeled `f()`, `alag()`, `rate()` or `dur()` (also read
+  from time-varying covariates), resets (also with an observation at the reset time),
+  replace / multiply records (`evid` 5 / 6), and steady-state doses (`ss = 1` / `2`, bolus,
+  infusion, continuous infusion).  `.rxContAdjCovers()` is the one table of what is covered;
+  a subject with anything else is declined with one message, never given a partial gradient.
+  Off by default; default solves are unchanged.
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
