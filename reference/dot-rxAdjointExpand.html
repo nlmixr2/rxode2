@@ -158,7 +158,8 @@ modifiers, output columns, etc.) is carried through unchanged.</p>
 <span>  outputs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span>,</span>
 <span>  hess <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  vjpCols <span class="op">=</span> <span class="fl">1L</span>,</span>
-<span>  jac <span class="op">=</span> <span class="cn">TRUE</span></span>
+<span>  jac <span class="op">=</span> <span class="cn">TRUE</span>,</span>
+<span>  outputs1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">character</a></span><span class="op">(</span><span class="fl">0</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -204,15 +205,21 @@ integer keeps only the leading <code>hess</code> base states and also returns
 <code>pairXText</code>, the x-only companion over them (their VJP and scalar Hessian).</p></dd>
 
 
+<dt id="arg-outputs-">outputs1<a class="anchor" aria-label="anchor" href="#arg-outputs-"></a></dt>
+<dd><p>further output expressions whose gradients alone (over the base states and <code>calcSens</code>) join
+the Jacobian companion (<code>jacComp</code>), after those of <code>outputs</code>: an engine then forms a seed set's cover and
+explicit terms from output seeds</p></dd>
+
+
 <dt id="arg-vjpcols">vjpCols<a class="anchor" aria-label="anchor" href="#arg-vjpcols"></a></dt>
 <dd><p>with <code>vjp</code>, an integer above 1 also returns <code>vjpKText</code>, the VJP companion
 with that many costate columns (one kernel call transposes a stage for all of them).</p></dd>
 
 
 <dt id="arg-jac">jac<a class="anchor" aria-label="anchor" href="#arg-jac"></a></dt>
-<dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with <code>vjp = TRUE</code>,
+<dd><p>emit the dense <code>F_X</code>/<code>F_p</code> lhs; <code>FALSE</code> (with
 <code>slots = FALSE</code>, no delay, not stiff) leaves them out, so the seeded solve
-needs the companion.  The returned <code>jac</code> says which was built.</p></dd>
+needs a companion (<code>vjpText</code> or <code>jacComp</code>).  The returned <code>jac</code> says which was built.</p></dd>
 
 </dl></div>
     <div class="section level2">
