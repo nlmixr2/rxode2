@@ -194,6 +194,48 @@
   paste0(.lhs, .op, .rhs)
 }
 
+#' Operators whose result is already 0 or 1
+#' @noRd
+.rxPruneBoolOps <- c("==", "!=", ">=", "<=", ">", "<", "&&", "||", "&", "|", "!")
+
+#' Is a condition already 0 or 1?
+#'
+#' @param x quoted condition
+#' @return `TRUE` when `x` is a comparison or logical operation (possibly
+#'   parenthesized), a logical literal or the number 0 or 1
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneIsBool <- function(x) {
+  while (is.call(x) && identical(x[[1]], quote(`(`)) && length(x) == 2L) {
+    x <- x[[2]]
+  }
+  if (is.call(x)) {
+    return(is.name(x[[1]]) && as.character(x[[1]]) %in% .rxPruneBoolOps)
+  }
+  if (is.logical(x) || is.numeric(x)) {
+    return(length(x) == 1L && !is.na(x) && x %in% c(0, 1))
+  }
+  FALSE
+}
+
+#' Prune an if/ifelse condition so it is 0 or 1
+#'
+#' A condition that is not already 0/1 (eg `if (DOSE)`) is tested as
+#' `(cond)!=0`, matching C's truth rule.
+#'
+#' @param x quoted condition
+#' @param envir,strAssign passed to `.rxPrune()`
+#' @return pruned condition text
+#' @noRd
+#' @author Matthew L. Fidler
+.rxPruneCond <- function(x, envir, strAssign) {
+  .ret <- .rxPrune(x, envir = envir, strAssign = strAssign)
+  if (.rxPruneIsBool(x)) {
+    return(.ret)
+  }
+  paste0("(", .ret, ")!=0")
+}
+
 #'  Internal Pruning function
 #'
 #' @param x List of quoted lines
@@ -212,7 +254,7 @@
   } else if (is.call(x)) {
     if (identical(x[[1]], quote(`if`))) {
       .if <- envir$.if
-      .if[length(.if) + 1] <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+      .if[length(.if) + 1] <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
       envir$.if <- .if
       .x2 <- x[-(1:2)]
       if (length(.x2) == 2) {
@@ -326,7 +368,7 @@
         )
       }
     } else if (identical(x[[1]], quote(`ifelse`))) {
-      .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
+      .f2 <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
       .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
       .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign)
       return(paste0("((", .f2, ")*(", .f3, ")+(1-(", .f2, "))*(", .f4, "))"))
