@@ -210,6 +210,14 @@
     x <- x[[2]]
   }
   if (is.call(x)) {
+    ## 1-(c) and c1*c2 of 0/1 conditions, as rxPrune() writes nested and else
+    ## branches, are 0/1 too, so a second prune leaves them alone (#2002)
+    if (length(x) == 3L && identical(x[[1]], quote(`-`)) && identical(x[[2]], 1)) {
+      return(.rxPruneIsBool(x[[3]]))
+    }
+    if (length(x) == 3L && identical(x[[1]], quote(`*`))) {
+      return(.rxPruneIsBool(x[[2]]) && .rxPruneIsBool(x[[3]]))
+    }
     return(is.name(x[[1]]) && as.character(x[[1]]) %in% .rxPruneBoolOps)
   }
   if (is.logical(x) || is.numeric(x)) {
@@ -254,13 +262,22 @@
   } else if (is.call(x)) {
     if (identical(x[[1]], quote(`if`))) {
       .if <- envir$.if
-      .if[length(.if) + 1] <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
+      .cond <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
+      .if[length(.if) + 1] <- .cond
       envir$.if <- .if
+      .ifCond <- envir$.ifCond
+      .ifCond[length(.ifCond) + 1] <- .cond
+      envir$.ifCond <- .ifCond
+      .ifElse <- envir$.ifElse
+      .ifElse[length(.ifElse) + 1] <- FALSE
+      envir$.ifElse <- .ifElse
       .x2 <- x[-(1:2)]
       if (length(.x2) == 2) {
         .ret1 <- .rxPrune(.x2[[1]], envir = envir, strAssign = strAssign)
         .if[length(.if)] <- paste0("1-(", .if[length(.if)], ")")
         envir$.if <- .if
+        .ifElse[length(.ifElse)] <- TRUE
+        envir$.ifElse <- .ifElse
         .else <- envir$.else
         envir$.else <- unique(c(findLhs(eval(parse(text = paste0("quote({", .ret1, "})"))))))
         .ret2 <- .rxPrune(.x2[[2]], envir = envir, strAssign = strAssign)
@@ -271,6 +288,8 @@
       }
       .if <- .if[-length(.if)]
       envir$.if <- .if
+      envir$.ifCond <- .ifCond[-length(.ifCond)]
+      envir$.ifElse <- .ifElse[-length(.ifElse)]
       return(.ret)
     } else if (identical(x[[1]], quote(`(`))) {
       return(paste0("(", .rxPrune(x[[2]], envir = envir, strAssign = strAssign), ")"))
@@ -309,31 +328,21 @@
       x[[3]] <- .rxPruneStrAssign(.lhs, x[[3]], strAssign = strAssign)
       if (length(envir$.if > 0)) {
         .f2 <- .rxPrune(x[[2]], envir = envir, strAssign = strAssign)
-        .if <- paste0(paste0("(", envir$.if, ")"), collapse = "*")
-        if (any(envir$.def1 == .f2)) {
-          .ret <- paste0(
-            .f2,
-            as.character(x[[1]]),
-            .if,
-            "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign),
-            ")+(1-(",
-            .if,
-            "))*(",
-            .f2,
-            ")"
-          )
-        } else {
-          .ret <- paste0(
-            .f2,
-            as.character(x[[1]]),
-            .if,
-            "*(",
-            .rxPrune(x[[3]], envir = envir, strAssign = strAssign),
-            ")",
-            ifelse(any(envir$.else == .f2), paste0("+", .f2), "")
-          )
+        ## ifelse() keeps a NA/Inf in the branch not taken out of the
+        ## result, which an indicator blend c*a+(1-c)*b would not (#2002);
+        ## nesting one ifelse() per condition (an else branch in the `no`
+        ## slot) lets symengine fold an if/else if/else chain
+        .keep <- any(envir$.def1 == .f2) || any(envir$.else == .f2)
+        .fb <- if (.keep) .f2 else "0"
+        .v <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
+        for (.i in rev(seq_along(envir$.ifCond))) {
+          .v <- if (envir$.ifElse[.i]) {
+            paste0("ifelse((", envir$.ifCond[.i], "), ", .fb, ", ", .v, ")")
+          } else {
+            paste0("ifelse((", envir$.ifCond[.i], "), ", .v, ", ", .fb, ")")
+          }
         }
+        .ret <- paste0(.f2, as.character(x[[1]]), .v)
         assign(".def1", unique(c(envir$.def1, .f2)), envir)
         return(.ret)
       } else {
@@ -371,7 +380,7 @@
       .f2 <- .rxPruneCond(x[[2]], envir = envir, strAssign = strAssign)
       .f3 <- .rxPrune(x[[3]], envir = envir, strAssign = strAssign)
       .f4 <- .rxPrune(x[[4]], envir = envir, strAssign = strAssign)
-      return(paste0("((", .f2, ")*(", .f3, ")+(1-(", .f2, "))*(", .f4, "))"))
+      return(paste0("ifelse(", .f2, ", ", .f3, ", ", .f4, ")"))
     } else if (identical(x[[1]], quote(`[`))) {
       .type <- toupper(as.character(x[[2]]))
       ## Since only THETA/ETA are allowed with rxode2 pruning
@@ -424,6 +433,8 @@
 .rxPruneWalkR <- function(expr, strAssign) {
   .env <- new.env(parent = emptyenv())
   .env$.if <- NULL
+  .env$.ifCond <- NULL
+  .env$.ifElse <- NULL
   .env$.def1 <- NULL
   .env$..captureN <- 0L
   .env$..capturedEvid <- list()
