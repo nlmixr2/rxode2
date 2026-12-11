@@ -9,8 +9,18 @@ rxTest({
   .obs <- c(0.4, 3, 6.4, 9, 10.3, 14, 17.5, 19, 24.6, 30.7, 40.9)
   .run <- function(txt, ev, p) {
     .a <- suppressWarnings(suppressMessages(
-      rxSolveAdjointRk4(txt, ev, params = p, calcSens = names(p), method = "liblsodaadj",
-                        atol = 1e-10, rtol = 1e-10, ssAtol = 1e-13, ssRtol = 1e-13, maxSS = 50000)
+      rxSolveAdjointRk4(
+        txt,
+        ev,
+        params = p,
+        calcSens = names(p),
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        ssAtol = 1e-13,
+        ssRtol = 1e-13,
+        maxSS = 50000
+      )
     ))
     .fd <- .adjFd(txt, ev, p)
     max(vapply(names(.fd), function(.n) max(abs(.a[[.n]] - .fd[[.n]])) / max(abs(.fd[[.n]]), 1), 0))

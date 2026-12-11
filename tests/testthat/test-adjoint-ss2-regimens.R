@@ -58,7 +58,7 @@ rxTest({
       .txt,
       .p,
       "after other doses",
-      .s2(.b() |> et(amt = 20, cmt = "depot", time = 3), 100, 24, 6) |>
+      .s2(et(.b(), amt = 20, cmt = "depot", time = 3), 100, 24, 6) |>
         et(amt = 30, cmt = "depot", time = 12) |>
         .s2(70, 12, 18) |>
         et(.obs)
