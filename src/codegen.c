@@ -1283,6 +1283,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
     } else if (show_ode == ode_ini){
       if (foundF0){
         for (i = 0; i < tb.de.n; i++) {
+          // A cmt()-only compartment (idu == 0) has no state slot; writing it
+          // overruns into the previous subject's states (same test as the read).
+          if (tb.idu[i] == 0) continue;
           buf=tb.ss.line[tb.di[i]];
           sAppend(&sbOut, "  __zzStateVar__[__DDT%d__]=((double)(_ON[__DDT%d__]))*(",i,i);
           doDot(&sbOut, buf);

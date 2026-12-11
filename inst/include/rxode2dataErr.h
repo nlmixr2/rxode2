@@ -50,8 +50,6 @@
 #define rxExtErrEsTlSs        2
 // two switches at the same moving time that do not move together (_esMtJump())
 #define rxExtErrMtimeSame     4
-// liblsodaadj: a second, different ss = 2 regimen, or a modeled rate()/dur() one
-#define rxExtErrAdjSs2        8
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2

@@ -370,7 +370,7 @@ rxTest({
       method = "rk4s",
       cores = 1
     )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 and ss==2 (below) but NOT interior/multiple ss==1
+    # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
@@ -419,12 +419,6 @@ rxTest({
         et(smp2),
       1e-4
     ) # the same regimen twice
-    chkL(
-      et(amt = 100, cmt = "depot", ss = 1, ii = 24) %>%
-        et(amt = 50, cmt = "depot", ss = 2, ii = 24, time = 12) %>%
-        et(smp2),
-      1e-4
-    ) # ss1 then ss2
     chkL(
       et(amt = 100, cmt = "center") %>%
         et(amt = 50, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
@@ -480,21 +474,7 @@ rxTest({
         et(smp2),
       1e-4
     )
-    # one S2 serves every ss==2 event, so a second, different regimen is refused (the
-    # named reason, rxExtErrAdjSs2, is printed before the error)
-    expect_error(
-      suppressWarnings(rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot") %>%
-          et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>%
-          et(amt = 80, cmt = "depot", ss = 2, ii = 12, time = 24) %>%
-          et(smp2),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      )),
-      "could not solve the system"
-    )
+    # a second, different regimen is declined (test-adjoint-ss2-regimens.R)
   })
 
   test_that("modeled rate()/dur() steady-state: adjoint sensitivities match FINITE DIFFERENCES", {

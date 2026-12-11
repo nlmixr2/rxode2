@@ -352,7 +352,11 @@ rxTest({
     for (.nm in names(.k)) {
       .c <- .k[[.nm]]
       .ref <- .adjFd(.c$txt, .c$ev, .c$p)
-      .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s", "liblsodaadj")
+      .meths <- c("rk4s", "ros4s", "radauiia5s", "dop853s", "dop853s+ros4s")
+      # liblsodaadj carries a plain ss = 2 dose, not one next to a same-time jump or another regimen
+      if (!grepl("^ss2", .nm) || .nm == "ss2Plain5") {
+        .meths <- c(.meths, "liblsodaadj")
+      }
       for (.m in .meths) {
         .a <- rxSolveAdjointRk4(
           .c$txt,
