@@ -1,0 +1,171 @@
+# translating an already translated table keeps modeled rate/duration pairs (#2188)
+rxTest({
+  .mod <- function(w, lag = FALSE) {
+    .rd <- if (w == "dur") c("dur(a) <- 2", "dur(b) <- exp(lb)") else c("rate(a) <- 30", "rate(b) <- 20 + lb")
+    rxode2::rxode2(paste(c(
+      "lb <- 0.1", "d/dt(a) <- -0.3*a", "d/dt(b) <- -0.2*b + 0.1*a", .rd,
+      if (lag) "alag(a) <- 0.25", "cp <- b/10"), collapse = "\n"))
+  }
+
+  # records after one and after two translations, and their solutions
+  .same <- function(.m, .d) {
+    .t1 <- rxode2::etTrans(.d, .m, checkModeledRateDur = FALSE)
+    expect_no_warning(.t2 <- rxode2::etTrans(as.data.frame(.t1), .m, checkModeledRateDur = FALSE))
+    .a <- as.data.frame(.t1)
+    .b <- as.data.frame(.t2)
+    .cols <- intersect(c("ID", "TIME", "EVID", "AMT", "II", "CMT"), names(.a))
+    expect_equal(.b[, .cols], .a[, .cols])
+    .s <- function(x) {
+      rxode2::rxSolve(
+        .m,
+        events = x,
+        atol = 1e-12,
+        rtol = 1e-12,
+        checkModeledRateDur = FALSE,
+        returnType = "data.frame"
+      )
+    }
+    .r0 <- .s(.d)
+    expect_equal(.s(.t1)$b, .r0$b, tolerance = 1e-12)
+    expect_equal(.s(.t2)$b, .r0$b, tolerance = 1e-12)
+    expect_equal(.s(.t2)$a, .r0$a, tolerance = 1e-12)
+  }
+
+  .obs <- function(id, t) {
+    data.frame(id = id, time = t, evid = 0, amt = 0, rate = 0, cmt = 2, dv = 1, addl = 0, ii = 0, ss = 0)
+  }
+  .dose <- function(id, t, cmt, amt, rate, addl = 0, ii = 0, ss = 0) {
+    data.frame(
+      id = id,
+      time = t,
+      evid = 1,
+      amt = amt,
+      rate = rate,
+      cmt = cmt,
+      dv = NA_real_,
+      addl = addl,
+      ii = ii,
+      ss = ss
+    )
+  }
+  .ord <- function(d) d[order(d$id, d$time), ]
+
+  for (.w in c("dur", "rate")) {
+    .r <- if (.w == "dur") -2 else -1
+    .m <- .mod(.w)
+    test_that(paste("#2188: one dose in each of two compartments at one time,", .w), {
+      .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.5, 1, 2, 4, 8))))
+      .same(.m, .d)
+    })
+    test_that(paste("#2188: addl, a later dose and several subjects,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r, addl = 2, ii = 2),
+        .dose(1, 0, 2, 50, .r),
+        .dose(1, 3, 2, 40, .r),
+        .obs(1, c(0.5, 1, 2, 3.5, 5, 8)),
+        .dose(2, 0, 1, 80, .r),
+        .dose(2, 0, 2, 60, .r, addl = 1, ii = 4),
+        .obs(2, c(1, 4, 6, 9))
+      ))
+      .same(.m, .d)
+    })
+    test_that(paste("#2188: a fixed rate infusion and a bolus next to it,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r),
+        .dose(1, 0, 2, 50, 10),
+        .dose(1, 0, 1, 20, 0),
+        .dose(1, 0, 2, 5, .r),
+        .obs(1, c(1, 2, 6))
+      ))
+      .same(.m, .d)
+    })
+    test_that(paste("#2188: steady state,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
+        .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
+        .obs(1, c(1, 5, 10))
+      ))
+      .same(.m, .d)
+    })
+    test_that(paste("#2188: a lag time,", .w), {
+      .d <- .ord(rbind(.dose(1, 0, 1, 100, .r), .dose(1, 0, 2, 50, .r), .obs(1, c(0.1, 1, 2, 6))))
+      .same(.mod(.w, lag = TRUE), .d)
+    })
+    test_that(paste("#2188: a lagged steady state,", .w), {
+      .d <- .ord(rbind(
+        .dose(1, 0, 1, 100, .r, ii = 12, ss = 1),
+        .dose(1, 0, 2, 50, .r, ii = 12, ss = 1),
+        .obs(1, c(1, 5, 10))
+      ))
+      .same(.mod(.w, lag = TRUE), .d)
+    })
+  }
+
+  test_that("#2188: a modeled duration and a modeled rate tied at one time", {
+    .m <- rxode2::rxode2(paste(
+      c("d/dt(a) <- -0.3*a", "d/dt(b) <- -0.2*b + 0.1*a", "dur(a) <- 2", "rate(b) <- 20", "cp <- b/10"),
+      collapse = "\n"
+    ))
+    .d <- .ord(rbind(
+      .dose(1, 0, 1, 100, -2),
+      .dose(1, 0, 2, 50, -1),
+      .dose(1, 0, 1, 30, -2),
+      .obs(1, c(0.5, 1, 2, 4, 8))
+    ))
+    .same(.m, .d)
+  })
+
+  test_that("#2188: a hand-encoded modeled stop sorted before its start is paired", {
+    .m <- .mod("dur")
+    .ref <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    .s <- function(d, ...) {
+      expect_no_warning(.t <- rxode2::etTrans(d, .m, ...))
+      .t <- as.data.frame(.t)
+      expect_equal(.t$EVID[1:2], c(80101L, 60101L))
+      .r <- rxode2::rxSolve(.m, events = d, ..., returnType = "data.frame")
+      expect_equal(.r$a, .ref$a, tolerance = 1e-6)
+    }
+    # an amt=0 stop sorts first
+    .s(data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(80101, 60101, 0, 0, 0), amt = c(100, 0, 0, 0, 0)))
+    # amt=0 stops into two compartments both sort ahead of their starts
+    .d2 <- data.frame(
+      id = 1,
+      time = c(0, 0, 0, 0, 1, 2, 4),
+      evid = c(80101, 60101, 80201, 60201, 0, 0, 0),
+      amt = c(100, 0, 50, 0, 0, 0, 0)
+    )
+    expect_no_warning(.t2 <- as.data.frame(rxode2::etTrans(.d2, .m)))
+    .st <- which(.t2$EVID %in% c(80101L, 80201L))
+    expect_equal(.t2$EVID[.st + 1], .t2$EVID[.st] - 20000L)
+    .ref2 <- rxode2::rxSolve(
+      .m,
+      events = .ord(rbind(.dose(1, 0, 1, 100, -2), .dose(1, 0, 2, 50, -2), .obs(1, c(1, 2, 4)))),
+      checkModeledRateDur = FALSE,
+      returnType = "data.frame"
+    )
+    expect_equal(rxode2::rxSolve(.m, events = .d2, returnType = "data.frame")$b, .ref2$b, tolerance = 1e-6)
+    # with tieOrder="data" the stop listed first stays first
+    .s(
+      data.frame(id = 1, time = c(0, 0, 1, 2, 4), evid = c(60101, 80101, 0, 0, 0), amt = c(100, 100, 0, 0, 0)),
+      tieOrder = "data"
+    )
+  })
+
+  test_that("#2188: bolus and reset records are the identity", {
+    .m <- .mod("dur")
+    .d <- .ord(rbind(
+      .dose(1, 0, 1, 100, 0),
+      .dose(1, 0, 2, 50, 0),
+      .obs(1, c(1, 2)),
+      data.frame(id = 1, time = 3, evid = 3, amt = 0, rate = 0, cmt = 1, dv = NA_real_, addl = 0, ii = 0, ss = 0),
+      .dose(1, 5, 1, 10, 0),
+      .obs(1, 6)
+    ))
+    .same(.m, .d)
+  })
+})
