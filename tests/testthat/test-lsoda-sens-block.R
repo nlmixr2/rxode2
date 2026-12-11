@@ -205,6 +205,10 @@ d/dt(rx__sens_q_BY_p__) <- -rx__sens_q_BY_p__"
     # without its pair blocks it reads the single ones only
     .m <- matrix(.dep(.t[-c(5, 6)])[-seq_len(2 + 5)], 5, byrow = TRUE)
     expect_identical(which(.m[5, ] == 1L), 1:4)
+    # a pair named both ways round keeps the table, and the third-order block reads both
+    .t2 <- c(.t[1:5], "rx__sens_a_BY_q_BY_p__", .t[6:7])
+    .m <- matrix(.dep(.t2)[-seq_len(2 + 8)], 8, byrow = TRUE)
+    expect_identical(which(.m[8, ] == 1L), 1:7)
     # a missing single block, or a pair block that comes later: dense
     expect_identical(length(.dep(.t[-4])), 0L)
     expect_identical(length(.dep(.t[c(1:4, 7, 5, 6)])), 0L)
