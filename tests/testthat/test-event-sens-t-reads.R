@@ -426,7 +426,15 @@ d/dt(central) = exp(lka + 0.01*(WT-70))*depot - exp(lcl-lv)*central"
     for (.ci in c("nocb", "locf")) {
       for (.o in 1:3) {
         expect_lt(
-          .err("\nf(depot) = exp(tf)\ndur(depot) = exp(td + b*t/10)", .p, c("tf", "b", "td"), .ev(rate = -2), .ci, .o, durAtDoseTime = TRUE),
+          .err(
+            "\nf(depot) = exp(tf)\ndur(depot) = exp(td + b*t/10)",
+            .p,
+            c("tf", "b", "td"),
+            .ev(rate = -2),
+            .ci,
+            .o,
+            durAtDoseTime = TRUE
+          ),
           1e-6,
           label = paste(.ci, "order", .o)
         )
