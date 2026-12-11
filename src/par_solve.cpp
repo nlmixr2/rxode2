@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 #include <new>
+#include <exception>
+#include <stdarg.h>
 #include "strncmp.h"
 #include "timsort.h"
 #include "../inst/include/rxode2.h"
@@ -136,6 +138,94 @@ extern "C" void freeLsodaCtxPool() {
   }
   __lsodaCtxPool.clear();
 }
+// -----------------------------------------------------------------------------
+
+// -- Errors found inside the per-subject parallel loops -----------------------
+// Rf_error() longjmps; on an OpenMP worker thread that jumps onto the main
+// thread's stack and crashes R, and a C++ exception that leaves an OpenMP
+// region ends in std::terminate().  So code that runs inside the loops never
+// raises: it records the message here with rxParErrSet() (the first one wins),
+// marks the solve bad with op->badSolve, and returns.  par_solve() and
+// ind_solve() raise it with rxParErrRaise() on the main thread once the loop
+// is over -- the same text, and the same cleanup, as the in-loop error had.
+#define RXPE_NILCALL 1   // raise with Rf_errorcall(R_NilValue, ...), not Rf_error()
+#define RXPE_FREE    2   // rxSolveFreeC() first
+#define RXPE_LEN     512
+static char rxParErrMsg[RXPE_LEN];
+static int rxParErrFlags = -1;   // -1: nothing recorded
+
+extern "C" void rxParErrSet(int flags, const char *fmt, ...) R_PRINTF_FORMAT(2, 3);
+extern "C" void rxParErrSet(int flags, const char *fmt, ...) {
+#ifdef _OPENMP
+#pragma omp critical(rxParErr)
+#endif
+  {
+    if (rxParErrFlags < 0) {
+      va_list args;
+      va_start(args, fmt);
+      vsnprintf(rxParErrMsg, RXPE_LEN, fmt, args);
+      va_end(args);
+      rxParErrFlags = flags;
+    }
+  }
+  int bad = 1;
+#pragma omp atomic write
+  op_global.badSolve = bad;
+}
+
+// Called from a catch (...) in a loop: records what was thrown.
+extern "C" void rxParCatch(void) {
+  try {
+    throw;
+  } catch (const std::bad_alloc &) {
+    rxParErrSet(RXPE_FREE, "%s", "not enough memory while solving (std::bad_alloc)");
+  } catch (const std::exception &e) {
+    rxParErrSet(RXPE_FREE, "the solver stopped with a C++ exception: %s", e.what());
+  } catch (...) {
+    rxParErrSet(RXPE_FREE, "%s", "the solver stopped with an unknown C++ exception");
+  }
+}
+
+// Forget a message nobody raised (a caller that does its own loop).
+extern "C" void rxParErrClear(void) {
+  rxParErrFlags = -1;
+}
+
+// Main thread, outside the loops.
+extern "C" void rxParErrRaise(void) {
+  if (rxParErrFlags < 0) return;
+  int flags = rxParErrFlags;
+  char msg[RXPE_LEN];
+  memcpy(msg, rxParErrMsg, RXPE_LEN);
+  rxParErrFlags = -1;
+  freeLsodaCtxPool();
+  if (flags & RXPE_FREE) rxSolveFreeC();
+  if (flags & RXPE_NILCALL) (Rf_errorcall)(R_NilValue, "%s", msg);
+  (Rf_error)("%s", msg);
+}
+// Outside every parallel region only (a caller's own loop raises after it ends).
+static inline void rxParErrRaiseSerial(void) {
+  if (!omp_in_parallel()) rxParErrRaise();
+}
+// A subject that stopped with a recorded error: its output is NA and it is
+// marked failed, so a caller that does not raise the error itself (a parallel
+// ind_solve() driver) still sees the failure.  ind->solve and ind->rc are the
+// subject's own, set at solve setup.
+static inline void rxParSubjectFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  if (ind->solve != NULL) {
+    for (int j = rxEffNeq(ind, op) * (ind->n_all_times); j--;) ind->solve[j] = NA_REAL;
+  }
+  if (ind->rc != NULL) ind->rc[0] = -2019;
+  int bad = 1;
+#pragma omp atomic write
+  op->badSolve = bad;
+}
+// Subject `id` of a loop: nothing it throws may leave the OpenMP region.
+#define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
+  try { __VA_ARGS__ } catch (...) {                              \
+    rxParCatch();                                                \
+    rxParSubjectFailed(&((rx_)->subjects[(id_)]), (op_));        \
+  }
 // -----------------------------------------------------------------------------
 
 // -- Per-thread Fortran LSODA rwork/iwork pool --------------------------------
@@ -515,6 +605,11 @@ extern int ssNotConv_global;
 extern int lsAdjFallback_global;
 extern int lsAdjFlag_global;
 extern int lsAdjUnver_global;
+// A caller's own full-length copy of the state, which rxDydtState() keeps as is
+// (it cannot tell a full-length temporary from an ODE-length work vector).
+static thread_local const double *rxDydtFullHint = NULL;
+static thread_local int rxDydtFullHintN = 0;
+
 // The rate of change at y with rxSsAdvance (ind->doSS) set to adv
 void dydt(int *neq, double t, double *A, double *DADT);
 static inline void ssRateAt(int *neq, double t, const double *y, int adv,
@@ -524,7 +619,13 @@ static inline void ssRateAt(int *neq, double t, const double *y, int adv,
   rxMemAssign(fixed, out, neq[0], 0.0);
   int doSS = ind->doSS;
   ind->doSS = adv;
+  const double *hint = rxDydtFullHint;
+  int hintN = rxDydtFullHintN;
+  rxDydtFullHint = yc.data();
+  rxDydtFullHintN = neq[0];
   dydt(neq, t, yc.data(), out.data());
+  rxDydtFullHint = hint;
+  rxDydtFullHintN = hintN;
   ind->doSS = doSS;
 }
 
@@ -955,6 +1056,7 @@ static void rxDydtSwapReset(void) {
   rxCalcLhsSwap = NULL;
   rxPeerFnsTls = NULL;
   rxPeerLhsTls = NULL;
+  rxDydtFullHint = NULL;
   if (rxDydtSwapDepth == 0) return;
   rxDydtSwapN.fetch_sub(rxDydtSwapDepth, std::memory_order_relaxed);
   rxDydtSwapDepth = 0;
@@ -962,12 +1064,55 @@ static void rxDydtSwapReset(void) {
   rxDydtLsodaSwap = NULL;
 }
 
+// A model with linCmt() compartments AND ODE states (numLin > 0, linOffset ODE
+// states first) reads the whole state vector, linCmt amounts included, whatever
+// the model uses them for.  liblsoda/lsoda integrate in the subject's own
+// full-length row, whose linCmt tail holds the amounts at the start of the
+// interval (ind->linCmtAlast, set by preSolve()).  Every other method steps a
+// work vector of the ODE states only, so the model read past its end: out of
+// bounds (heap-buffer-overflow in dop853's hinit and the boost/rk4s/implicit
+// stages) and, when the model uses such an amount, a wrong or non-reproducible
+// result.  A vector that is not one of the subject's full-length buffers is
+// completed here with the interval-start tail, the values liblsoda reads.
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+  if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (ind->solve != NULL && ind->n_all_times > 0) {
+    const double *lo = ind->solve;
+    const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
+    if (A >= lo && A < hi) return true;
+  }
+  return false;
+}
+
+// The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
+// (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
+// full-length copy.
+static double *rxDydtState(int *neq, double *A) {
+  rx_solving_options *op = &op_global;
+  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
+  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  rx_solve *rx = &rx_global;
+  rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
+  if (rxDydtFullVector(rx, ind, A)) return A;
+  static thread_local std::vector<double> full;
+  const int nAll = op->neq, nOde = op->linOffset;
+  if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
+  std::copy(A, A + nOde, full.begin());
+  if (ind->linCmtAlast != NULL) {
+    std::copy(ind->linCmtAlast, ind->linCmtAlast + (nAll - nOde), full.begin() + nOde);
+  } else {
+    std::fill(full.begin() + nOde, full.begin() + nAll, 0.0);
+  }
+  return full.data();
+}
+
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
     rxDydtSwap(neq, t, A, DADT);
     return;
   }
-  dydt_global(neq, t, A, DADT);
+  dydt_global(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -5154,13 +5299,12 @@ static void handleSSDelay(int *neq,
 }
 
 // F*amt of a fixed-duration infusion's start (dose infB) and stop (dose
-// infE): with doseAtRecord both with the start's F, so the stop removes the
-// rate its start added; otherwise each with the F at its own time
+// infE): both with the start's F, so the stop removes the rate its start added
+// (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
   *rateOn = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp);
-  *rateOff = getAmtAtRecord(ind, ind->idose[doseAtRecord(ind) ? infB : infE],
-                            getDose(ind, ind->idose[infE]), yp);
+  *rateOff = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp);
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -6495,7 +6639,7 @@ extern "C" void par_indLin(rx_solve *rx){
       // `ind_indLin0` rather than the `ind_indLin` wrapper: the wrapper binds
       // the model functions, which `assignFuns()` above already did once for
       // the whole team.
-      ind_indLin0(rx, op, _id, update_inis);
+      RX_PAR_SUBJECT(rx, op, _id, ind_indLin0(rx, op, _id, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -6859,6 +7003,25 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
   };
 }
 
+// lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
+// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it.
+static int rxTestParFailMode = 0;
+extern "C" SEXP _rxTestParFail(SEXP modeS) {
+  rxTestParFailMode = Rf_asInteger(modeS);
+  return R_NilValue;
+}
+// A subject whose lsoda work memory could not be set up.
+static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
+  rxParSubjectFailed(ind, op);
+  rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+}
+static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
+  if (rxTestParFailMode == 2) throw std::bad_alloc();
+  if (rxTestParFailMode == 1) {
+    opt->mxordn = -1; // check_opt() refuses it, as it would an invalid option
+  }
+  return lsoda_prepare(ctx, opt);
+}
 extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt, int solveid,
                               t_dydt_liblsoda dydt_liblsoda, t_update_inis u_inis) {
   double t0 = rxSolveClock();
@@ -6894,8 +7057,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   } else {
     ctx = lsoda_create_ctx();
     if (ctx == NULL) {
-      rxSolveFreeC();
-      (Rf_error)(_("not enough memory for lsoda context"));
+      rxParErrSet(RXPE_FREE, _("not enough memory for lsoda context"));
+      return;
     }
   }
   ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -6927,22 +7090,25 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         lsoda_free(ctx);
         ctx->common = NULL;
       }
-      if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+      if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        // the pool is freed after the loop (rxParErrRaise), not under the
+        // other threads' feet; a non-zero allocated_neq has it freed then
+        _pool->allocated_neq = neqOde;
+        rxLsodaPrepareFailed(ind, op);
+        return;
       }
       _pool->allocated_neq = neqOde;
     } else {
       // neq changed or reusing pool slot: free and re-prepare to guarantee
       // identical state to a first-subject solve (lsoda_reset is insufficient
       // because check_opt normalises mxordn/mxords on state=1 entry).
-      lsoda_free(ctx);
+      // (common is NULL when the last prepare on this slot threw)
+      if (ctx->common != NULL) lsoda_free(ctx);
       ctx->common = NULL;
-      if (!lsoda_prepare(ctx, &_pool->opt)) {
-        freeLsodaCtxPool();
-        rxSolveFreeC();
-        (Rf_error)(_("not enough memory for lsoda context"));
+      if (!rxLsodaPrepare(ctx, &_pool->opt)) {
+        _pool->allocated_neq = neqOde;
+        rxLsodaPrepareFailed(ind, op);
+        return;
       }
       _pool->allocated_neq = neqOde;
       ctx->function = (_lsoda_f)dydt_liblsoda;
@@ -6953,7 +7119,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
       ctx->opt = &_pool->opt;
     }
   } else {
-    lsoda_prepare(ctx, &opt);
+    if (!rxLsodaPrepare(ctx, &opt)) {
+      if (ctx->common != NULL) lsoda_free(ctx);
+      free(ctx);
+      rxLsodaPrepareFailed(ind, op);
+      return;
+    }
   }
   /* Record the rxode2 subject id on the LSODA context so intdy.c can
      attribute its warnings to the correct subject. Placed before `memory`
@@ -7220,7 +7391,7 @@ extern "C" void par_linCmt(rx_solve *rx) {
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
 
-        ind_linCmt0(rx, op, _id, neq, dydt, update_inis);
+        RX_PAR_SUBJECT(rx, op, _id, ind_linCmt0(rx, op, _id, neq, dydt, update_inis);)
 
         if (displayProgress && thread == 0) {
 #pragma omp critical
@@ -7312,7 +7483,7 @@ extern "C" void par_liblsodaR(rx_solve *rx) {
         // loop counts positions; the drivers take subject ids.
         int _id = rx->ordId[solveid] - 1;
         setSeedEng1(seed0 + _id);
-        ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
+        RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
         if (displayProgress && thread == 0) {
 #pragma omp critical
           cur++;
@@ -7402,7 +7573,7 @@ extern "C" void par_liblsoda(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);
+      RX_PAR_SUBJECT(rx, op, _id, ind_liblsoda0(rx, op, opt, _id, dydt_liblsoda, update_inis);)
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -7934,7 +8105,7 @@ static void par_lsode_bdf(rx_solve *rx, int mf) {
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
       int neq[2]; neq[0] = baseNeq; neq[1] = 0;
-      ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);
+      RX_PAR_SUBJECT(rx, op, _id, ind_lsode0(rx, op, _id, neq, rwork, lrw, iwork, liw, mf);)
       if (displayProgress) {
         curTick = par_progress(solveid + 1, nsolve, curTick, 1, t0, 0);
       }
@@ -8238,10 +8409,11 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
   const char **err_msg = NULL;
   int nx;
   int neq[2];
-  neq[0] = op->neq;
   // `solveid` is a subject id, not a position in rx->ordId (see ind_liblsoda0()).
   neq[1] = solveid;
   ind = &(rx->subjects[neq[1]]);
+  // rows are rxEffNeq() wide: an override drops the carry states (ind_solve0())
+  neq[0] = rxEffNeq(ind, op);
 
   // this subject's own failure; op->badSolve is shared by every subject and thread
   int localBadSolve = 0;
@@ -8624,7 +8796,7 @@ static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
-  return rxCurDydtLiblsoda()(t, y, ydot, data);
+  return rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data);
 }
 
 static inline int rxBaseMethod(rx_solving_options *op) {
@@ -9791,10 +9963,11 @@ void par_dop(rx_solve *rx){
       // loop counts positions; the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      if (rxUseDenseLoop(op))
-        ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);
-      else
-        ind_dop0(rx, op, _id, neq, dydt, update_inis);
+      if (rxUseDenseLoop(op)) {
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0_dense(rx, op, _id, neq, dydt, update_inis);)
+      } else {
+        RX_PAR_SUBJECT(rx, op, _id, ind_dop0(rx, op, _id, neq, dydt, update_inis);)
+      }
       if (displayProgress){
 #pragma omp critical
         cur++;
@@ -10444,6 +10617,18 @@ void setupLinH(rx_solve *rx, int solveid,
   ind->linCmtHparIndex = -3;
 }
 
+// Whether the individual's (possibly overridden) state count is pure linCmt().
+// The carry states come last, so in a pure linCmt() model an override that
+// drops exactly them is still pure linCmt() (nlmixr2est's nlm pred solve beside
+// a carrying gradient model); sent to the ODE branch its neqOde is negative.
+static inline bool indIsPureLinCmt(rx_solving_options_ind *ind,
+                                   rx_solving_options *op) {
+  const int linStates = op->numLinSens + op->numLin;
+  if (op->neq != linStates + op->numLinCarry) return false;
+  const int eff = rxEffNeq(ind, op);
+  return eff == op->neq || (op->numLinCarry > 0 && eff > 0 && eff == linStates);
+}
+
 // This is used by focei to optimize per individual
 static void ind_solve0(rx_solve *rx, unsigned int cid,
                        t_dydt_liblsoda dydt_lls,
@@ -10465,16 +10650,10 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
       // Setup H
       setupLinH(rx, cid, c_dydt, u_inis);
     }
-    // Per-individual neqOverride: when set (e.g. nlmixr2est's predOde from
-    // shi21EtaGeneral / likInner0 doFD path), force dispatch through the
-    // ODE-solver branch.  The pure-linCmt fast path assumes the full
-    // op->neq state layout and shares op->numLin / op->numLinSens with the
-    // rxInner sensitivity model; under override the caller is solving the
-    // smaller predNoLhs ODE model, which by construction has numLin == 0,
-    // so the linCmt fast path is not the right dispatch.
-    rx_solving_options_ind *_ind = &(rx->subjects[cid]);
-    int _eff = rxEffNeq(_ind, op);
-    if (_eff == op->neq && op->neq == op->numLinSens + op->numLin + op->numLinCarry) {
+    // A per-individual neqOverride (nlmixr2est solving a narrower peer model
+    // in this solve) goes to the ODE branch, except when it drops only the
+    // carry states of a pure linCmt() model (indIsPureLinCmt()).
+    if (indIsPureLinCmt(&(rx->subjects[cid]), op)) {
       // This only is linear compartment solving
       ind_linCmt(rx, cid, c_dydt, u_inis);
       return;
@@ -10751,6 +10930,15 @@ static inline int rxEsIsForeign(t_dydt c_dydt) {
   return (_rxEsActive && dydtEs != NULL && solved != NULL && solved != dydtEs) ? 1 : 0;
 }
 
+// ind_solve0() for a caller outside par_solve(): nothing it throws goes further.  On the main thread ind_solve() raises
+// the error itself.  In a caller's own parallel region it stays recorded for the main thread, which raises it when its
+// loop ends (par_solve() or the caller's own rxParErrRaise()).
+static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dydt_lls, t_dydt_lsoda_dum dydt_lsoda,
+                              t_jdum_lsoda jdum, t_dydt c_dydt, t_update_inis u_inis, int jt) {
+  if (!omp_in_parallel()) rxParErrClear();
+  RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
@@ -10785,7 +10973,7 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
     rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
-  ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
   if (swap) {
     rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
@@ -10797,6 +10985,7 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
+  rxParErrRaiseSerial();
 }
 
 // The lhs row of a peer wider than the pool's: ind_solve_peer() points ind->lhs at a per-thread buffer
@@ -11013,6 +11202,7 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
   // Clear what the drive is about to write, so the checksum below reads this
   // drive's output and never the last one's.
   rxDriveTeamZeroSolve(rx, nsolve);
+  rxParErrClear();  // raise only this drive's errors below
   // Bind the model's functions once, serially, exactly as the external driver's
   // setup does -- `ind_indLin`'s own bind is skipped under a team on purpose.
   assignFuns();
@@ -11033,6 +11223,7 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
               dydt_lsoda_dum, jdum_lsoda, dydt, update_inis, global_jt);
   }
 #endif
+  rxParErrRaise();
   int errN = 0;
   REAL(ret)[0] = (double) nsolve;
   REAL(ret)[1] = rxDriveTeamChecksum(rx, nsolve, &errN);
@@ -11087,6 +11278,7 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
 }
 
 extern "C" void par_solve(rx_solve *rx) {
+  rxParErrClear();
   _isRstudio = isRstudio();
   setRstudioPrint(_isRstudio);
   par_progress_1=0;
@@ -11414,6 +11606,9 @@ extern "C" void par_solve(rx_solve *rx) {
   if (inds_threadCur != NULL) {
     for (int _t = inds_threadCurN; _t--;) inds_threadCur[_t] = NULL;
   }
+  // an error a subject recorded inside the loop (rxParErrSet()): raised here,
+  // on the main thread, once every thread is out of the loop
+  rxParErrRaise();
   // Each failed subject's reasons, pushed here on the main thread, so every
   // subject is named whichever thread solved it.
   uint32_t nsubErr = (uint32_t)rx->nsub * rx->nsim;
@@ -11442,6 +11637,11 @@ extern "C" double rxLhsP(int i, rx_solve *rx, unsigned int id){
   if (i < op->nlhs){
     return(ind->lhs[i]);
   } else {
+    if (omp_in_parallel()) {
+      rxParErrSet(RXPE_FREE | RXPE_NILCALL,
+                  "Trying to access an equation that isn't calculated. lhs(%d/%d); id: %s\n", i, op->nlhs, getId(id));
+      return NA_REAL;
+    }
     rxSolveFreeC();
     (Rf_errorcall)(R_NilValue, "Trying to access an equation that isn't calculated. lhs(%d/%d); id: %s\n",i, op->nlhs, getId(id));
   }
