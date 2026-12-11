@@ -268,6 +268,7 @@ static inline bool rk4sStopIgnored(rx_solving_options_ind *ind, int raw) {
 
 // An evid = 3 or a steady-state dose zeroes every infusion rate: the modeled windows still open end at that record
 // (their stop is ignored by the solve, so they get no stop term and the end does not move with the parameters).
+// The windows started at this record (an ss infusion's source and its tangent copies, one record each) stay.
 static inline void rk4sCancelRunning(std::vector<rk4s_infus> &infus, int evid, size_t step) {
   int wh, cmt, wh100, whI, wh0;
   getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
@@ -275,7 +276,7 @@ static inline void rk4sCancelRunning(std::vector<rk4s_infus> &infus, int evid, s
   if (!(evid == 3 || (isDose(evid) && ss))) return;
   for (size_t w = 0; w < infus.size(); ++w) {
     rk4s_infus &F = infus[w];
-    if (F.fixed || F.offStep != (size_t)-1) continue;
+    if (F.fixed || F.offStep != (size_t)-1 || F.onStep >= step) continue;   // not the windows of this very record
     F.offStep = step; F.cut = true;
   }
 }
