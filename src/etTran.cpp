@@ -2634,6 +2634,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int cmt = 0;
   int rateI = 0;
   bool hasModeledRateDur = false; // any RATE=-1/-2 dose (needs start/stop re-pairing after the sort)
+  bool anyClassicEvid = false; // any hand-encoded internal evid: the table may be a translated one, already split
   etTransModeledCheck modeledChk;
   int cmt100; //= amt[i]/100;
   int cmt99;  //= amt[i]-amt100*100;
@@ -3447,6 +3448,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
       // columns above and has to be translated like any other dose -- the
       // rateI/flg resets just above are themselves gated on hasEvid.
       classicEvid = hasEvid;
+      anyClassicEvid = anyClassicEvid || classicEvid;
     }
     if (cevid != -1){
       if (rateI == 9){
@@ -3712,9 +3714,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
         ((splitKind == 2 || splitKind == 3) && (splitBolusRec || splitInfRec));
       int whJ, eventCmtJ, wh100J, whIJ, wh0J;
       getWh(evid[j], &whJ, &eventCmtJ, &wh100J, &whIJ, &wh0J);
-      if (splitThis) {
+      if (splitThis && anyClassicEvid) {
         // a table that is already split (a translated table translated again) has the copies next to their source (the sort puts
-        // them before or after it): the directive is not applied a second time (it would dose the targets twice)
+        // them before or after it): the directive is not applied a second time (it would dose the targets twice).  Only a table
+        // with internal evids can be one; in raw data a dose to a target at the source's time is the user's own, not a copy
         bool done = true;
         int nOther = 0;   // (a target equal to the source is the source's own record)
         for (int k = 1; k < splitN && done; ++k) {

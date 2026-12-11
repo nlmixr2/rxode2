@@ -106,3 +106,18 @@ test_that("translating an already translated table keeps modeled rate/duration p
     .same(.m, .d)
   })
 })
+
+test_that("a raw dose to a split target at the source's dose time is the user's own, not a copy", {
+  .m <- rxode2::rxode2("splitBolus(a, a, b)\nd/dt(a) <- -0.3*a\nd/dt(b) <- -0.2*b")
+  .d <- data.frame(
+    id = 1,
+    time = c(0, 0, 1, 2),
+    evid = c(1, 1, 0, 0),
+    amt = c(100, 30, 0, 0),
+    cmt = c("a", "b", "b", "b")
+  )
+  .s <- rxode2::rxSolve(.m, events = .d, atol = 1e-12, rtol = 1e-12, returnType = "data.frame")
+  # a gets 100; b gets the copy of 100 plus its own 30
+  expect_equal(.s$a, 100 * exp(-0.3 * c(1, 2)), tolerance = 1e-6)
+  expect_equal(.s$b, 130 * exp(-0.2 * c(1, 2)), tolerance = 1e-6)
+})
