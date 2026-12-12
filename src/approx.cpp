@@ -921,7 +921,10 @@ static int rxParPtrIdxOut(rx_solving_options_ind *ind, rx_solving_options *op,
   // handle extra dose, and out of bounds idx values
   if (idx < 0 && ind->extraDoseN[0] > 0) {
     // extra dose time, find the closest index
-    double v = (ind->fns ? ind->fns->gettime(idxIn, ind) : getTime(idxIn, ind));
+    // an extra dose's time is already lagged: read it as stored (getTime() would
+    // evaluate alag() again, which calls back here and never ends, and has no
+    // start record for a pushed infusion stop)
+    double v = getAllTimes(ind, idxIn);
     int i, j, ij, n = ind->n_all_times;
     i = 0;
     j = n - 1;
