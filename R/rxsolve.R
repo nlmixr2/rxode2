@@ -1180,7 +1180,8 @@
 #' @param resetCancelsPending When `TRUE` (default), a reset (`evid` 3 or
 #'   4) cancels the doses of the records processed before it that have not
 #'   yet entered: the remaining `addl` repeats and lagged (`alag()`) doses,
-#'   as NONMEM does.  When `FALSE` they are given after the reset.  A dose
+#'   as NONMEM does; an `ss = 1` dose cancels the lagged doses too.  When
+#'   `FALSE` they are given after the reset.  A dose
 #'   added while solving is cancelled only when it is lagged past the reset,
 #'   a reset added while solving cancels lagged doses but not `addl`
 #'   repeats, and an event table already translated by [etTrans()] keeps the
@@ -4406,8 +4407,8 @@ rxSolve.default <- function(
       # interior ss==1 resets / multiple ss==2 superposition events.
       # Still guarded (fall back to forward sensitivities): modeled-rate/dur
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; ss==2 and several ss==1 events in one subject on
-      # liblsodaadj; and the abs / cvodesadj drivers (no ss IC term at all).
+      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
+      # and the abs / cvodesadj drivers (no ss IC term at all).
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
       .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
