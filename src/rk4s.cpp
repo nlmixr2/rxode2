@@ -8401,6 +8401,7 @@ static void rk4sBuildInfusMaps(rx_solving_options *op, rx_solving_options_ind *i
 struct rk4s_ss1Ev {
   size_t step = 0; int kind = 0; rxAdjVec y; rk4s_rec rec;
   int cmt = -1; double amtRaw = 0.0, ii = 0.0;                      // bolus
+  bool ss2 = false;   // an ss = 2 bolus: its peak is D(F) + Phi(peak), so dF enters at every power j >= 0, read at the dose's own time
   bool inf = false; int infCmt = -1; double dur = 0.0, dur2 = 0.0, rate = 0.0, rate2 = 0.0;
   int mdl = 0; double mdlAmt = 0.0, mdlAmtRaw = 0.0; size_t onSteps = 0;   // modeled rate()/dur()
   int fixed = 0; double fixW = 0.0;   // fixed rate (1) / dur (2) infusion: its dF weight
@@ -8770,13 +8771,15 @@ struct rk4sSsIc {
                        std::vector<double> &Ascratch, rk4s_ss1Ev &E, rxAdjVec &S) {
     size_t N = E.rec.nStep();
     rk4sNewindScope _ni(ind, E.rec);
-    loadDF(cSub, ind, op, E.rec.t0[0], E.y.data(), Ascratch);
+    loadDF(cSub, ind, op, (E.ss2 && !ISNA(E.rec.ssT)) ? E.rec.ssT : E.rec.t0[0], E.y.data(), Ascratch);
     int fCmt = (!E.inf && E.cmt >= 0) ? E.cmt : -1;
+    int fFromSave = fFrom; if (E.ss2) fFrom = 0;
     SsForce F; bool haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
       fillFixedPoint(&E.rec, noFX, noFP, N, S, &P, haveF ? &F : NULL, fCmt, E.amtRaw);
+      fFrom = fFromSave;
       return;
     }
     rxAdjTape FXs(sN), FPs(sN);                      // sized by the period's steps: heap
@@ -8785,6 +8788,7 @@ struct rk4sSsIc {
       for (int i = 0; i < sN; ++i)
         rk4s_eval_jac(cSub, t0s + Tss.c[i]*h, &E.rec.a[(n*sN+i)*nBase], nBase, np, fxOffM, fpOffM, Ascratch.data(), effM, ind, &FXs[i][n*nfx], &FPs[i][n*nfp]); }
     fillFixedPoint(&E.rec, FXs, FPs, N, S, NULL, haveF ? &F : NULL, fCmt, E.amtRaw);
+    fFrom = fFromSave;
   }
   // whether any ss=1 event is interior (after step 0, within the window)
   static bool anyInterior(const std::vector<size_t> *steps, size_t nStep) {
@@ -9756,7 +9760,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // bolus: Y_ss_new is the period-boundary trough; the period runs from
             // its peak = dose(trough)
             _e.ii = _ss2Ii;
-            if (_ss2Cmt >= 0 && _ss2Cmt < eff && _ss2Cmt < (int)_e.y.size()) _e.y[_ss2Cmt] += _ss2Amt;
+            if (_ss2Cmt >= 0 && _ss2Cmt < eff && _ss2Cmt < (int)_e.y.size()) {
+              // F * amt at the dose time (handleSS evaluates F there); cmt/amtRaw give its dF term
+              _e.y[_ss2Cmt] += getAmt(ind, ind->id, _ss2Cmt, _ss2Amt, xout, _e.y.data());
+              _e.cmt = _ss2Cmt; _e.amtRaw = _ss2Amt; _e.ss2 = true;
+            }
             _e.kind = _e.ii > 0.0 ? 1 : 0;
           } else if (_adjSSinfKind == 1) {
             // fixed-rate infusion: two-phase period from Y_ss_new (the period boundary)
