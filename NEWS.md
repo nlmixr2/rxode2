@@ -2,6 +2,7 @@
 
 ## New features
 
+- Internal `.rxSensTangent()` builds the model of `z = (x, S_eta)` plus the tangent blocks along every eta and swept theta (first- and second-order sensitivities, symmetric pairs once, structurally zero ones pruned) from `.rxSens()`, so event jumps reach the tangent rows.
 - `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
   `"auto"` takes the band from the model's state dependencies and uses it for
   models of at least 20 states with a narrow band, such as method-of-lines
@@ -20,6 +21,7 @@
   every coupling, so solutions agree within the solver tolerance; only the
   corrector work changes (fewer right-hand side calls and a much smaller
   factorization, more steps on small stiff systems).
+
 - `etTrans()` records the mean and standard deviation of the observations per
   subject, overall and per endpoint (computed by Welford's method while the
   dataset is built), and the new developer function `rxSparseRich()` uses them
@@ -28,7 +30,8 @@
   sampling design.
 - The generated C file no longer declares, silences and loads every model variable in every helper function (`dydt()`, the dose-modifier and event-sensitivity functions, `mtime()`, the subject-constant fill, ...).  A function now keeps only the variables its body names, so a model with many `lhs` variables gives a much smaller C file (a 1,000-lhs model: 57,000 to 8,500 lines) and compiles up to 2.4 times faster; solutions are unchanged.
 - Internal `.rxSens(symmetric = TRUE)` now also accepts `vars2` a subset of `vars` (second-order
-  sensitivities for a subset of the first-order directions, each unordered pair stored once).
+  sensitivities for a subset of the first-order directions, each unordered pair stored once),
+  including models with modeled `alag()`/`f()`/`rate()`/`dur()` or `mtime()`.
 - Internal `.rxSens(symmetric = TRUE)` with `vars3` (`vars2` and `vars3` the same subset of `vars`) now stores each unordered third-order triple once.
 - New model function `tend()` gives the largest time among the current
   subject's records as given (doses, observations, `addl` repeats, the stops of

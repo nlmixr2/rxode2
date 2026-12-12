@@ -362,16 +362,18 @@
 #'
 #' @param map2 2nd-order map rows, or `NULL`.
 #' @param ns number of states.
-#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set.
+#' @return `TRUE` for `q(q+1)/2` pairs per state over one parameter set (and the
+#'   pairs of every further first parameter with each second one).
 #' @noRd
 .rxEventSensSymmetric2 <- function(map2, ns) {
   if (is.null(map2) || nrow(map2) == 0L) {
     return(FALSE)
   }
   .q <- unique(map2$q)
-  setequal(unique(map2$p), .q) && nrow(map2) == ns * length(.q) * (length(.q) + 1L) %/% 2L
+  .np <- length(unique(map2$p))
+  .K <- length(.q)
+  all(.q %in% map2$p) && nrow(map2) == ns * (.K * (.K + 1L) %/% 2L + (.np - .K) * .K)
 }
-
 #' Jump map for a pruned sensitivity layout
 #'
 #' `.rxSens(prune = TRUE)` drops structurally zero sensitivity states, so the

@@ -560,7 +560,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #'   `vars2` is kept).  The second-order
 #'   sensitivity is symmetric (`S_pq == S_qp`), so the dropped states are
 #'   duplicates; the kept states keep their names and equations.  Not used for
-#'   delay models.
+#'   delay models.  Default `getOption("rxode2.sensSymmetric", FALSE)`.
 #'   With `vars3`, `vars2` and `vars3` the same parameters (a subset of `vars`):
 #'   each unordered triple is built once, for `pa` before `pb` before `pc` among
 #'   `vars2` (a `pa` outside `vars2` is kept with `pb` before `pc`); it reads
@@ -575,7 +575,14 @@ rxExpandGrid <- function(x, y, type = 0L) {
 #' @author Matthew L. Fidler
 #' @export
 #' @keywords internal
-.rxSens <- function(model, vars, vars2, vars3, symmetric = FALSE, prune = getOption("rxode2.sensPrune", FALSE)) {
+.rxSens <- function(
+  model,
+  vars,
+  vars2,
+  vars3,
+  symmetric = getOption("rxode2.sensSymmetric", FALSE),
+  prune = getOption("rxode2.sensPrune", FALSE)
+) {
   .state <- rxStateOde(model)
   if (length(.state) > 0L) {
     if (missing(vars)) {
