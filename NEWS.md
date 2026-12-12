@@ -566,6 +566,9 @@
 
 ## Bug fixes
 
+- The adjoint methods `abs` and `cvodesadj` gave a wrong sensitivity to the parameters of a modeled `alag()`: `abs` for a
+  bolus when the model is nonlinear in the dosed compartment, and both for a lagged replace (`evid = 5`) or multiply
+  (`evid = 6`) record.  They now use the exact jump, as the one-step methods do.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
@@ -1162,6 +1165,18 @@
   compiled model (#2144).
 
 ### Sensitivities
+- `method = "cvodesadj"` and `method = "abs"` now give the right adjoint
+  sensitivities across a record that switches a compartment off (a negative
+  compartment, `evid = 2` with `cmt < 0`) and across records that change the
+  dose history the model reads (`tad()`, `podo()`, `dosenum()`, `transit()`
+  with a later `evid = 7` record, several doses).  The backward pass used the
+  on flags and dose history of the last record for every step, so the
+  sensitivities were wrong without a message.  An off record that moves with its
+  compartment's `alag()` (one depending on a sensitivity parameter), or that
+  ends a running infusion whose rate, duration or `f()` depends on one, is a
+  solve error.  In
+  every adjoint method, a subject whose records all fall at its first time
+  now gives 0 for a compartment switched off there, not `dX0/dp` (#2252).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
