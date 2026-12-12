@@ -221,8 +221,8 @@ that holds the tangent of each base state along <code>d</code> (<code>-1</code>:
 (subjects x pairs <code>a &lt;= b</code>, row-major upper triangle), the sum over
 reverse stages of <code>W_a' H W_b</code>, with <code>H</code> the <code>(y, hvp)</code> Hessian of the
 stage costate times the right-hand side and <code>W_d</code> the tangent along <code>d</code>;
-with companion outputs also <code>pairJdot</code> and, given <code>outSeed</code> (per subject
-<code>nObs x nOut</code>), <code>pairOut</code>.  A subject whose pairs need event,
+with <code>passes</code>, given <code>outSeed</code> (per subject <code>nObs x nOut</code>), also
+<code>pairOut</code>.  A subject whose pairs need event,
 initial-condition, steady-state or <code><a href="delay.html">delay()</a></code> terms (a dosing modifier or
 initial value reading an <code>hvp</code> parameter) gets <code>NaN</code>.  <code>hess = TRUE</code> takes
 the stage pairs from a <code>.rxAdjointExpand(hess = )</code> companion's scalar
@@ -273,7 +273,7 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and <code>nObs</code>
 (observations the engine passed to the seed callback, <code>-1</code> if none);
 with <code>vjp</code> also <code>vjpUsed</code> (subjects reversed through the companion), with
-<code>pairs</code> also <code>pair</code> and, as available, <code>pairJdot</code> and <code>pairOut</code>; with <code>"liblsodaadj"</code> also <code>info</code>, a matrix with one
+<code>pairs</code> also <code>pair</code> and, as available, <code>pairOut</code>; with <code>"liblsodaadj"</code> also <code>info</code>, a matrix with one
 row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
 over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
 verified, 2 when <code>check = FALSE</code> returned its unverified values.</p>
