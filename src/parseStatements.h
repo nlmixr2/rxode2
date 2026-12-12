@@ -103,6 +103,11 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       needSort |= 1;
       aType(TMTIME);
       nmtime++;
+      // mtime() records use event ids 10-99; past 90 they collide with doses
+      if (nmtime > 90) {
+        updateSyntaxCol();
+        trans_syntax_error_report_fn(_("a model can have at most 90 'mtime()' statements"));
+      }
     } else {
       sbt.o=0;
       sAppend(&sbt, "%s", v);
