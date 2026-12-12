@@ -174,6 +174,12 @@ extern "C" void rxParErrSet(int flags, const char *fmt, ...) {
   op_global.badSolve = bad;
 }
 
+// rxode2lincmt's solve-error recorder (.rxode2ptrs() element
+// "rxode2LinCmtSolveErr", found by name): any thread, raised after the loop.
+extern "C" void rxode2LinCmtSolveErr(const char *msg) {
+  rxParErrSet(RXPE_FREE, "%s", msg);
+}
+
 // Called from a catch (...) in a loop: records what was thrown.
 extern "C" void rxParCatch(void) {
   try {
@@ -6842,11 +6848,30 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
 }
 
 // lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
-// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it.
+// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it, 3 = the
+// recorder _rxTestSolveErrHook() bound is called and the solve goes on.
 static int rxTestParFailMode = 0;
 extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
+}
+// Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
+// rxode2lincmt does; TRUE when found.
+typedef void (*rxTestSolveErr_t)(const char *msg);
+static rxTestSolveErr_t rxTestSolveErrFn = NULL;
+extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
+  rxTestSolveErrFn = NULL;
+  SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
+  if (TYPEOF(p) == VECSXP && TYPEOF(nm) == STRSXP) {
+    for (int i = (int)Rf_length(p) - 1; i >= 0; --i) {
+      if (!strcmp(CHAR(STRING_ELT(nm, i)), "rxode2LinCmtSolveErr")) {
+        SEXP e = VECTOR_ELT(p, i);
+        if (TYPEOF(e) == EXTPTRSXP) rxTestSolveErrFn = (rxTestSolveErr_t)R_ExternalPtrAddrFn(e);
+        break;
+      }
+    }
+  }
+  return Rf_ScalarLogical(rxTestSolveErrFn != NULL);
 }
 // A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
@@ -6855,6 +6880,9 @@ static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_
 }
 static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
   if (rxTestParFailMode == 2) throw std::bad_alloc();
+  if (rxTestParFailMode == 3 && rxTestSolveErrFn != NULL) {
+    rxTestSolveErrFn("linCmt test: not enough memory for the rate history");
+  }
   if (rxTestParFailMode == 1) {
     opt->mxordn = -1; // check_opt() refuses it, as it would an invalid option
   }

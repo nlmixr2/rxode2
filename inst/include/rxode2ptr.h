@@ -429,6 +429,9 @@ extern "C" {
   // the known rows of a final K set
   typedef void (*rxode2AdjKnownRows_t)(int set, int nBlk, int m, const int *dst, const int *src, const double *coef, int nPrev);
   extern rxode2AdjKnownRows_t rxode2AdjKnownRows;
+  // records a solve error from any thread; raised on the main thread after the loop
+  typedef void (*rxode2LinCmtSolveErr_t)(const char *msg);
+  extern rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr;
 
   typedef void (*mexpit_t)(double *x, double *p, int n);
   extern mexpit_t mexpit;
@@ -652,6 +655,7 @@ extern "C" {
         if (Rf_length(p) > 135) rxode2AdjJacSet = (rxode2AdjJacSet_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 135));
         if (Rf_length(p) > 136) rxode2AdjJac2Set = (rxode2AdjJac2Set_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 136));
         if (Rf_length(p) > 137) rxode2AdjKnownRows = (rxode2AdjKnownRows_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 137));
+        if (Rf_length(p) > 138) rxode2LinCmtSolveErr = (rxode2LinCmtSolveErr_t) R_ExternalPtrAddrFn(VECTOR_ELT(p, 138));
       }
     }
     return R_NilValue;
@@ -796,6 +800,7 @@ extern "C" {
   rxode2AdjJacSet_t rxode2AdjJacSet = NULL;             \
   rxode2AdjJac2Set_t rxode2AdjJac2Set = NULL;           \
   rxode2AdjKnownRows_t rxode2AdjKnownRows = NULL;       \
+  rxode2LinCmtSolveErr_t rxode2LinCmtSolveErr = NULL;   \
   SEXP iniRxodePtrs(SEXP ptr) {                         \
     return iniRxodePtrs0(ptr);                          \
   }                                                     \
