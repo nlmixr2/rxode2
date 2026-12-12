@@ -621,11 +621,19 @@
   interpolated in time (`linear`, `spline`, `pchip`) also moves with the arrival:
   the lag column now carries its slope there, at first, second and third order
   (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
-  record's in every table.
+  record's in every table.  The second- and third-order sensitivities at the
+  stop of a lagged infusion with a data duration read `f()` as its start did;
+  they read the covariates around the stop record.  At the start and stop of a
+  modeled `rate()`/`dur()` infusion the sensitivities used `f()` read at that
+  event's time, not at the dose record as the solve does, so the `rate()` and
+  `dur()` parameter columns were off when `f()` reads a changing covariate.
 - With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
   `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
-  reads the covariates of the dose record, as a bolus does; it read those at the repeat's own time, or for
-  a lagged modeled infusion those of another record.
+  now reads the covariates of the dose record, as a bolus does; it read those
+  interpolated at the repeat's own time, or for a lagged modeled infusion those
+  of another record.  With `addlKeepsCov = FALSE` (the default) nothing changes:
+  each dose and repeat reads the covariates interpolated at its own time from
+  the records around it.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
@@ -1323,6 +1331,8 @@
 
 ### Solving
 
+- A state-dependent `mtime()` re-timed at the time of a dose no longer applies
+  that dose a second time (#1663).
 - With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
   and zero-dose rows the output hides now advance `newind`, so `newind` (and
   any lhs that reads it) matches the full table and the solve (#1665).
