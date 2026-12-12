@@ -1162,6 +1162,10 @@
   compiled model (#2144).
 
 ### Sensitivities
+- With `method = "abs"` and `tieOrder = "data"`, an observation listed before
+  a dose, replace or multiply record at the same time no longer has the jump of
+  that record in its adjoint sensitivities; it now reads only the records before
+  it, as the solution does (#2311).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
