@@ -20,10 +20,6 @@ struct rk4sKern {
   // the model parameters it (and its pre kernel) reads (else all): rk4sCovConst looks at
   // their covariates only
   bool useOn = false; std::vector<int> use;
-  // role 2 only: a compact layout, map[k] = the full companion state of kernel state k,
-  // of a full companion with mapN states (a solve on another companion must not read it
-  // through this map)
-  std::vector<int> map; int mapN = -1;
 };
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
@@ -41,9 +37,8 @@ struct rk4sAdjSt {
   // pair configuration (rxode2AdjPairSet); the fixed-seed route's rows (rxAdjPairFixedSet)
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   bool pairSeedCover = false;   // hess = 2: the output seeds also give their cover (the companion's output gradients)
-  std::vector<int> pairTan, pairPar, pairNObs;
-  std::vector<size_t> pairOff;
-  std::vector<double> pairOut, pairSeed, pairPOut, pairJdot;
+  std::vector<int> pairTan, pairPar;
+  std::vector<double> pairOut;
   // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
   t_dydt jacFn = NULL; int jacN = 0;
   std::vector<int> jacRow, jacCol;
@@ -174,7 +169,7 @@ extern "C" void rxode2AdjVjpKernelSet(int which, rxAdjKSet_t kset, rxAdjKCall_t 
   k.kset = kset; k.kcall = kcall; k.pset = pset; k.pcall = pcall;
   k.npar = kset == NULL ? 0 : npar; k.nh = nh; k.n = kset == NULL ? 0 : nComp;
   k.quadAll = true; k.quad.clear(); k.quadLo = k.quadHi = -1; k.hz.clear(); k.kctx = NULL; k.kcallc = NULL;
-  k.use.clear(); k.useOn = false; k.map.clear(); k.mapN = -1;
+  k.use.clear(); k.useOn = false;
 }
 // dims[3] >= 0: the kernel keeps only the dims[4..] quadratures (0-based); returns the
 // position after that segment
@@ -194,16 +189,8 @@ static int rk4sKernQuadDims(rk4sKern &kk, const int *di, int nd) {
 static inline int rk4sKernSegEnd(const int *di, int nd, int pos) {
   return pos + 1 + (nd > pos && di[pos] > 0 ? di[pos] : 0);
 }
-// (role 2) c(n, the full companion state of each kernel state, the full companion's state
-// count) at mp
-static void rk4sKernMapDims(rk4sKern &kk, const int *di, int nd, int mp) {
-  if (nd > mp && di[mp] == kk.n && nd >= mp + 2 + di[mp]) {
-    rxMemAssign(adjointSweep, kk.map, di + mp + 1, di + mp + 1 + di[mp]);
-    kk.mapN = di[mp + 1 + di[mp]];
-  }
-}
 // the optional dims segments after npar, nh, nComp
-static void rk4sKernDims(rk4sKern &kk, int w, const int *di, int nd) {
+static void rk4sKernDims(rk4sKern &kk, const int *di, int nd) {
   // c(nz, the structurally zero packed H^ entries)
   const int hp = rk4sKernQuadDims(kk, di, nd);
   if (nd > hp && di[hp] > 0 && nd >= hp + 1 + di[hp])
@@ -214,7 +201,6 @@ static void rk4sKernDims(rk4sKern &kk, int w, const int *di, int nd) {
     rxMemAssign(adjointSweep, kk.use, di + up + 1, di + up + 1 + di[up]);
     kk.useOn = true;
   }
-  if (w == 2) rk4sKernMapDims(kk, di, nd, rk4sKernSegEnd(di, nd, up));
 }
 extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
   // fns: list(kset, kcall, pset, pcall, NULL, kctx, kcallc) native symbol pointers or NULL;
@@ -227,7 +213,7 @@ extern "C" SEXP _rxode2_rxAdjVjpKernelSetR(SEXP whichS, SEXP fns, SEXP dims) {
                         INTEGER(dims)[0], INTEGER(dims)[1], INTEGER(dims)[2]);
   if (w < 0 || w >= RXADJ_KROLES) return R_NilValue;
   rk4sKern &kk = _rxAdjKern[w];
-  rk4sKernDims(kk, w, INTEGER(dims), Rf_length(dims));
+  rk4sKernDims(kk, INTEGER(dims), Rf_length(dims));
   if (Rf_length(fns) >= 7 && !Rf_isNull(VECTOR_ELT(fns, 5)) && !Rf_isNull(VECTOR_ELT(fns, 6))) {
     kk.kctx = (void *(*)(void))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 5));
     kk.kcallc = (void (*)(void *, double, double *, double *))R_ExternalPtrAddrFn(VECTOR_ELT(fns, 6));
@@ -316,8 +302,7 @@ extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
-  A.pairOut.clear(); A.pairSeed.clear(); A.pairPOut.clear(); A.pairJdot.clear();
-  A.pairNObs.clear(); A.pairOff.clear();
+  A.pairOut.clear();
 }
 // Pair quadratures: for direction pairs a <= b, the pair row gets the sum over reverse
 // stages of W_a' H(kb) W_b (H the (y, hvp) Hessian of kb' F, kb the stage costate, W_d
@@ -369,9 +354,9 @@ struct rk4sVjp {
   int wO = 0, oO = 0, jO = 0, dO = 0, gO = 0, hO = 0, hb = 0;   // offsets; hb Hessian states
   t_dydt fn = NULL, fnLean = NULL;
   rx_solving_options_ind *ind = NULL;
-  // plain kernel of the current role (-1: the compiled companion); fixRole >= 0 pins one
+  // plain kernel of the current role (-1: the compiled companion)
   // (kKey: the state it was resolved for, -1 to resolve again)
-  int kKey = -1, kw = -1, fixRole = -1;
+  int kKey = -1, kw = -1;
   std::vector<double> buf, dbuf, ir, bufK, dbufK;   // bufK: the K-column kernel's buffers
   std::vector<int> onv, onK;
   // buffers of the n-wide call; onv from ind->on below lim
@@ -411,7 +396,6 @@ struct rk4sVjp {
     return true;
   }
   int pick() const {
-    if (fixRole >= 0) return fixRole;
     const rk4sAdjSt &A = rk4sAdj();
     if (px) return (A.kern[1].kcall != NULL && A.kern[1].n == n) ? 1 : -1;
     if (lean && nLean <= n) {
@@ -1258,10 +1242,8 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   return R_NilValue;
 }
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based
-// recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess); nObsS per subject;
-// seedS the flat output seeds (subjects stacked, nObs x nOut row-major) or NULL.  The
-// rows start NaN.
-extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS, SEXP nObsS, SEXP seedS) {
+// recorded-state indices, -1 none; dimS = c(nRec, nh, nOut, hess).  The rows start NaN.
+extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP nsubS) {
   const int nDir = Rf_length(parS), nsub = Rf_asInteger(nsubS);
   rk4sAdjSt &A = rk4sAdj();
   rk4sPairOff(A);
@@ -1276,36 +1258,16 @@ extern "C" SEXP _rxode2_rxAdjPairFixedSet(SEXP tanS, SEXP parS, SEXP dimS, SEXP 
   A.pairNsub = nsub;
   const int npr = rk4sPairN(nDir);
   rxMemAssign(adjointSweep, A.pairOut, (size_t)nsub * npr, R_NaN);
-  if (dm[2] > 0 && Rf_length(nObsS) == nsub) {
-    rxMemAssign(adjointSweep, A.pairNObs, INTEGER(nObsS), INTEGER(nObsS) + nsub);
-    rxMemAssign(adjointSweep, A.pairOff, nsub + 1, 0);
-    for (int i = 0; i < nsub; ++i) A.pairOff[i + 1] = A.pairOff[i] + (size_t)A.pairNObs[i];
-    const size_t tot = A.pairOff[nsub];
-    rxMemAssign(adjointSweep, A.pairJdot, tot * dm[2] * nDir, R_NaN);
-    if (!Rf_isNull(seedS) && (size_t)Rf_length(seedS) == tot * dm[2]) {
-      rxMemAssign(adjointSweep, A.pairSeed, REAL(seedS), REAL(seedS) + Rf_length(seedS));
-      rxMemAssign(adjointSweep, A.pairPOut, A.pairOut.size(), R_NaN);
-    }
-  }
   return R_NilValue;
 }
-// list(pair = nsub x npairs, pairOut (NULL without seeds), jdot (per subject, NULL
-// without outputs)); turns pair mode off
+// list(pair = nsub x npairs); turns pair mode off
 extern "C" SEXP _rxode2_rxAdjPairFixedGet(void) {
   rxProtect rx_protect;
   rk4sAdjSt &A = rk4sAdj();
   const int nsub = A.pairNDir > 0 ? A.pairNsub : 0, npr = nsub ? rk4sPairN(A.pairNDir) : 0;
-  SEXP x[3] = {rk4sRowMat(rx_protect, A.pairOut.data(), nsub, npr), R_NilValue, R_NilValue};
-  if (!A.pairPOut.empty()) x[1] = rk4sRowMat(rx_protect, A.pairPOut.data(), nsub, npr);
-  if (!A.pairJdot.empty() && (int)A.pairNObs.size() == nsub && nsub > 0) {
-    const size_t per = A.pairJdot.size() / A.pairOff[nsub];
-    std::vector<std::vector<double> > jd(nsub);
-    for (int i = 0; i < nsub; ++i)
-      rxMemAssign(adjointSweep, jd[i], A.pairJdot.begin() + A.pairOff[i] * per, A.pairJdot.begin() + A.pairOff[i + 1] * per);
-    x[2] = rk4sVecList(rx_protect, jd);
-  }
-  const char *nm[3] = {"pair", "pairOut", "jdot"};
-  SEXP ret = rk4sNamedList(rx_protect, 3, nm, x);
+  SEXP x[1] = {rk4sRowMat(rx_protect, A.pairOut.data(), nsub, npr)};
+  const char *nm[1] = {"pair"};
+  SEXP ret = rk4sNamedList(rx_protect, 1, nm, x);
   rk4sPairOff(A);
   return ret;
 }

@@ -1851,12 +1851,10 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' and all of them are compiled as host C into one library whose units export
 #' `kset`/`kcall`; the reverse sweep calls these instead of the companions.
 #' @param object the solve's model (its parameters lead)
-#' @param specs named list of `list(text, quad = NULL, full = NULL)`: `text`
-#'   a companion text (`vjpText`, `pairXText`, or the output-only text of role `out`);
+#' @param specs named list of `list(text, quad = NULL)`: `text`
+#'   a companion text (`vjpText` or `pairXText`);
 #'   `quad` (1-based) keeps only those quadratures (a set whose other quadratures are not
-#'   read); `full` (the full companion's state names) marks a compact text whose states are a
-#'   subset of the full layout: the kernel then carries `map`, each of its states' 0-based
-#'   full position
+#'   read)
 #' @return named list of kernels (`fns`, `npar`, `nh`, `n`, `quad`, `hz` the structurally zero
 #'   packed Hessian entries, 0-based; NULL for one that cannot be device code)
 #' @noRd
@@ -1926,8 +1924,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       },
       nh = length(.hn),
       hz = .hz,
-      use = .use,
-      full = .sp$full
+      use = .use
     )
   }
   .sp <- lapply(specs, .split)
@@ -2027,7 +2024,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   .b <- list(
     dll = .dll,
     u = .u,
-    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use", "full")]),
+    sp = lapply(.sp, function(.s) .s[c("nh", "hz", "use")]),
     qd = lapply(specs, function(.x) if (!is.null(.x$quad)) as.integer(.x$quad))
   )
   assign(.key, .b, envir = .rxAdjointKernelCache)
@@ -2186,11 +2183,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         .sym(.x$ker, "kctx"),
         .sym(.x$ker, "kcallc")
       )
-      # a compact text (`full`: the full companion's states): each kernel state's full position
-      .mp <- if (length(.s$full)) match(.x$ker$st, .s$full) - 1L
-      if (anyNA(.mp)) {
-        .mp <- NULL
-      }
       list(
         fns = .fns,
         npar = length(.par),
@@ -2198,9 +2190,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
         n = .x$ker$neq,
         quad = .q,
         hz = .s$hz,
-        use = .s$use,
-        map = .mp,
-        nFull = if (!is.null(.mp)) length(.s$full)
+        use = .s$use
       )
     },
     b$u,
@@ -2229,8 +2219,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #' Register the lean adjoint pieces for the solves that follow
 #'
 #' @param vjpPairX x-only pair companion (`.rxAdjointVjpModel()` of `pairXText`), or NULL
-#' @param kernels `list(lean = , pairX = , out = )` (an `out` kernel may carry
-#'   `map`: its compact layout's full companion states, 0-based) from `.rxAdjointKernels()`; NULL
+#' @param kernels `list(lean = , pairX = , leanK = )` from `.rxAdjointKernels()`; NULL
 #'   entries are left unset
 #' @return a function that unregisters them
 #' @noRd
@@ -2262,9 +2251,9 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (is.null(.kk)) {
       next
     }
-    # kernel roles (0-based, rk4s.cpp rk4sAdjSt::kern): 0 lean, 1 pairX, 2 out,
-    # 3 leanK (a lean text with several costate columns)
-    .wi <- match(names(kernels)[.w], c("lean", "pairX", "out", "leanK")) - 1L
+    # kernel roles (0-based, adjSeed.h rk4sAdjSt::kern): 0 lean, 1 pairX, 3 leanK (a lean
+    # text with several costate columns); 2 is unused
+    .wi <- match(names(kernels)[.w], c("lean", "pairX", NA_character_, "leanK")) - 1L
     if (is.na(.wi)) {
       stop("unknown kernel role: ", names(kernels)[.w], call. = FALSE)
     }
@@ -2273,11 +2262,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .hz <- c(length(.kk$hz), .kk$hz)
     # then the model parameters it reads (none listed: all)
     .us <- if (!is.null(.kk$use)) c(length(.kk$use), .kk$use)
-    # then optionally (role out) the compact layout: the full companion state of each kernel
-    # state, 0-based, and the full companion's state count (a use segment of -1 when none
-    # precedes it); without the count the map is not used
-    .mp <- if (!is.null(.kk$map) && !is.null(.kk$nFull)) c(if (is.null(.us)) -1L, length(.kk$map), .kk$map, .kk$nFull)
-    .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us, .mp)))
+    .Call(`_rxode2_rxAdjVjpKernelSetR`, .wi, .kk$fns, as.integer(c(.kk$npar, .kk$nh, .kk$n, .q, .hz, .us)))
     .ws <- c(.ws, .wi)
   }
   .ok <- TRUE
@@ -2318,9 +2303,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   (subjects x pairs `a <= b`, row-major upper triangle), the sum over
 #'   reverse stages of `W_a' H W_b`, with `H` the `(y, hvp)` Hessian of the
 #'   stage costate times the right-hand side and `W_d` the tangent along `d`;
-#'   with companion outputs also `pairJdot` and, given `outSeed` (per subject
-#'   `nObs x nOut`), `pairOut` (without `passes` no engine fills them: they come
-#'   back `NaN`).  A subject whose pairs need event,
+#'   with `passes`, given `outSeed` (per subject `nObs x nOut`), also
+#'   `pairOut`.  A subject whose pairs need event,
 #'   initial-condition, steady-state or `delay()` terms (a dosing modifier or
 #'   initial value reading an `hvp` parameter) gets `NaN`.  `hess = TRUE` takes
 #'   the stage pairs from a `.rxAdjointExpand(hess = )` companion's scalar
@@ -2352,7 +2336,7 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
 #'   sweep, or a subject whose records are all at the first time) and `nObs`
 #'   (observations the engine passed to the seed callback, `-1` if none);
 #'   with `vjp` also `vjpUsed` (subjects reversed through the companion), with
-#'   `pairs` also `pair` and, as available, `pairJdot` and `pairOut`; with `"liblsodaadj"` also `info`, a matrix
+#'   `pairs` also `pair` and, as available, `pairOut`; with `"liblsodaadj"` also `info`, a matrix
 #'   with one row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most
 #'   negative h J_cc over the executed steps, the check's statistic, its threshold, and 1 when the subject was
 #'   flagged or could not be verified, 2 when `check = FALSE` returned its unverified values.
@@ -2547,8 +2531,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
       as.integer(pairs$par),
       .dim,
       length(cover),
-      .nObs,
-      .seed,
       PACKAGE = "rxode2"
     )
     .pairGot <- FALSE
@@ -2621,13 +2603,6 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     .pg <- .Call(`_rxode2_rxAdjPairFixedGet`, PACKAGE = "rxode2")
     .pairGot <- TRUE
     .ret$pair <- .pg$pair
-    if (!is.null(.pg$pairOut)) {
-      .ret$pairOut <- .pg$pairOut
-    }
-    if (!is.null(.pg$jdot)) {
-      .nc <- .dim[3] * length(pairs$par)
-      .ret$pairJdot <- lapply(.pg$jdot, function(.v) matrix(.v, ncol = .nc, byrow = TRUE))
-    }
   }
   .ret
 }
