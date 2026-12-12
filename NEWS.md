@@ -566,6 +566,10 @@
 
 ## Bug fixes
 
+- `method = "cvodesadj"` and `method = "abs"` refuse the sensitivities of a model that reads the dose history (`tad()`,
+  `tlast()`, `podo()`, `dosenum()`) when that history changes during the solve (several doses, one dose after the
+  subject's first time, a modeled `alag()`, or doses the model pushes with `bolus()`, `evid_()`, ...): they returned a
+  gradient up to 100 % wrong without a message.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents

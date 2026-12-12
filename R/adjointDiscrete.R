@@ -2777,3 +2777,66 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   }
   invisible(NULL)
 }
+
+#' Does a model read the dose history that changes with every dose?
+#'
+#' `tafd()` and `tfirst()` are not among them: the first dose stays the first.
+#' @param norm the normalized model text, `rxNorm()`
+#' @return logical
+#' @noRd
+.rxAdjointReadsDoseHist <- function(norm) {
+  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", norm))
+}
+
+#' Does a model add doses while it solves (`evid_()`, `bolus()`, ...) or move them (`alag()`)?
+#'
+#' @param norm the normalized model text, `rxNorm()`
+#' @return logical
+#' @noRd
+.rxAdjointModelDoses <- function(norm) {
+  any(grepl(
+    "(^|[^A-Za-z0-9_.])(evid_|bolus|infuse|infuseDur|replace|multiply|phantom|reset|alag)\\s*\\(",
+    norm
+  ))
+}
+
+#' Can the dose history of a subject of these events change during its solve?
+#'
+#' It does with more than one dose, or with one dose after the subject's first time.
+#' @param events the events; `TRUE` when they cannot be read
+#' @return logical
+#' @noRd
+.rxEvDoseHistChanges <- function(events) {
+  .ev <- tryCatch(as.data.frame(events), error = function(e) NULL)
+  if (is.null(.ev)) {
+    return(TRUE)
+  }
+  .addl <- .rxEvCol(.ev, "addl")
+  if (!is.null(.addl) && any(.addl > 0, na.rm = TRUE)) {
+    return(TRUE)
+  }
+  .evid <- .rxEvCol(.ev, "evid")
+  .amt <- .rxEvCol(.ev, "amt")
+  .time <- .rxEvCol(.ev, "time")
+  if (is.null(.time)) {
+    return(TRUE)
+  }
+  .time <- as.numeric(.time)
+  .dose <- if (!is.null(.evid)) {
+    !is.na(.evid) & !(.evid %in% c(0, 2))
+  } else if (!is.null(.amt)) {
+    !is.na(.amt) & .amt != 0
+  } else {
+    rep(FALSE, nrow(.ev))
+  }
+  .id <- .rxEvCol(.ev, "id")
+  .id <- if (is.null(.id)) rep("1", nrow(.ev)) else as.character(.id)
+  any(vapply(
+    split(seq_len(nrow(.ev)), .id),
+    function(.i) {
+      .d <- .i[.dose[.i]]
+      length(.d) > 1L || (length(.d) == 1L && .time[.d] > min(.time[.i], na.rm = TRUE))
+    },
+    logical(1)
+  ))
+}
