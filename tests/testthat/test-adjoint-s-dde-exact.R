@@ -45,10 +45,10 @@ rxTest({
       hmin = if (m == "rk4s") 0.002 else 0
     )
   }
-  .expectFd <- function(txt, ev, p, tol = 1e-7) {
+  .expectFd <- function(txt, ev, p, tol = 1e-7, meths = .meths) {
     .ref <- .fdSens(txt, ev, p)
     .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    for (.m in .meths) {
+    for (.m in meths) {
       .a <- .adj(txt, ev, p, .m)
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(.m, .n))
@@ -119,7 +119,8 @@ rxTest({
     .expectFd(
       "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau1) - 0.2*k*delay(a, tau2) - kb*b",
       .ev,
-      c(k = 0.5, kb = 0.3, tau1 = 0.8, tau2 = 1.7)
+      c(k = 0.5, kb = 0.3, tau1 = 0.8, tau2 = 1.7),
+      meths = c(.meths, "cvodesadj")
     )
     # a pair with two delays next to one with one, and a self-delay at two lags
     .expectFd(
