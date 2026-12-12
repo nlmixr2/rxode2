@@ -2650,6 +2650,24 @@ static inline int refreshLagTimesIfNeeded(rx_solve *rx,
   return changed;
 }
 
+// Every driver's step after running record i: re-times the mtime() and
+// state-dependent lag records that moved with it, flagging the timeline for a
+// re-sort.  Returns 1 when record i must run again (its mtime moved); the
+// driver then decrements i after updateSolve().
+static inline int rxRetimeAfterRecord(rx_solve *rx, rx_solving_options_ind *ind,
+                                      double *yp, int i, double xout) {
+  int requeued = 0;
+  if (rx->nMtime > 0 && recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
+    ind->mainSorted = 0;
+    requeued = 1;
+  }
+  if ((rx->needSort & needSortAlag) &&
+      refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
+    ind->mainSorted = 0;
+  }
+  return requeued;
+}
+
 // Adapted from
 extern "C" void sortInd(rx_solving_options_ind *ind) {
 // #ifdef _OPENMP
@@ -6094,18 +6112,7 @@ extern "C" void ind_indLin0(rx_solve *rx, rx_solving_options *op, int solveid,
         idid = 1;
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // evid_() fires inside updateSolve(), shared by every method.
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
@@ -6790,18 +6797,7 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
         // just short of it and can step over a window the record opens
         ctx->state = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       ind->slvr_counter[0]++; // doesn't need do be critical; one subject at a time.
       if (_mtime_requeued) i--;
@@ -7336,18 +7332,7 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // just short of it and can step over a window the record opens
         istate = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Copy to next solve so when assigned to
       // yp=ind->solve[neq[0]*i]; it will be the prior values
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
@@ -7561,17 +7546,7 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
         // just short of it and can step over a window the record opens
         istate = 1;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout))
-          ind->mainSorted = 0;
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }
@@ -7745,18 +7720,7 @@ extern "C" double ind_linCmt0H(rx_solve *rx, rx_solving_options *op, int solveid
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // Geometric mean of all compartments
       double cur0 = 0.0;
       int n0=0;
@@ -7972,18 +7936,7 @@ extern "C" void ind_linCmt0(rx_solve *rx, rx_solving_options *op, int solveid, i
                     xp, ind->id, &i, nx, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       // evid_() fires inside updateSolve(), shared by every method.
       updateSolve(ind, op, neq, xout, i, nx);
       // Refresh nx after updateSolve: evid_() inside calc_lhs may have pushed
@@ -8513,18 +8466,7 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
       keep.record(getEvid(ind, ind->ix[i]));
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       /* for(j=0; j<neq[0]; j++) ret[neq[0]*i+j] = yp[j]; */
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
@@ -9376,18 +9318,7 @@ extern "C" void ind_dop0_dense(rx_solve *rx, rx_solving_options *op, int solveid
                       xp, ind->id, &i, ind->n_all_times, &istate, op, ind, u_inis, ctx);
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       // Refresh the cached loop bound: evid_() inside calc_lhs may have pushed
       // events past the original end of the timeline, and this driver's `for`
