@@ -394,6 +394,10 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
     if (.rxSymInvBlockZeroFree()) {
       mat1[row(mat1) != col(mat1)] <- 1
     }
+    ## which thetas are diagonal elements (theta order: upper triangle
+    ## by column, only the cells that are parameters)
+    .up <- upper.tri(mat1, TRUE)
+    .dflag <- (row(mat1) == col(mat1))[.up][mat1[.up] == 1]
     if (diag.xform == "sqrt" && dim(mat1)[1] <= .Call(`_rxCholInv`, 0L, NULL, NULL)) {
       fmat <- mat1
       num <- as.vector(mat1[upper.tri(mat1, TRUE)])
@@ -427,9 +431,7 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
       ## Possible optimization: move these functions to C++.
       fn <- eval(bquote(function(theta, tn) {
         if (is.null(tn)) {
-          .ret <- matrix(rep(TRUE, .(d * d)), nrow = .(d))
-          .ret[lower.tri(.ret)] <- FALSE
-          return(.ret[lower.tri(.ret, TRUE)])
+          return(.(.dflag))
         } else if (is.na(tn)) {
           new.theta <- rep(0.0, .((d + 1) * d / 2))
           new.theta[.(w)] <- theta
@@ -459,7 +461,16 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
       ret <- list(
         fmat = ret[[2]],
         ini = ini,
-        fn = rxSymInvCreate2C(ret[[1]])
+        fn = local({
+          .fn <- rxSymInvCreate2C(ret[[1]])
+          .dflag <- .dflag
+          function(theta, tn) {
+            if (is.null(tn)) {
+              return(.dflag)
+            }
+            .fn(theta, tn)
+          }
+        })
       )
       class(ret) <- "rxSymInvChol"
       ret
@@ -517,32 +528,12 @@ rxSymInvCreateC_ <- function(mat, diag.xform = c("sqrt", "log", "identity"), sam
         i <- max(theta.part[[.b]]) + 1
       }
     }
-    ## the "which thetas are diagonal elements" vector is positional over
-    ## the theta vector, so it counts the free blocks only
-    theta.partFree <- theta.part[.free]
     fn <- eval(bquote(function(theta, tn) {
       force(matI)
       theta.part <- .(theta.part)
       if (is.null(tn)) {
         if (is.null(theta)) {
-          return(unlist(lapply(
-            .(theta.partFree),
-            function(x) {
-              .j <- .k <- 1
-              .ret <- logical(length(x))
-              for (.i in seq_along(x)) {
-                if (.j == .k) {
-                  .ret[.i] <- TRUE
-                  .k <- .k + 1
-                  .j <- 1
-                } else {
-                  .ret[.i] <- FALSE
-                  .j <- .j + 1
-                }
-              }
-              .ret
-            }
-          )))
+          return(unlist(lapply(matI[.free], function(x) x$fn(NULL, NULL))))
         }
       } else if (!is.na(tn)) {
         if (tn == -2L) {

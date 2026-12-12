@@ -106,3 +106,36 @@ rxTest({
     .fd(r, th)
   })
 })
+
+test_that("theta.diag flags the diagonal thetas of chol(Omega^-1)", {
+  skip_if_not_installed("lotri")
+  .chk <- function(m, xform = "sqrt") {
+    r <- rxSymInvCholCreate(m, diag.xform = xform)
+    td <- r$theta.diag
+    th <- r$theta
+    expect_length(td, length(th))
+    .u <- chol(solve(m))
+    .d <- diag(.u)
+    .d <- switch(xform, sqrt = sqrt(.d), log = log(.d), .d)
+    expect_equal(sum(td), nrow(m))
+    expect_equal(th[td], .d, tolerance = 1e-8)
+  }
+  set.seed(209)
+  .spd <- function(n) {
+    x <- matrix(rnorm(n * n), n)
+    crossprod(x) / n + diag(n)
+  }
+  for (n in 1:6) {
+    .chk(.spd(n))
+  }
+  .chk(lotri::lotriMat(list(.spd(3), .spd(2), .spd(1))))
+  .chk(lotri::lotriMat(list(.spd(4), .spd(3))))
+  ## a zero inside a block is not a parameter
+  r <- rxSymInvCholCreate(matrix(c(1, 0.1, 0.1, 0.1, 1, 0, 0.1, 0, 1), 3, 3), create.env = FALSE)
+  expect_equal(r$fn(NULL, NULL), c(TRUE, FALSE, TRUE, FALSE, TRUE))
+  skip_on_cran()
+  skip_if_not_installed("symengine")
+  skip_if_not_installed("inline")
+  .chk(.spd(3), "log")
+  .chk(.spd(4), "identity")
+})
