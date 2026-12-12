@@ -101,18 +101,7 @@ extern "C" void ind_rkss76_0(rx_solve *rx, rx_solving_options *op, int solveid, 
         istate = 1;
         xp = xout;
       }
-      int _mtime_requeued = 0;
-      if (rx->nMtime > 0) {
-        if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
-          ind->mainSorted = 0;
-          _mtime_requeued = 1;
-        }
-      }
-      if (rx->needSort & needSortAlag) {
-        if (refreshLagTimesIfNeeded(rx, ind, yp, i + 1, xout)) {
-          ind->mainSorted = 0;
-        }
-      }
+      int _mtime_requeued = rxRetimeAfterRecord(rx, ind, yp, i, xout);
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
       if (_mtime_requeued) i--;
     }

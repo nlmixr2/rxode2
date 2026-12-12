@@ -529,28 +529,12 @@ static void rxGpuPostEvents(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
   }
 }
 
-// modeled times and lags that moved with record s->i; returns 1 when the
-// record is requeued (its mtime changed)
-static int rxGpuPostRetime(rx_solve *rx, rxGpuSub *s,
-                           rx_solving_options_ind *ind) {
-  int requeued = 0;
-  if (rx->nMtime > 0 && recomputeMtimeIfNeeded(rx, ind, s->yp, s->i, s->xout)) {
-    ind->mainSorted = 0;
-    requeued = 1;
-  }
-  if ((rx->needSort & needSortAlag) &&
-      refreshLagTimesIfNeeded(rx, ind, s->yp, s->i + 1, s->xout)) {
-    ind->mainSorted = 0;
-  }
-  return requeued;
-}
-
 static void rxGpuStPost(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
                         rx_solving_options_ind *ind) {
   if (!s->bad) {
     ind->idx = s->i;
     rxGpuPostEvents(rx, op, s, ind);
-    int requeued = rxGpuPostRetime(rx, s, ind);
+    int requeued = rxRetimeAfterRecord(rx, ind, s->yp, s->i, s->xout);
     updateSolve(ind, op, s->neq, s->xout, s->i, ind->n_all_times);
     if (requeued) s->i--;
   }
