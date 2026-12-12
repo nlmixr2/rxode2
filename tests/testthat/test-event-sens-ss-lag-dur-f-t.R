@@ -106,6 +106,18 @@ rxTest({
       expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
     }
   })
+  test_that("second order: refused when f() is flat in t only at these parameters", {
+    # exp(tf*t) at tf = 0 is 1, but its dF/dtf = t still moves with the lag
+    .q <- .p
+    .q["tf"] <- 0
+    .o <- character()
+    .w <- capture_warnings(
+      .o <- capture.output(
+        expect_error(.sv(.mod("exp(tf*t)", 2), .ev(1, 6, 2), .q), "could not solve")
+      )
+    )
+    expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+  })
   test_that("the states of a lagged ss data-duration infusion read f()'s covariate at the lagged start", {
     # 80 explicit doses, every one reading the covariate where the lagged start of the last one does
     for (.c in .cases) {

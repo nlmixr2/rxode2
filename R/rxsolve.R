@@ -1201,8 +1201,8 @@
 #'   so the dose amount is kept.  Steady-state doses, doses added while
 #'   solving and event sensitivities always keep the rate of the dose (a solve
 #'   of a model with forward sensitivities then differs from the same model
-#'   without them, and warns once, when the rate can change during an
-#'   infusion).  The adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+#'   without them when the rate can change during an infusion).  The adjoint
+#'   reads a modeled rate at the dose, so an adjoint solve stops when the
 #'   rate can change (it reads time, a state, `newind`, a covariate or a statement
 #'   that does) and the data request a modeled rate, unless `rateAtDoseTime = TRUE`.
 #'

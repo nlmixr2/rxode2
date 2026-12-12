@@ -2130,6 +2130,29 @@ static inline void esSSRecordDF(rx_solving_options_ind *ind, int id, int cmt, do
   free(lb);
 }
 
+// Whether f() of `cmt` moves with time at tF: f() or its dF/dp row differs at tF +/- eps,
+// or f() bends there.  dF/dp catches an f() that is flat at these parameters only
+// (exp(b*t) at b = 0), whose mixed time/parameter derivative higher orders still need.
+static inline int esFMovesWithTime(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                                   double *yp) {
+  double eps = 6e-6 * (fabs(tF) > 1.0 ? fabs(tF) : 1.0);
+  double fp = getAmt(ind, id, cmt, 1.0, tF + eps, yp);
+  double fm = getAmt(ind, id, cmt, 1.0, tF - eps, yp);
+  if (fp != fm || fp + fm != 2.0 * getAmt(ind, id, cmt, 1.0, tF, yp)) return 1;
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (dF == NULL || cmt >= ns || np <= 0) return 0;
+  double *bp = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  double *bm = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
+  int ret = 0;
+  if (bp != NULL && bm != NULL) {
+    dF(id, tF + eps, yp, bp);
+    dF(id, tF - eps, yp, bm);
+    for (int p = 0; p < np && !ret; p++) ret = bp[cmt * np + p] != bm[cmt * np + p];
+  }
+  free(bp); free(bm);
+  return ret;
+}
+
 // A lagged steady-state data-duration infusion reads f() at its lagged start
 // (ind->ssFOff): when f() moves with time there, the rate also moves with the lag.
 // First order has that in dF/dp; higher orders do not, so refuse them.
@@ -2137,11 +2160,7 @@ static inline void esSsLagFTime(rx_solving_options_ind *ind, int id, int cmt, do
                                 double *yp) {
   if (ind->ssFOff == 0.0 || !_rxEsActive || _rxEsNParam2 <= 0) return;
   ssFAtLag atLag(ind);
-  double tF = t + ind->ssFOff;
-  double eps = 6e-6 * (fabs(tF) > 1.0 ? fabs(tF) : 1.0);
-  if (getAmt(ind, id, cmt, 1.0, tF + eps, yp) != getAmt(ind, id, cmt, 1.0, tF - eps, yp)) {
-    rxErrSetExt(ind, rxExtErrEsSsLagF);
-  }
+  if (esFMovesWithTime(ind, id, cmt, t + ind->ssFOff, yp)) rxErrSetExt(ind, rxExtErrEsSsLagF);
 }
 
 // An ordinary data-duration infusion with doseAtRecord reads f() at its record (time
@@ -2155,9 +2174,7 @@ static inline void esRecFTime(rx_solving_options_ind *ind, int id, int cmt, doub
   ind->recCovPos = ind->idx + 1;
   double fRec = getAmt(ind, id, cmt, 1.0, tRec, yp);
   ind->recCovPos = save;
-  double eps = 6e-6 * (fabs(tLag) > 1.0 ? fabs(tLag) : 1.0);
-  if (fRec != getAmt(ind, id, cmt, 1.0, tLag, yp) ||
-      getAmt(ind, id, cmt, 1.0, tLag + eps, yp) != getAmt(ind, id, cmt, 1.0, tLag - eps, yp)) {
+  if (fRec != getAmt(ind, id, cmt, 1.0, tLag, yp) || esFMovesWithTime(ind, id, cmt, tLag, yp)) {
     rxErrSetExt(ind, rxExtErrEsRecF);
   }
 }
