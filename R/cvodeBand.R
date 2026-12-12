@@ -73,36 +73,119 @@
   c(.ml, .mu)
 }
 
-.rxCvodeBandCache <- new.env(parent = emptyenv())
+.rxBandCache <- new.env(parent = emptyenv())
 
-#' Set the CVODE band solver's bandwidth for this solve
+#' Cached `.rxStateBandwidth()`; `c(-1L, -1L)` when it cannot be read
+#' @noRd
+.rxBandwidthCached <- function(object, mv) {
+  .key <- paste(mv$md5, collapse = "")
+  .band <- .rxBandCache[[.key]]
+  if (is.null(.band)) {
+    .band <- tryCatch(.rxStateBandwidth(object), error = function(e) c(-1L, -1L))
+    assign(.key, .band, envir = .rxBandCache)
+  }
+  .band
+}
+
+#' Number of ODE states the stiff solvers integrate
 #'
-#' Only when `cvodeLinSolver = "band"`; the bandwidth is cached by model.
+#' `$state` also lists the `linCmt()` compartments, which follow the ODE
+#' states and are not part of the solver's system.
+#' @noRd
+.rxBandOdeN <- function(object, mv) {
+  .n <- length(mv$state)
+  if (mv$flags["linCmt"] <= 0L) {
+    return(.n)
+  }
+  .key <- paste0("n", paste(mv$md5, collapse = ""))
+  .ret <- .rxBandCache[[.key]]
+  if (is.null(.ret)) {
+    .ret <- tryCatch(sum(mv$state %in% names(.rxDdtRhs(object))), error = function(e) .n)
+    assign(.key, .ret, envir = .rxBandCache)
+  }
+  .ret
+}
+
+#' Validate `rxControl(band=)`
+#' @noRd
+.rxBandControl <- function(band) {
+  if (is.character(band)) {
+    checkmate::assertChoice(band, "auto", .var.name = "band")
+    return(band)
+  }
+  if (is.logical(band)) {
+    checkmate::assertFlag(band, .var.name = "band")
+    return(band)
+  }
+  checkmate::assertIntegerish(band, len = 2L, lower = 0L, any.missing = FALSE, .var.name = "band")
+  as.integer(band)
+}
+
+#' Resolve `rxControl(band=)` for the model being solved
+#'
+#' `"auto"` uses the detected band for models of at least 20 states whose band
+#' is at most a quarter of them wide; `TRUE` (and `"auto"` with
+#' `cvodeLinSolver = "band"`) whenever it is narrower than the system.
 #'
 #' @param object rxode2 model.
 #' @param ctl solve control list.
-#' @return the previous bandwidth, or `NULL` when none was set.
+#' @return integer `c(ml, mu, n)`, or `NULL` for a dense Jacobian.
 #' @noRd
-.rxSetCvodeBand <- function(object, ctl) {
-  if (!identical(as.integer(ctl$cvodeLinSolver), 2L)) {
+.rxBandResolve <- function(object, ctl) {
+  .band <- ctl$band
+  if (is.null(.band) || isFALSE(.band)) {
     return(NULL)
   }
-  .mv <- rxModelVars(object)
-  .key <- paste(.mv$md5, collapse = "")
-  .band <- .rxCvodeBandCache[[.key]]
-  if (is.null(.band)) {
-    # a model whose dependencies cannot be read solves with the dense solver
-    .band <- tryCatch(.rxStateBandwidth(object), error = function(e) c(-1L, -1L))
-    assign(.key, .band, envir = .rxCvodeBandCache)
+  if (ctl$method == 21L) {
+    .ls <- as.integer(ctl$cvodeLinSolver)
+    if (!(.ls %in% 1:2)) {
+      return(NULL)
+    }
+    if (.ls == 2L && identical(.band, "auto")) {
+      .band <- TRUE
+    }
   }
-  .Call(`_rxode2_setCvodeBand`, .band[1L], .band[2L])
+  .mv <- rxModelVars(object)
+  .n <- .rxBandOdeN(object, .mv)
+  if (is.numeric(.band)) {
+    return(c(.band, .n))
+  }
+  if (identical(.band, "auto") && .n < 20L) {
+    return(NULL)
+  }
+  if (identical(unname(.mv$trans["jac"]), "fulluser")) {
+    return(NULL)
+  }
+  .bw <- .rxBandwidthCached(object, .mv)
+  .w <- sum(.bw) + 1L
+  if (any(.bw < 0L) || .w >= .n || (!isTRUE(.band) && 4L * .w > .n)) {
+    return(NULL)
+  }
+  c(.bw, .n)
 }
 
-#' Restore the CVODE band solver's bandwidth
+#' Set the Jacobian band for this solve
 #'
-#' @param band previous bandwidth from `.rxSetCvodeBand()`.
+#' A model without a band is set dense for the solve, so a band registered
+#' with `rxSetModelBand()` does not override `band=`.
+#'
+#' @param object rxode2 model.
+#' @param ctl solve control list.
+#' @return the previous band.
 #' @noRd
-.rxRestoreCvodeBand <- function(band) {
-  .Call(`_rxode2_setCvodeBand`, band[1L], band[2L])
+.rxSetBand <- function(object, ctl) {
+  .band <- .rxBandResolve(object, ctl)
+  if (is.null(.band)) {
+    .band <- c(-1L, -1L, .rxBandOdeN(object, rxModelVars(object)))
+  }
+  .Call(`_rxode2_setRxBand`, .band[1L], .band[2L], .band[3L])
+}
+
+#' Restore the Jacobian band
+#'
+#' @param band previous band from `.rxSetBand()`.
+#' @noRd
+.rxRestoreBand <- function(band) {
+  .Call(`_rxode2_setRxBand`, band[1L], band[2L], band[3L])
   invisible(NULL)
 }
