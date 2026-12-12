@@ -54,8 +54,6 @@ lincmt-solve
 # sensitivities and symengine
 sens3
 adjoint-sens
-# the continuous adjoint's K-fixed seed copy (the only adjoint file that reaches it)
-adjoint-continuous-pair
 event-sensitivities-api
 df-walk
 df-keep
