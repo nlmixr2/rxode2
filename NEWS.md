@@ -2,6 +2,10 @@
 
 ## New features
 
+- The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
+  bolus and fixed-rate infusion doses, which used to stop with an unsupported
+  steady-state error.  A subject with `ss = 2` doses of different regimens is
+  declined (`NA` sensitivities and a warning) (#1869).
 - `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
   `"auto"` takes the band from the model's state dependencies and uses it for
   models of at least 20 states with a narrow band, such as method-of-lines
