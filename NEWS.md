@@ -2374,9 +2374,15 @@
   themselves with the default steps.  Two `delay()` of one state with
   different delays in one equation now stop with an error.
 
-- `liblsodaadj` and `abs` now refuse a model with `delay()` instead of
-  returning wrong values (they keep no delay history, and their backward
-  pass has no delayed-Jacobian term).
+- `liblsodaadj` now refuses a model with `delay()` instead of returning
+  wrong values (it keeps no delay history, and its backward pass has no
+  delayed-Jacobian term).
+
+- `abs` now gives the adjoint of a model with `delay()`: the forward records
+  the history of its steps, and the backward sends the cotangent of each RK4
+  stage and Adams-Bashforth history point back through the history it read,
+  as for the `s` methods.  Before, its solution ignored the delay history, so
+  its values and sensitivities were wrong (#2334).
 
 - The continuous adjoint (`rxSolveAdjoint()` and the adjoint objective
   gradient) now includes the initial-condition term, so a parameter that

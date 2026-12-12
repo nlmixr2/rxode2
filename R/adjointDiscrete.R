@@ -2060,7 +2060,7 @@
 #' emitted into the expansion automatically, inferred from `method`.  For a
 #' model with `delay()`, the adjoint is the exact transpose of the steps'
 #' history lookups and the steps land on the delay breakpoints;
-#' `"liblsodaadj"` and `"abs"` do not support `delay()`.  Where
+#' `"liblsodaadj"` does not support `delay()`.  Where
 #' the state sits at an equilibrium while its sensitivity does not (eg an
 #' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
 #' error control does not see the sensitivity either: `"liblsodaadj"` then

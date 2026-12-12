@@ -4708,20 +4708,20 @@ rxSolve.default <- function(
       # the device integrators keep each subject's delay() history themselves
     } else if (.ctl$method == 8L) {
       # ab records a cubic-Hermite history of each step itself
-    } else if (.ctl$method %in% c(202L, 208L)) {
-      # liblsodaadj and abs record no delay() history and their backward pass
-      # has no delayed-Jacobian term
+    } else if (.ctl$method == 202L) {
+      # liblsodaadj records no delay() history and its backward pass has no
+      # delayed-Jacobian term
       stop(
-        "'liblsodaadj' and 'abs' do not support delay(); use 'cvodesadj' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        "'liblsodaadj' does not support delay(); use 'cvodesadj', 'abs' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
         call. = FALSE
       )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term
       # (delayed Jacobian) in every backward fill -- explicit, stiff (ros4s,
-      # radauiia5s) and the dop853s+ros4s composite -- and cvodesadj records
-      # the history from CVODE's interpolant with the same backward term, so
-      # all support delay().
+      # radauiia5s) and the dop853s+ros4s composite -- cvodesadj records
+      # the history from CVODE's interpolant and abs (208) the history of its
+      # own steps, each with the same backward term, so all support delay().
     } else if (.ctl$method == 2L && !isTRUE(.ctl$dense)) {
       # liblsoda is the overall default; switch DDE models to dop853 + ros4
       # (an explicit dense = TRUE keeps liblsoda)
