@@ -1235,8 +1235,9 @@ d/dt(blood)     = a*intestine - b*blood
     cmtCentral <- which(modIB$state == "central")
     cmtDepot2 <- which(modIB$state == "depot2")
 
-    gotIB <- trans(modIB)
-    gotBI <- trans(modBI)
+    # the other target's dur() is ignored, with a warning (#1668)
+    expect_warning(gotIB <- trans(modIB), "'depot2' \\(dur\\(\\), 1 dose\\)")
+    expect_warning(gotBI <- trans(modBI), "'central' \\(dur\\(\\), 1 dose\\)")
     isStart <- function(d) d$EVID %/% 10000 %% 10 == 8
     isStop <- function(d) d$EVID %/% 10000 %% 10 == 6
     isBolusDose <- function(d) d$EVID %/% 10000 %% 10 == 0 & d$EVID >= 100
