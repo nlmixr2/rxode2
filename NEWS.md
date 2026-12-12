@@ -1263,6 +1263,10 @@
 
 ### Solving
 
+- A dose with a modeled duration or rate now reads its own record's
+  covariates when the solve recomputes its input; when a lag or an earlier
+  dose's still-running zero-order input reordered the records it could take
+  another record's covariates, and so another dose's duration (#1916).
 - With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
   and zero-dose rows the output hides now advance `newind`, so `newind` (and
   any lhs that reads it) matches the full table and the solve (#1665).
