@@ -549,6 +549,7 @@ test_that("the mirai path solves a model that calls an R user function", {
           ".modelObj",
           ".inits",
           ".fwdCtlArgs",
+          ".simetaOmega",
           ".mainTmp",
           ".backendOpt",
           ".useArrowWrite",
