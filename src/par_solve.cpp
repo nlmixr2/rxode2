@@ -561,6 +561,7 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
+  {rxExtErrAdjSsLag, "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time (an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; or a period that does not close on the record's state); use method = 'liblsodaadj' or forward sensitivities"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no

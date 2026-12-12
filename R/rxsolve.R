@@ -4420,10 +4420,9 @@ rxSolve.default <- function(
         # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the non-composite explicit fill
-        # carries the extra dR/dp forcing + transversality B terms (composite/
-        # liblsodaadj modeled ss stay guarded).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
+        # state with a moving period boundary; the explicit and composite fills
+        # carry the extra dR/dp forcing + transversality B terms.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
@@ -4445,9 +4444,8 @@ rxSolve.default <- function(
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
         # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # MODELED rate()/dur() ss (moving boundary, dR/dp) is NOT in rk4sSsIc -> the
-        # r<0 term is omitted, so modeled ss stays guarded on the stiff family.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
+        # A modeled rate()/dur() ss = 1 (moving boundary, dR/dp) is carried the same way.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
