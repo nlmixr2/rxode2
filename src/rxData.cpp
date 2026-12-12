@@ -3415,6 +3415,7 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
     }
     arma::vec in = as<arma::vec>(sigmaLower);
     arma::vec lowerSigmaV = fillVec(in, sigma0.n_rows);
+    in = as<arma::vec>(sigmaUpper);
     arma::vec upperSigmaV = fillVec(in, sigma0.n_rows);
     if (rx->neps > 0) {
       std::copy(&lowerSigmaV[0], &lowerSigmaV[0] + rx->neps, _globals.gsigma);
@@ -9979,6 +9980,18 @@ bool rxAllowUnload(bool allow){
   return rxUnload_;
 }
 
+extern "C" void rxBandModelDrop(const char *lib);
+
+// Drop the bands (rxSetModelBand()) of the model in the dll file `file`, named
+// as its file without the extension, before the file is unloaded
+static void rxBandModelDropFile(const std::string &file) {
+  size_t b = file.find_last_of("/\\");
+  std::string name = (b == std::string::npos) ? file : file.substr(b + 1);
+  size_t e = name.find_last_of('.');
+  if (e != std::string::npos) name = name.substr(0, e);
+  rxBandModelDrop(name.c_str());
+}
+
 //[[Rcpp::export]]
 RObject rxUnloadAll_(){
   getRxModels();
@@ -9998,6 +10011,7 @@ RObject rxUnloadAll_(){
         if (val > 1){
         } else if (val == 0 && rxUnload_){
           if (shouldUnloadDll(varC)){
+            rxBandModelDropFile(varC);
             dynUnload(varC);
           }
         }
@@ -10007,6 +10021,7 @@ RObject rxUnloadAll_(){
   // Now get
   return R_NilValue;
 }
+
 
 //' Unload rxode2 object
 //'
@@ -10039,6 +10054,8 @@ bool rxDynUnload(RObject obj){
     std::string file = rxDll(obj);
     rxUnlock(obj);
     if (rxCanUnload(obj)){
+      // its band (rxSetModelBand()) must not outlive the address it is keyed by
+      rxBandModelDrop(CHAR(STRING_ELT(trans, RxMvTrans_lib_name)));
       dynUnload(file);
     } else {
       rxLock(obj);

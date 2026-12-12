@@ -467,7 +467,8 @@ static inline rx_solving_options *modeledRereadOp(rx_solve *rx, rx_solving_optio
   if (!modeledRereadKind(rx, MODELED_RATE) && !modeledRereadKind(rx, MODELED_DUR)) return NULL;
   if (ind->idose == NULL || ind->timeThread == NULL) return NULL;
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
-  if (_esOn() || op->adjoint) return NULL;
+  // the primal re-read, not a jump: kept for every model while a shape is installed, as before scoping (_esOn())
+  if (_rxEsActive || op->adjoint) return NULL;
   int raw = ind->ix[i];
   if (raw < 0 || raw >= ind->n_all_times_orig) return NULL;
   return op;
