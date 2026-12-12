@@ -84,4 +84,59 @@ rxTest({
     expect_equal(.band$C_1, .dense$C_1, tolerance = 1e-5)
     expect_lt(.band$counts$dadt, .dense$counts$dadt)
   })
+
+  test_that("liblsodaadj reverses the banded steps: its sensitivities match the dense ones (#2239)", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .txt <- .diffModel(20)
+    .cs <- c("D", "kel")
+    .dense <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj", band = FALSE)
+    .sc <- grep("^rx__sens_", names(.dense), value = TRUE)
+    .fwd <- as.data.frame(rxSolve(
+      rxode2(.txt, calcSens = .cs),
+      .p,
+      .ev,
+      method = "liblsoda",
+      atol = 1e-10,
+      rtol = 1e-10,
+      band = FALSE
+    ))
+    .adj <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj")
+    expect_equal(.adj[, .sc], .dense[, .sc], tolerance = 1e-5)
+    expect_equal(.adj[, .sc], .fwd[, .sc], tolerance = 1e-3)
+    # a band narrower than J: liblsoda's chord matrix is truncated (more steps)
+    # and the transposes fall back to the dense factorization
+    .adj <- rxSolveAdjointRk4(.txt, .ev, .p, .cs, method = "liblsodaadj", band = c(0L, 1L))
+    expect_equal(.adj[, .sc], .fwd[, .sc], tolerance = 1e-3)
+  })
+
+  test_that("a seeded liblsodaadj sweep reverses liblsoda's banded chord matrix as executed (#2239)", {
+    withr::local_options(rxode2.useLinCmt = FALSE)
+    .x <- .rxAdjointExpand(.diffModel(20), c("D", "kel"), slots = FALSE)
+    .m <- rxode2(.x$text)
+    .nObs <- sum(as.data.frame(.ev)$evid == 0)
+    .cov <- withr::with_seed(1, list(list(matrix(rnorm(.nObs * .x$ns), .nObs, .x$ns))))
+    .run <- function(band, tol = 1e-8) {
+      suppressWarnings(.rxAdjointSeeded(
+        .m,
+        .p,
+        .ev,
+        NULL,
+        .x$np,
+        method = "liblsodaadj",
+        atol = tol,
+        rtol = tol,
+        passes = list(.cov),
+        band = band
+      ))$grad[[1]][[1]]
+    }
+    .ref <- .run(FALSE, 1e-11)
+    # every step transposed corrector pass by pass (the debugging switch; its
+    # self-check report is dropped)
+    withr::local_envvar(RX_LSADJ_SELFCHECK = "executed")
+    for (.band in list(TRUE, c(0L, 1L))) {
+      utils::capture.output(.g <- .run(.band), type = "message")
+      expect_true(all(is.finite(.g)))
+      expect_equal(.g, .ref, tolerance = 1e-3)
+    }
+  })
 })
