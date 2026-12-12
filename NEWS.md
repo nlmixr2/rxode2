@@ -634,6 +634,25 @@
   `object 'rx__d_dt_<state>__' not found`.  The second pruned line reads the value of the first, and
   the first was dropped.  A `d/dt()` that reads another state's `d/dt()` now uses its value at that
   line rather than its final one.
+- In a `matExp()` model, `cmt()` of an assigned variable (`cp = central/v;
+  cmt(cp)`) made it a state that stayed at 0, with a second `cp` column in the
+  output.  It is now a compartment that is not a state, as in an ODE model.  So
+  is `cmt()` of a string variable (`s = "a"; cmt(s)`, or one declared with
+  `levels()`) or of a suppressed `~` assignment, which were also states that
+  stayed at 0.  A compartment that a rate constant moves amount through is
+  refused when it is assigned with `=` or a suppressed `~` or given a constant
+  value ("cannot assign state variable"), or is a string variable ("cannot be
+  a derivative and string variable"), as a `d/dt()` of an assigned variable is
+  in an ODE model.  A suppressed `~` assignment to it was a state whose later
+  reads saw the assigned value instead (#2262).  A `~` variable that
+  `indLin()`, `f()` or `cp(0)` declares without `cmt()` is refused by the ODE
+  parser fix, https://github.com/nlmixr2/rxode2/pull/2278.  These rules now
+  also cover a compartment whose name starts with `rx` (`cmt(rxn)`), and a
+  rate constant that reads a state-free extra compartment is no longer refused
+  as state dependent.  A reserved or forbidden variable named as a compartment
+  (`cmt(time)`, `d/dt(time)` or `time(0) = d0`, also in an ODE model, and
+  `indLin(time)`, `k_depot_time` or `k_depot_id`) is refused instead of
+  crashing R.
 - Slot 121 of the function-pointer table (`.rxode2ptrs()`) is `rxode2IndLinCmtIni`, the accessor of a subject's initial `linCmt()` amounts that `rxode2lincmt` reads by that number. The seeded-adjoint setter `rxode2AdjSeedSet` had been put there, so a `linCmt()` solve called it with the subject pointer: the initial amounts read back were wrong and a bogus seed callback stayed registered. `rxode2AdjSeedSet` is now slot 134.
 - The one-step adjoint methods (`rk4s`, `ros4s`, `radauiia5s`, `dop853s`, the
   composite) gave a subject's second `ss = 2` dose the first dose's
