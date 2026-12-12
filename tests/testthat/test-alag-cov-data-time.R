@@ -281,7 +281,8 @@ rxTest({
   .ssDose <- function(d, cs) {
     .r <- d[3, ]
     .r$evid <- 1
-    .r$amt <- 100
+    # a constant infusion (ss = 1, ii = 0) carries no amt
+    .r$amt <- if (cs[["ss"]] == 1 && cs[["ii"]] == 0) 0 else 100
     .r$cmt <- 1
     .r$rate <- cs[["rate"]]
     .r$ii <- cs[["ii"]]
@@ -366,7 +367,11 @@ rxTest({
     # solves as the same dose written at a data record of the same time
     for (.n in names(.ssCases)[-4]) {
       .cs <- .ssCases[[.n]]
-      .m <- .ssLin(sprintf("if (t < 1e-8) evid_(4, 1, 100, 1, %g, %g, 0, %d)", .cs[["rate"]], .cs[["ii"]], .cs[["ss"]]))
+      .amt <- if (.cs[["ss"]] == 1 && .cs[["ii"]] == 0) 0 else 100
+      .m <- .ssLin(sprintf(
+        "if (t < 1e-8) evid_(4, 1, %g, 1, %g, %g, 0, %d)",
+        .amt, .cs[["rate"]], .cs[["ii"]], .cs[["ss"]]
+      ))
       .d <- .ssDose(.ssDat, .cs)
       .d$time[.d$cmt == 1] <- 4
       .d$wt[.d$cmt == 1] <- 70
