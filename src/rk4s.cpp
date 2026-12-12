@@ -7661,19 +7661,23 @@ struct rk4sNewindScope {
 // jumps, the first record's start included.  A step lands on each such time plus a multiple of a delay.
 static thread_local rxAdjHeapVec rk4sDdeDisc, rk4sDdePrev;   // rk4sDdePrev: the last record's end y, f, time
 static inline void rk4sDdeReset() { rk4sDdeDisc.clear(); rk4sDdePrev.clear(); }
+// whether the history jumps at t0: the last record ended elsewhere, or a delayed state or its derivative changed
+static inline bool rk4sDdeJump(rx_solving_options *op, int nAll, double t0, const double *y0, const double *f0) {
+  int nd = op->nDelayState;
+  if (rk4sDdePrev.size() != (size_t)(2 * nd + 1)) return true;
+  double tp = rk4sDdePrev[2 * nd];
+  if (fabs(tp - t0) > 1e-9 * (fabs(t0) > 1.0 ? fabs(t0) : 1.0)) return true;
+  for (int c = 0; c < nd; ++c) {
+    int st = op->delayState[c]; if (st < 0 || st >= nAll) continue;
+    double a = rk4sDdePrev[c], b = y0[st], fa = rk4sDdePrev[nd + c], fb = f0[st];
+    if (fabs(a - b) > 1e-10 * (1.0 + fabs(a)) || fabs(fa - fb) > 1e-8 * (1.0 + fabs(fa))) return true;
+  }
+  return false;
+}
 static inline void rk4sDdeNote(rx_solving_options *op, int nAll, double t0, double dt,
                                const double *y0, const double *f0, const double *y1, const double *f1, bool first) {
   int nd = op->nDelayState;
-  bool jump = first || rk4sDdePrev.size() != (size_t)(2 * nd + 1);
-  if (!jump) {
-    double tp = rk4sDdePrev[2 * nd];
-    jump = fabs(tp - t0) > 1e-9 * (fabs(t0) > 1.0 ? fabs(t0) : 1.0);
-    for (int c = 0; !jump && c < nd; ++c) {
-      int st = op->delayState[c]; if (st < 0 || st >= nAll) continue;
-      double a = rk4sDdePrev[c], b = y0[st], fa = rk4sDdePrev[nd + c], fb = f0[st];
-      if (fabs(a - b) > 1e-10 * (1.0 + fabs(a)) || fabs(fa - fb) > 1e-8 * (1.0 + fabs(fa))) jump = true;
-    }
-  }
+  bool jump = first || rk4sDdeJump(op, nAll, t0, y0, f0);
   if (jump && (rk4sDdeDisc.empty() || rk4sDdeDisc.back() != t0)) rk4sDdeDisc.push_back(t0);
   if (rk4sDdePrev.size() != (size_t)(2 * nd + 1)) rxAdjResize(rk4sDdePrev, 2 * nd + 1);
   for (int c = 0; c < nd; ++c) {
