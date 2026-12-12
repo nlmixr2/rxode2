@@ -2,6 +2,10 @@
 
 ## New features
 
+- The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
+  bolus and fixed-rate infusion doses, which used to stop with an unsupported
+  steady-state error.  A subject with `ss = 2` doses of different regimens is
+  declined (`NA` sensitivities and a warning) (#1869).
 - `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
   `"auto"` takes the band from the model's state dependencies and uses it for
   models of at least 20 states with a narrow band, such as method-of-lines
@@ -768,6 +772,9 @@
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
   state leaves the per-thread `mtime0` empty, as the solve refills it before
   use, and the reader now accepts that.
+- A restore (`rxLoadState()`, `rxSolveFromRaw_()`) that fails part way
+  through a truncated or corrupt state now frees the per-subject arrays and
+  offset tables it had allocated; they were leaked (#1863).
 - `rxSaveState()` stops with an error when no solve is set up (before any
   solve, or after `rxSolveFree()`).  It wrote a state from the released
   arrays and stale counts, which the restore then refused.
@@ -1052,6 +1059,11 @@
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
 
 ### Event tables
+- Split directives no longer turn a requested infusion into a bolus
+  silently: a split copy that stays a bolus in a compartment with `dur()`/
+  `rate()`, a mixed directive whose infusion target has neither, and a split
+  copy of a `rate=-1`/`-2` record into a compartment without the matching
+  `rate()`/`dur()` now warn (`checkModeledRateDur=FALSE` silences) (#1668).
 - `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
   modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
   compartments tied at one time were sorted apart on the second translation, so the solve
@@ -1285,6 +1297,11 @@
   inline in another state's `d/dt()` now compiles; it failed with
   `'__DDtStateVar_0__' undeclared`.  This is the shape of the SAEM model
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
+- A comparison written as a bare argument of `sum()`, `prod()`, `max()`,
+  `min()`, `sign()`, `rxord()`, `mix()`, `obs()` or an R user function (for
+  example `prod(a == 2, b)`, which `rxSumProdModel()` produces) was cast as
+  `(double) a==2` and read as garbage.  Each argument is now cast as a whole
+  (#1671).
 - A model with more than 90 `mtime()` statements now fails to compile with
   a clear error; it compiled and then solved wrongly or crashed R, since
   `mtime()` events use the event ids 10 to 99 (#1702).
@@ -1561,6 +1578,9 @@
   time could read the state of an earlier record.
 
 ### Steady state
+- An `ss = 1` dose (and an `ss = 2` dose with `ss2cancelAllPending = TRUE`)
+  now cancels the lagged doses of earlier records that have not yet arrived,
+  as an `evid = 3`/`4` reset does and as NONMEM does (#1588).
 - A steady state solved with `method = "indLin"` (or with a `rxToIndLin()`
   model) never met `ssAtol`/`ssRtol`, because the `output` sink the conversion
   adds keeps accumulating, so it always ran all `maxSS` doses.  The sink is now left
