@@ -1383,6 +1383,20 @@ simulate.rxEt <- function(object, nsim = 1, seed = NULL, ...) {
 
 # Public event-table constructors and combinators -------------------------
 
+#' Convert `nbr.doses` to the `addl` of the first dose, refusing counts below 1
+#'
+#' @param nbrDoses the `nbr.doses` argument
+#' @return integer `addl`
+#' @noRd
+.etNbrDosesAddl <- function(nbrDoses) {
+  if (
+    !is.numeric(nbrDoses) || length(nbrDoses) != 1L || is.na(nbrDoses) || nbrDoses < 1 || nbrDoses != round(nbrDoses)
+  ) {
+    stop("'nbr.doses' must be a whole number >= 1", call. = FALSE)
+  }
+  as.integer(nbrDoses) - 1L
+}
+
 #' Add dosing to eventTable
 #'
 #' This adds a dosing event to the event table.  This is provided for
@@ -1427,13 +1441,14 @@ add.dosing <- function(
   time.units = NA_character_,
   ...
 ) {
+  .addl <- .etNbrDosesAddl(nbr.doses)
   if (is.rxEt(eventTable)) {
     .lst <- list(
       x = eventTable,
       amt = dose,
       time = start.time,
-      ii = if (nbr.doses > 1L) dosing.interval else 0.0,
-      addl = as.integer(nbr.doses) - 1L,
+      ii = if (.addl > 0L) dosing.interval else 0.0,
+      addl = .addl,
       addSampling = do.sampling
     )
     if (!is.null(rate)) {
@@ -1456,8 +1471,8 @@ add.dosing <- function(
       x = .et,
       amt = dose,
       time = start.time,
-      ii = if (nbr.doses > 1L) dosing.interval else 0.0,
-      addl = as.integer(nbr.doses) - 1L,
+      ii = if (.addl > 0L) dosing.interval else 0.0,
+      addl = .addl,
       addSampling = do.sampling,
       ...
     )

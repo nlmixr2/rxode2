@@ -28,8 +28,12 @@ int solsy(struct lsoda_context_t * ctx, double *y)
 
 {
 	const int neq = ctx->neq;
+	if (_rxC(miter) == 5) {
+		const int ml = ctx->opt->bandMl, mu = ctx->opt->bandMu;
+		dgbsl0(_rxC(wm)[1], 2 * ml + mu + 1, neq, ml, mu, _rxC(ipvt) + 1, y + 1);
+		return 1;
+	}
 	if (_rxC(miter) != 2) {
-		/* miter has to be 2. the miter=5 case is not implemented. */
 		Rf_errorcall(R_NilValue, "liblsoda does not implement this. (solsy)");
 	}
 	if (_rxC(miter) == 2) {

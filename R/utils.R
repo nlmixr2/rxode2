@@ -794,6 +794,28 @@ rxCores <- getRxThreads
 .rxUnloadAllEnv <- new.env(parent = emptyenv())
 .rxUnloadAllEnv$reallyUnload <- TRUE
 
+#' Unload an orphan model dll and forget it
+#'
+#' Drops its band (`rxSetModelBand()`), unloads it and removes what
+#' `.rxModels` keeps about it.
+#'
+#' @param path path of the dll
+#' @return nothing, called for side effects
+#' @noRd
+.rxUnloadOrphanDll <- function(path) {
+  .rxBandDropDll(path)
+  dyn.unload(path)
+  for (.i in .rxGetModelInfoFromDll(path)) {
+    .t <- try(exists(.i, envir = .rxModels), silent = TRUE)
+    if (isTRUE(.t)) {
+      rm(list = .i, envir = .rxModels)
+    } else if (inherits(.t, "try-error")) {
+      try(rm(list = .i, envir = .rxModels), silent = TRUE)
+    }
+  }
+  invisible(NULL)
+}
+
 #' Unloads all rxode2 compiled DLLs
 #'
 #' @param set If specified and `TRUE`, unloads all rxode2 dlls.  If
@@ -859,18 +881,7 @@ rxUnloadAll <- function(set = TRUE) {
         if (.rxShouldUnload(.md5)) {
           .n <- .n + 1L
           # These are orphan models that should be unloaded
-          # unload
-          dyn.unload(.path)
-          # and remove information
-          .info <- .rxGetModelInfoFromDll(.path)
-          for (i in .info) {
-            .t <- try(exists(i, envir = .rxModels), silent = TRUE)
-            if (isTRUE(.t)) {
-              rm(list = i, envir = .rxModels)
-            } else if (inherits(.t, "try-error")) {
-              try(rm(list = i, envir = .rxModels), silent = TRUE)
-            }
-          }
+          .rxUnloadOrphanDll(.path)
         } else {
           # This is a model for consideration later
           .orphans <- c(.orphans, .path)
@@ -884,18 +895,7 @@ rxUnloadAll <- function(set = TRUE) {
       .orphans <- .orphans[-seq_len(.nKeep)]
 
       for (o in .orphans) {
-        # Remove the orphan DLLs
-        dyn.unload(o)
-        # and remove information
-        .info <- .rxGetModelInfoFromDll(.path)
-        for (i in .info) {
-          .t <- try(exists(i, envir = .rxModels), silent = TRUE)
-          if (isTRUE(.t)) {
-            rm(list = i, envir = .rxModels)
-          } else if (inherits(.t, "try-error")) {
-            try(rm(list = i, envir = .rxModels), silent = TRUE)
-          }
-        }
+        .rxUnloadOrphanDll(o)
       }
     }
   }

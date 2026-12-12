@@ -13,7 +13,6 @@
   hvp = character(0),
   outputs = character(0),
   hess = FALSE,
-  vjpCols = 1L,
   jac = TRUE,
   outputs1 = character(0)
 )
@@ -47,9 +46,6 @@ integer keeps only the leading \code{hess} base states and also returns
 the Jacobian companion (\code{jacComp}), after those of \code{outputs}: an engine then forms a seed set's cover and
 explicit terms from output seeds}
 
-\item{vjpCols}{with \code{vjp}, an integer above 1 also returns \code{vjpKText}, the VJP companion
-with that many costate columns (one kernel call transposes a stage for all of them).}
-
 \item{jac}{emit the dense \code{F_X}/\code{F_p} lhs; \code{FALSE} (with
 \code{slots = FALSE}, no delay, not stiff) leaves them out, so the seeded solve
 needs a companion (\code{vjpText} or \code{jacComp}).  The returned \code{jac} says which was built.
@@ -62,7 +58,7 @@ entries only, rows \code{.rxAdjDoseRow} + block), and the one marker lhs is
 list with \code{text} (expanded model text), \code{st}, \code{ns}, \code{np},
 \code{calcSens}, and lhs layout \code{fxOff} (=0), \code{fpOff} (=ns*ns), \code{nlhsAdj}, and
 \code{dx0Off} (the initial-condition derivative block, -1 if none), \code{vjpText},
-\code{vjpKText}, \code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
+\code{pairXText}, \code{hvp}, \code{nh} (its length), \code{outputs}, \code{nOut} and \code{hess}.
 }
 \description{
 Exposes the state Jacobian \code{F_X = dF/dy} and parameter forcing

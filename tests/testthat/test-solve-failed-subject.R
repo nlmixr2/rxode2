@@ -255,6 +255,11 @@ rxTest({
       paste0(
         "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side ",
         "falls at the same time and does not move with it (a kink); move one of the two switch times"
+      ),
+      paste0(
+        "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom ",
+        "(evid = 7) record, or one together with a modeled lag time, an infusion with modeled ",
+        "rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -286,7 +291,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 8L)), "[solve error: extended code 8]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 16L)), "[solve error: extended code 16]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

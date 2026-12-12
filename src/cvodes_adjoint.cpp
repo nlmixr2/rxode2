@@ -542,6 +542,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         if (isDose(_ev)) {
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+          // a compartment-off or phantom (evid 7) record changes what the right-hand side reads (on flags, dose history)
+          // in a way this recording does not keep: an error, not a wrong adjoint
+          if (_wh0 == EVID0_OFF || (_wh0 == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1; }
           if (_cmt >= 0 && _cmt < nBase) {
             if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal

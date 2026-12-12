@@ -1,0 +1,181 @@
+rxTest({
+  # The installed event-sensitivity shape belongs to one model.  A caller that solves through ind_solve() without
+  # resetting it (nlmixr2est's solve pools) can integrate another model while the shape stays installed; the shape's
+  # jumps (a replace, a multiply, a compartment turned off) must not act on that model's compartments: for a plain
+  # 10-state model they are the compartments a 2-state, 2-parameter shape reserves for tangents.
+  .shapeShim <- function() {
+    .inc <- system.file("include", package = "rxode2")
+    skip_if(!file.exists(file.path(.inc, "rxode2.h")), "rxode2 headers not installed")
+    .dir <- tempfile("shapesh")
+    dir.create(.dir)
+    .c <- file.path(.dir, "shapesh.c")
+    .src <- c(
+      "#include <rxode2.h>",
+      "typedef void (*t_ind_solve)(rx_solve *, unsigned int, t_dydt_liblsoda,",
+      "  t_dydt_lsoda_dum, t_jdum_lsoda, t_dydt, t_update_inis, int);",
+      "typedef rx_solve *(*t_getRx)(void);",
+      "SEXP shapesh(SEXP trans) {",
+      "  const char *lib = CHAR(STRING_ELT(trans, 0));",
+      "  t_dydt f = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));",
+      "  t_update_inis u = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));",
+      "  t_dydt_lsoda_dum fl = (t_dydt_lsoda_dum) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 9)));",
+      "  t_jdum_lsoda jd = (t_jdum_lsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 10)));",
+      "  t_dydt_liblsoda fll = (t_dydt_liblsoda) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 13)));",
+      "  t_ind_solve is = (t_ind_solve) R_GetCCallable(\"rxode2\", \"ind_solve\");",
+      "  t_getRx gr = (t_getRx) R_GetCCallable(\"rxode2\", \"getRxSolve_\");",
+      "  rx_solve *rx = gr();",
+      "  rx_solving_options_ind *ind = &(rx->subjects[0]);",
+      "  is(rx, 0, fll, fl, jd, f, u, 2);",
+      "  int n = rx->op->neq, m = ind->n_all_times;",
+      "  SEXP ret = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n * m));",
+      "  for (int k = 0; k < n * m; k++) REAL(ret)[k] = ind->solve[k];",
+      "  UNPROTECT(1);",
+      "  return ret;",
+      "}"
+    )
+    writeLines(.src, .c)
+    .old <- setwd(.dir)
+    on.exit(setwd(.old), add = TRUE)
+    .env <- paste0("PKG_CPPFLAGS=-I", shQuote(.inc))
+    .out <- suppressWarnings(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "SHLIB", "shapesh.c"),
+      env = .env,
+      stdout = TRUE,
+      stderr = TRUE
+    ))
+    .so <- file.path(.dir, paste0("shapesh", .Platform$dynlib.ext))
+    if (!file.exists(.so)) {
+      fail(paste(c("shapesh.c did not build:", .out), collapse = "\n"))
+    }
+    .dll <- dyn.load(.so)
+    list(dll = .dll, so = .so, dir = .dir)
+  }
+
+  .mA <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2", calcSens = c("ka", "k"))
+  .mB <- rxode2(paste(c("d/dt(b1) = -kb*b1", sprintf("d/dt(b%d) = kb*b%d - kb*b%d", 2:10, 1:9, 2:10)), collapse = "\n"))
+
+  test_that("a shape left installed does not act on a plain model another solve integrates", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .ev <- et(amt = 100, cmt = "b6") |> et(c(1, 2, 4))
+    rxSolve(.mB, c(kb = 0.5), .ev, .setupOnly = 1L)
+    rxEventSensDeactivate()
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    # the dose reached b6 (state 6 of 10), still there in the last row
+    expect_gt(.ref[length(.ref) - 4L], 5)
+    # model A's shape (2 states, 2 parameters: compartments 2 to 5 are tangents) stays installed
+    expect_true(rxEventSensLoadModel(.mA))
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.got, .ref)
+    # a replace record (EVID 5) into b1 zeroes b3 and b5, the tangents of a1 in a model the shape fits; a multiply
+    # record (EVID 6) would scale them
+    .ev5 <- et(amt = 100, cmt = "b1") |>
+      et(amt = 50, cmt = "b3") |>
+      et(amt = 30, cmt = "b5") |>
+      et(time = 0.5, amt = 7, evid = 5, cmt = "b1") |>
+      et(time = 0.75, amt = 0.5, evid = 6, cmt = "b1") |>
+      et(c(1, 2, 4))
+    rxEventSensDeactivate()
+    rxSolve(.mB, c(kb = 0.5), .ev5, .setupOnly = 1L)
+    .ref5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    rxEventSensLoadModel(.mA)
+    .got5 <- .Call(.sh$dll$shapesh, rxModelVars(.mB)$trans)
+    expect_equal(.got5, .ref5)
+  })
+  # positive control: the owner solved through ind_solve() keeps its jumps.  A replace into a1 resets the tangents of
+  # a1 (to amt*dF/dp = 0), so the solve with the shape differs from the solve without it.
+  .evA <- et(amt = 100, cmt = "a1") |>
+    et(time = 0.5, amt = 7, evid = 5, cmt = "a1") |>
+    et(c(1, 2, 4))
+  .pA <- c(ka = 1, k = 0.3)
+
+  test_that("the shape still acts on the model it belongs to", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .on <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    .off <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_false(isTRUE(all.equal(.on, .off)))
+  })
+
+  test_that("the shape acts on its model after rxSolve_() swaps in the Jacobian model", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxSolveFree()
+    .n <- 0L
+    .jo <- NULL
+    .real <- .rxJacSolveModelC
+    local({
+      # as for a solve set up from C: rxSolve_() swaps in the Jacobian model, whose dydt rxUpdateFuns() installs as
+      # the shape's owner, while the caller keeps solving with the original dydt
+      local_mocked_bindings(
+        rxIsImplicit = function(method) FALSE,
+        .rxJacSolveModelC = function(object) {
+          .n <<- .n + 1L
+          .jo <<- .real(object)
+          .jo
+        }
+      )
+      rxSolve(.mA, .pA, .evA, method = "ros4", .setupOnly = 1L)
+    })
+    expect_equal(.n, 1L)
+    # the swap happened: the Jacobian model, not the original, is installed
+    expect_false(is.null(.jo))
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_equal(.got, .ref, tolerance = 1e-4)
+  })
+
+  test_that("the shape belongs to the model it was loaded for, not to a model installed after it", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    rxSolve(.mA, .pA, .evA, .setupOnly = 1L)
+    expect_true(rxEventSensLoadModel(.mA))
+    .ref <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxSolveFree()
+    # a peer with the same layout, set up as from C (no dims from rxSolve()) after the shape was loaded, as
+    # nlmixr2est sets up its solve pool after rxEventSensLoadModel(inner)
+    .mA2 <- rxode2(
+      "d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2\nzz = a1 + a2",
+      calcSens = c("ka", "k")
+    )
+    local({
+      local_mocked_bindings(.rxSetEventSensDims = function(object) invisible(NULL))
+      rxSolve(.mA2, .pA, .evA, .setupOnly = 1L)
+    })
+    expect_equal(.rxGetEventSensDims()[["active"]], 1L)
+    .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    expect_equal(.got, .ref)
+  })
+})

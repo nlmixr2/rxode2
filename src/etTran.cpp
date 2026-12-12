@@ -2598,6 +2598,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   int flg = 0;
   int cid = 0;
   int nMtime = as<int>(mv[RxMv_nMtime]);
+  if (nMtime > 90) {
+    stop(_("a model can have at most 90 'mtime()' statements"));
+  }
   double rate = 0.0;
   int nid=0;
   int cmt = 0;

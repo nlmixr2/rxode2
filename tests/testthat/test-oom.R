@@ -259,6 +259,57 @@ test_that("the chunked solve's manifest check leaves no file behind (#1969)", {
   expect_identical(readLines(file.path(.link, "target3.rds")), "x")
 })
 
+test_that("the manifest check opens an existing manifest as it is written, unchanged (#2000)", {
+  .root <- tempfile("oomtrunc")
+  dir.create(.root)
+  on.exit(unlink(.root, recursive = TRUE), add = TRUE)
+
+  # an existing manifest (binary, and empty) keeps its bytes
+  .pk <- file.path(.root, "pk")
+  saveRDS(list(a = 1:3, b = "x"), paste0(.pk, "_manifest.rds"))
+  .bytes <- readBin(paste0(.pk, "_manifest.rds"), "raw", n = 1e5)
+  .rxOomPrefixDir(.pk)
+  expect_identical(readBin(paste0(.pk, "_manifest.rds"), "raw", n = 1e5), .bytes)
+  .empty <- file.path(.root, "empty")
+  file.create(paste0(.empty, "_manifest.rds"))
+  .rxOomPrefixDir(.empty)
+  expect_identical(file.size(paste0(.empty, "_manifest.rds")), 0)
+  # the backup taken during the check is removed again
+  expect_identical(
+    sort(list.files(.root)),
+    c("empty_manifest.rds", "pk_manifest.rds")
+  )
+
+  skip_on_os("windows")
+  # writable but unreadable: checked by appending, still unchanged
+  .wo <- file.path(.root, "wo")
+  writeLines("x", paste0(.wo, "_manifest.rds"))
+  Sys.chmod(paste0(.wo, "_manifest.rds"), "0200")
+  .rxOomPrefixDir(.wo)
+  Sys.chmod(paste0(.wo, "_manifest.rds"), "0600")
+  expect_identical(readLines(paste0(.wo, "_manifest.rds")), "x")
+
+  # append-only (chattr +a) opens for append but not truncated; needs root
+  .ao <- file.path(.root, "ao")
+  writeLines("x", paste0(.ao, "_manifest.rds"))
+  .chattr <- Sys.which("chattr")
+  skip_if(!nzchar(.chattr), "no chattr")
+  .set <- suppressWarnings(system2(
+    .chattr,
+    c("+a", shQuote(paste0(.ao, "_manifest.rds"))),
+    stdout = FALSE,
+    stderr = FALSE
+  ))
+  skip_if(.set != 0L, "cannot set the append-only attribute")
+  on.exit(
+    system2(.chattr, c("-a", shQuote(paste0(.ao, "_manifest.rds")))),
+    add = TRUE,
+    after = FALSE
+  )
+  expect_error(.rxOomPrefixDir(.ao), "cannot write the manifest")
+  expect_identical(readLines(paste0(.ao, "_manifest.rds")), "x")
+})
+
 test_that("$.rxSolveOom extracts a column across all chunks", {
   rxTest({
     mod <- rxode2({

@@ -937,6 +937,19 @@ rxTest({
     expect_equal(as.data.frame(ev1), as.data.frame(ev2))
   })
 
+  test_that("add.dosing() refuses nbr.doses < 1 by name (#1868)", {
+    .msg <- "'nbr.doses' must be a whole number >= 1"
+    expect_error(et() |> add.dosing(dose = 100, nbr.doses = 0), .msg)
+    expect_error(eventTable()$add.dosing(dose = 100, nbr.doses = 0), .msg)
+    expect_error(et() |> add.dosing(dose = 100, nbr.doses = 1.5), .msg)
+    expect_error(et() |> add.dosing(dose = 100, nbr.doses = NA), .msg)
+    .ev <- et() |> add.dosing(dose = 100, nbr.doses = 3, dosing.interval = 12)
+    expect_equal(.ev$addl, 2L)
+    expect_equal(.ev$ii, 12)
+    .ev <- et() |> add.dosing(dose = 100, nbr.doses = 1, dosing.interval = 12)
+    expect_equal(.ev$ii, 0)
+  })
+
   test_that("Issue #236 math in to/from", {
     expect_error(et(from = 0, to = 168 * 2 * 6, length.out = 168 * 2 * 6 + 1), NA)
   })

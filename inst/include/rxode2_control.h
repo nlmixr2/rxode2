@@ -162,4 +162,5 @@
 #define Rxc_addlDropPastObs 157
 #define Rxc_compileCores 158
 #define Rxc_lsodaSensBlock 159
+#define Rxc_band 160
 #endif // __rxode2_control_H__
