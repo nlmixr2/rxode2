@@ -1195,6 +1195,10 @@
 - `delay()` models now solve with `method = "liblsoda", dense = TRUE`, which
   records the `delay()` history from LSODA's interpolant on every step;
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
+- `delay()` models now solve with `method = "ab"`, which records the `delay()`
+  history of every step, caps the step at the smallest delay and restarts the
+  Adams-Bashforth history at the delay breakpoints; before, `rxSolve()` refused
+  it (#2334).
 
 ### Event tables
 - Split directives no longer turn a requested infusion into a bolus

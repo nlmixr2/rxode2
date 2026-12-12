@@ -397,7 +397,7 @@ parallel thread-based solving and honors \code{cores}.
 \item \code{"ab"} -- Adams-Bashforth multi-step solver with a direct implementation
 (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-method (step size controlled by \code{hmin}).
+method (step size controlled by \code{hmin}).  Supports \code{delay()}.
 \item \code{"abm"} -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 \item \code{"dop5"} -- DOPRI5 solver using Boost's odeint library (supports dense output).
 \item \code{"bs"} -- Bulirsch-Stoer solver using Boost's odeint library (supports dense output).

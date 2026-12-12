@@ -4706,6 +4706,8 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
+    } else if (.ctl$method == 8L) {
+      # ab records a cubic-Hermite history of each step itself
     } else if (.ctl$method %in% c(202L, 208L)) {
       # liblsodaadj and abs record no delay() history and their backward pass
       # has no delayed-Jacobian term
@@ -4739,7 +4741,7 @@ rxSolve.default <- function(
       }
     } else {
       stop(
-        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
+        "delay differential equations require a dense solver; use method='dop853+ros4' (the default for delay models), 'dop853', 'dop5', 'bs', 'ros4', 'ab', 'cvode' (stiff) or 'liblsoda' with dense = TRUE", # nolint: line_length_linter.
         call. = FALSE
       )
     }
@@ -6638,7 +6640,7 @@ rxEtDispatchSolve.rxode2et <- function(x, ...) {
 #' * `"ab"` -- Adams-Bashforth multi-step solver with a direct implementation
 #'   (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 #'   then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-#'   method (step size controlled by `hmin`).
+#'   method (step size controlled by `hmin`).  Supports `delay()`.
 #'
 #' * `"abm"` -- Adams-Bashforth-Moulton solver using Boost's odeint library.
 #'
