@@ -1198,6 +1198,14 @@
   solve error.  In
   every adjoint method, a subject whose records all fall at its first time
   now gives 0 for a compartment switched off there, not `dX0/dp` (#2252).
+- `method = "liblsodaadj"` now reverses a record that switches a compartment
+  off, where it stopped with an error before: each recorded step is reversed
+  with the on flags and dose history it was integrated with, and the off record
+  cuts the compartment's costate (per-observation and seeded sweeps, dense and
+  small-block).  An off record that moves with its compartment's modeled
+  `alag()`, ends a running infusion with a modeled rate, duration or `f()`,
+  shares its time with another dose under a modeled `alag()`, or falls in a
+  subject with a steady-state dose is still a solve error (#2333).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
