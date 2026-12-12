@@ -21,8 +21,7 @@ rxTest({
       et(c(2.2, 5.3, 6.5, 7.4, 9.2, 12.3, 20.1))
   }
 
-  .check <- function(.cs, .methods) {
-    .e <- .ev(.cs$rate)
+  .check <- function(.cs, .methods, .e = .ev(.cs$rate)) {
     .ref <- .adjFd(.cs$txt, .e, .cs$p)
     for (.m in .methods) {
       .a <- rxSolveAdjointRk4(
@@ -49,6 +48,16 @@ rxTest({
       .check(.cases[[.n]], c("rk4s", "dop853s", "liblsodaadj"))
     })
   }
+
+  test_that("two modeled ss = 2 infusions, and one at the first record, match central differences", {
+    .two <- et(amt = 50, cmt = "depot", rate = -1) |>
+      et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24, rate = -1) |>
+      et(amt = 80, cmt = "depot", time = 14, ss = 2, ii = 12, rate = -1) |>
+      et(c(2.2, 6.5, 9.2, 13, 15, 20.1, 30))
+    .check(.cases$rate, c("rk4s", "dop853s"), .two)
+    .first <- et(amt = 100, cmt = "depot", ss = 2, ii = 24, rate = -1) |> et(c(0.5, 2.2, 6.5, 20.1))
+    .check(.cases$rate, c("rk4s", "dop853s", "liblsodaadj"), .first)
+  })
 
   test_that("an ss = 2 modeled infusion longer than ii is still refused", {
     .cs <- .cases$dur
