@@ -1135,6 +1135,8 @@ List rxModelVars_character(const RObject &obj){
 List rxModelVars_list(const RObject &obj) {
   bool params=false, lhs=false, state=false, trans=false, ini=false, model=false, md5=false, dfdy=false;
   List lobj  = asList(obj, "rxModelVars_list");
+  // An unnamed list (eg list()) has no names to convert; Rcpp aborts on it
+  if (!lobj.hasAttribute("names")) return rxModelVars_lastChance(obj);
   CharacterVector nobj = lobj.names();
   // create a blank and then copy everthing over.  to return a valid
   // object need at least params, lhs, state, trans, ini, model, md5,

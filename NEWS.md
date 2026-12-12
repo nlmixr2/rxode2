@@ -566,6 +566,8 @@
 
 ## Bug fixes
 
+- `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
+  of aborting R in a debug build (#2312).
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
