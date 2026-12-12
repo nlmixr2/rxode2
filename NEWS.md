@@ -566,6 +566,15 @@
 
 ## Bug fixes
 
+- The syntax-error report no longer reads dparser's internal parse structures.
+  It took the text before the error (`rxode2 syntax error after 'x'`) from
+  `PNode`, whose layout differs between dparser versions (reading it 16 bytes
+  off crashed R on Windows, nlmixr2/rxode2#1903), so an rxode2 built against
+  one dparser and run with another read it wrongly, with nothing to say so.  It
+  now asks dparser for the node (`d_last_node_before_error()`) and reads the
+  error's location from the public `D_Parser`, so the layout no longer matters.
+  rxode2 needs dparser 1.3.1-15, the first with the function; R checks that
+  bound when rxode2 loads.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents

@@ -81,3 +81,6 @@ addl-drop-past-obs
 cross
 cross-solve
 cross-sens
+
+# The report of a syntax error, pinned exactly (text before the error, underline)
+syntax-error-report

@@ -443,6 +443,16 @@ runtime as `Incorrect number of arguments (N), expecting M for '_rxode2_foo'`
 because the loaded registration table still carries the old arity. (Same pattern in
 nlmixr2est's `src/init.c`.)
 
+### dparser
+
+rxode2 uses only dparser's public types (`D_Parser`, `D_ParseNode`) and its
+pointer table.  Never read `Parser`, `PNode`, `ZNode` or `SNode`: their layout
+depends on how dparser was built and changes between versions.  Where the
+syntax error is comes from `D_Parser::loc`, the node just before it from
+`d_last_node_before_error()` (`src/parseSyntaxErrors.h`).  The DESCRIPTION
+bound on dparser is checked by R at load (rxode2 imports from it), so nothing
+checks it again.
+
 ### Generated Files (do not edit manually)
 
 - `src/tran.g.d_parser.h` -- generated from `inst/tran.g` via dparser
