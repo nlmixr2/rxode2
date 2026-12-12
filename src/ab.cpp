@@ -39,6 +39,7 @@ struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vec
 static thread_local bool                  abAdjActive = false;
 static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
 static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after each record, by sorted position
+static thread_local bool                  abAdjRefuse = false;   // expanded model: refuse unreversible records
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
@@ -225,7 +226,7 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               if (*(ind->rc) < 0) localBadSolve = 1;
               xp = ind->extraDoseNewXout;
             }
-            if (!localBadSolve && abAdjActive) {
+            if (!localBadSolve && abAdjRefuse) {
               // a pushed compartment-off record: the backward reconstructs the
               // events from the event table only, so it would miss its costate
               // cut (an error, not a wrong adjoint)

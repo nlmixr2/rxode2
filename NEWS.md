@@ -2,6 +2,16 @@
 
 ## New features
 
+- `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
+  `"auto"` takes the band from the model's state dependencies and uses it for
+  models of at least 20 states with a narrow band, such as method-of-lines
+  PDEs: `method = "liblsoda"` (the default), `"lsoda"`, `"bdf"` and `"cvode"`
+  then difference the Jacobian in `ml + mu + 1` right-hand side calls and
+  factor it as a band matrix (#1860).
+- `rxSetModelBand()` registers a model's own Jacobian band, so a model that
+  an estimation pool (nlmixr2est) swaps in for another through the
+  per-subject solver uses its band instead of falling back to the dense
+  Jacobian (#2240).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
@@ -556,6 +566,15 @@
 
 ## Bug fixes
 
+- The chunked solve's up-front manifest check now opens an existing manifest
+  the way it is finally written (truncated), so an append-only (`chattr +a`)
+  manifest is refused before any chunk is solved; the manifest's contents
+  are left unchanged by the check (#2000).
+- `sigmaUpper` is now used as the upper truncation bound for in-model
+  `simeps()` redraws; it used to be filled from `sigmaLower`, so `simeps()`
+  truncated EPS to the wrong interval (#1865).
+- The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after and the infusion rates running then (`liblsodaadj` also adds the time derivative of a replace or multiply value whose `f()` reads a moving covariate). The one-step methods (`dop853s`, `ros4s`) now also include the change of `f()` with the lag when `f()` reads a covariate that moves in time, for a bolus, replace and multiply record.
+
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
 
@@ -1063,6 +1082,9 @@
   values (the comparison is then always false), and when the compared
   variable has no character or factor data column to re-level, so the
   comparison would use its value as a level code (#1656).
+- `add.dosing(nbr.doses = 0)` (or any `nbr.doses` that is not a whole
+  number >= 1) now errors with a message naming `nbr.doses`, instead of
+  "'addl' cannot be negative" for an `addl` the caller never passed (#1868).
 
 ### Prior simulation
 - A `thetaMat` given at the call site, carried in the model's `meta` block
@@ -1247,9 +1269,15 @@
   inline in another state's `d/dt()` now compiles; it failed with
   `'__DDtStateVar_0__' undeclared`.  This is the shape of the SAEM model
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
+- A model with more than 90 `mtime()` statements now fails to compile with
+  a clear error; it compiled and then solved wrongly or crashed R, since
+  `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
 
+- With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
+  and zero-dose rows the output hides now advance `newind`, so `newind` (and
+  any lhs that reads it) matches the full table and the solve (#1665).
 - A model with an initial condition (`x(0) <- ...`) and a compartment declared
   only by `cmt()` (a model with an observable endpoint, such as
   `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
@@ -2057,6 +2085,8 @@
   initial state at every time (#1469).
 
 ### Adjoint sensitivities
+
+- The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them); `liblsodaadj` refuses an off record the same way. A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.
 
 - `rxSolveAdjointRk4()` now carries the whole model into the adjoint
   expansion, each statement read at its own position: initial conditions,
