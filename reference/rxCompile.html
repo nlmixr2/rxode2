@@ -244,6 +244,16 @@ non-sensitivity models and <code>eventSens = "fd"</code> models use.</p></dd>
 
 </dl></div>
     <div class="section level2">
+    <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
+    <p>An rxDll object that has the following components</p><ul><li><p><code>dll</code> DLL path</p></li>
+<li><p><code>model</code> model specification</p></li>
+<li><p><code>.c</code> A function to call C code in the correct context from the DLL
+using the <code><a href="https://rdrr.io/r/base/Foreign.html" class="external-link">.C()</a></code> function.</p></li>
+<li><p><code>.call</code> A function to call C code in the correct context from the DLL
+using the <code><a href="https://rdrr.io/r/base/CallExternal.html" class="external-link">.Call()</a></code> function.</p></li>
+<li><p><code>args</code> A list of the arguments used to create the rxDll object.</p></li>
+</ul></div>
+    <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Background compiles are on by default (<code>options(rxode2.compile.async = FALSE)</code>
 turns them off).  A caller can open a scope with the
@@ -259,16 +269,6 @@ the caller passes from its control (<code><a href="getRxThreads.html">getRxThrea
 libraries are the same files a synchronous build writes.  A failed background build raises the
 same error and messages as a synchronous one, when it is joined.</p>
     </div>
-    <div class="section level2">
-    <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>An rxDll object that has the following components</p><ul><li><p><code>dll</code> DLL path</p></li>
-<li><p><code>model</code> model specification</p></li>
-<li><p><code>.c</code> A function to call C code in the correct context from the DLL
-using the <code><a href="https://rdrr.io/r/base/Foreign.html" class="external-link">.C()</a></code> function.</p></li>
-<li><p><code>.call</code> A function to call C code in the correct context from the DLL
-using the <code><a href="https://rdrr.io/r/base/CallExternal.html" class="external-link">.Call()</a></code> function.</p></li>
-<li><p><code>args</code> A list of the arguments used to create the rxDll object.</p></li>
-</ul></div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p><code><a href="rxode2.html">rxode2()</a></code></p>
@@ -304,7 +304,7 @@ using the <code><a href="https://rdrr.io/r/base/CallExternal.html" class="extern
 <span class="r-in"><span><span class="op">}</span></span></span>
 <span class="r-in"><span><span class="va">dll</span> <span class="op">&lt;-</span> <span class="fu">rxCompile</span><span class="op">(</span><span class="fu"><a href="rxModelVars.html">rxModelVars</a></span><span class="op">(</span><span class="fu">mod</span><span class="op">(</span><span class="op">)</span><span class="op">)</span>, dir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"rxCompile"</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">dll</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_d2c728c7cb180faae25c2814b0cfc963_.so" is loaded and ready to use.</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> rxode2 DLL named "rx_d4c8a4503695ab0f75a84b94f3d141a6_.so" is loaded and ready to use.</span>
 <span class="r-in"><span><span class="co"># }</span></span></span>
 </code></pre></div>
     </div>

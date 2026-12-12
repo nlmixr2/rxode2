@@ -456,6 +456,7 @@
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetControl.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetCovariateNamesForPiping.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetIni0.html</loc></url>
+<url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetModelBand.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetPipingAuto.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetProd.html</loc></url>
 <url><loc>https://nlmixr2.github.io/rxode2/reference/rxSetProgressBar.html</loc></url>

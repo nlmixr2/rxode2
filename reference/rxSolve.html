@@ -148,27 +148,27 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  method <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"liblsoda"</span>, <span class="st">"lsoda"</span>, <span class="st">"dop853"</span>, <span class="st">"indLin"</span>, <span class="st">"f78"</span>, <span class="st">"rk4"</span>, <span class="st">"ck54"</span>, <span class="st">"ab"</span>, <span class="st">"abm"</span>,</span>
 <span>    <span class="st">"dop5"</span>, <span class="st">"bs"</span>, <span class="st">"ros4"</span>, <span class="st">"iem"</span>, <span class="st">"sem"</span>, <span class="st">"sb3a"</span>, <span class="st">"sb3am4"</span>, <span class="st">"vv"</span>, <span class="st">"mm"</span>, <span class="st">"em"</span>, <span class="st">"cvode"</span>,</span>
 <span>    <span class="st">"trapz"</span>, <span class="st">"ssp3"</span>, <span class="st">"f32"</span>, <span class="st">"rk43"</span>, <span class="st">"dop54"</span>, <span class="st">"vern65"</span>, <span class="st">"vern76"</span>, <span class="st">"dop87"</span>, <span class="st">"vern98"</span>,</span>
-<span>    <span class="st">"ros43"</span>, <span class="st">"ros6"</span>, <span class="st">"ros54p"</span>, <span class="st">"gpuT54"</span>, <span class="st">"gpuVern76"</span>, <span class="st">"gpuRos54p"</span>,</span>
-<span>    <span class="st">"gpuT54+gpuRos54p"</span>, <span class="st">"gpuVern76+gpuRos54p"</span>, <span class="st">"backwardEuler"</span>, <span class="st">"gauss6"</span>, <span class="st">"iiic6"</span>,</span>
-<span>    <span class="st">"radauiia5"</span>, <span class="st">"geng5"</span>, <span class="st">"sdirk43"</span>, <span class="st">"euler"</span>, <span class="st">"midpoint"</span>, <span class="st">"heun"</span>, <span class="st">"ssp22"</span>, <span class="st">"rk3"</span>,</span>
-<span>    <span class="st">"ssp53"</span>, <span class="st">"s4"</span>, <span class="st">"r4"</span>, <span class="st">"ls44"</span>, <span class="st">"ls54"</span>, <span class="st">"ssp54"</span>, </span>
-<span>     <span class="st">"s5"</span>, <span class="st">"rk5"</span>, <span class="st">"c5"</span>, <span class="st">"l5"</span>, <span class="st">"lk5a"</span>,</span>
-<span>    <span class="st">"lk5b"</span>, <span class="st">"b6"</span>, <span class="st">"s7"</span>, <span class="st">"s8_10"</span>, <span class="st">"cv8"</span>, <span class="st">"s8_12"</span>, <span class="st">"s10"</span>, <span class="st">"z10"</span>, <span class="st">"o10"</span>, <span class="st">"h10"</span>, <span class="st">"dp54"</span>,</span>
-<span>    <span class="st">"v65e"</span>, <span class="st">"v76e"</span>, <span class="st">"dp87"</span>, <span class="st">"v98e"</span>, <span class="st">"ssp33"</span>, <span class="st">"bs32"</span>, <span class="st">"ssp43"</span>, <span class="st">"f45"</span>, <span class="st">"t54"</span>, <span class="st">"s54"</span>,</span>
-<span>    <span class="st">"pp54"</span>, <span class="st">"pp54b"</span>, <span class="st">"bs54"</span>, <span class="st">"ss54"</span>, <span class="st">"dp65"</span>, <span class="st">"c65"</span>, <span class="st">"tp64"</span>, <span class="st">"v65r"</span>, <span class="st">"v65"</span>, <span class="st">"dverk65"</span>,</span>
-<span>    <span class="st">"tf65"</span>, <span class="st">"tp75"</span>, <span class="st">"tmy7"</span>, <span class="st">"tmy7s"</span>, <span class="st">"v76r"</span>, <span class="st">"ss76"</span>, <span class="st">"v78"</span>, <span class="st">"dverk78"</span>, <span class="st">"dp85"</span>, <span class="st">"tp86"</span>,</span>
-<span>    <span class="st">"v87e"</span>, <span class="st">"v87r"</span>, <span class="st">"ev87"</span>, <span class="st">"k87"</span>, <span class="st">"f89"</span>, <span class="st">"v89"</span>, <span class="st">"t98a"</span>, <span class="st">"v98r"</span>, <span class="st">"s98"</span>, <span class="st">"f108"</span>, <span class="st">"c108"</span>,</span>
-<span>    <span class="st">"b109"</span>, <span class="st">"s1110a"</span>, <span class="st">"f1210"</span>, <span class="st">"o129"</span>, <span class="st">"f1412"</span>, <span class="st">"lsode"</span>, <span class="st">"bdf"</span>, </span>
-<span>     <span class="st">"rk4s"</span>, <span class="st">"eulers"</span>,</span>
-<span>    <span class="st">"midpoints"</span>, <span class="st">"heuns"</span>, <span class="st">"dop5s"</span>, <span class="st">"dop853s"</span>, <span class="st">"ck54s"</span>, <span class="st">"bs32s"</span>, <span class="st">"vern65s"</span>, <span class="st">"vern76s"</span>,</span>
-<span>    <span class="st">"dop87s"</span>, <span class="st">"f78s"</span>, <span class="st">"ros4s"</span>, <span class="st">"radauiia5s"</span>, <span class="st">"backwardEulers"</span>, <span class="st">"gauss6s"</span>, <span class="st">"sdirk43s"</span>,</span>
-<span>    <span class="st">"iiic6s"</span>, <span class="st">"ros43s"</span>, <span class="st">"ros6s"</span>, <span class="st">"geng5s"</span>, <span class="st">"rk3s"</span>, <span class="st">"rk43s"</span>, <span class="st">"cvodesadj"</span>, <span class="st">"liblsodaadj"</span>,</span>
-<span>    <span class="st">"abs"</span>, <span class="st">"dop54s"</span>, <span class="st">"dp54s"</span>, <span class="st">"vern98s"</span>, <span class="st">"f45s"</span>, <span class="st">"t54s"</span>, <span class="st">"pp54s"</span>, <span class="st">"pp54bs"</span>, <span class="st">"bs54s"</span>,</span>
-<span>    <span class="st">"ss54s"</span>, <span class="st">"dp65s"</span>, <span class="st">"c65s"</span>, <span class="st">"tp64s"</span>, <span class="st">"v65rs"</span>, <span class="st">"dverk65s"</span>, <span class="st">"tf65s"</span>, <span class="st">"tp75s"</span>, <span class="st">"tmy7sadj"</span>,</span>
-<span>    <span class="st">"tmy7adj"</span>, <span class="st">"v76rs"</span>, <span class="st">"ss76s"</span>, <span class="st">"v78s"</span>, <span class="st">"dverk78s"</span>, <span class="st">"dp85s"</span>, <span class="st">"tp86s"</span>, </span>
-<span>     <span class="st">"v87es"</span>,</span>
-<span>    <span class="st">"v87rs"</span>, <span class="st">"ev87s"</span>, <span class="st">"k87s"</span>, <span class="st">"v89s"</span>, <span class="st">"t98as"</span>, <span class="st">"v98rs"</span>, <span class="st">"s98s"</span>, <span class="st">"c108s"</span>, <span class="st">"b109s"</span>,</span>
-<span>    <span class="st">"s1110as"</span>, <span class="st">"o129s"</span><span class="op">)</span>,</span>
+<span>    <span class="st">"ros43"</span>, <span class="st">"ros6"</span>, <span class="st">"ros54p"</span>, <span class="st">"gpuT54"</span>, <span class="st">"gpuVern76"</span>, <span class="st">"gpuRos54p"</span>, <span class="st">"gpuT54+gpuRos54p"</span>,</span>
+<span>    <span class="st">"gpuVern76+gpuRos54p"</span>, <span class="st">"backwardEuler"</span>, <span class="st">"gauss6"</span>, <span class="st">"iiic6"</span>, <span class="st">"radauiia5"</span>, <span class="st">"geng5"</span>,</span>
+<span>    <span class="st">"sdirk43"</span>, <span class="st">"euler"</span>, <span class="st">"midpoint"</span>, <span class="st">"heun"</span>, <span class="st">"ssp22"</span>, <span class="st">"rk3"</span>, <span class="st">"ssp53"</span>, <span class="st">"s4"</span>, <span class="st">"r4"</span>, <span class="st">"ls44"</span>,</span>
+<span>    <span class="st">"ls54"</span>, <span class="st">"ssp54"</span>, </span>
+<span>     <span class="st">"s5"</span>, <span class="st">"rk5"</span>, <span class="st">"c5"</span>, <span class="st">"l5"</span>, <span class="st">"lk5a"</span>, <span class="st">"lk5b"</span>, <span class="st">"b6"</span>, <span class="st">"s7"</span>, <span class="st">"s8_10"</span>,</span>
+<span>    <span class="st">"cv8"</span>, <span class="st">"s8_12"</span>, <span class="st">"s10"</span>, <span class="st">"z10"</span>, <span class="st">"o10"</span>, <span class="st">"h10"</span>, <span class="st">"dp54"</span>, <span class="st">"v65e"</span>, <span class="st">"v76e"</span>, <span class="st">"dp87"</span>, <span class="st">"v98e"</span>,</span>
+<span>    <span class="st">"ssp33"</span>, <span class="st">"bs32"</span>, <span class="st">"ssp43"</span>, <span class="st">"f45"</span>, <span class="st">"t54"</span>, <span class="st">"s54"</span>, <span class="st">"pp54"</span>, <span class="st">"pp54b"</span>, <span class="st">"bs54"</span>, <span class="st">"ss54"</span>,</span>
+<span>    <span class="st">"dp65"</span>, <span class="st">"c65"</span>, <span class="st">"tp64"</span>, <span class="st">"v65r"</span>, <span class="st">"v65"</span>, <span class="st">"dverk65"</span>, <span class="st">"tf65"</span>, <span class="st">"tp75"</span>, <span class="st">"tmy7"</span>, <span class="st">"tmy7s"</span>,</span>
+<span>    <span class="st">"v76r"</span>, <span class="st">"ss76"</span>, <span class="st">"v78"</span>, <span class="st">"dverk78"</span>, <span class="st">"dp85"</span>, <span class="st">"tp86"</span>, <span class="st">"v87e"</span>, <span class="st">"v87r"</span>, <span class="st">"ev87"</span>, <span class="st">"k87"</span>,</span>
+<span>    <span class="st">"f89"</span>, <span class="st">"v89"</span>, <span class="st">"t98a"</span>, <span class="st">"v98r"</span>, <span class="st">"s98"</span>, <span class="st">"f108"</span>, <span class="st">"c108"</span>, <span class="st">"b109"</span>, <span class="st">"s1110a"</span>, <span class="st">"f1210"</span>,</span>
+<span>    <span class="st">"o129"</span>, <span class="st">"f1412"</span>, <span class="st">"lsode"</span>, <span class="st">"bdf"</span>, </span>
+<span>     <span class="st">"rk4s"</span>, <span class="st">"eulers"</span>, <span class="st">"midpoints"</span>, <span class="st">"heuns"</span>,</span>
+<span>    <span class="st">"dop5s"</span>, <span class="st">"dop853s"</span>, <span class="st">"ck54s"</span>, <span class="st">"bs32s"</span>, <span class="st">"vern65s"</span>, <span class="st">"vern76s"</span>, <span class="st">"dop87s"</span>, <span class="st">"f78s"</span>,</span>
+<span>    <span class="st">"ros4s"</span>, <span class="st">"radauiia5s"</span>, <span class="st">"backwardEulers"</span>, <span class="st">"gauss6s"</span>, <span class="st">"sdirk43s"</span>, <span class="st">"iiic6s"</span>, <span class="st">"ros43s"</span>,</span>
+<span>    <span class="st">"ros6s"</span>, <span class="st">"geng5s"</span>, <span class="st">"rk3s"</span>, <span class="st">"rk43s"</span>, <span class="st">"cvodesadj"</span>, <span class="st">"liblsodaadj"</span>, <span class="st">"abs"</span>, <span class="st">"dop54s"</span>,</span>
+<span>    <span class="st">"dp54s"</span>, <span class="st">"vern98s"</span>, <span class="st">"f45s"</span>, <span class="st">"t54s"</span>, <span class="st">"pp54s"</span>, <span class="st">"pp54bs"</span>, <span class="st">"bs54s"</span>, <span class="st">"ss54s"</span>, <span class="st">"dp65s"</span>,</span>
+<span>    <span class="st">"c65s"</span>, <span class="st">"tp64s"</span>, <span class="st">"v65rs"</span>, <span class="st">"dverk65s"</span>, <span class="st">"tf65s"</span>, <span class="st">"tp75s"</span>, <span class="st">"tmy7sadj"</span>, <span class="st">"tmy7adj"</span>,</span>
+<span>    <span class="st">"v76rs"</span>, <span class="st">"ss76s"</span>, <span class="st">"v78s"</span>, <span class="st">"dverk78s"</span>, <span class="st">"dp85s"</span>, <span class="st">"tp86s"</span>, </span>
+<span>     <span class="st">"v87es"</span>, <span class="st">"v87rs"</span>,</span>
+<span>    <span class="st">"ev87s"</span>, <span class="st">"k87s"</span>, <span class="st">"v89s"</span>, <span class="st">"t98as"</span>, <span class="st">"v98rs"</span>, <span class="st">"s98s"</span>, <span class="st">"c108s"</span>, <span class="st">"b109s"</span>, <span class="st">"s1110as"</span>,</span>
+<span>    <span class="st">"o129s"</span><span class="op">)</span>,</span>
 <span>  sigdig <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  atol <span class="op">=</span> <span class="fl">1e-08</span>,</span>
 <span>  rtol <span class="op">=</span> <span class="fl">1e-06</span>,</span>
@@ -334,6 +334,7 @@ some-times optional <code>params</code> and <code>inits</code>.</p>
 <span>  priorSigmaEl <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  compileCores <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  lsodaSensBlock <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  band <span class="op">=</span> <span class="st">"auto"</span>,</span>
 <span>  envir <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sys.parent.html" class="external-link">parent.frame</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
@@ -1030,28 +1031,6 @@ like NONMEM.</p></dd>
 <dt id="arg-cores">cores<a class="anchor" aria-label="anchor" href="#arg-cores"></a></dt>
 <dd><p>Number of cores used in parallel ODE solving.  This
 is equivalent to calling <code><a href="getRxThreads.html">setRxThreads()</a></code></p></dd>
-
-
-<dt id="arg-compilecores">compileCores<a class="anchor" aria-label="anchor" href="#arg-compilecores"></a></dt>
-<dd><p>Number of cores a caller that compiles models in
-the background (a nlmixr2est fit's setup) gives those compiles; at most
-<code>min(3, compileCores)</code> build at once.  <code>NULL</code> (default) follows <code>cores</code>,
-so the solving and compiling cores can be set separately.</p></dd>
-
-
-<dt id="arg-lsodasensblock">lsodaSensBlock<a class="anchor" aria-label="anchor" href="#arg-lsodasensblock"></a></dt>
-<dd><p>When <code>TRUE</code>, <code>method = "liblsoda"</code> solves a
-forward-sensitivity model (states <code>rx__sens_&lt;state&gt;_BY_&lt;par&gt;__</code>, from
-<code>calcSens</code> or <code>calcSens2</code>) with a block iteration matrix: only the
-<code>n</code> x <code>n</code> Jacobian of the original states is differenced and factored,
-and each sensitivity block is solved with it (the diagonal block of
-every sensitivity block is that matrix; the couplings between blocks
-are dropped from the Newton matrix, not from the right-hand side).  The
-solution is the same within the solver tolerance.  It needs far fewer
-right-hand side calls and a smaller factorization for models with many
-sensitivities, at the price of more corrector work (more steps on small
-stiff systems).  Models that are not in the sensitivity layout, and the
-other methods, ignore it.  Default <code>FALSE</code> (the dense iteration matrix).</p></dd>
 
 
 <dt id="arg-covsinterpolation">covsInterpolation<a class="anchor" aria-label="anchor" href="#arg-covsinterpolation"></a></dt>
@@ -2169,11 +2148,12 @@ integrator when <code>method = "cvode"</code>.  Ignored for all other methods.
 Available choices and when to use them:</p><ul><li><p><code>"dense"</code> (default) – Direct LU factorization of the full Jacobian.
 Best for small to medium systems (typically fewer than ~50 compartments).
 Requires <code>O(n^2)</code> storage and <code>O(n^3)</code> work per Newton iteration.</p></li>
-<li><p><code>"band"</code> – Banded LU factorization, with the bandwidth taken from
-which states each <code>d/dt()</code> depends on (through the model's
-assignments).  Suited to method-of-lines PDE models (see <code><a href="rxPde.html">rxPde()</a></code>),
-whose Jacobian is banded; falls back to <code>"dense"</code> when the band is as
-wide as the system.</p></li>
+<li><p><code>"band"</code> – Banded LU factorization, with the bandwidth from <code>band</code>
+(by default taken from which states each <code>d/dt()</code> depends on, and
+used whenever it is narrower than the system).  Suited to
+method-of-lines PDE models (see <code><a href="rxPde.html">rxPde()</a></code>), whose Jacobian is banded;
+falls back to <code>"dense"</code> when the band is as wide as the system.  With
+<code>"dense"</code> the band is still used when <code>band</code> selects it.</p></li>
 <li><p><code>"gmres"</code> – Generalized Minimal Residual iterative Krylov solver.
 Avoids explicit Jacobian formation, making it practical for large stiff
 systems (tens to hundreds of compartments) where LU factorization would
@@ -2439,6 +2419,39 @@ of a joint prior; not meant to be set directly – use
 <dd><p>Internal.  Which <code>thetaMat</code> columns are sigma elements
 of a joint prior; not meant to be set directly – use
 <code>sigmaSeparation="tnpri"</code>.</p></dd>
+
+
+<dt id="arg-compilecores">compileCores<a class="anchor" aria-label="anchor" href="#arg-compilecores"></a></dt>
+<dd><p>Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+<code>min(3, compileCores)</code> build at once.  <code>NULL</code> (default) follows <code>cores</code>,
+so the solving and compiling cores can be set separately.</p></dd>
+
+
+<dt id="arg-lsodasensblock">lsodaSensBlock<a class="anchor" aria-label="anchor" href="#arg-lsodasensblock"></a></dt>
+<dd><p>When <code>TRUE</code>, <code>method = "liblsoda"</code> solves a
+forward-sensitivity model (states <code>rx__sens_&lt;state&gt;_BY_&lt;par&gt;__</code>, from
+<code>calcSens</code> or <code>calcSens2</code>) with a block iteration matrix: only the
+<code>n</code> x <code>n</code> Jacobian of the original states is differenced and factored,
+and each sensitivity block is solved with it (the diagonal block of
+every sensitivity block is that matrix; the couplings between blocks
+are dropped from the Newton matrix, not from the right-hand side).  The
+solution is the same within the solver tolerance.  It needs far fewer
+right-hand side calls and a smaller factorization for models with many
+sensitivities, at the price of more corrector work (more steps on small
+stiff systems).  Models that are not in the sensitivity layout, and the
+other methods, ignore it.  Default <code>FALSE</code> (the dense iteration matrix).</p></dd>
+
+
+<dt id="arg-band">band<a class="anchor" aria-label="anchor" href="#arg-band"></a></dt>
+<dd><p>Jacobian band of the stiff solver, for <code>method = "liblsoda"</code>,
+<code>"lsoda"</code>, <code>"bdf"</code> and <code>"cvode"</code> (with <code>cvodeLinSolver = "dense"</code> or
+<code>"band"</code>).  <code>"auto"</code> (default) takes the band from which states each
+<code>d/dt()</code> depends on and uses it for models of at least 20 states whose
+band is at most a quarter of them wide, such as method-of-lines PDEs
+(see <code><a href="rxPde.html">rxPde()</a></code>); <code>TRUE</code> uses it whenever it is narrower than the system;
+<code>FALSE</code> keeps the dense Jacobian; <code>c(ml, mu)</code> gives the lower and upper
+bandwidth directly (too narrow a band gives a wrong Jacobian).</p></dd>
 
 
 <dt id="arg-envir">envir<a class="anchor" aria-label="anchor" href="#arg-envir"></a></dt>
