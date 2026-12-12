@@ -49,8 +49,8 @@ that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
 (subjects x pairs \code{a <= b}, row-major upper triangle), the sum over
 reverse stages of \verb{W_a' H W_b}, with \code{H} the \verb{(y, hvp)} Hessian of the
 stage costate times the right-hand side and \code{W_d} the tangent along \code{d};
-with companion outputs also \code{pairJdot} and, given \code{outSeed} (per subject
-\verb{nObs x nOut}), \code{pairOut}.  A subject whose pairs need event,
+with \code{passes}, given \code{outSeed} (per subject \verb{nObs x nOut}), also
+\code{pairOut}.  A subject whose pairs need event,
 initial-condition, steady-state or \code{delay()} terms (a dosing modifier or
 initial value reading an \code{hvp} parameter) gets \code{NaN}.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
@@ -89,7 +89,7 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and \code{nObs}
 (observations the engine passed to the seed callback, \code{-1} if none);
 with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
-\code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
+\code{pairs} also \code{pair} and, as available, \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
 row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
 over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
 verified, 2 when \code{check = FALSE} returned its unverified values.
