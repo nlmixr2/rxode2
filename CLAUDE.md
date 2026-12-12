@@ -72,7 +72,10 @@ invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devto
   check (`_check.yaml`: one tarball, `R CMD check --as-cran` on
   linux/windows/macOS release with `NOT_CRAN=false` and 2 OpenMP threads, so
   `rxTest({})` blocks skip as on CRAN), and the core NOT_CRAN tests listed in
-  `tests/ci-core.txt`.
+  `tests/ci-core.txt`, run twice on ubuntu: plain, and in a build with
+  libstdc++ assertions on (`-D_GLIBCXX_ASSERTIONS`, the `assertions: true` shards
+  of `_tests.yaml`), where an out-of-range `std::vector` subscript aborts as it
+  does in a developer's `-O0` build and a plain `-O2` build never notices.
 - **full** (nightly when main changed, a `/cifull` PR comment, manual run):
   fast plus R-devel/oldrel checks, every test file on all three OSes,
   coverage and a pkgdown build.

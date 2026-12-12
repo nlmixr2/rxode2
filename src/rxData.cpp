@@ -218,21 +218,15 @@ RObject rxLock(RObject obj);
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-bool rkContModeOn(void);   // the continuous adjoint (contadj.h)
-bool rkContSeeded(void);
-// a seeded solve on the continuous engine: it reverses an expansion without output slots on whichever
-// solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
-static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
+bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
 // the methods whose seeded engine reverses an expansion without output slots
-// (a seeded solve: the continuous engine, and every discrete method but the Adams-Bashforth and CVODES ones)
+// (a seeded solve on every discrete method but the Adams-Bashforth and CVODES ones)
 static inline bool rxAdjEngineSlotless(int method) {
-  return rxAdjContSolve(method) || (method >= 200 && method != 208 && method != 221 && rkContSeeded());
+  return method >= 200 && method != 208 && method != 221 && rxAdjSeedActive();
 }
-// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
-// a seeded continuous-adjoint solve
+// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
-  if (rxAdjContSolve(method)) return true;
   for (int c : codes) if (c == method) return true;
   return false;
 }
@@ -3385,6 +3379,7 @@ List rxSimThetaOmega0(const Nullable<NumericVector> &params    = R_NilValue,
     }
     arma::vec in = as<arma::vec>(sigmaLower);
     arma::vec lowerSigmaV = fillVec(in, sigma0.n_rows);
+    in = as<arma::vec>(sigmaUpper);
     arma::vec upperSigmaV = fillVec(in, sigma0.n_rows);
     if (rx->neps > 0) {
       std::copy(&lowerSigmaV[0], &lowerSigmaV[0] + rx->neps, _globals.gsigma);
@@ -9933,6 +9928,18 @@ bool rxAllowUnload(bool allow){
   return rxUnload_;
 }
 
+extern "C" void rxBandModelDrop(const char *lib);
+
+// Drop the bands (rxSetModelBand()) of the model in the dll file `file`, named
+// as its file without the extension, before the file is unloaded
+static void rxBandModelDropFile(const std::string &file) {
+  size_t b = file.find_last_of("/\\");
+  std::string name = (b == std::string::npos) ? file : file.substr(b + 1);
+  size_t e = name.find_last_of('.');
+  if (e != std::string::npos) name = name.substr(0, e);
+  rxBandModelDrop(name.c_str());
+}
+
 //[[Rcpp::export]]
 RObject rxUnloadAll_(){
   getRxModels();
@@ -9952,6 +9959,7 @@ RObject rxUnloadAll_(){
         if (val > 1){
         } else if (val == 0 && rxUnload_){
           if (shouldUnloadDll(varC)){
+            rxBandModelDropFile(varC);
             dynUnload(varC);
           }
         }
@@ -9961,6 +9969,7 @@ RObject rxUnloadAll_(){
   // Now get
   return R_NilValue;
 }
+
 
 //' Unload rxode2 object
 //'
@@ -9993,6 +10002,8 @@ bool rxDynUnload(RObject obj){
     std::string file = rxDll(obj);
     rxUnlock(obj);
     if (rxCanUnload(obj)){
+      // its band (rxSetModelBand()) must not outlive the address it is keyed by
+      rxBandModelDrop(CHAR(STRING_ELT(trans, RxMvTrans_lib_name)));
       dynUnload(file);
     } else {
       rxLock(obj);
@@ -10303,14 +10314,60 @@ static int rxAdjVjpNp(CharacterVector &lhs) {
   }
   return -1;
 }
+// The marker's second number (rx__adjVjp_<np>_<mask>__): every derivative block is a row set of the Jacobian
+// companion instead of lhs; the mask says which dose / initial-condition blocks exist (bit 0 dF, 1 dlag, 2 drate,
+// 3 dx0).  -1: a marker without it
+static int rxAdjSpMask(CharacterVector &lhs) {
+  for (int i = 0; i < lhs.size(); ++i) {
+    const char *s = CHAR(lhs[i]);
+    int k = 0, m = 0;
+    if (strncmp(s, "rx__adjVjp_", 11) == 0 && sscanf(s + 11, "%d_%d", &k, &m) == 2) return m;
+  }
+  return -1;
+}
+extern "C" int rxAdjJacGet(t_dydt *fn, int *nComp, const int **row, const int **col);
 static bool rxAdjDenseOnly(int method) {
-  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 202 || method == 208;
+  if (method == 202) {   // liblsodaadj reverses it through a registered Jacobian companion
+    t_dydt fn; int n; const int *r, *c;
+    return rxAdjJacGet(&fn, &n, &r, &c) <= 0;
+  }
+  return method == 213 || method == 221 || (method >= 231 && method <= 238) || method == 208;
 }
 // a VJP companion model the method cannot run: 1 (why filled) or 0
 static int rxAdjVjpRefused(int method, int nBase, int nSens, int *why) {
   if (!rxAdjDenseOnly(method) && nBase > 0 && nSens == 0) return 0;
   if (why) *why = nBase <= 0 ? 1 : (nSens != 0 ? 2 : 3);
   return 1;
+}
+
+// companion-carried blocks: offsets past the lhs; 0 (filled) or 2 (refused)
+static int rxAdjCompanionLayout(int method, int mask, int nLhs, int nBase, int np, int *lay, int *why) {
+  if (method != 202 && method != 0) { if (why) *why = 3; return 2; }
+  static const int _slot[4] = {5, 11, 12, 15};
+  int _o = nLhs;
+  lay[3] = _o; _o += nBase * nBase;
+  lay[4] = _o; _o += nBase * np;
+  for (int b = 0; b < 4; ++b) if (mask & (1 << b)) { lay[_slot[b]] = _o; _o += nBase * np; }
+  lay[0] = 2;
+  return 0;
+}
+// np of a vjp expansion (no fx/fp blocks); -1 otherwise
+static int rxAdjVjpNpIf(const int *off, CharacterVector &lhs) {
+  if (off[0] >= 0 || off[1] >= 0) return -1;
+  return rxAdjVjpNp(lhs);
+}
+// the parameter count: vjp, forward-sensitivity states or slotless
+static int rxAdjLayoutNp(int npVjp, int nSens, int nBase, int method, CharacterVector &lhs, int *why) {
+  if (npVjp >= 0) return npVjp;
+  if (nSens > 0) return nSens / nBase;
+  return rxAdjSlotlessNp(method, lhs, why);
+}
+// a vjp expansion with companion-carried blocks fills their layout; otherwise 0
+static int rxAdjVjpCompanion(int npVjp, int method, CharacterVector &lhs, int nBase, int np, int *lay, int *why) {
+  if (npVjp < 0) return 0;
+  const int mask = rxAdjSpMask(lhs);
+  if (mask < 0) return 0;
+  return rxAdjCompanionLayout(method, mask, (int)lhs.size(), nBase, np, lay, why);
 }
 
 // Scans a model's states and lhs for the adjoint expansion (.rxAdjointExpand).
@@ -10328,15 +10385,17 @@ static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why) {
   rxAdjCountStates(_adjSt, _nBase, _nCarry);
   rxAdjBlockOffsets(_adjLhs, _off);
   const int _nSens = (int)_adjSt.size() - _nBase - _nCarry;
-  const int _npVjp = (_off[0] < 0 && _off[1] < 0) ? rxAdjVjpNp(_adjLhs) : -1;
+  const int _npVjp = rxAdjVjpNpIf(_off, _adjLhs);
   if (_npVjp >= 0 && rxAdjVjpRefused(method, _nBase, _nSens, why)) return 2;
   if (_npVjp < 0 && (_off[0] < 0 || _off[1] < 0 || _nBase <= 0)) return rxAdjNoExpansion(method, _nSens, _nBase, why);
-  const int _np = _npVjp >= 0 ? _npVjp : (_nSens > 0 ? _nSens / _nBase : rxAdjSlotlessNp(method, _adjLhs, why));
+  const int _np = rxAdjLayoutNp(_npVjp, _nSens, _nBase, method, _adjLhs, why);
   if (_np < 0) return 2;
   lay[0] = 1; lay[1] = _nBase; lay[2] = _np;
   for (int k = 0; k < 10; ++k) lay[3 + k] = _off[k];
   lay[13] = _nBase; lay[15] = _off[10];
-  return 0;
+  // companion-carried blocks: offsets past the lhs (liblsodaadj fills a stand-in buffer from the companion;
+  // method 0: a caller that only asks for the layout), adjoint = 2
+  return rxAdjVjpCompanion(_npVjp, method, _adjLhs, _nBase, _np, lay, why);
 }
 
 // downstream C entry point: no C++ exception crosses it

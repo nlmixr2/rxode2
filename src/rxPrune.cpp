@@ -47,6 +47,9 @@ struct rxPruneState {
   SEXP strNames;
   bool capture;
   std::vector<std::string> ifs;
+  // the raw condition of each enclosing if, and whether in its else branch
+  std::vector<std::string> ifCond;
+  std::vector<bool> ifElse;
   std::unordered_set<std::string> def1;
   // the lhs of the enclosing `else` branch's `then` branch (`.else`)
   const std::unordered_set<std::string> *els;
@@ -165,13 +168,76 @@ SEXP rxPruneArg(SEXP x, int i) {
 std::string rxPruneWalk(rxPruneState &st, SEXP x);
 std::string rxPruneOperand(rxPruneState &st, SEXP x, int prec, char side);
 
+// TRUE for a call to a comparison or logical operator
+bool rxPruneIsBoolCall(SEXP x) {
+  static const char *const boolOps[] = {"==", "!=", ">=", "<=", ">", "<",
+                                        "&&", "||", "&",  "|",  "!"};
+  if (TYPEOF(CAR(x)) != SYMSXP) return false;
+  const char *h = CHAR(PRINTNAME(CAR(x)));
+  for (const char *op : boolOps) {
+    if (strcmp(op, h) == 0) return true;
+  }
+  return false;
+}
+
+// TRUE for a logical/numeric literal that is 0 or 1
+bool rxPruneIsBoolLiteral(SEXP x) {
+  if (Rf_length(x) != 1) return false;
+  double d;
+  if (TYPEOF(x) == LGLSXP) {
+    if (LOGICAL(x)[0] == NA_LOGICAL) return false;
+    d = LOGICAL(x)[0];
+  } else if (TYPEOF(x) == INTSXP) {
+    if (INTEGER(x)[0] == NA_INTEGER) return false;
+    d = INTEGER(x)[0];
+  } else if (TYPEOF(x) == REALSXP) {
+    d = REAL(x)[0];
+  } else {
+    return false;
+  }
+  return d == 0.0 || d == 1.0;
+}
+
+// TRUE when the condition `x` is already 0 or 1 (mirrors .rxPruneIsBool())
+bool rxPruneIsBool(SEXP x) {
+  while (TYPEOF(x) == LANGSXP && Rf_length(x) == 2 &&
+         TYPEOF(CAR(x)) == SYMSXP && strcmp(CHAR(PRINTNAME(CAR(x))), "(") == 0) {
+    x = CADR(x);
+  }
+  if (TYPEOF(x) == LANGSXP) {
+    // 1-(c) and c1*c2 of 0/1 conditions, as rxPrune() writes nested and else
+    // branches, are 0/1 too, so a second prune leaves them alone (#2002)
+    if (Rf_length(x) == 3 && TYPEOF(CAR(x)) == SYMSXP) {
+      const char *h = CHAR(PRINTNAME(CAR(x)));
+      SEXP a = CADR(x), b = CADDR(x);
+      if (strcmp(h, "-") == 0 && TYPEOF(a) == REALSXP && Rf_length(a) == 1 &&
+          REAL(a)[0] == 1.0) {
+        return rxPruneIsBool(b);
+      }
+      if (strcmp(h, "*") == 0) return rxPruneIsBool(a) && rxPruneIsBool(b);
+    }
+    return rxPruneIsBoolCall(x);
+  }
+  return rxPruneIsBoolLiteral(x);
+}
+
+// a condition that is not already 0/1 is tested as `(cond)!=0`
+std::string rxPruneCond(rxPruneState &st, SEXP x) {
+  std::string ret = rxPruneWalk(st, x);
+  if (rxPruneIsBool(x)) return ret;
+  return "(" + ret + ")!=0";
+}
+
 std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
-  st.ifs.push_back(rxPruneWalk(st, rxPruneArg(x, 1)));
+  st.ifs.push_back(rxPruneCond(st, rxPruneArg(x, 1)));
+  st.ifCond.push_back(st.ifs.back());
+  st.ifElse.push_back(false);
   std::string ret;
   if (n == 4) {
     size_t logStart = st.lhsLog.size();
     std::string ret1 = rxPruneWalk(st, rxPruneArg(x, 2));
     st.ifs.back() = "1-(" + st.ifs.back() + ")";
+    st.ifElse.back() = true;
     std::unordered_set<std::string> newEls(st.lhsLog.begin() + logStart,
                                            st.lhsLog.end());
     const std::unordered_set<std::string> *oldEls = st.els;
@@ -185,6 +251,8 @@ std::string rxPruneIf(rxPruneState &st, SEXP x, int n, const char *) {
     throw rxPruneUnsupported();
   }
   st.ifs.pop_back();
+  st.ifCond.pop_back();
+  st.ifElse.pop_back();
   return ret;
 }
 
@@ -194,19 +262,24 @@ std::string rxPruneAssign(rxPruneState &st, SEXP x, int, const char *op) {
   if (TYPEOF(lhs) == SYMSXP) st.lhsLog.push_back(CHAR(PRINTNAME(lhs)));
   if (!st.ifs.empty()) {
     std::string f2 = rxPruneWalk(st, lhs);
-    std::string ifs = rxPruneIfProduct(st);
     // R checks `.def1` before pruning the rhs
     bool defined = st.def1.count(f2) > 0;
-    std::string r = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
-    std::string ret;
-    if (defined) {
-      ret = f2 + op + ifs + "*(" + r + ")+(1-(" + ifs + "))*(" + f2 + ")";
-    } else {
-      ret = f2 + op + ifs + "*(" + r + ")";
-      if (st.els != nullptr && st.els->count(f2)) ret += "+" + f2;
+    std::string v = lev ? rxPruneNum(lev) : rxPruneWalk(st, rhs);
+    // ifelse() keeps a NA/Inf in the branch not taken out of the result,
+    // which an indicator blend c*a+(1-c)*b would not (#2002); nesting one
+    // ifelse() per condition (an else branch in the `no` slot) lets
+    // symengine fold an if/else if/else chain
+    bool keep = defined || (st.els != nullptr && st.els->count(f2));
+    std::string fb = keep ? f2 : std::string("0");
+    for (size_t i = st.ifCond.size(); i-- > 0;) {
+      if (st.ifElse[i]) {
+        v = "ifelse((" + st.ifCond[i] + "), " + fb + ", " + v + ")";
+      } else {
+        v = "ifelse((" + st.ifCond[i] + "), " + v + ", " + fb + ")";
+      }
     }
     st.def1.insert(f2);
-    return ret;
+    return f2 + op + v;
   }
   std::string f2 = rxPruneWalk(st, lhs);
   st.def1.insert(f2);
@@ -321,10 +394,10 @@ std::string rxPruneArith(rxPruneState &st, SEXP x, int n, const char *op) {
 }
 
 std::string rxPruneIfelse(rxPruneState &st, SEXP x, int, const char *) {
-  std::string f2 = rxPruneWalk(st, rxPruneArg(x, 1));
+  std::string f2 = rxPruneCond(st, rxPruneArg(x, 1));
   std::string f3 = rxPruneWalk(st, rxPruneArg(x, 2));
   std::string f4 = rxPruneWalk(st, rxPruneArg(x, 3));
-  return "((" + f2 + ")*(" + f3 + ")+(1-(" + f2 + "))*(" + f4 + "))";
+  return "ifelse(" + f2 + ", " + f3 + ", " + f4 + ")";
 }
 
 std::string rxPruneCall(rxPruneState &st, SEXP x) {

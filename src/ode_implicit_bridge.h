@@ -87,7 +87,7 @@ protected:
             (has_ode_eval_time_ ? ode_eval_time_ : this->t_);
         std::fill(jac_flat_.begin(), jac_flat_.end(), 0.0);
         unsigned int nrowpd = (unsigned int)this->neq_;
-        calc_jac_(full_neq_, eval_time, solin, jac_flat_.data(), nrowpd);
+        calc_jac_(full_neq_, eval_time, rxDydtState(full_neq_, solin), jac_flat_.data(), nrowpd);
         for (unsigned long r = 0; r < this->neq_; r++)
             for (unsigned long c = 0; c < this->neq_; c++)
                 Jout[r][c] = jac_flat_[r * this->neq_ + c];

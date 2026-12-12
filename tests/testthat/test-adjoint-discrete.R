@@ -370,17 +370,7 @@ rxTest({
       method = "rk4s",
       cores = 1
     )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 (below) but NOT ss==2 or interior/multiple ss==1
-    expect_error(
-      rxode2::rxSolve(
-        madj,
-        et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(c(1, 2, 4)),
-        params = p,
-        method = "liblsodaadj",
-        cores = 1
-      ),
-      "steady-state"
-    )
+    # liblsodaadj covers single ss==1 (below) and ss==2 (test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
@@ -2457,8 +2447,11 @@ rxTest({
         }
         .d <- .solve("dop853s")
         for (.cn in names(.fd)) {
+          # depot by lcl or lv is exactly 0 and the adjoint gives 0, but the finite-difference
+          # reference of it is rounding noise (6e-10 here, 1.6e-9 on another platform) whatever
+          # the tolerance, so the denominator has a floor of 1e-3 (the other columns are 1e2).
           expect_lt(
-            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-4),
+            max(abs(.a[[.cn]] - .fd[[.cn]])) / max(abs(.fd[[.cn]]), 1e-3),
             1e3 * .tol,
             label = paste(.lka, .tol, .cn)
           )

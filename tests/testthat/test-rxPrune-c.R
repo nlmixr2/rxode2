@@ -25,6 +25,8 @@ rxTest({
       list("{b <- (a == 'z')}", list(a = c("b", "a"))),
       list("{b <- (a == NA_character_)}", list(a = c("b", NA))),
       list("{if (c1) {a <- (a <- 1) + 2}}", list()),
+      list("{if ((c1)) a <- 1 else a <- 2; b <- ifelse(c1 + 1, 1, 2)}", list()),
+      list("{if (!c1) a <- 1; if (0) a <- 2; if (2) a <- 3; if (FALSE) a <- 4}", list()),
       list("{b <- 'x\\\"y\\n'; c <- 1e5 + 1e-20 + 0.1 + TRUE}", list()),
       list("{b <- THETA[1] + eta[2]; c <- !(a > 1) & a <= 2 || a >= 3 && a < 4}", list()),
       list("{if (a > 1) {b <- 1} else if (a > 2) {b <- 2; c <- 1} else {c <- 3}; d <- -b + +c}", list())
@@ -148,7 +150,7 @@ rxTest({
   test_that("an infix operator prunes its left operand first (#2131)", {
     .e <- quote((x <- 1) + (if (k) x <- 2))
     .r <- .rxPrune(.e, envir = new.env(), strAssign = list())
-    expect_identical(.r, "(x<-1)+(x<-(k)*(2)+(1-((k)))*(x))")
+    expect_identical(.r, "(x<-1)+(x<-ifelse(((k)!=0), 2, x))")
     expect_identical(.pruneC(.e), .r)
     .e <- substitute(l + r, list(l = quote(x <- 1), r = quote(if (k) x <- 2)))
     expect_identical(.rxPrune(.e, envir = new.env(), strAssign = list()), .r)
@@ -163,4 +165,85 @@ rxTest({
     expect_identical(.r, "rx_pred_~-0.5*log(2*pi)-log(s1*s2)-0.5*((y-(f+e))/(s1*s2))^2")
     expect_identical(.pruneC(.e), .r)
   })
+
+  test_that("rxPrune() tests a condition that is not 0/1 as `!= 0` (#2226)", {
+    .m <- rxode2({
+      if (DOSE) {
+        tvcl <- tcl
+      } else {
+        tvcl <- tcl * 0.8
+      }
+      if (SEX) a <- 1 else a <- 2
+      b <- ifelse(SEX, 1, 2)
+      if (!SEX) d <- 3 else d <- 4
+      if (SEX == 2) e <- 5 else e <- 6
+    })
+    .pr <- rxPrune(.m)
+    expect_identical(.pr, .rxPruneR(.m))
+    expect_true(grepl("ifelse(((DOSE)!=0), tcl, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((!(SEX)), 3, 0)", .pr, fixed = TRUE))
+    expect_true(grepl("ifelse((SEX==2), 5, 0)", .pr, fixed = TRUE))
+    .ev <- et(1)
+    .vars <- c("tvcl", "a", "b", "d", "e")
+    for (.sex in c(0, 1, 2)) {
+      .p <- c(tcl = 1, DOSE = 100, SEX = .sex)
+      .s1 <- as.data.frame(rxSolve(.m, .p, .ev))[, .vars]
+      .s2 <- as.data.frame(rxSolve(rxode2(.pr), .p, .ev))[, .vars]
+      expect_equal(.s2, .s1, info = paste("SEX =", .sex))
+    }
+  })
+
+  test_that("a pruned `(cond)!=0` condition has a derivative (#2226)", {
+    expect_identical(
+      .rxD$rxNeq[[1]]("a", "b"),
+      paste0("(-", .rxD$rxEq[[1]]("a", "b"), ")")
+    )
+    expect_identical(
+      .rxD$rxNeq[[2]]("a", "b"),
+      paste0("(-", .rxD$rxEq[[2]]("a", "b"), ")")
+    )
+    expect_error(
+      rxode2(
+        "if (DOSE) cl = tcl else cl = tcl*0.8; d/dt(cent) = -cl*cent",
+        calcSens = TRUE
+      ),
+      NA
+    )
+  })
+})
+
+test_that("a value the if/else does not take stays out of the pruned result (#2002)", {
+  .m <- rxode2({
+    td <- x
+    if (dosed == 0) td <- 0
+    if (a > 1) {
+      y <- 1
+    } else {
+      y <- z
+    }
+    w <- ifelse(b > 0, 3, z)
+  })
+  .p <- rxode2(rxPrune(.m))
+  .par <- c(x = NA, dosed = 0, a = 2, b = 1, z = NA)
+  .r <- rxSolve(.p, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(0, 1, 3))
+  .r0 <- rxSolve(.m, .par, et(1))
+  expect_equal(c(.r$td, .r$y, .r$w), c(.r0$td, .r0$y, .r0$w))
+})
+
+test_that("pruning a pruned if/else again leaves its conditions alone (#2002)", {
+  .m <- rxode2({
+    if (a > 1) {
+      if (b > 2) {
+        y <- 1
+      } else {
+        y <- 2
+      }
+    } else {
+      y <- 3
+    }
+  })
+  .p1 <- rxPrune(.m)
+  expect_false(grepl("!=0", .p1, fixed = TRUE))
+  expect_identical(rxPrune(rxode2(.p1)), .p1)
 })
