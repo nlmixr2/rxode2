@@ -1602,7 +1602,8 @@ default (\code{NULL}) every compartment is advanced.}
 \item{resetCancelsPending}{When \code{TRUE} (default), a reset (\code{evid} 3 or
 4) cancels the doses of the records processed before it that have not
 yet entered: the remaining \code{addl} repeats and lagged (\code{alag()}) doses,
-as NONMEM does.  When \code{FALSE} they are given after the reset.  A dose
+as NONMEM does; an \code{ss = 1} dose cancels the lagged doses too.  When
+\code{FALSE} they are given after the reset.  A dose
 added while solving is cancelled only when it is lagged past the reset,
 a reset added while solving cancels lagged doses but not \code{addl}
 repeats, and an event table already translated by \code{\link[=etTrans]{etTrans()}} keeps the
