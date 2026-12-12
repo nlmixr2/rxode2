@@ -171,24 +171,20 @@ static inline double modeledLaggedStart(rx_solving_options_ind *ind, int idx, in
   return getLaggedStartAtRecord(ind, oldIdx, t, yp);
 }
 
-// started: 1 when the modeled infusion's start runs, 0 while the timeline is
-// sorted
-static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started){
-  double t = getAllTimes(ind, idx);
-  double dur, amt;
-  // The duration and f cannot depend on state values; f() and dur() are read
-  // at the start's record, and alag() too with doseAtRecord
-  int oldIdx = ind->idx;
-  ind->idx = getDoseRecordIdx(ind, idx);
-  amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
-  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
-  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
-  if (dur > 0) {
-    setDoseP1(ind, idx, -amt/dur);
-    setAllTimesP1(ind, idx, laggedStart + dur);
-  } else if (dur == 0 && ind->whI == EVIDF_MODEL_DUR_ON) {
+// Rate of the F-only / window-of-the-source copy at record idx (see updateRate()):
+// its own rate() per unit raw amount, 0 when it has none.  A tangent rate may be negative.
+static inline double updateDurWinRate(rx_solving_options_ind *ind, int idx, int cmt,
+                                      double iiS, double t, double *yp) {
+  double r = rxIiHasRate(iiS) ? getDose(ind, idx) * getRate(ind, ind->id, cmt, getDose(ind, idx), t, yp) : 0.0;
+  return ISNA(r) ? 0.0 : r;
+}
+
+// A modeled duration <= 0 at record idx: a zero duration while sorting gives a
+// zero-length window; otherwise the error is flagged
+static inline void updateDurNonPositive(int idx, rx_solving_options_ind *ind, double dur,
+                                        double laggedStart) {
+  if (dur == 0 && ind->whI == EVIDF_MODEL_DUR_ON) {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
-    rx_solving_options *op = (ind->op ? ind->op : &op_global);
     if (rx->needSort & needSortDur) {
       setDoseP1(ind, idx, 0.0);
       setAllTimesP1(ind, idx, laggedStart);
@@ -217,6 +213,33 @@ static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, i
   }
 }
 
+// started: 1 when the modeled infusion's start runs, 0 while the timeline is
+// sorted
+static inline void updateDur(int idx, rx_solving_options_ind *ind, double *yp, int started){
+  double t = getAllTimes(ind, idx);
+  double dur, amt;
+  // The duration and f cannot depend on state values; f() and dur() are read
+  // at the start's record, and alag() too with doseAtRecord
+  int oldIdx = ind->idx;
+  ind->idx = getDoseRecordIdx(ind, idx);
+  // the F-only / window-of-the-source copy (see updateRate()): f(), dur() and alag() are the source's; its own rate() is per unit raw amount
+  int oCmt = ind->cmt;
+  double iiS = getIi(ind, idx);
+  bool win = rxIiFOnly(iiS);
+  if (win) ind->cmt = rxIiSrc(iiS);
+  amt  = getAmtAtRecord(ind, idx, getDose(ind, idx), yp);
+  dur  = getDur(ind, ind->id, ind->cmt, amt, t, yp);
+  double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
+  ind->cmt = oCmt;
+  double rateT = win ? updateDurWinRate(ind, idx, oCmt, iiS, t, yp) : ((dur > 0) ? amt/dur : 0.0);
+  if (dur > 0) {
+    setDoseP1(ind, idx, -rateT);
+    setAllTimesP1(ind, idx, laggedStart + dur);
+  } else {
+    updateDurNonPositive(idx, ind, dur, laggedStart);
+  }
+}
+
 static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, int started) {
   double t = getAllTimes(ind, idx);
   // f() and rate() are read at the start's record, and alag() too with
@@ -224,19 +247,39 @@ static inline void updateRate(int idx, rx_solving_options_ind *ind, double *yp, 
   int oldIdx = ind->idx;
   ind->idx = getDoseRecordIdx(ind, idx);
   double dur, rate, amt;
+  // the F-only copy of a modeled-rate infusion (an adjoint tangent for an eta in f(), ii <= -2, -(source compartment + 1)): its window is the
+  // source's, so f(), rate() and alag() are read for the source compartment
+  int oCmt = ind->cmt;
+  double iiS = getIi(ind, idx);
+  bool win = rxIiFOnly(iiS);
+  if (win) ind->cmt = rxIiSrc(iiS);
   amt  = getAmtAtRecord(ind, idx, getDose(ind,idx), yp);
   rate  = getRate(ind, ind->id, ind->cmt, amt, t, yp);
   // restores ind->idx before the checks below so every return path leaves it
   // alone (mirrors updateDur() above)
   double laggedStart = modeledLaggedStart(ind, idx, oldIdx, t, yp, started);
-  if (rate > 0){
+  ind->cmt = oCmt;
+  double rateT = rate;   // the infusion rate of the record: the copy's own rate() over the source's window
+  if (win) {
+    rateT = rxIiHasRate(iiS) ? getRate(ind, ind->id, oCmt, amt, t, yp) : 0.0;
+    if (ISNA(rateT)) rateT = 0.0;   // (a tangent rate may be negative)
+  }
+  // the infusion copy of an adjoint tangent (its stop marked net-zero) infuses R_k, which may be negative; so is its amount F A R_k / R
+  bool signedRate = rate < 0.0 && amt < 0.0 && idx + 1 < ind->n_all_times && rxIiNetZero(getIi(ind, idx + 1));
+  if (rate > 0 || signedRate){
     dur = amt/rate; // mg/hr
-    setDoseP1(ind, idx, -rate);
+    setDoseP1(ind, idx, -rateT);
     setAllTimesP1(ind, idx, laggedStart + dur);
   } else {
     rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
     rx_solving_options *op = (ind->op ? ind->op : &op_global);
-    if (ind->cmt < op->neq){
+    if (ind->cmtOwn > 0 && ind->cmt >= ind->cmtOwn) {
+      // a compartment the solving model does not give a rate() (a sensitivity state of the model that built the table): no infusion
+      setDoseP1(ind, idx, 0.0);
+      setAllTimesP1(ind, idx, laggedStart);
+      return;
+    }
+    if (ind->cmt < rxEffNeq(ind, op)){
       if (rx->needSort & needSortRate) {
         if (!(ind->err & rxErrRate0)){
           ind->err += rxErrRate0;
@@ -328,6 +371,7 @@ static inline int modeledStopIgnored(rx_solving_options_ind *ind, int on) {
 static inline double modeledRunningRate(rx_solving_options_ind *ind, int i, int on,
                                         double tNow, int ncmt, int cmt) {
   if (cmt < 0 || cmt >= ncmt || !ind->on[cmt]) return 0.0;
+  if (rxIiFOnly(ind->ii[on + 1])) return 0.0;   // the F-only copy of a modeled-rate infusion runs no infusion
   double tOn = ind->timeThread[on];
   if (tOn > tNow && !isSameTime(tOn, tNow)) return 0.0;
   double tOff = ind->all_times[on + 1];
@@ -766,7 +810,12 @@ static inline double handleInfusionItem(int idx, rx_solve *rx, rx_solving_option
     double tB = getInfusionStartLag(infBidx, rx, op, ind, yp);
     int oIdx = ind->idx;
     ind->idx = getDoseRecordIdx(ind, ind->idose[infBidx]);
+    // the stop of an adjoint tangent copy of a fixed-rate window (ii = -(source compartment + 1)) moves with the SOURCE's f()
+    int oCmt = ind->cmt;
+    double iiStop = getIi(ind, idx);
+    if (iiStop < 0.0) ind->cmt = (int)(-iiStop + 0.5) - 1;
     double f = getAmtAtRecord(ind, ind->idose[infBidx], 1.0, rxp->ypNA);
+    ind->cmt = oCmt;
     ind->idx = oIdx;
     if (ISNA(f)){
       rx_solving_options *opp = ind->op;

@@ -703,6 +703,14 @@ static inline void cancelRunningExtraInfusionStops(rx_solving_options_ind *ind,
     if (isIgnoredExtraDose(ind, i)) continue;
     getWh(getEvid(ind, cur), &wh, &c, &wh100, &whI, &wh0);
     double amt = getDose(ind, cur), t = getAllTimes(ind, cur);
+    // (a steady-state solve pushes the net-zero stop of an adjoint tangent copy as a modeled-rate stop with EVID0_RATEADJ: it is cancelled
+    // with its infusion, or it would take back an amount the cancelled infusion never gave).  Only a running copy's stop is pushed there,
+    // and its sign is the tangent rate's
+    bool nzStop = whI == EVIDF_MODEL_RATE_OFF && wh0 == EVID0_RATEADJ;
+    if (nzStop && c == cmt && t > time) {
+      pushIgnoredDose(cur, ind);
+      continue;
+    }
     if (c != cmt || (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) ||
         amt >= 0 || t <= time) continue;
     if (isRunningExtraInfusionStop(ind, i, cmt, whI, amt, t, time)) {
@@ -2676,7 +2684,14 @@ static inline int handle_evid(int evid, int neq,
     }
     return 0;
   }
-  if (cmt >= neq) {
+  // a dose record into a sensitivity compartment of the installed event-sensitivity shape is not a dose of
+  // the model: the adjoint's tangent-state records reach the inner model, whose sensitivity compartments sit
+  // at the same indices, through the event table, and are ignored like a compartment it does not have.  A
+  // delay() model is left alone: its translated event table carries its own records into the sensitivity
+  // compartments (the jump of the tau sensitivity at t_dose + tau).
+  rx_solving_options *_rxGuardOp = (ind->op ? ind->op : &op_global);
+  if (cmt >= neq || (_esOn() && _rxEsNParam > 0 && !_rxGuardOp->hasDelay && _esDense(neq) &&
+                     cmt >= _rxEsNState && cmt < _rxEsNState * (1 + _rxEsNParam))) {
     foundBad = 0;
     for (j = 0; j < ind->nBadDose; j++) {
       if (BadDose[j] == cmt+1) {
@@ -2746,6 +2761,10 @@ static inline int handle_evid(int evid, int neq,
         }
         ind->on[cmt] = 1;
         ind->cacheME = 0;
+        if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {   // the copy over the source's window: its own infusion (if any) starts
+          InfusionRate[cmt] -= getDoseIndexPlus1(ind, ind->idx);
+          break;
+        }
         tmp = getDoseIndexPlus1(ind, ind->idx);
         if (ind->whI == EVIDF_MODEL_DUR_ON && tmp == 0.0) {
           // a zero modeled duration is a bolus: take the bolus path, with its
@@ -2834,10 +2853,27 @@ static inline int handle_evid(int evid, int neq,
       // Probably should throw an error if the infusion rate is on still.
       // ind->curDose and ind->curDoseS[cmt] are handled when the modeled item is turned on.
       tmp = getDoseIndex(ind, ind->idx);
+      if (ind->idx >= 0 && rxIiFOnly(getIi(ind, ind->ix[ind->idx]))) {
+        // the copy of a modeled infusion that stops with the source's window (an adjoint tangent for an eta in f(); etTran marks it ii <= -2): its
+        // own infusion (tmp, if it declares rate()) ends, and the stop gives the bolus f(T) amt less what that infusion gave over the window
+        double _win = xout - ind->timeThread[ind->ix[ind->idx] - 1];
+        InfusionRate[cmt] += tmp;
+        yp[cmt] += getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp) + tmp * _win;
+        ind->cacheME = 0;
+        break;
+      }
       if (tmp == 0.0) break;
       {
       double *_esDydtPreB2 = _esInfusionDydtPre(id, xout, yp, neq, InfusionRate);
       InfusionRate[cmt] += tmp;
+      // The stop of the infusion copy of an adjoint tangent (translated with ii = -1, see etTran's split directives): the tangent
+      // of a moving window gets a net-zero input, so the stop takes the infused amount back.
+      if (ind->idx >= 0 && rxIiNetZero(getIi(ind, ind->ix[ind->idx]))) {
+        yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
+      } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
+        // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
+        yp[cmt] -= getAmt(ind, id, cmt, ind->curDoseS[cmt], xout, yp);
+      }
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so
       // [S] = -tmp*d(alag)/dp.  (Applies to MODEL_RATE_OFF and MODEL_DUR_OFF.)
@@ -3008,6 +3044,23 @@ static inline int handle_evid(int evid, int neq,
       // rate remains constant.  rate = amt/dur
       ind->on[cmt] = 1;
       tmp = getDoseIndex(ind, ind->idx);
+      if (ind->idx >= 0 && getIi(ind, ind->ix[ind->idx]) < 0.0) {
+        // an adjoint tangent copy of a fixed-rate window for an eta in f() (etTran marks it ii < 0): the input is the bolus f(T) amt at the
+        // stop, amt = rate * the table's duration, and nothing else
+        if (tmp < 0.0) {
+          int _fS = -1, _fE = -1, _fRec = ind->ix[ind->idx];
+          double _fAmt = tmp;
+          rx_solve *_fRx = (ind->rx ? ind->rx : &rx_global);
+          rx_solving_options *_fOp = (ind->op ? ind->op : &op_global);
+          handleInfusionGetStartOfInfusionIndex(&_fS, &_fE, &_fAmt, &_fRec, _fRx, _fOp, ind);
+          if (_fS >= 0 && _fS < ind->ndoses && _fE >= 0 && _fE < ind->ndoses) {
+            double _fDur = getAllTimes(ind, ind->idose[_fE]) - getAllTimes(ind, ind->idose[_fS]);
+            yp[cmt] += getAmt(ind, id, cmt, -tmp * _fDur, xout, yp);
+          }
+        }
+        ind->cacheME = 0;
+        break;
+      }
       if (tmp > 0) {
         ind->curDose = tmp;
         ind->curDoseS[cmt] = ind->curDose;

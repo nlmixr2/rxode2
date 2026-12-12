@@ -1227,6 +1227,11 @@ rxTest({
 
   test_that("stiff ros4s (Rosenbrock) adjoint is exact for a linear model (dJ/dp term)", {
     skip_on_cran()
+    # a finite difference of the fixed-step solve: with .rxOneStepCtl() the steps are error controlled and move with the parameter
+    if (exists(".rxOneStepCtl")) {
+      .ctl0 <- rxode2::.rxOneStepCtl(0L)
+      on.exit(rxode2::.rxOneStepCtl(.ctl0), add = TRUE)
+    }
     ev <- et(amt = 100, cmt = "depot") %>% et(c(1, 4, 12, 24))
     ex <- rxode2::.rxAdjointExpand(mText, cs, stiff = TRUE)
     expect_true(ex$stiff)

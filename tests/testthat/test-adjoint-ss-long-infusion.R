@@ -145,7 +145,14 @@ rxTest({
 
   test_that("an ss = 1 fixed-rate infusion lasting a multiple of ii carries its f() term", {
     # the steady state is an equilibrium (constant total rate), so an adaptive
-    # step grows far past the transient an F change starts; hmax resolves it
+    # step grows far past the transient an F change starts; hmax resolves it.
+    # The end of the infusion moves with F: the stop-time term is the exact flow's
+    # (f_on - f_off at the stop), which differs from the derivative of the
+    # truncated step by O(h^p) of the controller's step before the stop.  At
+    # hmax = 0.1 (the cap of the equilibrium) the bioavailability sensitivity is
+    # 8e-10 off for dop853s (p = 8), 2.5e-7 for radauiia5s (p = 5) and 1e-5 for
+    # ros4s (p = 4); ros4s at hmax = 0.05 is 6e-7 and at 0.025 4e-8.  With
+    # .rxOneStepCtl() off the fixed step is small and the same cap passes for all.
     .pM <- c(.p0, fd = 0.5)
     .mult <- list(
       D24 = .ss(amt = 192, rate = 4) |> et(c(1, 3, 6, 11, 13, 18, 23)),
@@ -166,7 +173,13 @@ rxTest({
           atol = 1e-10,
           rtol = 1e-10,
           hmin = if (.m == "rk4s") 0.001 else 0,
-          hmax = if (.m == "rk4s") NULL else 0.1,
+          hmax = if (.m == "rk4s") {
+            NULL
+          } else if (.m == "ros4s") {
+            0.025
+          } else {
+            0.1
+          },
           ssAtol = 1e-13,
           ssRtol = 1e-13,
           maxSS = 50000
