@@ -8783,7 +8783,7 @@ struct rk4sSsIc {
     else if (E.mdl == 1) F.dfOFac = E.mdlAmtRaw;
   }
   // Forcing of an ss infusion period recorded in R (from its period boundary
-  // R.a[0]): a modeled rate()/dur() (allowMdl, the explicit fills), or a fixed
+  // R.a[0]): a modeled rate()/dur() (allowMdl), or a fixed
   // rate/dur with a modeled F.  Returns whether there is any.
   bool makeForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R,
                  const rk4s_ss1Ev &E, std::vector<double> &Ascratch, SsForce &F, bool allowMdl) {
@@ -8854,7 +8854,7 @@ struct rk4sSsIc {
     SsForce F;
     bool haveF = (E.lag >= 0.0) ?
       makeLagForce(cSub, ind, op, E.rec, E.cmt, E.lagStep, E.amtRaw, E.lagHook, E.lagFd, Ascratch, F) :
-      makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
+      makeForce(cSub, ind, op, E.rec, E, Ascratch, F, true);
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
@@ -8946,7 +8946,7 @@ struct rk4sSsIc {
     if (haveMono) {
       rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
       setWindowF(cSub, ind, op, ssRec->t0.empty() ? 0.0 : ssRec->t0[0], ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
-      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, !stiff());
+      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, true);
     }
   }
 
