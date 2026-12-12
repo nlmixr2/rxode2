@@ -1138,32 +1138,34 @@ thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
 int _rxEsNParam2 = 0;
+// The ss markers below, and the table of armed ss doses after them, are per thread: they follow the subject a thread solves,
+// so subjects on different threads (or one after another) do not overwrite each other's armed stops.
 // Marker (cmt of a modeled-dur ss observation-window infusion) for the forward
 // eventSens "jump" fix: solveSSinf re-expresses a modeled dur() ss infusion as a
 // fixed-rate one, whose classic INF_RATE off does NOT remove the sensitivity
 // forcing nor apply the moving-boundary jump.  handleSS sets this (only when
 // _rxEsActive) so handle_evid runs the MODEL_DUR_OFF sens logic at that off; -1
 // = inactive.  Primal-only solves never set it, so they are byte-identical.
-int _esSSDurOffCmt = -1;
+thread_local int _esSSDurOffCmt = -1;
 // Same marker for a modeled RATE() ss infusion (moving boundary tau2=tau1+F*amt/
 // rate(p)); handle_evid runs the MODEL_RATE_OFF sens logic at the re-expressed off.
-int _esSSRateOffCmt = -1;
+thread_local int _esSSRateOffCmt = -1;
 // Same marker for a fixed-RATE ss infusion whose stop F moves (stop = t0 + F*D,
 // D = amt/rate): handleSS arms cmt, the raw duration D and the start t0; the
 // non-ss F-moves-stop jump in handle_evid then also runs at the re-expressed off.
-int _esSSFOffCmt = -1;
-int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
-double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
-double _esSSFDur = 0.0;
-double _esSSFT0 = 0.0;
-int _esSSOffN = 0;   // pushed offs the armed marker still applies to
+thread_local int _esSSFOffCmt = -1;
+thread_local int _esSSDDurOffCmt = -1;   // fixed-duration ss window (F scales the rate)
+thread_local double _esSSAmt = 0.0;      // amt of a modeled ss infusion (curDoseS holds the rate once pushed starts run)
+thread_local double _esSSFDur = 0.0;
+thread_local double _esSSFT0 = 0.0;
+thread_local int _esSSOffN = 0;   // pushed offs the armed marker still applies to
 // extra-dose indices [_esSSIdx0, _esSSIdx1) handleSS pushed for the armed ss dose;
 // only those records carry its sensitivity forcing and jumps
-int _esSSIdx0 = 0;
-int _esSSIdx1 = 0;
+thread_local int _esSSIdx0 = 0;
+thread_local int _esSSIdx1 = 0;
 // F and its cmt row of dF/dp where handleSS read F for the armed windows' rate
-double _esSSF = 0.0;
-double *_esSSdF = NULL;
+thread_local double _esSSF = 0.0;
+thread_local double *_esSSdF = NULL;
 
 // The markers above are the live copy of one armed ss dose.  An ss = 2 dose keeps
 // the previous regimen's pending stops, so each armed dose is kept in this table
@@ -1173,11 +1175,17 @@ typedef struct {
   int durCmt, rateCmt, fCmt, ddurCmt, offN, idx0, idx1;
   double amt, fdur, ft0, f;
 } esSSReg;
-static esSSReg _esSSReg[ES_SS_NREG];
-static int _esSSRegN = 0;
-static int _esSSActive = -1;
-static double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
-static int _esSSdFAllN = 0;
+static thread_local esSSReg _esSSReg[ES_SS_NREG];
+static thread_local int _esSSRegN = 0;
+static thread_local int _esSSActive = -1;
+static thread_local double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
+static thread_local int _esSSdFAllN = 0;
+// Frees this thread's _esSSdFAll when the thread exits (an OpenMP worker retired
+// by a new thread count would otherwise leak it).
+struct esSSdFAllOwner {
+  ~esSSdFAllOwner() { free(_esSSdFAll); _esSSdFAll = NULL; _esSSdFAllN = 0; }
+};
+static thread_local esSSdFAllOwner _esSSdFAllOwner;
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
@@ -1268,6 +1276,7 @@ static inline int esSSRegReserve(int np) {
     double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
     if (tmp == NULL) return 0;
+    (void)&_esSSdFAllOwner; // registers the thread-exit free
     _esSSdFAll = tmp;
     _esSSdFAllN = np;
     _esSSRegN = 0;

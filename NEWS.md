@@ -566,6 +566,10 @@
 
 ## Bug fixes
 
+- A steady-state infusion (`ss = 1`) whose modeled `rate()` or `dur()` reads an
+  eta, solved with its sensitivities on more than one thread, could give wrong
+  sensitivities that changed from run to run: subjects on different threads
+  overwrote each other's infusion stops.  The markers are now kept per thread.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
