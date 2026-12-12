@@ -757,6 +757,9 @@ static const char *lsSsRefused(int np) {
   return NULL;
 }
 
+// a compartment-off record is refused only for an expanded (adjoint) model; a plain solve has nothing to reverse
+static inline bool lsRefusesOff(int wh0, int np) { return wh0 == EVID0_OFF && np > 0; }
+
 extern int lsAdjUnver_global;
 extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct lsoda_opt_t opt,
                                   int solveid, t_dydt_liblsoda c_dydt_ll, t_dydt c_dydt,
@@ -803,6 +806,19 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   if (LSs.empty() || LSg.empty()) {   // no step taken: still at the initial conditions
     rk4sIniOnlyFill(op, ind, cSub, nBase, np, sensOff);
     return;
+  }
+  // A compartment-off record: the reversal evaluates every step with the on flags the solve ended with and has no transpose of
+  // the record (the liblsodaadj branch that reverses them is nlmixr2/rxode2#2191): an error, not a wrong adjoint.
+  for (int i = 0; i < ind->n_all_times; ++i) {
+    const int ev = getEvid(ind, ind->ix[i]);
+    if (isObs(ev) || !isDose(ev)) continue;
+    int _wh, _cmt, _wh100, _whI, _wh0; getWh(ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
+    if (lsRefusesOff(_wh0, np)) {
+      rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021;
+#pragma omp atomic write
+      op->badSolve = 1;
+      return;
+    }
   }
   LSg.back().stepEnd = LSs.size();     // close the final segment
   size_t nStep = LSs.size();
