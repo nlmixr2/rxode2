@@ -18,9 +18,9 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
     .ev$id <- 1L
     .ob <- .ev$time[.ev$evid == 0]
     .txt <- paste0(.base2, extra)
-    .m1 <- rxode2(.txt, calcSens = cs)
-    .m2 <- rxode2(.txt, calcSens = cs, calcSens2 = cs)
-    .m3 <- rxode2(.txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs)
+    .m1 <- .esCovModel(.txt, cs, 1L)
+    .m2 <- .esCovModel(.txt, cs, 2L)
+    .m3 <- .esCovModel(.txt, cs, 3L)
     .sl <- function(m, pp) {
       .s <- as.data.frame(rxSolve(
         m,
@@ -34,47 +34,29 @@ d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
       ))
       .s[.s$time %in% .ob, ]
     }
-    .nm <- function(...) {
-      .a <- c(...)
-      paste0("rx__sens_", .a[1], "_BY_", paste(.a[-1], collapse = "_BY_"), "__")
-    }
-    .fd <- function(m, col, q) {
-      .d <- function(h) {
-        .a <- p
-        .b <- p
-        .a[q] <- .a[q] + h
-        .b[q] <- .b[q] - h
-        (.sl(m, .a)[[col]] - .sl(m, .b)[[col]]) / (2 * h)
-      }
-      (4 * .d(5e-4) - .d(1e-3)) / 3
-    }
     .s2 <- .sl(.m2, p)
     .s3 <- .sl(.m3, p)
     .n2 <- 0L
     .n3 <- 0L
-    for (.st in c("depot", "central")) {
+    for (.q in cs) {
+      .d1 <- .esCovFdAll(function(pp) .sl(.m1, pp), p, .q)
+      .d2 <- .esCovFdAll(function(pp) .sl(.m2, pp), p, .q)
       for (.p in cs) {
-        for (.q in cs) {
-          .col <- .nm(.st, .p, .q)
-          if (!.col %in% names(.s2)) {
-            next
+        for (.st in c("depot", "central")) {
+          .col <- .esCovNm(.st, .p, .q)
+          if (.col %in% names(.s2)) {
+            .n2 <- .n2 + 1L
+            .r <- .d1[[.esCovNm(.st, .p)]]
+            expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
           }
-          .n2 <- .n2 + 1L
-          .r <- .fd(.m1, .nm(.st, .p), .q)
-          expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
         }
-      }
-    }
-    for (.p in cs) {
-      for (.q in cs) {
         for (.r3 in cs) {
-          .col <- .nm("central", .p, .q, .r3)
-          if (!.col %in% names(.s3)) {
-            next
+          .col <- .esCovNm("central", .r3, .p, .q)
+          if (.col %in% names(.s3)) {
+            .n3 <- .n3 + 1L
+            .r <- .d2[[.esCovNm("central", .r3, .p)]]
+            expect_lt(max(abs(.s3[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
           }
-          .n3 <- .n3 + 1L
-          .r <- .fd(.m2, .nm("central", .p, .q), .r3)
-          expect_lt(max(abs(.s3[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
         }
       }
     }
