@@ -1170,6 +1170,8 @@
 - The same methods read an infusion's `f()` and modeled `rate()`/`dur()`
   parameter derivatives at the infusion's start, and a fixed-rate infusion's
   duration with the `f()` of its start rather than of its end (#2265).
+- The same methods read the `f()` and modeled `rate()`/`dur()` parameter
+  derivatives of an `ss = 1` dose at the dose's time rather than at time 0 (#2265).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many

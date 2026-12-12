@@ -7628,6 +7628,12 @@ struct rk4s_rec {
   size_t nStep() const { return h.size(); }
 };
 
+// The time a steady-state period's dose reads f() and rate()/dur() at: its dose
+// record's time (the period itself is recorded from 0).
+static inline double rk4sSsDoseT(const rk4s_rec &R) {
+  return ISNA(R.ssT) ? (R.t0.empty() ? 0.0 : R.t0[0]) : R.ssT;
+}
+
 // Sets newind for a scope, as the forward pass saw it for the evaluation, and
 // restores it on exit; for a steady-state period record also the forward's ss
 // clock, so the period's covariates are read at its dose record, as the ss solve did.
@@ -8815,7 +8821,7 @@ struct rk4sSsIc {
     if (!forceKinds(op, E, R.nStep(), allowMdl, mdl)) return false;
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[i];
-    calc_lhs(cSub, R.t0[0], Ascratch.data(), ind->lhs);
+    calc_lhs(cSub, rk4sSsDoseT(R), Ascratch.data(), ind->lhs);
     F = SsForce(); F.cmt = E.infCmt; F.onSteps = E.onSteps;
     if (op->adjDrateOff >= 0) rxAdjAssign(F.dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + nBase*np);
     else rxAdjAssign(F.dRate, (size_t)nBase*np, 0.0);
@@ -8867,7 +8873,7 @@ struct rk4sSsIc {
                        std::vector<double> &Ascratch, rk4s_ss1Ev &E, rxAdjVec &S) {
     size_t N = E.rec.nStep();
     rk4sNewindScope _ni(ind, E.rec);
-    loadDF(cSub, ind, op, (E.ss2 && !ISNA(E.rec.ssT)) ? E.rec.ssT : E.rec.t0[0], E.y.data(), Ascratch);
+    loadDF(cSub, ind, op, rk4sSsDoseT(E.rec), E.y.data(), Ascratch);
     int fCmt = (!E.inf && E.cmt >= 0) ? E.cmt : -1;
     int fFromSave = fFrom; if (E.ss2) fFrom = 0;
     SsForce F; bool haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
@@ -8963,7 +8969,7 @@ struct rk4sSsIc {
     buildInterior(cSub, ind, op, Ascratch, ss1Steps_, boundarySs1_, ss1Evs, nStep);
     if (haveMono) {
       rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
-      setWindowF(cSub, ind, op, ssRec->t0.empty() ? 0.0 : ssRec->t0[0], ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
+      setWindowF(cSub, ind, op, rk4sSsDoseT(*ssRec), ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
       setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, !stiff());
     }
   }
