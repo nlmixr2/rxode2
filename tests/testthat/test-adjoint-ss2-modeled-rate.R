@@ -45,7 +45,7 @@ rxTest({
 
   for (.n in names(.cases)) {
     test_that(paste("an ss = 2 infusion with a modeled", .n, "matches central differences"), {
-      .check(.cases[[.n]], c("rk4s", "dop853s", "liblsodaadj"))
+      .check(.cases[[.n]], c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj"))
     })
   }
 

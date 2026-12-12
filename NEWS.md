@@ -12,7 +12,8 @@
   nonlinear model whose steady state depends on the start.  A `linCmt()` model
   solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
   ODEs and `ssReset = TRUE` (#1728).
-- The `rk4s` and `dop853s` adjoints and `liblsodaadj` support an `ss = 2`
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) and `liblsodaadj` support an `ss = 2`
   (steady-state superposition) infusion whose rate or duration is modeled
   (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop
   with an unsupported steady-state error (#2330).

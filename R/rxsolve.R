@@ -4494,11 +4494,10 @@ rxSolve.default <- function(
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
         # state with a moving period boundary; the explicit and composite fills
-        # carry the extra dR/dp forcing + transversality B terms for ss=1, the
-        # non-composite explicit fill for ss=2 (composite modeled ss=2 stays guarded).
+        # carry the extra dR/dp forcing + transversality B terms.
         # A modeled ss=2 infusion records its own period with the same terms (#2330).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
         # start or later.  Bolus and any fixed-rate infusion with an interval reach
@@ -4519,9 +4518,9 @@ rxSolve.default <- function(
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
         # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # A modeled rate()/dur() ss = 1 (moving boundary, dR/dp) is carried the same way.
+        # A modeled rate()/dur() ss = 1 or ss = 2 (moving boundary, dR/dp) is carried the same way.
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
         .supported <- rep(FALSE, nrow(.evDf))
