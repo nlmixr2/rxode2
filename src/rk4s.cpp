@@ -8826,6 +8826,8 @@ struct rk4sSsIc {
 #include "adjSeed.h"
 #include "adjEvRec.h"
 
+bool rxAdjSeedActive(void) { return rk4sSeedActive(); }
+
 static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                               int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                               int fxOff, int fpOff, int dfOff, int sensOff,
@@ -9863,7 +9865,5 @@ extern "C" void par_rk4s(rx_solve *rx){
   // cores, and the next solve must not re-use any of them
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
-
-#include "contadj.h"   // continuous seeded adjoint
 
 #endif // IN_PAR_SOLVE
