@@ -4496,6 +4496,7 @@ rxSolve.default <- function(
         # state with a moving period boundary; the explicit and composite fills
         # carry the extra dR/dp forcing + transversality B terms for ss=1, the
         # non-composite explicit fill for ss=2 (composite modeled ss=2 stays guarded).
+        # A modeled ss=2 infusion records its own period with the same terms (#2330).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
       } else if (.ctl$method == 202L) {
@@ -4505,8 +4506,8 @@ rxSolve.default <- function(
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
         # (superposition: the costate goes on through the state and picks up the added
-        # regimen's steady-state term) is carried for a bolus and a fixed-rate infusion;
-        # several ss==1 events in one subject stay guarded (below).
+        # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
+        # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
         # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
         # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
         # refused by the engine)

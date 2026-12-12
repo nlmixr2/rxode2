@@ -10492,6 +10492,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // fixed-rate infusion: two-phase period from Y_ss_new (the period boundary)
             _e.inf = true; _e.infCmt = _adjSSinfCmt; _e.dur = _adjSSinfDur; _e.dur2 = _adjSSinfDur2;
             _e.rate = _adjSSinfRate; _e.rate2 = _adjSSinfRate2; _e.kind = 1;
+            // a modeled rate()/dur(): the period's dR/dp forcing and moving ON->OFF boundary, as for an ss = 1 one
+            _e.mdl = _adjSSinfModeled; _e.mdlAmt = _adjSSinfAmt; _e.mdlAmtRaw = _adjSSinfAmtRaw;
           } else {
             _e.kind = 2;                    // continuous: -J^{-1} df/dp at Y_ss_new
           }
