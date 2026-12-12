@@ -26,6 +26,7 @@
 #include <nvector/nvector_serial.h>
 #include <sunmatrix/sunmatrix_dense.h>
 #include <sunlinsol/sunlinsol_dense.h>
+#include "adjRecCtx.h"
 
 // ---- dense per-segment primal history (cubic-Hermite interpolation) ----
 struct cvHist {
@@ -34,7 +35,17 @@ struct cvHist {
   std::vector<double> y;            // row-major: entry*nBase + k
   std::vector<double> f;            // dydt at each entry, row-major
   std::vector<int> segStart;        // index in t[] where each smooth segment starts
-  void newSeg() { segStart.push_back((int)t.size()); }
+  std::vector<int> segCx;           // each segment's record-state snapshot (rxAdjRecCtx)
+  void newSeg() { segCx.push_back(segCx.empty() ? 0 : segCx.back()); segStart.push_back((int)t.size()); }
+  // the segment holding tq: at a dose time the later (post-jump) segment
+  int segAt(double tq) const {
+    int s = 0;
+    for (int si = 0; si < (int)segStart.size(); ++si) {
+      if (t[segStart[si]] <= tq + 1e-12) s = si; else break;
+    }
+    return s;
+  }
+  int cxAt(double tq) const { return segCx.empty() ? 0 : segCx[segAt(tq)]; }
   void push(double tt, const double *yy, const double *ff) {
     t.push_back(tt);
     for (int k = 0; k < nBase; ++k) { y.push_back(yy[k]); f.push_back(ff[k]); }
@@ -44,10 +55,7 @@ struct cvHist {
   void interp(double tq, double *out) const {
     int ns = (int)segStart.size();
     if (ns == 0) { for (int k = 0; k < nBase; ++k) out[k] = 0.0; return; }
-    int s = 0;
-    for (int si = 0; si < ns; ++si) {
-      if (t[segStart[si]] <= tq + 1e-12) s = si; else break;
-    }
+    int s = segAt(tq);
     int lo = segStart[s];
     int hi = (s + 1 < ns) ? segStart[s + 1] : (int)t.size();   // [lo, hi)
     if (hi - lo <= 1 || tq <= t[lo]) { for (int k = 0; k < nBase; ++k) out[k] = y[lo * nBase + k]; return; }
@@ -130,6 +138,7 @@ static inline int cvInfusCloseIdx(const std::vector<cvInfus> &infus, int cmt, bo
 struct cvBwdUser {   // backward RHS user data
   const cvHist *hist; int cSub, nBase, np, eff, fxOff, fpOff, drateOff, dfOff;
   const std::vector<cvInfus> *infus;   // for the in-window forcing quadrature
+  rxAdjRecCtx *cx = NULL;              // on flags / dose history of each history segment
   std::vector<double> A, yq;
   double *lhs;
   // delay() anticipating term: -F_Xd(t+tau)^T lambda(t+tau) for each delay tau
@@ -171,11 +180,15 @@ static void cvB_anticipate(cvBwdUser *u, double t) {
     u->hist->interp(s, yq);
     for (int i = 0; i < u->eff; ++i) A[i] = 0.0;
     for (int i = 0; i < n; ++i) A[i] = yq[i];
+    // an off receiving compartment has d/dt = 0 (its row is 0); a delayed source
+    // is read from its history, whatever its flag at s
+    int k = u->hist->cxAt(s);
+    u->cx->apply(k);
     calc_lhs(u->cSub, s, A, u->lhs);
     const double *fxd = &u->lhs[u->fxdOff], *tl = &u->lhs[u->tauOff];
     for (int i = 0; i < n; ++i)
       for (int j = 0; j < n; ++j)
-        if (fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
+        if (!u->cx->off(k, i) && fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
           u->ant[j] += fxd[i * n + j] * ls[i];
   }
 }
@@ -223,7 +236,12 @@ static int cvB_bwd(sunrealtype t, N_Vector B, N_Vector Bd, void *ud) {
   u->hist->interp((double)t, yq);
   for (int i = 0; i < u->eff; ++i) A[i] = 0.0;
   for (int i = 0; i < n; ++i) A[i] = yq[i];
+  // the on flags and dose history this piece was integrated with; an off
+  // compartment has d/dt = 0 and reads as 0: its rows and columns are zero
+  int k = u->hist->cxAt((double)t);
+  u->cx->apply(k);
   calc_lhs(u->cSub, t, A, u->lhs);
+  u->cx->zeroOff(k, n, np, &u->lhs[u->fxOff], &u->lhs[u->fpOff]);
   const double *fx = &u->lhs[u->fxOff];
   const double *fp = &u->lhs[u->fpOff];
   for (int j = 0; j < n; ++j) {
@@ -432,7 +450,6 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   rxAdjVec evY;   // at most 2 nBase per record, all from the arena
   rxAdjReserve(evY, (size_t)2 * nBase * ind->n_all_times);
   std::vector<cvEvent> evJumps;
-  std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
   // state jumps (bolus, replace, multiply) for the dose jump of a
   // parameter-dependent delay
   // lag: a bolus whose modeled alag() also moves its arrival
@@ -444,6 +461,49 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   int _lagRateCmt = -1, _lagRateWhI = 0, _lagRateKey = -1; double _lagRatePre = 0.0;   // infusion start/stop
   double *yp;
   hist.newSeg();   // segment 0 begins at t0
+  // The on flags and dose history each history segment was integrated with
+  // (the backward evaluates the model with them); seqCx: the snapshot after
+  // each record, by seq.
+  rxAdjRecCtx cx;
+  cx.init(ind, op);
+  hist.segCx.back() = cx.snap();
+  std::vector<int> seqCx(1, hist.segCx.back());
+  // after a record: a change of the record state without a new history
+  // segment opens one (a segment opened at this time takes the new state)
+  auto cxSync = [&](double tNow, const double *ypNow) {
+    int k = cx.snap();
+    while ((int)seqCx.size() <= seq) seqCx.push_back(k);
+    seqCx[seq] = k;
+    if (hist.segCx.back() == k) return;
+    int ss = hist.segStart.back(), nt = (int)hist.t.size();
+    if (ss == nt) { hist.segCx.back() = k; return; }
+    if (ss == nt - 1 && isSameTime(hist.t[ss], tNow)) {
+      hist.segCx.back() = k;
+      cvB_rhs(&fu, tNow, &hist.y[(size_t)ss * nBase], fu.DADT.data());
+      std::copy(fu.DADT.begin(), fu.DADT.begin() + nBase, hist.f.begin() + (size_t)ss * nBase);
+      return;
+    }
+    hist.newSeg(); hist.segCx.back() = k;
+    cvB_record(&hist, &fu, tNow, ypNow);
+  };
+  // a compartment-off record is refused (a solve error, not a wrong adjoint)
+  // when it moves with a modeled lag time, or ends a running infusion whose
+  // modeled rate, duration or bioavailability windows are not reconstructed
+  // past it; offRefused: before the record is applied
+  std::vector<cvInfus> infusRec;   // modeled-rate infusion windows (rate dual)
+  auto offRefused = [&](int c, double t, const double *yNow) {
+    bool running = ind->InfusionRate[c] != 0.0;
+    for (size_t w = 0; !running && w < infusRec.size(); ++w)
+      running = infusRec[w].cmt == c && infusRec[w].tOff == R_PosInf;
+    return rxAdjOffRefused(op, ind, cSub, t, yNow, c, nBase, np, eff, running);
+  };
+  auto adjRecRefuse = [&]() {
+    rxErrSetExt(ind, rxExtErrAdjRecord);
+    if (ind->rc[0] == 0) ind->rc[0] = -2021;
+    localBadSolve = 1;
+#pragma omp atomic write
+    op->badSolve = 1;
+  };
   // Record boluses only when F or the lag time depends on a sensitivity
   // parameter (a non-zero dF or dlag block); otherwise they add no dual.
   bool bolusDuals = false;
@@ -490,10 +550,15 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             int trueIdx = ind->extraDoseTimeIdx[ind->idxExtra];
             ind->idx = -1 - trueIdx;
             if (recJumps) std::copy(yp, yp + nBase, yPre.begin());
+            int _xWh, _xCmt, _xWh100, _xWhI, _xWh0;
+            getWh(ind->extraDoseEvid[trueIdx], &_xWh, &_xCmt, &_xWh100, &_xWhI, &_xWh0);
+            bool _xOff = _xWh0 == EVID0_OFF && _xCmt >= 0 && _xCmt < nBase;   // a pushed compartment-off record
+            if (_xOff && offRefused(_xCmt, ind->extraDoseNewXout, yp)) adjRecRefuse();
             handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                         ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
+            ++seq;
+            if (_xOff) evJumps.push_back({ind->extraDoseNewXout, _xCmt, 11, 0.0, seq, -1, 0.0, 0.0});
             if (recJumps) {
-              ++seq;
               for (int c = 0; c < nBase; ++c)
                 if (yp[c] != yPre[c]) jumpRec.push_back({ind->extraDoseNewXout, c, yp[c] - yPre[c], seq, false});
             }
@@ -506,6 +571,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             for (int k = 0; k < nBase; ++k) NV_Ith_S(y, k) = yp[k];
             CVodeReInit(mem, (sunrealtype)ind->extraDoseNewXout, y);
             hist.newSeg(); cvB_record(&hist, &fu, ind->extraDoseNewXout, yp);
+            cxSync(ind->extraDoseNewXout, yp);
             didEvent = 0;
             xp = ind->extraDoseNewXout;
           }
@@ -542,13 +608,12 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         if (isDose(_ev)) {
           int _wh, _cmt, _wh100, _whI, _wh0;
           getWh(_ev, &_wh, &_cmt, &_wh100, &_whI, &_wh0);
-          // a compartment-off or phantom (evid 7) record changes what the right-hand side reads (on flags, dose history)
-          // in a way this recording does not keep: an error, not a wrong adjoint
-          if (_wh0 == EVID0_OFF || (_wh0 == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
-#pragma omp atomic write
-                op->badSolve = 1; }
           if (_cmt >= 0 && _cmt < nBase) {
-            if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
+            if (_wh0 == EVID0_OFF) {
+              // compartment off: y_c := its initial value, a constant -> lambda_c := 0
+              if (offRefused(_cmt, xout, yp)) adjRecRefuse();
+              evJumps.push_back({xout, _cmt, 11, 0.0, seq, -1, 0.0, 0.0});
+            } else if (_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) {
               // the value F*raw: its f() term needs dF at the post-event primal
               if (op->adjDfOff >= 0) { _yOff = (int)evY.size(); rxAdjResize(evY, evY.size() + nBase); }
               double _raw = getDoseIndex(ind, ind->idx);
@@ -659,6 +724,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         CVodeReInit(mem, (sunrealtype)xout, y);
         hist.newSeg(); cvB_record(&hist, &fu, xout, yp);
       }
+      cxSync(xout, yp);
       int _mtime_requeued = 0;
       if (rx->nMtime > 0) {
         if (recomputeMtimeIfNeeded(rx, ind, yp, i, xout)) {
@@ -691,7 +757,11 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   cvBwdUser bu;
   bu.hist = &hist; bu.cSub = cSub; bu.nBase = nBase; bu.np = np; bu.eff = eff;
   bu.fxOff = op->adjFxOff; bu.fpOff = op->adjFpOff; bu.lhs = ind->lhs;
-  bu.drateOff = op->adjDrateOff; bu.dfOff = op->adjDfOff; bu.infus = &infusRec;
+  bu.drateOff = op->adjDrateOff; bu.dfOff = op->adjDfOff; bu.infus = &infusRec; bu.cx = &cx;
+  // an event's terms read the model with the record state just after it
+  auto cxEv = [&](const cvEvent &ev) {
+    cx.apply(ev.seq >= 0 && ev.seq < (int)seqCx.size() ? seqCx[ev.seq] : hist.cxAt(ev.t));
+  };
   bu.A.assign(eff, 0.0); bu.yq.assign(nBase, 0.0);
   // Off-boundary transversality events (type 7): stop at each infusion off-time.
   for (size_t w = 0; w < infusRec.size(); ++w) {
@@ -774,7 +844,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
         bps.push_back(ti - bu.taus[d]);
         for (size_t s = 0; s < segEv.size(); ++s) {
           int ty = evJumps[segEv[s]].type;
-          if (ty == 5 || ty == 6) bps.push_back(evJumps[segEv[s]].t - bu.taus[d]);
+          if (ty == 5 || ty == 6 || ty == 11) bps.push_back(evJumps[segEv[s]].t - bu.taus[d]);
         }
       }
       std::vector<double> keep;
@@ -805,7 +875,10 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
           tCur = te;
         }
         int c = evJumps[segEv[s]].cmt; int ty = evJumps[segEv[s]].type;
-        if (ty == 5 || ty == 6) {                                      // replace, multiply
+        cxEv(evJumps[segEv[s]]);
+        if (ty == 11) {                                                // compartment off
+          NV_Ith_S(B, c) = 0.0;
+        } else if (ty == 5 || ty == 6) {                                      // replace, multiply
           // value v = F*raw: mu += lambda_c * dv/dtheta (raw*dF/dtheta, times
           // y_c- for a multiply), then lambda_c := 0 or *= F*raw
           const cvEvent &ev = evJumps[segEv[s]];
@@ -938,6 +1011,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             xhi = fmax(xhi, arr[grp[g]].xi);
           }
           hist.interp(xi, yq);
+          cx.apply(hist.cxAt(xi));
           // f_i extrapolated from the left to the first arrival and from the
           // right to the last one, at t = xi with only the lookups moved
           const double off[4] = {-2.0 * dlt, -dlt, xhi - xi + dlt, xhi - xi + 2.0 * dlt};
@@ -966,11 +1040,13 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             if (!ar.lag) continue;
             hist.interp(ar.tEv, yq);
             for (int q = 0; q < nBase; ++q) A[q] = yq[q];
+            cx.apply(hist.cxAt(ar.tEv));
             calc_lhs(cSub, ar.tEv, A, ind->lhs);
             for (int p = 0; p < np; ++p) dlagv[g * np + p] = ind->lhs[op->adjDlagOff + ar.j * np + p];
           }
           hist.interp(xi, yq);
           for (int q = 0; q < nBase; ++q) A[q] = yq[q];
+          cx.apply(hist.cxAt(xi));
           calc_lhs(cSub, xi, A, ind->lhs);
           // each arrival keeps its linearized share; the nonlinear rest of the
           // measured jump is split by size (all of it for a single arrival)
@@ -994,6 +1070,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     }
   }
 
+  cx.restore();
   if (B) N_VDestroy(B);
   if (dkyB) N_VDestroy(dkyB);
   if (BLS) SUNLinSolFree(BLS);
