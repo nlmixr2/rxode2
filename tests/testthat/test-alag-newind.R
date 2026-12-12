@@ -66,8 +66,7 @@ rxTest({
         }
         ev <- et(ev, tInf)
         s <- as.data.frame(rxSolve(cs[[1]], ev, doseAtRecord = dar))
-        expect_equal(s$depot, expInf, tolerance = 1e-6,
-                     label = paste("rate", cs[[2]], "doseAtRecord", dar))
+        expect_equal(s$depot, expInf, tolerance = 1e-6, label = paste("rate", cs[[2]], "doseAtRecord", dar))
       }
     }
   })
