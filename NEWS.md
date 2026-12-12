@@ -265,6 +265,12 @@
   after `addSecondAbsorption()`: in a split model it moves the first
   path's fraction into `transit()`'s bioavailability, and it accepts
   the deprecated `model =` alias like the rest of the family.
+- `addMetabolite(transform = "rate")` adds the library's transfer form:
+  a free parent-to-metabolite rate `kpm` added to the parent's total loss
+  (`- kpm * central`, `+ kpm * central` into the metabolite), with an
+  optional metabolite-to-parent back-transfer `kmp` (`reversible = TRUE`).
+  It conserves mass when the parent is not eliminated, and
+  `removeMetabolite()` removes its transfer terms.
 - `addMetabolite()` adds a terminal metabolite compartment: a logit
   fraction `fm` of the parent elimination flux forms the metabolite
   (`clv` or `kel` parent parameterization), which has its own `clm` and
