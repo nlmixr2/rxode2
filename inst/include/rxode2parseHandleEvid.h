@@ -9,6 +9,7 @@
 #include "rxode2dataErr.h"
 #include "rxMemAlloc.h"
 #include <float.h>
+#include <vector>
 #include "needSortDefines.h"
 
 #if defined(__cplusplus)
@@ -889,6 +890,29 @@ static inline double _esModeledStopAmt(rx_solving_options_ind *ind, int cmt) {
     double a = getDoseM1(ind, rec);
     if (whI == on && a > 0.0) return a;
   }
+  return ind->curDoseS[cmt];
+}
+
+// The net-zero stop of a tangent copy that a steady-state solve pushed takes back the amount its own start
+// gave.  curDoseS[cmt] holds only the latest start, which is another infusion's when it started while the
+// steady-state infusion was still running, so the raw amount is kept with the pushed record (its index in
+// the extra-dose pool, its time and its compartment).
+struct rxSsNzStopAmt { int idx, cmt; double time, amt; };
+static inline std::vector<rxSsNzStopAmt>& rxSsNzStopAmts() {
+  static thread_local std::vector<rxSsNzStopAmt> v;
+  return v;
+}
+static inline void rxSsNzStopRemember(rx_solving_options_ind *ind, double time, int cmt, double amt) {
+  std::vector<rxSsNzStopAmt> &v = rxSsNzStopAmts();
+  int idx = ind->extraDoseN[0];   // (the index the record about to be pushed gets)
+  for (size_t k = v.size(); k--;) if (v[k].idx == idx) { v.erase(v.begin() + k); }
+  v.push_back(rxSsNzStopAmt{idx, cmt, time, amt});
+}
+static inline double rxSsNzStopRaw(rx_solving_options_ind *ind, int cmt, double time) {
+  const std::vector<rxSsNzStopAmt> &v = rxSsNzStopAmts();
+  int idx = -1 - ind->idx;
+  for (size_t k = v.size(); k--;)
+    if (v[k].idx == idx && v[k].cmt == cmt && v[k].time == time) return v[k].amt;
   return ind->curDoseS[cmt];
 }
 
@@ -2942,7 +2966,7 @@ static inline int handle_evid(int evid, int neq,
         yp[cmt] -= getAmt(ind, id, cmt, _esModeledStopAmt(ind, cmt), xout, yp);
       } else if (ind->idx < 0 && ind->wh0 == EVID0_RATEADJ) {
         // the same stop pushed by a steady-state solve (the copy's stop after its steady state)
-        yp[cmt] -= getAmt(ind, id, cmt, ind->curDoseS[cmt], xout, yp);
+        yp[cmt] -= getAmt(ind, id, cmt, rxSsNzStopRaw(ind, cmt, xout), xout, yp);
       }
       // Modeled rate/duration infusion moving boundary from a modeled lag at the
       // stop time tau2 (which shifts with alag too): forcing change +tmp, so

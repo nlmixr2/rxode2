@@ -4430,6 +4430,7 @@ static inline void ssInfCompApply(bool on, int *neq, int *BadDose, double *Infus
 // the infused amount back, as the translated stop record does)
 static inline void ssInfPushStop(double time, double rateOff, int cmt0, bool netZero, int adjEvid, rx_solving_options_ind *ind) {
   if (!netZero) { pushDosingEvent(time, rateOff, adjEvid, ind); return; }
+  rxSsNzStopRemember(ind, time, cmt0, ind->curDoseS[cmt0]);
   int c1 = cmt0 + 1;
   int ev = (c1 / 100) * 100000 + EVIDF_MODEL_RATE_OFF * 10000 + (c1 % 100) * 100 + EVID0_RATEADJ;
   pushDosingEvent(time, rateOff, ev, ind);
