@@ -56,6 +56,7 @@ sens3
 adjoint-sens
 adjoint-ss2-modeled-f
 event-sensitivities-api
+event-sens-covariate-addl
 df-walk
 df-keep
 df-refused
