@@ -1904,7 +1904,8 @@ default (<code>NULL</code>) every compartment is advanced.</p></dd>
 <dd><p>When <code>TRUE</code> (default), a reset (<code>evid</code> 3 or
 4) cancels the doses of the records processed before it that have not
 yet entered: the remaining <code>addl</code> repeats and lagged (<code>alag()</code>) doses,
-as NONMEM does.  When <code>FALSE</code> they are given after the reset.  A dose
+as NONMEM does; an <code>ss = 1</code> dose cancels the lagged doses too.  When
+<code>FALSE</code> they are given after the reset.  A dose
 added while solving is cancelled only when it is lagged past the reset,
 a reset added while solving cancels lagged doses but not <code>addl</code>
 repeats, and an event table already translated by <code><a href="etTrans.html">etTrans()</a></code> keeps the
