@@ -776,6 +776,38 @@ static inline double rxSplineCovSlope(double t, int k, int is_locf, rx_solving_o
   return 6.0*s*s1*(Y[j] - Y[i])/h + s1*(1.0 - 3.0*s)*D[i] + s*(3.0*s - 2.0)*D[j];
 }
 
+// d^n/dt^n of rxSplineCov() (n = 2, 3); 0 outside the knots
+static inline double rxSplineCovDn(double t, int k, int is_locf, int n,
+                                   rx_solving_options_ind *ind) {
+  RxSplKey key{ind->cov_ptr, 0};
+  auto it = std::lower_bound(_rxSplKey.begin(), _rxSplKey.end(), key);
+  if (it == _rxSplKey.end() || it->cov != ind->cov_ptr) return 0.0;
+  int64_t b = it->off + static_cast<int64_t>(ind->n_all_times_orig)*k;
+  int m = _rxSplN[b];
+  const double *T = &_rxSplT[b], *Y = &_rxSplY[b], *D = &_rxSplD[b];
+  if (m < 2 || t <= T[0] || t >= T[m-1]) return 0.0;
+  int i = 0, j = m - 1;
+  while (i < j - 1) {
+    int ij = (i + j)/2;
+    if (t < T[ij]) {
+      j = ij;
+    } else {
+      i = ij;
+    }
+  }
+  double h = T[j] - T[i];
+  if (is_locf == 4) {
+    double a = (T[j] - t)/h, c = (t - T[i])/h;
+    if (n == 2) return a*D[i] + c*D[j];
+    return (D[j] - D[i])/h;
+  }
+  double s = (t - T[i])/h;
+  if (n == 2) {
+    return ((12.0*s - 6.0)*(Y[i] - Y[j])/h + (6.0*s - 4.0)*D[i] + (6.0*s - 2.0)*D[j])/h;
+  }
+  return (12.0*(Y[i] - Y[j])/h + 6.0*D[i] + 6.0*D[j])/(h*h);
+}
+
 // Set spline/pchip covariate k of subject ind at time t (read from indSample)
 static inline void rxSetSplineCov(double t, int k, int is_locf, rx_solving_options *op,
                                   rx_solving_options_ind *ind,
@@ -1347,9 +1379,63 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
   return rxCovSlopeOwn(tt, k, rxParPtrIdx(ind, op, idxIn), rx, ind);
 }
 
+// d^order/dt^order (order 1, 2, 3) of the covariate that is parameter p (the
+// _PP index of a generated model), as _update_par_ptr(tt, ...) reads it: 0 when
+// p is not a covariate or is read at a record, a step covariate, or order > 1
+// of a linear one.  The derivatives of a modeled f() read through a modeled
+// alag() carry it (.rxEventSensDerivs())
+extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p,
+                               int order) {
+  if (rx == NULL || rx->op == NULL) return 0.0;
+  rx_solving_options *op = rx->op;
+  if (!op->do_par_cov) return 0.0;
+  for (int k = 0; k < op->ncov; ++k) {
+    if (op->par_cov[k] - 1 != p) continue;
+    if (order <= 1) return _rxCovSlope(tt, id, rx, idxIn, k);
+    if (rxIsNA(tt)) return 0.0;
+    int is_locf = op->par_cov_interp[k];
+    if (is_locf == -1) is_locf = op->is_locf;
+    if (!rxIsSplineInterp(is_locf)) return 0.0;
+    rx_solving_options_ind *ind = &(rx->subjects[id]);
+    if (!rxIsNA(ind->ssTime)) return 0.0;
+    if (ind->recCovPos > 0 && rxRecCovRow(ind, ind->recCovPos - 1) >= 0) return 0.0;
+    return rxSplineCovDn(tt, k, is_locf, order,
+                         (rx->sample && rx->par_sample[op->par_cov[k]-1] == 1) ?
+                         rxCovSampleInd(ind, rx, k) : ind);
+  }
+  return 0.0;
+}
+
 extern "C" void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn) {
   if (rxUpdateSame(id, rx, idxIn, NULL, INT_MAX)) return;
   _update_par_ptr(tt, id, rx, idxIn, NULL, INT_MAX);
+}
+
+// The parameters as getAmtAtRecord() reads f() of data record `raw` (with
+// ind->idx at its record, as updateDur()/updateRate()/handleInfusionItem() set
+// it), for the derivatives of that f() (codegen.c).  Those read it while the
+// records are in data order (raw is its sorted position then); during the solve
+// a lag has moved them, so the record's sorted position is taken, and its own
+// covariates when the dose keeps them (doseKeepsRecordCov())
+extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  int oIdx = ind->idx, oRec = ind->recCovPos;
+  ind->idx = getSortedPosition(ind, raw);
+  if (doseKeepsRecordCov(ind)) ind->recCovPos = ind->idx + 1;
+  _update_par_ptr(getAllTimes(ind, raw), id, rx, ind->idx);
+  ind->idx = oIdx;
+  ind->recCovPos = oRec;
+}
+
+// The parameters as getLag() reads alag() (at the dose record; an addl repeat's
+// nocb covariates at the record it repeats), for the alag() inside the rows of
+// a modeled f() (rxEsAtDose_<par>, codegen.c)
+extern "C" void _rxEsParAtDose(unsigned int id, rx_solve *rx) {
+  rx_solving_options_ind *ind = &(rx->subjects[id]);
+  int lp = ind->lagParent;
+  ind->lagParent = getAddlParentPosition(ind) + 1;
+  _update_par_ptr(NA_REAL, id, rx, ind->idx);
+  ind->lagParent = lp;
 }
 
 extern "C" int rxDydtForceN(void);
