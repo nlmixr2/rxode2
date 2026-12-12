@@ -65,6 +65,7 @@ Other Developer API:
 \code{\link[=rxGetrxode2]{rxGetrxode2()}},
 \code{\link[=rxPreferredDistributionName]{rxPreferredDistributionName()}},
 \code{\link[=rxRateDur]{rxRateDur()}},
+\code{\link[=rxSetModelBand]{rxSetModelBand()}},
 \code{\link[=rxSparseRich]{rxSparseRich()}},
 \code{\link[=rxSyncOptions]{rxSyncOptions()}},
 \code{\link[=rxTrans]{rxTrans()}},
