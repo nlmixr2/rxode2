@@ -166,7 +166,12 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
       }
     }
 
-    rk4s_hist_push(ind, op, sys.dydt_, sys.neq_, neq, t, current_dt, y0h.data(), y.data());
+    if (ind->delayHistOn) {   // the endpoint derivatives read the history from the step's side, as the stages do
+      t_dydt _prev = rk4sDsDydt;
+      rk4sDsDydt = sys.dydt_;
+      rk4s_hist_push(ind, op, rk4sDydtSided, sys.neq_, neq, t, current_dt, y0h.data(), y.data());
+      rk4sDsDydt = _prev;
+    }
     t = land ? bp : t + current_dt;
     steps_taken++;
     // a state that is no longer finite (a non-finite right-hand side) is the
