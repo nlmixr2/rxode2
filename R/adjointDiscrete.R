@@ -1768,10 +1768,9 @@
 #' method, and drops the internal `rx__adj*` lhs, returning the full-trajectory
 #' `rx__sens_<state>_BY_<param>__` columns.  The stiff analytic Jacobian is
 #' emitted into the expansion automatically, inferred from `method`.  For a
-#' model with `delay()`, the delayed-state term of the adjoint is first order
-#' in the step size whatever the method's order, and an adaptive method's
-#' error control does not limit it: cap the step with `hmax` (or use a
-#' fixed-step method with a small `hmin`) for accurate sensitivities.  Where
+#' model with `delay()`, the adjoint is the exact transpose of the steps'
+#' history lookups and the steps land on the delay breakpoints;
+#' `"liblsodaadj"` and `"abs"` do not support `delay()`.  Where
 #' the state sits at an equilibrium while its sensitivity does not (eg an
 #' `ss = 1` infusion whose duration is a multiple of `ii`, with `f()`), the
 #' error control does not see the sensitivity either: `"liblsodaadj"` then

@@ -7588,7 +7588,7 @@ struct rk4sNewindScope {
 // par_solve.cpp; the 2 extra dydt() evaluations are only paid for delay models.
 // The delay breakpoints of the subject: the times where the recorded history (a delayed state or its derivative)
 // jumps, the first record's start included.  A step lands on each such time plus a multiple of a delay.
-static thread_local std::vector<double> rk4sDdeDisc, rk4sDdePrev;   // rk4sDdePrev: the last record's end y, f, time
+static thread_local rxAdjHeapVec rk4sDdeDisc, rk4sDdePrev;   // rk4sDdePrev: the last record's end y, f, time
 static inline void rk4sDdeReset() { rk4sDdeDisc.clear(); rk4sDdePrev.clear(); }
 static inline void rk4sDdeNote(rx_solving_options *op, int nAll, double t0, double dt,
                                const double *y0, const double *f0, const double *y1, const double *f1, bool first) {
@@ -7604,7 +7604,7 @@ static inline void rk4sDdeNote(rx_solving_options *op, int nAll, double t0, doub
     }
   }
   if (jump && (rk4sDdeDisc.empty() || rk4sDdeDisc.back() != t0)) rk4sDdeDisc.push_back(t0);
-  if (rk4sDdePrev.size() != (size_t)(2 * nd + 1)) rxMemResize(adjointRec, rk4sDdePrev, 2 * nd + 1);
+  if (rk4sDdePrev.size() != (size_t)(2 * nd + 1)) rxAdjResize(rk4sDdePrev, 2 * nd + 1);
   for (int c = 0; c < nd; ++c) {
     int st = op->delayState[c];
     rk4sDdePrev[c] = (st >= 0 && st < nAll) ? y1[st] : 0.0;
@@ -8407,9 +8407,9 @@ struct rk4s_dde {
     for (size_t n = 0; n < nStep; ++n) if (ind->delayHist[n * stride + stride - 3] != r.t0[n]) return;
     t0Hist = ind->delayT0;
     int fxdOff = op->adjFxdOff, tauOff = op->adjTauOff;
-    stOff.resize(nStep + 1); size_t tot = 0;
-    for (size_t n = 0; n < nStep; ++n) { stOff[n] = tot; tot += (size_t)nS(n); }
-    stOff[nStep] = tot;
+    stOff.clear(); size_t tot = 0;
+    for (size_t n = 0; n < nStep; ++n) { stOff.push_back(tot); tot += (size_t)nS(n); }
+    stOff.push_back(tot);
     rxAdjAssign(sFXd, tot * nfx, 0.0); rxAdjAssign(sTAU, tot * nfx, 0.0); rxAdjAssign(sC, tot, 0.0);
     rxAdjAssign(J0, nStep * nfx, 0.0); rxAdjAssign(FP0, nStep * nfp, 0.0);
     rxAdjAssign(FXd0, nStep * nfx, 0.0); rxAdjAssign(TAU0, nStep * nfx, 0.0);

@@ -2083,10 +2083,19 @@
   `evid_()` and friends inside `if()`) no longer corrupt memory and crash
   R in the `rk4s` family of methods.
 
-- `rxSolveAdjointRk4()` now documents that, for a model with `delay()`,
-  the adjoint's delayed-state term is first order in the step size for
-  every method: an adaptive method such as `dop853s` needs `hmax` for
-  accurate sensitivities.
+- The discrete adjoint of the one-step `s` methods is now exact for a
+  model with `delay()`: each stage's delayed Jacobian sends its costate back
+  through the cubic-Hermite history it read, the steps land on the delay
+  breakpoints (a dose or the start, plus multiples of the delay) and read the
+  history from the side of the step, and the adaptive methods also control
+  the history's error.  The delayed-state term was first order in the step
+  size, so the sensitivities could be off by as much as the derivatives
+  themselves with the default steps.  Two `delay()` of one state with
+  different delays in one equation now stop with an error.
+
+- `liblsodaadj` and `abs` now refuse a model with `delay()` instead of
+  returning wrong values (they keep no delay history, and their backward
+  pass has no delayed-Jacobian term).
 
 - The continuous adjoint (`rxSolveAdjoint()` and the adjoint objective
   gradient) now includes the initial-condition term, so a parameter that

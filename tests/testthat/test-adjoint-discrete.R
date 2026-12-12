@@ -1338,13 +1338,12 @@ rxTest({
     }
   })
 
-  test_that("DDE delay() adjoint converges to FD for explicit rk4s methods", {
+  test_that("DDE delay() adjoint matches FD for explicit rk4s methods at every step", {
     skip_on_cran()
 
-    # The anticipating costate term (delayed Jacobian F_Xd) makes the backward
-    # sweep account for the delayed-state coupling.  It is a continuous-adjoint
-    # discretization -> converges to FD at the scheme rate (O(h)), not machine
-    # exact, so we assert monotone convergence as the step shrinks.
+    # The delayed Jacobian F_Xd sends each stage's costate back through the
+    # history it read: the exact transpose of the steps, so the adjoint matches
+    # the difference of the same discretization at every step size.
     mTextD <- "d/dt(central) = -k * delay(central, tau)"
     exD <- rxode2::.rxAdjointExpand(mTextD, c("k"))
     expect_true(exD$hasDelay)
@@ -1368,9 +1367,7 @@ rxTest({
     e1 <- errAt(0.05)
     e2 <- errAt(0.02)
     e3 <- errAt(0.005)
-    expect_lt(e2, e1)
-    expect_lt(e3, e2) # converges as h shrinks
-    expect_lt(e3, 0.05) # and is small at the finest step
+    expect_lt(max(e1, e2, e3), 1e-5)
   })
 
   test_that("param-dependent delay tau(p): adjoint d/dtau matches FD incl. dose-induced jump", {
