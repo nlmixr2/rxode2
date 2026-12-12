@@ -648,6 +648,10 @@ struct rx_solving_options_ind_s {
   // repeats included; pushed doses, modeled infusion stops and mtime records
   // excluded), set in iniSubject() on the solve pass; NA with no records.
   double  tend;
+  // ind_solve_peer(): the compartments (0 .. cmtOwn - 1) the solving model gives its own dosing modifiers; the
+  // others are sensitivity states it integrates by itself, whose records in a table another model built it
+  // does not read (0: every compartment, every ordinary solve).  Set and put back by ind_solve_impl().
+  int     cmtOwn;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

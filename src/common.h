@@ -15,6 +15,8 @@
 extern double   sm1[13];
 /* newly added static variables */
 
+#include "rxLsodaLay.h"
+
 struct lsoda_common_t {
 	int      id; /* rxode2 subject id; set per solve in ind_liblsoda0. Placed before
 	                `memory` so lsoda_reset's memset (which starts after `memory`)
@@ -34,6 +36,9 @@ struct lsoda_common_t {
 	/* delay() history: called after every accepted step, like adjPush; set
 	   per subject in ind_liblsoda0 (NULL = off). */
 	void (*stepPush)(struct lsoda_context_t *ctx);
+	/* the discrete adjoint's recording state, handed to its hooks (a thread_local read per hook call is a __tls_get_addr
+	   call from a dlopen'd library); set with the hooks per subject in ind_liblsoda0 */
+	void *adjUser;
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
 	void * memory;
@@ -64,5 +69,7 @@ struct lsoda_common_t {
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
 	int      blkn; /* n of the block solve in use (0: dense), set by prja */
+	int      tri; /* n of the block triangular solve in use (0: dense), set by prja */
+	rxLsodaLay blk; /* the layout of that block solve (a copy), set by prja */
 };
 #define _rxC(x) (ctx->common->x)
