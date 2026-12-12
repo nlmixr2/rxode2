@@ -566,6 +566,10 @@
 
 ## Bug fixes
 
+- `rxode2(calcSens = )` for a model that mixes `linCmt()` with an ODE that reads one of its amounts now stops with an
+  error that points to `linToOde()`; solving such a model crashed R.  The same
+  error is given when an ODE reads the `linCmt()` output and a `linCmt()`
+  parameter is in `calcSens`, whose sensitivities were wrong.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents

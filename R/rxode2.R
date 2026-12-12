@@ -510,6 +510,9 @@ rxode2 <- # nolint
     ## rather than silently return the single-delay answer for a model that
     ## lags its linCmt() compartments differently (nlmixr2/rxode2#1237).
     .rxLinCmtDoseTimeSensCheck(.env$.mv)
+    if (!is.null(calcSens) && !isFALSE(calcSens)) {
+      .rxLinCmtOdeReadCheck(.env$.mv)
+    }
     .indLinSens <- length(.env$.mv$indLin) > 0L &&
       length(.env$.mv$sens) > 0L
     if (.indLinSens) {
