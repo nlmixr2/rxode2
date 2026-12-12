@@ -1990,6 +1990,7 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
 // Lagged start of the data-duration infusion the current stop record ends
 // (xout minus its raw duration), where its start read f(); xout when unpaired.
 static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
+  ind->esFIdx = 0;
   if (!_rxEsActive || _rxEsNParam2 <= 0 || ind->idx < 0) return xout;
   int rec = ind->ix[ind->idx], st = -1, en = -1;
   double amt = getDose(ind, rec);
@@ -1997,6 +1998,13 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
   rx_solving_options *op = (ind->op ? ind->op : &op_global);
   handleInfusionGetStartOfInfusionIndex(&st, &en, &amt, &rec, rx, op, ind);
   if (st < 0 || st >= ind->ndoses || en < 0 || en >= ind->ndoses) return xout;
+  // the start's sorted index, for the f() the window reads there (_esFIdxIn())
+  for (int j = 0; j < ind->n_all_times; ++j) {
+    if (ind->ix[j] == ind->idose[st]) {
+      ind->esFIdx = j + 1;
+      break;
+    }
+  }
   return xout - (getAllTimes(ind, ind->idose[en]) - getAllTimes(ind, ind->idose[st]));
 }
 
@@ -2095,13 +2103,29 @@ static inline void _esEv3WinKind(int kind, int stop, int m, double a, const doub
 
 // the first and second derivative tables of alag(), f() (read at tF) and (K)
 // rate()/dur()
+// f() read at a window's start time tF: at the start record's index when the
+// stop set ind->esFIdx (a data duration), as the start read it; returns the
+// index to put back with _esFIdxOut()
+static inline int _esFIdxIn(int id) {
+  rx_solving_options_ind *ind = &(rx_global.subjects[id]);
+  int o = ind->idx;
+  if (ind->esFIdx > 0) ind->idx = ind->esFIdx - 1;
+  return o;
+}
+
+static inline void _esFIdxOut(int id, int o) {
+  rx_global.subjects[id].idx = o;
+}
+
 static inline void _esEv3WinTables(int K, int id, double xout, double tF, double *y0,
                                    double *L1, double *F1, double *Q1, double *L2,
                                    double *F2, double *Q2) {
   if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, y0, L1);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, y0, L2);
+  int oIdx = _esFIdxIn(id);
   if (dF != NULL) dF(id, tF, y0, F1);
   if (d2FEs != NULL) d2FEs(id, tF, y0, F2);
+  _esFIdxOut(id, oIdx);
   _esEv3WinQTables(K, id, xout, y0, Q1, Q2);
 }
 
@@ -2145,7 +2169,9 @@ static inline void _esEv3Win(int id, double xout, double *yp, double *IR, int cm
       _esEv3Free(&tr);
       return;
     }
+    int oIdx = _esFIdxIn(id);
     d3FEs(id, tF, y0, bF);
+    _esFIdxOut(id, oIdx);
     memcpy(tr.buf, bF, (size_t)ns * n3 * sizeof(double));
     free(bF);
   }
@@ -2248,9 +2274,11 @@ static inline void _esWin2Tables(int id, double xout, double *yp, int neq, int k
                                  double tF, double *Fp, double *Lp, double *Qp,
                                  double *Fpq, double *Lpq, double *Qpq, double *post,
                                  double *jac) {
+  int oIdx = _esFIdxIn(id);
   if (dF != NULL) dF(id, tF, yp, Fp);
-  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
   if (d2FEs != NULL) d2FEs(id, tF, yp, Fpq);
+  _esFIdxOut(id, oIdx);
+  if (dLagEs != NULL) rxEsLag(dLagEs, id, xout, yp, Lp);
   if (d2LagEs != NULL) rxEsLag(d2LagEs, id, xout, yp, Lpq);
   _esEv3WinQTables((kind == _ES_WIN_MRATE) ? 2 : ((kind == _ES_WIN_MDUR) ? 3 : -1),
                    id, xout, yp, Qp, Qpq);
@@ -3018,6 +3046,7 @@ static inline int handle_evid(int evid, int neq,
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
                    fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
                    (tmp < 0.0) ? _esInfDurStart(ind, xout) : xout, ind);
+        ind->esFIdx = 0;
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }
       ind->cacheME=0;

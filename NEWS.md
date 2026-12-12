@@ -592,7 +592,9 @@
   interpolated in time (`linear`, `spline`, `pchip`) also moves with the arrival:
   the lag column now carries its slope there, at first, second and third order
   (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
-  record's in every table.
+  record's in every table.  The second- and third-order sensitivities at the
+  stop of a lagged infusion with a data duration read `f()` as its start did;
+  they read the covariates around the stop record.
 - With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
   `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
   now reads the covariates of the dose record, as a bolus does; it read those
