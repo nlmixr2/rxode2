@@ -1874,3 +1874,34 @@ test_that("a chunked GPU solve installs per chunk, not for the whole dataset (#1
     expect_equal(.d$A, .full$A, tolerance = 1e-8)
   })
 })
+
+test_that("simeta() redraws in a chunked solve (#1866)", {
+  rxTest({
+    mod <- rxode2({
+      wt <- 70 * exp(eta.wt)
+      i <- 0
+      while (wt < 60 | wt > 80) {
+        simeta()
+        wt <- 70 * exp(eta.wt)
+        i <- i + 1
+        if (i > 100) break
+      }
+      d / dt(A) <- -0.1 * A
+    })
+    ev <- et(amt = 100) |> et(0:2) |> et(id = 1:20)
+    om <- lotri::lotri(eta.wt ~ 0.1)
+    full <- rxSolve(mod, ev, omega = om, seed = 42)
+    expect_true(all(full$wt >= 60 & full$wt <= 80))
+    chnk <- rxSolve(mod, ev, omega = om, seed = 42, chunkSize = 5, file = tempfile("rxChunk"))
+    expect_s3_class(chnk, "rxSolveOom")
+    chnk <- as.data.frame(chnk)
+    expect_equal(nrow(chnk), nrow(as.data.frame(full)))
+    expect_true(all(chnk$wt >= 60 & chnk$wt <= 80))
+    # per study omegas (nStud > 1 with dfSub)
+    chnk <- rxSolve(mod, ev, omega = om, seed = 42, nStud = 2, dfSub = 20, chunkSize = 5, file = tempfile("rxChunk"))
+    chnk <- as.data.frame(chnk)
+    expect_true(all(chnk$wt >= 60 & chnk$wt <= 80))
+    # nothing is left behind for the next solve
+    expect_false(exists(".oomOmega", envir = rxModels_(), inherits = FALSE))
+  })
+})

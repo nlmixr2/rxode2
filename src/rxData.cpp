@@ -7020,6 +7020,40 @@ static inline int rxSimMaxIndex(const char *mod, const char *fun) {
 
 extern "C" void rxSetSimIdx(int type, const int *idx, int n);
 
+// A chunked solve (R/rxOom.R) supplies the pre-drawn etas through `params` with
+// no `omega`; `.oomOmega` in `.rxModels` hands the chunk the omega (one
+// covariance per study) so simeta() can still redraw (#1866).
+static inline void rxSolveOomOmega(rx_solve *rx, rxSolve_t* rxSolveDat) {
+  getRxModels();
+  if (!_rxModels.exists(".oomOmega")) return;
+  List oo = as<List>(_rxModels[".oomOmega"]);
+  _rxModels.remove(".oomOmega");
+  List oms = as<List>(oo["omega"]);
+  if (oms.size() == 0) return;
+  NumericMatrix om0 = as<NumericMatrix>(oms[0]);
+  int neta = om0.nrow();
+  if (neta == 0) return;
+  if (_globals.gomega != NULL) free(_globals.gomega);
+  _globals.gomega = (double*)rxMemMalloc(gomega, (2 * neta + neta * neta * oms.size()) * sizeof(double));
+  if (_globals.gomega == NULL) {
+    rxSolveFree();
+    stop(_("memory for inter-individual variability could not be allocated"));
+  }
+  rx->neta = neta;
+  for (int i = 0; i < oms.size(); i++) {
+    arma::mat cur = as<arma::mat>(oms[i]);
+    std::copy(&cur[0], &cur[0] + neta * neta, _globals.gomega + 2 * neta + i * neta * neta);
+  }
+  _globals.nOmega = oms.size() > 1 ? 1 : 0;
+  arma::vec in = as<arma::vec>(oo["lower"]);
+  arma::vec lowerV = fillVec(in, neta);
+  in = as<arma::vec>(oo["upper"]);
+  arma::vec upperV = fillVec(in, neta);
+  std::copy(&lowerV[0], &lowerV[0] + neta, _globals.gomega);
+  std::copy(&upperV[0], &upperV[0] + neta, _globals.gomega + neta);
+  rxSolveDat->omegaN = as<CharacterVector>((as<List>(om0.attr("dimnames")))[1]);
+}
+
 // The recorded omega (type 1) or sigma (type 0) names, or R_NilValue.
 static inline SEXP rxSimNamesFor(const List &rxControl, int type) {
   if (Rf_length(rxControl) <= Rxc__simNames) return R_NilValue;
@@ -8487,6 +8521,9 @@ SEXP rxSolve_(const RObject &obj, const List &rxControl,
     } else if (Rf_isMatrix(rxControl[Rxc_omega]) && Rf_length(rxControl[Rxc_omega]) > 0) {
       _rxModels[".omega"] = rxControl[Rxc_omega];
       rxSolveDat->omegaN= as<CharacterVector>((as<List>((as<NumericMatrix>(rxControl[Rxc_omega])).attr("dimnames")))[1]);
+    }
+    if (!didNesting && rxIsNull(rxControl[Rxc_omega])) {
+      rxSolveOomOmega(getRxSolve_(), rxSolveDat);
     }
 #ifdef rxSolveT
     RSprintf("Time8: %f\n", ((double)(clock() - _lastT0))/CLOCKS_PER_SEC);

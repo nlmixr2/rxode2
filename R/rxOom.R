@@ -158,6 +158,49 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   invisible()
 }
 
+# Put (or, for NULL, drop) one draw for the next `rxSolve()` in `.rxModels`.
+.rxOomSetDrawn <- function(what, x) {
+  if (is.null(x)) {
+    return(.rxOomClearDrawn(what))
+  }
+  .e <- .rxModels
+  if (is.environment(.e)) {
+    assign(what, x, envir = .e)
+  }
+  invisible()
+}
+
+# The omega a chunk needs for in-model simeta()/simeta(n) redraws (#1866): the
+# chunks get their etas through `params` with no `omega`, so it is handed over
+# in `.rxModels$.oomOmega` (one covariance per study).  NULL when the model
+# never calls simeta(), so other chunked solves draw exactly as before.
+.rxOomSimetaOmega <- function(object, ctl, omegaL) {
+  .obj <- if (inherits(object, c("rxode2", "rxDll"))) object else rxode2(object)
+  if (!grepl("simeta(", rxNorm(.obj), fixed = TRUE)) {
+    return(NULL)
+  }
+  .om <- ctl$omega
+  if (!is.matrix(.om)) {
+    return(NULL)
+  }
+  if (isTRUE(ctl$omegaIsChol)) {
+    .om <- structure(.om %*% t(.om), dimnames = dimnames(.om))
+  }
+  .oms <- if (length(omegaL) > 0L) {
+    lapply(omegaL, function(.o) .o[dimnames(.om)[[2]], dimnames(.om)[[2]], drop = FALSE])
+  } else {
+    list(.om)
+  }
+  list(
+    omega = lapply(.oms, function(.o) {
+      storage.mode(.o) <- "double"
+      .o
+    }),
+    lower = as.double(if (is.null(ctl$omegaLower)) -Inf else ctl$omegaLower),
+    upper = as.double(if (is.null(ctl$omegaUpper)) Inf else ctl$omegaUpper)
+  )
+}
+
 # Records each subject contributes to the residual draw, in the order the solve
 # lays the subjects out.  The residual draw is sized by the same count
 # `rxSolve()` computes (`curObs` in `src/rxData.cpp`), which is taken from the
@@ -466,6 +509,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
 
   .preDrawnParams <- NULL
   .preDrawnOmegaL <- NULL
+  .simetaOmega <- NULL
   .preDrawnSigmaL <- NULL
   .preDrawnTheta <- NULL
   .preDrawnSigma <- NULL
@@ -721,6 +765,9 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       }
     }
     if (!is.null(.ctl$omega)) {
+      .simetaOmega <- .rxOomSimetaOmega(object, .ctl, .preDrawnOmegaL)
+      # a chunk that stops before its solve reads it must not leave it behind
+      on.exit(.rxOomClearDrawn(".oomOmega"), add = TRUE)
       # Strip omega from forwarded args -- etas are now baked into per-chunk params
       .fwdCtlArgs$omega <- NULL
       .fwdCtlArgs$omegaDf <- NULL
@@ -793,6 +840,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       .modelObj = .modelObj,
       .inits = inits,
       .fwdCtlArgs = .fwdCtlArgs,
+      .simetaOmega = .simetaOmega,
       .mainTmp = tempdir(),
       .backendOpt = .rxOomBackendOpt(),
       .useArrowWrite = .rxOomHasArrow(),
@@ -831,6 +879,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
       if (!is.null(.in$sigma)) {
         .rxOomSetDrawnSigma(.in$sigma)
       }
+      .rxOomSetDrawn(".oomOmega", .simetaOmega)
       .result <- do.call(
         rxSolve,
         c(
@@ -960,7 +1009,8 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .mainTmp,
   .backendOpt,
   .useArrowWrite,
-  .h
+  .h,
+  .simetaOmega = NULL
 ) {
   # attach rxode2 too, as user code in the model may expect it on the path
   if (!("package:rxode2" %in% search())) {
@@ -970,6 +1020,10 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   if (!is.null(.chunkSigma)) {
     .h$setSigma(.chunkSigma)
     on.exit(.h$clearSigma(), add = TRUE)
+  }
+  if (!is.null(.simetaOmega)) {
+    assign(".oomOmega", .simetaOmega, envir = rxModels_())
+    on.exit(.h$clearOmega(), add = TRUE)
   }
   .ctl <- .h$daemonCtl(.fwdCtlArgs)
   # look R user functions up first where the parent registered them, as the
@@ -1000,6 +1054,7 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   list(
     setSigma = .rxOomDaemonSetSigma,
     clearSigma = .rxOomDaemonClearSigma,
+    clearOmega = .rxOomDaemonClearOmega,
     daemonCtl = .rxOomDaemonCtl,
     chunkDf = .rxOomChunkDf,
     chunkParams = .rxOomChunkParams,
@@ -1155,6 +1210,15 @@ rxMemSummary.rxEtFile <- function(x, ...) {
   .me <- rxModels_()
   if (exists(".sigma", envir = .me, inherits = FALSE)) {
     rm(list = ".sigma", envir = .me)
+  }
+}
+
+# `rxSolve()` removes `.oomOmega` when it reads it; one that errors first must not
+# leave it for the next chunk run there.
+.rxOomDaemonClearOmega <- function() {
+  .me <- rxModels_()
+  if (exists(".oomOmega", envir = .me, inherits = FALSE)) {
+    rm(list = ".oomOmega", envir = .me)
   }
 }
 

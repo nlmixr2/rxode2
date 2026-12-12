@@ -1097,6 +1097,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
+  `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
+  cap with the ETA unchanged (#1866).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
