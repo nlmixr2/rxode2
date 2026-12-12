@@ -1130,6 +1130,9 @@
 
 ### Symbolic translation
 
+- `beta()` and `lbeta()` with a number as an argument (eg `lbeta(x, 2.5)`) no
+  longer stop the symbolic derivatives (sensitivities, adjoint, FOCEi) with
+  "non-numeric argument to mathematical function".
 - The C translator from rxode2 to symengine text now follows R's precedence
   for `!` (looser than comparisons and arithmetic, so `!a == 1` is
   `!(a == 1)`) and `%%` (tighter than `*` and `/`), and declines what R rejects
