@@ -566,6 +566,10 @@
 
 ## Bug fixes
 
+- The chunked solve's up-front manifest check now opens an existing manifest
+  the way it is finally written (truncated), so an append-only (`chattr +a`)
+  manifest is refused before any chunk is solved; the manifest's contents
+  are left unchanged by the check (#2000).
 - `sigmaUpper` is now used as the upper truncation bound for in-model
   `simeps()` redraws; it used to be filled from `sigmaLower`, so `simeps()`
   truncated EPS to the wrong interval (#1865).
