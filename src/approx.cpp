@@ -1458,12 +1458,17 @@ extern "C" int rxDydtForceN(void);
 extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
   if (rx == NULL) return NA_REAL;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
+  // restore the caller's lagParent: rxEsLag() sets it for the lag rows d3F holds
+  // after these f() rows, and getLag() (in _rxLagTime()) clears it
+  int lp = ind->lagParent;
   ind->lagParent = getAddlParentPosition(ind) + 1;
   _update_par_ptr(NA_REAL, id, rx, idxIn);
-  ind->lagParent = 0;
+  ind->lagParent = lp;
   // the t alag() reads: the dose record's time (the f() rows read the arrival); NA off a dose
   double td = getDoseRecordTime(ind, NA_REAL);
-  return ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
+  double ret = ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
+  ind->lagParent = lp;
+  return ret;
 }
 
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,
