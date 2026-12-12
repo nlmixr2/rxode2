@@ -54,9 +54,9 @@ rxTest({
       et(amt = 100, cmt = "depot", time = 6, ss = 2, ii = 24, rate = -1) |>
       et(amt = 80, cmt = "depot", time = 14, ss = 2, ii = 12, rate = -1) |>
       et(c(2.2, 6.5, 9.2, 13, 15, 20.1, 30))
-    .check(.cases$rate, c("rk4s", "dop853s"), .two)
+    .check(.cases$rate, c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s"), .two)
     .first <- et(amt = 100, cmt = "depot", ss = 2, ii = 24, rate = -1) |> et(c(0.5, 2.2, 6.5, 20.1))
-    .check(.cases$rate, c("rk4s", "dop853s", "liblsodaadj"), .first)
+    .check(.cases$rate, c("rk4s", "dop853s", "ros4s", "radauiia5s", "dop853s+ros4s", "liblsodaadj"), .first)
   })
 
   # A fixed-rate or fixed-duration ss = 2 infusion with a modeled f(): F moves
