@@ -9552,6 +9552,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // PEAK = dose(trough)); ssTrough is yp*, ssCmt/ssAmt/ssIi the bolus + period.
   rk4s_rec ssRec; bool ssActive = false; int ssCmt = -1; double ssAmt = 0.0, ssIi = 0.0;
   std::vector<double> ssTrough;
+  // the extra doses a lagged ss record pushed (lag > ii: the earlier periods' doses arriving after it); their times move
+  // with the lag and their amounts with F, as a lagged dose record's do
+  std::vector<int> ssLagPush;
   int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0; bool _ssPendLag = false;   // _ssPendLag: a lagged bolus (SS0)
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
@@ -9620,6 +9623,13 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               bool _xFix = adj && op->adjDfOff >= 0 && _xCmt >= 0 && _xCmt < op->adjNbase &&
                 (_xWhI == EVIDF_INF_RATE || _xWhI == EVIDF_INF_DUR);
               double _xPre = _xFix ? ind->InfusionRate[_xCmt] : 0.0;
+              if (adj && _xWhI == 0 && _xCmt >= 0 && _xCmt < op->adjNbase && (op->adjDfOff >= 0 || op->adjDlagOff >= 0) &&
+                  std::find(ssLagPush.begin(), ssLagPush.end(), trueIdx) != ssLagPush.end()) {
+                rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _xCmt; _d.type = 0; _d.ni = 2;
+                _d.amt = ind->extraDoseDose[trueIdx];
+                _d.amtF = getAmt(ind, ind->id, _xCmt, _d.amt, ind->extraDoseNewXout, yp);
+                doseRec.push_back(_d);
+              }
               handle_evid(ind->extraDoseEvid[trueIdx], neq[0],
                           ind->BadDose, ind->InfusionRate, ind->dose, yp, xout, neq[1], ind);
               if (adj) rk4sCtxSnap(rec, ind, nRec, op->neq + op->extraCmt);   // the pushed record's on flags / dose history
@@ -9763,6 +9773,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           }
         }
       }
+      const int _xPush0 = ind->extraDoseN[0], _xEv0 = getEvid(ind, ind->ix[i]);
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
@@ -9859,6 +9870,11 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
           _adjSSinfKind = 0;
         }
+      }
+      if (adj && isDose(_xEv0)) {
+        int _wh, _c, _wh100, _whI, _wh0; getWh(_xEv0, &_wh, &_c, &_wh100, &_whI, &_wh0);
+        if ((_wh0 == EVID0_SS0 || _wh0 == EVID0_SS20) && _whI == 0)
+          for (int _k = _xPush0; _k < ind->extraDoseN[0]; ++_k) ssLagPush.push_back(_k);
       }
       // Capture the modeled infusion rate R now that handleEvid1 has set it.
       if (_infusOnCmt >= 0 && !infusRec.empty()) {
