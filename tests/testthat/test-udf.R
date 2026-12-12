@@ -23,7 +23,7 @@ rxTest({
   # which every generated function declares the same way
   expect_identical(
     unique(grep("_udf(\"udf\"", lines, fixed = TRUE, value = TRUE)),
-    "  b =_udf(\"udf\", __udf, 2, (double) x,(double)y);"
+    "  b =_udf(\"udf\", __udf, 2, (double)(x),(double)(y));"
   )
   expect_identical(unique(grep("__udf[", lines, fixed = TRUE, value = TRUE)), "  double __udf[2];")
 
@@ -37,11 +37,11 @@ rxTest({
     expect_identical(.udfLine("b <- lag(a, 1)"), "  b =lag_a(a,1);")
     expect_identical(
       .udfLine("b <- udf(x, y)"),
-      "  b =_udf(\"udf\", __udf, 2, (double) x,(double)y);"
+      "  b =_udf(\"udf\", __udf, 2, (double)(x),(double)(y));"
     )
     expect_identical(
       .udfLine("b <- udf(x, lag(a, 1))"),
-      "  b =_udf(\"udf\", __udf, 2, (double) x,(double)lag_a(a,1));"
+      "  b =_udf(\"udf\", __udf, 2, (double)(x),(double)(lag_a(a,1)));"
     )
   })
 
