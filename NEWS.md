@@ -2,6 +2,16 @@
 
 ## New features
 
+- `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
+  `"auto"` takes the band from the model's state dependencies and uses it for
+  models of at least 20 states with a narrow band, such as method-of-lines
+  PDEs: `method = "liblsoda"` (the default), `"lsoda"`, `"bdf"` and `"cvode"`
+  then difference the Jacobian in `ml + mu + 1` right-hand side calls and
+  factor it as a band matrix (#1860).
+- `rxSetModelBand()` registers a model's own Jacobian band, so a model that
+  an estimation pool (nlmixr2est) swaps in for another through the
+  per-subject solver uses its band instead of falling back to the dense
+  Jacobian (#2240).
 - `rxControl(lsodaSensBlock = TRUE)` (default `FALSE`, no change to existing
   solves) lets `method = "liblsoda"` solve a forward-sensitivity model with a
   block iteration matrix: one `n` x `n` finite-difference Jacobian and LU of the
@@ -63,35 +73,10 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
-- Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
-  expansion runs the user's own solver and reverses its recorded accepted steps (dop853
-  dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
-  other solver) with the continuous adjoint, one explicit backward march per interval;
-  the gradient equals the forward sensitivities to the solve's tolerance.  The backward
-  step size is controlled by the parameter quadrature (`quadErr = 1`; `0`: by the
-  costate), which keeps the backward near the forward's step count.  Models that read
-  the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
-  Hermite history of solvers without dense output includes `df/dt`.  Off by default;
-  default solves are unchanged.
-- The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
-  the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
-  stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
   (`rk4sSJump`); no solve applies them yet.
-- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
-  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
-  the full companion or, when the directions' states are the leading ones, through the
-  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
-  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
-  without a tangent gives NaN pair rows and keeps the gradient.
-- Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
-  carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
-  and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
-  one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
-  `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
-  marched as before (identical results); several agree with their own sweeps to the march's tolerance.
 - `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
   vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
   its second-order block (Hessian- and Jacobian-vector products of the
@@ -602,6 +587,8 @@
   of another record.  With `addlKeepsCov = FALSE` (the default) nothing changes:
   each dose and repeat reads the covariates interpolated at its own time from
   the records around it.
+- The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after and the infusion rates running then (`liblsodaadj` also adds the time derivative of a replace or multiply value whose `f()` reads a moving covariate). The one-step methods (`dop853s`, `ros4s`) now also include the change of `f()` with the lag when `f()` reads a covariate that moves in time, for a bolus, replace and multiply record.
+
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
 
@@ -2091,6 +2078,8 @@
   initial state at every time (#1469).
 
 ### Adjoint sensitivities
+
+- The discrete adjoint of the one-step `s` methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`, the composite) now reverses compartment-off records and a dose history that changes between records.  A compartment switched off (a negative compartment number, `evid = 2` with `cmt < 0`) has `d/dt = 0` and is read as 0 until a dose or an `evid = 2` record switches it on, and `podo()`, `tad()`, `tlast()`, `dosenum()` read the history of the last records (an `evid = 7` transit record, or several doses); the backward sweep used the end-of-solve on flags and dose history for every recorded step, so the adjoint of such a subject was wrong with no warning (an error as large as the derivatives).  Each recorded step now keeps the record state it was integrated with; the sweep evaluates the Jacobian with it (the rows of a switched-off compartment are zero) and the off record cuts the compartment's costate.  An off record together with a modeled lag time, with a modeled rate, duration or bioavailability of an infusion into the compartment, or with a steady-state dose while a compartment is off (when the dose is given or at the end of the solve), stops the solve with an error that names the reason (these methods do not reverse them); `cvodesadj`, `abs` and `liblsodaadj` refuse an off record the same way. A model that reads the dose history and has an `alag()` that depends on a sensitivity parameter now stops with an error for these methods instead of returning wrong sensitivities.
 
 - `rxSolveAdjointRk4()` now carries the whole model into the adjoint
   expansion, each statement read at its own position: initial conditions,

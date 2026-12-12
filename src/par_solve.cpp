@@ -6,6 +6,7 @@
 #include "rxomp.h"
 #include "rxode2lincmtLink.h"
 #include <atomic>
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -560,6 +561,7 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
+  {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
 };
 
 // Push each distinct text of the bits of `bits` in `tab`; the bits with no
@@ -1128,6 +1130,11 @@ t_dF dF = NULL;
 // state count and first-order sensitivity-parameter count (sens compartment for
 // state k / param p is nState + p*nState + k).
 int _rxEsActive = 0;
+// Per thread: ind_solve() is integrating a model that is not the one the installed shape belongs to (see _esOn()).
+// The shape's owners are _rxEsOwner (the model rxode2EventSensLoad() installed it for, or the installed model after
+// rxSolve() set the dims) and the model whose jump tables are installed (dydtEs); a direct ind_solve() caller solving
+// another model leaves the shape installed, and its dims must not act on that model's compartments.
+thread_local int _rxEsForeign = 0;
 int _rxEsNState = 0;
 int _rxEsNParam = 0;
 int _rxEsNParam2 = 0;
@@ -1290,7 +1297,7 @@ static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *d
 static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
                              int extraN0, double dur, double t0, double xout,
                              double *yp) {
-  if (!_rxEsActive) return;
+  if (!_esOn()) return;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
   int n = esSSCountOffs(ind, cmt, extraN0);
@@ -1488,6 +1495,9 @@ t_dDur dDurQEs = NULL;
 t_dLag dMtEs = NULL;
 t_DUR durEsFn = NULL;
 t_dydt dydtEs = NULL;
+// The model the installed shape belongs to, by its dydt (rxode2EventSensLoad()); NULL is the installed model, as
+// rxSolve() sets the dims for the model it solves.  Kept apart from dydtEs, which rxUpdateFuns() rewrites.
+static t_dydt _rxEsOwner = NULL;
 
 extern "C" SEXP _rxode2_setEventSensDims(SEXP active, SEXP nState, SEXP nParam, SEXP nParam2) {
   _rxEsActive = INTEGER(active)[0];
@@ -1525,6 +1535,7 @@ extern "C" void rxode2EventSensLoad(SEXP trans, int active, int nState, int nPar
   const char *s_DUR = CHAR(STRING_ELT(trans, 17));
   char nm[300];
   dydtEs = (t_dydt) R_GetCCallable(lib, s_dydt);
+  _rxEsOwner = dydtEs;
   durEsFn = (t_DUR) R_GetCCallable(lib, s_DUR);
   snprintf(nm, 300, "%sdLag", prefix);  dLagEs  = (t_dLag)  R_GetCCallable(lib, nm);
   snprintf(nm, 300, "%sdF", prefix);    dF      = (t_dF)    R_GetCCallable(lib, nm);
@@ -1620,6 +1631,7 @@ typedef struct rxEsShape {
   t_dDur d2DurEs;
   t_dDur dDurQEs;
   t_dLag dMtEs;
+  t_dydt owner;
 } rxEsShape;
 
 // Bytes a caller must allocate for one saved shape.
@@ -1663,6 +1675,7 @@ extern "C" int rxode2EventSensShapeSave(void *buf, int bufSize) {
   s.d2DurEs = d2DurEs;
   s.dDurQEs = dDurQEs;
   s.dMtEs = dMtEs;
+  s.owner = _rxEsOwner;
   memcpy(buf, &s, sizeof(rxEsShape));
   return 1;
 }
@@ -1707,6 +1720,7 @@ extern "C" int rxode2EventSensShapeRestore(const void *buf, int bufSize) {
   d2DurEs = s.d2DurEs;
   dDurQEs = s.dDurQEs;
   dMtEs = s.dMtEs;
+  _rxEsOwner = s.owner;
   return 1;
 }
 
@@ -1777,6 +1791,7 @@ extern "C" SEXP _rxode2_eventSensLoadFull(SEXP trans, SEXP active, SEXP nState,
 extern "C" SEXP _rxode2_eventSensSetDims(SEXP active, SEXP nState, SEXP nParam,
                                          SEXP nParam2, SEXP nParam3,
                                          SEXP useCalcJac) {
+  _rxEsOwner = NULL; // rxSolve()'s dims, for the model it installs
   rxode2EventSensSetDims(INTEGER(active)[0], INTEGER(nState)[0],
                          INTEGER(nParam)[0], INTEGER(nParam2)[0],
                          INTEGER(nParam3)[0], INTEGER(useCalcJac)[0]);
@@ -1997,6 +2012,160 @@ static inline int rxLsodaJtFor(void) {
   return global_jt;
 }
 
+extern "C" int getRxBandMl();
+extern "C" int getRxBandMu();
+extern "C" int getRxBandN();
+
+// Bands of single models (rxSetModelBand()), keyed by the model's dydt entry
+// point, so a peer that an ind_solve() swap installs on a thread uses its own
+// band; `lib` lets rxDynUnload() drop a model's entry before its address can
+// be reused.  Written from R between solves; lookups take the mutex.
+#define RX_BAND_MODELS 64
+struct rxBandModelEntry {
+  t_dydt dydt;
+  std::string lib;
+  int ml, mu, n;
+};
+static rxBandModelEntry rxBandModels[RX_BAND_MODELS];
+static int rxBandModelsN = 0;
+static std::mutex rxBandModelsMutex;
+static std::atomic<int> rxBandModelsAny(0);
+// the registered band of the installed model (dydt_global), refreshed when
+// either changes; n = -1 when it has none
+static std::atomic<int> rxBandInstMl(-1), rxBandInstMu(-1), rxBandInstN(-1);
+// the registered band of the peer an ind_solve() swap installed on this thread
+static thread_local int rxBandSwapMl = -1, rxBandSwapMu = -1, rxBandSwapN = -1;
+
+static bool rxBandModelFind(t_dydt d, int *ml, int *mu, int *n) {
+  if (d == NULL || rxBandModelsAny.load(std::memory_order_relaxed) == 0) return false;
+  std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+  for (int i = 0; i < rxBandModelsN; i++) {
+    if (rxBandModels[i].dydt == d) {
+      *ml = rxBandModels[i].ml;
+      *mu = rxBandModels[i].mu;
+      *n = rxBandModels[i].n;
+      return true;
+    }
+  }
+  return false;
+}
+
+static void rxBandInstRefresh(void) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(dydt_global, &ml, &mu, &n)) n = -1;
+  rxBandInstMl.store(ml, std::memory_order_relaxed);
+  rxBandInstMu.store(mu, std::memory_order_relaxed);
+  rxBandInstN.store(n, std::memory_order_relaxed);
+}
+
+// The peer `d` an ind_solve() installs on this thread (NULL: none) takes its
+// registered band
+static void rxBandSwapSet(t_dydt d) {
+  int ml = -1, mu = -1, n = -1;
+  if (!rxBandModelFind(d, &ml, &mu, &n)) n = -1;
+  rxBandSwapMl = ml;
+  rxBandSwapMu = mu;
+  rxBandSwapN = n;
+}
+
+static void rxBandModelRemove(int i) {
+  rxBandModels[i] = rxBandModels[rxBandModelsN - 1];
+  rxBandModels[rxBandModelsN - 1] = rxBandModelEntry();
+  rxBandModelsN--;
+}
+
+// Drop the bands of the models in `lib` (rxDynUnload())
+extern "C" void rxBandModelDrop(const char *lib) {
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    for (int i = rxBandModelsN - 1; i >= 0; i--) {
+      if (rxBandModels[i].lib == lib) rxBandModelRemove(i);
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+}
+
+// rxBandModelDrop() for R's bulk unload of orphan models; returns how many
+// models keep a band
+extern "C" SEXP _rxode2_rxBandModelDropLib(SEXP lib) {
+  rxBandModelDrop(CHAR(STRING_ELT(lib, 0)));
+  return Rf_ScalarInteger(rxBandModelsAny.load(std::memory_order_relaxed));
+}
+
+// Register the band c(ml, mu) of the model `trans` names, for n ODE states;
+// ml < 0 drops it.  Returns whether it is registered.
+extern "C" SEXP _rxode2_rxSetModelBand(SEXP trans, SEXP mlS, SEXP muS, SEXP nS) {
+  const char *lib = CHAR(STRING_ELT(trans, 0));
+  t_dydt d = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
+  int ml = Rf_asInteger(mlS), mu = Rf_asInteger(muS), n = Rf_asInteger(nS);
+  bool ok = true;
+  {
+    std::lock_guard<std::mutex> lock(rxBandModelsMutex);
+    int i = 0;
+    while (i < rxBandModelsN && rxBandModels[i].dydt != d) i++;
+    if (ml < 0 || mu < 0) {
+      if (i < rxBandModelsN) rxBandModelRemove(i);
+      ok = false;
+    } else if (i == rxBandModelsN && rxBandModelsN == RX_BAND_MODELS) {
+      ok = false; // full: the model keeps the dense Jacobian
+    } else {
+      if (i == rxBandModelsN) rxBandModelsN++;
+      rxBandModels[i].dydt = d;
+      rxBandModels[i].lib = lib;
+      rxBandModels[i].ml = ml;
+      rxBandModels[i].mu = mu;
+      rxBandModels[i].n = n;
+    }
+    rxBandModelsAny.store(rxBandModelsN, std::memory_order_relaxed);
+  }
+  rxBandInstRefresh();
+  return Rf_ScalarLogical(ok);
+}
+
+// The band of the model this thread solves, for a system of n ODE states:
+// a peer an ind_solve() swap installed uses its own registered band (none when
+// it has none); the installed model uses the band rxSolve() set, or else its
+// registered one
+static inline bool rxBandOf(int n, int *ml, int *mu) {
+  int bn;
+  if (rxDydtSwap != NULL || rxDydtLsodaSwap != NULL || rxDydtLlsSwap != NULL) {
+    bn = rxBandSwapN;
+    *ml = rxBandSwapMl;
+    *mu = rxBandSwapMu;
+  } else if (getRxBandN() >= 0) {
+    bn = getRxBandN();
+    *ml = getRxBandMl();
+    *mu = getRxBandMu();
+  } else {
+    bn = rxBandInstN.load(std::memory_order_relaxed);
+    *ml = rxBandInstMl.load(std::memory_order_relaxed);
+    *mu = rxBandInstMu.load(std::memory_order_relaxed);
+  }
+  return bn == n && *ml >= 0 && *mu >= 0 && *ml + *mu + 1 < n;
+}
+
+// rxBandOf() for CVODE's band matrix
+extern "C" int rxBandForCvode(int n, int *ml, int *mu) {
+  return rxBandOf(n, ml, mu) ? 1 : 0;
+}
+
+// rxBandOf(), when its LU band storage (2ml + mu + 1 rows) also fits in the
+// dense matrix's
+static inline bool rxBandFor(int n, int *ml, int *mu) {
+  return rxBandOf(n, ml, mu) && 2 * *ml + *mu + 1 <= n;
+}
+
+// DLSODA's jt with the band: 5 (banded finite difference) with iwork(1:2) =
+// ml, mu; otherwise jt unchanged
+static inline int rxLsodaBandJt(int jt, int n, int *iwork) {
+  int ml, mu;
+  if (!rxBandFor(n, &ml, &mu)) return jt;
+  iwork[0] = ml;
+  iwork[1] = mu;
+  return 5;
+}
+
 /* -----------------------------------------------------------------------
  * DLSODE-based solvers (method 106 = lsode/Adams, method 107 = bdf/BDF)
  *
@@ -2075,6 +2244,7 @@ void rxUpdateFuns(SEXP trans){
     *s_DUR, *s_mtime, *s_assignFuns,
     *s_ME, *s_IndF;
   rxDydtSwapReset();
+  _rxEsForeign = 0;   // (a longjmp out of ind_solve() skips its restore)
   lib = CHAR(STRING_ELT(trans, 0));
   s_dydt = CHAR(STRING_ELT(trans, 3));
   s_calc_jac = CHAR(STRING_ELT(trans, 4));
@@ -2105,6 +2275,7 @@ void rxUpdateFuns(SEXP trans){
   }
   calc_lhs =(t_calc_lhs) R_GetCCallable(lib, s_calc_lhs);
   dydt_global =(t_dydt) R_GetCCallable(lib, s_dydt);
+  rxBandInstRefresh();
   calc_jac =(t_calc_jac) R_GetCCallable(lib, s_calc_jac);
   // Event ("jump") sensitivity helpers: names are <prefix>dLag / <prefix>dF.
   // Derived from the prefix (trans[2]) rather than carried in the trans vector,
@@ -2856,43 +3027,6 @@ static const char *err_msg_ls[] =
 extern "C" void solout(long int nr, double t_old, double t, double *y, int *nptr,
                        dop853_ctx_t *ctx, void *userdata, int *irtrn){}
 
-// continuous seeded adjoint hooks (contadj.h, #included through rk4s.cpp at the end of this file)
-bool rkContModeOn(void);
-bool rkContSeeded(void);
-bool rkContRecOn(void);
-extern std::atomic<int> _rkContModeA;   // the mode flag, tested inline: a plain solve never calls into the hooks
-static inline bool rkContRec(void) { return _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContRecOn(); }
-int rkContNrd(void);
-bool rkContBegin(rx_solving_options *op, rx_solving_options_ind *ind, int kind);
-bool rkContNative(void);
-void rkContAcc(double t, const double *y);
-void rkContSegBegin(int *neq, t_dydt fn, double xp, const double *yp);
-void rkContSegEnd(double xout, const double *yp);
-void rkContDopPt(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContDopOut(long int nr, double xold, double x, double *y, int *nptr, dop853_ctx_t *ctx, void *ud, int *irtrn);
-void rkContPushLs(double tn, double hu, double h, int nq, double **yh, int meth);
-void rkContEnd(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub, bool failed);
-void rkContDrop(void);
-void rkContDoseState(rx_solving_options_ind *ind, double t);
-// frees the recording on every exit of a solve (rkContEnd has already taken it on the normal path)
-struct rkContScope { bool on; ~rkContScope() { if (on) rkContDrop(); } };
-// the record loops' hooks, each a no-op when the subject is not recorded
-static inline bool rkContStart(rx_solving_options *op, rx_solving_options_ind *ind, int kind) {
-  const bool on = rkContBegin(op, ind, kind);
-  if (on) rkContDoseState(ind, -INFINITY);   // dose history before the first record
-  return on;
-}
-static inline void rkContDoseStateIf(bool on, rx_solving_options_ind *ind, double t) {
-  if (on) rkContDoseState(ind, t);
-}
-static inline void rkContEndIf(bool on, rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind, int cSub,
-                               bool failed) {
-  if (on) rkContEnd(rx, op, ind, cSub, failed);
-}
-// dop853's step output: every accepted step end while the continuous adjoint records, else the plain solout
-static inline SolTrait rkContSolout(void) { return rkContRec() ? rkContDopPt : solout; }
-static inline int rkContIout(void) { return rkContRec() ? 1 : 0; }
-
 extern "C" int indLin(int cSub, rx_solving_options *op, rx_solving_options_ind *ind,
                       double tp, double *yp_, double tf,
 		      double *InfusionRate_, int *on_,
@@ -3196,24 +3330,6 @@ static inline void rxStiffSave(const dop853_stiff_t *st,
 // step.  It costs 2n flops on quantities the step has already computed, and the
 // verdict counters (now persistent) supply the hysteresis.
 #define RX_AUTOSWITCH_NSTIFF 1
-
-// A Fortran LSODA / LSODE call over [*xp, xout]; with the continuous adjoint's history on, one accepted step
-// per call (itask 5, tcrit = xout) so that every step end is a history point.  The steps count against the
-// interval's MXSTEP (iwork[5], 500 when 0) as in the plain call; past it istate is -1 (too much work).
-template <class F>
-static inline void rxFortranSteps(F call, double *xp, double xout, double *yp, int *istate, double *rwork,
-                                  const int *iwork, int itask) {
-  if (!rkContRec()) { call(&itask); return; }
-  int itk = 5;
-  const int mx = iwork[5] > 0 ? iwork[5] : 500;
-  for (int n = 0;; ++n) {
-    if (n >= mx) { *istate = -1; break; }
-    rwork[0] = xout;
-    call(&itk);
-    if (*istate > 0) rkContAcc(*xp, yp);
-    if (!(*istate > 0 && *xp < xout - 16.0 * DBL_EPSILON * (1.0 + fabs(xout)))) break;
-  }
-}
 
 /* Run one ODE interval with the specified method code.
    On entry:  *xp = interval start time; yp = current state.
@@ -3619,11 +3735,11 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
           int _liw = 20 + op->neq;
           int _itol = 1, _itask = 1, _iopt = 1, _mf = 10;
           double _rpar = 0.0; int _ipar = 0;
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3641,13 +3757,15 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + 9 * op->neq + 2 * op->neq * op->neq;
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _mf = 22;
+          int _itol = 1, _itask = 1, _iopt = 1;
+          // MF 25 (banded finite difference) with iwork(1:2) = ml, mu, as jt 5
+          int _mf = rxLsodaBandJt(2, neq[0], __rworkPool[0].iworkp) == 5 ? 25 : 22;
           double _rpar = 0.0; int _ipar = 0;
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          F77_CALL(dlsode)(rxode2_dlsode_F, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
                            &_lrw, __rworkPool[0].iworkp, &_liw,
-                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           rxode2_dlsode_JAC, &_mf, &_rpar, &_ipar);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -3665,11 +3783,12 @@ static inline void _rxSolveOneInterval(int method, bool autoSwitchPrimary,
         {
           int _lrw = 22 + op->neq * max(16, op->neq + 9);
           int _liw = 20 + op->neq;
-          int _itol = 1, _itask = 1, _iopt = 1, _jt = rxLsodaJtFor();
-          rxFortranSteps([&](int *itk_) { F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
-                           &_itol, &(op->RTOL), &(op->ATOL), itk_,
+          int _itol = 1, _itask = 1, _iopt = 1;
+          int _jt = rxLsodaBandJt(rxLsodaJtFor(), neq[0], __rworkPool[0].iworkp);
+          F77_CALL(dlsoda)(dydt_lsoda_dum, neq, yp, xp, &xout,
+                           &_itol, &(op->RTOL), &(op->ATOL), &_itask,
                            istate, &_iopt, __rworkPool[0].rworkp,
-                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt); }, xp, xout, yp, istate, __rworkPool[0].rworkp, __rworkPool[0].iworkp, _itask);
+                           &_lrw, __rworkPool[0].iworkp, &_liw, jdum_lsoda, &_jt);
         }
         neq[0] = eff;
         copyLinCmt(neq, ind, op, yp);
@@ -5161,7 +5280,7 @@ void handleSS(int *neq,
     ind->doSS=1;
     // forward eventSens: a new ss dose disarms the previous ones' pending stops,
     // except that ss = 2 keeps them (as it keeps the stops themselves)
-    if (_rxEsActive) {
+    if (_esOn()) {
       _esSSClear((ind->wh0 == EVID0_SS2 || ind->wh0 == EVID0_SS20) && !rx->ss2cancelAllPending);
     }
     ind->ixds--; // This dose stays in place; Reverse dose
@@ -6428,12 +6547,6 @@ static inline double rxDelayStepCap(rx_solving_options_ind *ind);
 
 // Record the step lsoda just accepted into the delay() history: a degree-7
 // record from intdy() on 8 equispaced nodes of [tn - hu, tn].
-static void lsContPushStep(struct lsoda_context_t *ctx) {
-  rkContPushLs(_rxC(tn), _rxC(hu), _rxC(h), _rxC(nq), _rxC(yh), _rxC(mused));
-}
-static inline void lsContHook(struct lsoda_context_t *ctx, const rx_solving_options_ind *ind, bool on) {
-  if (on && !ind->delayHistOn) ctx->common->stepPush = lsContPushStep;
-}
 static void lsDelayPushStep(struct lsoda_context_t *ctx) {
   int *neq = (int *)ctx->data;
   rx_solving_options *op = rx_global.op;
@@ -6807,6 +6920,12 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     opt.atol = ind->atol2;
   }
   opt.hmax = rxIndHmax(ind);
+  // rxControl(band=): miter 5 in the stiff method, for the installed model;
+  // the discrete adjoint records the dense matrix, so it keeps miter 2
+  opt.band = (dydt_liblsoda == ::dydt_liblsoda ||
+              (rxDydtLlsSwap != NULL && dydt_liblsoda == rxDydtLlsSwap)) &&
+    !lsAdjIsActive() &&
+    rxBandFor(neqOde, &opt.bandMl, &opt.bandMu);
   if (_usingPool) {
     _pool->opt = opt; // copy opt into pool so ctx->opt stays valid across subjects
     if (_pool->allocated_neq != neqOde) {
@@ -6881,9 +7000,6 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
   ind->delayMaxT   = 0.0;
   ind->delayWarmed = 0;
   ctx->common->stepPush = ind->delayHistOn ? lsDelayPushStep : NULL;
-  const bool _contRec = rkContStart(op, ind, 2);   // continuous adjoint: record the Nordsieck history
-  rkContScope _contScope{_contRec};
-  lsContHook(ctx, ind, _contRec);
   if (ind->delayHistOn && neqOde > 0) {
     ctx->opt->itask = 4;
     std::vector<double> _ddt((size_t)neq[0]);
@@ -7030,10 +7146,8 @@ extern "C" void ind_liblsoda0(rx_solve *rx, rx_solving_options *op, struct lsoda
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind, xp, yp);
-  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   // Reset LHS to NA
   if (_usingPool) {
     // Pool: keep the context alive for the next subject; just clean up any error.
@@ -7459,6 +7573,11 @@ extern "C" void ind_lsoda0(rx_solve *rx, rx_solving_options *op, int solveid, in
   iwork[6] = op->mxhnil; // MXHNIL
   iwork[7] = op->MXORDN; // MXORDN
   iwork[8] = op->MXORDS;  // MXORDS
+  // a banded Jacobian (rxControl(band=)): jt 5 with iwork(1:2) = ml, mu
+  if (dydt_lsoda == dydt_lsoda_dum || dydt_lsoda == dydt_lsoda_dum_global ||
+      (rxDydtLsodaSwap != NULL && dydt_lsoda == rxDydtLsodaSwap)) {
+    jt = rxLsodaBandJt(jt, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork);
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;
@@ -7682,6 +7801,11 @@ static void ind_lsode0(rx_solve *rx, rx_solving_options *op, int solveid,
   rwork[6] = op->HMIN;
   iwork[5] = op->mxstep;
   iwork[6] = op->mxhnil;
+  // a banded Jacobian (rxControl(band=)) for BDF: MF 25 with iwork(1:2) = ml, mu
+  if (mf == 22 &&
+      rxLsodaBandJt(2, eff - op->numLin - op->numLinSens - op->numLinCarry, iwork) == 5) {
+    mf = 25;
+  }
 
   double xp = getAllTimes(ind, 0);
   double xout;
@@ -8391,24 +8515,6 @@ static int rxDelayRecordSegment(rx_solve *rx, rx_solving_options *op,
 
 // h0 is dop853's first step (0 lets dop853 choose it); *hNext gets the step
 // it would take next, or 0 when the stiff secondary solved any of the interval.
-// one interval of plain dop853; while the continuous adjoint records, its accepted steps go to the history:
-// every step end (solver-agnostic) or, for the native source, the dense output of each step
-static int rxSegmentDop853(rx_solving_options *op, rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                           double xp, double xout, double *yp, int itol, double h0, double *hNext) {
-  if (!rkContRec() || !rkContNative())
-    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
-                      ind->HMAX, h0, op->mxstep, 1, -1,
-                      0, NULL, 0, NULL, ind->id, NULL, hNext);
-  const int nrd = rkContNrd();
-  std::vector<int> ic;
-  if (nrd < neq[0]) { rxMemResize(adjointSweep, ic, (size_t)nrd); for (int q = 0; q < nrd; ++q) ic[q] = q; }
-  return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                    rkContDopOut, 2, NULL, DBL_EPSILON, 0, 0, 0, 0,
-                    ind->HMAX, h0, op->mxstep, 1, -1,
-                    nrd, ic.empty() ? NULL : ic.data(), (int)ic.size(), NULL, ind->id, NULL, hNext);
-}
-
 static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
                                rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
                                double xp, double xout, double *yp,
@@ -8417,7 +8523,12 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
   (void) rx;
   *hNext = 0.0;
   // Non-composite: plain dop853.
-  if (op->stiff2 <= 0) return rxSegmentDop853(op, ind, neq, c_dydt, xp, xout, yp, itol, h0, hNext);
+  if (op->stiff2 <= 0) {
+    return dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
+                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      ind->HMAX, h0, op->mxstep, 1, -1,
+                      0, NULL, 0, NULL, ind->id, NULL, hNext);
+  }
   if (op->stiff != 0) return rxSegmentAutoSwitchGeneric(op, ind, neq, xp, xout, yp,
                                                         istate, eff, iRec);
   int idid;
@@ -8437,7 +8548,7 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
     dop853_stiff_t st;
     rxStiffLoad(&st, op, ind);
     idid = dop853Next(neq, c_dydt, xp, yp, xout, op->rtol2, op->atol2, itol,
-                      rkContSolout(), rkContIout(), NULL, DBL_EPSILON, 0, 0, 0, 0,
+                      solout, 0, NULL, DBL_EPSILON, 0, 0, 0, 0,
                       ind->HMAX, h0, op->mxstep, 1, RX_AUTOSWITCH_NSTIFF,
                       0, NULL, 0, NULL, ind->id, &st, hNext);
     rxStiffSave(&st, ind);
@@ -8483,11 +8594,11 @@ static int rxSegmentAutoSwitch(rx_solve *rx, rx_solving_options *op,
 // One interval of the generic record loop: records the delay() history when
 // needed, a single non-dop853 method, or dop853 and its AutoSwitch composites.
 // h0/hNext as in rxSegmentAutoSwitch (*hNext is 0 outside dop853).
-static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
-                           rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                           double xp, double xout, double *yp,
-                           int *istate, int itol, int eff, int *iRec, void *ctx,
-                           double h0, double *hNext) {
+static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
+                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
+                          double xp, double xout, double *yp,
+                          int *istate, int itol, int eff, int *iRec, void *ctx,
+                          double h0, double *hNext) {
   *hNext = 0.0;
   if (ind->delayHistOn) {
     return rxDelayRecordSegment(rx, op, ind, neq, c_dydt, xp, xout, yp, eff);
@@ -8499,21 +8610,6 @@ static int rxSegmentSolve0(rx_solve *rx, rx_solving_options *op,
                              eff, iRec, h0, hNext);
 }
 
-// continuous seeded adjoint: the one place every solver's interval passes -- the history's start and end
-// points around it (the accepted steps in between come from the solvers' own step hooks)
-static int rxSegmentSolve(rx_solve *rx, rx_solving_options *op,
-                          rx_solving_options_ind *ind, int *neq, t_dydt c_dydt,
-                          double xp, double xout, double *yp,
-                          int *istate, int itol, int eff, int *iRec, void *ctx,
-                          double h0, double *hNext) {
-  if (!rkContRec() || ind->delayHistOn)
-    return rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  rkContSegBegin(neq, c_dydt, xp, yp);
-  const int r = rxSegmentSolve0(rx, op, ind, neq, c_dydt, xp, xout, yp, istate, itol, eff, iRec, ctx, h0, hNext);
-  rkContSegEnd(xout, yp);
-  return r;
-}
-
 extern "C" int getCvodeLinearSolver();
 
 static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
@@ -8522,17 +8618,6 @@ static int rxGenericCvodeRhs(double t, double *y, double *ydot, void *data) {
 
 static inline int rxBaseMethod(rx_solving_options *op) {
   return op->stiff >= 200 ? op->stiff - 200 : op->stiff;
-}
-
-// a seeded solve of the continuous adjoint records the accepted steps of any solver in the generic record
-// loop (ind_dop0 / par_dop), the loop tte() and the AutoSwitch composites already use; liblsoda keeps its own
-// loop (Nordsieck history)
-static inline bool rkContGeneric(rx_solving_options *op) {
-  return op->stiff < 200 && rxBaseMethod(op) != 2 && _rkContModeA.load(std::memory_order_relaxed) != 0 && rkContSeeded();
-}
-// the generic record loop: a seeded continuous-adjoint solve, or an AutoSwitch composite with a stiff secondary
-static inline bool rxUseGenericLoop(rx_solving_options *op) {
-  return rkContGeneric(op) || (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200);
 }
 
 // Methods whose Fortran solvers share one work array (single threaded)
@@ -8620,8 +8705,6 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
   rc= ind->rc;
   double xp = x[0];
   ind->solvedIdx = 0;
-  const bool _contRec = rkContStart(op, ind, 0);   // continuous adjoint: record the history
-  rkContScope _contScope{_contRec};
   // delay() history, recorded by the dense solver of each interval
   ind->delayHistOn = op->hasDelay;
   ind->delayHistN  = 0;
@@ -8754,11 +8837,9 @@ extern "C" void ind_dop0(rx_solve *rx, rx_solving_options *op, int solveid, int 
     }
     rxNewindAfterRecord(ind, i);
     ind->solvedIdx = i;
-    rkContDoseStateIf(_contRec, ind, xout);
   }
   _tte.finish(ind, xp, yp);
   if (ctx != NULL && rxBaseMethod(op) == 21) cvode_ctx_destroy((cvode_ctx_t *)ctx);
-  rkContEndIf(_contRec, rx, op, ind, neq[1], localBadSolve != 0);
   ind->solveTime += rxSolveClock() - t0;
 }
 
@@ -10391,7 +10472,7 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
         ind_dop(rx, cid, c_dydt, u_inis);
       }
       return;
-    } else if (rxUseGenericLoop(op)) {
+    } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
       // AutoSwitch composite whose primary is not dop853.  Its own driver knows
       // nothing about op->stiff2, so it would silently run as the plain
       // primary on the main timeline while the steady-state leg switched --
@@ -10646,6 +10727,27 @@ static void ind_solve0(rx_solve *rx, unsigned int cid,
   par_progress_0=0;
 }
 
+// The model a dydt stands for: the by-name dispatcher is the installed model, and the model rxSolve_() replaced with
+// its Jacobian model (same layout, rxJacFor()) is that Jacobian model, the installed one.
+static inline t_dydt rxEsModelOf(t_dydt f) {
+  if (f == dydt) return dydt_global;
+  if (f != NULL && f == rxJacSrcDydt) return dydt_global;
+  return f;
+}
+
+// 1 when the model ind_solve() integrates (c_dydt) is neither the model the installed event-sensitivity shape was
+// loaded for (_rxEsOwner) nor the one whose jump tables are installed (dydtEs, which rxUpdateFuns() sets for a
+// same-layout peer a caller set up after loading the shape)
+static inline int rxEsIsForeign(t_dydt c_dydt) {
+  if (!_rxEsActive) return 0;
+  t_dydt solved = rxEsModelOf(c_dydt);
+  if (solved == NULL) return 0;
+  t_dydt owner = rxEsModelOf(_rxEsOwner != NULL ? _rxEsOwner : dydt);
+  t_dydt tables = rxEsModelOf(dydtEs);
+  if (owner == NULL && tables == NULL) return 0;
+  return (solved != owner && solved != tables) ? 1 : 0;
+}
+
 // ind_solve0() for a caller outside par_solve(): nothing it throws goes further.  On the main thread ind_solve() raises
 // the error itself.  In a caller's own parallel region it stays recorded for the main thread, which raises it when its
 // loop ends (par_solve() or the caller's own rxParErrRaise()).
@@ -10669,12 +10771,18 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
   // never inherits the outer call's model.
   t_dydt prevDydt = rxDydtSwap;
   t_dydt_lsoda_dum prevLsoda = rxDydtLsodaSwap;
+  // the installed event-sensitivity shape acts only on the model it belongs to
+  const int prevForeign = _rxEsForeign;
+  _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
+  int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
   rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
   bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
   bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
                 dydt_lsoda != dydt_lsoda_dum_global);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
+  // a peer uses its own registered band (rxSetModelBand())
+  rxBandSwapSet(swapD ? c_dydt : NULL);
   if (swap) {
     rxDydtSwap = swapD ? c_dydt : NULL;
     rxDydtLsodaSwap = swapL ? dydt_lsoda : NULL;
@@ -10688,7 +10796,11 @@ extern "C" void ind_solve(rx_solve *rx, unsigned int cid,
     rxDydtSwap = prevDydt;
     rxDydtLsodaSwap = prevLsoda;
   }
+  _rxEsForeign = prevForeign;
   rxDydtLlsSwap = prevLls;
+  rxBandSwapMl = prevBand[0];
+  rxBandSwapMu = prevBand[1];
+  rxBandSwapN = prevBand[2];
   rx_solving_options_ind *ind = &(rx->subjects[cid]);
   if (ind->err != 0) rxSolveErrPush(ind->id, ind->err, ind->errExt);
   rxSolveDiagPush(ind->id);
@@ -10842,7 +10954,8 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 // Test hook: solve every subject of the current solve with a PEER model's
 // functions (state count `neqS`, parameters in the same order), the way
 // nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row.  Nothing but the tests drives this.
+// every row, with the peer's right-hand-side calls as attribute "dadt".
+// Nothing but the tests drives this.
 extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
@@ -10865,10 +10978,13 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   double *out = REAL(ret);
   assignFuns();
   int r = 0;
+  double dadt = 0.0;
   for (int j = 0; j < nsolve; j++) {
     rx_solving_options_ind *ind = &(rx->subjects[j]);
     ind->neqOverride = pn;
+    int dadt0 = ind->dadt_counter[0];
     ind_solve(rx, (unsigned int)j, p_lls, p_lsoda, p_jdum, p_dydt, p_inis, p_jt);
+    dadt += ind->dadt_counter[0] - dadt0;
     rx_solving_options *op = rx->op;
     for (int i = 0; i < ind->n_all_times; i++, r++) {
       out[r] = ind->timeThread[ind->ix[i]];
@@ -10882,6 +10998,8 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
   INTEGER(dim)[0] = nrow;
   INTEGER(dim)[1] = pn + 2;
   Rf_setAttrib(ret, R_DimSymbol, dim);
+  // the peer's right-hand-side calls
+  Rf_setAttrib(ret, Rf_install("dadt"), rx_protect.protect(Rf_ScalarReal(dadt)));
   return ret;
 }
 
@@ -10939,7 +11057,7 @@ extern "C" void par_solve(rx_solve *rx) {
           par_dop(rx);
         }
         _dispatch = -1;
-      } else if (rxUseGenericLoop(op)) {
+      } else if (op->stiff2 > 0 && op->stiff != 0 && op->stiff < 200) {
         par_dop(rx);
         _dispatch = -1;
       }
