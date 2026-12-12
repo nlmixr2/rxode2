@@ -315,7 +315,6 @@ SEXP _rxode2_rxAdjProbe(SEXP);
 SEXP _rxode2_rxAdjTlsDrive(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedRegistered(void);
 SEXP _rxode2_rxAdjOpLay(void);
-SEXP _rxode2_rxContAdj(SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjEulerDrive(SEXP, SEXP);
 SEXP _rxode2_rxAdjSJumpProbe(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpSetModel(SEXP, SEXP);
@@ -329,7 +328,7 @@ SEXP _rxode2_rxAdjVjpPairXSetModel(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjVjpKernelSetR(SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjSeedKFixedGet(void);
-SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxAdjPairFixedSet(SEXP, SEXP, SEXP, SEXP);
 SEXP _rxode2_rxAdjLsCheckSet(SEXP, SEXP);
 SEXP _rxode2_rxAdjPairFixedGet(void);
 SEXP _rxode2_rxAdjOutHvpFixed(SEXP, SEXP, SEXP);
@@ -521,7 +520,9 @@ SEXP _rxode2_RcppExport_registerCCallable(void);
 SEXP _rxode2_rxParseSetSilentErr(SEXP silentSEXP);
 
 SEXP _rxode2_setCvodeLinearSolver(SEXP);
-SEXP _rxode2_setCvodeBand(SEXP, SEXP);
+SEXP _rxode2_setRxBand(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxSetModelBand(SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxBandModelDropLib(SEXP);
 SEXP _rxode2_rxApiErrTest_(SEXP);
 SEXP _rxTestParFail(SEXP);
 
@@ -1285,7 +1286,6 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjTlsDrive", (DL_FUNC) &_rxode2_rxAdjTlsDrive, 3},
     {"_rxode2_rxAdjSeedRegistered", (DL_FUNC) &_rxode2_rxAdjSeedRegistered, 0},
     {"_rxode2_rxAdjOpLay", (DL_FUNC) &_rxode2_rxAdjOpLay, 0},
-    {"_rxode2_rxContAdj", (DL_FUNC) &_rxode2_rxContAdj, 4},
     {"_rxode2_rxAdjEulerDrive", (DL_FUNC) &_rxode2_rxAdjEulerDrive, 2},
     {"_rxode2_rxAdjSJumpProbe", (DL_FUNC) &_rxode2_rxAdjSJumpProbe, 9},
     {"_rxode2_rxAdjVjpSetModel", (DL_FUNC) &_rxode2_rxAdjVjpSetModel, 2},
@@ -1296,7 +1296,7 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxAdjVjpKernelSetR", (DL_FUNC) &_rxode2_rxAdjVjpKernelSetR, 3},
     {"_rxode2_rxAdjSeedKFixedSet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedSet, 6},
     {"_rxode2_rxAdjSeedKFixedGet", (DL_FUNC) &_rxode2_rxAdjSeedKFixedGet, 0},
-    {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 6},
+    {"_rxode2_rxAdjPairFixedSet", (DL_FUNC) &_rxode2_rxAdjPairFixedSet, 4},
     {"_rxode2_rxAdjLsCheckSet", (DL_FUNC) &_rxode2_rxAdjLsCheckSet, 2},
     {"_rxode2_rxAdjPairFixedGet", (DL_FUNC) &_rxode2_rxAdjPairFixedGet, 0},
     {"_rxode2_rxAdjOutHvpFixed", (DL_FUNC) &_rxode2_rxAdjOutHvpFixed, 3},
@@ -1423,7 +1423,9 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSolveSetCurObj_", (DL_FUNC) &_rxode2_rxSolveSetCurObj_, 1},
     {"_rxode2_atolRtolFactor_", (DL_FUNC) &_rxode2_atolRtolFactor_, 1},
     {"_rxode2_setCvodeLinearSolver", (DL_FUNC) &_rxode2_setCvodeLinearSolver, 1},
-    {"_rxode2_setCvodeBand", (DL_FUNC) &_rxode2_setCvodeBand, 2},
+    {"_rxode2_setRxBand", (DL_FUNC) &_rxode2_setRxBand, 3},
+    {"_rxode2_rxSetModelBand", (DL_FUNC) &_rxode2_rxSetModelBand, 4},
+    {"_rxode2_rxBandModelDropLib", (DL_FUNC) &_rxode2_rxBandModelDropLib, 1},
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
     {"_rxTestParFail", (DL_FUNC) &_rxTestParFail, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},

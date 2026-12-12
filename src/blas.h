@@ -9,6 +9,9 @@ int idamax0(int n, double dx[], int incx);
 void dscal0(int n, double da, double dx[], int incx);
 double vmnorm0(int n, double *v, double *w);
 double fnorm0(int n, double **a, double *w);
+void dgbfa0(double *abd, int lda, int n, int ml, int mu, int *ipvt, int *info);
+void dgbsl0(double *abd, int lda, int n, int ml, int mu, int *ipvt, double *b);
+double bnorm0(double *abd, int lda, int n, int ml, int mu, double *w);
 #if 0
 static double vmnorm0(int n, double *v, double *w)
 

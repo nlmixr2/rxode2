@@ -67,6 +67,17 @@ static int rxLsodaBlkFactor(struct lsoda_context_t * ctx, int blkn)
 	return 1;
 }
 
+/* Finite-difference increment of state j */
+static inline double prjaInc(struct lsoda_context_t * ctx, double yj, int j, double r0, double hl0)
+{
+	double r = fmax(SQRTETA * fabs(yj), r0 / _rxC(ewt)[j]);
+	/* With f and y subnormal, r0 / ewt underflows and -hl0 / r would
+	   overflow; take the increment an f of exactly zero gets. */
+	if (r < fmax(DBL_MIN, fabs(hl0) / DBL_MAX))
+		r = fmax(SQRTETA * fabs(yj), 1. / _rxC(ewt)[j]);
+	return r;
+}
+
 /* Columns 1..ncol of J by finite differencing, scaled by -hl0, into the
    rows 1..ncol of wm (J[i][j] = d f_i / d y_j). */
 static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double hl0)
@@ -77,11 +88,7 @@ static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double 
 		r0 = 1.;
 	for (int j = 1; j <= ncol; j++) {
 		const double yj = y[j];
-		double r = fmax(SQRTETA * fabs(yj), r0 / _rxC(ewt)[j]);
-		/* With f and y subnormal, r0 / ewt underflows and -hl0 / r would
-		   overflow; take the increment an f of exactly zero gets. */
-		if (r < fmax(DBL_MIN, fabs(hl0) / DBL_MAX))
-			r = fmax(SQRTETA * fabs(yj), 1. / _rxC(ewt)[j]);
+		const double r = prjaInc(ctx, yj, j, r0, hl0);
 		y[j] += r;
 		const double fac = -hl0 / r;
 		(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
@@ -93,9 +100,49 @@ static void prjaFdJac(struct lsoda_context_t * ctx, double *y, int ncol, double 
 }
 
 /*
+   miter 5: a banded J by ml + mu + 1 grouped differences (columns ml + mu + 1
+   apart share no row), in LINPACK band storage at wm[1] with leading dimension
+   2ml + mu + 1 (alloc_mem's wm rows are contiguous), factored by dgbfa0.
+*/
+static int prjaBand(struct lsoda_context_t * ctx, double *y, double hl0)
+{
+	const int neq = ctx->neq, ml = ctx->opt->bandMl, mu = ctx->opt->bandMu;
+	const int mband = ml + mu + 1, lda = 2 * ml + mu + 1;
+	const int mba = mband < neq ? mband : neq;
+	double *abd = _rxC(wm)[1];
+	const double fac0 = vmnorm0(neq, _rxC(savf), _rxC(ewt));
+	double r0 = 1000. * fabs(_rxC(h)) * ETA * ((double) neq) * fac0;
+	if (r0 == 0.)
+		r0 = 1.;
+	for (int i = lda * neq; i--;)
+		abd[i] = 0.;
+	for (int j = 1; j <= mba; j++) {
+		for (int i = j; i <= neq; i += mband)
+			y[i] = _rxC(yh)[1][i] + prjaInc(ctx, _rxC(yh)[1][i], i, r0, hl0);
+		(*ctx->function) (_rxC(tn), y + 1, _rxC(acor) + 1, ctx->data);
+		for (int jj = j; jj <= neq; jj += mband) {
+			const double yjj = _rxC(yh)[1][jj];
+			y[jj] = yjj;
+			const double fac = -hl0 / prjaInc(ctx, yjj, jj, r0, hl0);
+			const int i1 = jj - mu > 1 ? jj - mu : 1;
+			const int i2 = jj + ml < neq ? jj + ml : neq;
+			for (int i = i1; i <= i2; i++)
+				abd[(i - jj + ml + mu) + (jj - 1) * lda] = (_rxC(acor)[i] - _rxC(savf)[i]) * fac;
+		}
+	}
+	_rxC(nfe) += mba;
+	_rxC(pdnorm) = bnorm0(abd, lda, neq, ml, mu, _rxC(ewt) + 1) / fabs(hl0);
+	for (int j = 0; j < neq; j++)
+		abd[(ml + mu) + j * lda] += 1.;
+	int ier;
+	dgbfa0(abd, lda, neq, ml, mu, _rxC(ipvt) + 1, &ier);
+	return ier == 0;
+}
+
+/*
    prja is called by stoda to compute and process the matrix
    P = I - h * el[1] * J, where J is an approximation to the Jacobian
-   computed by finite differencing (miter = 2; miter = 5 is not implemented).
+   computed by finite differencing (miter = 2, or banded with miter = 5).
    J, scaled by -h * el[1], is stored in wm, its norm (consistent with
    vmnorm) is saved in pdnorm, and J is overwritten by P and LU-factored.
    With the block solve (rxLsodaBlkN) only the n x n block of the original
@@ -107,6 +154,10 @@ int prja(struct lsoda_context_t * ctx, double *y)
 	_rxC(blkn) = blkn;
 	const int neq = blkn ? blkn : ctx->neq; /* columns and LU size */
 	_rxC(nje)++;
+	if (_rxC(miter) == 5) {
+		_rxC(blkn) = 0;
+		return prjaBand(ctx, y, _rxC(h) * _rxC(el)[1]);
+	}
 	if (_rxC(miter) != 2) {
 	  RSprintf(_("[prja] _rxC(miter) != 2\n"));
 		return 0;
