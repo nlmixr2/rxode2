@@ -143,7 +143,7 @@ struct cvBwdUser {   // backward RHS user data
   double *lhs;
   // delay() anticipating term: -F_Xd(t+tau)^T lambda(t+tau) for each delay tau
   bool dde = false;
-  int fxdOff = -1, tauOff = -1;
+  int fxdOff = -1, tauOff = -1, nL = 1;   // nL layers of nBase*nBase: a pair may read several delays
   std::vector<double> taus;         // distinct delays
   double ti = 0.0;                  // observation time of this sweep
   long int mxstep = 0;              // steps allowed per backward interval
@@ -186,10 +186,13 @@ static void cvB_anticipate(cvBwdUser *u, double t) {
     u->cx->apply(k);
     calc_lhs(u->cSub, s, A, u->lhs);
     const double *fxd = &u->lhs[u->fxdOff], *tl = &u->lhs[u->tauOff];
-    for (int i = 0; i < n; ++i)
-      for (int j = 0; j < n; ++j)
-        if (!u->cx->off(k, i) && fabs(tl[i * n + j] - tau) <= 1e-12 * (1.0 + tau))
-          u->ant[j] += fxd[i * n + j] * ls[i];
+    for (int L = 0; L < u->nL; ++L)
+      for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j) {
+          size_t q = (size_t)L * n * n + i * n + j;
+          if (!u->cx->off(k, i) && fabs(tl[q] - tau) <= 1e-12 * (1.0 + tau))
+            u->ant[j] += fxd[q] * ls[i];
+        }
   }
 }
 
@@ -774,14 +777,16 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
   // term; the backward step is capped at the smallest so lambda(t+tau) is
   // already recorded.
   N_Vector dkyB = NULL;
-  std::vector<double> tau0;         // delay matrix (i*nBase+j), 0: none
+  std::vector<double> tau0;         // delay layers (L*nBase+i)*nBase+j, 0: none
+  int nDlyL = 1;                    // the layers lie contiguous: (tauOff - fxdOff) / nBase^2
   if (bok && op->hasDelay && op->adjFxdOff >= 0 && op->adjTauOff >= 0) {
+    if (nBase > 0 && op->adjTauOff > op->adjFxdOff) nDlyL = (op->adjTauOff - op->adjFxdOff) / (nBase * nBase);
     // delays depend on parameters only; any state will do
     double *A = bu.A.data(), *y0 = getSolve(0);
     for (int q = 0; q < eff; ++q) A[q] = 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = y0[q];
     calc_lhs(cSub, t0, A, ind->lhs);
-    tau0.assign(ind->lhs + op->adjTauOff, ind->lhs + op->adjTauOff + nBase * nBase);
+    tau0.assign(ind->lhs + op->adjTauOff, ind->lhs + op->adjTauOff + (size_t)nDlyL * nBase * nBase);
     for (size_t q = 0; q < tau0.size(); ++q) {
       double tq = tau0[q];
       if (!(tq > 0.0)) continue;
@@ -792,7 +797,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
     }
     if (!bu.taus.empty()) {
       bu.dde = true;
-      bu.fxdOff = op->adjFxdOff; bu.tauOff = op->adjTauOff;
+      bu.fxdOff = op->adjFxdOff; bu.tauOff = op->adjTauOff; bu.nL = nDlyL;
       bu.mxstep = (long int)(op->mxstep > 0 ? op->mxstep : 50000);
       bu.lam.n = nBase;
       bu.lamTop.assign(nBase, 0.0); bu.lamS.assign(nBase, 0.0); bu.ant.assign(nBase, 0.0);
@@ -959,23 +964,25 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
       // the jump is split by size (exact for a linear f).
       if (bu.dde && op->adjDtauOff >= 0) {
         double *A = bu.A.data(), *yq = bu.yq.data(), *ls = bu.lamS.data();
-        struct cvArrival { int i, j; double xi, amt, tEv; bool lag; };
+        // q: the (layer, i, j) entry of the delay blocks the arrival reads
+        struct cvArrival { int i, j; double xi, amt, tEv; bool lag; size_t q; };
         std::vector<cvArrival> arr;
         for (size_t d = 0; d < jumpRec.size(); ++d) {
           const cvJump &bd = jumpRec[d];
           if (bd.seq >= si || bd.seq <= stopSeq) continue;
-          for (int ii = 0; ii < nBase; ++ii) {
-            double tau = tau0[ii * nBase + bd.cmt], xi = bd.t + tau;
-            if (!(tau > 0.0) || xi > ti + cvB_teps(ti)) continue;
-            bool merged = false;
-            for (size_t q = 0; q < arr.size(); ++q)
-              if (arr[q].i == ii && arr[q].j == bd.cmt && arr[q].lag == bd.lag &&
-                  isSameTime(arr[q].xi, xi)) {
-                arr[q].amt += bd.dy;
-                merged = true;
-              }
-            if (!merged) arr.push_back({ii, bd.cmt, xi, bd.dy, bd.t, bd.lag});
-          }
+          for (int L = 0; L < nDlyL; ++L)
+            for (int ii = 0; ii < nBase; ++ii) {
+              size_t qd = (size_t)L * nBase * nBase + ii * nBase + bd.cmt;
+              double tau = tau0[qd], xi = bd.t + tau;
+              if (!(tau > 0.0) || xi > ti + cvB_teps(ti)) continue;
+              bool merged = false;
+              for (size_t q = 0; q < arr.size(); ++q)
+                if (arr[q].q == qd && arr[q].lag == bd.lag && isSameTime(arr[q].xi, xi)) {
+                  arr[q].amt += bd.dy;
+                  merged = true;
+                }
+              if (!merged) arr.push_back({ii, bd.cmt, xi, bd.dy, bd.t, bd.lag, qd});
+            }
         }
         std::vector<char> used(arr.size(), 0);
         std::vector<double> fs(4 * (size_t)eff);
@@ -1019,7 +1026,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             ind->delayTOff = (side == 0) ? -dlt : xhi - xi + dlt;
             calc_lhs(cSub, xi, A, ind->lhs);
             for (size_t g = 0; g < grp.size(); ++g)
-              lin[g] += 0.5 * ind->lhs[op->adjFxdOff + ii * nBase + arr[grp[g]].j] * arr[grp[g]].amt;
+              lin[g] += 0.5 * ind->lhs[op->adjFxdOff + arr[grp[g]].q] * arr[grp[g]].amt;
           }
           ind->delayTOff = 0.0;
           // a modeled dose lag moves the arrival too: d(xi)/dp = dtau/dp + dlag_j/dp
@@ -1050,7 +1057,7 @@ static int cvodesAdjSolveSubject(rx_solve *rx, rx_solving_options *op,
             double share = lin[g] + (jump - lsum) * w;
             cvB_lamAt(&bu, ar.xi, ls);
             double li = ls[ii];
-            const double *dt = &ind->lhs[op->adjDtauOff + (ii * nBase + ar.j) * np];
+            const double *dt = &ind->lhs[op->adjDtauOff + ar.q * np];
             for (int p = 0; p < np; ++p)
               out[sensOff + k * np + p] += -li * share * (dt[p] + dlagv[g * np + p]);
           }
