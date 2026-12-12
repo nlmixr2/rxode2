@@ -63,35 +63,10 @@
   kernels of the companions with their parameter-only terms hoisted
   (`rxode2AdjVjpKernelSet()`).  Pair-row bookkeeping for the pair quadratures is part of
   the driver.  No engine uses these yet; default solves are unchanged.
-- Continuous seeded adjoint engine (`.rxContAdj()`): a seeded solve of an adjoint
-  expansion runs the user's own solver and reverses its recorded accepted steps (dop853
-  dense output, liblsoda Nordsieck arrays, Hermite interpolation of the step points of any
-  other solver) with the continuous adjoint, one explicit backward march per interval;
-  the gradient equals the forward sensitivities to the solve's tolerance.  The backward
-  step size is controlled by the parameter quadrature (`quadErr = 1`; `0`: by the
-  costate), which keeps the backward near the forward's step count.  Models that read
-  the dose history (`tad()`, `tlast()`, ...) see each interval's own state, and the
-  Hermite history of solvers without dense output includes `df/dt`.  Off by default;
-  default solves are unchanged.
-- The continuous adjoint mirrors an LSODA forward per step: a decoupled explicit march over
-  the Adams runs and a linearly implicit ROS3P march (one LU per step) over the BDF runs, so
-  stiff liblsoda forwards are reversed by a stiff method (`decTol` of `.rxContAdj()`).
 - Seeded adjoint core, event jump records: the layout of what the forward pass records at
   a dosing event (states and model right-hand side just before and after it, infusion
   window parameters) and the forward tangent maps of a bolus and of an infusion window
   (`rk4sSJump`); no solve applies them yet.
-- Continuous seeded adjoint, pair terms: the continuous backward adds the pair quadratures
-  `W_a' H(lambda) W_b` of the slice directions as extra components of the one march, through
-  the full companion or, when the directions' states are the leading ones, through the
-  x-only pair companion and a compiled sandwich program (`.rxAdjointSeeded(pairs = )` under
-  `.rxContAdj(1)`), with the output terms and the K-set pair set.  A costate on rows
-  without a tangent gives NaN pair rows and keeps the gradient.
-- Continuous seeded adjoint, cover sets of one pass share one march: the sets of a K-set pass that do not
-  carry the pair terms are marched together (z = lambda columns and mu columns), so the history is evaluated
-  and the step controlled once per stage for all of them, and the vector-Jacobian-product companion can be
-  one kernel of a several-column text (`.rxAdjointExpand(vjpCols = )` returns `vjpKText`; kernel role
-  `leanK` of `.rxAdjointRegister()`) that shares the Jacobian factors between the columns.  One set is
-  marched as before (identical results); several agree with their own sweeps to the march's tolerance.
 - `.rxAdjointExpand()` gains `vjp`, `hvp`, `outputs` and `hess`: the
   vector-Jacobian-product companion of an adjoint expansion (`vjpText`) and
   its second-order block (Hessian- and Jacobian-vector products of the
@@ -580,11 +555,6 @@
   spend less per right-hand-side call.
 
 ## Bug fixes
-
-- A seeded continuous adjoint that cannot carry the registered pair directions of a subject (a tangent state that is itself
-  differentiated, as in a pair set over z = (x, S); a direction whose parameter moves the rates through the companion
-  output block; a costate on rows without a tangent) now says so with one `adjoint pair rows declined: ...` message.  The pair
-  rows were NaN and the gradient intact, silently.
 
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
   method (`ros4`, `ros6`, `ros43`, `ros54p`, `sdirk43`) when the model had no `df()/dy()` line.
