@@ -587,6 +587,13 @@
   of another record.  With `addlKeepsCov = FALSE` (the default) nothing changes:
   each dose and repeat reads the covariates interpolated at its own time from
   the records around it.
+- The chunked solve's up-front manifest check now opens an existing manifest
+  the way it is finally written (truncated), so an append-only (`chattr +a`)
+  manifest is refused before any chunk is solved; the manifest's contents
+  are left unchanged by the check (#2000).
+- `sigmaUpper` is now used as the upper truncation bound for in-model
+  `simeps()` redraws; it used to be filled from `sigmaLower`, so `simeps()`
+  truncated EPS to the wrong interval (#1865).
 - The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after and the infusion rates running then (`liblsodaadj` also adds the time derivative of a replace or multiply value whose `f()` reads a moving covariate). The one-step methods (`dop853s`, `ros4s`) now also include the change of `f()` with the lag when `f()` reads a covariate that moves in time, for a bolus, replace and multiply record.
 
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
@@ -1268,9 +1275,15 @@
   inline in another state's `d/dt()` now compiles; it failed with
   `'__DDtStateVar_0__' undeclared`.  This is the shape of the SAEM model
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
+- A model with more than 90 `mtime()` statements now fails to compile with
+  a clear error; it compiled and then solved wrongly or crashed R, since
+  `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
 
+- With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
+  and zero-dose rows the output hides now advance `newind`, so `newind` (and
+  any lhs that reads it) matches the full table and the solve (#1665).
 - A model with an initial condition (`x(0) <- ...`) and a compartment declared
   only by `cmt()` (a model with an observable endpoint, such as
   `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
