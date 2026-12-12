@@ -1425,21 +1425,71 @@
   )
 }
 
-#' alag() text of each compartment whose f() reads the time
+#' The names an f() expression reads that can move with the arrival time
+#'
+#' The time `t`, and every parameter that is not a sensitivity direction, a state,
+#' a `THETA[n]`/`ETA[n]` or an internal symbol: a parameter may be a covariate the
+#' data interpolate in time, which then moves with the arrival a modeled alag()
+#' moves.  A reserved name keeps its symengine name (`rx_SymPy_Res_E`).
+#' @param sym symbolic f() expression.
+#' @param exclude Symengine names of the directions and states.
+#' @return character vector of symengine names (`"t"` included when read).
+#' @noRd
+.rxEventSensFArriveSyms <- function(sym, exclude = character(0)) {
+  .fs <- setdiff(.rxEventSensFreeSyms(sym), exclude)
+  .fs[
+    .fs == "t" |
+      grepl("^rx_SymPy_Res_", .fs) |
+      !(grepl("^rx", .fs) | grepl("[", .fs, fixed = TRUE) | grepl("^(THETA|ETA)_[0-9]+_$", .fs))
+  ]
+}
+
+#' The model name of symengine name `x`, for the generated C names built on it
+#' @param x symengine names.
+#' @return the model names (`E` for `rx_SymPy_Res_E`).
+#' @noRd
+.rxEventSensModelName <- function(x) {
+  sub("^rx_SymPy_Res_", "", x)
+}
+
+#' An alag() expression with its parameters read as alag() reads them
+#'
+#' Inside the f() rows each parameter alag() reads that may be a covariate is
+#' renamed `rxEsAtDose_<name>`, which the generated code reads at the dose
+#' record, as getLag() does (codegen.c).
+#' @param l symbolic alag() expression.
+#' @param exclude Symbols that are directions or states.
+#' @return the expression with those parameters renamed.
+#' @noRd
+.rxEventSensLagAtDose <- function(l, exclude = character(0)) {
+  for (.v in setdiff(.rxEventSensFArriveSyms(l, exclude), "t")) {
+    l <- symengine::subs(
+      l,
+      symengine::Symbol(.v),
+      symengine::Symbol(paste0("rxEsAtDose_", .rxEventSensModelName(.v)))
+    )
+  }
+  l
+}
+
+#' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
 #' @param model Loaded symbolic model.
 #' @param nms Compartment names with both a modeled f() and alag().
+#' @param exclude Symbols that are directions or states.
 #' @return Named character vector of lag text, by compartment name.
 #' @noRd
-.rxEventSensFLagText <- function(model, nms) {
+.rxEventSensFLagText <- function(model, nms, exclude = character(0)) {
   .ret <- character(0)
   for (.nm in nms) {
     .fn <- paste0("rx_f_", .nm, "_")
     .ln <- paste0("rx_lag_", .nm, "_")
     if (
-      exists(.fn, envir = model) && exists(.ln, envir = model) && "t" %in% .rxEventSensFreeSyms(get(.fn, envir = model))
+      exists(.fn, envir = model) &&
+        exists(.ln, envir = model) &&
+        length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
-      .l <- get(.ln, envir = model)
+      .l <- .rxEventSensLagAtDose(get(.ln, envir = model), exclude)
       .ret[.nm] <- rxFromSE(.l)
     }
   }
@@ -1489,21 +1539,49 @@
   .cmtName <- function(cmt) map$states[match(cmt, map$stateCmt)]
   ## A bolus, data-duration infusion, replace or multiply reads f() at the
   ## moving arrival time t0 + alag(p); a data-rate infusion at the raw dose time.  Differentiate
-  ## f(t + rxEsFArrive*(alag - rxEsLagZero)) and set rxEsLagZero back to alag
+  ## f(t + D) with D = rxEsFArrive*(alag - rxEsLagZero) and set rxEsLagZero back to alag
   ## (.rxEventSensFLag()): the derivatives carry the chain rule through the
-  ## arrival time where rxEsFArrive is 1 (.rxEventSensCExpr())
-  .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)))
+  ## arrival time where rxEsFArrive is 1 (.rxEventSensCExpr()).  A parameter f()
+  ## reads may be a covariate interpolated in time: it moves with the arrival by
+  ## its Taylor series in D, sum over n of rxEsSlope<n>_v * D^n/n!, with the n-th
+  ## time derivatives at the arrival (_rxCovSlopeP(); 0 for a step covariate or
+  ## a parameter) up to the model's highest sensitivity order.  The alag() in D
+  ## reads its parameters as alag() does (rxEsAtDose_v)
+  .fExclude <- .rxSEres(c(.states, .params))
+  .fLag <- .rxEventSensFLagText(.model, intersect(.cmtName(map$fCmt), .cmtName(map$lagCmt)), .fExclude)
+  .fOrd <- if (!is.null(map$map3)) {
+    3L
+  } else if (!is.null(map$map2)) {
+    2L
+  } else {
+    1L
+  }
   .symOf <- function(symName, nm, kind) {
     .sym <- get(symName, envir = .model)
     if (kind != "f" || !(nm %in% names(.fLag))) {
       return(.sym)
     }
-    .l <- get(paste0("rx_lag_", nm, "_"), envir = .model)
-    symengine::subs(
-      .sym,
-      symengine::S("t"),
-      symengine::S("t") + symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
-    )
+    .l <- .rxEventSensLagAtDose(get(paste0("rx_lag_", nm, "_"), envir = .model), .fExclude)
+    .d <- symengine::S("rxEsFArrive") * (.l - symengine::S("rxEsLagZero"))
+    .syms <- .rxEventSensFArriveSyms(.sym, .fExclude)
+    # placeholders first, so no inserted expression is substituted again
+    .ph <- function(v) symengine::Symbol(paste0("rxEsPh_", .rxEventSensModelName(v)))
+    for (.v in .syms) {
+      .sym <- symengine::subs(.sym, symengine::Symbol(.v), .ph(.v))
+    }
+    for (.v in .syms) {
+      .to <- symengine::Symbol(.v)
+      if (.v == "t") {
+        .to <- .to + .d
+      } else {
+        for (.n in seq_len(.fOrd)) {
+          .sl <- symengine::Symbol(paste0("rxEsSlope", .n, "_", .rxEventSensModelName(.v)))
+          .to <- .to + .sl * .d^.n / factorial(.n)
+        }
+      }
+      .sym <- symengine::subs(.sym, .ph(.v), .to)
+    }
+    .sym
   }
   .build <- function(cmts, kind) {
     .rows <- list()
@@ -2321,11 +2399,15 @@
   expr <- gsub("\\brx__tls_([0-9]+)__", "_rxTlS(\\1)", expr, perl = TRUE)
   # 1 when the event being handled reads f() at its lagged arrival time
   # (EVIDF_NORMAL, EVIDF_INF_DUR, EVIDF_REPLACE, EVIDF_MULT); 0 for a data-rate
-  # infusion (f() at the raw dose time) and modeled rate()/dur()
-  # (.rxEventSensDerivs())
+  # infusion (f() at the raw dose time), a data-duration infusion of a record
+  # with doseAtRecord (f() at the record, getInfusionDurAmt()) and modeled
+  # rate()/dur() (.rxEventSensDerivs())
   expr <- gsub(
     "\\brxEsFArrive\\b",
-    "((_ind->whI == 0 || _ind->whI == 2 || _ind->whI == 4 || _ind->whI == 5) ? 1.0 : 0.0)",
+    paste0(
+      "((_ind->whI == 0 || _ind->whI == 4 || _ind->whI == 5 || ",
+      "(_ind->whI == 2 && !(_solveData->doseAtRecord && _ind->idx >= 0))) ? 1.0 : 0.0)"
+    ),
     expr,
     perl = TRUE
   )
