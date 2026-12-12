@@ -1162,6 +1162,11 @@
   compiled model (#2144).
 
 ### Sensitivities
+- The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`,
+  `dop853s+ros4s`, `rxSolveAdjointRk4()`) read a modeled `f()`'s parameter
+  derivative at each bolus, replace or multiply at the event's own time.  They
+  read it at the start of the subject's solve, so an `f()` reading `t` gave a
+  wrong gradient for a dose after time 0 (#2265).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
