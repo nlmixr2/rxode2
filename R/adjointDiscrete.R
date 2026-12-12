@@ -2635,8 +2635,22 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   # a time- or dose-relative function (tad0(), dosenum(), lag(), ...) reads the
   # clock or other records, so it counts as reading time
   .timeFuns <- c(.rxToSEDualVarFunction, "lag", "lead", "diff", "lag0", "lead0", "diff0", "first", "last")
+  # a subscripted parameter such as ETA[4] is the model parameter "ETA[4]", not
+  # the unknown name ETA
+  .names <- function(.x) {
+    if (is.name(.x)) {
+      return(if (nzchar(as.character(.x))) as.character(.x) else character(0))
+    }
+    if (!is.call(.x)) {
+      return(character(0))
+    }
+    if (identical(.x[[1L]], as.name("[")) && length(.x) == 3L && is.name(.x[[2L]]) && is.numeric(.x[[3L]])) {
+      return(sprintf("%s[%d]", as.character(.x[[2L]]), as.integer(.x[[3L]])))
+    }
+    unlist(lapply(as.list(.x)[-1L], .names), use.names = FALSE)
+  }
   .vars <- function(.x) {
-    c(all.vars(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
+    c(.names(.x), if (any(all.names(.x) %in% .timeFuns)) "t")
   }
   .def <- new.env(parent = emptyenv()) # name -> variables it reads
   .roots <- list(dur = character(0), rate = character(0))
@@ -2713,26 +2727,24 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   )
 }
 
-#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
-#'
-#' Called for an expanded adjoint model solved with an adjoint method.
+#' The modeled kinds a solve re-reads that can change during an infusion
 #'
 #' @param object the model
 #' @param events the event data
 #' @param ctl the solving control
-#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
-#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
-#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @return the kinds (`"dur"`, `"rate"`) the data request, the solve re-reads
+#'   (`durAtDoseTime = FALSE` / `rateAtDoseTime = FALSE`) and whose value can
+#'   change during an infusion; `character(0)` for none
 #' @noRd
 #' @author Matthew L. Fidler
-.rxAdjointAssertReread <- function(object, events, ctl) {
+.rxRereadBadKinds <- function(object, events, ctl) {
   # all = TRUE keeps the covariates an imported event table hides but solves with
   .evDf <- tryCatch(
     if (inherits(events, "rxEt")) as.data.frame(events, all = TRUE) else as.data.frame(events),
     error = function(e) NULL
   )
   if (is.null(.evDf)) {
-    return(invisible(NULL))
+    return(character(0))
   }
   # event columns are matched without case, as etTrans() does
   .col <- function(.nm, .def) {
@@ -2754,9 +2766,25 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
     if (!isTRUE(ctl$rateAtDoseTime) && any(.dose & .rate == -1)) "rate"
   )
   if (length(.kinds) == 0L) {
-    return(invisible(NULL))
+    return(character(0))
   }
-  .bad <- .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+  .rxAdjointRereadKinds(rxModelVars(object), .evDf, .kinds)
+}
+
+#' Refuse an adjoint solve of a modeled dur()/rate() that the solve re-reads
+#'
+#' Called for an expanded adjoint model solved with an adjoint method.
+#'
+#' @param object the model
+#' @param events the event data
+#' @param ctl the solving control
+#' @return `NULL`, or an error when a modeled `dur()`/`rate()` that can change
+#'   during an infusion is re-read (`durAtDoseTime = FALSE` /
+#'   `rateAtDoseTime = FALSE`) for a dose of the data
+#' @noRd
+#' @author Matthew L. Fidler
+.rxAdjointAssertReread <- function(object, events, ctl) {
+  .bad <- .rxRereadBadKinds(object, events, ctl)
   if (length(.bad) > 0L) {
     stop(
       sprintf(
@@ -2764,9 +2792,8 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
           "adjoint sensitivities do not support a modeled %s() that can change during ",
           "an infusion (it reads time, a state, newind, a covariate or a statement ",
           "that does) while %s re-reads it at each data record, as the ",
-          "adjoint reads it at the dose; set %s, or for forward sensitivities ",
-          "build the model with rxode2(model, calcSens = <parameters>) and solve it ",
-          "with a non-adjoint method"
+          "adjoint reads it at the dose; set %s (forward sensitivities also keep ",
+          "it at the dose, see rxControl())"
         ),
         paste(.bad, collapse = "() and "),
         paste0(.bad, "AtDoseTime = FALSE", collapse = " and "),

@@ -560,6 +560,14 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsSsLagF,
+   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
+   "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
+   "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
+  {rxExtErrEsRecF,
+   "second- and third-order forward sensitivities of an infusion with a duration from the data, "
+   "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
+   "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
 };
@@ -1281,15 +1289,20 @@ static inline int esSSRegReserve(int np) {
   return 1;
 }
 
-// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
-static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+// Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
+static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                             double *yp, double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   for (int p = 0; p < np; p++) dFr[p] = 0.0;
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, xout, yp, fb);
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, fb);
+  }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
   return 1;
 }
@@ -1306,8 +1319,10 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   if (!esSSRegReserve(np)) return;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
-  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
-  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
+  double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -5179,8 +5194,36 @@ static void handleSSDelay(int *neq,
 // (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
-  *rateOn = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp);
-  *rateOff = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp);
+  ssFAtLag atLag(ind);
+  *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
+  *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+}
+
+// Names the stop record the start of a lagged steady-state infusion files its rate
+// under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
+// the lag its f() is read later than the dose record (ind->ssFOff), as for a
+// lagged dose outside steady state
+struct infDurOnKeyScope {
+  rx_solving_options_ind *ind;
+  infDurOnKeyScope(rx_solving_options_ind *i, bool lagged, int stopIdx) : ind(i) {
+    ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
+      ind->ix[stopIdx] + 1 : 0;
+    ind->ssFOff = 0.0;
+  }
+  // the lag is known: read f() at the lagged start, also for the rates of the extra doses
+  void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
+  ~infDurOnKeyScope() {
+    ind->infDurOnKey = 0;
+    ind->ssFOff = 0.0;
+  }
+};
+
+void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
+                           double *rateOn, double *rateOff) {
+  // doseAtRecord reads f() at the dose record itself: no lag is added to its time
+  if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
+  ind->ssFOff = lagTime;
+  ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -5575,6 +5618,9 @@ void handleSS(int *neq,
       }
     }
     // REprintf("rateOn: %f rateOff: %f; dur: %f dur2: %f\n", rateOn, rateOff, dur, dur2);
+    // the lagged part starts at the trigger record, which has no mate (its evid
+    // differs from its stop's): its starts file their rate under the stop handled
+    infDurOnKeyScope durKey(ind, isSsLag, ei);
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
@@ -5593,6 +5639,7 @@ void handleSS(int *neq,
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset
     cancelRunningInfusionStops(ind, rx, op, *i, neq[0], -1);

@@ -566,6 +566,66 @@
 
 ## Bug fixes
 
+- Forward event sensitivities now follow a modeled `f()` through a modeled `alag()` when
+  `f()` reads a covariate that is interpolated linearly: the lag moves the arrival time, and
+  with it the covariate value `f()` reads, so the lag column carries the covariate's slope.
+  An explicit `t` in `f()` was already handled; a step covariate (`locf`, `nocb`) has no such
+  term.  The slope enters the generated derivatives of `f()` at every order (`calcSens`, `calcSens2`,
+  `calcSens3`); a spline or pchip covariate, whose second derivative in time is not carried, is refused
+  with a solve error at second and third order.
+  The sensitivities of a modeled `rate()` or `dur()` kept at the dose read the
+  covariates of the dose record when the infusion stops (a `nocb` covariate read the stop
+  record's own value), as the start does, so they match finite differences of a solve with
+  `rateAtDoseTime = TRUE` / `durAtDoseTime = TRUE`; what `rate()`/`dur()` reads from `t` is read
+  at the dose record too (next entry).
+- Forward event sensitivities of a modeled `rate()`, `dur()` and `alag()` that read `t` now read it at
+  the data time of the dose record, where the solve reads it, and not at the time the infusion starts
+  after a lag or stops (`dur(depot) = exp(td + t/10)` was 42 % off).  This holds at the start of a lagged
+  infusion, at its stop and at first, second and third order.
+- A bolus with a modeled `alag()` that reads `t` (`alag(depot) = exp(tl + c*t/10)`): the forward event
+  sensitivities read `t` at the dose record, as the solve does, not at the arrival time, also inside the
+  `alag()` of the `f()` rows (the lag columns were 22 % to 105 % off).  First, second and third order.
+- An `addl` repeat with a modeled `f()` and an `alag()` that reads a `nocb` covariate: the `f()` rows of the
+  forward event sensitivities read that covariate at the dose the repeat repeats, as `alag()` does
+  (`f(depot) = exp(tf + b*t/10)` was 27 % off in the lag columns).
+- Forward event sensitivities of a modeled `rate()`/`dur()` dose pushed from the model with `evid_()`
+  read `f()`, `rate()`, `dur()` and `alag()` at the pushed dose (`f(t)` was off by a factor of 19).  A
+  steady-state modeled `rate()`/`dur()` infusion, which the solve re-expresses as pushed fixed-rate
+  records, reads `f()`, `rate()` and `dur()` as the dose did, not at the time or record of each window,
+  at first and second order.
+- A solve of a model with forward event sensitivities keeps a modeled `rate()`/`dur()` at the value
+  read at the dose, while the same model solved without them re-reads it at each data record
+  (`rateAtDoseTime = FALSE`, `durAtDoseTime = FALSE`, the defaults), so the states differ when the
+  value can change during an infusion.  The adjoint's error message no longer suggests forward
+  sensitivities as the way around it, and the sensitivities are those of the solve with
+  `rateAtDoseTime = TRUE` / `durAtDoseTime = TRUE`.  A subscripted parameter such
+  as `ETA[4]` in `dur()` no longer counts as a name `rxSolve()` cannot classify (a false positive).
+- Forward event sensitivities of a modeled `f()` now read the covariates the way
+  `f()` itself does, at the time the dose arrives.  With a modeled `alag()` and a
+  covariate that changes between the dose record and the arrival
+  (`f(depot) <- exp(tf + b*WT)`), the derivative of the bioavailability used the
+  record's covariate value, so the sensitivities with respect to the parameters of
+  `f()` were off by the ratio of the two values.  The second- and third-order
+  sensitivities (`calcSens2`, `calcSens3`) read them the same way; the rows of an
+  `alag()` that reads a covariate keep the dose record's.
+- A steady-state (`ss = 1` or `2`) infusion with a duration from the data (`dur` column) into a compartment with a modeled `alag()` and an `f()` that reads `t` now stops with the rate it started with: the stop of the lagged part of the steady-state solve read `f()` at its own time, so a rate stayed on (a negative `central` of about -1e5, no steady state).
+- A steady-state infusion (`ss = 1` or `2`, `rate = -1` or `-2`, or a fixed rate or duration) into a compartment with a modeled `alag()` no longer crashes R ("segfault from C stack overflow") when `eventSens` is active and the model reads a covariate that changes over time.  Reading that covariate at a record pushed by the steady state evaluated `alag()` again, which read the covariate again, without end.  The pushed record's own time is now used.
+- Forward event sensitivities of a modeled `f()` now read the covariates the way
+  `f()` itself does for each kind of dose, with or without `addlKeepsCov` and
+  `doseAtRecord`, for the dose and its `addl` repeats: a bolus or a data-duration
+  infusion at its arrival, a data-rate infusion and a modeled `rate()`/`dur()` at
+  the dose record.  With a modeled `alag()` and a changing covariate
+  (`f(depot) <- exp(tf + b*WT)`) they used the record's value where the solve used
+  the arrival's, or the reverse, so the sensitivities with respect to the
+  parameters of `f()` were off by the ratio of the two `f()` values.  A covariate
+  interpolated in time (`linear`, `spline`, `pchip`) also moves with the arrival:
+  the lag column now carries its slope there, at first, second and third order
+  (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
+  record's in every table.
+- With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
+  `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
+  reads the covariates of the dose record, as a bolus does; it read those at the repeat's own time, or for
+  a lagged modeled infusion those of another record.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents

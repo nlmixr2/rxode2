@@ -567,6 +567,8 @@ struct rx_solving_options_ind_s {
   double *infDurOn;
   int     infDurOnCap; /* allocated doubles in infDurOn */
   int     infDurOnN;   /* entries in use */
+  int     infDurOnKey; /* 1 + the stop record pushInfDurOn() files under (0 = the dose's own mate) */
+  double  ssFOff;      /* handleSS(): how much later than the record f() of a lagged ss infusion is read (its lag) */
   // 1 + the sorted position of the record whose covariates a time-based
   // covariate update reads, whatever time it is at (0 = match by time):
   // getAmtAtRecord() reads f() at a record's data time with its covariates.
@@ -592,6 +594,10 @@ struct rx_solving_options_ind_s {
   // of the dose record it repeats, whose covariates a nocb covariate is read
   // at; 0 otherwise.
   int    lagParent;
+  // While the event sensitivities read a derivative of f(): 1 + the data
+  // record whose f() the solve read with getAmtAtRecord() (a fixed-rate
+  // infusion's start, for its stop); 0 otherwise (_rxEsFAtRec())
+  int    esFRec;
   // Values of the model lines computed once per subject (#1726): the solving
   // thread's slice of gsolve, set with the other per-thread pointers; NULL when
   // the model has none.  subjConstN doubles.

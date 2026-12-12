@@ -2466,6 +2466,8 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->infDurOn = NULL;
   ind->infDurOnCap = 0;
   ind->infDurOnN = 0;
+  ind->infDurOnKey = 0;
+  ind->ssFOff = 0.0;
   free(ind->esTlS);
   ind->esTlS = NULL;
   ind->esTlSCap = 0;
