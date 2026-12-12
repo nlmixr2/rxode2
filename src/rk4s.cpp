@@ -10249,7 +10249,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           if ((_wh0 == EVID0_SS20 && _whI != 0) || (_wh0 == EVID0_SS0 && rec.nStep() != 0 && _whI != 0)) {
             // an ss = 2 dose or an interior ss infusion into a compartment with a modeled alag(): the record's state is the periodic one
             // before the dose; only a ss bolus records that period map here, so stop instead of a wrong gradient
-            rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
+            rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+            op->badSolve = 1;
           }
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
@@ -10563,7 +10565,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         }
         if (ssInfRate2 != 0.0 || ssInfDur <= 0.0 || ssInfDur >= ii - eps || ssInfCmt < 0 || ssInfCmt >= nB || _adjSSinfModeled != 0 || fMoves) {
           // overlapping with itself, a modeled rate()/dur() or F: no term yet
-          rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; ssActive = false;
+          rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
+#pragma omp atomic write
+          op->badSolve = 1;
         } else {
           double tS = lag + ssInfDur; bool wrap = tS > ii - eps; if (wrap) tS -= ii; if (tS < eps) tS = 0.0;
           std::vector<std::pair<double, double> > evs;           // (time in the period, rate change)
@@ -10621,7 +10625,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       // a lagged period must close on the record's state: a mismatch means the recorded map is not the solve's own
       double dmax = 0.0, sc = 1e-300;
       for (int j = 0; j < op->adjNbase; ++j) { dmax = std::max(dmax, fabs(ytmp[j] - ssTrough[j])); sc = std::max(sc, fabs(ssTrough[j])); }
-      if (dmax > 1e-3 * sc) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; ssActive = false; }
+      if (dmax > 1e-3 * sc) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1; ssActive = false;
+#pragma omp atomic write
+        op->badSolve = 1; }
     }
   } else {
     ssActive = false;
@@ -10641,7 +10647,9 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
       if (ss2Evs[_z].kind == 1) {
         rk4sRecordSs1Period(ind, op, c_dydt, neq, Tss, nAll, ss2Evs[_z]);
         // a lagged bolus whose period does not close on itself has no periodic state to differentiate: refused
-        if (!ss2Evs[_z].closed) { rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1; }
+        if (!ss2Evs[_z].closed) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+          op->badSolve = 1; }
       }
 
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
