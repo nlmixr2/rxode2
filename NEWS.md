@@ -567,11 +567,11 @@
 ## Bug fixes
 
 - `rxSymInvCholCreate()$theta.diag` now marks the diagonal elements of
-  `chol(Omega^-1)` in the order of `$theta` (upper triangle by column), also for
-  a full block of 3 or more etas, a block with an internal zero and a
-  `diag.xform` of `"log"` or `"identity"` (or more than 12 etas), which stopped
-  with an error.  Before, a full block of 3 or more flagged the wrong thetas, so
-  callers that use it for bounds of the omega parameters bounded the wrong ones.
+  `chol(Omega^-1)` in the order of `$theta` (upper triangle by column).  Before,
+  an Omega that is a single full block of 3 or more etas flagged the wrong
+  thetas, so callers that use it for bounds of the omega parameters bounded the
+  wrong ones; with a `diag.xform` of `"log"` or `"identity"` (or more than 12
+  etas) it stopped with an error.
 - Forward event sensitivities of a modeled `f()` now read the covariates the way
   `f()` itself does for each kind of dose, with or without `addlKeepsCov` and
   `doseAtRecord`, for the dose and its `addl` repeats: a bolus or a data-duration

@@ -120,7 +120,7 @@ test_that("theta.diag flags the diagonal thetas of chol(Omega^-1)", {
     expect_equal(sum(td), nrow(m))
     expect_equal(th[td], .d, tolerance = 1e-8)
   }
-  set.seed(209)
+  withr::local_seed(209)
   .spd <- function(n) {
     x <- matrix(rnorm(n * n), n)
     crossprod(x) / n + diag(n)
@@ -133,9 +133,15 @@ test_that("theta.diag flags the diagonal thetas of chol(Omega^-1)", {
   ## a zero inside a block is not a parameter
   r <- rxSymInvCholCreate(matrix(c(1, 0.1, 0.1, 0.1, 1, 0, 0.1, 0, 1), 3, 3), create.env = FALSE)
   expect_equal(r$fn(NULL, NULL), c(TRUE, FALSE, TRUE, FALSE, TRUE))
+  ## a SAME block has no thetas of its own, so no flags either
+  m <- .spd(3)
+  r <- rxSymInvCholCreate(lotri::lotriMat(list(m, m)), same = c(0L, 0L, 0L, 1L, 2L, 3L))
+  expect_equal(r$theta.diag, c(TRUE, FALSE, TRUE, FALSE, FALSE, TRUE))
+  expect_equal(r$theta[r$theta.diag], sqrt(diag(chol(solve(m)))), tolerance = 1e-8)
   skip_on_cran()
   skip_if_not_installed("symengine")
   skip_if_not_installed("inline")
   .chk(.spd(3), "log")
   .chk(.spd(4), "identity")
+  .chk(lotri::lotriMat(list(.spd(2), .spd(1))), "log")
 })
