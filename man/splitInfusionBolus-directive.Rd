@@ -15,7 +15,8 @@ to scale the split.
 A plain bolus record is split so the FIRST target compartment
 receives a modeled infusion start/stop pair (it must declare a
 modeled \code{dur()} or \code{rate()} property, otherwise its copies stay
-boluses) while every other target receives a bolus copy. Use
+boluses, with a warning) while every other target receives a bolus
+copy (with a warning when it declares \code{dur()}/\code{rate()}). Use
 \code{\link[=splitBolusInfusion]{splitBolusInfusion()}} to give the LAST target the infusion instead.
 This feeds one bolus dose record into both an infusion path and a
 bolus path (Monolix-style double absorption with mixed zero- and
