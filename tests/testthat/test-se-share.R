@@ -1,0 +1,84 @@
+rxTest({
+  # .rxSeShare() writes symengine expressions with their sub-expressions shared (each distinct node once, as a
+  # temporary).  The values must be those of the expressions written one by one.
+  .ev <- function(defs, text, env) {
+    .e <- list2env(c(env, list(Rx_pow_di = function(a, b) a^b, Rx_pow = function(a, b) a^b, M_E = exp(1), M_PI = pi)))
+    for (.l in defs) {
+      .p <- regmatches(.l, regexpr("[~=]", .l), invert = TRUE)[[1]]
+      assign(.p[1], eval(parse(text = .p[2]), .e), .e)
+    }
+    vapply(text, function(.t) eval(parse(text = .t), .e), 0)
+  }
+
+  test_that("shared text has the values of the expressions, also where symengine's hashes collide", {
+    # exp(phi - 3 tv) and exp(2 phi - 4 tv) have the same symengine hash: equality, not the hash, identifies a node
+    .a <- symengine::S("exp(phi - 3*tv)")
+    .b <- symengine::S("exp(2*phi - 4*tv)")
+    expect_false(isTRUE(.a == .b))
+    .L <- symengine::S(rxToSE(
+      "-0.5*((yob - central/exp(tv))^2/(exp(phi)*(central/exp(tv))^2 + 0.3) + log(exp(phi)*(central/exp(tv))^2 + 0.3))"
+    ))
+    .es <- list(
+      .a + .b * .a + symengine::S("pi") * .b,
+      symengine::D(symengine::D(.L, "central"), "phi"),
+      symengine::D(symengine::D(.L, "tv"), "phi")
+    )
+    .sh <- .rxSeShare(.es)
+    .env <- list(central = 7.7, tv = 1.4, phi = 0.3, yob = 2.2)
+    .got <- .ev(.sh$defs, .sh$text, .env)
+    .ref <- vapply(
+      .es,
+      function(.e) {
+        eval(
+          parse(text = rxFromSE(.e)),
+          list2env(c(.env, list(Rx_pow_di = function(a, b) a^b, Rx_pow = function(a, b) a^b, M_PI = pi)))
+        )
+      },
+      0
+    )
+    expect_equal(unname(.got), .ref, tolerance = 1e-13)
+    expect_true(length(.sh$defs) > 0L)
+  })
+
+  test_that(".rxSens(share = TRUE) writes the same sensitivities with shared temporaries", {
+    .m <- paste(
+      "d/dt(depot) = -ka * depot",
+      "d/dt(center) = ka * depot - vm * center / (km + center / v) / v",
+      sep = "\n"
+    )
+    .vars <- c("ka", "vm", "km")
+    .mk <- function(share) {
+      .model <- rxode2::rxS(rxode2::rxGetModel(.m), TRUE, promoteLinSens = FALSE)
+      .st <- rxode2::rxStateOde(.model)
+      invisible(rxode2::.rxJacobian(.model, c(.st, .vars)))
+      .s1 <- rxode2::.rxSens(.model, .vars, share = share)
+      .s2 <- rxode2::.rxSens(.model, .vars, .vars, share = share)
+      .s3 <- rxode2::.rxSens(.model, .vars, .vars, .vars, share = share)
+      list(s = list(.s1, .s2, .s3), txt = paste(c(.m, .s1, .s2, .s3), collapse = "\n"))
+    }
+    .old <- .mk(FALSE)
+    .new <- .mk(TRUE)
+    # same lines, same names; the temporaries sit in the first line of each block
+    expect_equal(lengths(.new$s), lengths(.old$s))
+    expect_equal(lapply(.new$s, names), lapply(.old$s, names))
+    expect_true(all(vapply(.new$s, function(.x) startsWith(.x[[1L]], "rx_expr_s"), NA)))
+    expect_false(any(grepl("rx_expr_s", unlist(.old$s), fixed = TRUE)))
+    # the three blocks use their own temporary names
+    expect_false(
+      anyDuplicated(unlist(regmatches(.new$txt, gregexpr("rx_expr_s[0-9]_[0-9]+__(?=~)", .new$txt, perl = TRUE)))) > 0L
+    )
+    .ev <- rxode2::et(amt = 100, cmt = "depot") |> rxode2::et(seq(0.25, 12, by = 0.25))
+    .p <- c(ka = 1.1, vm = 8, km = 2.5, v = 20)
+    .sol <- function(.t) {
+      as.data.frame(rxode2::rxSolve(rxode2::rxode2(.t), params = .p, .ev, atol = 1e-12, rtol = 1e-12))
+    }
+    .a <- .sol(.old$txt)
+    .b <- .sol(.new$txt)
+    expect_equal(names(.a), names(.b))
+    .cols <- grep("^rx__sens_", names(.a), value = TRUE)
+    expect_gt(length(.cols), 50L)
+    for (.c in .cols) {
+      expect_lt(max(abs(.a[[.c]] - .b[[.c]]) / (abs(.a[[.c]]) + 1e-8)), 1e-8)
+    }
+  })
+})
