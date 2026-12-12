@@ -566,6 +566,7 @@
 
 ## Bug fixes
 
+- The forward event sensitivities (`eventSens = "jump"`, first, second and third order) of a compartment with a modeled `alag()` now follow the compartment's turn-off and turn-on records.  `getLag()` moves a turn-off (`evid = 2`, negative `cmt`) and a turn-on (`evid = 2`, positive `cmt`) with the lag like a dose, but the sensitivities with respect to a parameter of the lag held them at their data time: the sensitivity of the other compartments missed the jump `f(x-) - f(x+)` times the lag derivative (a miss of 2 on a value of 11 in a one-compartment oral model).  The same jump is now added for a dose that lands in a compartment that is off.  Fits that put an eta or a theta in the lag of a compartment they turn off (FOCEi inner and `fast = TRUE` outer gradient) were affected.  The solve itself is unchanged.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
