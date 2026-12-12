@@ -5609,6 +5609,8 @@ void handleSS(int *neq,
     if (!rx->ss2cancelAllPending && doSS2) {
     } else {
       cancelPendingDoses(ind, neq[1]);
+      // and the lagged doses of earlier records still to arrive (#1588)
+      cancelPendingPriorDoses(ind, rx, op, *i, neq[0]);
     }
     ind->cacheME=0;
     // Reset LHS to NA
