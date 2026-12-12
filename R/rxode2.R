@@ -2502,6 +2502,7 @@ rxCompile.rxModelVars <- function(
           -1 &&
         is.loaded(.modVars)
     ) {
+      .rxBandDropDll(.cDllFile)
       try(dyn.unload(.cDllFile), silent = TRUE)
       unlink(.cFile)
       .tmp <- try(unlink(.cDllFile), silent = TRUE)
@@ -2757,6 +2758,7 @@ rxCompile.rxModelVars <- function(
         }
         cat(.extraCtxt)
         sink()
+        .rxBandDropDll(.cDllFile)
         try(dyn.unload(.cDllFile), silent = TRUE)
         try(unlink(.cDllFile))
         .cmd <- file.path(R.home("bin"), "R")
