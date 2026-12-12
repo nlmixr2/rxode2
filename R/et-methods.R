@@ -56,13 +56,14 @@
   if (!is.null(strt.time)) {
     start.time <- strt.time
   }
+  .addl <- .etNbrDosesAddl(nbr.doses)
   .et <- structure(list(env = env), class = "rxEt")
   .args <- list(
     x = .et,
     amt = dose,
     time = start.time,
-    ii = if (nbr.doses > 1L) dosing.interval else 0.0,
-    addl = as.integer(nbr.doses) - 1L,
+    ii = if (.addl > 0L) dosing.interval else 0.0,
+    addl = .addl,
     addSampling = do.sampling
   )
   if (!is.null(rate)) {

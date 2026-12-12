@@ -37,27 +37,27 @@ rxSolve(
   method = c("liblsoda", "lsoda", "dop853", "indLin", "f78", "rk4", "ck54", "ab", "abm",
     "dop5", "bs", "ros4", "iem", "sem", "sb3a", "sb3am4", "vv", "mm", "em", "cvode",
     "trapz", "ssp3", "f32", "rk43", "dop54", "vern65", "vern76", "dop87", "vern98",
-    "ros43", "ros6", "ros54p", "gpuT54", "gpuVern76", "gpuRos54p",
-    "gpuT54+gpuRos54p", "gpuVern76+gpuRos54p", "backwardEuler", "gauss6", "iiic6",
-    "radauiia5", "geng5", "sdirk43", "euler", "midpoint", "heun", "ssp22", "rk3",
-    "ssp53", "s4", "r4", "ls44", "ls54", "ssp54", 
-     "s5", "rk5", "c5", "l5", "lk5a",
-    "lk5b", "b6", "s7", "s8_10", "cv8", "s8_12", "s10", "z10", "o10", "h10", "dp54",
-    "v65e", "v76e", "dp87", "v98e", "ssp33", "bs32", "ssp43", "f45", "t54", "s54",
-    "pp54", "pp54b", "bs54", "ss54", "dp65", "c65", "tp64", "v65r", "v65", "dverk65",
-    "tf65", "tp75", "tmy7", "tmy7s", "v76r", "ss76", "v78", "dverk78", "dp85", "tp86",
-    "v87e", "v87r", "ev87", "k87", "f89", "v89", "t98a", "v98r", "s98", "f108", "c108",
-    "b109", "s1110a", "f1210", "o129", "f1412", "lsode", "bdf", 
-     "rk4s", "eulers",
-    "midpoints", "heuns", "dop5s", "dop853s", "ck54s", "bs32s", "vern65s", "vern76s",
-    "dop87s", "f78s", "ros4s", "radauiia5s", "backwardEulers", "gauss6s", "sdirk43s",
-    "iiic6s", "ros43s", "ros6s", "geng5s", "rk3s", "rk43s", "cvodesadj", "liblsodaadj",
-    "abs", "dop54s", "dp54s", "vern98s", "f45s", "t54s", "pp54s", "pp54bs", "bs54s",
-    "ss54s", "dp65s", "c65s", "tp64s", "v65rs", "dverk65s", "tf65s", "tp75s", "tmy7sadj",
-    "tmy7adj", "v76rs", "ss76s", "v78s", "dverk78s", "dp85s", "tp86s", 
-     "v87es",
-    "v87rs", "ev87s", "k87s", "v89s", "t98as", "v98rs", "s98s", "c108s", "b109s",
-    "s1110as", "o129s"),
+    "ros43", "ros6", "ros54p", "gpuT54", "gpuVern76", "gpuRos54p", "gpuT54+gpuRos54p",
+    "gpuVern76+gpuRos54p", "backwardEuler", "gauss6", "iiic6", "radauiia5", "geng5",
+    "sdirk43", "euler", "midpoint", "heun", "ssp22", "rk3", "ssp53", "s4", "r4", "ls44",
+    "ls54", "ssp54", 
+     "s5", "rk5", "c5", "l5", "lk5a", "lk5b", "b6", "s7", "s8_10",
+    "cv8", "s8_12", "s10", "z10", "o10", "h10", "dp54", "v65e", "v76e", "dp87", "v98e",
+    "ssp33", "bs32", "ssp43", "f45", "t54", "s54", "pp54", "pp54b", "bs54", "ss54",
+    "dp65", "c65", "tp64", "v65r", "v65", "dverk65", "tf65", "tp75", "tmy7", "tmy7s",
+    "v76r", "ss76", "v78", "dverk78", "dp85", "tp86", "v87e", "v87r", "ev87", "k87",
+    "f89", "v89", "t98a", "v98r", "s98", "f108", "c108", "b109", "s1110a", "f1210",
+    "o129", "f1412", "lsode", "bdf", 
+     "rk4s", "eulers", "midpoints", "heuns",
+    "dop5s", "dop853s", "ck54s", "bs32s", "vern65s", "vern76s", "dop87s", "f78s",
+    "ros4s", "radauiia5s", "backwardEulers", "gauss6s", "sdirk43s", "iiic6s", "ros43s",
+    "ros6s", "geng5s", "rk3s", "rk43s", "cvodesadj", "liblsodaadj", "abs", "dop54s",
+    "dp54s", "vern98s", "f45s", "t54s", "pp54s", "pp54bs", "bs54s", "ss54s", "dp65s",
+    "c65s", "tp64s", "v65rs", "dverk65s", "tf65s", "tp75s", "tmy7sadj", "tmy7adj",
+    "v76rs", "ss76s", "v78s", "dverk78s", "dp85s", "tp86s", 
+     "v87es", "v87rs",
+    "ev87s", "k87s", "v89s", "t98as", "v98rs", "s98s", "c108s", "b109s", "s1110as",
+    "o129s"),
   sigdig = NULL,
   atol = 1e-08,
   rtol = 1e-06,
@@ -223,6 +223,7 @@ rxSolve(
   priorSigmaEl = NULL,
   compileCores = NULL,
   lsodaSensBlock = FALSE,
+  band = "auto",
   envir = parent.frame()
 )
 
@@ -883,24 +884,6 @@ like NONMEM.}
 
 \item{cores}{Number of cores used in parallel ODE solving.  This
 is equivalent to calling \code{\link[=setRxThreads]{setRxThreads()}}}
-
-\item{compileCores}{Number of cores a caller that compiles models in
-the background (a nlmixr2est fit's setup) gives those compiles; at most
-\code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
-so the solving and compiling cores can be set separately.}
-
-\item{lsodaSensBlock}{When \code{TRUE}, \code{method = "liblsoda"} solves a
-forward-sensitivity model (states \verb{rx__sens_<state>_BY_<par>__}, from
-\code{calcSens} or \code{calcSens2}) with a block iteration matrix: only the
-\code{n} x \code{n} Jacobian of the original states is differenced and factored,
-and each sensitivity block is solved with it (the diagonal block of
-every sensitivity block is that matrix; the couplings between blocks
-are dropped from the Newton matrix, not from the right-hand side).  The
-solution is the same within the solver tolerance.  It needs far fewer
-right-hand side calls and a smaller factorization for models with many
-sensitivities, at the price of more corrector work (more steps on small
-stiff systems).  Models that are not in the sensitivity layout, and the
-other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
 
 \item{covsInterpolation}{specifies the interpolation method for
 time-varying covariates. When solving ODEs it often samples
@@ -1821,11 +1804,12 @@ Available choices and when to use them:
 \item \code{"dense"} (default) -- Direct LU factorization of the full Jacobian.
 Best for small to medium systems (typically fewer than ~50 compartments).
 Requires \code{O(n^2)} storage and \code{O(n^3)} work per Newton iteration.
-\item \code{"band"} -- Banded LU factorization, with the bandwidth taken from
-which states each \code{d/dt()} depends on (through the model's
-assignments).  Suited to method-of-lines PDE models (see \code{rxPde()}),
-whose Jacobian is banded; falls back to \code{"dense"} when the band is as
-wide as the system.
+\item \code{"band"} -- Banded LU factorization, with the bandwidth from \code{band}
+(by default taken from which states each \code{d/dt()} depends on, and
+used whenever it is narrower than the system).  Suited to
+method-of-lines PDE models (see \code{rxPde()}), whose Jacobian is banded;
+falls back to \code{"dense"} when the band is as wide as the system.  With
+\code{"dense"} the band is still used when \code{band} selects it.
 \item \code{"gmres"} -- Generalized Minimal Residual iterative Krylov solver.
 Avoids explicit Jacobian formation, making it practical for large stiff
 systems (tens to hundreds of compartments) where LU factorization would
@@ -2048,6 +2032,33 @@ of a joint prior; not meant to be set directly -- use
 \item{priorSigmaEl}{Internal.  Which \code{thetaMat} columns are sigma elements
 of a joint prior; not meant to be set directly -- use
 \code{sigmaSeparation="tnpri"}.}
+
+\item{compileCores}{Number of cores a caller that compiles models in
+the background (a nlmixr2est fit's setup) gives those compiles; at most
+\code{min(3, compileCores)} build at once.  \code{NULL} (default) follows \code{cores},
+so the solving and compiling cores can be set separately.}
+
+\item{lsodaSensBlock}{When \code{TRUE}, \code{method = "liblsoda"} solves a
+forward-sensitivity model (states \verb{rx__sens_<state>_BY_<par>__}, from
+\code{calcSens} or \code{calcSens2}) with a block iteration matrix: only the
+\code{n} x \code{n} Jacobian of the original states is differenced and factored,
+and each sensitivity block is solved with it (the diagonal block of
+every sensitivity block is that matrix; the couplings between blocks
+are dropped from the Newton matrix, not from the right-hand side).  The
+solution is the same within the solver tolerance.  It needs far fewer
+right-hand side calls and a smaller factorization for models with many
+sensitivities, at the price of more corrector work (more steps on small
+stiff systems).  Models that are not in the sensitivity layout, and the
+other methods, ignore it.  Default \code{FALSE} (the dense iteration matrix).}
+
+\item{band}{Jacobian band of the stiff solver, for \code{method = "liblsoda"},
+\code{"lsoda"}, \code{"bdf"} and \code{"cvode"} (with \code{cvodeLinSolver = "dense"} or
+\code{"band"}).  \code{"auto"} (default) takes the band from which states each
+\code{d/dt()} depends on and uses it for models of at least 20 states whose
+band is at most a quarter of them wide, such as method-of-lines PDEs
+(see \code{rxPde()}); \code{TRUE} uses it whenever it is narrower than the system;
+\code{FALSE} keeps the dense Jacobian; \code{c(ml, mu)} gives the lower and upper
+bandwidth directly (too narrow a band gives a wrong Jacobian).}
 
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}
