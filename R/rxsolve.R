@@ -4433,10 +4433,9 @@ rxSolve.default <- function(
         # primary explicit tableau).  Both cover bolus, any fixed-rate infusion
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
-        # state with a moving period boundary; the non-composite explicit fill
-        # carries the extra dR/dp forcing + transversality B terms (composite/
-        # liblsodaadj modeled ss stay guarded).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite))) |
+        # state with a moving period boundary; the explicit and composite fills
+        # carry the extra dR/dp forcing + transversality B terms.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
@@ -4458,9 +4457,8 @@ rxSolve.default <- function(
         # composite via the shared rk4sSsIc (ss period recorded with a fixed
         # explicit tableau, dop853): bolus, any fixed-rate infusion with an
         # interval, continuous, ss=2 superposition, interior/multiple ss=1 resets.
-        # MODELED rate()/dur() ss (moving boundary, dR/dp) is NOT in rk4sSsIc -> the
-        # r<0 term is omitted, so modeled ss stays guarded on the stiff family.
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0))) |
+        # A modeled rate()/dur() ss = 1 (moving boundary, dR/dp) is carried the same way.
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else {
         # abs / cvodesadj: none
@@ -4645,6 +4643,13 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
+    } else if (.ctl$method %in% c(202L, 208L)) {
+      # liblsodaadj and abs record no delay() history and their backward pass
+      # has no delayed-Jacobian term
+      stop(
+        "'liblsodaadj' and 'abs' do not support delay(); use 'cvodesadj' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        call. = FALSE
+      )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term

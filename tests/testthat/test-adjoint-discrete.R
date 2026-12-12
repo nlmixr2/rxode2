@@ -349,20 +349,19 @@ rxTest({
     ex <- rxode2::.rxAdjointExpand(mText, cs)
     madj <- rxode2::rxode2(ex$text)
     evSS <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) %>% et(c(1, 2, 4, 8, 12))
-    # MODELED rate()/dur() ss is covered on the non-composite explicit path (below,
-    # vs FD) but guarded on composite and for large-duration (dur>=ii) regimens.
+    # MODELED rate()/dur() ss is covered on every s method (vs FD below and in
+    # test-adjoint-s-ss-lag.R) but guarded for large-duration (dur>=ii) regimens.
     mMdl <- rxode2::rxode2(rxode2::.rxAdjointExpand(
       "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\ndur(center)=9*cl/3.5", c("ka", "cl", "v"))$text)
-    expect_error(
+    expect_no_error(
       rxode2::rxSolve(
         mMdl,
         et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 24) %>% et(c(1, 8, 16)),
         params = p,
         method = "dop853s+ros4s",
         cores = 1
-      ),
-      "steady-state"
-    ) # composite guarded
+      )
+    )
     expect_error(rxode2::rxSolve(
       mMdl,
       et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(1, 4, 8)),
@@ -1338,13 +1337,12 @@ rxTest({
     }
   })
 
-  test_that("DDE delay() adjoint converges to FD for explicit rk4s methods", {
+  test_that("DDE delay() adjoint matches FD for explicit rk4s methods at every step", {
     skip_on_cran()
 
-    # The anticipating costate term (delayed Jacobian F_Xd) makes the backward
-    # sweep account for the delayed-state coupling.  It is a continuous-adjoint
-    # discretization -> converges to FD at the scheme rate (O(h)), not machine
-    # exact, so we assert monotone convergence as the step shrinks.
+    # The delayed Jacobian F_Xd sends each stage's costate back through the
+    # history it read: the exact transpose of the steps, so the adjoint matches
+    # the difference of the same discretization at every step size.
     mTextD <- "d/dt(central) = -k * delay(central, tau)"
     exD <- rxode2::.rxAdjointExpand(mTextD, c("k"))
     expect_true(exD$hasDelay)
@@ -1368,9 +1366,7 @@ rxTest({
     e1 <- errAt(0.05)
     e2 <- errAt(0.02)
     e3 <- errAt(0.005)
-    expect_lt(e2, e1)
-    expect_lt(e3, e2) # converges as h shrinks
-    expect_lt(e3, 0.05) # and is small at the finest step
+    expect_lt(max(e1, e2, e3), 1e-5)
   })
 
   test_that("param-dependent delay tau(p): adjoint d/dtau matches FD incl. dose-induced jump", {
