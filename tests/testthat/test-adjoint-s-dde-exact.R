@@ -99,6 +99,15 @@ rxTest({
     )
   })
 
+  test_that("a self-delayed state over many delays (each history read feeds older ones once)", {
+    .expectFd(
+      "d/dt(y) <- r - k*delay(y, 1)",
+      et(amt = 10, cmt = "y") |> et(seq(1, 60, by = 3.7)),
+      c(r = 1, k = 0.3),
+      tol = 1e-5
+    )
+  })
+
   test_that("liblsodaadj and abs refuse a delay model; two delays of one state in one equation are refused", {
     .ev <- et(amt = 100, cmt = "a") |> et(.ot)
     for (.m in c("liblsodaadj", "abs")) {

@@ -8424,6 +8424,9 @@ struct rk4s_dde {
   // exact form: per stage (stOff[n] + i) its F_Xd, tau and c; per step its start (stage 0) and end f's
   // Jacobians J / F_p and the end's F_Xd / tau; the pending costates of each boundary's end (pR) and start (pL)
   rxAdjHeapVec sFXd, sTAU, sC, J0, FP0, FXd0, TAU0, Je, FPe, FXde, TAUe, pL, pR;
+  // the cotangents of f at each step's start (qL) and end (qR), flushed once when the sweep reaches the step
+  rxAdjHeapVec qL, qR;
+  size_t curN = 0;   // the step the sweep is on: a history read before it is deferred to qL/qR
   rxAdjHeapVec ftFXd, ftTAU;   // a Rosenbrock step's df/dt: F_Xd / tau at its two times (rksFtTimes), per step
   std::vector<size_t> stOff;
   double t0Hist = 0.0;
@@ -8504,6 +8507,7 @@ struct rk4s_dde {
       at(n, r.t0[n] + h, &r.yEnd[n*nb], &Je[n*nfx], &FPe[n*nfp], &FXde[n*nfx], &TAUe[n*nfx]);
     }
     rxAdjAssign(pL, (nStep + 1) * (size_t)nb, 0.0); rxAdjAssign(pR, (nStep + 1) * (size_t)nb, 0.0);
+    rxAdjAssign(qL, nStep * (size_t)nb, 0.0); rxAdjAssign(qR, nStep * (size_t)nb, 0.0);
     exact = true;
   }
   void beginSweep(size_t from, const std::vector<double> &lam) {
@@ -8511,7 +8515,11 @@ struct rk4s_dde {
     fromStep = from; tObs = (from > 0) ? btime(from) : 0.0;
     lamStore.assign((from+1)*nBase, 0.0);
     for (int j = 0; j < nBase; ++j) lamStore[from*nBase+j] = lam[j];
-    if (exact) { std::fill(pL.begin(), pL.end(), 0.0); std::fill(pR.begin(), pR.end(), 0.0); }
+    if (exact) {
+      std::fill(pL.begin(), pL.end(), 0.0); std::fill(pR.begin(), pR.end(), 0.0);
+      std::fill(qL.begin(), qL.end(), 0.0); std::fill(qR.begin(), qR.end(), 0.0);
+      curN = from + 1;
+    }
   }
   // the delayed time the forward read for a stage at ts on its step's side (rk4sDelaySide)
   static double fwdTd(double ts, int side, double tau) {
@@ -8530,6 +8538,10 @@ struct rk4s_dde {
     double h00 = 2*a3 - 3*a2 + 1, h10 = a3 - 2*a2 + s, h01 = -2*a3 + 3*a2, h11 = a3 - a2;
     pL[m*nb + j] += h00 * c; pR[(m+1)*nb + j] += h01 * c;
     double g0 = h10 * h * c, g1 = h11 * h * c;
+    if (m < curN) {   // a step the sweep has not reached: its f terms are expanded once, in flush(m)
+      qL[m*nb + j] += g0; qR[m*nb + j] += g1;
+      return;
+    }
     if (g0 != 0.0) {   // f_j at the record's start (t0, y+)
       for (int b = 0; b < nb; ++b) pL[m*nb + b] += J0[m*nfx + j*nb + b] * g0;
       for (int p = 0; p < np; ++p) mu[p] += FP0[m*nfp + j*np + p] * g0;
@@ -8587,8 +8599,29 @@ struct rk4s_dde {
     }
   }
   // before step n's transpose: lam (the costate of its end) takes the history's cotangent of that end
-  void endState(size_t n, std::vector<double> &lam) {
+  // the f terms deferred to step m: f_j at its start and end, each reading the history before it
+  void flush(size_t m, std::vector<double> &mu) {
+    int nb = nBase, nfp = nb * np;
+    double h = rec->h[m], t0m = rec->t0[m];
+    for (int j = 0; j < nb; ++j) {
+      double g0 = qL[m*nb + j], g1 = qR[m*nb + j];
+      qL[m*nb + j] = 0.0; qR[m*nb + j] = 0.0;
+      if (g0 != 0.0) {
+        for (int b = 0; b < nb; ++b) pL[m*nb + b] += J0[m*nfx + j*nb + b] * g0;
+        for (int p = 0; p < np; ++p) mu[p] += FP0[m*nfp + j*np + p] * g0;
+        pushRow(t0m, 1, &FXd0[m*nfx], &TAU0[m*nfx], j, g0, mu, 0);
+      }
+      if (g1 != 0.0) {
+        for (int b = 0; b < nb; ++b) pR[(m+1)*nb + b] += Je[m*nfx + j*nb + b] * g1;
+        for (int p = 0; p < np; ++p) mu[p] += FPe[m*nfp + j*np + p] * g1;
+        pushRow(t0m + h, -1, &FXde[m*nfx], &TAUe[m*nfx], j, g1, mu, 0);
+      }
+    }
+  }
+  void endState(size_t n, std::vector<double> &lam, std::vector<double> &mu) {
     if (!exact) return;
+    curN = n;
+    flush(n, mu);
     for (int j = 0; j < nBase; ++j) lam[j] += pR[(n+1)*nBase + j];
   }
   // after it, before the events at its start: lam (the costate of its start) takes that of the start
@@ -9407,7 +9440,7 @@ static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_o
                 [&](size_t n, int i){ return (const double *)&rec.a[(n*s+i)*nBase]; });
   if (ft) for (size_t n = 0; n < nStep; ++n) dde.initFt(op, ind, cSub, fxOff, fpOff, eff, Ascratch, n, &rec.a[(n*s)*nBase]);
   auto stepT = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
-    dde.endState(n, lamR);
+    dde.endState(n, lamR, muR);
     double h = rec.h[n]; const double *Wn = &Wf[n*nfx]; const int *pn = &pivf[n*nBase];
     for (int m = 0; m < nBase; ++m) ybar[m] = lamR[m];
     for (int i = 0; i < s; ++i) { double mi = T.b[i]; for (int m = 0; m < nBase; ++m) kbar[i*nBase+m] = mi * lamR[m]; }
@@ -9506,7 +9539,7 @@ static void radau_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving
   dde.initExact(op, ind, cSub, fxOff, fpOff, eff, Ascratch, [&](size_t){ return s; }, [&](size_t, int i){ return T.c[i]; },
                 [&](size_t nn, int i){ return (const double *)&rec.a[(nn*s+i)*n]; });
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
-    dde.endState(nn, lamR);
+    dde.endState(nn, lamR, muR);
     double h = rec.h[nn]; const double *Mn = &Mf[nn*sn*sn]; const int *pn = &pivf[nn*sn];
     for (int i = 0; i < s; ++i) { double hb = h*T.b[i]; for (int m = 0; m < n; ++m) z[i*n+m] = hb*lamR[m]; }
     luSolveT(Mn, sn, pn, z.data());                    // M^T z = h b (x) lam
@@ -9596,7 +9629,7 @@ static void composite_backward_fill(rx_solve *rx, rx_solving_options *op, rx_sol
                 [&](size_t nn, int i){ return (const double *)&rec.a[rec.aOff[nn] + (size_t)i*n]; });
   for (size_t nn = 0; nn < nStep; ++nn) if (!pre[nn].Ftx.empty()) dde.initFt(op, ind, cSub, fxOff, fpOff, eff, Ascratch, nn, &rec.a[rec.aOff[nn]]);
   auto stepT = [&](size_t nn, std::vector<double> &lamR, std::vector<double> &muR) {
-    dde.endState(nn, lamR);
+    dde.endState(nn, lamR, muR);
     rksStepPre &P = pre[nn]; rksTableau Tm = rksGetTableau(P.method); int s = P.s; double h = P.h;
     for (int c = 0; c < n; ++c) ybar[c] = lamR[c];
     // explicit: kbar_i = h*b_i*lam;  Rosenbrock: kbar_i = m_i*lam (h absorbed in k_i via W solve).
@@ -9746,7 +9779,7 @@ static void rk4s_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_
   // jump transpose adds lambda^T S2 at each ss=2 dose's position
   rk4sSsIc ssInt;
   auto stepTranspose = [&](size_t n, std::vector<double> &lamR, std::vector<double> &muR) {
-    dde.endState(n, lamR);
+    dde.endState(n, lamR, muR);
     double h = rec.h[n];
     for (int j = 0; j < nBase; ++j) Ybar[j] = lamR[j];
     for (int i = 0; i < sN; ++i)
