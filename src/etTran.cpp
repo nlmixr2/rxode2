@@ -1640,7 +1640,30 @@ struct etTransModeledCheck {
   std::map<int, int> notRequested; // a bolus into a cmt with rate()/dur()
   std::map<int, int> rateMissing;  // rate=-1 without rate(cmt)
   std::map<int, int> durMissing;   // rate=-2 without dur(cmt)
+  std::map<int, int> splitBolus;   // split bolus copies into a cmt with rate()/dur()
+  std::map<int, int> splitNoInf;   // mixed split infusion target without rate()/dur()
 };
+
+// A split directive's copy of a dose record into target cmt (#1668)
+static inline void etTransModeledCheckSplit(etTransModeledCheck& chk,
+                                            const IntegerVector& stateProp,
+                                            int cmt, int whI, bool plainBolus,
+                                            bool infTarget) {
+  if (cmt < 1 || cmt > stateProp.size()) return;
+  int prop = stateProp[cmt - 1];
+  bool hasRate = (prop & 8) != 0, hasDur = (prop & 16) != 0;
+  if (whI == EVIDF_MODEL_RATE_ON) {
+    if (!hasRate) chk.rateMissing[cmt]++;
+  } else if (whI == EVIDF_MODEL_DUR_ON) {
+    if (!hasDur) chk.durMissing[cmt]++;
+  } else if (plainBolus) {
+    if (hasRate || hasDur) {
+      chk.splitBolus[cmt]++;
+    } else if (infTarget) {
+      chk.splitNoInf[cmt]++;
+    }
+  }
+}
 
 static inline void etTransModeledCheckAdd(etTransModeledCheck& chk,
                                           const IntegerVector& stateProp,
@@ -1691,6 +1714,17 @@ static inline void etTransModeledCheckWarn(const etTransModeledCheck& chk,
     std::string w = std::string(_("bolus doses into compartments with a modeled 'rate()'/'dur()' ignore the model value: ")) +
       etTransModeledCheckList(chk.notRequested, stateProp, true) + "; " +
       _("give them 'rate=-1' for the modeled rate or 'rate=-2' for the modeled duration, or ") + off;
+    etTransModeledCheckWarn1(w);
+  }
+  if (!chk.splitBolus.empty()) {
+    std::string w = std::string(_("split bolus copies stay boluses in compartments with a modeled 'rate()'/'dur()': ")) +
+      etTransModeledCheckList(chk.splitBolus, stateProp, true) + "; " +
+      _("only the first target of 'splitInfusionBolus()' or the last of 'splitBolusInfusion()' becomes an infusion; ") + off;
+    etTransModeledCheckWarn1(w);
+  }
+  if (!chk.splitNoInf.empty()) {
+    std::string w = std::string(_("the infusion target of 'splitInfusionBolus()'/'splitBolusInfusion()' has no 'rate()'/'dur()', so its bolus copies stay boluses: ")) +
+      etTransModeledCheckList(chk.splitNoInf, stateProp, false) + "; " + off;
     etTransModeledCheckWarn1(w);
   }
   if (!chk.rateMissing.empty()) {
@@ -3748,6 +3782,13 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           mxCmt = max2(mxCmt, curCmt);
         };
         int promotion = canPromote ? promote[k] : 0;
+        if (checkModeledRateDur && promotion == 0 && isDose(evid[j])) {
+          // a source that is its own infusion target just keeps its dose
+          bool infTarget = canPromote && k == ((splitKind == 2) ? 1 : splitN - 1) &&
+            curCmt != splitSrc;
+          etTransModeledCheckSplit(modeledChk, statePropSplit, curCmt, whIJ,
+                                   plainBolusJ, infTarget);
+        }
         if (promotion) {
           // modeled infusion start immediately followed by its stop,
           // mirroring the translator's own RATE=-1/-2 record pairs

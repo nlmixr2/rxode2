@@ -1024,6 +1024,11 @@
   `method = "liblsoda"` alone still switches to `"dop853+ros4"` (#1599).
 
 ### Event tables
+- Split directives no longer turn a requested infusion into a bolus
+  silently: a split copy that stays a bolus in a compartment with `dur()`/
+  `rate()`, a mixed directive whose infusion target has neither, and a split
+  copy of a `rate=-1`/`-2` record into a compartment without the matching
+  `rate()`/`dur()` now warn (`checkModeledRateDur=FALSE` silences) (#1668).
 - `etTrans()` on a table it already translated keeps each modeled-duration (`rate=-2`) or
   modeled-rate (`rate=-1`) start next to its stop again.  Starts and stops of several
   compartments tied at one time were sorted apart on the second translation, so the solve
