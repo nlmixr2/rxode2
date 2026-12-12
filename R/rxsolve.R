@@ -4632,6 +4632,13 @@ rxSolve.default <- function(
     .stiff2 <- if (is.null(.ctl$stiff2)) 0L else as.integer(.ctl$stiff2)
     if (.ctl$method %in% 110:114) {
       # the device integrators keep each subject's delay() history themselves
+    } else if (.ctl$method %in% c(202L, 208L)) {
+      # liblsodaadj and abs record no delay() history and their backward pass
+      # has no delayed-Jacobian term
+      stop(
+        "'liblsodaadj' and 'abs' do not support delay(); use 'cvodesadj' or a one-step adjoint method ('dop853s', 'ros4s', 'radauiia5s', 'rk4s')", # nolint: line_length_linter.
+        call. = FALSE
+      )
     } else if (.ctl$method >= 200L) {
       # discrete-adjoint rk4s methods record their own cubic-Hermite dense
       # history per accepted step and carry the backward anticipating term
