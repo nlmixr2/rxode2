@@ -1106,6 +1106,9 @@
   values (the comparison is then always false), and when the compared
   variable has no character or factor data column to re-level, so the
   comparison would use its value as a level code (#1656).
+- `add.dosing(nbr.doses = 0)` (or any `nbr.doses` that is not a whole
+  number >= 1) now errors with a message naming `nbr.doses`, instead of
+  "'addl' cannot be negative" for an `addl` the caller never passed (#1868).
 
 ### Prior simulation
 - A `thetaMat` given at the call site, carried in the model's `meta` block
