@@ -1160,6 +1160,11 @@
   has at that line when the variable is reassigned later, instead of its last
   value, so the symbolic Jacobian (`calcJac`) and sensitivities match the
   compiled model (#2144).
+- `rxS()` no longer lets a global object stand in for a model variable's
+  symbol. A global with the name of a string variable (`levels(a) <- ...`)
+  changed the translation silently when it had length one and made it fail
+  otherwise, and a global `..maxTheta` or `..maxEta` changed the reported
+  THETA/ETA counts.
 
 ### Sensitivities
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
