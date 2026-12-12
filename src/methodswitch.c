@@ -90,7 +90,7 @@ void methodswitch(struct lsoda_context_t * ctx, double dsm, double pnorm, double
 		*rh = rh2;
 		_rxC(icount) = 20;
 		_rxC(meth) = 2;
-		_rxC(miter) = 2;
+		_rxC(miter) = ctx->opt->band ? 5 : 2;
 		_rxC(pdlast) = 0.;
 		_rxC(nq) = nqm2;
 		return;

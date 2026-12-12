@@ -1,4 +1,19 @@
 rxTest({
+  test_that("more than 90 mtime() statements are refused (#1702)", {
+    .mk <- function(n) {
+      paste(c(sprintf("mtime(t%d) <- %d", seq_len(n), seq_len(n)), "d/dt(a) <- -0.1 * a"), collapse = "\n")
+    }
+    .ev <- et(amt = 100) |> et(0:2)
+    .s <- rxSolve(rxode2(.mk(90)), .ev, method = "liblsoda")
+    expect_equal(nrow(.s), 93L)
+    .out <- utils::capture.output(
+      .err <- tryCatch(rxModelVars(.mk(91)), error = function(e) e),
+      type = "output"
+    )
+    expect_s3_class(.err, "error")
+    expect_match(paste(.out, collapse = "\n"), "at most 90 'mtime()' statements", fixed = TRUE)
+  })
+
   test_that("state-dep mtime with state=0 fires at exactly mt1", {
     # mtime(t1) <- mt1 + state; state is constant at 0
     # => t1 fires at mt1 + 0 = mt1
