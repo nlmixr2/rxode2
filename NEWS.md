@@ -1257,6 +1257,9 @@
 
 ### Solving
 
+- With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
+  and zero-dose rows the output hides now advance `newind`, so `newind` (and
+  any lhs that reads it) matches the full table and the solve (#1665).
 - A model with an initial condition (`x(0) <- ...`) and a compartment declared
   only by `cmt()` (a model with an observable endpoint, such as
   `Cc ~ lnorm(...)` next to a state endpoint, gets one) no longer writes past
