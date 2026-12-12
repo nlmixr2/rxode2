@@ -218,21 +218,15 @@ RObject rxLock(RObject obj);
 static int rxode2AdjLayout0(SEXP mv, int method, int *lay, int *why);
 static bool rxAdjHasSlots(SEXP mv);
 static int rxAdjNoExpansion(int method, int nSens, int nBase, int *why);
-bool rkContModeOn(void);   // the continuous adjoint (contadj.h)
-bool rkContSeeded(void);
-// a seeded solve on the continuous engine: it reverses an expansion without output slots on whichever
-// solver the user chose (methods below 200; the `s` adjoint methods keep their own engines)
-static inline bool rxAdjContSolve(int method) { return method < 200 && rkContModeOn() && rkContSeeded(); }
+bool rxAdjSeedActive(void);   // a seed callback is registered (adjSeed.h, defined in rk4s.cpp)
 // the methods whose seeded engine reverses an expansion without output slots
-// (a seeded solve: the continuous engine, and every discrete method but the Adams-Bashforth and CVODES ones)
+// (a seeded solve on every discrete method but the Adams-Bashforth and CVODES ones)
 static inline bool rxAdjEngineSlotless(int method) {
-  return rxAdjContSolve(method) || (method >= 200 && method != 208 && method != 221 && rkContSeeded());
+  return method >= 200 && method != 208 && method != 221 && rxAdjSeedActive();
 }
-// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods and
-// a seeded continuous-adjoint solve
+// the methods whose solve derives the adjoint layout from the model names: the discrete-adjoint methods
 static inline bool rxAdjLayoutMethod(int method) {
   static const int codes[] = {206, 239, 240, 241, 210, 200, 207, 265, 227, 228, 229, 205, 213, 236, 233, 234, 238, 235, 231, 232, 237, 243, 225, 221, 202, 226, 230, 208, 282, 300, 301, 302, 304, 267, 268, 270, 271, 272, 273, 274, 275, 276, 277, 279, 280, 281, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 295, 296, 297, 298};
-  if (rxAdjContSolve(method)) return true;
   for (int c : codes) if (c == method) return true;
   return false;
 }
