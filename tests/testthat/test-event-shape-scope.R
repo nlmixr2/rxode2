@@ -178,4 +178,63 @@ rxTest({
     .got <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
     expect_equal(.got, .ref)
   })
+
+  # Where the shape does belong to the model, a data dose into a tangent compartment is still not a dose.
+  test_that("a data dose into a tangent compartment of the shape's own model is not a dose", {
+    skip_on_cran()
+    .sh <- .shapeShim()
+    on.exit({
+      rxEventSensDeactivate()
+      rxSolveFree()
+      dyn.unload(.sh$so)
+      unlink(.sh$dir, recursive = TRUE)
+    })
+    .p <- c(ka = 1, k = 0.3)
+    .obs <- c(1, 2, 4)
+    # (a record naming the tangent of a1 along ka, by name: a compartment number past the model's is an extra one)
+    .evT <- data.frame(
+      time = c(0, 0, .obs),
+      evid = c(1, 1, 0, 0, 0),
+      amt = c(100, 50, 0, 0, 0),
+      cmt = c("a1", "rx__sens_a1_BY_ka__", "a2", "a2", "a2")
+    )
+    .ev0 <- data.frame(time = c(0, .obs), evid = c(1, 0, 0, 0), amt = c(100, 0, 0, 0), cmt = c("a1", "a2", "a2", "a2"))
+    rxSolve(.mA, .p, .evT, .setupOnly = 1L)
+    rxEventSensLoadModel(.mA)
+    .withT <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    rxEventSensDeactivate()
+    rxSolve(.mA, .p, .ev0, .setupOnly = 1L)
+    rxEventSensLoadModel(.mA)
+    .without <- .Call(.sh$dll$shapesh, rxModelVars(.mA)$trans)
+    # the tangent states of the two solves agree: the record was not applied (rows: the first is the t = 0 dose record)
+    .n <- 6L
+    .m1 <- matrix(.withT, nrow = .n)
+    .m0 <- matrix(.without, nrow = .n)
+    expect_equal(.m1[, ncol(.m1)], .m0[, ncol(.m0)])
+  })
+
+  test_that("a data dose into a compartment number past the model names the user's number in the warning", {
+    .evN <- data.frame(time = c(0, 0, 1), evid = c(1, 1, 0), amt = c(100, 50, 0), cmt = c(1, 3, 2))
+    # the plain model has two compartments; the model with sensitivities has four more behind them
+    .mP <- rxode2("d/dt(a1) = -ka*a1\nd/dt(a2) = ka*a1 - k*a2")
+    expect_warning(rxSolve(.mP, c(ka = 1, k = 0.3), .evN), "compartment 3 ignored")
+    expect_warning(rxSolve(.mA, c(ka = 1, k = 0.3), .evN), "compartment 3 ignored")
+  })
+
+  test_that("rxSolve() ignores a data dose into a tangent compartment with a warning naming the compartment", {
+    .p <- c(ka = 1, k = 0.3)
+    .evT <- data.frame(
+      time = c(0, 0, 1, 2),
+      evid = c(1, 1, 0, 0),
+      amt = c(100, 50, 0, 0),
+      cmt = c("a1", "rx__sens_a1_BY_ka__", "a2", "a2")
+    )
+    .ev0 <- .evT[-2, ]
+    expect_warning(.rT <- as.data.frame(rxSolve(.mA, .p, .evT)), "compartment 3 ignored")
+    .r0 <- as.data.frame(rxSolve(.mA, .p, .ev0))
+    expect_equal(
+      .rT[, c("a1", "a2", grep("^rx__sens", names(.rT), value = TRUE))],
+      .r0[, c("a1", "a2", grep("^rx__sens", names(.r0), value = TRUE))]
+    )
+  })
 })

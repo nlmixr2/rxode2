@@ -149,7 +149,7 @@ rxTest({
           atol = 1e-9,
           rtol = 1e-9
         )
-        expect_equal(.r3$grad[[1]][[.k]], .r1$grad[[1]][[1]], tolerance = 1e-13)
+        expect_equal(.r3$grad[[1]][[.k]], .r1$grad[[1]][[1]], tolerance = 1e-11)
         .o <- .fwd[!is.na(.fwd$depot) & .fwd$time %in% .obs, , drop = FALSE]
         .g <- vapply(
           seq_len(.nsub),

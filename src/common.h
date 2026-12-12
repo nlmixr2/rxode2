@@ -34,6 +34,9 @@ struct lsoda_common_t {
 	/* delay() history: called after every accepted step, like adjPush; set
 	   per subject in ind_liblsoda0 (NULL = off). */
 	void (*stepPush)(struct lsoda_context_t *ctx);
+	/* the discrete adjoint's recording state, handed to its hooks (a thread_local read per hook call is a __tls_get_addr
+	   call from a dlopen'd library); set with the hooks per subject in ind_liblsoda0 */
+	void *adjUser;
 	double **yh, **wm, *ewt, *savf, *acor;
 	int     *ipvt;
 	void * memory;

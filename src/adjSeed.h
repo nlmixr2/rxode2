@@ -24,6 +24,14 @@ struct rk4sKern {
 // Seeded scalar adjoint (rxode2AdjSeedSet, rxode2.h): after a subject's forward
 // solve the callback returns one covector per observation (evid 0) over the base
 #define RXADJ_DROW 1048576
+// rows RXADJ_MROW + kind RXADJ_MSTEP + c (h2Nh + 3) + m of the same table, kind 0 .. 3 = bioavailability, lag time,
+// modeled rate, modeled duration of state c: the second derivatives over the h2Nh parameters of the modifier (m = 0)
+// and of its derivative along parameter m - 1 (m = 1 .. h2Nh), its gradient (m = h2Nh + 1, entries (u, u)) and its
+// value (m = h2Nh + 2).  h2Dep = 2: only bioavailabilities read a direction and none reads a state (a bolus's term);
+// h2Dep = 3: the four kinds are there, none reads a state and the equations do not read time (moving event times,
+// infusions)
+#define RXADJ_MROW (RXADJ_DROW + 16)
+#define RXADJ_MSTEP 262144
 struct rk4sAdjSt {
   rxAdjSeedFn_t seedFn = NULL; void *seedCtx = NULL; double *seedOut = NULL; int *seedOk = NULL;
   // K-set driver (rxode2AdjSeedKSet)
@@ -38,6 +46,10 @@ struct rk4sAdjSt {
   int pairNDir = 0, pairNBase = 0, pairNh = 0, pairNOut = 0, pairNRec = 0, pairNsub = 0, pairHess = 0;
   bool pairSeedCover = false;   // hess = 2: the output seeds also give their cover (the companion's output gradients)
   std::vector<int> pairTan, pairPar;
+  // the blocks of the base states that repeat the model states' layout (rxode2AdjPairSet with hess = 3):
+  // xBlk[d * pairNBase + v] = the base state that is block d's copy of base state v (-1: none); liblsodaadj
+  // then sweeps adjoints of the model states alone
+  std::vector<int> xBlk; int xNBlk = 0;
   std::vector<double> pairOut;
   // Jacobian companion (.rxAdjointJacText): registered -> liblsodaadj's small-block reversal
   t_dydt jacFn = NULL; int jacN = 0;
@@ -84,8 +96,16 @@ extern "C" void rxode2AdjSeedSet(rxAdjSeedFn_t fn, void *ctx, double *out, int *
 }
 #define _rxAdjKern (rk4sAdj().kern)
 // K-set driver (rxode2AdjSeedKSet, rxode2.h); when set it takes precedence over the seed
+// Per-subject outcome of liblsodaadj's a-posteriori check in the current seeded solve (rxode2AdjCheckStat); only a subject
+// that needs the check has an entry: 1 verified, 2 failed, 3 needs it and no check information was given, 4 raw (check = FALSE)
+static std::map<int, int> _rxAdjChkStat;
+static inline void rxAdjChkStatPut(int sub, int v) {
+#pragma omp critical(rxAdjChkStat)
+  _rxAdjChkStat[sub] = v;
+}
 extern "C" void rxode2AdjSeedKSet(rxAdjSeedKFn_t fn, void *ctx, int kMax) {
   rk4sAdjSt &A = rk4sAdj();
+  if (fn != NULL) _rxAdjChkStat.clear();
   A.seedKFn = fn; A.seedKCtx = ctx; A.seedKMax = fn == NULL ? 0 : (kMax < 1 ? 1 : kMax);
 }
 static inline bool rk4sSeedActive() {
@@ -302,6 +322,7 @@ extern "C" void rxode2AdjKernDydt1(int *neq, double t, double *y, double *dy) { 
 extern "C" void rxode2AdjKernNoop(void) {}
 static void rk4sPairOff(rk4sAdjSt &A) {
   A.pairNDir = 0; A.pairNsub = 0; A.pairHess = 0; A.pairSeedCover = false;
+  A.xBlk.clear(); A.xNBlk = 0;
   A.pairOut.clear();
 }
 // Pair quadratures: for direction pairs a <= b, the pair row gets the sum over reverse
@@ -310,17 +331,36 @@ static void rk4sPairOff(rk4sAdjSt &A) {
 // kind is reserved (0 for every direction); nRec is the recorded stage width (nBase).
 // nOut companion outputs add their second-order terms at the observations.  nDir = 0 with hess = 2: no pairs,
 // the K sets' covers come from nOut output seeds per observation (the companion's output gradients).  nDir <= 0
-// turns it off.
+// turns it off.  hess = 3 (after a pair configuration, which it keeps, or alone, then as nDir = 0 with hess = 2): tan (nDir x nBase) declares the blocks of the base
+// states that repeat the model states' layout (the eta tangents, a contracted second-order state): tan[d][v] is
+// the base state that is block d's copy of base state v, -1 none (par, kind, nRec, nh are not read).
+// hess = 3: the states' blocks, on top of a pair configuration set before it, else with output seeds only
+static inline void rk4sPairSetBlocks(rk4sAdjSt &A, const int *tan, int nDir, int nBase, int nOut) {
+  A.xBlk.clear(); A.xNBlk = 0;
+  if (nDir <= 0 || nBase <= 0 || tan == NULL) return;
+  if (A.pairNDir <= 0) { rk4sPairOff(A); A.pairNBase = nBase; if (nOut > 0) { A.pairNOut = nOut; A.pairSeedCover = true; } }
+  else if (A.pairNBase != nBase) return;
+  rxMemAssign(adjointSweep, A.xBlk, tan, tan + (size_t)nDir * nBase); A.xNBlk = nDir;
+}
+// true when kind is NULL or every direction's kind is 0
+static inline bool rk4sPairKindOk(const int *kind, int nDir) {
+  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return false;
+  return true;
+}
 extern "C" void rxode2AdjPairSet(const int *tan, const int *par, const int *kind, int nDir, int nBase,
                                  int nRec, int nh, int nOut, int hess) {
   rk4sAdjSt &A = rk4sAdj();
+  if (hess == 3) {
+    rk4sPairSetBlocks(A, tan, nDir, nBase, nOut);
+    return;
+  }
   rk4sPairOff(A);
   if (nDir == 0 && hess == 2 && nBase > 0 && nOut > 0) {   // output seeds only (K sets without pairs)
     A.pairNBase = nBase; A.pairNOut = nOut; A.pairSeedCover = true;
     return;
   }
   if (nDir <= 0 || nBase <= 0 || nh < 0 || nOut < 0 || tan == NULL || par == NULL) return;
-  for (int d = 0; kind != NULL && d < nDir; ++d) if (kind[d] != 0) return;
+  if (!rk4sPairKindOk(kind, nDir)) return;
   rxMemAssign(adjointSweep, A.pairTan, tan, tan + (size_t)nDir * nBase);
   rxMemAssign(adjointSweep, A.pairPar, par, par + nDir);
   A.pairNBase = nBase; A.pairNRec = nRec; A.pairNh = nh; A.pairNOut = nOut;
@@ -1127,7 +1167,7 @@ static int rxAdjKFixCopyAllSeeds(int pass, int K, int off, int nObs, int tot, do
   if (_rxAdjKFixSeed.empty()) return _rxAdjKFixSeedBad ? -1 : 0;   // none given: zero seeds (outSeed is zeroed)
   if (_rxAdjKFixSeed.size() != (size_t)(_rxAdjKFixKoff[nPass - 1] + _rxAdjKFixK[nPass - 1]) * tot * nO) return -1;
   for (int k = 0; k < K; ++k) {
-    const double *src = _rxAdjKFixSeed.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO;   // data() + n: the last subject's end offset equals size()
+    const double *src = _rxAdjKFixSeed.data() + ((size_t)(_rxAdjKFixKoff[pass] + k) * tot + off) * nO;
     std::copy(src, src + (size_t)nObs * nO, outSeed + (size_t)k * nObs * nO);
   }
   return 0;
@@ -1228,8 +1268,35 @@ extern "C" SEXP _rxode2_rxAdjSeedKFixedGet(void) {
 // A-posteriori check of the liblsodaadj reversal (.rxAdjointSeeded(check = )): chkTan nE x nBase (column-major) 0-based recorded-state
 // index of the tangent dx_c/deta_l of the forward solve (-1 none; the column c is the x state), chkPar the parameter index of eta_l.
 // Read-only during a solve.  NULL clears it.
+// rxode2AdjCheckStat(): the outcome of every subject of the last seeded solve (cleared when a driver is set): status[i] is 0 for
+// a subject that needed no check, else 1 verified, 2 failed, 3 needed it with no check information, 4 returned unverified
+// (check = FALSE).  Returns the number of subjects that needed it.
+extern "C" int rxode2AdjCheckStat(int nsub, int *status) {
+  int n = 0;
+  for (int i = 0; i < nsub; ++i) status[i] = 0;
+  for (std::map<int, int>::const_iterator it = _rxAdjChkStat.begin(); it != _rxAdjChkStat.end(); ++it) {
+    if (it->second > 0) ++n;
+    if (it->first >= 0 && it->first < nsub) status[it->first] = it->second;
+  }
+  return n;
+}
+extern "C" SEXP _rxode2_rxAdjLsCheckStat(SEXP nsubS) {
+  const int nsub = Rf_asInteger(nsubS);
+  rxProtect rx_protect;
+  SEXP r = rx_protect.protect(Rf_allocVector(INTSXP, nsub > 0 ? nsub : 0));
+  if (nsub > 0) rxode2AdjCheckStat(nsub, INTEGER(r));
+  return r;
+}
 static std::vector<int> _rxAdjChkTan, _rxAdjChkPar;
 static int _rxAdjChkNE = 0, _rxAdjChkNB = 0, _rxAdjChkRaw = 0;   // _rxAdjChkRaw: check = FALSE, the unverified values are returned
+// The same, for a C caller (slot 138): tan[l + nE * c] as above, nB recorded states; tan NULL clears it
+extern "C" void rxode2AdjCheckSet(const int *tan, const int *par, int nE, int nB) {
+  _rxAdjChkTan.clear(); _rxAdjChkPar.clear(); _rxAdjChkNE = 0; _rxAdjChkNB = 0; _rxAdjChkRaw = 0;
+  if (tan == NULL || par == NULL || nE <= 0 || nB <= 0) return;
+  _rxAdjChkNE = nE; _rxAdjChkNB = nB;
+  rxMemAssign(adjointSweep, _rxAdjChkTan, tan, tan + (size_t)nE * nB);
+  rxMemAssign(adjointSweep, _rxAdjChkPar, par, par + nE);
+}
 extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   _rxAdjChkTan.clear(); _rxAdjChkPar.clear(); _rxAdjChkNE = 0; _rxAdjChkNB = 0; _rxAdjChkRaw = 0;
   if (Rf_isLogical(tanS) && Rf_length(tanS) == 1 && LOGICAL(tanS)[0] == 0) { _rxAdjChkRaw = 1; return R_NilValue; }
@@ -1239,6 +1306,16 @@ extern "C" SEXP _rxode2_rxAdjLsCheckSet(SEXP tanS, SEXP parS) {
   _rxAdjChkNE = nE; _rxAdjChkNB = Rf_length(tanS) / nE;
   rxMemAssign(adjointSweep, _rxAdjChkTan, INTEGER(tanS), INTEGER(tanS) + Rf_length(tanS));   // [l + nE * c]
   rxMemAssign(adjointSweep, _rxAdjChkPar, INTEGER(parS), INTEGER(parS) + nE);
+  return R_NilValue;
+}
+// the declared blocks of the base states (nBlk x nBase, -1: no copy) for .rxAdjointSeeded(jac = list(blk = )), after its
+// pairs; NULL clears them
+extern "C" SEXP _rxode2_rxAdjBlkSet(SEXP blkS) {
+  if (Rf_isNull(blkS)) { rxode2AdjPairSet(NULL, NULL, NULL, 0, 0, 0, 0, 0, 3); return R_NilValue; }
+  const int nBlk = Rf_nrows(blkS), nBase = Rf_ncols(blkS), *t = INTEGER(blkS);
+  std::vector<int> tan((size_t)nBlk * nBase);
+  for (int b = 0; b < nBlk; ++b) for (int c = 0; c < nBase; ++c) tan[(size_t)b * nBase + c] = t[b + c * nBlk];
+  rxode2AdjPairSet(tan.data(), NULL, NULL, nBlk, nBase, nBase, 0, 0, 3);
   return R_NilValue;
 }
 // R-level pair hook (.rxAdjointSeeded(pairs = )): tan nDir x nBase (column-major) 0-based

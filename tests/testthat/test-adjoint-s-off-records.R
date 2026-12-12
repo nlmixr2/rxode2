@@ -265,7 +265,7 @@ d/dt(cen) <- ka*depot - k*cen"
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
-    for (.m in c("cvodesadj", "abs", "liblsodaadj")) {
+    for (.m in c("cvodesadj", "abs")) {
       .expectRefused(
         rxSolveAdjointRk4(
           .two,
