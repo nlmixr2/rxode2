@@ -189,7 +189,7 @@ extern "C" void vern76_solveWith1PtProbe(int *neq, double *yp, double *xp, doubl
                                       int *istate, rx_solving_options *op,
                                       rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     if (neqOde > 0) {
     RxVern76 solver(dydt, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);

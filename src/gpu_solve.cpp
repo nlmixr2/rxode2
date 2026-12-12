@@ -599,7 +599,7 @@ static int rxGpuStep(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
 static int rxGpuAdvance(rx_solve *rx, rx_solving_options *op, rxGpuSub *s,
                         rxGpuReq &q, int r, int slot) {
   rx_solving_options_ind *ind = &(rx->subjects[s->id]);
-  int neqOde = op->neq - op->numLin - op->numLinSens;
+  int neqOde = op->neq - op->numLin - op->numLinSens - op->numLinCarry;
   for (;;) {
     int st = rxGpuStep(rx, op, s, ind, neqOde, q, r, slot);
     if (st != RXGA_NEXT) return st == RXGA_POSTED;

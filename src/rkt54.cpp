@@ -183,7 +183,7 @@ extern "C" void rkt54_solveWith1PtProbe(int *neq, double *yp, double *xp, double
                                      int *istate, rx_solving_options *op,
                                      rx_solving_options_ind *ind) {
   int eff = rxEffNeq(ind, op);
-  int neqOde = eff - op->numLin - op->numLinSens;
+  int neqOde = eff - op->numLin - op->numLinSens - op->numLinCarry;
     if (neqOde > 0) {
     RxRkt54 solver(dydt, neq, neqOde, ind, yp, (long unsigned)op->mxstep);
     solver.set_quiet(true);
