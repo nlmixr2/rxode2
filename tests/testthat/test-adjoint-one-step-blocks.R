@@ -455,8 +455,6 @@ test_that("one-step adjoint methods decline pair quadratures", {
       rtol = 1e-10
     )
   }
-  .rxContAdj(0)
-  on.exit(.rxContAdj(0), add = TRUE)
   for (.meth in c("dop853s", "ros4s", "radauiia5s")) {
     expect_error(.run(.meth), .meth, fixed = TRUE)
   }
