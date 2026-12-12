@@ -567,6 +567,30 @@
 ## Bug fixes
 
 - The forward event sensitivities (`eventSens = "jump"`, first, second and third order) of a compartment with a modeled `alag()` now follow the compartment's turn-off and turn-on records.  `getLag()` moves a turn-off (`evid = 2`, negative `cmt`) and a turn-on (`evid = 2`, positive `cmt`) with the lag like a dose, but the sensitivities with respect to a parameter of the lag held them at their data time: the sensitivity of the other compartments missed the jump `f(x-) - f(x+)` times the lag derivative (a miss of 2 on a value of 11 in a one-compartment oral model).  The same jump is now added for a dose that lands in a compartment that is off.  Fits that put an eta or a theta in the lag of a compartment they turn off (FOCEi inner and `fast = TRUE` outer gradient) were affected.  The solve itself is unchanged.
+- Forward event sensitivities of a modeled `f()` now read the covariates the way
+  `f()` itself does for each kind of dose, with or without `addlKeepsCov` and
+  `doseAtRecord`, for the dose and its `addl` repeats: a bolus or a data-duration
+  infusion at its arrival, a data-rate infusion and a modeled `rate()`/`dur()` at
+  the dose record.  With a modeled `alag()` and a changing covariate
+  (`f(depot) <- exp(tf + b*WT)`) they used the record's value where the solve used
+  the arrival's, or the reverse, so the sensitivities with respect to the
+  parameters of `f()` were off by the ratio of the two `f()` values.  A covariate
+  interpolated in time (`linear`, `spline`, `pchip`) also moves with the arrival:
+  the lag column now carries its slope there, at first, second and third order
+  (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
+  record's in every table.  The second- and third-order sensitivities at the
+  stop of a lagged infusion with a data duration read `f()` as its start did;
+  they read the covariates around the stop record.  At the start and stop of a
+  modeled `rate()`/`dur()` infusion the sensitivities used `f()` read at that
+  event's time, not at the dose record as the solve does, so the `rate()` and
+  `dur()` parameter columns were off when `f()` reads a changing covariate.
+- With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
+  `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
+  now reads the covariates of the dose record, as a bolus does; it read those
+  interpolated at the repeat's own time, or for a lagged modeled infusion those
+  of another record.  With `addlKeepsCov = FALSE` (the default) nothing changes:
+  each dose and repeat reads the covariates interpolated at its own time from
+  the records around it.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
@@ -1264,6 +1288,8 @@
 
 ### Solving
 
+- A state-dependent `mtime()` re-timed at the time of a dose no longer applies
+  that dose a second time (#1663).
 - With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
   and zero-dose rows the output hides now advance `newind`, so `newind` (and
   any lhs that reads it) matches the full table and the solve (#1665).
