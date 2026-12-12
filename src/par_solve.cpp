@@ -2576,6 +2576,16 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                   _alagCmt <= _globals.galagCmtN)
     ? _globals.galagCmt[_alagCmt - 1] : 0;
   int _flg0 = _rxDeriveFlg(_ss, _ii, _amt);
+  if (_flg0 == EVID0_REGULAR && _ss != 0 && _ss != NA_INTEGER && _cmt > 0 &&
+      (_evid == 1 || _evid == 4 || _evid == 7)) {
+    // a steady state that would be a plain dose; deferred abort (rxode2#1728)
+    int bad = 2;
+#pragma omp atomic write
+    rx->ssInfDurAbort = bad;
+#pragma omp atomic write
+    op->badSolve = bad;
+    return -1;
+  }
   int nDosesToPush = _rxAddlApplies(_evid) ? _rxAddlCount(_ii, _addl) : 1;
   int anyPushed = 0;
   for (int _rep = 0; _rep < nDosesToPush; _rep++) {

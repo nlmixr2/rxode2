@@ -754,7 +754,9 @@ typedef struct rx_solve_s {
   // constant infusion (flg 40) paired with a duration (modeled rate=-2 or fixed
   // dur); checked after the solve completes to emit an error, mirroring the
   // rejection etTran.cpp already applies to the same combination in the event
-  // table (rxode2#1350).
+  // table (rxode2#1350).  Set to 2 for a pushed steady state that would be a
+  // plain dose: an 'ss' other than 0/1/2, or 'ii' 0 off a constant infusion
+  // (rxode2#1728).
   int ssInfDurAbort;
   int *splitBolus;
   int splitBolusN;

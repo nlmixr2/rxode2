@@ -171,6 +171,7 @@ typedef void (*t_rxDydtForce)(int *neq, double t, double *y, double *dydt);
 #define RXDF_REFUSE_SS_INF_DUR 4 // duration with a steady-state infusion
 #define RXDF_REFUSE_INDLIN 5     // one subject; indLin did not converge
 #define RXDF_REFUSE_UNSOLVED 6   // one subject; it could not be solved
+#define RXDF_REFUSE_SS_UNSUPPORTED 7 // evid_() steady state read as a plain dose
 
 #ifndef __RXODE2PTR_H__
 int rxDfWalkInit(void *state, int stateSize, rx_solve *rx,
