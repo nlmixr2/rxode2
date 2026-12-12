@@ -32,8 +32,10 @@ static const double ab_coef[8][8] = {
 // RK4-startup step or an AB step) plus the call's start/end.  ab_adjoint.cpp reads
 // these and runs the exact reverse-mode transpose.  Recompute J/F_p in the backward
 // from the recorded y via calc_lhs (RK4 stages are recomputed, not recorded).
+// Each call also keeps the infusion rates it ran with (constant over a call), which
+// the RK4 stage recompute must see.
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
-struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; };
+struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd, rate; };
 static thread_local bool                  abAdjActive = false;
 static thread_local bool                  abAdjRefuse = false;   // expanded model: refuse unreversible records
 static thread_local int                   abAdjNbase  = 0;
@@ -156,6 +158,8 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
     _c.order = order; _c.t0 = xp; _c.t1 = t;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
+    if (ind->InfusionRate != NULL)
+      rxMemAssign(adjointSweep, _c.rate, ind->InfusionRate, ind->InfusionRate + abAdjNbase);
     abAdjCalls.push_back(std::move(_c));
   }
 

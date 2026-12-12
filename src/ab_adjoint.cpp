@@ -12,7 +12,9 @@
 // accumulates mu += dt*c_i*F_p(p_{j-i})^T lam[j+1], a startup step uses the RK4
 // transpose.  The events at a call start (a bolus with its modeled f() and alag()
 // duals, reset, replace, multiply) transpose last first; infusion duals are not
-// carried, and rxSolve() refuses them for abs.
+// carried, and rxSolve() refuses them for abs.  Each call's recorded infusion
+// rates are put back while it is reversed, so its RK4 stages see the running
+// infusion.
 //
 // Observations land on call ends (no interpolation).  y0 is p-independent, so
 // there is no t0 quadrature term.
@@ -182,6 +184,10 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       }
     }
   };
+  // the rates the forward solve ended with, put back after the backward pass
+  std::vector<double> irEnd;
+  double *ir = ind->InfusionRate;
+  if (ir != NULL) rxMemAssign(adjointSweep, irEnd, ir, ir + nBase);
   std::vector<double> endCostate(nBase), lam;
   for (int i = 0; i < ind->n_all_times; ++i) {
     if (!isObs(getEvid(ind, ind->ix[i]))) continue;
@@ -204,6 +210,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
           const abRecCall &call = abAdjCalls[c];
           int M = (int)(call.stepEnd - call.stepBegin), ord = call.order;
           const double *cc = ab_coef[ord - 1];
+          if (ir != NULL && (int)call.rate.size() == nBase) std::copy(call.rate.begin(), call.rate.end(), ir);
           lam.assign((size_t)(M + 1) * nBase, 0.0);
           for (int b = 0; b < nBase; ++b) lam[(size_t)M * nBase + b] = endCostate[b];
           for (int j = M - 1; j >= 0; --j) {
@@ -247,6 +254,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       for (int p = 0; p < np; ++p) out[sensOff + k * np + p] = mu[p];
     }
   }
+  if (ir != NULL) std::copy(irEnd.begin(), irEnd.end(), ir);
 }
 
 extern "C" void ind_ab_adj(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_inis u_inis) {

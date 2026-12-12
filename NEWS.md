@@ -1198,6 +1198,9 @@
   compiled model (#2144).
 
 ### Sensitivities
+- The `abs` adjoint now recomputes its RK4 startup stages with the infusion
+  rates running during each call, so sensitivities during a fixed-rate
+  infusion match `rk4s` instead of being off by about 3e-4 (#2337).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
