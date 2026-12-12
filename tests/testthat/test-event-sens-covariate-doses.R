@@ -28,7 +28,7 @@ alag(depot) = exp(tl)\n"
   .p <- c(lka = log(1.2), lcl = log(3), lv = log(30), tf = 0.1, b = 1, tl = log(3))
   .cs <- c("tf", "b", "tl")
   .chk <- function(txt, ev, p, lab, ...) {
-    for (.ci in c("locf", "linear")) {
+    for (.ci in .esCovInterp) {
       .e <- .esCovFirst(txt, ev, p, .cs, .ob, covsInterpolation = .ci, ...)
       expect_lt(max(.e), 1e-6, label = paste(lab, .ci))
     }

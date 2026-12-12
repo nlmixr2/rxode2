@@ -34,7 +34,7 @@ alag(depot) = exp(tl)\n",
       .pk <- if (.k == "mrate") c(.p, td = log(160)) else .p
       .ev <- .mk(.k)
       for (.akc in c(FALSE, TRUE)) {
-        for (.ci in c("locf", "linear", "spline")) {
+        for (.ci in .esCovInterp) {
           .w <- .esCovHigher(
             .txt,
             .ev,
