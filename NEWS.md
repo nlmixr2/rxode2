@@ -1254,6 +1254,9 @@
   inline in another state's `d/dt()` now compiles; it failed with
   `'__DDtStateVar_0__' undeclared`.  This is the shape of the SAEM model
   nlmixr2 builds for a `linCmt()`-driven effect compartment (#1755).
+- A model with more than 90 `mtime()` statements now fails to compile with
+  a clear error; it compiled and then solved wrongly or crashed R, since
+  `mtime()` events use the event ids 10 to 99 (#1702).
 
 ### Solving
 
