@@ -1263,6 +1263,11 @@
 
 ### Solving
 
+- A model mixing `linCmt()` compartments with ODE states that a solve pool
+  (e.g. nlmixr2est) integrates through `ind_solve()` while another model is
+  installed now gets its full state vector on every method, not only
+  liblsoda/lsoda; before, its `dydt()` and Jacobian read past the end of the
+  solver's ODE-length work vector (#2295).
 - With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
   and zero-dose rows the output hides now advance `newind`, so `newind` (and
   any lhs that reads it) matches the full table and the solve (#1665).

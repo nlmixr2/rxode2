@@ -60,3 +60,34 @@ test_that("an analytic Jacobian that reads a linCmt() amount gets the full state
     expect_equal(got$eff, ref$eff, tolerance = 1e-8, info = meth)
   }
 })
+
+test_that("a mixed linCmt() + ODE peer model solved through ind_solve() gets the full state vector", {
+  # A peer of a solve pool (nlmixr2est's odeSwapSolveInd) is integrated with
+  # its own dydt(), not the installed model's; its linCmt tail was not
+  # completed, so it read past the ODE-length work vector (issue #2295).
+  mod <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  peer <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+    peerOnly <- 1
+  })
+  e <- et(amt = 100, time = 0) |>
+    et(amt = 50, time = 18) |>
+    et(seq(0, 24, by = 1))
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  .neq <- length(rxState(mod))
+  for (meth in c("liblsoda", "dop853", "dop5", "rk4", "bs", "ros4", "ros6", "iem", "cvode")) {
+    ref <- rxSolve(mod, p, e, method = meth, atol = 1e-10, rtol = 1e-10)
+    got <- .Call(
+      "_rxode2_rxPeerSolveTest",
+      rxModelVars(peer)$trans,
+      as.integer(.neq),
+      PACKAGE = "rxode2"
+    )
+    got <- got[got[, 2] == 0, , drop = FALSE]
+    expect_equal(got[, 3], ref$eff, tolerance = 1e-8, info = meth)
+  }
+})

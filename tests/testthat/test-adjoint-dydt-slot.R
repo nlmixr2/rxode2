@@ -32,7 +32,11 @@ rxTest({
     expect_false(any(grepl("return dydt_liblsoda(", .c, fixed = TRUE)))
     .p <- .read("par_solve.cpp")
     expect_false(any(grepl("return dydt_liblsoda(t, y, ydot, data);", .p, fixed = TRUE)))
-    expect_true(any(grepl("return rxCurDydtLiblsoda()(t, ", .p, fixed = TRUE)))
+    expect_true(any(grepl(
+      "rxCurDydtLiblsoda()(t, rxDydtState((int *)data, y), ydot, data)",
+      .p,
+      fixed = TRUE
+    )))
   })
 
   test_that("the plain adjoint and CVODE solves still agree with liblsoda", {
