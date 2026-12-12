@@ -129,6 +129,10 @@ rxTest({
     )
   })
 
+  test_that("rxPeerSolvable() occupies slot 138", {
+    expect_identical(names(.rxode2ptrs())[139], "rxPeerSolvable")
+  })
+
   test_that("linCmt entry points never occupy a slot in this table", {
     # they live in rxode2lincmt's own table (src/rxode2lincmtLink.cpp)
     expect_false(any(grepl("linCmt", names(.rxode2ptrs()), fixed = TRUE)))
