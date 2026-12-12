@@ -8408,7 +8408,34 @@ struct rk4s_ss1Ev {
   int mdl = 0; double mdlAmt = 0.0, mdlAmtRaw = 0.0; size_t onSteps = 0;   // modeled rate()/dur()
   int fixed = 0; double fixW = 0.0;   // fixed rate (1) / dur (2) infusion: its dF weight
   double fixW2 = 0.0;                 // a fixed dur's dF weight in the second phase
+  // a LAGGED ss bolus (lag >= 0, the lag modulo ii): y is the record's state, the periodic one before the dose, which arrives
+  // lag into the period; lagStep is its boundary in rec, lagHook / lagFd the lag term's boundary and f jump
+  double lag = -1.0; size_t lagStep = 0; std::vector<size_t> lagHook; std::vector<double> lagFd;
 };
+
+// The steady-state period of a lagged bolus from the record's state y (eff wide): flow lag, the dose F*amtRaw into cmt, flow
+// ii - lag.  lagStep: the dose's boundary in R; hook / fd: the boundary and f(after) - f(before) of the dose, for its lag
+// term.  Returns false when the period does not close on y (the recorded map is not the solve's).
+static bool rk4sRecordLagBolusPeriod(rx_solving_options_ind *ind, rx_solving_options *op, t_dydt dydt, int *neq,
+                                     const rksTableau &T, int nAll, int eff, std::vector<double> &y, int cmt, double amtRaw,
+                                     double ii, double lag, rk4s_rec *R, size_t &lagStep, std::vector<size_t> &hook,
+                                     std::vector<double> &fd, std::vector<double> &scratch) {
+  int nb = op->adjNbase;
+  std::vector<double> y0(y.begin(), y.begin() + nb);
+  if (lag > 0.0) rks_step_interval(ind, op, dydt, neq, T, nAll, nb, y.data(), 0.0, lag, R, scratch);
+  lagStep = R->nStep();
+  std::vector<double> fq(eff, 0.0), fp2(eff, 0.0);
+  dydt(neq, lag, y.data(), fq.data());
+  y[cmt] += getAmt(ind, ind->id, cmt, amtRaw, lag, y.data());
+  dydt(neq, lag, y.data(), fp2.data());
+  rxMemAssign(adjointSweep, fd, nb, 0.0);
+  for (int j = 0; j < nb; ++j) fd[j] = fp2[j] - fq[j];
+  rxMemAssign(adjointSweep, hook, 1, lagStep);
+  if (ii > lag) rks_step_interval(ind, op, dydt, neq, T, nAll, nb, y.data(), lag, ii, R, scratch);
+  double dmax = 0.0, sc = 1e-300;
+  for (int j = 0; j < nb; ++j) { dmax = std::max(dmax, fabs(y[j] - y0[j])); sc = std::max(sc, fabs(y0[j])); }
+  return dmax <= 1e-3 * sc;
+}
 
 // Record the steady-state period of an interior kind-1 ss=1 event from its
 // captured state: a bolus flows over ii from its peak; a periodic infusion runs
@@ -8430,6 +8457,9 @@ static void rk4sRecordSs1Period(rx_solving_options_ind *ind, rx_solving_options 
       rks_step_interval(ind, op, dydt, neq, T, nAll, op->adjNbase, y.data(), t, t + E.dur2, &E.rec, scratch);
     }
     ind->InfusionRate[E.infCmt] = saved;
+  } else if (E.ii > 0.0 && E.lag >= 0.0) {
+    if (!rk4sRecordLagBolusPeriod(ind, op, dydt, neq, T, nAll, (int)y.size(), y, E.cmt, E.amtRaw, E.ii, E.lag, &E.rec,
+                                  E.lagStep, E.lagHook, E.lagFd, scratch)) E.kind = -1;   // refused by the caller
   } else if (E.ii > 0.0) {
     rks_step_interval(ind, op, dydt, neq, T, nAll, op->adjNbase, y.data(), 0.0, E.ii, &E.rec, scratch);
   }
@@ -8687,6 +8717,7 @@ struct rk4sSsIc {
                   const double *y, std::vector<double> &Ascratch) {
     wsFCmt = -1;
     if (!evs || !steps || evs->empty() || steps->empty() || (*steps)[0] != 0 || (*evs)[0].cmt < 0) return;
+    if ((*evs)[0].lag >= 0.0) return;   // a lagged bolus: the dose sits inside the period (setWindowForce)
     loadDF(cSub, ind, op, t, y, Ascratch);
     if (dFv.empty()) return;
     wsFCmt = (*evs)[0].cmt; wsFAmt = (*evs)[0].amtRaw;
@@ -8752,7 +8783,12 @@ struct rk4sSsIc {
                       std::vector<double> &Ascratch, bool allowMdl) {
     haveWsFC = false;
     if (!ssRec || !evs || !steps || evs->empty() || steps->empty() || (*steps)[0] != 0) return;
-    haveWsFC = makeForce(cSub, ind, op, *ssRec, (*evs)[0], Ascratch, wsFC, allowMdl);
+    const rk4s_ss1Ev &E = (*evs)[0];
+    if (E.lag >= 0.0) {
+      haveWsFC = makeLagForce(cSub, ind, op, *ssRec, E.cmt, E.lagStep, E.amtRaw, E.lagHook, E.lagFd, Ascratch, wsFC);
+      return;
+    }
+    haveWsFC = makeForce(cSub, ind, op, *ssRec, E, Ascratch, wsFC, allowMdl);
   }
   // continuous-infusion steady state at E.y: S = -J^{-1} df/dp (empty if J is singular)
   void interiorContS(int cSub, rx_solving_options_ind *ind, std::vector<double> &Ascratch,
@@ -8774,8 +8810,12 @@ struct rk4sSsIc {
     size_t N = E.rec.nStep();
     rk4sNewindScope _ni(ind, E.rec);
     loadDF(cSub, ind, op, E.rec.t0[0], E.y.data(), Ascratch);
-    int fCmt = (!E.inf && E.cmt >= 0) ? E.cmt : -1;
-    SsForce F; bool haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
+    // a lagged bolus: its dose (dF) and lag term sit inside the period
+    int fCmt = (!E.inf && E.cmt >= 0 && E.lag < 0.0) ? E.cmt : -1;
+    SsForce F;
+    bool haveF = (E.lag >= 0.0) ?
+      makeLagForce(cSub, ind, op, E.rec, E.cmt, E.lagStep, E.amtRaw, E.lagHook, E.lagFd, Ascratch, F) :
+      makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
@@ -9512,7 +9552,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // PEAK = dose(trough)); ssTrough is yp*, ssCmt/ssAmt/ssIi the bolus + period.
   rk4s_rec ssRec; bool ssActive = false; int ssCmt = -1; double ssAmt = 0.0, ssIi = 0.0;
   std::vector<double> ssTrough;
-  int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0;
+  int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0; bool _ssPendLag = false;   // _ssPendLag: a lagged bolus (SS0)
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
   bool ssInf = false; int ssInfCmt = -1; double ssInfDur = 0.0, ssInfDur2 = 0.0, ssInfRate = 0.0, ssInfRate2 = 0.0;
@@ -9528,7 +9568,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   // boundary), kind 2 (a continuous infusion) its constant state Y_ss_new; the
   // backward sweep adds lambda^T dY_ss_new/dp of that regimen at the event.
   std::vector<rk4s_ss1Ev> ss2Evs;
-  int _ss2PendIi = 0; double _ss2Ii = 0.0; int _ss2Cmt = -1; double _ss2Amt = 0.0;
+  int _ss2PendIi = 0; double _ss2Ii = 0.0; int _ss2Cmt = -1; double _ss2Amt = 0.0; bool _ss2Lag = false;
   // Every ss=1 event (ss1Steps, parallel ss1Evs).  The window-start one (step 0)
   // drives ssRec/ssContY above; one past the window start re-establishes its own
   // regimen's steady state, recorded in its ss1Evs entry: the backward sweep adds
@@ -9628,14 +9668,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         } else if (isDose(_evCur)) {
           int _wh, _cmtD, _wh100, _whI, _wh0;
           getWh(_evCur, &_wh, &_cmtD, &_wh100, &_whI, &_wh0);
-          if (_wh0 == EVID0_SS0 || _wh0 == EVID0_SS20) {
-            // a steady-state dose into a compartment with a modeled alag(): the record's state is the periodic one before the
-            // dose; the one-step drivers do not record that period map (liblsodaadj does), so stop instead of a wrong gradient
-            rxSolverFail(ind); if (ind->rc[0] == 0) ind->rc[0] = -2020; localBadSolve = 1;
+          if ((_wh0 == EVID0_SS0 || _wh0 == EVID0_SS20) && _whI != 0) {
+            // a lagged steady-state infusion: these methods do not record its period (its start and stop move inside it)
+            rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+            op->badSolve = 1;
           }
           // an ss = 1 dose (a bolus, or an infusion's start) replaces the state:
           // mark its position among this step's events
-          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
+          if ((_wh0 == EVID0_SS || _wh0 == EVID0_SSINF || _wh0 == EVID0_SS0) && (_whI == 0 || getDose(ind, ind->ix[i]) > 0)) {
             rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 8;
             doseRec.push_back(_d);
           }
@@ -9657,7 +9698,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // A superposition (ss==2) dose is NOT applied to the window state
               // (its effect is the added Y_ss_new), so do not record it as a
               // window F-jump.
-              if (op->adjDfOff >= 0 && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 && _wh0 != EVID0_PHANTOM) {
+              // A lagged ss record (SS0) gives no dose at its time: its plain companion record carries the lagged dose.
+              if (op->adjDfOff >= 0 && _wh0 != EVID0_SS2 && _wh0 != EVID0_SS20 && _wh0 != EVID0_SS0 && _wh0 != EVID0_PHANTOM) {
                 rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD;
                 _d.amt = getDose(ind, ind->ix[i]); _d.type = 0; _d.ni = ind->_newind;
                 _d.amtF = getAmt(ind, ind->id, _cmtD, _d.amt, xout, yp);
@@ -9667,15 +9709,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               // trough yp* is read after handleSS below).  ii read now, before
               // handleEvid1 advances ind->ixds past this dose.  Read from the
               // record itself (ind->ixds lags after a continuous ss infusion).
-              if (_wh0 == EVID0_SS) {
-                _ssPendCmt = _cmtD; _ssPendAmt = getDose(ind, ind->ix[i]);
+              if (_wh0 == EVID0_SS || _wh0 == EVID0_SS0) {
+                _ssPendCmt = _cmtD; _ssPendAmt = getDose(ind, ind->ix[i]); _ssPendLag = (_wh0 == EVID0_SS0);
                 _ssPendIi = ind->ix[i] >= 0 ? getIi(ind, ind->ix[i]) : getIiNumber(ind, ind->ixds);
               } else if (_wh0 == EVID0_SS2 || _wh0 == EVID0_SS20) {
                 // ss=2 superposition bolus: capture the new regimen's cmt/amt/ii;
                 // Y_ss_new (the period-boundary trough) is read after handleSS.
                 _ss2Ii = ind->ix[i] >= 0 ? getIi(ind, ind->ix[i]) : getIiNumber(ind, ind->ixds);
                 _ss2PendIi = 1;
-                _ss2Cmt = _cmtD; _ss2Amt = getDose(ind, ind->ix[i]);
+                _ss2Cmt = _cmtD; _ss2Amt = getDose(ind, ind->ix[i]); _ss2Lag = (_wh0 == EVID0_SS20);
               }
             } else if (_whI == EVIDF_REPLACE) {             // replace -> lambda[c] := 0
               rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = _cmtD; _d.amt = 0.0; _d.type = 5;
@@ -9759,7 +9801,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             // bolus: Y_ss_new is the period-boundary trough; the period runs from
             // its peak = dose(trough)
             _e.ii = _ss2Ii;
-            if (_ss2Cmt >= 0 && _ss2Cmt < eff && _ss2Cmt < (int)_e.y.size()) _e.y[_ss2Cmt] += _ss2Amt;
+            if (_ss2Lag) {
+              // lagged: Y_ss_new is the added regimen's state at the record, before its dose arrives (lag mod ii later)
+              _e.lag = _adjSSbolusLag >= 0.0 ? _adjSSbolusLag : 0.0; _e.cmt = _ss2Cmt; _e.amtRaw = _ss2Amt;
+            } else if (_ss2Cmt >= 0 && _ss2Cmt < eff && _ss2Cmt < (int)_e.y.size()) _e.y[_ss2Cmt] += _ss2Amt;
             _e.kind = _e.ii > 0.0 ? 1 : 0;
           } else if (_adjSSinfKind == 1) {
             // fixed-rate infusion: two-phase period from Y_ss_new (the period boundary)
@@ -9772,9 +9817,10 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           ss2Evs.push_back(std::move(_e));
           { rk4s_dose _d; _d.step = rec.nStep(); _d.cmt = -1; _d.amt = 0.0; _d.type = 10;
             _d.ss2 = (int)ss2Evs.size() - 1; doseRec.push_back(_d); }
-          _adjSS2 = 0; _ss2PendIi = 0; _adjSSinfKind = 0;
+          _adjSS2 = 0; _ss2PendIi = 0; _adjSSinfKind = 0; _ss2Lag = false;
         } else if (_ssPendCmt >= 0) {
           rk4s_ss1Ev _e; _e.step = rec.nStep(); _e.cmt = _ssPendCmt; _e.amtRaw = _ssPendAmt; _e.ii = _ssPendIi;
+          if (_ssPendLag) _e.lag = _adjSSbolusLag >= 0.0 ? _adjSSbolusLag : 0.0;   // yp: the state before the lagged dose
           if (_e.step == 0 && !ssActive) {   // window start
             ssActive = true; ssCmt = _ssPendCmt; ssAmt = _ssPendAmt; ssIi = _ssPendIi;
             ssRec.ni = ind->_newind; ssRec.ssT = xout; ssRec.ssIdx = i;
@@ -9784,7 +9830,7 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
             _e.rec.ni = ind->_newind; _e.rec.ssT = xout; _e.rec.ssIdx = i;
           }
           ss1Steps.push_back(_e.step); ss1Evs.push_back(std::move(_e));
-          _ssPendCmt = -1;
+          _ssPendCmt = -1; _ssPendLag = false;
         } else if (_adjSSinfKind == 1) {
           // fixed-rate periodic infusion steady state: yp is the pre-infusion
           // trough (period boundary); record the ON/OFF period after the loop.
@@ -9916,6 +9962,16 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         rks_step_interval(ind, op, c_dydt, neq, Tss, nAll, op->adjNbase, ytmp.data(), _t, _t + ssInfDur2, &ssRec, ssScratch);
       }
       ind->InfusionRate[ssInfCmt] = _savedR;
+    } else if (ssIi > 0.0 && !ss1Evs.empty() && ss1Steps[0] == 0 && ss1Evs[0].lag >= 0.0) {
+      // lagged bolus: ssTrough is the record's state, the periodic one before the dose, which arrives lag into the period
+      rk4s_ss1Ev &_E = ss1Evs[0];
+      if (!rk4sRecordLagBolusPeriod(ind, op, c_dydt, neq, Tss, nAll, eff, ytmp, _E.cmt, _E.amtRaw, ssIi, _E.lag, &ssRec,
+                                    _E.lagStep, _E.lagHook, _E.lagFd, ssScratch)) {
+        rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+        op->badSolve = 1;
+        ssActive = false;
+      }
     } else if (ssIi > 0.0) {
       // bolus: yp after handleSS is the POST-dose peak yp* = dose(flow_tau(yp*));
       // for a bolus dose Jac is I / dose_dp is 0, so M=d(flow_tau)/dY,
@@ -9941,6 +9997,15 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   if (adj && !localBadSolve && ind->err == 0)
     for (size_t _z = 0; _z < ss2Evs.size(); ++_z)
       if (ss2Evs[_z].kind == 1) rk4sRecordSs1Period(ind, op, c_dydt, neq, Tss, nAll, ss2Evs[_z]);
+  // a lagged period that does not close on the record's state: its fixed point would be wrong
+  if (adj && !localBadSolve && ind->err == 0) {
+    bool _open = false;
+    for (size_t _z = 0; _z < ss1Evs.size(); ++_z) _open = _open || ss1Evs[_z].kind == -1;
+    for (size_t _z = 0; _z < ss2Evs.size(); ++_z) _open = _open || ss2Evs[_z].kind == -1;
+    if (_open) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
+#pragma omp atomic write
+      op->badSolve = 1; }
+  }
 
   // ---- backward reverse-mode sweep -> fill rx__sens_* output slots ----
   if (adj && !localBadSolve && ind->err == 0) {

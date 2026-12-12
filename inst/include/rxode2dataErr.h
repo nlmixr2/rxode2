@@ -52,6 +52,8 @@
 #define rxExtErrMtimeSame     4
 // a record the adjoint method cannot reverse (a compartment-off record, a later phantom record, ...)
 #define rxExtErrAdjRecord     8
+// a lagged steady-state dose the one-step adjoint methods do not reverse (an infusion, or a period that does not close)
+#define rxExtErrAdjSsLag      16
 
 #define rxErrNaTimeLag   1
 #define rxErrNaTimeRate  2
