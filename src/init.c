@@ -519,7 +519,9 @@ SEXP _rxode2_RcppExport_registerCCallable(void);
 SEXP _rxode2_rxParseSetSilentErr(SEXP silentSEXP);
 
 SEXP _rxode2_setCvodeLinearSolver(SEXP);
-SEXP _rxode2_setCvodeBand(SEXP, SEXP);
+SEXP _rxode2_setRxBand(SEXP, SEXP, SEXP);
+SEXP _rxode2_rxSetModelBand(SEXP, SEXP, SEXP, SEXP);
+SEXP _rxode2_rxBandModelDropLib(SEXP);
 SEXP _rxode2_rxApiErrTest_(SEXP);
 SEXP _rxTestParFail(SEXP);
 
@@ -1424,7 +1426,9 @@ void R_init_rxode2(DllInfo *info){
     {"_rxode2_rxSolveSetCurObj_", (DL_FUNC) &_rxode2_rxSolveSetCurObj_, 1},
     {"_rxode2_atolRtolFactor_", (DL_FUNC) &_rxode2_atolRtolFactor_, 1},
     {"_rxode2_setCvodeLinearSolver", (DL_FUNC) &_rxode2_setCvodeLinearSolver, 1},
-    {"_rxode2_setCvodeBand", (DL_FUNC) &_rxode2_setCvodeBand, 2},
+    {"_rxode2_setRxBand", (DL_FUNC) &_rxode2_setRxBand, 3},
+    {"_rxode2_rxSetModelBand", (DL_FUNC) &_rxode2_rxSetModelBand, 4},
+    {"_rxode2_rxBandModelDropLib", (DL_FUNC) &_rxode2_rxBandModelDropLib, 1},
     {"_rxode2_rxApiErrTest_", (DL_FUNC) &_rxode2_rxApiErrTest_, 1},
     {"_rxTestParFail", (DL_FUNC) &_rxTestParFail, 1},
     {"_rxode2_sortIdsWanted_", (DL_FUNC) &_rxode2_sortIdsWanted_, 3},
