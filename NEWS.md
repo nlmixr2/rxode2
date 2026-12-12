@@ -566,6 +566,31 @@
 
 ## Bug fixes
 
+- `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
+  order) left it `NA` in every row, and so was anything computed from it.  The
+  constant is now assigned in the model, like any other assignment to a
+  `cmt()` variable, and is no longer listed in `rxModelVars()$ini`: the
+  `cmt(cp); cp <- 5` order listed it as `cp = 5`, and the other order as an
+  unnamed `NA`.
+- `cmt()` of a state no longer drops its initial condition: with `x(0)` written
+  before the `cmt(x)`, the state started at 0, and with `x(0)` written after
+  `d/dt(x); cmt(x)`, `x` stayed at that value for the whole solve.  An `x(0)`
+  of an assigned `cmt()` variable that has no `d/dt()` (`cp <- central/v;
+  cmt(cp); cp(0) <- 3`) is now refused, as it is in any other order, instead
+  of being accepted.
+- `d/dt()` of a variable that the model assigns and declares with `cmt()`
+  (`cp = central/v; cmt(cp); d/dt(cp) = ...`) is now the syntax error
+  "cannot assign state variable cp", as it is without the `cmt()`.  So is
+  `cmt(cp); cp <- 5; d/dt(cp) <- ...`, which was accepted with 5 as the
+  initial value of the state `cp`, and an assigned variable that `f()`,
+  `alag()`, `rate()` or `dur()` declares (`f(cp) <- 0.5; cp <- central/v;
+  d/dt(cp) <- ...`).  A suppressed `cp ~ ...` assignment to a state is refused
+  the same way, with or without `cmt()`: written before the `d/dt(cp)`, it was
+  accepted, and every later read of `cp`, derivatives included, saw the
+  assigned value instead of the state, while the output column showed the
+  state.  So is one to a compartment that `cp(0)`, `f()` or `indLin()`
+  declares, or that a `matExp()` rate constant declares without `cmt()`.  A
+  suppressed derivative, `d/dt(cp) ~ ...`, is unchanged.
 - The chunked solve's up-front manifest check now opens an existing manifest
   the way it is finally written (truncated), so an append-only (`chattr +a`)
   manifest is refused before any chunk is solved; the manifest's contents
