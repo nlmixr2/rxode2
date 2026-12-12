@@ -594,7 +594,10 @@
   (`calcSens2`, `calcSens3`).  An `alag()` that reads a covariate keeps the dose
   record's in every table.  The second- and third-order sensitivities at the
   stop of a lagged infusion with a data duration read `f()` as its start did;
-  they read the covariates around the stop record.
+  they read the covariates around the stop record.  At the start and stop of a
+  modeled `rate()`/`dur()` infusion the sensitivities used `f()` read at that
+  event's time, not at the dose record as the solve does, so the `rate()` and
+  `dur()` parameter columns were off when `f()` reads a changing covariate.
 - With `addlKeepsCov = TRUE` the `f()` of a data-rate infusion or a modeled
   `rate()`/`dur()` infusion (steady state included), and of its `addl` repeats,
   now reads the covariates of the dose record, as a bolus does; it read those

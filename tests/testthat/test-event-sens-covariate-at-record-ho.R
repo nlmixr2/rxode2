@@ -1,109 +1,40 @@
 rxTest({
   # Higher-order forward event sensitivities of f() read the covariates as f()
-  # does; the first-order checks are in test-event-sens-covariate-at-record.R.
-  .tol <- 1e-13
+  # does (dF, d2F and d3F at the arrival), while the rows of a lag that reads a
+  # covariate keep the dose record's (d3F read as alag() reads), and so do the
+  # rate() rows of d3F; two doses, no addl.  The first-order checks are in
+  # test-event-sens-covariate-at-record.R.
+  .ev <- .esCovEv(c(1, 2, 2.5, 4, 6.5, 8, 9.5, 12))
+  .ev$evid[.ev$time == 8] <- 1
+  .ev$amt[.ev$time == 8] <- 160
+  .ev$cmt[.ev$time == 8] <- "depot"
+  .ob <- .ev$time[.ev$evid == 0]
 
-  # second and third order against central differences of the order below: f() reads
-  # the covariates at the arrival (dF, d2F and d3F, read as f() reads) while the rows
-  # of a lag that reads a covariate keep the dose record's (d3F read as alag() reads)
-  .base2 <- "d/dt(depot) = -exp(tka)*depot
-d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central"
-  .ho <- function(extra, cs, p, ci = "locf") {
-    .ev <- as.data.frame(
-      et(amt = 320, cmt = "depot") |>
-        et(time = 6, amt = 160, cmt = "depot") |>
-        et(c(1, 2, 2.5, 4, 6.5, 8, 12))
-    )
-    .ev$WT <- 70 + 5 * .ev$time
-    .ev$id <- 1L
-    .ob <- .ev$time[.ev$evid == 0]
-    .txt <- paste0(.base2, extra)
-    .m1 <- .esCovModel(.txt, cs, 1L)
-    .m2 <- .esCovModel(.txt, cs, 2L)
-    .m3 <- .esCovModel(.txt, cs, 3L)
-    .sl <- function(m, pp) {
-      .s <- as.data.frame(rxSolve(
-        m,
-        pp,
-        .ev,
-        covsInterpolation = ci,
-        atol = .tol,
-        rtol = .tol,
-        atolSens = .tol,
-        rtolSens = .tol
-      ))
-      .s[.s$time %in% .ob, ]
-    }
-    .s2 <- .sl(.m2, p)
-    .s3 <- .sl(.m3, p)
-    .n2 <- 0L
-    .n3 <- 0L
-    for (.q in cs) {
-      .d1 <- .esCovFdAll(function(pp) .sl(.m1, pp), p, .q)
-      .d2 <- .esCovFdAll(function(pp) .sl(.m2, pp), p, .q)
-      for (.p in cs) {
-        for (.st in c("depot", "central")) {
-          .col <- .esCovNm(.st, .p, .q)
-          if (.col %in% names(.s2)) {
-            .n2 <- .n2 + 1L
-            .r <- .d1[[.esCovNm(.st, .p)]]
-            expect_lt(max(abs(.s2[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
-          }
-        }
-        for (.r3 in cs) {
-          .col <- .esCovNm("central", .r3, .p, .q)
-          if (.col %in% names(.s3)) {
-            .n3 <- .n3 + 1L
-            .r <- .d2[[.esCovNm("central", .r3, .p)]]
-            expect_lt(max(abs(.s3[[.col]] - .r)) / max(abs(.r), 1e-8), 1e-6, label = .col)
-          }
-        }
+  for (.nm in c("base", "tw", "mrate", "mdur")) {
+    test_that(paste("second and third order:", .nm), {
+      .evi <- .ev
+      if (.nm %in% c("mrate", "mdur")) {
+        .evi$rate <- ifelse(.evi$evid == 1, if (.nm == "mrate") -1 else -2, 0)
       }
-    }
-    # the column names matched: a mismatch would compare nothing
-    expect_gt(.n2, 0L)
-    expect_gt(.n3, 0L)
+      for (.ci in .esCovInterp) {
+        .w <- .esCovHigher(.nm, .evi, .ob, covsInterpolation = .ci)
+        expect_gt(.w[["n2"]], 0)
+        expect_gt(.w[["n3"]], 0)
+        expect_lt(.w[["second"]], 1e-6, label = paste(.nm, .ci, "second order"))
+        expect_lt(.w[["third"]], 1e-6, label = paste(.nm, .ci, "third order"))
+      }
+    })
   }
-  .p2 <- c(tka = log(1.2), tcl = log(3), tv = log(30), tf = 0.1, b = 1, tl = log(3), tw = 0.5)
 
-  test_that("second and third order: f() reading a changing covariate with a lag", {
-    for (.ci in c("locf", "nocb")) {
-      .ho("\nf(depot) = exp(tf + b*WT/100)\nalag(depot) = exp(tl)", c("tka", "tf", "b", "tl"), .p2, .ci)
-    }
-  })
-
-  test_that("second and third order: a lag reading a changing covariate stays right", {
-    for (.ci in c("locf", "nocb")) {
-      .ho("\nalag(depot) = exp(tl + tw*WT/100)", c("tka", "tl", "tw"), .p2, .ci)
-      .ho("\nf(depot) = exp(tf)\nalag(depot) = exp(tl + tw*WT/100)", c("tka", "tf", "tl", "tw"), .p2, .ci)
-    }
-  })
-
-  test_that("third order: the rate() rows of d3F keep the dose record's covariates with a modeled f()", {
-    # f(depot) = exp(tf) at tf = 0 is the model without f(): the rate() columns must agree
-    .b3 <- "d/dt(depot) = -exp(tka)*depot
-d/dt(central) = exp(tka)*depot - exp(tcl-tv)*central
-alag(depot) = exp(tl)
-rate(depot) = exp(tr + c*WT/100)"
-    .ev3 <- as.data.frame(
-      et(amt = 320, cmt = "depot", rate = -1) |>
-        et(time = 6, amt = 160, cmt = "depot", rate = -1) |>
-        et(c(1, 2, 2.5, 4, 6.5, 8, 12))
-    )
-    .ev3$WT <- 70 + 5 * .ev3$time
-    .ev3$id <- 1L
-    .pp <- c(tka = log(1.2), tcl = log(3), tv = log(30), tf = 0, tl = log(3), tr = log(100), c = 0.5)
-    .cs <- c("tl", "tr", "c")
-    .sv <- function(txt, cs) {
-      .m <- rxode2(txt, calcSens = cs, calcSens2 = cs, calcSens3 = cs)
-      as.data.frame(rxSolve(.m, .pp, .ev3, atol = 1e-12, rtol = 1e-12, atolSens = 1e-12, rtolSens = 1e-12))
-    }
-    .s0 <- .sv(.b3, .cs)
-    .s1 <- .sv(paste0(.b3, "\nf(depot) = exp(tf)"), c(.cs, "tf"))
-    .cols <- grep("^rx__sens_.*_BY_.*_BY_.*_BY_", names(.s0), value = TRUE)
-    expect_true(length(.cols) > 0)
-    for (.col in .cols) {
-      expect_equal(.s1[[.col]], .s0[[.col]], tolerance = 1e-8, label = .col)
+  test_that("second and third order: rate() reading the covariate (its rows of d3F)", {
+    # one dose; locf, nocb and linear (a rate() reading a spline or pchip
+    # covariate is not exact yet)
+    .ev1 <- .esCovEv(c(1, 2, 2.5, 4, 6.5, 8, 9.5, 12), rate = -1)
+    for (.ci in c("locf", "nocb", "linear")) {
+      .w <- .esCovHigher("mrateWT", .ev1, .ev1$time[.ev1$evid == 0], covsInterpolation = .ci)
+      expect_gt(.w[["n3"]], 0)
+      expect_lt(.w[["second"]], 1e-6, label = paste(.ci, "second order"))
+      expect_lt(.w[["third"]], 1e-6, label = paste(.ci, "third order"))
     }
   })
 })

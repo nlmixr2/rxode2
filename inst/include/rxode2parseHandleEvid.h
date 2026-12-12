@@ -2407,6 +2407,29 @@ static inline double *_esInfusionDydtPre(int id, double xout, double *yp, int ne
 // (defined in rxode2parseGetTime.h)
 static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int cmt,
                                        double amt, double xout, double *yp);
+static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
+                                    double dose, double *yp);
+
+// F*amt of the modeled rate()/dur() infusion at the current record (`stop`:
+// its stop, whose start is the record before) as the solve read it:
+// getAmtAtRecord() of the start record with ind->idx at it (updateRate(),
+// updateDur()), not f() at the event's own time
+static inline double _esModeledFAmt(rx_solving_options_ind *ind, int id, int cmt,
+                                    double amt, int stop, double xout, double *yp) {
+  if (ind->idx < 0 || ind->idx >= ind->n_all_times) return getAmt(ind, id, cmt, amt, xout, yp);
+  int raw = ind->ix[ind->idx] - (stop ? 1 : 0);
+  if (raw < 0) return getAmt(ind, id, cmt, amt, xout, yp);
+  int o = ind->idx;
+  for (int j = 0; j < ind->n_all_times; ++j) {
+    if (ind->ix[j] == raw) {
+      ind->idx = j;
+      break;
+    }
+  }
+  double ret = getAmtAtRecord(ind, raw, amt, yp);
+  ind->idx = o;
+  return ret;
+}
 
 // Dose-time sensitivities tlast()/tfirst() (tad()/tafd()) read in the
 // sensitivity right-hand side as _rxTlS(i): the sensitivity of the
@@ -2868,7 +2891,7 @@ static inline int handle_evid(int evid, int neq,
           double _esA1 = getDoseIndex(ind, ind->idx);
           _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                      ind->whI == EVIDF_MODEL_RATE_ON ? _ES_WIN_MRATE : _ES_WIN_MDUR, 0,
-                     -tmp, _esA1, getAmt(ind, id, cmt, _esA1, xout, yp), _esDydtPreB1, xout,
+                     -tmp, _esA1, _esModeledFAmt(ind, id, cmt, _esA1, 0, xout, yp), _esDydtPreB1, xout,
                      ind);
           free(_esDydtPreB1);
         }
@@ -2913,7 +2936,7 @@ static inline int handle_evid(int evid, int neq,
         // (rate = -tmp).  amt = curDoseS[cmt] (raw dose set at the ON).
         double _rrate = -tmp;
         double _amt0 = _esModeledStopAmt(ind, cmt);
-        double _amtEff = getAmt(ind, id, cmt, _amt0, xout, yp);   // F*amt
+        double _amtEff = _esModeledFAmt(ind, id, cmt, _amt0, 1, xout, yp);   // F*amt
         double *_esFB = (dF != NULL) ? (double*) calloc((size_t)_ns * _np, sizeof(double)) : NULL;
         if (_esFB != NULL) dF(id, xout, yp, _esFB);
         if (_esB != NULL && _rrate != 0.0) {
@@ -2966,7 +2989,7 @@ static inline int handle_evid(int evid, int neq,
         double _esA2 = _esModeledStopAmt(ind, cmt);
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq,
                    ind->whI == EVIDF_MODEL_RATE_OFF ? _ES_WIN_MRATE : _ES_WIN_MDUR, 1,
-                   -tmp, _esA2, getAmt(ind, id, cmt, _esA2, xout, yp), _esDydtPreB2, xout,
+                   -tmp, _esA2, _esModeledFAmt(ind, id, cmt, _esA2, 1, xout, yp), _esDydtPreB2, xout,
                    ind);
       }
       if (_esDydtPreB2 != NULL) free(_esDydtPreB2);
