@@ -84,16 +84,23 @@ rxTest({
         label = .meth
       )
     }
-    # with the adjoint expansion cvodesadj reverses the records of the solve: it refuses a compartment-off record
+    # cvodesadj solves the model once it has the adjoint expansion
     .b <- .rxAdjointModel(
       "d/dt(depot) <- -ka * depot\nd/dt(central) <- ka * depot - k * central",
       c("ka", "k"),
       stiff = .rxAdjointMethodStiff("cvodesadj")
     )
-    expect_error(
-      rxSolve(.b$model, c(ka = 1, k = 0.1), .d, method = "cvodesadj", addDosing = TRUE),
-      "could not solve the system"
+    expect_no_warning(
+      .s <- rxSolve(
+        .b$model,
+        c(ka = 1, k = 0.1),
+        .d,
+        method = "cvodesadj",
+        addDosing = TRUE,
+        returnType = "data.frame"
+      )
     )
+    .check(.s, 1e-5, "cvodesadj")
   })
 
   test_that("a momentum turn-off leaves the first output row alone with vv", {

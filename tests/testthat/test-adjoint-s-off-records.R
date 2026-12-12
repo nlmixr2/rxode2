@@ -260,12 +260,12 @@ d/dt(cen) <- ka*depot - k*cen"
     ))
   })
 
-  test_that("the other adjoint engines refuse a compartment-off record", {
+  test_that("liblsodaadj refuses a compartment-off record", {
     .ev <- et(amt = 100, cmt = "central") |>
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
-    for (.m in c("cvodesadj", "abs", "liblsodaadj")) {
+    for (.m in "liblsodaadj") {
       .expectRefused(
         rxSolveAdjointRk4(
           .two,
@@ -281,31 +281,21 @@ d/dt(cen) <- ka*depot - k*cen"
     }
   })
 
-  test_that("cvodesadj and abs: a phantom record before the first step is served, a later one is an error", {
+  test_that("cvodesadj and abs: a phantom record before or after the first step is served", {
     .tp <- "d/dt(cen) <- -k*(1 + 0.05*tad(cen))*cen\ncen(0) <- c0"
     .pp <- c(k = 0.3, c0 = 2)
     .pr <- function(...) data.frame(id = 1L, evid = 7L, amt = 5, cmt = "cen", ...)
     .ob <- function(tt) data.frame(id = 1L, time = tt, evid = 0L, amt = 0, cmt = "cen")
     .first <- rbind(.pr(time = 0), .ob(c(0.5, 1, 2, 4)))
     .later <- rbind(.pr(time = 0), .pr(time = 2), .ob(c(0.5, 1, 2, 4)))
-    .ref <- .adjFd(.tp, .first, .pp)
-    for (.m in c("cvodesadj", "abs")) {
-      .a <- rxSolveAdjointRk4(.tp, .first, params = .pp, calcSens = names(.pp), method = .m, atol = 1e-10, rtol = 1e-10)
-      for (.n in names(.ref)) {
-        expect_equal(.a[[.n]], .ref[[.n]], tolerance = 1e-5, label = paste(.m, .n))
+    for (.d in list(.first, .later)) {
+      .ref <- .adjFd(.tp, .d, .pp)
+      for (.m in c("cvodesadj", "abs")) {
+        .a <- rxSolveAdjointRk4(.tp, .d, params = .pp, calcSens = names(.pp), method = .m, atol = 1e-10, rtol = 1e-10)
+        for (.n in names(.ref)) {
+          expect_equal(.a[[.n]], .ref[[.n]], tolerance = 1e-5, label = paste(.m, .n))
+        }
       }
-      .expectRefused(
-        rxSolveAdjointRk4(
-          .tp,
-          .later,
-          params = .pp,
-          calcSens = names(.pp),
-          method = .m,
-          atol = 1e-10,
-          rtol = 1e-10
-        ),
-        label = .m
-      )
     }
   })
 })
