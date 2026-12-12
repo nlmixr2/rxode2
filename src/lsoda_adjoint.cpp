@@ -1757,13 +1757,16 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         E.mdl = _lsSsMdl; E.mdlAmt = _lsSsMdlAmt; E.mdlAmtRaw = _lsSsMdlAmtRaw; E.rate = _lsSsRate;   // a modeled rate()/dur(): dR/dp forcing and the moving ON->OFF boundary
         lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC, true);
       }
-      if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0)   // the lagged infusion's start / stop times move with the lag
-        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, _lsSsCmt, 0, 0.0, lagHookStep, lagFd, Asc, lsIc.wsFC);
+      if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0) {   // the lagged infusion's start / stop times move with the lag
+        rk4s_ss1Ev E; E.inf = true; E.cmt = _lsSsCmt; E.lagHook = lagHookStep; E.lagFd = lagFd;
+        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC);
+      }
       // an ss bolus's bioavailability enters every period's dose (no separate
       // dose term here, so from the first)
       if (lsMono && _lsSsBolusIi > 0.0 && _lsSsBolusLag >= 0.0 && ssBCmt >= 0) {
         // the lagged dose sits inside the period: its dF and its lag term enter at that boundary
-        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, ssBCmt, lagStep, ssBAmt, lagHookStep, lagFd, Asc, lsIc.wsFC);
+        rk4s_ss1Ev E; E.cmt = ssBCmt; E.lagStep = lagStep; E.amtRaw = ssBAmt; E.lagHook = lagHookStep; E.lagFd = lagFd;
+        lsIc.haveWsFC = lsIc.makeLagForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC);
       } else if (lsMono && _lsSsBolusIi > 0.0 && ssBCmt >= 0) {
         lsIc.loadDF(cSub, ind, op, _lsSsT, ssY0, Asc);
         if (!lsIc.dFv.empty()) { lsIc.fFrom = 0; lsIc.wsFCmt = ssBCmt; lsIc.wsFAmt = ssBAmt; }
