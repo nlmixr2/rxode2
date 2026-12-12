@@ -979,6 +979,15 @@
 #'   stiff systems).  Models that are not in the sensitivity layout, and the
 #'   other methods, ignore it.  Default `FALSE` (the dense iteration matrix).
 #'
+#' @param band Jacobian band of the stiff solver, for `method = "liblsoda"`,
+#'   `"lsoda"`, `"bdf"` and `"cvode"` (with `cvodeLinSolver = "dense"` or
+#'   `"band"`).  `"auto"` (default) takes the band from which states each
+#'   `d/dt()` depends on and uses it for models of at least 20 states whose
+#'   band is at most a quarter of them wide, such as method-of-lines PDEs
+#'   (see `rxPde()`); `TRUE` uses it whenever it is narrower than the system;
+#'   `FALSE` keeps the dense Jacobian; `c(ml, mu)` gives the lower and upper
+#'   bandwidth directly (too narrow a band gives a wrong Jacobian).
+#'
 #' @param nCoresRV Number of cores used for the simulation of the
 #'   sigma variables.  By default this is 1. To reproduce the results
 #'   you need to run on the same platform with the same number of
@@ -1380,11 +1389,12 @@
 #'     Best for small to medium systems (typically fewer than ~50 compartments).
 #'     Requires `O(n^2)` storage and `O(n^3)` work per Newton iteration.
 #'
-#'   * `"band"` -- Banded LU factorization, with the bandwidth taken from
-#'     which states each `d/dt()` depends on (through the model's
-#'     assignments).  Suited to method-of-lines PDE models (see `rxPde()`),
-#'     whose Jacobian is banded; falls back to `"dense"` when the band is as
-#'     wide as the system.
+#'   * `"band"` -- Banded LU factorization, with the bandwidth from `band`
+#'     (by default taken from which states each `d/dt()` depends on, and
+#'     used whenever it is narrower than the system).  Suited to
+#'     method-of-lines PDE models (see `rxPde()`), whose Jacobian is banded;
+#'     falls back to `"dense"` when the band is as wide as the system.  With
+#'     `"dense"` the band is still used when `band` selects it.
 #'
 #'   * `"gmres"` -- Generalized Minimal Residual iterative Krylov solver.
 #'     Avoids explicit Jacobian formation, making it practical for large stiff
@@ -1955,6 +1965,7 @@ rxSolve <- function(
   priorSigmaEl = NULL,
   compileCores = NULL,
   lsodaSensBlock = FALSE,
+  band = "auto",
   envir = parent.frame()
 ) {
   .udfEnvLocal(list(envir, parent.frame(1))) # nolint
@@ -2148,6 +2159,7 @@ rxSolve <- function(
       cores <- as.integer(cores)
     }
     checkmate::assertLogical(lsodaSensBlock, any.missing = FALSE, len = 1)
+    band <- .rxBandControl(band)
     if (!is.null(compileCores)) {
       checkmate::assertIntegerish(compileCores, lower = 0L, len = 1, any.missing = FALSE)
       compileCores <- as.integer(compileCores)
@@ -2788,7 +2800,8 @@ rxSolve <- function(
       checkModeledRateDur = checkModeledRateDur,
       addlDropPastObs = addlDropPastObs,
       compileCores = compileCores,
-      lsodaSensBlock = lsodaSensBlock
+      lsodaSensBlock = lsodaSensBlock,
+      band = band
     )
     class(.ret) <- "rxControl"
     return(.ret)
@@ -3811,6 +3824,43 @@ rxSolveCacheEnv$.order <- character()
   invisible(value)
 }
 
+#' Replace linCmtB() amount reads by the linCmt() compartment names
+#'
+#' Re-parsing a linCmt() model with `calcJac = TRUE` writes a read of a
+#' linCmt() amount in a Jacobian entry as `linCmtB(..., which1, -2, ...)`.  The
+#' solved model calls only `linCmtA()`, which does not build the linCmtB()
+#' state, so that call crashed.  The amounts are already the current ones in
+#' calc_jac()/calc_lhs() (they are refreshed as in dydt()), so the compartment
+#' name stands for the read.
+#'
+#' @param line one Jacobian line
+#' @return the line with every amount read replaced; `NULL` when another
+#'   linCmtB() call (a sensitivity read) remains
+#' @noRd
+.rxJacLinCmtReads <- function(line) {
+  .key <- "linCmtB("
+  while (!is.na(.p <- regexpr(.key, line, fixed = TRUE)) && .p > 0L) {
+    .ch <- strsplit(substring(line, .p), "")[[1]]
+    .depth <- cumsum((.ch == "(") - (.ch == ")"))
+    .end <- which(.depth == 0L & seq_along(.depth) > nchar(.key))[1]
+    .args <- strsplit(substr(line, .p + nchar(.key), .p + .end - 2L), ",", fixed = TRUE)[[1]]
+    .which1 <- suppressWarnings(as.integer(.args[6]))
+    .nc <- suppressWarnings(as.integer(.args[4]))
+    .oral <- suppressWarnings(as.integer(.args[5]))
+    if (
+      length(.args) < 7L || .args[7] != "-2" || anyNA(c(.which1, .nc, .oral)) || .which1 < 0L || .which1 >= .nc + .oral
+    ) {
+      return(NULL)
+    }
+    line <- paste0(
+      substr(line, 1L, .p - 1L),
+      .rxLinCmtBrowName(.which1, .oral),
+      substring(line, .p + .end)
+    )
+  }
+  line
+}
+
 #' A model with its analytic state Jacobian (`df(state)/dy(state)` lines)
 #'
 #' Adds the symbolic Jacobian of the d/dt() lines (`calcJac = TRUE`), keeping
@@ -3854,6 +3904,12 @@ rxSolveCacheEnv$.order <- character()
       .parts <- regmatches(.line, regexec("^df\\(([^)]+)\\)/dy\\(([^)]+)\\)", .line))[[1]]
       if (length(.parts) == 3) {
         if (.parts[2] %in% .states && .parts[3] %in% .states) {
+          if (grepl("linCmtB(", .line, fixed = TRUE)) {
+            .line <- .rxJacLinCmtReads(.line)
+            if (is.null(.line)) {
+              stop("the Jacobian reads a linCmt() sensitivity", call. = FALSE)
+            }
+          }
           if (!(.line %in% .origCode) && !(.line %in% .fc)) {
             .fc <- c(.fc, .line)
           }
@@ -4297,6 +4353,23 @@ rxSolve.default <- function(
       )
     }
   }
+  # The one-step methods reverse a modeled lag with the dose history of the dose's record, not of its landing:
+  # a model that reads that history (tad(), tlast(), podo(), ...) with an alag() that depends on a sensitivity
+  # parameter gets wrong sensitivities.
+  if (
+    .ctl$method >= 200L &&
+      !(.ctl$method %in% c(202L, 208L, 221L)) &&
+      any(rxModelVars(object)$lhs == "rx__adjFX_0_0__") &&
+      grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?)\\s*\\(", rxNorm(object)) &&
+      "alag()" %in% .rxAdjointDoseDuals(object)
+  ) {
+    stop(
+      "the one-step adjoint methods cannot calculate sensitivities of a model that reads the dose history ",
+      "(tad(), tlast(), podo(), ...) together with an alag() that depends on a sensitivity parameter; ",
+      "use forward sensitivities",
+      call. = FALSE
+    )
+  }
   # The discrete-adjoint forward primal now solves steady-state (ss) dosing
   # correctly (the ss pre-solve reuses the base method's stepper), but the
   # backward sweep does not yet propagate the steady-state initial condition's
@@ -4371,8 +4444,14 @@ rxSolve.default <- function(
         # a periodic/constant steady state; the multistep driver re-records ONE ss
         # period (recording-paused pre-solve) for the monodromy IC, or a -J^{-1}
         # df/dp linear solve for the continuous/full-interval (kind-2) case.  ss==2
-        # and several ss==1 events in one subject stay guarded (below).
-        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0)))
+        # (superposition: the costate goes on through the state and picks up the added
+        # regimen's steady-state term) is carried for a bolus and a fixed-rate infusion;
+        # several ss==1 events in one subject stay guarded (below).
+        # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
+        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
+        # refused by the engine)
+        .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the
@@ -5207,10 +5286,8 @@ rxSolve.default <- function(
     .rxSensSymmetricGuard(object)
     .rxSensPruneGuard(object, .guardEv)
     .rxSetEventSensDims(object)
-    .band <- .rxSetCvodeBand(object, .ctl)
-    if (!is.null(.band)) {
-      on.exit(.rxRestoreCvodeBand(.band), add = TRUE)
-    }
+    .band <- .rxSetBand(object, .ctl)
+    on.exit(.rxRestoreBand(.band), add = TRUE)
     if (.isSer) {
       .bundle <- if (is.null(.preloadedSerializedBundle)) {
         .rxReadStateBundle(params)

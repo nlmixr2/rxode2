@@ -294,7 +294,7 @@ rxTest({
     expect_equal(.b$tot, .d$tot, tolerance = 1e-5)
     expect_equal(.b$C_40, .d$C_40, tolerance = 1e-5)
     ## the bandwidth is reset after the solve
-    expect_equal(.Call(`_rxode2_setCvodeBand`, -1L, -1L), c(-1L, -1L))
+    expect_equal(.Call(`_rxode2_setRxBand`, -1L, -1L, -1L), c(-1L, -1L, -1L))
   })
   test_that("grid sizes can be fixed ini() values", {
     f <- function() {

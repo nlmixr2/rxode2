@@ -8,6 +8,8 @@ basic
 parsing
 rxs
 codegen-md5
+# initial conditions must not write cmt()-only compartments (silent state corruption)
+codegen-inis-extra-cmt
 fullopt-slice
 # solving
 solver-basic
@@ -52,6 +54,7 @@ lincmt-solve
 # sensitivities and symengine
 sens3
 adjoint-sens
+adjoint-ss2-modeled-f
 event-sensitivities-api
 df-walk
 df-keep
@@ -70,6 +73,8 @@ ss-anderson
 # GPU solving (device integrators, CPU build on CI)
 gpu-solve
 mem-alloc-tags
+# source scan: no &v[n] range ends (abort under _GLIBCXX_ASSERTIONS, never seen at -O2)
+vector-end-pointer
 # addl repeats past the last record
 addl-drop-past-obs
 # Threshold crossings (crossTime()/crossValue())

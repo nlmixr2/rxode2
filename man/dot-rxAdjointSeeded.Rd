@@ -33,15 +33,15 @@ observation records (\code{evid = 0}) in time order.}
 
 \item{np}{number of sensitivity parameters of the expansion.}
 
-\item{...}{passed to \code{\link[=rxSolve]{rxSolve()}} .}
+\item{...}{passed to \code{\link[=rxSolve]{rxSolve()}}.}
 
 \item{vjp}{optional companion from \code{\link[=.rxAdjointVjpModel]{.rxAdjointVjpModel()}} of the
 expansion's \code{vjpText}: the explicit Runge-Kutta reverse stages then use
 its matrix-free products (needed for an expansion built with
-\code{jac = FALSE}).}
+\code{jac = FALSE}); registered for the solve.}
 
 \item{pairs}{optional pair quadratures (needs a \code{vjp} companion from
-\code{.rxAdjointExpand(hvp = )} and an explicit method):
+\code{.rxAdjointExpand(hvp = )}; an engine that computes pair terms):
 \code{list(tan, par, outSeed, hess, set)}.  Per direction \code{d}, \code{tan[d, ]} (an
 integer matrix, directions x base states) gives the 0-based base state
 that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
@@ -49,8 +49,8 @@ that holds the tangent of each base state along \code{d} (\code{-1}: zero), and
 (subjects x pairs \code{a <= b}, row-major upper triangle), the sum over
 reverse stages of \verb{W_a' H W_b}, with \code{H} the \verb{(y, hvp)} Hessian of the
 stage costate times the right-hand side and \code{W_d} the tangent along \code{d};
-with companion outputs also \code{pairJdot} and, given \code{outSeed} (per subject
-\verb{nObs x nOut}), \code{pairOut}.  A subject whose pairs need event,
+with \code{passes}, given \code{outSeed} (per subject \verb{nObs x nOut}), also
+\code{pairOut}.  A subject whose pairs need event,
 initial-condition, steady-state or \code{delay()} terms (a dosing modifier or
 initial value reading an \code{hvp} parameter) gets \code{NaN}.  \code{hess = TRUE} takes
 the stage pairs from a \code{.rxAdjointExpand(hess = )} companion's scalar
@@ -69,7 +69,8 @@ used for the sets without pairs.}
 Hessian over the leading \code{hess} states): the pair set's stages whose
 costate is zero beyond those states use it.}
 
-\item{jac}{list(model, row, col): the Jacobian companion (\code{jacComp}), the small-block reversal of \code{"liblsodaadj"}}
+\item{jac}{list(model, row, col, val, h2): the Jacobian companion (\code{jacComp}), the small-block reversal of
+\code{"liblsodaadj"}}
 
 \item{check}{list(tan, par): the a-posteriori check of the \code{"liblsodaadj"} reversal.  \code{tan} is an nEta x nBase
 integer matrix whose entry (l, c) is the 0-based state index of the forward tangent dx_c/deta_l in the solved
@@ -88,7 +89,7 @@ sweep covered, 0 otherwise: a refused cover, a method without the seeded
 sweep, or a subject whose records are all at the first time) and \code{nObs}
 (observations the engine passed to the seed callback, \code{-1} if none);
 with \code{vjp} also \code{vjpUsed} (subjects reversed through the companion), with
-\code{pairs} also \code{pair} and, as available, \code{pairJdot} and \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
+\code{pairs} also \code{pair} and, as available, \code{pairOut}; with \code{"liblsodaadj"} also \code{info}, a matrix with one
 row per subject: steps, chord steps, steps transposed as executed, corrector passes, the most negative h J_cc
 over the executed steps, the check's statistic, its threshold, and 1 when the subject was flagged or could not be
 verified, 2 when \code{check = FALSE} returned its unverified values.
@@ -97,7 +98,7 @@ verified, 2 when \code{check = FALSE} returned its unverified values.
 Entry of the seeded adjoint: solves an adjoint-expanded model (built by
 \code{\link[=.rxAdjointExpand]{.rxAdjointExpand()}}, usually with \code{slots = FALSE}) and, instead of
 per-observation \verb{rx__sens_*} columns, returns per subject
-\code{sum_o cover_o . dY(t_o)/dp}, where \code{cover_o} is the caller's covector over
+\verb{sum_o cover_o . dY(t_o)/dp}, where \code{cover_o} is the caller's covector over
 the base states at observation \code{o} (the gradient of a scalar objective of
 the base states at the observations).  The covectors reach the engine
 through the seed callback (\code{rxode2AdjSeedSet()}, or the K-set driver
@@ -125,6 +126,7 @@ pk <- function() {
 }
 x <- .rxAdjointExpand(rxode2(pk), c("ka", "cl", "v"), slots = FALSE)
 ev <- et(amt = 100, cmt = "depot") |> et(c(1, 2, 4, 8, 12))
+# gradient of sum(central) at the observations
 # no engine is active: the subject is refused
 .rxAdjointSeeded(rxode2(x$text), c(ka = 1.2, cl = 3.5, v = 25), ev,
                  cbind(0, rep(1, 5)), x$np, method = "dop853")$ok
