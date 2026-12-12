@@ -2,6 +2,7 @@
 #undef min
 #undef max
 #include "odeinter.h"
+#include "adjRecCtx.h"
 
 #include <array>
 
@@ -33,9 +34,11 @@ static const double ab_coef[8][8] = {
 // these and runs the exact reverse-mode transpose.  Recompute J/F_p in the backward
 // from the recorded y via calc_lhs (RK4 stages are recomputed, not recorded).
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
-struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; };
+// cx: the snapshot of the on flags and dose history the call was integrated with
+struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; int cx = 0; };
 static thread_local bool                  abAdjActive = false;
-static thread_local bool                  abAdjRefuse = false;   // expanded model: refuse unreversible records
+static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
+static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after each record, by sorted position
 static thread_local int                   abAdjNbase  = 0;
 static thread_local std::vector<abRecStep> abAdjSteps;
 static thread_local std::vector<abRecCall> abAdjCalls;
@@ -156,6 +159,10 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
     _c.order = order; _c.t0 = xp; _c.t1 = t;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
+    if (abAdjCx != NULL) {                           // no record falls inside a call
+      if (!abAdjCx->on()) abAdjCx->init(ind, op);
+      _c.cx = abAdjCx->snap();
+    }
     abAdjCalls.push_back(std::move(_c));
   }
 
@@ -218,6 +225,20 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
               if (*(ind->rc) < 0) localBadSolve = 1;
               xp = ind->extraDoseNewXout;
             }
+            if (!localBadSolve && abAdjActive) {
+              // a pushed compartment-off record: the backward reconstructs the
+              // events from the event table only, so it would miss its costate
+              // cut (an error, not a wrong adjoint)
+              int _wx, _cx, _w100x, _wIx, _w0x;
+              getWh(ind->extraDoseEvid[ind->extraDoseTimeIdx[ind->idxExtra]], &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+              if (_w0x == EVID0_OFF) {
+                rxErrSetExt(ind, rxExtErrAdjRecord);
+                if (ind->rc[0] == 0) ind->rc[0] = -2021;
+                localBadSolve = 1;
+#pragma omp atomic write
+                op->badSolve = 1;
+              }
+            }
             if (!localBadSolve) {
               rxApplyNextExtraDose(ind, neq, yp, xout);
               istate = 1;
@@ -240,17 +261,21 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         xp = xout;
       }
     }
+    // a compartment-off record that moves with a modeled lag time: its
+    // transversality is not reversed (an error, not a wrong adjoint)
+    if (!localBadSolve && abAdjActive && op->adjDlagOff >= 0 && isDose(getEvid(ind, ind->ix[i]))) {
+      int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
+      if (_w0x == EVID0_OFF && _cx >= 0 && _cx < op->adjNbase &&
+          rxAdjOffRefused(op, ind, neq[1], xout, yp, _cx, op->adjNbase, op->adjNp, eff, false)) {
+        rxErrSetExt(ind, rxExtErrAdjRecord);
+        if (ind->rc[0] == 0) ind->rc[0] = -2021;
+        localBadSolve = 1;
+#pragma omp atomic write
+        op->badSolve = 1;
+      }
+    }
     if (!localBadSolve){
       ind->idx = i;
-      // a compartment-off record and a phantom (evid 7) record change what the right-hand side reads (on flags, dose
-      // history) in a way this recording does not keep: an error, not a wrong adjoint (a phantom record at the first time of
-      // the subject precedes every step: all steps read the history it sets, as the end-of-solve state does)
-      if (abAdjRefuse && !isObs(getEvid(ind, ind->ix[i])) && isDose(getEvid(ind, ind->ix[i]))) {
-        int _wx, _cx, _w100x, _wIx, _w0x; getWh(getEvid(ind, ind->ix[i]), &_wx, &_cx, &_w100x, &_wIx, &_w0x);
-        if (_w0x == EVID0_OFF || (_w0x == EVID0_PHANTOM && !isSameTime(xout, ind->timeThread[ind->ix[0]]))) { rxErrSetExt(ind, rxExtErrAdjRecord); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
-#pragma omp atomic write
-                op->badSolve = 1; }
-      }
       if (getEvid(ind, ind->ix[i]) == 3) {
         handleEvid3(ind, op, rx, neq, &xp, &xout, yp, &(istate), u_inis);
       } else if (handleEvid1(&i, rx, neq, yp, &xout)){
@@ -272,6 +297,12 @@ extern "C" void ind_ab_0(rx_solve *rx, rx_solving_options *op, int solveid, int 
         }
       }
       updateSolve(ind, op, neq, xout, i, ind->n_all_times);
+      if (abAdjActive && abAdjCx != NULL) {
+        if (!abAdjCx->on()) abAdjCx->init(ind, op);
+        int _k = abAdjCx->snap();
+        while ((int)abAdjRecCx.size() <= i) abAdjRecCx.push_back(_k);
+        abAdjRecCx[i] = _k;
+      }
       if (_mtime_requeued) i--;
     }
     rxNewindAfterRecord(ind, i);

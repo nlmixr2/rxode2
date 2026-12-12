@@ -220,7 +220,7 @@ static inline void rk4sIniOnlyMult(double *row, const rxAdjVec &dF, int c, int n
 
 // Apply dose record i (evid ev, at t0) to the running sensitivity s of
 // rk4sIniOnlyFill: a bolus adds amt * dF/dp to its compartment's row, a replace
-// sets the row to raw * dF/dp and a multiply scales it by a = F*raw and adds
+// sets the row to raw * dF/dp, a compartment-off record zeroes it and a multiply scales it by a = F*raw and adds
 // x_c- * raw * dF/dp, x_c- = x_c+ / a from the record's post-event state.
 static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_ind *ind, int i, int ev, double t0,
                                    const rxAdjVec &dF, rxAdjVec &s,
@@ -229,7 +229,10 @@ static inline void rk4sIniOnlyDose(rx_solving_options *op, rx_solving_options_in
   getWh(ev, &wh, &c, &wh100, &whI, &wh0);
   if (c < 0 || c >= nBase) return;
   double *row = &s[c * np];
-  if (whI == 0) {
+  if (wh0 == EVID0_OFF) {
+    // compartment off: x_c := the solve's fixed initial value
+    std::fill(row, row + np, 0.0);
+  } else if (whI == 0) {
     // an ss = 2 dose is superposed and a phantom dose (evid 7) is not applied
     if (dF.empty() || wh0 == EVID0_SS2 || wh0 == EVID0_SS20 || wh0 == EVID0_PHANTOM) return;
     double amt = getDose(ind, ind->ix[i]);
@@ -8917,6 +8920,8 @@ struct rk4sSsIc {
 #include "adjSeed.h"
 #include "adjEvRec.h"
 
+bool rxAdjSeedActive(void) { return rk4sSeedActive(); }
+
 static void ros_backward_fill(rx_solve *rx, rx_solving_options *op, rx_solving_options_ind *ind,
                               int cSub, rk4s_rec &rec, const rksTableau &T, int nBase, int np,
                               int fxOff, int fpOff, int dfOff, int sensOff,
@@ -9987,7 +9992,5 @@ extern "C" void par_rk4s(rx_solve *rx){
   // cores, and the next solve must not re-use any of them
   setRxSeedFinal(seed0 + (uint32_t)nsolve);
 }
-
-#include "contadj.h"   // continuous seeded adjoint
 
 #endif // IN_PAR_SOLVE
