@@ -370,7 +370,7 @@ rxTest({
       method = "rk4s",
       cores = 1
     )) # large-dur modeled -> errors
-    # liblsodaadj covers single ss==1 (below) and ss==2 (test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
+    # liblsodaadj covers single ss==1 and ss==2 (below; test-adjoint-dose-fixes.R) but NOT interior/multiple ss==1
     expect_error(
       rxode2::rxSolve(
         madj,
@@ -408,6 +408,73 @@ rxTest({
     chkL(et(amt = 100, rate = 10, cmt = "center", ss = 1, ii = 8) %>% et(smp), 1e-4) # large-dur infusion
     chkL(et(amt = 120, rate = 10, cmt = "center", ss = 1, ii = 12) %>% et(smp), 1e-4) # full-interval infusion
     chkL(et(amt = 0, rate = 8, cmt = "center", ss = 1) %>% et(smp), 1e-4) # continuous infusion
+    # ss==2 superposition: lambda^T S2 at the dose, the state passing through
+    smp2 <- c(1, 4, 8, 12, 16, 20, 24, 30)
+    chkL(et(amt = 100, cmt = "depot", ss = 2, ii = 12) %>% et(smp2), 1e-4) # ss2 bolus at t0
+    chkL(et(amt = 100, cmt = "depot") %>% et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkL(
+      et(amt = 100, cmt = "depot") %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>%
+        et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 24) %>%
+        et(smp2),
+      1e-4
+    ) # the same regimen twice
+    chkL(
+      et(amt = 100, cmt = "center") %>%
+        et(amt = 50, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    chkL(
+      et(amt = 80, cmt = "center") %>% et(amt = 100, rate = 10, cmt = "center", ss = 2, ii = 8, time = 8) %>% et(smp2),
+      1e-4
+    )
+    chkL(
+      et(amt = 80, cmt = "center") %>%
+        et(amt = 120, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    # ss==2 against central finite differences of the primal
+    mb <- rxode2::rxode2(mText)
+    chkFdL <- function(ev, tol) {
+      a <- as.data.frame(suppressWarnings(rxode2::rxSolve(
+        madj,
+        ev,
+        params = p,
+        method = "liblsodaadj",
+        cores = 1,
+        atol = 1e-10,
+        rtol = 1e-10
+      )))
+      mx <- 0
+      for (pn in cs) {
+        hh <- abs(p[[pn]]) * 1e-5
+        pp <- p
+        pm <- p
+        pp[pn] <- pp[pn] + hh
+        pm[pn] <- pm[pn] - hh
+        sp <- as.data.frame(rxode2::rxSolve(mb, ev, params = pp, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
+        sm <- as.data.frame(rxode2::rxSolve(mb, ev, params = pm, method = "liblsoda", atol = 1e-12, rtol = 1e-12))
+        for (st in ex$st) {
+          fd <- (sp[[st]] - sm[[st]]) / (2 * hh)
+          mx <- max(mx, max(abs(a[[sprintf("rx__sens_%s_BY_%s__", st, pn)]] - fd) / pmax(1, abs(fd))))
+        }
+      }
+      expect_lt(mx, tol)
+    }
+    chkFdL(et(amt = 100, cmt = "depot") %>% et(amt = 50, cmt = "depot", ss = 2, ii = 12, time = 12) %>% et(smp2), 1e-4)
+    chkFdL(
+      et(amt = 80, cmt = "center") %>% et(amt = 100, rate = 10, cmt = "center", ss = 2, ii = 8, time = 8) %>% et(smp2),
+      1e-4
+    )
+    chkFdL(
+      et(amt = 80, cmt = "center") %>%
+        et(amt = 120, rate = 10, cmt = "center", ss = 2, ii = 12, time = 12) %>%
+        et(smp2),
+      1e-4
+    )
+    # a second, different regimen is declined (test-adjoint-ss2-regimens.R)
   })
 
   test_that("modeled rate()/dur() steady-state: adjoint sensitivities match FINITE DIFFERENCES", {

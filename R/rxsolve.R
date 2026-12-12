@@ -4406,8 +4406,8 @@ rxSolve.default <- function(
       # interior ss==1 resets / multiple ss==2 superposition events.
       # Still guarded (fall back to forward sensitivities): modeled-rate/dur
       # infusion ss (dR/dp != 0, a moving period boundary) outside the explicit
-      # non-composite fill; ss==2 and several ss==1 events in one subject on
-      # liblsodaadj; and the abs / cvodesadj drivers (no ss IC term at all).
+      # non-composite fill; several ss==1 events in one subject on liblsodaadj;
+      # and the abs / cvodesadj drivers (no ss IC term at all).
       .r <- if (is.null(.evDf$rate)) rep(0, nrow(.evDf)) else .evDf$rate
       .iiv <- if (is.null(.evDf$ii)) rep(0, nrow(.evDf)) else .evDf$ii
       .amv <- if (is.null(.evDf$amt)) rep(0, nrow(.evDf)) else .evDf$amt
