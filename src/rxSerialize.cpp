@@ -10,6 +10,7 @@
 #include "../inst/include/rxMemAlloc.h"
 #include "../inst/include/rxode2parse_control.h"
 #include "rxGlobals.h"
+#include "rxProtect.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -729,10 +730,24 @@ extern "C" void rxRestoreFreeOwned(void) {
   _rxRestoreOwned.clear();
 }
 
+extern "C" rx_solving_options_ind *rxIndsGlobal(int *n);
+
 // Test hook: the number of arrays restores kept that rxSolveFree() has not
-// released yet
+// released yet, and the number of subjects still holding rxFreeInd() arrays
 extern "C" SEXP _rxTestRestoreOwnedN(void) {
-  return Rf_ScalarInteger((int)_rxRestoreOwned.size());
+  int nInd = 0, owned = 0;
+  rx_solving_options_ind *inds = rxIndsGlobal(&nInd);
+  for (int i = 0; i < nInd; ++i) {
+    rx_solving_options_ind *ind = &inds[i];
+    if (ind->indOwnAlloc && (ind->dose || ind->ii || ind->all_times ||
+                             ind->solve || ind->evid || ind->ix ||
+                             ind->timeThread || ind->idose)) owned++;
+  }
+  rxProtect rx_protect;
+  SEXP ret = rx_protect.protect(Rf_allocVector(INTSXP, 2));
+  INTEGER(ret)[0] = (int)_rxRestoreOwned.size();
+  INTEGER(ret)[1] = owned;
+  return ret;
 }
 
 // ---------------------------------------------------------------------------
@@ -760,9 +775,7 @@ extern "C" void rxSolveFreeC(void);
 // from a calling handler, or be an error under options(warn = 2), in a
 // half-installed state.  The
 // refusal is an Rf_error() like the restore's other refusals after the
-// version check, so it longjmps past rxRestoreStateRaw()'s two version
-// std::strings without running their destructors; the names it lists are in
-// a char buffer.  The warning goes through R's warning(), so its error under
+// version check; the names it lists are in a char buffer.  The warning goes through R's warning(), so its error under
 // warn = 2 unwinds as a C++ exception.
 static const char *rxLinCmtScaleName[RX_LINCMT_SCALE_N] = {"p1", "v1", "p2", "p3",
                                                           "p4", "p5", "ka"};
@@ -860,9 +873,20 @@ extern "C" SEXP _rxTestLinCmtScaleUpgrade(SEXP keptS, SEXP linBS, SEXP sensTypeS
   return R_NilValue;
 }
 
-// Restores the state; the caller gives the restore's warning, if any, with
-// rxLinCmtScaleWarn() once it has nothing left to run on the restored state
-SEXP rxRestoreStateRaw(SEXP rawSexp) {
+// The restore's C++ locals, owned by rxRestoreStateRaw() so a refusal's
+// Rf_error() (a longjmp past rxRestoreStateBody()) still destroys them
+struct rxRestoreScratch {
+  std::string filePkgVer;
+  std::string curPkgVer;
+  std::vector<int> infPairAll, pkSkipAll, doseRowAll, addlParentAll;
+  std::vector<int64_t> infPairOff, pkSkipOff, doseRowOff, addlParentOff;
+};
+
+// Set once the restore has freed the previous solve; a refusal before that
+// leaves the previous solve in place
+static bool _rxRestoreStarted = false;
+
+static void rxRestoreStateBody(SEXP rawSexp, rxRestoreScratch &sc) {
   if (TYPEOF(rawSexp) != RAWSXP) {
     (Rf_error)("rxRestoreState_: expected a raw vector");
   }
@@ -893,11 +917,12 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
   }
 
   uint32_t vlen = sReadU32(f, "pkg_ver_len");
-  std::string filePkgVer(vlen, '\0');
+  std::string &filePkgVer = sc.filePkgVer;
+  filePkgVer = std::string(vlen, '\0');
   sRead(f, &filePkgVer[0], vlen, "pkg_ver");
   filePkgVer.resize(strlen(filePkgVer.c_str()));  // trim null terminator
 
-  std::string curPkgVer;
+  std::string &curPkgVer = sc.curPkgVer;
   try {
     Function fmtFn("format");
     Function pkgVerFn("packageVersion");
@@ -927,6 +952,7 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
   // Start fresh; rxSolveFree() also releases the arrays a restore that
   // stopped part way kept
   rxSolveFreeC();
+  _rxRestoreStarted = true;
   rxLinCmtScaleWarnMsg[0] = '\0';
 
   rx_solve *rx = getRxSolve_();
@@ -1367,17 +1393,21 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
   rx->ordId = _globals.ordId = savedOrdId;
   rx_solving_options_ind *inds = rx->subjects; // == inds_global
   // infPair blobs, gathered into one _globals.ginfPair slab after the loop
-  std::vector<int> infPairAll;
-  std::vector<int64_t> infPairOff(nsub, -1);
+  std::vector<int> &infPairAll = sc.infPairAll;
+  std::vector<int64_t> &infPairOff = sc.infPairOff;
+  infPairOff = std::vector<int64_t>(nsub, -1);
   // pkSkip blobs, gathered the same way into _globals.gpkSkip
-  std::vector<int> pkSkipAll;
-  std::vector<int64_t> pkSkipOff(nsub, -1);
+  std::vector<int> &pkSkipAll = sc.pkSkipAll;
+  std::vector<int64_t> &pkSkipOff = sc.pkSkipOff;
+  pkSkipOff = std::vector<int64_t>(nsub, -1);
   // doseRow blobs, gathered the same way into _globals.gdoseRow
-  std::vector<int> doseRowAll;
-  std::vector<int64_t> doseRowOff(nsub, -1);
+  std::vector<int> &doseRowAll = sc.doseRowAll;
+  std::vector<int64_t> &doseRowOff = sc.doseRowOff;
+  doseRowOff = std::vector<int64_t>(nsub, -1);
   // addlParent blobs, gathered the same way into _globals.gaddlParent
-  std::vector<int> addlParentAll;
-  std::vector<int64_t> addlParentOff(nsub, -1);
+  std::vector<int> &addlParentAll = sc.addlParentAll;
+  std::vector<int64_t> &addlParentOff = sc.addlParentOff;
+  addlParentOff = std::vector<int64_t>(nsub, -1);
 
   for (uint32_t si = 0; si < nsub; si++) {
     rx_solving_options_ind *ind = &inds[si];
@@ -1433,6 +1463,9 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
     int nat = ind->n_all_times;
     int nd  = ind->ndoses;
     int neq = op->neq;
+    // owned from the first array on, so rxFreeInd() frees what a refusal
+    // part way through this subject leaves behind
+    ind->indOwnAlloc = 1;
 
     // 9b: per-subject arrays -- always restore as indOwnAlloc
     {
@@ -1584,6 +1617,36 @@ SEXP rxRestoreStateRaw(SEXP rawSexp) {
   if (!rxSplineCovSetup(rx, (int)rx->nsub)) {
     (Rf_error)("rxRestoreState: out of memory for the covariate splines");
   }
+}
+
+// Restores the state; the caller gives the restore's warning, if any, with
+// rxLinCmtScaleWarn() once it has nothing left to run on the restored state.
+// A refusal frees what the restore allocated (rxSolveFree()) and the
+// scratch above, then raises the error.
+SEXP rxRestoreStateRaw(SEXP rawSexp) {
+  rxRestoreScratch sc;
+  std::exception_ptr err;
+  _rxRestoreStarted = false;
+  try {
+    // Rf_error() comes back as Rcpp::LongjumpException; a C++ exception is
+    // caught inside so it never crosses R_UnwindProtect()'s C frame
+    Rcpp::unwindProtect([&]() -> SEXP {
+      try {
+        rxRestoreStateBody(rawSexp, sc);
+      } catch (...) {
+        err = std::current_exception();
+      }
+      return R_NilValue;
+    });
+  } catch (...) {
+    err = std::current_exception();
+  }
+  if (err) {
+    if (_rxRestoreStarted) rxSolveFreeC();
+    _rxRestoreStarted = false;
+    std::rethrow_exception(err);
+  }
+  _rxRestoreStarted = false;
   return R_NilValue;
 }
 

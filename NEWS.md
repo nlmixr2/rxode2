@@ -740,6 +740,9 @@
   "rxRestoreState: mtime0 size mismatch (file: 0, expected: 1)": the saved
   state leaves the per-thread `mtime0` empty, as the solve refills it before
   use, and the reader now accepts that.
+- A restore (`rxLoadState()`, `rxSolveFromRaw_()`) that fails part way
+  through a truncated or corrupt state now frees the per-subject arrays and
+  offset tables it had allocated; they were leaked (#1863).
 - `rxSaveState()` stops with an error when no solve is set up (before any
   solve, or after `rxSolveFree()`).  It wrote a state from the released
   arrays and stale counts, which the restore then refused.
