@@ -436,8 +436,8 @@ pharmacokinetics model).
 \item Implied input variable, \code{t} (time), \code{tlast} (time of the last dose),
 and \code{podo} (amount of the last dose; see \code{podo()} and \code{podo0()}
 below).
-\item \code{tend()}, the largest time among the current subject's records
-(doses and observations, including \code{addl} repeats).
+\item \code{tend()}, the largest time among the current subject’s records (doses
+and observations, including \code{addl} repeats).
 \item Special constants like \code{pi} or \href{https://cran.r-project.org/doc/manuals/r-release/R-exts.html#Mathematical-constants}{R’s predefined constants}.
 \item Model parameters (e.g., \code{ka} rate of absorption, \code{CL} clearance, etc.)
 \item Others, as created by assignments as part of the model specification;
@@ -600,7 +600,7 @@ table:\tabular{lll}{
    tafd() or tafd(x) \tab Time after first dose (tafd()) or time after first dose for a compartment tafd(cmt); no dose=NA \tab  \cr
    tafd0() or tafd0(x) \tab Time after first dose (tafd0()) or time after first dose for a compartment tafd0(cmt); no dose=0 \tab  \cr
    dosenum() \tab Dose Number \tab  \cr
-   tend() \tab Largest time among the current subject's records (doses and observations, including addl repeats); constant for the subject \tab  \cr
+   tend() \tab Largest time among the current subject’s records (doses and observations, including addl repeats); constant for the subject \tab  \cr
    tlast() or tlast(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast(cmt) is the time of the last dose of a compartment (tad(cmt) is the time since it); no dose=NA \tab  \cr
    tlast0() or tlast0(cmt) \tab Time of the last dose; This takes into consideration any lag time, so if there is a dose at time 3 and a lag of 1, the time of last dose would be 4. tlast0(cmt) is the time of the last dose of a compartment (tad0(cmt) is the time since it); no dose=0 \tab  \cr
    tfirst() or tfirst(cmt) \tab Time of the first dose or time of the first dose of a compartment (tafd(cmt) is the time since it); no dose=NA \tab  \cr
