@@ -445,6 +445,20 @@
   }
 )
 
+## ifelse(cond, yes, no) differentiates like cond*yes + (1-cond)*no; the
+## chain rule still multiplies each branch's own derivative
+.rxD$ifelse <- list(
+  function(cond, yes, no) {
+    paste0("((", yes, ")-(", no, "))")
+  },
+  function(cond, yes, no) {
+    paste0("ifelse(", cond, ", 1, 0)")
+  },
+  function(cond, yes, no) {
+    paste0("ifelse(", cond, ", 0, 1)")
+  }
+)
+
 ## Approx a==b by
 ## (1-tanh(k*(a-b))^2) -- a bump centered at a==b
 .rxD$rxEq <- list(
@@ -483,6 +497,16 @@
       .ab,
       ")^3)"
     ))
+  }
+)
+
+## a!=b is 1-(a==b), so its derivative is minus that of rxEq
+.rxD$rxNeq <- list(
+  function(a, b) {
+    paste0("(-", .rxD$rxEq[[1]](a, b), ")")
+  },
+  function(a, b) {
+    paste0("(-", .rxD$rxEq[[2]](a, b), ")")
   }
 )
 
