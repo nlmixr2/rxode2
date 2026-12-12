@@ -111,10 +111,12 @@ rxTest({
     info <- m$eventSensInfo
     expect_equal(info$mode, "jump")
     expect_equal(nrow(info$map$map), 4L)
-    # constant F (expit(tf)) -> no eta-dependent F derivative; alag depends on
-    # eta_lag -> exactly one lag derivative row.
+    # alag depends on eta_lag -> exactly one lag derivative row.  F (expit(tf))
+    # has one row through the lag: tf may be a covariate, which moves with the
+    # arrival by its slope there (0 at run time when it is not one)
     expect_equal(nrow(info$derivs$lag), 1L)
-    expect_equal(nrow(info$derivs$f), 0L)
+    expect_equal(nrow(info$derivs$f), 1L)
+    expect_equal(info$derivs$f$param, "eta_lag")
   })
 
   test_that("eventSens='jump' on a model without sensitivities is a no-op", {
