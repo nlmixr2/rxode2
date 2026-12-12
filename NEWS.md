@@ -1167,6 +1167,9 @@
   derivative at each bolus, replace or multiply at the event's own time.  They
   read it at the start of the subject's solve, so an `f()` reading `t` gave a
   wrong gradient for a dose after time 0 (#2265).
+- The same methods read an infusion's `f()` and modeled `rate()`/`dur()`
+  parameter derivatives at the infusion's start, and a fixed-rate infusion's
+  duration with the `f()` of its start rather than of its end (#2265).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
