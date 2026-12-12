@@ -76,8 +76,6 @@ invisible(lapply(list.files("src", "\\.s?o$", full.names = TRUE), unlink));devto
   libstdc++ assertions on (`-D_GLIBCXX_ASSERTIONS`, the `assertions: true` shards
   of `_tests.yaml`), where an out-of-range `std::vector` subscript aborts as it
   does in a developer's `-O0` build and a plain `-O2` build never notices.
-  `.github/scripts/ci-assertions-gate.R` fails those shards if the one test that
-  reaches the K-fixed seed copy (`adjoint-continuous-pair`) did not run.
 - **full** (nightly when main changed, a `/cifull` PR comment, manual run):
   fast plus R-devel/oldrel checks, every test file on all three OSes,
   coverage and a pkgdown build.
