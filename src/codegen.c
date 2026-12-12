@@ -492,6 +492,74 @@ static void rdWriteUpdate(const char *tt) {
   sAppend(&sbOut, "};\n  _update_par_ptr_rd(%s, _cSub, _solveData, _idx, _rxRd, %d);\n", tt, nrd);
 }
 
+// the event-sensitivity derivatives of F()
+static inline int ode_is_es_f(int show_ode) {
+  return show_ode == ode_dF || show_ode == ode_d2F || show_ode == ode_d3F || show_ode == ode_dFQ;
+}
+
+// The derivatives of a modeled f() read through a modeled alag() name
+// rxEsAtDose_<par> (the parameter as alag() reads it, at the dose record) and
+// rxEsSlope<n>_<par> (the n-th time derivative at the arrival of the covariate
+// that is parameter par, 0 when it is not one; .rxEventSensDerivs()).
+
+// Whether model variable `line` (dots written _DoT_ in C) is name[0..n)
+static int esVarNameIs(const char *line, const char *name, size_t n) {
+  size_t m = 0;
+  for (const char *q = line; *q; q++) {
+    if (*q == '.') {
+      if (m + 5 > n || strncmp(name + m, "_DoT_", 5)) return 0;
+      m += 5;
+    } else {
+      if (m >= n || name[m] != *q) return 0;
+      m++;
+    }
+  }
+  return m == n;
+}
+
+// The parameter (_PP) index of name[0..n), or -1
+static int esParIndex(const char *name, size_t n) {
+  int j = 0;
+  for (int i = 0; i < NV; i++) {
+    if (shouldSkipPrintLhsI(print_populateParameters, 1, i)) continue;
+    if (esVarNameIs(tb.ss.line[i], name, n)) return j;
+    j++;
+  }
+  return -1;
+}
+
+static int esIsIdChar(char c) {
+  return isalnum((unsigned char)c) || c == '_';
+}
+
+// Declares every distinct <tok><name> of `code` once: `fmt` gets the name and
+// the parameter index (absent: `fmt0`, with the name only)
+static void esDeclTok(const char *code, const char *tok, const char *fmt, const char *fmt0) {
+  size_t nt = strlen(tok);
+  for (const char *q = code; (q = strstr(q, tok)) != NULL; q += nt) {
+    if (q != code && esIsIdChar(q[-1])) continue;
+    const char *nm = q + nt, *e = nm;
+    while (esIsIdChar(*e)) e++;
+    size_t n = (size_t)(e - nm);
+    if (n == 0) continue;
+    // first appearance only
+    int seen = 0;
+    for (const char *r = code; !seen && (r = strstr(r, tok)) != NULL && r < q; r += nt) {
+      if (r != code && esIsIdChar(r[-1])) continue;
+      const char *re = r + nt;
+      while (esIsIdChar(*re)) re++;
+      seen = (size_t)(re - (r + nt)) == n && !strncmp(r + nt, nm, n);
+    }
+    if (seen) continue;
+    int j = esParIndex(nm, n);
+    if (j < 0) {
+      sAppend(&sbOut, fmt0, (int)n, nm);
+    } else {
+      sAppend(&sbOut, fmt, (int)n, nm, j);
+    }
+  }
+}
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
@@ -505,9 +573,38 @@ static void writeUpdateParPtr(int show_ode) {
     return;
   }
   // dLagJac differentiates the right-hand side, so it reads the covariates
-  // the right-hand side reads at its time; the other event-sensitivity
-  // functions read them at the dose record, as alag()/F() do
-  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) show_ode = ode_lag;
+  // the right-hand side reads at its time; the derivatives of a modeled F()
+  // read them as F() does: at the time the dose arrives, or at the dose record
+  // with doseAtRecord (getAmtAtRecord()) or for a modeled rate()/dur() infusion
+  // (updateRate()/updateDur()), or when rxEsLag()/rxEsRec() ask for d3F's
+  // alag()/rate()/dur() rows (_esAtRec).  The others, and the derivatives of a
+  // model without a modeled F() (nothing in them reads a covariate), read them
+  // at the dose record, as alag()/rate()/dur() do
+  if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
+    if (foundF && ode_is_es_f(show_ode)) {
+      const char *es = esCodeFor(show_ode);
+      if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
+        // the alag() inside the f() rows reads the parameters as alag() does
+        sAppend(&sbOut, "  _rxEsParAtDose(_cSub, _solveData);\n");
+        esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
+                  "  double rxEsAtDose_%.*s = 0.0;\n");
+      }
+      // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
+      // stop, is read at its data record (getAmtAtRecord()): _esFRaw
+      sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
+              "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
+      if (es != NULL) {
+        esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
+                  "  double rxEsSlope1_%.*s = 0.0;\n");
+        esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
+                  "  double rxEsSlope2_%.*s = 0.0;\n");
+        esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
+                  "  double rxEsSlope3_%.*s = 0.0;\n");
+      }
+      return;
+    }
+    show_ode = ode_lag;
+  }
   switch (show_ode) {
   case ode_ini:
     sAppendN(&sbOut, "  _update_par_ptr(0.0, _cSub, _solveData, _idx);\n", 49);
@@ -1329,8 +1426,25 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       sAppend(&sbOut,
               "// Event-sensitivity %s\nvoid %s%s(int _cSub, double __t, double *__zzStateVar__, double *%s){\n"
               "  int _itwhile = 0;\n  (void)_itwhile;\n  double t = __t + _solveData->subjects[_cSub].curShift;\n  (void)t;\n"
-              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n  _ind->_rxFlag=5;\n  (void)%s;\n",
-              _esDesc, prefix, _esFun, _esBuf, _esBuf);
+              "  rx_solving_options_ind *_ind = &(_solveData->subjects[_cSub]);\n  _rxSetThreadInd(_cSub);\n%s  _ind->_rxFlag=5;\n  (void)%s;\n",
+              _esDesc, prefix, _esFun,  _esBuf,
+              // read at the dose record when rxEsLag()/rxEsRec() ask (_rxFlag 15) or at the
+              // start/stop of a modeled infusion (whI EVIDF_MODEL_DUR_OFF 6 .. EVIDF_MODEL_RATE_ON 9)
+              ode_is_es_f(show_ode) ?
+              "  int _esAtRec = (_ind->_rxFlag == 15 || (_ind->whI >= 6 && _ind->whI <= 9) ||\n"
+              "    (_solveData->doseAtRecord && _ind->idx >= 0 && (_ind->whI == 1 || _ind->whI == 2)));\n"
+              "  (void)_esAtRec;\n"
+              // the data record f() was read at: given (esFRec), or a modeled infusion's start
+              // record (its stop record follows it, updateDur()/updateRate())
+              "  int _esFRaw = -1;\n"
+              "  if (_ind->_rxFlag != 15) {\n"
+              "    if (_ind->esFRec > 0) _esFRaw = _ind->esFRec - 1;\n"
+              "    else if (_ind->idx >= 0 && _ind->idx < _ind->n_all_times &&\n"
+              "             _ind->whI >= 6 && _ind->whI <= 9)\n"
+              "      _esFRaw = _ind->ix[_ind->idx] - ((_ind->whI == 6 || _ind->whI == 7) ? 1 : 0);\n"
+              "  }\n"
+              "  (void)_esFRaw;\n" : "",
+              _esBuf);
     } else {
       sAppend(&sbOut,  "// prj-specific derived vars\n"
               "#if defined(__GNUC__) || defined(__clang__)\n"
