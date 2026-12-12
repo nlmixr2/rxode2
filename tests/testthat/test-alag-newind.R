@@ -30,4 +30,45 @@ rxTest({
       checkSolve(ev, m)
     }
   })
+
+  # an infusion stop reads its start's newind, so the infusion keeps its length
+  mI <- rxode2({
+    d / dt(depot) <- 0
+    alag(depot) <- ifelse(newind <= 1, 0.5, 2)
+  })
+  mR <- rxode2({
+    d / dt(depot) <- 0
+    alag(depot) <- ifelse(newind <= 1, 0.5, 2)
+    rate(depot) <- 100
+  })
+  mD <- rxode2({
+    d / dt(depot) <- 0
+    alag(depot) <- ifelse(newind <= 1, 0.5, 2)
+    dur(depot) <- 1
+  })
+  tInf <- c(1, 1.5, 2, 3, 7, 8, 8.5, 9, 10)
+  # first infusion over [0.5, 1.5], the second over [8, 9]
+  expInf <- c(50, 100, 100, 100, 100, 100, 150, 200, 200)
+
+  test_that("an infusion stop reads the newind of its start in alag()", {
+    cases <- list(
+      list(mI, 100),
+      list(mI, NA),
+      list(mR, -1),
+      list(mD, -2)
+    )
+    for (dar in c(FALSE, TRUE)) {
+      for (cs in cases) {
+        ev <- if (is.na(cs[[2]])) {
+          et(amt = 100, dur = 1, time = 0) |> et(amt = 100, dur = 1, time = 6)
+        } else {
+          et(amt = 100, rate = cs[[2]], time = 0) |> et(amt = 100, rate = cs[[2]], time = 6)
+        }
+        ev <- et(ev, tInf)
+        s <- as.data.frame(rxSolve(cs[[1]], ev, doseAtRecord = dar))
+        expect_equal(s$depot, expInf, tolerance = 1e-6,
+                     label = paste("rate", cs[[2]], "doseAtRecord", dar))
+      }
+    }
+  })
 })

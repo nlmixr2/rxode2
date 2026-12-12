@@ -34,16 +34,42 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
+static inline int getInfusionStartDose(int idx, rx_solve *rx, rx_solving_options *op,
+                                       rx_solving_options_ind *ind);
+
+// The record an infusion stop at record `raw` takes its alag() newind from:
+// its start (a modeled stop follows its start), otherwise `raw`
+static inline int getLagNewindRecord(rx_solving_options_ind *ind, int raw) {
+  if (raw < 0 || raw >= ind->n_all_times) return raw;
+  int evid = ind->evid[raw];
+  if (evid <= 99) return raw;
+  int wh, cmt, wh100, whI, wh0;
+  getWh(evid, &wh, &cmt, &wh100, &whI, &wh0);
+  if (whI == EVIDF_MODEL_RATE_OFF || whI == EVIDF_MODEL_DUR_OFF) {
+    return raw > 0 ? raw - 1 : raw;
+  }
+  if (whI != EVIDF_INF_RATE && whI != EVIDF_INF_DUR) return raw;
+  rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
+  rx_solving_options *op = (ind->op ? ind->op : &op_global);
+  int oWh0 = ind->wh0;
+  ind->wh0 = wh0;
+  int infBidx = getInfusionStartDose(raw, rx, op, ind);
+  ind->wh0 = oWh0;
+  return infBidx == -1 ? raw : ind->idose[infBidx];
+}
+
 // newind of the record alag() is read for (ind->idx): 1 for the subject's
 // first data record, 2 otherwise, wherever the solve or the output pass reads
-// it (hidden and mtime() records do not count)
+// it (hidden and mtime() records do not count); an infusion stop reads its
+// start's
 static inline int getLagNewind(rx_solving_options_ind *ind) {
   if (ind->idx < 0 || ind->idx >= ind->n_all_times) return ind->_newind;
   int raw = ind->ix[ind->idx];
   for (int j = 0; j < ind->n_all_times; ++j) {
     int evid = ind->evid[j];
     if (isHiddenEvid(evid) || (evid >= 10 && evid <= 99)) continue;
-    return j == raw ? 1 : 2;
+    if (j == raw) return 1;
+    return getLagNewindRecord(ind, raw) == j ? 1 : 2;
   }
   return ind->_newind;
 }
