@@ -566,6 +566,9 @@
 
 ## Bug fixes
 
+- `sigmaUpper` is now used as the upper truncation bound for in-model
+  `simeps()` redraws; it used to be filled from `sigmaLower`, so `simeps()`
+  truncated EPS to the wrong interval (#1865).
 - The discrete-adjoint gradient with respect to a modeled `alag()` is now exact for a lagged replace (`evid` 5) and multiply (`evid` 6) record, whose lag term was missing (`liblsodaadj`, `dop853s`, `ros4s`), and for several doses landing at one time into nonlinear elimination (`dop853s`, `ros4s`): each event adds `w'(g'(x-) f(x-) - f(x+))` times `dlag/dp`, in order, with its own states before and after and the infusion rates running then (`liblsodaadj` also adds the time derivative of a replace or multiply value whose `f()` reads a moving covariate). The one-step methods (`dop853s`, `ros4s`) now also include the change of `f()` with the lag when `f()` reads a covariate that moves in time, for a bolus, replace and multiply record.
 
 - A model that mixes `linCmt()` with an ODE that reads one of its amounts crashed R with every Rosenbrock and `sdirk`
