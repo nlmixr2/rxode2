@@ -2,6 +2,8 @@
 
 ## New features
 
+- `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
+  parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
 - `rxControl(band=)` gives the stiff solvers a banded Jacobian.  The default
   `"auto"` takes the band from the model's state dependencies and uses it for
   models of at least 20 states with a narrow band, such as method-of-lines

@@ -18,6 +18,7 @@
 #define __RX_CSE_RUN_H__
 
 #include "rxNameChar.h"
+#include "../inst/include/rxMemAlloc.h"
 
 #include "seParse.h"
 #include "rxCse.g.d_parser.h"
@@ -88,6 +89,7 @@ typedef struct csRun {
   R_xlen_t n;
   const char **in;                /* R_alloc'd; not ours to free */
   int nthr;
+  csParse *trees;                 /* parse of each statement, from count to rewrite */
   csCtx *ctxs;                    /* one per thread, alive until teardown so
                                      the merged map can borrow arena keys */
   csMap all;                      /* merged counts */
@@ -110,6 +112,9 @@ static void csRunInit(csRun *r, R_xlen_t n, const char **in, int nthr) {
 static void csRunFree(csRun *r) {
   int t, j;
   R_xlen_t i;
+  if (r->trees != NULL) {
+    for (i = 0; i < r->n; i++) csParseClose(&r->trees[i]);   /* R_alloc'd: not freed */
+  }
   if (r->cand != NULL) {
     for (j = 0; j < r->ncand; j++) { free(r->cand[j].reduced); free(r->cand[j].name); }
     free(r->cand);
@@ -197,7 +202,10 @@ static int csMergeCounts(csRun *r) {
 /* pass 1: how many times does each subexpression appear across the model? */
 static int csCountPhase(csRun *r) {
   const char **in = r->in;
-  csEachStmt(r, [in](csCtx *c, R_xlen_t j) { csCountStmt(c, in[j], (int) j); });
+  r->trees = (csParse*) rxMemRalloc(fixed, (size_t) r->n, sizeof(csParse));
+  memset(r->trees, 0, (size_t) r->n * sizeof(csParse));
+  csParse *trees = r->trees;
+  csEachStmt(r, [in, trees](csCtx *c, R_xlen_t j) { csCountStmt(c, in[j], (int) j, &trees[j]); });
   return csReportDeclines(r) && csMergeCounts(r);
 }
 
@@ -334,7 +342,7 @@ static int csRewritePhase(csRun *r) {
   const char **in = r->in;
   if (!csRewriteSetup(r)) return 0;
   csEachStmt(r, [r, in](csCtx *c, R_xlen_t j) {
-    r->out[j] = csOptStmt(c, in[j], (int) j);
+    r->out[j] = csOptStmt(c, in[j], (int) j, &r->trees[j]);
     if (r->out[j] != NULL) csRecordUsed(r, c, j);
   });
   for (i = 0; i < r->n; i++) if (r->out[i] == NULL) return 0;

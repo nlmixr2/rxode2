@@ -1017,7 +1017,14 @@
 # produce -- it carries more temporaries -- but it is an equivalent model, with the same
 # states and parameters and the same solution, and a malformed model still raises the same
 # error.  What is optimized changes; what the model *means* does not.
-.rxOptExprChunked <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
+.rxOptExprChunked <- function(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = FALSE,
+  stopIfNone = FALSE
+) {
   # Never rxNorm() the whole model here.  Normalizing (i.e. parsing) is itself strongly
   # superlinear in model size, and is what actually dominates optimizing a large model: on a
   # 275-line augmented model the whole-model call is ~113s, of which the common subexpression
@@ -1060,7 +1067,13 @@
     nchar(.txt) < getOption("rxode2.optExprChunkChars", 524288L) ||
       length(.ln) <= chunkLines
   ) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone
+    ))
   }
   # Chunking introduces names of its own into the model's namespace: rx_expr_c<i>_ for the
   # temporaries a chunk contributes, and rx__disg_ while a compartment-scoped line or a
@@ -1068,7 +1081,13 @@
   # have it silently captured --
   # renaming or restoring would rewrite the model's own variable -- so do not chunk it.
   if (grepl("rx_expr_c[0-9]", .txt) || grepl("rx__disg_", .txt, fixed = TRUE)) {
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone
+    ))
   }
 
   # Disguise compartment-scoped left-hand sides so that every chunk parses standalone.
@@ -1200,7 +1219,13 @@
     if (.failed) {
       .malert(sprintf("chunked optimization fell back to the whole %s: %s", msg, conditionMessage(.optRes)))
     }
-    return(rxOptExpr(.txt, msg = msg, chunkLines = 0L, expensive = expensive))
+    return(.rxOptExprOnce(
+      .txt,
+      msg = msg,
+      chunkLines = 0L,
+      expensive = expensive,
+      stopIfNone = stopIfNone
+    ))
   }
   .out <- .rxRestoreCmt(.rxRestoreDelay(paste(.opt, collapse = "\n"), .delay$map))
   .rxRealignPastTau(.out, .txt)
@@ -1516,7 +1541,8 @@ rxOptExpr <- function(
       msg = msg,
       chunkLines = chunkLines,
       parallel = parallel,
-      expensive = expensive
+      expensive = expensive,
+      stopIfNone = TRUE
     ))
     # keep a pass only when it shared something more; otherwise the text of
     # the last productive pass stands as written
@@ -1537,14 +1563,28 @@ rxOptExpr <- function(
   sum(.m > 0L)
 }
 
-.rxOptExprOnce <- function(x, msg = "model", chunkLines = 40L, parallel = 0L, expensive = FALSE) {
+.rxOptExprOnce <- function(
+  x,
+  msg = "model",
+  chunkLines = 40L,
+  parallel = 0L,
+  expensive = FALSE,
+  stopIfNone = FALSE
+) {
   .depth <- if (is.integer(.rxOptEnv$.depth)) .rxOptEnv$.depth else 0L
   .expensive <- isTRUE(expensive)
   .rxOptEnv$.depth <- .depth + 1L
   on.exit(.rxOptEnv$.depth <- .depth)
   .chunkLines <- as.integer(chunkLines)
   if (!is.na(.chunkLines) && .chunkLines > 0L) {
-    return(.rxOptExprChunked(x, msg = msg, chunkLines = .chunkLines, parallel = parallel, expensive = .expensive))
+    return(.rxOptExprChunked(
+      x,
+      msg = msg,
+      chunkLines = .chunkLines,
+      parallel = parallel,
+      expensive = .expensive,
+      stopIfNone = stopIfNone
+    ))
   }
   .oldOpts <- options()
   options(digits = 22)
@@ -1570,6 +1610,11 @@ rxOptExpr <- function(
   .cse <- .rxOptExprC(.norm, .impure, .expensive)
   if (!is.na(.cse)) {
     return(.rxOptSsaUndo(.rxOptLinCmtUnmarkStateReads(.cse), .ssa))
+  }
+  # nothing left to share and the caller drops a pass that shares nothing:
+  # skip the R walker, which would only reprint the text
+  if (stopIfNone && isTRUE(attr(.cse, "none"))) {
+    return(x)
   }
   .p <- eval(parse(text = paste0("quote({", .norm, "})")))
   .lines <- ..rxOpt(.p, progress = TRUE)
