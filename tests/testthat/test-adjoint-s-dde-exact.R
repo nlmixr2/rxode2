@@ -46,10 +46,10 @@ rxTest({
       hmin = if (m %in% c("rk4s", "abs")) 0.002 else 0
     )
   }
-  .expectFd <- function(txt, ev, p, tol = 1e-7, meths = .meths) {
+  .expectFd <- function(txt, ev, p, tol = 1e-7) {
     .ref <- .fdSens(txt, ev, p)
     .sc <- max(vapply(.ref, function(x) max(abs(x)), 0))
-    for (.m in meths) {
+    for (.m in .meths) {
       .a <- .adj(txt, ev, p, .m)
       for (.n in names(.ref)) {
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = paste(.m, .n))
@@ -84,8 +84,7 @@ rxTest({
   test_that("delay models with later doses, infusions, a parameter delay and off records", {
     .p <- c(k = 0.5, kb = 0.3)
     .expectFd(.dd, et(amt = 100, cmt = "a") |> et(time = 2.5, amt = 50, cmt = "a") |> et(.ot), .p)
-    # abs recomputes its RK4 stages without the running infusion (#2337)
-    .expectFd(.dd, et(amt = 100, rate = 50, cmt = "a") |> et(.ot), .p, meths = setdiff(.meths, "abs"))
+    .expectFd(.dd, et(amt = 100, rate = 50, cmt = "a") |> et(.ot), .p)
     .expectFd(
       "d/dt(a) <- -k*a\nd/dt(b) <- k*delay(a, tau) - kb*b",
       et(amt = 100, cmt = "a") |> et(.ot),

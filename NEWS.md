@@ -2384,6 +2384,11 @@
   as for the `s` methods.  Before, its solution ignored the delay history, so
   its values and sensitivities were wrong (#2334).
 
+- `abs` sensitivities over a fixed-rate infusion are now correct: the
+  backward recomputed its RK4 startup stages with the infusion rates at the
+  end of the solve instead of those running over each step, so they were off
+  by about 3e-4 relative whatever the step size (#2337).
+
 - The continuous adjoint (`rxSolveAdjoint()` and the adjoint objective
   gradient) now includes the initial-condition term, so a parameter that
   enters through an initial condition such as `y(0) <- y0` gets its

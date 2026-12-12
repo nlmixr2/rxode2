@@ -132,7 +132,15 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     *fx = &lhs[fxOff]; *fp = &lhs[fpOff];
   };
   // the record state of call c (-1: the end-of-solve state)
+  // the infusion rates running over call c (-1: those at the end of the solve), which the recomputed RK4
+  // stages read
+  std::vector<double> infEnd(ind->InfusionRate, ind->InfusionRate + op->neq);
+  auto infSet = [&](int c) {
+    const std::vector<double> &r = c < 0 ? infEnd : abAdjCalls[c].inf;
+    if (r.size() == (size_t)op->neq) std::copy(r.begin(), r.end(), ind->InfusionRate);
+  };
   auto cxSet = [&](int c) {
+    infSet(c);
     if (c < 0) { cx.restore(); cxK = -1; return; }
     cxK = abAdjCalls[c].cx; cx.apply(cxK);
   };
@@ -202,9 +210,12 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
     size_t nStep = abAdjSteps.size();
     dde.init(op, ind, cSub, drec, nBase, np, eff, ddeA, [&](size_t n) { return (const double *)abAdjSteps[n].y.data(); });
     rxMemAssign(adjointSweep, rkOff, nStep, SIZE_MAX);
+    size_t callN = 0;
     for (size_t n = 0; n < nStep; ++n) {
       const abRecStep &st = abAdjSteps[n];
       if (!st.isRK4) continue;
+      while (callN + 1 < nCalls && abAdjCalls[callN].stepEnd <= n) ++callN;
+      infSet((int)callN);
       rkOff[n] = rkY.size();
       rxMemResize(adjointSweep, rkY, rkY.size() + 4 * (size_t)nBase);
       double *y4 = &rkY[rkOff[n]], h = st.dt;
@@ -218,6 +229,7 @@ extern "C" void ind_ab_adj_0(rx_solve *rx, rx_solving_options *op, int solveid, 
       fEval(st.t + 0.5 * h, y4 + 2 * nBase, k3);
       for (int b = 0; b < nBase; ++b) y4[3 * nBase + b] = st.y[b] + h * k3[b];
     }
+    infSet(-1);
     static const double rkC[4] = {0.0, 0.5, 0.5, 1.0};
     dde.initExact(op, ind, cSub, fxOff, fpOff, eff, ddeA,
                   [&](size_t n) { return rkOff[n] == SIZE_MAX ? 1 : 4; },

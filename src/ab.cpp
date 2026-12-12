@@ -35,7 +35,9 @@ static const double ab_coef[8][8] = {
 // from the recorded y via calc_lhs (RK4 stages are recomputed, not recorded).
 struct abRecStep { std::vector<double> y; double t, dt; int isRK4; };
 // cx: the snapshot of the on flags and dose history the call was integrated with
-struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; int cx = 0; };
+// inf: the infusion rates running over the call (records fall only between calls)
+struct abRecCall { size_t stepBegin, stepEnd; int order; double t0, t1; std::vector<double> yEnd; int cx = 0;
+                   std::vector<double> inf; };
 static thread_local bool                  abAdjActive = false;
 static thread_local rxAdjRecCtx          *abAdjCx     = NULL;
 static thread_local std::vector<int>       abAdjRecCx;   // the snapshot after each record, by sorted position
@@ -196,6 +198,7 @@ static inline void ab_do_steps(rx_solving_options_ind *ind, rx_solving_options *
     abRecCall _c; _c.stepBegin = _abCallBegin; _c.stepEnd = abAdjSteps.size();
     _c.order = order; _c.t0 = xp; _c.t1 = t;
     _c.yEnd.assign(y.begin(), y.begin() + abAdjNbase);
+    _c.inf = std::vector<double>(ind->InfusionRate, ind->InfusionRate + op->neq);
     if (abAdjCx != NULL) {                           // no record falls inside a call
       if (!abAdjCx->on()) abAdjCx->init(ind, op);
       _c.cx = abAdjCx->snap();
