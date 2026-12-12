@@ -373,8 +373,7 @@ static inline void rxDfWalkDoseStart(rxDfWalkState *w, int evid, double *curT) {
 }
 
 // addDosing = TRUE with subsetNonmem: whether the record is left out (an
-// mtime() record, an infusion's modeled stop, a dose of no amount); rxode2_df()
-// leaves these before setting newind
+// mtime() record, an infusion's modeled stop, a dose of no amount)
 static inline bool rxDfWalkSubsetDrop(rxDfWalkState *w, int evid) {
   if (isObs(evid) && evid >= 10) return true;
   if (!isDose(evid)) return false;
@@ -459,8 +458,9 @@ extern "C" int rxDfWalkStep(void *state, int i, double *out, int nOut) {
   }
   int outRow = rxDfWalkOutRow(w, evid);
   out[RXDF_OUT_SIMERR] = outRow;
-  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
+  // a hidden record still advances newind, as in the solve (#1665)
   out[RXDF_OUT_NEWIND] = 1;
+  if (w->subsetEvid && rxDfWalkSubsetDrop(w, evid)) return RXDF_LHS;
   if (!outRow) return RXDF_LHS;
   if (w->countOnly) {
     // the dose columns take the dose, so the count keeps the same dose index

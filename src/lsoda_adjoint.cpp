@@ -926,7 +926,7 @@ static inline double lsAdjDoseAmtF(rx_solving_options_ind *ind, int ni, int cmt,
 // modeled lag moves the landing time, where f() is read.  0 when no covariate moves in time at t (locf / nocb /
 // midpoint, or flat); otherwise the stencil stays inside the interval of t (record times and their midpoints are
 // the breakpoints of every interpolation), one-sided to the right at a breakpoint, as the interpolation reads it.
-static inline double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt,
+double lsAdjDoseAmtFt(rx_solve *rx, rx_solving_options_ind *ind, int ni, int cmt, double amt,
                                     double t, double *y) {
   rx_solving_options *op = rx->op;
   bool moves = false;
@@ -1109,7 +1109,31 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     for (const lsSsSnap &S : _lsSsAll) if (fabs(S.t - t) < 1e-8) { if (S.ss2) a2 = true; else a1 = true; }
     return lsSs2Ev && a2 && !a1;
   };
-  auto lsEventsAt = [&](double t, int upTo, const double *y) {
+  // the state at the end of the step before index `nStepBefore`, when that step ends at time t (the state the events at t
+  // act on)
+  auto preAt = [&](double t, size_t nStepBefore) -> const double * {
+    if (nStepBefore == 0 || nStepBefore > LSs.size()) return NULL;
+    const lsAdjStep &st = LSs[nStepBefore - 1];
+    return fabs(st.tn - t) <= 1e-8 * std::max(1.0, fabs(t)) ? st.y.data() : NULL;
+  };
+  // A replace loses the state it overwrote: replay the events forward from the state before them (preState) and keep
+  // each replace's / multiply's pre-event y[cmt] in E.pre, when the replay ends at y (else it stays as it was)
+  auto lsAdjReplayPre = [&](std::vector<lsAdjEv> &evs, const double *y, const double *preState) {
+    if (preState == NULL) return;
+    std::vector<double> x(preState, preState + nBase), pre(evs.size(), 0.0);
+    for (size_t k = 0; k < evs.size(); ++k) {
+      const lsAdjEv &E = evs[k];
+      if (E.type != 0 && E.type != 5 && E.type != 6) return;
+      if (E.cmt < 0 || E.cmt >= nBase) return;
+      pre[k] = x[E.cmt];
+      if (E.type == 0) x[E.cmt] += E.amtF;
+      else if (E.type == 5) x[E.cmt] = E.amtF;
+      else x[E.cmt] *= E.factor;
+    }
+    for (int i = 0; i < nBase; ++i) if (fabs(x[i] - y[i]) > 1e-6 * (1.0 + fabs(y[i]))) return;
+    for (size_t k = 0; k < evs.size(); ++k) if (evs[k].type != 0) evs[k].pre = pre[k];
+  };
+  auto lsEventsAt = [&](double t, int upTo, const double *y, const double *preState) {
     std::vector<lsAdjEv> evs;
     std::vector<double> _y(eff, 0.0);
     for (int c = 0; c < nBase; ++c) _y[c] = y[c];
@@ -1174,11 +1198,15 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         evs.push_back({0, _cmt, 1.0, 0.0, 0.0});   // an ss = 2 infusion's start: its place among the events (no jump of its own here)
         evs.back().ss2 = true;
       } else if (_whI == EVIDF_REPLACE) {
-        evs.push_back({5, _cmt, 0.0, getDose(ind, ind->ix[i]), 0.0}); evs.back().rec = i;
+        double raw = getDose(ind, ind->ix[i]);
+        evs.push_back({5, _cmt, 0.0, raw, getAmt(ind, ind->id, _cmt, raw, t, _y.data())}); evs.back().rec = i;
       } else if (_whI == EVIDF_MULT) {
         double raw = getDose(ind, ind->ix[i]);
         evs.push_back({6, _cmt, getAmt(ind, ind->id, _cmt, raw, t, _y.data()), raw, 0.0}); evs.back().rec = i;
       }
+      // d(F raw)/dt of a replace's value / a multiply's factor, for its dlag term
+      if ((_whI == EVIDF_REPLACE || _whI == EVIDF_MULT) && op->adjDfOff >= 0 && op->adjDlagOff >= 0 && op->ncov > 0)
+        evs.back().amtFt = lsAdjDoseAmtFt(rx, ind, 2 - (i == _first), _cmt, evs.back().amt, t, _y.data());
       // (modeled rate/dur infusion on/off open a segment but are not a state jump;
       //  their dR/dp dual is reconstructed as windows below, not here.)
     }
@@ -1194,13 +1222,14 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       evs.push_back({0, _cmt, 1.0, amt, lsAdjDoseAmtF(ind, 2, _cmt, amt, t, _y.data()), 2});
     }
     rxAdjJumpPre(evs, y, nBase);
+    lsAdjReplayPre(evs, y, preState);
     return evs;
   };
   std::vector<std::vector<int> > lsFam;   // lsFam[c]: the pair tangents of c among the solve's states (filled with the pair rows)
   // the events at each segment's start time (seg 0 included, for a modeled-F/lag
   // dose or a jump at t0)
   for (size_t sg = 0; sg < LSg.size(); ++sg)
-    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data());
+    LSg[sg].ev = lsEventsAt(LSg[sg].t0, ind->n_all_times, LSg[sg].y0.data(), preAt(LSg[sg].t0, LSg[sg].stepBegin));
 
   // An infusion start/stop opening a segment changes the rate into its cmt by the
   // jump in InfusionRate across the segment boundary.  A modeled alag() moves that
@@ -1628,18 +1657,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   auto preState = [&](const lsAdjEv &E, std::vector<double> &y) {
     if (E.rec >= 0) for (size_t i = 0; i < T.preI.size(); ++i) if (T.preI[i] == E.rec && (int)T.preY[i].size() >= nBase) { std::copy(T.preY[i].begin(), T.preY[i].begin() + nBase, y.begin()); return; }
     if (E.cmt < 0 || E.cmt >= nBase) return;
-    if (E.type == 0) y[E.cmt] -= E.amtF; else if (E.type == 6) y[E.cmt] = E.pre;
+    if (E.type == 0) y[E.cmt] -= E.amtF; else if (E.type == 5 || E.type == 6) y[E.cmt] = E.pre;
   };
   // A bolus whose landing time moves with the parameters (a modeled lag): the state after it moves by
-  // (f(y-) - f(y+)) dlag/dp.  df = f(y-) - f(y+) of the right-hand side of segment sgi (-F amt J[:, c] only where it is
-  // linear in the dosed state); y: the state after the bolus in, before it out.  hB, hA: the dose history before and after it
-  // (NULL: the segment's on both sides)
+  // (g'(y-) f(y-) - f(y+)) dlag/dp.  df = g'(y-) f(y-) - f(y+) of the right-hand side of segment sgi (-F amt J[:, c] only
+  // where it is linear in the dosed state); g' is 1 for a bolus, 0 at a replaced component and the factor at a multiplied
+  // one.  y: the state after the event in, before it out.  hB, hA: the dose history before and after it (NULL: the
+  // segment's on both sides)
   auto bolusJump = [&](int sgi, const lsAdjEv &E, double t, std::vector<double> &y, std::vector<double> &df, const double *hB = NULL, const double *hA = NULL) {
     std::vector<double> fP(nBase, 0.0);
     rxMemAssign(adjointSweep, df, nBase, 0.0);
     lsRhs(sgi, t, y.data(), fP.data(), -1, 0.0, hA);
     preState(E, y);
     lsRhs(sgi, t, y.data(), df.data(), -1, 0.0, hB);
+    if (E.type == 5) df[E.cmt] = 0.0;
+    else if (E.type == 6) df[E.cmt] *= E.factor;
     for (int i = 0; i < nBase; ++i) df[i] -= fP[i];
   };
   // A modeled lag time moves the dose history that tad(), tlast(), tafd() and podo()'s clock read: the time of a
@@ -2472,7 +2504,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     // No segment opens after the events at the last record time, so an observation there
     // transposes the events recorded before it itself.
     if (LSg[O.seg].t0 < ti - 1e-9) {
-      O.evAt = lsEventsAt(ti, i, out);
+      O.evAt = lsEventsAt(ti, i, out, preAt(ti, LSs.size()));
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
@@ -2992,6 +3024,21 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         addQ(P, V, aJ, dlag + (size_t)E.cmt * np, 1.0, muK);
         addC(P, V, E.cmt, dlag, E.amtFt, muK);
       };
+      // the lag term of a replace / multiply whose landing time a modeled alag() moves:
+      // mu += (nu' (g'(x-) f(x-) - f(x+)) + d(F amt)/dt nu_c (times x-_c for a multiply)) dlag/dp; yEv: x+ in, x- out
+      auto replMultL = [&](const XPlan &P, const double *V, const lsAdjEv &E, double tBack, const double *yBack, int sgi) {
+        if (op->adjDlagOff < 0) { preState(E, yEv); return; }
+        const double *dlag = lagDualX(E, tBack, yBack);
+        bool mv = false;
+        for (int p = 0; p < np; ++p) mv = mv || dlag[(size_t)E.cmt * np + p] != 0.0;
+        if (!mv) { preState(E, yEv); return; }
+        const double *h = hEv.empty() ? NULL : hEv.data();
+        bolusJump(sgi, E, tBack, yEv, dfEv, h, h);
+        aJ.clear();
+        for (int i = 0; i < nBx; ++i) if (dfEv[i] != 0.0) aJ.push_back({i, dfEv[i]});
+        addQ(P, V, aJ, dlag + (size_t)E.cmt * np, 1.0, muK);
+        addC(P, V, E.cmt, dlag, (E.type == 6 ? yEv[E.cmt] : 1.0) * E.amtFt, muK);
+      };
       // sgi: the segment of the events; head: they open it (else an observation at an event time inside it)
       auto eventsX = [&](const XPlan &P, double *V, const std::vector<lsAdjEv> &evs, const double *dFb, int sgi, bool head, bool inner, double tBack, const double *yBack) -> bool {
         const bool lagMap = lsSeeded && pr.on && pr.eL1 > pr.eF1;
@@ -3032,9 +3079,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (inner) ssIcX(P, V, false, tBack, true);
           } else if (E.type == 5 || E.type == 6) {
             if (E.type == 5 && prOn) doseX(P, V, E, tBack, yBack);   // (a replace sets x_c = F amt: the bolus's term)
+            replMultL(P, V, E, tBack, yBack, sgi);   // (nu of x+, before the map; yEv: the state before it out)
             if (op->adjDfOff >= 0) addC(P, V, E.cmt, &lhs[op->adjDfOff], (E.type == 6 ? E.pre : 1.0) * E.amt, muK);
             mapX(P, V, E.cmt, E.type == 5 ? 0.0 : E.factor);
-            preState(E, yEv);
           } else if (E.type == 21) {            // a phantom dose: no state map
             if (head && op->adjDlagOff >= 0) bolusL(P, V, evs, e, tBack, yBack, sgi);
           } else if (E.type == 20) {            // a compartment switched off: x_c := its initial value
@@ -3530,7 +3577,10 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
       std::vector<std::vector<double> > dfB(Sg.ev.size());
       if (op->adjDlagOff >= 0) {
         std::vector<double> yE(Sg.y0);
-        for (size_t k = Sg.ev.size(); k-- > 0;) if (Sg.ev[k].type == 0) bolusJump((int)sg, Sg.ev[k], Sg.t0, yE, dfB[k]); else preState(Sg.ev[k], yE);
+        for (size_t k = Sg.ev.size(); k-- > 0;) {
+          const int ty = Sg.ev[k].type;
+          if (ty == 0 || ty == 5 || ty == 6) bolusJump((int)sg, Sg.ev[k], Sg.t0, yE, dfB[k]); else preState(Sg.ev[k], yE);
+        }
       }
       for (size_t k = 0; k < Sg.ev.size(); ++k) {
         const lsAdjEv &E = Sg.ev[k];
@@ -3545,6 +3595,11 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (dF) v += (E.type == 6 ? E.pre : 1.0) * E.amt * dF[E.cmt * np + p];
             YHS[IDX(1, E.cmt, p)] = v;
           }
+          if (op->adjDlagOff >= 0) { const double *dlag = lsAdjLagDual(E, Sg.t0, Sg.y0.data(), dlE, &fx0, &fp0);
+            std::vector<double> g(dfB[k]);
+            g[E.cmt] += (E.type == 6 ? E.pre : 1.0) * E.amtFt;
+            for (int i = 0; i < nBase; ++i)
+              for (int p = 0; p < np; ++p) YHS[IDX(1, i, p)] += g[i] * dlag[E.cmt * np + p]; }
         }
         else if (E.type == 0) {
           int c = E.cmt;
