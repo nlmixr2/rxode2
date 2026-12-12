@@ -257,6 +257,11 @@ rxTest({
         "falls at the same time and does not move with it (a kink); move one of the two switch times"
       ),
       paste0(
+        "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom ",
+        "(evid = 7) record, or one together with a modeled lag time, an infusion with modeled ",
+        "rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"
+      ),
+      paste0(
         "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, ",
         "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag ",
         "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"
@@ -296,7 +301,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 32L)), "[solve error: extended code 32]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 64L)), "[solve error: extended code 64]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),
