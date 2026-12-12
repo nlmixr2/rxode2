@@ -2802,6 +2802,32 @@ static inline int _rxRetimeMtimeSlot(rx_solving_options_ind *ind, int k,
   return moved;
 }
 
+// Locks in the re-evaluated newMtime[k] of every slot whose trigger time
+// mtime0[k] is xout, retimes its records and marks it fired.  Returns 1 if any
+// record moved.
+static inline int _rxApplyFiredMtime(rx_solving_options_ind *ind,
+                                     double *newMtime, int nm, int nextI,
+                                     double xout) {
+  int changed = 0;
+  for (int k = 0; k < nm; k++) {
+    if (ind->mtime0[k] == R_NegInf) continue;          // already fired
+    if (!isSameTime(xout, ind->mtime0[k])) continue;   // not yet at trigger time
+    if (newMtime[k] != ind->mtime[k]) {
+      ind->mtime[k] = newMtime[k];
+      if (_rxRetimeMtimeSlot(ind, k, nextI)) changed = 1;
+    }
+    ind->mtime0[k] = R_NegInf; // mark fired; no further re-evaluation
+  }
+  return changed;
+}
+
+// Is the record in sorted slot nextI at time xout?
+static inline int _rxSlotAtTime(rx_solving_options_ind *ind, int nextI,
+                                double xout) {
+  return nextI >= 0 && nextI < ind->n_all_times &&
+    isSameTime(ind->timeThread[ind->ix[nextI]], xout);
+}
+
 // Recomputes ind->mtime[k] with current state yp when the solver is exactly at
 // the original sort-time mtime0[k].  Only fires once per mtime slot (mtime0[k]
 // is set to R_NegInf after firing to prevent double re-evaluation).
@@ -2820,22 +2846,11 @@ static inline int recomputeMtimeIfNeeded(rx_solve *rx,
   rxDrawKeySet(ind, -1, RX_DRAW_MTIME);
   if (ind->fns && ind->fns->mtime) ind->fns->mtime(ind->id, newMtime, yp);
   rxDrawKeyClear(ind);
-  int changed = 0;
-  for (int k = 0; k < nm; k++) {
-    if (ind->mtime0[k] == R_NegInf) continue;          // already fired
-    if (!isSameTime(xout, ind->mtime0[k])) continue;   // not yet at trigger time
-    // Lock in the one-time re-evaluated value and update timeThread.
-    if (newMtime[k] != ind->mtime[k]) {
-      ind->mtime[k] = newMtime[k];
-      if (_rxRetimeMtimeSlot(ind, k, nextI)) changed = 1;
-    }
-    ind->mtime0[k] = R_NegInf; // mark fired; no further re-evaluation
-  }
+  int changed = _rxApplyFiredMtime(ind, newMtime, nm, nextI, xout);
   // The trigger can fire on another record at the same time (a dose sorted
   // before the mtime record).  That record stays in slot nextI and must not be
   // run again, so re-sort only the records after it and do not requeue.
-  if (changed && nextI >= 0 && nextI < ind->n_all_times &&
-      isSameTime(ind->timeThread[ind->ix[nextI]], xout)) {
+  if (changed && _rxSlotAtTime(ind, nextI, xout)) {
     rxResortMainTimeline(ind, nextI + 1);
     return 0;
   }
