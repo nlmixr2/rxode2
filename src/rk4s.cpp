@@ -9313,7 +9313,7 @@ struct rk4sSsIc {
     else if (E.mdl == 1) F.dfOFac = E.mdlAmtRaw;
   }
   // Forcing of an ss infusion period recorded in R (from its period boundary
-  // R.a[0]): a modeled rate()/dur() (allowMdl, the explicit fills), or a fixed
+  // R.a[0]): a modeled rate()/dur() (allowMdl), or a fixed
   // rate/dur with a modeled F.  Returns whether there is any.
   bool makeForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R,
                  const rk4s_ss1Ev &E, std::vector<double> &Ascratch, SsForce &F, bool allowMdl) {
@@ -9412,11 +9412,11 @@ struct rk4sSsIc {
     int fCmt = (!E.inf && E.cmt >= 0) ? E.cmt : -1;
     int fFromSave = fFrom; if (E.ss2) fFrom = 0;
     SsForce F; bool haveF = false;
-    if (E.lag >= 0.0) {   // a lagged bolus: its dF and lag terms sit at the dose boundary inside the period
+    if (E.lag >= 0.0) {   // a lagged dose: its dF and lag terms sit at the event boundaries inside the period
       fCmt = -1;
       haveF = makeLagForce(cSub, ind, op, E.rec, E.lagCmt, E.lagHook.empty() ? 0 : E.lagHook[0], E.lagAmtRaw, E.lagHook, E.lagFd, Ascratch, F);
     } else if (!E.members.empty()) haveF = makeGroupForce(cSub, ind, op, E.rec, E.members, E.onSteps, Ascratch, F);
-    else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, !stiff());
+    else haveF = makeForce(cSub, ind, op, E.rec, E, Ascratch, F, true);
     if (stiff()) {
       StiffPeriod P; precomputeStiff(cSub, ind, op, &E.rec, P, Ascratch);
       std::vector<rxAdjVec> noFX, noFP;
@@ -9510,7 +9510,7 @@ struct rk4sSsIc {
     if (haveMono) {
       rk4sNewindScope _ni(ind, *ssRec);   // the window-start ss record's newind
       setWindowF(cSub, ind, op, rk4sSsDoseT(*ssRec), ss1Evs, ss1Steps_, ssRec->a.data(), Ascratch);
-      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, !stiff());
+      setWindowForce(cSub, ind, op, ss1Evs, ss1Steps_, Ascratch, true);
     }
   }
 

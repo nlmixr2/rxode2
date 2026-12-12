@@ -349,20 +349,19 @@ rxTest({
     ex <- rxode2::.rxAdjointExpand(mText, cs)
     madj <- rxode2::rxode2(ex$text)
     evSS <- et(amt = 100, cmt = "depot", ss = 1, ii = 12) %>% et(c(1, 2, 4, 8, 12))
-    # MODELED rate()/dur() ss is covered on the non-composite explicit path (below,
-    # vs FD) but guarded on composite and for large-duration (dur>=ii) regimens.
+    # MODELED rate()/dur() ss is covered on every s method (vs FD below and in
+    # test-adjoint-s-ss-lag.R) but guarded for large-duration (dur>=ii) regimens.
     mMdl <- rxode2::rxode2(rxode2::.rxAdjointExpand(
       "d/dt(depot)=-ka*depot\nd/dt(center)=ka*depot-(cl/v)*center\ndur(center)=9*cl/3.5", c("ka", "cl", "v"))$text)
-    expect_error(
+    expect_no_error(
       rxode2::rxSolve(
         mMdl,
         et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 24) %>% et(c(1, 8, 16)),
         params = p,
         method = "dop853s+ros4s",
         cores = 1
-      ),
-      "steady-state"
-    ) # composite guarded
+      )
+    )
     expect_error(rxode2::rxSolve(
       mMdl,
       et(amt = 100, rate = -2, cmt = "center", ss = 1, ii = 8) %>% et(c(1, 4, 8)),
