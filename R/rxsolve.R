@@ -1017,7 +1017,11 @@
 #'   `alag()`) takes the time-varying covariates imputed at its actual
 #'   dosing time (`FALSE`) or keeps the covariates at the record of the
 #'   dose (`TRUE`, as NONMEM does).  By default `FALSE`, or `TRUE` with
-#'   `nonmem = TRUE`.
+#'   `nonmem = TRUE`.  With `FALSE` under `nocb`, an `addl` repeat's
+#'   `alag()` reads the dose record it repeats, which schedules the repeat
+#'   (NONMEM's `ALAG1`), while its `f()`, `dur()` and `rate()` read the
+#'   record where it is given, as `F1`, `D1` and `R1` do, so they can read
+#'   different records.
 #'
 #' @param addlCovAtTime Boolean that sets what an `addl` repeat that does
 #'   not keep its covariates (`addlKeepsCov = FALSE`) reads for `alag()` and

@@ -1135,6 +1135,11 @@
   at once, so simulations for a given `set.seed()`/`seed=` change (#1928).
 
 ### Documentation
+- The `addlKeepsCov` documentation now says that under `nocb` an `addl`
+  repeat's `alag()` reads the dose record it repeats (NONMEM's `ALAG1`) while
+  its `f()`, `dur()` and `rate()` read the record where it is given (`F1`,
+  `D1`, `R1`), and a test pins both (#2335).
+
 - The pipeline article no longer saves its simulation into the installed
   package directory (#1506).
 
