@@ -691,6 +691,17 @@
       .modTxt <- deparse1(.rxSEresLang(.substDelay(.fullExpr, .dc, as.name(.gName))))
       .dj <- symengine::D(symengine::S(.modTxt), symengine::S(.gName))
       .djTxt <- gsub(.gName, paste0("delay(", .stateJ, ",", .tau, ")"), rxode2::rxFromSE(.dj), fixed = TRUE)
+      # one delay per (equation, state): the layout keeps one tau for each pair
+      if (!identical(.tauMat[i, .j], "0") && !identical(.tauMat[i, .j], .tau)) {
+        stop(
+          "the adjoint methods do not support two delay() of '",
+          .stateJ,
+          "' with different delays in d/dt(",
+          .st[i],
+          "); use forward sensitivities",
+          call. = FALSE
+        )
+      }
       .fxdMat[i, .j] <- if (identical(.fxdMat[i, .j], "0")) {
         .djTxt
       } else {
