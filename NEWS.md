@@ -1294,6 +1294,11 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- With `alag()` exactly 0, the lag sensitivity column of a dose whose `f()` reads
+  a linearly interpolated covariate now carries the covariate's time slope, as
+  the one-sided (right) derivative at that kink; it was dropped for a lagged
+  steady-state infusion with a duration from the data (#2356).  Second order
+  there is now refused as for a nonzero lag.
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
