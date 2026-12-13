@@ -1414,7 +1414,10 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
                                     double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) return 0;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) {
+    rxSolverFail(ind);  // out of memory: fail rather than drop the forcing
+    return 0;
+  }
   // the constant rate opens no second-order window: refuse, before adding anything,
   // when this compartment's f() moves with a parameter
   if (_rxEsNParam2 > 0 && esSSFullIiFMoves(ind, id, cmt, tF, yp, dFr)) {
@@ -6056,10 +6059,11 @@ void handleSS(int *neq,
       if (esFull) {
         esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
         double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
+        if (esFulldF == NULL) rxSolverFail(ind);
         esFull = esFulldF != NULL &&
           esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
         if (ind->err) {
-          // higher orders refused: stop the subject here, as handleSSinf8's solves do not
+          // higher orders refused or out of memory: stop the subject here, as handleSSinf8's solves do not
           badSolveExit(*i);
           ind->doSS = 0;
           updateExtraDoseGlobals(ind);
