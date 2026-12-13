@@ -235,10 +235,13 @@ extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
 }
+static inline void rxParTestThrow(void) {
+  if (rxTestParFailMode == 4) throw std::bad_alloc();
+}
 // Subject `id` of a loop: nothing it throws may leave the OpenMP region.
 #define RX_PAR_SUBJECT(rx_, op_, id_, ...)                       \
   try {                                                          \
-    if (rxTestParFailMode == 4) throw std::bad_alloc();          \
+    rxParTestThrow();                                            \
     __VA_ARGS__                                                  \
   } catch (...) {                                                \
     rxParCatch();                                                \

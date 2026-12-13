@@ -808,6 +808,18 @@ static void rxGpuTlReplay(rx_solve *rx, rx_solving_options *op, rxGpuWork &w,
   }
 }
 
+// a C++ exception thrown while recording subject k (see RX_PAR_SUBJECT): the
+// error is recorded for par_solve() to raise, the subject is failed, the
+// launch skips its rows and the replay skips it
+#define RXGS_TL_FAILED -2
+static void rxGpuTlFailed(rx_solve *rx, rx_solving_options *op, rxGpuWork &w, int k) {
+  rxParCatch();
+  rxParSubjectFailed(&(rx->subjects[w.sub[k].id]), op);
+  const size_t ri = (size_t)rxGpuSolveCfg.dims[RXG_D_RI];
+  for (int r = w.off[k]; r < w.off[k + 1]; r++) w.qt.ri[(size_t)r*ri + RXGS_RI_SUB] = -1;
+  w.map[k] = RXGS_TL_FAILED;
+}
+
 // All subjects as timelines: a launch integrates each subject of a chunk over
 // its whole timeline (rxg_timeline1()).  A chunk's subjects are first run
 // through their events without integrating (the states come back zero), which
@@ -828,7 +840,12 @@ static int rxGpuTimelines(rx_solve *rx, rx_solving_options *op, rxGpuWork &w,
 #endif
     for (int k = 0; k < m; k++) {
       setRxThreadId(k);
-      rxGpuTlRecord(rx, op, w, k, seed0);
+      try {
+        rxParTestThrow();
+        rxGpuTlRecord(rx, op, w, k, seed0);
+      } catch (...) {
+        rxGpuTlFailed(rx, op, w, k);
+      }
       setRxThreadId(-1);
     }
     auto _t1 = std::chrono::steady_clock::now();
@@ -842,8 +859,14 @@ static int rxGpuTimelines(rx_solve *rx, rx_solving_options *op, rxGpuWork &w,
 #pragma omp parallel for num_threads(threads) schedule(dynamic)
 #endif
     for (int k = 0; k < m; k++) {
+      if (w.map[k] == RXGS_TL_FAILED) continue;
       setRxThreadId(k);
-      rxGpuTlReplay(rx, op, w, k, seed0);
+      try {
+        rxGpuTlReplay(rx, op, w, k, seed0);
+      } catch (...) {
+        rxParCatch();
+        rxParSubjectFailed(&(rx->subjects[w.sub[k].id]), op);
+      }
       setRxThreadId(-1);
     }
     rxGpuStats.advance += std::chrono::duration<double>(std::chrono::steady_clock::now() - _t2).count();
@@ -975,7 +998,17 @@ static int rxGpuRounds(rx_solve *rx, rx_solving_options *op, rxGpuWork &w,
     for (int k = 0; k < nslot; k++) {
       if (!w.active[k]) continue;
       setRxThreadId(k);
-      rxGpuRunSlot(rx, op, k, w, *res, seed0, &next, nsolve);
+      try {
+        rxParTestThrow();
+        rxGpuRunSlot(rx, op, k, w, *res, seed0, &next, nsolve);
+      } catch (...) {
+        // the subject on slot k failed (see RX_PAR_SUBJECT); the slot leaves
+        // the rounds and the other slots take the remaining subjects
+        rxParCatch();
+        rxParSubjectFailed(&(rx->subjects[w.sub[k].id]), op);
+        w.sub[k].req = 0;
+        w.active[k] = 0;
+      }
       setRxThreadId(-1);
     }
     auto _tg = std::chrono::steady_clock::now();

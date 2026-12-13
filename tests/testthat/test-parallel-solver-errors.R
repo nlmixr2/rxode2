@@ -102,15 +102,23 @@ rxTest({
     skip_on_cran()
     # hook 4 throws std::bad_alloc at the start of each subject's solve
     # (RX_PAR_SUBJECT), so each method whose loop is not wrapped crashes R;
-    # Fortran lsoda has no parallel loop, and the GPU methods round slots
+    # Fortran lsoda has no parallel loop.  The GPU methods run on the host
+    # build, as timelines and, with alag() (m2), as batched rounds.
     .out <- .pseErrScript(
       0L,
       extra = c(
-        "for (meth in setdiff(eval(formals(rxSolve)$method), c('lsoda', 'gpuT54', 'gpuVern76', 'gpuRos54p', 'gpuT54+gpuRos54p', 'gpuVern76+gpuRos54p'))) {",
+        "for (meth in setdiff(eval(formals(rxSolve)$method), 'lsoda')) {",
         "  .Call('_rxTestParFail', 4L, PACKAGE = 'rxode2')",
-        "  r <- tryCatch(as.data.frame(rxSolve(m, c(k = 0.3), ev, method = meth, cores = 4L)), error = function(e) conditionMessage(e))",
+        "  r <- tryCatch(as.data.frame(rxSolve(m, c(k = 0.3), ev, method = meth, cores = 4L, gpuBackend = 'cpu')), error = function(e) conditionMessage(e))",
         "  .Call('_rxTestParFail', 0L, PACKAGE = 'rxode2')",
         "  if (!is.character(r) || !grepl('not enough memory while solving|adjoint expansion', r[1])) cat('METHOD-NOT-RAISED:', meth, '\\n')",
+        "}",
+        "m2 <- rxode2('d/dt(cen) = -k * cen; alag(cen) = 0.1; cp = cen')",
+        "for (meth in grep('^gpu', eval(formals(rxSolve)$method), value = TRUE)) {",
+        "  .Call('_rxTestParFail', 4L, PACKAGE = 'rxode2')",
+        "  r <- tryCatch(as.data.frame(rxSolve(m2, c(k = 0.3), ev, method = meth, cores = 4L, gpuBackend = 'cpu')), error = function(e) conditionMessage(e))",
+        "  .Call('_rxTestParFail', 0L, PACKAGE = 'rxode2')",
+        "  if (!is.character(r) || !grepl('not enough memory while solving', r[1])) cat('METHOD-NOT-RAISED:', meth, 'alag\\n')",
         "}",
         "cat('NEXT-SOLVE-OK-2:', isTRUE(all.equal(sol()$cen, s$cen)), '\\n')"
       )
