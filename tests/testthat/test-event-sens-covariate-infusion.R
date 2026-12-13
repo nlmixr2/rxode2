@@ -17,8 +17,9 @@ rxTest({
       for (.akc in c(FALSE, TRUE)) {
         for (.ci in .esCovInterp) {
           for (.dar in c(FALSE, TRUE)) {
+            # doseAtRecord refuses the higher orders of a lagged data duration: first order
             .e <- .esCovFirst(
-              .kinds[[.k]]$model,
+              if (.dar && .k == "ddur") "base1" else .kinds[[.k]]$model,
               .ev,
               .obs,
               addlKeepsCov = .akc,
