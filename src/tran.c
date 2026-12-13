@@ -844,6 +844,31 @@ static inline int mexpIsSuppressedLhs(const char *name) {
 // Any other cmt() of a variable the model assigns (cp = central/v; cmt(cp)) is
 // an algebraic variable with a compartment number, as in an ODE model, so it
 // stays out of the rate matrix.
+// A variable assigned with `=`, given a constant, or assigned with a suppressed
+// `~` (29: a suppressed `~` assignment followed by cmt(), add_deCmtProp(); no
+// named constant exists for it).  isLhsStateExtra is a variable assigned before
+// its cmt() (add_deCmtProp()), so it counts whichever of the two comes first.
+static inline int mexpAssigned(int ix, int lh) {
+  return (tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+    lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
+    lh == isSuppressedLHS || lh == 29;
+}
+
+// A compartment a rate constant moves amount through is a state: refuse a
+// string variable or an assigned one
+static inline void mexpRefuseRateCmt(const char *name, int ix, int lh) {
+  if (mexpIsStrVar(name)) {
+    updateSyntaxCol();
+    sPrint(&_gbuf, "'%s' cannot be a derivative and string variable", name);
+    trans_syntax_error_report_fn0(_gbuf.s);
+  } else if (mexpAssigned(ix, lh)) {
+    updateSyntaxCol();
+    sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
+           name, name);
+    trans_syntax_error_report_fn0(_gbuf.s);
+  }
+}
+
 static inline void mexpMarkStates(void) {
   for (int i = 0; i < tb.de.n; i++) {
     const char *name = tb.de.line[i];
@@ -853,30 +878,9 @@ static inline void mexpMarkStates(void) {
     // user compartment may start with "rx" too (rxn = central/v; cmt(rxn))
     int notRx = strncmp(name, "rx__", 4) != 0;
     if (notRx && mexpCmtHasRates(name)) {
-      if (mexpIsStrVar(name)) {
-        updateSyntaxCol();
-        sPrint(&_gbuf, "'%s' cannot be a derivative and string variable", name);
-        trans_syntax_error_report_fn0(_gbuf.s);
-      } else if ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
-                 lh == isLHS || lh == isLHSparam ||
-                 // a variable assigned with `=` or a constant before its
-                 // cmt() (add_deCmtProp()), so it is refused whichever of
-                 // the assignment and the cmt() comes first
-                 lh == isLhsStateExtra ||
-                 // a suppressed `~` assignment, with or without cmt() (29)
-                 lh == isSuppressedLHS || lh == 29) {
-        updateSyntaxCol();
-        sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
-               name, name);
-        trans_syntax_error_report_fn0(_gbuf.s);
-      }
+      mexpRefuseRateCmt(name, ix, lh);
     } else if (notRx &&
-               ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
-                lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
-                lh == isLHSstr || lh == isSuppressedLHSstr ||
-                // 29: a suppressed `~` assignment followed by cmt()
-                // (add_deCmtProp()); no named constant exists for it
-                lh == isSuppressedLHS || lh == 29)) {
+               (mexpAssigned(ix, lh) || lh == isLHSstr || lh == isSuppressedLHSstr)) {
       continue;
     }
     tb.didx[i] = abs(tb.didx[i]);
