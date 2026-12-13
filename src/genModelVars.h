@@ -497,38 +497,52 @@ static inline int indLinStmtTarget(int s, int *dep) {
 // sees the last record's value, which depends on a state when any of its
 // assignments does; such an extra is replayed again starting as 1, until no
 // more change.
+// Start one replay pass: dep from the seed, everything else cleared.
+static inline void indLinReplayReset(int *seed, int *dep, int *anyDep, int *fdep, int *fany) {
+  for (int i = 0; i < NV; ++i) {
+    dep[i] = seed[i];
+    anyDep[i] = 0;
+  }
+  for (int d = 0; d < tb.de.n; ++d) {
+    fdep[d] = 0;
+    if (fany != NULL) fany[d] = 0;
+  }
+}
+
+// One pass over the statements, in order.
+static inline void indLinReplayPass(int *dep, int *anyDep, int *fdep, int *fany) {
+  for (int s = 0; s < tb.stmtN; ++s) {
+    int t = indLinStmtTarget(s, dep);
+    if (t < 0) continue;
+    int v = indLinStmtReadsDep(s, dep);
+    int *cur = (tb.stmtK[s] == 0) ? dep : fdep;
+    cur[t] = tb.stmtC[s] ? (cur[t] || v) : v;
+    if (tb.stmtK[s] == 0 && v) anyDep[t] = 1;
+    if (tb.stmtK[s] == 1 && fany != NULL) fany[t] = 1;
+  }
+}
+
+// Seed each extra that some assignment made state dependent; 1 if any was new.
+static inline int indLinReplaySeedExtras(int *seed, int *anyDep) {
+  int changed = 0;
+  for (int d = 0; d < tb.de.n; ++d) {
+    int i = tb.di[d];
+    if (tb.idu[d] == 0 && i >= 0 && i < NV && anyDep[i] && seed[i] == 0) {
+      seed[i] = 1;
+      changed = 1;
+    }
+  }
+  return changed;
+}
+
 static inline void indLinReplay(int *dep, int *fdep, int *fany) {
   int *seed = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
   int *anyDep = (int*)rxMemRalloc(fixed, NV > 0 ? NV : 1, sizeof(int));
   indLinSeedStateDep(seed);
-  int changed = 1;
-  while (changed) {
-    for (int i = 0; i < NV; ++i) {
-      dep[i] = seed[i];
-      anyDep[i] = 0;
-    }
-    for (int d = 0; d < tb.de.n; ++d) {
-      fdep[d] = 0;
-      if (fany != NULL) fany[d] = 0;
-    }
-    for (int s = 0; s < tb.stmtN; ++s) {
-      int t = indLinStmtTarget(s, dep);
-      if (t < 0) continue;
-      int v = indLinStmtReadsDep(s, dep);
-      int *cur = (tb.stmtK[s] == 0) ? dep : fdep;
-      cur[t] = tb.stmtC[s] ? (cur[t] || v) : v;
-      if (tb.stmtK[s] == 0 && v) anyDep[t] = 1;
-      if (tb.stmtK[s] == 1 && fany != NULL) fany[t] = 1;
-    }
-    changed = 0;
-    for (int d = 0; d < tb.de.n; ++d) {
-      int i = tb.di[d];
-      if (tb.idu[d] == 0 && i >= 0 && i < NV && anyDep[i] && seed[i] == 0) {
-        seed[i] = 1;
-        changed = 1;
-      }
-    }
-  }
+  do {
+    indLinReplayReset(seed, dep, anyDep, fdep, fany);
+    indLinReplayPass(dep, anyDep, fdep, fany);
+  } while (indLinReplaySeedExtras(seed, anyDep));
 }
 
 // Walk back from symbol `j` through whatever gave it its state dependence
