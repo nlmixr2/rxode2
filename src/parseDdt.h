@@ -103,6 +103,12 @@ static inline int add_deState(nodeInfo ni, char *name, char *v, int hasLhs, int 
 }
 
 static inline void add_de(nodeInfo ni, char *name, char *v, int hasLhs, int fromWhere) {
+  // A reserved name has no symbol slot to mark as a state; refuse it without
+  // adding it, leaving tb.id on the free slot new_de() made room for.
+  if (!cmtNameOk(v)) {
+    tb.id = tb.de.n;
+    return;
+  }
   tb.statei++;
   tb.id=tb.de.n;
   if (fromWhere == fromCMTprop && !nodeHas(cmt_statement)) {
