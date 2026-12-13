@@ -1427,6 +1427,12 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
   return 1;
 }
 
+// Owns the dF/dp row of a dur = ii infusion for the rest of handleSS()
+struct esSSFullIiBuf {
+  double *p = NULL;
+  ~esSSFullIiBuf() { free(p); }
+};
+
 // Arm the pushed stop of that infusion so it removes the same forcing: the
 // registered row and F are the ones esSSFullIiForceOn() added.
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
@@ -6043,7 +6049,8 @@ void handleSS(int *neq,
       // a data duration equal to the interval is a constant rate: its sensitivity
       // forcing is on while it reaches steady state and its pushed stop removes it
       double esFullF = 0.0;
-      double *esFulldF = NULL;
+      esSSFullIiBuf esFullBuf;  // frees the row on every exit
+      double *&esFulldF = esFullBuf.p;
       bool esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
         _esOn() && _rxEsNParam > 0;
       if (esFull) {
@@ -6053,7 +6060,6 @@ void handleSS(int *neq,
           esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
         if (ind->err) {
           // higher orders refused: stop the subject here, as handleSSinf8's solves do not
-          free(esFulldF);
           badSolveExit(*i);
           ind->doSS = 0;
           updateExtraDoseGlobals(ind);
@@ -6096,7 +6102,6 @@ void handleSS(int *neq,
       } else {
         ind->InfusionRate[ind->cmt] = 0.0;
       }
-      free(esFulldF);
       // REprintf("at ss: %f (inf: %f; rate: %f)\n", yp[ind->cmt],
       //          ind->InfusionRate[ind->cmt], rate);
       if (doSS2){
