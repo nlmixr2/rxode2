@@ -7,8 +7,10 @@ rxTest({
   # process with 4 threads.  The failures are forced with a test hook
   # (.Call("_rxTestParFail")): 1 makes lsoda_prepare() refuse its options, as
   # it does when its work memory cannot be allocated; 2 throws std::bad_alloc;
-  # 3 calls the rxode2LinCmtSolveErr recorder rxode2lincmt binds by name.
-  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0)) {
+  # 3 calls the rxode2LinCmtSolveErr recorder rxode2lincmt binds by name; 4
+  # throws std::bad_alloc from every subject of every method's loop.
+  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0),
+                            extra = character(0)) {
     .script <- tempfile(fileext = ".R")
     writeLines(
       c(
@@ -29,6 +31,7 @@ rxTest({
         "s <- sol()",
         "ok <- all(abs(s$cen - 100 * exp(-0.3 * s$time)) < 1e-6) && nrow(s) == sum(ev$evid == 0)",
         "cat('NEXT-SOLVE-OK:', ok, '\\n')",
+        extra,
         "cat('ALIVE\\n')"
       ),
       .script
@@ -93,6 +96,29 @@ rxTest({
     .info <- paste(utils::tail(.out, 15), collapse = "\n")
     expect_true(any(grepl("FIRST-ERROR: .*not enough memory while solving", .out)), info = .info)
     expect_true(any(grepl("NEXT-SOLVE-OK: TRUE", .out, fixed = TRUE)), info = .info)
+    expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
+  })
+
+  test_that("every solver method's per-subject loop raises a C++ exception as an R error with 4 threads", {
+    skip_on_cran()
+    # hook 4 throws std::bad_alloc at the start of each subject's solve
+    # (RX_PAR_SUBJECT), so each method whose loop is not wrapped crashes R;
+    # Fortran lsoda has no parallel loop, and the GPU methods round slots
+    .out <- .pseErrScript(
+      0L,
+      extra = c(
+        "for (meth in setdiff(eval(formals(rxSolve)$method), c('lsoda', 'gpuT54', 'gpuVern76', 'gpuRos54p', 'gpuT54+gpuRos54p', 'gpuVern76+gpuRos54p'))) {",
+        "  .Call('_rxTestParFail', 4L, PACKAGE = 'rxode2')",
+        "  r <- tryCatch(as.data.frame(rxSolve(m, c(k = 0.3), ev, method = meth, cores = 4L)), error = function(e) conditionMessage(e))",
+        "  .Call('_rxTestParFail', 0L, PACKAGE = 'rxode2')",
+        "  if (!is.character(r) || !grepl('not enough memory while solving|adjoint expansion', r[1])) cat('METHOD-NOT-RAISED:', meth, '\\n')",
+        "}",
+        "cat('NEXT-SOLVE-OK-2:', isTRUE(all.equal(sol()$cen, s$cen)), '\\n')"
+      )
+    )
+    .info <- paste(utils::tail(.out, 15), collapse = "\n")
+    expect_false(any(grepl("METHOD-NOT-RAISED", .out, fixed = TRUE)), info = .info)
+    expect_true(any(grepl("NEXT-SOLVE-OK-2: TRUE", .out, fixed = TRUE)), info = .info)
     expect_true(any(grepl("ALIVE", .out, fixed = TRUE)), info = .info)
   })
 })

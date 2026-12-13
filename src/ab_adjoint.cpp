@@ -282,7 +282,7 @@ extern "C" void par_ab_adj(rx_solve *rx) {
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
       int neq[2]; neq[0] = op->neq; neq[1] = 0;
-      ind_ab_adj_0(rx, op, _id, neq, dydt, update_inis);
+      RX_PAR_SUBJECT(rx, op, _id, ind_ab_adj_0(rx, op, _id, neq, dydt, update_inis);)
       if (displayProgress) {
 #pragma omp critical
         cur++;

@@ -3790,7 +3790,7 @@ extern "C" void par_liblsodaadj(rx_solve *rx) {
       // rx->ordId walks positions (sortIds); the drivers take subject ids.
       int _id = rx->ordId[solveid] - 1;
       setSeedEng1(seed0 + _id);
-      ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);   // par_*: the installed model
+      RX_PAR_SUBJECT(rx, op, _id, ind_liblsodaadj_0(rx, op, opt, _id, dydt_liblsoda, dydt, update_inis);)   // par_*: the installed model
       if (displayProgress) {
 #pragma omp critical
         cur++;
