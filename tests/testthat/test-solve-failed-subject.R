@@ -266,11 +266,8 @@ rxTest({
         "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag ",
         "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"
       ),
-      paste0(
-        "second- and third-order forward sensitivities of an infusion with a duration from the data, ",
-        "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate ",
-        "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"
-      ),
+      # rxExtErrEsRecF: retired, its bit is reserved with no text
+      "extended code 32",
       paste0(
         "the one-step adjoint methods do not reverse this steady-state dose into a compartment with a lag time ",
         "(an ss = 2 infusion; an infusion with a modeled rate, duration or bioavailability, or as long as ii; ",
