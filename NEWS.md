@@ -1133,6 +1133,9 @@
   still uses the priors (#1502).
 
 ### Simulation
+- `simeta()`/`simeta(n)` now redraw ETAs in a chunked solve (`file=`/
+  `chunkSize=`); the chunks got no `omega`, so a rejection loop ran to its
+  cap with the ETA unchanged (#1866).
 - `tte()` simulations with `nStud > 1` now simulate every study afresh; the
   later studies reused the first study's event records, so they simulated too
   few events and reported the first study's event times (#2210).
@@ -1307,6 +1310,15 @@
 - The stiffness probes of `rkt54` and `vern76` (used by their automatic switching
   to an implicit method), `ros54p` and the GPU solver no longer count the carry
   states of `linCmt()` sensitivities as ODE states (#1858).
+- `alag()` now reads `newind` as the dose's own record has it (1 only for
+  the subject's first record), when the events are sorted, while solving and
+  in the output, so a later dose or `addl` repeat uses its own lag and the
+  dose row reports the time the solve used; an infusion's stop reads its
+  start's `newind`, so the infusion keeps its length (#1662).
+- A dose with a modeled duration or rate now reads its own record's
+  covariates when the solve recomputes its input; when a lag or an earlier
+  dose's still-running zero-order input reordered the records it could take
+  another record's covariates, and so another dose's duration (#1916).
 - A state-dependent `mtime()` re-timed at the time of a dose no longer applies
   that dose a second time (#1663).
 - With `addDosing = TRUE, subsetNonmem = TRUE`, the `mtime()`, infusion-off
