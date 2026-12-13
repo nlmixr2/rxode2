@@ -1333,6 +1333,7 @@ static inline double _esRm2Move(const _esRm2 *s, int p, int q, int k) {
 }
 
 static inline int getAddlParentPosition(rx_solving_options_ind *ind);
+static inline int getLagNewind(rx_solving_options_ind *ind);
 
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
@@ -1340,10 +1341,13 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind);
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   ind->lagParent = getAddlParentPosition(ind) + 1;
+  int ni0 = ind->_newind;
+  ind->_newind = getLagNewind(ind);
   // d3F, which also holds f()'s rows, reads the covariates at the dose record
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
   fn(id, t, y, out);
+  ind->_newind = ni0;
   ind->lagParent = 0;
 }
 
