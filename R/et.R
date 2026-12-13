@@ -125,6 +125,7 @@
 #' | 0 | This dose is not a steady state dose
 #' | 1 | This dose is a steady state dose with the between/inter-dose interval of `ii` |
 #' | 2 | Superposition steady state |
+#' | 3 | As 1, but the steady-state search starts from the current compartment amounts, not the initial conditions (NONMEM `SS=3`); differs from 1 only for nonlinear models |
 #'
 #' When `ss=2` the steady state dose that uses the super-position
 #' principle to allow more complex steady states, like 10 mg in the

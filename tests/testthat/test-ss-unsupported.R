@@ -21,18 +21,18 @@ rxTest({
     .s$central[.s$time == 1]
   }
 
-  test_that("an 'ss' other than 0, 1 or 2 warns with its rows", {
-    for (.ss in c(3L, 5L, 99L)) {
+  test_that("an 'ss' other than 0, 1, 2 or 3 warns with its rows", {
+    for (.ss in c(4L, 5L, 99L)) {
       expect_warning(
         .v <- .central1(.ssData(.ss, 12)),
-        "'ss' other than 0, 1 or 2 is not supported.*\nrows: 2"
+        "'ss' other than 0, 1, 2 or 3 is not supported.*\nrows: 2"
       )
       expect_equal(.v, 100 * exp(-0.1), tolerance = 1e-5)
     }
   })
 
   test_that("a steady state with ii = 0 that is not a constant infusion warns", {
-    for (.ss in 1:2) {
+    for (.ss in 1:3) {
       expect_warning(
         .central1(.ssData(.ss, 0)),
         "steady state with 'ii' 0 needs 'amt' 0.*\nrows: 2"
@@ -49,6 +49,8 @@ rxTest({
     expect_no_warning(.central1(.ssData(NA, 0)))
     expect_no_warning(.central1(.ssData(1, 12)))
     expect_no_warning(.central1(.ssData(2, 12)))
+    expect_no_warning(.central1(.ssData(3, 12)))
+    expect_no_warning(.central1(.ssData(3, 0, amt = 0, rate = 10)))
     expect_no_warning(.central1(.ssData(1, 0, amt = 0, rate = 10)))
     .obs <- .ssData(0, 0)
     .obs$ss <- 99
@@ -64,7 +66,7 @@ rxTest({
       ))
     }
     .ev <- et(c(0, 1))
-    expect_error(rxSolve(.push(3, 12), .ev), "evid_\\(\\) steady state needs")
+    expect_error(rxSolve(.push(2, 0), .ev), "evid_\\(\\) steady state needs")
     expect_error(rxSolve(.push(1, 0), .ev), "evid_\\(\\) steady state needs")
     .s <- rxSolve(.push(1, 12), .ev)
     expect_equal(.s$central[.s$time == 1], 100 * exp(-0.1) / (1 - exp(-1.2)), tolerance = 1e-4)

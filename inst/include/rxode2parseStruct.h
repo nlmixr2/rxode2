@@ -198,6 +198,9 @@ typedef struct {
   int    adjDx0Off;
   /* liblsoda block solve for forward-sensitivity models (rxControl(lsodaSensBlock=)); appended last */
   int    lsodaSensBlock;
+  /* rxControl(ssReset=TRUE): an ss = 1 steady state starts from the initial
+     conditions (rxode2#1728); appended last */
+  int    ssReset;
 } rx_solving_options;
 
 

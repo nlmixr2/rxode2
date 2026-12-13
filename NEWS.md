@@ -2,6 +2,14 @@
 
 ## New features
 
+- NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
+  dose like `ss = 1` whose steady-state search starts from the current
+  compartment amounts.  The new `rxControl(ssReset = TRUE)` starts `ss = 1`
+  from the initial conditions instead, as NONMEM does; by default `ss = 1`
+  keeps starting from the current state, as before.  The two differ only for a
+  nonlinear model whose steady state depends on the start.  A `linCmt()` model
+  solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
+  ODEs and `ssReset = TRUE` (#1728).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -1152,8 +1160,8 @@
   A hand-encoded classic modeled stop that sorts before its start (an `amt=0` stop, or
   `tieOrder="data"` with the stop listed first) is now paired with it as well, instead
   of warning that the start has no end record.
-- A dose with an `ss` other than 0, 1 or 2 (such as NONMEM's `SS = 3` or the
-  `SS = 99` placeholder in nlmixr2data), or with `ss = 1/2` and `ii = 0` that
+- A dose with an `ss` other than 0, 1, 2 or 3 (such as the `SS = 99`
+  placeholder in nlmixr2data), or with `ss = 1/2/3` and `ii = 0` that
   is not a constant infusion, now warns with its rows; it was silently solved
   as an ordinary dose.  The same steady state pushed by `evid_()` is now an
   error (#1867, #1728).

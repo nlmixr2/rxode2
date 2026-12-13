@@ -298,6 +298,7 @@ static inline void rxDfWalkNmDose(rxDfWalkState *w, int evid, double curAmt, dou
     out[RXDF_OUT_CMT] = cmt + 1;
   }
   out[RXDF_OUT_SS] = rxDfWalkNmSs(w, wh0);
+  if (_rxIsSs3Evid(evid)) out[RXDF_OUT_SS] = 3;
 }
 
 // The NONMEM amt, rate, dur and ii columns of dose record position i; takes
@@ -868,7 +869,7 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     break;
   case RXDF_REFUSE_SS_UNSUPPORTED:
     (Rf_errorcall)(R_NilValue, "%s",
-      _("evid_() steady state needs 'ss' 1 or 2 with 'ii' > 0, or a constant infusion ('ss' 1, 'ii' 0, 'amt' 0)"));
+      _("evid_() steady state needs 'ss' 1, 2 or 3 with 'ii' > 0, or a constant infusion ('ss' 1 or 3, 'ii' 0, 'amt' 0)"));
     break;
   case RXDF_REFUSE_INDLIN:
     (Rf_errorcall)(R_NilValue, "%s",

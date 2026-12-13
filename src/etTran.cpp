@@ -2703,6 +2703,10 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
   // 1-based rows read differently from their face value, for the warnings
   // after the loop
   std::vector<int> obsAmtDoseRows, mdvNaNoDoseRows, ssUnknownRows, ssIi0Rows;
+  // rxode2lincmt reads the dose flags itself, so a linCmt() model gets ss = 3
+  // as ss = 1: the same steady state for its linear part, and for its ODEs
+  // unless rxControl(ssReset=TRUE), which rxSolve() warns about (rxode2#1728)
+  bool ss3AsSs1 = numLin > 0 || depotLin > 0;
   bool censNone=true;
   bool swapDvLimit=false;
   // cens = NA_INTEGER with LIMIT is M2
@@ -2953,7 +2957,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (addlCol != -1 && !IntegerVector::is_na(inAddl[i]) && inAddl[i] < 0) {
       stop(_("'addl' cannot be negative (id: %s, row: %d)"), CHAR(idLvl[cid-1]), i+1);
     }
-    // A positive 'ss' other than 1 or 2 (e.g. the 99 placeholder in
+    // A positive 'ss' other than 1, 2 or 3 (e.g. the 99 placeholder in
     // nlmixr2data) stays an ordinary dose with a warning (rxode2#1867);
     // only a negative one is rejected.
     if (ssCol != -1 && !IntegerVector::is_na(inSs[i]) && inSs[i] < 0) {
@@ -2964,16 +2968,19 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     if (ssCol == -1) flg=1;
     else if (inSs[i] == 0) flg=1;
     else if (IntegerVector::is_na(inSs[i])) flg=1;
-    else if (inSs[i] == 1 && cii > 0) flg=10;
+    else if ((inSs[i] == 1 || inSs[i] == 3) && cii > 0) flg=10;
     else if (inSs[i] == 2 && cii > 0) flg=20;
-    else if (inSs[i] == 1 && cii == 0 && camt == 0.0) {
+    else if ((inSs[i] == 1 || inSs[i] == 3) && cii == 0 && camt == 0.0) {
       flg=40;
     }
+    // ss = 3 translates as ss = 1; its steady-state record is marked after
+    // translation (_rxSs3Evid) unless a linCmt() model solves it as ss = 1
+    bool ss3 = (flg == 10 || flg == 40) && inSs[i] == 3;
     // a steady-state request read as an ordinary dose: 1 = unknown 'ss',
-    // 2 = 'ss' 1/2 with 'ii' 0 that is not a constant infusion (rxode2#1728)
+    // 2 = 'ss' 1/2/3 with 'ii' 0 that is not a constant infusion (rxode2#1728)
     int ssPlain = 0;
     if (flg == 1 && ssCol != -1 && !IntegerVector::is_na(inSs[i]) && inSs[i] != 0) {
-      ssPlain = (inSs[i] == 1 || inSs[i] == 2) ? 2 : 1;
+      ssPlain = (inSs[i] >= 1 && inSs[i] <= 3) ? 2 : 1;
     }
 
     if (cmtCol != -1) {
@@ -3626,6 +3633,9 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
           if (ev.n < 0) {
             stop(_("specifying duration with a steady state constant infusion makes no sense (id: %s row: %d)"), CHAR(idLvl[cid-1]), i+1);
           }
+          if (ss3 && !ss3AsSs1) {
+            for (int k = 0; k < ev.n; ++k) ev.evid[k] = _rxSs3Evid(ev.evid[k]);
+          }
         }
         for (int k = 0; k < ev.n; ++k) {
           id.push_back(cid);
@@ -4086,7 +4096,7 @@ List etTrans(List inData, const RObject &obj, bool addCmt=false,
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }
   if (!ssUnknownRows.empty()) {
-    std::string msg = std::string(_("'ss' other than 0, 1 or 2 is not supported; solved as an ordinary dose")) +
+    std::string msg = std::string(_("'ss' other than 0, 1, 2 or 3 is not supported; solved as an ordinary dose")) +
       "\nrows: " + etRowList(ssUnknownRows);
     Rf_warningcall(R_NilValue, "%s", msg.c_str());
   }

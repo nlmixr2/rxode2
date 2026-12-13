@@ -97,6 +97,7 @@ interval after one dose.}
    0 \tab This dose is not a steady state dose \cr
    1 \tab This dose is a steady state dose with the between/inter-dose interval of \code{ii} \cr
    2 \tab Superposition steady state \cr
+   3 \tab As 1, but the steady-state search starts from the current compartment amounts, not the initial conditions (NONMEM \code{SS=3}); differs from 1 only for nonlinear models \cr
 }
 
 
