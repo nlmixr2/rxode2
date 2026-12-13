@@ -82,6 +82,31 @@ rxTest({
     expect_equal(.s1$rx_pred_, .s2$rx_pred_)
   })
 
+  test_that("expensive = TRUE gives a power inside a larger expression its own temporary, in C as in R", {
+    .m <- paste(
+      c(
+        "cl = exp(tcl + eta.cl)",
+        "d/dt(center) = -cl*(WT/70)^wtcl*center",
+        "y = (WT/70)^wtcl2",
+        "z = a*b^2 + c^-d"
+      ),
+      collapse = "\n"
+    )
+    .c <- suppressMessages(rxOptExpr(.m, chunkLines = 0L, expensive = TRUE))
+    withr::with_options(list(rxode2.optExprC = FALSE), {
+      .r <- suppressMessages(rxOptExpr(.m, chunkLines = 0L, expensive = TRUE))
+    })
+    expect_identical(.c, .r)
+    .l <- strsplit(.c, "\n", fixed = TRUE)[[1]]
+    expect_true(any(grepl("^rx_expr_[0-9]+~\\(rx_expr_[0-9]+\\)\\^wtcl$", .l)))
+    expect_true(any(grepl("^rx_expr_[0-9]+~c\\^-d$", .l)))
+    ## a power that is a whole right-hand side stays, an integer power is a product
+    expect_true(any(grepl("^y=\\(rx_expr_[0-9]+\\)\\^wtcl2$", .l)))
+    expect_false(any(grepl("~b\\^2", .l)))
+    .off <- suppressMessages(rxOptExpr(.m, chunkLines = 0L, expensive = FALSE))
+    expect_true(grepl(")^wtcl*center", .off, fixed = TRUE))
+  })
+
   test_that("many nested replacements do not silently truncate", {
     ## Reducing a candidate rewrites it in terms of the shorter ones, and each
     ## rewrite makes it LONGER -- `(a+1)` (5 chars) becomes `rx_expr_0` (9).

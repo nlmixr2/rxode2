@@ -1404,7 +1404,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
       .ret <- paste0("rx_SymPy_Res_", .ret)
       if (isEnv && is.name(x)) {
         if (substr(x, 1, 1) != ".") {
-          if (!exists(.ret, envir = envir)) {
+          if (!exists(.ret, envir = envir, inherits = FALSE)) {
             .rxSEassign(.ret, symengine::Symbol(.ret), envir)
           }
         }
@@ -1420,7 +1420,8 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (isEnv && is.name(x)) {
           ## message(.ret)
           if (substr(x, 1, 1) != ".") {
-            if (!exists(.ret, envir = envir) && is.name(x)) {
+            ## inherits = FALSE: a global or attached object of this name is not the variable's symbol
+            if (!exists(.ret, envir = envir, inherits = FALSE) && is.name(x)) {
               assign(.ret, symengine::Symbol(.ret), envir = envir)
             }
           }
@@ -1607,17 +1608,17 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
     }
     if (any(.v == .cnst)) {
       .v <- paste0("rx_SymPy_Res_", .v)
-      if (!exists(.v, envir = envir)) {
+      if (!exists(.v, envir = envir, inherits = FALSE)) {
         .rxSEassign(.v, symengine::Symbol(.v), envir)
       }
-    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir)) {
+    } else if (is.na(.rxSEcnt[.v]) && !exists(.v, envir = envir, inherits = FALSE)) {
       assign(.v, symengine::Symbol(.v), envir = envir)
     }
   }
   ## .rxToSESquareBracket(), once per THETA[]/ETA[] in walk order
   for (.k in seq_along(.r[[3]])) {
     .num <- .r[[3]][.k]
-    .m <- if (exists("..maxTheta", envir = envir)) get("..maxTheta", envir = envir) else 0
+    .m <- if (exists("..maxTheta", envir = envir, inherits = FALSE)) get("..maxTheta", envir = envir) else 0
     .funs <- .r[[5]][.k]
     if (nzchar(.funs)) {
       envir$..extraTheta[[.funs]] <- unique(c(envir$..extraTheta[[.funs]], .num))
@@ -1626,7 +1627,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
   }
   for (.k in seq_along(.r[[4]])) {
     .num <- .r[[4]][.k]
-    .m <- if (exists("..maxEta", envir = envir)) get("..maxEta", envir = envir) else 0
+    .m <- if (exists("..maxEta", envir = envir, inherits = FALSE)) get("..maxEta", envir = envir) else 0
     .funs <- .r[[6]][.k]
     if (nzchar(.funs)) {
       envir$..extraEta[[.funs]] <- unique(c(envir$..extraEta[[.funs]], .num))
@@ -2224,7 +2225,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
         if (.num > 0) {
           if (isEnv) {
             if (.type == "THETA") {
-              if (exists("..maxTheta", envir = envir)) {
+              if (exists("..maxTheta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxTheta", envir = envir)
               } else {
                 .m <- 0
@@ -2242,7 +2243,7 @@ rxToSE <- function(x, envir = NULL, progress = FALSE, promoteLinSens = TRUE, par
               }
               assign("..maxTheta", .m, envir = envir)
             } else {
-              if (exists("..maxEta", envir = envir)) {
+              if (exists("..maxEta", envir = envir, inherits = FALSE)) {
                 .m <- get("..maxEta", envir = envir)
               } else {
                 .m <- 0
