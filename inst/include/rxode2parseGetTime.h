@@ -34,6 +34,15 @@ static inline int getAddlParentPosition(rx_solving_options_ind *ind) {
   return getSortedPosition(ind, raw + ind->addlParent[raw]);
 }
 
+// The time of the dose record being handled, which alag() reads as t (the arrival
+// moves with it); `fallback` when the current record is not a dose
+static inline double getDoseRecordTime(rx_solving_options_ind *ind, double fallback) {
+  if (ind->ix == NULL || ind->idx < 0 || ind->idx >= ind->n_all_times) return fallback;
+  int raw = ind->ix[ind->idx];
+  if (raw < 0 || raw >= ind->n_all_times_orig || !isDose(getEvid(ind, raw))) return fallback;
+  return getAllTimes(ind, raw);
+}
+
 static inline int getInfusionStartDose(int idx, rx_solve *rx, rx_solving_options *op,
                                        rx_solving_options_ind *ind);
 
@@ -197,13 +206,18 @@ static inline int getDoseRecordIdx(rx_solving_options_ind *ind, int raw) {
 // default) the covariates are interpolated by covsInterpolation at the
 // record's own time from the records around it, so an addl repeat reads those
 // around the repeat, not the dose row's.
-static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
-                                    double dose, double *yp) {
+static inline double getAmtAtRecordShift(rx_solving_options_ind *ind, int raw,
+                                         double dose, double *yp, double shift) {
   int oldRec = ind->recCovPos;
   if (raw >= 0 && doseKeepsRecordCov(ind)) ind->recCovPos = getSortedPosition(ind, raw) + 1;
-  double ret = getAmt(ind, ind->id, ind->cmt, dose, getAllTimes(ind, raw), yp);
+  double ret = getAmt(ind, ind->id, ind->cmt, dose, getAllTimes(ind, raw) + shift, yp);
   ind->recCovPos = oldRec;
   return ret;
+}
+
+static inline double getAmtAtRecord(rx_solving_options_ind *ind, int raw,
+                                    double dose, double *yp) {
+  return getAmtAtRecordShift(ind, raw, dose, yp, 0.0);
 }
 
 // The lagged start of a modeled infusion whose start is at data time t, with
@@ -841,7 +855,8 @@ static inline double getInfusionDurAmt(rx_solving_options_ind *ind, int id, int 
       if (infBidx != -1) return getAmtAtRecord(ind, ind->idose[infBidx], amt, yp);
     }
   }
-  return getAmt(ind, id, cmt, amt, xout, yp);
+  ssFAtLag atLag(ind);
+  return getAmt(ind, id, cmt, amt, xout + ind->ssFOff, yp);
 }
 
 // The lagged time of fixed-rate infusion record idx, alag() reading the state
