@@ -95,26 +95,29 @@ struct rk4s_doseBlocks {
       if (haveLag) dlag.assign(ind->lhs + op->adjDlagOff, ind->lhs + op->adjDlagOff + len);
       if (haveRate) rxMemAssign(adjointSweep, dRate, ind->lhs + op->adjDrateOff, ind->lhs + op->adjDrateOff + len);
     }
-    if (haveDf) {
-      rxAdjAssign(dF, doses.size() * len, 0.0);
-      long prev = -1;   // last dose read: doses at one time and newind share a read
-      double tPrev = 0.0;
-      for (size_t di = 0; di < doses.size(); ++di) {
-        const rk4s_dose &d = doses[di];
-        if (d.type != 0 && d.type != 5 && d.type != 6 && d.type != 11) continue;
-        double td = d.type == 11 ? t : d.t;   // a stop jump's dF is read at the segment start
-        if (prev >= 0 && tPrev == td && doses[prev].ni == d.ni) {
-          std::copy(dF.begin() + prev * len, dF.begin() + (prev + 1) * len, dF.begin() + di * len);
-          continue;
-        }
-        ind->_newind = d.ni;
-        calc_lhs(cSub, td, A, ind->lhs);
-        std::copy(ind->lhs + dfOff, ind->lhs + dfOff + len, dF.begin() + di * len);
-        prev = (long)di;
-        tPrev = td;
-      }
-    }
+    if (haveDf) fillDf(cSub, ind, t, A, doses, dfOff);
     ind->_newind = ni0;
+  }
+  // dF per dose, read at the dose's own time and newind
+  void fillDf(int cSub, rx_solving_options_ind *ind, double t, double *A,
+              const std::vector<rk4s_dose> &doses, int dfOff) {
+    rxAdjAssign(dF, doses.size() * len, 0.0);
+    long prev = -1;   // last dose read: doses at one time and newind share a read
+    double tPrev = 0.0;
+    for (size_t di = 0; di < doses.size(); ++di) {
+      const rk4s_dose &d = doses[di];
+      if (d.type != 0 && d.type != 5 && d.type != 6 && d.type != 11) continue;
+      double td = d.type == 11 ? t : d.t;   // a stop jump's dF is read at the segment start
+      if (prev >= 0 && tPrev == td && doses[prev].ni == d.ni) {
+        std::copy(dF.begin() + prev * len, dF.begin() + (prev + 1) * len, dF.begin() + di * len);
+        continue;
+      }
+      ind->_newind = d.ni;
+      calc_lhs(cSub, td, A, ind->lhs);
+      std::copy(ind->lhs + dfOff, ind->lhs + dfOff + len, dF.begin() + di * len);
+      prev = (long)di;
+      tPrev = td;
+    }
   }
   const double *F(size_t di) const { return dF.data() + di * len; }
   const double *lag() const { return haveLag ? dlag.data() : NULL; }
