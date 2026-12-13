@@ -576,6 +576,10 @@
 
 ## Bug fixes
 
+- `rxode2(calcSens = )` for a model that mixes `linCmt()` with an ODE that reads one of its amounts now stops with an
+  error that points to `linToOde()`; solving such a model crashed R.  The same
+  error is given when an ODE reads the `linCmt()` output and a `linCmt()`
+  parameter is in `calcSens`, whose sensitivities were wrong.
 - A steady-state infusion (`ss = 1` or `2`, `rate = -1` or `-2`, or a fixed rate or duration) into a compartment with a modeled `alag()` no longer crashes R ("segfault from C stack overflow") when `eventSens` is active and the model reads a covariate that changes over time.  Reading that covariate at a record pushed by the steady state evaluated `alag()` again, which read the covariate again, without end.  The pushed record's own time is now used.
 - The forward event sensitivities (`eventSens = "jump"`, first, second and third order) of a compartment with a modeled `alag()` now follow the compartment's turn-off and turn-on records.  `getLag()` moves a turn-off (`evid = 2`, negative `cmt`) and a turn-on (`evid = 2`, positive `cmt`) with the lag like a dose, but the sensitivities with respect to a parameter of the lag held them at their data time: the sensitivity of the other compartments missed the jump `f(x-) - f(x+)` times the lag derivative (a miss of 2 on a value of 11 in a one-compartment oral model).  The same jump is now added for a dose that lands in a compartment that is off.  Fits that put an eta or a theta in the lag of a compartment they turn off (FOCEi inner and `fast = TRUE` outer gradient) were affected.  The solve itself is unchanged.
 - A steady-state infusion (`ss = 1`) whose modeled `rate()` or `dur()` reads an
