@@ -1039,8 +1039,9 @@ static inline int indLinUseSymJac(rx_solving_options *op) {
 // Shims for calling the MODEL-GENERATED `ME()`, `IndF()` and `calc_jac()`
 // bodies (rxode2#1200).
 //
-// Those bodies always write the FULL COMPILED state count (`tb.de.n`, which is
-// `op->neq`); codegen bakes that count in as a literal (`src/codegen.c`, the
+// Those bodies always write the FULL COMPILED state count (`op->neq`: the
+// model's compartments less any cmt() of an assigned variable, `mexpNState()`);
+// codegen bakes that count in as a literal (`src/codegen.c`, the
 // `ode_mexp` / `ode_indLinVec` branches) and knows nothing about a
 // per-individual `ind->neqOverride`.  Everything in this file sizes its buffers
 // by the EFFECTIVE count `rxEffNeq()`, so under an override those buffers are

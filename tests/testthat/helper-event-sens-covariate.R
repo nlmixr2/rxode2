@@ -21,6 +21,9 @@ alag(depot) = exp(tl)
 .esCovDefs <- list(
   # f() reads the covariate through a lagged arrival
   base = list(txt = .esCovBase, cs = c("tf", "b", "tl"), ord = 3L),
+  # base at first order: doseAtRecord refuses higher orders of a lagged data
+  # infusion whose f() differs at the lagged time
+  base1 = list(txt = .esCovBase, cs = c("tf", "b", "tl"), ord = 1L),
   # alag() reads it too (tw moves the lag as tl does: tl with tw at third order
   # costs a 20 s build)
   tw = list(
