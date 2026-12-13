@@ -1388,8 +1388,11 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
                                     double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
-  // the constant rate opens no second-order window
-  if (_rxEsNParam2 > 0) rxErrSetExt(ind, rxExtErrEsSsFullIi);
+  // the constant rate opens no second-order window: refuse before adding anything
+  if (_rxEsNParam2 > 0) {
+    rxErrSetExt(ind, rxExtErrEsSsFullIi);
+    return 0;
+  }
   if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) return 0;
   *f = getAmt(ind, id, cmt, 1.0, tF, yp);
   if (*f == 0.0) return 0;
