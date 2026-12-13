@@ -1469,7 +1469,8 @@
       symengine::Symbol(paste0("rxEsAtDose_", .rxEventSensModelName(.v)))
     )
   }
-  l
+  ## alag() reads t at the dose record as well, not at the arrival
+  symengine::subs(l, symengine::Symbol("t"), symengine::Symbol("rxEsAtDoseTime"))
 }
 
 #' alag() text of each compartment whose f() reads the time or a parameter that may be a covariate
