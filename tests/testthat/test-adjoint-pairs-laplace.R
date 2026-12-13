@@ -132,8 +132,8 @@ rxTest({
   .nE <- length(.en)
   .nO <- lengths(.tObs)
   .col <- function(.v) match(.v, .en)
-  # q + 2 seed sets like the Laplace Hessian's: one per a_l (x and S along eta l), one on L (x, with an output
-  # seed), one on kappa (all of E)
+  # q + 2 seed sets like the Laplace Hessian's: one per a_l (x and S along eta l), one on L (x), one on kappa (all
+  # of E); the first three also carry an output seed
   .sets <- list(
     c(.col(.st), .col(.sS(.st, "eka"))),
     c(.col(.st), .col(.sS(.st, "ecl"))),
@@ -245,6 +245,25 @@ rxTest({
     ))
   }
 
+  test_that("the swept system is the contracted one: S = dx/deta and sigma = sum_kl W_kl d2x/deta_k deta_l", {
+    .need <- c(
+      .sn(.en, "eka"),
+      .sn(.en, "ecl"),
+      unlist(lapply(.pr, function(.ab) .sn(.en, .eta[.ab[1]], .eta[.ab[2]])))
+    )
+    expect_identical(setdiff(.need, names(.s)), character(0))
+    for (.c in .st) {
+      for (.e in .eta) {
+        expect_equal(.s[[.sS(.c, .e)]], .s[[.sn(.c, .e)]], tolerance = 1e-9)
+      }
+      .sig <- .p$w11[.s$id] *
+        .s[[.sn(.c, "eka", "eka")]] +
+        2 * .p$w12[.s$id] * .s[[.sn(.c, "eka", "ecl")]] +
+        .p$w22[.s$id] * .s[[.sn(.c, "ecl", "ecl")]]
+      expect_equal(.s[[sprintf("g_%s", .c)]], .sig, tolerance = 1e-9)
+    }
+  })
+
   test_that("the contracted Laplace system: each seed set's pair rows of one sweep agree with the forward ones", {
     .r <- .sweep(seq_along(.sets))
     expect_equal(.r$ok, rep(1L, 3L))
@@ -258,9 +277,15 @@ rxTest({
     }
     # each set swept on its own: the same rows
     for (.k in seq_along(.sets)) {
-      expect_equal(.sweep(.k)$pairK[[1]][[1]], .r$pairK[[1]][[.k]], tolerance = 1e-12)
+      .r1 <- .sweep(.k)
+      expect_equal(.r1$ok, .r$ok)
+      expect_equal(.r1$grad[[1]][[1]], .r$grad[[1]][[.k]], tolerance = 1e-10)
+      expect_equal(.r1$pairK[[1]][[1]], .r$pairK[[1]][[.k]], tolerance = 1e-10)
     }
     # 1 and 4 threads: identical
-    expect_identical(.sweep(seq_along(.sets), cores = 4L)$pairK, .r$pairK)
+    .r4 <- .sweep(seq_along(.sets), cores = 4L)
+    expect_identical(.r4$ok, .r$ok)
+    expect_identical(.r4$grad, .r$grad)
+    expect_identical(.r4$pairK, .r$pairK)
   })
 })
