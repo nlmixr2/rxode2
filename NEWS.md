@@ -1304,6 +1304,11 @@
 
 ### Solving
 
+- `alag()` now reads `newind` as the dose's own record has it (1 only for
+  the subject's first record), when the events are sorted, while solving and
+  in the output, so a later dose or `addl` repeat uses its own lag and the
+  dose row reports the time the solve used; an infusion's stop reads its
+  start's `newind`, so the infusion keeps its length (#1662).
 - A dose with a modeled duration or rate now reads its own record's
   covariates when the solve recomputes its input; when a lag or an earlier
   dose's still-running zero-order input reordered the records it could take
