@@ -114,6 +114,24 @@ rxTest({
     )
     expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
   })
+  test_that("second order of a data duration equal to the interval: solved when the dosed f() reads no parameter", {
+    # only another compartment's f() reads tf
+    .txt <- paste0("f(depot) <- 1.2\nf(central) <- exp(tf)", .body)
+    .e <- .ev(1, 6, 6)
+    .s <- .sv(rxode2(.txt, calcSens = .cs, calcSens2 = .cs), .e, .p)
+    .m <- rxode2(.txt, calcSens = .cs)
+    .a <- .b <- .p
+    .a["ka"] <- .a["ka"] + 1e-4
+    .b["ka"] <- .b["ka"] - 1e-4
+    .sa <- .sv(.m, .e, .a)
+    .sb <- .sv(.m, .e, .b)
+    for (.n in c("lg", "ka")) {
+      .col <- paste0("rx__sens_central_BY_", .n, "__")
+      .r <- (.sa[[.col]] - .sb[[.col]]) / 2e-4
+      .c2 <- grep(paste0("^rx__sens_central_BY_(", .n, "_BY_ka|ka_BY_", .n, ")__$"), names(.s), value = TRUE)[1]
+      expect_lt(max(abs(.s[[.c2]] - .r)) / max(abs(.r)), 1e-6, label = .n)
+    }
+  })
   test_that("second order: refused with a solve error, never a wrong number", {
     for (.f in .fs) {
       .o <- character()

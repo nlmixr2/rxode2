@@ -1379,6 +1379,24 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   _esSSRegN++;
 }
 
+// Whether f() of cmt has a nonzero first (dFr, np values) or second derivative at tF.
+static inline int esSSFullIiFMoves(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                                   double *yp, const double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
+  for (int p = 0; p < np; p++) if (dFr[p] != 0.0) return 1;
+  if (d2FEs == NULL) return 0;
+  double *b = (double*) rxMemCalloc(fixed, (size_t)ns * np * np2, sizeof(double));
+  if (b == NULL) return 1;
+  {
+    ssFAtLag atLag(ind);
+    d2FEs(id, tF, yp, b);
+  }
+  int ret = 0;
+  for (int k = 0; k < np * np2 && !ret; k++) ret = b[cmt * np * np2 + k] != 0.0;
+  free(b);
+  return ret;
+}
+
 // A steady-state data-duration infusion whose duration equals its interval runs as a
 // constant rate R (handleSSinf8): turn on its forcing (R/F)*dF/dp, with f() read at tF
 // as armSSOffs() reads it, before it reaches steady state (rxode2#2299); higher orders
@@ -1388,12 +1406,13 @@ static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt
                                     double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
-  // the constant rate opens no second-order window: refuse before adding anything
-  if (_rxEsNParam2 > 0) {
+  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) return 0;
+  // the constant rate opens no second-order window: refuse, before adding anything,
+  // when this compartment's f() moves with a parameter
+  if (_rxEsNParam2 > 0 && esSSFullIiFMoves(ind, id, cmt, tF, yp, dFr)) {
     rxErrSetExt(ind, rxExtErrEsSsFullIi);
     return 0;
   }
-  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) return 0;
   *f = getAmt(ind, id, cmt, 1.0, tF, yp);
   if (*f == 0.0) return 0;
   for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
