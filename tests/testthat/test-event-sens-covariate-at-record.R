@@ -30,7 +30,13 @@ rxTest({
       .evi[[.k]] <- c(if (.k == "dur") 2 else 160, rep(0, 7))
       for (.dar in c(FALSE, TRUE)) {
         for (.ci in c("locf", "linear")) {
-          .e <- .esCovFirst("base", .evi, setdiff(.ob, 5), doseAtRecord = .dar, covsInterpolation = .ci)
+          .e <- .esCovFirst(
+            if (.dar) "base1" else "base",
+            .evi,
+            setdiff(.ob, 5),
+            doseAtRecord = .dar,
+            covsInterpolation = .ci
+          )
           expect_lt(max(.e), 1e-6, label = paste(.k, .dar, .ci))
         }
       }

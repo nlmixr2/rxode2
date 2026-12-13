@@ -560,6 +560,33 @@ static void esDeclTok(const char *code, const char *tok, const char *fmt, const 
   }
 }
 
+// The parameter update of the f() rows of the event-sensitivity code
+static void writeEsFParPtr(int show_ode) {
+  const char *es = esCodeFor(show_ode);
+  if (es != NULL && (strstr(es, "rxEsAtDose_") != NULL || strstr(es, "rxEsAtDoseTime") != NULL)) {
+    // the alag() inside the f() rows reads the parameters as alag() does
+    // (alag() reads t at the dose record too: rxEsAtDoseTime)
+    sAppend(&sbOut, "  double _esAtLagT = _rxUpdateAtLag(_cSub, _solveData, _idx);\n  (void)_esAtLagT;\n");
+    if (strstr(es, "rxEsAtDoseTime") != NULL) {
+      sAppend(&sbOut, "  double rxEsAtDoseTime = ISNA(_esAtLagT) ? t : _esAtLagT;\n");
+    }
+    esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
+              "  double rxEsAtDose_%.*s = 0.0;\n");
+  }
+  // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
+  // stop, is read at its data record (getAmtAtRecord()): _esFRaw
+  sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
+          "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
+  if (es != NULL) {
+    esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
+              "  double rxEsSlope1_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
+              "  double rxEsSlope2_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
+              "  double rxEsSlope3_%.*s = 0.0;\n");
+  }
+}
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
@@ -582,25 +609,7 @@ static void writeUpdateParPtr(int show_ode) {
   // at the dose record, as alag()/rate()/dur() do
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
     if (foundF && ode_is_es_f(show_ode)) {
-      const char *es = esCodeFor(show_ode);
-      if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
-        // the alag() inside the f() rows reads the parameters as alag() does
-        sAppend(&sbOut, "  _rxEsParAtDose(_cSub, _solveData);\n");
-        esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
-                  "  double rxEsAtDose_%.*s = 0.0;\n");
-      }
-      // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
-      // stop, is read at its data record (getAmtAtRecord()): _esFRaw
-      sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
-              "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
-      if (es != NULL) {
-        esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
-                  "  double rxEsSlope1_%.*s = 0.0;\n");
-        esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
-                  "  double rxEsSlope2_%.*s = 0.0;\n");
-        esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
-                  "  double rxEsSlope3_%.*s = 0.0;\n");
-      }
+      writeEsFParPtr(show_ode);
       return;
     }
     show_ode = ode_lag;
@@ -1153,6 +1162,14 @@ static void cgUseBegin(int show_ode) {
   if (!_cgKeepAll) _cgUse = use;
 }
 
+// The states of a matExp() model: its compartments less a cmt() of an assigned
+// variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
+// the rate matrix and forcing vector.
+static inline int mexpNState(void) {
+  int n = 0;
+  for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
+  return n;
+}
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
@@ -1706,7 +1723,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // event-sensitivity assignment lines (may be empty)
         if (ode_is_es_dcode(show_ode)) {
           const char *es = esCodeFor(show_ode);
-          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
+          if (es != NULL && es[0] != '\0') {
+            sAppend(&sbOut, "\n%s\n", es);
+          }
         }
         break;
       }
@@ -1763,7 +1782,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mexp && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", tb.de.n * tb.de.n);
+      int nState = mexpNState();
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", nState * nState);
       for (j = 0; j < NV; j++) {
         char cmt1[100];
         char cmt2[100];
@@ -1775,12 +1795,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             if (strcmp(tb.de.line[k], cmt2) == 0) idx2 = k;
           }
           if (idx1 != -1 && idx2 != -1) {
-            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, tb.de.n, idx2);
+            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, nState, idx2);
             doDot(&sbOut, tb.ss.line[j]);
             sAppendN(&sbOut, ";\n", 2);
 
             if (res != 2) {
-              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, tb.de.n, idx1);
+              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, nState, idx1);
               doDot(&sbOut, tb.ss.line[j]);
               sAppendN(&sbOut, ";\n", 2);
             }
@@ -1789,7 +1809,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_indLinVec && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", tb.de.n);
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", mexpNState());
       for (j = 0; j < NV; j++) {
         if (strncmp(tb.ss.line[j], "rx_indLin_", 10) == 0) {
           const char *cmt = tb.ss.line[j] + 10;
