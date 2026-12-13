@@ -1200,8 +1200,10 @@
 #'   `nonmem = TRUE` the rate read with a record applies to the interval it
 #'   ends.  A re-read rate changes the rate and moves the end of the infusion
 #'   so the dose amount is kept.  Steady-state doses, doses added while
-#'   solving and event sensitivities always keep the rate of the dose.  The
-#'   adjoint reads a modeled rate at the dose, so an adjoint solve stops when the
+#'   solving and event sensitivities always keep the rate of the dose (a solve
+#'   of a model with forward sensitivities then differs from the same model
+#'   without them when the rate can change during an infusion).  The adjoint
+#'   reads a modeled rate at the dose, so an adjoint solve stops when the
 #'   rate can change (it reads time, a state, `newind`, a covariate or a statement
 #'   that does) and the data request a modeled rate, unless `rateAtDoseTime = TRUE`.
 #'
@@ -4435,9 +4437,10 @@ rxSolve.default <- function(
         # with a dosing interval, and ss=2 superposition.
         # A MODELED rate()/dur() infusion (rate < 0 in the data) reaches steady
         # state with a moving period boundary; the explicit and composite fills
-        # carry the extra dR/dp forcing + transversality B terms.
+        # carry the extra dR/dp forcing + transversality B terms for ss=1, the
+        # non-composite explicit fill for ss=2 (composite modeled ss=2 stays guarded).
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0 & .noComposite)))
       } else if (.ctl$method == 202L) {
         # liblsodaadj: one ss==1 event per subject (all durations), at the window
         # start or later.  Bolus and any fixed-rate infusion with an interval reach
@@ -4451,7 +4454,7 @@ rxSolve.default <- function(
         # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
         # refused by the engine)
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
-          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0)))
+          (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.rk4sStiff) {
         # pure stiff (Rosenbrock / implicit RK)
         # The stiff backward fills (radau/ros) carry the same ss IC terms as the

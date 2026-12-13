@@ -1,6 +1,6 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
-  # liblsodaadj across compartment-off records (#2333): every recorded step is
+  # liblsodaadj across compartment-off records (#2191, #2333): every recorded step is
   # reversed with the on flags and dose history it was integrated with, and the
   # record cuts the compartment's costate.  Against central differences of the
   # plain solve (helper-adjoint-fd.R, helper-adjoint-cvodes-abs.R).
@@ -20,17 +20,6 @@ rxTest({
     for (.n in names(.ref)) {
       expect_lt(max(abs(.a[[.n]] - .ref[[.n]])) / .sc, tol, label = .n)
     }
-  }
-  .lsRefused <- function(txt, ev, p) {
-    .caExpectRefused(rxSolveAdjointRk4(
-      txt,
-      ev,
-      params = p,
-      calcSens = names(p),
-      method = "liblsodaadj",
-      atol = 1e-10,
-      rtol = 1e-10
-    ))
   }
   .offPeriph <- et(amt = 100, cmt = "central") |>
     .caRec(3, "-periph") |>
@@ -106,9 +95,9 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph",
     )
   })
 
-  test_that("liblsodaadj: off records it does not reverse are an error, not a wrong value", {
+  test_that("liblsodaadj: off records with a moving time, a running modeled infusion or a steady state", {
     # the off record moves with its compartment's modeled lag time
-    .lsRefused(
+    .lsExpectFd(
       paste0(.caTwo, "\nalag(central) <- exp(ll)"),
       et(amt = 100, cmt = "central") |>
         .caRec(3, "-central") |>
@@ -117,7 +106,7 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph",
       c(.caP2, ll = -1)
     )
     # it ends a running modeled-rate infusion
-    .lsRefused(
+    .lsExpectFd(
       paste0(.caTwo, "\nrate(central) <- exp(lr)"),
       et(amt = 100, rate = -1, cmt = "central") |>
         .caRec(3, "-central") |>
@@ -126,7 +115,7 @@ d/dt(periph) <- (q/v)*central*exp(-0.1*t) - (q/vp)*periph",
       c(.caP2, lr = 3)
     )
     # in a subject with a steady-state dose
-    .lsRefused(
+    .lsExpectFd(
       .caTwo,
       et(amt = 100, ii = 12, ss = 1, cmt = "central") |>
         .caRec(3, "-periph") |>
