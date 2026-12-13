@@ -3096,26 +3096,20 @@ rxSolveAdjointSeeded <- function(object, events, params, calcSens, sets, method 
   invisible(NULL)
 }
 
-#' Does a model read the dose history that changes with every dose?
+#' How a model uses the dose history, from the flags the parser saved
 #'
-#' `tafd()` and `tfirst()` are not among them: the first dose stays the first.
-#' @param norm the normalized model text, `rxNorm()`
-#' @return logical
+#' `reads`: the `doseHist` flag, a read that moves with every dose (`tad()`, `tlast()`, `podo()`, `dosenum()`,
+#' `transit()`, ...; not `tafd()` or `tfirst()`).  `moves`: the model changes the history itself, pushing doses
+#' (the `evid_` flag) or delaying them with `alag()` (the `propAlag` bit, 4, of `stateProp`).
+#' @param mv the model variables, `rxModelVars()`
+#' @return a list of two logicals, `reads` and `moves`
 #' @noRd
-.rxAdjointReadsDoseHist <- function(norm) {
-  any(grepl("(^|[^A-Za-z0-9_.])(tad0?|tlast0?|dose0?|podo0?|dosenum)\\s*\\(", norm))
-}
-
-#' Does a model add doses while it solves (`evid_()`, `bolus()`, ...) or move them (`alag()`)?
-#'
-#' @param norm the normalized model text, `rxNorm()`
-#' @return logical
-#' @noRd
-.rxAdjointModelDoses <- function(norm) {
-  any(grepl(
-    "(^|[^A-Za-z0-9_.])(evid_|bolus|infuse|infuseDur|replace|multiply|phantom|reset|alag)\\s*\\(",
-    norm
-  ))
+.rxAdjointDoseHist <- function(mv) {
+  .flag <- function(n) isTRUE(unname(mv$flags[n]) > 0L)
+  list(
+    reads = .flag("doseHist"),
+    moves = .flag("evid_") || any(bitwAnd(as.integer(mv$stateProp), 4L) != 0L)
+  )
 }
 
 #' Can the dose history of a subject of these events change during its solve?

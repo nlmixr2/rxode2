@@ -12,6 +12,32 @@ rxTest({
   .sens <- function(x, ev, method) rxSolveAdjointRk4(.txt(x), ev, params = .p, calcSens = names(.p), method = method)
 
   # with several doses these two methods evaluate the model with the history of the last one
+  test_that("the parser flags a model that reads a dose history that moves with every dose", {
+    .flag <- function(x) unname(rxModelVars(.txt(x))$flags["doseHist"])
+    for (.x in c(
+      "tad(depot)",
+      "tad()",
+      "tad0(depot)",
+      "tlast(depot)",
+      "tlast0()",
+      "dose(depot)",
+      "dose0(depot)",
+      "podo(depot)",
+      "podo()",
+      "podo0(depot)",
+      "dosenum()"
+    )) {
+      expect_equal(.flag(.x), 1L, label = .x)
+    }
+    for (.x in c("tafd(depot)", "tafd0()", "tfirst(depot)", "tfirst0(depot)", "t")) {
+      expect_equal(.flag(.x), 0L, label = .x)
+    }
+    expect_equal(
+      unname(rxModelVars("d/dt(depot) <- transit(3, mtt) - ka*depot")$flags["doseHist"]),
+      1L
+    )
+  })
+
   test_that("cvodesadj and abs refuse a model that reads the dose history, with several doses", {
     for (.m in c("cvodesadj", "abs")) {
       for (.x in c("tad(depot)", "tlast(depot)", "dosenum()", "podo(depot)", "tad0(depot)")) {

@@ -37,7 +37,7 @@ static inline int calcGpuSafe(void) {
 
 static inline SEXP calcSLinCmt(void) {
   rxProtectGuard;
-  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,24));
+  SEXP sLinCmt = rxP(Rf_allocVector(INTSXP,25));
   INTEGER(sLinCmt)[0] = tb.ncmt;
   INTEGER(sLinCmt)[1] = tb.hasKa;
   INTEGER(sLinCmt)[2] = tb.linB;
@@ -75,8 +75,10 @@ static inline SEXP calcSLinCmt(void) {
   scInfoFree();
   // crossTime()/crossValue() call sites, located by the solver's record loop
   INTEGER(sLinCmt)[23] = tb.nCross;
+  // reads a dose history that changes with every dose (not tafd()/tfirst())
+  INTEGER(sLinCmt)[24] = tb.doseHist;
 
-  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 24));
+  SEXP sLinCmtN = rxP(Rf_allocVector(STRSXP, 25));
   SET_STRING_ELT(sLinCmtN, 0, Rf_mkChar("ncmt"));
   SET_STRING_ELT(sLinCmtN, 1, Rf_mkChar("ka"));
   SET_STRING_ELT(sLinCmtN, 2, Rf_mkChar("linB"));
@@ -101,6 +103,7 @@ static inline SEXP calcSLinCmt(void) {
   SET_STRING_ELT(sLinCmtN, 21, Rf_mkChar("timeDep"));
   SET_STRING_ELT(sLinCmtN, 22, Rf_mkChar("subjConst"));
   SET_STRING_ELT(sLinCmtN, 23, Rf_mkChar("nCross"));
+  SET_STRING_ELT(sLinCmtN, 24, Rf_mkChar("doseHist"));
   Rf_setAttrib(sLinCmt,   R_NamesSymbol, sLinCmtN);
   rxUPAll();
   return(sLinCmt);

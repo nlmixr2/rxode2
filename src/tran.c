@@ -700,6 +700,7 @@ void reset(void) {
   tb.spStackN   = 0;
   tb.hasDelay   = 0;
   tb.nCross     = 0;
+  tb.doseHist   = 0;
   tb.strCmpCurCov = NULL;
   tb.strCmpCurStr = NULL;
   tb.strCmpCurType = -1;
