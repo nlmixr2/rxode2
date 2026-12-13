@@ -52,8 +52,7 @@
 #define rxExtErrMtimeSame     4
 // a record the adjoint method cannot reverse (a compartment-off record, a later phantom record, ...)
 #define rxExtErrAdjRecord     8
-// second- and third-order sensitivities of a steady-state data-duration infusion whose f() is read at
-// its lagged start and moves with time (esSsLagFTime())
+// retired (no longer set): its bit stays reserved
 #define rxExtErrEsSsLagF      16
 // retired (no longer set): its bit stays reserved
 #define rxExtErrEsRecF        32
