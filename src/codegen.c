@@ -560,6 +560,33 @@ static void esDeclTok(const char *code, const char *tok, const char *fmt, const 
   }
 }
 
+// The parameter update of the f() rows of the event-sensitivity code
+static void writeEsFParPtr(int show_ode) {
+  const char *es = esCodeFor(show_ode);
+  if (es != NULL && (strstr(es, "rxEsAtDose_") != NULL || strstr(es, "rxEsAtDoseTime") != NULL)) {
+    // the alag() inside the f() rows reads the parameters as alag() does
+    // (alag() reads t at the dose record too: rxEsAtDoseTime)
+    sAppend(&sbOut, "  double _esAtLagT = _rxUpdateAtLag(_cSub, _solveData, _idx);\n  (void)_esAtLagT;\n");
+    if (strstr(es, "rxEsAtDoseTime") != NULL) {
+      sAppend(&sbOut, "  double rxEsAtDoseTime = ISNA(_esAtLagT) ? t : _esAtLagT;\n");
+    }
+    esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
+              "  double rxEsAtDose_%.*s = 0.0;\n");
+  }
+  // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
+  // stop, is read at its data record (getAmtAtRecord()): _esFRaw
+  sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
+          "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
+  if (es != NULL) {
+    esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
+              "  double rxEsSlope1_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
+              "  double rxEsSlope2_%.*s = 0.0;\n");
+    esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
+              "  double rxEsSlope3_%.*s = 0.0;\n");
+  }
+}
+
 // The parameter update at the top of each generated function
 static void writeUpdateParPtr(int show_ode) {
   if (_rxgDev) {
@@ -582,25 +609,7 @@ static void writeUpdateParPtr(int show_ode) {
   // at the dose record, as alag()/rate()/dur() do
   if (ode_is_es_dcode(show_ode) && show_ode != ode_dLagJac) {
     if (foundF && ode_is_es_f(show_ode)) {
-      const char *es = esCodeFor(show_ode);
-      if (es != NULL && strstr(es, "rxEsAtDose_") != NULL) {
-        // the alag() inside the f() rows reads the parameters as alag() does
-        sAppend(&sbOut, "  _rxEsParAtDose(_cSub, _solveData);\n");
-        esDeclTok(es, "rxEsAtDose_", "  double rxEsAtDose_%.*s = _PP[%d];\n",
-                  "  double rxEsAtDose_%.*s = 0.0;\n");
-      }
-      // f() of a modeled rate()/dur() infusion, and of a fixed-rate infusion for its
-      // stop, is read at its data record (getAmtAtRecord()): _esFRaw
-      sAppend(&sbOut, "  if (_esFRaw >= 0) _rxEsFAtRec(_cSub, _solveData, _esFRaw);\n"
-              "  else _update_par_ptr(_esAtRec ? NA_REAL : __t, _cSub, _solveData, _idx);\n");
-      if (es != NULL) {
-        esDeclTok(es, "rxEsSlope1_", "  double rxEsSlope1_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 1);\n",
-                  "  double rxEsSlope1_%.*s = 0.0;\n");
-        esDeclTok(es, "rxEsSlope2_", "  double rxEsSlope2_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 2);\n",
-                  "  double rxEsSlope2_%.*s = 0.0;\n");
-        esDeclTok(es, "rxEsSlope3_", "  double rxEsSlope3_%.*s = _rxCovSlopeP(__t, _cSub, _solveData, _idx, %d, 3);\n",
-                  "  double rxEsSlope3_%.*s = 0.0;\n");
-      }
+      writeEsFParPtr(show_ode);
       return;
     }
     show_ode = ode_lag;
@@ -1708,7 +1717,9 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
         // event-sensitivity assignment lines (may be empty)
         if (ode_is_es_dcode(show_ode)) {
           const char *es = esCodeFor(show_ode);
-          if (es != NULL && es[0] != '\0') sAppend(&sbOut, "\n%s\n", es);
+          if (es != NULL && es[0] != '\0') {
+            sAppend(&sbOut, "\n%s\n", es);
+          }
         }
         break;
       }
