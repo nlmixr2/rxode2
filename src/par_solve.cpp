@@ -1359,7 +1359,7 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
-  double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
+  double tF = ind->ssFLag ? t0 + ind->ssFOff : xout;
   if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
@@ -5511,12 +5511,14 @@ struct infDurOnKeyScope {
     ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
       ind->ix[stopIdx] + 1 : 0;
     ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
   }
   // the lag is known: read f() at the lagged start, also for the rates of the extra doses
   void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
   ~infDurOnKeyScope() {
     ind->infDurOnKey = 0;
     ind->ssFOff = 0.0;
+    ind->ssFLag = 0;
   }
 };
 
@@ -5525,6 +5527,7 @@ void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
   // doseAtRecord reads f() at the dose record itself: no lag is added to its time
   if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
   ind->ssFOff = lagTime;
+  ind->ssFLag = 1;
   ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 

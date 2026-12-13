@@ -2504,6 +2504,7 @@ static void rxFreeInd(rx_solving_options_ind *ind) {
   ind->infDurOnN = 0;
   ind->infDurOnKey = 0;
   ind->ssFOff = 0.0;
+  ind->ssFLag = 0;
   free(ind->esTlS);
   ind->esTlS = NULL;
   ind->esTlSCap = 0;

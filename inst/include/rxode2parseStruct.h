@@ -661,6 +661,9 @@ struct rx_solving_options_ind_s {
   // others are sensitivity states it integrates by itself, whose records in a table another model built it
   // does not read (0: every compartment, every ordinary solve).  Set and put back by ind_solve_impl().
   int     cmtOwn;
+  // handleSS(): 1 while f() of a lagged ss infusion is read at its lagged start
+  // (ind->ssFOff), also for a lag of 0
+  int     ssFLag;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it

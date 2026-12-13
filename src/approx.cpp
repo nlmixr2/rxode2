@@ -1346,9 +1346,12 @@ static inline double rxCovSlopeData(double tc, int k, rx_solving_options *op,
 }
 
 // The slope of the subject's own covariate k at sorted record idx, following
-// _update_par_ptr()'s branches for a linear covariate
+// _update_par_ptr()'s branches for a linear covariate.  `arrive`: the slope at a
+// lagged dose's arrival, which a lag of 0 puts on the dose record; where the
+// records keep their data times, the lag moves the arrival into the interval
+// after it, so take that one-sided (right) slope of the data.
 static inline double rxCovSlopeOwn(double tc, int k, int idx, rx_solve *rx,
-                                   rx_solving_options_ind *ind) {
+                                   rx_solving_options_ind *ind, bool arrive) {
   rx_solving_options *op = rx->op;
   int nOrig = ind->n_all_times_orig;
   double *y = ind->cov_ptr + nOrig*k;
@@ -1358,7 +1361,7 @@ static inline double rxCovSlopeOwn(double tc, int k, int idx, rx_solve *rx,
                              rxAddlNoValue(ind, op), rxNaNoValue(0, ind, op));
   bool atRec = idx < ind->n_all_times && isSameTimeOp(tc, rxRecMatchTime(ind, idx));
   if (!rx->addlKeepsCov && (rx->needSort & needSortAlag) &&
-      (pushed || !atRec || !isSameTimeOp(tc, getAllTimes(ind, ind->ix[idx])) ||
+      (arrive || pushed || !atRec || !isSameTimeOp(tc, getAllTimes(ind, ind->ix[idx])) ||
        rxIsNA(rxCovRec(y, ind->ix[idx], nOrig)))) {
     return rxCovSlopeData(tc, k, op, ind);
   }
@@ -1385,8 +1388,10 @@ static inline double rxCovSlopeSpline(double tt, int k, int is_locf, rx_solve *r
 // sets it: the interval slope where it interpolates linearly in time (the
 // same records and times as rxApproxCov() / rxApproxCovData()), the spline /
 // pchip derivative, 0 where it reads a record's value, a steady-state time or
-// a locf / nocb / midpoint covariate (constant between records).
-extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k) {
+// a locf / nocb / midpoint covariate (constant between records).  `arrive`: see
+// rxCovSlopeOwn().
+static inline double rxCovSlopeK(double tt, unsigned int id, rx_solve *rx, int idxIn, int k,
+                                 bool arrive) {
   if (rx == NULL || rx->op == NULL) return 0.0;
   rx_solving_options *op = rx->op;
   if (!op->do_par_cov || k < 0 || k >= op->ncov || !op->par_cov[k] || rxIsNA(tt)) return 0.0;
@@ -1400,14 +1405,19 @@ extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxI
     return rxCovSlopeData(tt, k, op, rxCovSampleInd(ind, rx, k));
   }
   RxSaveWh _saveWh(ind);
-  return rxCovSlopeOwn(tt, k, rxParPtrIdx(ind, op, idxIn), rx, ind);
+  return rxCovSlopeOwn(tt, k, rxParPtrIdx(ind, op, idxIn), rx, ind, arrive);
+}
+
+extern "C" double _rxCovSlope(double tt, unsigned int id, rx_solve *rx, int idxIn, int k) {
+  return rxCovSlopeK(tt, id, rx, idxIn, k, false);
 }
 
 // d^order/dt^order (order 1, 2, 3) of the covariate that is parameter p (the
 // _PP index of a generated model), as _update_par_ptr(tt, ...) reads it: 0 when
 // p is not a covariate or is read at a record, a step covariate, or order > 1
 // of a linear one.  The derivatives of a modeled f() read through a modeled
-// alag() carry it (.rxEventSensDerivs())
+// alag() carry it (.rxEventSensDerivs()): tt is the arrival, so a lag of 0 takes
+// the slope to its right (rxCovSlopeOwn())
 extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idxIn, int p,
                                int order) {
   if (rx == NULL || rx->op == NULL) return 0.0;
@@ -1415,7 +1425,7 @@ extern "C" double _rxCovSlopeP(double tt, unsigned int id, rx_solve *rx, int idx
   if (!op->do_par_cov) return 0.0;
   for (int k = 0; k < op->ncov; ++k) {
     if (op->par_cov[k] - 1 != p) continue;
-    if (order <= 1) return _rxCovSlope(tt, id, rx, idxIn, k);
+    if (order <= 1) return rxCovSlopeK(tt, id, rx, idxIn, k, true);
     if (rxIsNA(tt)) return 0.0;
     int is_locf = op->par_cov_interp[k];
     if (is_locf == -1) is_locf = op->is_locf;

@@ -876,12 +876,13 @@ static inline int pushUniqueDosingEvent(double time, double amt, int evid,
 }
 
 // A lagged steady-state infusion reads f() at its lagged start (ind->ssFOff): while it does, the
-// covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's).
+// covariates are read at that time too, not at the cycle's fixed ssTime (the dose record's),
+// also for a lag of 0 (ind->ssFLag), whose time slope the lag column still carries.
 struct ssFAtLag {
   rx_solving_options_ind *ind;
   double ssTime;
   explicit ssFAtLag(rx_solving_options_ind *i) : ind(i), ssTime(i->ssTime) {
-    if (ind->ssFOff != 0.0) ind->ssTime = NA_REAL;
+    if (ind->ssFLag) ind->ssTime = NA_REAL;
   }
   ~ssFAtLag() { ind->ssTime = ssTime; }
 };
@@ -2214,7 +2215,7 @@ static inline int esFMovesWithTime(rx_solving_options_ind *ind, int id, int cmt,
 // First order has that in dF/dp; higher orders do not, so refuse them.
 static inline void esSsLagFTime(rx_solving_options_ind *ind, int id, int cmt, double t,
                                 double *yp) {
-  if (ind->ssFOff == 0.0 || !_rxEsActive || _rxEsNParam2 <= 0) return;
+  if (!ind->ssFLag || !_rxEsActive || _rxEsNParam2 <= 0) return;
   ssFAtLag atLag(ind);
   if (esFMovesWithTime(ind, id, cmt, t + ind->ssFOff, yp)) rxErrSetExt(ind, rxExtErrEsSsLagF);
 }
