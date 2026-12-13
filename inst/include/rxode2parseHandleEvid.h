@@ -1390,7 +1390,7 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
     (ind)->esFRec = _esRecSave; \
   } while (0)
 #define ES_AT_ON(ind, ...) ES_AT_POS(ind, _esOnIdx(ind), __VA_ARGS__)
-
+static inline int getLagNewind(rx_solving_options_ind *ind);
 
 // An event-sensitivity derivative of alag() (dLagEs, d2LagEs, dLagQEs) of
 // subject `id`, evaluated as getLag() evaluates alag(): an addl repeat reads
@@ -1398,10 +1398,13 @@ static inline double _esRecTime(rx_solving_options_ind *ind, double xout) {
 static inline void rxEsLag(t_dLag fn, int id, double t, double *y, double *out) {
   rx_solving_options_ind *ind = &(rx_global.subjects[id]);
   ind->lagParent = getAddlParentPosition(ind) + 1;
+  int ni0 = ind->_newind;
+  ind->_newind = getLagNewind(ind);
   // d3F, which also holds f()'s rows, reads the covariates at the dose record
   // (_rxFlag 15, see codegen.c)
   ind->_rxFlag = 15;
   fn(id, getDoseRecordTime(ind, t), y, out);
+  ind->_newind = ni0;
   ind->lagParent = 0;
 }
 
