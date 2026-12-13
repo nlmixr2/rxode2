@@ -120,7 +120,7 @@ rxTest({
     lapply(1:3, function(.i) {
       .d <- list(
         data.frame(time = c(0, 4), amt = c(100, 60), rate = c(0, 30), cmt = c("depot", "central")),
-        data.frame(time = c(0, 6), amt = c(100, 40), rate = c(50, 0), cmt = c("depot", "depot")),
+        data.frame(time = c(0, 5), amt = c(100, 40), rate = c(50, 0), cmt = c("depot", "depot")),
         data.frame(time = c(0, 3, 12), amt = c(100, 40, 80), rate = c(0, 20, 0), cmt = c("depot", "central", "depot"))
       )[[.i]]
       .d$evid <- 1
