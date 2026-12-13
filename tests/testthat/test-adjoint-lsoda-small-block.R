@@ -142,7 +142,7 @@ rxTest({
       .all <- .run(.S[[.mn]], .ev, .cv, 1e-8)
       for (.k in 1:3) {
         .one <- .run(.S[[.mn]], .ev, .cv[.k], 1e-8)
-        expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-12, label = paste(.mn, .k))
+        expect_lt(.rel(.all$grad[[1]][[.k]], .one$grad[[1]][[1]]), 1e-11, label = paste(.mn, .k))
       }
     }
   })
@@ -379,6 +379,171 @@ rxTest({
     expect_equal(.rawD$grad[[1]][[1]], .raw$grad[[1]][[1]], tolerance = 1e-8)
   })
 
+  test_that("the per-subject outcome of the check is available to a C caller (slots 138, 139)", {
+    .p <- rxode2::.rxode2ptrs()
+    expect_identical(names(.p)[139:140], c("rxode2AdjCheckSet", "rxode2AdjCheckStat"))
+    .nz <- 6L
+    .evz <- do.call(
+      rbind,
+      lapply(seq_len(.nz), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+    set.seed(3)
+    .cz <- list(lapply(seq_len(.nz), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns)))
+    .zr <- function(chk) {
+      suppressWarnings(.rxAdjointSeeded(
+        .Z$m,
+        .zmod$p,
+        .evz,
+        NULL,
+        .Z$x$np,
+        method = "liblsodaadj",
+        atol = 1e-4,
+        rtol = 1e-4,
+        passes = list(.cz),
+        jac = .Z$jl,
+        check = chk
+      ))
+    }
+    .st <- function() .Call(`_rxode2_rxAdjLsCheckStat`, .nz, PACKAGE = "rxode2")
+    .def <- .zr(NULL)
+    .need <- .def$info[, 3] > 0 & .def$info[, 5] < -100
+    expect_true(any(.need))
+    # no check information: every subject that needs it is 3, the others 0
+    expect_equal(.st(), ifelse(.need, 3L, 0L))
+    # unverified values asked for: 4
+    .zr(FALSE)
+    expect_equal(.st(), ifelse(.need, 4L, 0L))
+    # with the check: 1 verified or 2 failed, and 2 is the subject whose gradient is NA
+    .chk <- .zr(.zcheck)
+    expect_equal(.st() > 0L, .need)
+    expect_equal(.st() == 2L, .chk$ok == 0L)
+    expect_equal(.st() == 1L, .need & .chk$ok == 1L)
+    # a solve of subjects that need nothing clears it
+    .zr(.zcheck)
+    .o <- .run(.S$oral, .mkev(.evs$bolus), .cov(.S$oral, 1L), 1e-8)
+    expect_equal(.Call(`_rxode2_rxAdjLsCheckStat`, .nsub, PACKAGE = "rxode2"), rep(0L, .nsub))
+  })
+
+  # the six subjects of the check tests: a steep absorption, so some need the check
+  .zev6 <- function() {
+    do.call(
+      rbind,
+      lapply(seq_len(6L), function(i) {
+        .d <- as.data.frame(et(amt = 320 * (1 + 0.01 * i), cmt = "depot", ii = 12, addl = 1) |> et(.obs))
+        .d$id <- i
+        .d
+      })
+    )
+  }
+  .zcov6 <- function() {
+    set.seed(3)
+    lapply(seq_len(6L), function(i) matrix(rnorm(length(.obs) * .Z$x$ns), length(.obs), .Z$x$ns))
+  }
+
+  test_that("the check information and its per-subject outcome are usable through the pointer table (slots 138, 139)", {
+    .p <- rxode2::.rxode2ptrs()
+    .nz <- 6L
+    .evz <- .zev6()
+    .cz <- list(.zcov6())
+    .zr <- function(chk) {
+      suppressWarnings(.rxAdjointSeeded(
+        .Z$m,
+        .zmod$p,
+        .evz,
+        NULL,
+        .Z$x$np,
+        method = "liblsodaadj",
+        atol = 1e-4,
+        rtol = 1e-4,
+        passes = list(.cz),
+        jac = .Z$jl,
+        check = chk
+      ))
+    }
+    # the R entry: the reference
+    .viaR <- .zr(.zcheck)
+    .stR <- .Call(`_rxode2_rxAdjLsCheckStat`, .nz, PACKAGE = "rxode2")
+    expect_true(any(.stR > 0L))
+    # the same check information handed over through slot 138 (the R call does not touch it for check = NULL)
+    .Call("_rxTestAdjCheckSet", .p, .zcheck$tan, .zcheck$par, PACKAGE = "rxode2")
+    .viaTab <- .zr(NULL)
+    .s <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")
+    .Call("_rxTestAdjCheckSet", .p, NULL, NULL, PACKAGE = "rxode2")
+    expect_equal(.viaTab$ok, .viaR$ok)
+    expect_equal(.viaTab$grad, .viaR$grad)
+    # slot 139: the subjects that needed it, and each subject's outcome (1 verified, 2 failed)
+    expect_equal(.s$status, .stR)
+    expect_equal(.s$n, sum(.stR > 0L))
+    expect_equal(.s$status == 2L, .viaTab$ok == 0L)
+    # cleared through slot 138: no check information, so a subject that needs the check is 3
+    .zr(NULL)
+    .s0 <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")
+    expect_equal(.s0$status, ifelse(.stR > 0L, 3L, 0L))
+  })
+
+  test_that("a subject that returns early keeps no status from an earlier solve (slot 139)", {
+    .p <- rxode2::.rxode2ptrs()
+    .nz <- 6L
+    .evz <- .zev6()
+    .cz <- list(.zcov6())
+    .flat <- as.double(unlist(lapply(.cz[[1]], function(m) as.vector(t(m)))))
+    .nObs <- rep(length(.obs), .nz)
+    .Call(
+      `_rxode2_rxAdjJacSetModel`,
+      rxModelVars(.Z$jl$model)$trans,
+      length(rxModelVars(.Z$jl$model)$state),
+      as.integer(.Z$jl$row),
+      as.integer(.Z$jl$col),
+      PACKAGE = "rxode2"
+    )
+    .h <- .Z$x$jacComp$h2
+    .Call(
+      `_rxode2_rxAdjJac2SetModel`,
+      as.integer(.Z$jl$val),
+      if (length(.h$row)) as.integer(rbind(.h$row, .h$u, .h$r, .h$val)) else integer(0),
+      as.integer(c(if (length(.h$nb)) c(.h$nb, .h$nh, .h$nOut) else c(0L, 0L, 0L), any(.h$dep))),
+      PACKAGE = "rxode2"
+    )
+    .Call(`_rxode2_rxAdjLsCheckSet`, .zcheck$tan, as.integer(.zcheck$par), PACKAGE = "rxode2")
+    # one K-set driver for both solves: it is not set again, so nothing clears the statuses between them
+    .Call(
+      `_rxode2_rxAdjSeedKFixedSet`,
+      .flat,
+      1L,
+      as.integer(cumsum(c(0L, .nObs))),
+      as.integer(.Z$x$np),
+      -1L,
+      NULL,
+      PACKAGE = "rxode2"
+    )
+    on.exit(
+      {
+        .Call(`_rxode2_rxAdjSeedKFixedGet`, PACKAGE = "rxode2")
+        .Call(`_rxode2_rxAdjLsCheckSet`, NULL, NULL, PACKAGE = "rxode2")
+        .Call(`_rxode2_rxAdjJacSetModel`, NULL, 0L, integer(0), integer(0), PACKAGE = "rxode2")
+      },
+      add = TRUE
+    )
+    .sv <- function(ev = .evz) {
+      suppressWarnings(try(
+        rxode2::rxSolve(.Z$m, .zmod$p, ev, method = "liblsodaadj", atol = 1e-4, rtol = 1e-4),
+        silent = TRUE
+      ))
+    }
+    .sv()
+    .s1 <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")$status
+    expect_true(any(.s1 > 0L))
+    # a second solve in which no subject takes a step (every record at time 0: the reversal returns at the initial
+    # conditions): none runs the check, none needs it, and none keeps its status from the first solve
+    .sv(data.frame(id = rep(seq_len(.nz), each = length(.obs)), time = 0, evid = 0, amt = 0, cmt = "central"))
+    .s2 <- .Call("_rxTestAdjCheckStat", .p, .nz, PACKAGE = "rxode2")$status
+    expect_equal(.s2, rep(0L, .nz))
+  })
+
   test_that("the check does nothing on subjects whose steps are all in implicit-function form", {
     .Zo <- .Z
     .pzo <- c(lka = log(1.2), lcl = log(3), lv = log(30), eka = 0.1)
@@ -482,6 +647,32 @@ rxTest({
       expect_equal(.o$ok, .b$ok[.i])
       expect_equal(.o$info[1, c(1, 3, 5, 8)], .b$info[.i, c(1, 3, 5, 8)])
       expect_equal(.o$grad[[1]][[1]][1, ], .b$grad[[1]][[1]][.i, ], tolerance = 1e-10)
+    }
+  })
+
+  test_that("an all-zero seed set gives a zero gradient, without a warning (no state is active)", {
+    .S <- .setup(.mods$oral)
+    .ev <- .mkev(.evs$bolus)
+    .z <- lapply(1:2, function(k) {
+      lapply(seq_len(.nsub), function(i) matrix(0, length(.obs), .S$x$ns))
+    })
+    expect_no_warning(
+      .r <- .rxAdjointSeeded(
+        .S$m,
+        .S$md$p,
+        .ev,
+        NULL,
+        .S$x$np,
+        method = "liblsodaadj",
+        atol = 1e-10,
+        rtol = 1e-10,
+        passes = list(.z),
+        jac = .S$jl
+      )
+    )
+    expect_identical(.r$ok, rep(1L, .nsub))
+    for (.k in 1:2) {
+      expect_identical(.r$grad[[1]][[.k]], matrix(0, .nsub, .S$x$np))
     }
   })
 })

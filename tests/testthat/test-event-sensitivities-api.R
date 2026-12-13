@@ -67,8 +67,10 @@ rxTest({
     # a slot read behind a length guard (`if (Rf_length(p) > N) name = ...`) is the same slot
     var <- trimws(sub("^\\s*(if \\(.*\\)\\s*)?([A-Za-z0-9_]+)\\s*=.*", "\\2", lines))
     p <- .rxode2ptrs()
-    # every slot is read exactly once, and none is out of range
-    expect_equal(sort(idx), seq_along(p) - 1L)
+    # every slot is read exactly once, and none is out of range (the slots other draft branches reserve
+    # hold an external pointer with a NULL address here)
+    .rxReserved <- 140:142
+    expect_equal(sort(idx), setdiff(seq_along(p) - 1L, .rxReserved))
     # names carry an inconsistent rxode2/rx prefix, so compare on the normalized stem
     .stem <- function(x) {
       sub("^rx", "", tolower(gsub("[^A-Za-z0-9]", "", gsub("rxode2", "", x))))
@@ -113,6 +115,14 @@ rxTest({
     )
   })
 
+  test_that("ind_solve_peer() occupies slot 144 and the slots between the table's end and it are reserved (NULL address)", {
+    .p <- .rxode2ptrs()
+    expect_identical(names(.p)[145L], "rxode2IndSolvePeer")
+    expect_false(is.null(.p[[145L]]))
+    expect_identical(names(.p)[141:143], sprintf("rxode2Reserved%d", 140:142))
+    expect_identical(names(.p)[c(139L, 140L, 144L)], c("rxode2AdjCheckSet", "rxode2AdjCheckStat", "rxode2AdjXComb"))
+  })
+
   test_that("setIndNewind() occupies slot 104", {
     expect_identical(names(.rxode2ptrs())[105], "rxode2setIndNewind")
   })
@@ -129,8 +139,8 @@ rxTest({
     )
   })
 
-  test_that("rxPeerSolvable() occupies slot 138", {
-    expect_identical(names(.rxode2ptrs())[139], "rxPeerSolvable")
+  test_that("rxPeerSolvable() occupies slot 145", {
+    expect_identical(names(.rxode2ptrs())[146], "rxPeerSolvable")
   })
 
   test_that("linCmt entry points never occupy a slot in this table", {
