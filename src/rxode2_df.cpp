@@ -59,7 +59,7 @@ extern "C" void rxParErrRaise(void);
 extern "C" void rxParErrClear(void);
 
 extern t_update_inis update_inis;
-extern t_calc_lhs calc_lhs;
+extern void calc_lhs(int cSub, double t, double *A, double *lhs);
 extern "C" uint32_t getRxLastSeed(void);
 extern "C" void setSeedEngLhs(uint32_t seed0, int solveid);
 
@@ -500,6 +500,7 @@ extern "C" SEXP getDfLevels(const char *item, rx_solve *rx, R_xlen_t nrow) {
 }
 
 extern "C" void _update_par_ptr(double t, unsigned int id, rx_solve *rx, int idx);
+extern int rxEtSensShift;
 
 static inline void dfCountRowsForNmOutput(rx_solve *rx, int nsim, int nsub) {
   rx_solving_options_ind *ind;
@@ -1377,7 +1378,9 @@ SEXP rxode2_df(int doDose0, int doTBS, std::vector<int>& lvlI, bool isIdentity) 
     if (nBadDose) {
       for (i = 0; i < nBadDose; i++) {
         if (BadDose[i] > op->extraCmt) {
-          warning(_("dose to compartment %d ignored (not in system; 'id=%d')"), BadDose[i], _csub+1);
+          // a number past the system is the data's own number shifted past the sensitivity compartments
+          const int _shown = BadDose[i] > op->neq ? BadDose[i] - rxEtSensShift : BadDose[i];
+          warning(_("dose to compartment %d ignored (not in system; 'id=%d')"), _shown, _csub+1);
         }
       }
     }
