@@ -802,6 +802,87 @@ static inline void assertCorrectDfDy(void) {
   }
 }
 
+// Does a matExp() rate constant (k_<a>_<b>) or indLin() forcing name
+// compartment `name`?
+static inline int mexpCmtHasRates(const char *name) {
+  char cmt1[100], cmt2[100];
+  for (int j = 0; j < NV; j++) {
+    const char *s = tb.ss.line[j];
+    if (parse_micro_constant(s, cmt1, cmt2) &&
+        (!strcmp(cmt1, name) || !strcmp(cmt2, name))) {
+      return 1;
+    }
+    if (!strncmp(s, "rx_indLin_", 10) && !strcmp(s + 10, name)) return 1;
+  }
+  return 0;
+}
+
+// Is `name` a string variable (s = "a", s ~ "a" or levels(s) <- ...)?
+static inline int mexpIsStrVar(const char *name) {
+  for (int j = 0; j < tb.str.n; j++) {
+    if (!strcmp(tb.str.line[j], name)) return 1;
+  }
+  return 0;
+}
+
+// Is `name` a variable that the model assigns with a suppressed `~` (lh
+// isSuppressedLHS, or 29 once cmt() declared it)?
+static inline int mexpIsSuppressedLhs(const char *name) {
+  if (new_or_ith(name) || tb.ix < 0) return 0;
+  return tb.lh[tb.ix] == isSuppressedLHS || tb.lh[tb.ix] == 29;
+}
+
+// Mark which matExp() compartments are states.  A matExp() model has no
+// d/dt(), so a compartment that a rate constant or an indLin() forcing moves
+// amount through is a state, and the ODE parser's refusals of a d/dt() apply to
+// it: a string variable (handleDdtAssign()), or a variable assigned with `=` or
+// given a constant value (add_deState()).  A suppressed `~` assignment is
+// refused too: later reads of the variable would see the assignment, not the
+// state.  (A compartment that only a rate constant declares has already been
+// through add_deState(), or, for a suppressed `~` variable, add_deCmtProp().)
+// Any other cmt() of a variable the model assigns (cp = central/v; cmt(cp)) is
+// an algebraic variable with a compartment number, as in an ODE model, so it
+// stays out of the rate matrix.
+static inline void mexpMarkStates(void) {
+  for (int i = 0; i < tb.de.n; i++) {
+    const char *name = tb.de.line[i];
+    int ix = tb.di[i];
+    int lh = tb.lh[ix];
+    // only the generated sensitivity compartments (rx__sens_*) are exempt; a
+    // user compartment may start with "rx" too (rxn = central/v; cmt(rxn))
+    int notRx = strncmp(name, "rx__", 4) != 0;
+    if (notRx && mexpCmtHasRates(name)) {
+      if (mexpIsStrVar(name)) {
+        updateSyntaxCol();
+        sPrint(&_gbuf, "'%s' cannot be a derivative and string variable", name);
+        trans_syntax_error_report_fn0(_gbuf.s);
+      } else if ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+                 lh == isLHS || lh == isLHSparam ||
+                 // a variable assigned with `=` or a constant before its
+                 // cmt() (add_deCmtProp()), so it is refused whichever of
+                 // the assignment and the cmt() comes first
+                 lh == isLhsStateExtra ||
+                 // a suppressed `~` assignment, with or without cmt() (29)
+                 lh == isSuppressedLHS || lh == 29) {
+        updateSyntaxCol();
+        sPrint(&_gbuf, _("cannot assign state variable %s; For initial condition assignment use '%s(0) = #'."),
+               name, name);
+        trans_syntax_error_report_fn0(_gbuf.s);
+      }
+    } else if (notRx &&
+               ((tb.ini[ix] == 1 && tb.ini0[ix] == 0) ||
+                lh == isLHS || lh == isLHSparam || lh == isLhsStateExtra ||
+                lh == isLHSstr || lh == isSuppressedLHSstr ||
+                // 29: a suppressed `~` assignment followed by cmt()
+                // (add_deCmtProp()); no named constant exists for it
+                lh == isSuppressedLHS || lh == 29)) {
+      continue;
+    }
+    tb.didx[i] = abs(tb.didx[i]);
+    tb.idu[i] = 1;
+  }
+}
+
 void trans_internal(const char* parse_file, int isStr){
   freeP();
   curP = new_D_Parser(&parser_tables_rxode2parse, sizeof(D_ParseNode_User));
@@ -864,11 +945,18 @@ void trans_internal(const char* parse_file, int isStr){
           trans_syntax_error_report_fn0("transfer from a compartment to itself (e.g., k_cmt1_cmt1) is not allowed");
         }
         if (tb.isMexp) {
+          // A reserved or forbidden name (time, pi, id, evid, ...) has no
+          // symbol slot to mark as a state, so add_de() would write outside
+          // the symbol tables.
+          if (!cmtNameOk(cmt1) || !cmtNameOk(cmt2)) continue;
+          // A suppressed `~` variable is declared as cmt() declares an
+          // assigned variable (add_deCmtProp(), lh 29), so mexpMarkStates()
+          // still sees the assignment and refuses it.
           if (new_de(cmt1, fromCMT)) {
-            add_de(dummyNi, "matExp", cmt1, 0, fromCMT);
+            add_de(dummyNi, "matExp", cmt1, mexpIsSuppressedLhs(cmt1) ? fromCMTprop : 0, fromCMT);
           }
           if (new_de(cmt2, fromCMT)) {
-            add_de(dummyNi, "matExp", cmt2, 0, fromCMT);
+            add_de(dummyNi, "matExp", cmt2, mexpIsSuppressedLhs(cmt2) ? fromCMTprop : 0, fromCMT);
           }
         }
       }
@@ -884,10 +972,7 @@ void trans_internal(const char* parse_file, int isStr){
         }
       }
       tb.statei = tb.de.n;
-      for (int i = 0; i < tb.de.n; i++) {
-        tb.didx[i] = abs(tb.didx[i]);
-        tb.idu[i] = 1;
-      }
+      mexpMarkStates();
       // Has to come after the loop above: that is what registers the
       // compartments, so the state list is not complete until it has run.
       assertNoStateDependentMicro();
