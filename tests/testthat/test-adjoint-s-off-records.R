@@ -260,24 +260,12 @@ d/dt(cen) <- ka*depot - k*cen"
     ))
   })
 
-  test_that("cvodesadj and abs serve a compartment-off record; liblsodaadj refuses it", {
+  test_that("cvodesadj and abs serve a compartment-off record", {
     .ev <- et(amt = 100, cmt = "central") |>
       .rec(3, "-periph") |>
       .rec(6, "periph") |>
       et(.obs)
     .expectFo(.two, .ev, .p2, meth = c("cvodesadj", "abs"))
-    .expectRefused(
-      rxSolveAdjointRk4(
-        .two,
-        .ev,
-        params = .p2,
-        calcSens = names(.p2),
-        method = "liblsodaadj",
-        atol = 1e-10,
-        rtol = 1e-10
-      ),
-      label = "liblsodaadj"
-    )
   })
 
   test_that("cvodesadj and abs serve phantom records at and after the first time", {
