@@ -567,6 +567,8 @@ struct rx_solving_options_ind_s {
   double *infDurOn;
   int     infDurOnCap; /* allocated doubles in infDurOn */
   int     infDurOnN;   /* entries in use */
+  int     infDurOnKey; /* 1 + the stop record pushInfDurOn() files under (0 = the dose's own mate) */
+  double  ssFOff;      /* handleSS(): how much later than the record f() of a lagged ss infusion is read (its lag) */
   // 1 + the sorted position of the record whose covariates a time-based
   // covariate update reads, whatever time it is at (0 = match by time):
   // getAmtAtRecord() reads f() at a record's data time with its covariates.
@@ -655,6 +657,10 @@ struct rx_solving_options_ind_s {
   // repeats included; pushed doses, modeled infusion stops and mtime records
   // excluded), set in iniSubject() on the solve pass; NA with no records.
   double  tend;
+  // ind_solve_peer(): the compartments (0 .. cmtOwn - 1) the solving model gives its own dosing modifiers; the
+  // others are sensitivity states it integrates by itself, whose records in a table another model built it
+  // does not read (0: every compartment, every ordinary solve).  Set and put back by ind_solve_impl().
+  int     cmtOwn;
 };
 
 // rxControl(linCmtScale=) gives RX_LINCMT_SCALE_N entries (the `len = 7` it
