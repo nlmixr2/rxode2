@@ -568,6 +568,9 @@ static const rxSolveErrReason rxSolveErrExtReasons[] = {
    "second- and third-order forward sensitivities of an infusion with a duration from the data, "
    "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
    "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
+  {rxExtErrEsSsFullIi,
+   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data "
+   "equal to its interval (ii) are not supported; use first-order sensitivities"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
 };
@@ -1374,6 +1377,36 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->fdur = f != 0.0 ? dur / f : 0.0;
   r->ft0 = t0;
   _esSSRegN++;
+}
+
+// A steady-state data-duration infusion whose duration equals its interval runs as a
+// constant rate R (handleSSinf8): turn on its forcing (R/F)*dF/dp, with f() read at tF
+// as armSSOffs() reads it, before it reaches steady state (rxode2#2299); higher orders
+// are refused.  Fills f and dFr (np values); 0 when there is no forcing to add.
+static inline int esSSFullIiForceOn(rx_solving_options_ind *ind, int id, int cmt, int neq0,
+                                    double tF, double R, double *yp, double *IR, double *f,
+                                    double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam;
+  if (!_esOn() || np <= 0 || dF == NULL || cmt < 0 || cmt >= ns || !_esDense(neq0)) return 0;
+  // the constant rate opens no second-order window
+  if (_rxEsNParam2 > 0) rxErrSetExt(ind, rxExtErrEsSsFullIi);
+  if (!esSSFilldF(ind, id, cmt, tF, yp, dFr)) return 0;
+  *f = getAmt(ind, id, cmt, 1.0, tF, yp);
+  if (*f == 0.0) return 0;
+  for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += (R / *f) * dFr[p];
+  return 1;
+}
+
+// Arm the pushed stop of that infusion so it removes the same forcing: the
+// registered row and F are the ones esSSFullIiForceOn() added.
+static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
+                                 double dur, double t0, double xout, double *yp, double f,
+                                 const double *dFr) {
+  int k = _esSSRegN;
+  armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  if (_esSSRegN != k + 1) return;
+  _esSSReg[k].f = f;
+  memcpy(_esSSdFAll + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
 }
 
 // Third-order (Phase H1) calcSens3 parameter count.  Set via its own setter
@@ -5977,6 +6010,28 @@ void handleSS(int *neq,
     int canBreak=0;
     xp2 = xp;
     if (doSSinf || isSameTimeOp(curIi, dur)) {
+      // a data duration equal to the interval is a constant rate: its sensitivity
+      // forcing is on while it reaches steady state and its pushed stop removes it
+      double esFullF = 0.0;
+      double *esFulldF = NULL;
+      bool esFull = !doSSinf && !isModeled && ind->whI == EVIDF_INF_DUR && !isSameTimeOp(dur, 0.0) &&
+        _esOn() && _rxEsNParam > 0;
+      if (esFull) {
+        esFulldF = (double*) rxMemCalloc(fixed, (size_t)_rxEsNParam, sizeof(double));
+        double tF = ind->ssFOff != 0.0 ? startTimeD + ind->ssFOff : xout;
+        esFull = esFulldF != NULL &&
+          esSSFullIiForceOn(ind, id, ind->cmt, neq[0], tF, rateOn, yp, ind->InfusionRate, &esFullF, esFulldF);
+        if (ind->err) {
+          // higher orders refused: stop the subject here, as handleSSinf8's solves do not
+          free(esFulldF);
+          badSolveExit(*i);
+          ind->doSS = 0;
+          updateExtraDoseGlobals(ind);
+          ind->ixds = oldIxds;
+          ind->idx = oldIdx;
+          return;
+        }
+      }
       handleSSinf8(neq,
                    BadDose,
                    InfusionRate,
@@ -6004,12 +6059,14 @@ void handleSS(int *neq,
         double lagStart = isModeled ? getTime_(ind->idose[infBixds], ind) :
           startTimeD + overIi*curIi + curLagExtra;
         pushDosingEvent(lagStart + curIi, rateOff, extraEvid, ind);
+        if (esFull) esSSFullIiArm(ind, id, infBixds, extraN0, dur, startTimeD, xout, yp, esFullF, esFulldF);
         for (int ii = 0; ii < nIgnoredDoses; ++ii) {
           pushIgnoredDose(ignoreDoses[ii], ind);
         }
       } else {
         ind->InfusionRate[ind->cmt] = 0.0;
       }
+      free(esFulldF);
       // REprintf("at ss: %f (inf: %f; rate: %f)\n", yp[ind->cmt],
       //          ind->InfusionRate[ind->cmt], rate);
       if (doSS2){

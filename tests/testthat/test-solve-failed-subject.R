@@ -270,6 +270,10 @@ rxTest({
         "second- and third-order forward sensitivities of an infusion with a duration from the data, ",
         "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate ",
         "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"
+      ),
+      paste0(
+        "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data ",
+        "equal to its interval (ii) are not supported; use first-order sensitivities"
       )
     )
     # bits 0-28, then rxErrExt (2^30): 2^29 is free
@@ -301,7 +305,7 @@ rxTest({
         label = names(.extBits)[.k]
       )
     }
-    expect_identical(.errPush(c(.rxErrExt, 64L)), "[solve error: extended code 64]: 1 warning(s)")
+    expect_identical(.errPush(c(.rxErrExt, 128L)), "[solve error: extended code 128]: 1 warning(s)")
     # an extended reason comes with the other bits' reasons (the lines are sorted)
     expect_identical(
       .errPush(c(.rxErrExt + 2L, 1L)),

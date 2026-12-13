@@ -95,6 +95,25 @@ rxTest({
     expect_lt(.err(.fs[["t"]], 1, .cases[[1]], doseAtRecord = TRUE), 1e-7)
     expect_lt(.err(.fs[["t"]], 1, .cases[[4]], doseAtRecord = TRUE), 1e-7)
   })
+  test_that("first order: a data duration equal to the interval, run as a constant rate", {
+    # lag shorter and longer than the interval; ka moves the observations before the lagged start
+    for (.f in c(.fs, const = "exp(tf)")) {
+      for (.ss in 1:2) {
+        for (.c in list(c(6, 6, 0.7), c(6, 6, 7))) {
+          expect_lt(.err(.f, .ss, .c), 1e-7, label = paste(.f, "ss", .ss, paste(.c, collapse = " ")))
+        }
+      }
+    }
+  })
+  test_that("second order of a data duration equal to the interval: refused with a solve error", {
+    .o <- character()
+    .w <- capture_warnings(
+      .o <- capture.output(
+        expect_error(.sv(.mod("exp(tf)", 2), .ev(1, 6, 6), .p), "could not solve")
+      )
+    )
+    expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
+  })
   test_that("second order: refused with a solve error, never a wrong number", {
     for (.f in .fs) {
       .o <- character()
