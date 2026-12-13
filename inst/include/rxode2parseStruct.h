@@ -567,6 +567,8 @@ struct rx_solving_options_ind_s {
   double *infDurOn;
   int     infDurOnCap; /* allocated doubles in infDurOn */
   int     infDurOnN;   /* entries in use */
+  int     infDurOnKey; /* 1 + the stop record pushInfDurOn() files under (0 = the dose's own mate) */
+  double  ssFOff;      /* handleSS(): how much later than the record f() of a lagged ss infusion is read (its lag) */
   // 1 + the sorted position of the record whose covariates a time-based
   // covariate update reads, whatever time it is at (0 = match by time):
   // getAmtAtRecord() reads f() at a record's data time with its covariates.

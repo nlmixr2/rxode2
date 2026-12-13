@@ -560,6 +560,14 @@ static const rxSolveErrReason rxSolveErrReasons[] = {
 static const rxSolveErrReason rxSolveErrExtReasons[] = {
   {rxExtErrMtimeSens, "the sensitivity jump at a moving mtime() is not supported here: a linear, spline or pchip interpolated covariate in the right-hand side at second order (use locf, nocb or midpoint), a covariate in the modeled time that changes within the subject, a covariate in the right-hand side that changes at the switch, a calcSens2 parameter not in calcSens, or a modeled time that does not match"},
   {rxExtErrEsTlSs, "forward sensitivities of tad()/tlast()/tafd()/tfirst() of a dose with a modeled alag() do not support steady-state doses"},
+  {rxExtErrEsSsLagF,
+   "second- and third-order forward sensitivities of a steady-state infusion with a duration from the data, "
+   "a modeled alag() and an f() that reads t or a covariate interpolated in time are not supported: the lag "
+   "moves the time f() is read at; use first-order sensitivities or locf, nocb or midpoint"},
+  {rxExtErrEsRecF,
+   "second- and third-order forward sensitivities of an infusion with a duration from the data, "
+   "rxControl(doseAtRecord = TRUE), a modeled alag() and an f() that reads t or a covariate "
+   "interpolated in time are not supported; use first-order sensitivities or doseAtRecord = FALSE"},
   {rxExtErrMtimeSame, "the sensitivity jump at a moving mtime() is not supported when another switch of the right-hand side falls at the same time and does not move with it (a kink); move one of the two switch times"},
   {rxExtErrAdjRecord, "this adjoint method cannot reverse a record of the subject (a compartment-off record, a later phantom (evid = 7) record, or one together with a modeled lag time, an infusion with modeled rate/duration/bioavailability or a steady-state dose); use another adjoint method or forward sensitivities"},
 };
@@ -1222,6 +1230,12 @@ static thread_local int _esSSRegN = 0;
 static thread_local int _esSSActive = -1;
 static thread_local double *_esSSdFAll = NULL;   // ES_SS_NREG rows of _rxEsNParam
 static thread_local int _esSSdFAllN = 0;
+// Frees this thread's _esSSdFAll when the thread exits (an OpenMP worker retired
+// by a new thread count would otherwise leak it).
+struct esSSdFAllOwner {
+  ~esSSdFAllOwner() { free(_esSSdFAll); _esSSdFAll = NULL; _esSSdFAllN = 0; }
+};
+static thread_local esSSdFAllOwner _esSSdFAllOwner;
 
 static inline void esSSLiveClear(void) {
   _esSSDurOffCmt = -1; _esSSRateOffCmt = -1; _esSSFOffCmt = -1; _esSSDDurOffCmt = -1;
@@ -1312,6 +1326,7 @@ static inline int esSSRegReserve(int np) {
     double *tmp = (double*) rxMemRealloc(fixed, _esSSdFAll,
                                          (size_t)ES_SS_NREG * (np > 0 ? np : 1) * sizeof(double));
     if (tmp == NULL) return 0;
+    (void)&_esSSdFAllOwner; // registers the thread-exit free
     _esSSdFAll = tmp;
     _esSSdFAllN = np;
     _esSSRegN = 0;
@@ -1325,15 +1340,20 @@ static inline int esSSRegReserve(int np) {
   return 1;
 }
 
-// Fill dFr with the cmt row of dF/dp (zero without dF); 0 on failure.
-static inline int esSSFilldF(int id, int cmt, double xout, double *yp, double *dFr) {
+// Fill dFr with the cmt row of dF/dp (zero without dF) read at time tF; 0 on failure.
+static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                             double *yp, double *dFr) {
   int ns = _rxEsNState, np = _rxEsNParam;
   for (int p = 0; p < np; p++) dFr[p] = 0.0;
   if (dF == NULL || cmt >= ns || np <= 0) return 1;
   double *fb = (double*) rxMemCalloc(fixed, (size_t)ns * np, sizeof(double));
   if (fb == NULL) return 0;
-  dF(id, xout, yp, fb);
+  {
+    ssFAtLag atLag(ind);
+    dF(id, tF, yp, fb);
+  }
   for (int p = 0; p < np; p++) dFr[p] = fb[cmt * np + p];
+  esSSRecordDF(ind, id, cmt, tF, yp, dFr, 0);
   free(fb);
   return 1;
 }
@@ -1350,8 +1370,10 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   if (!esSSRegReserve(np)) return;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
-  if (!esSSFilldF(id, cmt, xout, yp, _esSSdFAll + k * np)) return;
-  double f = getAmt(ind, id, cmt, 1.0, xout, yp);
+  // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
+  double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
+  double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
   r->ddurCmt = whI == EVIDF_INF_DUR ? cmt : -1;
@@ -4375,9 +4397,21 @@ static inline int ssRawPos(rx_solving_options_ind *ind, int raw) {
   for (int p = 0; p < ind->n_all_times; ++p) if (ind->ix[p] == raw) return p;
   return -1;
 }
-// whether stop record offRaw closes at the lead's stop tOff0 (to within rounding); a copy over the source's window, ii <= -2, comes
-// only from a split and closes with the source, so its stop (not resolved yet) always matches
-static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw, double tOff0) {
+// dose k has the lead's kind, time, ii and amount: sets its compartment c2
+static inline bool ssInfCompDoseMatches(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
+                                        double amt0, int &c2) {
+  int raw = ind->idose[k], ev = getEvid(ind, raw);
+  if (isObs(ev) || !isDose(ev)) return false;
+  int w2, w1002, wI2, w02;
+  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
+  return !(wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi || getDose(ind, raw) != amt0);
+}
+// the stop offRaw closes compartment c2's window of kind wI at tOff0 (to within rounding)
+static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw, int c2, int wI, double tOff0) {
+  int wo, co, wo100, wIo, wo0;
+  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
+  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
+  // (a copy over the source's window, ii <= -2, comes only from a split and closes with the source; its stop is not resolved yet)
   if (rxIiFOnly(getIi(ind, offRaw))) return true;
   double tOff = getAllTimes(ind, offRaw);
   return !(fabs(tOff - tOff0) > 1e-10 * (fabs(tOff0) > 1.0 ? fabs(tOff0) : 1.0));
@@ -4386,15 +4420,10 @@ static inline bool ssInfCompStopMatches(rx_solving_options_ind *ind, int offRaw,
 // window to within rounding, so an unrelated infusion at the same time is not taken in): fills rec, returns false otherwise
 static inline bool ssInfCompMember(rx_solving_options_ind *ind, int k, int wI, int w0, double t0, double curIi,
                                    double amt0, double tOff0, ssInfCompRec &rec) {
-  int raw = ind->idose[k], ev = getEvid(ind, raw);
-  if (isObs(ev) || !isDose(ev)) return false;
-  int w2, c2, w1002, wI2, w02;
-  getWh(ev, &w2, &c2, &w1002, &wI2, &w02);
-  if (wI2 != wI || w02 != w0 || getAllTimes(ind, raw) != t0 || getIiNumber(ind, k) != curIi || getDose(ind, raw) != amt0) return false;
-  int offRaw = ind->idose[k + 1], wo, co, wo100, wIo, wo0;
-  getWh(getEvid(ind, offRaw), &wo, &co, &wo100, &wIo, &wo0);
-  if (co != c2 || wIo != (wI == EVIDF_MODEL_RATE_ON ? EVIDF_MODEL_RATE_OFF : EVIDF_MODEL_DUR_OFF)) return false;
-  if (!ssInfCompStopMatches(ind, offRaw, tOff0)) return false;
+  int c2;
+  if (!ssInfCompDoseMatches(ind, k, wI, w0, t0, curIi, amt0, c2)) return false;
+  int raw = ind->idose[k], offRaw = ind->idose[k + 1];
+  if (!ssInfCompStopMatches(ind, offRaw, c2, wI, tOff0)) return false;
   int pos = ssRawPos(ind, raw), offPos = ssRawPos(ind, offRaw);
   if (pos < 0 || offPos < 0) return false;
   rec = ssInfCompRec{pos, k, offPos, k + 1, c2, getDose(ind, offRaw), rxIiNetZero(getIi(ind, offRaw))};
@@ -4435,6 +4464,7 @@ static inline void ssInfCompApply(bool on, int *neq, int *BadDose, double *Infus
 // the infused amount back, as the translated stop record does)
 static inline void ssInfPushStop(double time, double rateOff, int cmt0, bool netZero, int adjEvid, rx_solving_options_ind *ind) {
   if (!netZero) { pushDosingEvent(time, rateOff, adjEvid, ind); return; }
+  rxSsNzStopRemember(ind, time, cmt0, ind->curDoseS[cmt0]);
   int c1 = cmt0 + 1;
   int ev = (c1 / 100) * 100000 + EVIDF_MODEL_RATE_OFF * 10000 + (c1 % 100) * 100 + EVID0_RATEADJ;
   pushDosingEvent(time, rateOff, ev, ind);
@@ -5478,8 +5508,36 @@ static void handleSSDelay(int *neq,
 // (rxode2#1568), also when f() reads t or a covariate
 static inline void ssInfDurRates(rx_solving_options_ind *ind, int infB, int infE,
                                  double *yp, double *rateOn, double *rateOff) {
-  *rateOn = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp);
-  *rateOff = getAmtAtRecord(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp);
+  ssFAtLag atLag(ind);
+  *rateOn = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infB]), yp, ind->ssFOff);
+  *rateOff = getAmtAtRecordShift(ind, ind->idose[infB], getDose(ind, ind->idose[infE]), yp, ind->ssFOff);
+}
+
+// Names the stop record the start of a lagged steady-state infusion files its rate
+// under (ind->infDurOnKey, see pushInfDurOn()) for the rest of handleSS(), and
+// the lag its f() is read later than the dose record (ind->ssFOff), as for a
+// lagged dose outside steady state
+struct infDurOnKeyScope {
+  rx_solving_options_ind *ind;
+  infDurOnKeyScope(rx_solving_options_ind *i, bool lagged, int stopIdx) : ind(i) {
+    ind->infDurOnKey = (lagged && ind->whI == EVIDF_INF_DUR && stopIdx < ind->n_all_times) ?
+      ind->ix[stopIdx] + 1 : 0;
+    ind->ssFOff = 0.0;
+  }
+  // the lag is known: read f() at the lagged start, also for the rates of the extra doses
+  void lag(double lagTime, int infB, int infE, double *yp, double *rateOn, double *rateOff);
+  ~infDurOnKeyScope() {
+    ind->infDurOnKey = 0;
+    ind->ssFOff = 0.0;
+  }
+};
+
+void infDurOnKeyScope::lag(double lagTime, int infB, int infE, double *yp,
+                           double *rateOn, double *rateOff) {
+  // doseAtRecord reads f() at the dose record itself: no lag is added to its time
+  if (ind->infDurOnKey <= 0 || doseAtRecord(ind)) return;
+  ind->ssFOff = lagTime;
+  ssInfDurRates(ind, infB, infE, yp, rateOn, rateOff);
 }
 
 // The rates of a steady-state infusion from dose infB to infE; returns the F
@@ -5876,6 +5934,9 @@ void handleSS(int *neq,
       }
     }
     // REprintf("rateOn: %f rateOff: %f; dur: %f dur2: %f\n", rateOn, rateOff, dur, dur2);
+    // the lagged part starts at the trigger record, which has no mate (its evid
+    // differs from its stop's): its starts file their rate under the stop handled
+    infDurOnKeyScope durKey(ind, isSsLag, ei);
     double startTimeD = 0.0;
     double curLagExtra = 0.0;
     int overIi = 0, regEvid = 0, extraEvid = 0;
@@ -5894,6 +5955,7 @@ void handleSS(int *neq,
       ind->wh0 = wh0;
       overIi = floor(curLagExtra/curIi);
       curLagExtra = curLagExtra - overIi*curIi;
+      durKey.lag(curLagExtra + overIi*curIi, infBixds2, infEixds, yp, &rateOn, &rateOff);
     }
     // First Reset
     cancelRunningInfusionStops(ind, rx, op, *i, neq[0], -1);
