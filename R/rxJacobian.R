@@ -629,7 +629,7 @@ rxExpandGrid <- function(x, y, type = 0L) {
     for (.i in seq_len(nrow(.grd))) {
       .x <- .grd[.i, ]
       .se[.i] <- as.character(eval(parse(text = .x[["line"]])))
-      if (exists(.x[["s0"]], envir = model)) {
+      if (exists(.x[["s0"]], envir = model, inherits = FALSE)) {
         .l <- eval(parse(text = .x[["s0D"]]))
         if (paste(.l) != "0") .s0se[.i] <- as.character(.l)
       }
@@ -844,8 +844,8 @@ rxExpandGrid <- function(x, y, type = 0L) {
 }
 
 .rxFixR <- function(.newmod, addProp) {
-  if (!exists("..fixR", envir = .newmod)) {
-    if (exists("rx_r_", envir = .newmod)) {
+  if (!exists("..fixR", envir = .newmod, inherits = FALSE)) {
+    if (exists("rx_r_", envir = .newmod, inherits = FALSE)) {
       ## Breaks focei for non-trivial examples
       ## if (!.rxErrEnv$hasAdd) {
       ##   ## Convert abs() to abs1()

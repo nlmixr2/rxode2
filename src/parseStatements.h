@@ -77,7 +77,8 @@ static inline int handleRemainingAssignments(nodeInfo ni, char *name, int i, D_P
       tb.dprop[tb.id] += prop0;
     }
     new_or_ith(v);
-    if (tb.lh[tb.ix] == isLHSstr || tb.lh[tb.ix] == isSuppressedLHSstr) {
+    // tb.ix < 0: a reserved name, already refused by add_de()
+    if (tb.ix >= 0 && (tb.lh[tb.ix] == isLHSstr || tb.lh[tb.ix] == isSuppressedLHSstr)) {
       sPrint(&_gbuf,"cannot have initial conditions for string variable '%s'",v);
       updateSyntaxCol();
       trans_syntax_error_report_fn(_gbuf.s);

@@ -68,6 +68,35 @@ rxTest({
     }
   })
 
+  test_that("addMetabolite apportions the elimination of a two-compartment parent", {
+    res2 <- addMetabolite(readModelDb("PK_2cmt_des")())
+    .lines <- vapply(res2$lstExpr, function(l) deparse1(l), character(1), USE.NAMES = FALSE)
+    expect_true(any(grepl("d/dt(metab) <- fm * (cl/vc) * central", .lines, fixed = TRUE)))
+    # the peripheral compartment is not an elimination route: the flux
+    # stays on the central compartment
+    expect_false(any(grepl("d/dt(metab) <- .*peripheral1", .lines)))
+
+    e <- rxode2::et(time = 0, amt = 100, cmt = "depot") |>
+      rxode2::et(c(1, 4, 24, 96))
+    s <- as.data.frame(rxode2::rxSolve(
+      res2,
+      e,
+      params = c(
+        lka = log(1.2),
+        lcl = log(1),
+        lvc = log(10),
+        lvp = log(20),
+        lq = log(2),
+        lclm = log(1e-8),
+        lvmc = log(1),
+        logitfm = logit(0.6),
+        propSd = 0.5
+      )
+    ))
+    .lost <- 100 - s$depot - s$central - s$peripheral1
+    expect_equal(s$metab, 0.6 * .lost, tolerance = 1e-4)
+  })
+
   test_that("removeMetabolite restores the parent model", {
     .plain <- rxode2::rxode2(res0)
     .restored <- res0 |> addMetabolite() |> removeMetabolite()
