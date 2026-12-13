@@ -2112,11 +2112,26 @@ static inline void _esEv3Bolus(int id, double xout, double *yp, double *y0, doub
 // is the time f() was read for this window (the data kinds read it once, at
 // the start).  The q derivatives of first order come from the p tables through the calcSens2
 // -> calcSens index map.
-// Lagged start of the data-duration infusion the current stop record ends
-// (xout minus its raw duration), where its start read f(); xout when unpaired.
+// Whether the data-duration infusion record being handled reads f() at its dose
+// record (doseAtRecord, an ordinary dose: getInfusionDurAmt())
+static inline int _esInfDurAtRec(rx_solving_options_ind *ind) {
+  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
+  return ind->idx >= 0 && ind->infDurOnKey <= 0 && rx->doseAtRecord;
+}
+
+// The time f() of a data-duration infusion's window is read at, its start: the
+// dose record's data time with doseAtRecord, else the lagged start xout
+static inline double _esInfDurStartF(rx_solving_options_ind *ind, double xout) {
+  return _esInfDurAtRec(ind) ? _esRecTime(ind, xout) : xout;
+}
+
+// Where the start of the data-duration infusion the current stop record ends read
+// f(): its lagged start (xout minus its raw duration), or with doseAtRecord its dose
+// record's data time; xout when unpaired.
 static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
   ind->esFIdx = 0;
   if (!_esOn() || _rxEsNParam2 <= 0 || ind->idx < 0) return xout;
+  int atRec = _esInfDurAtRec(ind);
   int rec = ind->ix[ind->idx], st = -1, en = -1;
   double amt = getDose(ind, rec);
   rx_solve *rx = (ind->rx ? ind->rx : &rx_global);
@@ -2130,6 +2145,7 @@ static inline double _esInfDurStart(rx_solving_options_ind *ind, double xout) {
       break;
     }
   }
+  if (atRec) return getAllTimes(ind, ind->idose[st]);
   return xout - (getAllTimes(ind, ind->idose[en]) - getAllTimes(ind, ind->idose[st]));
 }
 
@@ -2219,30 +2235,13 @@ static inline void esSsLagFTime(rx_solving_options_ind *ind, int id, int cmt, do
   if (esFMovesWithTime(ind, id, cmt, t + ind->ssFOff, yp)) rxErrSetExt(ind, rxExtErrEsSsLagF);
 }
 
-// An ordinary data-duration infusion with doseAtRecord reads f() at its record (time
-// tRec), but the lag still moves the infusion window: second and higher orders do not
-// carry that when f() reads t or a covariate that differs at the lagged time tLag, so
-// refuse them.
-static inline void esRecFTime(rx_solving_options_ind *ind, int id, int cmt, double tRec,
-                              double tLag, double *yp) {
-  if (!_rxEsActive || _rxEsNParam2 <= 0 || dLagEs == NULL) return;
-  int save = ind->recCovPos;
-  ind->recCovPos = ind->idx + 1;
-  double fRec = getAmt(ind, id, cmt, 1.0, tRec, yp);
-  ind->recCovPos = save;
-  if (fRec != getAmt(ind, id, cmt, 1.0, tLag, yp) || esFMovesWithTime(ind, id, cmt, tLag, yp)) {
-    rxErrSetExt(ind, rxExtErrEsRecF);
-  }
-}
-
 // dF/dp (ns*np values, dF) of the start of an infusion with a duration from the data.  With
 // doseAtRecord f() is read at the dose's own record, its time and covariates; the lag adds
-// no f'(t) d(lag)/dp part to its time (esSSRecordDF), and second order is refused when f()
-// differs at the lagged time (esRecFTime).
+// no f'(t) d(lag)/dp part to its time (esSSRecordDF), nor at second and third order
+// (_esInfDurStartF()).
 static inline void esInfDurStartDF(rx_solving_options_ind *ind, int id, int cmt, double xout,
                                    double *yp, double *dFb, int np) {
-  rx_solve *rx = ind->rx ? ind->rx : &rx_global;
-  int atRec = ind->idx >= 0 && ind->infDurOnKey <= 0 && rx->doseAtRecord;
+  int atRec = _esInfDurAtRec(ind);
   int recSave = ind->recCovPos;
   if (atRec) ind->recCovPos = ind->idx + 1;
   double tF = atRec ? _esRecTime(ind, xout) : xout + ind->ssFOff;
@@ -2253,7 +2252,6 @@ static inline void esInfDurStartDF(rx_solving_options_ind *ind, int id, int cmt,
   esSsLagFTime(ind, id, cmt, xout, yp);
   esSSRecordDF(ind, id, cmt, tF, yp, dFb + cmt * np, atRec);
   ind->recCovPos = recSave;
-  if (atRec) esRecFTime(ind, id, cmt, tF, xout, yp);
 }
 
 static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, double R,
@@ -3452,7 +3450,7 @@ static inline int handle_evid(int evid, int neq,
         // second order at the switch (alag, and f() scaling the rate)
         _esWindow2(id, xout, yp, InfusionRate, cmt, neq, _ES_WIN_DDUR, tmp < 0.0,
                    fabs(tmp), fabs(_esRawD), 0.0, _esDydtPreB,
-                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : xout, ind);
+                   (tmp < 0.0) ? _esInfDurStart(ind, xout) : _esInfDurStartF(ind, xout), ind);
         ind->esFIdx = 0;
         if (_esDydtPreB != NULL) free(_esDydtPreB);
       }

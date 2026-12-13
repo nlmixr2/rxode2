@@ -405,16 +405,13 @@ d/dt(central) = exp(lka)*depot - exp(lcl-lv)*central"
       }
     }
   })
-  test_that("doseAtRecord: second order of that infusion is refused, never wrong", {
+  test_that("doseAtRecord: second and third order of that infusion read f() at the record", {
     for (.f in .fAt) {
       .x <- paste0("\nf(depot) = ", .f, "\nalag(depot) = exp(tl)")
-      .o <- character()
-      .w <- capture_warnings(
-        .o <- capture.output(
-          expect_error(.err(.x, .p, c("tf", "tl"), .evDur(), "linear", 2, doseAtRecord = TRUE), "could not solve")
-        )
-      )
-      expect_true(any(grepl("doseAtRecord = TRUE", c(.w, .o), fixed = TRUE)))
+      for (.e in list(.evDur(), .evDur(2, 7))) {
+        expect_lt(.err(.x, .p, c("tf", "b", "tl"), .e, "linear", 2, doseAtRecord = TRUE), 1e-6, label = .f)
+      }
+      expect_lt(.err(.x, .p, c("tf", "tl"), .evDur(), "linear", 3, doseAtRecord = TRUE), 1e-4, label = .f)
     }
   })
   # the ODE reads a covariate: at the stop of a modeled dur() infusion a nocb
