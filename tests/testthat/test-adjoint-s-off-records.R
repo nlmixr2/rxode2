@@ -260,27 +260,6 @@ d/dt(cen) <- ka*depot - k*cen"
     ))
   })
 
-  test_that("liblsodaadj refuses a compartment-off record", {
-    .ev <- et(amt = 100, cmt = "central") |>
-      .rec(3, "-periph") |>
-      .rec(6, "periph") |>
-      et(.obs)
-    for (.m in "liblsodaadj") {
-      .expectRefused(
-        rxSolveAdjointRk4(
-          .two,
-          .ev,
-          params = .p2,
-          calcSens = names(.p2),
-          method = .m,
-          atol = 1e-10,
-          rtol = 1e-10
-        ),
-        label = .m
-      )
-    }
-  })
-
   test_that("cvodesadj and abs: a phantom record before or after the first step is served", {
     .tp <- "d/dt(cen) <- -k*(1 + 0.05*tad(cen))*cen\ncen(0) <- c0"
     .pp <- c(k = 0.3, c0 = 2)

@@ -52,7 +52,7 @@ rxTest({
     )
   }
   # every parameter column against the central differences, on data that really activates the modifier
-  .check <- function(S, ev, tol = 1e-6, active = NULL) {
+  .check <- function(S, ev, tol = 1e-6, active = NULL, method = "liblsodaadj") {
     .ev <- as.data.frame(ev)
     .ev$id <- 1L
     obs <- .ev$time[.ev$evid == 0]
@@ -64,14 +64,14 @@ rxTest({
       .ev,
       NULL,
       S$x$np,
-      method = "liblsodaadj",
+      method = method,
       atol = 1e-10,
       rtol = 1e-10,
       ssAtol = 1e-10,
       ssRtol = 1e-10,
       maxSS = 100000L,
       passes = list(list(list(.cv))),
-      jac = S$jl
+      jac = if (identical(method, "liblsodaadj")) S$jl else NULL
     ))
     expect_equal(as.integer(.r$ok), 1L)
     .g <- as.numeric(.r$grad[[1]][[1]])
@@ -103,6 +103,19 @@ rxTest({
         et(time = 5, amt = 320, cmt = "depot", ii = 24, ss = 1) |>
         et(c(2.2, 6.3, 7.4, 9.2, 12.3, 20.1, 29.4))
     )
+  })
+
+  test_that("the one-step methods: a lagged ss bolus at the window start, later, and with a lag over ii", {
+    .S <- .SL(0.9)
+    .check(.S, et(amt = 320, cmt = "depot", ii = 24, ss = 1) |> et(.obs), active = "tlag", method = "dop853s")
+    .check(
+      .S,
+      et(amt = 100, cmt = "depot") |>
+        et(time = 5, amt = 320, cmt = "depot", ii = 24, ss = 1) |>
+        et(c(2.2, 6.3, 7.4, 9.2, 12.3, 20.1, 29.4)),
+      method = "dop853s"
+    )
+    .check(.SL(30.5), et(amt = 320, cmt = "depot", ii = 24, ss = 1) |> et(.obs), active = "tlag", method = "dop853s")
   })
 
   test_that("a lag longer than the dosing interval", {
