@@ -240,3 +240,15 @@ static inline int new_or_ith(const char *s) {
   }
   return 1;
 }
+
+// Can `name` be a compartment?  A reserved name, or one that new_or_ith()
+// rejects without a symbol slot (id, evid, ...), would make add_de() write
+// outside the symbol tables, so it is refused.
+static inline int cmtNameOk(const char *name) {
+  int reserved = isReservedName(name);
+  if (!reserved && (new_or_ith(name) || tb.ix >= 0)) return 1;
+  updateSyntaxCol();
+  sPrint(&_gbuf, "'%s' is a reserved variable and cannot be a compartment", name);
+  trans_syntax_error_report_fn0(_gbuf.s);
+  return 0;
+}
