@@ -113,6 +113,16 @@ rxTest({
       )
     )
     expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
+    # third order, f() whose first and second derivatives vanish at these parameters
+    .q <- .p
+    .q["tf"] <- 0
+    .m3 <- rxode2(paste0("f(depot) <- 1 + tf^3", .body), calcSens = .cs, calcSens2 = .cs, calcSens3 = .cs)
+    .w <- capture_warnings(
+      .o <- capture.output(
+        expect_error(.sv(.m3, .ev(1, 6, 6), .q), "could not solve")
+      )
+    )
+    expect_true(any(grepl("equal to its interval (ii)", c(.w, .o), fixed = TRUE)))
   })
   test_that("second order of a data duration equal to the interval: solved when the dosed f() reads no parameter", {
     # only another compartment's f() reads tf

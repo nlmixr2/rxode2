@@ -1379,22 +1379,30 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   _esSSRegN++;
 }
 
-// Whether f() of cmt has a nonzero first (dFr, np values) or second derivative at tF.
-static inline int esSSFullIiFMoves(rx_solving_options_ind *ind, int id, int cmt, double tF,
-                                   double *yp, const double *dFr) {
-  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2;
-  for (int p = 0; p < np; p++) if (dFr[p] != 0.0) return 1;
-  if (d2FEs == NULL) return 0;
-  double *b = (double*) rxMemCalloc(fixed, (size_t)ns * np * np2, sizeof(double));
+// Whether the cmt row (n values from off) of the derivative table fn, read at tF, is nonzero.
+static inline int esSSFullIiRowMoves(rx_solving_options_ind *ind, t_dF fn, size_t size,
+                                     size_t off, int n, int id, double tF, double *yp) {
+  if (fn == NULL || n <= 0) return 0;
+  double *b = (double*) rxMemCalloc(fixed, size, sizeof(double));
   if (b == NULL) return 1;
   {
     ssFAtLag atLag(ind);
-    d2FEs(id, tF, yp, b);
+    fn(id, tF, yp, b);
   }
   int ret = 0;
-  for (int k = 0; k < np * np2 && !ret; k++) ret = b[cmt * np * np2 + k] != 0.0;
+  for (int k = 0; k < n && !ret; k++) ret = b[off + k] != 0.0;
   free(b);
   return ret;
+}
+
+// Whether f() of cmt has a nonzero first (dFr, np values), second or third derivative at tF.
+static inline int esSSFullIiFMoves(rx_solving_options_ind *ind, int id, int cmt, double tF,
+                                   double *yp, const double *dFr) {
+  int ns = _rxEsNState, np = _rxEsNParam, np2 = _rxEsNParam2, n3 = _rxEsNParam3;
+  for (int p = 0; p < np; p++) if (dFr[p] != 0.0) return 1;
+  size_t n12 = (size_t)np * np2;
+  return esSSFullIiRowMoves(ind, d2FEs, (size_t)ns * n12, cmt * n12, (int)n12, id, tF, yp) ||
+    esSSFullIiRowMoves(ind, d3FEs, _esEv3Size(ns, np, n3), (size_t)cmt * n3, n3, id, tF, yp);
 }
 
 // A steady-state data-duration infusion whose duration equals its interval runs as a
