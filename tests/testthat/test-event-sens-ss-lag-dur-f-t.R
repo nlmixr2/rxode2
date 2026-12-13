@@ -98,20 +98,22 @@ rxTest({
     .m1 <- list(t = .mod(.fs[["t"]], 1), cov = .mod(.fs[["cov"]], 1))
     .q <- .p
     .q["lg"] <- 0
+    # ss = 0: a bolus and a data-duration infusion outside steady state
+    .cs <- list(c(0, 0), c(0, 2), c(1, 2), c(1, 8), c(2, 2), c(2, 8))
     for (.f in names(.fs)) {
-      for (.ss in 1:2) {
-        for (.dur in c(2, 8)) {
-          .e <- .ev(.ss, 6, .dur)
-          .c0 <- .sv(.m[[.f]], .e, .q)$central
-          .d <- function(h) {
-            .a <- .q
-            .a["lg"] <- h
-            (.sv(.m[[.f]], .e, .a)$central - .c0) / h
-          }
-          .r <- 2 * .d(5e-5) - .d(1e-4)
-          .s <- .sv(.m1[[.f]], .e, .q)$rx__sens_central_BY_lg__
-          expect_lt(max(abs(.s - .r)) / max(abs(.r)), 1e-6, label = paste(.f, "ss", .ss, "dur", .dur))
+      for (.c in .cs) {
+        .ss <- .c[1]
+        .dur <- .c[2]
+        .e <- .ev(.ss, 6, .dur)
+        .c0 <- .sv(.m[[.f]], .e, .q)$central
+        .d <- function(h) {
+          .a <- .q
+          .a["lg"] <- h
+          (.sv(.m[[.f]], .e, .a)$central - .c0) / h
         }
+        .r <- 2 * .d(5e-5) - .d(1e-4)
+        .s <- .sv(.m1[[.f]], .e, .q)$rx__sens_central_BY_lg__
+        expect_lt(max(abs(.s - .r)) / max(abs(.r)), 1e-6, label = paste(.f, "ss", .ss, "dur", .dur))
       }
     }
   })
