@@ -1349,21 +1349,22 @@ static inline int esSSFilldF(rx_solving_options_ind *ind, int id, int cmt, doubl
   return 1;
 }
 
-static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
-                             int extraN0, double dur, double t0, double xout,
-                             double *yp) {
-  if (!_esOn()) return;
+// Returns the index it registered the dose at, -1 when it registered none.
+static inline int armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
+                            int extraN0, double dur, double t0, double xout,
+                            double *yp) {
+  if (!_esOn()) return -1;
   int wh, cmt, wh100, whI, wh0;
   getWh(getEvid(ind, ind->idose[infBixds]), &wh, &cmt, &wh100, &whI, &wh0);
   int n = esSSCountOffs(ind, cmt, extraN0);
-  if (n == 0) return;
+  if (n == 0) return -1;
   int np = _rxEsNParam;
-  if (!esSSRegReserve(np)) return;
+  if (!esSSRegReserve(np)) return -1;
   int k = _esSSRegN;
   esSSReg *r = &_esSSReg[k];
   // f() of a lagged data-duration infusion is read at its lagged start (ind->ssFOff)
   double tF = ind->ssFOff != 0.0 ? t0 + ind->ssFOff : xout;
-  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return;
+  if (!esSSFilldF(ind, id, cmt, tF, yp, _esSSdFAll + k * np)) return -1;
   double f = getAmt(ind, id, cmt, 1.0, tF, yp);
   r->durCmt = whI == EVIDF_MODEL_DUR_ON ? cmt : -1;
   r->rateCmt = whI == EVIDF_MODEL_RATE_ON ? cmt : -1;
@@ -1377,6 +1378,7 @@ static inline void armSSOffs(rx_solving_options_ind *ind, int id, int infBixds,
   r->fdur = f != 0.0 ? dur / f : 0.0;
   r->ft0 = t0;
   _esSSRegN++;
+  return k;
 }
 
 // Whether the cmt row (n values from off) of the derivative table fn, read at tF, is nonzero.
@@ -1437,13 +1439,16 @@ struct esSSFullIiBuf {
 };
 
 // Arm the pushed stop of that infusion so it removes the same forcing: the
-// registered row and F are the ones esSSFullIiForceOn() added.
+// registered row and F are the ones esSSFullIiForceOn() added.  A stop that cannot
+// be armed would leave the forcing on, so the subject fails instead.
 static inline void esSSFullIiArm(rx_solving_options_ind *ind, int id, int infBixds, int extraN0,
                                  double dur, double t0, double xout, double *yp, double f,
                                  const double *dFr) {
-  int k = _esSSRegN;
-  armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
-  if (_esSSRegN != k + 1) return;
+  int k = armSSOffs(ind, id, infBixds, extraN0, dur, t0, xout, yp);
+  if (k < 0) {
+    rxSolverFail(ind);
+    return;
+  }
   _esSSReg[k].f = f;
   memcpy(_esSSdFAll + k * _rxEsNParam, dFr, _rxEsNParam * sizeof(double));
 }
