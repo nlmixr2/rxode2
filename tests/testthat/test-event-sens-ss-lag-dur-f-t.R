@@ -120,13 +120,18 @@ rxTest({
   test_that("a lag of 0: second order is refused as for a nonzero lag", {
     .q <- .p
     .q["lg"] <- 0
-    .o <- character()
-    .w <- capture_warnings(
-      .o <- capture.output(
-        expect_error(.sv(.mod(.fs[["cov"]], 2), .ev(1, 6, 2), .q), "could not solve")
-      )
-    )
-    expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+    for (.f in .fs) {
+      .m2 <- .mod(.f, 2)
+      for (.ss in 1:2) {
+        .o <- character()
+        .w <- capture_warnings(
+          .o <- capture.output(
+            expect_error(.sv(.m2, .ev(.ss, 6, 2), .q), "could not solve")
+          )
+        )
+        expect_true(any(grepl("steady-state infusion with a duration from the data", c(.w, .o), fixed = TRUE)))
+      }
+    }
   })
   test_that("doseAtRecord = TRUE reads f() at the dose record: the lag adds nothing to its time", {
     expect_lt(.err(.fs[["t"]], 1, .cases[[1]], doseAtRecord = TRUE), 1e-7)
