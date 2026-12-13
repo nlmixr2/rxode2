@@ -1,10 +1,9 @@
 rxTest({
   withr::local_options(rxode2.useLinCmt = FALSE)
 
-  # Several ss = 2 (superposition) doses of one subject.  One steady-state record serves every ss = 2 dose of the same
-  # regimen; a dose of another regimen (interval, amount, compartment, rate or duration, lag) needs its own, and the
-  # liblsoda adjoint declines the subject (NaN columns, one warning: the caller takes the forward gradient) instead of
-  # returning the first regimen's gradient.
+  # Several ss = 2 (superposition) doses of one subject: every dose of another regimen (interval, amount, compartment,
+  # rate or duration, lag) has its own steady-state record, the same regimen again shares one.  A later ss = 1 dose of
+  # another regimen next to an ss = 2 dose is declined (NaN columns, one warning: the caller takes the forward gradient).
   .txt <- "d/dt(depot) <- -ka*depot\nd/dt(center) <- ka*depot - k*center"
   .p <- c(ka = 1.2, k = 0.2)
   .obs <- c(2.2, 5.3, 7.4, 9.2, 12.3, 20.1, 30, 40, 55)
@@ -38,48 +37,127 @@ rxTest({
   }
   .err <- function(a, fd) max(sapply(names(fd), function(c) max(abs(a[[c]] - fd[[c]])) / max(abs(fd[[c]]), 1)))
 
-  .same <- list(
-    one = .s2(.b(), 100, 24, 6) |> et(.obs),
-    sameTwice = .s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs),
-    ss1Then2same = et(amt = 100, cmt = "depot", time = 6, ss = 1, ii = 24) |> .s2(100, 24, 18) |> et(.obs),
-    ss2Then1same = .s2(.b(), 100, 24, 6) |> et(amt = 100, cmt = "depot", time = 18, ss = 1, ii = 24) |> et(.obs),
-    sameInfusion = .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 25) |> et(.obs),
-    sameThree = .s2(.s2(.s2(.b(), 100, 24, 6), 100, 24, 14), 100, 24, 22) |> et(.obs)
+  .txtL <- paste0(.txt, "\nalag(depot) <- tl")
+  .pL <- c(.p, tl = 0.5)
+  .s1 <- function(e, a, i, t) e |> et(amt = a, cmt = "depot", time = t, ss = 1, ii = i)
+
+  .right <- list(
+    list(.txt, .p, "one", .s2(.b(), 100, 24, 6) |> et(.obs)),
+    list(.txt, .p, "same twice", .s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs)),
+    list(.txt, .p, "same three times", .s2(.s2(.s2(.b(), 100, 24, 6), 100, 24, 14), 100, 24, 22) |> et(.obs)),
+    list(.txt, .p, "interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs)),
+    list(.txt, .p, "amount", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18) |> et(.obs)),
+    list(.txt, .p, "interval and amount", .s2(.s2(.b(), 100, 24, 6), 70, 12, 18) |> et(.obs)),
+    list(.txt, .p, "compartment", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18, cmt = "center") |> et(.obs)),
+    list(.txt, .p, "bolus then infusion", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18, rate = 20) |> et(.obs)),
+    list(.txt, .p, "rate", .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 20) |> et(.obs)),
+    list(.txt, .p, "duration", .s2(.s2(.b(), 100, 24, 6, dur = 4), 100, 24, 18, dur = 3) |> et(.obs)),
+    list(.txt, .p, "three regimens", .s2(.s2(.s2(.b(), 100, 24, 6), 70, 12, 14), 40, 8, 22) |> et(.obs)),
+    list(.txt, .p, "A B A", .s2(.s2(.s2(.b(), 100, 24, 6), 70, 12, 14), 100, 24, 22) |> et(.obs)),
+    list(
+      .txt,
+      .p,
+      "after other doses",
+      .s2(et(.b(), amt = 20, cmt = "depot", time = 3), 100, 24, 6) |>
+        et(amt = 30, cmt = "depot", time = 12) |>
+        .s2(70, 12, 18) |>
+        et(.obs)
+    ),
+    list(.txt, .p, "ss = 1 then another ss = 2", .s1(.b(), 100, 24, 6) |> .s2(70, 12, 18) |> et(.obs)),
+    list(.txt, .p, "ss = 1 then the same ss = 2", .s1(.b(), 100, 24, 6) |> .s2(100, 24, 18) |> et(.obs)),
+    list(.txt, .p, "ss = 2 then the same ss = 1", .s2(.b(), 100, 24, 6) |> .s1(100, 24, 18) |> et(.obs)),
+    list(
+      .txt,
+      .p,
+      "ss = 1 and ss = 2 at one time",
+      et(amt = 100, cmt = "depot", time = 0, ss = 1, ii = 24) |> .s2(70, 12, 0) |> et(.obs)
+    ),
+    list(
+      .txt,
+      .p,
+      "ss = 2 and ss = 1 at one time",
+      et(amt = 70, cmt = "depot", time = 0, ss = 2, ii = 12) |> .s1(100, 24, 0) |> et(.obs)
+    ),
+    list(.txt, .p, "ss = 1 and ss = 2 at one later time", .s1(.b(), 100, 24, 6) |> .s2(70, 12, 6) |> et(.obs)),
+    list(
+      .txt,
+      .p,
+      "the same infusion twice",
+      .s2(.s2(.b(), 100, 24, 6, rate = 25), 100, 24, 18, rate = 25) |> et(.obs)
+    ),
+    list(.txtL, .pL, "lag, amount", .s2(.s2(.b(), 100, 24, 6), 70, 24, 18) |> et(.obs)),
+    list(.txtL, .pL, "lag, interval", .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs))
   )
-  for (.n in names(.same)) {
-    test_that(paste("one ss = 2 regimen, repeated:", .n), {
-      .fd <- .adjFd(.txt, .same[[.n]], .p)
-      .r <- .run(.txt, .same[[.n]], .p)
-      expect_false(any(grepl("declined", .r$warn)))
-      expect_lt(.err(.r$a, .fd), 1e-7)
+  for (.c in .right) {
+    local({
+      .c <- .c
+      test_that(paste("ss = 2 regimens, gradient against differences:", .c[[3]]), {
+        .fd <- .adjFd(.c[[1]], .c[[4]], .c[[2]])
+        .r <- .run(.c[[1]], .c[[4]], .c[[2]])
+        expect_false(any(grepl("declined", .r$warn)))
+        expect_lt(.err(.r$a, .fd), 1e-7)
+      })
     })
   }
 
-  .diff <- list(
-    ii = .s2(.s2(.b(), 100, 24, 6), 100, 12, 18) |> et(.obs),
-    amt = .s2(.s2(.b(), 100, 24, 6), 70, 24, 18) |> et(.obs),
-    cmt = .s2(.s2(.b(), 100, 24, 6), 70, 24, 18, cmt = "center") |> et(.obs),
-    infusion = .s2(.s2(.b(), 100, 24, 6), 70, 24, 18, rate = 20) |> et(.obs),
-    ss1Then2 = et(amt = 100, cmt = "depot", time = 6, ss = 1, ii = 24) |> .s2(70, 12, 18) |> et(.obs),
-    ss2Then1 = .s2(.b(), 100, 24, 6) |> et(amt = 70, cmt = "depot", time = 18, ss = 1, ii = 12) |> et(.obs),
-    three = .s2(.s2(.s2(.b(), 100, 24, 6), 70, 12, 14), 100, 24, 22) |> et(.obs)
+  .declined <- list(
+    list("ss = 2 then another ss = 1", .s2(.b(), 100, 24, 6) |> .s1(70, 12, 18) |> et(.obs))
   )
-  for (.n in names(.diff)) {
-    test_that(paste("ss = 2 doses of different regimens are declined:", .n), {
-      .r <- .run(.txt, .diff[[.n]], .p)
-      expect_true(any(grepl("different regimens", .r$warn)))
-      expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
+  for (.c in .declined) {
+    local({
+      .c <- .c
+      test_that(paste("an ss = 1 dose of another regimen next to an ss = 2 dose is declined:", .c[[1]]), {
+        .r <- .run(.txt, .c[[2]], .p)
+        expect_true(any(grepl("declined", .r$warn)))
+        expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
+      })
     })
   }
 
-  test_that("ss = 2 doses that differ only in their lag are declined", {
+  test_that("ss = 2 regimens: one and four threads give identical gradients", {
+    .ev <- do.call(
+      rbind,
+      lapply(1:4, function(i) {
+        .e <- .s2(.s2(.b(), 100, 24, 6), c(70, 60, 50, 40)[i], c(12, 24, 8, 12)[i], 18) |> et(.obs)
+        .d <- as.data.frame(.e)
+        .d$id <- i
+        .d
+      })
+    )
+    .g <- function(n) {
+      .m <- utils::capture.output(
+        .a <- rxSolveAdjointRk4(
+          .txt,
+          .ev,
+          params = .p,
+          calcSens = names(.p),
+          method = "liblsodaadj",
+          atol = 1e-10,
+          rtol = 1e-10,
+          ssAtol = 1e-13,
+          ssRtol = 1e-13,
+          maxSS = 50000,
+          cores = n
+        ),
+        type = "output"
+      )
+      .a
+    }
+    .a1 <- .g(1L)
+    .a4 <- .g(4L)
+    expect_identical(.a1, .a4)
+    expect_true(all(is.finite(unlist(.a1[grep("^rx__sens_", names(.a1))]))))
+  })
+
+  test_that("ss = 2 doses that differ only in their lag each have their own steady state", {
     # alag() reads a covariate at the dose's own record: the same dose, interval and compartment, another lag
-    .txtL <- paste0(.txt, "\nalag(depot) <- LG")
+    .txtLg <- paste0(.txt, "\nalag(depot) <- LG")
     .ev <- as.data.frame(.s2(.s2(.b(), 100, 24, 6), 100, 24, 18) |> et(.obs))
     .ev$LG <- ifelse(.ev$time < 18, 0.5, 1.5)
-    .r <- .run(.txtL, .ev, .p)
-    expect_true(any(grepl("different regimens", .r$warn)))
-    expect_true(all(is.na(unlist(.r$a[grep("^rx__sens_", names(.r$a))]))))
+    .fd <- .adjFd(.txtLg, .ev, .p)
+    .r <- .run(.txtLg, .ev, .p)
+    expect_false(any(grepl("declined", .r$warn)))
+    expect_lt(.err(.r$a, .fd), 1e-7)
   })
 
   # Several ss = 2 doses with different regimens: each adds its own regimen's
