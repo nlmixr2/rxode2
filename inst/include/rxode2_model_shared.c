@@ -25,7 +25,7 @@ _rxDoseTime_p _rxDoseTime=NULL;
 _rxLagTime_p _rxLagTime=NULL;
 _getParCov_p _getParCov=NULL;
 _rxCovSlopeP_p _rxCovSlopeP=NULL;
-_rxEsParAtDose_p _rxEsParAtDose=NULL;
+_rxUpdateAtLag_p _rxUpdateAtLag=NULL;
 _rxEsFAtRec_p _rxEsFAtRec=NULL;
 _setThreadInd_t _setThreadInd=NULL;
 _rxPushDose_t _rxPushDose=NULL;
@@ -659,7 +659,7 @@ void _assignFuns0(void) {
   _rxLagTime = (_rxLagTime_p) R_GetCCallable("rxode2","_rxLagTime");
   _getParCov = (_getParCov_p) R_GetCCallable("rxode2","_getParCov");
   _rxCovSlopeP = (_rxCovSlopeP_p) R_GetCCallable("rxode2","_rxCovSlopeP");
-  _rxEsParAtDose = (_rxEsParAtDose_p) R_GetCCallable("rxode2","_rxEsParAtDose");
+  _rxUpdateAtLag = (_rxUpdateAtLag_p) R_GetCCallable("rxode2","_rxUpdateAtLag");
   _rxEsFAtRec = (_rxEsFAtRec_p) R_GetCCallable("rxode2","_rxEsFAtRec");
   _setThreadInd = (_setThreadInd_t) R_GetCCallable("rxode2","_setThreadInd");
   _rxPushDose   = (_rxPushDose_t)   R_GetCCallable("rxode2","_rxPushDose");
