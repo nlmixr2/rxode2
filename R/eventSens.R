@@ -713,7 +713,7 @@
   )
   for (.c in map$lagCmt) {
     .symName <- paste0("rx_lag_", map$states[match(.c, map$stateCmt)], "_")
-    if (!exists(.symName, envir = .model)) {
+    if (!exists(.symName, envir = .model, inherits = FALSE)) {
       next
     }
     .sym <- get(.symName, envir = .model)
@@ -1240,7 +1240,7 @@
     states,
     function(.st) {
       .n <- paste0("rx__d_dt_", .st, "__")
-      if (!exists(.n, envir = model)) {
+      if (!exists(.n, envir = model, inherits = FALSE)) {
         return(FALSE)
       }
       !any(.rxEventSensFreeSyms(get(.n, envir = model)) %in% .t)
@@ -1436,8 +1436,8 @@
     .fn <- paste0("rx_f_", .nm, "_")
     .ln <- paste0("rx_lag_", .nm, "_")
     if (
-      exists(.fn, envir = model) &&
-        exists(.ln, envir = model) &&
+      exists(.fn, envir = model, inherits = FALSE) &&
+        exists(.ln, envir = model, inherits = FALSE) &&
         length(.rxEventSensFArriveSyms(get(.fn, envir = model), exclude)) > 0L
     ) {
       ## bind first: rxFromSE() captures its argument (NSE)
@@ -1540,7 +1540,7 @@
     for (.c in cmts) {
       .nm <- .cmtName(.c)
       .symName <- paste0("rx_", kind, "_", .nm, "_")
-      if (!exists(.symName, envir = .model)) {
+      if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
       .sym <- .symOf(.symName, .nm, kind)
@@ -1582,7 +1582,7 @@
     for (.c in cmts) {
       .nm <- .cmtName(.c)
       .symName <- paste0("rx_", kind, "_", .nm, "_")
-      if (!exists(.symName, envir = .model)) {
+      if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
       .sym <- .symOf(.symName, .nm, kind)
@@ -1616,7 +1616,7 @@
     for (.c in if (is.null(.slots3)) integer(0) else cmts) {
       .nm <- .cmtName(.c)
       .symName <- paste0("rx_", kind, "_", .nm, "_")
-      if (!exists(.symName, envir = .model)) {
+      if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
       .sym <- .symOf(.symName, .nm, kind)
@@ -1647,7 +1647,7 @@
     for (.c in cmts) {
       .nm <- .cmtName(.c)
       .symName <- paste0("rx_", kind, "_", .nm, "_")
-      if (!exists(.symName, envir = .model)) {
+      if (!exists(.symName, envir = .model, inherits = FALSE)) {
         next
       }
       .sym <- .symOf(.symName, .nm, kind)
@@ -1692,7 +1692,7 @@
       for (.kIdx in seq_along(.states)) {
         .kName <- .states[.kIdx]
         .fSymName <- paste0("rx__d_dt_", .kName, "__")
-        if (!exists(.fSymName, envir = .model)) {
+        if (!exists(.fSymName, envir = .model, inherits = FALSE)) {
           next
         }
         .fSym <- get(.fSymName, envir = .model)
@@ -1736,7 +1736,7 @@
     }
     for (.kIdx in seq_along(.states)) {
       .fSymName <- paste0("rx__d_dt_", .states[.kIdx], "__")
-      if (!exists(.fSymName, envir = .model)) {
+      if (!exists(.fSymName, envir = .model, inherits = FALSE)) {
         next
       }
       .fSym <- get(.fSymName, envir = .model)
@@ -1792,7 +1792,7 @@
     .skip <- c(.rxSEres(.states), "t")
     for (.kIdx in seq_along(.states)) {
       .fSymName <- paste0("rx__d_dt_", .states[.kIdx], "__")
-      if (!exists(.fSymName, envir = .model)) {
+      if (!exists(.fSymName, envir = .model, inherits = FALSE)) {
         next
       }
       .fSym <- get(.fSymName, envir = .model)
@@ -1817,7 +1817,7 @@
     .mp <- .mv$params
     .mpSE <- .rxSEres(gsub("^(THETA|ETA)\\[([0-9]+)\\]$", "\\1_\\2_", .mp))
     .fv <- unlist(lapply(paste0("rx__d_dt_", .states, "__"), function(.n) {
-      if (exists(.n, envir = .model)) .rxEventSensFreeSyms(get(.n, envir = .model))
+      if (exists(.n, envir = .model, inherits = FALSE)) .rxEventSensFreeSyms(get(.n, envir = .model))
     }))
     .keep <- !grepl("^(THETA|ETA)\\[[0-9]+\\]$", .mp)
     # an lhs that lag() keeps as a symbol, or its snapshot, may carry any covariate
@@ -2025,14 +2025,14 @@
     # the parameters the right-hand side reads (a covariate step at tau)
     for (.st in .states) {
       .fn <- paste0("rx__d_dt_", .st, "__")
-      if (exists(.fn, envir = model)) {
+      if (exists(.fn, envir = model, inherits = FALSE)) {
         .used <- unique(c(.used, .rxEventSensFreeSyms(get(.fn, envir = model))))
       }
     }
   } else {
     for (.j in seq_along(.states)) {
       .fn <- paste0("rx__d_dt_", .states[.j], "__")
-      if (!exists(.fn, envir = model)) {
+      if (!exists(.fn, envir = model, inherits = FALSE)) {
         stop(
           "event sensitivities: second order at a moving mtime() needs the symbolic right-hand side of '",
           .states[.j],
@@ -2141,7 +2141,7 @@
   }
   for (.st in states) {
     .fn <- paste0("rx__d_dt_", .st, "__")
-    if (!exists(.fn, envir = model)) {
+    if (!exists(.fn, envir = model, inherits = FALSE)) {
       next
     }
     .e <- tryCatch(str2lang(as.character(get(.fn, envir = model))), error = function(e) NULL)
