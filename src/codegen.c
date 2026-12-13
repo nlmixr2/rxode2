@@ -1153,6 +1153,14 @@ static void cgUseBegin(int show_ode) {
   if (!_cgKeepAll) _cgUse = use;
 }
 
+// The states of a matExp() model: its compartments less a cmt() of an assigned
+// variable (see mexpMarkStates()).  This is op->neq, the size the solver gives
+// the rate matrix and forcing vector.
+static inline int mexpNState(void) {
+  int n = 0;
+  for (int i = 0; i < tb.de.n; i++) n += tb.idu[i] == 1;
+  return n;
+}
 
 void codegen(int show_ode, const char *prefix, const char *libname, const char *pMd5, const char *libname2) {
   _pkLine = NULL;
@@ -1763,7 +1771,8 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_mexp && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", tb.de.n * tb.de.n);
+      int nState = mexpNState();
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _mat[_i] = 0.0;\n", nState * nState);
       for (j = 0; j < NV; j++) {
         char cmt1[100];
         char cmt2[100];
@@ -1775,12 +1784,12 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
             if (strcmp(tb.de.line[k], cmt2) == 0) idx2 = k;
           }
           if (idx1 != -1 && idx2 != -1) {
-            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, tb.de.n, idx2);
+            sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] += ", idx1, nState, idx2);
             doDot(&sbOut, tb.ss.line[j]);
             sAppendN(&sbOut, ";\n", 2);
 
             if (res != 2) {
-              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, tb.de.n, idx1);
+              sAppend(&sbOut, "  _mat[__DDT%d__ * %d + __DDT%d__] -= ", idx1, nState, idx1);
               doDot(&sbOut, tb.ss.line[j]);
               sAppendN(&sbOut, ";\n", 2);
             }
@@ -1789,7 +1798,7 @@ void codegen(int show_ode, const char *prefix, const char *libname, const char *
       }
       sAppendN(&sbOut,  "}\n", 2);
     } else if (show_ode == ode_indLinVec && tb.isMexp) {
-      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", tb.de.n);
+      sAppend(&sbOut, "\n  for (int _i = 0; _i < %d; _i++) _matf[_i] = _IR[_i];\n", mexpNState());
       for (j = 0; j < NV; j++) {
         if (strncmp(tb.ss.line[j], "rx_indLin_", 10) == 0) {
           const char *cmt = tb.ss.line[j] + 10;
