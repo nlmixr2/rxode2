@@ -18,15 +18,17 @@ rxTest({
         .ev <- et(amt = 100, cmt = "cent", rate = if (.kind == "rate") -1 else -2, ii = 12, ss = 1) |>
           et(c(0.5, 1, 2, 4, 8, 11, 13, 20, 26, 30))
         .n <- 8L
-        set.seed(1)
-        .p <- data.frame(
-          id = seq_len(.n),
-          tcl = -1 + rnorm(.n, 0, 0.2),
-          tv = 1.5 + rnorm(.n, 0, 0.2),
-          trate = log(40),
-          tdur = log(2.3),
-          eta.r = rnorm(.n, 0, 0.3),
-          eta.d = rnorm(.n, 0, 0.3)
+        .p <- withr::with_seed(
+          1,
+          data.frame(
+            id = seq_len(.n),
+            tcl = -1 + rnorm(.n, 0, 0.2),
+            tv = 1.5 + rnorm(.n, 0, 0.2),
+            trate = log(40),
+            tdur = log(2.3),
+            eta.r = rnorm(.n, 0, 0.3),
+            eta.d = rnorm(.n, 0, 0.3)
+          )
         )
         .e <- do.call(
           rbind,
