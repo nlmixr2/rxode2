@@ -413,6 +413,15 @@ static inline bool rxIntegratingToRecord(rx_solving_options_ind *ind) {
   return f == 1 || f == 2 || f == 9 || f == 10;
 }
 
+// Whether sorted record pos is the stop of a modeled rate()/dur() infusion:
+// its row has no covariate values of its own at the time the stop falls
+static inline bool rxModelStopRec(rx_solving_options_ind *ind, int pos) {
+  if (pos < 0 || pos >= ind->n_all_times) return false;
+  int raw = ind->ix[pos];
+  if (raw < 0 || raw >= ind->n_all_times_orig) return false;
+  return isEvidModeledRateStop(ind->evid[raw]) || isEvidModeledDurationStop(ind->evid[raw]);
+}
+
 // Which side of t a step covariate must be read from while the solver
 // integrates toward sorted record i: the interval (t[i-1], t[i]) has one value
 // of a locf or nocb covariate, but at its ends the lookup gives the value of
@@ -439,6 +448,22 @@ static inline int rxStepCovSide(double t, int is_locf, int i, rx_solving_options
   if (is_locf == 1 && isSameTimeOp(t, ti)) return -1;
   if (is_locf == 2 && isSameTimeOp(t, tp)) return 1;
   return 0;
+}
+
+// rxStepCovSide(), and +1 for a nocb covariate at the stop of a modeled
+// infusion: the interval that follows the stop has the value of the next record
+static inline int rxStepCovSideStop(double t, int is_locf, int i, rx_solving_options_ind *ind,
+                                    rx_solving_options *op) {
+  int side = rxStepCovSide(t, is_locf, i, ind, op);
+  if (side == 0 && is_locf == 2 && rxModelStopRec(ind, i) && rxIsNA(ind->ssTime) &&
+      isSameTimeOp(t, rxRecMatchTime(ind, i))) return 1;
+  return side;
+}
+
+// A pushed record has no covariate value of its own, nor (looking forward)
+// a modeled infusion's stop
+static inline bool rxNoOwnValueRec(rx_solving_options_ind *ind, int j, int side) {
+  return rxPushedRec(ind->ix, j, ind->n_all_times_orig) || (side > 0 && rxModelStopRec(ind, j));
 }
 
 // The time a midpoint covariate is read at while the solver integrates toward
@@ -953,7 +978,10 @@ static int rxParPtrIdxOut(rx_solving_options_ind *ind, rx_solving_options *op,
   // handle extra dose, and out of bounds idx values
   if (idx < 0 && ind->extraDoseN[0] > 0) {
     // extra dose time, find the closest index
-    double v = (ind->fns ? ind->fns->gettime(idxIn, ind) : getTime(idxIn, ind));
+    // an extra dose's time is already lagged: read it as stored (getTime() would
+    // evaluate alag() again, which calls back here and never ends, and has no
+    // start record for a pushed infusion stop)
+    double v = getAllTimes(ind, idxIn);
     int i, j, ij, n = ind->n_all_times;
     i = 0;
     j = n - 1;
@@ -1217,13 +1245,12 @@ static void _update_par_ptr(double tt, unsigned int id, rx_solve *rx, int idxIn,
           // integrating toward the record, a step covariate at an end of the
           // interval takes the value it has inside it
           double tc = rxMidStepCovTime(rxAdjStepCovTime(t, is_locf, ind, op), is_locf, idxSample, ind, op);
-          int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSide(tc, is_locf, idxSample, ind, op) : 0;
+          int side = (is_locf == 1 || is_locf == 2) ? rxStepCovSideStop(tc, is_locf, idxSample, ind, op) : 0;
           if (side != 0) {
             // a pushed record has no value of its own: take the nearest data
             // record on that side
             int j = side < 0 ? idxSample - 1 : idxSample;
-            while (j >= 0 && j < ind->n_all_times &&
-                   rxPushedRec(ind->ix, j, ind->n_all_times_orig)) j += side;
+            while (j >= 0 && j < ind->n_all_times && rxNoOwnValueRec(ind, j, side)) j += side;
             bool lagData = !rx->addlKeepsCov && (rx->needSort & needSortAlag);
             if (lagData || (j >= 0 && j < ind->n_all_times)) {
               // a lagged dose imputes on the data records' times (#1584), so
@@ -1424,18 +1451,26 @@ extern "C" void _rxEsFAtRec(unsigned int id, rx_solve *rx, int raw) {
   ind->recCovPos = oRec;
 }
 
-// The parameters as getLag() reads alag() (at the dose record; an addl repeat's
-// nocb covariates at the record it repeats), for the alag() inside the rows of
-// a modeled f() (rxEsAtDose_<par>, codegen.c)
-extern "C" void _rxEsParAtDose(unsigned int id, rx_solve *rx) {
+extern "C" int rxDydtForceN(void);
+// _update_par_ptr(NA_REAL, ...) as alag() is read: an addl repeat reads its nocb
+// covariates at the dose record it repeats (see getLag()).  For the alag() inside
+// the event-sensitivity f() rows.
+extern "C" double _rxUpdateAtLag(unsigned int id, rx_solve *rx, int idxIn) {
+  if (rx == NULL) return NA_REAL;
   rx_solving_options_ind *ind = &(rx->subjects[id]);
+  // restore the caller's lagParent: rxEsLag() sets it for the lag rows d3F holds
+  // after these f() rows, and getLag() (in _rxLagTime()) clears it
   int lp = ind->lagParent;
   ind->lagParent = getAddlParentPosition(ind) + 1;
-  _update_par_ptr(NA_REAL, id, rx, ind->idx);
+  _update_par_ptr(NA_REAL, id, rx, idxIn);
   ind->lagParent = lp;
+  // the t alag() reads: the dose record's time (the f() rows read the arrival); NA off a dose
+  double td = getDoseRecordTime(ind, NA_REAL);
+  double ret = ISNA(td) ? td : _rxLagTime(td + ind->curShift, id, rx);
+  ind->lagParent = lp;
+  return ret;
 }
 
-extern "C" int rxDydtForceN(void);
 extern "C" void _update_par_ptr_rd(double tt, unsigned int id, rx_solve *rx, int idxIn,
                                    const unsigned char *rd, int nrd) {
   // a registered dydt forcing hook may read any covariate
