@@ -181,7 +181,7 @@ parallel thread-based solving and honors <code>cores</code>.</p></li>
 <li><p><code>"ab"</code> – Adams-Bashforth multi-step solver with a direct implementation
 (order 1-8, default 5). Uses RK4 to initialize the derivative history and
 then applies the Adams-Bashforth extrapolation formula. Is a fixed-step
-method (step size controlled by <code>hmin</code>).</p></li>
+method (step size controlled by <code>hmin</code>).  Supports <code><a href="delay.html">delay()</a></code>.</p></li>
 <li><p><code>"abm"</code> – Adams-Bashforth-Moulton solver using Boost's odeint library.</p></li>
 <li><p><code>"dop5"</code> – DOPRI5 solver using Boost's odeint library (supports dense output).</p></li>
 <li><p><code>"bs"</code> – Bulirsch-Stoer solver using Boost's odeint library (supports dense output).</p></li>
