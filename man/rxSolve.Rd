@@ -224,6 +224,7 @@ rxSolve(
   compileCores = NULL,
   lsodaSensBlock = FALSE,
   band = "auto",
+  ssReset = FALSE,
   envir = parent.frame()
 )
 
@@ -2062,6 +2063,13 @@ band is at most a quarter of them wide, such as method-of-lines PDEs
 (see \code{rxPde()}); \code{TRUE} uses it whenever it is narrower than the system;
 \code{FALSE} keeps the dense Jacobian; \code{c(ml, mu)} gives the lower and upper
 bandwidth directly (too narrow a band gives a wrong Jacobian).}
+
+\item{ssReset}{When \code{TRUE}, an \code{ss = 1} dose starts its steady-state search
+from the initial conditions, as NONMEM does; \code{ss = 3} always starts from
+the current state.  When \code{FALSE} (default) \code{ss = 1} also starts from the
+current state.  The two differ only for a nonlinear model whose steady
+state depends on where the search starts.  The ODE states of a \code{linCmt()}
+model are reset; its linear compartments are not.}
 
 \item{envir}{is the environment to look for R user functions
 (defaults to parent environment)}
