@@ -229,7 +229,10 @@ interval after one dose.</p></dd>
 
 
 <dt id="arg-ss">ss<a class="anchor" aria-label="anchor" href="#arg-ss"></a></dt>
-<dd><p>Steady state flag;  It can be one of:</p><table class="table table"><tr><td>Value</td><td>Description</td></tr><tr><td>0</td><td>This dose is not a steady state dose</td></tr><tr><td>1</td><td>This dose is a steady state dose with the between/inter-dose interval of <code>ii</code></td></tr><tr><td>2</td><td>Superposition steady state</td></tr></table><p>When <code>ss=2</code> the steady state dose that uses the super-position
+<dd><p>Steady state flag;  It can be one of:</p><table class="table table"><tr><td>Value</td><td>Description</td></tr><tr><td>0</td><td>This dose is not a steady state dose</td></tr><tr><td>1</td><td>This dose is a steady state dose with the between/inter-dose interval of <code>ii</code></td></tr><tr><td>2</td><td>Superposition steady state</td></tr><tr><td>3</td><td>As 1, but starting from the current amounts (NONMEM <code>SS=3</code>)</td></tr></table><p>When <code>ss=3</code> the steady-state search starts from the current
+compartment amounts, not the initial conditions; it differs from
+<code>ss=1</code> only for nonlinear models.</p>
+<p>When <code>ss=2</code> the steady state dose that uses the super-position
 principle to allow more complex steady states, like 10 mg in the
 morning and 20 mg at night, or dosing at 8 am 12 pm and 8 pm
 instead of every 12 hours.  Since it uses the super positioning
