@@ -53,6 +53,12 @@
   (steady-state superposition) infusion whose rate or duration is modeled
   (`rate()`/`dur()`, a periodic infusion shorter than `ii`), which used to stop
   with an unsupported steady-state error (#2330).
+- The one-step adjoints (`rk4s`, `dop853s`, `ros4s`, `radauiia5s` and the
+  composite) support an `ss = 1` or `ss = 2` infusion whose rate or duration is
+  modeled (`rate()`/`dur()`) and that lasts as long as `ii` or longer: the
+  earlier periods' infusions still running at the dose each carry their
+  `dR/dp` forcing and moving stop.  It used to stop with an unsupported
+  steady-state error (#2371).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
