@@ -85,3 +85,4 @@ cross-sens
 
 # The report of a syntax error, pinned exactly (text before the error, underline)
 syntax-error-report
+syntax-error-report-bodiless
