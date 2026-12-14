@@ -1247,14 +1247,18 @@ static void etTransPairModeledRateDur(std::vector<int>& idxOutput,
     int curId = id[idxOutput[i]];
     double curTime = time[idxOutput[i]];
     int j = i + 1;
-    while (j < n && id[idxOutput[j]] == curId && time[idxOutput[j]] == curTime) j++;
+    // NaN times tie in the sort; they get the old order back but, as
+    // before, no re-pairing
+    bool nanTime = ISNAN(curTime);
+    while (j < n && id[idxOutput[j]] == curId &&
+           (time[idxOutput[j]] == curTime || (nanTime && ISNAN(time[idxOutput[j]])))) j++;
     // the sort key already pairs translated records, so only a block with a
     // hand-encoded or tieOrder="data" split pair is reordered
     int nModeled = j - i > 1 ? etTransClassifyBlock(b, idxOutput, i, j - i, evid) : 0;
-    if (nModeled > 0 && !etTransBlockPaired(b, j - i)) {
+    if (nModeled > 0 && (nanTime || !etTransBlockPaired(b, j - i))) {
       etTransRestoreEvidOrder(idxOutput, i, j, evid, key);
       // a single modeled record in the block is already next to its own pair
-      if (nModeled > 1) {
+      if (nModeled > 1 && !nanTime) {
         etTransClassifyBlock(b, idxOutput, i, j - i, evid);
         etTransPairModeledBlock(b, idxOutput, i, j - i, curId, curTime, idLvl);
       }
