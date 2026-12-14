@@ -60,3 +60,92 @@ test_that("an analytic Jacobian that reads a linCmt() amount gets the full state
     expect_equal(got$eff, ref$eff, tolerance = 1e-8, info = meth)
   }
 })
+
+test_that("a mixed linCmt() + ODE peer model solved through ind_solve() gets the full state vector", {
+  # A peer of a solve pool (nlmixr2est's odeSwapSolveInd) is integrated with
+  # its own dydt(), not the installed model's; its linCmt tail was not
+  # completed, so it read past the ODE-length work vector (issue #2295).
+  mod <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  peer <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+    peerOnly <- 1
+  })
+  e <- et(amt = 100, time = 0) |>
+    et(amt = 50, time = 18) |>
+    et(seq(0, 24, by = 1))
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3)
+  .neq <- length(rxState(mod))
+  for (meth in c("liblsoda", "dop853", "dop5", "rk4", "bs", "ros4", "ros6", "iem", "cvode")) {
+    ref <- rxSolve(mod, p, e, method = meth, atol = 1e-10, rtol = 1e-10)
+    got <- .Call(
+      "_rxode2_rxPeerSolveTest",
+      rxModelVars(peer),
+      as.integer(.neq),
+      PACKAGE = "rxode2"
+    )
+    got <- got[got[, 2] == 0, , drop = FALSE]
+    expect_equal(got[, 3], ref$eff, tolerance = 1e-8, info = meth)
+  }
+})
+
+test_that("a peer whose linCmt() layout differs from the installed model's is refused (#2300)", {
+  .ok <- function(peer, neq) {
+    .Call("_rxode2_rxPeerSolvable_", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
+  }
+  .peer <- function(peer, neq) {
+    .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), as.integer(neq), PACKAGE = "rxode2")
+  }
+  e <- et(amt = 100, time = 0) |>
+    et(seq(0, 24, by = 4))
+  p <- c(ka = 0.5, cl = 1, v = 10, ke0 = 0.3, k = 0.1, q = 2, vp = 20)
+  one <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  same <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+    peerOnly <- 1
+  })
+  wide <- rxode2({
+    cp <- linCmt(ka, cl, v)
+    d/dt(eff) <- ke0 * (central / v - eff)
+    d/dt(eff2) <- 0.1 * (eff - eff2)
+  })
+  iv2 <- rxode2({
+    cp <- linCmt(cl, v, q, vp)
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  ode <- rxode2({
+    d/dt(depot) <- -ka * depot
+    d/dt(central) <- ka * depot - cl / v * central
+    d/dt(eff) <- ke0 * (central / v - eff)
+  })
+  ode1 <- rxode2({
+    d/dt(x) <- -k * x
+  })
+  # installed mixed with two ODE states: a narrower mixed peer
+  rxSolve(wide, p, e)
+  expect_false(.ok(one, 3))
+  expect_error(.peer(one, 3), "linCmt")
+  expect_true(.ok(wide, 4))
+  # installed mixed: the same layout, a pure-ODE peer, a different linCmt() layout
+  rxSolve(one, p, e)
+  expect_true(.ok(same, 3))
+  expect_false(.ok(same, 2))
+  expect_false(.ok(ode1, 1))
+  expect_error(.peer(ode1, 1), "linCmt")
+  expect_false(.ok(ode, 3))
+  expect_false(.ok(iv2, 3))
+  # installed pure ODE: a mixed peer is refused, a narrower pure-ODE peer is not
+  rxSolve(ode, p, e)
+  expect_false(.ok(one, 3))
+  expect_true(.ok(ode1, 1))
+  expect_true(.ok(ode1, 2))
+  expect_false(.ok(ode, 2))
+  expect_false(.Call("_rxode2_rxPeerSolvable_", list(), 1L, PACKAGE = "rxode2"))
+})

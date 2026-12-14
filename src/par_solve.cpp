@@ -1090,9 +1090,10 @@ static void rxDydtSwapReset(void) {
 // stages) and, when the model uses such an amount, a wrong or non-reproducible
 // result.  A vector that is not one of the subject's full-length buffers is
 // completed here with the interval-start tail, the values liblsoda reads.
-static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A) {
+static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, const double *A,
+                                    int nAll) {
   if (A == ind->linCmtDummy || A == rx->ypNA || A == ind->solveLast || A == ind->solveLast2) return true;
-  if (A == rxDydtFullHint && rxDydtFullHintN >= op_global.neq) return true;
+  if (A == rxDydtFullHint && rxDydtFullHintN >= nAll) return true;
   if (ind->solve != NULL && ind->n_all_times > 0) {
     const double *lo = ind->solve;
     const double *hi = lo + (size_t)ind->n_all_times * (size_t)op_global.neq;
@@ -1103,16 +1104,21 @@ static inline bool rxDydtFullVector(rx_solve *rx, rx_solving_options_ind *ind, c
 
 // The state vector to hand the model's dydt() or calc_jac(): `A` itself, or
 // (mixed model, `A` one of the solver's own ODE-length vectors) a thread-local
-// full-length copy.
+// full-length copy.  The layout is the solved model's: its rxEffNeq() states,
+// the last op->neq - op->linOffset of them the linCmt tail, the same split the
+// drivers step (neqOde) and preSolve() fills, so an ind_solve() peer model
+// (nlmixr2est's pool) is completed too, and under a neqOverride the ODE part
+// copied is never longer than the work vector.  A peer must share the
+// installed model's linCmt layout (its storage is the installed model's):
+// rxPeerSolvable() tells a pool which peers do.
 static double *rxDydtState(int *neq, double *A) {
   rx_solving_options *op = &op_global;
-  // this thread solving another model (an ind_solve() swap): op_global's layout is not its own
-  if (op->numLin <= 0 || op->linOffset <= 0 || rxDydtSwapDepth != 0 || rxDydtLlsSwap != NULL) return A;
+  if (op->numLin <= 0 || op->linOffset <= 0) return A;
   rx_solve *rx = &rx_global;
   rx_solving_options_ind *ind = &(rx->subjects[neq[1]]);
-  if (rxDydtFullVector(rx, ind, A)) return A;
+  const int nAll = rxEffNeq(ind, op), nOde = nAll - (op->neq - op->linOffset);
+  if (nOde <= 0 || rxDydtFullVector(rx, ind, A, nAll)) return A;
   static thread_local std::vector<double> full;
-  const int nAll = op->neq, nOde = op->linOffset;
   if ((int)full.size() < nAll) rxMemResize(fixed, full, nAll);
   std::copy(A, A + nOde, full.begin());
   if (ind->linCmtAlast != NULL) {
@@ -1125,10 +1131,17 @@ static double *rxDydtState(int *neq, double *A) {
 
 void dydt(int *neq, double t, double *A, double *DADT) {
   if (rxDydtSwapN.load(std::memory_order_relaxed) != 0 && rxDydtSwap != NULL) {
-    rxDydtSwap(neq, t, A, DADT);
+    rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
     return;
   }
   dydt_global(neq, t, rxDydtState(neq, A), DADT);
+}
+
+// The peer model's dydt() as ind_solve() hands it to the per-subject drivers,
+// which call it directly rather than through dydt(): completed by rxDydtState()
+// like the installed model's.
+static void rxDydtSwapState(int *neq, double t, double *A, double *DADT) {
+  rxDydtSwap(neq, t, rxDydtState(neq, A), DADT);
 }
 
 void dydt_lsoda_dum(int *neq, double *t, double *A, double *DADT) {
@@ -2069,8 +2082,8 @@ extern "C" void rxJacSrcSet(SEXP trans) {
 // an ind_solve() swap routes it to a peer; then it is the peer's.
 static inline t_calc_jac rxJacFor(t_dydt c_dydt) {
   if (global_jt != 1 || calc_jac == NULL || c_dydt == NULL) return NULL;
-  if (c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
-      rxDydtSwap != NULL) {
+  if ((c_dydt == dydt && rxDydtSwapN.load(std::memory_order_relaxed) != 0 &&
+       rxDydtSwap != NULL) || c_dydt == rxDydtSwapState) {
     c_dydt = rxDydtSwap;
   }
   if (c_dydt == dydt || c_dydt == rxJacSrcDydt) return calc_jac;
@@ -11126,6 +11139,17 @@ static void ind_solve0_caught(rx_solve *rx, unsigned int cid, t_dydt_liblsoda dy
   RX_PAR_SUBJECT(rx, rx->op, cid, ind_solve0(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);)
 }
 
+// True when a caller's callback differs from the installed model's.
+static inline bool rxIsPeerDydt(t_dydt f) {
+  return f != NULL && f != dydt && f != dydt_global;
+}
+static inline bool rxIsPeerLsoda(t_dydt_lsoda_dum f) {
+  return f != NULL && f != dydt_lsoda_dum && f != dydt_lsoda_dum_global;
+}
+static inline t_dydt_liblsoda rxPeerLls(t_dydt_liblsoda f) {
+  return (f != NULL && f != dydt_liblsoda) ? f : NULL;
+}
+
 // One subject's solve for a caller outside par_solve() (nlmixr2est's inner
 // problem), which flushes the aggregator itself: a failure's reasons are
 // pushed with the subject named, whichever thread solved it.
@@ -11150,10 +11174,9 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
   _rxEsForeign = rxEsIsForeign(c_dydt);
   t_dydt_liblsoda prevLls = rxDydtLlsSwap;
   int prevBand[3] = {rxBandSwapMl, rxBandSwapMu, rxBandSwapN};
-  rxDydtLlsSwap = (dydt_lls != NULL && dydt_lls != dydt_liblsoda) ? dydt_lls : NULL;
-  bool swapD = (c_dydt != NULL && c_dydt != dydt && c_dydt != dydt_global);
-  bool swapL = (dydt_lsoda != NULL && dydt_lsoda != dydt_lsoda_dum &&
-                dydt_lsoda != dydt_lsoda_dum_global);
+  rxDydtLlsSwap = rxPeerLls(dydt_lls);
+  bool swapD = rxIsPeerDydt(c_dydt);
+  bool swapL = rxIsPeerLsoda(dydt_lsoda);
   bool swap = swapD || swapL || rxDydtSwapDepth > 0;
   // a peer uses its own registered band (rxSetModelBand())
   rxBandSwapSet(swapD ? c_dydt : NULL);
@@ -11163,7 +11186,9 @@ static void ind_solve_swap(rx_solve *rx, unsigned int cid,
     rxDydtSwapDepth++;
     rxDydtSwapN.fetch_add(1, std::memory_order_relaxed);
   }
-  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt, u_inis, jt);
+  // a mixed linCmt() + ODE peer reads its linCmt tail: complete the drivers' vector
+  t_dydt c_dydt0 = (swapD && op_global.numLin > 0) ? rxDydtSwapState : c_dydt;
+  ind_solve0_caught(rx, cid, dydt_lls, dydt_lsoda, jdum, c_dydt0, u_inis, jt);
   if (swap) {
     rxDydtSwapDepth--;
     rxDydtSwapN.fetch_sub(1, std::memory_order_relaxed);
@@ -11446,11 +11471,12 @@ extern "C" SEXP _rxode2_rxIndLinDriveTeam(SEXP nThreadsS, SEXP clearExpCacheS) {
 }
 
 // Test hook: solve every subject of the current solve with a PEER model's
-// functions (state count `neqS`, parameters in the same order), the way
-// nlmixr2est's odeSwapSolveInd() does.  Returns time, evid and the states of
-// every row, with the peer's right-hand-side calls as attribute "dadt".
+// functions (its rxModelVars() `mv`, state count `neqS`, parameters in the
+// same order), the way nlmixr2est's odeSwapSolveInd() does, refusing a peer
+// rxPeerSolvable() refuses.  Returns time, evid and the states of every row,
+// with the peer's right-hand-side calls as attribute "dadt".
 // Nothing but the tests drives this.
-extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
+extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP mv, SEXP neqS) {
   rxProtect rx_protect;
   rx_solve *rx = getRxSolve_();
   int pn = Rf_asInteger(neqS);
@@ -11458,6 +11484,10 @@ extern "C" SEXP _rxode2_rxPeerSolveTest(SEXP trans, SEXP neqS) {
       rxSolveIsSetup() == 0 || pn < 0 || pn > rx->op->neq) {
     return R_NilValue;
   }
+  if (!rxPeerSolvable(mv, pn)) {
+    (Rf_error)("the peer's linCmt() layout differs from the installed model's");
+  }
+  SEXP trans = VECTOR_ELT(mv, RxMv_trans);
   const char *lib = CHAR(STRING_ELT(trans, 0));
   t_dydt p_dydt = (t_dydt) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 3)));
   t_update_inis p_inis = (t_update_inis) R_GetCCallable(lib, CHAR(STRING_ELT(trans, 8)));

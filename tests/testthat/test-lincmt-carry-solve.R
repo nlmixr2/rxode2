@@ -212,7 +212,7 @@ rxTest({
     d <- rbind(d1, transform(d1, id = 2, amt = 2 * amt))
     want <- rxSolve(peer, d, returnType = "data.frame", addDosing = TRUE)
     rxSolve(full, d)
-    got <- .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer)$trans, neq, PACKAGE = "rxode2")
+    got <- .Call("_rxode2_rxPeerSolveTest", rxModelVars(peer), neq, PACKAGE = "rxode2")
     st <- rxModelVars(peer)$state
     expect_equal(got[, 1], want$time)
     expect_equal(got[, 2] %% 100, want$evid) # internal evid 101 is a bolus

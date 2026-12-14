@@ -64,7 +64,7 @@ extern "C" void ind_ros54p(rx_solve *rx, int solveid, t_dydt c_dydt, t_update_in
 }
 extern "C" void par_ros54p(rx_solve *rx) { par_implicit_tmpl<ode::OdeRODAS5P>(rx, "ros54p failed"); }
 extern "C" void ros54p_solveWith1Pt(int *neq, double *yp, double *xp, double xout, int *istate, rx_solving_options *op, rx_solving_options_ind *ind) {
-  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens;
+  int neqOde = rxEffNeq(ind, op) - op->numLin - op->numLinSens - op->numLinCarry;
   if (neqOde > 0) { implicit_do_steps<ode::OdeRODAS5P>(ind, op, dydt, rxJacFor(dydt), neq, yp, *xp, xout); if (ind->rc[0] < 0) { *istate = -1; return; } }
   *xp = xout; *istate = 1;
 }
