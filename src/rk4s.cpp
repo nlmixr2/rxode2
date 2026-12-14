@@ -8820,8 +8820,6 @@ struct rk4s_dde {
     double w = (stT[hi] > stT[lo]) ? (t - stT[lo]) / (stT[hi] - stT[lo]) : 0.0;
     for (int q = 0; q < nBase; ++q) A[q] = (1.0 - w) * ya[q] + w * yb[q];
   }
-  // The dose arrivals into the delayed right-hand sides, in time order: a bolus,
-  // replace or multiply record into j jumps delay(y_j, tau_ij) at t_dose + tau_ij.
   // dlag_j/dp of a bolus d into j, read at its landing time with the state at the start of step sd (as cvodesadj
   // reads it); empty when there is no modeled alag() or it does not move with the parameters
   std::vector<double> doseDlag(const rk4s_dose &d, size_t sd) {
@@ -8845,6 +8843,8 @@ struct rk4s_dde {
     if (mv) rxMemAssign(adjointSweep, r, dl, dl + np);
     return r;
   }
+  // The dose arrivals into the delayed right-hand sides, in time order: a bolus,
+  // replace or multiply record into j jumps delay(y_j, tau_ij) at t_dose + tau_ij.
   void buildArrivals(const std::vector<rk4s_dose> &doses) {
     arrOn = true; arr.clear(); arrAfter.clear(); arrDlag.clear(); shares.clear();
     for (size_t di = 0; di < doses.size(); ++di) {
