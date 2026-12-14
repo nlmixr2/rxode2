@@ -3,6 +3,8 @@ rxTest({
 
   skip_if_not_installed("nlmixr2data")
   d <- nlmixr2data::nmtest
+  # NONMEM starts an ss = 1 steady state from the initial conditions
+  # (ssReset = TRUE); every solve below compares against NONMEM
   # internally rxode2 treats lag time evids differently than
   # non-lagged events
 
@@ -266,6 +268,7 @@ rxTest({
           method = meth,
           addlKeepsCov = addlKeepsCov,
           addlDropSs = addlDropSs,
+          ssReset = TRUE,
           ss2cancelAllPending = ss2cancelAllPending,
           ssSolved = ssSolved,
           dense = dense
@@ -277,6 +280,7 @@ rxTest({
           method = meth,
           addlKeepsCov = addlKeepsCov,
           addlDropSs = addlDropSs,
+          ssReset = TRUE,
           ss2cancelAllPending = ss2cancelAllPending,
           ssSolved = ssSolved,
           dense = dense
@@ -288,6 +292,7 @@ rxTest({
           method = meth,
           addlKeepsCov = addlKeepsCov,
           addlDropSs = addlDropSs,
+          ssReset = TRUE,
           ss2cancelAllPending = ss2cancelAllPending,
           ssSolved = ssSolved,
           dense = dense
@@ -299,6 +304,7 @@ rxTest({
           method = meth,
           addlKeepsCov = addlKeepsCov,
           addlDropSs = addlDropSs,
+          ssReset = TRUE,
           ss2cancelAllPending = ss2cancelAllPending,
           ssSolved = ssSolved,
           dense = dense
@@ -310,6 +316,7 @@ rxTest({
           method = meth,
           addlKeepsCov = addlKeepsCov,
           addlDropSs = addlDropSs,
+          ssReset = TRUE,
           ss2cancelAllPending = ss2cancelAllPending,
           ssSolved = ssSolved,
           dense = dense
@@ -332,6 +339,7 @@ rxTest({
             method = meth,
             addlKeepsCov = addlKeepsCov,
             addlDropSs = addlDropSs,
+            ssReset = TRUE,
             ss2cancelAllPending = ss2cancelAllPending,
             ssSolved = ssSolved,
             dense = dense
@@ -343,6 +351,7 @@ rxTest({
             method = meth,
             addlKeepsCov = addlKeepsCov,
             addlDropSs = addlDropSs,
+            ssReset = TRUE,
             ss2cancelAllPending = ss2cancelAllPending,
             ssSolved = ssSolved,
             dense = dense
@@ -354,6 +363,7 @@ rxTest({
             method = meth,
             addlKeepsCov = addlKeepsCov,
             addlDropSs = addlDropSs,
+            ssReset = TRUE,
             ss2cancelAllPending = ss2cancelAllPending,
             ssSolved = ssSolved,
             dense = dense
@@ -365,6 +375,7 @@ rxTest({
             method = meth,
             addlKeepsCov = addlKeepsCov,
             addlDropSs = addlDropSs,
+            ssReset = TRUE,
             ss2cancelAllPending = ss2cancelAllPending,
             ssSolved = ssSolved,
             dense = dense
@@ -376,6 +387,7 @@ rxTest({
             method = meth,
             addlKeepsCov = addlKeepsCov,
             addlDropSs = addlDropSs,
+            ssReset = TRUE,
             ss2cancelAllPending = ss2cancelAllPending,
             ssSolved = ssSolved,
             dense = dense
@@ -418,11 +430,35 @@ rxTest({
           ),
           {
             if (lin == "A") {
-              s1 <- rxSolve(lf, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+              s1 <- rxSolve(
+                lf,
+                d,
+                method = meth,
+                addlKeepsCov = addlKeepsCov,
+                addlDropSs = addlDropSs,
+                ssReset = TRUE,
+                dense = dense
+              )
             } else if (lin == "B") {
-              s1 <- rxSolve(lbf, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+              s1 <- rxSolve(
+                lbf,
+                d,
+                method = meth,
+                addlKeepsCov = addlKeepsCov,
+                addlDropSs = addlDropSs,
+                ssReset = TRUE,
+                dense = dense
+              )
             } else {
-              s1 <- rxSolve(f, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+              s1 <- rxSolve(
+                f,
+                d,
+                method = meth,
+                addlKeepsCov = addlKeepsCov,
+                addlDropSs = addlDropSs,
+                ssReset = TRUE,
+                dense = dense
+              )
             }
             expect_equal(s1$cp[s1$time >= sub], d[d$id == id & d$evid == 0 & d$time >= sub, ]$cp, tolerance = 0.1)
           }
@@ -445,15 +481,55 @@ rxTest({
         ),
         {
           if (lin == "A") {
-            s1 <- rxSolve(lfl, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+            s1 <- rxSolve(
+              lfl,
+              d,
+              method = meth,
+              addlKeepsCov = addlKeepsCov,
+              addlDropSs = addlDropSs,
+              ssReset = TRUE,
+              dense = dense
+            )
           } else if (lin == "B") {
-            s1 <- rxSolve(lfl, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+            s1 <- rxSolve(
+              lfl,
+              d,
+              method = meth,
+              addlKeepsCov = addlKeepsCov,
+              addlDropSs = addlDropSs,
+              ssReset = TRUE,
+              dense = dense
+            )
           } else if (lin == "Ao") {
-            s1 <- rxSolve(elfl, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+            s1 <- rxSolve(
+              elfl,
+              d,
+              method = meth,
+              addlKeepsCov = addlKeepsCov,
+              addlDropSs = addlDropSs,
+              ssReset = TRUE,
+              dense = dense
+            )
           } else if (lin == "Bo") {
-            s1 <- rxSolve(elfl, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+            s1 <- rxSolve(
+              elfl,
+              d,
+              method = meth,
+              addlKeepsCov = addlKeepsCov,
+              addlDropSs = addlDropSs,
+              ssReset = TRUE,
+              dense = dense
+            )
           } else {
-            s1 <- rxSolve(fl, d, method = meth, addlKeepsCov = addlKeepsCov, addlDropSs = addlDropSs, dense = dense)
+            s1 <- rxSolve(
+              fl,
+              d,
+              method = meth,
+              addlKeepsCov = addlKeepsCov,
+              addlDropSs = addlDropSs,
+              ssReset = TRUE,
+              dense = dense
+            )
           }
           expect_equal(s1$cp[s1$time >= sub], d[d$id == id & d$evid == 0 & d$time >= sub, ]$cp, tolerance = 0.1)
         }
@@ -556,13 +632,13 @@ rxTest({
       })
     }
 
-    f1 <- rxSolve(evid4, df[1:5, ], addDosing = TRUE, returnType = "data.frame")
+    f1 <- rxSolve(evid4, df[1:5, ], addDosing = TRUE, returnType = "data.frame", ssReset = TRUE)
 
-    f1o <- rxSolve(evid4ode, df[1:5, ], addDosing = TRUE, returnType = "data.frame")
+    f1o <- rxSolve(evid4ode, df[1:5, ], addDosing = TRUE, returnType = "data.frame", ssReset = TRUE)
 
-    f2 <- rxSolve(evid4, df, addDosing = TRUE, returnType = "data.frame")
+    f2 <- rxSolve(evid4, df, addDosing = TRUE, returnType = "data.frame", ssReset = TRUE)
 
-    f2o <- rxSolve(evid4ode, df, addDosing = TRUE, returnType = "data.frame")
+    f2o <- rxSolve(evid4ode, df, addDosing = TRUE, returnType = "data.frame", ssReset = TRUE)
 
     expect_equal(f1$lin, f2$lin[seq_along(f1$lin)])
 
