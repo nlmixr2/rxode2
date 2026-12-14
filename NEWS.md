@@ -2,6 +2,16 @@
 
 ## New features
 
+- `rxOptExpr()` is faster with the same result: the last pass, which shares nothing, stops at once, and each statement is
+  parsed once for counting and rewriting instead of twice (a 381 KB model 11.6 to 10.0 s, small models 15 to 40 % less).
+- NONMEM `ss = 3` is supported in event tables and `evid_()`: a steady-state
+  dose like `ss = 1` whose steady-state search starts from the current
+  compartment amounts.  The new `rxControl(ssReset = TRUE)` starts `ss = 1`
+  from the initial conditions instead, as NONMEM does; by default `ss = 1`
+  keeps starting from the current state, as before.  The two differ only for a
+  nonlinear model whose steady state depends on the start.  A `linCmt()` model
+  solves `ss = 3` as `ss = 1`, and `rxSolve()` warns when that model also has
+  ODEs and `ssReset = TRUE` (#1728).
 - The `liblsodaadj` adjoint supports `ss = 2` (steady-state superposition)
   bolus and fixed-rate infusion doses, which used to stop with an unsupported
   steady-state error.  A subject with `ss = 2` doses of different regimens is
@@ -573,11 +583,40 @@
   record being integrated toward.  Models that read a time-varying
   covariate in the ODE and fits whose subjects carry constant covariates
   spend less per right-hand-side call.
+- The function-pointer table (`.rxode2ptrs()`) has a new element named
+  `rxode2LinCmtSolveErr`, a solve-error recorder that `rxode2lincmt` finds by
+  name.  A `linCmt()` allocation failure on any solve thread is now raised as
+  an R error after the solve loop instead of crashing R (#2286).
 
 ## Bug fixes
 
 - `rxModelVars(list())` (or any unnamed list) now gives the usual "need an rxode2-type object" error instead
   of aborting R in a debug build (#2312).
+- `cmt()` of a variable assigned a constant (`cp <- 5; cmt(cp)`, in either
+  order) left it `NA` in every row, and so was anything computed from it.  The
+  constant is now assigned in the model, like any other assignment to a
+  `cmt()` variable, and is no longer listed in `rxModelVars()$ini`: the
+  `cmt(cp); cp <- 5` order listed it as `cp = 5`, and the other order as an
+  unnamed `NA`.
+- `cmt()` of a state no longer drops its initial condition: with `x(0)` written
+  before the `cmt(x)`, the state started at 0, and with `x(0)` written after
+  `d/dt(x); cmt(x)`, `x` stayed at that value for the whole solve.  An `x(0)`
+  of an assigned `cmt()` variable that has no `d/dt()` (`cp <- central/v;
+  cmt(cp); cp(0) <- 3`) is now refused, as it is in any other order, instead
+  of being accepted.
+- `d/dt()` of a variable that the model assigns and declares with `cmt()`
+  (`cp = central/v; cmt(cp); d/dt(cp) = ...`) is now the syntax error
+  "cannot assign state variable cp", as it is without the `cmt()`.  So is
+  `cmt(cp); cp <- 5; d/dt(cp) <- ...`, which was accepted with 5 as the
+  initial value of the state `cp`, and an assigned variable that `f()`,
+  `alag()`, `rate()` or `dur()` declares (`f(cp) <- 0.5; cp <- central/v;
+  d/dt(cp) <- ...`).  A suppressed `cp ~ ...` assignment to a state is refused
+  the same way, with or without `cmt()`: written before the `d/dt(cp)`, it was
+  accepted, and every later read of `cp`, derivatives included, saw the
+  assigned value instead of the state, while the output column showed the
+  state.  So is one to a compartment that `cp(0)`, `f()` or `indLin()`
+  declares, or that a `matExp()` rate constant declares without `cmt()`.  A
+  suppressed derivative, `d/dt(cp) ~ ...`, is unchanged.
 - Forward event sensitivities now follow a modeled `f()` through a modeled `alag()` when
   `f()` reads a covariate that is interpolated linearly: the lag moves the arrival time, and
   with it the covariate value `f()` reads, so the lag column carries the covariate's slope.
@@ -1154,6 +1193,11 @@
   A hand-encoded classic modeled stop that sorts before its start (an `amt=0` stop, or
   `tieOrder="data"` with the stop listed first) is now paired with it as well, instead
   of warning that the start has no end record.
+- A dose with an `ss` other than 0, 1, 2 or 3 (such as the `SS = 99`
+  placeholder in nlmixr2data), or with `ss = 1/2/3` and `ii = 0` that
+  is not a constant infusion, now warns with its rows; it was silently solved
+  as an ordinary dose.  The same steady state pushed by `evid_()` is now an
+  error (#1867, #1728).
 - A negative `addl` or `ss` in event data or in `et()` is now an error (naming
   the id and row for data); before it was silently treated as no additional
   doses or as a non-steady-state dose (#1792).
@@ -1296,6 +1340,16 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The one-step adjoint methods (`rk4s`, `dop853s`, `ros4s`, `radauiia5s`,
+  `dop853s+ros4s`, `rxSolveAdjointRk4()`) read a modeled `f()`'s parameter
+  derivative at each bolus, replace or multiply at the event's own time.  They
+  read it at the start of the subject's solve, so an `f()` reading `t` gave a
+  wrong gradient for a dose after time 0 (#2265).
+- The same methods read an infusion's `f()` and modeled `rate()`/`dur()`
+  parameter derivatives at the infusion's start, and a fixed-rate infusion's
+  duration with the `f()` of its start rather than of its end (#2265).
+- The same methods read the `f()` and modeled `rate()`/`dur()` parameter
+  derivatives of an `ss = 1` dose at the dose's time rather than at time 0 (#2265).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
