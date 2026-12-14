@@ -9,8 +9,7 @@ rxTest({
   # it does when its work memory cannot be allocated; 2 throws std::bad_alloc;
   # 3 calls the rxode2LinCmtSolveErr recorder rxode2lincmt binds by name; 4
   # throws std::bad_alloc from every subject of every method's loop.
-  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0),
-                            extra = character(0)) {
+  .pseErrScript <- function(hook, method = "liblsoda", cores = 4L, pre = character(0), extra = character(0)) {
     .script <- tempfile(fileext = ".R")
     writeLines(
       c(
