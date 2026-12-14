@@ -2528,16 +2528,27 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   struct lsSsP { int st = 0, bCmt = -1; double bAmt = 0.0; rk4s_rec rec; rksTableau tab; std::vector<double> pc, Mi; };   // st: 0 not built, 1 ready, 2 cannot be formed; pc: the companion's states at every stage
   std::vector<lsSsP> ssPs(_lsSsAll.size());
   size_t ssPper = 0;
-  // An observation record's place in the sweep: its segment, and the events at its time that no
-  // segment start carries (evAt).
+  // An observation record's place in the sweep: its segment (-1: before the first, it reads the
+  // initial conditions), and the events at its time that no segment start carries (evAt).
   struct lsObs { int seg; double t; std::vector<lsAdjEv> evAt; };
   auto obsAt = [&](int i, double ti, const double *out) {
     lsObs O{0, ti, {}};
     for (int sgi = (int)LSg.size() - 1; sgi >= 0; --sgi) { if (LSg[sgi].t0 <= ti + 1e-9) { O.seg = sgi; break; } }
-    // No segment opens after the events at the last record time, so an observation there
-    // transposes the events recorded before it itself.
-    if (LSg[O.seg].t0 < ti - 1e-9) {
-      O.evAt = lsEventsAt(ti, i, out, preAt(ti, LSs.size()));
+    // A segment opens after all the events at its time; an observation recorded before one of
+    // them (tieOrder = "data") reads the state before that segment, as the previous one ends.
+    if (fabs(LSg[O.seg].t0 - ti) <= 1e-9) {
+      for (int j = i + 1; j < ind->n_all_times; ++j) {
+        if (fabs(ind->timeThread[ind->ix[j]] - ti) > 1e-8) break;
+        const int ej = getEvid(ind, ind->ix[j]);
+        if (ej == 3 || isDose(ej)) { --O.seg; break; }
+      }
+    }
+    // No segment opens after the events at the last record time, so an observation there (or
+    // before the segment opened at its time) transposes the events recorded before it itself.
+    if (O.seg < 0 || LSg[O.seg].t0 < ti - 1e-9) {
+      // the state before the events at ti: the end of the step before the next segment opens
+      const size_t nBefore = (O.seg + 1 < (int)LSg.size()) ? LSg[O.seg + 1].stepBegin : LSs.size();
+      O.evAt = lsEventsAt(ti, i, out, preAt(ti, nBefore));
       bool has8 = false;
       for (size_t k = 0; k < O.evAt.size(); ++k) has8 = has8 || O.evAt[k].type == (_lsSsIs2 ? 9 : 8);
       if (ssAtLast && !has8 && fabs(ti - _lsSsT) < 1e-8 && !ss2Only(ti)) O.evAt.insert(O.evAt.begin(), lsAdjEv{_lsSsIs2 ? 9 : 8, -1, 1.0, 0.0, 0.0});
@@ -2546,7 +2557,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   };
   // A reset recorded before this observation but after its segment opened means liblsoda took no
   // step since the reset (e.g. an all-zero state): the observation reads the initial condition.
-  auto atReset = [&](const lsObs &O, double tReset) { return tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
+  auto atReset = [&](const lsObs &O, double tReset) { return O.seg >= 0 && tReset > LSg[O.seg].t0 + 1e-9 && tReset < O.t - 1e-9; };
   const bool seeded = rk4sSeedActive();
   {
     // One backward sweep for all cover sets: each observation's covector, through its coincident events, is added
@@ -3203,7 +3214,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         }
         bool keepS = true;
         if (rst) { iniX(P0, Sx); keepS = false; }
-        else if (!O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, O.seg, false, true, O.t, getSolve(i)); }
+        else if (!O.evAt.empty()) { evalD(O.t, getSolve(i), dosB); keepS = eventsX(P0, Sx, O.evAt, NULL, std::max(O.seg, 0), false, true, O.t, getSolve(i)); }
+        if (keepS && O.seg < 0) { iniX(P0, Sx); keepS = false; }   // before the first segment: the initial conditions
         if (keepS) ob.push_back({O.seg, bracketStep(O.seg, O.t), O.t}); else rxMemResize(adjointSweep, sz, base);
         ++o;
       }
