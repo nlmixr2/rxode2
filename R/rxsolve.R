@@ -4531,8 +4531,8 @@ rxSolve.default <- function(
         # regimen's steady-state term) is carried for a bolus, a fixed-rate infusion and a
         # periodic modeled rate()/dur() infusion; several ss==1 events in one subject stay guarded (below).
         # (a MODELED rate()/dur() with an interval: the period's moving ON->OFF boundary and dR/dp forcing are
-        # carried by the same period transpose; large-duration / full-interval / continuous modeled cases are
-        # refused by the engine)
+        # carried by the same period transpose, also for one as long as ii or longer; a continuous or lagged long
+        # modeled one is refused by the engine)
         .supported <- (.evDf$ss == 1 & (.r == 0 | .cont | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0))) |
           (.evDf$ss == 2 & (.r == 0 | (.r > 0 & .iiv > 0) | (.r < 0 & .iiv > 0)))
       } else if (.rk4sStiff) {

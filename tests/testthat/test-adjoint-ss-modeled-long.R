@@ -50,7 +50,9 @@ rxTest({
       for (.en in names(.evs)) {
         .e <- .evs[[.en]](.cs$rate)
         .ref <- .adjFd(.cs$txt, .e, .cs$p, maxsteps = 1e6)
-        for (.m in .methods) {
+        # liblsodaadj declines one as long as a multiple of ii, whose oldest infusion ends at the dose
+        .ms <- if (.cn %in% c("durEqIi", "dur2Ii")) .methods else c(.methods, "liblsodaadj")
+        for (.m in .ms) {
           .a <- rxSolveAdjointRk4(
             .cs$txt,
             .e,
@@ -97,5 +99,18 @@ rxTest({
         expect_lt(max(abs(.a[[.n]] - .ref[[.n]])), 1e-6, label = paste(.m, .n))
       }
     }
+  })
+
+  test_that("liblsodaadj declines a modeled ss infusion as long as a multiple of ii", {
+    .cs <- .cases$dur2Ii
+    .e <- .evs$ss1(.cs$rate)
+    .a <- suppressWarnings(rxSolveAdjointRk4(
+      .cs$txt,
+      .e,
+      params = .cs$p,
+      calcSens = names(.cs$p),
+      method = "liblsodaadj"
+    ))
+    expect_true(all(is.na(.a$rx__sens_center_BY_ld__)))
   })
 })

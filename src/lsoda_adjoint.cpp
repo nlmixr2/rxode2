@@ -1796,7 +1796,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   T.yArena.clear(); T.itArena.clear(); T.itCommitted = 0;
   _lsSsKind = 0; _lsSsBolusIi = 0.0; _lsSsBolusLag = -1.0; _lsSsInfLag = -1.0; _lsSsIs2 = 0; _lsSsCmt = -1; _lsSsT = 0.0; _lsSsIdx = -1; _lsSsNi = 2;   // reset the sticky ss snapshot
   _lsSsY.clear(); _lsSsAll.clear();
-  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
+  _lsSsFixed = 0; _lsSsFixW = 0.0; _lsSsFixW2 = 0.0; _lsSsMdl = 0; _lsSsOver = _lsSsOverNow = 0; _lsSsMdlAmt = _lsSsMdlAmtRaw = 0.0; _lsSsMembers.clear();
   _lsSsDur = _lsSsDur2 = _lsSsRate = _lsSsRate2 = 0.0;
   const bool lsSeeded = rk4sSeedActive();
   const std::vector<char> lsTanCmt = lsTanSet(nBase);
@@ -2093,6 +2093,37 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
     }
     return tc;
   };
+  // A modeled ss infusion as long as ii or longer (#2371) at tOn into cmt: the earlier periods' infusions still running
+  // at the dose run into the window too, at the rate read there, and end by the stops the steady-state solve pushed
+  // (the oldest at tOn + dur - over*ii), each moving with the duration; a later reset cuts them.
+  auto lsSsLongWindows = [&](double tOn, int cmt, bool isDur, double amtRaw) {
+    for (const lsSsSnap &S : _lsSsAll) {
+      const lsSsReg &G = S.reg;
+      if (fabs(S.t - tOn) > 1e-8 || G.mdl <= 0 || G.over <= 0 || G.cmt != cmt || G.rate == 0.0) continue;
+      const double amt = G.mdlAmt, R1 = G.rate / (G.over + 1), dur = amt / R1, ii = G.dur + G.dur2;
+      const double durMult = isDur ? amt : 1.0;
+      // (those ending at the dose itself, one as long as a multiple of ii, keep only the term of their moving stop there)
+      for (int k = G.over; k >= 1; --k) {
+        double tOff = std::max(tOn, tOn + dur - k * ii);
+        const double tc = resetAfter(tOn, tOff, cmt);
+        const bool cut = tc >= 0.0;
+        if (cut) tOff = tc;
+        bool offDone = cut;
+        for (size_t sg = 0; sg < LSg.size(); ++sg) {
+          const double t0s = LSg[sg].t0;
+          if (!offDone && fabs(t0s - tOff) < 1e-8) {
+            lsAdjAddW(LSg[sg].offFac, nBase, cmt, -dur * durMult);
+            if (!isDur) lsAdjAddW(LSg[sg].offDfFac, nBase, cmt, amtRaw);
+            offDone = true;
+          } else if (t0s >= tOn - 1e-8 && t0s < tOff - 1e-8) {
+            lsAdjAddW(LSg[sg].infDurMult, nBase, cmt, durMult);
+            if (isDur) lsAdjAddW(LSg[sg].infDfMult, nBase, cmt, amtRaw / dur);
+          }
+        }
+      }
+      return;
+    }
+  };
   bool hasInfusion = false;
   for (int i = 0; i < ind->n_all_times; ++i) {
     int ev = getEvid(ind, ind->ix[i]);
@@ -2174,6 +2205,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
           }
         }
       }
+      lsSsLongWindows(tOn, _cmt, isDur, amtRaw);
     }
   }
 
@@ -2258,8 +2290,8 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
   // F_X and F_p) is ind->lhs.
   const bool ssStand = fxOff < 0 && !virt && sp.on && _lsSsKind != 0;
   const int ssFx = virt ? fxV : (ssStand ? op->nlhs : fxOff), ssFp = virt ? fpV : (ssStand ? op->nlhs + nBase * nBase : fpOff);
-  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // overlapping / full-interval / continuous modeled infusions: no term yet
-    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a large-duration, full-interval or continuous steady state is not supported");
+  if (_lsSsMdl < 0 || (_lsSsKind == 2 && _lsSsMdl != 0)) {   // continuous modeled infusions, lagged long ones or ones lasting a multiple of ii: no term yet
+    rk4sRefuse(op, ind, nBase, np, sensOff, "a modeled rate()/dur() infusion at a continuous steady state, or lagged or as long as a multiple of ii, is not supported");
     return;
   }
   std::vector<double> lhsV;
@@ -2823,6 +2855,7 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
         rk4s_ss1Ev E; E.inf = true; E.infCmt = _lsSsCmt; E.onSteps = lsSsOnSteps;
         E.fixed = _lsSsFixed; E.fixW = _lsSsFixW; E.fixW2 = _lsSsFixW2;
         E.mdl = _lsSsMdl; E.mdlAmt = _lsSsMdlAmt; E.mdlAmtRaw = _lsSsMdlAmtRaw; E.rate = _lsSsRate;   // a modeled rate()/dur(): dR/dp forcing and the moving ON->OFF boundary
+        E.over = _lsSsOver; E.overNow = _lsSsOverNow;   // as long as ii or longer: the earlier periods' infusions in the period
         lsIc.haveWsFC = lsIc.makeForce(cSub, ind, op, lsSsRec, E, Asc, lsIc.wsFC);
       }
       if (lsMono && _lsSsBolusIi <= 0.0 && _lsSsInfLag >= 0.0)   // the lagged infusion's start / stop times move with the lag
@@ -3705,7 +3738,9 @@ extern "C" void ind_liblsodaadj_0(rx_solve *rx, rx_solving_options *op, struct l
             if (FC != NULL && ns < FC->onSteps) {
               for (const Mb &m : FC->more) { addC(P, kb, m.cmt, FC->dRate.data(), m.durMult, *mq); addC(P, kb, m.cmt, FC->dF.data(), m.dfFMult, *mq); }
               addC(P, kb, FC->cmt, FC->dRate.data(), FC->durMult, *mq); addC(P, kb, FC->cmt, FC->dF.data(), FC->dfFMult, *mq);
-            } else if (FC != NULL) addC(P, kb, FC->cmt, FC->dF.data(), FC->dfFMult2, *mq);
+            } else if (FC != NULL) {   // the second phase: the overlapping fixed-dur or modeled infusions still running
+              addC(P, kb, FC->cmt, FC->dRate.data(), FC->durMult2, *mq); addC(P, kb, FC->cmt, FC->dF.data(), FC->dfFMult2, *mq);
+            }
             for (int c = 0; c < T; ++c) Yb[c] += ab[c];
             for (int js = 0; js < i; ++js) { const double aij = Tb.A[i * sN + js]; if (aij != 0.0) { double *kbj = &ssKb[(size_t)js * T]; const double ha = h * aij; for (int c = 0; c < T; ++c) kbj[c] += ha * ab[c]; } }
           }
