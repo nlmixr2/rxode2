@@ -174,6 +174,12 @@ extern "C" void rxParErrSet(int flags, const char *fmt, ...) {
   op_global.badSolve = bad;
 }
 
+// rxode2lincmt's solve-error recorder (.rxode2ptrs() element
+// "rxode2LinCmtSolveErr", found by name): any thread, raised after the loop.
+extern "C" void rxode2LinCmtSolveErr(const char *msg) {
+  rxParErrSet(RXPE_FREE, "%s", msg);
+}
+
 // Called from a catch (...) in a loop: records what was thrown.
 extern "C" void rxParCatch(void) {
   try {
@@ -2661,6 +2667,16 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
                   _alagCmt <= _globals.galagCmtN)
     ? _globals.galagCmt[_alagCmt - 1] : 0;
   int _flg0 = _rxDeriveFlg(_ss, _ii, _amt);
+  if (_flg0 == EVID0_REGULAR && _ss != 0 && _ss != NA_INTEGER && _cmt > 0 &&
+      (_evid == 1 || _evid == 4 || _evid == 7)) {
+    // a steady state that would be a plain dose; deferred abort (rxode2#1728)
+    int bad = 2;
+#pragma omp atomic write
+    rx->ssInfDurAbort = bad;
+#pragma omp atomic write
+    op->badSolve = bad;
+    return -1;
+  }
   int nDosesToPush = _rxAddlApplies(_evid) ? _rxAddlCount(_ii, _addl) : 1;
   int anyPushed = 0;
   for (int _rep = 0; _rep < nDosesToPush; _rep++) {
@@ -2671,6 +2687,9 @@ extern "C" int _rxPushDose(rx_solving_options_ind *_ind, double _curTime,
     // ss that reproduces the occurrence's flg
     int _doseSs = (_occFlg == EVID0_SS2) ? 2 :
       ((_occFlg == EVID0_SS || _occFlg == EVID0_SSINF) ? 1 : 0);
+    // ss = 3 keeps its seed; a linCmt() model solves it as ss = 1, which is the
+    // same steady state for a linear system (rxode2#1728)
+    if (_doseSs == 1 && _ss == 3 && op->numLin == 0) _doseSs = 3;
 
     if (isSameTimeOp(_doseTime, _curTime)) {
       if (_doseTime < _curTime) {
@@ -5595,6 +5614,9 @@ void handleSS(int *neq,
   int maxSS = op->maxSS;
   int minSS = op->minSS;
   int isSsLag = ind->wh0 == EVID0_SS20 || ind->wh0 == EVID0_SS0;
+  // ss = 3 (NONMEM): ss = 1 whose search starts from the current state rather
+  // than the initial conditions (rxode2#1728)
+  bool ss3 = _rxIsSs3Evid(getEvid(ind, ind->ix[*i]));
   bool skipDosingEvent = false, isRateDose = false;
   bool isModeled = ind->whI == EVIDF_MODEL_DUR_ON ||
     ind->whI == EVIDF_MODEL_RATE_ON;
@@ -5673,9 +5695,9 @@ void handleSS(int *neq,
         //    0 10201  10  0
         // ...
         //   10 10201 -10  0
-        int evid8 = bEvid - ind->wh0 + EVID0_INFRM;
+        int evid8 = bEvid - _rxRawFlg(bEvid) + EVID0_INFRM;
         bool foundEvid8 = false;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
         while (!foundEvid1 && infBixds2 < ind->ndoses) {
           infBixds2++;
@@ -5788,9 +5810,9 @@ void handleSS(int *neq,
         double cIi = 0.0;
         double bDose = getDoseNumber(ind,ind->ixds);
         double cDose = bDose;
-        int evid1 = bEvid - ind->wh0 + EVID0_REGULAR;
+        int evid1 = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR;
         bool foundEvid1 = false;
-        int evidOff = bEvid - ind->wh0 + EVID0_REGULAR - 2*10000;
+        int evidOff = bEvid - _rxRawFlg(bEvid) + EVID0_REGULAR - 2*10000;
         bool foundEvidOff = false;
         int curRec = infBixds;
         while (!foundEvidOff && curRec < ind->ndoses) {
@@ -5968,9 +5990,17 @@ void handleSS(int *neq,
     // Reset LHS to NA
     ind->inLhs = 0;
     for (j = op->nlhs; j--;) ind->lhs[j] = NA_REAL;
-    rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
-    u_inis(neq[1], yp); // Update initial conditions @ current time
-    rxDrawKeyClear(ind);
+    if (!ss3) {
+      if (op->ssReset && !doSS2) {
+        // NONMEM ss = 1 starts from the initial conditions; the linCmt()
+        // compartments solve their own steady state (rxControl(ssReset=))
+        int nOde = (op->numLin > 0 && op->linOffset < neq[0]) ? op->linOffset : neq[0];
+        std::copy(op->inits, op->inits + nOde, yp);
+      }
+      rxDrawKeySet(ind, ind->ix[*i], RX_DRAW_INIS);
+      u_inis(neq[1], yp); // Update initial conditions @ current time
+      rxDrawKeyClear(ind);
+    }
     // the state was reset, so the integrator restarts
     *istate = 1;
     int k;
@@ -6089,7 +6119,7 @@ void handleSS(int *neq,
           // one, as regular boluses (rateOn/regEvid are only set for infusions)
           int bolusEvid = getEvid(ind, ind->ix[bi]) - adjustEvidBolusLag;
           getWh(bolusEvid, &wh, &cmt, &wh100, &whI, &wh0);
-          bolusEvid = bolusEvid - wh0 + EVID0_REGULAR;
+          bolusEvid = bolusEvid - _rxRawFlg(bolusEvid) + EVID0_REGULAR;
           double bolusAmt = getDoseIndex(ind, bi);
           for (int cur = 0; cur < overIi; ++cur) {
             pushDosingEvent(startTimeD+curLagExtra+cur*curIi,
@@ -7221,11 +7251,30 @@ static rxTteInteg rxTteLsodaInteg(struct lsoda_context_t *ctx, rx_solving_option
 }
 
 // lsoda_prepare(), or a refusal made on demand by the test hook (rxTestParFail):
-// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it.
+// 1 = every prepare fails, 2 = a std::bad_alloc is thrown from it, 3 = the
+// recorder _rxTestSolveErrHook() bound is called and the solve goes on.
 static int rxTestParFailMode = 0;
 extern "C" SEXP _rxTestParFail(SEXP modeS) {
   rxTestParFailMode = Rf_asInteger(modeS);
   return R_NilValue;
+}
+// Binds the .rxode2ptrs() element "rxode2LinCmtSolveErr" by name, as
+// rxode2lincmt does; TRUE when found.
+typedef void (*rxTestSolveErr_t)(const char *msg);
+static rxTestSolveErr_t rxTestSolveErrFn = NULL;
+extern "C" SEXP _rxTestSolveErrHook(SEXP p) {
+  rxTestSolveErrFn = NULL;
+  SEXP nm = Rf_getAttrib(p, R_NamesSymbol);
+  if (TYPEOF(p) == VECSXP && TYPEOF(nm) == STRSXP) {
+    for (int i = (int)Rf_length(p) - 1; i >= 0; --i) {
+      if (!strcmp(CHAR(STRING_ELT(nm, i)), "rxode2LinCmtSolveErr")) {
+        SEXP e = VECTOR_ELT(p, i);
+        if (TYPEOF(e) == EXTPTRSXP) rxTestSolveErrFn = (rxTestSolveErr_t)R_ExternalPtrAddrFn(e);
+        break;
+      }
+    }
+  }
+  return Rf_ScalarLogical(rxTestSolveErrFn != NULL);
 }
 // A subject whose lsoda work memory could not be set up.
 static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_options *op) {
@@ -7234,6 +7283,9 @@ static inline void rxLsodaPrepareFailed(rx_solving_options_ind *ind, rx_solving_
 }
 static inline int rxLsodaPrepare(struct lsoda_context_t *ctx, struct lsoda_opt_t *opt) {
   if (rxTestParFailMode == 2) throw std::bad_alloc();
+  if (rxTestParFailMode == 3 && rxTestSolveErrFn != NULL) {
+    rxTestSolveErrFn("linCmt test: not enough memory for the rate history");
+  }
   if (rxTestParFailMode == 1) {
     opt->mxordn = -1; // check_opt() refuses it, as it would an invalid option
   }
