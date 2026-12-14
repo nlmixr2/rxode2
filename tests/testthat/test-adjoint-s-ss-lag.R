@@ -154,6 +154,39 @@ rxTest({
     )
   })
 
+  test_that("a lagged steady-state infusion with a modeled rate or duration (#2331)", {
+    .evR <- et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |> et(.ot)
+    .evD <- et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |> et(.ot)
+    # lag < ii, the infusion wrapping past the period end, and lag > ii
+    for (.lg in c(1.3, 3.2, 5.3)) {
+      .expectFo(paste0(.lgT, "\nrate(depot) <- rr"), .evR, c(.p, lg = .lg, rr = 60))
+      .expectFo(paste0(.lgT, "\ndur(depot) <- dd"), .evD, c(.p, lg = .lg, dd = 1.5))
+    }
+    .expectFo(paste0(.base, "alag(depot) <- 1.3\nrate(depot) <- rr"), .evR, c(.p, rr = 60))
+    .expectFo(
+      paste0(.lgT, "\nrate(depot) <- rr\nf(depot) <- fd"),
+      .evR,
+      c(.p, lg = 1.3, rr = 60, fd = 0.7)
+    )
+    .expectFo(
+      paste0(.lgT, "\ndur(depot) <- dd\nf(depot) <- fd"),
+      .evD,
+      c(.p, lg = 3.2, dd = 1.5, fd = 0.7)
+    )
+    .expectFo(
+      paste0(.lgT, "\ndur(depot) <- dd"),
+      et(amt = 50, cmt = "depot", rate = -2) |>
+        et(time = 4, amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -2) |>
+        et(.ot2),
+      c(.p, lg = 1.3, dd = 1.5)
+    )
+    .expectFo(
+      paste0(.lgT, "\nrate(depot) <- rr"),
+      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1, addl = 2) |> et(.ot),
+      c(.p, lg = 1.3, rr = 60)
+    )
+  })
+
   test_that("the lagged steady-state infusions not reversed stop with a named reason", {
     .refused <- function(txt, ev, p) {
       .out <- utils::capture.output(
@@ -164,11 +197,6 @@ rxTest({
       )
       expect_true(any(grepl("steady-state dose into a compartment with a lag time", .out)))
     }
-    .refused(
-      paste0(.lgT, "\nrate(depot) <- rr"),
-      et(amt = 100, cmt = "depot", ii = 4, ss = 1, rate = -1) |> et(.ot),
-      c(.p, lg = 1.3, rr = 60)
-    )
     .refused(
       .lgT,
       et(amt = 50, cmt = "depot") |>

@@ -9193,12 +9193,14 @@ struct rk4sSsIc {
   }
   // Forcing of a period with the events of a LAGGED dose E, recorded in R from the record's state: a bolus (its raw amount, dose
   // boundary at E.lagStep, for its modeled F), or an infusion's start and stop; their f jumps E.lagFd (one nBase block per
-  // event, at E.lagHook) move with the lag, and a fixed rate's stop also with F (its duration F amt / rate).  A fixed
-  // duration's rate F rate0 adds dF forcing over the steps the infusion runs in.
+  // event, at E.lagHook) move with the lag, and the stop also with the duration D.  A rate R depending on the parameters adds
+  // dR/dp forcing over the steps the infusion runs in.  Fixed rate: D = F amt / R; fixed duration: R = F rate0; modeled
+  // rate(): D = F amt / R; modeled dur(): R = F amt / D (the dRate block holds d(1/D)/dp).
   bool makeLagForce(int cSub, rx_solving_options_ind *ind, rx_solving_options *op, const rk4s_rec &R, const rk4s_ss1Ev &E,
                     std::vector<double> &Ascratch, SsForce &F) {
     int cmt = E.cmt;
-    if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0)) return false;
+    if (cmt < 0 || cmt >= nBase || R.nStep() == 0 || (op->adjDfOff < 0 && op->adjDlagOff < 0 && op->adjDrateOff < 0))
+      return false;
     size_t st = E.inf ? 0 : std::min(E.lagStep, R.nStep() - 1);
     for (int i = 0; i < effM; ++i) Ascratch[i] = 0.0;
     for (int i = 0; i < nBase; ++i) Ascratch[i] = R.a[st*sN*nBase + i];
@@ -9206,6 +9208,26 @@ struct rk4sSsIc {
     F = SsForce(); F.cmt = cmt; F.onSteps = (E.amtRaw != 0.0) ? E.lagStep : (size_t)-1;
     const double *dF = op->adjDfOff >= 0 ? ind->lhs + op->adjDfOff + cmt*np : NULL;
     const double *dL = op->adjDlagOff >= 0 ? ind->lhs + op->adjDlagOff + cmt*np : NULL;
+    const double *dR = (E.inf && E.mdl > 0 && op->adjDrateOff >= 0) ? ind->lhs + op->adjDrateOff + cmt*np : NULL;
+    // dRp: dR/dp of the running rate; dDp: dD/dp of the duration
+    std::vector<double> dRp(np, 0.0), dDp(np, 0.0);
+    bool anyR = false;
+    if (E.inf && E.rate != 0.0) {
+      double D = (E.mdl > 0) ? E.mdlAmt / E.rate : 0.0;
+      for (int p = 0; p < np; ++p) {
+        double f = dF ? dF[p] : 0.0, r = dR ? dR[p] : 0.0;
+        if (E.mdl == 1) {
+          dRp[p] = r; dDp[p] = -(E.mdlAmt / (E.rate * E.rate)) * r + (E.mdlAmtRaw / E.rate) * f;
+        } else if (E.mdl == 2) {
+          dRp[p] = E.mdlAmt * r + (D != 0.0 ? E.mdlAmtRaw / D : 0.0) * f; dDp[p] = -D * D * r;
+        } else if (E.fixed == 1) {
+          dDp[p] = E.fixW / E.rate * f;
+        } else if (E.fixed == 2) {
+          dRp[p] = E.fixW * f;
+        }
+        anyR = anyR || dRp[p] != 0.0;
+      }
+    }
     if (E.amtRaw != 0.0 && dF) { rxAdjAssign(F.dF, ind->lhs + op->adjDfOff, ind->lhs + op->adjDfOff + nBase*np); F.dfOFac = E.amtRaw; }
     size_t nh = E.lagHook.size();
     F.lagCmt = cmt; F.hookStep = E.lagHook; F.hookFd = E.lagFd;
@@ -9216,16 +9238,15 @@ struct rk4sSsIc {
       if (E.inf) (stop ? off : on) = E.lagHook[h];
       for (int p = 0; p < np; ++p) {
         double v = dL ? dL[p] : 0.0;
-        if (stop && dF && E.fixed == 1 && E.rate != 0.0) v += E.fixW / E.rate * dF[p];   // dur = F amt / rate
+        if (stop) v += dDp[p];
         F.hookDt[h*np + p] = v;
       }
     }
-    if (E.inf && dF && E.fixed == 2 && on != (size_t)-1 && off != (size_t)-1) {   // rate = F rate0
+    if (anyR && on != (size_t)-1 && off != (size_t)-1) {
       size_t N = R.nStep();
       F.onMask.assign(N, 0);
       for (size_t n = 0; n < N; ++n) F.onMask[n] = (on <= off) ? (n >= on && n < off) : (n >= on || n < off);
-      rxAdjAssign(F.onDr, (size_t)np, 0.0);
-      for (int p = 0; p < np; ++p) F.onDr[p] = E.fixW*dF[p];
+      rxAdjAssign(F.onDr, dRp.begin(), dRp.end());
     }
     return true;
   }
@@ -10008,7 +10029,16 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
   std::vector<int> ssLagPush;
   int _ssPendCmt = -1; double _ssPendAmt = 0.0, _ssPendIi = 0.0; bool _ssPendLag = false;   // _ssPendLag: a lagged bolus (SS0)
   bool _ssInfLagPend = false;   // a lagged ss = 1 infusion record (SS0) was just handled
-  int _ssLagFix = 0, _ssLagFixCmt = -1;   // its fixed rate (1) / duration (2) kind and cmt, when F depends on the parameters
+  int _ssLagFix = 0, _ssLagFixCmt = -1;
+  // a lagged modeled ss infusion: its cmt, rate() (1) / dur() (2) kind and F-adjusted / raw amounts
+  int _ssLagMdlCmt = -1, _ssLagMdl = 0; double _ssLagMdlAmt = 0.0, _ssLagMdlAmtRaw = 0.0;
+  // open the window of one infusion of it (rate R, from step st)
+  auto ssLagMdlOpen = [&](double R, size_t st) {
+    rk4s_infus _f; _f.onStep = st; _f.offStep = (size_t)-1; _f.cmt = _ssLagMdlCmt; _f.R = R;
+    _f.amt = _ssLagMdlAmt; _f.amtRaw = _ssLagMdlAmtRaw; _f.isDur = (_ssLagMdl == 2);
+    _f.durMult = _f.isDur ? _ssLagMdlAmt : 1.0; _f.ni = ind->_newind; _f.ss = true;
+    infusRec.push_back(_f);
+  };   // its fixed rate (1) / duration (2) kind and cmt, when F depends on the parameters
   // steady-state fixed-rate infusion (dur<ii): period is ON for ssInfDur (rate
   // ssInfRate into ssInfCmt) then OFF for ssInfDur2; handed over from handleSS.
   bool ssInf = false; int ssInfCmt = -1; double ssInfDur = 0.0, ssInfDur2 = 0.0, ssInfRate = 0.0, ssInfRate2 = 0.0;
@@ -10096,7 +10126,16 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               if (_xFix && ind->InfusionRate[_xCmt] - _xPre < 0.0)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _xWhI == EVIDF_INF_DUR, ind->InfusionRate[_xCmt] - _xPre,
                                         rec.nStep(), ind->extraDoseNewXout, yp);
-              else if (_xFix && _xLagPush && _ssLagFix != 0 && _xCmt == _ssLagFixCmt && ind->InfusionRate[_xCmt] - _xPre > 0.0)
+              if (_xLagPush && _xCmt == _ssLagMdlCmt && ind->InfusionRate[_xCmt] != _xRate0) {
+                // a pushed start / stop of a lagged modeled ss infusion opens / closes its window
+                if (ind->InfusionRate[_xCmt] > _xRate0) {
+                  ssLagMdlOpen(ind->InfusionRate[_xCmt] - _xRate0, rec.nStep());
+                } else {
+                  int _w = rk4sInfusionCloseIdx(infusRec, _xCmt, false, -1);
+                  if (_w >= 0) infusRec[_w].offStep = rec.nStep();
+                }
+              }
+              if (_xFix && _xLagPush && _ssLagFix != 0 && _xCmt == _ssLagFixCmt && ind->InfusionRate[_xCmt] - _xPre > 0.0)
                 // a pushed start of a lagged ss infusion: its stop moves with F (fixed rate), or F scales its rate (fixed dur)
                 rk4sFixedInfusionRecord(infusRec, ind, _xCmt, _ssLagFix == 2, ind->InfusionRate[_xCmt] - _xPre, rec.nStep(),
                                         ind->extraDoseNewXout, yp, -1, true);
@@ -10206,7 +10245,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
               _d.pre = yp[_cmtD];                           // yp is still the pre-event state
               _d.type = 6; _d.ni = ind->_newind;
               doseRec.push_back(_d);
-            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0) {
+            } else if ((_whI == EVIDF_MODEL_RATE_ON || _whI == EVIDF_MODEL_DUR_ON) && op->adjDrateOff >= 0 &&
+                       _wh0 != EVID0_SS0) {   // a lagged ss record starts nothing: its companion record carries the start
               // modeled rate()/dur() infusion start: R read AFTER handleEvid1.  durMult
               // folds in the runtime factor (1 for rate, amt for dur).  The amount is
               // BIOAVAILABILITY-adjusted (getAmt = F*dose): the effective rate is
@@ -10340,20 +10380,26 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
           _e.mdl = _adjSSinfModeled; _e.mdlAmt = _adjSSinfAmt; _e.mdlAmtRaw = _adjSSinfAmtRaw;
           _e.fixed = _adjSSinfFixed; _e.fixW = _adjSSinfFixW; _e.fixW2 = _adjSSinfFixW2;
           if (_ssInfLagPend) {
-            // a lagged ss infusion: served for a fixed rate or duration shorter than ii
+            // a lagged ss infusion: served for a fixed or modeled rate or duration shorter than ii
             const double _ii = _adjSSinfDur + _adjSSinfDur2;
             bool _ok = _adjSSinfLag >= 0.0 && _adjSSinfRate2 == 0.0 && _adjSSinfDur > 0.0 && _adjSSinfDur < _ii * (1.0 - 1e-12) &&
-              _adjSSinfModeled == 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
+              _adjSSinfModeled >= 0 && _adjSSinfCmt >= 0 && _adjSSinfCmt < op->adjNbase;
             if (!_ok) { rxErrSetExt(ind, rxExtErrAdjSsLag); if (ind->rc[0] == 0) ind->rc[0] = -2021; localBadSolve = 1;
 #pragma omp atomic write
               op->badSolve = 1; }
             _e.lag = _adjSSinfLag; _e.cmt = _adjSSinfCmt; _e.amtRaw = 0.0;
+            if (_ok && _adjSSinfModeled > 0 && op->adjDrateOff >= 0) {
+              _ssLagMdlCmt = _adjSSinfCmt; _ssLagMdl = _adjSSinfModeled;
+              _ssLagMdlAmt = _adjSSinfAmt; _ssLagMdlAmtRaw = _adjSSinfAmtRaw;
+              // the infusion running at the record (started in the period before it)
+              if (_adjSSinfLag + _adjSSinfDur > _ii) ssLagMdlOpen(_adjSSinfRate, rec.nStep());
+            }
             if (_ok && op->adjDfOff >= 0) {
               // F moves a fixed rate's stops and scales a fixed duration's rate in the window too: the infusion running at
               // the record (started lag - ii before it) and the pushed ones each get a fixed window
               _ssLagFix = _adjSSinfFixed; _ssLagFixCmt = _adjSSinfCmt;
               double _r = ind->InfusionRate[_adjSSinfCmt];
-              if (_r > 0.0)
+              if (_r > 0.0 && _ssLagFix != 0)
                 rk4sFixedInfusionRecord(infusRec, ind, _adjSSinfCmt, _ssLagFix == 2, _r, rec.nStep(), xout + _adjSSinfLag - _ii,
                                         yp, -1, true);
             }
@@ -10390,6 +10436,8 @@ extern "C" void ind_rk4s_0(rx_solve *rx, rx_solving_options *op, int solveid, in
         // this window's own rate: the increment, since an overlapping window
         // into the same cmt already contributes to InfusionRate
         infusRec.back().R = ind->InfusionRate[_infusOnCmt] - _infusOnPre;
+        // the companion start of a lagged modeled ss infusion is ignored: the pushed starts open its windows
+        if (infusRec.back().R == 0.0 && _infusOnCmt == _ssLagMdlCmt) infusRec.pop_back();
         _infusOnCmt = -1;
       }
       if (_lagRateCmt >= 0) {
