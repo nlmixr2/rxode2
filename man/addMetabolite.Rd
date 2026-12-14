@@ -16,6 +16,10 @@ addMetabolite(
   fm = "fm",
   concentration = "Cm",
   parameterization = c("auto", "clv", "kel"),
+  transform = c("fraction", "rate"),
+  kpm = "kpm",
+  kmp = "kmp",
+  reversible = FALSE,
   model
 )
 }
@@ -42,8 +46,18 @@ metabolite}
 
 \item{concentration}{metabolite concentration variable name}
 
-\item{parameterization}{how to read the parent elimination:
-\code{"auto"}, \code{"clv"} or \code{"kel"}}
+\item{parameterization}{how to read the parent elimination for
+\code{transform = "fraction"}: \code{"auto"}, \code{"clv"} or \code{"kel"}}
+
+\item{transform}{\code{"fraction"} (formation as a fraction of the parent
+elimination) or \code{"rate"} (formation as a free transfer rate)}
+
+\item{kpm}{parent-to-metabolite transfer rate variable (\code{transform = "rate"})}
+
+\item{kmp}{metabolite-to-parent back-transfer rate variable (\code{transform = "rate"} with \code{reversible = TRUE})}
+
+\item{reversible}{whether metabolite back-transforms to parent
+(\code{transform = "rate"} only)}
 
 \item{model}{Deprecated alias for \code{ui}. Supplying \code{model}
 instead of \code{ui} still works but emits a deprecation warning.}
@@ -52,12 +66,24 @@ instead of \code{ui} still works but emits a deprecation warning.}
 a model with the metabolite compartment
 }
 \description{
-Adds a terminal metabolite: a logit-normal fraction \code{fm} (initial 0.5)
-of the parent elimination flux, \code{(cl / v) * central} (\code{"clv"}) or
-\code{kel * central} (\code{"kel"}; \code{"auto"} uses \code{clv} when both variables
-exist), forms \verb{d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>}
-with concentration \verb{<concentration> <- <metab> / vm}.  The parent
-elimination is unchanged, so \code{fm < 1} is parent cleared by other routes.
+Adds a terminal metabolite compartment.  With \code{transform = "fraction"}
+(the default) a logit-normal fraction \code{fm} (initial 0.5) of the parent
+elimination flux, \code{(cl / v) * central} (\code{"clv"}) or \code{kel * central}
+(\code{"kel"}; \code{"auto"} uses \code{clv} when both variables exist), forms the
+metabolite: \verb{d/dt(<metab>) <- fm * <flux> - (clm / vm) * <metab>}.  The
+parent elimination is unchanged, so \code{fm < 1} is parent cleared by other
+routes.
+}
+\details{
+With \code{transform = "rate"} the transformation is a free first-order rate
+\code{kpm} (parent to metabolite) that adds to the parent's total loss:
+\verb{d/dt(<central>) <- ... - kpm * <central>} and
+\verb{d/dt(<metab>) <- kpm * <central> - (clm / vm) * <metab>}.  With
+\code{reversible = TRUE} a back-transformation \code{kmp} returns metabolite to
+parent: \verb{+ kmp * <metab>} on the parent and \verb{- kmp * <metab>} on the
+metabolite.  The parent elimination is not read in this form.
+
+In both forms the concentration is \verb{<concentration> <- <metab> / vm}.
 }
 \examples{
 pk1cmtDes <- function() {
