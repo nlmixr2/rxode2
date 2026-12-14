@@ -433,10 +433,13 @@ static inline int cslEmittedAssign(int show_ode, int i) {
   return !(show_ode == ode_past && strstr(sbPmDt.line[i], "_rxDelay") != NULL);
 }
 
+// A constant assignment (TINI) is a model statement when the variable is an
+// lhs; otherwise it is a parameter's default value.  isLhsStateExtra: a
+// constant that cmt() declared (cp <- 5; cmt(cp)).
 static inline int cslEmittedIni(int show_ode, int i) {
   if (cslIsMe(show_ode) || sbPm.lProp[i] < 0) return 0;
   int lh = tb.lh[sbPm.lProp[i]];
-  return lh == isLHS || lh == isLHSstr || lh == isLHSparam;
+  return lh == isLHS || lh == isLHSstr || lh == isLHSparam || lh == isLhsStateExtra;
 }
 
 static inline int cslEmittedDdt(int show_ode) {
