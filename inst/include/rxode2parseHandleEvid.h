@@ -2260,10 +2260,10 @@ static inline void _esSSForce(rx_solving_options_ind *ind, int id, int cmt, doub
                               double xout, double *yp, double *IR, double sgn) {
   int ns = _rxEsNState, np = _rxEsNParam;
   if (_esSSDDurOffCmt == cmt) {
-    // F and dF/dp where handleSS read F for the rate, so each stop removes exactly
-    // what its start added
-    if (_esSSF != 0.0 && _esSSdF != NULL) {
-      for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * (R / _esSSF) * _esSSdF[p];
+    // (amt/dur)*dF/dp, dF/dp where handleSS read F for the rate, so each stop
+    // removes exactly what its start added; not R/F, which f() = 0 loses (rxode2#2355)
+    if (_esSSdF != NULL) {
+      for (int p = 0; p < np; p++) IR[ns + p * ns + cmt] += sgn * _esSSAmt * _esSSdF[p];
     }
     return;
   }
@@ -3573,15 +3573,15 @@ static inline int handle_evid(int evid, int neq,
       if (_esMine && _esOn() && _rxEsNParam > 0 && cmt < _rxEsNState &&
           _esDense(neq) &&
           (_esSSDDurOffCmt == cmt || _esSSDurOffCmt == cmt || _esSSRateOffCmt == cmt)) {
-        if (tmp > 0.0) {
+        // a pushed fixed-duration window with f() = 0 starts at +0 and stops at -0
+        if (tmp > 0.0 || (tmp == 0.0 && copysign(1.0, tmp) > 0.0)) {
           _esSSForce(ind, id, cmt, tmp, xout, yp, InfusionRate, 1.0);
           // second order opens the window as the kind it is
-          double _esFs = _esSSF;
-          if (_esSSDDurOffCmt == cmt && _esFs != 0.0) {
+          if (_esSSDDurOffCmt == cmt) {
             _esWinK = _ES_WIN_DDUR;
-            _esWinA = tmp / _esFs;
+            _esWinA = _esSSAmt;
             _esTF = _esSSFT0;
-          } else if (_esSSDDurOffCmt != cmt) {
+          } else {
             _esWinK = _esSSDurOffCmt == cmt ? _ES_WIN_MDUR : _ES_WIN_MRATE;
             _esWinA = _esSSAmt;
             _esWinAf = _esSSAmt * _esSSF;
@@ -3589,12 +3589,9 @@ static inline int handle_evid(int evid, int neq,
           }
         } else if (_esSSDDurOffCmt == cmt) {
           _esSSForce(ind, id, cmt, -tmp, xout, yp, InfusionRate, -1.0);
-          double _esFd = _esSSF;
-          if (_esFd != 0.0) {
-            _esWinK = _ES_WIN_DDUR;
-            _esWinA = -tmp / _esFd;
-            _esTF = _esSSFT0;
-          }
+          _esWinK = _ES_WIN_DDUR;
+          _esWinA = _esSSAmt;
+          _esTF = _esSSFT0;
           _esSSOffDone(&_esSSDDurOffCmt);
         }
       }

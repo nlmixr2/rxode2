@@ -1294,6 +1294,10 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- Forward sensitivities of a steady-state infusion with a duration from the data
+  (`dur < ii` or `dur > ii`) now keep the columns of the parameters in the dosed
+  compartment's `f()` when `f()` is 0: the forcing is carried as
+  `(amt/dur)*dF/dp` instead of being recovered from the rate as `R/F` (#2355).
 - `liblsodaadj` now solves a subject with `dop853s` when its recorded Adams
   steps are an unstable map for the adjoint (a fast state below `atol`), whose
   sensitivities were far from the solution's; the solve warns how many
