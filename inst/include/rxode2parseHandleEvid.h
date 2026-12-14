@@ -4502,44 +4502,32 @@ static inline int handleEvid1(int *i, rx_solve *rx, int *neq, double *yp, double
   return he;
 }
 
+// The flag of a steady-state record (ss = 1, 2 or 3), or 0 when (ii, amt) make it
+// no steady state; negative for a steady state into a compartment turned off
+static inline int getEvidFlagSs(int cmt, double amt, double ii, double ss) {
+  if (ss == 2.0) {
+    if (ii <= 0.0) return 0;
+    return cmt > 0 ? EVID0_SS2 : -4;
+  }
+  if (ss != 1.0 && ss != 3.0) return 0;
+  if (ii > 0.0) {
+    if (cmt <= 0) return -2; // bad steady state 1
+    return ss == 3.0 ? EVID0_SS3 : EVID0_SS;
+  }
+  if (ii == 0.0 && amt == 0.0) {
+    if (cmt <= 0) return -3; // bad infinite steady state infusion
+    return ss == 3.0 ? EVID0_SSINF3 : EVID0_SSINF;
+  }
+  return 0;
+}
+
 // time   amt rate          ii  addl evid            ss
 static inline int getEvidFlag(int cmt, double amt, double rate, double ii, int evid, double ss) {
-	// #define  30
-	if (evid == 7) {
-		if (cmt > 0) {
-			return EVID0_PHANTOM;
-		} else {
-			return -1; // bad phantom
-		}
-	}
-	if (ss == 1.0 || ss == 3.0) {
-		if (ii > 0.0) {
-			if (cmt > 0) {
-				return ss == 3.0 ? EVID0_SS3 : EVID0_SS;
-			} else {
-				return -2; // bad steady state 1
-			}
-		}
-		if (ii == 0.0 && amt == 0.0) {
-			if (cmt > 0) {
-				return ss == 3.0 ? EVID0_SSINF3 : EVID0_SSINF;
-			} else {
-				return -3; // bad infinite steady state infusion
-			}
-		}
-	} else if (ss == 2.0 && ii > 0.0) {
-		if (cmt > 0) {
-			return EVID0_SS2;
-		} else {
-			return -4;
-		}
-	}
-	if (cmt < 0) {
-		// turn off the compartment
-		return EVID0_OFF;
-	}
-	if (ss == 0.0 || ISNA(ss)) return EVID0_REGULAR;
-	return EVID0_REGULAR;
+  if (evid == 7) return cmt > 0 ? EVID0_PHANTOM : -1; // -1: bad phantom
+  int flg = getEvidFlagSs(cmt, amt, ii, ss);
+  if (flg != 0) return flg;
+  // a negative compartment turns it off
+  return cmt < 0 ? EVID0_OFF : EVID0_REGULAR;
 }
 
 
