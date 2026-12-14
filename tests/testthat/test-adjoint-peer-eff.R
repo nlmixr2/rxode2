@@ -36,4 +36,13 @@ rxTest({
     expect_length(.c, 1L)
     expect_lt(.n, .c)
   })
+  test_that("every solver leaves the linCmt() carry states out of the ODE state count", {
+    # a solver that counts them integrates the closed-form carry slots as ODE states
+    skip_if(!dir.exists(.src), "source tree not available (installed package)")
+    for (.f in list.files(.src, pattern = "[.](cpp|c|h)$")) {
+      .l <- .read(.f)
+      .i <- grep("int neqOde = .*op->numLinSens", .l)
+      expect_true(all(grepl("op->numLinCarry", .l[.i], fixed = TRUE)), info = .f)
+    }
+  })
 })
