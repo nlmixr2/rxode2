@@ -6,7 +6,7 @@
 # repeated), so it fails on any change, not only on a wrong one.
 
 .syntaxErrorReport <- function(model) {
-  withr::local_options(crayon.enabled = FALSE)
+  withr::local_options(crayon.enabled = FALSE, rxode2.suppress.syntax.info = 0L)
   .out <- utils::capture.output(.msg <- tryCatch(rxode2(model), error = function(e) conditionMessage(e)))
   list(output = .out, message = .msg)
 }
