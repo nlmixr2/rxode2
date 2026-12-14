@@ -1356,6 +1356,9 @@
   THETA/ETA counts.
 
 ### Sensitivities
+- The `liblsodaadj` debug self-check (`RX_LSADJ_SELFCHECK`) no longer calls
+  R's console from worker threads with `cores > 1`; each subject's report is
+  kept and printed on the main thread after the solve (#2270).
 - `method = "cvodesadj"` and `method = "abs"` now give the right adjoint
   sensitivities across a record that switches a compartment off (a negative
   compartment, `evid = 2` with `cmt < 0`) and across records that change the
